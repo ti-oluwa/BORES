@@ -301,7 +301,7 @@ def solve_connection_pressures_and_rates(
 
     if setup.kind == "hydraulic":
         assert setup.unit_scale is not None
-        solver = typing.cast(HydraulicSolver, setup.solve)
+        solver = typing.cast("HydraulicSolver", setup.solve)
         result = solver(
             model=setup.model,
             reference_depth=reference_depth,
@@ -319,7 +319,7 @@ def solve_connection_pressures_and_rates(
         )
     elif setup.kind == "hydrostatic":
         assert setup.unit_scale is not None
-        solver = typing.cast(HydrostaticSolver, setup.solve)
+        solver = typing.cast("HydrostaticSolver", setup.solve)
         result = solver(
             reference_depth=reference_depth,
             reference_pressure=reference_pressure,
@@ -334,7 +334,7 @@ def solve_connection_pressures_and_rates(
             tolerance=tolerance,
         )
     else:
-        solver = typing.cast(UniformSolver, setup.solve)
+        solver = typing.cast("UniformSolver", setup.solve)
         result = solver(
             reference_pressure=reference_pressure,
             workspace=workspace,
@@ -409,7 +409,7 @@ def bisect_rate_bhp(
 
     if setup.kind == "hydraulic":
         assert setup.unit_scale is not None
-        bisector = typing.cast(HydraulicBisector, setup.bisect)
+        bisector = typing.cast("HydraulicBisector", setup.bisect)
         bisected = bisector(
             model=setup.model,
             reference_depth=reference_depth,
@@ -432,7 +432,7 @@ def bisect_rate_bhp(
         )
     elif setup.kind == "hydrostatic":
         assert setup.unit_scale is not None
-        bisector = typing.cast(HydrostaticBisector, setup.bisect)
+        bisector = typing.cast("HydrostaticBisector", setup.bisect)
         bisected = bisector(
             reference_depth=reference_depth,
             workspace=workspace,
@@ -452,7 +452,7 @@ def bisect_rate_bhp(
             rate_tolerance=spec.rate_convergence_tolerance,
         )
     else:
-        bisector = typing.cast(UniformBisector, setup.bisect)
+        bisector = typing.cast("UniformBisector", setup.bisect)
         bisected = bisector(
             workspace=workspace,
             relevant_oil=relevant_oil,
