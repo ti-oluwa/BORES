@@ -11,6 +11,7 @@ from bores.units import (
     build_unit_conversion_table,
     resolve_unit_conversion_table,
 )
+from bores.validation import ValidationReport, validator
 
 __all__ = ["BlackOil"]
 
@@ -78,6 +79,17 @@ class BlackOil:
 
         self.unit_system = unit_system
         """Unit system in which all region tables are expressed."""
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Validates the PVT and saturation function tables.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        self.pvt.validate(report)
+        self.satfunc.validate(report)
 
     def convert(
         self,

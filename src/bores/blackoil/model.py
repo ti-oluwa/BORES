@@ -1,5 +1,6 @@
 """Top-level black-oil simulation model: reservoir, fluid, wells, boundary conditions."""
 
+import numpy as np
 from typing_extensions import Self
 
 from bores.blackoil.fluids.model import BlackOil
@@ -12,6 +13,7 @@ from bores.units import (
     build_unit_conversion_table,
     resolve_unit_conversion_table,
 )
+from bores.validation import ValidationReport, validator
 from bores.wells.model import WellSystem
 
 __all__ = ["BlackOilModel"]
@@ -104,17 +106,54 @@ class BlackOilModel:
         self.unit_system = unit_system
         """Unit system in which every component is expressed."""
 
-        self._validated = False
-
-    def validate(self) -> None:
+    @validator
+    def validate(self, report: ValidationReport) -> None:
         """
-        Runs all necessary validation and correctness checks on the model
+        Validates the reservoir, fluid, wells and boundary conditions, then checks that they fit
+        together: one unit system, and a table for every region number the cells use.
 
-        :raise ValidationError:
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
         """
-        if self._validated:
+        self.reservoir.validate(report)
+        self.fluid.validate(report)
+        if self.wells is not None:
+            self.wells.validate(report)
+        if self.boundary_conditions is not None:
+            self.boundary_conditions.validate(report)
+
+        for name, component in (
+            ("reservoir", self.reservoir),
+            ("fluid", self.fluid),
+            ("wells", self.wells),
+            ("boundary_conditions", self.boundary_conditions),
+        ):
+            unit_system = getattr(component, "unit_system", None)
+            if unit_system is not None and unit_system != self.unit_system:
+                report.error(
+                    self,
+                    f"`{name}` is in {unit_system.value} units but the model is in "
+                    f"{self.unit_system.value} units.",
+                )
+
+        regions = self.reservoir.regions
+        if regions is None:
             return
-        ...
+
+        for name, numbers, tables in (
+            ("pvt_region", regions.pvt_region, self.fluid.pvt.regions),
+            ("saturation_region", regions.saturation_region, self.fluid.satfunc.tables),
+            ("imbibition_region", regions.imbibition_region, self.fluid.satfunc.tables),
+        ):
+            if numbers is None:
+                continue
+            missing = sorted(set(np.unique(numbers).tolist()) - set(tables) - {0})
+            if missing:
+                report.error(
+                    self,
+                    f"`regions.{name}` uses region number(s) {missing} that have no table. "
+                    f"Tables exist for {sorted(tables)}.",
+                )
 
     def convert(
         self,

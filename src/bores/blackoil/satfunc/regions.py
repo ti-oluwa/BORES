@@ -31,6 +31,7 @@ from bores.precision import get_dtype
 from bores.reservoir.regions import RegionGroups
 from bores.types import Boolean, Integer, RelPermHysteresisModel, Spacing, UnitSystem
 from bores.units import UnitConversionTable, resolve_unit_conversion_table
+from bores.validation import ValidationReport, validator
 
 logger = logging.getLogger(__name__)
 
@@ -222,6 +223,18 @@ class SatFunc:
                 "" if gas_increasing else "non-",
             )
         return water_increasing, gas_increasing
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Validates every region's saturation function tables.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        for number, tables in sorted(self.tables.items()):
+            with report.scope(f"saturation region {number}"):
+                tables.validate(report)
 
     def convert(
         self,

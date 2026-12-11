@@ -38,6 +38,7 @@ from bores.types import (
     UnitSystem,
 )
 from bores.units import UnitConversionTable, get_conversion_factors, resolve_unit_conversion_table
+from bores.validation import ValidationReport, validator
 
 logger = logging.getLogger(__name__)
 
@@ -966,7 +967,7 @@ class PVTTable(StoreSerializable):
 
         self._phase = data.phase
         self.interpolation_method: InterpolationMethod = interpolation_method
-        self.validate = validate
+        self._validate_on_build = validate
         self.warn_on_extrapolation = warn_on_extrapolation
         # Multiplier from this table's pressure unit to psi, for correlations fitted in psia
         self._pressure_to_psi = get_conversion_factors(data.unit_system, UnitSystem.FIELD)[
@@ -1268,7 +1269,7 @@ class PVTTable(StoreSerializable):
         dumped: dict[str, typing.Any] = {
             "data": self._data.dump(),
             "interpolation_method": self.interpolation_method,
-            "validate": self.validate,
+            "validate": self._validate_on_build,
             "warn_on_extrapolation": self.warn_on_extrapolation,
         }
         if self._pvt is not None:
@@ -1306,6 +1307,22 @@ class PVTTable(StoreSerializable):
     def unit_system(self) -> UnitSystem:
         """Returns unit system of the underlying table data."""
         return typing.cast(UnitSystem, self._data.unit_system)
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Checks the table's values: finite, in order, and physically sensible (positive
+        viscosities, densities and volume factors, and so on). They are also checked when the
+        table is built, unless that was switched off.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        for check in (validate_pvt_data, check_physical_consistency):
+            try:
+                check(self._data)
+            except ValidationError as exc:
+                report.error(self, str(exc))
 
     def convert(
         self,
@@ -3809,6 +3826,20 @@ class PVTTables(StoreSerializable):
             gas=self.gas._data if self.gas is not None else None,
             water=self.water._data if self.water is not None else None,
         )
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Validates the oil, gas and water tables that are present.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        for phase in ("oil", "gas", "water"):
+            table = getattr(self, phase)
+            if table is not None:
+                with report.scope(f"{phase} PVT table"):
+                    table.validate(report)
 
     def convert(
         self,

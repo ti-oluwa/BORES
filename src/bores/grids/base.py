@@ -13,6 +13,7 @@ from bores.datastructures import GridDimensions, GridOrientation, MapAxes
 from bores.deck.file import DeckFile
 from bores.errors import (
     CellNotFoundError,
+    GridError,
     InvalidFaceAreaError,
     InvalidFaceConnectivityError,
     InvalidNormalVectorError,
@@ -37,6 +38,7 @@ from bores.types import (
 )
 from bores.units import UnitConversionTable, get_conversion_factors
 from bores.utils import scale
+from bores.validation import ValidationReport, validator
 
 __all__ = ["CellStatus", "CellTopBottomFaces", "ConnectionType", "Grid", "RaggedRows"]
 
@@ -2255,6 +2257,20 @@ class Grid:
         return typing.cast(
             "NumberArray[OneDimension]", porosity * net_to_gross * self.cell_volumes
         )
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Checks that the grid's geometry is physically reasonable: active cells have volume,
+        face areas are not negative and face normals have unit length.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        try:
+            self.validate_geometry()
+        except GridError as exc:
+            report.error(self, str(exc))
 
     def validate_geometry(self) -> None:
         """

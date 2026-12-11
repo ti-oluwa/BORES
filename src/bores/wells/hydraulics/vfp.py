@@ -45,6 +45,7 @@ from bores.types import (
 )
 from bores.units import UnitConversionTable, get_conversion_factors, resolve_unit_conversion_table
 from bores.utils import scale
+from bores.validation import ValidationReport, validator
 from bores.wells.base import WellType
 from bores.wells.hydraulics.base import SurfaceSample, WellBoreModel
 from bores.wells.hydraulics.dispatch import (
@@ -601,6 +602,26 @@ class VFPTable(StoreSerializable):
             ),
         )
 
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Checks that bottom-hole pressure rises with tubing head pressure everywhere in the
+        table. A table that does not cannot be inverted to find a tubing head pressure from a
+        bottom-hole pressure.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        bhps = self._data.bhps
+        if not np.isfinite(bhps).all():
+            report.error(self, f"VFP table {self.table_number} has NaN or infinite BHP values.")
+        elif bhps.shape[1] > 1 and not (np.diff(bhps, axis=1) > 0.0).all():
+            report.warn(
+                self,
+                f"In VFP table {self.table_number}, BHP does not increase with THP "
+                "everywhere, so THP can't be found from a BHP at those points.",
+            )
+
     def convert(
         self,
         target: UnitSystem,
@@ -874,6 +895,19 @@ class VFPTables(StoreSerializable):
                 f"Available: {sorted(tables.keys())}."
             )
         return tables[table_number]
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Validates every table in the collection.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        for kind, tables in (("producer", self.producers), ("injector", self.injectors)):
+            for number, table in sorted(tables.items()):
+                with report.scope(f"{kind} VFP table {number}"):
+                    table.validate(report)
 
     def convert(
         self,

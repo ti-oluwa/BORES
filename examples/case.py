@@ -12,6 +12,7 @@ wellbore = homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=df.unit_s
 
 # One call loads a compiled model, initial reservoir state, and schedule, read from the deck.
 case = SimulationCase.from_deck(df, tubing_performance=wellbore, temperature=200.0)
+case.validate()
 
 grid = case.model.reservoir.grid
 print(f"Cells: {grid.n_cells}, Faces: {grid.n_faces}, Bounding box: {grid.bounding_box}")

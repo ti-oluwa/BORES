@@ -50,6 +50,7 @@ from bores.types import (
     UnitSystem,
 )
 from bores.units import get_conversion_factors, resolve_unit_conversion_table
+from bores.validation import ValidationReport, validator
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +119,16 @@ class PVTRegion:
                 f"Tables unit system {self.tables.unit_system} does not match "
                 f"region unit system {self.unit_system}."
             )
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Validates the region's tables.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        self.tables.validate(report)
 
     def convert(
         self,
@@ -267,6 +278,18 @@ class PVT:
             pressure_range=pressure_range,
         )
         return cls(regions=regions)
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Validates every region.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        for number, region in sorted(self.regions.items()):
+            with report.scope(f"PVT region {number}"):
+                region.validate(report)
 
     def convert(
         self,
@@ -1454,9 +1477,10 @@ def build_co2_temperature_axis(
     :returns: Strictly increasing temperatures in F.
     """
     if minimum_step is None:
-        minimum_step = c.CO2_TEMPERATURE_MINIMUM_STEP
+        minimum_step = typing.cast(Number, c.CO2_TEMPERATURE_MINIMUM_STEP)
     if step_fraction is None:
-        step_fraction = c.CO2_TEMPERATURE_STEP_FRACTION
+        step_fraction = typing.cast(Number, c.CO2_TEMPERATURE_STEP_FRACTION)
+
     dtype = np.dtype(dtype) if dtype is not None else get_dtype()
     minimum_points = max(get_min_temperature_points(interpolation_method), 2)
     factors = get_conversion_factors(unit_system, UnitSystem.FIELD)

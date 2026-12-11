@@ -27,6 +27,7 @@ from bores.types import (
     UnitSystem,
 )
 from bores.units import get_conversion_factors, resolve_unit_conversion_table
+from bores.validation import ValidationReport, validator
 from bores.wells.resolution.spec import WellControlSpec
 
 __all__ = ["RunSpec"]
@@ -106,6 +107,25 @@ class RunSpec:
                     "`phase_options.phase_appearance_tolerance` to avoid numerical issues with "
                     "phase appearance."
                 )
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Validates the run's timer, and checks that its settings agree with each other.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        if self.timer is not None:
+            self.timer.validate(report)
+            if self.timer.unit_system != self.unit_system:
+                report.error(self, "The timer and the run spec are in different unit systems.")
+        if self.discretization_method not in ("impes", "implicit"):
+            report.error(
+                self,
+                f"`discretization_method` must be 'impes' or 'implicit', "
+                f"not {self.discretization_method!r}.",
+            )
 
     def convert(
         self,

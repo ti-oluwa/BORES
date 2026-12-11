@@ -33,6 +33,7 @@ from bores.types import (
     UnitSystem,
 )
 from bores.units import UnitConversionTable, get_unit_system
+from bores.validation import ValidationReport, validator
 
 __all__ = [
     "SatFuncTables",
@@ -69,6 +70,24 @@ class SatFuncTables:
         if unit_system is None:
             unit_system = get_unit_system()
         object.__setattr__(self, "unit_system", unit_system)
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Validates the relative permeability table and the capillary pressure table, if any.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        validate = getattr(self.relative_permeability, "validate", None)
+        if validate is not None:
+            with report.scope("relative permeability"):
+                validate(report)
+
+        validate = getattr(self.capillary_pressure, "validate", None)
+        if validate is not None:
+            with report.scope("capillary pressure"):
+                validate(report)
 
     def convert(
         self,

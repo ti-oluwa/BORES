@@ -10,6 +10,7 @@ from bores.errors import ValidationError
 from bores.grids.base import Grid
 from bores.types import UnitConversionTable, UnitSystem
 from bores.units import resolve_unit_conversion_table
+from bores.validation import ValidationReport, validator
 from bores.wells.base import Wells
 from bores.wells.controls import WellControls
 from bores.wells.groups import GroupControls, WellGroups
@@ -80,6 +81,29 @@ class WellSystem:
                 f"`group_controls.unit_system` ({self.group_controls.unit_system.value}) "
                 f"!= `wells.unit_system` ({self.wells.unit_system.value})."
             )
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Checks that every VFP table a well's control asks for exists, and validates the
+        VFP tables the wells use.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        # `bores.wells.schedule` needs `WellSystem`, so it cannot be imported at module level.
+        from bores.wells.schedule import check_vfp_references
+
+        try:
+            check_vfp_references(well_system=self)
+        except ValidationError as exc:
+            report.error(self, str(exc))
+
+        tubing = self.tubing_performance
+        candidates = tubing.values() if isinstance(tubing, typing.Mapping) else (tubing,)
+        for candidate in candidates:
+            if isinstance(candidate, VFPTables):
+                candidate.validate(report)
 
     @property
     def unit_system(self) -> UnitSystem:

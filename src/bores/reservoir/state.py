@@ -32,6 +32,7 @@ from bores.types import (
 )
 from bores.units import UnitConversionTable, get_conversion_factors
 from bores.utils import scale, scale_and_offset
+from bores.validation import ValidationReport, validator
 
 if typing.TYPE_CHECKING:
     import pandas as pd  # type: ignore[import]
@@ -719,6 +720,60 @@ class ReservoirState(StoreSerializable):
         :raises TypeError: If an unknown field name is passed.
         """
         return attrs.evolve(self, **kwargs)
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Checks the state's values: finite, with positive pressure and temperature, and phase
+        saturations that lie in [0, 1] and add up to 1 in every cell.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        n_cells = self.pressure.shape[0]
+        arrays = {
+            "pressure": self.pressure,
+            "temperature": self.temperature,
+            "oil_saturation": self.oil_saturation,
+            "water_saturation": self.water_saturation,
+            "gas_saturation": self.gas_saturation,
+            "solution_gor": self.solution_gor,
+            "oil_bubble_point_pressure": self.oil_bubble_point_pressure,
+        }
+        usable = True
+        for name, values in arrays.items():
+            if values.shape != (n_cells,):
+                report.error(self, f"`{name}` has shape {values.shape}; expected ({n_cells},).")
+                usable = False
+            elif not np.isfinite(values).all():
+                report.error(self, f"`{name}` contains NaN or infinite values.")
+                usable = False
+        if not usable:
+            return
+
+        report.require(bool((self.pressure > 0.0).all()), self, "`pressure` must be positive.")
+        report.require(
+            bool((self.temperature > 0.0).all()), self, "`temperature` must be positive."
+        )
+        saturations = (self.oil_saturation, self.water_saturation, self.gas_saturation)
+        for name, values in zip(("oil", "water", "gas"), saturations, strict=True):
+            report.require(
+                bool(((values >= -1e-9) & (values <= 1.0 + 1e-9)).all()),
+                self,
+                f"`{name}_saturation` must lie in [0, 1] in every cell.",
+            )
+        total_error = np.abs(sum(saturations) - 1.0)
+        if (total_error > 1e-3).any():
+            report.error(
+                self,
+                f"Saturations do not add up to 1 in {int((total_error > 1e-3).sum())} cell(s) "
+                f"(worst off by {float(total_error.max()):.2e}).",
+            )
+        elif (total_error > 1e-6).any():
+            report.warn(
+                self,
+                f"Saturations are off from 1 by up to {float(total_error.max()):.2e} in some cells.",
+            )
 
     def convert(
         self,

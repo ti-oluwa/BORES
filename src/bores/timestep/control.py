@@ -20,6 +20,7 @@ from bores.timestep.targets import (
 from bores.types import Boolean, Number, UnitConversionTable, UnitSystem
 from bores.units import get_conversion_factors
 from bores.utils import scale
+from bores.validation import ValidationReport, validator
 
 __all__ = ["RETUNABLE_SETTINGS", "Time", "Timer", "TimerState"]
 
@@ -438,51 +439,50 @@ class Timer:
             and self.initial_step_size == self.minimum_step_size
         )
 
-    def validate(self) -> None:
+    @validator
+    def validate(self, report: ValidationReport) -> None:
         """
         Checks that the configuration is usable.
 
+        :param report: Report to add findings to. If not given, raises on any error.
         :raises ValidationError: If any setting is out of range or inconsistent with another.
         """
-        problems: list[str] = []
         if not self.simulation_time > 0:
-            problems.append("`simulation_time` must be positive")
+            report.error(self, "`simulation_time` must be positive")
         if not 0 < self.minimum_step_size <= self.initial_step_size <= self.maximum_step_size:
-            problems.append(
+            report.error(
+                self,
                 "step sizes must satisfy `0 < minimum_step_size <= initial_step_size <= "
-                "maximum_step_size`"
+                "maximum_step_size`",
             )
         if not 0 < self.backoff_factor < 1:
-            problems.append("`backoff_factor` must be between 0 and 1, exclusive")
+            report.error(self, "`backoff_factor` must be between 0 and 1, exclusive")
         if not 0 < self.aggressive_backoff_factor <= self.backoff_factor:
-            problems.append(
-                "`aggressive_backoff_factor` must be positive and no larger than `backoff_factor`"
+            report.error(
+                self,
+                "`aggressive_backoff_factor` must be positive and no larger than `backoff_factor`",
             )
         if not 0 < self.step_size_smoothing <= 1:
-            problems.append("`step_size_smoothing` must be above 0 and at most 1")
+            report.error(self, "`step_size_smoothing` must be above 0 and at most 1")
         if not self.maximum_growth_per_step > 1:
-            problems.append("`maximum_growth_per_step` must be above 1")
+            report.error(self, "`maximum_growth_per_step` must be above 1")
         if self.ramp_up_factor is not None and not self.ramp_up_factor > 1:
-            problems.append("`ramp_up_factor` must be above 1 when given")
+            report.error(self, "`ramp_up_factor` must be above 1 when given")
         if not self.maximum_cfl > 0:
-            problems.append("`maximum_cfl` must be positive")
+            report.error(self, "`maximum_cfl` must be positive")
         if not 0 < self.cfl_safety_margin <= 1:
-            problems.append("`cfl_safety_margin` must be above 0 and at most 1")
+            report.error(self, "`cfl_safety_margin` must be above 0 and at most 1")
         if not 0 < self.target_utilization < 0.9:
-            problems.append("`target_utilization` must be above 0 and below 0.9")
+            report.error(self, "`target_utilization` must be above 0 and below 0.9")
         if self.target_stretch < 0:
-            problems.append("`target_stretch` cannot be negative")
+            report.error(self, "`target_stretch` cannot be negative")
         if self.maximum_rejections < 1:
-            problems.append("`maximum_rejections` must be at least 1")
+            report.error(self, "`maximum_rejections` must be at least 1")
         if self.growth_cooldown_steps < 0:
-            problems.append("`growth_cooldown_steps` cannot be negative")
+            report.error(self, "`growth_cooldown_steps` cannot be negative")
         if self.metrics_history_size < 1 or self.failure_memory_window < 1:
-            problems.append(
-                "`metrics_history_size` and `failure_memory_window` must be at least 1"
-            )
-        if problems:
-            raise ValidationError(
-                f"Invalid `{type(self).__name__}` configuration: " + "; ".join(problems) + "."
+            report.error(
+                self, "`metrics_history_size` and `failure_memory_window` must be at least 1"
             )
 
     @property

@@ -56,6 +56,7 @@ from bores.types import (
     Spacing,
     UnitSystem,
 )
+from bores.validation import ValidationReport, validator
 from bores.wells.deck import (
     deck_defines_wells,
     find_well_keyword_problem,
@@ -141,6 +142,29 @@ class SimulationCase:
             raise CaseValidationError(
                 "Simulation case's timer and runspec must share the same unit system."
             )
+
+    @validator(error_type=CaseValidationError)
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Validates everything the case runs on: the model, the run spec, the schedule and the
+        initial state, and checks that they fit together. Call it once before the run starts.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises CaseValidationError: If no report is given and any error is found.
+        """
+        self.model.validate(report)
+        self.runspec.validate(report)
+        self.schedule.validate(report)
+        self.initial_state.validate(report)
+
+        n_cells = self.model.reservoir.n_cells
+        if self.initial_state.pressure.shape == (n_cells,):
+            return
+        report.error(
+            self,
+            f"The initial state has {self.initial_state.pressure.shape[0]} cell(s) but the "
+            f"reservoir has {n_cells}.",
+        )
 
     def sync_timer(self) -> Boolean:
         """

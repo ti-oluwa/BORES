@@ -12,6 +12,7 @@ from bores.errors import ActionError, EventError, StopSimulation, ValidationErro
 from bores.serde.base import Serializable
 from bores.timestep.targets import PeriodicTarget, SupportsTimeTargets, TimeTargets
 from bores.types import Boolean, Number, UnitSystem
+from bores.validation import ValidationReport, validator
 
 __all__ = [
     "PASSTHROUGH_EXCEPTIONS",
@@ -236,6 +237,15 @@ class Schedule(typing.Generic[ModelT]):
                 f"Items that limit how often they fire must have distinct names, but {repeated} "
                 "each appear more than once. Give each its own `name`."
             )
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Checks the schedule. Every check it needs currently runs when it is built.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
 
     def apply(self, model: ModelT, context: ScheduleContext) -> ModelT:
         """

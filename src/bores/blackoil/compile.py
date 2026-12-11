@@ -13,6 +13,7 @@ from bores.reservoir.boundary.compile import (
 )
 from bores.reservoir.model import Reservoir
 from bores.types import GridIntersectionMethod, Number, Orientation, UnitSystem
+from bores.validation import ValidationReport, validator
 from bores.wells.compile import CompiledWellSystem, compile_well_system
 
 __all__ = ["CompiledBlackOilModel", "compile_model"]
@@ -35,6 +36,23 @@ class CompiledBlackOilModel(typing.NamedTuple):
 
     unit_system: UnitSystem
     """The model's unit system."""
+
+    def validate(self, report: ValidationReport | None = None) -> ValidationReport:
+        """
+        Validates the reservoir and fluid. The compiled wells and boundary conditions were
+        checked when the model was compiled.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :returns: The report.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        return _validate_compiled(self, report)
+
+
+@validator
+def _validate_compiled(model: CompiledBlackOilModel, report: ValidationReport) -> None:
+    model.reservoir.validate(report)
+    model.fluid.validate(report)
 
 
 def compile_model(

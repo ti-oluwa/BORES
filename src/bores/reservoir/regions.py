@@ -15,6 +15,7 @@ from bores.types import (
     Integer,
     OneDimension,
 )
+from bores.validation import ValidationReport, validator
 
 __all__ = ["RegionGroups", "Regions", "group_cells_by_region"]
 
@@ -235,6 +236,23 @@ class Regions:
     Controls which cells contribute to ROIP/RGIP/RWIP output groups.
     Read from FIPNUM.
     """
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Checks that every region number is valid. Region numbers start at 1, except the
+        imbibition region, where 0 means imbibition regions are not in use.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        for field in attrs.fields(type(self)):
+            values = getattr(self, field.name)
+            if values is None or values.size == 0:
+                continue
+            lowest = 0 if field.name == "imbibition_region" else 1
+            if values.min() < lowest:
+                report.error(self, f"`{field.name}` has region numbers below {lowest}.")
 
     @classmethod
     def from_deck(

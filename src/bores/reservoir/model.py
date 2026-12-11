@@ -20,6 +20,7 @@ from bores.units import (
     build_unit_conversion_table,
     resolve_unit_conversion_table,
 )
+from bores.validation import ValidationReport, validator
 
 __all__ = ["Reservoir"]
 
@@ -313,6 +314,29 @@ class Reservoir:
         `transmissibilities` triggers a fresh computation.
         """
         self._transmissibilities = None
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Validates the grid, rock and regions, and checks that the cells can hold fluid.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        self.grid.validate(report)
+        self.rock.validate(report)
+        if self.regions is not None:
+            self.regions.validate(report)
+
+        pore_volumes = self.pore_volumes
+        if not np.isfinite(pore_volumes).all():
+            report.error(self, "Some cells have a pore volume that is NaN or infinite.")
+        elif not (pore_volumes > 0.0).any():
+            report.error(self, "No cell has any pore volume, so there is nothing to simulate.")
+        else:
+            empty = int((pore_volumes <= 0.0).sum())
+            if empty:
+                report.warn(self, f"{empty} of {self.n_cells} cell(s) have no pore volume.")
 
     def convert(
         self,

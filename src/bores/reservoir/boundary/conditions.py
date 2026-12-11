@@ -18,6 +18,7 @@ from bores.types import (
     UnitSystem,
 )
 from bores.units import resolve_unit_conversion_table
+from bores.validation import ValidationReport, validator
 
 logger = logging.getLogger(__name__)
 
@@ -263,6 +264,15 @@ class BoundaryConditions:
             object.__setattr__(self, "regions", converted)
 
         object.__setattr__(self, "_regions_map", {region.name: region for region in self.regions})
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Checks the boundary conditions. Every check they need currently runs when they are built.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
 
     def convert(
         self,

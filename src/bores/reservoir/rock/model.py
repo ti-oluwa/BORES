@@ -13,6 +13,7 @@ from bores.grids.base import Grid
 from bores.precision import get_dtype
 from bores.reservoir.regions import load_region_array
 from bores.units import UnitConversionTable, get_conversion_factors, resolve_unit_conversion_table
+from bores.validation import ValidationReport, validator
 
 if typing.TYPE_CHECKING:
     from bores.blackoil.satfunc.regions import SatFunc
@@ -489,6 +490,85 @@ class Rock:
                 rock_region=rock_region,
             ).astype(dtype, copy=False),
         )
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Checks the rock properties for values a simulation cannot use, and for values that are
+        allowed but unusual.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        permeability = self.absolute_permeability
+        for name, values in (
+            ("porosity", self.porosity),
+            ("net_to_gross", self.net_to_gross),
+            ("absolute_permeability.x", permeability.x),
+            ("absolute_permeability.y", permeability.y),
+            ("absolute_permeability.z", permeability.z),
+            ("connate_water_saturation", self.connate_water_saturation),
+            ("irreducible_water_saturation", self.irreducible_water_saturation),
+            ("residual_oil_saturation_water", self.residual_oil_saturation_water),
+            ("residual_oil_saturation_gas", self.residual_oil_saturation_gas),
+            ("residual_gas_saturation", self.residual_gas_saturation),
+        ):
+            if values.size and not np.isfinite(values).all():
+                report.error(self, f"`{name}` contains NaN or infinite values.")
+
+        porosity, net_to_gross = self.porosity, self.net_to_gross
+        if report.require(
+            bool(((porosity >= 0.0) & (porosity <= 1.0) | ~np.isfinite(porosity)).all()),
+            self,
+            "`porosity` must lie in [0, 1] in every cell.",
+        ):
+            if (porosity > 0.6).any():
+                report.warn(
+                    self, f"{int((porosity > 0.6).sum())} cell(s) have porosity above 0.6."
+                )
+        report.require(
+            bool(
+                ((net_to_gross >= 0.0) & (net_to_gross <= 1.0) | ~np.isfinite(net_to_gross)).all()
+            ),
+            self,
+            "`net_to_gross` must lie in [0, 1] in every cell.",
+        )
+        for axis, values in (("x", permeability.x), ("y", permeability.y), ("z", permeability.z)):
+            if values.size == 0:
+                continue
+            if (values < 0.0).any():
+                report.error(self, f"`absolute_permeability.{axis}` has negative values.")
+            elif (values <= 0.0).any():
+                report.warn(
+                    self,
+                    f"{int((values <= 0.0).sum())} cell(s) have zero `{axis}` permeability, "
+                    "so no flow crosses them in that direction.",
+                )
+
+        for name, values in (
+            ("connate_water_saturation", self.connate_water_saturation),
+            ("irreducible_water_saturation", self.irreducible_water_saturation),
+            ("residual_oil_saturation_water", self.residual_oil_saturation_water),
+            ("residual_oil_saturation_gas", self.residual_oil_saturation_gas),
+            ("residual_gas_saturation", self.residual_gas_saturation),
+        ):
+            report.require(
+                bool(((values >= 0.0) & (values <= 1.0) | ~np.isfinite(values)).all()),
+                self,
+                f"`{name}` must lie in [0, 1] in every cell.",
+            )
+        if (self.irreducible_water_saturation < self.connate_water_saturation).any():
+            report.warn(
+                self,
+                "`irreducible_water_saturation` is below `connate_water_saturation` in some cells.",
+            )
+        immobile = self.connate_water_saturation + self.residual_oil_saturation_water
+        if (immobile >= 1.0).any():
+            report.warn(
+                self,
+                f"In {int((immobile >= 1.0).sum())} cell(s) the connate water and residual oil "
+                "saturations leave no room for mobile oil.",
+            )
 
     def convert(
         self,
