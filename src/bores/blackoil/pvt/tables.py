@@ -16,6 +16,12 @@ from typing_extensions import Self
 
 from bores.blackoil.pvt.data import PVTData, PVTDataSet, get_stb_to_volume_factor
 from bores.blackoil.pvt.live_oil import invert_interpolators
+from bores.blackoil.pvt.pchip import (
+    build_pchip_2d_derivative_interpolator,
+    build_pchip_2d_interpolator,
+    build_pchip_3d_derivative_interpolator,
+    build_pchip_3d_interpolator,
+)
 from bores.blackoil.pvt.static import StaticPVT
 from bores.constants import c
 from bores.deck.file import DeckFile
@@ -45,119 +51,6 @@ logger = logging.getLogger(__name__)
 __all__ = ["PVTTable", "PVTTables"]
 
 INTERPOLATION_DEGREES: dict[str, int] = {"linear": 1, "cubic": 3}
-
-
-def build_pchip_2d_interpolator(
-    pressures: NumberArray[NDimension],
-    temperatures: NumberArray[NDimension],
-    table: NumberArray[NDimension],
-    dtype: npt.DTypeLike,
-    *,
-    derivative: bool = False,
-) -> typing.Callable[[NumberArray[NDimension], NumberArray[NDimension]], NumberArray[NDimension]]:
-    """
-    Builds a two-stage PCHIP 2-D interpolator for a property table.
-
-    Fits independent PCHIP interpolants along the pressure axis at each
-    temperature knot (one vectorised fit for all of them), then re-interpolates
-    along temperature for each query point. Preserves monotonicity along each axis
-    independently.
-
-    The returned callable has the same interface as
-    `RectBivariateSpline.ev`: `(pressure_points, temperature_points) -> values`, and
-    returns an array with the shape of its inputs.
-
-    :param pressures: 1-D array of pressure knots, strictly increasing.
-    :param temperatures: 1-D array of temperature knots, strictly increasing.
-    :param table: 2-D array of shape `(n_p, n_t)` containing property values.
-    :param dtype: dtype of the returned values.
-    :param derivative: If `True`, interpolate `∂table/∂P` (the analytical derivative of
-        the pressure PCHIP at each temperature knot) instead of the table values.
-    :returns: Callable with signature `(p, t) -> values`.
-    """
-    temperature_knots = np.asarray(temperatures, dtype=np.float64)
-    pressure_spline = PchipInterpolator(
-        np.asarray(pressures, dtype=np.float64),
-        np.asarray(table, dtype=np.float64),
-        axis=0,
-        extrapolate=True,
-    )
-    if derivative:
-        pressure_spline = pressure_spline.derivative(1)
-
-    def interpolator(
-        p: NumberArray[NDimension], t: NumberArray[NDimension]
-    ) -> NumberArray[NDimension]:
-        shape = np.shape(p)
-        p_flat = np.asarray(p, dtype=np.float64).ravel()
-        t_flat = np.asarray(t, dtype=np.float64).ravel()
-        result = np.empty(p_flat.size, dtype=dtype)
-        for start in range(0, p_flat.size, PCHIP_CHUNK_SIZE):
-            chunk = slice(start, start + PCHIP_CHUNK_SIZE)
-            over_pressure = pressure_spline(p_flat[chunk])
-            result[chunk] = evaluate_pchip_columns(
-                temperature_knots, over_pressure.T, t_flat[chunk]
-            )
-        return typing.cast("NumberArray[NDimension]", result.reshape(shape))
-
-    return interpolator
-
-
-PCHIP_CHUNK_SIZE = 65_536
-"""Query points per vectorised PCHIP evaluation. Bounds the peak memory of large lookups."""
-
-
-def evaluate_pchip_columns(
-    knots: npt.NDArray[np.floating],
-    columns: npt.NDArray[np.floating],
-    query: npt.NDArray[np.floating],
-) -> npt.NDArray[np.float64]:
-    """
-    Evaluates one PCHIP per column of `columns`, each at its own query point.
-
-    A single `PchipInterpolator` is fitted to all columns at once (`axis=0`), and every
-    column's cubic piece is then evaluated at its own `query` value straight from the
-    piecewise-polynomial coefficients. This returns exactly what
-    `PchipInterpolator(knots, columns[:, i], extrapolate=True)(query[i])` would for every
-    `i` (including end-piece extrapolation), without building one interpolator per query
-    point.
-
-    :param knots: 1-D array of knots shared by every column, strictly increasing.
-    :param columns: 2-D array of shape `(len(knots), n)`. Column `i` holds the data of
-        interpolant `i`.
-    :param query: 1-D array of length `n`. Interpolant `i` is evaluated at `query[i]`.
-    :returns: 1-D float64 array of length `n`.
-    """
-    spline = PchipInterpolator(knots, columns, axis=0, extrapolate=True)
-    interval = np.clip(np.searchsorted(knots, query, side="right") - 1, 0, len(knots) - 2)
-    offset = query - knots[interval]
-    column_index = np.arange(columns.shape[1])
-    # `spline.c[k, i, j]` multiplies `(x - knots[i])**(3 - k)` for column `j` (Horner form)
-    result = np.zeros(columns.shape[1], dtype=np.float64)
-    for coefficient in spline.c:
-        result = result * offset + coefficient[interval, column_index]
-    return result
-
-
-def build_pchip_2d_derivative_interpolator(
-    pressures: NumberArray[NDimension],
-    temperatures: NumberArray[NDimension],
-    table: NumberArray[NDimension],
-    dtype: npt.DTypeLike,
-) -> typing.Callable[[NumberArray[NDimension], NumberArray[NDimension]], NumberArray[NDimension]]:
-    """
-    Builds a two-stage PCHIP interpolator for `∂table/∂P`.
-
-    For each temperature column, builds a PCHIP and takes its analytical
-    first derivative (via `PchipInterpolator.derivative`), then
-    re-interpolates along temperature exactly as the primal interpolator does.
-
-    :param pressures: 1-D array of pressure knots, strictly increasing.
-    :param temperatures: 1-D array of temperature knots, strictly increasing.
-    :param table: 2-D array of shape `(n_p, n_t)`.
-    :returns: Callable `(p, t) -> ∂table/∂P`.
-    """
-    return build_pchip_2d_interpolator(pressures, temperatures, table, dtype, derivative=True)
 
 
 def build_bilinear_2d_derivative_interpolator(
@@ -209,101 +102,6 @@ def build_bilinear_2d_derivative_interpolator(
             mask = cell_idx == idx
             result[mask] = cell_interps[idx](t[mask])
         return result
-
-    return interpolator
-
-
-def build_pchip_3d_derivative_interpolator(
-    pressures: NumberArray[NDimension],
-    temperatures: NumberArray[NDimension],
-    salinities: NumberArray[NDimension],
-    table: NumberArray[NDimension],
-    dtype: npt.DTypeLike,
-) -> typing.Callable[[NumberArray[NDimension]], NumberArray[OneDimension]]:
-    """
-    Builds a three-stage PCHIP interpolator for `∂table/∂P` over
-    `(pressure, temperature, salinity)`.
-
-    At every `(temperature, salinity)` grid node, builds a PCHIP along
-    pressure and takes its analytical first derivative, exactly as
-    `build_pchip_2d_derivative_interpolator` does per temperature column.
-    The resulting derivative surface is then re-interpolated over salinity
-    and temperature for each query point, same two-stage blend as the 2-D
-    case with one extra axis.
-
-    :param pressures: 1-D array of pressure knots, strictly increasing.
-    :param temperatures: 1-D array of temperature knots, strictly increasing.
-    :param salinities: 1-D array of salinity knots, strictly increasing.
-    :param table: 3-D array of shape `(n_p, n_t, n_s)`.
-    :returns: Callable `(points) -> ∂table/∂P`, where `points` is an
-        `(n, 3)` array with columns `(pressure, temperature, salinity)`.
-    """
-    return build_pchip_3d_interpolator(
-        pressures, temperatures, salinities, table, dtype, derivative=True
-    )
-
-
-def build_pchip_3d_interpolator(
-    pressures: NumberArray[NDimension],
-    temperatures: NumberArray[NDimension],
-    salinities: NumberArray[NDimension],
-    table: NumberArray[NDimension],
-    dtype: npt.DTypeLike,
-    *,
-    derivative: bool = False,
-) -> typing.Callable[[NumberArray[NDimension]], NumberArray[OneDimension]]:
-    """
-    Builds a three-stage PCHIP interpolator over `(pressure, temperature, salinity)`.
-
-    At every `(temperature, salinity)` grid node a PCHIP along pressure is fitted (one
-    vectorised fit for all nodes) and evaluated at each query point's own pressure. The
-    values are then re-interpolated over salinity and finally over temperature, each
-    with PCHIP, so monotonicity is preserved along every axis. Because the pressure
-    PCHIPs are the ones `derivative=True` differentiates, the value and derivative
-    surfaces are consistent with each other.
-
-    :param pressures: 1-D array of pressure knots, strictly increasing.
-    :param temperatures: 1-D array of temperature knots, strictly increasing.
-    :param salinities: 1-D array of salinity knots, strictly increasing (at least two).
-    :param table: 3-D array of shape `(n_p, n_t, n_s)`.
-    :param dtype: dtype of the returned values.
-    :param derivative: If `True`, interpolate `∂table/∂P` instead of the table values.
-    :returns: Callable `(points) -> values`, where `points` is an `(n, 3)` array with
-        columns `(pressure, temperature, salinity)`.
-    """
-    temperature_knots = np.asarray(temperatures, dtype=np.float64)
-    salinity_knots = np.asarray(salinities, dtype=np.float64)
-    n_p = len(pressures)
-    n_t = len(temperature_knots)
-    n_s = len(salinity_knots)
-    pressure_spline = PchipInterpolator(
-        np.asarray(pressures, dtype=np.float64),
-        np.asarray(table, dtype=np.float64).reshape(n_p, n_t * n_s),
-        axis=0,
-        extrapolate=True,
-    )
-    if derivative:
-        pressure_spline = pressure_spline.derivative(1)
-
-    def interpolator(points: NumberArray[NDimension]) -> NumberArray[OneDimension]:
-        points = np.atleast_2d(np.asarray(points, dtype=np.float64))  # type: ignore
-        result = np.empty(len(points), dtype=dtype)
-        for start in range(0, len(points), PCHIP_CHUNK_SIZE):
-            chunk = points[start : start + PCHIP_CHUNK_SIZE]
-            n = len(chunk)
-            # Pressure stage at every (temperature, salinity) node, then salinity, then temperature
-            values = pressure_spline(chunk[:, 0]).reshape(n, n_t, n_s)
-            over_salinity = evaluate_pchip_columns(
-                salinity_knots,
-                values.reshape(n * n_t, n_s).T,
-                np.repeat(chunk[:, 2], n_t),  # type: ignore
-            ).reshape(n, n_t)
-            result[start : start + n] = evaluate_pchip_columns(
-                temperature_knots,
-                over_salinity.T,
-                chunk[:, 1],  # type: ignore
-            )
-        return typing.cast("NumberArray[OneDimension]", result)
 
     return interpolator
 

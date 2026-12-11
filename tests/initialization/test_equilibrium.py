@@ -162,6 +162,7 @@ class TestBrooksCoreyDtype:
 
         def full(value):
             return np.full(7, value, dtype=dtype)
+
         result = table.evaluate(
             sw, 1 - sw, np.zeros(7, dtype=dtype),
             irreducible_water_saturation=full(0.2), residual_oil_saturation_water=full(0.1),

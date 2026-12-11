@@ -6,7 +6,6 @@ saturation pressure.
 
 import warnings
 
-import attrs
 import numpy as np
 import pytest
 
@@ -16,8 +15,10 @@ from bores.precision import with_precision
 from . import synthetic_tables as synthetic
 
 TEMPERATURE = 200.0
-RELATIVE_STEP = 1e-4
+RELATIVE_STEP = 1e-5
 TOLERANCE = 1e-6
+TEMPERATURES = [200.0, 173.0]
+"""A temperature node of the synthetic tables and one between nodes."""
 
 
 @pytest.fixture(autouse=True)
@@ -54,58 +55,49 @@ def resample(table: PVTTable, method: str) -> PVTTable:
 @pytest.mark.parametrize("method", ["linear", "cubic"])
 @pytest.mark.parametrize("with_undersaturated_tables", [False, True])
 @pytest.mark.parametrize("solution_gor", [200.0, 300.0])
+@pytest.mark.parametrize("temperature", TEMPERATURES)
 def test_oil_pressure_derivatives_match_finite_differences(
-    request, five_temperatures, method, with_undersaturated_tables, solution_gor
+    five_temperatures, method, with_undersaturated_tables, solution_gor, temperature
 ):
-    if method == "cubic" and with_undersaturated_tables:
-        request.applymarker(
-            pytest.mark.xfail(
-                reason=(
-                    "Known gap: cubic interpolation over Rs of a table with kinks along Rs gives a "
-                    "∂/∂P that differs from the derivative of the value surface. See "
-                    "`test_cubic_state_axis_derivative_is_exact_on_smooth_tables`."
-                ),
-                strict=False,
-            )
-        )
     oil = resample(synthetic.build_oil_table(with_undersaturated_tables), method)
     bubble_point = float(
-        oil.bubble_point_pressure(temperature=TEMPERATURE, solution_gor=solution_gor)
+        oil.bubble_point_pressure(temperature=temperature, solution_gor=solution_gor)
     )
     state = {"solution_gor": solution_gor, "bubble_point_pressure": bubble_point}
     saturated = np.linspace(0.4 * bubble_point, 0.95 * bubble_point, 6)
     undersaturated = np.linspace(1.05 * bubble_point, 1.3 * bubble_point, 6)
     for pressures in (saturated, undersaturated):
         assert_derivative_matches(
-            lambda p: oil.db_dp(p, TEMPERATURE, **state),
-            lambda p: oil.formation_volume_factor(p, TEMPERATURE, **state),
+            lambda p: oil.db_dp(p, temperature, **state),
+            lambda p: oil.formation_volume_factor(p, temperature, **state),
             pressures,
         )
         assert_derivative_matches(
-            lambda p: oil.dμ_dp(p, TEMPERATURE, **state),
-            lambda p: oil.viscosity(p, TEMPERATURE, **state),
+            lambda p: oil.dμ_dp(p, temperature, **state),
+            lambda p: oil.viscosity(p, temperature, **state),
             pressures,
         )
         assert_derivative_matches(
-            lambda p: oil.dρ_dp(p, TEMPERATURE, **state),
-            lambda p: oil.density(p, TEMPERATURE, **state),
+            lambda p: oil.dρ_dp(p, temperature, **state),
+            lambda p: oil.density(p, temperature, **state),
             pressures,
         )
     assert_derivative_matches(
-        lambda p: oil.drs_dp(p, TEMPERATURE, **state),
-        lambda p: oil.solution_gas_to_oil_ratio(p, TEMPERATURE, **state),
+        lambda p: oil.drs_dp(p, temperature, **state),
+        lambda p: oil.solution_gas_to_oil_ratio(p, temperature, **state),
         saturated,
     )
 
 
 @pytest.mark.parametrize("method", ["linear", "cubic"])
 @pytest.mark.parametrize("vaporized_oil_ratio", [2e-5, 6e-5])
+@pytest.mark.parametrize("temperature", TEMPERATURES)
 def test_gas_pressure_derivatives_match_finite_differences(
-    five_temperatures, method, vaporized_oil_ratio
+    five_temperatures, method, vaporized_oil_ratio, temperature
 ):
     gas = resample(synthetic.build_gas_table(), method)
     dew_point = float(
-        gas.dew_point_pressure(temperature=TEMPERATURE, vaporized_oil_ratio=vaporized_oil_ratio)
+        gas.dew_point_pressure(temperature=temperature, vaporized_oil_ratio=vaporized_oil_ratio)
     )
     state = {"vaporized_oil_ratio": vaporized_oil_ratio, "bubble_point_pressure": dew_point}
     for pressures in (
@@ -113,52 +105,17 @@ def test_gas_pressure_derivatives_match_finite_differences(
         np.linspace(1.05 * dew_point, 1.5 * dew_point, 6),
     ):
         assert_derivative_matches(
-            lambda p: gas.db_dp(p, TEMPERATURE, **state),
-            lambda p: gas.formation_volume_factor(p, TEMPERATURE, **state),
+            lambda p: gas.db_dp(p, temperature, **state),
+            lambda p: gas.formation_volume_factor(p, temperature, **state),
             pressures,
         )
         assert_derivative_matches(
-            lambda p: gas.dμ_dp(p, TEMPERATURE, **state),
-            lambda p: gas.viscosity(p, TEMPERATURE, **state),
+            lambda p: gas.dμ_dp(p, temperature, **state),
+            lambda p: gas.viscosity(p, temperature, **state),
             pressures,
         )
         assert_derivative_matches(
-            lambda p: gas.dρ_dp(p, TEMPERATURE, **state),
-            lambda p: gas.density(p, TEMPERATURE, **state),
+            lambda p: gas.dρ_dp(p, temperature, **state),
+            lambda p: gas.density(p, temperature, **state),
             pressures,
-        )
-
-
-def test_cubic_state_axis_derivative_is_exact_on_smooth_tables(five_temperatures):
-    """
-    Under cubic interpolation, `∂/∂P` of a 3-D table is the per-node derivative interpolated
-    over the state axis, which equals the derivative of the value surface only where that
-    interpolation is linear in the data. On a table that is smooth along `Rs` the two agree.
-    """
-    oil = synthetic.build_oil_table(with_undersaturated_tables=True)
-    data = oil._data
-    pressure, temperature, solution_gor = np.meshgrid(
-        synthetic.PRESSURES, synthetic.TEMPERATURES, synthetic.RS_AXIS, indexing="ij"
-    )
-    smooth = (
-        1.1
-        * np.exp(-1.5e-5 * pressure)
-        * (1 + 4e-4 * solution_gor)
-        * (1 + 1e-4 * (temperature - 150.0))
-    )
-    table = PVTTable(
-        attrs.evolve(data, undersaturated_formation_volume_factor_table=smooth),
-        interpolation_method="cubic",
-        pvt=oil._pvt,
-        validate=False,
-    )
-    for solution_gor_value in (150.0, 250.0, 300.0):
-        bubble_point = float(
-            table.bubble_point_pressure(temperature=TEMPERATURE, solution_gor=solution_gor_value)
-        )
-        state = {"solution_gor": solution_gor_value, "bubble_point_pressure": bubble_point}
-        assert_derivative_matches(
-            lambda p, state=state: table.db_dp(p, TEMPERATURE, **state),
-            lambda p, state=state: table.formation_volume_factor(p, TEMPERATURE, **state),
-            np.linspace(1.05 * bubble_point, 1.3 * bubble_point, 6),
         )
