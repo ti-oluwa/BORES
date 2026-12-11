@@ -10,6 +10,7 @@ from bores.blackoil.satfunc.capillary_pressure.models import (
     BrooksCoreyCapillaryPressureTable,
     Wettability,
 )
+from bores.constants import Constants, ConstantsContext, c
 from bores.deck import DeckFile
 from bores.errors import ValidationError
 from bores.initialization import (
@@ -158,7 +159,9 @@ class TestBrooksCoreyDtype:
             unit_system=UnitSystem.FIELD, wettability=wettability
         )
         sw = np.linspace(0.2, 0.9, 7).astype(dtype)
-        full = lambda value: np.full(7, value, dtype=dtype)  # noqa: E731
+
+        def full(value):
+            return np.full(7, value, dtype=dtype)
         result = table.evaluate(
             sw, 1 - sw, np.zeros(7, dtype=dtype),
             irreducible_water_saturation=full(0.2), residual_oil_saturation_water=full(0.1),
@@ -410,20 +413,24 @@ class TestIntegrateHydrostaticPressure:
     def test_warns_when_the_column_is_taller_than_any_reservoir(self):
         with pytest.warns(UserWarning, match="hydrostatic column"):
             integrate_hydrostatic_pressure(
-                self.density, 9000.0, 4800.0, 9000.0 + 2.0 * initialization.MAX_PLAUSIBLE_COLUMN_SPAN,
+                self.density, 9000.0, 4800.0, 9000.0 + 2.0 * c.MAX_PLAUSIBLE_COLUMN_SPAN,
                 self.gradient_factor, step=50.0, dtype=np.float64,
             )  # fmt: skip
 
-    def test_falls_back_to_the_step_by_step_march_when_the_solve_does_not_settle(
-        self, monkeypatch
-    ):
-        monkeypatch.setattr(initialization, "COLLOCATION_MAX_ITERATIONS", 1)
+    def test_falls_back_to_the_step_by_step_march_when_the_solve_does_not_settle(self):
         reference = initialization._rk4_march(
             self.density, 9000.0, 4800.0, 8000.0, self.gradient_factor, step=1.0, dtype=np.float64
         )
-        result = integrate_hydrostatic_pressure(
-            self.density, 9000.0, 4800.0, 8000.0, self.gradient_factor, step=1.0, dtype=np.float64
-        )
+        with ConstantsContext(Constants({"HYDROSTATIC_COLLOCATION_MAX_ITERATIONS": 1})):
+            result = integrate_hydrostatic_pressure(
+                self.density,
+                9000.0,
+                4800.0,
+                8000.0,
+                self.gradient_factor,
+                step=1.0,
+                dtype=np.float64,
+            )
         np.testing.assert_array_equal(result[1], reference[1])
 
 

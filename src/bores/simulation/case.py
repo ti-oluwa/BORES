@@ -13,6 +13,7 @@ from bores.blackoil.model import BlackOilModel
 from bores.blackoil.pvt.regions import OIL_PVT_KEYWORDS, PVT, pvt_requirements
 from bores.blackoil.satfunc.regions import SATFUNC_KEYWORDS, SatFunc
 from bores.blackoil.satfunc.relperm.tables import MinimumRelPerm
+from bores.constants import c
 from bores.deck.dimensions import warn_deck_dimensions
 from bores.deck.file import DeckFile
 from bores.deck.keywords.runspec import START
@@ -23,7 +24,6 @@ from bores.grids.base import CellStatus, Grid
 from bores.grids.factories.corner_point import InvertedCellPolicy
 from bores.grids.io.grdecl import grid_geometry_requirements
 from bores.initialization import (
-    N_SATURATION_SAMPLES,
     compute_water_phase_pressure,
     initial_state_needs_equilibration,
     initialize_reservoir_state,
@@ -50,6 +50,7 @@ from bores.types import (
     Boolean,
     CellArray,
     GridIntersectionMethod,
+    Integer,
     InterpolationMethod,
     Number,
     Phases,
@@ -277,7 +278,7 @@ class SimulationCase:
         include_capillary_pressure: Boolean = True,
         allow_two_phase_satfunc: Boolean = False,
         hysteresis_enabled: Boolean | None = None,
-        saturation_samples: int = N_SATURATION_SAMPLES,
+        saturation_samples: Integer | None = None,
         interpolation_method: InterpolationMethod = "linear",
         boundary_conditions: BoundaryConditions | None = None,
         salinity: Number | CellArray | None = None,
@@ -356,6 +357,7 @@ class SimulationCase:
             Forwarded to `initialize_reservoir_state`.
         :param saturation_samples: Number of saturation samples for the initial state.
             Forwarded to `initialize_reservoir_state`.
+            Defaults to the `CAPILLARY_INVERSION_SATURATION_SAMPLES` constant.
         :param interpolation_method: Interpolation method for `Rock.from_deck` and `PVT.from_deck`.
         :param salinity: Water salinity in ppm by weight of salt, which is the same in every unit
             system. A single value applies to every cell, or give one value per cell. When omitted
@@ -376,6 +378,8 @@ class SimulationCase:
         :param dtype: Array dtype for every buffer. Defaults to `bores.precision.get_dtype()`.
         :returns: The loaded `SimulationCase`.
         """
+        if saturation_samples is None:
+            saturation_samples = c.CAPILLARY_INVERSION_SATURATION_SAMPLES
         case = load_case(
             deck_file,
             title=title,
@@ -627,7 +631,7 @@ def load_case(
     include_capillary_pressure: Boolean = True,
     allow_two_phase_satfunc: Boolean = False,
     hysteresis_enabled: Boolean | None = None,
-    saturation_samples: int = N_SATURATION_SAMPLES,
+    saturation_samples: Integer | None = None,
     interpolation_method: InterpolationMethod = "linear",
     boundary_conditions: BoundaryConditions | None = None,
     salinity: Number | CellArray | None = None,
@@ -705,6 +709,7 @@ def load_case(
         Forwarded to `initialize_reservoir_state`.
     :param saturation_samples: Number of saturation samples for the initial state.
         Forwarded to `initialize_reservoir_state`.
+        Defaults to the `CAPILLARY_INVERSION_SATURATION_SAMPLES` constant.
     :param interpolation_method: Interpolation method for `Rock.from_deck` and `PVT.from_deck`.
     :param salinity: Water salinity in ppm by weight of salt, which is the same in every unit
         system. A single value applies to every cell, or give one value per cell. When omitted it
@@ -732,6 +737,8 @@ def load_case(
         match the grid's cell count, or if any loading stage fails. For a failed stage, the
         original exception is chained as the cause.
     """
+    if saturation_samples is None:
+        saturation_samples = c.CAPILLARY_INVERSION_SATURATION_SAMPLES
     dtype = np.dtype(dtype) if dtype is not None else get_dtype()
     raw_deck_title = deck_file.get("TITLE")
     raw_deck_title = raw_deck_title.strip() if isinstance(raw_deck_title, str) else None

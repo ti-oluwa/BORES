@@ -1268,6 +1268,114 @@ DEFAULT_CONSTANTS: dict[str, typing.Any | Constant | ConstantFactory] = {
         ),
         unit="dimensionless",
     ),
+    "CO2_CRITICAL_TEMPERATURE": Constant(
+        value=304.1282,
+        description=(
+            "Critical temperature of CO2, as used by the Duan et al. (1992) equation of state."
+        ),
+        unit="K",
+    ),
+    "CO2_CRITICAL_PRESSURE": Constant(
+        value=73.773,
+        description=(
+            "Critical pressure of CO2, as used by the Duan et al. (1992) equation of state."
+        ),
+        unit="bar",
+    ),
+    "CO2_FUGACITY_MINIMUM_TEMPERATURE": Constant(
+        value=88.0,
+        description=(
+            "Lowest temperature the CO2 fugacity coefficient is computed at, just above the critical temperature."
+        ),
+        unit="F",
+    ),
+    "Z_FACTOR_MINIMUM": Constant(
+        value=0.2,
+        description=(
+            "Lower clamp on a gas compressibility factor computed by an equation of state."
+        ),
+        unit="dimensionless",
+    ),
+    "Z_FACTOR_MAXIMUM": Constant(
+        value=3.0,
+        description=(
+            "Upper clamp on a gas compressibility factor computed by an equation of state."
+        ),
+        unit="dimensionless",
+    ),
+    "Z_FACTOR_MAXIMUM_ITERATIONS": Constant(
+        value=100,
+        description=(
+            "Most iterations an equation of state makes when solving for a gas compressibility factor."
+        ),
+        unit="dimensionless",
+    ),
+    "HENRY_REFERENCE_TEMPERATURE": Constant(
+        value=298.15,
+        description=("Temperature at which Henry's law solubilities are tabulated, 25 C."),
+        unit="K",
+    ),
+    "CUBIC_CENTIMETERS_TO_CUBIC_METERS": Constant(
+        value=1e-06,
+        description=("Conversion factor from cubic centimeters to cubic meters"),
+        unit="m3/cm3",
+    ),
+    "CO2_CRITICAL_REGION_LOWER_FRACTION": Constant(
+        value=0.7,
+        description=(
+            "Start of the denser part of a CO2 storage pressure axis, as a fraction of the CO2 critical pressure."
+        ),
+        unit="fraction",
+    ),
+    "CO2_CRITICAL_REGION_UPPER_FRACTION": Constant(
+        value=1.6,
+        description=(
+            "End of the denser part of a CO2 storage pressure axis, as a fraction of the CO2 critical pressure."
+        ),
+        unit="fraction",
+    ),
+    "BRINE_COMPRESSIBILITY_PRESSURE_STEP": Constant(
+        value=1.0,
+        description=(
+            "Half-width of the pressure interval the brine compressibility of a CO2 storage model is differenced over."
+        ),
+        unit="psi",
+    ),
+    "CAPILLARY_INVERSION_SATURATION_SAMPLES": Constant(
+        value=100,
+        description=(
+            "Sample count of the saturation grid used to invert capillary pressure curves during initialization."
+        ),
+        unit="dimensionless",
+    ),
+    "CAPILLARY_INVERSION_BATCH_SIZE": Constant(
+        value=2000000,
+        description=(
+            "Largest number of capillary pressure curve samples evaluated in one pass of the initialization inversion, which bounds its memory use on large grids."
+        ),
+        unit="dimensionless",
+    ),
+    "MAX_PLAUSIBLE_COLUMN_SPAN": Constant(
+        value=100000.0,
+        description=(
+            "Tallest hydrostatic column believed to be real, in the depth units of the unit system. Taller columns warn because the cause is nearly always a corrupt cell depth."
+        ),
+        unit="length",
+    ),
+    "HYDROSTATIC_COLLOCATION_MAX_ITERATIONS": Constant(
+        value=60,
+        description=(
+            "Most passes the hydrostatic integration makes over a column before it integrates the column step by step instead."
+        ),
+        unit="dimensionless",
+    ),
+    "WATER_BUBBLE_POINT_ITERATIONS": Constant(
+        value=60,
+        description=(
+            "Bisection steps used to find the pressure at which saturated water holds a given dissolved gas content."
+        ),
+        unit="dimensionless",
+    ),
 }
 
 

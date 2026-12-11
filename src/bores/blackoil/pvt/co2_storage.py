@@ -60,21 +60,8 @@ __all__ = [
 CO2_FLUID = "CO2"
 """The CoolProp name of the gas of a CO2 storage model."""
 
-CRITICAL_REGION_LOWER_FRACTION = 0.7
-"""Start of the denser part of the pressure axis, as a fraction of the CO2 critical pressure."""
-
-CRITICAL_REGION_UPPER_FRACTION = 1.6
-"""End of the denser part of the pressure axis, as a fraction of the CO2 critical pressure."""
-
-WATER_COMPRESSIBILITY_PRESSURE_STEP = 1.0
-
 CO2_MOLAR_MASS = 44.0095e-3
 """Molar mass of CO2 in kg/mol."""
-
-CUBIC_CENTIMETERS_TO_CUBIC_METERS = 1.0e-6
-
-POUND_PER_CUBIC_FOOT_TO_KILOGRAM_PER_CUBIC_METER = 16.01846337396014
-"""Half-width in psi of the pressure interval the brine compressibility is differenced over."""
 
 
 def build_co2_pressure_axis(
@@ -108,8 +95,8 @@ def build_co2_pressure_axis(
         )
 
     critical_pressure = PropsSI("PCRIT", CO2_FLUID) / c.PSI_TO_PASCAL
-    critical_lowest = max(lowest, CRITICAL_REGION_LOWER_FRACTION * critical_pressure)
-    critical_highest = min(highest, CRITICAL_REGION_UPPER_FRACTION * critical_pressure)
+    critical_lowest = max(lowest, c.CO2_CRITICAL_REGION_LOWER_FRACTION * critical_pressure)
+    critical_highest = min(highest, c.CO2_CRITICAL_REGION_UPPER_FRACTION * critical_pressure)
     axes = [np.linspace(lowest, highest, n_base_points)]
     if critical_lowest < critical_highest:
         axes.append(np.linspace(critical_lowest, critical_highest, n_critical_points))
@@ -169,9 +156,9 @@ def compute_co2_dissolved_volume(
     celsius = (np.asarray(temperatures, dtype=np.float64) - 32.0) * 5.0 / 9.0
     apparent_molar_volume = (
         37.51 + celsius * (-9.585e-2 + celsius * (8.74e-4 - celsius * 5.044e-7))
-    ) * CUBIC_CENTIMETERS_TO_CUBIC_METERS
+    ) * c.CUBIC_CENTIMETERS_TO_CUBIC_METERS
     moles_per_standard_volume = (
-        co2_standard_density * POUND_PER_CUBIC_FOOT_TO_KILOGRAM_PER_CUBIC_METER / CO2_MOLAR_MASS
+        co2_standard_density * c.POUNDS_PER_CUBIC_FEET_TO_KILOGRAM_PER_CUBIC_METER / CO2_MOLAR_MASS
     )
     return moles_per_standard_volume * apparent_molar_volume  # type: ignore[return-value]
 
@@ -251,7 +238,7 @@ def build_co2_storage_tables(
         np.asarray(compute_water_viscosity_batzle(temperature_grid, salinity_grid)),
         brine_density.shape,
     )
-    step = WATER_COMPRESSIBILITY_PRESSURE_STEP
+    step = c.BRINE_COMPRESSIBILITY_PRESSURE_STEP
     brine_compressibility = (
         compute_water_density_batzle(pressure_grid + step, temperature_grid, salinity_grid)
         - compute_water_density_batzle(pressure_grid - step, temperature_grid, salinity_grid)

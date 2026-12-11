@@ -58,17 +58,6 @@ __all__ = [
     "warn_on_inconsistent_phase_state",
 ]
 
-N_SATURATION_SAMPLES = 100
-"""
-Default sample count for the capillary-pressure inversion grid.
-"""
-
-CAPILLARY_INVERSION_BATCH_SIZE = 2_000_000
-"""
-Largest number of capillary pressure curve samples evaluated in one pass, which bounds the
-memory used by the inversion on large grids.
-"""
-
 
 class EquilibriumArrays(typing.NamedTuple):
     """Per-cell arrays produced by an equilibration algorithm for one region."""
@@ -148,20 +137,6 @@ def _rk4_march(
     return depths, pressures
 
 
-MAX_PLAUSIBLE_COLUMN_SPAN = 100_000.0
-"""
-Tallest hydrostatic column, in depth units of the unit system, that is believed to be real.
-`integrate_hydrostatic_pressure` warns above it because the cause is nearly always a corrupt cell
-depth, and the cost of the integration grows with the span.
-"""
-
-COLLOCATION_MAX_ITERATIONS = 60
-"""
-Most passes `integrate_hydrostatic_pressure` makes over a column before it gives up on the
-vectorized solve and integrates the column step by step instead.
-"""
-
-
 def integrate_hydrostatic_pressure(
     density_fn: DensityFunction,
     reference_depth: Number,
@@ -210,7 +185,7 @@ def integrate_hydrostatic_pressure(
     n_steps = max(1, int(np.ceil(abs(endpoint_depth - reference_depth) / step)))
     h = direction * abs(endpoint_depth - reference_depth) / n_steps
     span = abs(endpoint_depth - reference_depth)
-    if span > MAX_PLAUSIBLE_COLUMN_SPAN:
+    if span > c.MAX_PLAUSIBLE_COLUMN_SPAN:
         warnings.warn(
             f"A hydrostatic column spans {span:g} depth units ({n_steps + 1} integration "
             "depths), which is far taller than any reservoir. A cell with a corrupt depth, such "
@@ -237,7 +212,7 @@ def integrate_hydrostatic_pressure(
 
     converged = False
     with np.errstate(all="ignore"):
-        for _ in range(COLLOCATION_MAX_ITERATIONS):
+        for _ in range(c.HYDROSTATIC_COLLOCATION_MAX_ITERATIONS):
             node_gradient = gradient_factor * np.asarray(node_density(pressures), dtype=np.float64)  # type: ignore[arg-type]
             # Cubic Hermite estimate of the pressure at the middle of every step
             midpoint_pressures = 0.5 * (pressures[:-1] + pressures[1:]) + (h / 8.0) * (
@@ -544,10 +519,11 @@ def invert_curves_per_cell(
     saturation = np.empty(n_cells, dtype=dtype)
     capillary_pressure = np.empty(n_cells, dtype=dtype)
     # The grids of all the distinct curves are built in one go when they fit the batch size
+    inversion_batch_size = c.CAPILLARY_INVERSION_BATCH_SIZE
     chunk_size = (
         n_cells
-        if n_curves * saturation_samples <= CAPILLARY_INVERSION_BATCH_SIZE
-        else max(1, CAPILLARY_INVERSION_BATCH_SIZE // saturation_samples)
+        if n_curves * saturation_samples <= inversion_batch_size
+        else max(1, inversion_batch_size // saturation_samples)
     )
     for start in range(0, n_cells, max(chunk_size, 1)):
         cells = slice(start, min(start + chunk_size, n_cells))
@@ -585,7 +561,7 @@ def get_saturations_from_capillary_pressure(
     water_profile: tuple[npt.NDArray, npt.NDArray] | None,
     gas_profile: tuple[npt.NDArray, npt.NDArray] | None,
     dtype: npt.DTypeLike,
-    saturation_samples: Integer = N_SATURATION_SAMPLES,
+    saturation_samples: Integer | None = None,
 ) -> CapillarySaturations:
     """
     Recovers `Sw(z)` and `Sg(z)` from the capillary pressure the fluids sit at, which gives a
@@ -613,9 +589,11 @@ def get_saturations_from_capillary_pressure(
         the region has no gas-oil contact.
     :param saturation_samples: Number of samples on each cell's capillary pressure curve.
         Higher values give a more accurate inversion at proportionally higher cost.
-        Defaults to `N_SATURATION_SAMPLES`.
+        Defaults to the `CAPILLARY_INVERSION_SATURATION_SAMPLES` constant.
     :returns: The saturations, and the capillary pressures the cells sit at.
     """
+    if saturation_samples is None:
+        saturation_samples = c.CAPILLARY_INVERSION_SATURATION_SAMPLES
     n = len(depths)
     swc = np.asarray(connate_water_saturation, dtype=dtype)
     sorw = np.asarray(residual_oil_saturation_water, dtype=dtype)
@@ -627,7 +605,7 @@ def get_saturations_from_capillary_pressure(
     oil_water_capillary_pressure = np.zeros(n, dtype=dtype)
     gas_oil_capillary_pressure = np.zeros(n, dtype=dtype)
 
-    fractions = np.linspace(0.0, 1.0, saturation_samples, dtype=dtype)
+    fractions = np.linspace(0.0, 1.0, saturation_samples, dtype=dtype)  # type: ignore[arg-type]
     # Cells with the same endpoint saturations sit on the same curves, so each distinct curve
     # is evaluated once however many cells share it
     curve_ids, unique_endpoints = index_unique_endpoints(swc, sorw, sorg, sgr)  # type: ignore[arg-type]
@@ -640,10 +618,10 @@ def get_saturations_from_capillary_pressure(
         return typing.cast(
             "dict[str, NumberArray[OneDimension]]",
             dict(
-                irreducible_water_saturation=np.repeat(endpoints[0], saturation_samples),
-                residual_oil_saturation_water=np.repeat(endpoints[1], saturation_samples),
-                residual_oil_saturation_gas=np.repeat(endpoints[2], saturation_samples),
-                residual_gas_saturation=np.repeat(endpoints[3], saturation_samples),
+                irreducible_water_saturation=np.repeat(endpoints[0], saturation_samples),  # type: ignore[arg-type]
+                residual_oil_saturation_water=np.repeat(endpoints[1], saturation_samples),  # type: ignore[arg-type]
+                residual_oil_saturation_gas=np.repeat(endpoints[2], saturation_samples),  # type: ignore[arg-type]
+                residual_gas_saturation=np.repeat(endpoints[3], saturation_samples),  # type: ignore[arg-type]
             ),
         )
 
@@ -670,7 +648,7 @@ def get_saturations_from_capillary_pressure(
         connate = endpoints[0]
         saturation_grid = fractions[None, :] * (1.0 - connate)[:, None]
         flat_saturation = saturation_grid.ravel()
-        flat_connate = np.repeat(connate, saturation_samples)
+        flat_connate = np.repeat(connate, saturation_samples)  # type: ignore[arg-type]
         pcgo_grid = capillary_pressure.evaluate(
             flat_connate,  # type: ignore[arg-type]
             np.clip(1.0 - flat_connate - flat_saturation, 0.0, 1.0),
@@ -713,7 +691,7 @@ def get_saturations_from_capillary_pressure(
             build_curves=build_water_curves,
             pressure_falls_with_saturation=True,
             prefer_highest_pressure_end=True,  # A cell exactly on the contact is oil-bearing
-            saturation_samples=saturation_samples,
+            saturation_samples=saturation_samples,  # type: ignore[arg-type]
             dtype=dtype,
         )
 
@@ -729,7 +707,7 @@ def get_saturations_from_capillary_pressure(
             build_curves=build_gas_curves,
             pressure_falls_with_saturation=False,
             prefer_highest_pressure_end=False,  # A cell exactly on the contact is oil-bearing
-            saturation_samples=saturation_samples,
+            saturation_samples=saturation_samples,  # type: ignore[arg-type]
             dtype=dtype,
         )
 
@@ -752,7 +730,7 @@ def get_saturations_from_capillary_pressure(
                 build_curves=build_gas_water_curves,
                 pressure_falls_with_saturation=True,
                 prefer_highest_pressure_end=True,
-                saturation_samples=saturation_samples,
+                saturation_samples=saturation_samples,  # type: ignore[arg-type]
                 dtype=dtype,
             )
             water_saturation[overlapping] = water_in_gas
@@ -798,7 +776,7 @@ def initialize_center_point_equilibrium(
     residual_gas_saturation: CellArray | None = None,
     depth_step: Number = 1.0,
     dtype: npt.DTypeLike = None,
-    saturation_samples: Integer = N_SATURATION_SAMPLES,
+    saturation_samples: Integer | None = None,
     active: npt.NDArray[np.bool_] | None = None,
     **kwargs: typing.Any,
 ) -> EquilibriumArrays:
@@ -813,6 +791,7 @@ def initialize_center_point_equilibrium(
         active, every cell sets the range.
     :param saturation_samples: Forwarded to `get_saturations_from_capillary_pressure`
         when `capillary_pressure` is supplied; ignored for sharp-contact initialization.
+        Defaults to the `CAPILLARY_INVERSION_SATURATION_SAMPLES` constant.
     :raises ValidationError: If `datum_depth` is outside the oil zone, or a
         contact is present without its corresponding PVT table.
 
@@ -820,6 +799,8 @@ def initialize_center_point_equilibrium(
     one is supplied, and otherwise the gas is assumed saturated (`Rv = Rv_sat(P, T)`,
     `Pdew = P`), the same default `EQUIL` applies to a defaulted `RVVD`.
     """
+    if saturation_samples is None:
+        saturation_samples = c.CAPILLARY_INVERSION_SATURATION_SAMPLES
     is_wet_gas = gas_table is not None and gas_table.has("vaporized_oil_gas_ratio")
 
     gradient_factor = get_hydrostatic_gradient_factor(unit_system)
@@ -1180,7 +1161,7 @@ def initialize_gas_water_center_point_equilibrium(
     residual_gas_saturation: CellArray | None = None,
     depth_step: Number = 1.0,
     dtype: npt.DTypeLike = None,  # type: ignore[assignment]
-    saturation_samples: Integer = N_SATURATION_SAMPLES,
+    saturation_samples: Integer | None = None,
     active: npt.NDArray[np.bool_] | None = None,
     **kwargs: typing.Any,
 ) -> EquilibriumArrays:
@@ -1217,11 +1198,14 @@ def initialize_gas_water_center_point_equilibrium(
     :param depth_step: Step of the hydrostatic integration.
     :param dtype: Dtype of the arrays. `bores.precision.get_dtype()` if not given.
     :param saturation_samples: Samples on each capillary pressure curve.
+        Defaults to the `CAPILLARY_INVERSION_SATURATION_SAMPLES` constant.
     :param active: Which of the cells take part in the flow simulation, which set the depth range
         that is integrated. All of the cells when `None`.
     :returns: The pressure, saturations and dissolved-phase arrays of the cells.
     :raises ValidationError: If the region has no gas-water contact, or a PVT table is missing.
     """
+    if saturation_samples is None:
+        saturation_samples = c.CAPILLARY_INVERSION_SATURATION_SAMPLES
     if gas_table is None or water_table is None:
         raise ValidationError(
             "A gas and water model needs both a gas PVT table and a water PVT table."
@@ -1304,7 +1288,7 @@ def initialize_gas_water_center_point_equilibrium(
             no_residual_oil,
             sgr,  # type: ignore[arg-type]
         )
-        fractions = np.linspace(0.0, 1.0, saturation_samples, dtype=dtype)
+        fractions = np.linspace(0.0, 1.0, saturation_samples, dtype=dtype)  # type: ignore[arg-type]
 
         def build_curves(
             endpoints: tuple[NumberArray[OneDimension], ...],
@@ -1337,7 +1321,7 @@ def initialize_gas_water_center_point_equilibrium(
             build_curves=build_curves,
             pressure_falls_with_saturation=True,
             prefer_highest_pressure_end=True,  # A cell exactly on the contact holds gas
-            saturation_samples=saturation_samples,
+            saturation_samples=saturation_samples,  # type: ignore[arg-type]
             dtype=dtype,
         )
         gas_saturation = 1.0 - water_saturation
@@ -1574,7 +1558,7 @@ def initialize_equilibrium_arrays(
     satfunc: SatFunc | None = None,
     depth_step: Number = 1.0,
     dtype: npt.DTypeLike = None,
-    saturation_samples: Integer = N_SATURATION_SAMPLES,
+    saturation_samples: Integer | None = None,
     phases: DeckPhases | None = None,
 ) -> EquilibriumArrays:
     """
@@ -1599,8 +1583,8 @@ def initialize_equilibrium_arrays(
     :param saturation_samples: Sample count for the capillary-pressure
         inversion grid, forwarded to
         `get_saturations_from_capillary_pressure` whenever `satfunc` is
-        supplied; ignored for sharp-contact initialization. Defaults to
-        `N_SATURATION_SAMPLES`.
+        supplied; ignored for sharp-contact initialization.
+        Defaults to the `CAPILLARY_INVERSION_SATURATION_SAMPLES` constant.
     :raises ValidationError: If `reservoir`, `pvt`, `equilibrium`, or
         `satfunc` (when supplied) don't all share the same unit system;
         if a cell's `EQLNUM` has no matching `EquilibriumRegion`, an
@@ -1613,6 +1597,8 @@ def initialize_equilibrium_arrays(
         `np.ones(n_cells, dtype=np.int32)` for a single-region reservoir)
         to make the assignment explicit and silence the warning.
     """
+    if saturation_samples is None:
+        saturation_samples = c.CAPILLARY_INVERSION_SATURATION_SAMPLES
     n_cells = reservoir.n_cells
     dtype = np.dtype(dtype) if dtype is not None else get_dtype()
     if pvt.unit_system != reservoir.unit_system:
@@ -1980,10 +1966,6 @@ def compute_water_phase_pressure(
     return typing.cast(CellArray, water_pressure)
 
 
-WATER_BUBBLE_POINT_ITERATIONS = 60
-"""Bisection steps used to find the pressure at which saturated water holds a given `Rsw`."""
-
-
 def initialize_water_gas_state(
     *,
     pvt: PVT,
@@ -1992,7 +1974,7 @@ def initialize_water_gas_state(
     temperature: CellArray,
     gas_solubility_in_water: CellArray | None = None,
     salinity: CellArray | None = None,
-    iterations: Integer = WATER_BUBBLE_POINT_ITERATIONS,
+    iterations: Integer | None = None,
     dtype: npt.DTypeLike = None,
 ) -> tuple[CellArray, CellArray]:
     """
@@ -2024,9 +2006,12 @@ def initialize_water_gas_state(
     :param salinity: Optional shape `(n_cells,)` water salinity (ppm NaCl). Each table's own
         default salinity is used where `None`.
     :param iterations: Bisection steps used to find the bubble-point pressure of an explicit `Rsw`.
+        Defaults to the `WATER_BUBBLE_POINT_ITERATIONS` constant.
     :param dtype: Output dtype. `bores.precision.get_dtype()` if not given.
     :returns: The `Rsw` array and the water bubble-point pressure array.
     """
+    if iterations is None:
+        iterations = c.WATER_BUBBLE_POINT_ITERATIONS
     dtype = np.dtype(dtype) if dtype is not None else get_dtype()
     n_cells = len(pressure)
     solubility = np.zeros(n_cells, dtype=dtype)
@@ -2072,7 +2057,7 @@ def initialize_water_gas_state(
         high = np.array(p, dtype=search_dtype, copy=True)
         middle = np.empty_like(high)
         above = np.empty(p.shape, dtype=np.bool_)
-        for _ in range(iterations):
+        for _ in range(iterations):  # type: ignore[arg-type]
             np.add(low, high, out=middle)
             middle *= 0.5
             holds = gas.solubility_in_water(middle, t, salinity=s)  # type: ignore[union-attr]
@@ -2234,7 +2219,7 @@ def initialize_reservoir_state(
     depth_step: Number = 1.0,
     hysteresis_enabled: Boolean = False,
     dtype: npt.DTypeLike = None,
-    saturation_samples: Integer = N_SATURATION_SAMPLES,
+    saturation_samples: Integer | None = None,
     phases: DeckPhases | None = None,
     oil_presence_saturation: Number | None = None,
     gas_presence_saturation: Number | None = None,
@@ -2311,7 +2296,8 @@ def initialize_reservoir_state(
     :param dtype: Preferred dtype for the returned `ReservoirState`. Defaults to `get_dtype()`
     :param saturation_samples: Sample count for the capillary-pressure
         inversion grid, forwarded to `initialize_equilibrium_arrays` when
-        `satfunc` is supplied. Defaults to `N_SATURATION_SAMPLES`.
+        `satfunc` is supplied.
+        Defaults to the `CAPILLARY_INVERSION_SATURATION_SAMPLES` constant.
     :param phases: The phases the model has. When omitted they are read from `deck_file`, if it
         declares any, and otherwise the model has oil unless none of its PVT regions has an oil
         table.
@@ -2341,6 +2327,8 @@ def initialize_reservoir_state(
         explicit `pressure` override as the two may end up off the oil
         bubble-point / gas dew-point curve together.
     """
+    if saturation_samples is None:
+        saturation_samples = c.CAPILLARY_INVERSION_SATURATION_SAMPLES
     if equilibrium is None and deck_file is not None and deck_file.has("RESTART"):
         raise NotImplementedError(
             "Restart-file state initialization is not yet supported. "

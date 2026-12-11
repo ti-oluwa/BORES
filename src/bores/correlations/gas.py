@@ -46,9 +46,9 @@ STANDARD_PRESSURE_IMPERIAL = c.STANDARD_PRESSURE_IMPERIAL
 STANDARD_TEMPERATURE_RANKINE = c.STANDARD_TEMPERATURE_RANKINE
 
 
-CO2_CRITICAL_TEMPERATURE = 304.1282
+CO2_CRITICAL_TEMPERATURE = c.CO2_CRITICAL_TEMPERATURE
 """Critical temperature of CO₂ in K, as used by the Duan et al. (1992) equation of state."""
-CO2_CRITICAL_PRESSURE = 73.773
+CO2_CRITICAL_PRESSURE = c.CO2_CRITICAL_PRESSURE
 """Critical pressure of CO₂ in bar, as used by the Duan et al. (1992) equation of state."""
 CO2_EQUATION_OF_STATE_COEFFICIENTS = (
     8.99288497e-2,
@@ -68,11 +68,11 @@ CO2_EQUATION_OF_STATE_COEFFICIENTS = (
     2.96e-2,
 )
 """Coefficients a1 to a15 of the Duan et al. (1992) equation of state for CO₂."""
-CO2_FUGACITY_MINIMUM_TEMPERATURE = 88.0
+CO2_FUGACITY_MINIMUM_TEMPERATURE = c.CO2_FUGACITY_MINIMUM_TEMPERATURE
 """Lowest temperature in °F of `compute_co2_fugacity_coefficient`, just above the critical temperature."""
-Z_FACTOR_MINIMUM = 0.2
-Z_FACTOR_MAXIMUM = 3.0
-MAXIMUM_ITERATIONS = 100
+Z_FACTOR_MINIMUM = c.Z_FACTOR_MINIMUM
+Z_FACTOR_MAXIMUM = c.Z_FACTOR_MAXIMUM
+MAXIMUM_ITERATIONS = c.Z_FACTOR_MAXIMUM_ITERATIONS
 
 
 def compute_gas_gravity(gas: str) -> Number:

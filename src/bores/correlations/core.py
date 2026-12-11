@@ -180,7 +180,7 @@ def fahrenheit_to_rankine(
     return temp_F + FAHRENHEIT_TO_RANKINE_OFFSET  # type: ignore[return-value]
 
 
-HENRY_REFERENCE_TEMPERATURE = 298.15
+HENRY_REFERENCE_TEMPERATURE = c.HENRY_REFERENCE_TEMPERATURE
 """Temperature in K at which the Henry's law constants of `HENRY_CONSTANTS` are tabulated."""
 
 HENRY_CONSTANTS: dict[str, tuple[float, float]] = {
@@ -428,7 +428,7 @@ def compute_fluid_in_place(
     return typing.cast(
         "NumberOrArray[NDimension]",
         (
-            unit_factor
+            unit_factor  # type: ignore[operator]
             * area
             * thickness
             * porosity
