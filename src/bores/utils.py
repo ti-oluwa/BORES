@@ -60,12 +60,8 @@ def clip_scalar(value: float, min_val: float, max_val: float) -> float:
 
 @typing.overload
 def is_array(x: npt.NDArray) -> typing.TypeGuard[npt.NDArray]: ...
-
-
 @typing.overload
 def is_array(x: typing.Any) -> typing.TypeGuard[npt.NDArray]: ...
-
-
 @numba.njit(cache=True)
 def is_array(x: typing.Any) -> bool:
     return hasattr(x, "shape") and isinstance(x.shape, tuple)

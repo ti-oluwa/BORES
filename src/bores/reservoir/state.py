@@ -751,14 +751,12 @@ class ReservoirState(StoreSerializable):
         if not usable:
             return
 
-        report.require(bool((self.pressure > 0.0).all()), self, "`pressure` must be positive.")
-        report.require(
-            bool((self.temperature > 0.0).all()), self, "`temperature` must be positive."
-        )
+        report.require((self.pressure > 0.0).all(), self, "`pressure` must be positive.")
+        report.require((self.temperature > 0.0).all(), self, "`temperature` must be positive.")
         saturations = (self.oil_saturation, self.water_saturation, self.gas_saturation)
         for name, values in zip(("oil", "water", "gas"), saturations, strict=True):
             report.require(
-                bool(((values >= -1e-9) & (values <= 1.0 + 1e-9)).all()),
+                ((values >= -1e-9) & (values <= 1.0 + 1e-9)).all(),
                 self,
                 f"`{name}_saturation` must lie in [0, 1] in every cell.",
             )

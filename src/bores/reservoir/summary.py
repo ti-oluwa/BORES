@@ -238,6 +238,7 @@ def compute_average_pressure(
         weights = (state.oil_saturation + state.gas_saturation) * pore_volumes
     else:
         weights = pore_volumes
+
     total_weight = weights[cell_mask].sum()
     if total_weight <= 0.0:
         return float("nan")

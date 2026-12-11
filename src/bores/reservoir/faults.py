@@ -44,14 +44,36 @@ class Fault:
     """
 
     name: str
+    """Fault name declared in the `FAULTS` keyword."""
+
     i1: int
+    """Start of the fault cell range in the I direction (1-based)."""
+
     i2: int
+    """End of the fault cell range in the I direction (1-based)."""
+
     j1: int
+    """Start of the fault cell range in the J direction (1-based)."""
+
     j2: int
+    """End of the fault cell range in the J direction (1-based)."""
+
     k1: int
+    """Start of the fault cell range in the K direction (1-based)."""
+
     k2: int
+    """End of the fault cell range in the K direction (1-based)."""
+
     face_direction: str
+    """
+    Direction of the fault interface: `X`, `X-`, `Y`, `Y-`, `Z`, or `Z-`.
+
+    A direction without `-` selects the positive-side face of each cell; a
+    direction with `-` selects the negative-side face.
+    """
+
     transmissibility_multiplier: Number | None = attrs.field(default=None)
+    """Optional `MULTFLT` multiplier for the fault; `None` if not declared."""
 
     def __attrs_post_init__(self) -> None:
         if not self.name:
@@ -311,7 +333,7 @@ class FaceLookup(typing.NamedTuple):
 
 
 @numba.njit(parallel=True, cache=True)
-def fault_pair(
+def fill_fault_cell_pair(
     i1: Integer,
     j1: Integer,
     k1: Integer,
@@ -465,7 +487,7 @@ def resolve_fault_cell_pairs(
     lower = np.empty(total, dtype=np.int64)
     upper = np.empty(total, dtype=np.int64)
     in_bounds = np.empty(total, dtype=np.bool_)
-    fault_pair(
+    fill_fault_cell_pair(
         i1=fault.i1,
         j1=fault.j1,
         k1=fault.k1,

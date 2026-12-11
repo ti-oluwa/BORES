@@ -17,6 +17,7 @@ from bores.reservoir.boundary.base import (
     InitialPressureFactory,
 )
 from bores.types import (
+    Boolean,
     Integer,
     NDimension,
     Number,
@@ -632,7 +633,7 @@ class CarterTracyAquifer(BoundaryCondition):
     otherwise stored for the record only.
     """
 
-    bounded_aquifer: bool = attrs.field(default=False)
+    bounded_aquifer: Boolean = attrs.field(default=False)
     """
     Opt-in: use the Klins, Bouchard & Cable (1988) finite/bounded-aquifer
     `pD(tD, r_eD)` once `tD` passes `compute_bounded_aquifer_threshold(r_eD)`,

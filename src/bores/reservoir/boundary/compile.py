@@ -20,6 +20,7 @@ from bores.reservoir.boundary.types import (
 )
 from bores.reservoir.model import Reservoir
 from bores.types import (
+    Boolean,
     BooleanArray,
     IntArray,
     Integer,
@@ -415,7 +416,7 @@ def compile_boundary_conditions(
     aquifer_initial_pressures: list[Number] = []
     aquifer_aquifer_constants: list[Number] = []
     aquifer_dimensionless_time_scales: list[Number] = []
-    aquifer_bounded: list[bool] = []
+    aquifer_bounded: list[Boolean] = []
     aquifer_dimensionless_radius_ratios: list[Number] = []
     aquifer_bessel_roots: list[NumberArray[OneDimension]] = []
     aquifer_pd_coefficients: list[NumberArray[OneDimension]] = []

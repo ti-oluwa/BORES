@@ -194,6 +194,7 @@ class BoundaryConditions:
     Ordered list of boundary regions. Compiled in list order; 
     later regions override earlier ones on overlapping faces.
     """
+
     unit_system: UnitSystem | None = None
     """
     Target unit system for all regions. `None` requires every region in

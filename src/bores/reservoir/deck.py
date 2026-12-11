@@ -127,6 +127,7 @@ def load_summary_quantities(deck_file: DeckFile) -> list[Summary]:
                 f"{mnemonic}: cannot place block vectors without grid dimensions "
                 "(`SPECGRID`/`DIMENS` not found)."
             )
+
         for cell in requested:
             i, j, k = cell["i"], cell["j"], cell["k"]
             if not (
@@ -136,6 +137,7 @@ def load_summary_quantities(deck_file: DeckFile) -> list[Summary]:
                     f"{mnemonic}: cell ({i}, {j}, {k}) is outside the {dimensions.nx} x "
                     f"{dimensions.ny} x {dimensions.nz} grid."
                 )
+
             quantity = block_summary_cls(i=i - 1, j=j - 1, k=k - 1)
             # A cell listed twice, or under two names for the same vector, is recorded once.
             if quantity.key in block_keys:

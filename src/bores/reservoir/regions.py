@@ -110,8 +110,10 @@ def sort_cells_by_region(
         if use_imbibition_region:
             key += imbibition_region[cell]
         offsets[key + 1] += 1
+
     for key in range(offsets.size - 1):
         offsets[key + 1] += offsets[key]
+
     # `cursor` walks each key's slot, leaving `offsets` untouched for the caller.
     cursor = offsets[:-1].copy()
     for cell in range(size):
@@ -142,6 +144,7 @@ def group_cells_by_region(
     """
     size = saturation_region.size
     use_imbibition_region = imbibition_region is not None
+
     if imbibition_region is None:
         imbibition_region = typing.cast(IntCellArray, saturation_region[:0])
     elif imbibition_region.size != size:
@@ -149,6 +152,7 @@ def group_cells_by_region(
             f"`imbibition_region` has {imbibition_region.size} values; "
             f"`saturation_region` has {size}."
         )
+
     if size == 0:
         raise ValidationError("`saturation_region` is empty, so there are no cells to group.")
     if saturation_region.min() < 0 or (use_imbibition_region and imbibition_region.min() < 0):
@@ -281,22 +285,46 @@ class Regions:
         default_region = 1 if use_default else None
         return cls(
             pvt_region=load_region_array(
-                deck_file, "PVTNUM", n_cells=n_cells, default_region=default_region, active=active
+                deck_file,
+                "PVTNUM",
+                n_cells=n_cells,
+                default_region=default_region,
+                active=active,
             ),
             saturation_region=load_region_array(
-                deck_file, "SATNUM", n_cells=n_cells, default_region=default_region, active=active
+                deck_file,
+                "SATNUM",
+                n_cells=n_cells,
+                default_region=default_region,
+                active=active,
             ),
             imbibition_region=load_region_array(
-                deck_file, "IMBNUM", n_cells=n_cells, default_region=default_region, active=active
+                deck_file,
+                "IMBNUM",
+                n_cells=n_cells,
+                default_region=default_region,
+                active=active,
             ),
             equilibrium_region=load_region_array(
-                deck_file, "EQLNUM", n_cells=n_cells, default_region=default_region, active=active
+                deck_file,
+                "EQLNUM",
+                n_cells=n_cells,
+                default_region=default_region,
+                active=active,
             ),
             rock_region=load_region_array(
-                deck_file, "ROCKNUM", n_cells=n_cells, default_region=default_region, active=active
+                deck_file,
+                "ROCKNUM",
+                n_cells=n_cells,
+                default_region=default_region,
+                active=active,
             ),
             fluid_in_place_region=load_region_array(
-                deck_file, "FIPNUM", n_cells=n_cells, default_region=default_region, active=active
+                deck_file,
+                "FIPNUM",
+                n_cells=n_cells,
+                default_region=default_region,
+                active=active,
             ),
         )
 

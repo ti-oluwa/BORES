@@ -237,7 +237,7 @@ class FetkovichAquifer(BoundaryCondition):
     unit_system: UnitSystem = attrs.field(default=UnitSystem.FIELD)
     """Unit system for all dimensional parameters."""
 
-    aquifer_id: int | None = attrs.field(default=None)
+    aquifer_id: Integer | None = attrs.field(default=None)
     """
     Aquifer identification number, when built `from_deck`. The `AQUFETP`
     record's own `aquifer_id`, referenced by `AQUANCON` to attach this
@@ -245,7 +245,7 @@ class FetkovichAquifer(BoundaryCondition):
     directly rather than from a deck.
     """
 
-    pvt_table_number: int | None = attrs.field(default=None)
+    pvt_table_number: Integer | None = attrs.field(default=None)
     """
     Water PVT table number, usually when built `from_deck`. The `AQUFETP`
     record's own `pvt_table_number`. Record-keeping only; not read

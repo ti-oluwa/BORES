@@ -39,20 +39,20 @@ class BoundaryConditionType(enum.Enum):
 
 class FluxBasis(enum.Enum):
     """
-    What the `flux` of a `ConstantFluxBoundary` is measured against.
+    Defines how a `ConstantFluxBoundary` interprets its `flux` value.
 
-    `TOTAL`
-        `flux` is the rate through the whole region. It is split between the region's faces in
-        proportion to the region's `face_weights`, or to the faces' own areas when there are none,
-        so the faces add up to `flux` whatever the grid's resolution.
-
-    `PER_FACE`
-        `flux` is the rate through each face, multiplied by that face's `face_weight` when the
-        region has them. The region's total changes with the number of faces.
-
-    `PER_AREA`
-        `flux` is a rate per unit of face area, so each face passes `flux` times its own area,
-        times its `face_weight` when the region has them. The region's total follows the area.
+    Attributes:
+        `TOTAL`:
+            Total flow through the region. The flux is divided among faces
+            according to `face_weights`, or face area when weights are absent,
+            while preserving the specified region total.
+        `PER_FACE`:
+            Flow rate per face, multiplied by the face's `face_weight` when
+            present. The region's total therefore changes with the number of faces.
+        `PER_AREA`:
+            Flow rate per unit of face area, multiplied by the face area and
+            `face_weight` when present. The region's total therefore follows
+            the combined face area.
     """
 
     TOTAL = "total"

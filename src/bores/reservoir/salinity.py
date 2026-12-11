@@ -1,5 +1,7 @@
 """Water salinity of the reservoir cells."""
 
+import typing
+
 import numpy as np
 import numpy.typing as npt
 
@@ -41,6 +43,7 @@ def resolve_salinity(
         raise ValidationError(
             f"`salinity` has shape {values.shape}; expected a scalar or ({n_cells},)."
         )
+
     if n_cells > 0 and (
         not np.isfinite(values).all() or values.min() < 0.0 or values.max() > MAXIMUM_SALINITY
     ):
@@ -71,7 +74,7 @@ def load_salinity(
     if record is None:
         return None
     return resolve_salinity(
-        float(compute_salinity_from_molality(float(record["molality"]))),
+        typing.cast("Number", compute_salinity_from_molality(float(record["molality"]))),
         n_cells=n_cells,
         dtype=dtype,
     )

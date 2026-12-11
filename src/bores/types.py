@@ -67,9 +67,16 @@ class UnitSystem(enum.Enum):
     """
 
     FIELD = "field"
+    """Oilfield units (ft, ft², ft³, mD, psi, °F)."""
+
     METRIC = "metric"
+    """Metric deck units (m, m², m³, mD, bar, °C)."""
+
     LAB = "lab"
+    """Laboratory units (cm, cm², cm³, mD, atm, °C)."""
+
     SI = "si"
+    """SI units (m, m², m³, m², Pa, K)."""
 
     @classmethod
     def _missing_(cls, value: object) -> Self | None:
@@ -81,7 +88,10 @@ class UnitSystem(enum.Enum):
 
 
 NDimension = typing.TypeVar("NDimension", bound=tuple[int, ...])
+"""A tuple describing the dimensional shape of an array."""
+
 Coordinates = typing.TypeVar("Coordinates", bound=tuple[int, ...])
+"""A tuple of integer indices identifying a location in an array."""
 
 AnyDimension: TypeAlias = tuple[int, ...]
 """Any number of dimensions, for arrays whose shape is not tied to that of an input"""
@@ -95,16 +105,37 @@ FiveDimensions: TypeAlias = tuple[int, int, int, int, int]
 """5D index"""
 
 Integer: TypeAlias = int | np.integer
+"""A Python or NumPy integer value."""
+
 Float: TypeAlias = float | np.floating
+"""A Python or NumPy floating-point value."""
+
 Number: TypeAlias = int | float | np.floating | np.integer
+"""A Python or NumPy integer or floating-point value."""
+
 Boolean: TypeAlias = bool | np.bool_
+"""A Python or NumPy boolean value."""
+
 FloatArray: TypeAlias = np.ndarray[NDimension, np.dtype[np.floating]]
+"""A NumPy array with a parametrizable shape containing floating-point values."""
+
 IntArray: TypeAlias = np.ndarray[NDimension, np.dtype[np.integer]]
+"""A NumPy array with a parametrizable shape containing integer values."""
+
 NumberArray: TypeAlias = FloatArray[NDimension] | IntArray[NDimension]
+"""A NumPy array containing integer or floating-point values."""
+
 BooleanArray: TypeAlias = np.ndarray[NDimension, np.dtype[np.bool_]]
+"""A NumPy array with a parametrizable shape containing boolean values."""
+
 IntOrArray: TypeAlias = Integer | IntArray[NDimension]
+"""An integer scalar or an integer NumPy array."""
+
 FloatOrArray: TypeAlias = Float | FloatArray[NDimension]
+"""A floating-point scalar or a floating-point NumPy array."""
+
 NumberOrArray: TypeAlias = Number | FloatArray[NDimension] | IntArray[NDimension]
+"""A numeric scalar or a NumPy array containing numeric values."""
 
 
 CellArray: typing.TypeAlias = NumberArray[OneDimension]
@@ -118,17 +149,21 @@ BooleanCellArray: typing.TypeAlias = BooleanArray[OneDimension]
 
 
 NDimensionalGrid: TypeAlias = np.ndarray[NDimension, np.dtype[np.floating]]
+"""NumPy array of floating-point values with a parametrizable number of dimensions."""
 ThreeDimensionalGrid = NDimensionalGrid[ThreeDimensions]
-"""3D grid type for simulation data, represented as a 3D NumPy array of floats"""
+"""3D grid type for simulation data, represented as a 3D NumPy array of `float`s"""
 TwoDimensionalGrid = NDimensionalGrid[TwoDimensions]
-"""2D grid type for simulation data, represented as a 2D NumPy array of floats"""
+"""2D grid type for simulation data, represented as a 2D NumPy array of `float`s"""
 OneDimensionalGrid = NDimensionalGrid[OneDimension]
-"""1D grid type for simulation data, represented as a 1D NumPy array of floats"""
+"""1D grid type for simulation data, represented as a 1D NumPy array of `float`s"""
 
 
 TableQuery = NumberOrArray[NDimension] | npt.ArrayLike
+"""Scalar or array-like value used to query a table."""
 TableResult = NumberOrArray[NDimension]
+"""Scalar or array result produced by a table lookup or interpolation."""
 InterpolationMethod = typing.Literal["linear", "cubic"]
+"""Supported interpolation methods for table lookup."""
 
 
 class Orientation(enum.Enum):
@@ -137,9 +172,16 @@ class Orientation(enum.Enum):
     """
 
     X = "x"
+    """X-axis orientation."""
+
     Y = "y"
+    """Y-axis orientation."""
+
     Z = "z"
+    """Z-axis orientation."""
+
     UNSET = "unset"
+    """Unspecified orientation."""
 
     def __str__(self) -> str:
         return self.value
@@ -205,6 +247,12 @@ class FluidPhase(enum.Enum):
 
 
 FrictionMethod = typing.Literal["simplified", "colebrook"]
+"""
+Supported method for calculating friction loss.
+
+``"simplified"`` uses the simplified friction model, while ``"colebrook"``
+uses the Colebrook friction model.
+"""
 
 
 class Side(enum.Enum):
@@ -221,11 +269,22 @@ class Side(enum.Enum):
     """
 
     WEST = "west"
+    """The west-facing flank (negative X outward normal)."""
+
     EAST = "east"
+    """The east-facing flank (positive X outward normal)."""
+
     SOUTH = "south"
+    """The south-facing flank (negative Y outward normal)."""
+
     NORTH = "north"
+    """The north-facing flank (positive Y outward normal)."""
+
     TOP = "top"
+    """The shallowest, top-facing flank (minimum Z)."""
+
     BOTTOM = "bottom"
+    """The deepest, bottom-facing flank (maximum Z)."""
 
     def __str__(self) -> str:
         return self.value
@@ -254,6 +313,12 @@ MiscibilityModel = typing.Literal["immiscible", "todd-longstaff"]
 """Miscibility models for fluid interactions in the simulation"""
 
 Spacing = typing.Literal["cosine", "linear"]
+"""
+Spacing methods for distributing points along a grid axis.
+
+- `"cosine"`: Cosine spacing
+- `"linear"`: Uniform linear spacing
+"""
 
 
 class ArrayLike(typing.Protocol[Tco]):
@@ -279,14 +344,28 @@ class ArrayLike(typing.Protocol[Tco]):
         ...
 
 
-Interpolator = typing.Callable[[float], float]
+Interpolator = typing.Callable[[Number], Number]
+"""A one-dimensional interpolation function that maps a `Number` to a `Number`."""
 
 
 PreconditionerStr = (
     typing.Literal["cpr", "ilu", "amg", "block_jacobi", "polynomial", "diagonal"] | str
 )
+"""
+Name of a preconditioner supported by the linear solver.
+
+Supported names are `"cpr"`, `"ilu"`, `"amg"`, `"block_jacobi"`,
+`"polynomial"`, and `"diagonal"`.
+"""
+
 PreconditionerFactory = typing.Callable[[csr_array | csr_matrix], LinearOperator]
+"""A factory that constructs a SciPy `LinearOperator` for a sparse matrix."""
+
 Preconditioner = LinearOperator | PreconditionerStr | PreconditionerFactory
+"""
+A preconditioner supplied as a SciPy linear operator, a supported name,
+or a factory function.
+"""
 
 SolverStr = (
     typing.Literal[
@@ -304,6 +383,13 @@ SolverStr = (
     ]
     | str
 )
+"""
+Name of a linear solver supported by the simulation package.
+
+Available names include `"gmres"`, `"lgmres"`, `"bicgstab"`, `"tfqmr"`,
+`"cg"`, `"cgs"`, `"minres"`, `"bicg"`, `"qmr"`, `"gcrotmk"`, and
+`"direct"`.
+"""
 
 
 class SolverFunction(typing.Protocol):
@@ -425,12 +511,25 @@ class MixingRulePartialDerivatives(TypedDict):
     """
 
     dkro_dkro_w: NumberOrArray[AnyDimension]
+    """Partial derivative of three-phase oil relative permeability with respect to the oil-water two-phase oil relative permeability, ∂kro/∂kro_w."""
+
     dkro_dkro_g: NumberOrArray[AnyDimension]
+    """Partial derivative of three-phase oil relative permeability with respect to the gas-oil two-phase oil relative permeability, ∂kro/∂kro_g."""
+
     dkro_dkrw: NumberOrArray[AnyDimension]
+    """Explicit partial derivative of three-phase oil relative permeability with respect to the two-phase water relative permeability, ∂kro/∂krw. Zero for rules that do not use krw directly."""
+
     dkro_dkrg: NumberOrArray[AnyDimension]
+    """Explicit partial derivative of three-phase oil relative permeability with respect to the two-phase gas relative permeability, ∂kro/∂krg. Zero for rules that do not use krg directly."""
+
     dkro_dsw_explicit: NumberOrArray[AnyDimension]
+    """Explicit partial derivative of three-phase oil relative permeability with respect to water saturation, ∂kro/∂Sw. This excludes chain-rule terms through kro_w or krw."""
+
     dkro_dso_explicit: NumberOrArray[AnyDimension]
+    """Explicit partial derivative of three-phase oil relative permeability with respect to oil saturation, ∂kro/∂So. This excludes chain-rule terms through kro_w, kro_g, krw, or krg."""
+
     dkro_dsg_explicit: NumberOrArray[AnyDimension]
+    """Explicit partial derivative of three-phase oil relative permeability with respect to gas saturation, ∂kro/∂Sg. This excludes chain-rule terms through kro_g or krg."""
 
 
 class MixingRuleDFunc(typing.Protocol):
@@ -509,25 +608,47 @@ class RelativePermeabilities(TypedDict):
     """Dictionary holding relative permeabilities for different phases."""
 
     water: NumberOrArray
+    """Relative permeability of the water phase."""
+
     oil: NumberOrArray
+    """Relative permeability of the oil phase."""
+
     gas: NumberOrArray
+    """Relative permeability of the gas phase."""
 
 
 class RelativePermeabilityDerivatives(TypedDict):
-    """Dictionary holding relative permeabilities derivatives."""
+    """Dictionary holding derivatives of relative permeabilities with respect to saturation."""
 
     # w.r.t water
     dkrw_dsw: NumberOrArray[AnyDimension]
+    """Derivative of water relative permeability with respect to water saturation."""
+
     dkro_dsw: NumberOrArray[AnyDimension]
+    """Derivative of oil relative permeability with respect to water saturation."""
+
     dkrg_dsw: NumberOrArray[AnyDimension]
+    """Derivative of gas relative permeability with respect to water saturation."""
+
     # w.r.t oil
     dkrw_dso: NumberOrArray[AnyDimension]
+    """Derivative of water relative permeability with respect to oil saturation."""
+
     dkro_dso: NumberOrArray[AnyDimension]
+    """Derivative of oil relative permeability with respect to oil saturation."""
+
     dkrg_dso: NumberOrArray[AnyDimension]
+    """Derivative of gas relative permeability with respect to oil saturation."""
+
     # w.r.t gas
     dkrw_dsg: NumberOrArray[AnyDimension]
+    """Derivative of water relative permeability with respect to gas saturation."""
+
     dkro_dsg: NumberOrArray[AnyDimension]
+    """Derivative of oil relative permeability with respect to gas saturation."""
+
     dkrg_dsg: NumberOrArray[AnyDimension]
+    """Derivative of gas relative permeability with respect to gas saturation."""
 
 
 class CapillaryPressures(TypedDict):
@@ -571,11 +692,16 @@ class CapillaryPressureDerivatives(TypedDict):
 
 
 class Wettability(enum.Enum):
-    """Enum representing the wettability type of the reservoir rock."""
+    """Wettability type of the reservoir rock."""
 
     WATER_WET = "water_wet"
+    """Water is the wetting phase, preferentially coating the rock surface."""
+
     OIL_WET = "oil_wet"
+    """Oil is the wetting phase, preferentially coating the rock surface."""
+
     MIXED_WET = "mixed_wet"
+    """The rock surface has regions with both water-wet and oil-wet behavior."""
 
     def __str__(self) -> str:
         return self.value
@@ -586,8 +712,21 @@ Vcon = typing.TypeVar("Vcon", contravariant=True)
 
 
 ZFactorMethod = typing.Literal["papay", "hall-yarborough", "dak"]
+"""
+Methods for calculating the gas compressibility factor (Z-factor).
+
+- `papay`: Papay correlation.
+- `hall-yarborough`: Hall-Yarborough correlation.
+- `dak`: Dranchuk-Abou-Kassem correlation.
+"""
 
 GridIntersectionMethod = typing.Literal["aabb", "exact"]
+"""
+Methods for testing intersections between grid elements.
+
+- `aabb`: Axis-aligned bounding-box test.
+- `exact`: Exact geometric intersection test.
+"""
 
 
 class UnitConversionFactors(TypedDict):
