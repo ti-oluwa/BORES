@@ -175,3 +175,96 @@ def _small_vfp_table(VFPTable):
         bhps=bhps,
     )
     return VFPTable(data)
+
+
+def relperm(wetting, non_wetting, reference_phase="wetting"):
+    from bores.blackoil.satfunc.relperm.tables import TwoPhaseRelPermTable
+    from bores.types import FluidPhase
+
+    return TwoPhaseRelPermTable(
+        wetting_phase=FluidPhase.WATER,
+        non_wetting_phase=FluidPhase.OIL,
+        reference_saturation=[0.2, 0.5, 0.8],
+        wetting_phase_relative_permeability=wetting,
+        non_wetting_phase_relative_permeability=non_wetting,
+        reference_phase=reference_phase,
+    )
+
+
+def capillary(values, reference_phase="wetting"):
+    from bores.blackoil.satfunc.capillary_pressure.tables import TwoPhaseCapillaryPressureTable
+    from bores.types import FluidPhase
+
+    return TwoPhaseCapillaryPressureTable(
+        wetting_phase=FluidPhase.WATER,
+        non_wetting_phase=FluidPhase.OIL,
+        reference_saturation=[0.2, 0.5, 0.8],
+        capillary_pressure=values,
+        reference_phase=reference_phase,
+    )
+
+
+def test_a_sensible_relperm_and_capillary_table_have_no_findings():
+    report = ValidationReport()
+    relperm([0.0, 0.3, 1.0], [1.0, 0.4, 0.0]).validate(report)
+    capillary([5.0, 1.0, 0.0]).validate(report)
+    assert report.issues == []
+
+
+def test_relperm_values_out_of_range_are_an_error():
+    report = ValidationReport()
+    relperm([0.0, 0.3, 1.5], [1.0, 0.4, 0.0]).validate(report)
+    assert len(report.errors) == 1 and "[0, 1]" in report.errors[0].message
+
+
+def test_relperm_moving_the_wrong_way_is_a_warning():
+    report = ValidationReport()
+    relperm([0.0, 0.6, 0.3], [0.0, 0.4, 1.0]).validate(report)
+    assert report.passed and len(report.warnings) == 2
+
+
+def test_relperm_direction_flips_when_indexed_by_the_non_wetting_phase():
+    report = ValidationReport()
+    relperm([1.0, 0.3, 0.0], [0.0, 0.4, 1.0], reference_phase="non_wetting").validate(report)
+    assert report.issues == []
+
+
+def test_capillary_pressure_rising_with_wetting_saturation_is_a_warning():
+    report = ValidationReport()
+    capillary([0.0, 1.0, 5.0]).validate(report)
+    assert report.passed and len(report.warnings) == 1
+
+
+def test_option_classes_flag_what_they_can_see():
+    from bores.simulation.options import (
+        EquilibrationOptions,
+        MessageLimits,
+        OutputOptions,
+        PhysicsOptions,
+        SaturationOptions,
+        StepLimitOptions,
+    )
+
+    report = ValidationReport()
+    SaturationOptions(unrecognized=frozenset({"FOO"})).validate(report)
+    EquilibrationOptions(irreversible_threshold_pressures=True).validate(report)
+    PhysicsOptions(capillary_effects_enabled=False, capillary_strength_factor=2.0).validate(report)
+    StepLimitOptions(cfl_threshold=1.5).validate(report)
+    assert report.passed and len(report.warnings) == 4
+
+    for bad in (StepLimitOptions(cfl_threshold=0.0),):
+        with pytest.raises(ValidationError, match="cfl_threshold"):
+            bad.validate()
+    limits = MessageLimits(error_stop_limit=-1)
+    with pytest.raises(ValidationError, match="error_stop_limit"):
+        OutputOptions(message_limits=limits).validate()
+
+
+def test_a_runspec_validates_its_options(case):
+    runspec = attrs.evolve(
+        case.runspec,
+        step_limit_options=attrs.evolve(case.runspec.step_limit_options, cfl_threshold=-1.0),
+    )
+    report = ValidationReport()
+    runspec.validate(report)
+    assert any("cfl_threshold" in issue.message for issue in report.errors)

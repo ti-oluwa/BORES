@@ -18,6 +18,7 @@ from bores.types import (
     UnitSystem,
 )
 from bores.utils import scale
+from bores.validation import ValidationReport, validator
 
 __all__ = [
     "EquilibrationOptions",
@@ -110,6 +111,20 @@ class SaturationOptions:
     unrecognized: frozenset[str] = frozenset()
     """Any other option the deck listed, upper-cased, since the options accepted depend on the simulator version."""
 
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Checks the saturation options for deck keywords that were read but not recognized.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        if self.unrecognized:
+            report.warn(
+                self,
+                f"These saturation options were not recognized and are ignored: {sorted(self.unrecognized)}.",
+            )
+
 
 @attrs.frozen(kw_only=True, slots=True)
 class EquilibrationOptions:
@@ -129,6 +144,25 @@ class EquilibrationOptions:
 
     unrecognized: frozenset[str] = frozenset()
     """Any other option the deck listed, upper-cased."""
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Checks the equilibration options for unrecognized keywords and for options that only matter alongside another.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        if self.unrecognized:
+            report.warn(
+                self,
+                f"These equilibration options were not recognized and are ignored: {sorted(self.unrecognized)}.",
+            )
+        if self.irreversible_threshold_pressures and not self.threshold_pressures:
+            report.warn(
+                self,
+                "`irreversible_threshold_pressures` has no effect while `threshold_pressures` is off.",
+            )
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -227,6 +261,16 @@ class ModelDimensions:
 
     injection_vfp_tables: Integer | None = None
     """Number of injection VFP tables (`VFPIDIMS`)."""
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Checks the table-size hints. They are sizing hints only, so nothing extra is checked.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        return
 
 
 DIMENSION_SOURCES: tuple[tuple[str, str, str], ...] = (
@@ -386,6 +430,25 @@ class SolverOptions:
     """
     use_nonlinear_pressure_solve: Boolean = False
 
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Warns about linear solver tolerances too loose to give a trustworthy answer.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        if self.pressure_convergence_tolerance >= 1e-2:
+            report.warn(
+                self,
+                f"`pressure_convergence_tolerance` ({self.pressure_convergence_tolerance:g}) is very loose.",
+            )
+        if self.transport_convergence_tolerance >= 1e-2:
+            report.warn(
+                self,
+                f"`transport_convergence_tolerance` ({self.transport_convergence_tolerance:g}) is very loose.",
+            )
+
 
 @attrs.frozen(kw_only=True, slots=True)
 class NewtonOptions:
@@ -486,6 +549,21 @@ class NewtonOptions:
     where Newton updates oscillate or make negligible progress.
     """
 
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Warns about Newton settings that make a nonlinear solve unlikely to converge or to be trusted.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        if self.newton_tolerance >= 1e-2:
+            report.warn(self, f"`newton_tolerance` ({self.newton_tolerance:g}) is very loose.")
+        if self.maximum_newton_saturation_change > 1.0:
+            report.warn(
+                self, "`maximum_newton_saturation_change` is above 1, so it limits nothing."
+            )
+
 
 @attrs.frozen(kw_only=True, slots=True)
 class StepLimitOptions:
@@ -582,6 +660,22 @@ class StepLimitOptions:
         return attrs.evolve(
             self, maximum_pressure_change=scale(self.maximum_pressure_change, pressure_factor)
         )
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Checks the step limits. The CFL threshold is not checked when the options are built.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        report.require(self.cfl_threshold > 0.0, self, "`cfl_threshold` must be positive.")
+        if self.cfl_threshold > 1.0:
+            report.warn(
+                self,
+                f"`cfl_threshold` ({self.cfl_threshold:g}) is above 1, which an explicit "
+                "transport step cannot keep stable.",
+            )
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -751,6 +845,19 @@ class PhysicsOptions:
             self, minimum_pore_volume=scale(self.minimum_pore_volume, volume_factor)
         )
 
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Warns about physics settings that have no effect together.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        if not self.capillary_effects_enabled and self.capillary_strength_factor != 1:
+            report.warn(
+                self, "`capillary_strength_factor` has no effect while capillary effects are off."
+            )
+
 
 @attrs.frozen(kw_only=True, slots=True)
 class PhaseOptions:
@@ -797,6 +904,16 @@ class PhaseOptions:
     phase counts as absent in that check is `phase_appearance_tolerance`.
     """
 
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Checks the phase-appearance options. Every check they need runs when they are built.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        return
+
 
 @attrs.frozen(kw_only=True, slots=True)
 class MessageLimits:
@@ -829,6 +946,18 @@ class MessageLimits:
     group_print_limit: Integer = 10
     """Most messages of one group printed."""
 
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Checks that no message limit is negative.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        for field in attrs.fields(type(self)):
+            value = getattr(self, field.name)
+            report.require(value >= 0, self, f"`{field.name}` cannot be negative.")
+
 
 @attrs.frozen(kw_only=True, slots=True)
 class ReportRequest:
@@ -857,8 +986,10 @@ class OutputOptions:
 
     output_frequency: Integer = attrs.field(default=1, validator=attrs.validators.ge(1))
     """Frequency, in time steps, at which model states are output."""
+
     log_interval: Integer = attrs.field(default=5, validator=attrs.validators.ge(0))
     """Interval (in time steps) at which to log simulation progress."""
+
     capture_timer_state: Boolean = True
     """
     Whether to capture and include the timer state in the yielded model states during simulation monitoring.
@@ -868,6 +999,7 @@ class OutputOptions:
     When False, the timer state is not included in the yielded states, which may reduce memory usage if the timer state is 
     large or if many states are captured.
     """
+
     warn_well_anomalies: Boolean = True
     """Whether to warn about anomalous flow rates during the simulation."""
 
@@ -898,11 +1030,22 @@ class OutputOptions:
     write_run_summary: Boolean = False
     """Whether a run summary is written (`RUNSUM`)."""
 
-    message_limits: "MessageLimits | None" = None
+    message_limits: MessageLimits | None = None
     """How many of each kind of message are printed and how many stop the run (`MESSAGES`). `None` when the deck sets none."""
 
-    report_requests: tuple["ReportRequest", ...] = ()
+    report_requests: tuple[ReportRequest, ...] = ()
     """What the deck asks to have reported and when (`RPTPROPS`, `RPTSOL`, `RPTRST`, `RPTSCHED`), ordered by the time they take effect."""
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Validates the message limits, if any.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        if self.message_limits is not None:
+            self.message_limits.validate(report)
 
 
 def get_scheduled_at_start(deck_file: DeckFile, keyword: str) -> dict[str, typing.Any] | None:

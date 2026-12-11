@@ -35,6 +35,7 @@ from bores.types import (
     Spacing,
 )
 from bores.utils import is_scalar_like
+from bores.validation import ValidationReport, validator
 
 __all__ = ["RelPermEndpoints", "ThreePhaseRelPermTable", "TwoPhaseRelPermTable"]
 
@@ -450,6 +451,16 @@ class RelativePermeabilityTable:
             gas_saturation=gas_saturation,
             **kwargs,
         )
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Checks the table. A table that defines no checks of its own has nothing extra to check.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        return
 
 
 @attrs.frozen(slots=True)
@@ -1592,6 +1603,45 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
             f"`system` must be 'oil_water', 'gas_oil' or 'gas_water'; got {system!r}."
         )
 
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Checks that saturations lie in [0, 1], relative permeabilities are finite and in [0, 1], and that each phase's relative permeability moves the way it physically should.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        saturation = self.reference_saturation
+        report.require(
+            bool(saturation.min() >= 0.0 and saturation.max() <= 1.0),
+            self,
+            "`reference_saturation` must lie in [0, 1].",
+        )
+        for name, values in (
+            ("wetting_phase_relative_permeability", self.wetting_phase_relative_permeability),
+            (
+                "non_wetting_phase_relative_permeability",
+                self.non_wetting_phase_relative_permeability,
+            ),
+        ):
+            if not np.isfinite(values).all():
+                report.error(self, f"`{name}` contains NaN or infinite values.")
+            elif values.min() < 0.0 or values.max() > 1.0:
+                report.error(self, f"`{name}` must lie in [0, 1].")
+
+        # The wetting phase gains permeability as its own saturation rises, the other loses it.
+        wetting_sign = 1.0 if self.reference_phase == "wetting" else -1.0
+        if (wetting_sign * np.diff(self.wetting_phase_relative_permeability) < 0.0).any():
+            report.warn(
+                self,
+                "The wetting phase relative permeability does not rise with its own saturation everywhere.",
+            )
+        if (wetting_sign * np.diff(self.non_wetting_phase_relative_permeability) > 0.0).any():
+            report.warn(
+                self,
+                "The non-wetting phase relative permeability does not fall as the wetting saturation rises, everywhere.",
+            )
+
 
 def resolve_residual_oil_saturation_gas(
     gas_oil_table: "RelativePermeabilityTable",
@@ -2372,3 +2422,17 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
         return cls(
             oil_water_table=oil_water_table, gas_oil_table=gas_oil_table, mixing_rule=mixing_rule
         )
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Validates the oil-water and gas-oil tables.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        with report.scope("oil-water table"):
+            self.oil_water_table.validate(report)
+
+        with report.scope("gas-oil table"):
+            self.gas_oil_table.validate(report)

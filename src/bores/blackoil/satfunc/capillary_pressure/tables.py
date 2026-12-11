@@ -33,6 +33,7 @@ from bores.types import (
 )
 from bores.units import UnitConversionTable, get_conversion_factors, resolve_unit_conversion_table
 from bores.utils import scale
+from bores.validation import ValidationReport, validator
 
 __all__ = ["ThreePhaseCapillaryPressureTable", "TwoPhaseCapillaryPressureTable"]
 
@@ -154,6 +155,16 @@ class CapillaryPressureTable:
         table: UnitConversionTable | None = None,
     ) -> Self:
         raise NotImplementedError
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Checks the table. A table that defines no checks of its own has nothing extra to check.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        return
 
 
 @attrs.frozen(slots=True)
@@ -922,6 +933,32 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
             f"`system` must be 'oil_water', 'gas_oil' or 'gas_water'; got {system!r}."
         )
 
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Checks that saturations lie in [0, 1] and capillary pressures are finite, and that capillary pressure moves with saturation the way it physically should.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        saturation = self.reference_saturation
+        report.require(
+            bool(saturation.min() >= 0.0 and saturation.max() <= 1.0),
+            self,
+            "`reference_saturation` must lie in [0, 1].",
+        )
+        if not np.isfinite(self.capillary_pressure).all():
+            report.error(self, "`capillary_pressure` contains NaN or infinite values.")
+            return
+
+        # Capillary pressure falls as the wetting saturation rises.
+        wetting_sign = 1.0 if self.reference_phase == "wetting" else -1.0
+        if (wetting_sign * np.diff(self.capillary_pressure) > 0.0).any():
+            report.warn(
+                self,
+                "Capillary pressure does not fall as the wetting saturation rises, everywhere.",
+            )
+
 
 def query_oil_water_capillary_pressure(
     table: TwoPhaseCapillaryPressureTable,
@@ -1339,3 +1376,17 @@ class ThreePhaseCapillaryPressureTable(CapillaryPressureTable):
             **shared_kwargs,
         )
         return cls(oil_water_table=oil_water_table, gas_oil_table=gas_oil_table)
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Validates the oil-water and gas-oil tables.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        with report.scope("oil-water table"):
+            self.oil_water_table.validate(report)
+
+        with report.scope("gas-oil table"):
+            self.gas_oil_table.validate(report)

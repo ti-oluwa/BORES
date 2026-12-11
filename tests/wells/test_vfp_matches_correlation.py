@@ -224,3 +224,83 @@ def test_table_tracks_the_correlation_between_grid_points(sampled):
         assert np.median(errors) < 1e-2
         assert np.quantile(errors, 0.9) < 5e-2
         assert errors.max() < 0.25
+
+
+@pytest.mark.parametrize("name", ["homogeneous", "beggs_and_brill"])
+def test_table_built_with_tubing_fluids_reproduces_the_correlation_at_its_grid_points(name):
+    """The tubing is marched up with fluids read from a PVT-derived table, not one surface sample."""
+    from bores.deck import DeckFile
+    from bores.simulation.case import load_case
+    from bores.wells.hydraulics.dispatch import compute_tubing_head_pressure_from_table
+    from bores.wells.hydraulics.tubing_fluids import build_tubing_fluid_table
+
+    case = load_case(
+        DeckFile.from_file("data/SPE1CASE1.DATA", encoding="utf-8"), temperature=200.0
+    )
+    tubing_fluids = build_tubing_fluid_table(
+        pvt_tables=case.model.fluid.pvt.regions[1].tables,
+        temperature=200.0,
+        gas_liquid_surface_tension=20.0,
+    )
+    wellbore = WELLBORES[name](tubing_inner_diameter=0.25, tubing_fluid_table=tubing_fluids)
+    flows = np.linspace(200, 4000, 8)
+    thps = np.linspace(300, 1500, 5)
+    water_fractions = np.array([0.0, 0.4])
+    gas_fractions = np.array([300.0, 900.0])
+    table = as_vfp_table(
+        wellbore,
+        table_number=1,
+        well_type=WellType.PRODUCER,
+        reference_depth=DEPTH,
+        flow_rates=flows,
+        thps=thps,
+        water_fractions=water_fractions,
+        gas_fractions=gas_fractions,
+        min_bhp=MIN_BHP,
+        max_bhp=MAX_BHP,
+        max_bisection_iterations=200,
+        bhp_convergence_tolerance=1e-10,
+    )
+    for flow, thp, water_fraction, gas_fraction in itertools.product(
+        flows[::2], thps[::2], water_fractions, gas_fractions
+    ):
+        surface = compute_surface_rates(
+            flow_type=table.flow_type,
+            water_fraction_type=table.water_fraction_type,
+            gas_fraction_type=table.gas_fraction_type,
+            flow_rate=flow,
+            water_fraction=water_fraction,
+            gas_fraction=gas_fraction,
+        )
+        expected = bisect_bhp_for_thp(
+            wellbore=wellbore,
+            reference_depth=DEPTH,
+            rates=surface,
+            surface_rates=surface,
+            surface_sample=None,
+            is_injector=False,
+            target_thp=thp,
+            min_bhp=MIN_BHP,
+            max_bhp=MAX_BHP,
+            max_iterations=200,
+            convergence_tolerance=1e-12,
+        )
+        lookup = table.get_lookup_variables(
+            oil_rate=surface.oil, water_rate=surface.water, gas_rate=surface.gas
+        )
+        actual = table.query(
+            flow_rate=lookup.flow_rate,
+            thp=thp,
+            water_fraction=lookup.water_fraction,
+            gas_fraction=lookup.gas_fraction,
+        )
+        assert actual == pytest.approx(expected, rel=1e-6)
+        recovered = compute_tubing_head_pressure_from_table(
+            wellbore=wellbore,
+            reference_depth=DEPTH,
+            reference_pressure=actual,
+            surface_rates=surface,
+            is_injector=False,
+            static_density=float("nan"),
+        )
+        assert recovered == pytest.approx(thp, rel=1e-5)

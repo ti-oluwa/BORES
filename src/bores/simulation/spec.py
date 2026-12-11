@@ -116,10 +116,25 @@ class RunSpec:
         :param report: Report to add findings to. If not given, raises on any error.
         :raises ValidationError: If no report is given and any error is found.
         """
+        for options in (
+            self.saturation_options,
+            self.equilibration_options,
+            self.dimensions,
+            self.solver_options,
+            self.newton_options,
+            self.step_limit_options,
+            self.physics_options,
+            self.phase_options,
+            self.output_options,
+        ):
+            if options is not None:
+                options.validate(report)
+
         if self.timer is not None:
             self.timer.validate(report)
             if self.timer.unit_system != self.unit_system:
                 report.error(self, "The timer and the run spec are in different unit systems.")
+
         if self.discretization_method not in ("impes", "implicit"):
             report.error(
                 self,
