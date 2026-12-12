@@ -10,11 +10,13 @@ import numpy as np
 import pytest
 
 from bores.errors import ValidationError
+from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.precision import get_dtype, with_precision
-from bores.types import FluidPhase
+from bores.types import FluidPhase, Orientation
 from bores.wells.compile import (
     InjectorControlModeTag,
     ProducerControlModeTag,
+    compile_well_system,
 )
 from bores.wells.controls import (
     BHPLimit,
@@ -25,15 +27,18 @@ from bores.wells.controls import (
     THPLimit,
     WorkoverAction,
 )
+from bores.wells.factories import make_producer, make_well_controls, make_wells
 from bores.wells.hydraulics.base import compile_connection_fluids
 from bores.wells.hydraulics.beggs_and_brill import beggs_and_brill_wellbore
 from bores.wells.hydraulics.gray import gray_wellbore
 from bores.wells.hydraulics.hagedorn_brown import hagedorn_brown_wellbore
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 from bores.wells.hydraulics.woldesemayat_ghajar import woldesemayat_ghajar_wellbore
+from bores.wells.resolution import compiled as compiled_module
 from bores.wells.resolution import system as system_module
-from bores.wells.resolution.spec import ConnectionPressureMode
+from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.resolution.system import resolve_wells
+from bores.wells.workspace import build_wells_workspace
 
 from .test_well_derivatives import NORMAL, SURFACE, Well, make_samples
 
@@ -549,3 +554,99 @@ def test_a_rate_limit_that_does_not_bind_leaves_the_nominal_resolution(quantity,
         )
 
     assert check_same_as_one_at_a_time(build, spy) == []
+
+
+def make_mixed_wells(*, n_wells=12, n_connections=3):
+    """
+    Wells under BHP control, then oil rate control, then THP control, the last third each held
+    by a BHP limit that binds, with one well that has a shut connection.
+    """
+    grid = make_cartesian_grid(nx=n_wells, ny=1, nz=n_connections, dx=50.0, dy=50.0, dz=50.0)
+    wells, controls = [], {}
+    for index in range(n_wells):
+        name = f"W{index}"
+        limits = [BHPLimit(min_value=1500.0)] if index >= 2 * n_wells // 3 else None
+        well, control = make_producer(
+            name,
+            surface_location=(50.0 * index + 25.0, 25.0),
+            perforation_depths=(0.0, 50.0 * n_connections),
+            reference_depth=25.0 * n_connections,
+            target_bhp=1000.0,
+            limits=limits,
+        )
+        wells.append(well)
+        controls[name] = control
+    system = compile_well_system(
+        make_wells(*wells),
+        make_well_controls(**controls),
+        grid,
+        permeabilities={
+            orientation: np.full(n_wells * n_connections, 100.0) for orientation in Orientation
+        },
+    )
+    workspace = build_wells_workspace(
+        n_wells=n_wells,
+        n_connections=len(system.perforations.well_indices),
+        well_offsets=system.perforations.well_offsets,
+    )
+    return system, workspace
+
+
+def resolve_mixed(*, compiled, chunk_size=1, targets=None):
+    system, workspace = make_mixed_wells()
+    n_wells = len(system.names)
+    third = n_wells // 3
+    shut_well = 1
+    system.perforations.completion_statuses[system.perforations.well_offsets[shut_well] + 2] = 0
+    if targets is not None:
+        rate, thp = targets
+        system.controls.control_modes[third : 2 * third] = ProducerControlModeTag.OIL_RATE
+        system.controls.target_rates[third : 2 * third] = 0.7 * rate
+        system.controls.control_modes[2 * third :] = ProducerControlModeTag.THP
+        system.controls.target_thps[2 * third :] = thp
+    tubing = beggs_and_brill_wellbore(tubing_inner_diameter=0.25)
+    counts = np.diff(system.perforations.well_offsets) - np.isin(np.arange(n_wells), [shut_well])
+    spec = WellControlSpec(
+        connection_pressure_mode=ConnectionPressureMode.HYDRAULIC,
+        use_compiled_resolution=compiled,
+        parallel_chunk_size=chunk_size,
+    )
+    resolve_wells(
+        compiled_system=system,
+        workspace=workspace,
+        spec=spec,
+        get_tubing_performance=lambda row: tubing,
+        get_connection_fluids=lambda row: fluids_for(count=int(counts[row])),
+        get_surface_sample=lambda row: SURFACE,
+    )
+    return workspace
+
+
+@pytest.mark.parametrize("chunk_size", [0, 1, 2, 5])
+def test_a_mixed_pass_of_many_wells_matches_for_every_chunk_size(chunk_size, spy):
+    calibration = resolve_mixed(compiled=False)
+    targets = (float(calibration.surface_oil_rates[0]), float(calibration.thps[0]))
+    expected = resolve_mixed(compiled=False, targets=targets)
+    spy.clear()
+    actual = resolve_mixed(compiled=True, chunk_size=chunk_size, targets=targets)
+    assert_same(actual, expected)
+    assert spy == [1]
+    assert np.isfinite(actual.bhps).all()
+
+
+@pytest.mark.parametrize("left_over", [False, True], ids=["every_well_taken", "one_left_over"])
+def test_the_rows_left_for_one_at_a_time_resolution_are_integers(left_over):
+    well = make_well(kind="producer", correlation="beggs_and_brill")
+    if left_over:
+        well.system.controls.control_modes[0] = ProducerControlModeTag.THP
+        well.system.controls.target_thps[0] = 500.0
+    fluids = fluids_for(count=well.n)
+    rows = compiled_module.resolve_wells(
+        compiled_system=well.system,
+        workspace=well.workspace,
+        spec=well.spec,
+        get_tubing_performance=lambda row: well.tubing,
+        get_connection_fluids=lambda row: fluids,
+    )
+    assert rows.dtype.kind == "i"
+    assert rows.tolist() == ([0] if left_over else [])

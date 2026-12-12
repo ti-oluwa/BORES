@@ -23,6 +23,7 @@ from bores.types import (
     NumberArray,
     OneDimension,
     PhaseValues,
+    UnitSystem,
 )
 from bores.wells.compile import (
     UNSET_INT,
@@ -1373,6 +1374,7 @@ def build_compiled_wellbores(
     indices = np.zeros(n_wells, dtype=np.int64)
     unit_scales = np.ones(n_wells, dtype=np.float64)
     options: list[list[tuple]] = [[] for _ in CORRELATION_CLASSES]
+    scale_by_unit_system: dict[UnitSystem, Number] = {}
     for row, model in enumerate(wellbore_models):
         if model is None:
             continue
@@ -1380,7 +1382,10 @@ def build_compiled_wellbores(
         tags[row] = tag
         indices[row] = len(options[tag])
         options[tag].append(tuple(model.options))
-        unit_scales[row] = get_hydrostatic_divisor(model.options.unit_system)
+        unit_system = model.options.unit_system
+        if unit_system not in scale_by_unit_system:
+            scale_by_unit_system[unit_system] = get_hydrostatic_divisor(unit_system)
+        unit_scales[row] = scale_by_unit_system[unit_system]
 
     records = []
     for tag, correlation in enumerate(CORRELATION_CLASSES):
@@ -1517,11 +1522,10 @@ def resolve_wells(
     all_flowing = (flowing_counts == np.diff(offsets)) & (flowing_counts > 0)
     thp_total = np.concatenate(([0], np.cumsum(limits.kinds == int(LimitKind.THP))))
     has_thp_limit = thp_total[limits.well_offsets[1:]] != thp_total[limits.well_offsets[:-1]]
-    needs_thp = (
-        has_thp_limit
-        | (is_injector & (control_modes == INJECTOR_THP))
-        | (~is_injector & (control_modes == PRODUCER_THP))
+    thp_mode = (is_injector & (control_modes == INJECTOR_THP)) | (
+        ~is_injector & (control_modes == PRODUCER_THP)
     )
+    needs_thp = has_thp_limit | thp_mode
     candidates = np.flatnonzero(
         in_effect & (compiled_system.open_statuses == 1) & controllable & all_flowing
     )
@@ -1649,16 +1653,36 @@ def resolve_wells(
         ),
         stb_to_volume_factor=get_stb_to_volume_factor(compiled_system.unit_system),
     )
-    resolve_wells_kernel(
-        rows=typing.cast("IntArray[OneDimension]", np.asarray(taken, dtype=np.int64)),
-        resolutions=resolutions,
-        inputs=inputs,
-        wellbores=build_compiled_wellbores(wellbore_models=wellbore_models),
-        surface_samples=build_compiled_surface_samples(samples=surface_sample_by_well),
-        fluids=stack_connection_fluids(fluids=fluids_by_well, dtype=dtype),
-        outputs=outputs,
-        settings=settings,
+    # Wells cost very different amounts: measured per well, one under BHP control takes about
+    # a quarter of what one under oil rate control takes, which takes about two thirds of what one
+    # under THP control takes. The costliest go first so that threads that finish early can take
+    # the cheap ones that are left.
+    bhp_mode = (is_injector & (control_modes == INJECTOR_BHP)) | (
+        ~is_injector & (control_modes == PRODUCER_BHP)
     )
+    limit_counts = np.diff(limits.well_offsets)
+    relative_cost = (
+        np.where(thp_mode, 11, np.where(bhp_mode, 2, 7)) + 4 * has_thp_limit + (limit_counts > 0)
+    )
+    taken_rows = np.asarray(taken, dtype=np.int64)
+    kernel_rows = taken_rows[np.argsort(-relative_cost[taken_rows], kind="stable")]
+    wellbores = build_compiled_wellbores(wellbore_models=wellbore_models)
+    surface_samples = build_compiled_surface_samples(samples=surface_sample_by_well)
+    stacked_fluids = stack_connection_fluids(fluids=fluids_by_well, dtype=dtype)
+    previous_chunk_size = numba.set_parallel_chunksize(spec.parallel_chunk_size)
+    try:
+        resolve_wells_kernel(
+            rows=typing.cast("IntArray[OneDimension]", kernel_rows),
+            resolutions=resolutions,
+            inputs=inputs,
+            wellbores=wellbores,
+            surface_samples=surface_samples,
+            fluids=stacked_fluids,
+            outputs=outputs,
+            settings=settings,
+        )
+    finally:
+        numba.set_parallel_chunksize(previous_chunk_size)
 
     unresolved = [row for row in taken if resolutions[row] != RESOLVED]
     for row in taken:
@@ -1668,4 +1692,7 @@ def resolve_wells(
                     f"Well {compiled_system.names[row]!r} breached an economic limit "
                     "flagged to end the run."
                 )
-    return typing.cast("IntArray[OneDimension]", np.union1d(not_taken, unresolved))
+    return typing.cast(
+        "IntArray[OneDimension]",
+        np.union1d(not_taken, np.asarray(unresolved, dtype=np.int64)),
+    )

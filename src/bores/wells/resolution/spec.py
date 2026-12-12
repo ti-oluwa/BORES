@@ -95,6 +95,13 @@ class WellControlSpec:
     resolved one at a time either way: one under THP control, with a VFP table or tubing fluid
     table, not fully open, or stopped. Turn off to resolve every well one at a time.
     """
+    parallel_chunk_size: Integer = attrs.field(default=1)
+    """
+    How many wells a thread takes at a time when the compiled pass spreads wells across threads.
+    A small number lets a thread that finishes early take more wells, which balances wells that
+    cost very different amounts, such as ones under BHP and THP control. `0` gives every thread
+    one equal block of wells up front.
+    """
     producer_bhp_floor: Number = attrs.field(factory=lambda: c.MINIMUM_VALID_PRESSURE)
     injector_bhp_bracket_multiplier: Number = attrs.field(
         factory=lambda: c.CONTROL_INJECTOR_BHP_BRACKET_MULTIPLIER
