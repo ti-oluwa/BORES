@@ -47,7 +47,7 @@ set_precision = set_dtype
 @contextmanager
 def with_precision(dtype: npt.DTypeLike):
     """
-    Context manager to temporarily set the data type, and hence the precision for `BORES` computations.
+    Temporarily sets the data type, and hence the precision for `BORES` computations.
 
     :param dtype: The data type to set within the context.
     """

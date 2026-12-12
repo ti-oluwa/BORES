@@ -120,7 +120,7 @@ def floor_relperm(relperm: Number, minimum: Number) -> Number:
 
 @numba.njit(cache=True, inline="always", error_model="numpy")
 def floor_relperm_derivative(derivative: Number, relperm: Number, minimum: Number) -> Number:
-    """Derivative of the smooth floor, or `derivative` itself when there is no minimum."""
+    """Returns the derivative of the smooth floor, or `derivative` itself when there is no minimum."""
     if minimum < 0.0:
         return derivative
     return derivative * relperm / math.sqrt(relperm**2 + minimum**2)

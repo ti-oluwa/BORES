@@ -979,6 +979,8 @@ DEFAULT_DATAFRAME_FIELDS: tuple[str, ...] = (
 
 def get_dataframe_field(state: ReservoirState, name: str) -> typing.Any:
     """
+    Reads a field's per-cell array from a reservoir state for reporting.
+
     :param state: A reservoir state.
     :param name: A name from `STORED_DATAFRAME_FIELDS`, `DERIVED_DATAFRAME_FIELDS` or
         `HYSTERESIS_DATAFRAME_FIELDS`.

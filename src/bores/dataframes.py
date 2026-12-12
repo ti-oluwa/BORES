@@ -118,6 +118,8 @@ def build_dataframe(columns: typing.Sequence[Column], *, backend: str) -> AnyDat
 
 def to_pandas(pd: typing.Any, column: Column) -> typing.Any:
     """
+    Converts the column's values to the type pandas should store them as.
+
     :param pd: The imported pandas module.
     :param column: The column to convert.
     :returns: The column's values in the type pandas should store them as.
@@ -142,6 +144,8 @@ def to_pandas(pd: typing.Any, column: Column) -> typing.Any:
 
 def to_polars(pl: typing.Any, column: Column) -> typing.Any:
     """
+    Converts the column to a polars series of the type polars should store it as.
+
     :param pl: The imported polars module.
     :param column: The column to convert.
     :returns: The column as a polars series of the type polars should store it as.

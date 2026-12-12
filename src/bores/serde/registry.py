@@ -17,14 +17,14 @@ def make_serializable_type_registrar(
     base_cls: type[SerializableT],
     registry: dict[str, type[SerializableT]],
     key_attr: str = "__type__",
-    lock: typing.Optional[threading.Lock] = None,  # noqa: UP045
+    lock: threading.Lock | None = None,
     key_factory: typing.Callable[[type[SerializableT]], str] | None = None,
     override: bool = False,
     auto_register_serializer: bool = True,
     auto_register_deserializer: bool = True,
 ) -> typing.Callable[[type[SerializableTo]], type[SerializableTo]]:
     """
-    Decorator factory to create a registrar for `Serializable` subclasses.
+    Creates a registrar decorator for `Serializable` subclasses.
 
     Creates a decorator to register `Serializable` subclasses in a registry.
 
@@ -42,7 +42,7 @@ def make_serializable_type_registrar(
     lock = lock or threading.Lock()
 
     def registrar(cls: type[SerializableTo]) -> type[SerializableTo]:
-        """Decorator to register a `Serializable` subclass."""
+        """Registers a `Serializable` subclass, as a decorator."""
         if not issubclass(cls, base_cls):
             raise ValidationError(f"Class {cls!r} is not a subclass of {base_cls!r}")
 

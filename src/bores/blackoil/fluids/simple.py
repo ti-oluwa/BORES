@@ -26,7 +26,7 @@ def _validate_pseudo_pressure_phase(
     attribute: typing.Any,
     value: PseudoPressureTable | None,
 ) -> None:
-    """Validator: pseudo-pressure table is only valid for gas phase."""
+    """Checks that a pseudo-pressure table is only used for the gas phase."""
     if value is not None and instance.phase != FluidPhase.GAS:
         phase_str = (
             instance.phase.value if isinstance(instance.phase, FluidPhase) else str(instance.phase)
@@ -92,7 +92,7 @@ class Fluid:
         dtype: npt.DTypeLike = None,
         unit_system: UnitSystem = UnitSystem.FIELD,
     ) -> tuple[typing.Any, ...]:
-        """Stable hashable cache key for pseudo-pressure table construction."""
+        """Builds a stable, hashable cache key for pseudo-pressure table construction."""
         pvt_hash: tuple | None = None
         if self.pvt is not None:
             bounds = getattr(self.pvt, "_extrapolation_bounds", {})

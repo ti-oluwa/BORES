@@ -865,7 +865,7 @@ class DeckFile:
         return declared[0][1]
 
     def _array_info(self) -> dict[str, tuple[Number, tuple[str, ...] | None]]:
-        """What a `COPY` needs to know about each registered array keyword to read it as a source."""
+        """Describes what a `COPY` needs to know about each registered array keyword to read it as a source."""
         return {
             name: (
                 keyword.default_value,
@@ -952,7 +952,7 @@ class DeckFile:
             self._shared.clear()
 
     def _location_suffix(self, name: str) -> str:
-        """Where `name` is in the deck, as ` (line 12)` for an error message, or empty."""
+        """Returns where `name` is in the deck, as ` (line 12)` for an error message, or empty."""
         location = self._deck.describe_location(name)
         return f" ({location})" if location else ""
 
@@ -1107,7 +1107,7 @@ class DeckFile:
         self, *ks: str | Keyword[typing.Any], use_cache: bool = False
     ) -> dict[str, typing.Any | None]:
         """
-        Convenience batch form of `get`.
+        Gets several keywords at once, as the batch form of `get`.
 
         :param ks: Keywords to retrieve.
         :param use_cache: Passed through to `get`.

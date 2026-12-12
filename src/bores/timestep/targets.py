@@ -187,6 +187,8 @@ class SupportsTimeTargets(typing.Protocol):
         self, *, start_date: datetime.datetime | None = None, unit_system: UnitSystem = ...
     ) -> TimeTargets:
         """
+        Returns the times a time stepper must land on.
+
         :param start_date: The simulation's start date.
         :param unit_system: Unit system the times are expressed in.
         :returns: The times to land on.

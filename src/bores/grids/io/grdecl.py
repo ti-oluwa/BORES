@@ -918,7 +918,7 @@ def _emit_mapaxes(lines: list[str], map_axes: MapAxes) -> None:
 
 
 def _actnum_from_grid(grid: Grid) -> ActNumArray | None:
-    """`ACTNUM` mask taken from the grid's cell statuses, or `None` if every cell is active."""
+    """Builds the `ACTNUM` mask from the grid's cell statuses, or `None` if every cell is active."""
     if grid.cell_statuses is None or bool((grid.cell_statuses == int(CellStatus.ACTIVE)).all()):
         return None
     return typing.cast(

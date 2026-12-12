@@ -171,7 +171,7 @@ def resolve_well_index_direction(
 
 def is_locally_cartesian(grid: Grid, cell_index: Integer, tolerance: Number | None = None) -> bool:
     """
-    Decide whether a cell is "Cartesian-like enough" for Peaceman's
+    Decides whether a cell is "Cartesian-like enough" for Peaceman's
     formula to be valid, vs. requiring the equivalent-radius fallback.
 
     Compares the cell's true volume against the volume of its own AABB; if

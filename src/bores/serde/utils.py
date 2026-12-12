@@ -87,7 +87,7 @@ def serialize_ndarray(
     sparse_density_threshold: float = 0.05,
 ) -> dict[str, typing.Any]:
     """
-    Smart serializer for numpy arrays.
+    Serializes a numpy array.
 
     Tries encodings in order: `scalar` -> `layered` -> `sparse` -> `dense`.
     Falls back to `dense` (base64 raw bytes) when no compression applies.

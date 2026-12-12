@@ -502,8 +502,8 @@ def find_optional_element_handler(
     typ: typing.Any, active: typing.Mapping[typing.Any, typing.Any]
 ) -> typing.Any | None:
     """
-    If `typ` is `Optional[X]` (exactly one non-`None` member) and `X` has arg
-    registered handler in `active`, return that handler. `None` otherwise.
+    Finds the handler of `X` when `typ` is `Optional[X]` (exactly one non-`None` member) and `X` has a
+    registered handler in `active`. Returns `None` otherwise.
 
     Arg field typed `Optional[Limit]` (e.g. `WellState.active_limit`) must apply the
     `Limit` registry handler to the value when it's not `None`, not fall

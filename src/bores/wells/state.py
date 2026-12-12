@@ -688,6 +688,8 @@ class WellStates(
 
 def get_enum_name(value: object) -> str | None:
     """
+    Returns the member's value as text, or the text of anything else, or `None` for `None`.
+
     :param value: An enum member, or anything else, or `None`.
     :returns: The member's value as text, or the text of anything else, or `None` for `None`.
     """
@@ -882,6 +884,8 @@ def as_dataframe(
 
 def count_rows(rows: typing.Sequence[Integer], *, count: Integer) -> list[Integer]:
     """
+    Counts how many rows each snapshot has.
+
     :param rows: The snapshot position of each row.
     :param count: How many snapshots there are.
     :returns: How many rows each snapshot has.
@@ -899,6 +903,8 @@ def build_well_dataframe(
     categorical: Boolean,
 ) -> AnyDataFrame:
     """
+    Builds one row for each well state.
+
     :param rows: Each well state to report and the position of the snapshot it came from.
     :param backend: The data frame library.
     :param times: The elapsed time of each snapshot, if given.
@@ -1007,6 +1013,8 @@ def build_perforation_dataframe(
     categorical: Boolean,
 ) -> AnyDataFrame:
     """
+    Builds one row for each open perforation of each well state.
+
     :param rows: Each well state to report and the position of the snapshot it came from.
     :param backend: The data frame library.
     :param times: The elapsed time of each snapshot, if given.

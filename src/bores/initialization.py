@@ -781,7 +781,7 @@ def initialize_center_point_equilibrium(
     **kwargs: typing.Any,
 ) -> EquilibriumArrays:
     """
-    Center-point `EQUIL` initialization: evaluate pressure and saturation once
+    Performs center-point `EQUIL` initialization: evaluates pressure and saturation once
     at each cell's centroid depth (`region.accuracy_flag == 0`).
 
     :param active: Which of the cells take part in the flow simulation. The depth range that is
@@ -1166,7 +1166,7 @@ def initialize_gas_water_center_point_equilibrium(
     **kwargs: typing.Any,
 ) -> EquilibriumArrays:
     """
-    Center-point `EQUIL` initialization of a model with gas and water and no oil.
+    Performs center-point `EQUIL` initialization of a model with gas and water and no oil.
 
     Water is the reference phase. The pressure of every cell is its water pressure, found by
     integrating the water density from the datum, and the gas pressure is found by integrating the
@@ -1926,7 +1926,7 @@ def compute_water_phase_pressure(
     satfunc: SatFunc | None = None,
 ) -> CellArray:
     """
-    Initial water-phase pressure of every cell, which is the oil-phase pressure less the
+    Returns the initial water-phase pressure of every cell, which is the oil-phase pressure less the
     oil-water capillary pressure at the cell's saturations (`Pw = Po - Pcow`).
 
     :param reservoir: Reservoir geometry and rock properties, which give each cell's
@@ -1978,7 +1978,7 @@ def initialize_water_gas_state(
     dtype: npt.DTypeLike = None,
 ) -> tuple[CellArray, CellArray]:
     """
-    Initial gas dissolved in water (`Rsw`) and the water bubble-point pressure of every cell.
+    Returns the initial gas dissolved in water (`Rsw`) and the water bubble-point pressure of every cell.
 
     Each `PVTNUM` region's own tables are used, with `Rsw` read from its gas table:
 

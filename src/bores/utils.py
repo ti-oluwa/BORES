@@ -34,7 +34,7 @@ RegionSelector: typing.TypeAlias = slice | BooleanCellArray
 
 def array(obj: typing.Any, **kwargs: typing.Any):
     """
-    Wrapper around `np.array` to enforce global dtype.
+    Wraps `np.array` to enforce the global dtype.
 
     :param obj: Object to convert to numpy array
     :param kwargs: Additional keyword arguments for `np.array`
@@ -117,7 +117,7 @@ def _apply_mask_nd(a: npt.NDArray, mask: npt.NDArray, values: npt.NDArray) -> No
 @numba.njit(cache=True)
 def apply_mask(a: npt.NDArray, mask: npt.NDArray, values: npt.NDArray) -> None:
     """
-    Dispatcher to apply scalar or array values to an array where mask is True.
+    Applies scalar or array values to an array where the mask is True.
 
     :param a: Array to modify (2D, 3D, or N-dimensional)
     :param mask: Boolean mask with same shape as a
@@ -197,7 +197,7 @@ def _get_mask_nd(a: npt.NDArray, mask: npt.NDArray, fill_value: float):
 @numba.njit(cache=True)
 def get_mask(a: npt.NDArray, mask: npt.NDArray, fill_value: float = np.nan):
     """
-    Dispatcher to return a masked copy of an array.
+    Returns a masked copy of an array.
 
     :param a: Input array (2D, 3D, or N-dimensional)
     :param mask: Boolean mask with same shape as a
@@ -360,7 +360,7 @@ def safe_json_loads(data: typing.Any) -> typing.Any:
 
 
 def close_iterator(iter: typing.Any) -> None:
-    """Helper to close an iterator if it has a close method."""
+    """Closes an iterator if it has a close method."""
     close_method = getattr(iter, "close", None)
     if callable(close_method):
         try:

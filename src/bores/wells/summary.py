@@ -127,6 +127,8 @@ def get_wells(*, model: "CompiledBlackOilModel") -> CompiledWellSystem:
 
 def is_expected_to_flow(*, wells: CompiledWellSystem, well_row: Integer) -> bool:
     """
+    Checks whether the well is in effect and has a control, so its rates should have been resolved.
+
     :param wells: The compiled wells.
     :param well_row: The well's row in the compiled well system.
     :returns: Whether the well is in effect and has a control, so its rates should have been
@@ -171,6 +173,8 @@ def find_unresolved_wells(
 
 def raise_for_unresolved_wells(*, names: typing.Sequence[str], array_name: str) -> None:
     """
+    Raises an error for the wells that should have a value and do not.
+
     :param names: The wells that should have a value and do not.
     :param array_name: The `WellsWorkspace` field that was read.
     :raises SummaryError: If `names` is not empty.

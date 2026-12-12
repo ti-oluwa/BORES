@@ -396,6 +396,8 @@ class CompiledPerforations(typing.NamedTuple):
     def get_cell_index(self, *, row: IntArray[OneDimension]) -> IntArray[OneDimension]: ...
     def get_cell_index(self, *, row: IntOrArray[OneDimension]) -> IntOrArray[OneDimension]:
         """
+        Reads the grid cell each connection resolves to.
+
         :param row: One connection row, or an array of them.
         :returns: The grid cell each connection resolves to. Matches `row`'s own shape.
         """
@@ -407,6 +409,8 @@ class CompiledPerforations(typing.NamedTuple):
     def get_well_index(self, *, row: IntArray[OneDimension]) -> NumberArray[OneDimension]: ...
     def get_well_index(self, *, row: IntOrArray[OneDimension]) -> NumberOrArray[OneDimension]:
         """
+        Reads each connection's own connection factor (well index).
+
         :param row: One connection row, or an array of them.
         :returns: Each connection's own connection factor (well index). Matches `row`'s own shape.
         """
@@ -422,6 +426,8 @@ class CompiledPerforations(typing.NamedTuple):
         self, *, row: IntOrArray[OneDimension]
     ) -> Number | NumberArray[OneDimension] | None:
         """
+        Reads each connection's own Peaceman numerator.
+
         :param row: One connection row, or an array of them.
         :returns: Each connection's own Peaceman numerator. For a single
             `row`, a value or `None` if unset (an overridden connection).
@@ -465,6 +471,8 @@ class CompiledPerforations(typing.NamedTuple):
         self, *, row: IntOrArray[OneDimension]
     ) -> CompletionStatus | list[CompletionStatus]:
         """
+        Reads each connection's own open/shut status.
+
         :param row: One connection row, or an array of them.
         :returns: Each connection's own open/shut status. A single
             `CompletionStatus` for a single `row`, a list for an array.
@@ -507,6 +515,8 @@ class CompiledPerforations(typing.NamedTuple):
         self, *, row: IntOrArray[OneDimension]
     ) -> WellStatus | list[WellStatus]:
         """
+        Reads each connection's own active/pending status.
+
         :param row: One connection row, or an array of them.
         :returns: Each connection's own active/pending status. A single
             `WellStatus` for a single `row`, a list for an array.
@@ -546,6 +556,8 @@ class CompiledPerforations(typing.NamedTuple):
     def get_skin(self, *, row: IntArray[OneDimension]) -> NumberArray[OneDimension]: ...
     def get_skin(self, *, row: IntOrArray[OneDimension]) -> NumberOrArray[OneDimension]:
         """
+        Reads each connection's own skin factor.
+
         :param row: One connection row, or an array of them.
         :returns: Each connection's own skin factor. Matches `row`'s own shape.
         """
@@ -569,6 +581,8 @@ class CompiledPerforations(typing.NamedTuple):
     def get_wellbore_radius(self, *, row: IntArray[OneDimension]) -> NumberArray[OneDimension]: ...
     def get_wellbore_radius(self, *, row: IntOrArray[OneDimension]) -> NumberOrArray[OneDimension]:
         """
+        Reads each connection's own wellbore radius.
+
         :param row: One connection row, or an array of them.
         :returns: Each connection's own wellbore radius. Matches `row`'s own shape.
         """
@@ -594,6 +608,8 @@ class CompiledPerforations(typing.NamedTuple):
         self, *, row: IntOrArray[OneDimension]
     ) -> int | list[int | None] | None:
         """
+        Reads each connection's own SATNUM override, or `None` where it uses the cell's own region.
+
         :param row: One connection row, or an array of them.
         :returns: Each connection's own SATNUM override, or `None` where
             it uses the cell's own region. A single value for a single
@@ -696,6 +712,8 @@ class CompiledLimits(typing.NamedTuple):
         self, *, row: IntOrArray[OneDimension]
     ) -> RateQuantity | EconomicQuantity | list[RateQuantity | EconomicQuantity | None] | None:
         """
+        Reads each row's own quantity (a `RateQuantity` on a `RATE` row, an `EconomicQuantity` on an `ECONOMIC` row, `None` on a `BHP`/`THP` row).
+
         :param row: One limit row, or an array of them.
         :returns: Each row's own quantity (a `RateQuantity` on a `RATE`
             row, an `EconomicQuantity` on an `ECONOMIC` row, `None` on a
@@ -707,6 +725,8 @@ class CompiledLimits(typing.NamedTuple):
 
     def get_quantity_at(self, *, row: Integer) -> RateQuantity | EconomicQuantity | None:
         """
+        Reads this row's own quantity, per `get_quantity`'s own rules.
+
         :param row: The limit row to read.
         :returns: This row's own quantity, per `get_quantity`'s own rules.
         """
@@ -726,6 +746,8 @@ class CompiledLimits(typing.NamedTuple):
     def get_kind(self, *, row: IntArray[OneDimension]) -> list[LimitKind]: ...
     def get_kind(self, *, row: IntOrArray[OneDimension]) -> LimitKind | list[LimitKind]:
         """
+        Reads each row's own kind.
+
         :param row: One limit row, or an array of them.
         :returns: Each row's own kind. A single `LimitKind` for a single
             `row`, a list for an array.
@@ -743,6 +765,8 @@ class CompiledLimits(typing.NamedTuple):
         self, *, row: IntOrArray[OneDimension]
     ) -> Number | NumberArray[OneDimension] | None:
         """
+        Reads each row's own floor.
+
         :param row: One limit row, or an array of them.
         :returns: Each row's own floor. For a single `row`, a Number or
             `None` if unset. For an array, the raw array (`NaN` means unset).
@@ -772,6 +796,8 @@ class CompiledLimits(typing.NamedTuple):
         self, *, row: IntOrArray[OneDimension]
     ) -> Number | NumberArray[OneDimension] | None:
         """
+        Reads each row's own ceiling.
+
         :param row: One limit row, or an array of them.
         :returns: Each row's own ceiling. For a single `row`, a float or
             `None` if unset. For an array, the raw array (`NaN` means unset).
@@ -803,6 +829,8 @@ class CompiledLimits(typing.NamedTuple):
         self, *, row: IntOrArray[OneDimension]
     ) -> WorkoverAction | list[WorkoverAction | None] | None:
         """
+        Reads each `ECONOMIC` row's own workover action, or `None` on a non-economic row.
+
         :param row: One limit row, or an array of them.
         :returns: Each `ECONOMIC` row's own workover action, or `None`
             on a non-economic row. A single value for a single `row`, a
@@ -841,6 +869,8 @@ class CompiledLimits(typing.NamedTuple):
     def get_end_run(self, *, row: IntArray[OneDimension]) -> list[Boolean]: ...
     def get_end_run(self, *, row: IntOrArray[OneDimension]) -> Boolean | list[Boolean]:
         """
+        Checks whether breaching each row should stop the whole run.
+
         :param row: One limit row, or an array of them.
         :returns: Whether breaching each row should stop the whole run.
             A single `bool` for a single `row`, a list for an array.
@@ -929,6 +959,8 @@ class CompiledWellControls(typing.NamedTuple):
         ProducerControlMode | InjectorControlMode | list[ProducerControlMode | InjectorControlMode]
     ):
         """
+        Reads each well's own control mode.
+
         :param well_row: One well's row, or an array of them.
         :returns: Each well's own control mode. A single mode for a
             single `well_row`, a list for an array.
@@ -988,6 +1020,8 @@ class CompiledWellControls(typing.NamedTuple):
         self, *, well_row: IntOrArray[OneDimension]
     ) -> FluidPhase | list[FluidPhase | None] | None:
         """
+        Reads each injector's own injected phase, or `None` on a producer or unset injector.
+
         :param well_row: One well's row, or an array of them.
         :returns: Each injector's own injected phase, or `None` on a
             producer or unset injector. A single value for a single
@@ -1030,6 +1064,8 @@ class CompiledWellControls(typing.NamedTuple):
         self, *, well_row: IntOrArray[OneDimension]
     ) -> Number | NumberArray[OneDimension] | None:
         """
+        Reads each well's own target rate.
+
         :param well_row: One well's row, or an array of them.
         :returns: Each well's own target rate. For a single `well_row`,
             a float or `None` if unset. For an array, the raw array
@@ -1060,6 +1096,8 @@ class CompiledWellControls(typing.NamedTuple):
         self, *, well_row: IntOrArray[OneDimension]
     ) -> Number | NumberArray[OneDimension] | None:
         """
+        Reads each well's own target BHP. For a single `well_row`, a Number or `None` if unset.
+
         :param well_row: One well's row, or an array of them.
         :returns: Each well's own target BHP. For a single `well_row`,
             a Number or `None` if unset. For an array, the raw array
@@ -1090,6 +1128,8 @@ class CompiledWellControls(typing.NamedTuple):
         self, *, well_row: IntOrArray[OneDimension]
     ) -> Number | NumberArray[OneDimension] | None:
         """
+        Reads each well's own target THP. For a single `well_row`, a Number or `None` if unset.
+
         :param well_row: One well's row, or an array of them.
         :returns: Each well's own target THP. For a single `well_row`,
             a Number or `None` if unset. For an array, the raw array
@@ -1122,6 +1162,8 @@ class CompiledWellControls(typing.NamedTuple):
         self, *, well_row: IntOrArray[OneDimension]
     ) -> NumberOrArray[OneDimension]:
         """
+        Reads each well's own efficiency factor.
+
         :param well_row: One well's row, or an array of them.
         :returns: Each well's own efficiency factor. Matches `well_row`'s own shape.
         """
@@ -1147,6 +1189,8 @@ class CompiledWellControls(typing.NamedTuple):
         self, *, well_row: IntOrArray[OneDimension]
     ) -> Number | NumberArray[OneDimension] | None:
         """
+        Reads each well's own guide rate.
+
         :param well_row: One well's row, or an array of them.
         :returns: Each well's own guide rate. For a single `well_row`, a
             Number or `None` if unset. For an array, the raw array (`NaN` means unset).
@@ -1178,6 +1222,8 @@ class CompiledWellControls(typing.NamedTuple):
         self, *, well_row: IntOrArray[OneDimension]
     ) -> Integer | IntArray[OneDimension] | None:
         """
+        Reads each well's VFP table number.
+
         :param well_row: One well's row, or an array of them.
         :returns: Each well's VFP table number. For a single `well_row`, an int or `None` if no
             table is assigned. For an array, the raw array (`UNSET_INT` means none).
@@ -1209,6 +1255,8 @@ class CompiledWellControls(typing.NamedTuple):
         self, *, well_row: IntOrArray[OneDimension]
     ) -> NumberOrArray[OneDimension]:
         """
+        Reads each well's artificial lift quantity.
+
         :param well_row: One well's row, or an array of them.
         :returns: Each well's artificial lift quantity. Matches `well_row`'s own shape.
         """
@@ -1488,6 +1536,8 @@ class CompiledWellSystem(typing.NamedTuple):
 
     def has_well(self, name: str) -> bool:
         """
+        Checks whether a well with this name exists in this system.
+
         :param name: The well to check for.
         :returns: Whether a well with this name exists in this system.
         """
@@ -1541,6 +1591,8 @@ class CompiledWellSystem(typing.NamedTuple):
     def get_well_type(self, *, well_row: IntArray[OneDimension]) -> list[WellType]: ...
     def get_well_type(self, *, well_row: IntOrArray[OneDimension]) -> WellType | list[WellType]:
         """
+        Reads each well's own type.
+
         :param well_row: One well's row, or an array of them.
         :returns: Each well's own type. A single `WellType` for a single
             `well_row`, a list for an array.
@@ -1565,6 +1617,8 @@ class CompiledWellSystem(typing.NamedTuple):
         self, *, well_row: IntOrArray[OneDimension]
     ) -> WellStatus | list[WellStatus]:
         """
+        Reads each well's own active/pending status.
+
         :param well_row: One well's row, or an array of them.
         :returns: Each well's own active/pending status. A single
             `WellStatus` for a single `well_row`, a list for an array.
@@ -1605,6 +1659,8 @@ class CompiledWellSystem(typing.NamedTuple):
         self, *, well_row: IntOrArray[OneDimension]
     ) -> CompletionStatus | list[CompletionStatus]:
         """
+        Reads each well's own open or shut status.
+
         :param well_row: One well's row, or an array of them.
         :returns: Each well's own open or shut status. A single `CompletionStatus` for a
             single `well_row`, a list for an array.
@@ -1676,6 +1732,8 @@ class CompiledWellSystem(typing.NamedTuple):
         self, *, well_row: IntOrArray[OneDimension]
     ) -> NumberOrArray[OneDimension]:
         """
+        Reads each well's own reference depth.
+
         :param well_row: One well's row, or an array of them.
         :returns: Each well's own reference depth. Matches `well_row`'s own shape.
         """
@@ -1689,6 +1747,8 @@ class CompiledWellSystem(typing.NamedTuple):
         self, *, well_row: IntOrArray[OneDimension]
     ) -> Number | NumberArray[OneDimension] | None:
         """
+        Reads each well's own non-Darcy coefficient.
+
         :param well_row: One well's row, or an array of them.
         :returns: Each well's own non-Darcy coefficient. For a single
             `well_row`, a float or `None` if unset. For an array, the
@@ -1721,6 +1781,8 @@ class CompiledWellSystem(typing.NamedTuple):
         self, *, well_row: IntOrArray[OneDimension]
     ) -> Boolean | BooleanArray[OneDimension]:
         """
+        Checks whether each well allows crossflow.
+
         :param well_row: One well's row, or an array of them.
         :returns: Whether each well allows crossflow. A `Boolean` for a single `well_row`, a
             boolean array for an array.

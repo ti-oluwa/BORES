@@ -265,7 +265,7 @@ class DataStream(typing.Generic[SerializableT]):
         atexit.register(self.close)  # Ensure resources cleaned up on exit
 
     def _start_io_worker(self) -> None:
-        """Start the background I/O worker thread."""
+        """Starts the background I/O worker thread."""
         self._io_queue = queue.Queue(maxsize=self.max_queue_size)
         self._shutdown_event = threading.Event()
         self._io_thread = threading.Thread(
@@ -281,7 +281,7 @@ class DataStream(typing.Generic[SerializableT]):
 
     def _io_worker(self) -> None:
         """
-        Background thread worker that handles all I/O operations.
+        Handles all I/O operations as the background thread worker.
 
         Continuously pulls batches from queue and writes to store.
         Exits when stop IO signal is received or shutdown event is set.
@@ -476,7 +476,7 @@ class DataStream(typing.Generic[SerializableT]):
 
     def __enter__(self) -> Self:
         """
-        Context manager entry. Prepare for streaming.
+        Enters the context manager and prepares for streaming.
 
         :return: Self for context manager usage
         """
@@ -495,7 +495,7 @@ class DataStream(typing.Generic[SerializableT]):
         exc_tb: typing.Any | None,
     ) -> None:
         """
-        Context manager exit. Flushes any remaining items and ensure async I/O completion.
+        Exits the context manager, flushing any remaining items and ensuring async I/O completion.
 
         Ensures all items saved even if iteration interrupted.
         For async I/O, waits for background thread to finish all pending writes.
@@ -538,7 +538,7 @@ class DataStream(typing.Generic[SerializableT]):
 
     def close(self) -> None:
         """
-        Manually close the stream, flushing any remaining items and stopping background I/O.
+        Closes the stream manually, flushing any remaining items and stopping background I/O.
 
         This is useful if not using a context manager. After calling `close()`, the stream is exhausted.
         Calling `close()` again has no effect.
@@ -711,7 +711,7 @@ class DataStream(typing.Generic[SerializableT]):
 
     def flush(self, block: bool = False) -> None:
         """
-        Manually flush accumulated batch to store.
+        Flushes the accumulated batch to the store manually.
 
         Sync path:
             Each item in the batch is appended to the store in sequence, then

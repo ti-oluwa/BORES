@@ -311,6 +311,8 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
         column_shape: tuple[str, ...] | None = None,
     ) -> None:
         """
+        Creates a keyword with the given name.
+
         :param name: Keyword name (e.g. `"PORO"`).
         :param dtype: Output array dtype. The internal accumulation is
             always `float64`; the result is cast to `dtype` at the end.
@@ -789,6 +791,8 @@ class FlagKeyword(Keyword[bool]):
         schedule_times: dict[int, float] | None = None,
     ) -> bool:
         """
+        Parses the keyword as a flag, returning `True` if it is present in the deck.
+
         :returns: `True` if the keyword is present in the deck,
             `False` if absent.
         """
@@ -1426,6 +1430,8 @@ class MultiRecordScheduledKeyword(Keyword[list[dict[str, typing.Any]]]):
         records: typing.Sequence[tuple[str, typing.Sequence[Field[typing.Any]]]],
     ) -> None:
         """
+        Creates a keyword with the given name.
+
         :param name: Keyword name.
         :param records: `(record name, fields)` for each record, in the order they are written.
         """

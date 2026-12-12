@@ -105,7 +105,7 @@ _ESC_ENCODED = "%25"
 
 
 def _encode_segment(s: str) -> str:
-    """Percent-encode `%` and `->` so neither can appear raw in a segment."""
+    """Percent-encodes `%` and `->` so neither can appear raw in a segment."""
     return s.replace(_ESC, _ESC_ENCODED).replace(_SEP, _SEP_ENCODED)
 
 
@@ -141,7 +141,7 @@ def _flatten(
     dict[str, str],
 ]:
     """
-    Recursively flatten *data* into three parallel flat dicts.
+    Recursively flattens *data* into three parallel flat dicts.
 
     :param data: Nested mapping to flatten.
     :param prefix: Current path prefix as a tuple of raw (unencoded) segments.

@@ -85,7 +85,7 @@ def check_point_in_indexed_polygon(
     tolerance: Number,
 ) -> Boolean:
     """
-    Even-odd point-in-polygon test on two chosen coordinate axes, counting a point on the
+    Tests with the even-odd rule whether a point is in a polygon on two chosen coordinate axes, counting a point on the
     polygon's boundary as inside.
 
     :param x: Coordinate of the point along `u_axis`.
@@ -136,7 +136,7 @@ def check_point_in_polygon_2d(
     tolerance: Number = 1e-9,
 ) -> Boolean:
     """
-    Even-odd ray-casting point-in-polygon test, with a boundary tolerance so a point falling
+    Tests by even-odd ray casting whether a point is in a polygon, with a boundary tolerance so a point falling
     exactly on a shared cell face is counted as inside rather than dropped by roundoff.
 
     :param x: Query x-coordinate.

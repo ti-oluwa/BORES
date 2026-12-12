@@ -145,6 +145,8 @@ def connection_layers(record: typing.Mapping[str, typing.Any], *, keyword: str) 
 
 def is_whole_well_record(record: typing.Mapping[str, typing.Any], *, keyword: str) -> bool:
     """
+    Checks whether the record names no connection, so it applies to the well as a whole.
+
     :param record: A `WELOPEN` or `WPIMULT` record.
     :param keyword: Name of the keyword the record came from, for error messages.
     :returns: Whether the record names no connection, so it applies to the well as a whole.
@@ -821,6 +823,10 @@ def load_wells_from_records(
 
 def from_deck_gas_rate(value: float | None, unit_system: UnitSystem) -> float | None:
     """
+    Converts a gas rate as written in the deck to the unit the rest of the code uses.
+
+    A FIELD deck reports gas rates in Mscf/day; this codebase's internal FIELD convention is raw scf/day, dimensionally consistent with oil/water in stb/day.
+
     :param value: Raw gas rate value as written in the deck, or None.
     :param unit_system: The deck's unit system.
     :returns: value unchanged, except multiplied by 1000 when
@@ -1732,7 +1738,7 @@ def load_summary_schedule(
 
 def load_report_times(deck_file: DeckFile) -> TimeTargets:
     """
-    Every report time a deck asks for, as times a time stepper must land on, so the run reports
+    Returns every report time a deck asks for, as times a time stepper must land on, so the run reports
     where the deck's `TSTEP` entries and `DATES` say it should. Combine with
     `Schedule.time_targets` for the full set a `Timer` needs.
 

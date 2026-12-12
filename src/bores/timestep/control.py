@@ -493,7 +493,7 @@ class Timer:
     @property
     def time_tolerance(self) -> Number:
         """
-        How close two times must be to count as the same, in `unit_system`'s native time unit.
+        Returns how close two times must be to count as the same, in `unit_system`'s native time unit.
         Scaled to the length of the run so it stays above floating point error.
         """
         return 1e-9 * max(self.simulation_time, 1.0)
@@ -504,7 +504,7 @@ class Timer:
         return self.step + 1
 
     def done(self) -> bool:
-        """True once the simulation has reached its end criteria."""
+        """Returns `True` once the simulation has reached its end criteria."""
         if self.elapsed_time >= self.simulation_time - self.time_tolerance:
             return True
         return self.maximum_steps is not None and self.step >= self.maximum_steps

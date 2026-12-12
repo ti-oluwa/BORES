@@ -333,7 +333,7 @@ def compute_default_aquifer_pressure(
     weights: NumberArray[OneDimension] | None = None,
 ) -> Number:
     """
-    Initial aquifer pressure, at the aquifer's datum depth, that is in equilibrium with
+    Returns the initial aquifer pressure, at the aquifer's datum depth, that is in equilibrium with
     the reservoir cells the aquifer is attached to.
 
     Each attached cell's water-phase pressure is moved to the datum depth along the water

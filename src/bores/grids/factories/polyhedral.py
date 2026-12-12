@@ -42,7 +42,7 @@ def make_polyhedral_grid(
     negative_z_transmissibility_multipliers: NumberArray[OneDimension] | None = None,
 ) -> Grid:
     """
-    Factory for general mixed-element polyhedral meshes.
+    Builds a general mixed-element polyhedral mesh.
 
     This is the **most general** factory and is used internally by the IO
     layer to convert VTK, meshio, and other mesh formats into a

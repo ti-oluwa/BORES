@@ -1467,6 +1467,8 @@ class VFPKeyword(Keyword[list[VFPProducerDeckTable] | list[VFPInjectorDeckTable]
 
     def __init__(self, name: str, *, injector: bool) -> None:
         """
+        Creates a VFP table keyword, either `VFPPROD` or `VFPINJ`.
+
         :param name: `"VFPPROD"` or `"VFPINJ"`.
         :param injector: `True` for `VFPINJ` (flow and pressure axes only).
         """

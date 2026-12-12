@@ -53,7 +53,7 @@ def make_cartesian_grid(
     negative_z_transmissibility_multipliers: NumberArray[OneDimension] | None = None,
 ) -> Grid:
     """
-    Factory for axis-aligned structured Cartesian hexahedral grids.
+    Builds an axis-aligned structured Cartesian hexahedral grid.
 
     Supports scalar (uniform) or array (variable) spacing in each direction.
     Cell counts `nx`, `ny`, `nz` may be inferred from array-valued spacing.

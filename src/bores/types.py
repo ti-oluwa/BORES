@@ -1033,7 +1033,7 @@ class Phases:
 
     @property
     def phase_count(self) -> Integer:
-        """How many phases the model has."""
+        """Returns how many phases the model has."""
         return int(self.oil) + int(self.water) + int(self.gas)
 
     @property

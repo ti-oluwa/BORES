@@ -46,7 +46,7 @@ RANKINE_TO_KELVIN = c.RANKINE_TO_KELVIN
 
 def PropsSI(*args: typing.Any, **kwargs: typing.Any) -> typing.Any:
     """
-    Wrapper for `CoolProp.CoolProp.PropsSI`.
+    Wraps `CoolProp.CoolProp.PropsSI`.
 
     This helper lazily imports CoolProp and forwards all positional and
     keyword arguments to `CoolProp.CoolProp.PropsSI`.

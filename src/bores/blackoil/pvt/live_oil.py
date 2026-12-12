@@ -135,7 +135,7 @@ def build_live_oil_branch_tables(
 
 
 def evaluate_interpolator(interpolator: typing.Any, *args: typing.Any) -> typing.Any:
-    """Call `interpolator.ev(*args)` (a `RectBivariateSpline`) or `interpolator(*args)` otherwise."""
+    """Calls `interpolator.ev(*args)` (a `RectBivariateSpline`) or `interpolator(*args)` otherwise."""
     return interpolator.ev(*args) if hasattr(interpolator, "ev") else interpolator(*args)
 
 

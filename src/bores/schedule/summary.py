@@ -220,7 +220,7 @@ class SummaryReport(
 
     def count(self, key: str, /) -> int:
         """
-        How many values of this vector have been recorded.
+        Returns how many values of this vector have been recorded.
 
         :param key: The vector to count.
         :returns: The number of records for `key`, `0` if never recorded.

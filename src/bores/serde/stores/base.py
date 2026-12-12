@@ -127,7 +127,7 @@ class DataStore(ABC, typing.Generic[SerializableT, HandleT]):
     @contextmanager
     def __call__(self, **kwargs: typing.Any) -> typing.Generator[Self, None, None]:
         """
-        Context manager that opens the store, yields `self`, then closes it.
+        Opens the store, yields `self`, then closes it, as a context manager.
 
         Usage:
 

@@ -273,7 +273,7 @@ class HysteresisCapillaryPressureTable(CapillaryPressureTable):
 
     @property
     def unit_system(self) -> UnitSystem:  # type: ignore[override]
-        """Unit system of the capillary pressures, which is that of the drainage tables."""
+        """Returns the unit system of the capillary pressures, which is that of the drainage tables."""
         return self.oil_water_drainage_table.unit_system
 
     def convert(

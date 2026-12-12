@@ -138,7 +138,7 @@ def clamp_relperm(
 
 @overload(clamp_relperm, inline="always")
 def _overload_clamp_relperm(kr, min_value):
-    """Compiled `clamp_relperm` for scalar and array `kr`, with `min_value` a number or `None`."""
+    """Provides the compiled `clamp_relperm` for scalar and array `kr`, with `min_value` a number or `None`."""
     if isinstance(min_value, nb_types.NoneType):
         return lambda kr, min_value: kr
 
@@ -189,7 +189,7 @@ def clamp_relperm_derivative(
 
 @overload(clamp_relperm_derivative, inline="always")
 def _overload_clamp_relperm_derivative(dkr, kr_raw, min_value):
-    """Compiled `clamp_relperm_derivative` for scalar and array inputs."""
+    """Provides the compiled `clamp_relperm_derivative` for scalar and array inputs."""
     if isinstance(min_value, nb_types.NoneType):
         return lambda dkr, kr_raw, min_value: dkr
 
@@ -309,7 +309,7 @@ class RelativePermeabilityTable:
 
     def get_connate_water_saturation(self) -> Number:
         """
-        Connate/critical water saturation (swco) below which water is
+        Returns the connate/critical water saturation (swco) below which water is
         immobile.
 
         Defaults to `0.0` for models/tables that don't carry this
@@ -319,7 +319,7 @@ class RelativePermeabilityTable:
 
     def get_residual_oil_saturation_water(self) -> Number:
         """
-        Residual oil saturation after water flood (sorw); oil is immobile
+        Returns the residual oil saturation after water flood (sorw); oil is immobile
         below this in the oil-water system.
 
         Defaults to `0.0`.
@@ -328,7 +328,7 @@ class RelativePermeabilityTable:
 
     def get_residual_oil_saturation_gas(self) -> Number:
         """
-        Residual oil saturation after gas flood (sorg); oil is immobile
+        Returns the residual oil saturation after gas flood (sorg); oil is immobile
         below this in the gas-oil system.
 
         Defaults to `0.0`.
@@ -337,7 +337,7 @@ class RelativePermeabilityTable:
 
     def get_residual_gas_saturation(self) -> Number:
         """
-        Residual/critical gas saturation (sgr) below which gas is immobile.
+        Returns the residual/critical gas saturation (sgr) below which gas is immobile.
 
         Defaults to `0.0`.
         """

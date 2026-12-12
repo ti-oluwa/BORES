@@ -835,6 +835,8 @@ def get_target_conversion_factor(
     injected_phase: FluidPhase | None,
 ) -> Number:
     """
+    Returns the factor that converts that value.
+
     :param factors: Conversion factors from the unit system a value is in to the one it needs.
     :param target_field: The control field the value is for: `target_rate`, `target_bhp` or `target_thp`.
     :param deck_mode: The `WELTARG` control mode, such as `ORAT` or `RESV`.
@@ -1511,6 +1513,8 @@ class SetWellLift(Action["CompiledBlackOilModel"]):
 
 def iter_actions(action: Action) -> typing.Iterator[Action]:
     """
+    Yields every action an action consists of, looking inside any `RunSequence`.
+
     :param action: An action, which may be a `RunSequence` of others.
     :returns: Every action it consists of, looking inside any `RunSequence`.
     """

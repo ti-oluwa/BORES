@@ -320,7 +320,7 @@ class Perforation:
     @property
     def length(self) -> Number:
         """
-        `bottom_md - top_md` if measured depth is given, else `bottom_depth
+        Returns `bottom_md - top_md` if measured depth is given, else `bottom_depth
         - top_depth`. Zero for a point perforation. Measured-depth length,
         when given, is not a true-vertical-depth length; along a
         horizontal section these differ substantially.
@@ -618,6 +618,8 @@ class Wells:
         unit_system: UnitSystem | None = None,
     ) -> None:
         """
+        Creates the collection from a sequence of `Well`s or a mapping from well name to `Well`.
+
         :param wells: Sequence of `Well`s or a mapping from well name to `Well`.
         :param unit_system: Target unit system for every well. None
             requires all wells to already share the same unit system.
@@ -703,22 +705,22 @@ class Wells:
 
     @property
     def producers(self) -> tuple[Well, ...]:
-        """All wells with `well_type is WellType.PRODUCER`."""
+        """Returns all wells with `well_type is WellType.PRODUCER`."""
         return tuple(well for well in self.wells.values() if well.well_type is WellType.PRODUCER)
 
     @property
     def injectors(self) -> tuple[Well, ...]:
-        """All wells with `well_type is WellType.INJECTOR`."""
+        """Returns all wells with `well_type is WellType.INJECTOR`."""
         return tuple(well for well in self.wells.values() if well.well_type is WellType.INJECTOR)
 
     @property
     def active(self) -> tuple[Well, ...]:
-        """All wells with `schedule_status is WellStatus.ACTIVE`."""
+        """Returns all wells with `schedule_status is WellStatus.ACTIVE`."""
         return tuple(well for well in self.wells.values() if well.is_active)
 
     @property
     def pending(self) -> tuple[Well, ...]:
-        """All wells with `schedule_status is WellStatus.PENDING`."""
+        """Returns all wells with `schedule_status is WellStatus.PENDING`."""
         return tuple(well for well in self.wells.values() if not well.is_active)
 
     @classmethod

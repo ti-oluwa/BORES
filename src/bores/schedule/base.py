@@ -47,6 +47,8 @@ class Firings(Serializable):
 
     def count(self, name: str, /) -> int:
         """
+        Counts how many times an item has fired.
+
         :param name: The item's name.
         :returns: How many times the item has fired.
         """
@@ -54,6 +56,8 @@ class Firings(Serializable):
 
     def last_time(self, name: str, /) -> Number | None:
         """
+        Returns the elapsed time an item last fired at.
+
         :param name: The item's name.
         :returns: The elapsed time the item last fired at, or `None` if it never has.
         """
@@ -192,6 +196,8 @@ class ScheduleItem(typing.Generic[ModelT]):
 
     def may_fire(self, *, firings: Firings, time: Number) -> Boolean:
         """
+        Checks whether this item still has runs left and enough time has passed to fire.
+
         :param firings: The run's record of past firings.
         :param time: The elapsed time being advanced to.
         :returns: Whether this item still has runs left and enough time has passed since its last.
@@ -362,7 +368,7 @@ class Schedule(typing.Generic[ModelT]):
         unit_system: UnitSystem = UnitSystem.FIELD,
     ) -> TimeTargets:
         """
-        Every time a time stepper must land on exactly for this schedule's events to fire at
+        Returns every time a time stepper must land on exactly for this schedule's events to fire at
         the moment they say. An event that has a `time_targets` method contributes its
         times. One that does not, such as a threshold or a time-step count, can only be checked
         after each step and contributes nothing. Items that limit how often they fire still

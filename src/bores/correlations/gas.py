@@ -809,7 +809,7 @@ def compute_co2_fugacity_coefficient(
     """
     if pressure <= 0.0:
         return 1.0
-    
+
     a = CO2_EQUATION_OF_STATE_COEFFICIENTS
     reduced_temperature = (
         fahrenheit_to_kelvin(temperature) / CO2_CRITICAL_TEMPERATURE  # type: ignore[arg-type]

@@ -133,7 +133,7 @@ class BoundaryRegion:
         unit_system: UnitSystem = UnitSystem.FIELD,
     ) -> Self:
         """
-        Convenience constructor for a sealed (no-flow) boundary region.
+        Builds a sealed (no-flow) boundary region.
 
         Equivalent to `BoundaryRegion(name, face_positions, ConstantFluxBoundary(flux=0.0))`.
 

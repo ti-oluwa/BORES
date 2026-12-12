@@ -79,7 +79,7 @@ class WellGroups:
         return group
 
     def children(self, name: str) -> tuple[str, ...]:
-        """Direct child group names of `name` only (not grandchildren)."""
+        """Returns the direct child group names of `name` only (not grandchildren)."""
         if name not in self.groups:
             raise KeyError(f"No group named {name!r}.")
         return tuple(name for name, group in self.groups.items() if group.parent == name)

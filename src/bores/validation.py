@@ -70,17 +70,17 @@ class ValidationReport:
 
     @property
     def errors(self) -> list[ValidationIssue]:
-        """The findings that stop a run."""
+        """Returns the findings that stop a run."""
         return [issue for issue in self.issues if issue.severity is Severity.ERROR]
 
     @property
     def warnings(self) -> list[ValidationIssue]:
-        """The findings that are suspicious but allowed."""
+        """Returns the findings that are suspicious but allowed."""
         return [issue for issue in self.issues if issue.severity is Severity.WARNING]
 
     @property
     def passed(self) -> bool:
-        """Whether no error was found."""
+        """Returns whether no error was found."""
         return not self.errors
 
     def add(self, severity: Severity, source: typing.Any, message: str) -> None:

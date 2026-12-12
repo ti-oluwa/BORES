@@ -168,7 +168,7 @@ def walk_hydrostatic_pressures(
 
 def get_pressure_per_density_and_depth(unit_system: UnitSystem) -> Number:
     """
-    Pressure of a column of density one and length one, in a unit system, as the constants are set
+    Returns the pressure of a column of density one and length one, in a unit system, as the constants are set
     now.
 
     :param unit_system: The unit system of the depths and densities.

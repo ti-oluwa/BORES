@@ -199,7 +199,7 @@ INCLUDE_SCAN_CHUNK = 1 << 24
 
 def may_contain_include(text: str) -> bool:
     """
-    Cheaply tell whether `text` can contain an `INCLUDE` directive, in any letter case.
+    Cheaply tells whether `text` can contain an `INCLUDE` directive, in any letter case.
 
     A case-insensitive regular expression over a large deck takes seconds even when there is
     nothing to find, so this scans in bounded chunks with plain string search instead.
@@ -231,7 +231,7 @@ def resolve_includes(
     include_stack: tuple[Path, ...] = (),
 ) -> str:
     """
-    Recursively inline `INCLUDE 'path' /` directives.
+    Recursively inlines `INCLUDE 'path' /` directives.
 
     :param text: deck text that may contain `INCLUDE` directives.
     :param source_dir: Directory the current text was read from, used to
@@ -526,7 +526,7 @@ QUOTED_RE = re.compile(r"""(['"])((?:(?!\1).)*)\1""")
 
 def parse_repeat_token(token: str) -> tuple[int, str] | None:
     """
-    If `token` is `N*value` repeat syntax, return `(N, value)`; else `None`.
+    Parses `token` as `N*value` repeat syntax, returning `(N, value)`, or `None` if it is not.
 
     Exposed so callers that need to fill a large array without ever
     materializing `N` copies of `value` (see `tokenize`'s `expand_repeats`
@@ -899,7 +899,7 @@ class Deck:
 
     def describe_location(self, keyword: str, *, limit: int = 5) -> str:
         """
-        Say where `keyword` is in the deck, for use in error messages.
+        Says where `keyword` is in the deck, for use in error messages.
 
         :param keyword: Keyword name.
         :param limit: Most line numbers to list before summarising the rest.

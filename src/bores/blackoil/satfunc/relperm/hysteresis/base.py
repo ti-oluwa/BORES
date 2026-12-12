@@ -989,7 +989,7 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
         kwargs: dict[str, typing.Any],
     ) -> dict[str, typing.Any]:
         """
-        Keyword arguments for the oil-water imbibition table with the Land residual oil saturation
+        Builds the keyword arguments for the oil-water imbibition table with the Land residual oil saturation
         in place.
 
         Only a parametric curve takes its endpoints as overrides, so a tabular table and a model
@@ -1016,7 +1016,7 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
         kwargs: dict[str, typing.Any],
     ) -> dict[str, typing.Any]:
         """
-        Keyword arguments for the gas-oil imbibition table with the Land residual gas and oil
+        Builds the keyword arguments for the gas-oil imbibition table with the Land residual gas and oil
         saturations in place.
 
         Same rule as `get_land_override_kwargs_water`: a tabular table, or a model with no configured

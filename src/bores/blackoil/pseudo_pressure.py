@@ -709,7 +709,7 @@ class PseudoPressureTable:
 
     def __call__(self, pressure: NumberOrArray[NDimension]) -> NumberOrArray[NDimension]:
         """
-        Fast lookup of pseudo-pressure via PCHIP interpolation.
+        Looks up the pseudo-pressure quickly via PCHIP interpolation.
 
         :param pressure: Pressure (psi) - scalar or array.
         :return: Pseudo-pressure m(P) (psi²/cP).

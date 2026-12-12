@@ -754,7 +754,7 @@ def _spsolve(
     callback: typing.Callable[[npt.NDArray], None] | None,
 ) -> tuple[npt.NDArray, int]:
     """
-    Direct sparse solver wrapper compatible with the standard `SolverFunction` interface.
+    Wraps the direct sparse solver so it is compatible with the standard `SolverFunction` interface.
 
     The tolerances, iteration limit, preconditioner and callback are ignored since the
     solution is exact up to rounding. A singular or otherwise unsolvable system is
@@ -1150,7 +1150,7 @@ def preconditioner_factory(
     override: bool = False,
 ) -> PreconditionerFactory | typing.Callable[[PreconditionerFactory], PreconditionerFactory]:
     """
-    Decorator to register a preconditioner factory function.
+    Registers a preconditioner factory function, as a decorator.
 
     A preconditioner factory is a callable that takes a CSR matrix and returns
     a SciPy `LinearOperator` representing the preconditioner. It simply builds
@@ -1234,7 +1234,7 @@ def solver_function(
     override: bool = False,
 ) -> SolverFunction | typing.Callable[[SolverFunction], SolverFunction]:
     """
-    Decorator to register a solver function.
+    Registers a solver function, as a decorator.
 
     A solver function is a callable that implements an iterative solver
     interface compatible with SciPy's sparse linear algebra solvers.

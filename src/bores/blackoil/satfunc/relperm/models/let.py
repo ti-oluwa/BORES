@@ -188,7 +188,7 @@ def compute_let_effective_saturation(
     numerator: Number, mobile_range: Number, minimum_mobile_pore_space: Number
 ) -> Number:
     """
-    Saturation scaled to the range 0 to 1, or zero when the mobile range is smaller than
+    Returns the saturation scaled to the range 0 to 1, or zero when the mobile range is smaller than
     `minimum_mobile_pore_space`.
     """
     if mobile_range <= minimum_mobile_pore_space:

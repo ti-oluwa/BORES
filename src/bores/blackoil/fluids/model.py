@@ -36,6 +36,8 @@ class BlackOil:
         unit_system: UnitSystem | None = None,
     ) -> None:
         """
+        Creates the fluid model from its PVT region tables.
+
         :param pvt: PVT region tables keyed by 1-based `PVTNUM` index.
         :param satfunc: Saturation function region tables keyed by
             1-based `SATNUM` index.

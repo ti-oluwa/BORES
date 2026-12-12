@@ -233,7 +233,7 @@ class Reservoir:
 
     def compute_flow_mask(self, minimum_pore_volume: Number | None) -> BooleanCellArray:
         """
-        Which cells are large enough in pore volume to take part in the flow (`MINPV`).
+        Finds which cells are large enough in pore volume to take part in the flow (`MINPV`).
 
         A cell whose pore volume is below `minimum_pore_volume` is left out. The
         comparison is made on `pore_volumes`, the pore volume at the rock's reference pressure,

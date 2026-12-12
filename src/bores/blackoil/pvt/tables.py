@@ -1093,12 +1093,12 @@ class PVTTable(StoreSerializable):
 
     @property
     def stock_tank_oil_density(self) -> Number | None:
-        """Density of the oil at stock-tank conditions, if this table was given it."""
+        """Returns the density of the oil at stock-tank conditions, if this table was given it."""
         return self._stock_tank_oil_density
 
     @property
     def stock_tank_gas_density(self) -> Number | None:
-        """Density of the gas at standard conditions, if this table was given it."""
+        """Returns the density of the gas at standard conditions, if this table was given it."""
         return self._stock_tank_gas_density
 
     @property
@@ -2872,7 +2872,7 @@ class PVTTable(StoreSerializable):
 
     def _state_floor(self, axis: NumberArray[OneDimension] | None, default: Number) -> Number:
         """
-        Smallest state magnitude the derivative step is scaled by: 1 % of the span of the
+        Returns the smallest state magnitude the derivative step is scaled by: 1 % of the span of the
         table's `Rs` or `Rv` axis, or `default` when the table has no such axis.
         """
         if axis is None or len(axis) < 2:

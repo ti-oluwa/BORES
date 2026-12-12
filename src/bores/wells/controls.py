@@ -736,6 +736,8 @@ class WellControls:
         unit_system: UnitSystem | None = None,
     ) -> None:
         """
+        Creates the collection from a mapping from well name to well control.
+
         :param controls: Mapping from well name to WellControl.
         :param unit_system: Target unit system for every control. None
             requires all controls to already share the same unit system.

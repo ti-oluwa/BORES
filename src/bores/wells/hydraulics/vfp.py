@@ -515,7 +515,7 @@ class VFPTable(StoreSerializable):
 
     @property
     def datum_depth(self) -> Number:
-        """Reference depth this table's bottomhole pressure is reported at."""
+        """Returns the reference depth this table's bottomhole pressure is reported at."""
         return self._data.datum_depth
 
     @property

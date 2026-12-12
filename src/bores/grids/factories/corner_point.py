@@ -1054,7 +1054,7 @@ def clip_half_plane_into(
     output: NumberArray[TwoDimensions],
 ) -> Integer:
     """
-    Allocation-free `clip_half_plane`: clip the first `n_vertices` rows of `polygon` against
+    Clips, without allocating, the first `n_vertices` rows of `polygon` against
     the half-plane to the left (or right) of `a -> b` and write the result to `output`.
 
     :param polygon: Shape `(>= n_vertices, 2)` polygon vertices.
@@ -1110,7 +1110,7 @@ def clip_convex_polygon_into(
     work: NumberArray[ThreeDimensions],
 ) -> tuple[Integer, Integer]:
     """
-    Allocation-free `clip_convex_polygon` (Sutherland-Hodgman clipping).
+    Clips a convex polygon without allocating (Sutherland-Hodgman clipping).
 
     :param subject: Shape `(>= n_subject, 2)` polygon to clip, vertices counter-clockwise.
     :param n_subject: Number of valid rows of `subject`.
@@ -1158,7 +1158,7 @@ def subtract_overlap_from_pieces(
     minimum_area: Number,
 ) -> Integer:
     """
-    Allocation-free subtraction of a convex polygon from a set of convex pieces; the buffer
+    Subtracts a convex polygon from a set of convex pieces without allocating; the buffer
     form of calling `subtract_convex_polygon` on every piece and concatenating the results.
 
     :param pieces: Shape `(max_pieces, capacity, 2)` input polygons.
@@ -1362,7 +1362,7 @@ def connect_unmatched_faces_kernel(
     BooleanArray[OneDimension],
 ]:
     """
-    Compiled implementation of `connect_unmatched_faces`.
+    Implements `connect_unmatched_faces` as a compiled kernel.
 
     :param registry_owners: Owner cell of each registered face.
     :param registry_neighbours: Neighbour cell of each registered face, `-1` when unmatched.

@@ -574,7 +574,7 @@ def validate_strictly_increasing(*, values: NumberArray[OneDimension], name: str
 
 
 def get_floating_dtype(value: NumberOrArray[NDimension]) -> np.dtype:
-    """Floating dtype of `value`, or float64 if it is not floating point."""
+    """Returns the floating dtype of `value`, or float64 if it is not floating point."""
     dtype = np.asarray(value).dtype
     return dtype if np.issubdtype(dtype, np.floating) else np.dtype(np.float64)
 
