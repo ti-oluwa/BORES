@@ -1,9 +1,9 @@
 """
-Per-Rs undersaturated branches for live oil (`PVTO` / `PVCO`) and reciprocal (`1/B`) interpolation.
+Per-`Rs` undersaturated branches for live oil (`PVTO` / `PVCO`) and reciprocal (`1/B`) interpolation.
 
-Keeps one undersaturated branch per Rs node and, for oil with an Rs between two nodes, blend the two
-bounding branches linearly in Rs at the *same pressure*. Putting every branch on a common pressure
-grid turns that into a plain trilinear lookup over `(pressure, temperature, Rs)`, which `PVTTable`
+Keeps one undersaturated branch per `Rs` node and, for oil with an `Rs` between two nodes, blend the two
+bounding branches linearly in `Rs` at the same pressure. Putting every branch on a common pressure
+grid turns that into a plain trilinear lookup over `(pressure, temperature, `Rs`)`, which `PVTTable`
 already does for the wet-gas tables.
 """
 

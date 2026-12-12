@@ -1,5 +1,5 @@
 """
-Cubic interpolation of PVT property tables.
+Interpolation (cubic) of PVT property tables.
 
 A property table is interpolated in stages. First along pressure at every node of the other
 axes, then along the remaining axes, one at a time. Each stage uses a shape-preserving cubic
