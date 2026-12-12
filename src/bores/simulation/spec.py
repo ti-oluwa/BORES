@@ -128,17 +128,20 @@ class RunSpec:
             self.output_options,
         ):
             if options is not None:
-                options.validate(report)
+                options.validate(report=report)
 
         if self.timer is not None:
-            self.timer.validate(report)
+            self.timer.validate(report=report)
             if self.timer.unit_system != self.unit_system:
-                report.error(self, "The timer and the run spec are in different unit systems.")
+                report.error(
+                    source=self,
+                    message="The timer and the run spec are in different unit systems.",
+                )
 
         if self.discretization_method not in ("impes", "implicit"):
             report.error(
-                self,
-                f"`discretization_method` must be 'impes' or 'implicit', "
+                source=self,
+                message=f"`discretization_method` must be 'impes' or 'implicit', "
                 f"not {self.discretization_method!r}.",
             )
 

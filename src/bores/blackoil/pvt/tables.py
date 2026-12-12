@@ -1120,7 +1120,7 @@ class PVTTable(StoreSerializable):
             try:
                 check(self._data)
             except ValidationError as exc:
-                report.error(self, str(exc))
+                report.error(source=self, message=str(exc))
 
     def convert(
         self,
@@ -1553,6 +1553,7 @@ class PVTTable(StoreSerializable):
         volume = self.dissolved_gas_volume(pressure, temperature, derivative=derivative)
         if volume is None:
             return gas_free
+
         result = np.asarray(gas_free) + np.asarray(dissolved_gas_ratio) * np.asarray(volume) / (
             self._stb_to_volume
         )
@@ -3636,8 +3637,8 @@ class PVTTables(StoreSerializable):
         for phase in ("oil", "gas", "water"):
             table = getattr(self, phase)
             if table is not None:
-                with report.scope(f"{phase} PVT table"):
-                    table.validate(report)
+                with report.scope(label=f"{phase} PVT table"):
+                    table.validate(report=report)
 
     def convert(
         self,

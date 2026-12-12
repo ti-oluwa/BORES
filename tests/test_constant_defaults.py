@@ -143,6 +143,7 @@ def brooks_corey_capillary_arguments():
 
     def full(value):
         return np.full_like(sw, value)
+
     return dict(
         water_saturation=sw,
         oil_saturation=1.0 - sw,

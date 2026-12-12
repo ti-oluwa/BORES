@@ -128,7 +128,7 @@ class PVTRegion:
         :param report: Report to add findings to. If not given, raises on any error.
         :raises ValidationError: If no report is given and any error is found.
         """
-        self.tables.validate(report)
+        self.tables.validate(report=report)
 
     def convert(
         self,
@@ -288,8 +288,8 @@ class PVT:
         :raises ValidationError: If no report is given and any error is found.
         """
         for number, region in sorted(self.regions.items()):
-            with report.scope(f"PVT region {number}"):
-                region.validate(report)
+            with report.scope(label=f"PVT region {number}"):
+                region.validate(report=report)
 
     def convert(
         self,
@@ -331,7 +331,7 @@ def get_min_temperature_points(interpolation_method: InterpolationMethod) -> int
 
 
 def ensure_strictly_increasing(
-    values: npt.NDArray, min_points: int, dtype: npt.DTypeLike
+    values: npt.NDArray[typing.Any], min_points: int, dtype: npt.DTypeLike
 ) -> npt.NDArray:
     """
     Deduplicates, sort, and pad *values* so the result is strictly increasing

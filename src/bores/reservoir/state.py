@@ -743,34 +743,45 @@ class ReservoirState(StoreSerializable):
         usable = True
         for name, values in arrays.items():
             if values.shape != (n_cells,):
-                report.error(self, f"`{name}` has shape {values.shape}; expected ({n_cells},).")
+                report.error(
+                    source=self,
+                    message=f"`{name}` has shape {values.shape}; expected ({n_cells},).",
+                )
                 usable = False
             elif not np.isfinite(values).all():
-                report.error(self, f"`{name}` contains NaN or infinite values.")
+                report.error(source=self, message=f"`{name}` contains NaN or infinite values.")
                 usable = False
         if not usable:
             return
 
-        report.require((self.pressure > 0.0).all(), self, "`pressure` must be positive.")
-        report.require((self.temperature > 0.0).all(), self, "`temperature` must be positive.")
+        report.require(
+            condition=(self.pressure > 0.0).all(),
+            source=self,
+            message="`pressure` must be positive.",
+        )
+        report.require(
+            condition=(self.temperature > 0.0).all(),
+            source=self,
+            message="`temperature` must be positive.",
+        )
         saturations = (self.oil_saturation, self.water_saturation, self.gas_saturation)
         for name, values in zip(("oil", "water", "gas"), saturations, strict=True):
             report.require(
-                ((values >= -1e-9) & (values <= 1.0 + 1e-9)).all(),
-                self,
-                f"`{name}_saturation` must lie in [0, 1] in every cell.",
+                condition=((values >= -1e-9) & (values <= 1.0 + 1e-9)).all(),
+                source=self,
+                message=f"`{name}_saturation` must lie in [0, 1] in every cell.",
             )
         total_error = np.abs(sum(saturations) - 1.0)
         if (total_error > 1e-3).any():
             report.error(
-                self,
-                f"Saturations do not add up to 1 in {int((total_error > 1e-3).sum())} cell(s) "
+                source=self,
+                message=f"Saturations do not add up to 1 in {int((total_error > 1e-3).sum())} cell(s) "
                 f"(worst off by {float(total_error.max()):.2e}).",
             )
         elif (total_error > 1e-6).any():
             report.warn(
-                self,
-                f"Saturations are off from 1 by up to {float(total_error.max()):.2e} in some cells.",
+                source=self,
+                message=f"Saturations are off from 1 by up to {float(total_error.max()):.2e} in some cells.",
             )
 
     def convert(

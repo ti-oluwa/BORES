@@ -943,20 +943,22 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
         """
         saturation = self.reference_saturation
         report.require(
-            bool(saturation.min() >= 0.0 and saturation.max() <= 1.0),
-            self,
-            "`reference_saturation` must lie in [0, 1].",
+            condition=bool(saturation.min() >= 0.0 and saturation.max() <= 1.0),
+            source=self,
+            message="`reference_saturation` must lie in [0, 1].",
         )
         if not np.isfinite(self.capillary_pressure).all():
-            report.error(self, "`capillary_pressure` contains NaN or infinite values.")
+            report.error(
+                source=self, message="`capillary_pressure` contains NaN or infinite values."
+            )
             return
 
         # Capillary pressure falls as the wetting saturation rises.
         wetting_sign = 1.0 if self.reference_phase == "wetting" else -1.0
         if (wetting_sign * np.diff(self.capillary_pressure) > 0.0).any():
             report.warn(
-                self,
-                "Capillary pressure does not fall as the wetting saturation rises, everywhere.",
+                source=self,
+                message="Capillary pressure does not fall as the wetting saturation rises, everywhere.",
             )
 
 
@@ -1385,8 +1387,8 @@ class ThreePhaseCapillaryPressureTable(CapillaryPressureTable):
         :param report: Report to add findings to. If not given, raises on any error.
         :raises ValidationError: If no report is given and any error is found.
         """
-        with report.scope("oil-water table"):
-            self.oil_water_table.validate(report)
+        with report.scope(label="oil-water table"):
+            self.oil_water_table.validate(report=report)
 
-        with report.scope("gas-oil table"):
-            self.gas_oil_table.validate(report)
+        with report.scope(label="gas-oil table"):
+            self.gas_oil_table.validate(report=report)

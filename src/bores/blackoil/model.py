@@ -115,12 +115,12 @@ class BlackOilModel:
         :param report: Report to add findings to. If not given, raises on any error.
         :raises ValidationError: If no report is given and any error is found.
         """
-        self.reservoir.validate(report)
-        self.fluid.validate(report)
+        self.reservoir.validate(report=report)
+        self.fluid.validate(report=report)
         if self.wells is not None:
-            self.wells.validate(report)
+            self.wells.validate(report=report)
         if self.boundary_conditions is not None:
-            self.boundary_conditions.validate(report)
+            self.boundary_conditions.validate(report=report)
 
         for name, component in (
             ("reservoir", self.reservoir),
@@ -131,8 +131,8 @@ class BlackOilModel:
             unit_system = getattr(component, "unit_system", None)
             if unit_system is not None and unit_system != self.unit_system:
                 report.error(
-                    self,
-                    f"`{name}` is in {unit_system.value} units but the model is in "
+                    source=self,
+                    message=f"`{name}` is in {unit_system.value} units but the model is in "
                     f"{self.unit_system.value} units.",
                 )
 
@@ -150,8 +150,8 @@ class BlackOilModel:
             missing = sorted(set(np.unique(numbers).tolist()) - set(tables) - {0})
             if missing:
                 report.error(
-                    self,
-                    f"`regions.{name}` uses region number(s) {missing} that have no table. "
+                    source=self,
+                    message=f"`regions.{name}` uses region number(s) {missing} that have no table. "
                     f"Tables exist for {sorted(tables)}.",
                 )
 

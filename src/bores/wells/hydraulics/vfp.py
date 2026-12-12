@@ -614,11 +614,14 @@ class VFPTable(StoreSerializable):
         """
         bhps = self._data.bhps
         if not np.isfinite(bhps).all():
-            report.error(self, f"VFP table {self.table_number} has NaN or infinite BHP values.")
+            report.error(
+                source=self,
+                message=f"VFP table {self.table_number} has NaN or infinite BHP values.",
+            )
         elif bhps.shape[1] > 1 and not (np.diff(bhps, axis=1) > 0.0).all():
             report.warn(
-                self,
-                f"In VFP table {self.table_number}, BHP does not increase with THP "
+                source=self,
+                message=f"In VFP table {self.table_number}, BHP does not increase with THP "
                 "everywhere, so THP can't be found from a BHP at those points.",
             )
 
@@ -906,8 +909,8 @@ class VFPTables(StoreSerializable):
         """
         for kind, tables in (("producer", self.producers), ("injector", self.injectors)):
             for number, table in sorted(tables.items()):
-                with report.scope(f"{kind} VFP table {number}"):
-                    table.validate(report)
+                with report.scope(label=f"{kind} VFP table {number}"):
+                    table.validate(report=report)
 
     def convert(
         self,

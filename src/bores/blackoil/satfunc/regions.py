@@ -233,8 +233,8 @@ class SatFunc:
         :raises ValidationError: If no report is given and any error is found.
         """
         for number, tables in sorted(self.tables.items()):
-            with report.scope(f"saturation region {number}"):
-                tables.validate(report)
+            with report.scope(label=f"saturation region {number}"):
+                tables.validate(report=report)
 
     def convert(
         self,

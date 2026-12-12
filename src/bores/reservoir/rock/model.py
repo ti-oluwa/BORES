@@ -514,34 +514,37 @@ class Rock:
             ("residual_gas_saturation", self.residual_gas_saturation),
         ):
             if values.size and not np.isfinite(values).all():
-                report.error(self, f"`{name}` contains NaN or infinite values.")
+                report.error(source=self, message=f"`{name}` contains NaN or infinite values.")
 
         porosity, net_to_gross = self.porosity, self.net_to_gross
         if report.require(
-            bool(((porosity >= 0.0) & (porosity <= 1.0) | ~np.isfinite(porosity)).all()),
-            self,
-            "`porosity` must lie in [0, 1] in every cell.",
+            condition=bool(((porosity >= 0.0) & (porosity <= 1.0) | ~np.isfinite(porosity)).all()),
+            source=self,
+            message="`porosity` must lie in [0, 1] in every cell.",
         ):
             if (porosity > 0.6).any():
                 report.warn(
-                    self, f"{int((porosity > 0.6).sum())} cell(s) have porosity above 0.6."
+                    source=self,
+                    message=f"{int((porosity > 0.6).sum())} cell(s) have porosity above 0.6.",
                 )
         report.require(
-            bool(
+            condition=bool(
                 ((net_to_gross >= 0.0) & (net_to_gross <= 1.0) | ~np.isfinite(net_to_gross)).all()
             ),
-            self,
-            "`net_to_gross` must lie in [0, 1] in every cell.",
+            source=self,
+            message="`net_to_gross` must lie in [0, 1] in every cell.",
         )
         for axis, values in (("x", permeability.x), ("y", permeability.y), ("z", permeability.z)):
             if values.size == 0:
                 continue
             if (values < 0.0).any():
-                report.error(self, f"`absolute_permeability.{axis}` has negative values.")
+                report.error(
+                    source=self, message=f"`absolute_permeability.{axis}` has negative values."
+                )
             elif (values <= 0.0).any():
                 report.warn(
-                    self,
-                    f"{int((values <= 0.0).sum())} cell(s) have zero `{axis}` permeability, "
+                    source=self,
+                    message=f"{int((values <= 0.0).sum())} cell(s) have zero `{axis}` permeability, "
                     "so no flow crosses them in that direction.",
                 )
 
@@ -553,20 +556,20 @@ class Rock:
             ("residual_gas_saturation", self.residual_gas_saturation),
         ):
             report.require(
-                bool(((values >= 0.0) & (values <= 1.0) | ~np.isfinite(values)).all()),
-                self,
-                f"`{name}` must lie in [0, 1] in every cell.",
+                condition=bool(((values >= 0.0) & (values <= 1.0) | ~np.isfinite(values)).all()),
+                source=self,
+                message=f"`{name}` must lie in [0, 1] in every cell.",
             )
         if (self.irreducible_water_saturation < self.connate_water_saturation).any():
             report.warn(
-                self,
-                "`irreducible_water_saturation` is below `connate_water_saturation` in some cells.",
+                source=self,
+                message="`irreducible_water_saturation` is below `connate_water_saturation` in some cells.",
             )
         immobile = self.connate_water_saturation + self.residual_oil_saturation_water
         if (immobile >= 1.0).any():
             report.warn(
-                self,
-                f"In {int((immobile >= 1.0).sum())} cell(s) the connate water and residual oil "
+                source=self,
+                message=f"In {int((immobile >= 1.0).sum())} cell(s) the connate water and residual oil "
                 "saturations leave no room for mobile oil.",
             )
 

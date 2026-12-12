@@ -153,17 +153,17 @@ class SimulationCase:
         :param report: Report to add findings to. If not given, raises on any error.
         :raises CaseValidationError: If no report is given and any error is found.
         """
-        self.model.validate(report)
-        self.runspec.validate(report)
-        self.schedule.validate(report)
-        self.initial_state.validate(report)
+        self.model.validate(report=report)
+        self.runspec.validate(report=report)
+        self.schedule.validate(report=report)
+        self.initial_state.validate(report=report)
 
         n_cells = self.model.reservoir.n_cells
         if self.initial_state.pressure.shape == (n_cells,):
             return
         report.error(
-            self,
-            f"The initial state has {self.initial_state.pressure.shape[0]} cell(s) but the "
+            source=self,
+            message=f"The initial state has {self.initial_state.pressure.shape[0]} cell(s) but the "
             f"reservoir has {n_cells}.",
         )
 

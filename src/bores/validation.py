@@ -83,7 +83,7 @@ class ValidationReport:
         """Whether no error was found."""
         return not self.errors
 
-    def add(self, severity: Severity, source: object, message: str) -> None:
+    def add(self, severity: Severity, source: typing.Any, message: str) -> None:
         """
         Records a finding.
 
@@ -114,26 +114,44 @@ class ValidationReport:
                 issue = self.issues[index]
                 self.issues[index] = attrs.evolve(issue, source=f"{label} > {issue.source}")
 
-    def info(self, source: object, message: str) -> None:
-        """Records a finding that needs no action."""
-        self.add(Severity.INFO, source, message)
+    def info(self, source: typing.Any, message: str) -> None:
+        """
+        Records a finding that needs no action.
 
-    def warn(self, source: object, message: str) -> None:
-        """Records a finding that is suspicious but allowed."""
-        self.add(Severity.WARNING, source, message)
+        :param source: The object reporting it, or a name for it.
+        :param message: What is wrong, written for the person who built the model.
+        """
+        self.add(severity=Severity.INFO, source=source, message=message)
 
-    def error(self, source: object, message: str) -> None:
-        """Records a finding that stops a run."""
-        self.add(Severity.ERROR, source, message)
+    def warn(self, source: typing.Any, message: str) -> None:
+        """
+        Records a finding that is suspicious but allowed.
 
-    def require(self, condition: Boolean, source: object, message: str) -> Boolean:
+        :param source: The object reporting it, or a name for it.
+        :param message: What is wrong, written for the person who built the model.
+        """
+        self.add(severity=Severity.WARNING, source=source, message=message)
+
+    def error(self, source: typing.Any, message: str) -> None:
+        """
+        Records a finding that stops a run.
+
+        :param source: The object reporting it, or a name for it.
+        :param message: What is wrong, written for the person who built the model.
+        """
+        self.add(severity=Severity.ERROR, source=source, message=message)
+
+    def require(self, condition: Boolean, source: typing.Any, message: str) -> Boolean:
         """
         Records an error unless `condition` holds.
 
+        :param condition: What must be true.
+        :param source: The object reporting the error, or a name for it.
+        :param message: What is wrong if `condition` does not hold.
         :returns: `condition`, so a check can skip what depends on it.
         """
         if not condition:
-            self.error(source, message)
+            self.error(source=source, message=message)
         return bool(condition)
 
     def conclude(self, *, error_type: type[ValidationError] = ValidationError) -> None:

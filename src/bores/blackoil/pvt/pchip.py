@@ -19,7 +19,14 @@ import numpy as np
 import numpy.typing as npt
 
 from bores.errors import ValidationError
-from bores.types import NDimension, NumberArray, OneDimension
+from bores.types import (
+    Integer,
+    NDimension,
+    Number,
+    NumberArray,
+    OneDimension,
+    TwoDimensions,
+)
 
 __all__ = [
     "build_pchip_2d_derivative_interpolator",
@@ -31,18 +38,31 @@ __all__ = [
 
 @numba.njit(cache=True, inline="always", error_model="numpy")
 def end_slope(
-    near_spacing: float,
-    next_spacing: float,
-    near_secant: float,
-    next_secant: float,
-    near_secant_rate: float,
-    next_secant_rate: float,
-) -> tuple[float, float]:
+    near_spacing: Number,
+    next_spacing: Number,
+    near_secant: Number,
+    next_secant: Number,
+    near_secant_rate: Number,
+    next_secant_rate: Number,
+) -> tuple[Number, Number]:
     """
-    Computes the slope at the first or last node, and how fast it changes with the data.
+    Computes the slope of the cubic at the first or last knot, and how fast that slope changes
+    as the data changes.
 
-    The slope comes from a three-point formula, set to zero if it points the opposite way to the
-    nearest secant, and capped at three times that secant if the secant direction changes.
+    The slope comes from a three-point formula. It is set to zero if it points the opposite way
+    to the nearest secant, and capped at three times that secant if the direction of the secants
+    changes.
+
+    :param near_spacing: Distance from the end knot to its neighbour.
+    :param next_spacing: Distance from that neighbour to the one after it.
+    :param near_secant: Slope of the straight line between the end knot and its neighbour.
+    :param next_secant: Slope of the straight line between the neighbour and the knot after it.
+    :param near_secant_rate: How fast `near_secant` changes with the quantity being
+        differentiated.
+    :param next_secant_rate: How fast `next_secant` changes with the quantity being
+        differentiated.
+    :returns: The slope at the end knot, and how fast it changes with the quantity being
+        differentiated.
     """
     slope = ((2.0 * near_spacing + next_spacing) * near_secant - near_spacing * next_secant) / (
         near_spacing + next_spacing
@@ -52,6 +72,7 @@ def end_slope(
     ) / (near_spacing + next_spacing)
     if np.sign(slope) != np.sign(near_secant):
         return 0.0, 0.0
+
     if np.sign(near_secant) != np.sign(next_secant) and abs(slope) > 3.0 * abs(near_secant):
         return 3.0 * near_secant, 3.0 * near_secant_rate
     return slope, slope_rate
@@ -59,17 +80,22 @@ def end_slope(
 
 @numba.njit(cache=True, error_model="numpy")
 def fit_slopes(
-    knots: npt.NDArray[np.float64],
-    values: npt.NDArray[np.float64],
-    value_rates: npt.NDArray[np.float64],
-    slopes: npt.NDArray[np.float64],
-    slope_rates: npt.NDArray[np.float64],
+    knots: NumberArray[OneDimension],
+    values: NumberArray[OneDimension],
+    value_rates: NumberArray[OneDimension],
+    slopes: NumberArray[OneDimension],
+    slope_rates: NumberArray[OneDimension],
 ) -> None:
     """
-    Fits a PCHIP through `values` and stores its slope at each knot.
+    Fits a shape-preserving cubic through `values` and stores its slope at every knot.
 
-    `value_rates` is how fast each value changes with the quantity being differentiated, and
-    `slope_rates` receives how fast each slope changes with it.
+    :param knots: Positions of the data along the axis, strictly increasing.
+    :param values: The data at each knot.
+    :param value_rates: How fast each value changes with the quantity being differentiated.
+        All zeros when only the slopes are needed.
+    :param slopes: Output. Receives the slope of the cubic at each knot.
+    :param slope_rates: Output. Receives how fast each slope changes with the quantity being
+        differentiated.
     """
     count = knots.shape[0]
     if count == 2:
@@ -106,43 +132,72 @@ def fit_slopes(
         else:
             slopes[node] = 0.0
             slope_rates[node] = 0.0
+
         if node == 1:
             second_spacing, second_secant, second_rate = spacing, secant, rate
         previous_spacing, previous_secant, previous_rate = spacing, secant, rate
 
     slopes[0], slope_rates[0] = end_slope(
-        first_spacing, second_spacing, first_secant, second_secant, first_rate, second_rate
+        near_spacing=first_spacing,
+        next_spacing=second_spacing,
+        near_secant=first_secant,
+        next_secant=second_secant,
+        near_secant_rate=first_rate,
+        next_secant_rate=second_rate,
     )
     inner_spacing = knots[count - 2] - knots[count - 3]
     inner_secant = (values[count - 2] - values[count - 3]) / inner_spacing
     inner_rate = (value_rates[count - 2] - value_rates[count - 3]) / inner_spacing
     slopes[count - 1], slope_rates[count - 1] = end_slope(
-        previous_spacing, inner_spacing, previous_secant, inner_secant, previous_rate, inner_rate
+        near_spacing=previous_spacing,
+        next_spacing=inner_spacing,
+        near_secant=previous_secant,
+        next_secant=inner_secant,
+        near_secant_rate=previous_rate,
+        next_secant_rate=inner_rate,
     )
 
 
 @numba.njit(cache=True, error_model="numpy")
 def evaluate_stage(
-    knots: npt.NDArray[np.float64],
-    values: npt.NDArray[np.float64],
-    value_rates: npt.NDArray[np.float64],
-    query: float,
-    slopes: npt.NDArray[np.float64],
-    slope_rates: npt.NDArray[np.float64],
-) -> tuple[float, float]:
+    knots: NumberArray[OneDimension],
+    values: NumberArray[OneDimension],
+    value_rates: NumberArray[OneDimension],
+    query: Number,
+    slopes: NumberArray[OneDimension],
+    slope_rates: NumberArray[OneDimension],
+) -> tuple[Number, Number]:
     """
-    Evaluates the PCHIP through `values` at `query`, and how fast the result changes with
-    the quantity `value_rates` describes.
+    Evaluates the shape-preserving cubic through `values` at `query`, and how fast the result
+    changes as the data changes.
 
-    Outside the knots the end interval's cubic is continued.
+    Outside the knots, the cubic of the nearest interval is continued.
+
+    :param knots: Positions of the data along the axis, strictly increasing.
+    :param values: The data at each knot.
+    :param value_rates: How fast each value changes with the quantity being differentiated.
+    :param query: Position along the axis to evaluate at.
+    :param slopes: Scratch space for the slopes, one per knot. Its contents on entry do not
+        matter.
+    :param slope_rates: Scratch space for how fast the slopes change, one per knot. Its
+        contents on entry do not matter.
+    :returns: The interpolated value, and how fast it changes with the quantity being
+        differentiated.
     """
     count = knots.shape[0]
-    fit_slopes(knots, values, value_rates, slopes, slope_rates)
+    fit_slopes(
+        knots=knots,
+        values=values,
+        value_rates=value_rates,
+        slopes=slopes,
+        slope_rates=slope_rates,
+    )
     interval = np.searchsorted(knots, query, side="right") - 1
     if interval < 0:
         interval = 0
     elif interval > count - 2:
         interval = count - 2
+
     spacing = knots[interval + 1] - knots[interval]
     t = (query - knots[interval]) / spacing
     t2 = t * t
@@ -168,33 +223,55 @@ def evaluate_stage(
 
 @numba.njit(cache=True, error_model="numpy")
 def fit_pressure_slopes(
-    pressures: npt.NDArray[np.float64], table: npt.NDArray[np.float64]
-) -> npt.NDArray[np.float64]:
-    """Fits the PCHIP along pressure for every column of `table`, which has one row per pressure."""
+    pressures: NumberArray[OneDimension], table: NumberArray[TwoDimensions]
+) -> NumberArray[TwoDimensions]:
+    """
+    Fits the shape-preserving cubic along pressure for every column of a table.
+
+    :param pressures: Pressure knots, strictly increasing.
+    :param table: The property, with one row per pressure and one column per combination of
+        the other axes.
+    :returns: The slope of each column's cubic at every pressure knot, shaped like `table`.
+    """
     rows, columns = table.shape
     result = np.empty((rows, columns))
     no_rates = np.zeros(rows)
     slopes = np.empty(rows)
     slope_rates = np.empty(rows)
     for column in range(columns):
-        fit_slopes(pressures, table[:, column], no_rates, slopes, slope_rates)
+        fit_slopes(
+            knots=pressures,
+            values=table[:, column],  # type: ignore[arg-type]
+            value_rates=no_rates,
+            slopes=slopes,
+            slope_rates=slope_rates,
+        )
         result[:, column] = slopes
     return result
 
 
 @numba.njit(cache=True, error_model="numpy")
 def pressure_stage(
-    pressures: npt.NDArray[np.float64],
-    table: npt.NDArray[np.float64],
-    slopes: npt.NDArray[np.float64],
-    pressure: float,
-    values: npt.NDArray[np.float64],
-    value_rates: npt.NDArray[np.float64],
-    first_column: int,
+    pressures: NumberArray[OneDimension],
+    table: NumberArray[TwoDimensions],
+    slopes: NumberArray[TwoDimensions],
+    pressure: Number,
+    values: NumberArray[OneDimension],
+    value_rates: NumberArray[OneDimension],
+    first_column: Integer,
 ) -> None:
     """
-    Evaluates the pressure PCHIP of the columns `first_column` onwards at `pressure`, filling
-    `values` with the results and `value_rates` with their derivative with respect to pressure.
+    Evaluates the pressure cubic of a run of table columns at one pressure.
+
+    :param pressures: Pressure knots, strictly increasing.
+    :param table: The property, with one row per pressure and one column per combination of
+        the other axes.
+    :param slopes: The slope of each column's cubic at every pressure knot, from
+        `fit_pressure_slopes`.
+    :param pressure: The pressure to evaluate at.
+    :param values: Output. Receives the property in each column of the run.
+    :param value_rates: Output. Receives the derivative of each value with respect to pressure.
+    :param first_column: Index of the first column of the run. The run is as long as `values`.
     """
     rows = pressures.shape[0]
     interval = np.searchsorted(pressures, pressure, side="right") - 1
@@ -202,6 +279,7 @@ def pressure_stage(
         interval = 0
     elif interval > rows - 2:
         interval = rows - 2
+
     spacing = pressures[interval + 1] - pressures[interval]
     t = (pressure - pressures[interval]) / spacing
     t2 = t * t
@@ -234,14 +312,26 @@ def pressure_stage(
 
 @numba.njit(parallel=True, cache=True, error_model="numpy")
 def evaluate_2d(
-    pressures: npt.NDArray[np.float64],
-    temperatures: npt.NDArray[np.float64],
-    table: npt.NDArray[np.float64],
-    slopes: npt.NDArray[np.float64],
-    query_pressures: npt.NDArray[np.float64],
-    query_temperatures: npt.NDArray[np.float64],
-) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
-    """Evaluates the pressure-then-temperature interpolation and its pressure derivative."""
+    pressures: NumberArray[OneDimension],
+    temperatures: NumberArray[OneDimension],
+    table: NumberArray[TwoDimensions],
+    slopes: NumberArray[TwoDimensions],
+    query_pressures: NumberArray[OneDimension],
+    query_temperatures: NumberArray[OneDimension],
+) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension]]:
+    """
+    Interpolates a property over pressure, then temperature, at many points.
+
+    :param pressures: Pressure knots, strictly increasing.
+    :param temperatures: Temperature knots, strictly increasing.
+    :param table: The property, with shape `(n_pressures, n_temperatures)`.
+    :param slopes: The slope of each temperature column's cubic at every pressure knot, from
+        `fit_pressure_slopes`.
+    :param query_pressures: Pressure of each point.
+    :param query_temperatures: Temperature of each point, one per entry of `query_pressures`.
+    :returns: The interpolated property at each point, and its derivative with respect to
+        pressure.
+    """
     count = query_pressures.shape[0]
     n_temperatures = temperatures.shape[0]
     values = np.empty(count)
@@ -250,34 +340,50 @@ def evaluate_2d(
         over_pressure = np.empty(n_temperatures)
         over_pressure_rate = np.empty(n_temperatures)
         pressure_stage(
-            pressures, table, slopes, query_pressures[query], over_pressure, over_pressure_rate, 0
+            pressures=pressures,
+            table=table,
+            slopes=slopes,
+            pressure=query_pressures[query],
+            values=over_pressure,
+            value_rates=over_pressure_rate,
+            first_column=0,
         )
         fit = np.empty(n_temperatures)
         fit_rate = np.empty(n_temperatures)
         values[query], rates[query] = evaluate_stage(
-            temperatures,
-            over_pressure,
-            over_pressure_rate,
-            query_temperatures[query],
-            fit,
-            fit_rate,
+            knots=temperatures,
+            values=over_pressure,
+            value_rates=over_pressure_rate,
+            query=query_temperatures[query],
+            slopes=fit,
+            slope_rates=fit_rate,
         )
     return values, rates
 
 
 @numba.njit(parallel=True, cache=True, error_model="numpy")
 def evaluate_3d(
-    pressures: npt.NDArray[np.float64],
-    temperatures: npt.NDArray[np.float64],
-    third_axis: npt.NDArray[np.float64],
-    table: npt.NDArray[np.float64],
-    slopes: npt.NDArray[np.float64],
-    points: npt.NDArray[np.float64],
-) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    pressures: NumberArray[OneDimension],
+    temperatures: NumberArray[OneDimension],
+    third_axis: NumberArray[OneDimension],
+    table: NumberArray[TwoDimensions],
+    slopes: NumberArray[TwoDimensions],
+    points: NumberArray[TwoDimensions],
+) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension]]:
     """
-    Evaluates the pressure, then third axis, then temperature interpolation and its pressure
-    derivative. `table` has one row per pressure and one column per `(temperature, third axis)`
-    node, temperature varying slowest.
+    Interpolates a property over pressure, then the third axis, then temperature, at many points.
+
+    :param pressures: Pressure knots, strictly increasing.
+    :param temperatures: Temperature knots, strictly increasing.
+    :param third_axis: Knots of the third quantity, strictly increasing.
+    :param table: The property, with one row per pressure and one column per
+        `(temperature, third axis)` node, temperature varying slowest.
+    :param slopes: The slope of each column's cubic at every pressure knot, from
+        `fit_pressure_slopes`.
+    :param points: The points to evaluate at, with shape `(n, 3)` and columns pressure,
+        temperature and the third quantity.
+    :returns: The interpolated property at each point, and its derivative with respect to
+        pressure.
     """
     count = points.shape[0]
     n_temperatures = temperatures.shape[0]
@@ -293,32 +399,45 @@ def evaluate_3d(
         over_third_rate = np.empty(n_temperatures)
         for temperature in range(n_temperatures):
             pressure_stage(
-                pressures,
-                table,
-                slopes,
-                points[query, 0],
-                over_pressure,
-                over_pressure_rate,
-                temperature * n_third,
+                pressures=pressures,
+                table=table,
+                slopes=slopes,
+                pressure=points[query, 0],
+                values=over_pressure,
+                value_rates=over_pressure_rate,
+                first_column=temperature * n_third,
             )
             over_third[temperature], over_third_rate[temperature] = evaluate_stage(
-                third_axis, over_pressure, over_pressure_rate, points[query, 2], fit, fit_rate
+                knots=third_axis,
+                values=over_pressure,
+                value_rates=over_pressure_rate,
+                query=points[query, 2],
+                slopes=fit,
+                slope_rates=fit_rate,
             )
+
         fit_temperature = np.empty(n_temperatures)
         fit_temperature_rate = np.empty(n_temperatures)
         values[query], rates[query] = evaluate_stage(
-            temperatures,
-            over_third,
-            over_third_rate,
-            points[query, 1],
-            fit_temperature,
-            fit_temperature_rate,
+            knots=temperatures,
+            values=over_third,
+            value_rates=over_third_rate,
+            query=points[query, 1],
+            slopes=fit_temperature,
+            slope_rates=fit_temperature_rate,
         )
     return values, rates
 
 
-def check_knots(name: str, knots: npt.NDArray[np.float64]) -> None:
-    """Checks that an axis has at least two knots and that they strictly increase."""
+def check_knots(*, name: str, knots: NumberArray[OneDimension]) -> None:
+    """
+    Checks that an axis has at least two knots and that they strictly increase.
+
+    :param name: Name of the axis, used in the error message.
+    :param knots: The knots of the axis.
+    :raises ValidationError: If the axis has fewer than two knots or they do not strictly
+        increase.
+    """
     if knots.ndim != 1 or knots.size < 2:
         raise ValidationError(f"`{name}` needs at least two values for interpolation.")
     if not (np.diff(knots) > 0.0).all():
@@ -326,26 +445,39 @@ def check_knots(name: str, knots: npt.NDArray[np.float64]) -> None:
 
 
 def prepare_2d(
+    *,
     pressures: NumberArray[NDimension],
     temperatures: NumberArray[NDimension],
     table: NumberArray[NDimension],
 ) -> tuple[
-    npt.NDArray[np.float64],
-    npt.NDArray[np.float64],
-    npt.NDArray[np.float64],
-    npt.NDArray[np.float64],
+    NumberArray[OneDimension],
+    NumberArray[OneDimension],
+    NumberArray[TwoDimensions],
+    NumberArray[TwoDimensions],
 ]:
+    """
+    Checks the axes and table of a two-axis interpolation and fits the pressure cubics.
+
+    :param pressures: Pressure knots, strictly increasing.
+    :param temperatures: Temperature knots, strictly increasing.
+    :param table: The property, with shape `(n_pressures, n_temperatures)`.
+    :returns: The pressure knots, the temperature knots and the table as double-precision
+        arrays, and the slope of every column's pressure cubic at each pressure knot.
+    :raises ValidationError: If an axis is too short or does not strictly increase, or the
+        table does not fit the axes.
+    """
     pressure_knots = np.ascontiguousarray(pressures, dtype=np.float64)
     temperature_knots = np.ascontiguousarray(temperatures, dtype=np.float64)
     values = np.ascontiguousarray(table, dtype=np.float64)
-    check_knots("pressures", pressure_knots)
-    check_knots("temperatures", temperature_knots)
+    check_knots(name="pressures", knots=pressure_knots)  # type: ignore[arg-type]
+    check_knots(name="temperatures", knots=temperature_knots)  # type: ignore[arg-type]
     if values.shape != (pressure_knots.size, temperature_knots.size):
         raise ValidationError(
             f"The table has shape {values.shape} but the axes give "
             f"({pressure_knots.size}, {temperature_knots.size})."
         )
-    return pressure_knots, temperature_knots, values, fit_pressure_slopes(pressure_knots, values)
+    slopes = fit_pressure_slopes(pressures=pressure_knots, table=values)  # type: ignore[arg-type]
+    return pressure_knots, temperature_knots, values, slopes  # type: ignore[return-value]
 
 
 def build_pchip_2d_interpolator(
@@ -363,22 +495,34 @@ def build_pchip_2d_interpolator(
     :param dtype: Data type of the returned values.
     :returns: A function `(pressure, temperature) -> values` that returns an array shaped like
         its broadcast inputs. Outside the table, the cubic of the nearest interval is continued.
+    :raises ValidationError: If an axis is too short or does not strictly increase, or the
+        table does not fit the axes.
     """
-    pressure_knots, temperature_knots, values, slopes = prepare_2d(pressures, temperatures, table)
+    pressure_knots, temperature_knots, values, slopes = prepare_2d(
+        pressures=pressures, temperatures=temperatures, table=table
+    )
 
     def interpolator(
         pressure: NumberArray[NDimension], temperature: NumberArray[NDimension]
     ) -> NumberArray[NDimension]:
+        """
+        Interpolates the property.
+
+        :param pressure: Pressure of each point.
+        :param temperature: Temperature of each point, broadcast against `pressure`.
+        :returns: The property at each point, shaped like the broadcast inputs.
+        """
         pressure, temperature = np.broadcast_arrays(
-            np.asarray(pressure, dtype=np.float64), np.asarray(temperature, dtype=np.float64)
+            np.asarray(pressure, dtype=np.float64),  # type: ignore[arg-type]
+            np.asarray(temperature, dtype=np.float64),  # type: ignore[arg-type]
         )
         result, _ = evaluate_2d(
-            pressure_knots,
-            temperature_knots,
-            values,
-            slopes,
-            np.ascontiguousarray(pressure.ravel()),
-            np.ascontiguousarray(temperature.ravel()),
+            pressures=pressure_knots,
+            temperatures=temperature_knots,
+            table=values,
+            slopes=slopes,
+            query_pressures=np.ascontiguousarray(pressure.ravel()),  # type: ignore[arg-type]
+            query_temperatures=np.ascontiguousarray(temperature.ravel()),  # type: ignore[arg-type]
         )
         return typing.cast("NumberArray[NDimension]", result.astype(dtype).reshape(pressure.shape))
 
@@ -401,23 +545,36 @@ def build_pchip_2d_derivative_interpolator(
     :param temperatures: Temperature knots, strictly increasing.
     :param table: The property, with shape `(n_pressures, n_temperatures)`.
     :param dtype: Data type of the returned derivative.
-    :returns: A function `(pressure, temperature) -> derivative`.
+    :returns: A function `(pressure, temperature) -> derivative` that returns an array shaped
+        like its broadcast inputs.
+    :raises ValidationError: If an axis is too short or does not strictly increase, or the
+        table does not fit the axes.
     """
-    pressure_knots, temperature_knots, values, slopes = prepare_2d(pressures, temperatures, table)
+    pressure_knots, temperature_knots, values, slopes = prepare_2d(
+        pressures=pressures, temperatures=temperatures, table=table
+    )
 
     def derivative(
         pressure: NumberArray[NDimension], temperature: NumberArray[NDimension]
     ) -> NumberArray[NDimension]:
+        """
+        Differentiates the property with respect to the first axis.
+
+        :param pressure: Position along the first axis of each point.
+        :param temperature: Temperature of each point, broadcast against `pressure`.
+        :returns: The derivative at each point, shaped like the broadcast inputs.
+        """
         pressure, temperature = np.broadcast_arrays(
-            np.asarray(pressure, dtype=np.float64), np.asarray(temperature, dtype=np.float64)
+            np.asarray(pressure, dtype=np.float64),  # type: ignore[arg-type]
+            np.asarray(temperature, dtype=np.float64),  # type: ignore[arg-type]
         )
         _, rate = evaluate_2d(
-            pressure_knots,
-            temperature_knots,
-            values,
-            slopes,
-            np.ascontiguousarray(pressure.ravel()),
-            np.ascontiguousarray(temperature.ravel()),
+            pressures=pressure_knots,
+            temperatures=temperature_knots,
+            table=values,
+            slopes=slopes,
+            query_pressures=np.ascontiguousarray(pressure.ravel()),  # type: ignore[arg-type]
+            query_temperatures=np.ascontiguousarray(temperature.ravel()),  # type: ignore[arg-type]
         )
         return typing.cast("NumberArray[NDimension]", rate.astype(dtype).reshape(pressure.shape))
 
@@ -425,35 +582,44 @@ def build_pchip_2d_derivative_interpolator(
 
 
 def prepare_3d(
+    *,
     pressures: NumberArray[NDimension],
     temperatures: NumberArray[NDimension],
     third_axis: NumberArray[NDimension],
     table: NumberArray[NDimension],
 ) -> tuple[
-    npt.NDArray[np.float64],
-    npt.NDArray[np.float64],
-    npt.NDArray[np.float64],
-    npt.NDArray[np.float64],
-    npt.NDArray[np.float64],
+    NumberArray[OneDimension],
+    NumberArray[OneDimension],
+    NumberArray[OneDimension],
+    NumberArray[TwoDimensions],
+    NumberArray[TwoDimensions],
 ]:
+    """
+    Checks the axes and table of a three-axis interpolation and fits the pressure cubics.
+
+    :param pressures: Pressure knots, strictly increasing.
+    :param temperatures: Temperature knots, strictly increasing.
+    :param third_axis: Knots of the third quantity, strictly increasing.
+    :param table: The property, with shape `(n_pressures, n_temperatures, n_third)`.
+    :returns: The three sets of knots as double-precision arrays, the table flattened to one
+        row per pressure and one column per `(temperature, third axis)` node, and the slope of
+        every column's pressure cubic at each pressure knot.
+    :raises ValidationError: If an axis is too short or does not strictly increase, or the
+        table does not fit the axes.
+    """
     pressure_knots = np.ascontiguousarray(pressures, dtype=np.float64)
     temperature_knots = np.ascontiguousarray(temperatures, dtype=np.float64)
     third_knots = np.ascontiguousarray(third_axis, dtype=np.float64)
     values = np.asarray(table, dtype=np.float64)
-    check_knots("pressures", pressure_knots)
-    check_knots("temperatures", temperature_knots)
-    check_knots("third axis", third_knots)
+    check_knots(name="pressures", knots=pressure_knots)  # type: ignore[arg-type]
+    check_knots(name="temperatures", knots=temperature_knots)  # type: ignore[arg-type]
+    check_knots(name="third axis", knots=third_knots)  # type: ignore[arg-type]
     expected = (pressure_knots.size, temperature_knots.size, third_knots.size)
     if values.shape != expected:
         raise ValidationError(f"The table has shape {values.shape} but the axes give {expected}.")
     columns = np.ascontiguousarray(values.reshape(pressure_knots.size, -1))
-    return (
-        pressure_knots,
-        temperature_knots,
-        third_knots,
-        columns,
-        fit_pressure_slopes(pressure_knots, columns),
-    )
+    slopes = fit_pressure_slopes(pressures=pressure_knots, table=columns)  # type: ignore[arg-type]
+    return pressure_knots, temperature_knots, third_knots, columns, slopes  # type: ignore[return-value]
 
 
 def build_pchip_3d_interpolator(
@@ -475,15 +641,28 @@ def build_pchip_3d_interpolator(
     :returns: A function `(points) -> values`, where `points` has shape `(n, 3)` with columns
         pressure, temperature and the third quantity. Outside the table, the cubic of the
         nearest interval is continued.
+    :raises ValidationError: If an axis is too short or does not strictly increase, or the
+        table does not fit the axes.
     """
     pressure_knots, temperature_knots, third_knots, columns, slopes = prepare_3d(
-        pressures, temperatures, third_axis, table
+        pressures=pressures, temperatures=temperatures, third_axis=third_axis, table=table
     )
 
     def interpolator(points: NumberArray[NDimension]) -> NumberArray[OneDimension]:
-        points = np.ascontiguousarray(np.atleast_2d(np.asarray(points, dtype=np.float64)))
+        """
+        Interpolates the property.
+
+        :param points: The points to evaluate at, with shape `(n, 3)` and columns pressure,
+            temperature and the third quantity.
+        :returns: The property at each point.
+        """
         result, _ = evaluate_3d(
-            pressure_knots, temperature_knots, third_knots, columns, slopes, points
+            pressures=pressure_knots,
+            temperatures=temperature_knots,
+            third_axis=third_knots,
+            table=columns,
+            slopes=slopes,
+            points=points,  # type: ignore[arg-type]
         )
         return typing.cast("NumberArray[OneDimension]", result.astype(dtype))
 
@@ -509,15 +688,29 @@ def build_pchip_3d_derivative_interpolator(
     :param dtype: Data type of the returned derivative.
     :returns: A function `(points) -> derivative`, with `points` shaped as for
         `build_pchip_3d_interpolator`.
+    :raises ValidationError: If an axis is too short or does not strictly increase, or the
+        table does not fit the axes.
     """
     pressure_knots, temperature_knots, third_knots, columns, slopes = prepare_3d(
-        pressures, temperatures, third_axis, table
+        pressures=pressures, temperatures=temperatures, third_axis=third_axis, table=table
     )
 
     def derivative(points: NumberArray[NDimension]) -> NumberArray[OneDimension]:
-        points = np.ascontiguousarray(np.atleast_2d(np.asarray(points, dtype=np.float64)))
+        """
+        Differentiates the property with respect to pressure.
+
+        :param points: The points to evaluate at, with shape `(n, 3)` and columns pressure,
+            temperature and the third quantity.
+        :returns: The pressure derivative at each point.
+        """
+        points = np.ascontiguousarray(np.atleast_2d(np.asarray(points, dtype=np.float64)))  # type: ignore[arg-type]
         _, rate = evaluate_3d(
-            pressure_knots, temperature_knots, third_knots, columns, slopes, points
+            pressures=pressure_knots,
+            temperatures=temperature_knots,
+            third_axis=third_knots,
+            table=columns,
+            slopes=slopes,
+            points=points,  # type: ignore[arg-type]
         )
         return typing.cast("NumberArray[OneDimension]", rate.astype(dtype))
 

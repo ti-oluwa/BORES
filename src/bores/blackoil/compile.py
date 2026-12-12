@@ -51,8 +51,8 @@ class CompiledBlackOilModel(typing.NamedTuple):
 
 @validator
 def _validate_compiled(model: CompiledBlackOilModel, report: ValidationReport) -> None:
-    model.reservoir.validate(report)
-    model.fluid.validate(report)
+    model.reservoir.validate(report=report)
+    model.fluid.validate(report=report)
 
 
 def compile_model(

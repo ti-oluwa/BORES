@@ -88,8 +88,8 @@ class BlackOil:
         :param report: Report to add findings to. If not given, raises on any error.
         :raises ValidationError: If no report is given and any error is found.
         """
-        self.pvt.validate(report)
-        self.satfunc.validate(report)
+        self.pvt.validate(report=report)
+        self.satfunc.validate(report=report)
 
     def convert(
         self,

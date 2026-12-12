@@ -81,13 +81,13 @@ class SatFuncTables:
         """
         validate = getattr(self.relative_permeability, "validate", None)
         if validate is not None:
-            with report.scope("relative permeability"):
-                validate(report)
+            with report.scope(label="relative permeability"):
+                validate(report=report)
 
         validate = getattr(self.capillary_pressure, "validate", None)
         if validate is not None:
-            with report.scope("capillary pressure"):
-                validate(report)
+            with report.scope(label="capillary pressure"):
+                validate(report=report)
 
     def convert(
         self,

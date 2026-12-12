@@ -2270,7 +2270,7 @@ class Grid:
         try:
             self.validate_geometry()
         except GridError as exc:
-            report.error(self, str(exc))
+            report.error(source=self, message=str(exc))
 
     def validate_geometry(self) -> None:
         """

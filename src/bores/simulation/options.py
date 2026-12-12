@@ -121,8 +121,8 @@ class SaturationOptions:
         """
         if self.unrecognized:
             report.warn(
-                self,
-                f"These saturation options were not recognized and are ignored: {sorted(self.unrecognized)}.",
+                source=self,
+                message=f"These saturation options were not recognized and are ignored: {sorted(self.unrecognized)}.",
             )
 
 
@@ -155,13 +155,13 @@ class EquilibrationOptions:
         """
         if self.unrecognized:
             report.warn(
-                self,
-                f"These equilibration options were not recognized and are ignored: {sorted(self.unrecognized)}.",
+                source=self,
+                message=f"These equilibration options were not recognized and are ignored: {sorted(self.unrecognized)}.",
             )
         if self.irreversible_threshold_pressures and not self.threshold_pressures:
             report.warn(
-                self,
-                "`irreversible_threshold_pressures` has no effect while `threshold_pressures` is off.",
+                source=self,
+                message="`irreversible_threshold_pressures` has no effect while `threshold_pressures` is off.",
             )
 
 
@@ -440,13 +440,13 @@ class SolverOptions:
         """
         if self.pressure_convergence_tolerance >= 1e-2:
             report.warn(
-                self,
-                f"`pressure_convergence_tolerance` ({self.pressure_convergence_tolerance:g}) is very loose.",
+                source=self,
+                message=f"`pressure_convergence_tolerance` ({self.pressure_convergence_tolerance:g}) is very loose.",
             )
         if self.transport_convergence_tolerance >= 1e-2:
             report.warn(
-                self,
-                f"`transport_convergence_tolerance` ({self.transport_convergence_tolerance:g}) is very loose.",
+                source=self,
+                message=f"`transport_convergence_tolerance` ({self.transport_convergence_tolerance:g}) is very loose.",
             )
 
 
@@ -558,10 +558,14 @@ class NewtonOptions:
         :raises ValidationError: If no report is given and any error is found.
         """
         if self.newton_tolerance >= 1e-2:
-            report.warn(self, f"`newton_tolerance` ({self.newton_tolerance:g}) is very loose.")
+            report.warn(
+                source=self,
+                message=f"`newton_tolerance` ({self.newton_tolerance:g}) is very loose.",
+            )
         if self.maximum_newton_saturation_change > 1.0:
             report.warn(
-                self, "`maximum_newton_saturation_change` is above 1, so it limits nothing."
+                source=self,
+                message="`maximum_newton_saturation_change` is above 1, so it limits nothing.",
             )
 
 
@@ -669,11 +673,15 @@ class StepLimitOptions:
         :param report: Report to add findings to. If not given, raises on any error.
         :raises ValidationError: If no report is given and any error is found.
         """
-        report.require(self.cfl_threshold > 0.0, self, "`cfl_threshold` must be positive.")
+        report.require(
+            condition=self.cfl_threshold > 0.0,
+            source=self,
+            message="`cfl_threshold` must be positive.",
+        )
         if self.cfl_threshold > 1.0:
             report.warn(
-                self,
-                f"`cfl_threshold` ({self.cfl_threshold:g}) is above 1, which an explicit "
+                source=self,
+                message=f"`cfl_threshold` ({self.cfl_threshold:g}) is above 1, which an explicit "
                 "transport step cannot keep stable.",
             )
 
@@ -855,7 +863,8 @@ class PhysicsOptions:
         """
         if not self.capillary_effects_enabled and self.capillary_strength_factor != 1:
             report.warn(
-                self, "`capillary_strength_factor` has no effect while capillary effects are off."
+                source=self,
+                message="`capillary_strength_factor` has no effect while capillary effects are off.",
             )
 
 
@@ -956,7 +965,9 @@ class MessageLimits:
         """
         for field in attrs.fields(type(self)):
             value = getattr(self, field.name)
-            report.require(value >= 0, self, f"`{field.name}` cannot be negative.")
+            report.require(
+                condition=value >= 0, source=self, message=f"`{field.name}` cannot be negative."
+            )
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -1045,7 +1056,7 @@ class OutputOptions:
         :raises ValidationError: If no report is given and any error is found.
         """
         if self.message_limits is not None:
-            self.message_limits.validate(report)
+            self.message_limits.validate(report=report)
 
 
 def get_scheduled_at_start(deck_file: DeckFile, keyword: str) -> dict[str, typing.Any] | None:

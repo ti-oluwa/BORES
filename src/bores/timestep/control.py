@@ -448,41 +448,46 @@ class Timer:
         :raises ValidationError: If any setting is out of range or inconsistent with another.
         """
         if not self.simulation_time > 0:
-            report.error(self, "`simulation_time` must be positive")
+            report.error(source=self, message="`simulation_time` must be positive")
         if not 0 < self.minimum_step_size <= self.initial_step_size <= self.maximum_step_size:
             report.error(
-                self,
-                "step sizes must satisfy `0 < minimum_step_size <= initial_step_size <= "
+                source=self,
+                message="step sizes must satisfy `0 < minimum_step_size <= initial_step_size <= "
                 "maximum_step_size`",
             )
         if not 0 < self.backoff_factor < 1:
-            report.error(self, "`backoff_factor` must be between 0 and 1, exclusive")
+            report.error(
+                source=self, message="`backoff_factor` must be between 0 and 1, exclusive"
+            )
         if not 0 < self.aggressive_backoff_factor <= self.backoff_factor:
             report.error(
-                self,
-                "`aggressive_backoff_factor` must be positive and no larger than `backoff_factor`",
+                source=self,
+                message="`aggressive_backoff_factor` must be positive and no larger than `backoff_factor`",
             )
         if not 0 < self.step_size_smoothing <= 1:
-            report.error(self, "`step_size_smoothing` must be above 0 and at most 1")
+            report.error(
+                source=self, message="`step_size_smoothing` must be above 0 and at most 1"
+            )
         if not self.maximum_growth_per_step > 1:
-            report.error(self, "`maximum_growth_per_step` must be above 1")
+            report.error(source=self, message="`maximum_growth_per_step` must be above 1")
         if self.ramp_up_factor is not None and not self.ramp_up_factor > 1:
-            report.error(self, "`ramp_up_factor` must be above 1 when given")
+            report.error(source=self, message="`ramp_up_factor` must be above 1 when given")
         if not self.maximum_cfl > 0:
-            report.error(self, "`maximum_cfl` must be positive")
+            report.error(source=self, message="`maximum_cfl` must be positive")
         if not 0 < self.cfl_safety_margin <= 1:
-            report.error(self, "`cfl_safety_margin` must be above 0 and at most 1")
+            report.error(source=self, message="`cfl_safety_margin` must be above 0 and at most 1")
         if not 0 < self.target_utilization < 0.9:
-            report.error(self, "`target_utilization` must be above 0 and below 0.9")
+            report.error(source=self, message="`target_utilization` must be above 0 and below 0.9")
         if self.target_stretch < 0:
-            report.error(self, "`target_stretch` cannot be negative")
+            report.error(source=self, message="`target_stretch` cannot be negative")
         if self.maximum_rejections < 1:
-            report.error(self, "`maximum_rejections` must be at least 1")
+            report.error(source=self, message="`maximum_rejections` must be at least 1")
         if self.growth_cooldown_steps < 0:
-            report.error(self, "`growth_cooldown_steps` cannot be negative")
+            report.error(source=self, message="`growth_cooldown_steps` cannot be negative")
         if self.metrics_history_size < 1 or self.failure_memory_window < 1:
             report.error(
-                self, "`metrics_history_size` and `failure_memory_window` must be at least 1"
+                source=self,
+                message="`metrics_history_size` and `failure_memory_window` must be at least 1",
             )
 
     @property

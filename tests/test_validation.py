@@ -33,10 +33,10 @@ def broken(case, *, porosity=None, state_changes=None):
 
 def test_report_collects_scopes_and_drops_repeats():
     report = ValidationReport()
-    with report.scope("PVT region 2"):
-        report.error("Table", "bad")
-        report.error("Table", "bad")
-    report.warn("Rock", "odd")
+    with report.scope(label="PVT region 2"):
+        report.error(source="Table", message="bad")
+        report.error(source="Table", message="bad")
+    report.warn(source="Rock", message="odd")
     assert [str(i) for i in report.issues] == [
         "[error] PVT region 2 > Table: bad",
         "[warning] Rock: odd",
@@ -48,9 +48,9 @@ def test_alone_a_validator_raises_once_with_every_error_and_logs_warnings(caplog
     class Thing:
         @validator
         def validate(self, report):
-            report.error(self, "first")
-            report.error(self, "second")
-            report.warn(self, "careful")
+            report.error(source=self, message="first")
+            report.error(source=self, message="second")
+            report.warn(source=self, message="careful")
 
     with caplog.at_level(logging.WARNING), pytest.raises(ValidationError) as raised:
         Thing().validate()
@@ -59,13 +59,13 @@ def test_alone_a_validator_raises_once_with_every_error_and_logs_warnings(caplog
     assert "careful" in caplog.text
 
     report = ValidationReport()
-    Thing().validate(report)
+    Thing().validate(report=report)
     assert len(report.errors) == 2 and report.warnings[0].severity is Severity.WARNING
 
 
 def test_a_clean_case_has_no_findings(case):
     report = ValidationReport()
-    case.validate(report)
+    case.validate(report=report)
     assert report.issues == []
 
 
@@ -131,7 +131,7 @@ def test_zero_permeability_is_a_warning_not_an_error(case):
         rock, absolute_permeability=attrs.evolve(rock.absolute_permeability, x=x)
     )
     report = ValidationReport()
-    changed.validate(report)
+    changed.validate(report=report)
     assert report.passed and len(report.warnings) == 1
 
 
@@ -147,7 +147,7 @@ def test_a_vfp_table_whose_bhp_falls_with_thp_is_a_warning(case):
     assert wells is not None
     table = _small_vfp_table(VFPTable)
     report = ValidationReport()
-    table.validate(report)
+    table.validate(report=report)
     assert report.passed and len(report.warnings) == 1
 
 
@@ -266,5 +266,5 @@ def test_a_runspec_validates_its_options(case):
         step_limit_options=attrs.evolve(case.runspec.step_limit_options, cfl_threshold=-1.0),
     )
     report = ValidationReport()
-    runspec.validate(report)
+    runspec.validate(report=report)
     assert any("cfl_threshold" in issue.message for issue in report.errors)

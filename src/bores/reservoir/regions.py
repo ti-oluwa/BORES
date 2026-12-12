@@ -256,7 +256,9 @@ class Regions:
                 continue
             lowest = 0 if field.name == "imbibition_region" else 1
             if values.min() < lowest:
-                report.error(self, f"`{field.name}` has region numbers below {lowest}.")
+                report.error(
+                    source=self, message=f"`{field.name}` has region numbers below {lowest}."
+                )
 
     @classmethod
     def from_deck(

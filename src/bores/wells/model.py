@@ -97,13 +97,13 @@ class WellSystem:
         try:
             check_vfp_references(well_system=self)
         except ValidationError as exc:
-            report.error(self, str(exc))
+            report.error(source=self, message=str(exc))
 
         tubing = self.tubing_performance
         candidates = tubing.values() if isinstance(tubing, typing.Mapping) else (tubing,)
         for candidate in candidates:
             if isinstance(candidate, VFPTables):
-                candidate.validate(report)
+                candidate.validate(report=report)
 
     @property
     def unit_system(self) -> UnitSystem:
