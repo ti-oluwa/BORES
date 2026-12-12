@@ -209,7 +209,7 @@ class MixingRule:
         irreducible_water_saturation: NumberOrArray[NDimension],
         residual_oil_saturation_water: NumberOrArray[NDimension],
         residual_oil_saturation_gas: NumberOrArray[NDimension],
-        epsilon: Number = 1e-7,
+        epsilon: Number | None = None,
     ) -> MixingRulePartialDerivatives:
         """
         Returns the seven partial derivatives of this mixing rule.
@@ -236,8 +236,11 @@ class MixingRule:
         :param residual_oil_saturation_water: Residual oil saturation to water flood.
         :param residual_oil_saturation_gas: Residual oil saturation to gas flood.
         :param epsilon: Step size for central differences (fallback path only).
+            Defaults to the `FINITE_DIFFERENCE_EPSILON` constant.
         :return: A `MixingRulePartialDerivatives` dictionary.
         """
+        if epsilon is None:
+            epsilon = c.FINITE_DIFFERENCE_EPSILON
         if self._dfunc is not None:
             derivatives = self._dfunc(
                 kro_w=kro_w,
@@ -315,7 +318,7 @@ def compute_central_difference_partial_derivatives(
     irreducible_water_saturation: NumberOrArray[NDimension],
     residual_oil_saturation_water: NumberOrArray[NDimension],
     residual_oil_saturation_gas: NumberOrArray[NDimension],
-    epsilon: Number = 1e-7,
+    epsilon: Number | None = None,
 ) -> MixingRulePartialDerivatives:
     """
     Computes the seven partial derivatives of a mixing rule by central finite
@@ -337,8 +340,11 @@ def compute_central_difference_partial_derivatives(
     :param residual_oil_saturation_water: Residual oil saturation to water flood.
     :param residual_oil_saturation_gas: Residual oil saturation to gas flood.
     :param epsilon: Base step size.
+        Defaults to the `FINITE_DIFFERENCE_EPSILON` constant.
     :return: A `MixingRulePartialDerivatives` dictionary.
     """
+    if epsilon is None:
+        epsilon = c.FINITE_DIFFERENCE_EPSILON
     base = {
         "kro_w": kro_w,
         "kro_g": kro_g,
@@ -357,8 +363,8 @@ def compute_central_difference_partial_derivatives(
     def partial(name: str) -> NumberOrArray[AnyDimension]:
         value = np.asarray(base[name], dtype=np.float64)
         step = epsilon if name in is_saturation else epsilon * np.maximum(1.0, np.abs(value))
-        plus = dict(base, **{name: value + step})
-        minus = dict(base, **{name: value - step})
+        plus = dict(base, **{name: value + step})  # type: ignore[operator]
+        minus = dict(base, **{name: value - step})  # type: ignore[operator]
         return (rule(**plus) - rule(**minus)) / (2.0 * step)  # type: ignore[call-arg]
 
     return MixingRulePartialDerivatives(
@@ -519,7 +525,7 @@ def get_mixing_rule_partial_derivatives(
     irreducible_water_saturation: NumberOrArray[NDimension],
     residual_oil_saturation_water: NumberOrArray[NDimension],
     residual_oil_saturation_gas: NumberOrArray[NDimension],
-    epsilon: Number = 1e-7,
+    epsilon: Number | None = None,
 ) -> MixingRulePartialDerivatives:
     """
     Computes the partial derivatives of a mixing rule with respect to each of its
@@ -546,8 +552,11 @@ def get_mixing_rule_partial_derivatives(
     :param residual_oil_saturation_water: Residual oil saturation to water flood.
     :param residual_oil_saturation_gas: Residual oil saturation to gas flood.
     :param epsilon: Finite difference step size (fallback path only).
+        Defaults to the `FINITE_DIFFERENCE_EPSILON` constant.
     :return: A `MixingRulePartialDerivatives` dictionary.
     """
+    if epsilon is None:
+        epsilon = c.FINITE_DIFFERENCE_EPSILON
     if isinstance(rule, MixingRule):
         return rule.partial_derivatives(
             kro_w=kro_w,

@@ -1376,6 +1376,25 @@ DEFAULT_CONSTANTS: dict[str, typing.Any | Constant | ConstantFactory] = {
         ),
         unit="dimensionless",
     ),
+    "LAND_EPSILON": Constant(
+        value=1e-12,
+        description=("Guard against division by zero in Land's trapped saturation equations."),
+        unit="dimensionless",
+    ),
+    "KILLOUGH_SCANNING_EPSILON": Constant(
+        value=1e-12,
+        description=(
+            "Saturation span at or below which a Killough scanning curve counts as degenerate and is not interpolated."
+        ),
+        unit="dimensionless",
+    ),
+    "MINIMUM_SATURATION_SPAN": Constant(
+        value=1e-06,
+        description=(
+            "Smallest saturation range over which a saturation reference field or interpolant scale is expanded with extra points."
+        ),
+        unit="dimensionless",
+    ),
 }
 
 

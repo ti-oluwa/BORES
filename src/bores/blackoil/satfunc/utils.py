@@ -5,6 +5,7 @@ import numpy as np
 import numpy.typing as npt
 from scipy.interpolate import PchipInterpolator
 
+from bores.constants import c
 from bores.errors import ValidationError
 from bores.types import (
     Boolean,
@@ -159,7 +160,7 @@ def build_saturation_reference_field(
     saturation_upper_bound: Number,
     spacing: Spacing,
     number_of_endpoint_extra_points: Integer,
-    minimum_grid_span: Number = 1e-6,
+    minimum_grid_span: Number | None = None,
     dtype: npt.DTypeLike = np.float64,
 ) -> npt.NDArray:
     """
@@ -180,20 +181,23 @@ def build_saturation_reference_field(
         endpoint refinement.
     :param minimum_grid_span: Minimum saturation span. Below this the range is
         treated as collapsed and no refinement is added.
+        Defaults to the `MINIMUM_SATURATION_SPAN` constant.
     :param dtype: Floating-point dtype of the returned field.
     :return: Sorted 1-D array of saturation values, strictly increasing, with
         knots closer than a few ulps merged.
     """
+    if minimum_grid_span is None:
+        minimum_grid_span = c.MINIMUM_SATURATION_SPAN
     base_field = make_min_span_saturation_field(
         number_of_points=number_of_base_points,
         min_saturation=saturation_lower_bound,
         max_saturation=saturation_upper_bound,
         spacing=spacing,
-        minimum_span=minimum_grid_span,
+        minimum_span=minimum_grid_span,  # type: ignore[arg-type]
         dtype=dtype,
     )
     saturation_span = saturation_upper_bound - saturation_lower_bound
-    if saturation_span < minimum_grid_span or number_of_endpoint_extra_points <= 0:
+    if saturation_span < minimum_grid_span or number_of_endpoint_extra_points <= 0:  # type: ignore[operator]
         return base_field
 
     endpoint_refinement_width = 0.10 * saturation_span
@@ -237,7 +241,7 @@ def build_pchip_interpolant(
     number_of_base_points: Integer,
     number_of_endpoint_extra_points: Integer,
     spacing: Spacing,
-    minimum_scale_span: Number = 1e-6,
+    minimum_scale_span: Number | None = None,
     dtype: npt.DTypeLike = np.float64,
 ) -> tuple[PchipInterpolator, PchipInterpolator]:
     """
@@ -260,10 +264,13 @@ def build_pchip_interpolant(
     :param spacing: Grid spacing mode (`'cosine'` or `'linear'`) for the expanded field.
     :param minimum_scale_span: Minimum saturation span required before field expansion
         is attempted. Also used as the minimum grid span of the expanded field.
+        Defaults to the `MINIMUM_SATURATION_SPAN` constant.
     :param dtype: Floating-point dtype of the expanded field.
     :return: Two-tuple `(interpolant, derivative_interpolant)` where
         `derivative_interpolant` is `interpolant.derivative()`.
     """
+    if minimum_scale_span is None:
+        minimum_scale_span = c.MINIMUM_SATURATION_SPAN
     saturation_field = reference_saturation
     vals = values
 
@@ -299,8 +306,8 @@ def compute_killough_scanning_weight(
     reversal_saturation: Number,
     maximum_historical_saturation: Number,
     is_imbibition: Number,
-    scanning_exponent: Number = 1.0,
-    numerical_epsilon: Number = 1e-12,
+    scanning_exponent: Number,
+    numerical_epsilon: Number,
 ) -> tuple[Number, Number]:
     """
     Returns weight of the imbibition curve on the Killough scanning curve, and its derivative with
@@ -399,8 +406,8 @@ def compute_killough_scanning_curve_scalar(
     reversal_saturation: Number,
     maximum_historical_saturation: Number,
     is_imbibition: Number,
-    scanning_exponent: Number = 1.0,
-    numerical_epsilon: Number = 1e-12,
+    scanning_exponent: Number,
+    numerical_epsilon: Number,
 ) -> Number:
     """
     Returns Killough scanning-curve interpolation between primary drainage and
@@ -593,8 +600,8 @@ def compute_killough_scanning_curve_array(
     reversal_saturation: NumberOrArray[NDimension],
     maximum_historical_saturation: NumberOrArray[NDimension],
     is_imbibition: NumberOrArray[NDimension],
-    scanning_exponent: Number = 1.0,
-    numerical_epsilon: Number = 1e-12,
+    scanning_exponent: Number,
+    numerical_epsilon: Number,
 ) -> NumberArray[NDimension]:
     """
     Returns Killough scanning-curve interpolation between primary drainage and
@@ -642,7 +649,7 @@ def compute_killough_scanning_curve(
     maximum_historical_saturation: NumberOrArray[NDimension],
     is_imbibition: NumberOrArray[NDimension],
     scanning_exponent: Number = 1.0,
-    numerical_epsilon: Number = 1e-12,
+    numerical_epsilon: Number | None = None,
 ) -> NumberOrArray[NDimension]:
     """
     Returns Killough scanning-curve interpolation between primary drainage and
@@ -656,8 +663,11 @@ def compute_killough_scanning_curve(
     :param is_imbibition: Imbibition flag - 1.0 for imbibition, 0.0 for drainage (scalar or array).
     :param scanning_exponent: Killough interpolation exponent *n* (1 = linear).
     :param numerical_epsilon: Numerical stability tolerance.
+        Defaults to the `KILLOUGH_SCANNING_EPSILON` constant.
     :return: Interpolated scanning-curve value matching the shape of the input.
     """
+    if numerical_epsilon is None:
+        numerical_epsilon = c.KILLOUGH_SCANNING_EPSILON
     is_scalar = (
         np.isscalar(saturation)
         and np.isscalar(drainage_curve_value)
@@ -675,7 +685,7 @@ def compute_killough_scanning_curve(
             maximum_historical_saturation=maximum_historical_saturation,  # type: ignore[arg-type]
             is_imbibition=is_imbibition,  # type: ignore[arg-type]
             scanning_exponent=scanning_exponent,
-            numerical_epsilon=numerical_epsilon,
+            numerical_epsilon=numerical_epsilon,  # type: ignore[arg-type]
         )
     (
         saturation_array,
@@ -715,8 +725,8 @@ def compute_killough_scanning_curve_derivative_scalar(
     reversal_saturation: Number,
     maximum_historical_saturation: Number,
     is_imbibition: Number,
-    scanning_exponent: Number = 1.0,
-    numerical_epsilon: Number = 1e-12,
+    scanning_exponent: Number,
+    numerical_epsilon: Number,
 ) -> Number:
     """
     Returns analytical derivative of the Killough scanning-curve value with respect
@@ -768,8 +778,8 @@ def compute_killough_scanning_curve_derivative_array(
     reversal_saturation: NumberOrArray[NDimension],
     maximum_historical_saturation: NumberOrArray[NDimension],
     is_imbibition: NumberOrArray[NDimension],
-    scanning_exponent: Number = 1.0,
-    numerical_epsilon: Number = 1e-12,
+    scanning_exponent: Number,
+    numerical_epsilon: Number,
 ) -> NumberArray[NDimension]:
     """
     Returns analytical derivative of the Killough scanning-curve value with respect
@@ -825,7 +835,7 @@ def compute_killough_scanning_curve_derivative(
     maximum_historical_saturation: NumberOrArray[NDimension],
     is_imbibition: NumberOrArray[NDimension],
     scanning_exponent: Number = 1.0,
-    numerical_epsilon: Number = 1e-12,
+    numerical_epsilon: Number | None = None,
 ) -> NumberOrArray[NDimension]:
     """
     Returns analytical derivative of the Killough scanning-curve value with respect
@@ -841,8 +851,11 @@ def compute_killough_scanning_curve_derivative(
     :param is_imbibition: Imbibition flag (scalar or array).
     :param scanning_exponent: Killough exponent *n*.
     :param numerical_epsilon: Numerical tolerance.
+        Defaults to the `KILLOUGH_SCANNING_EPSILON` constant.
     :return: Derivative of scanning-curve value w.r.t. saturation, matching the shape of the input.
     """
+    if numerical_epsilon is None:
+        numerical_epsilon = c.KILLOUGH_SCANNING_EPSILON
     is_scalar = (
         np.isscalar(saturation)
         and np.isscalar(drainage_curve_value)
@@ -864,7 +877,7 @@ def compute_killough_scanning_curve_derivative(
             maximum_historical_saturation=maximum_historical_saturation,  # type: ignore[arg-type]
             is_imbibition=is_imbibition,  # type: ignore[arg-type]
             scanning_exponent=scanning_exponent,
-            numerical_epsilon=numerical_epsilon,
+            numerical_epsilon=numerical_epsilon,  # type: ignore[arg-type]
         )
     (
         saturation_array,

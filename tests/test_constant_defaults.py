@@ -109,6 +109,55 @@ MOVED_DEFAULTS = [
         "LIVE_OIL_FLOOR_FRACTION",
         0.05,
     ),
+    (
+        "bores.blackoil.satfunc.relperm.hysteresis.land",
+        "compute_land_residual_saturation",
+        "saturation_epsilon",
+        "LAND_EPSILON",
+        1e-12,
+    ),
+    (
+        "bores.blackoil.satfunc.relperm.hysteresis.land",
+        "compute_land_trapping_coefficient",
+        "saturation_epsilon",
+        "LAND_EPSILON",
+        1e-12,
+    ),
+    (
+        "bores.blackoil.satfunc.utils",
+        "compute_killough_scanning_curve",
+        "numerical_epsilon",
+        "KILLOUGH_SCANNING_EPSILON",
+        1e-12,
+    ),
+    (
+        "bores.blackoil.satfunc.utils",
+        "compute_killough_scanning_curve_derivative",
+        "numerical_epsilon",
+        "KILLOUGH_SCANNING_EPSILON",
+        1e-12,
+    ),
+    (
+        "bores.blackoil.satfunc.utils",
+        "build_saturation_reference_field",
+        "minimum_grid_span",
+        "MINIMUM_SATURATION_SPAN",
+        1e-6,
+    ),
+    (
+        "bores.blackoil.satfunc.utils",
+        "build_pchip_interpolant",
+        "minimum_scale_span",
+        "MINIMUM_SATURATION_SPAN",
+        1e-6,
+    ),
+    (
+        "bores.blackoil.pseudo_pressure",
+        "compute_gas_pseudo_pressure",
+        "reference_pressure",
+        "MINIMUM_VALID_PRESSURE",
+        14.5,
+    ),
 ]
 
 
@@ -182,3 +231,27 @@ def test_capillary_pressure_epsilons_come_from_the_constants():
         looser = compute_brooks_corey_capillary_pressures(**arguments)[0]
     assert looser[0] == pytest.approx(2.0 / np.sqrt(1e-4), rel=1e-5)
     assert looser[2] == pytest.approx(by_default[2])
+
+
+@pytest.mark.parametrize(
+    "function",
+    ["get_mixing_rule_partial_derivatives", "compute_central_difference_partial_derivatives"],
+)
+def test_mixing_rule_step_defaults_to_the_finite_difference_constant(function):
+    from bores.blackoil.satfunc.relperm import mixing_rules
+
+    parameter = inspect.signature(getattr(mixing_rules, function)).parameters["epsilon"]
+    assert parameter.default is None
+
+
+def test_land_trapping_coefficient_guard_follows_the_constant():
+    from bores.blackoil.satfunc.relperm.hysteresis.land import compute_land_trapping_coefficient
+
+    assert compute_land_trapping_coefficient(
+        maximum_residual_saturation=0.0, maximum_non_wetting_saturation=0.5
+    ) == pytest.approx(1.0 / 1e-12 - 2.0)
+    with ConstantsContext(Constants({"LAND_EPSILON": 1e-3})):
+        guarded = compute_land_trapping_coefficient(
+            maximum_residual_saturation=0.0, maximum_non_wetting_saturation=0.5
+        )
+    assert guarded == pytest.approx(1.0 / 1e-3 - 2.0)

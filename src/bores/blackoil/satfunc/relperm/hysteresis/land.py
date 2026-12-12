@@ -11,6 +11,7 @@ import numpy as np
 from typing_extensions import Self
 
 from bores.blackoil.satfunc.utils import element_at
+from bores.constants import c
 from bores.types import (
     Boolean,
     Integer,
@@ -28,6 +29,7 @@ __all__ = [
     "compute_land_residual_saturation_array",
     "compute_land_residual_saturation_scalar",
     "compute_land_trapping_coefficient",
+    "compute_land_trapping_coefficient_scalar",
     "rescale_scanning_saturation",
 ]
 
@@ -37,7 +39,7 @@ def compute_land_residual_saturation_scalar(
     initial_non_wetting_saturation: Number,
     maximum_residual_saturation: Number,
     land_trapping_coefficient: Number,
-    saturation_epsilon: Number = 1e-12,
+    saturation_epsilon: Number,
 ) -> Number:
     """
     Computes the dynamic residual non-wetting saturation via Land's model (scalar).
@@ -70,10 +72,10 @@ def compute_land_residual_saturation_scalar(
 
 
 @numba.njit(cache=True, inline="always", error_model="numpy")
-def compute_land_trapping_coefficient(
+def compute_land_trapping_coefficient_scalar(
     maximum_residual_saturation: Number,
     maximum_non_wetting_saturation: Number,
-    saturation_epsilon: Number = 1e-12,
+    saturation_epsilon: Number,
 ) -> Number:
     """
     Returns Land trapping coefficient `C = 1 / S_r_max - 1 / S_max`.
@@ -91,12 +93,36 @@ def compute_land_trapping_coefficient(
     return max(1.0 / residual - 1.0 / largest, 0.0)
 
 
+def compute_land_trapping_coefficient(
+    maximum_residual_saturation: Number,
+    maximum_non_wetting_saturation: Number,
+    saturation_epsilon: Number | None = None,
+) -> Number:
+    """
+    Computes Land's trapping coefficient `C = 1 / S_r_max - 1 / S_max`.
+
+    :param maximum_residual_saturation: Largest residual non-wetting saturation, reached when
+        the reversal starts from the maximum non-wetting saturation.
+    :param maximum_non_wetting_saturation: Largest non-wetting saturation the cell has reached.
+    :param saturation_epsilon: Guard against division by zero.
+        Defaults to the `LAND_EPSILON` constant.
+    :returns: The trapping coefficient.
+    """
+    if saturation_epsilon is None:
+        saturation_epsilon = c.LAND_EPSILON
+    return compute_land_trapping_coefficient_scalar(
+        maximum_residual_saturation=maximum_residual_saturation,
+        maximum_non_wetting_saturation=maximum_non_wetting_saturation,
+        saturation_epsilon=saturation_epsilon,  # type: ignore[arg-type]
+    )
+
+
 @numba.njit(cache=True, parallel=True)
 def compute_land_residual_saturation_array(
     initial_non_wetting_saturation: NumberArray[NDimension],
     maximum_residual_saturation: Number,
     land_trapping_coefficient: Number,
-    saturation_epsilon: Number = 1e-12,
+    saturation_epsilon: Number,
 ) -> NumberArray[NDimension]:
     """
     Computes the dynamic residual non-wetting saturation via Land's model (array).
@@ -124,7 +150,7 @@ def compute_land_residual_saturation(
     initial_non_wetting_saturation: NumberOrArray[NDimension],
     maximum_residual_saturation: Number,
     land_trapping_coefficient: Number,
-    saturation_epsilon: Number = 1e-12,
+    saturation_epsilon: Number | None = None,
 ) -> NumberOrArray[NDimension]:
     """
     Computes the dynamic residual non-wetting saturation via Land's model.
@@ -135,14 +161,17 @@ def compute_land_residual_saturation(
         drainage endpoint (S_r_max).
     :param land_trapping_coefficient: Land trapping coefficient *C* (>= 0).
     :param saturation_epsilon: Small value to guard against division by zero.
+        Defaults to the `LAND_EPSILON` constant.
     :return: Dynamic residual saturation matching the shape of the input.
     """
+    if saturation_epsilon is None:
+        saturation_epsilon = c.LAND_EPSILON
     if np.isscalar(initial_non_wetting_saturation):
         return compute_land_residual_saturation_scalar(
-            initial_non_wetting_saturation=initial_non_wetting_saturation,  # type: ignore
+            initial_non_wetting_saturation=initial_non_wetting_saturation,  # type: ignore[arg-type]
             maximum_residual_saturation=maximum_residual_saturation,
             land_trapping_coefficient=land_trapping_coefficient,
-            saturation_epsilon=saturation_epsilon,
+            saturation_epsilon=saturation_epsilon,  # type: ignore[arg-type]
         )
 
     initial = np.asarray(initial_non_wetting_saturation)
@@ -150,9 +179,9 @@ def compute_land_residual_saturation(
         initial_non_wetting_saturation=np.ascontiguousarray(initial).reshape(-1),
         maximum_residual_saturation=maximum_residual_saturation,
         land_trapping_coefficient=land_trapping_coefficient,
-        saturation_epsilon=saturation_epsilon,
+        saturation_epsilon=saturation_epsilon,  # type: ignore[arg-type]
     )
-    return result.reshape(initial.shape)  # type: ignore
+    return result.reshape(initial.shape)  # type: ignore[arg-type]
 
 
 @numba.njit(cache=True, error_model="numpy")
@@ -278,7 +307,7 @@ class LandTrapping:
         *,
         maximum_trapped_saturation: Number,
         maximum_saturation: Number,
-        saturation_epsilon: Number = 1e-12,
+        saturation_epsilon: Number | None = None,
     ) -> Self:
         """
         Derives the coefficient from the two endpoints, which is how a deck's tables define it.
@@ -286,8 +315,11 @@ class LandTrapping:
         :param maximum_trapped_saturation: The imbibition table's critical non-wetting saturation.
         :param maximum_saturation: The largest non-wetting saturation of the drainage table.
         :param saturation_epsilon: Small value to guard against division by zero.
+            Defaults to the `LAND_EPSILON` constant.
         :returns: The trapping model.
         """
+        if saturation_epsilon is None:
+            saturation_epsilon = c.LAND_EPSILON
         return cls(
             maximum_trapped_saturation=maximum_trapped_saturation,
             maximum_saturation=maximum_saturation,
@@ -302,7 +334,7 @@ class LandTrapping:
         self,
         initial_saturation: NumberOrArray[NDimension],
         *,
-        saturation_epsilon: Number = 1e-12,
+        saturation_epsilon: Number | None = None,
     ) -> NumberOrArray[NDimension]:
         """
         Gets non-wetting saturation trapped when imbibition starts from `initial_saturation`.
@@ -311,8 +343,11 @@ class LandTrapping:
 
         :param initial_saturation: Non-wetting saturation at the reversal, scalar or array.
         :param saturation_epsilon: Small value to guard against division by zero.
+            Defaults to the `LAND_EPSILON` constant.
         :returns: The trapped saturation, shaped like the input.
         """
+        if saturation_epsilon is None:
+            saturation_epsilon = c.LAND_EPSILON
         return compute_land_residual_saturation(
             initial_non_wetting_saturation=initial_saturation,
             maximum_residual_saturation=self.maximum_trapped_saturation,

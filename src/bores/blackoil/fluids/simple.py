@@ -175,7 +175,8 @@ class Fluid:
         - None of the four sources above can supply Z-factor + viscosity functions.
 
         :param temperature: Reservoir temperature (°F).
-        :param reference_pressure: Reference pressure (psi); defaults to 14.7.
+        :param reference_pressure: Reference pressure (psi). Defaults to the `MINIMUM_VALID_PRESSURE`
+            constant.
         :param pressure_range: `(p_min, p_max)` for table construction (psi).
         :param points: Number of integration points (default 200).
         :param pvt_tables: Optional global `PVTTables`
@@ -302,9 +303,9 @@ class Fluid:
                     gas_compressibility_factor=z_factor_array,
                 )
                 return correlations.compute_gas_viscosity(
-                    temperature=temperature_array,
-                    gas_density=density_array,
-                    gas_molecular_weight=np.full_like(pressure, molecular_weight_),
+                    temperature=temperature_array,  # type: ignore[arg-type]
+                    gas_density=density_array,  # type: ignore[arg-type]
+                    gas_molecular_weight=np.full_like(pressure, molecular_weight_),  # type: ignore[arg-type]
                 )
 
             viscosity_func._supports_arrays = True  # type: ignore[attr-defined]

@@ -34,7 +34,7 @@ def compute_gas_pseudo_pressure(
     pressure: Number,
     z_factor_func: typing.Callable[[Number], Number],
     viscosity_func: typing.Callable[[Number], Number],
-    reference_pressure: Number = 14.7,
+    reference_pressure: Number | None = None,
 ) -> Number:
     """
     Computes the gas pseudo-pressure using Al-Hussainy real-gas potential.
@@ -53,7 +53,8 @@ def compute_gas_pseudo_pressure(
     :param pressure: Current pressure (psi)
     :param z_factor_func: Function returning Z-factor at given pressure Z(P)
     :param viscosity_func: Function returning viscosity at given pressure μ(P) in cP
-    :param reference_pressure: Reference pressure for integration (psi), typically 14.7
+    :param reference_pressure: Reference pressure for integration (psi).
+        Defaults to the `MINIMUM_VALID_PRESSURE` constant.
     :return: Pseudo-pressure m(P) in psi²/cP
 
     References:
@@ -61,13 +62,15 @@ def compute_gas_pseudo_pressure(
     - "The Flow of Real Gases Through Porous Media."
     - JPT, May 1966, pp. 624-636.
     """
+    if reference_pressure is None:
+        reference_pressure = c.MINIMUM_VALID_PRESSURE
     if pressure <= 0:
         raise ValidationError(f"Pressure must be positive, got {pressure}")
-    if reference_pressure <= 0:
+    if reference_pressure <= 0:  # type: ignore[operator]
         raise ValidationError(f"Reference pressure must be positive, got {reference_pressure}")
 
     # If pressure equals reference, pseudo-pressure is zero by definition
-    if abs(pressure - reference_pressure) < 1e-6:
+    if abs(pressure - reference_pressure) < 1e-6:  # type: ignore[operator]
         return 0.0
 
     # Define the integrand: 2*P / (μ*z_factor)
@@ -108,8 +111,8 @@ def compute_gas_pseudo_pressure(
         return result
 
     # Perform numerical integration with adaptive strategy
-    min_pressure = min(pressure, reference_pressure)
-    max_pressure = max(pressure, reference_pressure)
+    min_pressure = min(pressure, reference_pressure)  # type: ignore[arg-type]
+    max_pressure = max(pressure, reference_pressure)  # type: ignore[arg-type]
 
     # Split integration into segments if range is large
     # This helps `quad()` adapt better to different pressure regimes
@@ -160,7 +163,7 @@ def compute_gas_pseudo_pressure(
             result = typing.cast(Number, np.trapezoid(y=y_points, x=p_points))
 
     # Apply sign based on integration direction
-    if pressure < reference_pressure:
+    if pressure < reference_pressure:  # type: ignore[operator]
         result = -result
     return result
 
@@ -823,8 +826,8 @@ def build_pseudo_pressure_table(
         0.65,  # gas gravity
         16.04,  # molecular weight (g/mol)
         150.0,  # temperature (°F)
-        14.7,  # reference pressure (psi)
-        (14.7, 5000),  # pressure range
+        14.5,  # reference pressure (psi)
+        (14.5, 5000),  # pressure range
         100,  # points
         None,  # pvt_tables (or hash of tables)
         np.float64,  # dtype
@@ -840,9 +843,11 @@ def build_pseudo_pressure_table(
 
     :param z_factor_func: Function to compute Z-factor at a given pressure
     :param viscosity_func: Function to compute viscosity at a given pressure
-    :param reference_pressure: Reference pressure (psi), default 14.7
-    :param pressure_range: (min, max) pressure range (psi), default (14.7, 5000)
-    :param points: Number of pressure points, default 100
+    :param reference_pressure: Reference pressure (psi). Defaults to the `MINIMUM_VALID_PRESSURE`
+        constant.
+    :param pressure_range: (min, max) pressure range (psi). Defaults to the
+        `MINIMUM_VALID_PRESSURE` and `MAXIMUM_VALID_PRESSURE` constants.
+    :param points: Number of pressure points. Defaults to the `GAS_PSEUDO_PRESSURE_POINTS` constant.
     :param interpolation_method: "linear" or "cubic"
     :param cache_key: Optional hashable key for caching. If None, no caching.
     :return: `PseudoPressureTable` instance

@@ -796,7 +796,7 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
             scanning_exponent=scanning_exponent,
             gas_translated_scanning=gas_translated_scanning,
             water_translated_scanning=water_translated_scanning,
-            numerical_epsilon=1e-12,
+            numerical_epsilon=c.KILLOUGH_SCANNING_EPSILON,
             values=values,
             slopes=slopes,
             with_derivatives=with_derivatives,
@@ -918,7 +918,7 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
             from_remaining_oil=True,
             maximum_residual_saturation=maximum_residual,
             land_trapping_coefficient=self.land_trapping_coefficient_water,
-            saturation_epsilon=1e-12,
+            saturation_epsilon=c.LAND_EPSILON,
             out=typing.cast("NumberArray[OneDimension]", residual),
         )
         return typing.cast("NumberArray[OneDimension]", residual)
@@ -946,7 +946,7 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
             from_remaining_oil=False,
             maximum_residual_saturation=maximum_residual,
             land_trapping_coefficient=self.land_trapping_coefficient_gas,
-            saturation_epsilon=1e-12,
+            saturation_epsilon=c.LAND_EPSILON,
             out=typing.cast("NumberArray[OneDimension]", residual),
         )
         return typing.cast("NumberArray[OneDimension]", residual)
@@ -974,7 +974,7 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
             from_remaining_oil=True,
             maximum_residual_saturation=maximum_residual,
             land_trapping_coefficient=self.land_trapping_coefficient_gas,
-            saturation_epsilon=1e-12,
+            saturation_epsilon=c.LAND_EPSILON,
             out=typing.cast("NumberArray[OneDimension]", residual),
         )
         return typing.cast("NumberArray[OneDimension]", residual)
