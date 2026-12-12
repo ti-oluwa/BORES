@@ -1715,8 +1715,8 @@ def compute_let_relative_permeabilities(
     wettability: Wettability = Wettability.WATER_WET,
     mixed_wet_water_fraction: Number = 0.5,
     mixing_rule: MixingRule = baker_linear_rule,
-    saturation_epsilon: Number = 1e-6,
-    minimum_mobile_pore_space: Number = 1e-9,
+    saturation_epsilon: Number | None = None,
+    minimum_mobile_pore_space: Number | None = None,
     minimum_water_relperm: Number | None = None,
     minimum_oil_relperm: Number | None = None,
     minimum_gas_relperm: Number | None = None,
@@ -1762,6 +1762,10 @@ def compute_let_relative_permeabilities(
     :param minimum_gas_relperm: Resolved minimum min_value for gas kr (`None` = no min_value).
     :return: (krw, kro, krg) tuple of relative permeabilities.
     """
+    if minimum_mobile_pore_space is None:
+        minimum_mobile_pore_space = c.MINIMUM_MOBILE_PORE_SPACE
+    if saturation_epsilon is None:
+        saturation_epsilon = c.SATURATION_EPSILON
     rule_id = get_builtin_rule_id(mixing_rule)
     if rule_id is not None:
         return compute_let_relative_permeabilities_compiled(
@@ -1777,8 +1781,8 @@ def compute_let_relative_permeabilities(
             gas_oil=(gas_oil_L, gas_oil_E, gas_oil_T),
             gas=(gas_L, gas_E, gas_T),
             rule_id=rule_id,
-            saturation_epsilon=saturation_epsilon,
-            minimum_mobile_pore_space=minimum_mobile_pore_space,
+            saturation_epsilon=saturation_epsilon,  # type: ignore[arg-type]
+            minimum_mobile_pore_space=minimum_mobile_pore_space,  # type: ignore[arg-type]
             maximum_water_relperm=maximum_water_relperm,
             maximum_oil_relperm=maximum_oil_relperm,
             maximum_gas_relperm=maximum_gas_relperm,

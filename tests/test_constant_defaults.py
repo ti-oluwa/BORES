@@ -3,6 +3,7 @@
 import importlib
 import inspect
 
+import numpy as np
 import pytest
 
 from bores.constants import Constants, ConstantsContext, c
@@ -133,3 +134,50 @@ def test_acre_foot_conversions_follow_the_constants():
         assert compute_fluid_in_place(**kwargs) == pytest.approx(
             10.0 * 20.0 * 0.2 * 0.7 * 8000.0 / 1.2
         )
+
+
+def brooks_corey_capillary_arguments():
+    from bores.types import Wettability
+
+    sw = np.array([0.2, 0.2 + 1e-9, 0.3, 0.6])
+
+    def full(value):
+        return np.full_like(sw, value)
+    return dict(
+        water_saturation=sw,
+        oil_saturation=1.0 - sw,
+        gas_saturation=np.zeros_like(sw),
+        irreducible_water_saturation=full(0.2),
+        residual_oil_saturation_water=full(0.2),
+        residual_oil_saturation_gas=full(0.1),
+        residual_gas_saturation=full(0.05),
+        wettability=Wettability.WATER_WET,
+        oil_water_entry_pressure_water_wet=2.0,
+        oil_water_entry_pressure_oil_wet=1.0,
+        oil_water_pore_size_distribution_index_water_wet=2.0,
+        oil_water_pore_size_distribution_index_oil_wet=2.0,
+        gas_oil_entry_pressure=1.0,
+        gas_oil_pore_size_distribution_index=2.0,
+    )
+
+
+def test_capillary_pressure_epsilons_come_from_the_constants():
+    from bores.blackoil.satfunc.capillary_pressure.models.brooks_corey import (
+        compute_brooks_corey_capillary_pressures,
+    )
+
+    arguments = brooks_corey_capillary_arguments()
+    by_default = compute_brooks_corey_capillary_pressures(**arguments)[0]
+    explicit = compute_brooks_corey_capillary_pressures(
+        **arguments,
+        saturation_epsilon=c.SATURATION_EPSILON,
+        minimum_mobile_pore_space=c.MINIMUM_MOBILE_PORE_SPACE,
+    )[0]
+    np.testing.assert_array_equal(by_default, explicit)
+    # At the irreducible saturation the pressure is capped by the epsilon, 2 / sqrt(epsilon) here.
+    assert by_default[0] == pytest.approx(2.0 / np.sqrt(c.SATURATION_EPSILON), rel=1e-5)
+
+    with ConstantsContext(Constants({"SATURATION_EPSILON": 1e-4})):
+        looser = compute_brooks_corey_capillary_pressures(**arguments)[0]
+    assert looser[0] == pytest.approx(2.0 / np.sqrt(1e-4), rel=1e-5)
+    assert looser[2] == pytest.approx(by_default[2])

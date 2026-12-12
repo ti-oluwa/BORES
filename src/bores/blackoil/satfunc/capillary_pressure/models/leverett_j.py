@@ -54,14 +54,14 @@ def compute_leverett_j_capillary_pressures_cell(
     oil_water_interfacial_tension: Number,
     gas_oil_interfacial_tension: Number,
     dyne_per_cm_to_pressure_unit: Number,
-    oil_water_contact_angle: Number = 0.0,
-    gas_oil_contact_angle: Number = 0.0,
-    j_function_coefficient: Number = 0.5,
-    j_function_exponent: Number = 0.5,
-    mixed_wet_water_fraction: Number = 0.5,
-    wettability: Wettability = Wettability.WATER_WET,
-    saturation_epsilon: Number = 1e-6,
-    minimum_mobile_pore_space: Number = 1e-9,
+    oil_water_contact_angle: Number,
+    gas_oil_contact_angle: Number,
+    j_function_coefficient: Number,
+    j_function_exponent: Number,
+    mixed_wet_water_fraction: Number,
+    wettability: Wettability,
+    saturation_epsilon: Number,
+    minimum_mobile_pore_space: Number,
 ) -> tuple[Number, Number]:
     """
     Returns capillary pressures of a single cell, without any validation of the inputs.
@@ -164,14 +164,14 @@ def compute_leverett_j_capillary_pressures_scalar(
     oil_water_interfacial_tension: Number,
     gas_oil_interfacial_tension: Number,
     dyne_per_cm_to_pressure_unit: Number,
-    oil_water_contact_angle: Number = 0.0,
-    gas_oil_contact_angle: Number = 0.0,
-    j_function_coefficient: Number = 0.5,
-    j_function_exponent: Number = 0.5,
-    mixed_wet_water_fraction: Number = 0.5,
-    wettability: Wettability = Wettability.WATER_WET,
-    saturation_epsilon: Number = 1e-6,
-    minimum_mobile_pore_space: Number = 1e-9,
+    oil_water_contact_angle: Number,
+    gas_oil_contact_angle: Number,
+    j_function_coefficient: Number,
+    j_function_exponent: Number,
+    mixed_wet_water_fraction: Number,
+    wettability: Wettability,
+    saturation_epsilon: Number,
+    minimum_mobile_pore_space: Number,
 ) -> tuple[Number, Number]:
     """
     Computes Leverett J-function capillary pressure for scalar inputs.
@@ -319,8 +319,8 @@ def compute_leverett_j_capillary_pressures_array(
     j_function_exponent: Number = 0.5,
     mixed_wet_water_fraction: Number = 0.5,
     wettability: Wettability = Wettability.WATER_WET,
-    saturation_epsilon: Number = 1e-6,
-    minimum_mobile_pore_space: Number = 1e-9,
+    saturation_epsilon: Number | None = None,
+    minimum_mobile_pore_space: Number | None = None,
 ) -> tuple[NumberArray[NDimension], NumberArray[NDimension]]:
     """
     Computes Leverett J-function capillary pressure for array inputs.
@@ -350,9 +350,15 @@ def compute_leverett_j_capillary_pressures_array(
     :param mixed_wet_water_fraction: Fraction of pore space that is water-wet in mixed-wet systems (0-1).
     :param wettability: Wettability type (affects sign of capillary pressure).
     :param saturation_epsilon: Small value to avoid division by zero in saturation calculations.
+        Defaults to the `SATURATION_EPSILON` constant.
     :param minimum_mobile_pore_space: Minimum mobile pore space threshold below which Pc is set to zero.
+        Defaults to the `MINIMUM_MOBILE_PORE_SPACE` constant.
     :return: Tuple of (oil_water_capillary_pressure, gas_oil_capillary_pressure) NDArrays in psi.
     """
+    if minimum_mobile_pore_space is None:
+        minimum_mobile_pore_space = c.MINIMUM_MOBILE_PORE_SPACE
+    if saturation_epsilon is None:
+        saturation_epsilon = c.SATURATION_EPSILON
     (
         shape,
         size,
@@ -411,8 +417,8 @@ def compute_leverett_j_capillary_pressures_array(
         j_function_exponent=j_function_exponent,
         mixed_wet_water_fraction=mixed_wet_water_fraction,
         wettability=wettability,
-        saturation_epsilon=saturation_epsilon,
-        minimum_mobile_pore_space=minimum_mobile_pore_space,
+        saturation_epsilon=saturation_epsilon,  # type: ignore[arg-type]
+        minimum_mobile_pore_space=minimum_mobile_pore_space,  # type: ignore[arg-type]
         dyne_per_cm_to_pressure_unit=dyne_per_cm_to_pressure_unit,
         size=size,
         oil_water_capillary_pressure=oil_water_capillary_pressure,
@@ -442,8 +448,8 @@ def compute_leverett_j_capillary_pressures(
     j_function_exponent: Number = 0.5,
     mixed_wet_water_fraction: Number = 0.5,
     wettability: Wettability = Wettability.WATER_WET,
-    saturation_epsilon: Number = 1e-6,
-    minimum_mobile_pore_space: Number = 1e-9,
+    saturation_epsilon: Number | None = None,
+    minimum_mobile_pore_space: Number | None = None,
 ) -> tuple[NumberOrArray[NDimension], NumberOrArray[NDimension]]:
     """
     Dispatches function for Leverett J-function capillary pressure computation.
@@ -454,6 +460,10 @@ def compute_leverett_j_capillary_pressures(
     :return: (Pcow, Pcgo) as (Number, Number) for scalar inputs,
         or (NDArray, NDArray) for array inputs, both in psi.
     """
+    if minimum_mobile_pore_space is None:
+        minimum_mobile_pore_space = c.MINIMUM_MOBILE_PORE_SPACE
+    if saturation_epsilon is None:
+        saturation_epsilon = c.SATURATION_EPSILON
     if (
         np.isscalar(water_saturation)
         and np.isscalar(oil_saturation)
@@ -483,8 +493,8 @@ def compute_leverett_j_capillary_pressures(
             j_function_exponent=j_function_exponent,
             mixed_wet_water_fraction=mixed_wet_water_fraction,
             wettability=wettability,
-            saturation_epsilon=saturation_epsilon,
-            minimum_mobile_pore_space=minimum_mobile_pore_space,
+            saturation_epsilon=saturation_epsilon,  # type: ignore[arg-type]
+            minimum_mobile_pore_space=minimum_mobile_pore_space,  # type: ignore[arg-type]
             dyne_per_cm_to_pressure_unit=dyne_per_cm_to_pressure_unit,
         )
     return compute_leverett_j_capillary_pressures_array(
@@ -530,9 +540,9 @@ def compute_leverett_j_derivatives_scalar(
     j_function_coefficient: Number,
     j_function_exponent: Number,
     dyne_per_cm_to_pressure_unit: Number,
-    mixed_wet_water_fraction: Number = 0.5,
-    saturation_epsilon: Number = 1e-6,
-    minimum_mobile_pore_space: Number = 1e-9,
+    mixed_wet_water_fraction: Number,
+    saturation_epsilon: Number,
+    minimum_mobile_pore_space: Number,
 ) -> tuple[Number, Number, Number, Number]:
     """
     Computes Leverett J-function capillary pressure derivatives for scalar inputs.
@@ -730,8 +740,8 @@ def compute_leverett_j_derivatives_array(
     j_function_exponent: Number,
     dyne_per_cm_to_pressure_unit: Number,
     mixed_wet_water_fraction: Number = 0.5,
-    saturation_epsilon: Number = 1e-6,
-    minimum_mobile_pore_space: Number = 1e-9,
+    saturation_epsilon: Number | None = None,
+    minimum_mobile_pore_space: Number | None = None,
 ) -> tuple[
     NumberArray[NDimension],
     NumberArray[NDimension],
@@ -762,10 +772,16 @@ def compute_leverett_j_derivatives_array(
     :param j_function_exponent: Empirical exponent 'b' in J(Se) = a * Se^(-b).
     :param mixed_wet_water_fraction: Fraction of pore space that is water-wet (0-1).
     :param saturation_epsilon: Small value to avoid division by zero.
+        Defaults to the `SATURATION_EPSILON` constant.
     :param minimum_mobile_pore_space: Minimum mobile pore space threshold.
+        Defaults to the `MINIMUM_MOBILE_PORE_SPACE` constant.
     :param dyne_per_cm_to_pressure_unit: Conversion factor from dyne/cm to psi.
     :return: Tuple of (dpcow_dsw, dpcow_dso, dpcgo_dsg, dpcgo_dso) as NDArrays.
     """
+    if minimum_mobile_pore_space is None:
+        minimum_mobile_pore_space = c.MINIMUM_MOBILE_PORE_SPACE
+    if saturation_epsilon is None:
+        saturation_epsilon = c.SATURATION_EPSILON
     (
         shape,
         size,
@@ -814,8 +830,8 @@ def compute_leverett_j_derivatives_array(
         j_function_coefficient=j_function_coefficient,
         j_function_exponent=j_function_exponent,
         mixed_wet_water_fraction=mixed_wet_water_fraction,
-        saturation_epsilon=saturation_epsilon,
-        minimum_mobile_pore_space=minimum_mobile_pore_space,
+        saturation_epsilon=saturation_epsilon,  # type: ignore[arg-type]
+        minimum_mobile_pore_space=minimum_mobile_pore_space,  # type: ignore[arg-type]
         dyne_per_cm_to_pressure_unit=dyne_per_cm_to_pressure_unit,
         size=size,
         dpcow_dsw=dpcow_dsw,
@@ -850,8 +866,8 @@ def compute_leverett_j_derivatives(
     j_function_exponent: Number,
     dyne_per_cm_to_pressure_unit: Number,
     mixed_wet_water_fraction: Number = 0.5,
-    saturation_epsilon: Number = 1e-6,
-    minimum_mobile_pore_space: Number = 1e-9,
+    saturation_epsilon: Number | None = None,
+    minimum_mobile_pore_space: Number | None = None,
 ) -> tuple[
     NumberOrArray[NDimension],
     NumberOrArray[NDimension],
@@ -866,6 +882,10 @@ def compute_leverett_j_derivatives(
 
     :return: (dpcow_dsw, dpcow_dso, dpcgo_dsg, dpcgo_dso) as scalars or arrays.
     """
+    if minimum_mobile_pore_space is None:
+        minimum_mobile_pore_space = c.MINIMUM_MOBILE_PORE_SPACE
+    if saturation_epsilon is None:
+        saturation_epsilon = c.SATURATION_EPSILON
     if (
         np.isscalar(water_saturation)
         and np.isscalar(oil_saturation)
@@ -895,8 +915,8 @@ def compute_leverett_j_derivatives(
             j_function_coefficient=j_function_coefficient,
             j_function_exponent=j_function_exponent,
             mixed_wet_water_fraction=mixed_wet_water_fraction,
-            saturation_epsilon=saturation_epsilon,
-            minimum_mobile_pore_space=minimum_mobile_pore_space,
+            saturation_epsilon=saturation_epsilon,  # type: ignore[arg-type]
+            minimum_mobile_pore_space=minimum_mobile_pore_space,  # type: ignore[arg-type]
             dyne_per_cm_to_pressure_unit=dyne_per_cm_to_pressure_unit,
         )
     return compute_leverett_j_derivatives_array(
@@ -945,14 +965,14 @@ def compute_leverett_j_capillary_pressures_and_derivatives_cell(
     oil_water_interfacial_tension: Number,
     gas_oil_interfacial_tension: Number,
     dyne_per_cm_to_pressure_unit: Number,
-    oil_water_contact_angle: Number = 0.0,
-    gas_oil_contact_angle: Number = 0.0,
-    j_function_coefficient: Number = 0.5,
-    j_function_exponent: Number = 0.5,
-    mixed_wet_water_fraction: Number = 0.5,
-    wettability: Wettability = Wettability.WATER_WET,
-    saturation_epsilon: Number = 1e-6,
-    minimum_mobile_pore_space: Number = 1e-9,
+    oil_water_contact_angle: Number,
+    gas_oil_contact_angle: Number,
+    j_function_coefficient: Number,
+    j_function_exponent: Number,
+    mixed_wet_water_fraction: Number,
+    wettability: Wettability,
+    saturation_epsilon: Number,
+    minimum_mobile_pore_space: Number,
 ) -> tuple[Number, Number, Number, Number, Number, Number]:
     """
     Returns capillary pressures and their derivatives with respect to saturation for one cell, from a
@@ -1167,8 +1187,8 @@ def compute_leverett_j_capillary_pressures_and_derivatives_array(
     j_function_exponent: Number = 0.5,
     mixed_wet_water_fraction: Number = 0.5,
     wettability: Wettability = Wettability.WATER_WET,
-    saturation_epsilon: Number = 1e-6,
-    minimum_mobile_pore_space: Number = 1e-9,
+    saturation_epsilon: Number | None = None,
+    minimum_mobile_pore_space: Number | None = None,
 ) -> tuple[
     tuple[NumberArray[NDimension], NumberArray[NDimension]],
     tuple[
@@ -1202,10 +1222,16 @@ def compute_leverett_j_capillary_pressures_and_derivatives_array(
     :param mixed_wet_water_fraction: Fraction of pore space that is water-wet in mixed-wet systems (0-1).
     :param wettability: Wettability type (affects sign of capillary pressure).
     :param saturation_epsilon: Small value to avoid division by zero in saturation calculations.
+        Defaults to the `SATURATION_EPSILON` constant.
     :param minimum_mobile_pore_space: Minimum mobile pore space threshold below which Pc is set to zero.
+        Defaults to the `MINIMUM_MOBILE_PORE_SPACE` constant.
     :return: Tuple of the (oil-water, gas-oil) capillary pressures and the (`dpcow_dsw`,
         `dpcow_dso`, `dpcgo_dsg`, `dpcgo_dso`) derivatives.
     """
+    if minimum_mobile_pore_space is None:
+        minimum_mobile_pore_space = c.MINIMUM_MOBILE_PORE_SPACE
+    if saturation_epsilon is None:
+        saturation_epsilon = c.SATURATION_EPSILON
     (
         shape,
         size,
@@ -1268,8 +1294,8 @@ def compute_leverett_j_capillary_pressures_and_derivatives_array(
         j_function_exponent=j_function_exponent,
         mixed_wet_water_fraction=mixed_wet_water_fraction,
         wettability=wettability,
-        saturation_epsilon=saturation_epsilon,
-        minimum_mobile_pore_space=minimum_mobile_pore_space,
+        saturation_epsilon=saturation_epsilon,  # type: ignore[arg-type]
+        minimum_mobile_pore_space=minimum_mobile_pore_space,  # type: ignore[arg-type]
         dyne_per_cm_to_pressure_unit=dyne_per_cm_to_pressure_unit,
         size=size,
         oil_water_capillary_pressure=oil_water_capillary_pressure,
@@ -1309,8 +1335,8 @@ def compute_leverett_j_capillary_pressures_and_derivatives(
     j_function_exponent: Number = 0.5,
     mixed_wet_water_fraction: Number = 0.5,
     wettability: Wettability = Wettability.WATER_WET,
-    saturation_epsilon: Number = 1e-6,
-    minimum_mobile_pore_space: Number = 1e-9,
+    saturation_epsilon: Number | None = None,
+    minimum_mobile_pore_space: Number | None = None,
 ) -> tuple[
     tuple[NumberOrArray[NDimension], NumberOrArray[NDimension]],
     tuple[
@@ -1330,6 +1356,10 @@ def compute_leverett_j_capillary_pressures_and_derivatives(
     :return: Tuple of the (oil-water, gas-oil) capillary pressures and the (`dpcow_dsw`,
         `dpcow_dso`, `dpcgo_dsg`, `dpcgo_dso`) derivatives.
     """
+    if minimum_mobile_pore_space is None:
+        minimum_mobile_pore_space = c.MINIMUM_MOBILE_PORE_SPACE
+    if saturation_epsilon is None:
+        saturation_epsilon = c.SATURATION_EPSILON
     is_scalar = (
         np.isscalar(water_saturation)
         and np.isscalar(oil_saturation)

@@ -1972,7 +1972,7 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
         water_saturation: NumberArray[NDimension],
         oil_saturation: NumberArray[NDimension],
         gas_saturation: NumberArray[NDimension],
-        saturation_epsilon: Number = 1e-6,
+        saturation_epsilon: Number | None = None,
     ) -> tuple[
         NumberArray[NDimension],
         NumberArray[NDimension],
@@ -1989,10 +1989,13 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
         :param oil_saturation: Oil saturation array.
         :param gas_saturation: Gas saturation array.
         :param saturation_epsilon: Saturation-normalization tolerance.
+            Defaults to the `SATURATION_EPSILON` constant.
         :return: `(water_saturation, oil_saturation, gas_saturation, scale)`. `scale`
             is the per-cell factor `1 / (Sw + So + Sg)` (`1` for cells that were not
             rescaled), or `None` when nothing needed rescaling.
         """
+        if saturation_epsilon is None:
+            saturation_epsilon = c.SATURATION_EPSILON
         total_saturation = water_saturation + oil_saturation + gas_saturation
         needs_norm = typing.cast(
             "NumberArray[NDimension]",

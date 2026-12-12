@@ -1515,8 +1515,8 @@ def compute_brooks_corey_relative_permeabilities(
     wettability: Wettability = Wettability.WATER_WET,
     mixed_wet_water_fraction: Number = 0.5,
     mixing_rule: MixingRule = baker_linear_rule,
-    saturation_epsilon: Number = 1e-6,
-    minimum_mobile_pore_space: Number = 1e-9,
+    saturation_epsilon: Number | None = None,
+    minimum_mobile_pore_space: Number | None = None,
     minimum_water_relperm: Number | None = None,
     minimum_oil_relperm: Number | None = None,
     minimum_gas_relperm: Number | None = None,
@@ -1543,12 +1543,18 @@ def compute_brooks_corey_relative_permeabilities(
     :param mixed_wet_water_fraction: Fraction of pore space considered water-wet in mixed-wet systems (0 to 1).
     :param mixing_rule: Mixing rule function for three-phase oil relative permeability.
     :param saturation_epsilon: Tolerance for checking if saturations sum to 1.
+        Defaults to the `SATURATION_EPSILON` constant.
     :param minimum_mobile_pore_space: Minimum mobile pore space to avoid division by zero in effective saturation calculations.
+        Defaults to the `MINIMUM_MOBILE_PORE_SPACE` constant.
     :param minimum_water_relperm: Resolved minimum min_value for water kr (`None` = no min_value).
     :param minimum_oil_relperm: Resolved minimum min_value for oil kr (`None` = no min_value).
     :param minimum_gas_relperm: Resolved minimum min_value for gas kr (`None` = no min_value).
     :return: Tuple of (water_relative_permeability, oil_relative_permeability, gas_relative_permeability)
     """
+    if minimum_mobile_pore_space is None:
+        minimum_mobile_pore_space = c.MINIMUM_MOBILE_PORE_SPACE
+    if saturation_epsilon is None:
+        saturation_epsilon = c.SATURATION_EPSILON
     rule_id = get_builtin_rule_id(mixing_rule)
     if rule_id is not None:
         return compute_brooks_corey_relative_permeabilities_compiled(
@@ -1563,8 +1569,8 @@ def compute_brooks_corey_relative_permeabilities(
             oil_exponent=oil_exponent,
             gas_exponent=gas_exponent,
             rule_id=rule_id,
-            saturation_epsilon=saturation_epsilon,
-            minimum_mobile_pore_space=minimum_mobile_pore_space,
+            saturation_epsilon=saturation_epsilon,  # type: ignore[arg-type]
+            minimum_mobile_pore_space=minimum_mobile_pore_space,  # type: ignore[arg-type]
             maximum_water_relperm=maximum_water_relperm,
             maximum_oil_relperm=maximum_oil_relperm,
             maximum_gas_relperm=maximum_gas_relperm,
