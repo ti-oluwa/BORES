@@ -1214,6 +1214,22 @@ DEFAULT_CONSTANTS: dict[str, typing.Any | Constant | ConstantFactory] = {
         ),
         unit="dimensionless",
     ),
+    "VFP_ACCURACY_SAMPLES": Constant(
+        value=32,
+        description=(
+            "Number of points between grid nodes, for each axis, compared with the wellbore correlation to "
+            "estimate how closely a VFP table sampled from it follows the correlation."
+        ),
+        unit="dimensionless",
+    ),
+    "VFP_ACCURACY_TOLERANCE": Constant(
+        value=0.02,
+        description=(
+            "Relative bottom-hole pressure error, at the 90th percentile over points between grid nodes, above "
+            "which a VFP table sampled from a wellbore correlation logs a warning."
+        ),
+        unit="dimensionless",
+    ),
     "LOCALLY_CARTESIAN_TOLERANCE": Constant(
         value=0.05,
         description=(

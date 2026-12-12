@@ -1408,6 +1408,129 @@ def bisect_bhp_for_thp(
     return bhp
 
 
+@attrs.frozen(kw_only=True, slots=True)
+class VFPAxisError:
+    """Statistics of the relative bottom-hole pressure error of a table between its nodes."""
+
+    median: Number
+    """Median relative error over the sampled points."""
+
+    p90: Number
+    """90th percentile of the relative error over the sampled points."""
+
+    maximum: Number
+    """Largest relative error found among the sampled points."""
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class VFPAccuracy:
+    """
+    An estimate of how closely a VFP table follows the correlation it was sampled from, between
+    its grid nodes.
+    """
+
+    by_axis: typing.Mapping[str, VFPAxisError]
+    """
+    The error found when one axis is between nodes and every other axis is at a node, keyed by
+    axis name. Axes with a single node are left out.
+    """
+
+    combined: VFPAxisError
+    """The error found when every axis is between nodes at once."""
+
+    samples: Integer
+    """The number of sampled points behind each entry."""
+
+    @property
+    def worst_axis(self) -> str | None:
+        """The axis with the largest 90th percentile error, or `None` if no axis has two nodes."""
+        if not self.by_axis:
+            return None
+        return max(self.by_axis, key=lambda name: self.by_axis[name].p90)
+
+    def summary(self) -> str:
+        """
+        Describes the estimate in one sentence.
+
+        :returns: The error found along each axis and with all axes at once, as percentages.
+        """
+        parts = [
+            f"{name} {error.p90:.2%} (max {error.maximum:.2%})"
+            for name, error in self.by_axis.items()
+        ]
+        return (
+            f"Estimated from {self.samples} points per axis, the 90th percentile of the relative "
+            f"bottom-hole pressure error is {self.combined.p90:.2%} with every axis between "
+            f"nodes (max {self.combined.maximum:.2%}). Along one axis at a time: "
+            + ", ".join(parts)
+            + "."
+        )
+
+
+def measure_table_error(
+    *,
+    table: VFPTable,
+    solve_point: typing.Callable[[Number, Number, Number, Number], Number],
+    samples: Integer,
+) -> VFPAccuracy:
+    """
+    Estimates how closely a table follows the correlation it was sampled from, between its nodes.
+
+    Points are chosen at random inside the grid with a fixed seed, so the same table always gets
+    the same estimate. One axis at a time is placed between nodes, with the others at nodes, to
+    show which axis limits the accuracy. Then every axis is placed between nodes at once.
+
+    :param table: The table to check.
+    :param solve_point: Gives the correlation's bottom-hole pressure for a flow rate, tubing head
+        pressure, water fraction and gas fraction, in the terms of the table's axes.
+    :param samples: How many points to sample for each axis, and for the combined case.
+    :returns: The estimated errors.
+    """
+    data = table._data
+    axes = {
+        "flow_rate": np.asarray(data.flow_rates, dtype=float),
+        "thp": np.asarray(data.thps, dtype=float),
+        "water_fraction": np.asarray(data.water_fractions, dtype=float),
+        "gas_fraction": np.asarray(data.gas_fractions, dtype=float),
+    }
+    varying = [name for name, axis in axes.items() if axis.size > 1]
+    generator = np.random.default_rng(0)
+
+    def draw(between: typing.Collection[str]) -> list[Number]:
+        point = []
+        for name, axis in axes.items():
+            if name in between:
+                interval = int(generator.integers(axis.size - 1))
+                point.append(float(generator.uniform(axis[interval], axis[interval + 1])))
+            else:
+                point.append(float(generator.choice(axis)))
+        return point
+
+    def measure(between: typing.Collection[str]) -> VFPAxisError:
+        errors = []
+        for _ in range(samples):
+            flow_rate, thp, water_fraction, gas_fraction = draw(between)
+            truth = solve_point(flow_rate, thp, water_fraction, gas_fraction)
+            predicted = table.query(
+                flow_rate=flow_rate,
+                thp=thp,
+                water_fraction=water_fraction,
+                gas_fraction=gas_fraction,
+            )
+            errors.append(abs(float(predicted) - truth) / abs(truth))
+        return VFPAxisError(
+            median=float(np.median(errors)),
+            p90=float(np.quantile(errors, 0.9)),
+            maximum=float(np.max(errors)),
+        )
+
+    return VFPAccuracy(
+        by_axis={name: measure([name]) for name in varying},
+        combined=measure(varying),
+        samples=samples,
+    )
+
+
 def as_vfp_table(
     wellbore: WellBoreModel,
     *,
@@ -1431,6 +1554,9 @@ def as_vfp_table(
     unit_system: UnitSystem = UnitSystem.FIELD,
     dtype: npt.DTypeLike = None,
     warn_on_extrapolation: bool = False,
+    check_accuracy: bool = False,
+    accuracy_samples: Integer | None = None,
+    accuracy_tolerance: Number | None = None,
 ) -> VFPTable:
     """
     Samples a `WellBoreModel` correlation into a `VFPTable`.
@@ -1484,12 +1610,22 @@ def as_vfp_table(
         expressed in.
     :param dtype: Output array dtype for the resulting `VFPTable`.
     :param warn_on_extrapolation: Forwarded to `VFPTable`.
+    :param check_accuracy: Whether to estimate how closely the table follows the correlation
+        between its grid nodes, which solves the correlation at extra points and so adds to the
+        time taken to build the table. A warning is logged if the estimate is poor.
+    :param accuracy_samples: How many points between grid nodes to compare against the
+        correlation along each axis when `check_accuracy` is set. `c.VFP_ACCURACY_SAMPLES` if
+        not given.
+    :param accuracy_tolerance: When `check_accuracy` is set, a warning is logged if the 90th percentile of the relative
+        bottom-hole pressure error, with every axis between nodes at once, exceeds this.
+        `c.VFP_ACCURACY_TOLERANCE` if not given.
     :returns: A `VFPTable` covering `flow_rates` x `thps` x `water_fractions` x `gas_fractions`.
     :raises ValidationError: If an injector's flow is not water or gas, or a grid point's values
         don't describe non-negative phase rates.
     """
     if bhp_convergence_tolerance is None:
         bhp_convergence_tolerance = typing.cast("Number", c.VFP_BHP_CONVERGENCE_TOLERANCE)
+
     is_injector = well_type == WellType.INJECTOR
     if surface_sample is None and wellbore.tubing_fluid_table is None:
         raise ValidationError(
@@ -1523,6 +1659,62 @@ def as_vfp_table(
     elif flow_type is None:
         flow_type = VFPFlowType.LIQUID
 
+    def find_rates(
+        flow_rate: Number, water_fraction: Number, gas_fraction: Number
+    ) -> tuple[PhaseValues, PhaseValues]:
+        """
+        Finds the phase rates a grid point describes.
+
+        :param flow_rate: Flow rate, in the terms of `flow_type`.
+        :param water_fraction: Water fraction, in the terms of `water_fraction_type`.
+        :param gas_fraction: Gas fraction, in the terms of `gas_fraction_type`.
+        :returns: The surface condition rates and the reservoir condition rates.
+        """
+        if is_injector:
+            surface_rates = PhaseValues(
+                oil=0.0,
+                water=flow_rate if flow_type == VFPFlowType.WATER else 0.0,
+                gas=flow_rate if flow_type == VFPFlowType.GAS else 0.0,
+            )
+        else:
+            surface_rates = compute_surface_rates(
+                flow_type=flow_type,
+                water_fraction_type=water_fraction_type,
+                gas_fraction_type=gas_fraction_type,
+                flow_rate=flow_rate,
+                water_fraction=water_fraction,
+                gas_fraction=gas_fraction,
+            )
+        rates = compute_reservoir_rates(
+            surface_rates=surface_rates,
+            formation_volume_factors=resolved_formation_volume_factors,
+            stb_to_volume_factor=get_stb_to_volume_factor(unit_system),
+        )
+        return surface_rates, rates
+
+    def solve_bhp(thp: Number, surface_rates: PhaseValues, rates: PhaseValues) -> Number:
+        """
+        Finds the bottom-hole pressure that gives `thp` at the surface for the given rates.
+
+        :param thp: Tubing head pressure to match.
+        :param surface_rates: Surface condition rates.
+        :param rates: Reservoir condition rates.
+        :returns: The bottom-hole pressure.
+        """
+        return bisect_bhp_for_thp(
+            wellbore=wellbore,
+            reference_depth=reference_depth,
+            rates=rates,
+            surface_rates=surface_rates,
+            surface_sample=surface_sample,
+            is_injector=is_injector,
+            target_thp=thp,
+            min_bhp=min_bhp,
+            max_bhp=max_bhp,
+            max_iterations=max_bisection_iterations,
+            convergence_tolerance=bhp_convergence_tolerance,
+        )
+
     bhps = np.empty((
         len(flow_rates),
         len(thps),
@@ -1533,41 +1725,9 @@ def as_vfp_table(
     for i, flow_rate in enumerate(flow_rates):
         for k, water_fraction in enumerate(resolved_water_fractions):
             for m, gas_fraction in enumerate(resolved_gas_fractions):
-                if is_injector:
-                    surface_rates = PhaseValues(
-                        oil=0.0,
-                        water=flow_rate if flow_type == VFPFlowType.WATER else 0.0,
-                        gas=flow_rate if flow_type == VFPFlowType.GAS else 0.0,
-                    )
-                else:
-                    surface_rates = compute_surface_rates(
-                        flow_type=flow_type,
-                        water_fraction_type=water_fraction_type,
-                        gas_fraction_type=gas_fraction_type,
-                        flow_rate=flow_rate,
-                        water_fraction=water_fraction,
-                        gas_fraction=gas_fraction,
-                    )
-
-                rates = compute_reservoir_rates(
-                    surface_rates=surface_rates,
-                    formation_volume_factors=resolved_formation_volume_factors,
-                    stb_to_volume_factor=get_stb_to_volume_factor(unit_system),
-                )
+                surface_rates, rates = find_rates(flow_rate, water_fraction, gas_fraction)
                 for j, thp in enumerate(thps):
-                    bhps[i, j, k, m, 0] = bisect_bhp_for_thp(
-                        wellbore=wellbore,
-                        reference_depth=reference_depth,
-                        rates=rates,
-                        surface_rates=surface_rates,
-                        surface_sample=surface_sample,
-                        is_injector=is_injector,
-                        target_thp=thp,
-                        min_bhp=min_bhp,
-                        max_bhp=max_bhp,
-                        max_iterations=max_bisection_iterations,
-                        convergence_tolerance=bhp_convergence_tolerance,
-                    )
+                    bhps[i, j, k, m, 0] = solve_bhp(thp, surface_rates, rates)
 
     data = VFPData(
         table_number=table_number,
@@ -1583,4 +1743,41 @@ def as_vfp_table(
         bhps=bhps,
         unit_system=unit_system,
     )
-    return VFPTable(data, warn_on_extrapolation=warn_on_extrapolation, dtype=dtype)
+    table = VFPTable(data, warn_on_extrapolation=warn_on_extrapolation, dtype=dtype)
+
+    if check_accuracy:
+        samples = int(c.VFP_ACCURACY_SAMPLES) if accuracy_samples is None else accuracy_samples
+
+        def solve_point(
+            flow_rate: Number, thp: Number, water_fraction: Number, gas_fraction: Number
+        ) -> Number:
+            """
+            Finds the correlation's bottom-hole pressure at one point.
+
+            :param flow_rate: Flow rate, in the terms of `flow_type`.
+            :param thp: Tubing head pressure.
+            :param water_fraction: Water fraction, in the terms of `water_fraction_type`.
+            :param gas_fraction: Gas fraction, in the terms of `gas_fraction_type`.
+            :returns: The bottom-hole pressure.
+            """
+            surface_rates, rates = find_rates(flow_rate, water_fraction, gas_fraction)
+            return solve_bhp(thp, surface_rates, rates)
+
+        accuracy = measure_table_error(table=table, solve_point=solve_point, samples=samples)
+        tolerance = (
+            typing.cast("Number", c.VFP_ACCURACY_TOLERANCE)
+            if accuracy_tolerance is None
+            else accuracy_tolerance
+        )
+        if accuracy.combined.p90 > tolerance:
+            logger.warning(
+                "VFP table %s sampled from a wellbore correlation departs from it between grid "
+                "points. %s Add nodes along the axis with the largest error to reduce this. Two-phase "
+                "correlations also jump where the flow pattern changes, and no grid follows a jump "
+                "between its nodes.",
+                table_number,
+                accuracy.summary(),
+            )
+        else:
+            logger.debug("VFP table %s accuracy: %s", table_number, accuracy.summary())
+    return table

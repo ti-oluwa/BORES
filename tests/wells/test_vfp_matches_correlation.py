@@ -15,6 +15,7 @@ tightly converged bisection of the correlation at the same point:
 """
 
 import itertools
+import logging
 
 import numpy as np
 import pytest
@@ -34,6 +35,7 @@ from bores.wells.hydraulics.vfp import (
     bisect_bhp_for_thp,
     compute_reservoir_rates,
     compute_surface_rates,
+    measure_table_error,
 )
 from bores.wells.hydraulics.woldesemayat_ghajar import woldesemayat_ghajar_wellbore
 
@@ -69,7 +71,7 @@ def double_precision():
 class Sampled:
     """A wellbore, its table, and a tightly converged way to ask the correlation the same question."""
 
-    def __init__(self, name: str, kind: str) -> None:
+    def __init__(self, name: str, kind: str, **table_options) -> None:
         self.wellbore = WELLBORES[name](tubing_inner_diameter=0.25)
         self.is_injector = kind == "injector"
         self.fvf = INJECTOR_FVF if self.is_injector else PRODUCER_FVF
@@ -93,6 +95,7 @@ class Sampled:
             max_bhp=MAX_BHP,
             max_bisection_iterations=200,
             bhp_convergence_tolerance=1e-10,
+            **table_options,
         )
 
     def rates_at(self, flow, water_fraction, gas_fraction):
@@ -304,3 +307,58 @@ def test_table_built_with_tubing_fluids_reproduces_the_correlation_at_its_grid_p
             static_density=float("nan"),
         )
         assert recovered == pytest.approx(thp, rel=1e-5)
+
+
+def measured(sampled, samples=24):
+    return measure_table_error(
+        table=sampled.table,
+        solve_point=lambda flow, thp, water, gas: sampled.correlation_bhp(flow, thp, water, gas),
+        samples=samples,
+    )
+
+
+def test_error_estimate_separates_the_axes_and_ranks_correlations(sampled_cache):
+    with with_precision(np.float64):
+        smooth = sampled_cache.setdefault(
+            ("homogeneous", "producer"), Sampled("homogeneous", "producer")
+        )
+        two_phase = sampled_cache.setdefault(
+            ("beggs_and_brill", "producer"), Sampled("beggs_and_brill", "producer")
+        )
+        injector = sampled_cache.setdefault(
+            ("homogeneous", "injector"), Sampled("homogeneous", "injector")
+        )
+        smooth_error, two_phase_error, injector_error = (
+            measured(smooth),
+            measured(two_phase),
+            measured(injector),
+        )
+
+    assert smooth_error.combined.maximum < 5e-3
+    assert two_phase_error.combined.p90 > 10 * smooth_error.combined.p90
+    assert two_phase_error.by_axis["thp"].maximum < 1e-6
+    assert two_phase_error.worst_axis in {"flow_rate", "water_fraction", "gas_fraction"}
+    assert set(injector_error.by_axis) == {"flow_rate", "thp"}
+    assert "gas_fraction" in two_phase_error.summary()
+
+
+@pytest.mark.parametrize(
+    ("name", "options", "warns"),
+    [
+        ("beggs_and_brill", {"check_accuracy": True, "accuracy_tolerance": 0.01}, True),
+        ("beggs_and_brill", {"check_accuracy": True, "accuracy_tolerance": 0.5}, False),
+        ("beggs_and_brill", {"accuracy_tolerance": 0.01}, False),
+        ("homogeneous", {"check_accuracy": True, "accuracy_tolerance": 0.01}, False),
+    ],
+)
+def test_building_a_table_warns_only_when_asked_and_when_it_departs_from_the_correlation(
+    caplog, name, options, warns
+):
+    with (
+        with_precision(np.float64),
+        caplog.at_level(logging.WARNING, logger="bores.wells.hydraulics.vfp"),
+    ):
+        Sampled(name, "producer", **options)
+    assert ("departs from it between grid points" in caplog.text) is warns
+    if warns:
+        assert "gas_fraction" in caplog.text
