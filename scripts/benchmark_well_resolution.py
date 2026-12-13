@@ -34,7 +34,10 @@ from bores.wells.hydraulics.beggs_and_brill import beggs_and_brill_wellbore
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.resolution.system import resolve_wells
 from bores.wells.workspace import build_wells_workspace
-from tests.wells.test_well_derivatives import SURFACE, make_samples
+from tests.wells.test_well_derivatives import (  # type: ignore[import-not-found]
+    SURFACE,
+    make_samples,
+)
 
 FIELDS = (
     "bhps",
@@ -105,7 +108,7 @@ def time_pass(system, workspace, spec, tubing, fluids, *, repeat):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("--wells", type=int, default=400)
     parser.add_argument("--connections", type=int, default=10)
     parser.add_argument("--repeat", type=int, default=30)
@@ -113,7 +116,7 @@ def main():
     parser.add_argument("--precision", choices=("float32", "float64"), default="float32")
     arguments = parser.parse_args()
 
-    maximum = numba.config.NUMBA_NUM_THREADS
+    maximum = numba.get_num_threads()
     thread_counts = (
         [int(value) for value in arguments.threads.split(",")]
         if arguments.threads

@@ -30,7 +30,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import attrs
 import numba
 import numpy as np
-from benchmark_well_resolution import build_fluids, build_system, run
+from benchmark_well_resolution import (  # type: ignore[import-not-found]
+    build_fluids,
+    build_system,
+    run,
+)
 
 from bores.precision import with_precision
 from bores.wells.compile import ProducerControlModeTag
@@ -94,8 +98,8 @@ def measure(system, workspace, spec, tubing, fluids, *, repeat):
 
 
 def count_allocations(system, workspace, spec, tubing, fluids):
-    """Heap allocations the kernel makes in one pass, if numba is counting them."""
-    from numba.core.runtime import rtsys
+    """Counts the heap allocations the kernel makes in one pass, if numba is counting them."""
+    from numba.core.runtime import rtsys  # type: ignore[attr-defined]
 
     original = compiled.resolve_wells_kernel
     counted = {}
@@ -114,7 +118,7 @@ def count_allocations(system, workspace, spec, tubing, fluids):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("--wells", type=int, default=400)
     parser.add_argument("--connections", type=int, default=10)
     parser.add_argument("--repeat", type=int, default=15)
@@ -122,7 +126,7 @@ def main():
     parser.add_argument("--precision", choices=("float32", "float64"), default="float32")
     arguments = parser.parse_args()
 
-    maximum = numba.config.NUMBA_NUM_THREADS
+    maximum = numba.get_num_threads()
     thread_counts = (
         [int(value) for value in arguments.threads.split(",")]
         if arguments.threads
@@ -144,10 +148,11 @@ def main():
         print("warming up (the first compiled call compiles, which takes a minute or two)...")
         run(system, workspace, spec, tubing, fluids)
 
+        threading_layer = numba.threading_layer()  # type: ignore[attr-defined]
         print(
             f"\n{arguments.wells} wells x {arguments.connections} connections, "
             f"{os.cpu_count()} logical cpus, numba threads {maximum}, "
-            f"threading layer {numba.threading_layer()}"
+            f"threading layer {threading_layer}"
         )
 
         print("\n1. Whole pass, a third of the wells each under BHP, oil rate and THP control")
