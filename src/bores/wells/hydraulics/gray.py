@@ -86,6 +86,14 @@ class GrayWellbore(typing.NamedTuple):
     turbulent_reynolds_limit: Number
     """Reynolds number above which flow is treated as fully turbulent."""
 
+    maximum_relative_roughness: Number
+    """
+    Largest ratio of effective roughness to tubing inner diameter the friction factor is
+    computed with. Gray's wet-film roughness grows without bound as the mixture slows down, far
+    beyond the range friction-factor correlations are defined for, so a larger ratio is limited to
+    this.
+    """
+
     friction_max_iterations: int
     """Maximum iterations for the Colebrook friction-factor calculation."""
 
@@ -189,6 +197,7 @@ def gray_wellbore(
     gravitational_acceleration: Number | None = None,
     laminar_reynolds_limit: Number | None = None,
     turbulent_reynolds_limit: Number | None = None,
+    maximum_relative_roughness: Number | None = None,
     friction_max_iterations: int | None = None,
     friction_tolerance: Number | None = None,
     tubing_fluid_table: TubingFluidTable | None = None,
@@ -229,6 +238,9 @@ def gray_wellbore(
     :param turbulent_reynolds_limit: Reynolds number above which flow is
         treated as fully turbulent. `c.WELLBORE_TURBULENT_REYNOLDS_LIMIT`
         if not given.
+    :param maximum_relative_roughness: Largest ratio of Gray's effective roughness to the tubing
+        inner diameter that the friction factor is computed with.
+        `c.WELLBORE_MAXIMUM_RELATIVE_ROUGHNESS` if not given.
     :param friction_max_iterations: Maximum Colebrook iterations.
         `c.COLEBROOK_MAX_ITERATIONS` if not given.
     :param friction_tolerance: Colebrook convergence tolerance.
@@ -272,6 +284,11 @@ def gray_wellbore(
             turbulent_reynolds_limit
             if turbulent_reynolds_limit is not None
             else c.WELLBORE_TURBULENT_REYNOLDS_LIMIT
+        ),
+        maximum_relative_roughness=(
+            maximum_relative_roughness
+            if maximum_relative_roughness is not None
+            else c.WELLBORE_MAXIMUM_RELATIVE_ROUGHNESS
         ),
         friction_max_iterations=(
             friction_max_iterations
@@ -492,8 +509,9 @@ def compute_segment_drop(
         superficial_liquid_velocity=superficial_liquid_velocity * model.field_length_factor,
         superficial_gas_velocity=superficial_gas_velocity * model.field_length_factor,
     )
-    relative_roughness = effective_roughness_ft / (
-        model.tubing_inner_diameter * model.field_length_factor
+    relative_roughness = min(
+        effective_roughness_ft / (model.tubing_inner_diameter * model.field_length_factor),
+        model.maximum_relative_roughness,
     )
     no_slip_reynolds_number = (
         no_slip_density

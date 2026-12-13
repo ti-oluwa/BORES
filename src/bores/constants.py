@@ -1022,13 +1022,21 @@ DEFAULT_CONSTANTS: dict[str, typing.Any | Constant | ConstantFactory] = {
         unit="dimensionless",
     ),
     "WELLBORE_TURBULENT_REYNOLDS_LIMIT": Constant(
-        value=1.0e5,
+        value=4000.0,
         description=(
-            "Reynolds number above which the simplified Darcy friction-factor "
-            "correlation switches from the Blasius fit to the explicit "
-            "Swamee-Jain-style approximation. Between "
-            "WELLBORE_LAMINAR_REYNOLDS_LIMIT and this value, Blasius (f = "
-            "0.316 * Re^-0.25) is used."
+            "Reynolds number above which tubing flow is treated as fully turbulent by the simplified "
+            "Darcy friction-factor correlation, which accounts for tubing roughness. Between "
+            "WELLBORE_LAMINAR_REYNOLDS_LIMIT and this value the friction factor changes in a straight "
+            "line with the Reynolds number, from its laminar value to its turbulent value."
+        ),
+        unit="dimensionless",
+    ),
+    "WELLBORE_MAXIMUM_RELATIVE_ROUGHNESS": Constant(
+        value=0.05,
+        description=(
+            "Largest ratio of roughness to tubing diameter that the friction-factor correlations are "
+            "defined for, the upper edge of the Moody chart. A roughness computed by a wellbore "
+            "correlation, such as the wet-film roughness of Gray, is limited to this ratio."
         ),
         unit="dimensionless",
     ),

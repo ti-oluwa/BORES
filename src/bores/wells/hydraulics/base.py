@@ -50,6 +50,7 @@ __all__ = [
     "compute_superficial_velocity",
     "compute_surface_mixture_density",
     "compute_surface_mixture_viscosity",
+    "compute_swamee_jain_friction_factor",
     "get_gravitational_acceleration",
     "get_hydrostatic_divisor",
     "get_unit_system_constant",
@@ -370,6 +371,23 @@ def require_static_column_density(density: Number) -> Number:
 
 
 @numba.njit(cache=True)
+def compute_swamee_jain_friction_factor(
+    reynolds_number: Number, relative_roughness: Number
+) -> Number:
+    """
+    Computes the Darcy friction factor of turbulent flow with the explicit Swamee-Jain
+    approximation of the Colebrook equation. It accounts for tubing roughness and gives the
+    smooth-pipe Blasius value, to within about one percent, when `relative_roughness` is zero.
+
+    :param reynolds_number: Reynolds number of the flow. Must be positive.
+    :param relative_roughness: Tubing roughness divided by tubing inner diameter. `0.0` for a
+        smooth pipe.
+    :returns: Darcy friction factor.
+    """
+    return 0.25 / (math.log10(relative_roughness / 3.7 + 5.74 / reynolds_number**0.9)) ** 2
+
+
+@numba.njit(cache=True)
 def compute_friction_factor(
     reynolds_number: Number,
     relative_roughness: Number,
@@ -381,6 +399,11 @@ def compute_friction_factor(
 ) -> Number:
     """
     Computes the Darcy friction factor for flow in tubing.
+
+    The simplified correlation is continuous in the Reynolds number. Flow below the laminar
+    limit has `f = 64 / Re`. Flow above the turbulent limit has the Swamee-Jain value, which
+    accounts for roughness. Between the two limits the friction factor changes in a straight
+    line with the Reynolds number from one to the other.
 
     :param reynolds_number: Reynolds number of the flow. Must be positive.
     :param relative_roughness: Tubing roughness divided by tubing inner
@@ -400,11 +423,20 @@ def compute_friction_factor(
         raise ValueError("`reynolds_number` must be positive")
 
     if method == 0:
-        if reynolds_number < laminar_reynolds_limit:
+        if reynolds_number <= laminar_reynolds_limit:
             return 64.0 / reynolds_number
-        if reynolds_number < turbulent_reynolds_limit:
-            return 0.316 * reynolds_number**-0.25
-        return 0.25 / (math.log10(relative_roughness / 3.7 + 5.74 / reynolds_number**0.9)) ** 2
+        if reynolds_number >= turbulent_reynolds_limit:
+            return compute_swamee_jain_friction_factor(
+                reynolds_number=reynolds_number, relative_roughness=relative_roughness
+            )
+        laminar_edge = 64.0 / laminar_reynolds_limit
+        turbulent_edge = compute_swamee_jain_friction_factor(
+            reynolds_number=turbulent_reynolds_limit, relative_roughness=relative_roughness
+        )
+        weight = (reynolds_number - laminar_reynolds_limit) / (
+            turbulent_reynolds_limit - laminar_reynolds_limit
+        )
+        return laminar_edge + weight * (turbulent_edge - laminar_edge)
 
     friction_factor = 0.02
     for _ in range(friction_max_iterations):
