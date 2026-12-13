@@ -1050,3 +1050,16 @@ class Phases:
     def is_single_phase(self) -> Boolean:
         """Checks whether the model has only one phase."""
         return self.phase_count == 1
+
+    @property
+    def reference_phase(self) -> FluidPhase:
+        """
+        Returns the phase whose pressure `ReservoirState.pressure` holds.
+
+        It is oil when the model has an oil phase, and water otherwise. Water is present in every
+        cell of a model without oil, so the reference never has to change from one cell to the
+        next. The other phase pressures follow from it and the capillary pressures.
+        """
+        if self.oil:
+            return FluidPhase.OIL
+        return FluidPhase.WATER

@@ -1336,7 +1336,7 @@ def initialize_gas_water_center_point_equilibrium(
         water_saturation=typing.cast("CellArray", water_saturation),
         gas_saturation=typing.cast("CellArray", gas_saturation),
         solution_gor=typing.cast("CellArray", zeros),
-        oil_bubble_point_pressure=typing.cast("CellArray", pressure.copy()),
+        oil_bubble_point_pressure=typing.cast("CellArray", zeros.copy()),
         vaporized_oil_gas_ratio=typing.cast("CellArray", zeros.copy()),
         gas_dew_point_pressure=typing.cast("CellArray", zeros.copy()),
     )
@@ -2087,6 +2087,24 @@ def get_active_cells(grid: Grid, n_cells: Integer) -> BooleanCellArray | None:
     return cell_statuses == int(CellStatus.ACTIVE)
 
 
+def check_absent_oil_field(*, field: str, values: CellArray | None) -> None:
+    """
+    Checks that an array describing oil is zero everywhere, as it must be in a model with no oil.
+
+    :param field: The name of the field, used in the error message.
+    :param values: The values supplied for the field, or `None` if none were.
+    :raises ValidationError: If any value is not zero.
+    """
+    if values is None:
+        return
+    largest = np.max(np.abs(np.asarray(values))) if np.size(values) else 0.0
+    if largest > 0.0:
+        raise ValidationError(
+            f"`{field}` describes oil, but the model has no oil phase. It must be zero in every "
+            f"cell, but it reaches {largest:.6g}."
+        )
+
+
 def warn_on_inconsistent_phase_state(
     *,
     pressure: CellArray,
@@ -2338,11 +2356,7 @@ def initialize_reservoir_state(
     if phases is None and deck_file is not None and declares_phases(deck_file):
         phases = read_deck_phases(deck_file)
 
-    has_oil = (
-        phases.oil
-        if phases is not None
-        else any(region.tables.oil is not None for region in pvt.regions.values())
-    )
+    has_oil = phases.oil if phases is not None else pvt.has_oil
 
     n_cells = reservoir.n_cells
     dtype = np.dtype(dtype) if dtype is not None else get_dtype()
@@ -2429,8 +2443,20 @@ def initialize_reservoir_state(
             )
             explicit_oil_saturation = None
 
+    # A model without oil has no dissolved gas or vaporized oil to derive, so only the pressure and
+    # the saturations can call for equilibration.
+    oil_dependent_fields = ("solution_gor", "vaporized_oil_gas_ratio")
+    equilibrated_fields = [
+        field for field in explicit if has_oil or field not in oil_dependent_fields
+    ]
+    if not has_oil:
+        for field in oil_dependent_fields:
+            check_absent_oil_field(field=field, values=explicit[field])
+        if explicit_oil_saturation is not None:
+            check_absent_oil_field(field="oil_saturation", values=explicit_oil_saturation)
+
     equilibrium_arrays: EquilibriumArrays | None = None
-    if any(value is None for value in explicit.values()):
+    if any(explicit[field] is None for field in equilibrated_fields):
         if equilibrium is None:
             if deck_file is not None and deck_file.get("EQUIL"):
                 equilibrium = Equilibrium.from_deck(deck_file).convert(unit_system)
@@ -2467,7 +2493,7 @@ def initialize_reservoir_state(
         # matched against an `EQUIL`-only Rs/Rv profile, is a legitimate,
         # if unusual, use of the per-field override contract above.
         pressure_is_explicit = explicit["pressure"] is not None
-        for gas_ratio_field in ("solution_gor", "vaporized_oil_gas_ratio"):
+        for gas_ratio_field in oil_dependent_fields if has_oil else ():
             if pressure_is_explicit != (explicit[gas_ratio_field] is not None):
                 warnings.warn(
                     f"`pressure` is explicit but `{gas_ratio_field}` is "
@@ -2484,6 +2510,8 @@ def initialize_reservoir_state(
 
     def resolve(field: str, equilibrium_value: CellArray | None) -> CellArray:
         value = explicit[field]
+        if value is None and not has_oil and field in oil_dependent_fields:
+            return typing.cast(CellArray, np.zeros(n_cells, dtype=dtype))
         if value is not None:
             array = np.asarray(value, dtype=dtype)
             if array.shape != (n_cells,):
@@ -2523,7 +2551,9 @@ def initialize_reservoir_state(
         # saturated oil) and `gas_dew_point_pressure_array` falls back to zero
         # (assume no free gas) only where a region's table has no
         # bubble-/dew-point data of its own.
-        oil_bubble_point_pressure_array = pressure_array.copy()
+        oil_bubble_point_pressure_array = (
+            pressure_array.copy() if has_oil else np.zeros(n_cells, dtype=dtype)
+        )
         gas_dew_point_pressure_array = np.zeros(n_cells, dtype=dtype)
 
     for field_name, field_array in (
@@ -2601,7 +2631,7 @@ def initialize_reservoir_state(
     bubble_point_from_tables = has_oil and (
         equilibrium_arrays is None or explicit["solution_gor"] is not None
     )
-    dew_point_from_tables = (
+    dew_point_from_tables = has_oil and (
         equilibrium_arrays is None or explicit["vaporized_oil_gas_ratio"] is not None
     )
     if bubble_point_from_tables or dew_point_from_tables:

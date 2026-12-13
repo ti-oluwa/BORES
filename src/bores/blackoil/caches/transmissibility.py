@@ -15,10 +15,10 @@ from bores.blackoil.caches.pvt import PVTCache
 from bores.constants import c
 from bores.precision import get_dtype
 from bores.reservoir.model import Reservoir
-from bores.types import Boolean, CellArray, IntCellArray, Number, UnitSystem
+from bores.types import Boolean, CellArray, FluidPhase, IntCellArray, Number, UnitSystem
 from bores.units import get_conversion_factors
 
-__all__ = ["TransmissibilityCache", "compute_transmissibility_cache"]
+__all__ = ["TransmissibilityCache", "compute_phase_pressures", "compute_transmissibility_cache"]
 
 
 class TransmissibilityCache(typing.NamedTuple):
@@ -174,9 +174,10 @@ def update_transmissibility_cache(
     :param gravity_acceleration: From `get_gravity_acceleration`.
     :param pvt_cache: Current `PVTCache`.
     :param mobility_cache: Current `MobilityCache`.
-    :param water_pressure: Shape `(n_cells,)` - `oil_pressure - oil_water_capillary_pressure`.
-    :param oil_pressure: Shape `(n_cells,)` reference/oil pressure.
-    :param gas_pressure: Shape `(n_cells,)` - `oil_pressure + gas_oil_capillary_pressure`.
+    :param water_pressure: Shape `(n_cells,)` - the water phase pressure, from
+        `compute_phase_pressures`.
+    :param oil_pressure: Shape `(n_cells,)` - the oil phase pressure, from `compute_phase_pressures`.
+    :param gas_pressure: Shape `(n_cells,)` - the gas phase pressure, from `compute_phase_pressures`.
     :param out: Pre-allocated `TransmissibilityCache`, written in place.
     """
     water_density = pvt_cache.water_density
@@ -296,13 +297,58 @@ def update_transmissibility_cache(
         )
 
 
+def compute_phase_pressures(
+    *,
+    pressure: CellArray,
+    reference_phase: FluidPhase,
+    oil_water_capillary_pressure: CellArray,
+    gas_oil_capillary_pressure: CellArray,
+    gas_water_capillary_pressure: CellArray,
+    capillary_effects_enabled: Boolean = True,
+) -> tuple[CellArray, CellArray, CellArray]:
+    """
+    Computes the water, oil and gas phase pressures from the reference pressure.
+
+    With an oil reference phase the water pressure is `pressure - Pcow` and the gas pressure is
+    `pressure + Pcgo`. With a water reference phase, which is a model without oil, the water
+    pressure is `pressure` and the gas pressure is `pressure + Pcgw`. The oil pressure of a model
+    without oil is not used by anything, and is returned equal to the water pressure so that it
+    stays finite.
+
+    The arrays returned may be `pressure` itself, so they must be treated as read only.
+
+    :param pressure: Shape `(n_cells,)` - the pressure of the reference phase, which is
+        `ReservoirState.pressure`.
+    :param reference_phase: The phase `pressure` belongs to, `Phases.reference_phase`.
+    :param oil_water_capillary_pressure: Shape `(n_cells,)` - `Pcow`, used with an oil reference.
+    :param gas_oil_capillary_pressure: Shape `(n_cells,)` - `Pcgo`, used with an oil reference.
+    :param gas_water_capillary_pressure: Shape `(n_cells,)` - `Pcgw`, used with a water reference.
+    :param capillary_effects_enabled: Whether capillary pressure separates the phase pressures.
+        If `False`, all three are equal to `pressure`.
+    :returns: The water, oil and gas pressures, each of shape `(n_cells,)`.
+    :raises ValueError: If `reference_phase` is gas.
+    """
+    if reference_phase == FluidPhase.GAS:
+        raise ValueError("The reference phase is oil or water, not gas.")
+    if not capillary_effects_enabled:
+        return pressure, pressure, pressure
+    if reference_phase == FluidPhase.OIL:
+        water_pressure = typing.cast("CellArray", pressure - oil_water_capillary_pressure)
+        gas_pressure = typing.cast("CellArray", pressure + gas_oil_capillary_pressure)
+        return water_pressure, pressure, gas_pressure
+    gas_pressure = typing.cast("CellArray", pressure + gas_water_capillary_pressure)
+    return pressure, pressure, gas_pressure
+
+
 def compute_transmissibility_cache(
     reservoir: Reservoir,
     pvt_cache: PVTCache,
     mobility_cache: MobilityCache,
-    oil_pressure: CellArray,
+    pressure: CellArray,
+    reference_phase: FluidPhase,
     oil_water_capillary_pressure: CellArray,
     gas_oil_capillary_pressure: CellArray,
+    gas_water_capillary_pressure: CellArray,
     gravity_enabled: Boolean = True,
     capillary_effects_enabled: Boolean = True,
     out: TransmissibilityCache | None = None,
@@ -312,11 +358,10 @@ def compute_transmissibility_cache(
     Builds (or refresh, in place) a `TransmissibilityCache` for every interior
     connection in `reservoir.grid`.
 
-    Water/gas pressures are derived here from `oil_pressure` and the
-    capillary pressures already sitting in a `SatFuncCache`
-    (`Pw = Po - Pcow`, `Pg = Po + Pcgo`) - pass
-    `satfunc_cache.oil_water_capillary_pressure`/
-    `.gas_oil_capillary_pressure` directly rather than recomputing them.
+    The phase pressures are derived here from `pressure` and the capillary pressures already
+    sitting in a `SatFuncCache`, see `compute_phase_pressures`. Pass
+    `satfunc_cache.oil_water_capillary_pressure`, `.gas_oil_capillary_pressure` and
+    `.gas_water_capillary_pressure` directly rather than recomputing them.
 
     **Reuse**: pass a previous call's returned `TransmissibilityCache` as
     `out` to overwrite its arrays in place; the return value is `out` itself
@@ -326,17 +371,19 @@ def compute_transmissibility_cache(
         and `transmissibilities.interior` (geometric TPFA transmissibility).
     :param pvt_cache: Current `PVTCache`, same cell count/ordering as `reservoir.grid`.
     :param mobility_cache: Current `MobilityCache`, same cell count/ordering.
-    :param oil_pressure: Shape `(n_cells,)` reference/oil pressure - the same
+    :param pressure: Shape `(n_cells,)` - the pressure of the reference phase, the same
         array passed as `pressure` to `caches.pvt.compute_pvt_cache`.
+    :param reference_phase: The phase `pressure` belongs to, `Phases.reference_phase`.
     :param oil_water_capillary_pressure: Shape `(n_cells,)` - `Pcow`, e.g.
         `SatFuncCache.oil_water_capillary_pressure`.
     :param gas_oil_capillary_pressure: Shape `(n_cells,)` - `Pcgo`, e.g.
         `SatFuncCache.gas_oil_capillary_pressure`.
+    :param gas_water_capillary_pressure: Shape `(n_cells,)` - `Pcgw`, e.g.
+        `SatFuncCache.gas_water_capillary_pressure`.
     :param gravity_enabled: Whether to include the hydrostatic gravity term in
         phase potentials. When false, the gravity term is omitted entirely.
     :param capillary_effects_enabled: Whether to include capillary-pressure
-        contributions in the water and gas phase pressures; if false, both are
-        taken equal to the oil pressure.
+        contributions in the phase pressures; if false, all are taken equal to `pressure`.
     :param out: Previous `TransmissibilityCache` to overwrite in place, or
         `None` to allocate a new one.
     :return: The populated `TransmissibilityCache`. `out` itself if given,
@@ -366,15 +413,13 @@ def compute_transmissibility_cache(
         get_gravity_acceleration(reservoir.unit_system) if gravity_enabled else 0.0
     )
 
-    water_pressure = (
-        typing.cast(CellArray, oil_pressure - oil_water_capillary_pressure)
-        if capillary_effects_enabled
-        else oil_pressure
-    )
-    gas_pressure = (
-        typing.cast(CellArray, oil_pressure + gas_oil_capillary_pressure)
-        if capillary_effects_enabled
-        else oil_pressure
+    water_pressure, oil_pressure, gas_pressure = compute_phase_pressures(
+        pressure=pressure,
+        reference_phase=reference_phase,
+        oil_water_capillary_pressure=oil_water_capillary_pressure,
+        gas_oil_capillary_pressure=gas_oil_capillary_pressure,
+        gas_water_capillary_pressure=gas_water_capillary_pressure,
+        capillary_effects_enabled=capillary_effects_enabled,
     )
 
     update_transmissibility_cache(

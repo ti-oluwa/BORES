@@ -3435,9 +3435,10 @@ class PVTTable(StoreSerializable):
         :param pressure: Pressure.
         :param temperature: Temperature.
         :param salinity: Salinity (ppm NaCl); uses default if `None`.
-        :returns: Rsw in SCF/STB, or `None`.
+        :returns: Rsw in SCF/STB, or `None` if this is not a gas table or it holds no solubility
+            data. Salinity is only needed when it does.
         """
-        if self._phase != FluidPhase.GAS:
+        if not self.has_solubility_in_water:
             return None
         return self.squery(
             "solubility_in_water",
@@ -3461,9 +3462,9 @@ class PVTTable(StoreSerializable):
         :param pressure: Pressure.
         :param temperature: Temperature.
         :param salinity: Salinity (ppm NaCl).
-        :returns: `∂Rsw/∂P` or `None`.
+        :returns: `∂Rsw/∂P`, or `None` if this is not a gas table or it holds no solubility data.
         """
-        if self._phase != FluidPhase.GAS:
+        if not self.has_solubility_in_water:
             return None
         return self.squery(
             "solubility_in_water",
