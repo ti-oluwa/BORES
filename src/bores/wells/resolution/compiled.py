@@ -95,6 +95,7 @@ __all__ = [
     "CompiledWellInputs",
     "CompiledWellOutputs",
     "CompiledWellbores",
+    "order_wells_for_threads",
     "resolve_wells",
 ]
 
@@ -1360,6 +1361,36 @@ def resolve_wells_kernel(
         )
 
 
+def order_wells_for_threads(
+    *,
+    rows: IntArray[OneDimension],
+    relative_costs: NumberArray[OneDimension],
+    thread_count: Integer,
+    chunk_size: Integer,
+) -> IntArray[OneDimension]:
+    """
+    Orders wells so the threads that resolve them finish at about the same time.
+
+    With dynamic scheduling a thread that finishes takes the next well, so the costliest wells go
+    first. With static scheduling each thread gets one block of consecutive wells, so the wells
+    are dealt out from costliest to cheapest, one to each block in turn, which gives every block
+    the same mix of costs.
+
+    :param rows: The rows of the wells to resolve.
+    :param relative_costs: What resolving each of those wells costs, in any one unit.
+    :param thread_count: How many threads resolve the wells.
+    :param chunk_size: Wells a thread takes at a time, `0` for one block of wells per thread.
+    :returns: The same rows, in the order to resolve them.
+    """
+    costliest_first = rows[np.argsort(-relative_costs, kind="stable")]
+    if chunk_size > 0:
+        return typing.cast("IntArray[OneDimension]", costliest_first)
+    return typing.cast(
+        "IntArray[OneDimension]",
+        np.concatenate([costliest_first[block::thread_count] for block in range(thread_count)]),
+    )
+
+
 def build_compiled_wellbores(
     *, wellbore_models: typing.Sequence[WellBoreModel | None]
 ) -> CompiledWellbores:
@@ -1655,8 +1686,7 @@ def resolve_wells(
     )
     # Wells cost very different amounts: measured per well, one under BHP control takes about
     # a quarter of what one under oil rate control takes, which takes about two thirds of what one
-    # under THP control takes. The costliest go first so that threads that finish early can take
-    # the cheap ones that are left.
+    # under THP control takes.
     bhp_mode = (is_injector & (control_modes == INJECTOR_BHP)) | (
         ~is_injector & (control_modes == PRODUCER_BHP)
     )
@@ -1665,7 +1695,12 @@ def resolve_wells(
         np.where(thp_mode, 11, np.where(bhp_mode, 2, 7)) + 4 * has_thp_limit + (limit_counts > 0)
     )
     taken_rows = np.asarray(taken, dtype=np.int64)
-    kernel_rows = taken_rows[np.argsort(-relative_cost[taken_rows], kind="stable")]
+    kernel_rows = order_wells_for_threads(
+        rows=taken_rows,  # type: ignore[arg-type]
+        relative_costs=relative_cost[taken_rows],
+        thread_count=numba.get_num_threads(),
+        chunk_size=spec.parallel_chunk_size,
+    )
     wellbores = build_compiled_wellbores(wellbore_models=wellbore_models)
     surface_samples = build_compiled_surface_samples(samples=surface_sample_by_well)
     stacked_fluids = stack_connection_fluids(fluids=fluids_by_well, dtype=dtype)

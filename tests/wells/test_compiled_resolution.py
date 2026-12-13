@@ -650,3 +650,54 @@ def test_the_rows_left_for_one_at_a_time_resolution_are_integers(left_over):
     )
     assert rows.dtype.kind == "i"
     assert rows.tolist() == ([0] if left_over else [])
+
+
+class TestOrderWellsForThreads:
+    COSTS = np.array([2] * 6 + [7] * 6 + [11] * 6)
+
+    @pytest.mark.parametrize("chunk_size", [0, 1, 4])
+    @pytest.mark.parametrize("thread_count", [1, 3, 4, 8])
+    def test_every_well_appears_once(self, chunk_size, thread_count):
+        rows = np.arange(18)
+        ordered = compiled_module.order_wells_for_threads(
+            rows=rows,
+            relative_costs=self.COSTS,
+            thread_count=thread_count,
+            chunk_size=chunk_size,
+        )
+        assert sorted(ordered.tolist()) == rows.tolist()
+
+    def test_dynamic_scheduling_takes_the_costliest_wells_first(self):
+        ordered = compiled_module.order_wells_for_threads(
+            rows=np.arange(18), relative_costs=self.COSTS, thread_count=4, chunk_size=1
+        )
+        assert self.COSTS[ordered].tolist() == sorted(self.COSTS.tolist(), reverse=True)
+
+    def test_static_scheduling_gives_every_block_a_similar_cost(self):
+        rows = np.arange(18)
+        ordered = compiled_module.order_wells_for_threads(
+            rows=rows, relative_costs=self.COSTS, thread_count=4, chunk_size=0
+        )
+        dealt = [int(block.sum()) for block in np.array_split(self.COSTS[ordered], 4)]
+        natural = [int(block.sum()) for block in np.array_split(self.COSTS, 4)]
+        assert max(dealt) - min(dealt) < max(natural) - min(natural)
+        assert max(dealt) <= 33
+
+    def test_the_rows_keep_their_own_costs(self):
+        rows = np.array([40, 10, 30, 20])
+        ordered = compiled_module.order_wells_for_threads(
+            rows=rows,
+            relative_costs=np.array([1, 4, 2, 3]),
+            thread_count=2,
+            chunk_size=1,
+        )
+        assert ordered.tolist() == [10, 20, 30, 40]
+
+    def test_one_thread_keeps_the_costliest_first_order(self):
+        ordered = compiled_module.order_wells_for_threads(
+            rows=np.arange(6),
+            relative_costs=np.array([1, 5, 3, 5, 2, 4]),
+            thread_count=1,
+            chunk_size=0,
+        )
+        assert ordered.tolist() == [1, 3, 5, 2, 4, 0]
