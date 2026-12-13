@@ -2,7 +2,7 @@
 
 import attrs
 
-from bores.types import FluidPhase, UnitSystem
+from bores.types import Boolean, FluidPhase, Integer, UnitSystem
 from bores.utils import none_if_nan
 from bores.wells.base import CompletionStatus, Perforation, Well, Wells, WellStatus, WellType
 from bores.wells.compile import (
@@ -133,7 +133,7 @@ WELL_TYPE_FROM_KIND = {
 }
 
 
-def get_well_status(tag: int) -> WellStatus:
+def get_well_status(tag: Integer) -> WellStatus:
     """
     Converts a compiled well-status tag back to `WellStatus`. Inverse of
     `bores.wells.compile.get_well_status_tag`.
@@ -144,7 +144,7 @@ def get_well_status(tag: int) -> WellStatus:
     return WellStatus.ACTIVE if tag else WellStatus.PENDING
 
 
-def get_completion_status(tag: int) -> CompletionStatus:
+def get_completion_status(tag: Integer) -> CompletionStatus:
     """
     Converts a compiled completion-status tag back to `CompletionStatus`.
     Inverse of `bores.wells.compile.get_completion_status_tag`.
@@ -158,9 +158,9 @@ def get_completion_status(tag: int) -> CompletionStatus:
 def decompile_perforation(
     perforation: Perforation,
     perforations: CompiledPerforations,
-    row: int,
+    row: Integer,
     *,
-    include_connection_factor: bool = True,
+    include_connection_factor: Boolean = True,
 ) -> Perforation:
     """
     Rebuilds one rich perforation from a single compiled connection row.
@@ -194,7 +194,7 @@ def decompile_perforation(
             skin=perforations.skins[row],
             wellbore_radius=perforations.wellbore_radii[row],
             saturation_region=saturation_region,
-            connection_factor_override=float(perforations.well_indices[row]),
+            connection_factor_override=perforations.well_indices[row],
             connection_factor_multiplier=None,
         )
     return attrs.evolve(
@@ -208,7 +208,7 @@ def decompile_perforation(
 
 
 def decompile_perforations(
-    wells: Wells, well_name: str, perforations: CompiledPerforations, well_row: int
+    wells: Wells, well_name: str, perforations: CompiledPerforations, well_row: Integer
 ) -> tuple[Perforation, ...]:
     """
     Rebuilds one well's per-connection rich perforations from its rows of
@@ -245,7 +245,7 @@ def decompile_perforations(
 
 
 def decompile_well_perforations(
-    wells: Wells, well_name: str, perforations: CompiledPerforations, well_row: int
+    wells: Wells, well_name: str, perforations: CompiledPerforations, well_row: Integer
 ) -> tuple[Perforation, ...]:
     """
     Rebuilds one well's rich perforations at completion granularity - one
@@ -293,7 +293,7 @@ def decompile_well_perforations(
 
 
 def decompile_group_limit(
-    group_limits: CompiledGroupLimits, row: int, unit_system: UnitSystem
+    group_limits: CompiledGroupLimits, row: Integer, unit_system: UnitSystem
 ) -> EconomicLimit:
     """
     Rebuilds one group's rich `EconomicLimit` from a single row of `CompiledGroupLimits`.
@@ -314,7 +314,7 @@ def decompile_group_limit(
 
 
 def decompile_group_control(
-    group_controls: CompiledGroupControls, row: int, unit_system: UnitSystem
+    group_controls: CompiledGroupControls, row: Integer, unit_system: UnitSystem
 ) -> GroupControl:
     """
     Rebuilds one rich `GroupControl` from a single row of `CompiledGroupControls`.
@@ -381,7 +381,9 @@ def decompile_group_controls(
     return GroupControls(controls=controls, unit_system=unit_system)
 
 
-def decompile_limit(controls: CompiledWellControls, row: int, unit_system: UnitSystem) -> Limit:
+def decompile_limit(
+    controls: CompiledWellControls, row: Integer, unit_system: UnitSystem
+) -> Limit:
     """
     Rebuilds one rich `Limit` from a single row of `CompiledLimits`.
 
@@ -428,7 +430,7 @@ def decompile_limit(controls: CompiledWellControls, row: int, unit_system: UnitS
 
 def decompile_control(
     controls: CompiledWellControls,
-    well_row: int,
+    well_row: Integer,
     well_limits: tuple[Limit, ...],
     unit_system: UnitSystem,
 ) -> WellControl:
@@ -482,7 +484,7 @@ def decompile_control(
 
 
 def decompile_well_control(
-    controls: CompiledWellControls, well_row: int, unit_system: UnitSystem
+    controls: CompiledWellControls, well_row: Integer, unit_system: UnitSystem
 ) -> WellControl:
     """
     Rebuilds one well's rich `WellControl`, own limits included, from its
@@ -522,7 +524,7 @@ def decompile_well_controls(compiled_system: CompiledWellSystem) -> WellControls
     return WellControls(controls=result, unit_system=unit_system)
 
 
-def decompile_well(wells: Wells, compiled_system: CompiledWellSystem, well_row: int) -> Well:
+def decompile_well(wells: Wells, compiled_system: CompiledWellSystem, well_row: Integer) -> Well:
     """
     Rebuilds one rich `Well` from its row in a `CompiledWellSystem`.
 

@@ -351,7 +351,7 @@ class WellState(StoreSerializable):
     well_name: str
     """Name of the well this snapshot is for."""
 
-    is_open: bool
+    is_open: Boolean
     """Whether the well is currently flowing."""
 
     active_control: WellControl

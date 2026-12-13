@@ -195,7 +195,7 @@ class Perforation:
     `CompletionStatus.SHUT` for when it does activate.
     """
 
-    saturation_region: int | None = None
+    saturation_region: Integer | None = None
 
     connection_factor_override: Number | None = None
     """

@@ -186,10 +186,12 @@ def replay_open_status(
                 0,
                 WELL_STATUS_MAP[str(record.get("status") or "OPEN").upper()],
             ))
+
     for record in welopen_records or ():
         time = record.get("schedule_time", 0.0)
         if time <= current_time and is_whole_well_record(record, keyword="WELOPEN"):
             changes.append((time, 1, WELL_STATUS_MAP[record["status"]]))
+
     status = CompletionStatus.OPEN
     for *_, new_status in sorted(changes, key=lambda change: change[:2]):
         status = new_status
@@ -533,6 +535,7 @@ def load_well_segments(
     compsegs_records = deck_file.get_shared("COMPSEGS")
     if not welsegs_records or not compsegs_records:
         return wells
+
     resolved_compdat_records: typing.Sequence[typing.Mapping[str, typing.Any]] = (
         compdat_records if compdat_records is not None else (deck_file.get_shared("COMPDAT") or [])
     )
@@ -865,6 +868,7 @@ def select_current_records(
         schedule_time = record.get("schedule_time", 0.0)
         if schedule_time > current_time:
             continue
+
         name = record[key]
         if name not in current or schedule_time >= current_times[name]:
             current[name] = record
@@ -907,6 +911,7 @@ def load_producer_control_from_record(
             f"`WCONPROD` for well {record.get('well')!r} has no control mode, which an open "
             "well needs."
         )
+
     mode = PRODUCER_CONTROL_MODE_MAP[record["control_mode"]]
     limits: list[Limit] = []
     bhp = record.get("bhp")
@@ -1245,6 +1250,7 @@ def load_controls_from_records(
             "producer",
             record,
         ))
+
     for record in wconinje_records:
         events_by_well.setdefault(record["well"], []).append((
             record.get("schedule_time", 0.0),
@@ -1285,6 +1291,7 @@ def load_controls_from_records(
                         "`WCONPROD`/`WCONINJE` control to modify."
                     )
                 current_control = apply_weltarg(current_control, record)
+
         if current_control is not None:
             controls[well_name] = current_control
     return WellControls(controls=controls, unit_system=unit_system)

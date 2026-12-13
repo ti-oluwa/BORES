@@ -186,7 +186,9 @@ def as_number_or_array(value: Number | typing.Sequence[Number]) -> NumberOrArray
 
 
 def expand_values(
-    values: typing.Sequence[BulkValue] | NumberArray[OneDimension], *, counts: typing.Sequence[int]
+    values: typing.Sequence[BulkValue] | NumberArray[OneDimension],
+    *,
+    counts: typing.Sequence[Integer],
 ) -> list[BulkValue]:
     """
     Repeats each input value according to a matching count so the
@@ -567,7 +569,7 @@ class MultiplyConnectionFactors(Action["CompiledBlackOilModel"]):
     )
     """The wells to act on."""
 
-    multiplier: float | tuple[float, ...]
+    multiplier: Number | tuple[Number, ...]
     """
     The multiplier to apply. A single value applies to every well;
     a sequence matching `well_names` gives each well its own multiplier.

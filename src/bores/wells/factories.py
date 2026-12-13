@@ -4,7 +4,7 @@ import typing
 
 from bores.constants import c
 from bores.errors import ValidationError
-from bores.types import FluidPhase, Number, Orientation, UnitSystem
+from bores.types import Boolean, FluidPhase, Integer, Number, Orientation, UnitSystem
 from bores.wells.base import (
     CompletionStatus,
     Perforation,
@@ -65,7 +65,7 @@ def make_perforation(
     wellbore_radius: Number | None = None,
     status: CompletionStatus = CompletionStatus.OPEN,
     schedule_status: WellStatus = WellStatus.ACTIVE,
-    saturation_region: int | None = None,
+    saturation_region: Integer | None = None,
     connection_factor_override: Number | None = None,
     permeability_thickness: Number | None = None,
     pressure_equivalent_radius: Number | None = None,
@@ -99,7 +99,7 @@ def make_perforation(
         top_md=top_md,
         bottom_md=bottom_md,
         skin=skin,
-        wellbore_radius=wellbore_radius,
+        wellbore_radius=wellbore_radius,  # type: ignore[arg-type]
         status=status,
         schedule_status=schedule_status,
         saturation_region=saturation_region,
@@ -118,7 +118,7 @@ def _resolve_perforations(
     reference_depth: Number | None,
     wellbore_radius: Number,
     skin: Number,
-    saturation_region: int | None,
+    saturation_region: Integer | None,
     connection_factor_override: Number | None,
     permeability_thickness: Number | None,
     pressure_equivalent_radius: Number | None,
@@ -174,7 +174,7 @@ def _resolve_perforations(
         bottom_depth=bottom_depth,
         wellbore_radius=wellbore_radius,
         skin=skin,
-        saturation_region=saturation_region,
+        saturation_region=saturation_region,  # type: ignore[arg-type]
         connection_factor_override=connection_factor_override,
         permeability_thickness=permeability_thickness,
         pressure_equivalent_radius=pressure_equivalent_radius,
@@ -204,14 +204,14 @@ def make_producer(
     guide_rate: Number | None = None,
     wellbore_radius: Number | None = None,
     skin: Number = 0.0,
-    saturation_region: int | None = None,
+    saturation_region: Integer | None = None,
     connection_factor_override: Number | None = None,
     permeability_thickness: Number | None = None,
     pressure_equivalent_radius: Number | None = None,
     connection_factor_multiplier: Number | None = None,
     direction: Orientation | None = None,
     preferred_phase: FluidPhase | None = None,
-    pvt_region: int | None = None,
+    pvt_region: Integer | None = None,
     group: str | None = None,
     open_status: CompletionStatus = CompletionStatus.OPEN,
     schedule_status: WellStatus = WellStatus.ACTIVE,
@@ -219,7 +219,7 @@ def make_producer(
     metadata: typing.Mapping[str, typing.Any] | None = None,
     d_factor: Number | None = None,
     drainage_radius: Number | None = None,
-    allows_crossflow: bool = True,
+    allows_crossflow: Boolean = True,
 ) -> tuple[Well, ProducerControl]:
     """
     Builds a producer `Well` and its `ProducerControl`, for direct
@@ -285,7 +285,7 @@ def make_producer(
         perforation_depths=perforation_depths,
         perforations=perforations,
         reference_depth=reference_depth,
-        wellbore_radius=wellbore_radius,
+        wellbore_radius=wellbore_radius,  # type: ignore[arg-type]
         skin=skin,
         saturation_region=saturation_region,
         connection_factor_override=connection_factor_override,
@@ -371,13 +371,13 @@ def make_injector(
     guide_rate: Number | None = None,
     wellbore_radius: Number | None = None,
     skin: Number = 0.0,
-    saturation_region: int | None = None,
+    saturation_region: Integer | None = None,
     connection_factor_override: Number | None = None,
     permeability_thickness: Number | None = None,
     pressure_equivalent_radius: Number | None = None,
     connection_factor_multiplier: Number | None = None,
     direction: Orientation | None = None,
-    pvt_region: int | None = None,
+    pvt_region: Integer | None = None,
     group: str | None = None,
     open_status: CompletionStatus = CompletionStatus.OPEN,
     schedule_status: WellStatus = WellStatus.ACTIVE,
@@ -385,7 +385,7 @@ def make_injector(
     metadata: typing.Mapping[str, typing.Any] | None = None,
     d_factor: Number | None = None,
     drainage_radius: Number | None = None,
-    allows_crossflow: bool = True,
+    allows_crossflow: Boolean = True,
 ) -> tuple[Well, InjectorControl]:
     """
     Builds an injector `Well` and its `InjectorControl`, for direct
@@ -450,7 +450,7 @@ def make_injector(
         perforation_depths=perforation_depths,
         perforations=perforations,
         reference_depth=reference_depth,
-        wellbore_radius=wellbore_radius,
+        wellbore_radius=wellbore_radius,  # type: ignore[arg-type]
         skin=skin,
         saturation_region=saturation_region,
         connection_factor_override=connection_factor_override,

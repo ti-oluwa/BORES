@@ -29,7 +29,7 @@ import numpy as np
 from bores.errors import SummaryError
 from bores.schedule.base import ScheduleContext
 from bores.schedule.summary import Summary, get_workspace
-from bores.types import Integer, Number
+from bores.types import Boolean, Integer, Number
 from bores.wells.compile import (
     CompiledWellSystem,
     InjectorControlModeTag,
@@ -408,7 +408,7 @@ class WellVector(Summary["CompiledBlackOilModel"]):
     `None` reports every well, whatever its kind.
     """
 
-    is_rate: typing.ClassVar[bool] = False
+    is_rate: typing.ClassVar[Boolean] = False
     """
     Whether this vector is built from the wells' flow rates. A well that is not yet in effect,
     or has no control, reads `0` for such a vector, and one that is in effect and has a control
