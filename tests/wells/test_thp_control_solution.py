@@ -5,6 +5,8 @@ each case asks a THP-controlled well for the THP a known BHP produced and checks
 recovers that BHP.
 """
 
+import logging
+
 import numpy as np
 import pytest
 
@@ -77,3 +79,13 @@ def test_a_higher_thp_target_gives_a_higher_bhp(kind):
         bhps.append(float(well.workspace.bhps[0]))
     assert bhps == sorted(bhps)
     assert len(set(np.round(bhps, 1))) == 3
+
+
+@pytest.mark.parametrize(("target_thp", "warns"), [(2900.0, False), (6000.0, True)])
+def test_a_thp_target_the_well_cannot_reach_is_reported(caplog, target_thp, warns):
+    well = make_thp_well(kind="producer", target_thp=target_thp)
+    with caplog.at_level(logging.WARNING, logger="bores.wells.resolution.engine"):
+        well.resolve(*NORMAL)
+    assert ("did not reach its THP target" in caplog.text) is warns
+    if warns:
+        assert float(well.workspace.thps[0]) < target_thp

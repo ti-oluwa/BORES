@@ -631,6 +631,7 @@ class DeckFile:
         encoding: str = "ascii",
         unit_system: UnitSystem | None = None,
         strict: bool = False,
+        load_tracer_keywords: bool = True,
     ) -> None:
         """
         Initializes the deck file.
@@ -660,13 +661,16 @@ class DeckFile:
             defaulted (`N*`) array entries and a malformed `START`, `DATES` or `TSTEP`.
             Asking for a keyword that is not registered, or that is absent, is never an error:
             `get` returns `None`.
+        :param load_tracer_keywords: Whether to automatically register tracer concentration
+            keywords (`TVDPF<name>`) found in the deck.
         :raises DeckParseError: If a file cannot be read, or the deck is malformed (see `strict`).
         """
         self.strict = strict
         self._deck = Deck(resolve_source(source, encoding=encoding, strict=strict), strict=strict)
 
         self._registry = {keyword.name: keyword for keyword in keywords}
-        self._register_tracer_keywords()
+        if load_tracer_keywords:
+            self.register_tracer_keywords()
         self._cache: dict[str, typing.Any] = {}
         self._shared: dict[str, typing.Any] = {}
         self.dimensions = self._resolve_dimensions()
@@ -700,6 +704,7 @@ class DeckFile:
         keywords: Collection[Keyword[typing.Any]] = DEFAULT_KEYWORDS,
         unit_system: UnitSystem | None = None,
         strict: bool = False,
+        load_tracer_keywords: bool = True,
     ) -> Self:
         """
         Parses raw deck text. Unlike the plain constructor this never treats `text` as a path, even
@@ -711,6 +716,7 @@ class DeckFile:
         :param keywords: See `DeckFile`.
         :param unit_system: See `DeckFile`.
         :param strict: See `DeckFile`.
+        :param load_tracer_keywords: See `DeckFile`.
         """
         if not isinstance(text, str):
             raise TypeError(f"`text` must be a str, got {type(text).__name__}.")
@@ -721,6 +727,7 @@ class DeckFile:
             keywords=keywords,
             unit_system=unit_system,
             strict=strict,
+            load_tracer_keywords=load_tracer_keywords,
         )
 
     @classmethod
@@ -732,6 +739,7 @@ class DeckFile:
         encoding: str = "ascii",
         unit_system: UnitSystem | None = None,
         strict: bool = False,
+        load_tracer_keywords: bool = True,
     ) -> Self:
         """
         Parses a deck file. `INCLUDE` directives are resolved relative to the file's directory.
@@ -741,6 +749,7 @@ class DeckFile:
         :param encoding: Text encoding of the file and of every included file.
         :param unit_system: See `DeckFile`.
         :param strict: See `DeckFile`.
+        :param load_tracer_keywords: See `DeckFile`.
         :raises DeckParseError: If the file does not exist or cannot be read.
         """
         return cls(
@@ -749,6 +758,7 @@ class DeckFile:
             encoding=encoding,
             unit_system=unit_system,
             strict=strict,
+            load_tracer_keywords=load_tracer_keywords,
         )
 
     from_path = from_file
@@ -762,6 +772,7 @@ class DeckFile:
         encoding: str = "ascii",
         unit_system: UnitSystem | None = None,
         strict: bool = False,
+        load_tracer_keywords: bool = True,
     ) -> Self:
         """
         Parses raw deck bytes. `INCLUDE` directives cannot be followed from bytes; see `strict`.
@@ -771,6 +782,7 @@ class DeckFile:
         :param encoding: Text encoding of `data`.
         :param unit_system: See `DeckFile`.
         :param strict: See `DeckFile`.
+        :param load_tracer_keywords: See `DeckFile`.
         """
         return cls(
             data,
@@ -778,6 +790,7 @@ class DeckFile:
             encoding=encoding,
             unit_system=unit_system,
             strict=strict,
+            load_tracer_keywords=load_tracer_keywords,
         )
 
     @property
@@ -908,7 +921,7 @@ class DeckFile:
         operator_only = sorted(self._operation_targets - set(literal))
         return literal + operator_only
 
-    def _register_tracer_keywords(self) -> None:
+    def register_tracer_keywords(self) -> None:
         """
         Registers the `TVDPF<name>` keyword of every tracer concentration table in the deck.
 

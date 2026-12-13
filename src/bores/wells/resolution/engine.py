@@ -1,6 +1,7 @@
 """Top-level well-control resolution. One well's row per call."""
 
 import functools
+import logging
 import math
 import typing
 
@@ -8,6 +9,7 @@ import numpy as np
 import numpy.typing as npt
 
 from bores.blackoil.pvt.data import get_stb_to_volume_factor
+from bores.constants import c
 from bores.errors import StopSimulation, ValidationError, WellConvergenceError
 from bores.types import (
     IntArray,
@@ -64,6 +66,8 @@ __all__ = [
     "report_tubing_head_pressure",
     "resolve_well_control",
 ]
+
+logger = logging.getLogger(__name__)
 
 
 def record_shut_well(
@@ -178,6 +182,36 @@ def name_well_in_convergence_errors(func: typing.Callable[P, R]) -> typing.Calla
             raise WellConvergenceError(f"Well {name!r}: {exc}") from exc
 
     return wrapper
+
+
+def warn_if_thp_target_missed(*, well_name: str, target_thp: Number, achieved_thp: Number) -> None:
+    """
+    Logs a warning if a well under THP control did not reach its target.
+
+    A well can miss its target when it asks for more than the reservoir can deliver, or when the
+    tubing performance jumps with flow rate, as the flow pattern changes in some wellbore
+    correlations. The tubing head pressure then skips over the target as the bottom-hole pressure
+    changes, so no bottom-hole pressure gives it. The solve returns the nearest bottom-hole
+    pressure it found.
+
+    :param well_name: Name of the well, for the message.
+    :param target_thp: The tubing head pressure the well was asked to reach.
+    :param achieved_thp: The tubing head pressure at the bottom-hole pressure the solve returned.
+    """
+    if not (math.isfinite(achieved_thp) and target_thp > 0.0):
+        return
+    miss = abs(achieved_thp - target_thp) / target_thp
+    if miss > c.WELL_THP_TARGET_WARNING_TOLERANCE:
+        logger.warning(
+            "Well %r did not reach its THP target of %.1f: the nearest bottom-hole pressure "
+            "found gives %.1f (%.1f%% off). The target may be more than the reservoir can deliver, "
+            "or the tubing performance may jump with flow rate at this operating point, so that "
+            "no bottom-hole pressure gives it.",
+            well_name,
+            target_thp,
+            achieved_thp,
+            100.0 * miss,
+        )
 
 
 def report_tubing_head_pressure(
@@ -606,4 +640,14 @@ def resolve_well_control(
         well_row=well_row,
         workspace=workspace,
     )
+    if (
+        control_mode in (ProducerControlModeTag.THP, InjectorControlModeTag.THP)
+        and not economic_shutin
+        and active_limit_row == UNSET_INT
+    ):
+        warn_if_thp_target_missed(
+            well_name=compiled_system.names[well_row],
+            target_thp=controls.target_thps[well_row],
+            achieved_thp=workspace.thps[well_row],
+        )
     return None

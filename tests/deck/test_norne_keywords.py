@@ -566,6 +566,16 @@ def test_the_concentration_table_of_any_tracer_is_read_without_registering_it():
     assert deck.get("TVDPFABC") is None  # not in the deck
 
 
+def test_tracer_loading_can_be_disabled_and_enabled_later():
+    text = "METRIC\nTVDPFXYZ\n 1000 0.5 /\n"
+    deck = DeckFile.from_text(text, load_tracer_keywords=False)
+
+    assert deck.get("TVDPFXYZ") is None
+
+    deck.register_tracer_keywords()
+    assert deck.get("TVDPFXYZ")[0][0]["concentration"] == pytest.approx(0.5)
+
+
 def test_a_tracer_keyword_that_was_passed_in_is_kept():
     custom = TableKeyword("TVDPFXYZ", columns=[Field("z", np.float64), Field("c", np.float64)])
     deck = make("TVDPFXYZ\n 1000 0.5 /\n", keywords=DEFAULT_KEYWORDS | {custom})

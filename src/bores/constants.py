@@ -1005,6 +1005,14 @@ DEFAULT_CONSTANTS: dict[str, typing.Any | Constant | ConstantFactory] = {
         unit="1/psi",
     ),
     # Wellbore Hydraulics - Friction Correlation
+    "WELL_THP_TARGET_WARNING_TOLERANCE": Constant(
+        value=1e-3,
+        description=(
+            "Relative difference between a THP-controlled well's tubing head pressure and its target, "
+            "above which a warning is logged that the well did not reach its target."
+        ),
+        unit="dimensionless",
+    ),
     "WELLBORE_LAMINAR_REYNOLDS_LIMIT": Constant(
         value=2300.0,
         description=(
