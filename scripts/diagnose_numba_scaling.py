@@ -1,8 +1,8 @@
 """
 Finds what stops a numba parallel loop from speeding up with more threads on this machine.
 
-It times five small parallel loops that each isolate one mechanism, at each thread count, and
-needs nothing from the rest of the repository except `bores.wells.resolution.unowned`:
+It times four small parallel loops that each isolate one mechanism, at each thread count, and
+needs nothing from the rest of the repository:
 
     python scripts/diagnose_numba_scaling.py
     python scripts/diagnose_numba_scaling.py --threads 1,2,4,8
@@ -12,8 +12,7 @@ needs nothing from the rest of the repository except `bores.wells.resolution.uno
 2. allocation: every iteration allocates and drops many small arrays.
 3. shared slices: every iteration slices arrays that all threads share and passes the slices through
    many function calls.
-4. unowned slices: the same, with slices that have no reference count.
-5. adjacent writes: every iteration writes to its own few numbers, which sit next to the numbers
+4. adjacent writes: every iteration writes to its own few numbers, which sit next to the numbers
    other iterations write to, against the same writes spread a cache line apart.
 
 A speedup near the thread count is good. Compare each row with the arithmetic row.
@@ -30,8 +29,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import numba
 import numpy as np
-
-from bores.wells.resolution.unowned import unowned_slice
 
 ITERATIONS = 4000
 WIDTH = 10
@@ -81,21 +78,6 @@ def shared_slices(first, second, third, out, calls):
             third[start : start + 10],
         )
         view = Workspace(workspace[0], workspace[1], workspace[2])
-        total = 0.0
-        for j in range(calls):
-            total += combine(view, j % 10)
-        out[k] = total
-
-
-@numba.njit(parallel=True)
-def unowned_slices(first, second, third, out, calls):
-    for k in numba.prange(len(out)):
-        start = k * 10
-        view = Workspace(
-            unowned_slice(array=first, start=start, stop=start + 10),
-            unowned_slice(array=second, start=start, stop=start + 10),
-            unowned_slice(array=third, start=start, stop=start + 10),
-        )
         total = 0.0
         for j in range(calls):
             total += combine(view, j % 10)
@@ -153,9 +135,6 @@ def main():
         ),
         "shared slices": lambda: best_time(
             shared_slices, arguments.repeat, first, second, third, out, 6000
-        ),
-        "unowned slices": lambda: best_time(
-            unowned_slices, arguments.repeat, first, second, third, out, 6000
         ),
         "adjacent writes (packed)": lambda: best_time(
             adjacent_writes, arguments.repeat, packed, 10, 2000
