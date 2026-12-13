@@ -83,7 +83,6 @@ from bores.wells.resolution.fixed_point import (
 from bores.wells.resolution.limits import check_economic_violation, find_bhp_bound
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.resolution.tubing import resolve_well_tubing
-from bores.wells.resolution.unowned import unowned_slice
 from bores.wells.workspace import (
     PerforationWorkspace,
     WellsWorkspace,
@@ -398,37 +397,25 @@ def slice_connection_fluids(
     :returns: The fluids of those connections. Nothing is copied.
     """
     return ConnectionFluids(
-        pressures=unowned_slice(array=fluids.pressures, start=start, stop=stop),  # type: ignore[arg-type]
-        gas_liquid_surface_tensions=unowned_slice(
-            array=fluids.gas_liquid_surface_tensions, start=start, stop=stop
-        ),  # type: ignore[arg-type]
-        oil_densities=unowned_slice(array=fluids.oil_densities, start=start, stop=stop),  # type: ignore[arg-type]
-        water_densities=unowned_slice(array=fluids.water_densities, start=start, stop=stop),  # type: ignore[arg-type]
-        gas_densities=unowned_slice(array=fluids.gas_densities, start=start, stop=stop),  # type: ignore[arg-type]
-        oil_viscosities=unowned_slice(array=fluids.oil_viscosities, start=start, stop=stop),  # type: ignore[arg-type]
-        water_viscosities=unowned_slice(array=fluids.water_viscosities, start=start, stop=stop),  # type: ignore[arg-type]
-        gas_viscosities=unowned_slice(array=fluids.gas_viscosities, start=start, stop=stop),  # type: ignore[arg-type]
-        oil_saturations=unowned_slice(array=fluids.oil_saturations, start=start, stop=stop),  # type: ignore[arg-type]
-        water_saturations=unowned_slice(array=fluids.water_saturations, start=start, stop=stop),  # type: ignore[arg-type]
-        gas_saturations=unowned_slice(array=fluids.gas_saturations, start=start, stop=stop),  # type: ignore[arg-type]
-        oil_mobilities=unowned_slice(array=fluids.oil_mobilities, start=start, stop=stop),  # type: ignore[arg-type]
-        water_mobilities=unowned_slice(array=fluids.water_mobilities, start=start, stop=stop),  # type: ignore[arg-type]
-        gas_mobilities=unowned_slice(array=fluids.gas_mobilities, start=start, stop=stop),  # type: ignore[arg-type]
-        oil_formation_volume_factors=unowned_slice(
-            array=fluids.oil_formation_volume_factors, start=start, stop=stop
-        ),  # type: ignore[arg-type]
-        water_formation_volume_factors=unowned_slice(
-            array=fluids.water_formation_volume_factors, start=start, stop=stop
-        ),  # type: ignore[arg-type]
-        gas_formation_volume_factors=unowned_slice(
-            array=fluids.gas_formation_volume_factors, start=start, stop=stop
-        ),  # type: ignore[arg-type]
-        solution_gas_oil_ratios=unowned_slice(
-            array=fluids.solution_gas_oil_ratios, start=start, stop=stop
-        ),  # type: ignore[arg-type]
-        vaporized_oil_gas_ratios=unowned_slice(
-            array=fluids.vaporized_oil_gas_ratios, start=start, stop=stop
-        ),  # type: ignore[arg-type]
+        pressures=fluids.pressures[start:stop],  # type: ignore[arg-type]
+        gas_liquid_surface_tensions=fluids.gas_liquid_surface_tensions[start:stop],  # type: ignore[arg-type]
+        oil_densities=fluids.oil_densities[start:stop],  # type: ignore[arg-type]
+        water_densities=fluids.water_densities[start:stop],  # type: ignore[arg-type]
+        gas_densities=fluids.gas_densities[start:stop],  # type: ignore[arg-type]
+        oil_viscosities=fluids.oil_viscosities[start:stop],  # type: ignore[arg-type]
+        water_viscosities=fluids.water_viscosities[start:stop],  # type: ignore[arg-type]
+        gas_viscosities=fluids.gas_viscosities[start:stop],  # type: ignore[arg-type]
+        oil_saturations=fluids.oil_saturations[start:stop],  # type: ignore[arg-type]
+        water_saturations=fluids.water_saturations[start:stop],  # type: ignore[arg-type]
+        gas_saturations=fluids.gas_saturations[start:stop],  # type: ignore[arg-type]
+        oil_mobilities=fluids.oil_mobilities[start:stop],  # type: ignore[arg-type]
+        water_mobilities=fluids.water_mobilities[start:stop],  # type: ignore[arg-type]
+        gas_mobilities=fluids.gas_mobilities[start:stop],  # type: ignore[arg-type]
+        oil_formation_volume_factors=fluids.oil_formation_volume_factors[start:stop],  # type: ignore[arg-type]
+        water_formation_volume_factors=fluids.water_formation_volume_factors[start:stop],  # type: ignore[arg-type]
+        gas_formation_volume_factors=fluids.gas_formation_volume_factors[start:stop],  # type: ignore[arg-type]
+        solution_gas_oil_ratios=fluids.solution_gas_oil_ratios[start:stop],  # type: ignore[arg-type]
+        vaporized_oil_gas_ratios=fluids.vaporized_oil_gas_ratios[start:stop],  # type: ignore[arg-type]
     )
 
 
@@ -986,41 +973,25 @@ def resolve_well(
         start=fluid_start,
         stop=fluid_start + (stop - start),
     )
-    static_well_indices = unowned_slice(array=inputs.well_indices, start=start, stop=stop)
-    working_well_indices = unowned_slice(array=outputs.well_index_scratch, start=start, stop=stop)
+    static_well_indices = inputs.well_indices[start:stop]
+    working_well_indices = outputs.well_index_scratch[start:stop]
     working_well_indices[:] = static_well_indices
-    connection_gas_rates = unowned_slice(
-        array=outputs.connection_gas_rates, start=start, stop=stop
-    )
+    connection_gas_rates = outputs.connection_gas_rates[start:stop]
     connection_gas_rates[:] = 0.0
     workspace = PerforationWorkspace(
         well_indices=working_well_indices,  # type: ignore[arg-type]
         static_well_indices=static_well_indices,  # type: ignore[arg-type]
-        connection_conductivities=unowned_slice(
-            array=inputs.connection_conductivities, start=start, stop=stop
-        ),  # type: ignore[arg-type]
+        connection_conductivities=inputs.connection_conductivities[start:stop],  # type: ignore[arg-type]
         d_factor=inputs.d_factors[row],
         allows_crossflow=inputs.crossflow_flags[row] == 1,
         connection_fluids=cell,
-        representative_depths=unowned_slice(
-            array=inputs.representative_depths, start=start, stop=stop
-        ),  # type: ignore[arg-type]
-        representative_measured_depths=unowned_slice(
-            array=inputs.representative_measured_depths, start=start, stop=stop
-        ),  # type: ignore[arg-type]
+        representative_depths=inputs.representative_depths[start:stop],  # type: ignore[arg-type]
+        representative_measured_depths=inputs.representative_measured_depths[start:stop],  # type: ignore[arg-type]
         reference_measured_depth=inputs.reference_measured_depths[row],  # type: ignore[arg-type]
-        inclinations_from_vertical=unowned_slice(
-            array=inputs.inclinations_from_vertical, start=start, stop=stop
-        ),  # type: ignore[arg-type]
-        connection_pressures=unowned_slice(
-            array=outputs.connection_pressures, start=start, stop=stop
-        ),  # type: ignore[arg-type]
-        connection_oil_rates=unowned_slice(
-            array=outputs.connection_oil_rates, start=start, stop=stop
-        ),  # type: ignore[arg-type]
-        connection_water_rates=unowned_slice(
-            array=outputs.connection_water_rates, start=start, stop=stop
-        ),  # type: ignore[arg-type]
+        inclinations_from_vertical=inputs.inclinations_from_vertical[start:stop],  # type: ignore[arg-type]
+        connection_pressures=outputs.connection_pressures[start:stop],  # type: ignore[arg-type]
+        connection_oil_rates=outputs.connection_oil_rates[start:stop],  # type: ignore[arg-type]
+        connection_water_rates=outputs.connection_water_rates[start:stop],  # type: ignore[arg-type]
         connection_gas_rates=connection_gas_rates,  # type: ignore[arg-type]
         dissolved_gas_ratios=cell.solution_gas_oil_ratios,
         vaporized_oil_ratios=cell.vaporized_oil_gas_ratios,
