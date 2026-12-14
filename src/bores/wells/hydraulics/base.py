@@ -376,8 +376,8 @@ def compute_swamee_jain_friction_factor(
 ) -> Number:
     """
     Computes the Darcy friction factor of turbulent flow with the explicit Swamee-Jain
-    approximation of the Colebrook equation. It accounts for tubing roughness and gives the
-    smooth-pipe Blasius value, to within about one percent, when `relative_roughness` is zero.
+    approximation of the Colebrook equation. It accounts for tubing roughness and stays within
+    about 1.5% of the Colebrook equation for a relative roughness up to 1e-3.
 
     :param reynolds_number: Reynolds number of the flow. Must be positive.
     :param relative_roughness: Tubing roughness divided by tubing inner diameter. `0.0` for a

@@ -13,6 +13,7 @@ from bores.wells.hydraulics.base import (
     compute_friction_factor,
     compute_swamee_jain_friction_factor,
 )
+from bores.wells.hydraulics.beggs_and_brill import compute_two_phase_friction_factor
 from bores.wells.hydraulics.gray import gray_wellbore
 
 from .test_vfp_matches_correlation import Sampled
@@ -65,6 +66,39 @@ def test_turbulent_friction_factor_stays_within_two_percent_of_colebrook(relativ
         assert friction(reynolds_number, relative_roughness, method=0) == pytest.approx(
             friction(reynolds_number, relative_roughness, method=1), rel=2e-2
         )
+
+
+def beggs_and_brill_friction(reynolds_number, relative_roughness, method=0):
+    """With a no-slip holdup of 0.25 and an in-situ holdup of 0.5 the holdup correction is one."""
+    return compute_two_phase_friction_factor(
+        no_slip_holdup=0.25,
+        in_situ_holdup=0.5,
+        no_slip_reynolds_number=reynolds_number,
+        relative_roughness=relative_roughness,
+        method=method,
+        laminar_reynolds_limit=LAMINAR_LIMIT,
+        turbulent_reynolds_limit=TURBULENT_LIMIT,
+        friction_max_iterations=int(c.COLEBROOK_MAX_ITERATIONS),
+        friction_tolerance=float(c.COLEBROOK_TOLERANCE),
+    )
+
+
+@pytest.mark.parametrize("method", [0, 1])
+@pytest.mark.parametrize("relative_roughness", [0.0, 1e-3])
+def test_beggs_and_brill_uses_the_shared_friction_factor(method, relative_roughness):
+    for reynolds_number in np.geomspace(3e3, 5e7, 40):
+        assert beggs_and_brill_friction(
+            reynolds_number, relative_roughness, method
+        ) == pytest.approx(friction(reynolds_number, relative_roughness, method))
+
+
+@pytest.mark.parametrize("relative_roughness", [0.0, 1e-3, 5e-2])
+def test_beggs_and_brill_friction_factor_has_no_steps_in_reynolds_number(relative_roughness):
+    reynolds_numbers = np.geomspace(200.0, 5e7, 6000)
+    factors = np.array([
+        beggs_and_brill_friction(re, relative_roughness) for re in reynolds_numbers
+    ])
+    assert (np.abs(np.diff(factors)) / factors[:-1]).max() < 0.01
 
 
 @pytest.fixture(autouse=True)

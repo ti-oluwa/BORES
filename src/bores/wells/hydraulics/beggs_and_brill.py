@@ -29,6 +29,7 @@ from bores.wells.hydraulics.base import (
     PressureDrop,
     SurfaceSample,
     WellBoreModel,
+    compute_friction_factor,
     compute_static_mixture_density,
     compute_superficial_velocity,
     get_hydrostatic_divisor,
@@ -431,29 +432,15 @@ def compute_two_phase_friction_factor(
     :param friction_tolerance: Convergence tolerance. Only used by Colebrook.
     :returns: Two-phase Darcy friction factor.
     """
-    if method == 0:
-        if no_slip_reynolds_number < laminar_reynolds_limit:
-            no_slip_friction_factor = 64.0 / no_slip_reynolds_number
-        elif no_slip_reynolds_number < turbulent_reynolds_limit:
-            no_slip_friction_factor = 0.316 * no_slip_reynolds_number**-0.25
-        else:
-            no_slip_friction_factor = (
-                0.25
-                / (math.log10(relative_roughness / 3.7 + 5.74 / no_slip_reynolds_number**0.9)) ** 2
-            )
-    else:
-        no_slip_friction_factor = 0.02
-        for _ in range(friction_max_iterations):
-            rhs = -2.0 * math.log10(
-                relative_roughness / 3.7
-                + 2.51 / (no_slip_reynolds_number * math.sqrt(no_slip_friction_factor))
-            )
-            updated = 1.0 / rhs**2
-            if abs(updated - no_slip_friction_factor) < friction_tolerance:
-                no_slip_friction_factor = updated
-                break
-            no_slip_friction_factor = updated
-
+    no_slip_friction_factor = compute_friction_factor(
+        reynolds_number=no_slip_reynolds_number,
+        relative_roughness=relative_roughness,
+        method=method,
+        laminar_reynolds_limit=laminar_reynolds_limit,
+        turbulent_reynolds_limit=turbulent_reynolds_limit,
+        friction_max_iterations=friction_max_iterations,
+        friction_tolerance=friction_tolerance,
+    )
     if no_slip_holdup <= 0.0 or in_situ_holdup <= 0.0:
         return no_slip_friction_factor
     y = no_slip_holdup / in_situ_holdup**2
@@ -537,9 +524,9 @@ def compute_segment_drop(
     )
     no_slip_reynolds_number = (
         no_slip_density
-        * mixture_velocity
-        * model.tubing_inner_diameter
+        * abs(mixture_velocity)
         / (no_slip_viscosity * model.viscosity_scale)
+        * model.tubing_inner_diameter
     )
     friction_factor = compute_two_phase_friction_factor(
         no_slip_holdup=no_slip_holdup,
