@@ -157,6 +157,8 @@ TwoDimensionalGrid = NDimensionalGrid[TwoDimensions]
 OneDimensionalGrid = NDimensionalGrid[OneDimension]
 """1D grid type for simulation data, represented as a 1D NumPy array of `float`s"""
 
+ArrayT = typing.TypeVar("ArrayT", bound=np.ndarray)
+"""Any array type. A view has the type of the array it was cut from."""
 
 TableQuery = NumberOrArray[NDimension] | npt.ArrayLike
 """Scalar or array-like value used to query a table."""

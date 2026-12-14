@@ -5,6 +5,8 @@ both and compares every field a resolution writes. A spy on the one-at-a-time pa
 wells each pass really took.
 """
 
+import inspect
+
 import attrs
 import numpy as np
 import pytest
@@ -28,7 +30,7 @@ from bores.wells.controls import (
     WorkoverAction,
 )
 from bores.wells.factories import make_producer, make_well_controls, make_wells
-from bores.wells.hydraulics.base import compile_connection_fluids
+from bores.wells.hydraulics.base import ConnectionFluids, compile_connection_fluids
 from bores.wells.hydraulics.beggs_and_brill import beggs_and_brill_wellbore
 from bores.wells.hydraulics.gray import gray_wellbore
 from bores.wells.hydraulics.hagedorn_brown import hagedorn_brown_wellbore
@@ -701,3 +703,37 @@ class TestOrderWellsForThreads:
             chunk_size=0,
         )
         assert ordered.tolist() == [1, 3, 5, 2, 4, 0]
+
+
+class TestEveryArrayIsHandedToTheLoopWithoutAReferenceCount:
+    @pytest.mark.parametrize(
+        ("converter", "argument", "fields"),
+        [
+            (compiled_module.unown_inputs, "inputs", compiled_module.CompiledWellInputs._fields),
+            (
+                compiled_module.unown_outputs,
+                "outputs",
+                compiled_module.CompiledWellOutputs._fields,
+            ),
+            (
+                compiled_module.unown_wellbores,
+                "wellbores",
+                compiled_module.CompiledWellbores._fields,
+            ),
+            (
+                compiled_module.unown_surface_samples,
+                "samples",
+                compiled_module.CompiledSurfaceSamples._fields,
+            ),
+            (compiled_module.unown_fluids, "fluids", ConnectionFluids._fields),
+        ],
+        ids=["inputs", "outputs", "wellbores", "surface_samples", "fluids"],
+    )
+    def test_a_converter_covers_every_field_of_its_tuple(self, converter, argument, fields):
+        source = inspect.getsource(converter.py_func)
+        missing = [
+            field
+            for field in fields
+            if f"{field}=as_unowned(array={argument}.{field})" not in source
+        ]
+        assert missing == []
