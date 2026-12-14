@@ -2590,7 +2590,7 @@ def initialize_reservoir_state(
     def resolve(field: str, equilibrium_value: CellArray | None) -> CellArray:
         value = explicit[field]
         if value is None and not has_oil and field in oil_dependent_fields:
-            return typing.cast(CellArray, np.zeros(n_cells, dtype=dtype))
+            return typing.cast("CellArray", np.zeros(n_cells, dtype=dtype))
         if value is not None:
             array = np.asarray(value, dtype=dtype)
             if array.shape != (n_cells,):
@@ -2782,8 +2782,10 @@ def initialize_reservoir_state(
         phases.co2_storage or not phases.dissolved_gas_in_water
     )
     if solubility_in_water_input is None and starts_without_dissolved_gas:
-        gas_solubility_in_water_array = typing.cast(CellArray, np.zeros(n_cells, dtype=dtype))
-        water_bubble_point_pressure_array = typing.cast(CellArray, np.zeros(n_cells, dtype=dtype))
+        gas_solubility_in_water_array = typing.cast("CellArray", np.zeros(n_cells, dtype=dtype))
+        water_bubble_point_pressure_array = typing.cast(
+            "CellArray", np.zeros(n_cells, dtype=dtype)
+        )
     else:
         gas_solubility_in_water_array, water_bubble_point_pressure_array = (
             initialize_water_gas_state(
