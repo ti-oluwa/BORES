@@ -41,6 +41,7 @@ from bores.types import (
     Number,
     NumberArray,
     OneDimension,
+    Phases,
     TwoDimensions,
     UnitSystem,
 )
@@ -48,6 +49,7 @@ from bores.utils import get_hydrostatic_gradient_factor, iterate_regions
 
 __all__ = [
     "EquilibriumArrays",
+    "check_absent_oil_field",
     "compute_water_phase_pressure",
     "get_active_cells",
     "initial_state_needs_equilibration",
@@ -56,6 +58,7 @@ __all__ = [
     "initialize_water_gas_state",
     "invert_capillary_pressure_curves",
     "warn_on_inconsistent_phase_state",
+    "warn_on_unused_dissolution_data",
 ]
 
 
@@ -1781,18 +1784,25 @@ def all_finite(values: NumberArray[OneDimension]) -> Boolean:
     return True
 
 
-def initial_state_needs_equilibration(deck_file: DeckFile) -> bool:
+def initial_state_needs_equilibration(
+    deck_file: DeckFile, *, phases: Phases | None = None
+) -> bool:
     """
     Checks whether the deck leaves part of the initial state to equilibration.
 
     The initial state is covered without it when the deck gives the pressure, the solution gas-oil
     ratio (`RS`) and the vaporized oil-gas ratio (`RV`), and two of the three saturations
-    (`SWAT`, `SGAS`, `SOIL`), which fix the third.
+    (`SWAT`, `SGAS`, `SOIL`), which fix the third. A model without oil has no `RS`, `RV` or `SOIL`
+    to give, so it needs the pressure and both of `SWAT` and `SGAS`.
 
     :param deck_file: The deck to read.
+    :param phases: The phases of the model, or `None` if the deck does not declare them, in which
+        case oil is taken as present.
     :returns: `True` if equilibration (`EQUIL`) is needed to fill in the rest.
     """
     present = deck_file.has_many("PRESSURE", "RS", "RV", "SWAT", "SGAS", "SOIL")
+    if phases is not None and not phases.oil:
+        return not (present["PRESSURE"] and present["SWAT"] and present["SGAS"])
     saturations_given = sum(present[name] for name in ("SWAT", "SGAS", "SOIL"))
     return not (present["PRESSURE"] and present["RS"] and present["RV"] and saturations_given >= 2)
 
@@ -1975,6 +1985,7 @@ def initialize_water_gas_state(
     gas_solubility_in_water: CellArray | None = None,
     salinity: CellArray | None = None,
     iterations: Integer | None = None,
+    supersaturation_tolerance: Number | None = None,
     dtype: npt.DTypeLike = None,
 ) -> tuple[CellArray, CellArray]:
     """
@@ -1989,7 +2000,8 @@ def initialize_water_gas_state(
     - With `gas_solubility_in_water`, the bubble-point pressure is the pressure at which saturated
       water holds that `Rsw`, capped at the cell's pressure since water cannot hold more gas than
       saturation. An `Rsw` below what the table holds at the lowest pressure searched (0.1% of the
-      cell's pressure) gets that lowest pressure.
+      cell's pressure) gets that lowest pressure. An `Rsw` above the saturated value is kept as
+      given and reported with a warning, since water cannot hold it at equilibrium.
 
     Looking up `Rsw` needs a salinity, so a region whose gas table holds `Rsw` data and has no
     default salinity needs `salinity` to be given.
@@ -2007,11 +2019,23 @@ def initialize_water_gas_state(
         default salinity is used where `None`.
     :param iterations: Bisection steps used to find the bubble-point pressure of an explicit `Rsw`.
         Defaults to the `WATER_BUBBLE_POINT_ITERATIONS` constant.
+    :param supersaturation_tolerance: Fraction of the saturated `Rsw` by which an explicit `Rsw`
+        may exceed it before it is reported. Defaults to the `PRESSURE_CONSISTENCY_TOLERANCE`
+        constant.
     :param dtype: Output dtype. `bores.precision.get_dtype()` if not given.
     :returns: The `Rsw` array and the water bubble-point pressure array.
+    :warns UserWarning: If an explicit `Rsw` exceeds the saturated value in any cell.
     """
     if iterations is None:
         iterations = c.WATER_BUBBLE_POINT_ITERATIONS
+    supersaturation_tolerance = typing.cast(
+        "Number",
+        c.PRESSURE_CONSISTENCY_TOLERANCE
+        if supersaturation_tolerance is None
+        else supersaturation_tolerance,
+    )
+    supersaturated_cells = 0
+    largest_excess = 0.0
     dtype = np.dtype(dtype) if dtype is not None else get_dtype()
     n_cells = len(pressure)
     solubility = np.zeros(n_cells, dtype=dtype)
@@ -2052,6 +2076,10 @@ def initialize_water_gas_state(
         # Saturated `Rsw` rises with pressure, so the bubble point is found by bisection between
         # a pressure low enough to hold less than `rsw` and the cell's own pressure.
         saturated = np.broadcast_to(saturated, p.shape)
+        excess = rsw - saturated * (1.0 + supersaturation_tolerance)
+        if np.any(excess > 0.0):
+            supersaturated_cells += int(np.count_nonzero(excess > 0.0))
+            largest_excess = max(largest_excess, float(np.max(rsw - saturated)))
         search_dtype = np.result_type(p.dtype, dtype)
         low = np.asarray(p * 1e-3, dtype=search_dtype)
         high = np.array(p, dtype=search_dtype, copy=True)
@@ -2069,6 +2097,16 @@ def initialize_water_gas_state(
         region_bubble_point = 0.5 * (low + high)
         # At or above the saturated value the water is saturated, so its bubble point is `p`.
         bubble_point[mask] = np.where(rsw >= saturated, p, region_bubble_point)  # type: ignore
+
+    if supersaturated_cells:
+        warnings.warn(
+            f"{supersaturated_cells} cell(s) have more dissolved gas in water than the water can "
+            f"hold at their pressure and temperature; the largest excess is {largest_excess:.4g}. "
+            "The state does not lie on the fluid's saturation curve, so supply "
+            "`gas_solubility_in_water` consistently with the pressure, or leave it out.",
+            UserWarning,
+            stacklevel=3,
+        )
     return typing.cast(CellArray, solubility), typing.cast(CellArray, bubble_point)
 
 
@@ -2103,6 +2141,47 @@ def check_absent_oil_field(*, field: str, values: CellArray | None) -> None:
             f"`{field}` describes oil, but the model has no oil phase. It must be zero in every "
             f"cell, but it reaches {largest:.6g}."
         )
+
+
+def warn_on_unused_dissolution_data(
+    *,
+    phases: Phases,
+    solution_gor: CellArray,
+    vaporized_oil_gas_ratio: CellArray,
+    gas_solubility_in_water: CellArray,
+) -> None:
+    """
+    Warns when a state holds dissolved or vaporized components that the model does not allow.
+
+    A model that does not let gas dissolve in oil has no use for a nonzero `solution_gor`, and
+    likewise for vaporized oil and gas dissolved in water. The values are kept as given.
+
+    :param phases: The phases of the model and which components move between them.
+    :param solution_gor: Gas dissolved in oil of every cell.
+    :param vaporized_oil_gas_ratio: Oil vaporized in gas of every cell.
+    :param gas_solubility_in_water: Gas dissolved in water of every cell.
+    :warns UserWarning: For every array that is nonzero in a model that does not allow it.
+    """
+    checks = (
+        ("solution_gor", solution_gor, phases.oil and not phases.dissolved_gas_in_oil),
+        (
+            "vaporized_oil_gas_ratio",
+            vaporized_oil_gas_ratio,
+            phases.oil and not phases.vaporized_oil,
+        ),
+        (
+            "gas_solubility_in_water",
+            gas_solubility_in_water,
+            not phases.dissolved_gas_in_water,
+        ),
+    )
+    for field, values, not_allowed in checks:
+        if not_allowed and np.any(values):
+            warnings.warn(
+                f"`{field}` is nonzero, but the model does not allow it.",
+                UserWarning,
+                stacklevel=3,
+            )
 
 
 def warn_on_inconsistent_phase_state(
@@ -2697,15 +2776,33 @@ def initialize_reservoir_state(
                 f"`water_salinity` has shape {water_salinity.shape}; expected ({n_cells},)."  # type: ignore[attr-defined]
             )
 
-    gas_solubility_in_water_array, water_bubble_point_pressure_array = initialize_water_gas_state(
-        pvt=pvt,
-        pvt_region_index=pvt_region_index,
-        pressure=pressure_array,
-        temperature=temperature_array,
-        gas_solubility_in_water=typing.cast("CellArray | None", solubility_in_water_input),
-        salinity=water_salinity,
-        dtype=dtype,
+    # Water that no gas has reached holds none, which is how a CO2 storage model starts, and a
+    # model that does not let gas dissolve in water has no dissolved gas to start from.
+    starts_without_dissolved_gas = phases is not None and (
+        phases.co2_storage or not phases.dissolved_gas_in_water
     )
+    if solubility_in_water_input is None and starts_without_dissolved_gas:
+        gas_solubility_in_water_array = typing.cast(CellArray, np.zeros(n_cells, dtype=dtype))
+        water_bubble_point_pressure_array = typing.cast(CellArray, np.zeros(n_cells, dtype=dtype))
+    else:
+        gas_solubility_in_water_array, water_bubble_point_pressure_array = (
+            initialize_water_gas_state(
+                pvt=pvt,
+                pvt_region_index=pvt_region_index,
+                pressure=pressure_array,
+                temperature=temperature_array,
+                gas_solubility_in_water=typing.cast("CellArray | None", solubility_in_water_input),
+                salinity=water_salinity,
+                dtype=dtype,
+            )
+        )
+    if phases is not None:
+        warn_on_unused_dissolution_data(
+            phases=phases,
+            solution_gor=solution_gor_array,
+            vaporized_oil_gas_ratio=vaporized_oil_ratio_array,
+            gas_solubility_in_water=gas_solubility_in_water_array,
+        )
 
     masses = compute_masses(
         pressure=pressure_array,

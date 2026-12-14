@@ -1166,6 +1166,15 @@ DEFAULT_CONSTANTS: dict[str, typing.Any | Constant | ConstantFactory] = {
         ),
         unit="fraction",
     ),
+    "MAX_PLAUSIBLE_GAS_DENSITY": Constant(
+        value=75.0,
+        description=(
+            "Gas density above which a gas density table is reported as possibly given in the "
+            "wrong unit system. It is the density dense CO2 reaches at storage pressures, which "
+            "is the densest gas a reservoir holds."
+        ),
+        unit="lbm/ft³",
+    ),
     "HYSTERESIS_CAPILLARY_PRESSURE_CURVATURE": Constant(
         value=0.1,
         description=(

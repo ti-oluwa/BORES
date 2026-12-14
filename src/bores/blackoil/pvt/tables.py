@@ -628,9 +628,8 @@ def check_physical_consistency(data: PVTData) -> None:
     ):
         raise ValidationError("Gas z-factor must be positive everywhere.")
 
-    max_gas_density_field_unit = 50  # 50 lbm/ft³
     factors = get_conversion_factors(UnitSystem.FIELD, data.unit_system)
-    max_gas_density = max_gas_density_field_unit * factors["density"]
+    max_gas_density = c.MAX_PLAUSIBLE_GAS_DENSITY * factors["density"]
     if (
         phase == FluidPhase.GAS
         and data.density_table is not None

@@ -793,7 +793,7 @@ def load_case(
         needs_pvt=pvt is None,
         needs_equilibrium=initial_state is None
         and equilibrium is None
-        and initial_state_needs_equilibration(deck_file),
+        and initial_state_needs_equilibration(deck_file, phases=phases),
         needs_wells=wells is None,
     )
     warn_deck_dimensions(deck_file)

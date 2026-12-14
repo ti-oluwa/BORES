@@ -156,6 +156,16 @@ class TestPhasesDrivePvt:
         co2 = read_deck_phases(deck("GAS\nWATER\nCO2STORE\n"))
         assert pvt_requirements(co2) == {"all_of": (), "any_of": ()}
 
+    def test_vaporized_water_is_read_but_reported_as_not_modelled(self):
+        with pytest.warns(UserWarning, match="VAPWAT.*not modelled"):
+            phases = read_deck_phases(deck("GAS\nWATER\nVAPWAT\n"))
+        assert phases.vaporized_water
+
+    def test_a_deck_without_vaporized_water_does_not_warn(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            read_deck_phases(deck("GAS\nWATER\nDISGASW\n"))
+
     def test_a_gas_water_deck_loads_with_no_oil_table(self):
         pvt = PVT.from_deck(deck(GAS_WATER_DECK), temperature=150.0)
         region = pvt.regions[1]

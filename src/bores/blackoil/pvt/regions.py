@@ -1589,21 +1589,17 @@ def load_co2_storage_pvt_regions(
             interpolation_method=interpolation_method,
             dtype=dtype,
         )
-        # Dense CO2 is real: the gas density check exists to catch tables in the wrong units, and
-        # supercritical CO2 at storage pressures is denser than any natural gas.
-        with warnings.catch_warnings():
-            warnings.filterwarnings("ignore", message="Gas density table contains values")
-            static, tables = build_co2_storage_tables(
-                pressures=pressures,
-                temperatures=typing.cast("FloatArray[OneDimension]", temperatures),
-                salinities=salinity_axis,
-                reference_salinity=reference_salinity,
-                dissolved_gas=phases.dissolved_gas_in_water,
-                interpolation_method=interpolation_method,
-                validate=validate,
-                warn_on_extrapolation=warn_on_extrapolation,
-                dtype=dtype,
-            )
+        static, tables = build_co2_storage_tables(
+            pressures=pressures,
+            temperatures=typing.cast("FloatArray[OneDimension]", temperatures),
+            salinities=salinity_axis,
+            reference_salinity=reference_salinity,
+            dissolved_gas=phases.dissolved_gas_in_water,
+            interpolation_method=interpolation_method,
+            validate=validate,
+            warn_on_extrapolation=warn_on_extrapolation,
+            dtype=dtype,
+        )
         regions[pvtnum_index] = PVTRegion(
             static=static, tables=tables, unit_system=UnitSystem.FIELD
         ).convert(unit_system)

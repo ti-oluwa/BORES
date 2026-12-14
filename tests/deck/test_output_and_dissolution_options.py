@@ -15,6 +15,7 @@ from bores.simulation.options import (
     load_dissolution_limits,
     load_output_options,
 )
+from bores.types import Phases
 
 HEAD = "FIELD\nSPECGRID\n 2 2 1 1 F /\n"
 
@@ -138,3 +139,23 @@ class TestEquilibrationOnlyWhenNeeded:
             deck("PRESSURE\n 4*3000 /\nRV\n 4*0 /\n" + saturations)
         )
         assert initial_state_needs_equilibration(deck())
+
+    def test_a_model_without_oil_needs_only_pressure_and_both_saturations(self):
+        without_oil = Phases(
+            oil=False,
+            water=True,
+            gas=True,
+            dissolved_gas_in_oil=False,
+            vaporized_oil=False,
+            dissolved_gas_in_water=False,
+            vaporized_water=False,
+            co2_storage=False,
+        )
+        saturations = "SWAT\n 4*0.2 /\nSGAS\n 4*0.8 /\n"
+        assert not initial_state_needs_equilibration(
+            deck("PRESSURE\n 4*3000 /\n" + saturations), phases=without_oil
+        )
+        assert initial_state_needs_equilibration(
+            deck("PRESSURE\n 4*3000 /\nSWAT\n 4*0.2 /\n"), phases=without_oil
+        )
+        assert initial_state_needs_equilibration(deck(saturations), phases=without_oil)
