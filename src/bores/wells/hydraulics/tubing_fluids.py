@@ -49,6 +49,7 @@ __all__ = [
     "TubingState",
     "TwoPhaseFlow",
     "build_tubing_fluid_table",
+    "build_tubing_fluid_table_without_oil",
     "compute_connection_surface_rates",
     "compute_no_slip_mixture",
     "compute_two_phase_flow",
@@ -671,6 +672,101 @@ def get_pressure_axis(
     )
 
 
+def build_tubing_fluid_table_without_oil(
+    *,
+    gas_table: "PVTTable",
+    water_table: "PVTTable",
+    pressures: NumberArray[OneDimension],
+    temperature: Number,
+    gas_liquid_surface_tension: Number,
+    segment_count: Integer | None,
+    salinity: Number | None,
+    target: UnitSystem,
+    dtype: np.dtype,
+) -> TubingFluidTable:
+    """
+    Builds the fluid table of a well's tubing in a model with gas and water and no oil.
+
+    No oil flows, so every oil column holds a harmless stand-in that no flow ever weighs: a
+    formation volume factor of one, a viscosity of one, zero density and zero dissolved gas, with
+    no change above the bubble point. The gas density is taken at the stock-tank condition of the
+    gas table.
+
+    :param gas_table: The gas PVT table.
+    :param water_table: The water PVT table.
+    :param pressures: The pressures of the table.
+    :param min_pressure: The lowest pressure of the table.
+    :param max_pressure: The highest pressure of the table.
+    :param temperature: Temperature of the fluids in the tubing.
+    :param gas_liquid_surface_tension: Gas-liquid surface tension, in dyne/cm.
+    :param segment_count: Number of equal segments to march up the tubing in, or `None` for
+        `c.TUBING_SEGMENT_COUNT`.
+    :param salinity: Salinity of the water, in ppm, or `None` for the default of the water table.
+    :param target: The unit system of the tables and of the result.
+    :param dtype: Data type of the columns.
+    :returns: The table.
+    :raises ValidationError: If a table lacks a property or the gas table has no stock-tank
+        density, or a column is not finite.
+    """
+    gas_surface_density = gas_table.stock_tank_gas_density
+    if gas_surface_density is None:
+        raise ValidationError(
+            "The gas PVT table needs a stock-tank density to build tubing fluids."
+        )
+
+    def read_table(table: "PVTTable", name: str) -> NumberArray[AnyDimension]:
+        keywords = {"salinity": salinity} if table is water_table and salinity is not None else {}
+        result = getattr(table, name)(pressures, temperature, **keywords)
+        if result is None:
+            raise ValidationError(f"The PVT table of {table.phase.value} has no {name}.")
+        return np.asarray(result, dtype=np.float64)
+
+    vaporized_ratios = gas_table.vaporized_oil_gas_ratio(pressures, temperature)
+    columns = {
+        "water_formation_volume_factors": read_table(water_table, "formation_volume_factor"),
+        "gas_formation_volume_factors": read_table(gas_table, "formation_volume_factor"),
+        "water_densities": read_table(water_table, "density"),
+        "gas_densities": read_table(gas_table, "density"),
+        "water_viscosities": read_table(water_table, "viscosity"),
+        "gas_viscosities": read_table(gas_table, "viscosity"),
+        "vaporized_oil_gas_ratios": (
+            np.zeros_like(pressures)
+            if vaporized_ratios is None
+            else np.maximum(np.asarray(vaporized_ratios, dtype=np.float64), 0.0)
+        ),
+    }
+    for name, column in columns.items():
+        if not np.all(np.isfinite(column)):
+            raise ValidationError(f"The tubing fluid column {name!r} has non-finite values.")
+
+    stand_ins = {
+        "oil_formation_volume_factors": np.ones_like(pressures),
+        "solution_gas_oil_ratios": np.zeros_like(pressures),
+        "oil_densities": np.zeros_like(pressures),
+        "oil_viscosities": np.ones_like(pressures),
+        "oil_density_compressibilities": np.zeros_like(pressures),
+        "oil_formation_volume_factor_compressibilities": np.zeros_like(pressures),
+        "oil_viscosity_pressure_coefficients": np.zeros_like(pressures),
+    }
+    return TubingFluidTable(
+        pressures=typing.cast("NumberArray[OneDimension]", pressures.astype(dtype)),
+        gas_liquid_surface_tensions=typing.cast(
+            "NumberArray[OneDimension]",
+            np.full(len(pressures), gas_liquid_surface_tension).astype(dtype),
+        ),
+        stb_to_volume_factor=get_stb_to_volume_factor(target),
+        oil_surface_density=0.0,
+        gas_surface_density=gas_surface_density,
+        highest_bubble_point_pressure=0.0,
+        segment_count=segment_count if segment_count is not None else int(c.TUBING_SEGMENT_COUNT),
+        unit_system_tag=UNIT_SYSTEM_TAGS[target],
+        **{
+            name: typing.cast("NumberArray[OneDimension]", column.astype(dtype))
+            for name, column in {**columns, **stand_ins}.items()
+        },
+    )
+
+
 def build_tubing_fluid_table(
     *,
     pvt_tables: "PVTTables",
@@ -690,8 +786,8 @@ def build_tubing_fluid_table(
     a whole run. The whole tubing is taken to be at `temperature`. Gas that carries oil as vapor is
     handled through the vaporized oil-gas ratio of the PVT tables.
 
-    :param pvt_tables: PVT tables of the region around the well's reference depth, with oil,
-        gas and water.
+    :param pvt_tables: PVT tables of the region around the well's reference depth, with gas and
+        water, and oil unless the model has none.
     :param temperature: Temperature of the fluids in the tubing, in the unit system of the table.
     :param gas_liquid_surface_tension: Gas-liquid surface tension, in dyne/cm in every unit
         system.
@@ -705,21 +801,23 @@ def build_tubing_fluid_table(
     :param unit_system: Unit system to build the table in. That of `pvt_tables` if not given.
     :param dtype: Data type of the columns. `bores.precision.get_dtype()` if not given.
     :returns: The table.
-    :raises ValidationError: If the PVT tables lack a phase, or the pressure range is empty.
+    :raises ValidationError: If the PVT tables lack the gas or water table, or the pressure
+        range is empty.
     """
     target = unit_system if unit_system is not None else pvt_tables.unit_system
     tables = pvt_tables.convert(target) if target != pvt_tables.unit_system else pvt_tables
     oil_table, gas_table, water_table = tables.oil, tables.gas, tables.water
-    if oil_table is None or gas_table is None or water_table is None:
-        raise ValidationError(
-            "`pvt_tables` needs oil, gas and water tables to build tubing fluids."
-        )
+    if gas_table is None or water_table is None:
+        raise ValidationError("`pvt_tables` needs gas and water tables to build tubing fluids.")
 
     dataset = tables.dataset
-    assert dataset.oil is not None and dataset.gas is not None
+    assert dataset.gas is not None and dataset.water is not None
     if pressure_range is None:
-        min_pressure = max(dataset.oil.pressures.min(), dataset.gas.pressures.min())
-        max_pressure = min(dataset.oil.pressures.max(), dataset.gas.pressures.max())
+        covered = [dataset.gas.pressures, dataset.water.pressures]
+        if dataset.oil is not None:
+            covered.append(dataset.oil.pressures)
+        min_pressure = max(pressure_axis.min() for pressure_axis in covered)
+        max_pressure = min(pressure_axis.max() for pressure_axis in covered)
     else:
         min_pressure, max_pressure = pressure_range[0], pressure_range[1]
 
@@ -737,6 +835,19 @@ def build_tubing_fluid_table(
         point_count=point_count,
         dtype=np.float64,
     )
+
+    if oil_table is None or dataset.oil is None:
+        return build_tubing_fluid_table_without_oil(
+            gas_table=gas_table,
+            water_table=water_table,
+            pressures=pressures,
+            temperature=temperature,
+            gas_liquid_surface_tension=gas_liquid_surface_tension,
+            segment_count=segment_count,
+            salinity=salinity,
+            target=target,
+            dtype=resolved_dtype,
+        )
 
     bubble_points = np.asarray(dataset.oil.bubble_point_pressures, dtype=np.float64)
     highest_bubble_point = bubble_points.max()
