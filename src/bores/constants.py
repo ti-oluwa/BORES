@@ -1031,6 +1031,15 @@ DEFAULT_CONSTANTS: dict[str, typing.Any | Constant | ConstantFactory] = {
         ),
         unit="dimensionless",
     ),
+    "WELLBORE_FLOW_PATTERN_TRANSITION_BAND": Constant(
+        value=0.0,
+        description=(
+            "Half-width of the smooth blend around a flow-pattern boundary in a wellbore correlation, as a "
+            "fraction of the boundary. Zero keeps each correlation's published abrupt switch, where the "
+            "pressure drop jumps."
+        ),
+        unit="dimensionless",
+    ),
     "WELLBORE_MAXIMUM_RELATIVE_ROUGHNESS": Constant(
         value=0.05,
         description=(

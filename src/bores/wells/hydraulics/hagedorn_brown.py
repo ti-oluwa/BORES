@@ -37,6 +37,7 @@ from bores.wells.hydraulics.base import (
     plan_connection_walk,
     require_static_column_density,
     require_two_phase_surface_properties,
+    smooth_step,
     split_liquid_gas,
     validate_tubing_fluid_options,
 )
@@ -49,9 +50,11 @@ from bores.wells.hydraulics.tubing_fluids import (
 
 __all__ = [
     "HagedornBrownWellbore",
+    "compute_bubble_flow_weight",
     "compute_griffith_holdup",
     "compute_hagedorn_brown_holdup",
     "compute_perforation_pressures",
+    "compute_regime_segment_drop",
     "compute_segment_drop",
     "compute_tubing_head_pressure",
     "compute_tubing_head_pressure_from_table",
@@ -84,6 +87,13 @@ class HagedornBrownWellbore(typing.NamedTuple):
     """
     Bubble rise velocity used by the Griffith correlation, for the
     bubble-flow regime. In this model's unit system.
+    """
+
+    flow_pattern_transition_band: Number
+    """
+    Half-width of the smooth blend between the bubble-flow and the Hagedorn and Brown results, as
+    a fraction of the bubble-flow boundary's gas fraction. `0.0` keeps the published abrupt
+    switch, where the pressure drop jumps.
     """
 
     laminar_reynolds_limit: Number
@@ -188,6 +198,7 @@ def hagedorn_brown_wellbore(
     unit_system: UnitSystem = UnitSystem.FIELD,
     gravitational_acceleration: Number | None = None,
     griffith_slip_velocity: Number | None = None,
+    flow_pattern_transition_band: Number | None = None,
     laminar_reynolds_limit: Number | None = None,
     turbulent_reynolds_limit: Number | None = None,
     friction_max_iterations: int | None = None,
@@ -212,6 +223,10 @@ def hagedorn_brown_wellbore(
         from `unit_system`'s standard gravity if not given.
     :param griffith_slip_velocity: Bubble rise velocity for the Griffith
         bubble-flow correction. Resolved from a standard value if not given.
+    :param flow_pattern_transition_band: Half-width of the smooth blend between the bubble-flow
+        result and the Hagedorn and Brown result, as a fraction of the bubble-flow boundary's gas
+        fraction. The published method switches abruptly there, so the pressure drop jumps. `0.0`
+        keeps that. `c.WELLBORE_FLOW_PATTERN_TRANSITION_BAND` if not given.
     :param laminar_reynolds_limit: Reynolds number below which flow is
         treated as laminar. `c.WELLBORE_LAMINAR_REYNOLDS_LIMIT` if not given.
     :param turbulent_reynolds_limit: Reynolds number above which flow is
@@ -257,6 +272,11 @@ def hagedorn_brown_wellbore(
         friction_method=1 if friction_method == "colebrook" else 0,
         gravitational_acceleration=typing.cast(Number, gravitational_acceleration),
         griffith_slip_velocity=typing.cast(Number, griffith_slip_velocity),
+        flow_pattern_transition_band=(
+            flow_pattern_transition_band
+            if flow_pattern_transition_band is not None
+            else c.WELLBORE_FLOW_PATTERN_TRANSITION_BAND
+        ),
         laminar_reynolds_limit=(
             laminar_reynolds_limit
             if laminar_reynolds_limit is not None
@@ -478,6 +498,50 @@ def is_griffith_bubble_flow(
 
 
 @numba.njit(cache=True)
+def compute_bubble_flow_weight(
+    superficial_liquid_velocity: Number,
+    superficial_gas_velocity: Number,
+    tubing_inner_diameter: Number,
+    field_length_factor: Number,
+    flow_pattern_transition_band: Number,
+) -> Number:
+    """
+    Computes how much of the bubble-flow result a segment's pressure drop takes, the rest coming
+    from the Hagedorn and Brown result.
+
+    With no transition band the weight is one in bubble flow and zero outside it, the published
+    abrupt switch. With a band, the weight eases smoothly from one to zero across it, centred on
+    the bubble-flow boundary.
+
+    :param superficial_liquid_velocity: Superficial liquid velocity.
+    :param superficial_gas_velocity: Superficial gas velocity.
+    :param tubing_inner_diameter: Tubing inner diameter.
+    :param field_length_factor: Multiplies a length in this model's unit system to get feet.
+    :param flow_pattern_transition_band: Half-width of the blend, as a fraction of the boundary's
+        gas fraction. `0.0` for the abrupt switch.
+    :returns: A weight between zero and one for the bubble-flow result.
+    """
+    if flow_pattern_transition_band <= 0.0:
+        in_bubble_flow = is_griffith_bubble_flow(
+            superficial_liquid_velocity=superficial_liquid_velocity,
+            superficial_gas_velocity=superficial_gas_velocity,
+            tubing_inner_diameter=tubing_inner_diameter,
+            field_length_factor=field_length_factor,
+        )
+        return 1.0 if in_bubble_flow else 0.0
+    gas_velocity_fps = superficial_gas_velocity * field_length_factor
+    mixture_velocity_fps = (superficial_liquid_velocity + superficial_gas_velocity) * (
+        field_length_factor
+    )
+    diameter_ft = tubing_inner_diameter * field_length_factor
+    boundary = max(1.071 - 0.2218 * mixture_velocity_fps**2 / diameter_ft, 0.13)
+    distance = (boundary - gas_velocity_fps / mixture_velocity_fps) / (
+        flow_pattern_transition_band * boundary
+    )
+    return smooth_step(0.5 * (distance + 1.0))
+
+
+@numba.njit(cache=True)
 def compute_griffith_holdup(
     superficial_liquid_velocity: Number,
     superficial_gas_velocity: Number,
@@ -504,7 +568,7 @@ def compute_griffith_holdup(
 
 
 @numba.njit(cache=True)
-def compute_segment_drop(
+def compute_regime_segment_drop(
     model: HagedornBrownWellbore,
     length: Number,
     inclination_from_vertical: Number,
@@ -517,9 +581,11 @@ def compute_segment_drop(
     liquid_surface_tension: Number,
     pressure: Number,
     is_injector: Boolean,
+    bubble_flow: Boolean,
 ) -> PressureDrop:
     """
-    Computes the pressure drop across one tubing segment.
+    Computes the pressure drop across one tubing segment in either the bubble-flow regime or
+    the Hagedorn and Brown regime, as `bubble_flow` says.
 
     Follows the original Hagedorn & Brown (1965) pressure gradient
     equation exactly: the same in-situ (slip) mixture density is used for
@@ -553,12 +619,6 @@ def compute_segment_drop(
     """
     mixture_velocity = superficial_liquid_velocity + superficial_gas_velocity
 
-    bubble_flow = is_griffith_bubble_flow(
-        superficial_liquid_velocity=superficial_liquid_velocity,
-        superficial_gas_velocity=superficial_gas_velocity,
-        tubing_inner_diameter=model.tubing_inner_diameter,
-        field_length_factor=model.field_length_factor,
-    )
     if superficial_liquid_velocity <= 0.0:
         in_situ_holdup = 0.0
     elif bubble_flow:
@@ -660,6 +720,105 @@ def compute_segment_drop(
         hydrostatic=hydrostatic_drop,
         friction=friction_drop,
         acceleration=0.0,
+    )
+
+
+@numba.njit(cache=True)
+def compute_segment_drop(
+    model: HagedornBrownWellbore,
+    length: Number,
+    inclination_from_vertical: Number,
+    superficial_liquid_velocity: Number,
+    superficial_gas_velocity: Number,
+    liquid_density: Number,
+    gas_density: Number,
+    liquid_viscosity: Number,
+    gas_viscosity: Number,
+    liquid_surface_tension: Number,
+    pressure: Number,
+    is_injector: Boolean,
+) -> PressureDrop:
+    """
+    Computes the pressure drop across one tubing segment.
+
+    In the bubble-flow regime the pressure drop follows Griffith's correlation, and outside it
+    the original Hagedorn and Brown one. Where the model has a flow pattern transition band, a
+    segment near the boundary takes a smooth blend of the two instead of switching abruptly.
+
+    :param model: Wellbore configuration.
+    :param length: Length of the segment.
+    :param inclination_from_vertical: Angle of the segment from vertical, in radians.
+    :param superficial_liquid_velocity: Superficial liquid velocity.
+    :param superficial_gas_velocity: Superficial gas velocity.
+    :param liquid_density: Liquid density.
+    :param gas_density: Gas density.
+    :param liquid_viscosity: Liquid viscosity.
+    :param gas_viscosity: Gas viscosity.
+    :param liquid_surface_tension: Gas-liquid surface tension.
+    :param pressure: Pressure in the segment.
+    :param is_injector: Whether the well injects.
+    :returns: Pressure drop for this segment.
+    :raises OverflowError: If the holdup-weighted viscosity overflows.
+    """
+    weight = compute_bubble_flow_weight(
+        superficial_liquid_velocity=superficial_liquid_velocity,
+        superficial_gas_velocity=superficial_gas_velocity,
+        tubing_inner_diameter=model.tubing_inner_diameter,
+        field_length_factor=model.field_length_factor,
+        flow_pattern_transition_band=model.flow_pattern_transition_band,
+    )
+    if weight >= 1.0:
+        return compute_regime_segment_drop(
+            model=model,
+            length=length,
+            inclination_from_vertical=inclination_from_vertical,
+            superficial_liquid_velocity=superficial_liquid_velocity,
+            superficial_gas_velocity=superficial_gas_velocity,
+            liquid_density=liquid_density,
+            gas_density=gas_density,
+            liquid_viscosity=liquid_viscosity,
+            gas_viscosity=gas_viscosity,
+            liquid_surface_tension=liquid_surface_tension,
+            pressure=pressure,
+            is_injector=is_injector,
+            bubble_flow=True,
+        )
+    outside = compute_regime_segment_drop(
+        model=model,
+        length=length,
+        inclination_from_vertical=inclination_from_vertical,
+        superficial_liquid_velocity=superficial_liquid_velocity,
+        superficial_gas_velocity=superficial_gas_velocity,
+        liquid_density=liquid_density,
+        gas_density=gas_density,
+        liquid_viscosity=liquid_viscosity,
+        gas_viscosity=gas_viscosity,
+        liquid_surface_tension=liquid_surface_tension,
+        pressure=pressure,
+        is_injector=is_injector,
+        bubble_flow=False,
+    )
+    if weight <= 0.0:
+        return outside
+    bubble = compute_regime_segment_drop(
+        model=model,
+        length=length,
+        inclination_from_vertical=inclination_from_vertical,
+        superficial_liquid_velocity=superficial_liquid_velocity,
+        superficial_gas_velocity=superficial_gas_velocity,
+        liquid_density=liquid_density,
+        gas_density=gas_density,
+        liquid_viscosity=liquid_viscosity,
+        gas_viscosity=gas_viscosity,
+        liquid_surface_tension=liquid_surface_tension,
+        pressure=pressure,
+        is_injector=is_injector,
+        bubble_flow=True,
+    )
+    return PressureDrop(
+        hydrostatic=weight * bubble.hydrostatic + (1.0 - weight) * outside.hydrostatic,
+        friction=weight * bubble.friction + (1.0 - weight) * outside.friction,
+        acceleration=weight * bubble.acceleration + (1.0 - weight) * outside.acceleration,
     )
 
 

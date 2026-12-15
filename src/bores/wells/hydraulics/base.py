@@ -57,6 +57,7 @@ __all__ = [
     "plan_connection_walk",
     "require_static_column_density",
     "require_two_phase_surface_properties",
+    "smooth_step",
     "split_liquid_gas",
 ]
 
@@ -368,6 +369,20 @@ def require_static_column_density(density: Number) -> Number:
             "fluid column."
         )
     return density
+
+
+@numba.njit(cache=True)
+def smooth_step(fraction: Number) -> Number:
+    """
+    Eases from zero to one as `fraction` goes from zero to one, with no slope at either end, so a
+    blend that uses it joins the values on each side of it without a corner.
+
+    :param fraction: Position across the blend. Values outside zero to one are treated as the
+        nearest end.
+    :returns: The weight of the second of the two values being blended.
+    """
+    clamped = min(max(fraction, 0.0), 1.0)
+    return clamped * clamped * (3.0 - 2.0 * clamped)
 
 
 @numba.njit(cache=True)

@@ -37,6 +37,7 @@ from bores.wells.hydraulics.base import (
     plan_connection_walk,
     require_static_column_density,
     require_two_phase_surface_properties,
+    smooth_step,
     split_liquid_gas,
     validate_tubing_fluid_options,
 )
@@ -51,6 +52,7 @@ __all__ = [
     "BeggsAndBrillWellbore",
     "beggs_and_brill_wellbore",
     "compute_beggs_brill_holdup",
+    "compute_holdup_in_pattern",
     "compute_horizontal_holdup",
     "compute_perforation_pressures",
     "compute_segment_drop",
@@ -87,6 +89,13 @@ class BeggsAndBrillWellbore(typing.NamedTuple):
 
     turbulent_reynolds_limit: Number
     """Reynolds number above which flow is treated as fully turbulent."""
+
+    flow_pattern_transition_band: Number
+    """
+    Half-width of the smooth blend around the intermittent-to-distributed boundary, as a fraction
+    of that boundary's Froude number. `0.0` keeps the published abrupt switch, where the holdup,
+    and so the pressure drop, jumps.
+    """
 
     friction_max_iterations: int
     """Maximum iterations for the Colebrook friction-factor calculation."""
@@ -173,6 +182,7 @@ def beggs_and_brill_wellbore(
     gravitational_acceleration: Number | None = None,
     laminar_reynolds_limit: Number | None = None,
     turbulent_reynolds_limit: Number | None = None,
+    flow_pattern_transition_band: Number | None = None,
     friction_max_iterations: int | None = None,
     friction_tolerance: Number | None = None,
     tubing_fluid_table: TubingFluidTable | None = None,
@@ -193,6 +203,10 @@ def beggs_and_brill_wellbore(
     :param turbulent_reynolds_limit: Reynolds number above which flow is
         treated as fully turbulent. `c.WELLBORE_TURBULENT_REYNOLDS_LIMIT`
         if not given.
+    :param flow_pattern_transition_band: Half-width of the smooth blend around the
+        intermittent-to-distributed boundary, as a fraction of its Froude number. The published
+        correlation switches abruptly there, so the pressure drop jumps. `0.0` keeps that.
+        `c.WELLBORE_FLOW_PATTERN_TRANSITION_BAND` if not given.
     :param friction_max_iterations: Maximum Colebrook iterations.
         `c.COLEBROOK_MAX_ITERATIONS` if not given.
     :param friction_tolerance: Colebrook convergence tolerance.
@@ -236,6 +250,11 @@ def beggs_and_brill_wellbore(
             turbulent_reynolds_limit
             if turbulent_reynolds_limit is not None
             else c.WELLBORE_TURBULENT_REYNOLDS_LIMIT
+        ),
+        flow_pattern_transition_band=(
+            flow_pattern_transition_band
+            if flow_pattern_transition_band is not None
+            else c.WELLBORE_FLOW_PATTERN_TRANSITION_BAND
         ),
         friction_max_iterations=(
             friction_max_iterations
@@ -328,39 +347,28 @@ def compute_horizontal_holdup(
 
 
 @numba.njit(cache=True)
-def compute_beggs_brill_holdup(
-    superficial_liquid_velocity: Number,
-    superficial_gas_velocity: Number,
-    liquid_density: Number,
-    liquid_surface_tension: Number,
-    tubing_inner_diameter: Number,
+def compute_holdup_in_pattern(
+    pattern: int,
+    no_slip_holdup: Number,
+    froude_number: Number,
+    liquid_velocity_number: Number,
     inclination_from_vertical: Number,
     is_injector: Boolean,
-    gravitational_acceleration: Number,
 ) -> Number:
     """
-    Computes in-situ liquid holdup per Beggs & Brill (1973), including the
-    inclination correction. A well in the transition flow pattern uses the
+    Computes the in-situ liquid holdup the Beggs and Brill correlation gives for one flow pattern,
+    including the inclination correction. A well in the transition flow pattern uses the
     intermittent pattern's inclination-correction coefficients.
 
-    :param superficial_liquid_velocity: Liquid rate divided by cross-sectional area.
-    :param superficial_gas_velocity: Gas rate divided by cross-sectional area.
-    :param liquid_density: Combined oil-and-water density.
-    :param liquid_surface_tension: Gas-liquid surface tension.
-    :param tubing_inner_diameter: Tubing inner diameter.
-    :param inclination_from_vertical: Segment inclination, in radians. `0` is vertical.
-    :param is_injector: Whether this well is an injector.
-    :param gravitational_acceleration: Acceleration due to gravity, already unit-resolved.
+    :param pattern: `0` for segregated, `1` for transition, `2` for intermittent, `3` for
+        distributed.
+    :param no_slip_holdup: Liquid fraction of the mixture if both phases moved at one speed.
+    :param froude_number: Froude number of the mixture.
+    :param liquid_velocity_number: Dimensionless liquid velocity number.
+    :param inclination_from_vertical: Angle of the segment from vertical, in radians.
+    :param is_injector: Whether the well injects. An injector uses the downhill coefficients.
     :returns: In-situ liquid holdup.
     """
-    mixture_velocity = superficial_liquid_velocity + superficial_gas_velocity
-    no_slip_holdup = superficial_liquid_velocity / mixture_velocity
-    froude_number = mixture_velocity**2 / (gravitational_acceleration * tubing_inner_diameter)
-    liquid_velocity_number = (
-        1.938 * superficial_liquid_velocity * (liquid_density / liquid_surface_tension) ** 0.25
-    )
-
-    pattern = get_flow_pattern(no_slip_holdup=no_slip_holdup, froude_number=froude_number)
     holdup_at_horizontal = compute_horizontal_holdup(
         pattern=pattern,
         no_slip_holdup=no_slip_holdup,
@@ -401,6 +409,88 @@ def compute_beggs_brill_holdup(
     )
     in_situ_holdup = holdup_at_horizontal * psi
     return min(max(in_situ_holdup, no_slip_holdup), 1.0)
+
+
+@numba.njit(cache=True)
+def compute_beggs_brill_holdup(
+    superficial_liquid_velocity: Number,
+    superficial_gas_velocity: Number,
+    liquid_density: Number,
+    liquid_surface_tension: Number,
+    tubing_inner_diameter: Number,
+    inclination_from_vertical: Number,
+    is_injector: Boolean,
+    gravitational_acceleration: Number,
+    flow_pattern_transition_band: Number,
+) -> Number:
+    """
+    Computes in-situ liquid holdup per Beggs & Brill (1973), including the inclination
+    correction.
+
+    The published correlation switches abruptly from the intermittent (or segregated) holdup to
+    the distributed holdup where the Froude number reaches the distributed boundary, so the
+    holdup jumps there. With a `flow_pattern_transition_band` above zero, the holdup is instead
+    blended smoothly between the two across that band of Froude numbers, centred on the boundary.
+
+    :param superficial_liquid_velocity: Superficial liquid velocity.
+    :param superficial_gas_velocity: Superficial gas velocity.
+    :param liquid_density: Liquid density.
+    :param liquid_surface_tension: Gas-liquid surface tension.
+    :param tubing_inner_diameter: Tubing inner diameter.
+    :param inclination_from_vertical: Angle of the segment from vertical, in radians.
+    :param is_injector: Whether the well injects.
+    :param gravitational_acceleration: Gravitational acceleration, in the model's units.
+    :param flow_pattern_transition_band: Half-width of the blend around the distributed boundary,
+        as a fraction of the boundary's Froude number. `0.0` keeps the published abrupt switch.
+    :returns: In-situ liquid holdup.
+    """
+    mixture_velocity = superficial_liquid_velocity + superficial_gas_velocity
+    no_slip_holdup = superficial_liquid_velocity / mixture_velocity
+    froude_number = mixture_velocity**2 / (gravitational_acceleration * tubing_inner_diameter)
+    liquid_velocity_number = (
+        1.938 * superficial_liquid_velocity * (liquid_density / liquid_surface_tension) ** 0.25
+    )
+
+    pattern = get_flow_pattern(no_slip_holdup=no_slip_holdup, froude_number=froude_number)
+    holdup = compute_holdup_in_pattern(
+        pattern=pattern,
+        no_slip_holdup=no_slip_holdup,
+        froude_number=froude_number,
+        liquid_velocity_number=liquid_velocity_number,
+        inclination_from_vertical=inclination_from_vertical,
+        is_injector=is_injector,
+    )
+    if flow_pattern_transition_band <= 0.0:
+        return holdup
+
+    if no_slip_holdup < 0.4:
+        boundary = 316.0 * no_slip_holdup**0.302
+    else:
+        boundary = 0.5 * no_slip_holdup**-6.738
+    lower = boundary * (1.0 - flow_pattern_transition_band)
+    upper = boundary * (1.0 + flow_pattern_transition_band)
+    if froude_number <= lower or froude_number >= upper:
+        return holdup
+
+    pattern_below = get_flow_pattern(no_slip_holdup=no_slip_holdup, froude_number=lower)
+    holdup_below = compute_holdup_in_pattern(
+        pattern=pattern_below,
+        no_slip_holdup=no_slip_holdup,
+        froude_number=froude_number,
+        liquid_velocity_number=liquid_velocity_number,
+        inclination_from_vertical=inclination_from_vertical,
+        is_injector=is_injector,
+    )
+    holdup_distributed = compute_holdup_in_pattern(
+        pattern=3,
+        no_slip_holdup=no_slip_holdup,
+        froude_number=froude_number,
+        liquid_velocity_number=liquid_velocity_number,
+        inclination_from_vertical=inclination_from_vertical,
+        is_injector=is_injector,
+    )
+    weight = smooth_step((froude_number - lower) / (upper - lower))
+    return (1.0 - weight) * holdup_below + weight * holdup_distributed
 
 
 @numba.njit(cache=True)
@@ -500,6 +590,7 @@ def compute_segment_drop(
             inclination_from_vertical=inclination_from_vertical,
             is_injector=is_injector,
             gravitational_acceleration=model.gravitational_acceleration,
+            flow_pattern_transition_band=model.flow_pattern_transition_band,
         )
     else:
         in_situ_holdup = 0.0
