@@ -35,10 +35,10 @@ from bores.wells.hydraulics.base import (
     get_hydrostatic_divisor,
     get_unit_system_constant,
     plan_connection_walk,
+    pool_liquid_phase,
     require_static_column_density,
     require_two_phase_surface_properties,
     smooth_step,
-    split_liquid_gas,
     validate_tubing_fluid_options,
 )
 from bores.wells.hydraulics.tubing_fluids import (
@@ -74,7 +74,7 @@ class BeggsAndBrillWellbore(typing.NamedTuple):
     tubing_roughness: Number
     """Absolute pipe roughness. `NaN` for a smooth pipe."""
 
-    friction_method: int
+    friction_method: Integer
     """
     Which single-phase friction-factor correlation the two-phase
     correction is applied to: `0` for the simplified correlation, `1` for
@@ -97,7 +97,7 @@ class BeggsAndBrillWellbore(typing.NamedTuple):
     and so the pressure drop, jumps.
     """
 
-    friction_max_iterations: int
+    friction_max_iterations: Integer
     """Maximum iterations for the Colebrook friction-factor calculation."""
 
     friction_tolerance: Number
@@ -126,7 +126,7 @@ class BeggsAndBrillWellbore(typing.NamedTuple):
     conversion.
     """
 
-    unit_system_tag: int
+    unit_system_tag: Integer
     """
     Tag of this model's unit system in `UNIT_SYSTEM_TAGS`. Held as a number so the model stays
     cheap to pass to jitted functions; read it as `unit_system`.
@@ -183,10 +183,10 @@ def beggs_and_brill_wellbore(
     laminar_reynolds_limit: Number | None = None,
     turbulent_reynolds_limit: Number | None = None,
     flow_pattern_transition_band: Number | None = None,
-    friction_max_iterations: int | None = None,
+    friction_max_iterations: Integer | None = None,
     friction_tolerance: Number | None = None,
     tubing_fluid_table: TubingFluidTable | None = None,
-    use_tubing_fluid_table: bool = False,
+    use_tubing_fluid_table: Boolean = False,
 ) -> WellBoreModel:
     """
     Builds a `WellBoreModel` wrapping a fully configured `BeggsAndBrillWellbore`.
@@ -314,7 +314,7 @@ def get_flow_pattern(no_slip_holdup: Number, froude_number: Number) -> int:
 
 @numba.njit(cache=True)
 def compute_horizontal_holdup(
-    pattern: int, no_slip_holdup: Number, froude_number: Number
+    pattern: Integer, no_slip_holdup: Number, froude_number: Number
 ) -> Number:
     """
     Computes horizontal (zero-inclination) liquid holdup for a given flow pattern.
@@ -330,11 +330,12 @@ def compute_horizontal_holdup(
     if pattern == 1:
         l2 = 0.0009252 * no_slip_holdup**-2.4684
         l3 = 0.10 * no_slip_holdup**-1.4516
-        hl_segregated = 0.98 * no_slip_holdup**0.4846 / froude_number**0.0868
-        hl_intermittent = 0.845 * no_slip_holdup**0.5351 / froude_number**0.0173
+        segregated_holdup = 0.98 * no_slip_holdup**0.4846 / froude_number**0.0868
+        intermittent_holdup = 0.845 * no_slip_holdup**0.5351 / froude_number**0.0173
         interpolation_weight = (l3 - froude_number) / (l3 - l2)
         holdup = (
-            interpolation_weight * hl_segregated + (1.0 - interpolation_weight) * hl_intermittent
+            interpolation_weight * segregated_holdup
+            + (1.0 - interpolation_weight) * intermittent_holdup
         )
     elif pattern == 0:
         holdup = 0.98 * no_slip_holdup**0.4846 / froude_number**0.0868
@@ -348,7 +349,7 @@ def compute_horizontal_holdup(
 
 @numba.njit(cache=True)
 def compute_holdup_in_pattern(
-    pattern: int,
+    pattern: Integer,
     no_slip_holdup: Number,
     froude_number: Number,
     liquid_velocity_number: Number,
@@ -369,7 +370,7 @@ def compute_holdup_in_pattern(
     :param is_injector: Whether the well injects. An injector uses the downhill coefficients.
     :returns: In-situ liquid holdup.
     """
-    holdup_at_horizontal = compute_horizontal_holdup(
+    horizontal_holdup = compute_horizontal_holdup(
         pattern=pattern,
         no_slip_holdup=no_slip_holdup,
         froude_number=froude_number,
@@ -407,7 +408,7 @@ def compute_holdup_in_pattern(
         math.sin(1.8 * inclination_from_horizontal)
         - (1.0 / 3.0) * math.sin(1.8 * inclination_from_horizontal) ** 3
     )
-    in_situ_holdup = holdup_at_horizontal * psi
+    in_situ_holdup = horizontal_holdup * psi
     return min(max(in_situ_holdup, no_slip_holdup), 1.0)
 
 
@@ -467,6 +468,7 @@ def compute_beggs_brill_holdup(
         boundary = 316.0 * no_slip_holdup**0.302
     else:
         boundary = 0.5 * no_slip_holdup**-6.738
+
     lower = boundary * (1.0 - flow_pattern_transition_band)
     upper = boundary * (1.0 + flow_pattern_transition_band)
     if froude_number <= lower or froude_number >= upper:
@@ -499,10 +501,10 @@ def compute_two_phase_friction_factor(
     in_situ_holdup: Number,
     no_slip_reynolds_number: Number,
     relative_roughness: Number,
-    method: int,
+    method: Integer,
     laminar_reynolds_limit: Number,
     turbulent_reynolds_limit: Number,
-    friction_max_iterations: int,
+    friction_max_iterations: Integer,
     friction_tolerance: Number,
 ) -> Number:
     """
@@ -533,6 +535,7 @@ def compute_two_phase_friction_factor(
     )
     if no_slip_holdup <= 0.0 or in_situ_holdup <= 0.0:
         return no_slip_friction_factor
+
     y = no_slip_holdup / in_situ_holdup**2
     if 1.0 < y < 1.2:
         s = math.log(2.2 * y - 1.2)
@@ -727,12 +730,12 @@ def walk_perforation_pressures(
             water=walk.carried_water_rates[step],
             gas=walk.carried_gas_rates[step],
         )
-        phase_densities = PhaseValues(
+        densities = PhaseValues(
             oil=connection_fluids.oil_densities[idx],  # type: ignore[arg-type]
             water=connection_fluids.water_densities[idx],  # type: ignore[arg-type]
             gas=connection_fluids.gas_densities[idx],  # type: ignore[arg-type]
         )
-        phase_viscosities = PhaseValues(
+        viscosities = PhaseValues(
             oil=connection_fluids.oil_viscosities[idx],  # type: ignore[arg-type]
             water=connection_fluids.water_viscosities[idx],  # type: ignore[arg-type]
             gas=connection_fluids.gas_viscosities[idx],  # type: ignore[arg-type]
@@ -740,12 +743,12 @@ def walk_perforation_pressures(
 
         if remaining_rates.oil + remaining_rates.water + remaining_rates.gas == 0:
             mixture_density = compute_static_mixture_density(
-                phase_saturations=PhaseValues(
+                saturations=PhaseValues(
                     oil=connection_fluids.oil_saturations[idx],  # type: ignore[arg-type]
                     water=connection_fluids.water_saturations[idx],  # type: ignore[arg-type]
                     gas=connection_fluids.gas_saturations[idx],  # type: ignore[arg-type]
                 ),
-                phase_densities=phase_densities,
+                densities=densities,
             )
             hydrostatic = (
                 mixture_density * model.gravitational_acceleration * walk.vertical_distances[step]
@@ -759,10 +762,10 @@ def walk_perforation_pressures(
                 gas_density,
                 liquid_viscosity,
                 gas_viscosity,
-            ) = split_liquid_gas(
+            ) = pool_liquid_phase(
                 rates=remaining_rates,
-                phase_densities=phase_densities,
-                phase_viscosities=phase_viscosities,
+                densities=densities,
+                viscosities=viscosities,
             )
             drop = compute_segment_drop(
                 model=model,
@@ -893,13 +896,13 @@ def compute_tubing_head_pressure(
     :param reference_pressure: Pressure at `reference_depth`.
     :param rates: Rate of each phase, at reservoir conditions.
     :param surface_sample: Fluid properties at surface conditions.
-        `phase_densities`, `phase_viscosities`, and `gas_liquid_surface_tension`
+        `densities`, `viscosities`, and `gas_liquid_surface_tension`
         are all required, as a two-phase correlation needs a real liquid/gas
         split, not just a single mixture value.
     :param is_injector: Whether this well is an injector.
     :returns: Tubing head pressure. The acceleration correction is not applied here, since the tubing
         is one segment at surface-sample properties, with no pressure along it to evaluate it at.
-    :raises ValueError: If `phase_densities`, `phase_viscosities` or
+    :raises ValueError: If `densities`, `viscosities` or
         `gas_liquid_surface_tension` is `NaN`, or if the well has no flow and `density` is `NaN`.
     """
     dz = 0.0 - reference_depth
@@ -913,12 +916,12 @@ def compute_tubing_head_pressure(
             - static_density * model.gravitational_acceleration * abs(dz) * model.hydrostatic_scale
         )
 
-    phase_densities = surface_sample.phase_densities
-    phase_viscosities = surface_sample.phase_viscosities
+    densities = surface_sample.densities
+    viscosities = surface_sample.viscosities
     gas_liquid_surface_tension = surface_sample.gas_liquid_surface_tension
     require_two_phase_surface_properties(
-        phase_densities=phase_densities,
-        phase_viscosities=phase_viscosities,
+        densities=densities,
+        viscosities=viscosities,
         gas_liquid_surface_tension=gas_liquid_surface_tension,
     )
 
@@ -929,10 +932,10 @@ def compute_tubing_head_pressure(
         gas_density,
         liquid_viscosity,
         gas_viscosity,
-    ) = split_liquid_gas(
+    ) = pool_liquid_phase(
         rates=rates,
-        phase_densities=phase_densities,
-        phase_viscosities=phase_viscosities,
+        densities=densities,
+        viscosities=viscosities,
     )
     drop = compute_segment_drop(
         model=model,
@@ -1002,13 +1005,14 @@ def march_segment_from_table(
     friction_sign = -1.0 if is_injector else 1.0
     sub_length = length / sub_segment_count
     previous_change = 0.0
+    table_min_pressure = tubing_fluid_table.pressures[0]
     for _ in range(sub_segment_count):
         end_pressure = pressure + previous_change
         for _ in range(MARCH_ITERATIONS):
             mean_pressure = 0.5 * (pressure + end_pressure)
             # A pressure below the table's lowest is read as the lowest, which a THP search
             # can probe when a candidate BHP is too low to lift the fluid.
-            local_pressure = max(mean_pressure, tubing_fluid_table.pressures[0])
+            local_pressure = max(mean_pressure, table_min_pressure)
             flow = compute_two_phase_flow(
                 table=tubing_fluid_table,
                 pressure=local_pressure,
@@ -1166,12 +1170,12 @@ def walk_perforation_pressures_from_table(
         )
         if remaining_rates.oil + remaining_rates.water + remaining_rates.gas == 0:
             mixture_density = compute_static_mixture_density(
-                phase_saturations=PhaseValues(
+                saturations=PhaseValues(
                     oil=connection_fluids.oil_saturations[idx],  # type: ignore
                     water=connection_fluids.water_saturations[idx],  # type: ignore
                     gas=connection_fluids.gas_saturations[idx],  # type: ignore
                 ),
-                phase_densities=PhaseValues(
+                densities=PhaseValues(
                     oil=connection_fluids.oil_densities[idx],  # type: ignore
                     water=connection_fluids.water_densities[idx],  # type: ignore
                     gas=connection_fluids.gas_densities[idx],  # type: ignore

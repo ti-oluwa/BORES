@@ -35,7 +35,7 @@ from bores.wells.hydraulics.base import (
     compute_mixture_velocity,
     compute_mixture_viscosity,
     compute_superficial_velocity,
-    split_liquid_gas,
+    pool_liquid_phase,
 )
 
 if typing.TYPE_CHECKING:
@@ -180,10 +180,10 @@ class TubingFluidSample(typing.NamedTuple):
     dissolved_gas_oil_ratio: Number
     """Gas-oil ratio the oil actually holds in solution at this pressure."""
 
-    phase_densities: PhaseValues
+    densities: PhaseValues
     """Density of each phase."""
 
-    phase_viscosities: PhaseValues
+    viscosities: PhaseValues
     """Viscosity of each phase."""
 
     gas_liquid_surface_tension: Number
@@ -349,12 +349,12 @@ def get_tubing_fluid_sample(
             gas=read_column(table.gas_formation_volume_factors, lower, fraction),
         ),
         dissolved_gas_oil_ratio=dissolved_ratio,
-        phase_densities=PhaseValues(
+        densities=PhaseValues(
             oil=oil_density,
             water=read_column(table.water_densities, lower, fraction),
             gas=read_column(table.gas_densities, lower, fraction),
         ),
-        phase_viscosities=PhaseValues(
+        viscosities=PhaseValues(
             oil=oil_viscosity,
             water=read_column(table.water_viscosities, lower, fraction),
             gas=read_column(table.gas_viscosities, lower, fraction),
@@ -434,12 +434,12 @@ def evaluate_tubing_state(
             pressure=sample.pressure,
             formation_volume_factors=sample.formation_volume_factors,
             dissolved_gas_oil_ratio=sample.dissolved_gas_oil_ratio,
-            phase_densities=PhaseValues(
-                oil=sample.phase_densities.oil,
-                water=sample.phase_densities.water,
+            densities=PhaseValues(
+                oil=sample.densities.oil,
+                water=sample.densities.water,
                 gas=gas_density_override,
             ),
-            phase_viscosities=sample.phase_viscosities,
+            viscosities=sample.viscosities,
             gas_liquid_surface_tension=sample.gas_liquid_surface_tension,
         )
     return TubingState(
@@ -499,10 +499,8 @@ def compute_no_slip_mixture(
     sample = state.sample
     rates = state.rates
     return NoSlipMixture(
-        density=compute_mixture_density(rates=rates, phase_densities=sample.phase_densities),
-        viscosity=compute_mixture_viscosity(
-            rates=rates, phase_viscosities=sample.phase_viscosities
-        ),
+        density=compute_mixture_density(rates=rates, densities=sample.densities),
+        viscosity=compute_mixture_viscosity(rates=rates, viscosities=sample.viscosities),
         velocity=compute_mixture_velocity(
             rates=rates,
             tubing_inner_diameter=tubing_inner_diameter,
@@ -574,10 +572,10 @@ def compute_two_phase_flow(
         gas_density,
         liquid_viscosity,
         gas_viscosity,
-    ) = split_liquid_gas(
+    ) = pool_liquid_phase(
         rates=rates,
-        phase_densities=sample.phase_densities,
-        phase_viscosities=sample.phase_viscosities,
+        densities=sample.densities,
+        viscosities=sample.viscosities,
     )
     return TwoPhaseFlow(
         superficial_liquid_velocity=compute_superficial_velocity(

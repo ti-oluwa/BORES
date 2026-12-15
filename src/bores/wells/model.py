@@ -176,6 +176,7 @@ class WellSystem:
             )
         if tubing_performance is None and (deck_file.has("VFPPROD") or deck_file.has("VFPINJ")):
             tubing_performance = VFPTables.from_deck(deck_file)
+
         groups = WellGroups.from_deck(deck_file) if deck_file.has("GRUPTREE") else None
         group_controls = (
             GroupControls.from_deck(deck_file)

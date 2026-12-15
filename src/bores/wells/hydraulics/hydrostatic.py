@@ -105,12 +105,12 @@ def walk_hydrostatic_pressures(
         )
         volumetric_rate[k] = oil_rate + water_rate + gas_rate
         static_density[k] = compute_static_mixture_density(
-            phase_saturations=PhaseValues(
+            saturations=PhaseValues(
                 oil=connection_fluids.oil_saturations[idx],  # type: ignore[arg-type]
                 water=connection_fluids.water_saturations[idx],  # type: ignore[arg-type]
                 gas=connection_fluids.gas_saturations[idx],  # type: ignore[arg-type]
             ),
-            phase_densities=PhaseValues(
+            densities=PhaseValues(
                 oil=connection_fluids.oil_densities[idx],  # type: ignore[arg-type]
                 water=connection_fluids.water_densities[idx],  # type: ignore[arg-type]
                 gas=connection_fluids.gas_densities[idx],  # type: ignore[arg-type]

@@ -69,7 +69,7 @@ class HomogeneousWellbore(typing.NamedTuple):
     tubing_roughness: Number
     """Absolute pipe roughness. `NaN` for a smooth pipe."""
 
-    friction_method: int
+    friction_method: Integer
     """
     Which friction-factor correlation to use: `0` for the simplified
     correlation, `1` for Colebrook.
@@ -84,7 +84,7 @@ class HomogeneousWellbore(typing.NamedTuple):
     turbulent_reynolds_limit: Number
     """Reynolds number above which flow is treated as fully turbulent."""
 
-    friction_max_iterations: int
+    friction_max_iterations: Integer
     """Maximum iterations for the Colebrook friction-factor calculation."""
 
     friction_tolerance: Number
@@ -113,7 +113,7 @@ class HomogeneousWellbore(typing.NamedTuple):
     conversion.
     """
 
-    unit_system_tag: int
+    unit_system_tag: Integer
     """
     Tag of this model's unit system in `UNIT_SYSTEM_TAGS`. Held as a number so the model stays
     cheap to pass to jitted functions; read it as `unit_system`.
@@ -169,10 +169,10 @@ def homogeneous_wellbore(
     gravitational_acceleration: Number | None = None,
     laminar_reynolds_limit: Number | None = None,
     turbulent_reynolds_limit: Number | None = None,
-    friction_max_iterations: int | None = None,
+    friction_max_iterations: Integer | None = None,
     friction_tolerance: Number | None = None,
     tubing_fluid_table: TubingFluidTable | None = None,
-    use_tubing_fluid_table: bool = False,
+    use_tubing_fluid_table: Boolean = False,
 ) -> WellBoreModel:
     """
     Builds a `WellBoreModel` wrapping a fully configured `HomogeneousWellbore`.
@@ -374,12 +374,12 @@ def walk_perforation_pressures(
             water=walk.carried_water_rates[step],
             gas=walk.carried_gas_rates[step],
         )
-        phase_densities = PhaseValues(
+        densities = PhaseValues(
             oil=connection_fluids.oil_densities[idx],  # type: ignore[arg-type]
             water=connection_fluids.water_densities[idx],  # type: ignore[arg-type]
             gas=connection_fluids.gas_densities[idx],  # type: ignore[arg-type]
         )
-        phase_viscosities = PhaseValues(
+        viscosities = PhaseValues(
             oil=connection_fluids.oil_viscosities[idx],  # type: ignore[arg-type]
             water=connection_fluids.water_viscosities[idx],  # type: ignore[arg-type]
             gas=connection_fluids.gas_viscosities[idx],  # type: ignore[arg-type]
@@ -387,23 +387,21 @@ def walk_perforation_pressures(
 
         if remaining_rates.oil + remaining_rates.water + remaining_rates.gas == 0:
             mixture_density = compute_static_mixture_density(
-                phase_saturations=PhaseValues(
+                saturations=PhaseValues(
                     oil=connection_fluids.oil_saturations[idx],  # type: ignore[arg-type]
                     water=connection_fluids.water_saturations[idx],  # type: ignore[arg-type]
                     gas=connection_fluids.gas_saturations[idx],  # type: ignore[arg-type]
                 ),
-                phase_densities=phase_densities,
+                densities=densities,
             )
             hydrostatic = (
                 mixture_density * model.gravitational_acceleration * walk.vertical_distances[step]
             ) / hydrostatic_divisor
             pressures[idx] = previous_pressure + geometric_sign * hydrostatic
         else:
-            mixture_density = compute_mixture_density(
-                rates=remaining_rates, phase_densities=phase_densities
-            )
+            mixture_density = compute_mixture_density(rates=remaining_rates, densities=densities)
             mixture_viscosity = compute_mixture_viscosity(
-                rates=remaining_rates, phase_viscosities=phase_viscosities
+                rates=remaining_rates, viscosities=viscosities
             )
             velocity = compute_mixture_velocity(
                 rates=remaining_rates,
@@ -550,15 +548,15 @@ def compute_tubing_head_pressure(
 
     mixture_density = compute_surface_mixture_density(
         density=surface_sample.density,
-        phase_densities=surface_sample.phase_densities,
+        densities=surface_sample.densities,
         rates=rates,
     )
     mixture_viscosity = compute_surface_mixture_viscosity(
         viscosity=surface_sample.viscosity,
-        phase_viscosities=surface_sample.phase_viscosities,
+        viscosities=surface_sample.viscosities,
         rates=rates,
     )
-    velocity = compute_mixture_velocity(
+    mixture_velocity = compute_mixture_velocity(
         rates=rates,
         tubing_inner_diameter=model.tubing_inner_diameter,
         rate_time_factor=model.rate_time_factor,
@@ -569,10 +567,12 @@ def compute_tubing_head_pressure(
         inclination_from_vertical=0.0,
         mixture_density=mixture_density,
         mixture_viscosity=mixture_viscosity,
-        mixture_velocity=velocity,
+        mixture_velocity=mixture_velocity,
     )
     return (
-        reference_pressure - (drop.hydrostatic + drop.acceleration) - friction_sign * drop.friction
+        reference_pressure
+        - (drop.hydrostatic + drop.acceleration)
+        - (friction_sign * drop.friction)
     )
 
 
@@ -601,7 +601,7 @@ def march_segment_from_table(
     :param pressure: Pressure at the near end of the stretch.
     :param length: Length of the stretch along the wellbore.
     :param inclination_from_vertical: Inclination of the stretch from vertical, in radians.
-    :param geometric_sign: One if the far end is deeper than the near end, negative one if it is
+    :param geometric_sign: `1` if the far end is deeper than the near end, `-1` if it is
         shallower.
     :param surface_rates: Rate of each phase carried along the stretch, at surface
         conditions. The gas rate is the total, free and dissolved.
@@ -657,12 +657,12 @@ def march_segment_from_table(
                 mixture_velocity=middle.velocity,
             )
             mass_flux = 0.5 * (start.density * start.velocity + end.density * end.velocity)
-            kinetic = mass_flux * (end.velocity - start.velocity) * model.hydrostatic_scale
+            kinetic_drop = mass_flux * (end.velocity - start.velocity) * model.hydrostatic_scale
             next_end_pressure = (
                 pressure
                 + geometric_sign * (drop.hydrostatic + drop.acceleration)
                 + friction_sign * flow_direction * geometric_sign * drop.friction
-                - kinetic
+                - kinetic_drop
             )
             end_pressure = next_end_pressure
         previous_change = end_pressure - pressure
@@ -793,12 +793,12 @@ def walk_perforation_pressures_from_table(
         )
         if remaining_rates.oil + remaining_rates.water + remaining_rates.gas == 0:
             mixture_density = compute_static_mixture_density(
-                phase_saturations=PhaseValues(
+                saturations=PhaseValues(
                     oil=connection_fluids.oil_saturations[idx],  # type: ignore
                     water=connection_fluids.water_saturations[idx],  # type: ignore
                     gas=connection_fluids.gas_saturations[idx],  # type: ignore
                 ),
-                phase_densities=PhaseValues(
+                densities=PhaseValues(
                     oil=connection_fluids.oil_densities[idx],  # type: ignore
                     water=connection_fluids.water_densities[idx],  # type: ignore
                     gas=connection_fluids.gas_densities[idx],  # type: ignore

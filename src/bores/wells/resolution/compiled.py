@@ -752,12 +752,12 @@ def get_surface_sample(samples: CompiledSurfaceSamples, row: Integer) -> Surface
     return SurfaceSample(
         density=samples.density[row],
         viscosity=samples.viscosity[row],
-        phase_densities=PhaseValues(
+        densities=PhaseValues(
             oil=samples.oil_density[row],
             water=samples.water_density[row],
             gas=samples.gas_density[row],
         ),
-        phase_viscosities=PhaseValues(
+        viscosities=PhaseValues(
             oil=samples.oil_viscosity[row],
             water=samples.water_viscosity[row],
             gas=samples.gas_viscosity[row],
@@ -1637,12 +1637,12 @@ def build_compiled_surface_samples(
         columns[:, row] = (
             sample.density,
             sample.viscosity,
-            sample.phase_densities.oil,
-            sample.phase_densities.water,
-            sample.phase_densities.gas,
-            sample.phase_viscosities.oil,
-            sample.phase_viscosities.water,
-            sample.phase_viscosities.gas,
+            sample.densities.oil,
+            sample.densities.water,
+            sample.densities.gas,
+            sample.viscosities.oil,
+            sample.viscosities.water,
+            sample.viscosities.gas,
             sample.gas_liquid_surface_tension,
         )
     return CompiledSurfaceSamples(*columns)  # type: ignore[arg-type]

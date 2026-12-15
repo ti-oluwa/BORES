@@ -248,22 +248,22 @@ class ConnectionSample(typing.NamedTuple):
     temperature: Number
     """Reservoir temperature at the connected cell."""
 
-    phase_saturations: PhaseValues
+    saturations: PhaseValues
     """Saturation of each phase at the connected cell."""
 
-    phase_mobilities: PhaseValues
+    mobilities: PhaseValues
     """Mobility of each phase at the connected cell."""
 
-    phase_densities: PhaseValues
+    densities: PhaseValues
     """Density of each phase at the connected cell."""
 
-    phase_viscosities: PhaseValues
+    viscosities: PhaseValues
     """Viscosity of each phase at the connected cell."""
 
     gas_liquid_surface_tension: Number
     """Surface tension between the gas and liquid phases."""
 
-    phase_fvfs: PhaseValues
+    formation_volume_factor: PhaseValues
     """
     Reservoir volume per surface volume of each phase, at this
     connection's current pressure.

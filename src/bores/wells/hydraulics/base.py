@@ -12,6 +12,8 @@ from bores.constants import c
 from bores.errors import ValidationError
 from bores.precision import get_dtype
 from bores.types import (
+    Boolean,
+    Integer,
     Number,
     NumberArray,
     OneDimension,
@@ -55,10 +57,10 @@ __all__ = [
     "get_hydrostatic_divisor",
     "get_unit_system_constant",
     "plan_connection_walk",
+    "pool_liquid_phase",
     "require_static_column_density",
     "require_two_phase_surface_properties",
     "smooth_step",
-    "split_liquid_gas",
 ]
 
 WellBoreModelOptions = typing.TypeVar("WellBoreModelOptions")
@@ -92,16 +94,18 @@ class SurfaceSample(typing.NamedTuple):
     """
 
     density: Number = math.nan
-    """Mixture density at surface conditions. Required unless `phase_densities` is given."""
+    """Mixture density at surface conditions. Required unless `densities` is given."""
 
     viscosity: Number = math.nan
-    """Mixture viscosity at surface conditions. Required unless `phase_viscosities` is given."""
+    """Mixture viscosity at surface conditions. Required unless `viscosities` is given."""
 
-    phase_densities: PhaseValues = PhaseValues(oil=math.nan, water=math.nan, gas=math.nan)
-    """Density of each phase at surface conditions. Required for a
-    two-phase slip correlation such as Beggs & Brill."""
+    densities: PhaseValues = PhaseValues(oil=math.nan, water=math.nan, gas=math.nan)
+    """
+    Density of each phase at surface conditions. Required for a
+    two-phase slip correlation such as Beggs & Brill.
+    """
 
-    phase_viscosities: PhaseValues = PhaseValues(oil=math.nan, water=math.nan, gas=math.nan)
+    viscosities: PhaseValues = PhaseValues(oil=math.nan, water=math.nan, gas=math.nan)
     """
     Viscosity of each phase at surface conditions. Required for a
     two-phase slip correlation such as Beggs & Brill.
@@ -133,7 +137,7 @@ class WellBoreModel(typing.NamedTuple):
     fluid properties of a `SurfaceSample`.
     """
 
-    use_tubing_fluid_table: bool = False
+    use_tubing_fluid_table: Boolean = False
     """
     Whether the pressure at each connection is also found with the fluids read from
     `tubing_fluid_table` at the pressure in the wellbore, rather than at the pressure of the connected
@@ -174,12 +178,12 @@ class WellBoreModel(typing.NamedTuple):
 
 
 @numba.njit(cache=True)
-def compute_mixture_density(rates: PhaseValues, phase_densities: PhaseValues) -> Number:
+def compute_mixture_density(rates: PhaseValues, densities: PhaseValues) -> Number:
     """
     Computes the no-slip, rate-weighted mixture density of a multiphase stream.
 
     :param rates: Rate of each phase.
-    :param phase_densities: Density of each phase, at the same condition as `rates`.
+    :param densities: Density of each phase, at the same condition as `rates`.
     :returns: Mixture density.
     :raises ValueError: If `rates` sums to zero. Use
         `compute_static_hydrostatic_drop` for a well with no flow.
@@ -188,19 +192,17 @@ def compute_mixture_density(rates: PhaseValues, phase_densities: PhaseValues) ->
     if total_rate == 0:
         raise ValueError("`rates` sums to zero; use the static no-flow case instead")
     return (
-        rates.oil * phase_densities.oil
-        + rates.water * phase_densities.water
-        + rates.gas * phase_densities.gas
+        rates.oil * densities.oil + rates.water * densities.water + rates.gas * densities.gas
     ) / total_rate
 
 
 @numba.njit(cache=True)
-def compute_mixture_viscosity(rates: PhaseValues, phase_viscosities: PhaseValues) -> Number:
+def compute_mixture_viscosity(rates: PhaseValues, viscosities: PhaseValues) -> Number:
     """
     Computes the no-slip, rate-weighted mixture viscosity of a multiphase stream.
 
     :param rates: Rate of each phase.
-    :param phase_viscosities: Viscosity of each phase, at the same condition as `rates`.
+    :param viscosities: Viscosity of each phase, at the same condition as `rates`.
     :returns: Mixture viscosity.
     :raises ValueError: If `rates` sums to zero. Use
         `compute_static_hydrostatic_drop` for a well with no flow.
@@ -209,9 +211,7 @@ def compute_mixture_viscosity(rates: PhaseValues, phase_viscosities: PhaseValues
     if total_rate == 0:
         raise ValueError("`rates` sums to zero; use the static no-flow case instead")
     return (
-        rates.oil * phase_viscosities.oil
-        + rates.water * phase_viscosities.water
-        + rates.gas * phase_viscosities.gas
+        rates.oil * viscosities.oil + rates.water * viscosities.water + rates.gas * viscosities.gas
     ) / total_rate
 
 
@@ -267,87 +267,67 @@ def compute_mixture_velocity(
 
 @numba.njit(cache=True)
 def compute_surface_mixture_density(
-    density: Number, phase_densities: PhaseValues, rates: PhaseValues
+    density: Number, densities: PhaseValues, rates: PhaseValues
 ) -> Number:
     """
     Gets the surface mixture density, working it out from the phase densities if no mixture
     density was given.
 
     :param density: Mixture density at surface conditions, or `NaN` if not given.
-    :param phase_densities: Density of each phase at surface conditions, `NaN` if not given.
+    :param densities: Density of each phase at surface conditions, `NaN` if not given.
     :param rates: Rate of each phase, at surface conditions.
     :returns: Mixture density at surface conditions.
     :raises ValueError: If neither a mixture density nor all three phase densities were given.
     """
     if not math.isnan(density):
         return density
-    if (
-        math.isnan(phase_densities.oil)
-        or math.isnan(phase_densities.water)
-        or math.isnan(phase_densities.gas)
-    ):
-        raise ValueError("`SurfaceSample` needs density or `phase_densities`")
-    return compute_mixture_density(rates=rates, phase_densities=phase_densities)
+    if math.isnan(densities.oil) or math.isnan(densities.water) or math.isnan(densities.gas):
+        raise ValueError("Surface mixture density computation needs `density` or `densities`")
+    return compute_mixture_density(rates=rates, densities=densities)
 
 
 @numba.njit(cache=True)
 def compute_surface_mixture_viscosity(
-    viscosity: Number, phase_viscosities: PhaseValues, rates: PhaseValues
+    viscosity: Number, viscosities: PhaseValues, rates: PhaseValues
 ) -> Number:
     """
     Gets the surface mixture viscosity, working it out from the phase viscosities if no mixture
     viscosity was given.
 
     :param viscosity: Mixture viscosity at surface conditions, or `NaN` if not given.
-    :param phase_viscosities: Viscosity of each phase at surface conditions, `NaN` if not given.
+    :param viscosities: Viscosity of each phase at surface conditions, `NaN` if not given.
     :param rates: Rate of each phase, at surface conditions.
     :returns: Mixture viscosity at surface conditions.
     :raises ValueError: If neither a mixture viscosity nor all three phase viscosities were given.
     """
     if not math.isnan(viscosity):
         return viscosity
-    if (
-        math.isnan(phase_viscosities.oil)
-        or math.isnan(phase_viscosities.water)
-        or math.isnan(phase_viscosities.gas)
-    ):
-        raise ValueError("`SurfaceSample` needs viscosity or `phase_viscosities`")
-    return compute_mixture_viscosity(rates=rates, phase_viscosities=phase_viscosities)
+    if math.isnan(viscosities.oil) or math.isnan(viscosities.water) or math.isnan(viscosities.gas):
+        raise ValueError("Surface mixture density computation needs `viscosity` or `viscosities`")
+    return compute_mixture_viscosity(rates=rates, viscosities=viscosities)
 
 
 @numba.njit(cache=True)
 def require_two_phase_surface_properties(
-    phase_densities: PhaseValues,
-    phase_viscosities: PhaseValues,
+    densities: PhaseValues,
+    viscosities: PhaseValues,
     gas_liquid_surface_tension: Number,
 ) -> None:
     """
     Checks that the surface properties a two-phase slip correlation needs were given.
 
-    :param phase_densities: Density of each phase at surface conditions.
-    :param phase_viscosities: Viscosity of each phase at surface conditions.
+    :param densities: Density of each phase at surface conditions.
+    :param viscosities: Viscosity of each phase at surface conditions.
     :param gas_liquid_surface_tension: Surface tension between the gas and liquid phases.
     :raises ValueError: If any of them is `NaN`.
     """
-    if (
-        math.isnan(phase_densities.oil)
-        or math.isnan(phase_densities.water)
-        or math.isnan(phase_densities.gas)
-    ):
-        raise ValueError(
-            "`SurfaceSample.phase_densities` is required for a two-phase wellbore model."
-        )
-    if (
-        math.isnan(phase_viscosities.oil)
-        or math.isnan(phase_viscosities.water)
-        or math.isnan(phase_viscosities.gas)
-    ):
-        raise ValueError(
-            "`SurfaceSample.phase_viscosities` is required for a two-phase wellbore model."
-        )
+    if math.isnan(densities.oil) or math.isnan(densities.water) or math.isnan(densities.gas):
+        raise ValueError("`densities` is required for a two-phase wellbore model.")
+    if math.isnan(viscosities.oil) or math.isnan(viscosities.water) or math.isnan(viscosities.gas):
+        raise ValueError("`viscosities` is required for a two-phase wellbore model.")
     if math.isnan(gas_liquid_surface_tension):
         raise ValueError(
-            "`SurfaceSample.gas_liquid_surface_tension` is required for a two-phase wellbore model."
+            "`gas_liquid_surface_tension` is required for a two-phase wellbore model."
         )
 
 
@@ -365,8 +345,7 @@ def require_static_column_density(density: Number) -> Number:
     """
     if math.isnan(density):
         raise ValueError(
-            "A well with no flow needs `SurfaceSample.density` to give the density of the "
-            "fluid column."
+            "A well with no flow needs `density` to give the density of the fluid column."
         )
     return density
 
@@ -406,10 +385,10 @@ def compute_swamee_jain_friction_factor(
 def compute_friction_factor(
     reynolds_number: Number,
     relative_roughness: Number,
-    method: int,
+    method: Integer,
     laminar_reynolds_limit: Number,
     turbulent_reynolds_limit: Number,
-    friction_max_iterations: int,
+    friction_max_iterations: Integer,
     friction_tolerance: Number,
 ) -> Number:
     """
@@ -682,7 +661,7 @@ def compile_connection_derivatives(
 def validate_tubing_fluid_options(
     *,
     tubing_fluid_table: "TubingFluidTable | None",
-    use_tubing_fluid_table: bool,
+    use_tubing_fluid_table: Boolean,
     unit_system: UnitSystem,
 ) -> None:
     """
@@ -772,21 +751,21 @@ def compile_connection_fluids(
     return ConnectionFluids(
         pressures=gather(lambda sample: sample.pressure),
         gas_liquid_surface_tensions=gather(lambda sample: sample.gas_liquid_surface_tension),
-        oil_densities=gather(lambda sample: sample.phase_densities.oil),
-        water_densities=gather(lambda sample: sample.phase_densities.water),
-        gas_densities=gather(lambda sample: sample.phase_densities.gas),
-        oil_viscosities=gather(lambda sample: sample.phase_viscosities.oil),
-        water_viscosities=gather(lambda sample: sample.phase_viscosities.water),
-        gas_viscosities=gather(lambda sample: sample.phase_viscosities.gas),
-        oil_saturations=gather(lambda sample: sample.phase_saturations.oil),
-        water_saturations=gather(lambda sample: sample.phase_saturations.water),
-        gas_saturations=gather(lambda sample: sample.phase_saturations.gas),
-        oil_mobilities=gather(lambda sample: sample.phase_mobilities.oil),
-        water_mobilities=gather(lambda sample: sample.phase_mobilities.water),
-        gas_mobilities=gather(lambda sample: sample.phase_mobilities.gas),
-        oil_formation_volume_factors=gather(lambda sample: sample.phase_fvfs.oil),
-        water_formation_volume_factors=gather(lambda sample: sample.phase_fvfs.water),
-        gas_formation_volume_factors=gather(lambda sample: sample.phase_fvfs.gas),
+        oil_densities=gather(lambda sample: sample.densities.oil),
+        water_densities=gather(lambda sample: sample.densities.water),
+        gas_densities=gather(lambda sample: sample.densities.gas),
+        oil_viscosities=gather(lambda sample: sample.viscosities.oil),
+        water_viscosities=gather(lambda sample: sample.viscosities.water),
+        gas_viscosities=gather(lambda sample: sample.viscosities.gas),
+        oil_saturations=gather(lambda sample: sample.saturations.oil),
+        water_saturations=gather(lambda sample: sample.saturations.water),
+        gas_saturations=gather(lambda sample: sample.saturations.gas),
+        oil_mobilities=gather(lambda sample: sample.mobilities.oil),
+        water_mobilities=gather(lambda sample: sample.mobilities.water),
+        gas_mobilities=gather(lambda sample: sample.mobilities.gas),
+        oil_formation_volume_factors=gather(lambda sample: sample.formation_volume_factor.oil),
+        water_formation_volume_factors=gather(lambda sample: sample.formation_volume_factor.water),
+        gas_formation_volume_factors=gather(lambda sample: sample.formation_volume_factor.gas),
         solution_gas_oil_ratios=gather(lambda sample: sample.solution_gas_oil_ratio),
         vaporized_oil_gas_ratios=gather(lambda sample: sample.vaporized_oil_gas_ratio),
     )
@@ -987,10 +966,10 @@ def compute_segment_pressure_drop(
     gravitational_acceleration: Number,
     hydrostatic_scale: Number,
     viscosity_scale: Number,
-    method: int,
+    method: Integer,
     laminar_reynolds_limit: Number,
     turbulent_reynolds_limit: Number,
-    friction_max_iterations: int,
+    friction_max_iterations: Integer,
     friction_tolerance: Number,
 ) -> PressureDrop:
     """
@@ -1071,10 +1050,10 @@ def compute_segment_pressure_drop(
 
 
 @numba.njit(cache=True)
-def split_liquid_gas(
+def pool_liquid_phase(
     rates: PhaseValues,
-    phase_densities: PhaseValues,
-    phase_viscosities: PhaseValues,
+    densities: PhaseValues,
+    viscosities: PhaseValues,
 ) -> tuple[Number, Number, Number, Number, Number, Number]:
     """
     Pools oil and water into a combined liquid phase, for a two-phase
@@ -1082,29 +1061,27 @@ def split_liquid_gas(
     liquid and gas as the only two phases and doesn't distinguish oil from water.
 
     :param rates: Rate of each phase.
-    :param phase_densities: Density of each phase, at the same condition as `rates`.
-    :param phase_viscosities: Viscosity of each phase, at the same condition as `rates`.
+    :param densities: Density of each phase, at the same condition as `rates`.
+    :param viscosities: Viscosity of each phase, at the same condition as `rates`.
     :returns: `(liquid_rate, gas_rate, liquid_density, gas_density, liquid_viscosity, gas_viscosity)`.
     """
     liquid_rate = rates.oil + rates.water
     gas_rate = rates.gas
     if liquid_rate > 0.0:
-        liquid_density = (
-            rates.oil * phase_densities.oil + rates.water * phase_densities.water
-        ) / liquid_rate
+        liquid_density = (rates.oil * densities.oil + rates.water * densities.water) / liquid_rate
         liquid_viscosity = (
-            rates.oil * phase_viscosities.oil + rates.water * phase_viscosities.water
+            rates.oil * viscosities.oil + rates.water * viscosities.water
         ) / liquid_rate
     else:
-        liquid_density = phase_densities.oil
-        liquid_viscosity = phase_viscosities.oil
+        liquid_density = densities.oil
+        liquid_viscosity = viscosities.oil
     return (
         liquid_rate,
         gas_rate,
         liquid_density,
-        phase_densities.gas,
+        densities.gas,
         liquid_viscosity,
-        phase_viscosities.gas,
+        viscosities.gas,
     )
 
 
@@ -1143,22 +1120,20 @@ def compute_static_hydrostatic_drop(
 
 
 @numba.njit(cache=True)
-def compute_static_mixture_density(
-    phase_saturations: PhaseValues, phase_densities: PhaseValues
-) -> Number:
+def compute_static_mixture_density(saturations: PhaseValues, densities: PhaseValues) -> Number:
     """
     Computes the saturation-weighted mixture density of a static (no-flow) column.
 
-    :param phase_saturations: Saturation of each phase.
-    :param phase_densities: Density of each phase.
+    :param saturations: Saturation of each phase.
+    :param densities: Density of each phase.
     :returns: Saturation-weighted mixture density.
-    :raises ValueError: If `phase_saturations` sums to zero.
+    :raises ValueError: If `saturations` sums to zero.
     """
-    total_saturation = phase_saturations.oil + phase_saturations.water + phase_saturations.gas
+    total_saturation = saturations.oil + saturations.water + saturations.gas
     if total_saturation == 0:
-        raise ValueError("`phase_saturations` sums to zero; cannot derive a static density")
+        raise ValueError("`saturations` sums to zero; cannot derive a static density")
     return (
-        phase_saturations.oil * phase_densities.oil
-        + phase_saturations.water * phase_densities.water
-        + phase_saturations.gas * phase_densities.gas
+        saturations.oil * densities.oil
+        + saturations.water * densities.water
+        + saturations.gas * densities.gas
     ) / total_saturation
