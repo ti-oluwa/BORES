@@ -170,7 +170,7 @@ class ValidationReport:
 
     def __str__(self) -> str:
         return (
-            f"ValidationReport({len(self.errors)} error(s), {len(self.warnings)} warning(s), "
+            f"{type(self).__class__}({len(self.errors)} error(s), {len(self.warnings)} warning(s), "
             f"{len(self.issues)} finding(s))"
         )
 
@@ -182,8 +182,6 @@ ModelT = typing.TypeVar("ModelT")
 def validator(
     func: typing.Callable[[ModelT, ValidationReport], None], /
 ) -> typing.Callable[..., ValidationReport]: ...
-
-
 @typing.overload
 def validator(
     *, error_type: type[ValidationError]
