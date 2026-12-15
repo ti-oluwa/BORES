@@ -263,7 +263,7 @@ class ConnectionSample(typing.NamedTuple):
     gas_liquid_surface_tension: Number
     """Surface tension between the gas and liquid phases."""
 
-    formation_volume_factor: PhaseValues
+    formation_volume_factors: PhaseValues
     """
     Reservoir volume per surface volume of each phase, at this
     connection's current pressure.

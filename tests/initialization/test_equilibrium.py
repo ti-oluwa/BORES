@@ -734,3 +734,169 @@ class TestInvertCapillaryPressureCurvesChecksItsShapes:
     def test_targets_sharing_one_curve_are_inverted_on_it(self):
         saturation, _ = self.invert(targets=[10.0, 20.0, 30.0], curve_index=np.zeros(3, dtype=int))
         np.testing.assert_allclose(saturation, [0.9, 0.8, 0.7])
+
+
+class TestDatumOutsideTheOilZone:
+    """The datum pressure is that of the phase at the datum: gas in the gas cap, water in the aquifer."""
+
+    DEPTHS = np.arange(8300.0, 8481.0, 5.0)
+
+    def pressures(self, spe1, **changes):
+        import attrs
+
+        deck_file, case = spe1
+        equilibrium = Equilibrium.from_deck(deck_file).convert(UnitSystem.FIELD)
+        region = attrs.evolve(equilibrium.region(1), **changes)
+        tables = case.model.fluid.pvt.region(1).tables
+        n = len(self.DEPTHS)
+        arrays = initialization.initialize_center_point_equilibrium(
+            region=region,
+            depths=self.DEPTHS,
+            connate_water_saturation=np.full(n, 0.12),
+            oil_table=tables.oil,
+            gas_table=tables.gas,
+            water_table=tables.water,
+            rsvd_table=equilibrium.rsvd_tables.get(region.rsvd_table),
+            rvvd_table=None,
+            temperature=np.full(n, 200.0),
+            unit_system=UnitSystem.FIELD,
+            capillary_pressure=None,
+            dtype=np.float64,
+        )
+        return arrays.pressure
+
+    def at(self, values, depth):
+        return float(values[int(np.argmin(np.abs(self.DEPTHS - depth)))])
+
+    @pytest.mark.parametrize("pcgo_at_goc", [0.0, 10.0])
+    def test_a_datum_in_the_gas_cap_reproduces_the_pressures_of_an_oil_zone_datum(
+        self, spe1, pcgo_at_goc
+    ):
+        contacts = dict(goc_depth=8350.0, woc_depth=8450.0, pcgo_at_goc=pcgo_at_goc)
+        reference = self.pressures(spe1, datum_depth=8400.0, datum_pressure=4800.0, **contacts)
+        # With a sharp contact the gas cap reports its oil-extended pressure, which is the gas
+        # pressure less the gas-oil capillary pressure
+        gas_pressure = self.at(reference, 8330.0) + pcgo_at_goc
+        moved = self.pressures(spe1, datum_depth=8330.0, datum_pressure=gas_pressure, **contacts)
+        np.testing.assert_allclose(moved, reference, atol=1e-6)
+
+    @pytest.mark.parametrize("pcow_at_woc", [0.0, 5.0])
+    def test_a_datum_in_the_aquifer_reproduces_the_pressures_of_an_oil_zone_datum(
+        self, spe1, pcow_at_woc
+    ):
+        contacts = dict(goc_depth=8300.0, woc_depth=8380.0, pcow_at_woc=pcow_at_woc)
+        reference = self.pressures(spe1, datum_depth=8360.0, datum_pressure=4790.0, **contacts)
+        # The aquifer reports its oil-extended pressure, which is the water pressure plus the
+        # oil-water capillary pressure
+        water_pressure = self.at(reference, 8440.0) - pcow_at_woc
+        moved = self.pressures(spe1, datum_depth=8440.0, datum_pressure=water_pressure, **contacts)
+        np.testing.assert_allclose(moved, reference, atol=1e-6)
+
+    def test_a_datum_in_the_oil_zone_still_gives_its_own_pressure(self, spe1):
+        reference = self.pressures(
+            spe1, datum_depth=8400.0, datum_pressure=4800.0, goc_depth=8350.0, woc_depth=8450.0
+        )
+        assert self.at(reference, 8400.0) == pytest.approx(4800.0)
+
+
+class TestEquilibrationRegionSpanningSeveralFluidRegions:
+    """A region of cells in several PVT and saturation regions is equilibrated against its own datum."""
+
+    def arrays(
+        self,
+        case,
+        monkeypatch,
+        *,
+        pvt,
+        equilibrium,
+        pvt_region_index,
+        saturation_region_index=None,
+        satfunc=None,
+    ):
+        import attrs
+
+        reservoir = case.model.reservoir
+        regions = attrs.evolve(
+            reservoir.regions,
+            pvt_region=pvt_region_index,
+            saturation_region=(
+                saturation_region_index
+                if saturation_region_index is not None
+                else reservoir.regions.saturation_region
+            ),
+        )
+        monkeypatch.setattr(reservoir, "regions", regions)
+        return initialization.initialize_equilibrium_arrays(
+            reservoir=reservoir,
+            pvt=pvt,
+            equilibrium=equilibrium,
+            temperature=case.initial_state.temperature,
+            satfunc=satfunc,
+        )
+
+    def test_cells_in_two_pvt_regions_with_the_same_tables_match_the_single_region_result(
+        self, spe1, monkeypatch
+    ):
+        from bores.blackoil.pvt.regions import PVT
+
+        deck_file, case = spe1
+        pvt = case.model.fluid.pvt
+        equilibrium = Equilibrium.from_deck(deck_file).convert(UnitSystem.FIELD)
+        n_cells = case.model.reservoir.n_cells
+        one = np.ones(n_cells, dtype=np.int32)
+        alternating = (1 + (np.arange(n_cells) % 2)).astype(np.int32)
+        two_regions = PVT(
+            regions={1: pvt.region(1), 2: pvt.region(1)}, unit_system=UnitSystem.FIELD
+        )
+        reference = self.arrays(
+            case, monkeypatch, pvt=pvt, equilibrium=equilibrium, pvt_region_index=one
+        )
+        split = self.arrays(
+            case,
+            monkeypatch,
+            pvt=two_regions,
+            equilibrium=equilibrium,
+            pvt_region_index=alternating,
+        )
+        for name in reference._fields:
+            np.testing.assert_allclose(
+                getattr(split, name), getattr(reference, name), rtol=1e-6, err_msg=name
+            )
+
+    def test_cells_in_two_saturation_regions_with_the_same_curves_match_the_single_region_result(
+        self, spe1_capillary, monkeypatch
+    ):
+        from bores.blackoil.satfunc.regions import SatFunc
+
+        deck_file, case = spe1_capillary
+        pvt = case.model.fluid.pvt
+        satfunc = case.model.fluid.satfunc
+        equilibrium = Equilibrium.from_deck(deck_file).convert(UnitSystem.FIELD)
+        n_cells = case.model.reservoir.n_cells
+        one = np.ones(n_cells, dtype=np.int32)
+        alternating = (1 + (np.arange(n_cells) % 2)).astype(np.int32)
+        two_regions = SatFunc(
+            tables={1: satfunc.region(1), 2: satfunc.region(1)}, unit_system=UnitSystem.FIELD
+        )
+        reference = self.arrays(
+            case,
+            monkeypatch,
+            pvt=pvt,
+            equilibrium=equilibrium,
+            pvt_region_index=one,
+            saturation_region_index=one,
+            satfunc=satfunc,
+        )
+        split = self.arrays(
+            case,
+            monkeypatch,
+            pvt=pvt,
+            equilibrium=equilibrium,
+            pvt_region_index=one,
+            saturation_region_index=alternating,
+            satfunc=two_regions,
+        )
+        for name in reference._fields:
+            np.testing.assert_allclose(
+                getattr(split, name), getattr(reference, name), rtol=1e-6, err_msg=name
+            )

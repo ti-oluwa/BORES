@@ -1093,17 +1093,25 @@ def load_dissolution_limits(deck_file: DeckFile) -> dict[str, typing.Any]:
     :returns: Settings for `PhysicsOptions`, holding only what the deck sets.
     """
     settings: dict[str, typing.Any] = {}
+    # A FIELD deck gives gas volumes in Mscf, while this codebase works in scf
+    in_field_units = deck_file.unit_system == UnitSystem.FIELD
+    gor_factor = c.MSCF_TO_SCF if in_field_units else 1.0
+    ogr_factor = c.SCF_TO_MSCF if in_field_units else 1.0
     solution = get_scheduled_at_start(deck_file, "DRSDT")
     if solution is not None:
         if solution["max_rate"] is not None:
-            settings["maximum_solution_gor_increase_rate"] = float(solution["max_rate"])
+            settings["maximum_solution_gor_increase_rate"] = (
+                float(solution["max_rate"]) * gor_factor
+            )
         settings["solution_gor_limit_applies_to_all_cells"] = (
             str(solution["option"]).upper() == "ALL"
         )
 
     vaporized = get_scheduled_at_start(deck_file, "DRVDT")
     if vaporized is not None and vaporized["max_rate"] is not None:
-        settings["maximum_vaporized_oil_gas_ratio_increase_rate"] = float(vaporized["max_rate"])
+        settings["maximum_vaporized_oil_gas_ratio_increase_rate"] = (
+            float(vaporized["max_rate"]) * ogr_factor
+        )
     return settings
 
 

@@ -1009,6 +1009,8 @@ def load_economic_limits_from_record(
         value = record.get(field_name)
         if not value:
             continue
+        if quantity == EconomicQuantity.GAS_RATE:
+            value = from_deck_gas_rate(value, unit_system)
         limits.append(
             EconomicLimit(
                 quantity=quantity,
@@ -1107,6 +1109,8 @@ def load_group_economic_limits_from_record(
         value = record.get(field_name)
         if not value:
             continue
+        if quantity == EconomicQuantity.GAS_RATE:
+            value = from_deck_gas_rate(value, unit_system)
         limits.append(
             EconomicLimit(
                 quantity=quantity,
@@ -1177,7 +1181,9 @@ def apply_group_economic_limits(
         )
 
 
-def apply_weltarg(control: WellControl, record: typing.Mapping[str, typing.Any]) -> WellControl:
+def apply_weltarg(
+    control: WellControl, record: typing.Mapping[str, typing.Any], unit_system: UnitSystem
+) -> WellControl:
     """
     Applies one `WELTARG` record to an already-resolved control, changing
     only its mode and the one target value the record names, leaving
@@ -1185,6 +1191,7 @@ def apply_weltarg(control: WellControl, record: typing.Mapping[str, typing.Any])
 
     :param control: The well's control just before this `WELTARG`.
     :param record: One parsed `WELTARG` record.
+    :param unit_system: The deck's unit system, which decides how a gas rate is written.
     :returns: `control` with its mode and matching target field updated.
     :raises ValidationError: If the record's `control_mode` doesn't apply
         to `control`'s kind (e.g. an oil-rate target on an injector).
@@ -1205,7 +1212,15 @@ def apply_weltarg(control: WellControl, record: typing.Mapping[str, typing.Any])
     target_field = WELTARG_TARGET_FIELD[control_mode]
     if target_field is None:
         return attrs.evolve(control, mode=new_mode)
-    return attrs.evolve(control, mode=new_mode, **{target_field: record["value"]})
+    value = record["value"]
+    sets_gas_rate = control_mode == "GRAT" or (
+        control_mode == "RATE"
+        and isinstance(control, InjectorControl)
+        and control.injected_phase is FluidPhase.GAS
+    )
+    if sets_gas_rate:
+        value = from_deck_gas_rate(value, unit_system)
+    return attrs.evolve(control, mode=new_mode, **{target_field: value})
 
 
 def load_controls_from_records(
@@ -1290,7 +1305,7 @@ def load_controls_from_records(
                         f"`WELTARG` references well {well_name!r} before it has any "
                         "`WCONPROD`/`WCONINJE` control to modify."
                     )
-                current_control = apply_weltarg(current_control, record)
+                current_control = apply_weltarg(current_control, record, unit_system)
 
         if current_control is not None:
             controls[well_name] = current_control
@@ -1328,14 +1343,16 @@ def load_group_control_from_record(
     :returns: Constructed `GroupControl`.
     """
     if is_injection:
+        injected_phase = (
+            FluidPhase(record["injector_type"].lower()) if record.get("injector_type") else None
+        )
+        target_rate = record.get("rate")
+        if injected_phase is FluidPhase.GAS:
+            target_rate = from_deck_gas_rate(target_rate, unit_system)
         return GroupControl(
             mode=GROUP_INJECTOR_CONTROL_MODE_MAP[record["control_mode"]],
-            target_rate=record.get("rate"),
-            injected_phase=(
-                FluidPhase(record["injector_type"].lower())
-                if record.get("injector_type")
-                else None
-            ),
+            target_rate=target_rate,
+            injected_phase=injected_phase,
             unit_system=unit_system,
         )
 
@@ -1345,7 +1362,7 @@ def load_group_control_from_record(
     elif control_mode == "WRAT":
         target_rate = record.get("water_rate")
     elif control_mode == "GRAT":
-        target_rate = record.get("gas_rate")
+        target_rate = from_deck_gas_rate(record.get("gas_rate"), unit_system)
     elif control_mode == "LRAT":
         target_rate = record.get("liquid_rate")
     elif control_mode == "RESV":

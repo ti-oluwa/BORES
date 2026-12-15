@@ -5,6 +5,7 @@ for various common keyword patterns.
 
 import abc
 import datetime
+import itertools
 import typing
 from collections.abc import Collection
 
@@ -903,6 +904,46 @@ Table = list[TableRow[T]]
 """One saturation/PVT/... table: a list of row dicts in ascending primary-key order."""
 
 
+def fill_defaulted_table_entries(
+    columns: typing.Sequence[Field[typing.Any]], rows: list[list[str]]
+) -> None:
+    """
+    Fills the defaulted (`1*`) entries of a table's required columns by linear interpolation.
+
+    A defaulted entry takes the value on the straight line between the nearest entries above and
+    below it in the same column, against the first column of the table. An entry that has no known
+    entry on both sides, or sits in the first column, is left defaulted, and so is reported by the
+    field when the row is read.
+
+    :param columns: The columns of the table, in order.
+    :param rows: The tokens of each row, `len(columns)` per row. Changed in place.
+    """
+    for column, field in enumerate(columns):
+        if column == 0 or not field.required:
+            continue
+
+        defaulted = [index for index, row in enumerate(rows) if row[column] == "1*"]
+        if not defaulted:
+            continue
+
+        known = [index for index, row in enumerate(rows) if row[column] != "1*"]
+        if not known or defaulted[0] < known[0] or defaulted[-1] > known[-1]:
+            continue
+
+        try:
+            known_x = [float(rows[index][0]) for index in known]
+            known_y = [float(rows[index][column]) for index in known]
+            defaulted_x = [float(rows[index][0]) for index in defaulted]
+        except ValueError:
+            continue
+
+        if any(later < earlier for earlier, later in itertools.pairwise(known_x)):
+            continue
+
+        for index, value in zip(defaulted, np.interp(defaulted_x, known_x, known_y), strict=True):
+            rows[index][column] = repr(float(value))
+
+
 class TableKeyword(Keyword[list[Table[Number]]]):
     """
     A keyword whose body contains tabulated data, one `/`-terminated segment per region.
@@ -1023,13 +1064,14 @@ class TableKeyword(Keyword[list[Table[Number]]]):
         ):
             data = [[token for tokens in data for token in tokens]]
 
-        return [
-            [
-                self._row_from_tokens(tokens[start : start + n_columns])
-                for start in range(0, len(tokens), n_columns)
+        tables: list[Table[Number]] = []
+        for tokens in data:
+            rows = [
+                tokens[start : start + n_columns] for start in range(0, len(tokens), n_columns)
             ]
-            for tokens in data
-        ]
+            fill_defaulted_table_entries(self.columns, rows)
+            tables.append([self._row_from_tokens(row) for row in rows])
+        return tables
 
     def _parse_miscible(self, body: str) -> list[Table[Number]]:
         """

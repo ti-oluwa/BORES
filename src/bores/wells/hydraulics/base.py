@@ -763,9 +763,11 @@ def compile_connection_fluids(
         oil_mobilities=gather(lambda sample: sample.mobilities.oil),
         water_mobilities=gather(lambda sample: sample.mobilities.water),
         gas_mobilities=gather(lambda sample: sample.mobilities.gas),
-        oil_formation_volume_factors=gather(lambda sample: sample.formation_volume_factor.oil),
-        water_formation_volume_factors=gather(lambda sample: sample.formation_volume_factor.water),
-        gas_formation_volume_factors=gather(lambda sample: sample.formation_volume_factor.gas),
+        oil_formation_volume_factors=gather(lambda sample: sample.formation_volume_factors.oil),
+        water_formation_volume_factors=gather(
+            lambda sample: sample.formation_volume_factors.water
+        ),
+        gas_formation_volume_factors=gather(lambda sample: sample.formation_volume_factors.gas),
         solution_gas_oil_ratios=gather(lambda sample: sample.solution_gas_oil_ratio),
         vaporized_oil_gas_ratios=gather(lambda sample: sample.vaporized_oil_gas_ratio),
     )

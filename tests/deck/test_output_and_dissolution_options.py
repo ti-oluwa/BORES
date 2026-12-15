@@ -69,11 +69,18 @@ class TestOutputOptions:
 class TestDissolutionLimits:
     def test_drsdt_and_drvdt_at_the_start(self):
         settings = load_dissolution_limits(deck("DRSDT\n 0.5 FREE /\nDRVDT\n 0.0001 /\n"))
-        assert settings == {
-            "maximum_solution_gor_increase_rate": 0.5,
+        # A FIELD deck gives these per Mscf, and the codebase holds them per scf
+        assert settings == pytest.approx({
+            "maximum_solution_gor_increase_rate": 500.0,
             "solution_gor_limit_applies_to_all_cells": False,
-            "maximum_vaporized_oil_gas_ratio_increase_rate": 0.0001,
-        }
+            "maximum_vaporized_oil_gas_ratio_increase_rate": 1.0e-7,
+        })
+
+    def test_a_metric_deck_is_not_converted(self):
+        body = "DRSDT\n 0.5 /\nDRVDT\n 0.0001 /\n"
+        settings = load_dissolution_limits(DeckFile("METRIC\nSPECGRID\n 2 2 1 1 F /\n" + body))
+        assert settings["maximum_solution_gor_increase_rate"] == pytest.approx(0.5)
+        assert settings["maximum_vaporized_oil_gas_ratio_increase_rate"] == pytest.approx(0.0001)
 
     def test_the_default_option_applies_the_limit_everywhere(self):
         assert load_dissolution_limits(deck("DRSDT\n 2 /\n"))[
@@ -96,7 +103,7 @@ class TestDissolutionLimits:
         body = "DRSDT\n 0.5 /\nTSTEP\n 10 /\nDRSDT\n 9 /\nTSTEP\n 5 /\n"
         with pytest.warns(UserWarning, match="`DRSDT` appears again at 10"):
             settings = load_dissolution_limits(deck(body))
-        assert settings["maximum_solution_gor_increase_rate"] == 0.5
+        assert settings["maximum_solution_gor_increase_rate"] == pytest.approx(500.0)
 
     def test_the_rates_must_not_be_negative(self):
         with pytest.raises(ValueError):
@@ -104,7 +111,7 @@ class TestDissolutionLimits:
 
     def test_the_loaded_values_reach_the_run_spec(self):
         spec = load_run_spec(deck("DRSDT\n 0.5 /\nTSTEP\n 5 /\n"))
-        assert spec.physics_options.maximum_solution_gor_increase_rate == 0.5
+        assert spec.physics_options.maximum_solution_gor_increase_rate == pytest.approx(500.0)
 
     def test_a_scheduled_keyword_with_nothing_at_the_start_gives_none(self):
         with warnings.catch_warnings():

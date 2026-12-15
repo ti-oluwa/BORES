@@ -811,8 +811,11 @@ def initialize_center_point_equilibrium(
     :param saturation_samples: Forwarded to `get_saturations_from_capillary_pressure`
         when `capillary_pressure` is supplied; ignored for sharp-contact initialization.
         Defaults to the `CAPILLARY_INVERSION_SATURATION_SAMPLES` constant.
-    :raises ValidationError: If `datum_depth` is outside the oil zone, or a
-        contact is present without its corresponding PVT table.
+    :raises ValidationError: If a contact, or a datum in the gas cap or the aquifer, is present
+        without its corresponding PVT table.
+
+    The datum pressure is the pressure of the phase at the datum depth: oil in the oil zone, gas
+    in the gas cap, and water in the aquifer.
 
     For a wet-gas (`PVTG`-based) gas table the gas cap's `Rv(depth)` comes from `rvvd_table` when
     one is supplied, and otherwise the gas is assumed saturated (`Rv = Rv_sat(P, T)`,
@@ -834,13 +837,6 @@ def initialize_center_point_equilibrium(
         goc_depth if goc_depth is not None else min(shallowest_depth, region.datum_depth)
     )
     oil_zone_high = woc_depth if woc_depth is not None else max(deepest_depth, region.datum_depth)
-    if not (oil_zone_low <= region.datum_depth <= oil_zone_high):
-        raise ValidationError(
-            f"`EQUIL` `datum_depth` ({region.datum_depth}) must lie within the oil "
-            f"zone [{oil_zone_low}, {oil_zone_high}] for center-point "
-            "initialization; datum points in the gas cap or aquifer are not "
-            "yet supported."
-        )
 
     order = np.argsort(depths)
     sorted_depths = depths[order]
@@ -925,12 +921,49 @@ def initialize_center_point_equilibrium(
     min_depth = min(shallowest_depth, region.datum_depth, oil_zone_low)
     max_depth = max(deepest_depth, region.datum_depth, oil_zone_high)
 
-    # Oil zone: integrate from datum outward to the zone edges.
+    # The datum pressure is the pressure of the phase at the datum: gas in the gas cap, water in
+    # the aquifer, and oil in the oil zone. The oil column is anchored where that phase meets oil.
+    oil_reference_depth = region.datum_depth
+    oil_reference_pressure = region.datum_pressure
+    if region.datum_depth < oil_zone_low:
+        if gas_table is None:
+            raise ValidationError("The datum is in the gas cap but no gas PVT table was supplied.")
+        _, datum_to_goc_pressures = integrate_hydrostatic_pressure(
+            density_fn=compute_gas_density,
+            bind_depths=bind_gas_density,
+            reference_depth=region.datum_depth,
+            reference_pressure=region.datum_pressure,
+            endpoint_depth=oil_zone_low,
+            gradient_factor=gradient_factor,
+            step=depth_step,
+            dtype=dtype,
+        )
+        oil_reference_depth = oil_zone_low
+        oil_reference_pressure = datum_to_goc_pressures[-1] - region.pcgo_at_goc
+    elif region.datum_depth > oil_zone_high:
+        if water_table is None:
+            raise ValidationError(
+                "The datum is in the aquifer but no water PVT table was supplied."
+            )
+        _, datum_to_woc_pressures = integrate_hydrostatic_pressure(
+            density_fn=compute_water_density,
+            bind_depths=bind_water_density,
+            reference_depth=region.datum_depth,
+            reference_pressure=region.datum_pressure,
+            endpoint_depth=oil_zone_high,
+            gradient_factor=gradient_factor,
+            step=depth_step,
+            dtype=dtype,
+        )
+        oil_reference_depth = oil_zone_high
+        oil_reference_pressure = datum_to_woc_pressures[0] + region.pcow_at_woc
+
+    # Oil zone: integrate from the oil reference outward to the zone edges.
     oil_depths_up, oil_pressures_up = integrate_hydrostatic_pressure(
         density_fn=compute_oil_density,
         bind_depths=bind_oil_density,
-        reference_depth=region.datum_depth,
-        reference_pressure=region.datum_pressure,
+        reference_depth=oil_reference_depth,
+        reference_pressure=oil_reference_pressure,
         endpoint_depth=oil_zone_low,
         gradient_factor=gradient_factor,
         step=depth_step,
@@ -939,8 +972,8 @@ def initialize_center_point_equilibrium(
     oil_depths_down, oil_pressures_down = integrate_hydrostatic_pressure(
         density_fn=compute_oil_density,
         bind_depths=bind_oil_density,
-        reference_depth=region.datum_depth,
-        reference_pressure=region.datum_pressure,
+        reference_depth=oil_reference_depth,
+        reference_pressure=oil_reference_pressure,
         endpoint_depth=oil_zone_high,
         gradient_factor=gradient_factor,
         step=depth_step,
@@ -1628,10 +1661,16 @@ def initialize_equilibrium_arrays(
         `get_saturations_from_capillary_pressure` whenever `satfunc` is
         supplied; ignored for sharp-contact initialization.
         Defaults to the `CAPILLARY_INVERSION_SATURATION_SAMPLES` constant.
+
+    An equilibration region may span several PVT regions, and several saturation-function regions
+    when capillary pressure is used. Each cell is equilibrated with the fluid properties and
+    capillary pressure curves of its own regions, against the datum and contacts of its
+    equilibration region. Cells of one equilibration region that sit in different PVT regions
+    therefore do not share one column exactly, since each column integrates its own fluid.
+
     :raises ValidationError: If `reservoir`, `pvt`, `equilibrium`, or
         `satfunc` (when supplied) don't all share the same unit system;
-        if a cell's `EQLNUM` has no matching `EquilibriumRegion`, an
-        `EQLNUM` region spans more than one `PVTNUM`/`SATNUM` region, or a
+        if a cell's `EQLNUM` has no matching `EquilibriumRegion`, or a
         required PVT table is missing.
     :warns UserWarning: If `satfunc` is supplied but
         `reservoir.regions.saturation_region` (`SATNUM`) is unavailable;
@@ -1696,9 +1735,21 @@ def initialize_equilibrium_arrays(
     residual_oil_saturation_gas = reservoir.rock.residual_oil_saturation_gas
     residual_gas_saturation = reservoir.rock.residual_gas_saturation
 
-    eqlnums = np.unique(equilibrium_region_index)
-    single_region = len(eqlnums) == 1
-    # Every cell belongs to exactly one region, so each array is fully written below
+    # An equilibration region may span several PVT regions and, when capillary pressure sets the
+    # saturations, several saturation-function regions. Each cell takes the fluid properties and
+    # the capillary pressure curves of its own regions, so the cells are grouped by all three, and
+    # each group is equilibrated against the datum, contacts and tables of its equilibration region.
+    region_key = equilibrium_region_index.astype(np.int64)
+    pvt_count = int(pvt_region_index.max()) + 1
+    region_key = region_key * pvt_count + pvt_region_index
+    if satfunc is not None:
+        assert saturation_region_index is not None
+        saturation_count = int(saturation_region_index.max()) + 1
+        region_key = region_key * saturation_count + saturation_region_index
+
+    region_keys = np.unique(region_key)
+    single_region = len(region_keys) == 1
+    # Every cell belongs to exactly one group, so each array is fully written below
     assembled = (
         None
         if single_region
@@ -1707,35 +1758,22 @@ def initialize_equilibrium_arrays(
         )
     )
 
-    for eqlnum in eqlnums:
-        # With one region the cells are all of the grid, which needs no mask and no copies
-        mask = slice(None) if single_region else equilibrium_region_index == eqlnum
+    for key in region_keys:
+        # With one group the cells are all of the grid, which needs no mask and no copies
+        mask = slice(None) if single_region else region_key == key
+        first_cell = 0 if single_region else int(np.argmax(mask))  # type: ignore[arg-type]
+        eqlnum = equilibrium_region_index[first_cell]
         equilibrium_region = equilibrium.region(eqlnum)
-
-        region_pvtnum = np.unique(pvt_region_index[mask])
-        if len(region_pvtnum) != 1:
-            raise ValidationError(
-                f"`EQLNUM` {eqlnum} cells span multiple `PVTNUM` regions "
-                f"({sorted(region_pvtnum.tolist())}); each equilibration "
-                "region must map to exactly one PVT region for "
-                "`initialize_equilibrium_arrays`."
-            )
-        pvt_region = pvt.region(region_pvtnum[0])
+        pvt_region = pvt.region(pvt_region_index[first_cell])
 
         capillary_pressure: CapillaryPressureTable | None = None
         if satfunc is not None:
             # Guaranteed non-`None` here: defaulted to region 1 (with a
             # warning) above whenever `satfunc` is supplied.
             assert saturation_region_index is not None
-            region_satnum = np.unique(saturation_region_index[mask])
-            if len(region_satnum) != 1:
-                raise ValidationError(
-                    f"`EQLNUM` {eqlnum} cells span multiple `SATNUM` regions "
-                    f"({sorted(region_satnum.tolist())}); each equilibration "
-                    "region must map to exactly one saturation-function "
-                    "region for capillary-pressure-based initialization."
-                )
-            capillary_pressure = satfunc.region(region_satnum[0]).capillary_pressure
+            capillary_pressure = satfunc.region(
+                saturation_region_index[first_cell]
+            ).capillary_pressure
 
         rsvd_table = (
             equilibrium.rsvd_tables.get(equilibrium_region.rsvd_table)
@@ -2549,10 +2587,20 @@ def initialize_reservoir_state(
                     "in the wrong units. Convert the reservoir to the deck's unit system, or pass "
                     "the arrays explicitly in the reservoir's units."
                 )
+        # A FIELD deck gives `RS` in Mscf/stb and `RV` in stb/Mscf, while this codebase works in
+        # scf/stb and stb/scf. Arrays passed in directly are already in the codebase's units.
+        deck_unit_factors = (
+            {"RS": c.MSCF_TO_SCF, "RV": c.SCF_TO_MSCF}
+            if deck_file.unit_system == UnitSystem.FIELD
+            else {}
+        )
         for field, keyword in field_keywords.items():
             if explicit[field] is None:
                 deck_array = deck_file.get(keyword)
                 if deck_array is not None:
+                    factor = deck_unit_factors.get(keyword)
+                    if factor is not None:
+                        deck_array = np.asarray(deck_array) * factor
                     explicit[field] = typing.cast(CellArray, deck_array)
 
     explicit_oil_saturation: CellArray | None = oil_saturation
@@ -2819,6 +2867,9 @@ def initialize_reservoir_state(
     if solubility_in_water_input is None and deck_file is not None:
         deck_solubility = deck_file.get("RSW")
         if deck_solubility is not None:
+            if deck_file.unit_system == UnitSystem.FIELD:
+                # A FIELD deck gives `RSW` in Mscf/stb, like `RS`
+                deck_solubility = np.asarray(deck_solubility) * c.MSCF_TO_SCF
             solubility_in_water_input = typing.cast(CellArray, deck_solubility)
 
     if solubility_in_water_input is not None:

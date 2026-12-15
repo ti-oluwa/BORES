@@ -50,8 +50,8 @@ HYDRAULIC = ConnectionPressureMode.HYDRAULIC
 SURFACE = SurfaceSample(
     density=40.0,
     viscosity=1.0,
-    phase_densities=PhaseValues(50.0, 62.4, 0.06),
-    phase_viscosities=PhaseValues(1.0, 0.5, 0.02),
+    densities=PhaseValues(50.0, 62.4, 0.06),
+    viscosities=PhaseValues(1.0, 0.5, 0.02),
     gas_liquid_surface_tension=20.0,
 )
 NORMAL = ([3000.0, 3010.0, 3020.0], [0.2, 0.25, 0.3], [0.1, 0.05, 0.12])
@@ -138,12 +138,12 @@ def make_samples(pressures, water_saturations, gas_saturations):
                 cell_index=index,
                 pressure=state[0],
                 temperature=200.0,
-                phase_saturations=PhaseValues(1.0 - state[1] - state[2], state[1], state[2]),
-                phase_mobilities=values["mobilities"],
-                phase_densities=values["densities"],
-                phase_viscosities=values["viscosities"],
+                saturations=PhaseValues(1.0 - state[1] - state[2], state[1], state[2]),
+                mobilities=values["mobilities"],
+                densities=values["densities"],
+                viscosities=values["viscosities"],
                 gas_liquid_surface_tension=values["sigma"],
-                phase_fvfs=values["fvfs"],
+                formation_volume_factors=values["fvfs"],
                 solution_gas_oil_ratio=values["rs"],
                 vaporized_oil_gas_ratio=values["rv"],
                 derivatives=derivatives,
@@ -390,8 +390,8 @@ def test_tubing_head_pressure_derivatives_match_finite_differences(kind, bhp, de
     sample = SurfaceSample(
         density=density,
         viscosity=1.0,
-        phase_densities=PhaseValues(50.0, 62.4, 0.06),
-        phase_viscosities=PhaseValues(1.0, 0.5, 0.02),
+        densities=PhaseValues(50.0, 62.4, 0.06),
+        viscosities=PhaseValues(1.0, 0.5, 0.02),
         gas_liquid_surface_tension=20.0,
     )
     well = Well(

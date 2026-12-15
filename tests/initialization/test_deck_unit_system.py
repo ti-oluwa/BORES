@@ -54,3 +54,40 @@ def test_a_deck_pressure_array_is_used_when_the_units_match(case, deck_with_pres
             deck_file=deck_with_pressure,
         )
     assert float(state.pressure.min()) == pytest.approx(4000.0)
+
+
+@pytest.fixture(scope="module")
+def deck_with_gas_ratios(tmp_path_factory):
+    text = SPE1_DECK.read_text().replace("EQUIL\n", "RS\n 300*1.1 /\nRSW\n 300*0.0 /\nEQUIL\n", 1)
+    path = tmp_path_factory.mktemp("units") / "ratios.DATA"
+    path.write_text(text)
+    return DeckFile(str(path), encoding="utf-8", unit_system=UnitSystem.FIELD)
+
+
+def test_a_field_deck_rs_in_mscf_per_stb_is_read_as_scf_per_stb(case, deck_with_gas_ratios):
+    model = case.model
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        state = initialize_reservoir_state(
+            reservoir=model.reservoir,
+            pvt=model.fluid.pvt,
+            temperature=case.initial_state.temperature,
+            deck_file=deck_with_gas_ratios,
+        )
+    assert float(state.solution_gor.min()) == pytest.approx(1100.0)
+    assert float(state.solution_gor.max()) == pytest.approx(1100.0)
+
+
+def test_rs_passed_directly_is_taken_to_be_in_scf_per_stb(case, deck_with_gas_ratios):
+    model = case.model
+    explicit = case.initial_state.solution_gor * 0.0 + 900.0
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        state = initialize_reservoir_state(
+            reservoir=model.reservoir,
+            pvt=model.fluid.pvt,
+            temperature=case.initial_state.temperature,
+            deck_file=deck_with_gas_ratios,
+            solution_gor=explicit,
+        )
+    assert float(state.solution_gor.min()) == pytest.approx(900.0)

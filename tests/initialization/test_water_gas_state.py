@@ -137,7 +137,8 @@ def test_rsw_keyword_in_the_deck_reaches_the_state(spe1, tmp_path):
         satfunc=None,
         temperature=200.0,
     )
-    assert np.allclose(state.gas_solubility_in_water, 5.0)
+    # A FIELD deck gives `RSW` in Mscf/stb, and the state holds scf/stb
+    assert np.allclose(state.gas_solubility_in_water, 5000.0)
 
 
 @pytest.mark.parametrize("bad", [-1.0, np.nan])

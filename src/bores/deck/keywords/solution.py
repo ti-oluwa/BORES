@@ -104,13 +104,13 @@ PRESSURE = ArrayKeyword("PRESSURE", dtype=np.float64, default_value=0.0)
 """`PRESSURE` - initial reservoir pressure (psi in FIELD, barsa in METRIC)."""
 
 RS = ArrayKeyword("RS", dtype=np.float64, default_value=0.0)
-"""`RS` - initial solution gas-oil ratio (scf/stb in FIELD)."""
+"""`RS` - initial solution gas-oil ratio (Mscf/stb in FIELD, converted to scf/stb on internal usage)."""
 
 RSW = ArrayKeyword("RSW", dtype=np.float64, default_value=0.0)
-"""`RSW` - initial gas dissolved in water, the water counterpart of `RS` (scf/stb in FIELD)."""
+"""`RSW` - initial gas dissolved in water, the water counterpart of `RS` (Mscf/stb in FIELD, converted to scf/stb on internal usage)."""
 
 RV = ArrayKeyword("RV", dtype=np.float64, default_value=0.0)
-"""`RV` - initial vaporized oil-gas ratio (stb/scf in FIELD)."""
+"""`RV` - initial vaporized oil-gas ratio (stb/Mscf in FIELD, converted to stb/scf on internal usage)."""
 
 EQUIL = RepeatedRecordKeyword[float](
     "EQUIL",
