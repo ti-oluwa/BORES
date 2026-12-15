@@ -437,13 +437,29 @@ def invert_capillary_pressure_curves(
         highest-pressure end.
     :param curve_index: Row of the grids each target is inverted on, shape `(n_targets,)`, which
         lets targets that share a curve share its row. Target `i` is inverted on row `i` when
-        not given.
+        not given, which needs one row per target.
     :returns: `(saturation, capillary_pressure)`, each of shape `(n_targets,)`. The second is the
         target limited to the range of its curve.
+    :raises ValidationError: If the grids differ in shape, or `curve_index` does not have one
+        entry per target or names a row the grids do not have.
     """
     target = np.asarray(target_capillary_pressure)
     if curve_index is None:
         curve_index = np.arange(target.shape[0])
+    if saturation_grid.shape != capillary_pressure_grid.shape or saturation_grid.ndim != 2:
+        raise ValidationError(
+            "The saturation and capillary pressure grids must be 2-D and have the same shape, got "
+            f"{saturation_grid.shape} and {capillary_pressure_grid.shape}."
+        )
+    if curve_index.shape != target.shape:
+        raise ValidationError(
+            f"`curve_index` has shape {curve_index.shape} but there are {target.shape} targets."
+        )
+    if target.size and (curve_index.min() < 0 or curve_index.max() >= saturation_grid.shape[0]):
+        raise ValidationError(
+            f"`curve_index` must lie in [0, {saturation_grid.shape[0] - 1}], the rows of the grids."
+        )
+
     result_dtype = np.result_type(saturation_grid, capillary_pressure_grid, target)
     saturation = np.empty(target.shape[0], dtype=result_dtype)
     capillary_pressure = np.empty(target.shape[0], dtype=result_dtype)
@@ -1101,11 +1117,22 @@ def initialize_center_point_equilibrium(
     # arriving in one of them later starts from a defined, saturated state.
     if rsvd_table is not None:
         solution_gor = rsvd_table.at_depth(depths).astype(  # type: ignore[arg-type]
-            dtype, copy=False
+            dtype
         )
         oil_bubble_point_pressure = oil_table.bubble_point_pressure(
             temperature=temperature, solution_gor=solution_gor
-        ).astype(dtype, copy=False)  # type: ignore[union-attr]
+        ).astype(dtype)  # type: ignore[union-attr]
+        # Oil cannot hold more gas than it dissolves at its own pressure. Where the table gives
+        # more, such as a cell above the depth the table saturates at, the oil is saturated.
+        supersaturated = oil_bubble_point_pressure > pressure
+        if supersaturated.any():
+            saturated_gor = oil_table.solution_gas_to_oil_ratio(  # type: ignore[union-attr]
+                pressure=pressure[supersaturated],
+                temperature=temperature[supersaturated],
+                bubble_point_pressure=pressure[supersaturated],
+            )
+            solution_gor[supersaturated] = np.minimum(solution_gor[supersaturated], saturated_gor)  # type: ignore[arg-type]
+            oil_bubble_point_pressure[supersaturated] = pressure[supersaturated]
     else:
         # No RSVD: assume saturated oil (Pbub = P). Forcing `bubble_point_pressure=pressure`
         # makes the saturated branch always trigger, reading Rs straight off the table at P.
@@ -1122,7 +1149,7 @@ def initialize_center_point_equilibrium(
     gas_dew_point_pressure = np.zeros(n, dtype=dtype)
     if rvvd_table is not None:
         vaporized_oil_gas_ratio = rvvd_table.at_depth(depths).astype(  # type: ignore[arg-type, union-attr]
-            dtype, copy=False
+            dtype
         )
         if gas_table is not None:
             # A 2-D `Pdew(Rv, T)` table needs the gas's Rv
@@ -1131,7 +1158,20 @@ def initialize_center_point_equilibrium(
                 vaporized_oil_ratio=vaporized_oil_gas_ratio,
             )
             if dew_point is not None:
-                gas_dew_point_pressure = dew_point.astype(dtype, copy=False)  # type: ignore[union-attr]
+                gas_dew_point_pressure = dew_point.astype(dtype)  # type: ignore[union-attr]
+                # Gas cannot hold more vaporized oil than it does at its own pressure, so where
+                # the table gives more, the gas is saturated.
+                supersaturated = gas_dew_point_pressure > pressure
+                if supersaturated.any():
+                    saturated_rv = gas_table.vaporized_oil_gas_ratio(
+                        pressure[supersaturated], temperature[supersaturated]
+                    )
+                    if saturated_rv is not None:
+                        vaporized_oil_gas_ratio[supersaturated] = np.minimum(
+                            vaporized_oil_gas_ratio[supersaturated],
+                            saturated_rv,  # type: ignore[arg-type]
+                        )
+                        gas_dew_point_pressure[supersaturated] = pressure[supersaturated]
     elif is_wet_gas and gas_table is not None:
         # No `RVVD`: assume saturated gas (`Pdew = P`), so `Rv = Rv_sat(P, T)`
         saturated_rv = gas_table.vaporized_oil_gas_ratio(pressure, temperature)
@@ -1185,7 +1225,7 @@ def initialize_gas_water_center_point_equilibrium(
     (items 5 and 6). `aqueous_slot` selects which.
 
     There is no oil, so the solution gas-oil ratio, the vaporized oil ratio and the dew-point
-    pressure are zero, and the oil bubble-point pressure is the cell pressure.
+    pressure are zero, and so is the oil bubble-point pressure.
 
     :param region: The `EQUIL` record of the region.
     :param depths: Depth of each cell.
@@ -2275,6 +2315,15 @@ def warn_on_inconsistent_phase_state(
             has_gas & no_free_oil & gas_below_dew_point,
             gas_dew_point_pressure - pressure,
         ),
+        # A dew point of zero is dry gas, which never holds vaporized oil, so it has no dew curve
+        # for free oil to be inconsistent with
+        "free oil in gas that is above its dew point": (
+            has_gas
+            & (oil_saturation > free_phase_saturation)
+            & (gas_dew_point_pressure > 0.0)
+            & (pressure > gas_dew_point_pressure * pressure_ceiling),
+            pressure - gas_dew_point_pressure,
+        ),
     }
     mixing = (
         f"Explicit fields: {sorted(explicit_fields)}."
@@ -2483,6 +2532,23 @@ def initialize_reservoir_state(
         "vaporized_oil_gas_ratio": "RV",
     }
     if deck_file is not None:
+        if deck_file.unit_system != unit_system:
+            dimensional_keywords = [
+                keyword
+                for field, keyword in field_keywords.items()
+                if explicit[field] is None
+                and keyword in ("PRESSURE", "RS", "RV")
+                and deck_file.get(keyword) is not None
+            ]
+            if deck_file.has("RSW") and gas_solubility_in_water is None:
+                dimensional_keywords.append("RSW")
+            if dimensional_keywords:
+                raise ValidationError(
+                    f"The deck is in {deck_file.unit_system.value} units but the reservoir is in "
+                    f"{unit_system.value} units, so {', '.join(dimensional_keywords)} would be read "
+                    "in the wrong units. Convert the reservoir to the deck's unit system, or pass "
+                    "the arrays explicitly in the reservoir's units."
+                )
         for field, keyword in field_keywords.items():
             if explicit[field] is None:
                 deck_array = deck_file.get(keyword)

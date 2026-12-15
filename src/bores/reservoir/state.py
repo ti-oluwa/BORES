@@ -430,7 +430,7 @@ class ReservoirState(StoreSerializable):
 
     **Primary unknowns** (solved implicitly):
 
-    - `pressure` - oil-phase reference pressure.
+    - `pressure` - pressure of the reference phase, which is oil, or water in a model without oil.
     - `oil_saturation`, `water_saturation`, `gas_saturation` - phase
       saturations (must sum to 1 in every cell).
     - `solution_gor` (Rs) - gas dissolved in oil per unit stock-tank oil
@@ -465,12 +465,13 @@ class ReservoirState(StoreSerializable):
 
     pressure: CellArray
     """
-    Shape (n_cells,) - oil-phase (reference) pressure.
+    Shape (n_cells,) - pressure of the reference phase, which is oil, or water in a model
+    without oil (`Phases.reference_phase`).
 
     Units: psi (FIELD), bar (METRIC), atm (LAB), Pa (SI).
     Primary implicit unknown in the pressure equation.
     Phase pressures for water and gas are recovered via capillary pressure:
-    Pw = Po - Pcow,  Pg = Po + Pcgo.
+    Pw = Po - Pcow,  Pg = Po + Pcgo. With a water reference, Pg = Pw + Pcgw.
     """
 
     temperature: CellArray
@@ -724,8 +725,9 @@ class ReservoirState(StoreSerializable):
     @validator
     def validate(self, report: ValidationReport) -> None:
         """
-        Checks the state's values: finite, with positive pressure and temperature, and phase
-        saturations that lie in [0, 1] and add up to 1 in every cell.
+        Checks the state's values: finite, with positive pressure and temperature, phase
+        saturations that lie in [0, 1] and add up to 1 in every cell, and no negative gas ratio,
+        saturation pressure or mass.
 
         :param report: Report to add findings to. If not given, raises on any error.
         :raises ValidationError: If no report is given and any error is found.
@@ -739,6 +741,16 @@ class ReservoirState(StoreSerializable):
             "gas_saturation": self.gas_saturation,
             "solution_gor": self.solution_gor,
             "oil_bubble_point_pressure": self.oil_bubble_point_pressure,
+            "vaporized_oil_gas_ratio": self.vaporized_oil_gas_ratio,
+            "gas_dew_point_pressure": self.gas_dew_point_pressure,
+            "gas_solubility_in_water": self.gas_solubility_in_water,
+            "water_bubble_point_pressure": self.water_bubble_point_pressure,
+            "oil_mass": self.oil_mass,
+            "water_mass": self.water_mass,
+            "free_gas_mass": self.free_gas_mass,
+            "dissolved_gas_mass_in_oil": self.dissolved_gas_mass_in_oil,
+            "dissolved_gas_mass_in_water": self.dissolved_gas_mass_in_water,
+            "vaporized_oil_mass_in_gas": self.vaporized_oil_mass_in_gas,
         }
         usable = True
         for name, values in arrays.items():
@@ -764,6 +776,24 @@ class ReservoirState(StoreSerializable):
             source=self,
             message="`temperature` must be positive.",
         )
+        non_negative = {
+            name: values
+            for name, values in arrays.items()
+            if name
+            not in (
+                "pressure",
+                "temperature",
+                "oil_saturation",
+                "water_saturation",
+                "gas_saturation",
+            )
+        }
+        for name, values in non_negative.items():
+            report.require(
+                condition=(values >= 0.0).all(),
+                source=self,
+                message=f"`{name}` must not be negative.",
+            )
         saturations = (self.oil_saturation, self.water_saturation, self.gas_saturation)
         for name, values in zip(("oil", "water", "gas"), saturations, strict=True):
             report.require(

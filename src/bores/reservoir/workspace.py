@@ -219,7 +219,7 @@ class ReservoirWorkspace(typing.NamedTuple):
     """
 
     pressure: NumberArray[OneDimension]
-    """Shape `(n_cells,)`. Oil-phase reference pressure."""
+    """Shape `(n_cells,)`. Pressure of the reference phase, oil or, without oil, water."""
 
     oil_saturation: NumberArray[OneDimension]
     """Shape `(n_cells,)`."""

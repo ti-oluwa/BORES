@@ -67,7 +67,8 @@ def compute_masses(
     derived from pressure, saturations, `Rs`/`Rv`/`Rsw`, and each `PVTNUM`
     region's own PVT tables.
 
-    :param pressure: Oil-phase reference pressure, shape `(n_cells,)`.
+    :param pressure: Pressure of the reference phase, which is oil, or water in a model without
+        oil, shape `(n_cells,)`.
     :param temperature: Reservoir temperature, shape `(n_cells,)`.
     :param oil_saturation: Shape `(n_cells,)`.
     :param water_saturation: Shape `(n_cells,)`.

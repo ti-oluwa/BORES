@@ -618,3 +618,119 @@ class TestWaterGasSplitWhereThereIsNoOil:
         result = self.saturations(gas_pressures=[106.0, 106.0], swc=0.1)
         np.testing.assert_allclose(result.water_saturation, 0.1, atol=1e-9)
         np.testing.assert_allclose(result.gas_saturation, 0.9, atol=1e-9)
+
+
+class TestRsvdIsCappedAtSaturation:
+    """Oil cannot hold more gas than it dissolves at its own pressure, whatever `RSVD` says."""
+
+    @pytest.fixture(scope="class")
+    def capped(self, tmp_path_factory):
+        text = SPE1_DECK.read_text()
+        text, count = re.subn(
+            r"8400\s+4800\s+8450\s+0\s+8300\s+0\s+1 0 0 /", "8400 4030 8450 0 8300 0 1 0 0 /", text
+        )
+        assert count == 1
+        path = tmp_path_factory.mktemp("rsvd") / "capped.DATA"
+        path.write_text(text)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            _, case = load(path)
+        return case, caught
+
+    def layer(self, case, depth):
+        state = case.initial_state
+        cell = int(np.argmin(np.abs(np.asarray(case.model.reservoir.depth) - depth)))
+        return state, cell
+
+    def test_oil_above_the_depth_it_saturates_at_is_saturated_at_its_own_pressure(self, capped):
+        case, _ = capped
+        state, cell = self.layer(case, 8335.0)
+        pressure = float(state.pressure[cell])
+        oil = case.model.fluid.pvt.region(1).tables.oil
+        assert pressure < 4014.7
+        assert float(state.oil_bubble_point_pressure[cell]) == pytest.approx(pressure, rel=1e-6)
+        saturated = oil.solution_gas_to_oil_ratio(
+            pressure=np.array([pressure]), temperature=np.array([200.0]),
+            bubble_point_pressure=np.array([pressure]),
+        )  # fmt: skip
+        assert float(state.solution_gor[cell]) == pytest.approx(
+            float(np.ravel(saturated)[0]), rel=1e-6
+        )
+        assert float(state.solution_gor[cell]) < 1270.0
+
+    @pytest.mark.parametrize("depth", [8360.0, 8400.0])
+    def test_undersaturated_oil_keeps_the_rs_and_bubble_point_of_the_table(self, capped, depth):
+        case, _ = capped
+        state, cell = self.layer(case, depth)
+        assert float(state.pressure[cell]) > 4014.7
+        assert float(state.solution_gor[cell]) == pytest.approx(1270.0)
+        assert float(state.oil_bubble_point_pressure[cell]) == pytest.approx(4014.7, rel=1e-4)
+
+    def test_no_cell_has_a_bubble_point_above_its_pressure(self, capped):
+        case, caught = capped
+        state = case.initial_state
+        assert np.all(state.oil_bubble_point_pressure <= state.pressure * (1.0 + 1e-6))
+        assert not [w for w in caught if "bubble point" in str(w.message)]
+
+
+class TestFreeOilInUndersaturatedGas:
+    def check(self, *, dew_point):
+        initialization.warn_on_inconsistent_phase_state(
+            pressure=np.array([3000.0]),
+            oil_bubble_point_pressure=np.array([3000.0]),
+            gas_dew_point_pressure=np.array([dew_point]),
+            water_saturation=np.array([0.2]),
+            gas_saturation=np.array([0.4]),
+            oil_saturation=np.array([0.4]),
+            active=None,
+            explicit_fields=[],
+        )
+
+    def test_free_oil_in_gas_above_its_dew_point_is_reported(self):
+        with pytest.warns(UserWarning, match="free oil in gas that is above its dew point"):
+            self.check(dew_point=2000.0)
+
+    def test_free_oil_in_gas_at_its_dew_point_is_not_reported(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self.check(dew_point=3000.0)
+
+    def test_dry_gas_has_no_dew_point_to_be_above(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self.check(dew_point=0.0)
+
+
+class TestInvertCapillaryPressureCurvesChecksItsShapes:
+    saturation = np.linspace(0.0, 1.0, 11)[None, :]
+    pressure = 100.0 * (1.0 - np.linspace(0.0, 1.0, 11))[None, :]
+
+    def invert(self, *, targets, curve_index=None, pressure=None):
+        return invert_capillary_pressure_curves(
+            saturation_grid=self.saturation,
+            capillary_pressure_grid=self.pressure if pressure is None else pressure,
+            target_capillary_pressure=np.asarray(targets),
+            pressure_falls_with_saturation=True,
+            prefer_highest_pressure_end=False,
+            curve_index=curve_index,
+        )
+
+    def test_several_targets_need_a_curve_index_when_there_is_one_curve(self):
+        with pytest.raises(ValidationError, match="curve_index"):
+            self.invert(targets=[10.0, 20.0, 30.0], curve_index=np.array([0, 0, 1]))
+
+    def test_without_a_curve_index_every_target_needs_its_own_curve(self):
+        with pytest.raises(ValidationError, match="curve_index"):
+            self.invert(targets=[10.0, 20.0, 30.0])
+
+    def test_a_curve_index_must_match_the_targets(self):
+        with pytest.raises(ValidationError, match="curve_index"):
+            self.invert(targets=[10.0, 20.0], curve_index=np.array([0]))
+
+    def test_the_grids_must_have_the_same_shape(self):
+        with pytest.raises(ValidationError, match="same shape"):
+            self.invert(targets=[10.0], pressure=self.pressure[:, :5])
+
+    def test_targets_sharing_one_curve_are_inverted_on_it(self):
+        saturation, _ = self.invert(targets=[10.0, 20.0, 30.0], curve_index=np.zeros(3, dtype=int))
+        np.testing.assert_allclose(saturation, [0.9, 0.8, 0.7])
