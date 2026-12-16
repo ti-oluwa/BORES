@@ -956,6 +956,7 @@ def load_case(
                 free_phase_saturation=runspec.phase_options.phase_appearance_tolerance,
                 pressure_consistency_tolerance=runspec.phase_options.pressure_consistency_tolerance,
                 phases=phases,
+                capillary_effects_enabled=runspec.physics_options.capillary_effects_enabled,
             )
             print("Loaded state")
         except Exception as exc:

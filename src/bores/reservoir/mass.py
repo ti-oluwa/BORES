@@ -5,10 +5,11 @@ import typing
 import numpy as np
 import numpy.typing as npt
 
+from bores.blackoil.pressure import compute_phase_pressures
 from bores.constants import c
 from bores.errors import ValidationError
 from bores.precision import get_dtype
-from bores.types import CellArray, IntCellArray, UnitSystem
+from bores.types import Boolean, CellArray, FluidPhase, IntCellArray, UnitSystem
 from bores.utils import any_positive, iterate_regions
 
 if typing.TYPE_CHECKING:
@@ -56,6 +57,11 @@ def compute_masses(
     pvt_region_index: IntCellArray | None = None,
     gas_solubility_in_water: CellArray | None = None,
     salinity: CellArray | None = None,
+    reference_phase: FluidPhase | None = None,
+    oil_water_capillary_pressure: CellArray | None = None,
+    gas_oil_capillary_pressure: CellArray | None = None,
+    gas_water_capillary_pressure: CellArray | None = None,
+    capillary_effects_enabled: Boolean = True,
     unit_system: UnitSystem = UnitSystem.FIELD,
     dtype: npt.DTypeLike = None,
 ) -> Masses:
@@ -66,6 +72,12 @@ def compute_masses(
     Masses are not primary unknowns anywhere in this codebase, they're
     derived from pressure, saturations, `Rs`/`Rv`/`Rsw`, and each `PVTNUM`
     region's own PVT tables.
+
+    Each phase's formation volume factor is read at that phase's own pressure: the oil at
+    `pressure`, and the water and gas at the pressures the capillary pressures give them
+    (`compute_phase_pressures`), the same rule `compute_pvt_cache` follows. The masses of a state
+    and the PVT cache built for it therefore describe the same fluid. Without capillary pressures
+    every phase is read at `pressure`.
 
     :param pressure: Pressure of the reference phase, which is oil, or water in a model without
         oil, shape `(n_cells,)`.
@@ -88,6 +100,13 @@ def compute_masses(
         saturation.
     :param salinity: Water salinity (ppm NaCl), shape `(n_cells,)`. The default salinity of each
         region's water table if not given.
+    :param reference_phase: The phase `pressure` belongs to, `Phases.reference_phase`. Oil if the
+        PVT tables have an oil table, and water otherwise, when not given.
+    :param oil_water_capillary_pressure: `Pcow`, shape `(n_cells,)`. Used with an oil reference.
+    :param gas_oil_capillary_pressure: `Pcgo`, shape `(n_cells,)`. Used with an oil reference.
+    :param gas_water_capillary_pressure: `Pcgw`, shape `(n_cells,)`. Used with a water reference.
+    :param capillary_effects_enabled: Whether capillary pressure separates the phase pressures.
+        If `False`, every phase is read at `pressure`.
     :param unit_system: Needed to apply the `FIELD`-only ft3<->bbl
         correction between `Rs`/`Rsw` (SCF/STB), `Rv` (STB/SCF) and the
         oil/water/gas volumes they scale.
@@ -102,6 +121,17 @@ def compute_masses(
     n_cells = len(pressure)
     if pvt_region_index is None:
         pvt_region_index = typing.cast(IntCellArray, np.ones(n_cells, dtype=np.int32))
+
+    has_capillary_pressure = capillary_effects_enabled and any(
+        array is not None
+        for array in (
+            oil_water_capillary_pressure,
+            gas_oil_capillary_pressure,
+            gas_water_capillary_pressure,
+        )
+    )
+    if has_capillary_pressure and reference_phase is None:
+        reference_phase = FluidPhase.OIL if pvt.has_oil else FluidPhase.WATER
 
     oil_mass = np.zeros(n_cells, dtype=dtype)
     water_mass = np.zeros(n_cells, dtype=dtype)
@@ -139,6 +169,27 @@ def compute_masses(
         rho_w_sc = static.stock_tank_water_density
 
         p = pressure[mask]
+        p_water = p_gas = p
+        if has_capillary_pressure:
+            p_water, _, p_gas = compute_phase_pressures(
+                pressure=p,  # type: ignore[arg-type]
+                reference_phase=typing.cast("FluidPhase", reference_phase),
+                oil_water_capillary_pressure=(  # type: ignore[arg-type]
+                    oil_water_capillary_pressure[mask]
+                    if oil_water_capillary_pressure is not None
+                    else None
+                ),
+                gas_oil_capillary_pressure=(  # type: ignore[arg-type]
+                    gas_oil_capillary_pressure[mask]
+                    if gas_oil_capillary_pressure is not None
+                    else None
+                ),
+                gas_water_capillary_pressure=(  # type: ignore[arg-type]
+                    gas_water_capillary_pressure[mask]
+                    if gas_water_capillary_pressure is not None
+                    else None
+                ),
+            )
         t = temperature[mask]
         so = oil_saturation[mask]
         sw = water_saturation[mask]
@@ -165,7 +216,7 @@ def compute_masses(
                 )
 
             bg = pvt_region.tables.gas.formation_volume_factor(
-                pressure=p, temperature=t, vaporized_oil_ratio=rv
+                pressure=p_gas, temperature=t, vaporized_oil_ratio=rv
             )
             if bg is None or rho_g_sc is None:
                 raise ValidationError(
@@ -186,7 +237,7 @@ def compute_masses(
                 )
 
             bw = pvt_region.tables.water.formation_volume_factor(
-                pressure=p,
+                pressure=p_water,
                 temperature=t,
                 salinity=salinity[mask] if salinity is not None else None,
                 dissolved_gas_ratio=(

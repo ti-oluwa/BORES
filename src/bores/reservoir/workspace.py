@@ -13,6 +13,7 @@ from bores.types import (
     Boolean,
     BooleanCellArray,
     CellArray,
+    FluidPhase,
     IntCellArray,
     Number,
     NumberArray,
@@ -364,6 +365,11 @@ def load_reservoir_state(
     salinity: CellArray | None = None,
     unit_system: UnitSystem = UnitSystem.FIELD,
     hysteresis: Hysteresis | HysteresisWorkspace | None = None,
+    reference_phase: FluidPhase | None = None,
+    oil_water_capillary_pressure: CellArray | None = None,
+    gas_oil_capillary_pressure: CellArray | None = None,
+    gas_water_capillary_pressure: CellArray | None = None,
+    capillary_effects_enabled: Boolean = True,
     dtype: npt.DTypeLike = None,
 ) -> ReservoirState:
     """
@@ -383,6 +389,14 @@ def load_reservoir_state(
         and set directly as the returned state's own `unit_system`.
     :param hysteresis: Optional hysteresis history to include in the state.
         If not given, the state will have no hysteresis history.
+    :param reference_phase: The phase `workspace.pressure` belongs to, `Phases.reference_phase`.
+        See `compute_masses`.
+    :param oil_water_capillary_pressure: `Pcow` per cell, e.g. from the saturation function cache.
+        With the other capillary pressures it sets the pressure each phase's mass is computed at,
+        as in the PVT cache. See `compute_masses`.
+    :param gas_oil_capillary_pressure: `Pcgo` per cell.
+    :param gas_water_capillary_pressure: `Pcgw` per cell.
+    :param capillary_effects_enabled: Whether capillary pressure separates the phase pressures.
     :param dtype: Output array dtype. `bores.precision.get_dtype()` if not given.
     :returns: An immutable snapshot of the current reservoir state.
     """
@@ -404,6 +418,11 @@ def load_reservoir_state(
         pvt_region_index=pvt_region_index,
         gas_solubility_in_water=workspace.gas_solubility_in_water,
         salinity=salinity,
+        reference_phase=reference_phase,
+        oil_water_capillary_pressure=oil_water_capillary_pressure,
+        gas_oil_capillary_pressure=gas_oil_capillary_pressure,
+        gas_water_capillary_pressure=gas_water_capillary_pressure,
+        capillary_effects_enabled=capillary_effects_enabled,
         unit_system=unit_system,
         dtype=dtype,
     )

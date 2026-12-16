@@ -35,11 +35,13 @@ def gas_water_samples(pressures=PRESSURES, water_saturations=WATER_SATURATIONS):
     for sample in make_samples(pressures, water_saturations, gas_saturations):
         samples.append(
             sample._replace(
-                phase_saturations=PhaseValues(0.0, *sample.phase_saturations[1:]),
-                phase_mobilities=PhaseValues(0.0, *sample.phase_mobilities[1:]),
-                phase_densities=PhaseValues(ABSENT_OIL_DENSITY, *sample.phase_densities[1:]),
-                phase_viscosities=PhaseValues(ABSENT_OIL_VISCOSITY, *sample.phase_viscosities[1:]),
-                phase_fvfs=PhaseValues(ABSENT_OIL_FORMATION_VOLUME_FACTOR, *sample.phase_fvfs[1:]),
+                saturations=PhaseValues(0.0, *sample.saturations[1:]),
+                mobilities=PhaseValues(0.0, *sample.mobilities[1:]),
+                densities=PhaseValues(ABSENT_OIL_DENSITY, *sample.densities[1:]),
+                viscosities=PhaseValues(ABSENT_OIL_VISCOSITY, *sample.viscosities[1:]),
+                formation_volume_factors=PhaseValues(
+                    ABSENT_OIL_FORMATION_VOLUME_FACTOR, *sample.formation_volume_factors[1:]
+                ),
                 solution_gas_oil_ratio=0.0,
                 vaporized_oil_gas_ratio=0.0,
             )

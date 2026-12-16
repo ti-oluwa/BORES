@@ -15,7 +15,7 @@ from bores.blackoil.fluids.model import BlackOil
 from bores.reservoir.regions import RegionGroups
 from bores.reservoir.state import Hysteresis
 from bores.reservoir.workspace import HysteresisWorkspace
-from bores.types import Boolean, CellArray, IntCellArray
+from bores.types import Boolean, CellArray, FluidPhase, IntCellArray
 
 __all__ = ["PhysicsCache", "compute_physics_cache"]
 
@@ -60,12 +60,15 @@ def compute_physics_cache(
     frozen_bubble_point_pressure: CellArray | None = None,
     frozen_dew_point_pressure: CellArray | None = None,
     gas_solubility_in_water: CellArray | None = None,
+    reference_phase: FluidPhase | None = None,
+    capillary_effects_enabled: Boolean = True,
     out: PhysicsCache | None = None,
     dtype: npt.DTypeLike = None,
 ) -> PhysicsCache:
     """
     Builds (or refresh, in place) a `PhysicsCache` from the current cell
-    state: `compute_pvt_cache` and `compute_satfunc_cache`, then
+    state: `compute_satfunc_cache` and then `compute_pvt_cache`, which uses the capillary
+    pressures of the first to find each phase's own pressure, then
     `compute_mobility_cache` from their two outputs - one call in place of
     wiring all three yourself.
 
@@ -124,6 +127,11 @@ def compute_physics_cache(
         `compute_pvt_cache`.
     :param gas_solubility_in_water: Shape `(n_cells,)` `Rsw` of the water, the gas dissolved in
         it. Forwarded to `compute_pvt_cache`.
+    :param reference_phase: The phase `pressure` belongs to, `Phases.reference_phase`. Oil if the
+        PVT tables have an oil table, and water otherwise, when not given.
+    :param capillary_effects_enabled: Whether capillary pressure separates the phase pressures,
+        which then set the pressure each phase's properties are evaluated at. If `False`, every
+        phase is evaluated at `pressure`.
     :return: The populated `PhysicsCache`. `out` itself if given, otherwise
         a newly allocated one. Always returned, never `None`.
     :raises ValueError: If `pressure`/`water_saturation` disagree on cell
@@ -136,21 +144,8 @@ def compute_physics_cache(
             f"`pressure` has {n_cells} cells; `water_saturation` has {len(water_saturation)}."
         )
 
-    pvt_cache = compute_pvt_cache(
-        pressure=pressure,
-        temperature=temperature,
-        solution_gas_oil_ratio=solution_gas_oil_ratio,
-        pvt_region=pvt_region,
-        pvt=fluid.pvt,
-        salinity=salinity,
-        out=out.pvt if out is not None else None,
-        dtype=dtype,
-        vaporized_oil_ratio=vaporized_oil_ratio,
-        freeze_saturation_pressure=freeze_saturation_pressure,
-        frozen_bubble_point_pressure=frozen_bubble_point_pressure,
-        frozen_dew_point_pressure=frozen_dew_point_pressure,
-        gas_solubility_in_water=gas_solubility_in_water,
-    )
+    # The saturation functions come first because the capillary pressures they give set the
+    # pressure of each phase, which the PVT properties are evaluated at.
     satfunc_cache = compute_satfunc_cache(
         water_saturation=water_saturation,
         oil_saturation=oil_saturation,
@@ -179,6 +174,26 @@ def compute_physics_cache(
         imbibition_region=imbibition_region,
         out=out.satfunc if out is not None else None,
         dtype=dtype,
+    )
+    pvt_cache = compute_pvt_cache(
+        pressure=pressure,
+        temperature=temperature,
+        solution_gas_oil_ratio=solution_gas_oil_ratio,
+        pvt_region=pvt_region,
+        pvt=fluid.pvt,
+        salinity=salinity,
+        out=out.pvt if out is not None else None,
+        dtype=dtype,
+        vaporized_oil_ratio=vaporized_oil_ratio,
+        freeze_saturation_pressure=freeze_saturation_pressure,
+        frozen_bubble_point_pressure=frozen_bubble_point_pressure,
+        frozen_dew_point_pressure=frozen_dew_point_pressure,
+        gas_solubility_in_water=gas_solubility_in_water,
+        reference_phase=reference_phase,
+        oil_water_capillary_pressure=satfunc_cache.oil_water_capillary_pressure,
+        gas_oil_capillary_pressure=satfunc_cache.gas_oil_capillary_pressure,
+        gas_water_capillary_pressure=satfunc_cache.gas_water_capillary_pressure,
+        capillary_effects_enabled=capillary_effects_enabled,
     )
     mobility_cache = compute_mobility_cache(
         pvt_cache=pvt_cache,

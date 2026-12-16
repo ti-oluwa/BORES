@@ -18,9 +18,10 @@ import typing
 import numpy as np
 import numpy.typing as npt
 
+from bores.blackoil.pressure import compute_phase_pressures
 from bores.blackoil.pvt.regions import PVT
 from bores.precision import get_dtype
-from bores.types import Boolean, BooleanCellArray, CellArray, IntCellArray
+from bores.types import Boolean, BooleanCellArray, CellArray, FluidPhase, IntCellArray
 
 __all__ = ["PVTCache", "compute_pvt_cache"]
 
@@ -215,6 +216,11 @@ def compute_pvt_cache(
     frozen_bubble_point_pressure: CellArray | None = None,
     frozen_dew_point_pressure: CellArray | None = None,
     gas_solubility_in_water: CellArray | None = None,
+    reference_phase: FluidPhase | None = None,
+    oil_water_capillary_pressure: CellArray | None = None,
+    gas_oil_capillary_pressure: CellArray | None = None,
+    gas_water_capillary_pressure: CellArray | None = None,
+    capillary_effects_enabled: Boolean = True,
 ) -> PVTCache:
     """
     Builds (or refresh, in place) a `PVTCache` from the current cell state.
@@ -231,6 +237,15 @@ def compute_pvt_cache(
     A region with no oil table holds inert oil properties instead of `NaN`: unit formation volume
     factor and viscosity, zero density, compressibility, solution gas-oil ratio and derivatives, a
     bubble point equal to the cell pressure, and saturated oil.
+
+    **Phase pressures**: each phase's properties are evaluated at that phase's own pressure.
+    `pressure` is the pressure of the reference phase (`Phases.reference_phase`), and the water and
+    gas pressures follow from it and the capillary pressures (`compute_phase_pressures`), which are
+    derived here from the capillary pressure arrays and never stored. Without them every phase is
+    evaluated at `pressure`. The oil is evaluated at `pressure`. The gas dissolved in water
+    (`Rsw`) is looked up at the water pressure. The pressure derivatives are taken with respect
+    to the reference pressure, which moves every phase pressure equally because capillary pressure
+    depends on saturation and not on pressure.
 
     **Reuse**: pass the `PVTCache` returned by a previous call as `out` to
     overwrite its arrays in place rather than allocate new ones - the
@@ -281,6 +296,14 @@ def compute_pvt_cache(
     :param gas_solubility_in_water: Shape `(n_cells,)` `Rsw` of the water, the gas dissolved in
         it. Water whose table swells with dissolved gas takes up more volume and is denser with
         it, and `dbw_drsw` and `dρw_drsw` are filled. Without it the water is gas-free.
+    :param reference_phase: The phase `pressure` belongs to. Oil if any region has an oil table,
+        and water otherwise, when not given.
+    :param oil_water_capillary_pressure: Shape `(n_cells,)` `Pcow`, e.g.
+        `SatFuncCache.oil_water_capillary_pressure`. Used with an oil reference.
+    :param gas_oil_capillary_pressure: Shape `(n_cells,)` `Pcgo`. Used with an oil reference.
+    :param gas_water_capillary_pressure: Shape `(n_cells,)` `Pcgw`. Used with a water reference.
+    :param capillary_effects_enabled: Whether capillary pressure separates the phase pressures.
+        If `False`, every phase is evaluated at `pressure`.
     :return: The populated `PVTCache` - `out` itself if given, otherwise a
         newly allocated one. Always returned, never `None`.
     :raises ValueError: If `out` is given but sized for a different cell
@@ -303,12 +326,44 @@ def compute_pvt_cache(
         dtype = np.dtype(dtype) if dtype is not None else get_dtype()
         cache = make_new_cache(n_cells, dtype=dtype)
 
+    has_capillary_pressure = capillary_effects_enabled and any(
+        array is not None
+        for array in (
+            oil_water_capillary_pressure,
+            gas_oil_capillary_pressure,
+            gas_water_capillary_pressure,
+        )
+    )
+    if has_capillary_pressure and reference_phase is None:
+        reference_phase = FluidPhase.OIL if pvt.has_oil else FluidPhase.WATER
+
     cache.pvt_region[:] = pvt_region
     for region in np.unique(pvt_region):
         mask = pvt_region == region
         tables = pvt[int(region)].tables
 
         p = pressure[mask]
+        p_water = p_gas = p
+        if has_capillary_pressure:
+            p_water, _, p_gas = compute_phase_pressures(
+                pressure=p,  # type: ignore[arg-type]
+                reference_phase=typing.cast("FluidPhase", reference_phase),
+                oil_water_capillary_pressure=(  # type: ignore[arg-type]
+                    oil_water_capillary_pressure[mask]
+                    if oil_water_capillary_pressure is not None
+                    else None
+                ),
+                gas_oil_capillary_pressure=(  # type: ignore[arg-type]
+                    gas_oil_capillary_pressure[mask]
+                    if gas_oil_capillary_pressure is not None
+                    else None
+                ),
+                gas_water_capillary_pressure=(  # type: ignore[arg-type]
+                    gas_water_capillary_pressure[mask]
+                    if gas_water_capillary_pressure is not None
+                    else None
+                ),
+            )
         t = temperature[mask]
         solution_gor_estimate = solution_gas_oil_ratio[mask]
         s = salinity[mask] if salinity is not None else None
@@ -416,25 +471,27 @@ def compute_pvt_cache(
                 else None
             )
             cache.water_formation_volume_factor[mask] = water.formation_volume_factor(  # type: ignore[arg-type]
-                p, t, salinity=s, dissolved_gas_ratio=dissolved_gas
+                p_water, t, salinity=s, dissolved_gas_ratio=dissolved_gas
             )
-            cache.dbw_dp[mask] = water.db_dp(p, t, salinity=s, dissolved_gas_ratio=dissolved_gas)  # type: ignore[arg-type]
-            cache.water_viscosity[mask] = water.viscosity(p, t, salinity=s)  # type: ignore[arg-type]
-            cache.dμw_dp[mask] = water.dμ_dp(p, t, salinity=s)  # type: ignore[arg-type]
+            cache.dbw_dp[mask] = water.db_dp(  # type: ignore[arg-type]
+                p_water, t, salinity=s, dissolved_gas_ratio=dissolved_gas
+            )
+            cache.water_viscosity[mask] = water.viscosity(p_water, t, salinity=s)  # type: ignore[arg-type]
+            cache.dμw_dp[mask] = water.dμ_dp(p_water, t, salinity=s)  # type: ignore[arg-type]
             cache.water_density[mask] = water.density(  # type: ignore[arg-type]
-                p, t, salinity=s, dissolved_gas_ratio=dissolved_gas
+                p_water, t, salinity=s, dissolved_gas_ratio=dissolved_gas
             )
             cache.dρw_dp[mask] = water.dρ_dp(  # type: ignore[arg-type]
-                p, t, salinity=s, dissolved_gas_ratio=dissolved_gas
+                p_water, t, salinity=s, dissolved_gas_ratio=dissolved_gas
             )
-            compressibility = water.compressibility(p, t, salinity=s)
+            compressibility = water.compressibility(p_water, t, salinity=s)
             if compressibility is not None:
                 cache.water_compressibility[mask] = compressibility
             if dissolved_gas is not None:
-                water_fvf_drsw = water.db_drsw(p, t)
+                water_fvf_drsw = water.db_drsw(p_water, t)
                 if water_fvf_drsw is not None:
                     cache.dbw_drsw[mask] = water_fvf_drsw
-                water_density_drsw = water.dρ_drsw(p, t, s, dissolved_gas)  # type: ignore[arg-type]
+                water_density_drsw = water.dρ_drsw(p_water, t, s, dissolved_gas)  # type: ignore[arg-type]
                 if water_density_drsw is not None:
                     cache.dρw_drsw[mask] = water_density_drsw
 
@@ -456,34 +513,34 @@ def compute_pvt_cache(
                 )
 
             cache.gas_formation_volume_factor[mask] = gas.formation_volume_factor(  # type: ignore[arg-type]
-                p, t, vaporized_oil_ratio=rv_state
+                p_gas, t, vaporized_oil_ratio=rv_state
             )
-            cache.dbg_dp[mask] = gas.db_dp(p, t, vaporized_oil_ratio=rv_state)  # type: ignore[arg-type]
-            cache.gas_viscosity[mask] = gas.viscosity(p, t, vaporized_oil_ratio=rv_state)  # type: ignore[arg-type]
-            cache.dμg_dp[mask] = gas.dμ_dp(p, t, vaporized_oil_ratio=rv_state)  # type: ignore[arg-type]
-            cache.gas_density[mask] = gas.density(p, t, vaporized_oil_ratio=rv_state)  # type: ignore[arg-type]
-            cache.dρg_dp[mask] = gas.dρ_dp(p, t, vaporized_oil_ratio=rv_state)  # type: ignore[arg-type]
+            cache.dbg_dp[mask] = gas.db_dp(p_gas, t, vaporized_oil_ratio=rv_state)  # type: ignore[arg-type]
+            cache.gas_viscosity[mask] = gas.viscosity(p_gas, t, vaporized_oil_ratio=rv_state)  # type: ignore[arg-type]
+            cache.dμg_dp[mask] = gas.dμ_dp(p_gas, t, vaporized_oil_ratio=rv_state)  # type: ignore[arg-type]
+            cache.gas_density[mask] = gas.density(p_gas, t, vaporized_oil_ratio=rv_state)  # type: ignore[arg-type]
+            cache.dρg_dp[mask] = gas.dρ_dp(p_gas, t, vaporized_oil_ratio=rv_state)  # type: ignore[arg-type]
 
-            compressibility = gas.compressibility(p, t, vaporized_oil_ratio=rv_state)
+            compressibility = gas.compressibility(p_gas, t, vaporized_oil_ratio=rv_state)
             if compressibility is not None:
                 cache.gas_compressibility[mask] = compressibility
 
-            z = gas.compressibility_factor(p, t)
+            z = gas.compressibility_factor(p_gas, t)
             if z is not None:
                 cache.gas_compressibility_factor[mask] = z
-            z_dp = gas.dz_dp(p, t)
+            z_dp = gas.dz_dp(p_gas, t)
             if z_dp is not None:
                 cache.dz_dp[mask] = z_dp
 
-            saturated_rv = gas.vaporized_oil_gas_ratio(p, t)
+            saturated_rv = gas.vaporized_oil_gas_ratio(p_gas, t)
             vaporized_oil_gas_ratio = (
-                gas.vaporized_oil_gas_ratio(p, t, vaporized_oil_ratio=rv_state)
+                gas.vaporized_oil_gas_ratio(p_gas, t, vaporized_oil_ratio=rv_state)
                 if rv_state is not None
                 else saturated_rv
             )
             if vaporized_oil_gas_ratio is not None:
                 cache.vaporized_oil_gas_ratio[mask] = vaporized_oil_gas_ratio
-            drv_dp = gas.drv_dp(p, t, vaporized_oil_ratio=rv_state)
+            drv_dp = gas.drv_dp(p_gas, t, vaporized_oil_ratio=rv_state)
             if drv_dp is not None:
                 cache.drv_dp[mask] = drv_dp
 
@@ -501,14 +558,14 @@ def compute_pvt_cache(
                     (cache.dμg_drv, gas.dμ_drv),
                     (cache.dρg_drv, gas.dρ_drv),
                 ):
-                    gas_state_derivative = gas_derivative(p, t, rv_state)  # type: ignore[arg-type,var-annotated]
+                    gas_state_derivative = gas_derivative(p_gas, t, rv_state)  # type: ignore[arg-type,var-annotated]
                     if gas_state_derivative is not None:
                         gas_field[mask] = gas_state_derivative
 
-            solubility = gas.solubility_in_water(p, t, salinity=s)
+            solubility = gas.solubility_in_water(p_water, t, salinity=s)
             if solubility is not None:
                 cache.water_gas_solubility_ratio[mask] = solubility
-            solubility_dp = gas.drsw_dp(p, t, salinity=s)
+            solubility_dp = gas.drsw_dp(p_water, t, salinity=s)
             if solubility_dp is not None:
                 cache.drsw_dp[mask] = solubility_dp
 

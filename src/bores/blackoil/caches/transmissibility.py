@@ -12,6 +12,7 @@ import numpy.typing as npt
 
 from bores.blackoil.caches.mobility import MobilityCache
 from bores.blackoil.caches.pvt import PVTCache
+from bores.blackoil.pressure import compute_phase_pressures
 from bores.constants import c
 from bores.precision import get_dtype
 from bores.reservoir.model import Reservoir
@@ -295,49 +296,6 @@ def update_transmissibility_cache(
         out_total_transmissibility[i] = (
             water_transmissibility + oil_transmissibility + gas_transmissibility
         )
-
-
-def compute_phase_pressures(
-    *,
-    pressure: CellArray,
-    reference_phase: FluidPhase,
-    oil_water_capillary_pressure: CellArray,
-    gas_oil_capillary_pressure: CellArray,
-    gas_water_capillary_pressure: CellArray,
-    capillary_effects_enabled: Boolean = True,
-) -> tuple[CellArray, CellArray, CellArray]:
-    """
-    Computes the water, oil and gas phase pressures from the reference pressure.
-
-    With an oil reference phase the water pressure is `pressure - Pcow` and the gas pressure is
-    `pressure + Pcgo`. With a water reference phase, which is a model without oil, the water
-    pressure is `pressure` and the gas pressure is `pressure + Pcgw`. The oil pressure of a model
-    without oil is not used by anything, and is returned equal to the water pressure so that it
-    stays finite.
-
-    The arrays returned may be `pressure` itself, so they must be treated as read only.
-
-    :param pressure: Shape `(n_cells,)` - the pressure of the reference phase, which is
-        `ReservoirState.pressure`.
-    :param reference_phase: The phase `pressure` belongs to, `Phases.reference_phase`.
-    :param oil_water_capillary_pressure: Shape `(n_cells,)` - `Pcow`, used with an oil reference.
-    :param gas_oil_capillary_pressure: Shape `(n_cells,)` - `Pcgo`, used with an oil reference.
-    :param gas_water_capillary_pressure: Shape `(n_cells,)` - `Pcgw`, used with a water reference.
-    :param capillary_effects_enabled: Whether capillary pressure separates the phase pressures.
-        If `False`, all three are equal to `pressure`.
-    :returns: The water, oil and gas pressures, each of shape `(n_cells,)`.
-    :raises ValueError: If `reference_phase` is gas.
-    """
-    if reference_phase == FluidPhase.GAS:
-        raise ValueError("The reference phase is oil or water, not gas.")
-    if not capillary_effects_enabled:
-        return pressure, pressure, pressure
-    if reference_phase == FluidPhase.OIL:
-        water_pressure = typing.cast("CellArray", pressure - oil_water_capillary_pressure)
-        gas_pressure = typing.cast("CellArray", pressure + gas_oil_capillary_pressure)
-        return water_pressure, pressure, gas_pressure
-    gas_pressure = typing.cast("CellArray", pressure + gas_water_capillary_pressure)
-    return pressure, pressure, gas_pressure
 
 
 def compute_transmissibility_cache(

@@ -16,6 +16,7 @@ import numba
 import numpy as np
 import numpy.typing as npt
 
+from bores.blackoil.pressure import compute_phase_pressures
 from bores.blackoil.pvt.regions import PVT
 from bores.blackoil.pvt.tables import PVTTable
 from bores.blackoil.satfunc.capillary_pressure.tables import CapillaryPressureTable
@@ -35,6 +36,7 @@ from bores.types import (
     Boolean,
     BooleanCellArray,
     CellArray,
+    FluidPhase,
     IntArray,
     IntCellArray,
     Integer,
@@ -49,7 +51,9 @@ from bores.utils import get_hydrostatic_gradient_factor, iterate_regions
 
 __all__ = [
     "EquilibriumArrays",
+    "InitialCapillaryPressures",
     "check_absent_oil_field",
+    "compute_initial_capillary_pressures",
     "compute_water_phase_pressure",
     "get_active_cells",
     "initial_state_needs_equilibration",
@@ -2008,6 +2012,83 @@ def resolve_temperature(
     )
 
 
+class InitialCapillaryPressures(typing.NamedTuple):
+    """The capillary pressures of every cell at a state's saturations."""
+
+    oil_water: CellArray
+    """Shape `(n_cells,)`. `Pcow`."""
+
+    gas_oil: CellArray
+    """Shape `(n_cells,)`. `Pcgo`."""
+
+    gas_water: CellArray
+    """Shape `(n_cells,)`. `Pcgw`."""
+
+
+def compute_initial_capillary_pressures(
+    *,
+    reservoir: Reservoir,
+    water_saturation: CellArray,
+    oil_saturation: CellArray,
+    gas_saturation: CellArray,
+    satfunc: SatFunc | None = None,
+    dtype: npt.DTypeLike = None,
+) -> InitialCapillaryPressures | None:
+    """
+    Returns the capillary pressures of every cell at the given saturations.
+
+    They set the pressure of each phase (`bores.phase_pressures.compute_phase_pressures`), and
+    through it the pressure each phase's properties are evaluated at in the masses of the initial
+    state, in the same way as the PVT cache of a simulation does.
+
+    :param reservoir: Reservoir geometry and rock properties, which give each cell's
+        endpoint saturations and saturation region.
+    :param water_saturation: Shape `(n_cells,)`.
+    :param oil_saturation: Shape `(n_cells,)`.
+    :param gas_saturation: Shape `(n_cells,)`.
+    :param satfunc: The saturation functions. A region that has no capillary pressure has zero
+        capillary pressure.
+    :param dtype: Output array dtype. `bores.precision.get_dtype()` if not given.
+    :returns: The capillary pressures, or `None` if there are no saturation functions or none of
+        their regions has capillary pressure, so that every phase sits at the reference pressure.
+    """
+    if satfunc is None:
+        return None
+    saturation_region = (
+        reservoir.regions.saturation_region if reservoir.regions is not None else None
+    )
+    n_cells = len(water_saturation)
+    if saturation_region is None:
+        saturation_region = typing.cast(IntCellArray, np.ones(n_cells, dtype=np.int32))
+
+    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    rock = reservoir.rock
+    result: InitialCapillaryPressures | None = None
+    for satnum, mask in iterate_regions(saturation_region):
+        capillary_pressure = satfunc.region(satnum).capillary_pressure
+        if capillary_pressure is None:
+            continue
+        if result is None:
+            result = InitialCapillaryPressures(
+                oil_water=typing.cast(CellArray, np.zeros(n_cells, dtype=dtype)),
+                gas_oil=typing.cast(CellArray, np.zeros(n_cells, dtype=dtype)),
+                gas_water=typing.cast(CellArray, np.zeros(n_cells, dtype=dtype)),
+            )
+        evaluated = capillary_pressure.evaluate(
+            water_saturation[mask],  # type: ignore[arg-type]
+            oil_saturation[mask],  # type: ignore[arg-type]
+            gas_saturation[mask],  # type: ignore[arg-type]
+            irreducible_water_saturation=rock.connate_water_saturation[mask],  # type: ignore[arg-type]
+            residual_oil_saturation_water=rock.residual_oil_saturation_water[mask],  # type: ignore[arg-type]
+            residual_oil_saturation_gas=rock.residual_oil_saturation_gas[mask],  # type: ignore[arg-type]
+            residual_gas_saturation=rock.residual_gas_saturation[mask],  # type: ignore[arg-type]
+        )
+        result.oil_water[mask] = evaluated["oil_water"]
+        result.gas_oil[mask] = evaluated["gas_oil"]
+        result.gas_water[mask] = evaluated["gas_water"]
+    return result
+
+
 def compute_water_phase_pressure(
     reservoir: Reservoir,
     state: ReservoirState,
@@ -2025,32 +2106,16 @@ def compute_water_phase_pressure(
     :returns: Water-phase pressure of every cell, in the same unit system as `state`.
     """
     water_pressure = np.asarray(state.pressure).copy()
-    if satfunc is None:
-        return typing.cast(CellArray, water_pressure)
-
-    saturation_region = (
-        reservoir.regions.saturation_region if reservoir.regions is not None else None
+    capillary_pressures = compute_initial_capillary_pressures(
+        reservoir=reservoir,
+        water_saturation=state.water_saturation,
+        oil_saturation=state.oil_saturation,
+        gas_saturation=state.gas_saturation,
+        satfunc=satfunc,
+        dtype=water_pressure.dtype,
     )
-    if saturation_region is None:
-        saturation_region = typing.cast(
-            IntCellArray, np.ones(water_pressure.shape[0], dtype=np.int32)
-        )
-
-    rock = reservoir.rock
-    for satnum, mask in iterate_regions(saturation_region):
-        capillary_pressure = satfunc.region(satnum).capillary_pressure
-        if capillary_pressure is None:
-            continue
-        oil_water = capillary_pressure.evaluate(
-            state.water_saturation[mask],  # type: ignore[arg-type]
-            state.oil_saturation[mask],  # type: ignore[arg-type]
-            state.gas_saturation[mask],  # type: ignore[arg-type]
-            irreducible_water_saturation=rock.connate_water_saturation[mask],  # type: ignore[arg-type]
-            residual_oil_saturation_water=rock.residual_oil_saturation_water[mask],  # type: ignore[arg-type]
-            residual_oil_saturation_gas=rock.residual_oil_saturation_gas[mask],  # type: ignore[arg-type]
-            residual_gas_saturation=rock.residual_gas_saturation[mask],  # type: ignore[arg-type]
-        )["oil_water"]
-        water_pressure[mask] -= np.asarray(oil_water, dtype=water_pressure.dtype)  # type: ignore
+    if capillary_pressures is not None:
+        water_pressure -= capillary_pressures.oil_water
     return typing.cast(CellArray, water_pressure)
 
 
@@ -2409,6 +2474,7 @@ def initialize_reservoir_state(
     gas_presence_saturation: Number | None = None,
     free_phase_saturation: Number | None = None,
     pressure_consistency_tolerance: Number | None = None,
+    capillary_effects_enabled: Boolean = True,
 ) -> ReservoirState:
     """
     Builds a complete `ReservoirState` from equilibration data (e.g `EQUIL`) and/or explicit arrays.
@@ -2494,6 +2560,11 @@ def initialize_reservoir_state(
     :param pressure_consistency_tolerance: Fraction of the bubble or dew point by which a cell's
         pressure may stray from it before the state is reported as inconsistent. Defaults to
         `PRESSURE_CONSISTENCY_TOLERANCE`.
+    :param capillary_effects_enabled: Whether capillary pressure separates the phase pressures,
+        which set the pressure each phase's properties are evaluated at for the masses and the
+        gas dissolved in water. Match it to `PhysicsOptions.capillary_effects_enabled`, so that
+        the initial state agrees with the PVT cache of the simulation. If `False`, every phase is
+        evaluated at the reference pressure.
     :raises NotImplementedError: If `deck_file` has a `RESTART` keyword
         (not yet supported).
     :raises ValidationError: If some field is covered by neither an
@@ -2898,6 +2969,36 @@ def initialize_reservoir_state(
     starts_without_dissolved_gas = phases is not None and (
         phases.co2_storage or not phases.dissolved_gas_in_water
     )
+    reference_phase = FluidPhase.OIL if has_oil else FluidPhase.WATER
+    capillary_pressures = (
+        compute_initial_capillary_pressures(
+            reservoir=reservoir,
+            water_saturation=water_saturation_array,
+            oil_saturation=oil_saturation_array,
+            gas_saturation=gas_saturation_array,
+            satfunc=satfunc,
+            dtype=dtype,
+        )
+        if capillary_effects_enabled
+        else None
+    )
+    capillary_arrays = {
+        "oil_water_capillary_pressure": capillary_pressures.oil_water
+        if capillary_pressures is not None
+        else None,
+        "gas_oil_capillary_pressure": capillary_pressures.gas_oil
+        if capillary_pressures is not None
+        else None,
+        "gas_water_capillary_pressure": capillary_pressures.gas_water
+        if capillary_pressures is not None
+        else None,
+    }
+    water_pressure_array, _, _ = compute_phase_pressures(
+        pressure=pressure_array,
+        reference_phase=reference_phase,
+        capillary_effects_enabled=capillary_effects_enabled,
+        **capillary_arrays,
+    )
     if solubility_in_water_input is None and starts_without_dissolved_gas:
         gas_solubility_in_water_array = typing.cast("CellArray", np.zeros(n_cells, dtype=dtype))
         water_bubble_point_pressure_array = typing.cast(
@@ -2908,7 +3009,7 @@ def initialize_reservoir_state(
             initialize_water_gas_state(
                 pvt=pvt,
                 pvt_region_index=pvt_region_index,
-                pressure=pressure_array,
+                pressure=water_pressure_array,
                 temperature=temperature_array,
                 gas_solubility_in_water=typing.cast("CellArray | None", solubility_in_water_input),
                 salinity=water_salinity,
@@ -2936,8 +3037,11 @@ def initialize_reservoir_state(
         pvt_region_index=pvt_region_index,
         gas_solubility_in_water=gas_solubility_in_water_array,
         salinity=water_salinity,
+        reference_phase=reference_phase,
+        capillary_effects_enabled=capillary_effects_enabled,
         unit_system=unit_system,
         dtype=dtype,
+        **capillary_arrays,
     )
 
     hysteresis = (

@@ -137,6 +137,9 @@ def build_simulation_workspace(
             dtype=dtype,
         )
 
+    has_oil = runspec.phases.oil if runspec.phases is not None else fluid.pvt.has_oil
+    reference_phase = FluidPhase.OIL if has_oil else FluidPhase.WATER
+    capillary_effects_enabled = runspec.physics_options.capillary_effects_enabled
     physics_cache = compute_physics_cache(
         pressure=initial_state.pressure,
         temperature=initial_state.temperature,
@@ -158,10 +161,10 @@ def build_simulation_workspace(
         frozen_bubble_point_pressure=frozen_bubble_point_pressure,
         frozen_dew_point_pressure=frozen_dew_point_pressure,
         gas_solubility_in_water=initial_state.gas_solubility_in_water,
+        reference_phase=reference_phase,
+        capillary_effects_enabled=capillary_effects_enabled,
         dtype=dtype,
     )
-    has_oil = runspec.phases.oil if runspec.phases is not None else fluid.pvt.has_oil
-    reference_phase = FluidPhase.OIL if has_oil else FluidPhase.WATER
     transmissibility_cache = compute_transmissibility_cache(
         reservoir=reservoir,
         pvt_cache=physics_cache.pvt,
@@ -172,7 +175,7 @@ def build_simulation_workspace(
         gas_oil_capillary_pressure=physics_cache.satfunc.gas_oil_capillary_pressure,
         gas_water_capillary_pressure=physics_cache.satfunc.gas_water_capillary_pressure,
         gravity_enabled=runspec.physics_options.gravity_enabled,
-        capillary_effects_enabled=runspec.physics_options.capillary_effects_enabled,
+        capillary_effects_enabled=capillary_effects_enabled,
         dtype=dtype,
     )
     reservoir_workspace = ReservoirWorkspace.from_state(initial_state, dtype=dtype)
