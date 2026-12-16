@@ -83,7 +83,6 @@ from bores.wells.resolution.fixed_point import (
 from bores.wells.resolution.limits import check_economic_violation, find_bhp_bound
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.resolution.tubing import resolve_well_tubing
-from bores.wells.resolution.unowned import as_unowned
 from bores.wells.workspace import (
     PerforationWorkspace,
     WellsWorkspace,
@@ -1326,149 +1325,8 @@ def resolve_well(
     return RESOLVED
 
 
-@numba.njit(cache=True)
-def unown_inputs(inputs: CompiledWellInputs) -> CompiledWellInputs:
-    """
-    Returns the arrays a compiled pass reads about every well, each as a view that has no reference count, so that nothing the compiled loop
-    does with them changes the count of an array that every thread shares.
-
-    :param inputs: The arrays.
-    :returns: The same arrays as views.
-    """
-    return CompiledWellInputs(
-        perforation_offsets=as_unowned(array=inputs.perforation_offsets),
-        well_indices=as_unowned(array=inputs.well_indices),
-        representative_depths=as_unowned(array=inputs.representative_depths),
-        representative_measured_depths=as_unowned(array=inputs.representative_measured_depths),
-        inclinations_from_vertical=as_unowned(array=inputs.inclinations_from_vertical),
-        connection_conductivities=as_unowned(array=inputs.connection_conductivities),
-        reference_depths=as_unowned(array=inputs.reference_depths),
-        reference_measured_depths=as_unowned(array=inputs.reference_measured_depths),
-        d_factors=as_unowned(array=inputs.d_factors),
-        crossflow_flags=as_unowned(array=inputs.crossflow_flags),
-        well_kinds=as_unowned(array=inputs.well_kinds),
-        injected_phases=as_unowned(array=inputs.injected_phases),
-        control_modes=as_unowned(array=inputs.control_modes),
-        target_rates=as_unowned(array=inputs.target_rates),
-        target_bhps=as_unowned(array=inputs.target_bhps),
-        target_thps=as_unowned(array=inputs.target_thps),
-        reports_thp=as_unowned(array=inputs.reports_thp),
-        limit_well_offsets=as_unowned(array=inputs.limit_well_offsets),
-        limit_kinds=as_unowned(array=inputs.limit_kinds),
-        limit_quantities=as_unowned(array=inputs.limit_quantities),
-        limit_min_values=as_unowned(array=inputs.limit_min_values),
-        limit_max_values=as_unowned(array=inputs.limit_max_values),
-        limit_workover_actions=as_unowned(array=inputs.limit_workover_actions),
-        limit_end_run_flags=as_unowned(array=inputs.limit_end_run_flags),
-        fluid_starts=as_unowned(array=inputs.fluid_starts),
-    )
-
-
-@numba.njit(cache=True)
-def unown_outputs(outputs: CompiledWellOutputs) -> CompiledWellOutputs:
-    """
-    Returns the arrays a compiled pass writes, each as a view that has no reference count, so that nothing the compiled loop
-    does with them changes the count of an array that every thread shares.
-
-    :param outputs: The arrays.
-    :returns: The same arrays as views.
-    """
-    return CompiledWellOutputs(
-        bhps=as_unowned(array=outputs.bhps),
-        oil_rates=as_unowned(array=outputs.oil_rates),
-        water_rates=as_unowned(array=outputs.water_rates),
-        gas_rates=as_unowned(array=outputs.gas_rates),
-        surface_oil_rates=as_unowned(array=outputs.surface_oil_rates),
-        surface_water_rates=as_unowned(array=outputs.surface_water_rates),
-        surface_gas_rates=as_unowned(array=outputs.surface_gas_rates),
-        thps=as_unowned(array=outputs.thps),
-        active_limit_rows=as_unowned(array=outputs.active_limit_rows),
-        economic_shutins=as_unowned(array=outputs.economic_shutins),
-        connection_pressures=as_unowned(array=outputs.connection_pressures),
-        connection_oil_rates=as_unowned(array=outputs.connection_oil_rates),
-        connection_water_rates=as_unowned(array=outputs.connection_water_rates),
-        connection_gas_rates=as_unowned(array=outputs.connection_gas_rates),
-        well_index_scratch=as_unowned(array=outputs.well_index_scratch),
-    )
-
-
-@numba.njit(cache=True)
-def unown_wellbores(wellbores: CompiledWellbores) -> CompiledWellbores:
-    """
-    Returns the hydraulics correlation arrays of every well, each as a view that has no reference count, so that nothing the compiled loop
-    does with them changes the count of an array that every thread shares.
-
-    :param wellbores: The arrays.
-    :returns: The same arrays as views.
-    """
-    return CompiledWellbores(
-        tags=as_unowned(array=wellbores.tags),
-        indices=as_unowned(array=wellbores.indices),
-        unit_scales=as_unowned(array=wellbores.unit_scales),
-        homogeneous=as_unowned(array=wellbores.homogeneous),
-        beggs_and_brill=as_unowned(array=wellbores.beggs_and_brill),
-        hagedorn_brown=as_unowned(array=wellbores.hagedorn_brown),
-        gray=as_unowned(array=wellbores.gray),
-        woldesemayat_ghajar=as_unowned(array=wellbores.woldesemayat_ghajar),
-    )
-
-
-@numba.njit(cache=True)
-def unown_surface_samples(samples: CompiledSurfaceSamples) -> CompiledSurfaceSamples:
-    """
-    Returns the surface sample arrays of every well, each as a view that has no reference count, so that nothing the compiled loop
-    does with them changes the count of an array that every thread shares.
-
-    :param samples: The arrays.
-    :returns: The same arrays as views.
-    """
-    return CompiledSurfaceSamples(
-        density=as_unowned(array=samples.density),
-        viscosity=as_unowned(array=samples.viscosity),
-        oil_density=as_unowned(array=samples.oil_density),
-        water_density=as_unowned(array=samples.water_density),
-        gas_density=as_unowned(array=samples.gas_density),
-        oil_viscosity=as_unowned(array=samples.oil_viscosity),
-        water_viscosity=as_unowned(array=samples.water_viscosity),
-        gas_viscosity=as_unowned(array=samples.gas_viscosity),
-        gas_liquid_surface_tension=as_unowned(array=samples.gas_liquid_surface_tension),
-    )
-
-
-@numba.njit(cache=True)
-def unown_fluids(fluids: ConnectionFluids) -> ConnectionFluids:
-    """
-    Returns the stacked connection fluid arrays, each as a view that has no reference count, so that nothing the compiled loop
-    does with them changes the count of an array that every thread shares.
-
-    :param fluids: The arrays.
-    :returns: The same arrays as views.
-    """
-    return ConnectionFluids(
-        pressures=as_unowned(array=fluids.pressures),
-        gas_liquid_surface_tensions=as_unowned(array=fluids.gas_liquid_surface_tensions),
-        oil_densities=as_unowned(array=fluids.oil_densities),
-        water_densities=as_unowned(array=fluids.water_densities),
-        gas_densities=as_unowned(array=fluids.gas_densities),
-        oil_viscosities=as_unowned(array=fluids.oil_viscosities),
-        water_viscosities=as_unowned(array=fluids.water_viscosities),
-        gas_viscosities=as_unowned(array=fluids.gas_viscosities),
-        oil_saturations=as_unowned(array=fluids.oil_saturations),
-        water_saturations=as_unowned(array=fluids.water_saturations),
-        gas_saturations=as_unowned(array=fluids.gas_saturations),
-        oil_mobilities=as_unowned(array=fluids.oil_mobilities),
-        water_mobilities=as_unowned(array=fluids.water_mobilities),
-        gas_mobilities=as_unowned(array=fluids.gas_mobilities),
-        oil_formation_volume_factors=as_unowned(array=fluids.oil_formation_volume_factors),
-        water_formation_volume_factors=as_unowned(array=fluids.water_formation_volume_factors),
-        gas_formation_volume_factors=as_unowned(array=fluids.gas_formation_volume_factors),
-        solution_gas_oil_ratios=as_unowned(array=fluids.solution_gas_oil_ratios),
-        vaporized_oil_gas_ratios=as_unowned(array=fluids.vaporized_oil_gas_ratios),
-    )
-
-
 @numba.njit(cache=True, parallel=True, nogil=True)
-def resolve_wells_across_threads(
+def resolve_wells_kernel(
     rows: IntArray[OneDimension],
     resolutions: IntArray[OneDimension],
     inputs: CompiledWellInputs,
@@ -1501,46 +1359,6 @@ def resolve_wells_across_threads(
             outputs=outputs,
             settings=settings,
         )
-
-
-@numba.njit(cache=True, nogil=True)
-def resolve_wells_kernel(
-    rows: IntArray[OneDimension],
-    resolutions: IntArray[OneDimension],
-    inputs: CompiledWellInputs,
-    wellbores: CompiledWellbores,
-    surface_samples: CompiledSurfaceSamples,
-    fluids: ConnectionFluids,
-    outputs: CompiledWellOutputs,
-    settings: CompiledSettings,
-) -> None:
-    """
-    Resolves the wells in `rows`, in parallel, each as `resolve_well` does.
-
-    Every array is handed to the loop as a view with no reference count. Compiled code changes an
-    array's count each time it copies or passes the array on, and a slice shares the count of the
-    array it was cut from, so threads that all slice the same arrays would otherwise all update
-    the same few counts.
-
-    :param rows: The rows of the wells to resolve.
-    :param resolutions: Per well, receives `RESOLVED` or `FAILED` for each well in `rows`.
-    :param inputs: What is read about every well.
-    :param wellbores: The correlation of every well.
-    :param surface_samples: The surface samples of every well.
-    :param fluids: Stacked reservoir conditions at the connections of those wells.
-    :param outputs: Where the results are written.
-    :param settings: Numbers shared by every well.
-    """
-    resolve_wells_across_threads(
-        rows=as_unowned(array=rows),
-        resolutions=as_unowned(array=resolutions),
-        inputs=unown_inputs(inputs=inputs),
-        wellbores=unown_wellbores(wellbores=wellbores),
-        surface_samples=unown_surface_samples(samples=surface_samples),
-        fluids=unown_fluids(fluids=fluids),
-        outputs=unown_outputs(outputs=outputs),
-        settings=settings,
-    )
 
 
 def order_wells_for_threads(
