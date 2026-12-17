@@ -429,12 +429,15 @@ def compute_secondary_correlation_factor(secondary_group: Number) -> Number:
     cubic = 27170.0 * x**3 - 317.52 * x**2 + 0.5472 * x + 0.9999
     if x <= first_low:
         return cubic
+    
     quadratic = -533.33 * x**2 + 58.524 * x + 0.1171
     if x < first_high:
         weight = smooth_step((x - first_low) / (first_high - first_low))
         return (1.0 - weight) * cubic + weight * quadratic
+    
     if x <= second_low:
         return quadratic
+    
     line = 2.5714 * x + 1.5962
     if x < second_high:
         weight = smooth_step((x - second_low) / (second_high - second_low))
