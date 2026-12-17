@@ -611,7 +611,7 @@ def get_saturations_from_capillary_pressure(
     :param gas_profile: Full-column `(depth, pressure)` gas pressure profile, or `None` when
         the region has no gas-oil contact.
     :param saturation_samples: Number of samples on each cell's capillary pressure curve.
-        Higher values give a more accurate inversion at proportionally higher cost.
+        Higher values give a more accurate inversion at a proportionally higher cost.
         Defaults to the `CAPILLARY_INVERSION_SATURATION_SAMPLES` constant.
     :returns: The saturations, and the capillary pressures the cells sit at.
     """
@@ -804,7 +804,7 @@ def initialize_center_point_equilibrium(
     **kwargs: typing.Any,
 ) -> EquilibriumArrays:
     """
-    Performs center-point `EQUIL` initialization: evaluates pressure and saturation once
+    Performs center-point `EQUIL` initialization. Evaluates pressure and saturation once
     at each cell's centroid depth (`region.accuracy_flag == 0`).
 
     :param active: Which of the cells take part in the flow simulation. The depth range that is
@@ -849,12 +849,25 @@ def initialize_center_point_equilibrium(
     def get_temperature_at(depth: ColumnValues) -> ColumnValues:
         return typing.cast("ColumnValues", np.interp(depth, sorted_depths, sorted_temperature))
 
+    # Without an `RSVD` table the oil holds the gas it dissolves at the gas-oil contact, which is
+    # the same everywhere below the contact. It is found below, once the pressure there is known.
+    contact_solution_gor: list[Number] = []
+
+    def get_solution_gor_at(depth: ColumnValues) -> ColumnValues | None:
+        """`Rs` at the given depths, or `None` if the oil is saturated wherever it sits."""
+        if rsvd_table is not None:
+            return rsvd_table.at_depth(depth)  # type: ignore[arg-type, return-value]
+        if contact_solution_gor:
+            return typing.cast("ColumnValues", np.full(np.shape(depth), contact_solution_gor[0]))
+        return None
+
     def bind_oil_density(depth: ColumnValues) -> PressureDensityFunction:
         temperature_at_depth = get_temperature_at(depth)
-        if rsvd_table is not None:
-            # `Rs(depth)` from `RSVD`: oil is undersaturated wherever `P` exceeds the bubble
-            # point of that Rs. Neither the Rs nor its bubble point depends on pressure.
-            solution_gor_at_depth = rsvd_table.at_depth(depth)  # type: ignore[arg-type]
+        solution_gor_at_depth = get_solution_gor_at(depth)
+        if solution_gor_at_depth is not None:
+            # `Rs(depth)` from `RSVD`, or from the contact: oil is undersaturated wherever `P`
+            # exceeds the bubble point of that Rs. Neither the Rs nor its bubble point depends on
+            # pressure.
             bubble_point_at_depth = oil_table.bubble_point_pressure(
                 temperature=temperature_at_depth,
                 solution_gor=solution_gor_at_depth,  # type: ignore[arg-type]
@@ -872,9 +885,9 @@ def initialize_center_point_equilibrium(
             return oil_density_at
 
         def saturated_oil_density_at(pressure: ColumnValues) -> ColumnValues:
-            # No `RSVD`: assume saturated oil (`Pb = P`) everywhere in the oil zone, the same
-            # assumption used for `Rs` below. `bubble_point_pressure=pressure` selects the
-            # saturated branch, which reads the density straight off the table at `P`.
+            # Before the contact is known the oil is taken to be saturated (`Pb = P`).
+            # `bubble_point_pressure=pressure` selects the saturated branch, which reads the
+            # density straight off the table at `P`.
             density = oil_table.density(  # type: ignore[union-attr]
                 pressure, temperature_at_depth, bubble_point_pressure=pressure
             )
@@ -961,6 +974,47 @@ def initialize_center_point_equilibrium(
         )
         oil_reference_depth = oil_zone_high
         oil_reference_pressure = datum_to_woc_pressures[0] + region.pcow_at_woc
+
+    if rsvd_table is None:
+        # The pressure at the contact sets the gas the oil holds, which sets its density and so
+        # the pressure at the contact. Start from saturated oil and iterate to the fixed point.
+        contact_depth = goc_depth if goc_depth is not None else oil_reference_depth
+        contact_temperature = get_temperature_at(np.array([contact_depth], dtype=np.float64))  # type: ignore[arg-type]
+        contact_pressure = oil_reference_pressure
+        for _ in range(int(c.CONTACT_SATURATION_ITERATIONS)):
+            if contact_depth != oil_reference_depth:
+                _, contact_pressures = integrate_hydrostatic_pressure(
+                    density_fn=compute_oil_density,
+                    bind_depths=bind_oil_density,
+                    reference_depth=oil_reference_depth,
+                    reference_pressure=oil_reference_pressure,
+                    endpoint_depth=contact_depth,
+                    gradient_factor=gradient_factor,
+                    step=depth_step,
+                    dtype=np.float64,
+                )
+                # The contact is the shallow end of the column above the reference, and the deep
+                # end of the column below it
+                updated_pressure = (
+                    contact_pressures[0]
+                    if contact_depth < oil_reference_depth
+                    else contact_pressures[-1]
+                )
+            else:
+                updated_pressure = oil_reference_pressure
+
+            saturated_gor = oil_table.solution_gas_to_oil_ratio(  # type: ignore[union-attr]
+                pressure=np.array([updated_pressure]),
+                temperature=contact_temperature,
+                bubble_point_pressure=np.array([updated_pressure]),
+            )
+            contact_solution_gor[:] = [np.ravel(saturated_gor)[0]]  # type: ignore[assignment]
+            converged = abs(updated_pressure - contact_pressure) <= (
+                c.PRESSURE_CONSISTENCY_TOLERANCE * 1.0e-3 * abs(updated_pressure)
+            )
+            contact_pressure = updated_pressure
+            if converged:
+                break
 
     # Oil zone: integrate from the oil reference outward to the zone edges.
     oil_depths_up, oil_pressures_up = integrate_hydrostatic_pressure(
@@ -1136,8 +1190,8 @@ def initialize_center_point_equilibrium(
                 + capillary_saturations.oil_water_capillary_pressure[in_aquifer]
             )
     else:
-        # Sharp contact: Sw = 1 below WOC, Sw = swc in the oil zone,
-        # Sg = 1 - swc above GOC. No smooth transition zone.
+        # Sharp contact: `Sw = 1` below WOC, `Sw = swc` in the oil zone,
+        # `Sg = 1 - swc` above GOC. No smooth transition zone.
         water_saturation = connate_water_saturation.astype(dtype, copy=False).copy()
         gas_saturation = np.zeros(n, dtype=dtype)
         if goc_depth is not None:
@@ -1152,33 +1206,24 @@ def initialize_center_point_equilibrium(
     # Solution GOR / bubble-point pressure. Every cell is given the oil properties of its depth
     # and pressure, including gas cap and aquifer cells that hold no oil yet, so that oil
     # arriving in one of them later starts from a defined, saturated state.
-    if rsvd_table is not None:
-        solution_gor = rsvd_table.at_depth(depths).astype(  # type: ignore[arg-type]
-            dtype
+    solution_gor_by_depth = get_solution_gor_at(depths)
+    assert solution_gor_by_depth is not None  # `Rs` comes from `RSVD`, or the contact above
+    solution_gor = solution_gor_by_depth.astype(dtype)  # type: ignore[attr-defined]
+    oil_bubble_point_pressure = oil_table.bubble_point_pressure(
+        temperature=temperature, solution_gor=solution_gor
+    ).astype(dtype)  # type: ignore[union-attr]
+
+    # Oil cannot hold more gas than it dissolves at its own pressure. Where the `Rs` of the table
+    # or the contact is more, such as a cell above the depth the oil saturates at, it is saturated.
+    supersaturated = oil_bubble_point_pressure > pressure
+    if supersaturated.any():
+        saturated_gor = oil_table.solution_gas_to_oil_ratio(  # type: ignore[union-attr]
+            pressure=pressure[supersaturated],
+            temperature=temperature[supersaturated],
+            bubble_point_pressure=pressure[supersaturated],
         )
-        oil_bubble_point_pressure = oil_table.bubble_point_pressure(
-            temperature=temperature, solution_gor=solution_gor
-        ).astype(dtype)  # type: ignore[union-attr]
-        # Oil cannot hold more gas than it dissolves at its own pressure. Where the table gives
-        # more, such as a cell above the depth the table saturates at, the oil is saturated.
-        supersaturated = oil_bubble_point_pressure > pressure
-        if supersaturated.any():
-            saturated_gor = oil_table.solution_gas_to_oil_ratio(  # type: ignore[union-attr]
-                pressure=pressure[supersaturated],
-                temperature=temperature[supersaturated],
-                bubble_point_pressure=pressure[supersaturated],
-            )
-            solution_gor[supersaturated] = np.minimum(solution_gor[supersaturated], saturated_gor)  # type: ignore[arg-type]
-            oil_bubble_point_pressure[supersaturated] = pressure[supersaturated]
-    else:
-        # No RSVD: assume saturated oil (Pbub = P). Forcing `bubble_point_pressure=pressure`
-        # makes the saturated branch always trigger, reading Rs straight off the table at P.
-        solution_gor = oil_table.solution_gas_to_oil_ratio(
-            pressure=pressure,
-            temperature=temperature,
-            bubble_point_pressure=pressure,
-        ).astype(dtype, copy=False)  # type: ignore[union-attr]
-        oil_bubble_point_pressure = pressure.copy()
+        solution_gor[supersaturated] = np.minimum(solution_gor[supersaturated], saturated_gor)  # type: ignore[arg-type]
+        oil_bubble_point_pressure[supersaturated] = pressure[supersaturated]
 
     # Vaporized oil ratio / dew-point pressure (dry gas: Rv = 0 unless RVVD). As for the oil,
     # every cell is given the gas properties of its depth and pressure.

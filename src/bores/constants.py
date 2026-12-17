@@ -1166,6 +1166,15 @@ DEFAULT_CONSTANTS: dict[str, typing.Any | Constant | ConstantFactory] = {
         ),
         unit="dimensionless",
     ),
+    "CONTACT_SATURATION_ITERATIONS": Constant(
+        value=20,
+        description=(
+            "Most iterations spent finding the pressure at the gas-oil contact when the oil is "
+            "taken to be saturated there. The pressure sets the gas the oil holds, which sets its "
+            "density and so the pressure, and the iteration converges in a few steps."
+        ),
+        unit="dimensionless",
+    ),
     "PRESSURE_CONSISTENCY_TOLERANCE": Constant(
         value=1.0e-4,
         description=(

@@ -900,3 +900,71 @@ class TestEquilibrationRegionSpanningSeveralFluidRegions:
             np.testing.assert_allclose(
                 getattr(split, name), getattr(reference, name), rtol=1e-6, err_msg=name
             )
+
+
+class TestOilSaturatedAtTheContactWithoutRsvd:
+    """Without `RSVD` the oil is saturated at the gas-oil contact, and keeps that `Rs` below it."""
+
+    ORIGINAL_EQUIL = r"8400\s+4800\s+8450\s+0\s+8300\s+0\s+1 0 0 /"
+
+    def case_with(self, tmp_path_factory, equil):
+        text, count = re.subn(self.ORIGINAL_EQUIL, equil, SPE1_DECK.read_text())
+        assert count == 1
+        text = re.sub(r"^RSVD\s*\n.*?/\s*\n", "", text, flags=re.M | re.S)
+        assert "RSVD" not in text.replace("-- Item 7: RSVD-table", "")
+        path = tmp_path_factory.mktemp("rs") / "nonrsvd.DATA"
+        path.write_text(text)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return load(path)[1]
+
+    def layers(self, case):
+        state = case.initial_state
+        depth = np.asarray(case.model.reservoir.depth)
+        cells = {z: int(np.argmin(np.abs(depth - z))) for z in (8335.0, 8360.0, 8400.0)}
+        return state, cells
+
+    def test_rs_is_constant_below_the_contact_and_undersaturated(self, tmp_path_factory):
+        case = self.case_with(tmp_path_factory, "8400 4800 8450 0 8350 0 0 0 0 /")
+        state, cells = self.layers(case)
+        shallow, deep = cells[8360.0], cells[8400.0]
+        assert float(state.solution_gor[shallow]) == pytest.approx(float(state.solution_gor[deep]))
+        assert float(state.oil_bubble_point_pressure[shallow]) == pytest.approx(
+            float(state.oil_bubble_point_pressure[deep])
+        )
+        assert float(state.oil_bubble_point_pressure[deep]) < float(state.pressure[deep])
+
+    def test_the_bubble_point_below_the_contact_is_the_pressure_at_the_contact(
+        self, tmp_path_factory
+    ):
+        case = self.case_with(tmp_path_factory, "8400 4800 8450 0 8350 0 0 0 0 /")
+        state, cells = self.layers(case)
+        shallow, deep = cells[8360.0], cells[8400.0]
+        gradient = (float(state.pressure[deep]) - float(state.pressure[shallow])) / 40.0
+        pressure_at_contact = float(state.pressure[shallow]) - gradient * 10.0
+        assert float(state.oil_bubble_point_pressure[deep]) == pytest.approx(
+            pressure_at_contact, abs=0.05
+        )
+
+    def test_gas_cap_cells_are_saturated_at_their_own_pressure(self, tmp_path_factory):
+        case = self.case_with(tmp_path_factory, "8400 4800 8450 0 8350 0 0 0 0 /")
+        state, cells = self.layers(case)
+        cap, below = cells[8335.0], cells[8360.0]
+        assert float(state.oil_bubble_point_pressure[cap]) == pytest.approx(
+            float(state.pressure[cap]), rel=1e-6
+        )
+        assert float(state.solution_gor[cap]) < float(state.solution_gor[below])
+
+    def test_a_contact_above_the_grid_still_sets_the_rs_of_the_whole_column(
+        self, tmp_path_factory
+    ):
+        case = self.case_with(tmp_path_factory, "8400 4800 8450 0 8250 0 0 0 0 /")
+        state, cells = self.layers(case)
+        values = {float(state.solution_gor[cell]) for cell in cells.values()}
+        assert max(values) - min(values) < 1e-3 * max(values)
+        top, deep = cells[8335.0], cells[8400.0]
+        gradient = (float(state.pressure[deep]) - float(state.pressure[top])) / 65.0
+        pressure_at_contact = float(state.pressure[top]) - gradient * 85.0
+        assert float(state.oil_bubble_point_pressure[top]) == pytest.approx(
+            pressure_at_contact, abs=0.2
+        )
