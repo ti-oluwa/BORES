@@ -13,11 +13,10 @@ import numpy.typing as npt
 from bores.blackoil.caches.mobility import MobilityCache
 from bores.blackoil.caches.pvt import PVTCache
 from bores.blackoil.pressure import compute_phase_pressures
-from bores.constants import c
 from bores.precision import get_dtype
 from bores.reservoir.model import Reservoir
-from bores.types import Boolean, CellArray, FluidPhase, IntCellArray, Number, UnitSystem
-from bores.units import get_conversion_factors
+from bores.types import Boolean, CellArray, FluidPhase, IntCellArray, Number
+from bores.utils import get_hydrostatic_gradient_factor
 
 __all__ = ["TransmissibilityCache", "compute_phase_pressures", "compute_transmissibility_cache"]
 
@@ -132,29 +131,13 @@ def make_new_cache(n_interior_faces: int, dtype: npt.DTypeLike) -> Transmissibil
     return TransmissibilityCache(**float_fields, **int_fields)  # type: ignore[arg-type]
 
 
-def get_gravity_acceleration(unit_system: UnitSystem) -> float:
-    """
-    Gets gravity acceleration in `unit_system`'s length/time units.
-
-    :param unit_system: Target unit system.
-    :return: Gravity acceleration, e.g. ft/day^2 for FIELD.
-    """
-    if unit_system == UnitSystem.FIELD:
-        return c.ACCELERATION_DUE_TO_GRAVITY_FEET_PER_DAY_SQUARE
-    if unit_system == UnitSystem.SI:
-        return c.ACCELERATION_DUE_TO_GRAVITY_METER_PER_SECONDS_SQUARE
-    base = c.ACCELERATION_DUE_TO_GRAVITY_METER_PER_SECONDS_SQUARE
-    factors = get_conversion_factors(UnitSystem.SI, unit_system)
-    return base * factors["length"] / (factors["time"] ** 2)
-
-
 @numba.njit(cache=True, parallel=True)
 def update_transmissibility_cache(
     owner_indices: IntCellArray,
     neighbour_indices: IntCellArray,
     geometric_transmissibility: CellArray,
     cell_depth: CellArray,
-    gravity_acceleration: Number,
+    hydrostatic_gradient_factor: Number,
     pvt_cache: PVTCache,
     mobility_cache: MobilityCache,
     water_pressure: CellArray,
@@ -172,7 +155,10 @@ def update_transmissibility_cache(
     :param geometric_transmissibility: `reservoir.transmissibilities.interior`.
     :param cell_depth: Shape `(n_cells,)` - `grid.cell_centroids[:, 2]`
         (positive-down, this codebase's convention throughout).
-    :param gravity_acceleration: From `get_gravity_acceleration`.
+    :param hydrostatic_gradient_factor: The pressure that a density of one, over a length of one,
+        exerts under gravity, in the unit system (`bores.utils.get_hydrostatic_gradient_factor`):
+        `1 / 144` psi per lbm/ft³·ft in FIELD. It is not the acceleration due to gravity, which
+        would give a pressure only after the unit conversions of the system.
     :param pvt_cache: Current `PVTCache`.
     :param mobility_cache: Current `MobilityCache`.
     :param water_pressure: Shape `(n_cells,)` - the water phase pressure, from
@@ -246,7 +232,7 @@ def update_transmissibility_cache(
         average_water_density = 0.5 * (water_density[owner] + water_density[neighbour])
         water_potential_difference = (
             water_pressure[owner] - water_pressure[neighbour]
-        ) - average_water_density * gravity_acceleration * depth_difference
+        ) - average_water_density * hydrostatic_gradient_factor * depth_difference
         water_upstream = owner if water_potential_difference >= 0.0 else neighbour
         out_water_upstream_cell[i] = water_upstream
         out_water_potential_difference[i] = water_potential_difference
@@ -263,7 +249,7 @@ def update_transmissibility_cache(
         average_oil_density = 0.5 * (oil_density[owner] + oil_density[neighbour])
         oil_potential_difference = (
             oil_pressure[owner] - oil_pressure[neighbour]
-        ) - average_oil_density * gravity_acceleration * depth_difference
+        ) - average_oil_density * hydrostatic_gradient_factor * depth_difference
         oil_upstream = owner if oil_potential_difference >= 0.0 else neighbour
         out_oil_upstream_cell[i] = oil_upstream
         out_oil_potential_difference[i] = oil_potential_difference
@@ -280,7 +266,7 @@ def update_transmissibility_cache(
         average_gas_density = 0.5 * (gas_density[owner] + gas_density[neighbour])
         gas_potential_difference = (
             gas_pressure[owner] - gas_pressure[neighbour]
-        ) - average_gas_density * gravity_acceleration * depth_difference
+        ) - average_gas_density * hydrostatic_gradient_factor * depth_difference
         gas_upstream = owner if gas_potential_difference >= 0.0 else neighbour
         out_gas_upstream_cell[i] = gas_upstream
         out_gas_potential_difference[i] = gas_potential_difference
@@ -367,8 +353,8 @@ def compute_transmissibility_cache(
     neighbour_indices = grid.face_cell_indices[grid.interior_face_indices, 1]
     assert grid.cell_centroids is not None
     cell_depth = typing.cast(CellArray, grid.cell_centroids[:, 2])
-    gravity_acceleration = (
-        get_gravity_acceleration(reservoir.unit_system) if gravity_enabled else 0.0
+    hydrostatic_gradient_factor = (
+        get_hydrostatic_gradient_factor(reservoir.unit_system) if gravity_enabled else 0.0
     )
 
     water_pressure, oil_pressure, gas_pressure = compute_phase_pressures(
@@ -385,7 +371,7 @@ def compute_transmissibility_cache(
         neighbour_indices=neighbour_indices,
         geometric_transmissibility=reservoir.transmissibilities.interior,
         cell_depth=cell_depth,
-        gravity_acceleration=gravity_acceleration,
+        hydrostatic_gradient_factor=hydrostatic_gradient_factor,
         pvt_cache=pvt_cache,
         mobility_cache=mobility_cache,
         water_pressure=water_pressure,

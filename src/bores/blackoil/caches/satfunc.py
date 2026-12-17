@@ -33,8 +33,11 @@ class SatFuncCache(typing.NamedTuple):
     underlying tables actually define (`Pcow` depends on `Sw`/`So`, `Pcgo` on
     `So`/`Sg`, not a full cross set like relative permeability).
 
-    Capillary-pressure fields are `NaN` for any region with no capillary
-    pressure table (`SatFuncTables.capillary_pressure is None`).
+    Capillary-pressure fields are zero for any region with no capillary
+    pressure table (`SatFuncTables.capillary_pressure is None`): the phases of such a region
+    share one pressure, which is also how the initial state treats it. They are not `NaN`,
+    because the phase pressures, and with them every phase's PVT properties and potentials,
+    are derived from them.
     """
 
     # Relative permeabilities
@@ -240,10 +243,12 @@ def compute_satfunc_cache(
 
     # Every cell belongs to exactly one group, so each relative permeability field is fully
     # rewritten below. Only the capillary pressure fields can keep an old value, and only when
-    # some region has no capillary pressure table, so only then do they need resetting.
+    # some region has no capillary pressure table, so only then do they need resetting. A region
+    # without one has no capillary pressure, which is zero and not unknown: the phase pressures
+    # are derived from these fields, so a `NaN` would spread to every property that depends on one.
     if any(tables.capillary_pressure is None for tables in group_tables):
         for name in CAPILLARY_PRESSURE_FIELDS:
-            getattr(cache, name).fill(np.nan)
+            getattr(cache, name).fill(0.0)
 
     for group, tables in enumerate(group_tables):
         # `None` means the group holds every cell, so views of the inputs and whole-array

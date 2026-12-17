@@ -28,6 +28,6 @@ Convention: every `compute_*_cache(..., out=None)` allocates when `out is None`,
 - `satfunc.py` `SatFuncCache`: `kr{w,o,g}`, all 9 `dkr/ds`, `pc{ow,go,gw}` + derivatives. `compute_satfunc_cache(saturations, saturation_region, imbibition_region, endpoint arrays, fluid, hysteresis, region_groups…)`.
 - `mobility.py` `MobilityCache`: phase mobilities, fractional flows, total mobility and derivatives w.r.t. P, Rs, Rv, Sw, So, Sg (`dʎw_dP`, …; Greek letters appear in field names!). Pure arithmetic in njit `update_mobility_cache`.
 - `physics.py` `PhysicsCache(pvt, satfunc, mobility)`; `compute_physics_cache(...)` orders: satfunc → pvt (uses satfunc's Pc for phase pressures) → mobility.
-- `transmissibility.py` `TransmissibilityCache`: per interior connection upstream cell per phase, potential difference, face density/viscosity, phase transmissibilities (+derivatives); njit `update_transmissibility_cache`; `get_gravity_acceleration(unit_system)`.
+- `transmissibility.py` `TransmissibilityCache`: per interior connection upstream cell per phase, potential difference, face density/viscosity, phase transmissibilities (+derivatives); njit `update_transmissibility_cache`; the gravity term uses `utils.get_hydrostatic_gradient_factor(unit_system)` (pressure per density times length), not the raw acceleration due to gravity.
 Consumers: `simulation/workspace.py` (holds one of each, refreshed every timestep), `initialization.py`, `wells` (connection samples).
 Tests: `tests/satfunc/test_satfunc_cache_regions.py`, `tests/pvt/…`.

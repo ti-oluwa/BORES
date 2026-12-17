@@ -92,7 +92,7 @@ def test_each_cell_gets_the_value_of_its_own_regions_tables(precomputed: bool) -
         np.testing.assert_array_equal(cache.oil_relative_permeability[cells], relperm["oil"])
         np.testing.assert_array_equal(cache.dkrg_dsg[cells], derivatives["dkrg_dsg"])
         if tables.capillary_pressure is None:
-            assert np.isnan(cache.oil_water_capillary_pressure[cells]).all()
+            assert (cache.oil_water_capillary_pressure[cells] == 0.0).all()
         else:
             capillary, _ = tables.capillary_pressure.evaluate_with_derivatives(
                 water_saturation=sw[cells], oil_saturation=so[cells], gas_saturation=sg[cells]
@@ -131,8 +131,8 @@ def test_reusing_the_cache_leaves_no_value_from_the_previous_regions() -> None:
         out=cache,
     )
     assert reused is cache
-    assert np.isnan(reused.oil_water_capillary_pressure).all()
-    assert np.isnan(reused.dpcgo_dsg).all()
+    assert (reused.oil_water_capillary_pressure == 0.0).all()
+    assert (reused.dpcgo_dsg == 0.0).all()
     assert not np.isnan(reused.water_relative_permeability).any()
 
 
@@ -159,3 +159,42 @@ def test_valid_region_numbers_and_unused_imbibition_regions_pass() -> None:
             imbibition_region=np.array([3, 2, 1], dtype=np.int32),
         )
     )
+
+
+def test_a_region_without_capillary_pressure_leaves_its_phase_pressures_finite() -> None:
+    from bores.blackoil.caches.pvt import compute_pvt_cache
+    from bores.types import FluidPhase
+    from tests.blackoil.pvt.synthetic_tables import (
+        SingleRegionPVT,
+        build_gas_table,
+        build_oil_table,
+    )
+
+    size = 12
+    sw, so, sg = _saturations(size)
+    region = np.full(size, 3, dtype=np.int32)
+    satfunc_cache = compute_satfunc_cache(
+        water_saturation=sw,
+        oil_saturation=so,
+        gas_saturation=sg,
+        saturation_region=region,
+        satfunc=_satfunc(),
+        dtype=np.float64,
+    )
+    pvt = SingleRegionPVT(
+        oil=build_oil_table(dtype=np.dtype(np.float64)),
+        gas=build_gas_table(dtype=np.dtype(np.float64)),
+    )
+    cache = compute_pvt_cache(
+        pressure=np.full(size, 3000.0),
+        temperature=np.full(size, 200.0),
+        solution_gas_oil_ratio=np.full(size, 150.0),
+        pvt_region=np.ones(size, dtype=np.int32),
+        pvt=pvt,
+        reference_phase=FluidPhase.OIL,
+        oil_water_capillary_pressure=satfunc_cache.oil_water_capillary_pressure,
+        gas_oil_capillary_pressure=satfunc_cache.gas_oil_capillary_pressure,
+        dtype=np.float64,
+    )
+    assert np.isfinite(cache.gas_formation_volume_factor).all()
+    assert np.isfinite(cache.gas_viscosity).all()
