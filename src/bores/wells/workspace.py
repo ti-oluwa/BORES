@@ -754,6 +754,23 @@ def restore_connection_rates(workspace: PerforationWorkspace, rates: ConnectionR
 
 
 @numba.njit(cache=True)
+def add_step_volumes(
+    rates: NumberArray[OneDimension], volumes: NumberArray[OneDimension], step_size: Number
+) -> None:
+    """
+    Adds one step's volume of a phase to each well's running total, in place, skipping any well
+    whose rate is `NaN`.
+
+    :param rates: Each well's rate of the phase over the step.
+    :param volumes: Each well's running total of the phase.
+    :param step_size: The step's size, in the run's time unit.
+    """
+    for well in range(volumes.shape[0]):
+        if not np.isnan(rates[well]):
+            volumes[well] += rates[well] * step_size
+
+
+@numba.njit(cache=True)
 def accumulate_well_volumes(workspace: WellsWorkspace, step_size: Number) -> None:
     """
     Adds one accepted time step's surface volumes to every well's running totals, in place.
@@ -767,12 +784,21 @@ def accumulate_well_volumes(workspace: WellsWorkspace, step_size: Number) -> Non
     :param workspace: The run's wells workspace.
     :param step_size: The accepted step's size, in the run's time unit.
     """
-    for rates, volumes in (
-        (workspace.surface_oil_rates, workspace.cumulative_oil_volumes),
-        (workspace.surface_water_rates, workspace.cumulative_water_volumes),
-        (workspace.surface_gas_rates, workspace.cumulative_gas_volumes),
-    ):
-        np.add(volumes, rates * step_size, out=volumes, where=~np.isnan(rates))
+    add_step_volumes(
+        rates=workspace.surface_oil_rates,
+        volumes=workspace.cumulative_oil_volumes,
+        step_size=step_size,
+    )
+    add_step_volumes(
+        rates=workspace.surface_water_rates,
+        volumes=workspace.cumulative_water_volumes,
+        step_size=step_size,
+    )
+    add_step_volumes(
+        rates=workspace.surface_gas_rates,
+        volumes=workspace.cumulative_gas_volumes,
+        step_size=step_size,
+    )
 
 
 @numba.njit(cache=True)

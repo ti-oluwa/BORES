@@ -136,7 +136,7 @@ class SatFunc:
             raise ValidationError(
                 f"Region numbers without a saturation function table (available: "
                 f"{sorted(self.tables)}): `SATNUM` {missing_saturation or 'none'}, "
-                f"IMBNUM {missing_imbibition or 'none'}."
+                f"`IMBNUM` {missing_imbibition or 'none'}."
             )
 
     def region(self, satnum: Integer) -> SatFuncTables:

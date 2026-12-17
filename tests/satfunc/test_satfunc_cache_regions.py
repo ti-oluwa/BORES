@@ -139,7 +139,7 @@ def test_region_numbers_without_a_table_are_reported_together():
         saturation_region=np.array([1, 2, 7], dtype=np.int32),
         imbibition_region=np.array([2, 9, 1], dtype=np.int32),
     )
-    with pytest.raises(ValidationError, match=r"SATNUM \[7\].*IMBNUM \[9\]"):
+    with pytest.raises(ValidationError, match=r"`SATNUM` \[7\].*`IMBNUM` \[9\]"):
         satfunc.validate_region_groups(groups)
 
 

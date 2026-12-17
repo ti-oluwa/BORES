@@ -248,7 +248,9 @@ def compute_flowing_density(
     :param connection_rates: Reservoir-condition rate of each phase at each connection.
     :returns: The mixture density.
     """
-    oil_rate, water_rate, gas_rate = (np.abs(rates) for rates in connection_rates)
+    oil_rate = np.abs(connection_rates.oil)
+    water_rate = np.abs(connection_rates.water)
+    gas_rate = np.abs(connection_rates.gas)
     volumetric_rate = oil_rate.sum() + water_rate.sum() + gas_rate.sum()
     if volumetric_rate <= 0.0:
         return flowing_fluid.zero_flow_density

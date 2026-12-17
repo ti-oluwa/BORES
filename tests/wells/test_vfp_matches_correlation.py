@@ -43,8 +43,8 @@ DEPTH = 8000.0
 SURFACE = SurfaceSample(
     density=40.0,
     viscosity=1.0,
-    phase_densities=PhaseValues(oil=50.0, water=62.4, gas=0.06),
-    phase_viscosities=PhaseValues(oil=1.0, water=0.5, gas=0.02),
+    densities=PhaseValues(oil=50.0, water=62.4, gas=0.06),
+    viscosities=PhaseValues(oil=1.0, water=0.5, gas=0.02),
     gas_liquid_surface_tension=20.0,
 )
 PRODUCER_FVF = PhaseValues(oil=1.2, water=1.02, gas=0.005)

@@ -55,6 +55,7 @@ __all__ = [
     "compute_hagedorn_brown_holdup",
     "compute_perforation_pressures",
     "compute_regime_segment_drop",
+    "compute_secondary_correlation_factor",
     "compute_segment_drop",
     "compute_tubing_head_pressure",
     "compute_tubing_head_pressure_from_table",
@@ -390,6 +391,57 @@ def compute_liquid_viscosity_number(
     )
 
 
+SECONDARY_GROUP_FIRST_JOIN = 0.025
+"""Secondary group value where the curve fit of the secondary correlation factor changes from its cubic to its quadratic."""
+
+SECONDARY_GROUP_SECOND_JOIN = 0.055
+"""Secondary group value where the curve fit of the secondary correlation factor changes from its quadratic to its line."""
+
+SECONDARY_GROUP_BLEND_FRACTION = 0.1
+"""
+Half-width of the blend across each join of the curve fit, as a fraction of the join's value.
+The fit's pieces do not meet at the joins, and this closes the gap while leaving the published
+fit unchanged elsewhere.
+"""
+
+
+@numba.njit(cache=True)
+def compute_secondary_correlation_factor(secondary_group: Number) -> Number:
+    """
+    Computes the secondary correlation factor of Hagedorn and Brown from its dimensionless
+    secondary group, using the curve fit of the original chart.
+
+    The fit is a cubic, then a quadratic, then a straight line, and the pieces do not meet where
+    they join: the factor steps by 0.6% at the first join and 0.9% at the second, which is about
+    20 psi on a well with a 2500 psi liquid column. The chart itself is continuous. Within a
+    narrow band around each join the factor is a smooth blend of the two neighbouring pieces, so
+    it has no step, and away from the joins it is the published fit.
+
+    :param secondary_group: Dimensionless secondary group, `NGV * NLV**0.38 / ND**2.14`.
+    :returns: The secondary correlation factor.
+    """
+    x = secondary_group
+    first_low = SECONDARY_GROUP_FIRST_JOIN * (1.0 - SECONDARY_GROUP_BLEND_FRACTION)
+    first_high = SECONDARY_GROUP_FIRST_JOIN * (1.0 + SECONDARY_GROUP_BLEND_FRACTION)
+    second_low = SECONDARY_GROUP_SECOND_JOIN * (1.0 - SECONDARY_GROUP_BLEND_FRACTION)
+    second_high = SECONDARY_GROUP_SECOND_JOIN * (1.0 + SECONDARY_GROUP_BLEND_FRACTION)
+
+    cubic = 27170.0 * x**3 - 317.52 * x**2 + 0.5472 * x + 0.9999
+    if x <= first_low:
+        return cubic
+    quadratic = -533.33 * x**2 + 58.524 * x + 0.1171
+    if x < first_high:
+        weight = smooth_step((x - first_low) / (first_high - first_low))
+        return (1.0 - weight) * cubic + weight * quadratic
+    if x <= second_low:
+        return quadratic
+    line = 2.5714 * x + 1.5962
+    if x < second_high:
+        weight = smooth_step((x - second_low) / (second_high - second_low))
+        return (1.0 - weight) * quadratic + weight * line
+    return line
+
+
 @numba.njit(cache=True)
 def compute_hagedorn_brown_holdup(
     superficial_liquid_velocity: Number,
@@ -437,17 +489,7 @@ def compute_hagedorn_brown_holdup(
     )
     secondary_group = (ngv * nlv**0.38) / nd**2.14
 
-    if secondary_group <= 0.025:
-        psi = (
-            27170.0 * secondary_group**3
-            - 317.52 * secondary_group**2
-            + 0.5472 * secondary_group
-            + 0.9999
-        )
-    elif secondary_group <= 0.055:
-        psi = -533.33 * secondary_group**2 + 58.524 * secondary_group + 0.1171
-    else:
-        psi = 2.5714 * secondary_group + 1.5962
+    psi = compute_secondary_correlation_factor(secondary_group)
 
     holdup_ratio = math.sqrt(
         (0.0047 + 1123.32 * primary_group + 729489.64 * primary_group**2)

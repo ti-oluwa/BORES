@@ -9,7 +9,7 @@ from bores.blackoil.satfunc.relperm.hysteresis import (
 )
 from bores.blackoil.satfunc.relperm.hysteresis.killough.scaled import (
     KilloughEndpoints,
-    stretch_saturation_axis_kernel,
+    stretch_saturation_axis,
 )
 from bores.blackoil.satfunc.tables import as_three_phase_relperm_table
 from bores.errors import ValidationError
@@ -332,7 +332,7 @@ def _endpoints(*, imbibition_critical=0.15, coefficient=None):
 def _axis(saturation, peak, endpoints, *, complement=False):
     size = len(saturation)
     outputs = [np.empty(size) for _ in range(4)]
-    stretch_saturation_axis_kernel(
+    stretch_saturation_axis(
         size=size,
         saturation=np.asarray(saturation, dtype=np.float64),
         reversal_saturation=np.asarray(peak, dtype=np.float64),

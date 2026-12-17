@@ -958,10 +958,10 @@ ALL_TYPE_COMBINATIONS = [
 def test_sampled_rates_reproduce_the_lookup_values_for_every_definition(
     flow_type, water_type, gas_type
 ):
-    from bores.wells.hydraulics.vfp import compute_surface_phase_rates
+    from bores.wells.hydraulics.vfp import compute_surface_rates
 
     table = lookup_table(flow_type=flow_type, water_type=water_type, gas_type=gas_type)
-    rates = compute_surface_phase_rates(
+    rates = compute_surface_rates(
         flow_type=flow_type,
         water_fraction_type=water_type,
         gas_fraction_type=gas_type,
@@ -976,10 +976,10 @@ def test_sampled_rates_reproduce_the_lookup_values_for_every_definition(
 
 
 def test_values_that_describe_no_rates_are_rejected():
-    from bores.wells.hydraulics.vfp import compute_surface_phase_rates
+    from bores.wells.hydraulics.vfp import compute_surface_rates
 
     with pytest.raises(ValidationError, match="non-negative"):
-        compute_surface_phase_rates(
+        compute_surface_rates(
             flow_type=VFPFlowType.OIL,
             water_fraction_type=VFPWaterFractionType.WATER_CUT,
             gas_fraction_type=VFPGasFractionType.GAS_OIL_RATIO,
@@ -1151,7 +1151,7 @@ def test_attached_flowing_fluid_records_densities_and_a_zero_flow_density():
     from bores.wells.resolution.tubing import WellTubing, attach_flowing_fluid
 
     samples = [
-        sample._replace(phase_mobilities=PhaseValues(1.0, 0.0, 2.0))
+        sample._replace(mobilities=PhaseValues(1.0, 0.0, 2.0))
         for sample in hydrostatic_samples(oil_densities=(40.0, 60.0))
     ]
     workspace = types.SimpleNamespace(
@@ -1218,12 +1218,12 @@ def resolve_producer(
             cell_index=i,
             pressure=3000.0 + 10.0 * i,
             temperature=200.0,
-            phase_saturations=PhaseValues(0.6, 0.3, 0.1),
-            phase_mobilities=PhaseValues(2.0, 1.0, 5.0),
-            phase_densities=PhaseValues(50.0 + i, 62.4, 5.0),
-            phase_viscosities=PhaseValues(1.0, 0.5, 0.02),
+            saturations=PhaseValues(0.6, 0.3, 0.1),
+            mobilities=PhaseValues(2.0, 1.0, 5.0),
+            densities=PhaseValues(50.0 + i, 62.4, 5.0),
+            viscosities=PhaseValues(1.0, 0.5, 0.02),
             gas_liquid_surface_tension=20.0,
-            phase_fvfs=PhaseValues(1.2, 1.0, 0.01),
+            formation_volume_factors=PhaseValues(1.2, 1.0, 0.01),
         )
         for i in range(3)
     ]
@@ -1269,9 +1269,9 @@ def test_resolved_thp_with_a_vfp_table_accounts_for_the_datum_depth(tmp_path):
         gas=workspace.connection_gas_rates,
     )
     densities = {
-        "oil": np.array([s.phase_densities.oil for s in samples]),
-        "water": np.array([s.phase_densities.water for s in samples]),
-        "gas": np.array([s.phase_densities.gas for s in samples]),
+        "oil": np.array([s.densities.oil for s in samples]),
+        "water": np.array([s.densities.water for s in samples]),
+        "gas": np.array([s.densities.gas for s in samples]),
     }
     mass = sum(float(np.dot(getattr(rates, p), densities[p])) for p in densities)
     volume = sum(float(getattr(rates, p).sum()) for p in densities)
@@ -1300,12 +1300,12 @@ def hydrostatic_samples(oil_densities=(40.0, 50.0, 60.0), mobility=1.0):
             cell_index=i,
             pressure=3000.0,
             temperature=200.0,
-            phase_saturations=PhaseValues(0.5, 0.3, 0.2),
-            phase_mobilities=PhaseValues(mobility, mobility, mobility),
-            phase_densities=PhaseValues(oil_density, 60.0, 10.0),
-            phase_viscosities=PhaseValues(1.0, 1.0, 1.0),
+            saturations=PhaseValues(0.5, 0.3, 0.2),
+            mobilities=PhaseValues(mobility, mobility, mobility),
+            densities=PhaseValues(oil_density, 60.0, 10.0),
+            viscosities=PhaseValues(1.0, 1.0, 1.0),
             gas_liquid_surface_tension=20.0,
-            phase_fvfs=PhaseValues(1.0, 1.0, 1.0),
+            formation_volume_factors=PhaseValues(1.0, 1.0, 1.0),
         )
         for i, oil_density in enumerate(oil_densities)
     ]
@@ -1935,14 +1935,12 @@ def scenario(*, unit_system, geometry, reference_kind, rate_kind, dtype):
             cell_index=i,
             pressure=float(rng.uniform(1500, 3500)),
             temperature=200.0,
-            phase_saturations=PhaseValues(0.5, 0.3, 0.2),
-            phase_mobilities=PhaseValues(1.0, 1.0, 1.0),
-            phase_densities=PhaseValues(
-                float(rng.uniform(40, 55)), 62.0, float(rng.uniform(2, 12))
-            ),
-            phase_viscosities=PhaseValues(float(rng.uniform(0.3, 3)), 0.5, 0.02),
+            saturations=PhaseValues(0.5, 0.3, 0.2),
+            mobilities=PhaseValues(1.0, 1.0, 1.0),
+            densities=PhaseValues(float(rng.uniform(40, 55)), 62.0, float(rng.uniform(2, 12))),
+            viscosities=PhaseValues(float(rng.uniform(0.3, 3)), 0.5, 0.02),
             gas_liquid_surface_tension=20.0,
-            phase_fvfs=PhaseValues(1.2, 1.0, 0.01),
+            formation_volume_factors=PhaseValues(1.2, 1.0, 0.01),
         )
         for i in range(count)
     ]
@@ -1953,14 +1951,12 @@ def scenario(*, unit_system, geometry, reference_kind, rate_kind, dtype):
             cell_index=s.cell_index,
             pressure=s.pressure * factors["pressure"],
             temperature=s.temperature,
-            phase_saturations=s.phase_saturations,
-            phase_mobilities=s.phase_mobilities,
-            phase_densities=PhaseValues(*(v * factors["density"] for v in s.phase_densities)),
-            phase_viscosities=PhaseValues(
-                *(v * factors["viscosity"] for v in s.phase_viscosities)
-            ),
+            saturations=s.saturations,
+            mobilities=s.mobilities,
+            densities=PhaseValues(*(v * factors["density"] for v in s.densities)),
+            viscosities=PhaseValues(*(v * factors["viscosity"] for v in s.viscosities)),
             gas_liquid_surface_tension=s.gas_liquid_surface_tension * tension,
-            phase_fvfs=s.phase_fvfs,
+            formation_volume_factors=s.formation_volume_factors,
         )
         for s in raw
     ]
@@ -2075,7 +2071,7 @@ def test_a_static_column_follows_the_unit_systems_own_constants(unit_system):
         sample = case.samples[i]
         expected += compute_hydrostatic_pressure(
             density=compute_static_mixture_density(
-                phase_saturations=sample.phase_saturations, phase_densities=sample.phase_densities
+                saturations=sample.saturations, densities=sample.densities
             ),
             gravitational_acceleration=get_gravitational_acceleration(unit_system),
             length=case.depths[i] - case.depths[i - 1]
@@ -2734,12 +2730,12 @@ def build_case_workspace(
             cell_index=s.cell_index,
             pressure=s.pressure,
             temperature=s.temperature,
-            phase_saturations=s.phase_saturations,
-            phase_mobilities=PhaseValues(*([mobility / factors["viscosity"]] * 3)),
-            phase_densities=s.phase_densities,
-            phase_viscosities=s.phase_viscosities,
+            saturations=s.saturations,
+            mobilities=PhaseValues(*([mobility / factors["viscosity"]] * 3)),
+            densities=s.densities,
+            viscosities=s.viscosities,
             gas_liquid_surface_tension=s.gas_liquid_surface_tension,
-            phase_fvfs=s.phase_fvfs,
+            formation_volume_factors=s.formation_volume_factors,
         )
         for s in case.samples
     ]
@@ -3358,19 +3354,19 @@ def build_group_system(
             cell_index=k,
             pressure=3000.0 + 2.0 * k,
             temperature=200.0,
-            phase_saturations=PhaseValues(0.6, 0.3, 0.1),
-            phase_mobilities=PhaseValues(0.2, 0.1, 0.5),
-            phase_densities=PhaseValues(50.0, 62.4, 5.0),
-            phase_viscosities=PhaseValues(1.0, 0.5, 0.02),
+            saturations=PhaseValues(0.6, 0.3, 0.1),
+            mobilities=PhaseValues(0.2, 0.1, 0.5),
+            densities=PhaseValues(50.0, 62.4, 5.0),
+            viscosities=PhaseValues(1.0, 0.5, 0.02),
             gas_liquid_surface_tension=20.0,
-            phase_fvfs=PhaseValues(1.2, 1.0, 0.01),
+            formation_volume_factors=PhaseValues(1.2, 1.0, 0.01),
         )
         for k in range(connections)
     ]
     fluids = compile_connection_fluids(connection_samples=samples)
     heavy_fluids = compile_connection_fluids(
         connection_samples=[
-            sample._replace(phase_mobilities=PhaseValues(0.2, 0.1, 25.0)) for sample in samples
+            sample._replace(mobilities=PhaseValues(0.2, 0.1, 25.0)) for sample in samples
         ]
     )
 
