@@ -1,7 +1,6 @@
 """Inactive and pinched-out cells have no faces, so they contain no point and no leg starts in one."""
 
 import math
-import pathlib
 import warnings
 
 import numpy as np
@@ -10,8 +9,9 @@ import pytest
 from bores.grids.io.grdecl import load_grdecl
 from bores.types import UnitSystem
 from bores.wells.indices import perforations
+from tests.factories import DATA_DIR
 
-DATA = pathlib.Path(__file__).parents[2] / "data"
+DATA = DATA_DIR
 
 
 def load(name):

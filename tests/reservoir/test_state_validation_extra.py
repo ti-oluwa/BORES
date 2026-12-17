@@ -1,7 +1,6 @@
 """`ReservoirState.validate` covers every array of the state, not just the primary unknowns."""
 
 import warnings
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -9,9 +8,9 @@ import pytest
 from bores.deck import DeckFile
 from bores.errors import ValidationError
 from bores.simulation.case import SimulationCase
+from tests.factories import SPE1_DECK
 
-SPE1_DECK = Path(__file__).resolve().parents[2] / "data" / "SPE1CASE1.DATA"
-
+SPE1_DECK = SPE1_DECK
 ARRAYS = [
     "vaporized_oil_gas_ratio",
     "gas_dew_point_pressure",

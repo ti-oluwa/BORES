@@ -1,7 +1,6 @@
-"""The compiled segment walk follows the same path as a plain cell-by-cell reference."""
+"""Tests for `bores.grids.traversal`: the compiled segment walk follows the same path as a plain cell-by-cell reference."""
 
 import math
-import pathlib
 import warnings
 
 import numpy as np
@@ -18,8 +17,9 @@ from bores.grids.traversal import (
 )
 from bores.types import UnitSystem
 from bores.wells.indices import perforations
+from tests.factories import DATA_DIR
 
-DATA = pathlib.Path(__file__).parents[2] / "data"
+DATA = DATA_DIR
 
 
 def load(name):

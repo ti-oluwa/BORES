@@ -1,7 +1,6 @@
 """Loading the run configuration, timer, well control settings, phases-driven PVT, `GRAVITY`, `PORV` and `*DIMS` checks."""
 
 import warnings
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -19,8 +18,9 @@ from bores.timestep.deck import load_timer
 from bores.types import UnitSystem
 from bores.wells.deck import load_well_control_spec
 from bores.wells.resolution.spec import ConnectionPressureMode
+from tests.factories import SPE1_DECK
 
-SPE1 = Path(__file__).resolve().parents[2] / "data" / "SPE1CASE1.DATA"
+SPE1 = SPE1_DECK
 HEAD = "METRIC\nSPECGRID\n 2 2 1 1 F /\n"
 WELLS = "WELSPECS\n 'P' 'G' 1 1 1* OIL /\n/\nCOMPDAT\n 'P' 1 1 1 1 OPEN /\n/\n"
 

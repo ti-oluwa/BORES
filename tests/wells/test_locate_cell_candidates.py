@@ -1,7 +1,6 @@
 """`find_first_containing_cell` and `locate_cell` on warped and faulted grids."""
 
 import math
-import pathlib
 import warnings
 
 import numpy as np
@@ -10,8 +9,9 @@ import pytest
 from bores.grids.io.grdecl import load_grdecl
 from bores.types import UnitSystem
 from bores.wells.indices import perforations
+from tests.factories import DATA_DIR
 
-DATA = pathlib.Path(__file__).parents[2] / "data"
+DATA = DATA_DIR
 GRIDS = ["dome", "cp", "40X48X13_faults", "Simple10x10x3_FlatCross_Fault"]
 
 

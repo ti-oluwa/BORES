@@ -1,7 +1,6 @@
 """`DeckFile.get_shared` and the loaders that rely on it to read each keyword only once."""
 
 import collections
-import pathlib
 from unittest import mock
 
 from bores.blackoil.satfunc.regions import SatFunc
@@ -10,8 +9,9 @@ from bores.deck.file import DEFAULT_KEYWORDS
 from bores.deck.keywords.grid import PORO
 from bores.simulation.case import load_case
 from bores.types import UnitSystem
+from tests.factories import DATA_DIR
 
-DATA_DIRECTORY = pathlib.Path(__file__).resolve().parents[2] / "data"
+DATA_DIRECTORY = DATA_DIR
 GRID = "METRIC\nSPECGRID\n 2 2 1 1 F /\n"
 
 

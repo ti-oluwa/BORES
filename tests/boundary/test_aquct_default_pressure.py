@@ -1,4 +1,3 @@
-import pathlib
 import types
 
 import numpy as np
@@ -17,9 +16,9 @@ from bores.simulation.case import SimulationCase
 from bores.types import UnitSystem
 from bores.utils import get_hydrostatic_gradient_factor
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
+from tests.factories import DATA_DIR
 
-DATA_DIRECTORY = pathlib.Path(__file__).resolve().parents[2] / "data"
-
+DATA_DIRECTORY = DATA_DIR
 AQUCT_RECORD = "1 9035 {pressure} 100 0.25 3.0E-6 5000 100 360 1 1 /"
 
 

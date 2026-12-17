@@ -1,6 +1,5 @@
-"""Point-in-cell tests follow each cell's own faces, however warped the cell is."""
+"""Tests for `bores.grids.containment`: point-in-cell tests follow each cell's own faces, however warped the cell."""
 
-import pathlib
 import warnings
 
 import numpy as np
@@ -10,8 +9,9 @@ from bores.grids.containment import cell_contains_point, get_first_cell_containi
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.grids.io.grdecl import load_grdecl
 from bores.types import UnitSystem
+from tests.factories import DATA_DIR
 
-DATA = pathlib.Path(__file__).parents[2] / "data"
+DATA = DATA_DIR
 WARPED_GRIDS = ["dome", "snarkgrid", "40X48X13_faults", "Johansen"]
 
 
@@ -43,6 +43,15 @@ def compute_solid_angle_fraction(grid, cell, point):
 @pytest.fixture(scope="module")
 def box():
     return make_cartesian_grid(nx=3, ny=3, nz=3, dx=10.0, dy=20.0, dz=5.0)
+
+
+def brute_force_triangle_distance_squared(point, a, b, c, samples=400):
+    """Distance to a triangle found by testing a fine lattice of points on it."""
+    u = np.linspace(0.0, 1.0, samples)
+    uu, vv = np.meshgrid(u, u)
+    keep = (uu + vv) <= 1.0
+    lattice = a + np.outer(uu[keep], b - a) + np.outer(vv[keep], c - a)
+    return float(np.min(np.sum((lattice - point) ** 2, axis=1)))
 
 
 def test_a_box_cell_contains_exactly_its_own_volume(box):
@@ -129,15 +138,6 @@ def test_candidates_may_be_any_integer_array(box):
     candidates = np.arange(box.n_cells, dtype=np.int64)
     assert get_first_cell_containing_point(box, candidates[::-1], point) == 7
     assert get_first_cell_containing_point(box, np.asarray(candidates[::2]), point) in (None, 7)
-
-
-def brute_force_triangle_distance_squared(point, a, b, c, samples=400):
-    """Distance to a triangle found by testing a fine lattice of points on it."""
-    u = np.linspace(0.0, 1.0, samples)
-    uu, vv = np.meshgrid(u, u)
-    keep = (uu + vv) <= 1.0
-    lattice = a + np.outer(uu[keep], b - a) + np.outer(vv[keep], c - a)
-    return float(np.min(np.sum((lattice - point) ** 2, axis=1)))
 
 
 def test_triangle_distance_matches_a_brute_force_search():

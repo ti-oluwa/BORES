@@ -1,5 +1,6 @@
 """`DeckFile.has_many` / `has_any` / `missing`, `find_missing`, and the fail-fast checks built on them."""
 
+from tests.factories import 
 from unittest import mock
 
 import pytest
@@ -237,7 +238,7 @@ def spe1_without_wells() -> DeckFile:
     import pathlib
     import re
 
-    text = (pathlib.Path(__file__).resolve().parents[2] / "data" / "SPE1CASE1.DATA").read_text()
+    text = SPE1_DECK.read_text()
     for keyword in ("WELSPECS", "COMPDAT", "WCONPROD", "WCONINJE"):
         text = re.sub(rf"(?ms)^{keyword}\s*\n.*?^/\s*$", "", text)
     return DeckFile(text)

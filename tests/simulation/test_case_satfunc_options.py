@@ -2,7 +2,6 @@
 
 import re
 import warnings
-from pathlib import Path
 
 import pytest
 
@@ -11,8 +10,9 @@ from bores.blackoil.satfunc.relperm.tables import TwoPhaseRelPermTable
 from bores.deck import DeckFile
 from bores.errors import CaseLoadError, ValidationError
 from bores.simulation.case import SimulationCase
+from tests.factories import SPE1_DECK
 
-SPE1_DECK = Path(__file__).resolve().parents[2] / "data" / "SPE1CASE1.DATA"
+SPE1_DECK = SPE1_DECK
 
 
 @pytest.fixture(scope="module")

@@ -2,7 +2,6 @@
 
 import re
 import warnings
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -10,8 +9,9 @@ import pytest
 from bores.deck import DeckFile
 from bores.errors import CaseLoadError
 from bores.simulation.case import load_case
+from tests.factories import SPE1_DECK
 
-SPE1 = Path(__file__).resolve().parents[2] / "data" / "SPE1CASE1.DATA"
+SPE1 = SPE1_DECK
 CELLS = 300
 
 

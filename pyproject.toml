@@ -99,6 +99,27 @@ mkl-service = [
   { index = "numpy-mkl", marker = "sys_platform != 'darwin' and platform_machine == 'x86_64' and python_version >= '3.11'" },
 ]
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    # Applied automatically from the test's directory (see `tests/conftest.py`).
+    "unit: fast, isolated tests of one module. Applied to every test that is not `integration`.",
+    "grids: tests of `bores.grids`.",
+    "reservoir: tests of `bores.reservoir`.",
+    "blackoil: tests of `bores.blackoil` (PVT, saturation functions, caches, fluids).",
+    "wells: tests of `bores.wells`.",
+    "deck: tests of `bores.deck`.",
+    "simulation: tests of `bores.simulation`.",
+    "schedule: tests of `bores.schedule`.",
+    "timestep: tests of `bores.timestep`.",
+    "serde: tests of `bores.serde`.",
+    "correlations: tests of `bores.correlations`.",
+    # Applied explicitly, usually once per module through `pytestmark`.
+    "integration: exercises several packages together, such as loading a case from a deck.",
+    "slow: takes more than a few seconds. Skipped unless `--run-slow` is passed.",
+]
+
 [tool.ruff]
 target-version = "py310"
 line-length = 99

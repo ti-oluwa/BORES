@@ -1,6 +1,5 @@
 """Deck support for `INIT`, `DRSDT`, `DRVDT` and the `B*` block summary vectors."""
 
-import pathlib
 import warnings
 
 import numpy as np
@@ -15,8 +14,9 @@ from bores.reservoir.deck import BLOCK_SUMMARY_VECTORS
 from bores.simulation.case import SimulationCase, load_summary_schedule
 from bores.types import UnitSystem
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
+from tests.factories import SPE1_DECK
 
-SPE1_DECK = pathlib.Path(__file__).parents[2] / "data" / "SPE1CASE1.DATA"
+SPE1_DECK = SPE1_DECK
 HEADER = "RUNSPEC\nFIELD\nSPECGRID\n 10 10 3 1 F /\n"
 
 

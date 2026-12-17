@@ -1,7 +1,6 @@
 """Explicit arrays read from a deck are in the deck's units, so they must match the reservoir's."""
 
 import warnings
-from pathlib import Path
 
 import pytest
 
@@ -10,8 +9,9 @@ from bores.errors import ValidationError
 from bores.initialization import initialize_reservoir_state
 from bores.simulation.case import SimulationCase
 from bores.types import UnitSystem
+from tests.factories import SPE1_DECK
 
-SPE1_DECK = Path(__file__).resolve().parents[2] / "data" / "SPE1CASE1.DATA"
+SPE1_DECK = SPE1_DECK
 
 
 @pytest.fixture(scope="module")
