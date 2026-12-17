@@ -79,9 +79,9 @@ See `examples/` for a fuller version of this, including grid visualization with 
 
 ## Features
 
-What's sort-off working right now (not fully tested yet):
+What's sort of working right now (not fully tested yet):
 
-- Eclipse/GRDECL-style deck parsing, including grid, PVT, saturation function, and region keywords, plus `BOX`/`EQUALS`/`ADD`/`MULTIPLY`/`COPY`/`MAXVALUE`/`MINVALUE` operators
+- Eclipse/GRDECL-style deck parsing, including grid, PVT, saturation function, region, well, `SUMMARY` and `TUNING` keywords, plus `BOX`/`EQUALS`/`ADD`/`MULTIPLY`/`COPY`/`MAXVALUE`/`MINVALUE` operators
 - Cartesian and corner-point (free-form) grid construction, with faults, NNCs, and transmissibility multipliers
 - Three-phase (oil, water, gas) black-oil PVT, both correlation-based (Standing, Vazquez-Beggs, Hall-Yarborough, and more) and table-based
 - Relative permeability models (Brooks-Corey, LET, tabular) with three-phase mixing rules
@@ -89,6 +89,8 @@ What's sort-off working right now (not fully tested yet):
 - Reservoir initialization and equilibration (including capillary transition zones, wet-gas EQUIL support)
 - Boundary conditions, including Carter-Tracy and Fetkovich analytic aquifers and flux-specified aquifers, attached to grid faces through `AQUANCON`, fully compiled into the solver's data structures
 - Well models with BHP/rate control, and a schedule/event API for time-varying well and group behavior
+- Adaptive time stepping (`Timer`): step sizes follow CFL, saturation, pressure, material-balance and Newton signals, land exactly on report and event times, recover from rejected steps, and can be built from a deck's `TSTEP`/`DATES` and `TUNING` (including later `TUNING` changes as scheduled actions)
+- Summary vectors (`FOPR`, `WBHP`, `FOIP`, `RPR`, `BPR`, ...) recorded to a `SummaryReport` on the schedule, requested straight from the deck's `SUMMARY` section and exportable to pandas or polars data frames
 - `SimulationCase`, loading a full compiled model, initial state, and schedule from a deck in one call, with a run workspace (reservoir, wells, boundary conditions) built lazily off that
 - Multiple linear solvers (BiCGSTAB, GMRES, CG, direct, etc.) with preconditioner support (from SciPy) (ILU, AMG, CPR)
 - HDF5, Zarr, JSON, and YAML storage backends with serialization
@@ -105,13 +107,35 @@ Planned, not started yet:
 - Custom visualization API for model state, simulation or analyses results (1D time series, 2D maps, 3D volume/section rendering)
 - Post-simulation analysis (recovery factors, sweep efficiency, front tracking)
 
+## Development
+
+BORES needs Python 3.10 or newer. Clone the repository and let [uv](https://docs.astral.sh/uv/) set up the environment:
+
+```bash
+git clone https://github.com/ti-oluwa/bores.git
+cd bores
+uv sync
+```
+
+The tests mirror `src/bores` (`tests/wells` for `bores.wells`, and so on) and are marked by package, so you can run a slice with `make`:
+
+```bash
+make test                    # everything except the slow tests
+make test-all                # slow tests included
+make test-wells              # one package (also test-grids, test-deck, test-timestep, ...)
+make test-wells ARGS="-x -k summary"
+make check                   # ruff lint and format check
+```
+
+See [tests/README.md](tests/README.md) for the markers and how tests are written.
+
 ## Contributing
 
-BORES is being developed by a graduate petroleum engineer with just theoretical/research knowledge and little experience. The project does not have the benefit of decades of field/research experience backing its implementation (atleast in code), so contributions, issues, bug report and fixes, from students,researchers, and domain experts are very welcome and appreciated.
+BORES is being developed by a graduate petroleum engineer with just theoretical/research knowledge and little experience. The project does not have the benefit of decades of field/research experience backing its implementation (at least in code), so contributions, issues, bug reports and fixes from students, researchers, and domain experts are very welcome and appreciated.
 
 **Reporting issues**: If you find bugs, inaccuracies in the physics, or unexpected behavior, please [open an issue](https://github.com/ti-oluwa/bores/issues) on GitHub with a clear description and, if possible, a minimal example that reproduces the problem. Even better, draft a fix and submit a pull request for review.
 
-**Improvements**: Pull requests for bug fixes, documentation improvements, and enhancements that fall within the scope of a black-oil reservoir simulation framework are welcome. Please keep changes focused and well-tested. Given the migration in progress, it's worth opening an issue first to check a change still fits before putting work into a PR.
+**Improvements**: Pull requests for bug fixes, documentation improvements, and enhancements that fall within the scope of a black-oil reservoir simulation framework are welcome. Please keep changes focused and well-tested (run `make test` and `make check` first). Given the migration in progress, it's worth opening an issue first to check a change still fits before putting work into a PR.
 
 **Out of scope**: Changes that go beyond the black-oil formulation (compositional simulation, thermal recovery, etc.) are outside the current scope of the project.
 
