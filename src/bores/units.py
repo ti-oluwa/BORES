@@ -46,7 +46,7 @@ class UnitSystemContext:
 
     __slots__ = ("_entry_depth", "_id", "_token", "_unit_system")
 
-    def __init__(self, unit_system: UnitSystem) -> None:
+    def __init__(self, unit_system: UnitSystem | str) -> None:
         """
         Initializes a temporary unit-system override.
 
