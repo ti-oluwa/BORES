@@ -103,7 +103,6 @@ mkl-service = [
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
 markers = [
-    # Applied automatically from the test's directory (see `tests/conftest.py`).
     "unit: fast, isolated tests of one module. Applied to every test that is not `integration`.",
     "grids: tests of `bores.grids`.",
     "reservoir: tests of `bores.reservoir`.",
@@ -115,7 +114,6 @@ markers = [
     "timestep: tests of `bores.timestep`.",
     "serde: tests of `bores.serde`.",
     "correlations: tests of `bores.correlations`.",
-    # Applied explicitly, usually once per module through `pytestmark`.
     "integration: exercises several packages together, such as loading a case from a deck.",
     "slow: takes more than a few seconds. Skipped unless `--run-slow` is passed.",
 ]
