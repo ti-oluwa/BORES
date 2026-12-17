@@ -37,3 +37,11 @@
 - Plans live in `.plans/`.
 
 ## Progress log
+- 2026-12-17: every package now mirrors `src/bores` (grids, reservoir, blackoil, wells, deck, simulation,
+  schedule, timestep, initialization, dataframes, integration).
+- Shared helpers: `tests/factories.py`, `tests/wells/factories.py`, `tests/wells/hydraulics/sampling.py`.
+- Whole suite type-annotated from runtime-observed types; `tests/README.md` written; Makefile added.
+- Removed 61 meaningless tests (introspection / plumbing); see the commit message.
+- Count: 3259 at the start, 3185 now. `wells/resolution/test_derivatives.py` is `slow`.
+- Left: deeper pruning of overlapping parametrisations (correlations, satfunc), and a pass to move
+  cross-module helper imports in `tests/blackoil/satfunc` into a `factories.py`.
