@@ -1,0 +1,51 @@
+# reservoir — static reservoir description + dynamic state (`src/bores/reservoir/`)
+
+## model.py — `Reservoir` (`__slots__`: grid, rock, regions, faults, unit_system, `_transmissibilities` cache)
+Ctor: `Reservoir(grid, rock, regions=None, faults=None, unit_system=None)`: validates array lengths vs `grid.n_cells` (`validate_rock/validate_regions`),
+converts grid+rock to the target unit system, applies faults to the grid (`apply_faults`). Methods: `n_cells/n_faces/n_nnc…`, `depth/elevation`, `pore_volumes`/`compute_pore_volumes`
+(pressure-dependent via rock compressibility), `hydrocarbon_pore_volumes`, `compute_flow_mask`, `transmissibilities()` (lazy `ConnectionTransmissibilities`), `invalidate_transmissibilities`,
+`get_face_transmissibility`, `validate`, `convert`, `summary`.
+
+## rock/
+- `model.py` (961L): `Permeability(x,y,z,mean,unit_system)` (3 orthogonal components; `from_deck` PERMX/Y/Z, MULT-style), `Rock` (porosity, absolute_permeability, net_to_gross, connate/irreducible water, residual oil (water/gas), residual/connate/max gas, max water saturations; `get_compressibility`, pore-volume & transmissibility multipliers (+derivative), `get_saturation_endpoints`, `from_deck(deck_file, grid, satfunc, saturation_region, interpolation_method, endpoint_scaling, dtype)` — endpoints derived from satfunc tables per SATNUM, with ENDSCALE support).
+- `compressibility.py` (1140L): `RockCompressibility(reference_pressure, compressibility)`, `RockCompressibilityTable` (ROCKTAB: PV & transmissibility multiplier vs pressure, piecewise cubic via `build_piecewise_coefficients`/`evaluate_piecewise_table` numba), `RockCompressibilityTables` (by ROCKNUM; `evaluate`, `from_deck`), `load_rock_compressibility_tables`.
+- `imbibition.py`: `ImbibitionEndpoints` — per-cell imbibition end-points from the `I*` keywords (ISWL, ISOWCR…).
+
+## regions.py — `Regions`
+Per-cell int arrays: `pvt_region` (PVTNUM), `saturation_region` (SATNUM), `imbibition_region` (IMBNUM), `equilibrium_region` (EQLNUM), `rock_region` (ROCKNUM), `fluid_in_place_region` (FIPNUM). `from_deck(deck_file, n_cells, use_default, active)`; `group_saturation_cells()` -> `RegionGroups(saturation_regions, imbibition_regions, cell_indices)` (counting sort so each (SATNUM, IMBNUM) pair evaluated once per step). Region 0 = inactive cell in decks.
+
+## equilibrium.py
+`DepthTable` (depth→value lookup, used for RSVD/RVVD), `EquilibriumRegion` (datum depth/pressure, WOC/GOC depths + capillary pressures there, RSVD/RVVD tables, accuracy flag), `Equilibrium` (1-based EQLNUM → region; `from_deck` from EQUIL). Consumed by `initialization.py`.
+
+## temperature.py / salinity.py
+`TemperatureGradient`, `TemperatureTable` (depth-indexed), `Temperature(default, regions…)` -> `as_cell_array(depths, pvt_region)`, `from_deck` (RTEMP/TEMPVD…). `resolve_salinity`, `load_salinity` (SALINITY molality → ppm).
+
+## faults.py
+`Fault(name,i1..k2,face_direction,transmissibility_multiplier)`, `apply_faults(grid, *faults)` / `remove_faults` return new Grids (face lookup by cell pair, `reclassify_faces`, numba `find_faces`).
+
+## transmissibility.py
+`ConnectionTransmissibilities(interior, boundary, nnc, unit_system)` NamedTuple. `compute_connection_transmissibilities(grid, perm, ntg, …)`: TPFA harmonic mean of half-transmissibilities `compute_half_transmissibility`, directional MULT arrays (`apply_directional_multipliers`) and MULTFLT (`apply_fault_face_multipliers`), NNC passthrough, boundary half-T. Rock transmissibility multipliers (ROCKTAB) applied separately per step.
+
+## mass.py
+`compute_masses(...)` -> `Masses(oil_mass, water_mass, free_gas_mass, dissolved_gas_mass_in_oil, dissolved_gas_mass_in_water, vaporized_oil_mass_in_gas)`.
+
+## state.py — dynamic state
+- `ReservoirState(StoreSerializable)`: per-cell `pressure, temperature, oil/water/gas_saturation, solution_gor, oil_bubble_point_pressure, vaporized_oil_gas_ratio, gas_dew_point_pressure, gas_solubility_in_water, water_bubble_point_pressure, oil_mass, water_mass, free_gas_mass, dissolved_gas_mass…, hysteresis`; `evolve`, `validate`, `convert`, `as_dataframe`, `total_gas_mass/total_oil_mass`.
+- `Hysteresis`: Killough tracking arrays (max/min water & gas saturations, imbibition flags, reversal saturations) + numba `advance_phase_hysteresis_kernel`.
+
+## workspace.py
+`ReservoirWorkspace` (NamedTuple of mutable per-cell primary unknowns: pressure, saturations, Rs, Pb, Rv, Pd, Rsw, Pbw), `HysteresisWorkspace`; `build_reservoir_workspace(state)`, `load_reservoir_state(workspace…)` (snapshot back to immutable state), `load_hysteresis`.
+
+## summary.py (917L)
+Summary vectors (`Summary['CompiledBlackOilModel']` implementers): fluid-in-place `FOIP/FOIPL/FOIPG/FGIP/FGIPL/FGIPG/FWIP` + `R*` region versions, average pressure `FPR/FPRH/RPR/RPRH`, pore volume `FPORV/RPORV`, block vectors `BPR/BPORV/BGSAT/BOSAT/BWSAT/BRS/BRV/BOKR/BWKR/BGKR`. Helpers `compute_cell_in_place`, `compute_average_pressure`. `deck.py` (`load_summary_quantities/load_summary_schedule`) maps SUMMARY keywords to these.
+
+## boundary/ (boundary conditions)
+- `base.py`: `BoundaryCondition` (unit_system, condition_type), `BoundaryConditionType`, `FluxBasis`.
+- `types.py`: `ConstantFluxBoundary` (Neumann; `is_no_flow`), `ConstantPressureBoundary` (Dirichlet), `ProductivityIndexBoundary` (Robin: pressure_boundary + PI).
+- `aquifers/`: `CarterTracyAquifer` (1960; infinite or bounded via Bessel series, `AquiferInfluenceTable` from AQUTAB; numba pD & pD'), `FetkovichAquifer` (1971, PI-based recursion); `load_*_from_record(s)` for AQUCT/AQUFETP.
+- `conditions.py`: `BoundaryRegion(name, face_positions, condition, face_weights)`, `BoundaryConditions(regions, unit_system)` (`add_region/override/remove_region/get_region/all_no_flow`).
+- `deck.py`: `load_boundary_conditions` (AQUFLUX/AQUCT/AQUFETP/AQUANCON → regions; `resolve_aquancon_connections` weights faces by influx coefficient/area ratio; default aquifer pressure from equilibrium).
+- `factories.py`: `make_boundary_region(grid, side, condition)`, `make_boundary_conditions({side: condition})`.
+- `compile.py`: `compile_boundary_conditions(bc, reservoir, dtype)` -> `CompiledBoundaryConditions` (static pressure/flux/dirichlet arrays, `CompiledProductivityIndices`, `CompiledAquifers` SoA with region_offsets, face_weights, influence tables, Bessel roots).
+- `cache.py`: per-iteration `compute_boundary_cache(...) -> BoundaryCache(pressure_values, flux_values, is_dirichlet, flux_derivatives, aquifer_rate_derivatives)`; per-step `commit_boundary_conditions` advances aquifer recursion. `workspace.py`: `AquiferWorkspace` (origin_time, previous_time, previous_cumulative_influx, previous_boundary_pressure, …), `build_aquifer_workspace`.
+- Tests: `tests/boundary/` (2), `tests/reservoir/` (8).
