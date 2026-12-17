@@ -23,6 +23,42 @@ def make_model_states(count: int = 3, with_wells: bool = True) -> list[BlackOilM
     ]
 
 
+class TestBlackOilModelState:
+    """A state keeps its reservoir and wells in one unit system, and converts them together."""
+
+    def test_wells_in_another_unit_system_than_the_reservoir_are_rejected(self) -> None:
+        wells = make_well_states().convert(UnitSystem.METRIC)
+        with pytest.raises(ValidationError, match="unit_system"):
+            BlackOilModelState(reservoir=make_reservoir_state(), wells=wells)
+
+    def test_the_unit_system_is_the_reservoirs(self) -> None:
+        state = BlackOilModelState(reservoir=make_reservoir_state(unit_system=UnitSystem.METRIC))
+        assert state.unit_system is UnitSystem.METRIC
+
+    def test_converting_to_its_own_unit_system_returns_the_state(self) -> None:
+        state = make_model_states(count=1)[0]
+        assert state.convert(UnitSystem.FIELD) is state
+
+    @pytest.mark.parametrize(
+        ("target", "time_factor"),
+        [(UnitSystem.METRIC, 1.0), (UnitSystem.LAB, 24.0), (UnitSystem.SI, 86400.0)],
+    )
+    def test_converting_scales_the_time_by_the_time_unit_of_the_target(
+        self, target: UnitSystem, time_factor: float
+    ) -> None:
+        state = BlackOilModelState(reservoir=make_reservoir_state(), time=30.0)
+        converted = state.convert(target)
+        assert converted.time == pytest.approx(30.0 * time_factor)
+        assert converted.unit_system is target
+
+    def test_converting_converts_the_reservoir_and_the_wells_together(self) -> None:
+        state = make_model_states(count=1)[0]
+        converted = state.convert(UnitSystem.METRIC)
+        assert converted.reservoir.unit_system is UnitSystem.METRIC
+        assert converted.wells is not None
+        assert converted.wells.unit_system is UnitSystem.METRIC
+
+
 class TestBlackOilModelStateAsDataframe:
     """`BlackOilModelState.as_dataframe` combines the reservoir and well parts."""
 

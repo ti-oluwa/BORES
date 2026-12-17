@@ -149,7 +149,7 @@ def _gas_density_at_saturation(
     )
 
 
-def build_gas_table(dtype: np.dtype | None = None) -> PVTTable:
+def build_gas_table(dtype: np.dtype | None = None, z_slope: float = 4e-5) -> PVTTable:
     """A wet-gas table whose undersaturated `Bg` and `μg` come from 3-D `(P, T, Rv)` tables."""
     pressure_grid, temperature_grid = np.meshgrid(PRESSURES, TEMPERATURES, indexing="ij")
     fvf = np.zeros((len(PRESSURES), len(TEMPERATURES), len(RV_AXIS)))
@@ -173,7 +173,7 @@ def build_gas_table(dtype: np.dtype | None = None) -> PVTTable:
         * (1.0 + 500.0 * saturated_rv),
         "formation_volume_factor_table": _gas_fvf_dry(pressure_grid, temperature_grid)
         * (1.0 + 2000.0 * saturated_rv),
-        "compressibility_factor_table": 0.95 - 4e-5 * pressure_grid,
+        "compressibility_factor_table": 0.95 - z_slope * pressure_grid,
         "density_table": _gas_density_at_saturation(pressure_grid, temperature_grid),
         "undersaturated_formation_volume_factor_table": fvf,
         "undersaturated_viscosity_table": viscosity,

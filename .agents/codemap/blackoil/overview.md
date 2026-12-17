@@ -4,7 +4,7 @@ Sub-packages: `pvt/` ([pvt.md](pvt.md)), `satfunc/` ([satfunc.md](satfunc.md)), 
 
 ## fluids/
 - `model.py` **`BlackOil(pvt: PVT, satfunc: SatFunc, unit_system=None)`** (`__slots__ pvt, satfunc, unit_system`): the fluid-physics bundle; ctor requires the two to share a unit system or converts to the given one. `validate`, `convert`.
-- `simple.py` `Fluid(name, phase, pvt, pseudo_pressure)` — single-phase fluid wrapper (older/simple API); `get_pseudo_pressure_table`.
+- `simple.py` `Fluid(name, phase, pvt, pseudo_pressure)` — single-phase fluid wrapper (older/simple API); `get_pseudo_pressure_table` (cached on the fluid's name, options and a `fingerprint_gas_properties` sample of its Z and viscosity; nothing in live code calls it yet).
 
 ## model.py — `BlackOilModel(reservoir, fluid, wells=None, boundary_conditions=None, unit_system=None)`
 Rich (editable, uncompiled) model; normalises all components to one unit system (raises `ValidationError` if they disagree and none given). `validate` checks each component, unit system agreement, and that every `pvt_region/saturation_region/imbibition_region` number used by cells has a table. `convert`.

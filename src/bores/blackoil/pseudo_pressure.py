@@ -239,33 +239,28 @@ def compute_pseudo_pressures_vectorized(
         logger.warning("Setting %d invalid integrand values to zero", np.sum(invalid))
         integrand_array = np.where(invalid, 0.0, integrand_array)
 
-    # Cumulative integration from reference pressure
-    # Find index closest to reference pressure
-    reference_idx = np.searchsorted(pressures, reference_pressure)
-
-    if reference_idx == 0:
-        # Reference is at or below minimum, hence we integrate forward only
-        pseudo_pressures = cumulative_trapezoid(integrand_array, pressures, initial=0)
-    elif reference_idx >= len(pressures):
-        # Reference is at or above maximum, hence we integrate backward only
-        pseudo_pressures = -cumulative_trapezoid(
-            integrand_array[::-1], pressures[::-1], initial=0
-        )[::-1]
+    # Integrate from the first pressure, then shift so that the pseudo-pressure is zero at the
+    # reference pressure. `cumulative_trapezoid` over the pressures in ascending order gives
+    # `m(P) - m(P0)` at each point, negative or positive, so the shift is all that moves the
+    # zero. The reference lies between two points in general, and the part of the interval up to
+    # it is integrated with the integrand interpolated linearly, as the trapezoid rule does.
+    cumulative = cumulative_trapezoid(integrand_array, pressures, initial=0)
+    if reference_pressure <= pressures[0]:
+        offset = 0.0
+    elif reference_pressure >= pressures[-1]:
+        offset = cumulative[-1]
     else:
-        # Reference is in the middle so we integrate both directions
-        # Backward from ref to start
-        backward = -cumulative_trapezoid(
-            integrand_array[: reference_idx + 1][::-1],
-            pressures[: reference_idx + 1][::-1],
-            initial=0,
-        )[::-1]
-
-        # Forward from ref to end
-        forward = cumulative_trapezoid(
-            integrand_array[reference_idx:], pressures[reference_idx:], initial=0
+        lower = int(np.searchsorted(pressures, reference_pressure, side="right")) - 1
+        width = pressures[lower + 1] - pressures[lower]
+        distance = reference_pressure - pressures[lower]
+        integrand_at_reference = (
+            integrand_array[lower]
+            + (integrand_array[lower + 1] - integrand_array[lower]) * distance / width
         )
-        # Then we combine
-        pseudo_pressures = np.concatenate([backward[:-1], forward])
+        offset = (
+            cumulative[lower] + 0.5 * (integrand_array[lower] + integrand_at_reference) * distance
+        )
+    pseudo_pressures = cumulative - offset
 
     return np.ascontiguousarray(pseudo_pressures, dtype=dtype)  # type: ignore[return-value]
 

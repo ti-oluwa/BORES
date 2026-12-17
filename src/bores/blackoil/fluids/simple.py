@@ -13,6 +13,7 @@ from bores.blackoil.pseudo_pressure import (
     build_pseudo_pressure_table,
 )
 from bores.blackoil.pvt.tables import PVTTable, PVTTables
+from bores.constants import c
 from bores.errors import ValidationError
 from bores.types import FluidPhase, Number, UnitSystem
 
@@ -36,6 +37,34 @@ def _validate_pseudo_pressure_phase(
             f"Fluid '{instance.name}' has phase '{phase_str}'. "
             f"Remove `pseudo_pressure` or change phase to gas."
         )
+
+
+FINGERPRINT_POINTS = 7
+"""How many pressures `fingerprint_gas_properties` samples."""
+
+
+def fingerprint_gas_properties(
+    z_factor_func: typing.Callable[[npt.NDArray], npt.NDArray],
+    viscosity_func: typing.Callable[[npt.NDArray], npt.NDArray],
+    pressure_range: tuple[Number, Number] | None = None,
+) -> tuple[Number, ...]:
+    """
+    Samples the Z-factor and the viscosity of a gas at a few pressures across the range, so that
+    two gases that differ in either give different tuples.
+
+    :param z_factor_func: Z-factor at an array of pressures.
+    :param viscosity_func: Viscosity at an array of pressures.
+    :param pressure_range: The range the table is built over. The validity limits of the
+        simulator if not given.
+    :returns: The sampled values, rounded, Z-factors and then viscosities.
+    """
+    low, high = pressure_range or (c.MINIMUM_VALID_PRESSURE, c.MAXIMUM_VALID_PRESSURE)
+    pressures = np.geomspace(max(low, 1.0), max(high, 2.0), FINGERPRINT_POINTS)
+    return tuple(
+        round(float(value), 8)
+        for function in (z_factor_func, viscosity_func)
+        for value in np.atleast_1d(function(pressures))
+    )
 
 
 @attrs.frozen(slots=True)
@@ -91,8 +120,16 @@ class Fluid:
         pvt_tables: PVTTables | None = None,
         dtype: npt.DTypeLike = None,
         unit_system: UnitSystem = UnitSystem.FIELD,
+        fingerprint: tuple[Number, ...] = (),
     ) -> tuple[typing.Any, ...]:
-        """Builds a stable, hashable cache key for pseudo-pressure table construction."""
+        """
+        Builds a stable, hashable cache key for pseudo-pressure table construction.
+
+        :param fingerprint: The Z-factor and viscosity the table is built from, at a few
+            pressures (`fingerprint_gas_properties`). The bounds and flags of a PVT table do not
+            tell two tables apart, and two gas fluids of one name over the same pressure range
+            would otherwise share a table.
+        """
         pvt_hash: tuple | None = None
         if self.pvt is not None:
             bounds = getattr(self.pvt, "_extrapolation_bounds", {})
@@ -140,6 +177,7 @@ class Fluid:
             global_pvt_hash,
             dtype,
             unit_system,
+            fingerprint,
         )
 
     def get_pseudo_pressure_table(
@@ -322,6 +360,11 @@ class Fluid:
                 pvt_tables=pvt_tables,
                 dtype=dtype,
                 unit_system=unit_system,
+                fingerprint=fingerprint_gas_properties(
+                    z_factor_func=z_factor_func,  # type: ignore[arg-type]
+                    viscosity_func=viscosity_func,  # type: ignore[arg-type]
+                    pressure_range=pressure_range,
+                ),
             )
         return build_pseudo_pressure_table(
             z_factor_func=z_factor_func,  # type: ignore[arg-type]
