@@ -35,4 +35,3 @@ Sub-maps: [wells/hydraulics.md](wells/hydraulics.md) (wellbore correlations, VFP
 
 ## Tests (`tests/wells/`, 19 files)
 compiled resolution, well derivatives (finite-diff vs analytic), THP control, VFP vs correlation, friction continuity, Hagedorn-Brown factor, flow-pattern blend, gas-water wells, deck controls/gas units, connection overrides, COMPDAT outside grid, well-index conventions, locate-cell candidates, control serde, apply_limits fast path, cells without faces.
-Scripts: `scripts/benchmark_well_resolution.py`, `diagnose_well_resolution_scaling.py`, `compare_kernel_row_order.py`, `diagnose_kernel_*`, `diagnose_numba_scaling.py`, `stress_kernel.py` (recent perf work on thread scheduling of the compiled well kernel).

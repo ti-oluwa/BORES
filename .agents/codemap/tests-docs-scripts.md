@@ -10,7 +10,7 @@ Gaps worth knowing: `serde/registry`, `schedule/events`, most `reservoir/boundar
 `index.md, getting-started/, fundamentals/, user-guide/ (grids, relperm, capillary, rock, fluids, config, constants, advanced/*, simulation/*, wells/), tutorials/ (01–05), best-practices/, api-reference/, visualization/, reference/ (glossary, units)`, plus **`deck-keyword-map.md`** (generated, current). Config `mkdocs.yml`.
 
 ## scripts/
-`keyword_map.py` (generates docs/deck-keyword-map.md), `benchmark_well_resolution.py`, `diagnose_well_resolution_scaling.py`, `compare_kernel_row_order.py`, `diagnose_kernel_ablation.py`, `diagnose_kernel_overhead.py`, `diagnose_numba_scaling.py`, `stress_kernel.py` (numba/thread-scaling investigations of the compiled well-resolution kernel).
+`keyword_map.py` (generates docs/deck-keyword-map.md). The earlier numba and thread-scaling investigation scripts for the well-resolution kernel were removed; they are in git history.
 
 ## examples/ & data/
 `examples/case.py, main.py, grid/{cartesian,grdecl,voronoi}.py` (small demos; README says see `examples/` for the PyVista grid visualization). `data/`: `SPE1CASE1.DATA`, `Norne.grdecl`, `norne_pvt.data`, `spe10b.grdecl`, `Johansen.grdecl` (CO2 storage), `cp/dome/snarkgrid/pillar_36x48/cart2d_fault/40X48X13_faults/Simple10x10x3_FlatCross_Fault` GRDECL grids.
