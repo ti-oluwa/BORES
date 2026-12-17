@@ -11,7 +11,6 @@ from bores.simulation.case import load_case
 from bores.types import UnitSystem
 from tests.factories import DATA_DIR
 
-DATA_DIRECTORY = DATA_DIR
 GRID = "METRIC\nSPECGRID\n 2 2 1 1 F /\n"
 
 
@@ -114,7 +113,7 @@ TWO_AQUIFERS = (
 
 
 def spe1_with_two_aquifers() -> DeckFile:
-    text = (DATA_DIRECTORY / "SPE1CASE1.DATA").read_text()
+    text = (DATA_DIR / "SPE1CASE1.DATA").read_text()
     assert "\nSUMMARY" in text
     return DeckFile(
         text.replace("\nSUMMARY", TWO_AQUIFERS + "\nSUMMARY", 1), unit_system=UnitSystem.FIELD

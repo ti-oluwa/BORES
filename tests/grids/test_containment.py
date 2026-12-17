@@ -11,14 +11,13 @@ from bores.grids.io.grdecl import load_grdecl
 from bores.types import UnitSystem
 from tests.factories import DATA_DIR
 
-DATA = DATA_DIR
 WARPED_GRIDS = ["dome", "snarkgrid", "40X48X13_faults", "Johansen"]
 
 
 def load(name):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return load_grdecl(DATA / f"{name}.grdecl", unit_system=UnitSystem.FIELD)
+        return load_grdecl(DATA_DIR / f"{name}.grdecl", unit_system=UnitSystem.FIELD)
 
 
 def compute_solid_angle_fraction(grid, cell, point):

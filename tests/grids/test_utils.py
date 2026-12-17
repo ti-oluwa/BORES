@@ -17,8 +17,6 @@ from bores.grids.utils import (
 from bores.types import UnitSystem
 from tests.factories import DATA_DIR
 
-DATA = DATA_DIR
-
 
 def reference(grid, *, i1, i2, j1, j2, k1, k2, face_direction, label):
     """Resolves the box one cell at a time, using the scalar grid methods."""
@@ -84,14 +82,15 @@ def boxes(nx, ny, nz):
 
 GRIDS = {
     "cartesian": lambda: make_cartesian_grid(nx=7, ny=5, nz=4, dx=10.0, dy=10.0, dz=5.0),
-    "inactive cells": lambda: load_grdecl(DATA / "cartesian.grdecl", unit_system=UnitSystem.FIELD),
-    "corner point": lambda: load_grdecl(DATA / "cp.grdecl", unit_system=UnitSystem.FIELD),
+    "inactive cells": lambda: load_grdecl(
+        DATA_DIR / "cartesian.grdecl", unit_system=UnitSystem.FIELD
+    ),
+    "corner point": lambda: load_grdecl(DATA_DIR / "cp.grdecl", unit_system=UnitSystem.FIELD),
     "faulted": lambda: load_grdecl(
-        DATA / "Simple10x10x3_FlatCross_Fault.grdecl", unit_system=UnitSystem.FIELD
+        DATA_DIR / "Simple10x10x3_FlatCross_Fault.grdecl", unit_system=UnitSystem.FIELD
     ),
 }
 
-DATA = DATA_DIR
 VTK_HEXAHEDRON = 12
 
 VTK_POLYHEDRON = 42
@@ -106,7 +105,7 @@ def cartesian_grid():
 def corner_point_grid():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return load_grdecl(DATA / "40X48X13_faults.grdecl", unit_system=UnitSystem.FIELD)
+        return load_grdecl(DATA_DIR / "40X48X13_faults.grdecl", unit_system=UnitSystem.FIELD)
 
 
 class TestResolveBoundaryFacesForBox:

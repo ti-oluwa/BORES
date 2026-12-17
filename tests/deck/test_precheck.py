@@ -1,6 +1,5 @@
 """`DeckFile.has_many` / `has_any` / `missing`, `find_missing`, and the fail-fast checks built on them."""
 
-from tests.factories import 
 from unittest import mock
 
 import pytest
@@ -12,6 +11,7 @@ from bores.errors import GridImportError, ValidationError
 from bores.grids.base import Grid
 from bores.reservoir.rock.model import Rock
 from bores.simulation.case import CaseLoadError, check_deck_requirements
+from tests.factories import SPE1_DECK
 
 GRID = "METRIC\nSPECGRID\n 2 2 1 1 F /\n"
 
@@ -235,7 +235,6 @@ class TestWellsAreOptional:
 
 
 def spe1_without_wells() -> DeckFile:
-    import pathlib
     import re
 
     text = SPE1_DECK.read_text()

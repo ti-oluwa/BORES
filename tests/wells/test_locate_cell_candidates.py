@@ -11,7 +11,6 @@ from bores.types import UnitSystem
 from bores.wells.indices import perforations
 from tests.factories import DATA_DIR
 
-DATA = DATA_DIR
 GRIDS = ["dome", "cp", "40X48X13_faults", "Simple10x10x3_FlatCross_Fault"]
 
 
@@ -19,7 +18,7 @@ GRIDS = ["dome", "cp", "40X48X13_faults", "Simple10x10x3_FlatCross_Fault"]
 def grid(request):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return load_grdecl(DATA / f"{request.param}.grdecl", unit_system=UnitSystem.FIELD)
+        return load_grdecl(DATA_DIR / f"{request.param}.grdecl", unit_system=UnitSystem.FIELD)
 
 
 def points_near_cell_faces(grid, count, seed=0):
@@ -79,7 +78,7 @@ def test_a_point_in_none_of_the_candidates_gives_none(grid):
 def test_a_cell_without_faces_is_never_returned():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        grid = load_grdecl(DATA / "dome.grdecl", unit_system=UnitSystem.FIELD)
+        grid = load_grdecl(DATA_DIR / "dome.grdecl", unit_system=UnitSystem.FIELD)
     without_faces = np.flatnonzero(np.diff(grid.cell_face_offsets) == 0)
     with_faces = np.flatnonzero(np.diff(grid.cell_face_offsets) > 0)[:40]
     candidates = np.concatenate([without_faces[:1], with_faces]).astype(np.int32)

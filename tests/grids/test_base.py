@@ -30,7 +30,6 @@ from bores.grids.io.grdecl import load_grdecl
 from bores.types import UnitSystem
 from tests.factories import DATA_DIR
 
-DATA = DATA_DIR
 GRID_NAMES = ["cp", "dome", "pillar_36x48", "40X48X13_faults", "cartesian"]
 
 
@@ -38,7 +37,7 @@ GRID_NAMES = ["cp", "dome", "pillar_36x48", "40X48X13_faults", "cartesian"]
 def grid(request) -> Grid:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return load_grdecl(DATA / f"{request.param}.grdecl", unit_system=UnitSystem.FIELD)
+        return load_grdecl(DATA_DIR / f"{request.param}.grdecl", unit_system=UnitSystem.FIELD)
 
 
 def sample(grid, count, upper, seed=0):
@@ -146,9 +145,6 @@ def reference_csr(face_cell_indices, n_cells):
         (keys % n_cells).astype(np.int32),
         neighbour_offsets.astype(np.int32),
     )
-
-
-DATA = DATA_DIR
 
 
 def assert_lengths_follow_vertices(grid):
@@ -390,14 +386,14 @@ class TestCellTopBottomFaces:
     def test_matches_the_per_cell_definition_on_real_grids(self, name):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            grid = load_grdecl(DATA / f"{name}.grdecl", unit_system=UnitSystem.FIELD)
+            grid = load_grdecl(DATA_DIR / f"{name}.grdecl", unit_system=UnitSystem.FIELD)
         cells = np.random.default_rng(0).permutation(grid.n_cells)[:300]  # arbitrary order
         result = grid.get_cell_top_bottom_faces(cell_indices=cells)
         expected = np.array([reference_top_bottom(grid, int(c)) for c in cells])
         np.testing.assert_allclose(np.column_stack(result), expected, rtol=1e-9)
 
     def test_defaults_to_every_cell(self):
-        grid = load_grdecl(DATA / "cp.grdecl", unit_system=UnitSystem.FIELD)
+        grid = load_grdecl(DATA_DIR / "cp.grdecl", unit_system=UnitSystem.FIELD)
         everything = grid.get_cell_top_bottom_faces()
         assert everything.top_depth.shape == (grid.n_cells,)
         assert np.all(everything.bottom_depth >= everything.top_depth - 1e-9)
@@ -427,7 +423,7 @@ class TestCellTopBottomFaces:
             Grid.get_cell_top_bottom_faces(grid, cell_indices=np.array([0]))
 
     def test_an_out_of_range_cell_is_rejected_with_a_clear_error(self):
-        grid = load_grdecl(DATA / "cp.grdecl", unit_system=UnitSystem.FIELD)
+        grid = load_grdecl(DATA_DIR / "cp.grdecl", unit_system=UnitSystem.FIELD)
         for bad in (-1, grid.n_cells):
             with pytest.raises(CellNotFoundError):
                 grid.get_cell_top_bottom_faces(cell_indices=np.array([bad]))
@@ -609,7 +605,7 @@ class TestConvert:
     def test_a_loaded_corner_point_grid_is_consistent(self, name):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            grid = load_grdecl(DATA / f"{name}.grdecl", unit_system=UnitSystem.FIELD)
+            grid = load_grdecl(DATA_DIR / f"{name}.grdecl", unit_system=UnitSystem.FIELD)
         assert_lengths_follow_vertices(grid)
 
 

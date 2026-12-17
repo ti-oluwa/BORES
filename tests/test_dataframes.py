@@ -1,3 +1,5 @@
+"""Tests for `bores.dataframes`: the shared plumbing behind every `as_dataframe`."""
+
 import datetime
 import subprocess
 import sys
@@ -15,8 +17,18 @@ from bores.dataframes import (
     select_cells,
 )
 from bores.errors import ValidationError
+from tests.factories import N_CELLS, as_columns, is_categorical, make_grid
 
-from .helpers import N_CELLS, as_columns, is_categorical, make_grid
+
+class FakeGrid:
+    """Just what `select_cells` reads of a grid: a cell count and which cells are active."""
+
+    def __init__(self, active):
+        self.active = np.asarray(active)
+        self.n_cells = self.active.size
+
+    def are_cells_active(self, indices):
+        return self.active[indices]
 
 
 def test_unknown_backend_is_rejected():
@@ -103,17 +115,6 @@ def test_repeated_names_and_unequal_lengths_are_rejected(backend):
 
 def test_no_columns_gives_an_empty_frame(backend):
     assert build_dataframe([], backend=backend).shape == (0, 0)
-
-
-class FakeGrid:
-    """Just what `select_cells` reads of a grid: a cell count and which cells are active."""
-
-    def __init__(self, active):
-        self.active = np.asarray(active)
-        self.n_cells = self.active.size
-
-    def are_cells_active(self, indices):
-        return self.active[indices]
 
 
 def test_select_cells_by_default_takes_every_cell():

@@ -1,4 +1,4 @@
-"""End point arrays are used only when end point scaling is on, and the five extra end points."""
+"""Tests for `bores.reservoir.rock.model`."""
 
 import warnings
 
@@ -11,6 +11,7 @@ from bores.reservoir.rock.model import ENDPOINT_SCALING_KEYWORDS, Rock
 from bores.simulation.options import load_saturation_options
 
 BASE = "METRIC\nSPECGRID\n 2 1 1 1 F /\nPORO\n 0.2 0.2 /\nPERMX\n 100 100 /\n"
+
 ARRAYS = "SWL\n 0.04 0.16 /\nSWCR\n 0.12 0.24 /\nSGCR\n 0.03 0.05 /\n"
 
 
@@ -20,6 +21,13 @@ class Grid:
 
 def rock(body: str, **options) -> Rock:
     return Rock.from_deck(DeckFile(BASE + body), grid=Grid(), **options)  # type: ignore[arg-type]
+
+
+HEADER = "METRIC\nSPECGRID\n 2 1 1 1 F /\nENDSCALE\n /\nPORO\n 0.2 0.2 /\nPERMX\n 100 100 /\n"
+
+
+def rock_from(extra: str) -> Rock:
+    return Rock.from_deck(DeckFile(HEADER + extra), grid=Grid())  # type: ignore[arg-type]
 
 
 class TestGate:
@@ -121,3 +129,40 @@ class TestNewEndpoints:
         result = rock("ENDSCALE\n /\nSGL\n 0.01 0.02 /\n")
         converted = result.convert(UnitSystem.FIELD)
         np.testing.assert_allclose(converted.connate_gas_saturation, [0.01, 0.02])
+
+
+class TestEndpointsFromDeck:
+    """`Rock.from_deck` reads saturation endpoints under their Eclipse names or BORES aliases."""
+
+    def test_eclipse_names_are_read(self):
+        rock = rock_from("SWL\n 0.04 0.16 /\nSWCR\n 0.12 0.24 /\n")
+        np.testing.assert_allclose(rock.connate_water_saturation, [0.04, 0.16])
+        np.testing.assert_allclose(rock.irreducible_water_saturation, [0.12, 0.24])
+
+    def test_bores_aliases_are_read_when_the_eclipse_name_is_absent(self):
+        rock = rock_from("SWCON\n 0.05 0.06 /\nSWCRIT\n 0.1 0.11 /\n")
+        np.testing.assert_allclose(rock.connate_water_saturation, [0.05, 0.06])
+        np.testing.assert_allclose(rock.irreducible_water_saturation, [0.1, 0.11])
+
+    def test_eclipse_name_wins_over_its_alias(self):
+        rock = rock_from(
+            "SWL\n 0.04 0.16 /\nSWCON\n 0.5 0.5 /\nSWCR\n 0.12 0.24 /\nSWCRIT\n 0.9 0.9 /\n"
+        )
+        np.testing.assert_allclose(rock.connate_water_saturation, [0.04, 0.16])
+        np.testing.assert_allclose(rock.irreducible_water_saturation, [0.12, 0.24])
+
+    @pytest.mark.parametrize("name", ["SWL", "SWCON"])
+    def test_absent_critical_saturation_defaults_to_connate_under_either_name(self, name):
+        rock = rock_from(f"{name}\n 0.04 0.16 /\n")
+        np.testing.assert_allclose(rock.irreducible_water_saturation, [0.04, 0.16])
+
+    def test_other_endpoints_keep_their_eclipse_names(self):
+        rock = rock_from("SOWCR\n 0.13 0.13 /\nSOGCR\n 0.07 0.07 /\nSGCR\n 0.03 0.03 /\n")
+        np.testing.assert_allclose(rock.residual_oil_saturation_water, 0.13)
+        np.testing.assert_allclose(rock.residual_oil_saturation_gas, 0.07)
+        np.testing.assert_allclose(rock.residual_gas_saturation, 0.03)
+
+    def test_cells_no_record_assigns_fall_back_to_zero_without_satfunc(self):
+        rock = rock_from("EQUALS\n SWL 0.04 1 1 1 1 1 1 /\n SWCR 0.12 1 1 1 1 1 1 /\n/\n")
+        np.testing.assert_allclose(rock.connate_water_saturation, [0.04, 0.0])
+        np.testing.assert_allclose(rock.irreducible_water_saturation, [0.12, 0.0])

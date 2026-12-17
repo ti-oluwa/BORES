@@ -1,4 +1,4 @@
-"""Tests for the field, region and block reservoir summary vectors and the time stepping ones."""
+"""Tests for `bores.reservoir.summary`."""
 
 import types
 
@@ -8,9 +8,6 @@ import pytest
 from bores.constants import c
 from bores.errors import SummaryError
 from bores.reservoir import summary as rs
-from bores.schedule.base import ScheduleContext
-from bores.timestep import summary as ts
-from bores.timestep.control import StepMetrics
 from bores.types import UnitSystem
 
 PORE_VOLUMES = np.array([1000.0, 2000.0, 3000.0, 4000.0])
@@ -156,99 +153,3 @@ def test_block_pore_volume_reads_the_model(workspace):
     assert rs.BlockPoreVolume(i=1, j=1, k=0)(model, None) == pytest.approx(4000.0)
     workspace.reservoir.pressure = np.full(4, 4000.0)
     assert rs.BlockPoreVolume(i=0, j=1, k=0)(model, None) == pytest.approx(3000.0 * 1.01)
-
-
-def timer_context(metrics):
-    from bores.timestep.control import Timer
-
-    timer = Timer(
-        initial_step_size=1.0, maximum_step_size=10.0, minimum_step_size=0.1, simulation_time=100.0
-    )
-    timer.recent_metrics.extend(metrics)
-    return ScheduleContext(time=1.0, extra={"timer": timer})
-
-
-def test_timestep_vectors_read_the_latest_accepted_step():
-    context = timer_context([
-        StepMetrics(step=1, step_size=2.0, newton_iterations=4, success=True),
-        StepMetrics(step=2, step_size=8.0, newton_iterations=12, success=False),
-    ])
-    assert ts.TimeStepSize()(None, context) == pytest.approx(2.0)
-    assert ts.NewtonIterations()(None, context) == 4
-
-
-def test_timestep_vectors_are_nan_before_a_step_or_without_a_count():
-    assert np.isnan(ts.TimeStepSize()(None, timer_context([])))
-    untracked = timer_context([StepMetrics(step=1, step_size=2.0, newton_iterations=None)])
-    assert ts.TimeStepSize()(None, untracked) == pytest.approx(2.0)
-    assert np.isnan(ts.NewtonIterations()(None, untracked))
-
-
-def test_timestep_vectors_need_the_timer_in_the_context():
-    with pytest.raises(SummaryError, match="timer"):
-        ts.TimeStepSize()(None, ScheduleContext(time=1.0))
-
-
-def test_deck_requests_become_vectors(tmp_path):
-    from bores.deck.file import DeckFile
-    from bores.reservoir.deck import load_summary_quantities as load_reservoir
-    from bores.timestep.deck import load_summary_quantities as load_timestep
-
-    path = tmp_path / "case.DATA"
-    path.write_text(
-        "RUNSPEC\nDIMENS\n 2 2 1 /\nFIELD\nSUMMARY\nFOIP\nFPR\nRPR\n 1 /\nBPORV\n 2 1 1 /\n"
-        "TIMESTEP\nNEWTON\nSCHEDULE\nTSTEP\n 10 /\n"
-    )
-    deck = DeckFile.from_path(path) if hasattr(DeckFile, "from_path") else DeckFile(path)
-
-    assert {q.key for q in load_reservoir(deck)} == {"FPR", "FOIP", "RPR:1", "BPORV:2,1,1"}
-    assert [q.key for q in load_timestep(deck)] == ["TIMESTEP", "NEWTON"]
-
-
-def summary_deck(tmp_path):
-    from bores.deck.file import DeckFile
-
-    path = tmp_path / "case.DATA"
-    path.write_text(
-        "RUNSPEC\nDIMENS\n 2 2 1 /\nFIELD\nSUMMARY\nFOIP\nFOPR\nTIMESTEP\n"
-        "SCHEDULE\nTSTEP\n 10 20 /\n"
-    )
-    return DeckFile.from_path(path) if hasattr(DeckFile, "from_path") else DeckFile(path)
-
-
-def recorded_keys(schedule):
-    keys = set()
-    for item in schedule.items:
-        keys |= {quantity.key for quantity in item.action.quantities}
-    return keys
-
-
-def test_each_module_schedules_only_its_own_vectors(tmp_path):
-    from bores.reservoir.deck import load_summary_schedule as load_reservoir
-    from bores.simulation.case import load_summary_schedule as load_all
-    from bores.timestep.deck import load_summary_schedule as load_timestep
-    from bores.wells.deck import load_summary_schedule as load_wells
-
-    deck = summary_deck(tmp_path)
-    assert recorded_keys(load_reservoir(deck)) == {"FOIP"}
-    assert recorded_keys(load_wells(deck)) == {"FOPR"}
-    assert recorded_keys(load_timestep(deck)) == {"TIMESTEP"}
-    assert recorded_keys(load_all(deck)) == {"FOIP", "FOPR", "TIMESTEP"}
-    assert len(load_reservoir(deck).items) == 2
-
-
-def test_summary_schedule_skips_report_times_already_passed(tmp_path):
-    from bores.reservoir.deck import load_summary_schedule as load_reservoir
-
-    deck = summary_deck(tmp_path)
-    assert len(load_reservoir(deck, compiled_at=10.0).items) == 1
-
-
-def test_a_module_with_no_requested_vectors_gives_an_empty_schedule(tmp_path):
-    from bores.deck.file import DeckFile
-    from bores.reservoir.deck import load_summary_schedule as load_reservoir
-
-    path = tmp_path / "none.DATA"
-    path.write_text("RUNSPEC\nFIELD\nSUMMARY\nFOPR\nSCHEDULE\nTSTEP\n 10 /\n")
-    deck = DeckFile.from_path(path) if hasattr(DeckFile, "from_path") else DeckFile(path)
-    assert load_reservoir(deck).items == ()

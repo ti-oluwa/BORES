@@ -12,7 +12,6 @@ from bores.simulation.case import SimulationCase
 from bores.types import UnitSystem
 from tests.factories import SPE1_DECK
 
-SPE1_DECK = SPE1_DECK
 SALINITIES = np.array([10000.0, 30000.0, 60000.0])
 PRESSURES = np.array([1000.0, 2500.0, 4000.0, 5500.0])
 TEMPERATURE = np.full(4, 200.0)

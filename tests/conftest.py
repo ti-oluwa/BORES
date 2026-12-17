@@ -23,6 +23,13 @@ PACKAGE_MARKERS = frozenset({
 """Test directory names that mirror a `bores` package. Each marks every test collected beneath it."""
 
 
+@pytest.fixture(params=["pandas", "polars"])
+def backend(request: pytest.FixtureRequest) -> str:
+    """Each data frame library in turn, skipping a library that is not installed."""
+    pytest.importorskip(request.param)
+    return request.param
+
+
 def pytest_addoption(parser: pytest.Parser) -> None:
     """Registers `--run-slow`, which runs the tests marked `slow`."""
     parser.addoption(

@@ -11,8 +11,6 @@ from bores.simulation.case import SimulationCase
 from bores.types import UnitSystem
 from tests.factories import SPE1_DECK
 
-SPE1_DECK = SPE1_DECK
-
 
 @pytest.fixture(scope="module")
 def deck_with_pressure(tmp_path_factory):

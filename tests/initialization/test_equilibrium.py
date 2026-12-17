@@ -25,7 +25,6 @@ from bores.simulation.case import SimulationCase
 from bores.types import UnitSystem
 from tests.factories import SPE1_DECK
 
-SPE1_DECK = SPE1_DECK
 WATER_PRESSURE_BY_SATURATION = {
     0.12: 12, 0.18: 9, 0.24: 7, 0.3: 5.5, 0.36: 4.5, 0.42: 3.6, 0.48: 2.8,
     0.54: 2.1, 0.6: 1.5, 0.66: 1.0, 0.72: 0.6, 0.78: 0.3, 0.84: 0.15, 0.91: 0.05, 1.0: 0.0,

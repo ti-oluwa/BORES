@@ -17,8 +17,6 @@ from bores.grids.io.grdecl import GridImportError, build_grdecl_text, dump_grdec
 from bores.types import UnitSystem
 from tests.factories import DATA_DIR
 
-DATA_DIRECTORY = DATA_DIR
-
 
 def cartesian_deck_text(comment=""):
     cells = NX * NY * NZ
@@ -92,13 +90,13 @@ class TestMapAxesFromDecks:
         ],
     )
     def test_bundled_decks_with_map_axes_load(self, name, unit_system):
-        grid = load_grdecl(DATA_DIRECTORY / f"{name}.grdecl", unit_system=unit_system)
+        grid = load_grdecl(DATA_DIR / f"{name}.grdecl", unit_system=unit_system)
         active = grid.cell_statuses == 1
         assert active.any()
         assert (grid.cell_volumes[active] >= 0.0).all()
 
     def test_deck_with_swapped_map_axes_values_reports_map_axes(self, tmp_path):
-        deck = (DATA_DIRECTORY / "cartesian.grdecl").read_text()
+        deck = (DATA_DIR / "cartesian.grdecl").read_text()
         broken = deck.replace(
             "450000.000000  6299900.000000    450000.000000  6300000.000000    450100.000000  6300000.000000",
             "450000.000000  6300000.000000    450100.000000  6300000.000000    450000.000000  6299900.000000",

@@ -16,7 +16,6 @@ from bores.types import UnitSystem
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 from tests.factories import SPE1_DECK
 
-SPE1_DECK = SPE1_DECK
 HEADER = "RUNSPEC\nFIELD\nSPECGRID\n 10 10 3 1 F /\n"
 
 

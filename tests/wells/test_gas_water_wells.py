@@ -114,7 +114,7 @@ def gas_water_pvt_tables(tmp_path_factory):
 
     from bores.deck import DeckFile
     from bores.simulation.case import load_case
-    from tests.simulation.test_gas_water_model import build_gas_water_text
+    from tests.factories import build_gas_water_text
 
     path = tmp_path_factory.mktemp("deck") / "gaswater.DATA"
     path.write_text(build_gas_water_text(), encoding="utf-8")

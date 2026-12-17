@@ -11,13 +11,11 @@ from bores.types import UnitSystem
 from bores.wells.indices import perforations
 from tests.factories import DATA_DIR
 
-DATA = DATA_DIR
-
 
 def load(name):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return load_grdecl(DATA / f"{name}.grdecl", unit_system=UnitSystem.FIELD)
+        return load_grdecl(DATA_DIR / f"{name}.grdecl", unit_system=UnitSystem.FIELD)
 
 
 @pytest.fixture(scope="module", params=["dome", "Johansen", "cartesian"])
