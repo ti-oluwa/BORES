@@ -74,12 +74,14 @@ def test_alone_a_validator_raises_once_with_every_error_and_logs_warnings(
     assert len(report.errors) == 2 and report.warnings[0].severity is Severity.WARNING
 
 
+@pytest.mark.integration
 def test_a_clean_case_has_no_findings(case: SimulationCase) -> None:
     report = ValidationReport()
     case.validate(report=report)
     assert report.issues == []
 
 
+@pytest.mark.integration
 def test_a_broken_case_reports_every_problem_at_once(case: SimulationCase) -> None:
     porosity = case.model.reservoir.rock.porosity.copy()
     porosity[0] = 1.4
@@ -98,6 +100,7 @@ def test_a_broken_case_reports_every_problem_at_once(case: SimulationCase) -> No
     assert "Saturations do not add up to 1" in message
 
 
+@pytest.mark.integration
 def test_a_region_number_without_a_table_is_reported(case: SimulationCase) -> None:
     regions = case.model.reservoir.regions
     assert regions is not None and regions.pvt_region is not None
@@ -116,6 +119,7 @@ def test_a_region_number_without_a_table_is_reported(case: SimulationCase) -> No
     assert any("pvt_region" in issue.message and "99" in issue.message for issue in report.errors)
 
 
+@pytest.mark.integration
 def test_a_state_with_the_wrong_cell_count_is_reported(case: SimulationCase) -> None:
     short = {
         name: getattr(case.initial_state, name)[:-1]
@@ -134,6 +138,7 @@ def test_a_state_with_the_wrong_cell_count_is_reported(case: SimulationCase) -> 
     assert any("initial state has" in issue.message for issue in report.errors)
 
 
+@pytest.mark.integration
 def test_zero_permeability_is_a_warning_not_an_error(case: SimulationCase) -> None:
     rock = case.model.reservoir.rock
     x = rock.absolute_permeability.x.copy()
@@ -151,6 +156,7 @@ def test_a_timer_still_fails_fast_when_built_badly() -> None:
         Timer(simulation_time=-1, initial_step_size=1, maximum_step_size=2, minimum_step_size=0.5)
 
 
+@pytest.mark.integration
 def test_a_vfp_table_whose_bhp_falls_with_thp_is_a_warning(case: SimulationCase) -> None:
     from bores.wells.hydraulics.vfp import VFPTable
 
@@ -275,6 +281,7 @@ def test_option_classes_flag_what_they_can_see() -> None:
         OutputOptions(message_limits=limits).validate()
 
 
+@pytest.mark.integration
 def test_a_runspec_validates_its_options(case: SimulationCase) -> None:
     runspec = attrs.evolve(
         case.runspec,

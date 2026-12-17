@@ -37,15 +37,34 @@ agreement with a finite difference or a closed form). Do not test:
 
 ## Markers
 
-Registered in `pyproject.toml` (`--strict-markers`). Package markers (`grids`, `wells`, `deck`,
-...) and `unit` are added automatically from the directory. Add by hand:
+Registered in `pyproject.toml` (`--strict-markers`). `tests/conftest.py` adds these from where a
+test lives, so a new test file needs no marker:
 
-- `integration` for scenarios (or `pytestmark = pytest.mark.integration` in the module)
-- `slow` for tests over a few seconds. They are skipped unless `--run-slow` is given.
+| Marker | Applied to |
+| --- | --- |
+| `grids`, `reservoir`, `blackoil`, `wells`, `deck`, `simulation`, `schedule`, `timestep`, `serde`, `correlations` | every test under the directory of that name |
+| `core` | tests directly under `tests/` (constants, units, utils, types, initialization, ...) |
+| `integration` | every test under `tests/integration/` |
+| `unit` | every test that is not `integration` |
+
+Add by hand:
+
+- `integration` for a test that builds a whole `SimulationCase` from a deck or otherwise spans
+  packages, outside `tests/integration/`. Put it on the test or class, or use
+  `pytestmark = pytest.mark.integration` for a module.
+- `slow` for a test that takes more than a few seconds. It is skipped unless `--run-slow` is given.
+
+Run a slice with the Makefile, passing pytest arguments with `ARGS`:
 
 ```
-make test                      # everything except slow
-make test-slow                 # including slow
-make test-unit | test-integration | test-wells | ...
-uv run pytest tests/wells -m "unit and not slow"
+make test                          # everything except slow
+make test-all                      # slow included
+make test-only-slow                # just the slow ones
+make test-unit | test-integration
+make test-core | test-grids | test-reservoir | test-blackoil | test-wells | test-deck \
+     | test-simulation | test-schedule | test-timestep | test-serde | test-correlations
+make test-wells ARGS="-x -k summary"
+make check                         # ruff check and format --check
 ```
+
+or combine markers directly: `uv run pytest tests -m "wells and integration"`.

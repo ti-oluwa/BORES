@@ -103,6 +103,7 @@ mkl-service = [
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
 markers = [
+    "core: tests of the top-level modules (constants, units, utils, types, initialization, ...).",
     "unit: fast, isolated tests of one module. Applied to every test that is not `integration`.",
     "grids: tests of `bores.grids`.",
     "reservoir: tests of `bores.reservoir`.",

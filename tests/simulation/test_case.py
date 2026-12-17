@@ -41,6 +41,7 @@ def recorded_satfunc_options(monkeypatch: pytest.MonkeyPatch) -> dict:
     return received
 
 
+@pytest.mark.integration
 class TestSaturationFunctionOptions:
     """Options `SimulationCase.from_deck` forwards to the saturation functions."""
 

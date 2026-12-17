@@ -19,8 +19,15 @@ PACKAGE_MARKERS = frozenset({
     "timestep",
     "serde",
     "correlations",
+    "integration",
 })
-"""Test directory names that mirror a `bores` package. Each marks every test collected beneath it."""
+"""
+Test directory names that carry a marker of the same name. Most mirror a `bores` package and
+mark every test collected beneath them. `integration` collects the tests that span packages.
+"""
+
+CORE_MARKER = "core"
+"""Marks the tests directly under `tests/`, which mirror `bores`' own top-level modules."""
 
 
 @pytest.fixture(params=["pandas", "polars"])
@@ -48,7 +55,10 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     skip_slow = pytest.mark.skip(reason="use --run-slow to run slow tests")
     run_slow = config.getoption("--run-slow")
     for item in items:
-        for part in item.path.relative_to(TESTS_DIR).parent.parts:
+        parts = item.path.relative_to(TESTS_DIR).parent.parts
+        if not parts:
+            item.add_marker(getattr(pytest.mark, CORE_MARKER))
+        for part in parts:
             if part in PACKAGE_MARKERS:
                 item.add_marker(getattr(pytest.mark, part))
         if item.get_closest_marker("integration") is None:

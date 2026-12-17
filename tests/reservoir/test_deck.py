@@ -208,6 +208,7 @@ class TestBlockSummaryKeywords:
         with pytest.raises(DeckParseError, match="outside"):
             load_summary_schedule(deck)
 
+    @pytest.mark.integration
     def test_spe1_deck_keywords(
         self, spe1: tuple[DeckFile, CompiledBlackOilModel, SimpleNamespace]
     ) -> None:
@@ -225,6 +226,7 @@ class TestBlockSummaryKeywords:
         ]
         assert deck.get(k.DRSDT) == [{"max_rate": 0.0, "option": "ALL", "schedule_time": 0.0}]
 
+    @pytest.mark.integration
     def test_spe1_block_vectors_report_the_initial_state(
         self, spe1: tuple[DeckFile, CompiledBlackOilModel, SimpleNamespace]
     ) -> None:
@@ -258,6 +260,7 @@ class TestBlockSummaryKeywords:
         assert reservoir_summary.BlockWaterRelativePermeability(**cell)(model, context) == 0.0
         assert reservoir_summary.BPRESSUR is reservoir_summary.BPR
 
+    @pytest.mark.integration
     def test_block_vector_outside_the_grid_raises(
         self, spe1: tuple[DeckFile, CompiledBlackOilModel, SimpleNamespace]
     ) -> None:

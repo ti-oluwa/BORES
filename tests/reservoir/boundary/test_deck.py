@@ -147,11 +147,13 @@ class TestAquctDefaultPressure:
                 water_gradient=0.433,
             )
 
+    @pytest.mark.integration
     def test_case_loads_with_an_explicit_aquifer_pressure(self) -> None:
         case = load_spe1_with_aquifer("4800")
         initial_pressures = case.model.boundary_conditions.aquifers.initial_pressures
         assert initial_pressures[0] == pytest.approx(4800.0)
 
+    @pytest.mark.integration
     def test_case_loads_with_a_defaulted_aquifer_pressure(self) -> None:
         case = load_spe1_with_aquifer("1*")
         model = case.model

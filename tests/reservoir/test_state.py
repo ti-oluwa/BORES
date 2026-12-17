@@ -363,6 +363,7 @@ class TestHysteresisTracking:
         assert float(history[-1].max_water_saturation[0]) == pytest.approx(0.6)
 
 
+@pytest.mark.integration
 class TestValidate:
     """`ReservoirState.validate` covers every array of the state."""
 

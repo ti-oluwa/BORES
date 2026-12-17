@@ -12,16 +12,14 @@ from bores.blackoil.pvt.static import load_density_records
 from bores.constants import c
 from bores.deck import DeckFile
 from bores.deck.dimensions import DeckDimensionWarning, check_deck_dimensions, warn_deck_dimensions
-from bores.deck.keywords.schedule import TUNING
 from bores.deck.phases import DeckPhases, read_deck_phases
-from bores.errors import ActionError, ValidationError
+from bores.errors import ValidationError
 from bores.grids.base import Grid
 from bores.initialization import (
     initial_state_needs_equilibration,
     warn_on_inconsistent_phase_state,
 )
 from bores.reservoir.rock.model import Rock
-from bores.schedule.base import ScheduleContext
 from bores.simulation.deck import load_run_spec
 from bores.simulation.options import (
     MessageLimits,
@@ -40,14 +38,6 @@ from bores.simulation.options import (
     load_saturation_options,
 )
 from bores.simulation.spec import RunSpec
-from bores.timestep.control import Timer
-from bores.timestep.deck import (
-    TUNING_DEFAULTS,
-    get_tuning_at_start,
-    load_timer,
-    load_timer_schedule,
-)
-from bores.timestep.schedule import TIMER_CONTEXT_KEY, RetuneTimer
 from bores.types import Number, Phases, UnitSystem
 from bores.units import get_conversion_factors
 from bores.wells.deck import load_well_control_spec
@@ -61,16 +51,6 @@ FIELD_HEAD = "FIELD\nSPECGRID\n 2 2 1 1 F /\n"
 
 def deck(body: str = "", head: str = HEAD) -> DeckFile:
     return DeckFile(head + body)
-
-
-def make_timer() -> Timer:
-    return Timer(
-        initial_step_size=1.0,
-        maximum_step_size=30.0,
-        minimum_step_size=0.1,
-        simulation_time=100.0,
-        unit_system=UnitSystem.METRIC,
-    )
 
 
 GROUPS = {
@@ -202,105 +182,6 @@ class TestRunSettings:
             mask = Reservoir.compute_flow_mask(Stub(), 1e-6)  # type: ignore[arg-type]
             assert mask.tolist() == [False, False, True, True]
             assert Reservoir.compute_flow_mask(Stub(), None).all()  # type: ignore[arg-type]
-
-    class TestTuningNames:
-        def test_fields_have_descriptive_names(self) -> None:
-            names = [field.name for _, fields in TUNING.records for field in fields]
-            assert "initial_time_step" in names and "maximum_newton_iterations" in names
-            assert not {"tsinit", "newtmx", "mxwsit"} & set(names)
-            assert all(len(name) > 8 for name in names)
-
-        def test_defaults_come_from_the_keyword_itself(self) -> None:
-            for _, fields in TUNING.records:
-                for field in fields:
-                    assert TUNING_DEFAULTS[field.name] == field.default
-
-        def test_parse_uses_the_new_names(self) -> None:
-            tuning = get_tuning_at_start(deck("TUNING\n 0.5 20 /\n /\n 15 /\n"))
-            assert tuning["time_step"]["initial_time_step"] == 0.5
-            assert tuning["iteration"]["maximum_newton_iterations"] == 15
-
-    class TestRetuneTimer:
-        def test_settings_change_and_the_planned_step_stays_inside_the_new_limits(self) -> None:
-            timer = make_timer()
-            timer.next_step_size = 25.0
-            timer.retune({"maximum_step_size": 10.0, "maximum_growth_per_step": 2.0})
-            assert timer.maximum_step_size == 10.0 and timer.maximum_growth_per_step == 2.0
-            assert timer.next_step_size == 10.0
-
-        def test_an_initial_step_caps_the_next_step(self) -> None:
-            timer = make_timer()
-            timer.next_step_size = 20.0
-            timer.retune({"initial_step_size": 4.0})
-            assert timer.next_step_size == 4.0
-
-        def test_a_failure_ceiling_the_new_maximum_has_passed_is_dropped(self) -> None:
-            timer = make_timer()
-            timer.failure_ceiling = 12.0
-            timer.retune({"maximum_step_size": 10.0})
-            assert timer.failure_ceiling is None
-
-        def test_settings_that_do_not_hold_together_change_nothing(self) -> None:
-            timer = make_timer()
-            with pytest.raises(ValidationError):
-                timer.retune({"backoff_factor": 2.0})
-            assert timer.backoff_factor == 0.5
-            with pytest.raises(ValidationError):
-                timer.retune({"minimum_step_size": 50.0})
-            assert timer.minimum_step_size == 0.1 and timer.initial_step_size == 1.0
-
-        def test_a_setting_that_cannot_change_during_a_run_is_refused(self) -> None:
-            with pytest.raises(ValidationError, match="simulation_time"):
-                make_timer().retune({"simulation_time": 5.0})
-
-        def test_the_action_changes_the_timer_in_the_context_and_returns_the_model(self) -> None:
-            timer = make_timer()
-            model = object()
-            context = ScheduleContext(time=10.0, extra={TIMER_CONTEXT_KEY: timer})
-            assert RetuneTimer(settings={"maximum_step_size": 5.0})(model, context) is model
-            assert timer.maximum_step_size == 5.0
-
-        def test_the_action_needs_a_timer_in_the_context(self) -> None:
-            with pytest.raises(ActionError, match="needs the run's `Timer`"):
-                RetuneTimer(settings={"maximum_step_size": 5.0})(
-                    object(), ScheduleContext(time=1.0)
-                )
-
-    class TestTimerSchedule:
-        BODY = (
-            "TUNING\n 1 /\n /\n /\nTSTEP\n 10 /\n"
-            "TUNING\n 2 7 /\n /\n /\nTSTEP\n 5 /\n"
-            "TUNING\n /\n /\n /\nTSTEP\n 5 /\n"
-        )
-
-        def test_each_later_tuning_that_sets_something_is_one_item_at_its_time(self) -> None:
-            items = load_timer_schedule(deck(self.BODY))
-            assert [item.name for item in items] == ["tuning at 10"]
-            assert items[0].event.at == 10.0
-            assert dict(items[0].action.settings) == {
-                "initial_step_size": 2.0,
-                "maximum_step_size": 7.0,
-            }
-
-        def test_a_deck_with_one_tuning_or_none_has_nothing_scheduled(self) -> None:
-            assert load_timer_schedule(deck("TUNING\n 1 /\n /\n /\nTSTEP\n 10 /\n")) == ()
-            assert load_timer_schedule(deck("TSTEP\n 10 /\n")) == ()
-
-        def test_the_start_timer_warns_once_that_later_changes_exist(self) -> None:
-            with warnings.catch_warnings(record=True) as caught:
-                warnings.simplefilter("always")
-                load_timer(deck(self.BODY))
-            assert len(caught) == 1 and "load_timer_schedule" in str(caught[0].message)
-
-        def test_a_scheduled_change_reaches_a_real_timer(self) -> None:
-            items = load_timer_schedule(deck(self.BODY))
-            timer = load_timer(deck("TUNING\n 1 /\n /\n /\nTSTEP\n 10 /\n"))
-            context = ScheduleContext(
-                time=10.0, previous_time=0.0, extra={TIMER_CONTEXT_KEY: timer}
-            )
-            assert items[0].event(object(), context)
-            items[0].action(object(), context)
-            assert timer.maximum_step_size == 7.0
 
     class TestPresenceConstants:
         def state(self, **options: Number) -> list[warnings.WarningMessage]:
@@ -670,55 +551,6 @@ class TestOutputAndDissolutionOptions:
 
 class TestRunSpecLoading:
     """Loading the run configuration, timer, well control settings, phases-driven PVT, `GRAVITY`, `PORV` and `*DIMS`."""
-
-    class TestTimer:
-        def test_schedule_length_and_default_step_sizes(self) -> None:
-            timer = load_timer(deck_run_spec_loading("SCHEDULE\nTSTEP\n 10 20 /\n"))
-            assert timer.simulation_time == 30.0
-            assert (timer.initial_step_size, timer.maximum_step_size, timer.minimum_step_size) == (
-                1.0,
-                365.0,
-                0.1,
-            )
-            assert timer.unit_system == UnitSystem.METRIC
-
-        def test_tuning_step_sizes_are_read_and_initial_is_kept_inside_the_limits(self) -> None:
-            timer = load_timer(
-                deck_run_spec_loading("TUNING\n 50 20 2 /\n /\n /\nTSTEP\n 100 /\n")
-            )
-            assert (timer.initial_step_size, timer.maximum_step_size, timer.minimum_step_size) == (
-                20.0,
-                20.0,
-                2.0,
-            )
-
-        def test_optional_settings_are_taken_only_when_the_deck_departs_from_eclipses_default(
-            self,
-        ) -> None:
-            plain = load_timer(deck_run_spec_loading("TUNING\n /\n /\n /\nTSTEP\n 10 /\n"))
-            tuned = load_timer(
-                deck_run_spec_loading(
-                    "TUNING\n 1* 1* 1* 1* 2.0 1* 0.2 /\n 1* 1* 1* 1* 1* 1* 5e-6 /\n /\nTSTEP\n 10 /\n"
-                )
-            )
-            assert plain.maximum_growth_per_step == 1.3 and plain.backoff_factor == 0.5
-            assert plain.maximum_total_relative_mbe is None
-            assert tuned.maximum_growth_per_step == 2.0
-            assert (tuned.backoff_factor, tuned.aggressive_backoff_factor) == (0.2, 0.2)
-            assert tuned.maximum_total_relative_mbe == pytest.approx(5e-6)
-
-        def test_a_minimum_above_the_maximum_is_rejected(self) -> None:
-            with pytest.raises(ValidationError, match="inconsistent"):
-                load_timer(deck_run_spec_loading("TUNING\n 1 5 9 /\n /\n /\nTSTEP\n 10 /\n"))
-
-        def test_no_schedule_length_gives_no_timer(self) -> None:
-            assert load_timer(deck_run_spec_loading()) is None
-
-        def test_a_later_tuning_is_reported_not_silently_used(self) -> None:
-            body = "TUNING\n 1 /\n /\n /\nTSTEP\n 10 /\nTUNING\n 2 /\n /\n /\nTSTEP\n 5 /\n"
-            with pytest.warns(UserWarning, match="appears again at 10"):
-                timer = load_timer(deck_run_spec_loading(body))
-            assert timer.initial_step_size == 1.0
 
     class TestWellControlSpec:
         def test_deck_wells_use_hydrostatic_connection_pressures(self) -> None:

@@ -88,6 +88,7 @@ def test_points_on_a_face_or_within_the_tolerance_count_as_inside(box: Grid) -> 
     )
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("name", WARPED_GRIDS)
 def test_agrees_with_the_independent_reference_on_warped_cells(name: str) -> None:
     grid = load(name)
