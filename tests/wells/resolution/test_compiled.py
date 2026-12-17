@@ -1,0 +1,682 @@
+"""Tests for `bores.wells.resolution.compiled`."""
+
+import attrs
+import numpy as np
+import pytest
+
+from bores.errors import ValidationError
+from bores.grids.factories.cartesian import make_cartesian_grid
+from bores.precision import get_dtype, with_precision
+from bores.types import FluidPhase, Orientation
+from bores.wells.compile import (
+    InjectorControlModeTag,
+    ProducerControlModeTag,
+    compile_well_system,
+)
+from bores.wells.controls import (
+    BHPLimit,
+    EconomicLimit,
+    EconomicQuantity,
+    RateLimit,
+    RateQuantity,
+    THPLimit,
+    WorkoverAction,
+)
+from bores.wells.factories import make_producer, make_well_controls, make_wells
+from bores.wells.hydraulics.base import compile_connection_fluids
+from bores.wells.hydraulics.beggs_and_brill import beggs_and_brill_wellbore
+from bores.wells.resolution import compiled as compiled_module
+from bores.wells.resolution import system as system_module
+from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
+from bores.wells.resolution.system import resolve_wells
+from bores.wells.workspace import build_wells_workspace
+from tests.wells.factories import CORRELATIONS, NORMAL, SURFACE, Well, make_samples
+
+FIELDS = (
+    "bhps",
+    "oil_rates",
+    "water_rates",
+    "gas_rates",
+    "surface_oil_rates",
+    "surface_water_rates",
+    "surface_gas_rates",
+    "thps",
+    "active_limit_rows",
+    "economic_shutins",
+    "connection_pressures",
+    "connection_oil_rates",
+    "connection_water_rates",
+    "connection_gas_rates",
+)
+
+
+@pytest.fixture(autouse=True, params=[np.float64, np.float32], ids=["float64", "float32"])
+def precision(request):
+    with with_precision(request.param):
+        yield request.param
+
+
+@pytest.fixture
+def spy(monkeypatch):
+    """The wells `resolve_wells` resolved one at a time."""
+    rows = []
+    original = system_module.resolve_well_control
+
+    def record(**kwargs):
+        rows.append(int(kwargs["well_row"]))
+        return original(**kwargs)
+
+    monkeypatch.setattr(system_module, "resolve_well_control", record)
+    return rows
+
+
+def fluids_for(*, count=3, dtype=None):
+    dtype = np.dtype(get_dtype()) if dtype is None else dtype
+    pressures, water, gas = (values[:count] for values in NORMAL)
+    return compile_connection_fluids(
+        connection_samples=make_samples(pressures, water, gas), dtype=dtype
+    )
+
+
+def resolve(well, *, compiled, tubing=None):
+    spec = attrs.evolve(well.spec, use_compiled_resolution=compiled)
+    fluids = fluids_for(count=well.n)
+    resolve_wells(
+        compiled_system=well.system,
+        workspace=well.workspace,
+        spec=spec,
+        get_tubing_performance=lambda row: well.tubing,
+        get_connection_fluids=lambda row: fluids,
+        get_surface_sample=(lambda row: well.surface_sample) if well.surface_sample else None,
+    )
+    return well.workspace
+
+
+def assert_same(actual, expected):
+    tolerance = 1e-10 if np.dtype(get_dtype()) == np.float64 else 2e-5
+    for field in FIELDS:
+        np.testing.assert_allclose(
+            getattr(actual, field),
+            getattr(expected, field),
+            rtol=tolerance,
+            atol=tolerance,
+            equal_nan=True,
+            err_msg=field,
+        )
+
+
+def set_control(well, mode, target_rate=None):
+    well.system.controls.control_modes[0] = mode
+    if target_rate is not None:
+        well.system.controls.target_rates[0] = target_rate
+
+
+def make_well(*, kind, correlation, mode=ConnectionPressureMode.HYDRAULIC, **options):
+    tubing = CORRELATIONS[correlation](tubing_inner_diameter=0.25) if correlation else None
+    bhp = options.pop("bhp", 1000.0 if kind == "producer" else 4500.0)
+    return Well(
+        kind=kind,
+        n=3,
+        bhp=bhp,
+        mode=mode,
+        tubing=tubing,
+        dtype=get_dtype(),
+        **options,
+    )
+
+
+def check_same_as_one_at_a_time(build, spy):
+    reference = build()
+    expected = resolve(reference, compiled=False)
+    well = build()
+    spy.clear()
+    actual = resolve(well, compiled=True)
+    assert_same(actual, expected)
+    return spy.copy()
+
+
+PRODUCER_MODES = [
+    (ProducerControlModeTag.OIL_RATE, ("surface_oil_rates",)),
+    (ProducerControlModeTag.WATER_RATE, ("surface_water_rates",)),
+    (ProducerControlModeTag.GAS_RATE, ("surface_gas_rates",)),
+    (ProducerControlModeTag.LIQUID_RATE, ("surface_oil_rates", "surface_water_rates")),
+    (ProducerControlModeTag.RESERVOIR_VOLUME_RATE, ("oil_rates", "water_rates", "gas_rates")),
+]
+
+
+def rate_of(kind, field, **options):
+    well = make_well(kind=kind, correlation="beggs_and_brill", **options)
+    return float(getattr(resolve(well, compiled=False), field)[0])
+
+
+def thp_of(*, kind, correlation, **options):
+    """The tubing head pressure a well under BHP control reports."""
+    well = make_well(kind=kind, correlation=correlation, surface_sample=SURFACE, **options)
+    return float(resolve(well, compiled=False).thps[0])
+
+
+def make_thp_well(*, kind, correlation, target_thp, **options):
+    well = make_well(kind=kind, correlation=correlation, surface_sample=SURFACE, **options)
+    tag = ProducerControlModeTag.THP if kind == "producer" else InjectorControlModeTag.THP
+    well.system.controls.control_modes[0] = tag
+    well.system.controls.target_thps[0] = target_thp
+    return well
+
+
+def make_mixed_wells(*, n_wells=12, n_connections=3):
+    """
+    Wells under BHP control, then oil rate control, then THP control, the last third each held
+    by a BHP limit that binds, with one well that has a shut connection.
+    """
+    grid = make_cartesian_grid(nx=n_wells, ny=1, nz=n_connections, dx=50.0, dy=50.0, dz=50.0)
+    wells, controls = [], {}
+    for index in range(n_wells):
+        name = f"W{index}"
+        limits = [BHPLimit(min_value=1500.0)] if index >= 2 * n_wells // 3 else None
+        well, control = make_producer(
+            name,
+            surface_location=(50.0 * index + 25.0, 25.0),
+            perforation_depths=(0.0, 50.0 * n_connections),
+            reference_depth=25.0 * n_connections,
+            target_bhp=1000.0,
+            limits=limits,
+        )
+        wells.append(well)
+        controls[name] = control
+    system = compile_well_system(
+        make_wells(*wells),
+        make_well_controls(**controls),
+        grid,
+        permeabilities={
+            orientation: np.full(n_wells * n_connections, 100.0) for orientation in Orientation
+        },
+    )
+    workspace = build_wells_workspace(
+        n_wells=n_wells,
+        n_connections=len(system.perforations.well_indices),
+        well_offsets=system.perforations.well_offsets,
+    )
+    return system, workspace
+
+
+def resolve_mixed(*, compiled, chunk_size=1, targets=None):
+    system, workspace = make_mixed_wells()
+    n_wells = len(system.names)
+    third = n_wells // 3
+    shut_well = 1
+    system.perforations.completion_statuses[system.perforations.well_offsets[shut_well] + 2] = 0
+    if targets is not None:
+        rate, thp = targets
+        system.controls.control_modes[third : 2 * third] = ProducerControlModeTag.OIL_RATE
+        system.controls.target_rates[third : 2 * third] = 0.7 * rate
+        system.controls.control_modes[2 * third :] = ProducerControlModeTag.THP
+        system.controls.target_thps[2 * third :] = thp
+    tubing = beggs_and_brill_wellbore(tubing_inner_diameter=0.25)
+    counts = np.diff(system.perforations.well_offsets) - np.isin(np.arange(n_wells), [shut_well])
+    spec = WellControlSpec(
+        connection_pressure_mode=ConnectionPressureMode.HYDRAULIC,
+        use_compiled_resolution=compiled,
+        parallel_chunk_size=chunk_size,
+    )
+    resolve_wells(
+        compiled_system=system,
+        workspace=workspace,
+        spec=spec,
+        get_tubing_performance=lambda row: tubing,
+        get_connection_fluids=lambda row: fluids_for(count=int(counts[row])),
+        get_surface_sample=lambda row: SURFACE,
+    )
+    return workspace
+
+
+class TestCompiledResolution:
+    """Compiled resolution matches the reference implementation."""
+
+    @pytest.mark.parametrize("correlation", list(CORRELATIONS))
+    @pytest.mark.parametrize("kind", ["producer", "injector"])
+    def test_a_bhp_controlled_well_matches_for_every_correlation(self, correlation, kind, spy):
+        taken_by_python = check_same_as_one_at_a_time(
+            lambda: make_well(kind=kind, correlation=correlation), spy
+        )
+        assert taken_by_python == []
+
+    @pytest.mark.parametrize("mode", ["hydrostatic", "uniform"])
+    @pytest.mark.parametrize("kind", ["producer", "injector"])
+    def test_a_well_without_a_wellbore_model_matches_for_each_pressure_mode(self, mode, kind, spy):
+        pressure_mode = {
+            "hydrostatic": ConnectionPressureMode.HYDROSTATIC,
+            "uniform": ConnectionPressureMode.UNIFORM_BHP,
+        }[mode]
+        assert (
+            check_same_as_one_at_a_time(
+                lambda: make_well(kind=kind, correlation=None, mode=pressure_mode), spy
+            )
+            == []
+        )
+
+    @pytest.mark.parametrize("correlation", ["beggs_and_brill", "gray", "homogeneous"])
+    @pytest.mark.parametrize(("mode", "fields"), PRODUCER_MODES)
+    def test_a_rate_controlled_producer_matches_and_hits_its_target(
+        self, mode, fields, correlation, spy
+    ):
+        reference = make_well(kind="producer", correlation=correlation)
+        workspace = resolve(reference, compiled=False)
+        target = sum(float(getattr(workspace, field)[0]) for field in fields)
+
+        def build():
+            well = make_well(kind="producer", correlation=correlation)
+            set_control(well, mode, target_rate=target)
+            return well
+
+        assert check_same_as_one_at_a_time(build, spy) == []
+        resolved = resolve(build(), compiled=True)
+        assert float(resolved.bhps[0]) == pytest.approx(1000.0, rel=5e-3)
+
+    @pytest.mark.parametrize(
+        "correlation", ["beggs_and_brill", "hagedorn_brown", "woldesemayat_ghajar"]
+    )
+    @pytest.mark.parametrize(
+        ("mode", "phase", "field"),
+        [
+            (InjectorControlModeTag.RATE, FluidPhase.WATER, "surface_water_rates"),
+            (InjectorControlModeTag.RATE, FluidPhase.GAS, "surface_gas_rates"),
+            (InjectorControlModeTag.RESERVOIR_VOLUME_RATE, FluidPhase.WATER, "water_rates"),
+        ],
+    )
+    def test_a_rate_controlled_injector_matches_and_hits_its_target(
+        self, mode, phase, field, correlation, spy
+    ):
+        reference = make_well(kind="injector", correlation=correlation, injected=phase)
+        target = float(getattr(resolve(reference, compiled=False), field)[0])
+
+        def build():
+            well = make_well(kind="injector", correlation=correlation, injected=phase)
+            set_control(well, mode, target_rate=target)
+            return well
+
+        assert check_same_as_one_at_a_time(build, spy) == []
+        assert float(resolve(build(), compiled=True).bhps[0]) == pytest.approx(4500.0, rel=5e-3)
+
+    @pytest.mark.parametrize(
+        "limits_for",
+        [
+            lambda: [BHPLimit(min_value=1800.0)],
+            lambda: [BHPLimit(max_value=900.0, min_value=100.0)],
+            lambda: [
+                RateLimit(
+                    quantity=RateQuantity.OIL,
+                    max_value=0.4 * rate_of("producer", "surface_oil_rates"),
+                )
+            ],
+            lambda: [
+                BHPLimit(min_value=1200.0),
+                RateLimit(
+                    quantity=RateQuantity.LIQUID,
+                    max_value=0.5 * rate_of("producer", "surface_oil_rates"),
+                ),
+            ],
+            lambda: [
+                EconomicLimit(
+                    quantity=EconomicQuantity.OIL_RATE,
+                    min_value=1e12,
+                    workover_action=WorkoverAction.WELL,
+                )
+            ],
+            lambda: [
+                BHPLimit(min_value=1500.0),
+                EconomicLimit(
+                    quantity=EconomicQuantity.OIL_RATE,
+                    min_value=1e12,
+                    workover_action=WorkoverAction.WELL,
+                ),
+            ],
+            lambda: [
+                RateLimit(quantity=RateQuantity.OIL, max_value=1e15),
+                BHPLimit(min_value=1.0),
+            ],
+        ],
+        ids=[
+            "bhp_floor_binds",
+            "bhp_cap_not_binding",
+            "rate_cap_binds",
+            "bhp_and_rate_both",
+            "economic_violated",
+            "bhp_binds_then_economic",
+            "limits_not_binding",
+        ],
+    )
+    def test_a_producer_with_limits_matches(self, limits_for, spy):
+        assert (
+            check_same_as_one_at_a_time(
+                lambda: make_well(
+                    kind="producer", correlation="beggs_and_brill", limits=limits_for()
+                ),
+                spy,
+            )
+            == []
+        )
+
+    @pytest.mark.parametrize(
+        "limits_for",
+        [
+            lambda: [BHPLimit(max_value=4200.0)],
+            lambda: [
+                RateLimit(
+                    quantity=RateQuantity.WATER,
+                    max_value=0.5
+                    * rate_of("injector", "surface_water_rates", injected=FluidPhase.WATER),
+                )
+            ],
+        ],
+        ids=["bhp_cap_binds", "rate_cap_binds"],
+    )
+    def test_an_injector_with_limits_matches(self, limits_for, spy):
+        assert (
+            check_same_as_one_at_a_time(
+                lambda: make_well(
+                    kind="injector",
+                    correlation="beggs_and_brill",
+                    injected=FluidPhase.WATER,
+                    limits=limits_for(),
+                ),
+                spy,
+            )
+            == []
+        )
+
+    @pytest.mark.parametrize("d_factor", [None, 3e-6])
+    def test_a_non_darcy_well_matches(self, d_factor, spy):
+        assert (
+            check_same_as_one_at_a_time(
+                lambda: make_well(kind="producer", correlation="gray", d_factor=d_factor), spy
+            )
+            == []
+        )
+
+    def test_a_well_with_a_surface_sample_reports_the_same_tubing_head_pressure(self, spy):
+        assert (
+            check_same_as_one_at_a_time(
+                lambda: make_well(
+                    kind="producer", correlation="beggs_and_brill", surface_sample=SURFACE
+                ),
+                spy,
+            )
+            == []
+        )
+        well = make_well(kind="producer", correlation="beggs_and_brill", surface_sample=SURFACE)
+        assert np.isfinite(resolve(well, compiled=True).thps[0])
+
+    def test_a_crossflowing_injector_is_reported_as_one_at_a_time_reports_it(self, spy):
+        def build():
+            well = make_well(
+                kind="injector", correlation="beggs_and_brill", surface_sample=SURFACE
+            )
+            return well
+
+        check_same_as_one_at_a_time(build, spy)
+
+    @pytest.mark.parametrize("correlation", list(CORRELATIONS))
+    @pytest.mark.parametrize("kind", ["producer", "injector"])
+    def test_a_thp_controlled_well_matches_and_recovers_its_bhp(self, correlation, kind, spy):
+        target = thp_of(kind=kind, correlation=correlation)
+        expected_bhp = 1000.0 if kind == "producer" else 4500.0
+
+        def build():
+            return make_thp_well(kind=kind, correlation=correlation, target_thp=target)
+
+        assert check_same_as_one_at_a_time(build, spy) == []
+        assert float(resolve(build(), compiled=True).bhps[0]) == pytest.approx(
+            expected_bhp, rel=5e-3
+        )
+
+    @pytest.mark.parametrize("correlation", ["beggs_and_brill", "gray", "homogeneous"])
+    @pytest.mark.parametrize(
+        "case",
+        [
+            "producer_floor_binds",
+            "producer_floor_not_binding",
+            "injector_cap_binds",
+            "injector_cap_loose",
+        ],
+    )
+    def test_a_well_with_a_thp_limit_matches(self, correlation, case, spy):
+        kind = "producer" if case.startswith("producer") else "injector"
+        nominal = thp_of(kind=kind, correlation=correlation)
+        limit = {
+            "producer_floor_binds": THPLimit(min_value=nominal + 150.0),
+            "producer_floor_not_binding": THPLimit(min_value=nominal - 150.0),
+            "injector_cap_binds": THPLimit(max_value=nominal - 200.0),
+            "injector_cap_loose": THPLimit(max_value=nominal + 200.0),
+        }[case]
+
+        def build():
+            return make_well(
+                kind=kind, correlation=correlation, surface_sample=SURFACE, limits=[limit]
+            )
+
+        assert check_same_as_one_at_a_time(build, spy) == []
+
+    @pytest.mark.parametrize("kind", ["producer", "injector"])
+    def test_a_well_held_by_thp_bhp_and_rate_limits_matches(self, kind, spy):
+        nominal = thp_of(kind=kind, correlation="beggs_and_brill")
+        if kind == "producer":
+            limits = [
+                THPLimit(min_value=nominal + 100.0),
+                BHPLimit(min_value=1300.0),
+                RateLimit(
+                    quantity=RateQuantity.OIL,
+                    max_value=0.8 * rate_of("producer", "surface_oil_rates"),
+                ),
+            ]
+        else:
+            limits = [
+                THPLimit(max_value=nominal - 150.0),
+                BHPLimit(max_value=4300.0),
+            ]
+
+        def build():
+            return make_well(
+                kind=kind, correlation="beggs_and_brill", surface_sample=SURFACE, limits=limits
+            )
+
+        assert check_same_as_one_at_a_time(build, spy) == []
+
+    @pytest.mark.parametrize("kind", ["producer", "injector"])
+    def test_a_thp_controlled_well_without_a_surface_sample_raises_as_one_at_a_time_does(
+        self, kind, spy
+    ):
+        def build():
+            well = make_well(kind=kind, correlation="beggs_and_brill")
+            tag = ProducerControlModeTag.THP if kind == "producer" else InjectorControlModeTag.THP
+            well.system.controls.control_modes[0] = tag
+            well.system.controls.target_thps[0] = 500.0
+            return well
+
+        for compiled in (False, True):
+            spy.clear()
+            with pytest.raises(ValidationError, match="surface_sample"):
+                resolve(build(), compiled=compiled)
+        assert spy == [0]
+
+    def test_a_well_with_a_thp_limit_and_no_surface_sample_raises_as_one_at_a_time_does(self, spy):
+        def build():
+            return make_well(
+                kind="producer", correlation="beggs_and_brill", limits=[THPLimit(min_value=300.0)]
+            )
+
+        for compiled in (False, True):
+            with pytest.raises(ValidationError):
+                resolve(build(), compiled=compiled)
+
+    def test_the_tubing_head_pressure_of_a_stopped_flow_is_reported_as_one_at_a_time_reports_it(
+        self, spy
+    ):
+        def build():
+            well = make_well(
+                kind="producer", correlation="beggs_and_brill", surface_sample=SURFACE
+            )
+            set_control(well, ProducerControlModeTag.OIL_RATE, target_rate=0.0)
+            return well
+
+        check_same_as_one_at_a_time(build, spy)
+
+    def test_a_well_with_a_shut_connection_is_left_to_the_one_at_a_time_path(self, spy):
+        def build():
+            well = make_well(kind="producer", correlation="beggs_and_brill")
+            well.system.perforations.completion_statuses[1] = 0
+            return well
+
+        reference = build()
+        fluids = fluids_for(count=2)
+        expected = build()
+        resolve_wells(
+            compiled_system=expected.system,
+            workspace=expected.workspace,
+            spec=attrs.evolve(expected.spec, use_compiled_resolution=False),
+            get_tubing_performance=lambda row: expected.tubing,
+            get_connection_fluids=lambda row: fluids,
+        )
+        spy.clear()
+        resolve_wells(
+            compiled_system=reference.system,
+            workspace=reference.workspace,
+            spec=reference.spec,
+            get_tubing_performance=lambda row: reference.tubing,
+            get_connection_fluids=lambda row: fluids,
+        )
+        assert spy == [0]
+        assert_same(reference.workspace, expected.workspace)
+
+    def test_a_pass_that_cannot_converge_falls_back_and_raises_the_usual_error(self, spy):
+        from bores.errors import WellConvergenceError
+
+        well = make_well(kind="producer", correlation="beggs_and_brill")
+        well.spec = attrs.evolve(
+            well.spec, max_fixed_point_iterations=1, rate_convergence_tolerance=1e-14
+        )
+        with pytest.raises(WellConvergenceError):
+            resolve(well, compiled=True)
+        assert spy == [0]
+
+    def test_the_compiled_pass_can_be_turned_off(self, spy):
+        well = make_well(kind="producer", correlation="beggs_and_brill")
+        resolve(well, compiled=False)
+        assert spy == [0]
+
+    @pytest.mark.parametrize(
+        ("bhp_cap", "rate_fraction"),
+        [(4200.0, 0.5), (4400.0, 0.9), (4100.0, 0.3)],
+        ids=["both_bind", "bhp_cap_looser", "rate_cap_tighter"],
+    )
+    def test_an_injector_held_by_two_limits_follows_the_one_that_allows_less(
+        self, bhp_cap, rate_fraction, spy
+    ):
+        water_rate = rate_of("injector", "surface_water_rates", injected=FluidPhase.WATER)
+
+        def build():
+            return make_well(
+                kind="injector",
+                correlation="beggs_and_brill",
+                injected=FluidPhase.WATER,
+                limits=[
+                    BHPLimit(max_value=bhp_cap),
+                    RateLimit(quantity=RateQuantity.WATER, max_value=rate_fraction * water_rate),
+                ],
+            )
+
+        assert check_same_as_one_at_a_time(build, spy) == []
+        workspace = resolve(build(), compiled=True)
+        assert float(workspace.bhps[0]) <= bhp_cap + 1e-6
+        assert float(workspace.surface_water_rates[0]) <= rate_fraction * water_rate * 1.001
+
+    @pytest.mark.parametrize(
+        "quantity", [RateQuantity.GAS, RateQuantity.WATER, RateQuantity.RESERVOIR], ids=str
+    )
+    def test_a_rate_limit_that_does_not_bind_leaves_the_nominal_resolution(self, quantity, spy):
+        def build():
+            return make_well(
+                kind="producer",
+                correlation="beggs_and_brill",
+                d_factor=3e-6,
+                limits=[RateLimit(quantity=quantity, max_value=1e15)],
+            )
+
+        assert check_same_as_one_at_a_time(build, spy) == []
+
+    @pytest.mark.parametrize("chunk_size", [0, 1, 2, 5])
+    def test_a_mixed_pass_of_many_wells_matches_for_every_chunk_size(self, chunk_size, spy):
+        calibration = resolve_mixed(compiled=False)
+        targets = (float(calibration.surface_oil_rates[0]), float(calibration.thps[0]))
+        expected = resolve_mixed(compiled=False, targets=targets)
+        spy.clear()
+        actual = resolve_mixed(compiled=True, chunk_size=chunk_size, targets=targets)
+        assert_same(actual, expected)
+        assert spy == [1]
+        assert np.isfinite(actual.bhps).all()
+
+    @pytest.mark.parametrize("left_over", [False, True], ids=["every_well_taken", "one_left_over"])
+    def test_the_rows_left_for_one_at_a_time_resolution_are_integers(self, left_over):
+        well = make_well(kind="producer", correlation="beggs_and_brill")
+        if left_over:
+            well.system.controls.control_modes[0] = ProducerControlModeTag.THP
+            well.system.controls.target_thps[0] = 500.0
+        fluids = fluids_for(count=well.n)
+        rows = compiled_module.resolve_wells(
+            compiled_system=well.system,
+            workspace=well.workspace,
+            spec=well.spec,
+            get_tubing_performance=lambda row: well.tubing,
+            get_connection_fluids=lambda row: fluids,
+        )
+        assert rows.dtype.kind == "i"
+        assert rows.tolist() == ([0] if left_over else [])
+
+    class TestOrderWellsForThreads:
+        COSTS = np.array([2] * 6 + [7] * 6 + [11] * 6)
+
+        @pytest.mark.parametrize("chunk_size", [0, 1, 4])
+        @pytest.mark.parametrize("thread_count", [1, 3, 4, 8])
+        def test_every_well_appears_once(self, chunk_size, thread_count):
+            rows = np.arange(18)
+            ordered = compiled_module.order_wells_for_threads(
+                rows=rows,
+                relative_costs=self.COSTS,
+                thread_count=thread_count,
+                chunk_size=chunk_size,
+            )
+            assert sorted(ordered.tolist()) == rows.tolist()
+
+        def test_dynamic_scheduling_takes_the_costliest_wells_first(self):
+            ordered = compiled_module.order_wells_for_threads(
+                rows=np.arange(18), relative_costs=self.COSTS, thread_count=4, chunk_size=1
+            )
+            assert self.COSTS[ordered].tolist() == sorted(self.COSTS.tolist(), reverse=True)
+
+        def test_static_scheduling_gives_every_block_a_similar_cost(self):
+            rows = np.arange(18)
+            ordered = compiled_module.order_wells_for_threads(
+                rows=rows, relative_costs=self.COSTS, thread_count=4, chunk_size=0
+            )
+            dealt = [int(block.sum()) for block in np.array_split(self.COSTS[ordered], 4)]
+            natural = [int(block.sum()) for block in np.array_split(self.COSTS, 4)]
+            assert max(dealt) - min(dealt) < max(natural) - min(natural)
+            assert max(dealt) <= 33
+
+        def test_the_rows_keep_their_own_costs(self):
+            rows = np.array([40, 10, 30, 20])
+            ordered = compiled_module.order_wells_for_threads(
+                rows=rows,
+                relative_costs=np.array([1, 4, 2, 3]),
+                thread_count=2,
+                chunk_size=1,
+            )
+            assert ordered.tolist() == [10, 20, 30, 40]
+
+        def test_one_thread_keeps_the_costliest_first_order(self):
+            ordered = compiled_module.order_wells_for_threads(
+                rows=np.arange(6),
+                relative_costs=np.array([1, 5, 3, 5, 2, 4]),
+                thread_count=1,
+                chunk_size=0,
+            )
+            assert ordered.tolist() == [1, 3, 5, 2, 4, 0]

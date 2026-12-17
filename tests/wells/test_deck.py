@@ -1,0 +1,1154 @@
+"""Tests for `bores.wells.deck`: well keywords read from a deck."""
+
+import types
+import warnings
+
+import numpy as np
+import pytest
+
+from bores.deck import DeckFile
+from bores.deck import keywords as k
+from bores.errors import ValidationError
+from bores.grids.base import Grid
+from bores.grids.factories.cartesian import make_cartesian_grid
+from bores.types import FluidPhase, UnitSystem
+from bores.units import get_conversion_factors
+from bores.wells.base import Perforation, convert_perforation
+from bores.wells.controls import (
+    EconomicQuantity,
+    InjectorControl,
+    InjectorControlMode,
+    ProducerControl,
+    ProducerControlMode,
+)
+from bores.wells.deck import (
+    apply_weltarg,
+    is_status_only_producer_record,
+    load_controls_from_records,
+    load_group_control_from_record,
+    load_group_controls_from_records,
+    load_group_economic_limits_from_record,
+    load_producer_control_from_record,
+    load_wells,
+    load_wells_from_records,
+    positive_or_none,
+)
+from bores.wells.hydraulics.base import compile_connection_fluids
+from bores.wells.hydraulics.vfp import (
+    VFPTables,
+)
+from bores.wells.indices.wells import (
+    compute_equivalent_radius_well_index,
+    compute_peaceman_well_index,
+    resolve_connection_terms,
+)
+
+VFPPROD_BODY = """VFPPROD
+ 3 2000 LIQ {wfr} {gfr} THP GRAT {units} BHP /
+ 100 500 /
+ 20 40 /
+ 0 1 /
+ {gor0} {gor1} /
+ 0 1000 /
+""" + "".join(
+    f" {t} {w} {g} {a}  {10 * t + w + g + a} {100 + 10 * t + w + g + a} /\n"
+    for t in (1, 2)
+    for w in (1, 2)
+    for g in (1, 2)
+    for a in (1, 2)
+)
+
+WCONPROD_AND_WLIFT = """WCONPROD
+ 'P1' OPEN LRAT 1* 1* 1* 500 1* 80 1* 3 250 /
+/
+WLIFT
+ 'P1' 100 OIL 2 400 /
+/
+"""
+
+
+def deck_from(tmp_path, text, unit="FIELD"):
+    path = tmp_path / "case.DATA"
+    path.write_text(f"RUNSPEC\n{unit}\nSCHEDULE\n{text}")
+    return DeckFile.from_path(path) if hasattr(DeckFile, "from_path") else DeckFile(path)
+
+
+def producer_table(tmp_path, *, wfr="WCT", gfr="GOR", units="FIELD", unit="FIELD", flo="LIQ"):
+    body = VFPPROD_BODY.format(wfr=wfr, gfr=gfr, units=units, gor0=0.1, gor1=0.5).replace(
+        "LIQ", flo, 1
+    )
+    return deck_from(tmp_path, body, unit=unit)
+
+
+def build_well_system(**kwargs):
+    from bores.wells.factories import make_producer, make_well_controls, make_wells
+    from bores.wells.model import WellSystem
+
+    built = {
+        name: make_producer(
+            name, surface_location=(0.0, 0.0), perforation_depths=(0.0, 10.0), target_bhp=1000.0
+        )
+        for name in ("P1", "P2", "P3")
+    }
+    return WellSystem(
+        wells=make_wells(*(well for well, _ in built.values())),
+        well_controls=make_well_controls(**{
+            name: control for name, (_, control) in built.items()
+        }),
+        **kwargs,
+    )
+
+
+def scenario(*, unit_system, geometry, reference_kind, rate_kind, dtype):
+    """Per-connection inputs for one well in `unit_system`, consistent in its units."""
+    import math
+
+    from bores.types import PhaseValues
+    from bores.units import get_conversion_factors
+    from bores.wells.hydraulics.base import compile_connection_fluids
+    from bores.wells.state import ConnectionSample
+
+    count = 6
+    rng = np.random.RandomState(7)
+    if geometry == "vertical":
+        depth = np.linspace(100.0, 600.0, count)
+        measured, inclination = depth.copy(), np.zeros(count)
+    elif geometry == "horizontal":
+        depth = np.full(count, 500.0)
+        measured, inclination = np.linspace(900.0, 1900.0, count), np.full(count, math.pi / 2)
+    else:
+        depth = np.array([300.0, 250.0, 320.0, 310.0, 280.0, 340.0])
+        measured = np.array([1000.0, 1100.0, 1230.0, 1330.0, 1450.0, 1580.0])
+        inclination = np.full(count, 1.3)
+    reference_depth = {
+        "top": depth.min(),
+        "middle": np.median(depth) + 3.0,
+        "below": depth.max() + 60.0,
+    }[reference_kind]
+    reference_measured = {
+        "top": measured.min(),
+        "middle": np.median(measured) + 3.0,
+        "below": measured.max() + 60.0,
+    }[reference_kind]
+    oil, water, gas = (
+        np.zeros(count) if rate_kind == "zero" else rng.uniform(50.0, 900.0, count)
+        for _ in range(3)
+    )
+    raw = [
+        ConnectionSample(
+            cell_index=i,
+            pressure=float(rng.uniform(1500, 3500)),
+            temperature=200.0,
+            saturations=PhaseValues(0.5, 0.3, 0.2),
+            mobilities=PhaseValues(1.0, 1.0, 1.0),
+            densities=PhaseValues(float(rng.uniform(40, 55)), 62.0, float(rng.uniform(2, 12))),
+            viscosities=PhaseValues(float(rng.uniform(0.3, 3)), 0.5, 0.02),
+            gas_liquid_surface_tension=20.0,
+            formation_volume_factors=PhaseValues(1.2, 1.0, 0.01),
+        )
+        for i in range(count)
+    ]
+    factors = get_conversion_factors(UnitSystem.FIELD, unit_system)
+    tension = 1e-3 if unit_system is UnitSystem.SI else 1.0
+    samples = [
+        ConnectionSample(
+            cell_index=s.cell_index,
+            pressure=s.pressure * factors["pressure"],
+            temperature=s.temperature,
+            saturations=s.saturations,
+            mobilities=s.mobilities,
+            densities=PhaseValues(*(v * factors["density"] for v in s.densities)),
+            viscosities=PhaseValues(*(v * factors["viscosity"] for v in s.viscosities)),
+            gas_liquid_surface_tension=s.gas_liquid_surface_tension * tension,
+            formation_volume_factors=s.formation_volume_factors,
+        )
+        for s in raw
+    ]
+    rate_factor = factors["reservoir_rate"]
+    length = factors["length"]
+    return types.SimpleNamespace(
+        reference_depth=float(reference_depth * length),
+        reference_measured_depth=float(reference_measured * length),
+        reference_pressure=1000.0 * factors["pressure"],
+        depths=(depth * length).astype(dtype),
+        measured_depths=(measured * length).astype(dtype),
+        inclinations=inclination.astype(dtype),
+        oil=(oil * rate_factor).astype(dtype),
+        water=(water * rate_factor).astype(dtype),
+        gas=(gas * rate_factor).astype(dtype),
+        fluids=compile_connection_fluids(connection_samples=samples, dtype=dtype),
+        samples=samples,
+        diameter=0.25 * length,
+    )
+
+
+KERNELS = [
+    ("homogeneous", "homogeneous_wellbore"),
+    ("beggs_and_brill", "beggs_and_brill_wellbore"),
+    ("hagedorn_brown", "hagedorn_brown_wellbore"),
+    ("gray", "gray_wellbore"),
+    ("woldesemayat_ghajar", "woldesemayat_ghajar_wellbore"),
+]
+
+
+def connection_target(**target):
+    from bores.datastructures import GridDimensions
+    from bores.wells.schedule import get_matching_connection_rows
+
+    dims = GridDimensions(nx=5, ny=5, nz=3)
+    cells = np.array([dims.flat_index(2, 3, layer) for layer in range(3)])
+    perforations = types.SimpleNamespace(
+        connection_rows=lambda *, well_row: range(0, 3), get_cell_index=lambda *, row: cells[row]
+    )
+    grid = types.SimpleNamespace(dimensions=dims)
+    return get_matching_connection_rows(
+        perforations=perforations, well_row=0, grid=grid, well_name="P1", **target
+    ).tolist()
+
+
+def welopen_well(welopen_records):
+    from bores.datastructures import GridDimensions
+    from bores.wells.deck import load_well_from_records
+
+    dims = GridDimensions(nx=3, ny=3, nz=3)
+    cell_count = dims.nx * dims.ny * dims.nz
+    depths = np.zeros((cell_count, 3))
+    depths[:, 2] = np.arange(cell_count, dtype=float)
+    grid = types.SimpleNamespace(
+        dimensions=dims,
+        cell_min_xyz=depths,
+        cell_max_xyz=depths + 1.0,
+        get_cell_center_at=lambda i, j, k: np.array([0.0, 0.0, 0.0]),
+    )
+    welspecs = {"well": "P1", "inflow_equation": "STD", "i": 2, "j": 2}
+    compdat = [
+        {"well": "P1", "i": 2, "j": 2, "k1": layer, "k2": layer, "status": "OPEN", "diameter": 0.5}
+        for layer in (1, 2, 3)
+    ]
+    return load_well_from_records(grid, welspecs, compdat, welopen_records=welopen_records)
+
+
+def wpimult_perforations(wpimult_records, *, current_time):
+    from bores.datastructures import GridDimensions
+    from bores.wells.deck import load_well_from_records
+
+    dims = GridDimensions(nx=3, ny=3, nz=3)
+    cell_count = dims.nx * dims.ny * dims.nz
+    depths = np.zeros((cell_count, 3))
+    depths[:, 2] = np.arange(cell_count, dtype=float)
+    grid = types.SimpleNamespace(
+        dimensions=dims,
+        cell_min_xyz=depths,
+        cell_max_xyz=depths + 1.0,
+        get_cell_center_at=lambda i, j, k: np.array([0.0, 0.0, 0.0]),
+    )
+    welspecs = {"well": "P1", "inflow_equation": "STD", "i": 2, "j": 2}
+    compdat = [
+        {"well": "P1", "i": 2, "j": 2, "k1": layer, "k2": layer, "status": "OPEN", "diameter": 0.5}
+        for layer in (1, 2, 3)
+    ]
+    well = load_well_from_records(
+        grid, welspecs, compdat, wpimult_records=wpimult_records, current_time=current_time
+    )
+    return [perforation.connection_factor_multiplier for perforation in well.perforations]
+
+
+def build_case_workspace(
+    *, unit_system, geometry="vertical", mobility=1e-4, d_factor=float("nan")
+):
+    """A real perforation workspace for six connections, with rates of an ordinary size."""
+    from bores.types import PhaseValues
+    from bores.units import get_conversion_factors
+    from bores.wells.state import ConnectionSample
+    from bores.wells.workspace import build_perforation_workspace
+
+    case = scenario(
+        unit_system=unit_system,
+        geometry=geometry,
+        reference_kind="middle",
+        rate_kind="zero",
+        dtype=np.float64,
+    )
+    from bores.wells.resolution.spec import WellControlSpec
+
+    factors = get_conversion_factors(UnitSystem.FIELD, unit_system)
+    # The rate is well index * mobility * drawdown * the radial flow constant, so scaling the well
+    # index by the other factors keeps the rate the same size, in the unit system's own units, as
+    # it is in field units.
+    well_index_scale = (
+        factors["reservoir_rate"]
+        * factors["viscosity"]
+        * WellControlSpec(unit_system=UnitSystem.FIELD).radial_flow_constant
+        / (WellControlSpec(unit_system=unit_system).radial_flow_constant * factors["pressure"])
+    )
+    samples = [
+        ConnectionSample(
+            cell_index=s.cell_index,
+            pressure=s.pressure,
+            temperature=s.temperature,
+            saturations=s.saturations,
+            mobilities=PhaseValues(*([mobility / factors["viscosity"]] * 3)),
+            densities=s.densities,
+            viscosities=s.viscosities,
+            gas_liquid_surface_tension=s.gas_liquid_surface_tension,
+            formation_volume_factors=s.formation_volume_factors,
+        )
+        for s in case.samples
+    ]
+    workspace = build_perforation_workspace(
+        well_indices=np.full(6, 400.0 * well_index_scale),
+        representative_depths=case.depths,
+        representative_measured_depths=case.measured_depths,
+        inclinations_from_vertical=case.inclinations,
+        connection_fluids=compile_connection_fluids(connection_samples=samples, dtype=np.float64),
+        reference_measured_depth=case.reference_measured_depth,
+        connection_conductivities=np.full(6, 4000.0 * well_index_scale),
+        d_factor=d_factor / factors["reservoir_rate"],
+        dtype=np.float64,
+    )
+    return case, workspace
+
+
+def copy_workspace(workspace):
+    """A deep copy of a perforation workspace, since solving updates its arrays in place."""
+    import copy
+
+    return copy.deepcopy(workspace)
+
+
+def solver_arguments(solver_name, case, workspace, unit_system):
+    from bores.units import get_conversion_factors
+    from bores.wells.hydraulics.base import get_hydrostatic_divisor
+    from bores.wells.hydraulics.hydrostatic import get_pressure_per_density_and_depth
+    from bores.wells.resolution.spec import WellControlSpec
+
+    spec = WellControlSpec(unit_system=unit_system)
+    pressure = 2000.0 * get_conversion_factors(UnitSystem.FIELD, unit_system)["pressure"]
+    common = (True, True, True, False)
+    tail = (spec.radial_flow_constant, 20, 1e-6)
+    if solver_name == "uniform":
+        return (pressure, workspace, *common, *tail)
+    if solver_name == "hydrostatic":
+        return (
+            case.reference_depth,
+            pressure,
+            workspace,
+            *common,
+            get_pressure_per_density_and_depth(unit_system),
+            *tail,
+        )
+    import importlib
+
+    factory = dict(KERNELS)[solver_name]
+    options = getattr(importlib.import_module(f"bores.wells.hydraulics.{solver_name}"), factory)(
+        tubing_inner_diameter=case.diameter, unit_system=unit_system
+    ).options
+    return (
+        options,
+        case.reference_depth,
+        pressure,
+        workspace,
+        *common,
+        get_hydrostatic_divisor(unit_system),
+        *tail,
+    )
+
+
+FIXED_POINT_DRIVERS = ["uniform", "hydrostatic", *[name for name, _ in KERNELS]]
+
+
+def reentry_records():
+    base = {"well": "P1", "i": 2, "j": 2, "k1": 1, "k2": 1, "status": "OPEN", "diameter": 0.5}
+    return [
+        {**base, "skin": 0.0, "schedule_time": 0.0},
+        {**base, "skin": 5.0, "schedule_time": 10.0},
+    ]
+
+
+def load_reentered_well(*, current_time, compdat=None, wpimult=None):
+    from bores.datastructures import GridDimensions
+    from bores.wells.deck import load_well_from_records
+
+    dims = GridDimensions(nx=3, ny=3, nz=3)
+    depths = np.zeros((27, 3))
+    depths[:, 2] = np.arange(27, dtype=float)
+    grid = types.SimpleNamespace(
+        dimensions=dims,
+        cell_min_xyz=depths,
+        cell_max_xyz=depths + 1.0,
+        get_cell_center_at=lambda i, j, k: np.zeros(3),
+    )
+    return load_well_from_records(
+        grid,
+        {"well": "P1", "inflow_equation": "STD", "i": 2, "j": 2},
+        compdat or reentry_records(),
+        wpimult_records=wpimult,
+        current_time=current_time,
+    )
+
+
+def reentered_compiled_system():
+    import attrs
+
+    from bores.grids.factories.cartesian import make_cartesian_grid
+    from bores.types import Orientation
+    from bores.wells.base import WellStatus
+    from bores.wells.compile import compile_well_system
+    from bores.wells.factories import make_producer, make_well_controls, make_wells
+
+    grid = make_cartesian_grid(nx=1, ny=1, nz=3, dx=50.0, dy=50.0, dz=50.0)
+    well, control = make_producer(
+        "P1", surface_location=(25.0, 25.0), perforation_depths=(0.0, 150.0), target_bhp=1000.0
+    )
+    first = well.perforations[0]
+    versions = (
+        first,
+        attrs.evolve(first, skin=5.0, schedule_status=WellStatus.PENDING),
+        attrs.evolve(first, skin=-2.0, schedule_status=WellStatus.PENDING),
+    )
+    compiled = compile_well_system(
+        make_wells(attrs.evolve(well, perforations=versions)),
+        make_well_controls(P1=control),
+        grid,
+        permeabilities={orientation: np.full(3, 100.0) for orientation in Orientation},
+    )
+    return types.SimpleNamespace(wells=compiled, reservoir=types.SimpleNamespace(grid=grid))
+
+
+def vfp_system(tables, *, producer_table_number=3, injector_table_number=None):
+    controls = {
+        "P1": types.SimpleNamespace(vfp_table=producer_table_number),
+        "I1": types.SimpleNamespace(vfp_table=injector_table_number),
+    }
+    return types.SimpleNamespace(
+        wells={
+            "P1": types.SimpleNamespace(is_injector=False),
+            "I1": types.SimpleNamespace(is_injector=True),
+        },
+        well_controls=types.SimpleNamespace(get=controls.get),
+        get_tubing_performance=lambda name: tables,
+    )
+
+
+HEADER = "RUNSPEC\nFIELD\nSPECGRID\n 10 10 3 1 F /\n"
+
+
+def load(*, i=1, j=1, k1=1, k2=None, head_i=1, head_j=1):
+    grid = make_cartesian_grid(nx=10, ny=10, nz=3, dx=100.0, dy=100.0, dz=10.0)
+    deck = DeckFile(
+        HEADER
+        + f"WELSPECS\n 'W' 'G' {head_i} {head_j} 1* 'OIL' /\n/\n"
+        + f"COMPDAT\n 'W' {i} {j} {k1} {k1 if k2 is None else k2} 'OPEN' 1* 1* 0.5 /\n/\n",
+        encoding="utf-8",
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        wells = load_wells_from_records(grid, deck.get(k.WELSPECS), deck.get(k.COMPDAT))
+    (name,) = [well for well in wells]
+    well = wells[name] if isinstance(name, str) else name
+    return grid, well
+
+
+def shut_record(status: str, control_mode=None):
+    return {"well": "W1", "status": status, "control_mode": control_mode, "schedule_time": 0.0}
+
+
+FIELD = UnitSystem.FIELD
+
+METRIC = UnitSystem.METRIC
+
+DECK = (
+    "FIELD\nSPECGRID\n 3 3 2 1 F /\nDX\n 18*100 /\nDY\n 18*100 /\nDZ\n 18*20 /\n"
+    "TOPS\n 9*8000 /\nPERMX\n 18*100 /\nPERMY\n 18*100 /\nPERMZ\n 18*10 /\nPORO\n 18*0.2 /\n"
+)
+
+
+def grid() -> Grid:
+    return Grid.from_deck(DeckFile(DECK))
+
+
+def terms(perforation: Perforation, **kwargs):
+    return resolve_connection_terms(
+        perforation=perforation,
+        grid=grid(),
+        cell_index=4,
+        partial_penetration_fraction=1.0,
+        wellbore_radius=0.25,
+        kx=100.0,
+        ky=100.0,
+        kz=10.0,
+        **kwargs,
+    )
+
+
+def vertical(**fields) -> Perforation:
+    return Perforation(
+        top_depth=8000.0, bottom_depth=8020.0, wellbore_radius=0.25, skin=0.5, **fields
+    )
+
+
+class TestAlqAndLiftKeywords:
+    """`WCONPROD` and `WLIFT` carry the artificial lift quantity."""
+
+    def test_wconprod_reads_alq_and_wlift_reads_every_item(self, tmp_path):
+        deck = deck_from(tmp_path, WCONPROD_AND_WLIFT)
+        record = deck.get("WCONPROD")[0]
+        assert record["alq"] == pytest.approx(250.0) and record["vfp_table"] == 3
+        lift = deck.get("WLIFT")[0]
+        assert (lift["well"], lift["trigger_limit"], lift["trigger_phase"]) == ("P1", 100.0, "OIL")
+        assert (lift["new_vfp_table"], lift["new_alq"], lift["alq_shift"]) == (2, 400.0, 1e20)
+
+    def test_producer_control_carries_the_vfp_table_and_alq(self, tmp_path):
+        record = deck_from(tmp_path, WCONPROD_AND_WLIFT).get("WCONPROD")[0]
+        control = load_producer_control_from_record(record, UnitSystem.FIELD)
+        assert control.vfp_table == 3 and control.artificial_lift_quantity == pytest.approx(250.0)
+
+    def test_producer_control_defaults_to_no_table_and_no_lift(self, tmp_path):
+        deck = deck_from(tmp_path, "WCONPROD\n 'P1' OPEN LRAT 1* 1* 1* 500 1* 80 /\n/\n")
+        control = load_producer_control_from_record(deck.get("WCONPROD")[0], UnitSystem.FIELD)
+        assert control.vfp_table is None and control.artificial_lift_quantity == pytest.approx(0.0)
+
+    def test_negative_alq_is_rejected(self, tmp_path):
+        record = dict(deck_from(tmp_path, WCONPROD_AND_WLIFT).get("WCONPROD")[0])
+        record["alq"] = -1.0
+        with pytest.raises(ValidationError):
+            load_producer_control_from_record(record, UnitSystem.FIELD)
+
+
+class TestTubingPerformanceKeyword:
+    """The tubing performance deck keyword."""
+
+    def test_tubing_performance_single_item_applies_to_every_well(self):
+        from bores.wells.hydraulics import homogeneous_wellbore
+
+        model = homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=UnitSystem.FIELD)
+        system = build_well_system(tubing_performance=model)
+        assert all(system.get_tubing_performance(name) is model for name in ("P1", "P2", "P3"))
+        assert build_well_system().get_tubing_performance("P1") is None
+
+    def test_tubing_performance_mapping_uses_the_wildcard_as_the_fallback(self, tmp_path):
+        from bores.wells.hydraulics import homogeneous_wellbore
+
+        model = homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=UnitSystem.FIELD)
+        tables = VFPTables.from_deck(producer_table(tmp_path))
+        system = build_well_system(tubing_performance={"*": model, "P1": tables, "P2": None})
+        assert system.get_tubing_performance("P1") is tables
+        assert system.get_tubing_performance("P2") is None  # explicitly none, despite "*"
+        assert system.get_tubing_performance("P3") is model
+        assert (
+            build_well_system(tubing_performance={"P1": model}).get_tubing_performance("P3")
+            is None
+        )
+
+    def test_tubing_performance_rejects_wells_that_do_not_exist(self):
+        from bores.wells.hydraulics import homogeneous_wellbore
+
+        model = homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=UnitSystem.FIELD)
+        with pytest.raises(ValidationError, match="not in this system"):
+            build_well_system(tubing_performance={"NOPE": model})
+
+    def test_tubing_performance_converts_with_the_system(self, tmp_path):
+        tables = VFPTables.from_deck(producer_table(tmp_path))
+        single = build_well_system(tubing_performance=tables).convert(UnitSystem.METRIC)
+        assert single.tubing_performance.unit_system == UnitSystem.METRIC
+        mapped = build_well_system(tubing_performance={"P1": tables, "P2": None}).convert(
+            UnitSystem.METRIC
+        )
+        assert mapped.tubing_performance["P1"].unit_system == UnitSystem.METRIC
+        assert mapped.tubing_performance["P2"] is None
+
+
+class TestConnectionTargetsAndWelopen:
+    """Connection targets and `WELOPEN`."""
+
+    @pytest.mark.parametrize(
+        "target",
+        [
+            {"i": 9, "j": 9, "k1": 1, "k2": 1},
+            {"i": 3, "j": 4, "k1": 3, "k2": 1},
+            {"i": 3, "j": 4, "k1": 0, "k2": 2},
+        ],
+    )
+    def test_connection_target_that_selects_nothing_or_is_malformed_is_an_error(self, target):
+        with pytest.raises(ValidationError):
+            connection_target(**target)
+
+    def test_welopen_with_defaulted_layers_or_no_match_in_the_deck_loader(self):
+        from bores.datastructures import GridDimensions
+        from bores.wells.schedule import match_connection_target
+
+        # specs span layers, the same matcher the runtime actions use
+        spec = {"connection_i": 3, "connection_j": 4, "connection_k1": 1, "connection_k2": 3}
+        assert match_connection_target(i=3, j=4, k1=0, k2=0, **spec)
+        assert match_connection_target(i=0, j=0, k1=2, k2=2, **spec)
+        assert not match_connection_target(i=3, j=5, k1=0, k2=0, **spec)
+        assert not match_connection_target(i=3, j=4, k1=4, k2=5, **spec)
+        with pytest.raises(ValidationError):
+            match_connection_target(i=3, j=4, k1=2, k2=0, **spec)
+        assert GridDimensions(nx=1, ny=1, nz=1)
+
+    def test_deck_welopen_shuts_only_the_connections_it_targets(self):
+        from bores.wells.base import CompletionStatus
+
+        well = welopen_well([{"status": "SHUT", "i": 2, "j": 2, "k1": 2, "k2": 3}])
+        assert [perforation.status for perforation in well.perforations] == [
+            CompletionStatus.OPEN,
+            CompletionStatus.SHUT,
+            CompletionStatus.SHUT,
+        ]
+        every_layer = welopen_well([{"status": "SHUT", "i": 2, "j": 2, "k1": 0, "k2": 0}])
+        assert all(
+            perforation.status == CompletionStatus.SHUT for perforation in every_layer.perforations
+        )
+        # Naming no connection sets the well's own flag, and leaves its connections as they were
+        whole_well = welopen_well([{"status": "SHUT"}])
+        assert whole_well.open_status == CompletionStatus.SHUT
+        assert all(
+            perforation.status == CompletionStatus.OPEN for perforation in whole_well.perforations
+        )
+
+    def test_deck_welopen_that_matches_no_connection_is_an_error(self):
+        with pytest.raises(ValidationError, match="matches no connection"):
+            welopen_well([{"status": "SHUT", "i": 1, "j": 1, "k1": 1, "k2": 1}])
+
+    def test_deck_welopen_no_match_error_names_the_layers_of_the_welopen_record(self):
+        # The layers named are the `WELOPEN`'s own, not those of the last `COMPDAT` of the well
+        with pytest.raises(ValidationError, match=r"i=1, j=1, k1=1, k2=1 "):
+            welopen_well([{"status": "SHUT", "i": 1, "j": 1, "k1": 1, "k2": 1}])
+
+
+class TestConnectionFactorMultipliers:
+    """`WPIMULT` and connection factor multipliers."""
+
+    def test_a_connection_factor_multiplier_also_scales_a_connection_factor_override(self):
+        from bores.grids.factories.cartesian import make_cartesian_grid
+        from bores.types import Orientation
+        from bores.wells.compile import compile_well_system
+        from bores.wells.factories import make_producer, make_well_controls, make_wells
+
+        grid = make_cartesian_grid(nx=1, ny=1, nz=1, dx=50.0, dy=50.0, dz=50.0)
+        well, control = make_producer(
+            "P1",
+            surface_location=(25.0, 25.0),
+            perforation_depths=(0.0, 50.0),
+            target_bhp=1000.0,
+            connection_factor_override=10.0,
+            connection_factor_multiplier=0.5,
+        )
+        compiled = compile_well_system(
+            make_wells(well),
+            make_well_controls(P1=control),
+            grid,
+            permeabilities={orientation: np.full(1, 100.0) for orientation in Orientation},
+        )
+        assert compiled.perforations.well_indices[0] == pytest.approx(5.0)
+
+    def test_deck_wpimult_accumulates_and_only_applies_up_to_the_load_time(self):
+        records = [
+            {"well": "P1", "multiplier": 0.5, "schedule_time": 0.0},
+            {
+                "well": "P1",
+                "multiplier": 0.5,
+                "i": 2,
+                "j": 2,
+                "k1": 2,
+                "k2": 2,
+                "schedule_time": 5.0,
+            },
+            {"well": "P1", "multiplier": 3.0, "schedule_time": 10.0},
+        ]
+        assert wpimult_perforations(records, current_time=7.0) == pytest.approx([0.5, 0.25, 0.5])
+        assert wpimult_perforations(records, current_time=10.0) == pytest.approx([1.5, 0.75, 1.5])
+        assert wpimult_perforations(records, current_time=-1.0) == [None, None, None]
+
+    def test_deck_wpimult_that_matches_no_connection_is_an_error(self):
+        records = [
+            {
+                "well": "P1",
+                "multiplier": 2.0,
+                "i": 1,
+                "j": 1,
+                "k1": 1,
+                "k2": 1,
+                "schedule_time": 0.0,
+            }
+        ]
+        with pytest.raises(ValidationError, match="matches no connection"):
+            wpimult_perforations(records, current_time=1.0)
+
+    def test_deck_wpimult_no_match_error_names_the_layers_of_the_wpimult_record(self):
+        records = [
+            {
+                "well": "P1",
+                "multiplier": 2.0,
+                "i": 1,
+                "j": 1,
+                "k1": 1,
+                "k2": 1,
+                "schedule_time": 0.0,
+            }
+        ]
+        with pytest.raises(ValidationError, match=r"i=1, j=1, k1=1, k2=1 "):
+            wpimult_perforations(records, current_time=1.0)
+
+    @pytest.mark.parametrize("solver_name", FIXED_POINT_DRIVERS)
+    @pytest.mark.parametrize("unit_system", list(UnitSystem))
+    @pytest.mark.parametrize("d_factor", [float("nan"), 0.002])
+    def test_each_compiled_solver_matches_the_same_code_run_as_python(
+        self, solver_name, unit_system, d_factor
+    ):
+        from bores.wells.resolution import fixed_point
+
+        driver = {
+            "uniform": fixed_point.solve_uniform,
+            "hydrostatic": fixed_point.solve_hydrostatic,
+            "homogeneous": fixed_point.solve_homogeneous,
+            "beggs_and_brill": fixed_point.solve_beggs_and_brill,
+            "hagedorn_brown": fixed_point.solve_hagedorn_brown,
+            "gray": fixed_point.solve_gray,
+            "woldesemayat_ghajar": fixed_point.solve_woldesemayat_ghajar,
+        }[solver_name]
+        case, workspace = build_case_workspace(unit_system=unit_system, d_factor=d_factor)
+        compiled_workspace, python_workspace = copy_workspace(workspace), copy_workspace(workspace)
+        compiled = driver(*solver_arguments(solver_name, case, compiled_workspace, unit_system))
+        interpreted = driver.py_func(
+            *solver_arguments(solver_name, case, python_workspace, unit_system)
+        )
+        assert compiled.converged and interpreted.converged
+        assert tuple(compiled) == pytest.approx(tuple(interpreted), rel=1e-9)
+        for name in (
+            "connection_pressures",
+            "connection_oil_rates",
+            "connection_water_rates",
+            "connection_gas_rates",
+            "well_indices",
+        ):
+            assert getattr(compiled_workspace, name) == pytest.approx(
+                getattr(python_workspace, name), rel=1e-9
+            )
+        assert compiled.oil_rate > 0.0
+
+
+class TestReenteredConnections:
+    """Connections re-entered through `COMPDAT`."""
+
+    def test_a_reentered_connection_is_one_connection_at_a_time(self):
+        from bores.wells.base import WellStatus
+
+        early = load_reentered_well(current_time=0.0)
+        assert [(p.schedule_status, p.skin) for p in early.perforations] == [
+            (WellStatus.ACTIVE, 0.0),
+            (WellStatus.PENDING, 5.0),
+        ]
+        for time in (10.0, 15.0):
+            later = load_reentered_well(current_time=time)
+            assert [(p.schedule_status, p.skin) for p in later.perforations] == [
+                (WellStatus.ACTIVE, 5.0)
+            ]
+
+    def test_wpimult_applies_to_the_connection_version_in_effect_and_resets_on_reentry(self):
+        wpimult = [
+            {"well": "P1", "multiplier": 0.5, "schedule_time": 5.0},
+            {"well": "P1", "multiplier": 0.8, "schedule_time": 12.0},
+        ]
+        before = load_reentered_well(current_time=7.0, wpimult=wpimult)
+        assert [p.connection_factor_multiplier for p in before.perforations] == [0.5, None]
+        during = load_reentered_well(current_time=11.0, wpimult=wpimult)
+        assert [p.connection_factor_multiplier for p in during.perforations] == [None]
+        after = load_reentered_well(current_time=20.0, wpimult=wpimult)
+        assert [p.connection_factor_multiplier for p in after.perforations] == [pytest.approx(0.8)]
+
+    def test_wpimult_before_a_connection_starts_is_an_error(self):
+        from bores.errors import ValidationError
+
+        compdat = [{**reentry_records()[0], "schedule_time": 20.0}]
+        wpimult = [{"well": "P1", "multiplier": 0.5, "schedule_time": 5.0}]
+        with pytest.raises(ValidationError, match="in effect"):
+            load_reentered_well(current_time=6.0, compdat=compdat, wpimult=wpimult)
+
+    def test_overlapping_but_different_layer_ranges_cannot_be_reentered(self):
+        from bores.errors import NotSupportedError
+
+        base = reentry_records()[0]
+        compdat = [
+            {**base, "k1": 1, "k2": 3, "schedule_time": 0.0},
+            {**base, "k1": 2, "k2": 2, "schedule_time": 10.0},
+        ]
+        with pytest.raises(NotSupportedError, match="overlap"):
+            load_reentered_well(current_time=0.0, compdat=compdat)
+
+    def test_activating_a_reentered_connection_swaps_versions_in_order(self):
+        from bores.schedule.base import ScheduleContext
+        from bores.wells.schedule import ActivateCompletions
+
+        model = reentered_compiled_system()
+        statuses = model.wells.perforations.schedule_statuses
+        assert statuses.tolist() == [1, 1, 1, 0, 0, 0, 0, 0, 0]
+        swap = ActivateCompletions(well_names=("P1",), i=1, j=1, k1=1, k2=3)
+        swap(model, ScheduleContext(time=10.0))
+        assert statuses.tolist() == [0, 0, 0, 1, 1, 1, 0, 0, 0]
+        swap(model, ScheduleContext(time=20.0))
+        assert statuses.tolist() == [0, 0, 0, 0, 0, 0, 1, 1, 1]
+        swap(model, ScheduleContext(time=30.0))
+        assert statuses.tolist() == [0, 0, 0, 0, 0, 0, 1, 1, 1]
+
+    def test_connection_multipliers_and_targeted_status_changes_skip_connections_not_in_effect(
+        self,
+    ):
+        from bores.schedule.base import ScheduleContext
+        from bores.wells.schedule import (
+            ActivateCompletions,
+            MultiplyConnectionFactors,
+            ShutInWells,
+        )
+
+        model = reentered_compiled_system()
+        perforations = model.wells.perforations
+        base_index = perforations.well_indices.copy()
+        MultiplyConnectionFactors(well_names=("P1",), multiplier=0.5)(
+            model, ScheduleContext(time=5.0)
+        )
+        assert perforations.well_indices[:3].tolist() == pytest.approx(
+            (base_index[:3] * 0.5).tolist()
+        )
+        assert perforations.well_indices[3:].tolist() == pytest.approx(base_index[3:].tolist())
+
+        ShutInWells(well_names=("P1",), i=1, j=1, k1=1, k2=3)(model, ScheduleContext(time=6.0))
+        assert perforations.completion_statuses.tolist() == [0, 0, 0, 1, 1, 1, 1, 1, 1]
+
+        ShutInWells(well_names=("P1",))(model, ScheduleContext(time=7.0))
+        assert model.wells.open_statuses.tolist() == [0]
+        assert perforations.completion_statuses.tolist() == [0, 0, 0, 1, 1, 1, 1, 1, 1]
+
+        ActivateCompletions(well_names=("P1",), i=1, j=1, k1=1, k2=3)(
+            model, ScheduleContext(time=10.0)
+        )
+        assert perforations.well_indices[3:6].tolist() == pytest.approx(base_index[3:6].tolist())
+
+
+class TestVfpPreflight:
+    """VFP tables exist for every well that uses them."""
+
+    def test_vfp_preflight_accepts_tables_that_exist(self, tmp_path):
+        from bores.schedule import RunSequence, at, schedule
+        from bores.wells.schedule import SetWellLift, check_vfp_references
+
+        tables = VFPTables.from_deck(producer_table(tmp_path))
+        plan = schedule(
+            at(time=10.0, action=RunSequence(actions=(SetWellLift(well_name="P1", vfp_table=3),)))
+        )
+        check_vfp_references(well_system=vfp_system(tables), schedule=plan)
+        check_vfp_references(well_system=vfp_system(tables))
+
+    def test_vfp_preflight_reports_every_missing_table_and_where_it_came_from(self, tmp_path):
+        from bores.errors import ValidationError
+        from bores.schedule import RunSequence, at, schedule
+        from bores.wells.schedule import SetWellLift, check_vfp_references
+
+        tables = VFPTables.from_deck(producer_table(tmp_path))
+        plan = schedule(
+            at(
+                time=10.0,
+                action=RunSequence(actions=(SetWellLift(well_name="P1", vfp_table=9),)),
+                name="swap",
+            )
+        )
+        system = vfp_system(tables, injector_table_number=3)
+        with pytest.raises(ValidationError) as caught:
+            check_vfp_references(well_system=system, schedule=plan)
+        message = str(caught.value)
+        assert "well 'P1' (producer) uses VFP table 9 from schedule item 'swap'" in message
+        assert "well 'I1' (injector) uses VFP table 3 from its initial control" in message
+
+    def test_vfp_preflight_skips_wells_that_do_not_use_vfp_tables(self):
+        from bores.wells.schedule import check_vfp_references
+
+        check_vfp_references(well_system=vfp_system(None, producer_table_number=7))
+
+
+class TestCompdatOutsideGrid:
+    """`COMPDAT` records outside the grid."""
+
+    def test_the_last_cell_of_the_grid_is_accepted(self):
+        grid, well = load(i=10, j=10, k1=3, head_i=10, head_j=10)
+        assert grid.ijk_index(well.perforations[0].cell_index) == (9, 9, 2)
+        assert tuple(well.surface_location) == pytest.approx((950.0, 950.0))
+
+    @pytest.mark.parametrize(
+        "location",
+        [
+            {"i": 11},
+            {"j": 11},
+            {"k1": 4},
+            {"i": 0},
+            {"k1": 3, "k2": 2},
+        ],
+    )
+    def test_a_connection_outside_the_grid_is_rejected(self, location):
+        with pytest.raises(ValidationError, match="`COMPDAT` connection.*10 x 10 x 3 grid"):
+            load(**location)
+
+    def test_a_well_head_outside_the_grid_is_rejected(self):
+        with pytest.raises(ValidationError, match="`WELSPECS` head.*10 x 10 grid"):
+            load(head_i=11)
+
+
+class TestDeckControls:
+    """Control keywords read from a deck."""
+
+    @pytest.mark.parametrize("unit_system", [UnitSystem.METRIC, UnitSystem.FIELD])
+    def test_empty_well_controls_take_the_deck_unit_system(self, unit_system):
+        controls = load_controls_from_records([], [], unit_system=unit_system)
+        assert controls.unit_system is unit_system
+
+    @pytest.mark.parametrize("unit_system", [UnitSystem.METRIC, UnitSystem.FIELD])
+    def test_empty_group_controls_take_the_deck_unit_system(self, unit_system):
+        controls = load_group_controls_from_records([], [], unit_system=unit_system)
+        assert controls.unit_system is unit_system
+
+    @pytest.mark.parametrize("status", ["SHUT", "STOP", "shut"])
+    def test_shut_or_stopped_record_without_a_control_mode_only_changes_status(self, status):
+        assert is_status_only_producer_record(shut_record(status))
+
+    @pytest.mark.parametrize(
+        "record",
+        [shut_record("OPEN"), shut_record("SHUT", control_mode="ORAT"), {"well": "W1"}],
+    )
+    def test_other_records_are_not_status_only(self, record):
+        assert not is_status_only_producer_record(record)
+
+    def test_status_only_record_leaves_no_control_in_the_replayed_controls(self):
+        controls = load_controls_from_records(
+            [shut_record("SHUT")], [], unit_system=UnitSystem.METRIC
+        )
+        assert "W1" not in controls
+        assert controls.unit_system is UnitSystem.METRIC
+
+    def test_open_producer_without_a_control_mode_raises_a_clear_error(self):
+        with pytest.raises(ValidationError, match="no control mode"):
+            load_producer_control_from_record(shut_record("OPEN"), unit_system=UnitSystem.METRIC)
+
+
+class TestDeckGasUnitConversion:
+    """Gas rates read from a deck are converted."""
+
+    class TestGroupTargets:
+        def test_a_group_gas_production_target_is_converted(self):
+            record = {"control_mode": "GRAT", "gas_rate": 5000.0}
+            assert load_group_control_from_record(
+                record, is_injection=False, unit_system=FIELD
+            ).target_rate == pytest.approx(5.0e6)
+            assert load_group_control_from_record(
+                record, is_injection=False, unit_system=METRIC
+            ).target_rate == pytest.approx(5000.0)
+
+        def test_other_group_production_targets_are_not_converted(self):
+            record = {"control_mode": "ORAT", "oil_rate": 5000.0}
+            control = load_group_control_from_record(record, is_injection=False, unit_system=FIELD)
+            assert control.target_rate == pytest.approx(5000.0)
+
+        @pytest.mark.parametrize(
+            ("injector_type", "expected"), [("GAS", 5.0e6), ("WATER", 5000.0)]
+        )
+        def test_only_a_gas_injection_target_is_converted(self, injector_type, expected):
+            record = {"control_mode": "RATE", "rate": 5000.0, "injector_type": injector_type}
+            control = load_group_control_from_record(record, is_injection=True, unit_system=FIELD)
+            assert control.target_rate == pytest.approx(expected)
+
+    class TestGroupEconomicLimits:
+        def test_a_minimum_gas_rate_is_converted(self):
+            record = {"min_gas_rate": 2000.0, "min_oil_rate": 100.0}
+            limits = {
+                limit.quantity: limit.min_value
+                for limit in load_group_economic_limits_from_record(record, FIELD)
+            }
+            assert limits[EconomicQuantity.GAS_RATE] == pytest.approx(2.0e6)
+            assert limits[EconomicQuantity.OIL_RATE] == pytest.approx(100.0)
+
+        def test_a_minimum_gas_rate_is_unchanged_in_metric(self):
+            limits = load_group_economic_limits_from_record({"min_gas_rate": 2000.0}, METRIC)
+            assert limits[0].min_value == pytest.approx(2000.0)
+
+    class TestWeltarg:
+        def producer(self, mode=ProducerControlMode.OIL_RATE):
+            return ProducerControl(mode=mode, target_rate=1.0, unit_system=FIELD)
+
+        def injector(self, phase):
+            return InjectorControl(
+                injected_phase=phase,
+                mode=InjectorControlMode.RATE,
+                target_rate=1.0,
+                unit_system=FIELD,
+            )
+
+        def test_a_gas_rate_target_is_converted(self):
+            control = apply_weltarg(
+                self.producer(), {"control_mode": "GRAT", "value": 3000.0}, FIELD
+            )
+            assert control.target_rate == pytest.approx(3.0e6)
+
+        def test_an_oil_rate_target_is_not_converted(self):
+            control = apply_weltarg(
+                self.producer(), {"control_mode": "ORAT", "value": 3000.0}, FIELD
+            )
+            assert control.target_rate == pytest.approx(3000.0)
+
+        def test_a_gas_injector_rate_is_converted_and_a_water_injector_rate_is_not(self):
+            record = {"control_mode": "RATE", "value": 3000.0}
+            gas = apply_weltarg(self.injector(FluidPhase.GAS), record, FIELD)
+            water = apply_weltarg(self.injector(FluidPhase.WATER), record, FIELD)
+            assert gas.target_rate == pytest.approx(3.0e6)
+            assert water.target_rate == pytest.approx(3000.0)
+
+        def test_a_pressure_target_is_not_converted(self):
+            control = apply_weltarg(
+                self.producer(), {"control_mode": "BHP", "value": 1500.0}, FIELD
+            )
+            assert control.target_bhp == pytest.approx(1500.0)
+
+
+class TestConnectionOverrides:
+    """Connection overrides from `COMPDAT`."""
+
+    class TestPeacemanBranch:
+        def test_with_no_override_nothing_changes(self):
+            baseline, _ = terms(vertical())
+            assert baseline > 0
+
+        def test_kh_replaces_permeability_times_thickness_and_is_not_scaled_again(self):
+            _, conductivity = terms(vertical(permeability_thickness=3000.0), net_to_gross=0.5)
+            assert conductivity == pytest.approx(3000.0)  # no NTG, no partial penetration
+
+            baseline, baseline_conductivity = terms(vertical(), net_to_gross=0.5)
+            overridden, _ = terms(vertical(permeability_thickness=3000.0), net_to_gross=0.5)
+            assert overridden / baseline == pytest.approx(3000.0 / baseline_conductivity)
+
+        def test_the_equivalent_radius_replaces_the_one_worked_out(self):
+            expected = compute_peaceman_well_index(
+                permeability=100.0,
+                interval_thickness=20.0,
+                wellbore_radius=0.25,
+                effective_drainage_radius=15.0,
+                skin_factor=0.5,
+                net_to_gross=1.0,
+                regime_constant=-3 / 4,
+            )
+            index, _ = terms(vertical(pressure_equivalent_radius=15.0))
+            assert index == pytest.approx(expected)
+
+        def test_a_larger_equivalent_radius_gives_a_smaller_index(self):
+            small, _ = terms(vertical(pressure_equivalent_radius=5.0))
+            large, _ = terms(vertical(pressure_equivalent_radius=50.0))
+            assert large < small
+
+        def test_both_together(self):
+            expected = compute_peaceman_well_index(
+                permeability=2000.0,
+                interval_thickness=1.0,
+                wellbore_radius=0.25,
+                effective_drainage_radius=15.0,
+                skin_factor=0.5,
+                net_to_gross=1.0,
+                regime_constant=-3 / 4,
+            )
+            index, conductivity = terms(
+                vertical(permeability_thickness=2000.0, pressure_equivalent_radius=15.0)
+            )
+            assert index == pytest.approx(expected) and conductivity == pytest.approx(2000.0)
+
+        def test_an_explicit_connection_factor_still_wins_over_both(self):
+            index, conductivity = terms(
+                vertical(
+                    connection_factor_override=7.0,
+                    permeability_thickness=2000.0,
+                    pressure_equivalent_radius=15.0,
+                )
+            )
+            assert index == 7.0 and conductivity is None
+
+        def test_the_wpimult_multiplier_still_scales_an_overridden_index(self):
+            plain, _ = terms(vertical(permeability_thickness=2000.0))
+            scaled, _ = terms(
+                vertical(permeability_thickness=2000.0, connection_factor_multiplier=3.0)
+            )
+            assert scaled == pytest.approx(3.0 * plain)
+
+    class TestEquivalentRadiusBranch:
+        BASE = dict(
+            permeability=100.0,
+            cell_volume=200000.0,
+            completion_length=20.0,
+            wellbore_radius=0.25,
+            skin=0.5,
+        )
+
+        def test_zero_means_work_it_out(self):
+            default = compute_equivalent_radius_well_index(**self.BASE)
+            explicit_zero = compute_equivalent_radius_well_index(
+                **self.BASE, equivalent_radius=0.0, permeability_thickness=0.0
+            )
+            assert default == explicit_zero
+
+        def test_the_overrides_follow_the_formula(self):
+            index = compute_equivalent_radius_well_index(
+                **self.BASE, equivalent_radius=12.0, permeability_thickness=1500.0
+            )
+            assert index == pytest.approx(1500.0 / (np.log(12.0 / 0.25) + 0.5))
+
+    class TestValidationAndUnits:
+        def test_non_positive_values_are_rejected(self):
+            with pytest.raises(ValidationError, match="permeability_thickness"):
+                vertical(permeability_thickness=0.0)
+            with pytest.raises(ValidationError, match="pressure_equivalent_radius"):
+                vertical(pressure_equivalent_radius=-1.0)
+
+        def test_conversion_scales_kh_by_permeability_times_length_and_the_radius_by_length(self):
+            factors = get_conversion_factors(UnitSystem.FIELD, UnitSystem.METRIC)
+            length = factors["length"]
+            connection = factors["permeability"] * length
+            converted = convert_perforation(
+                vertical(permeability_thickness=2000.0, pressure_equivalent_radius=10.0),
+                length_factor=length,
+                connection_factor=connection,
+            )
+            assert converted.permeability_thickness == pytest.approx(2000.0 * connection)
+            assert converted.pressure_equivalent_radius == pytest.approx(10.0 * length)
+
+        def test_a_deck_value_of_nothing_zero_or_negative_means_work_it_out(self):
+            assert positive_or_none(None) is None and positive_or_none(0.0) is None
+            assert positive_or_none(-1.0) is None and positive_or_none(2.5) == 2.5
+
+    class TestFromTheDeck:
+        WELLS = (
+            "WELSPECS\n 'P' 'G' 1 1 1* OIL 120 /\n 'Q' 'G' 2 2 1* OIL /\n/\n"
+            "COMPDAT\n 'P' 1 1 1 1 OPEN 1* 1* 0.5 250 2.5 1* Z 0.9 /\n 'Q' 2 2 1 1 OPEN 1* 1* 0.5 /\n/\n"
+        )
+
+        def test_compdat_and_welspecs_values_reach_the_well(self):
+            deck = DeckFile(DECK + self.WELLS)
+            wells = load_wells(deck, Grid.from_deck(deck))
+            override, plain = wells["P"], wells["Q"]
+            assert override.drainage_radius == 120.0
+            assert override.perforations[0].permeability_thickness == 250.0
+            assert override.perforations[0].pressure_equivalent_radius == 0.9
+            assert plain.drainage_radius is None
+            assert plain.perforations[0].permeability_thickness is None
+            assert plain.perforations[0].pressure_equivalent_radius is None
+
+        def test_a_well_converts_its_drainage_radius(self):
+            deck = DeckFile(DECK + self.WELLS)
+            well = load_wells(deck, Grid.from_deck(deck))["P"]
+            length = get_conversion_factors(UnitSystem.FIELD, UnitSystem.METRIC)["length"]
+            assert well.convert(UnitSystem.METRIC).drainage_radius == pytest.approx(120.0 * length)
+
+        def test_a_non_positive_drainage_radius_on_a_well_is_rejected(self):
+            from bores.wells.factories import make_producer
+
+            with pytest.raises(ValidationError, match="drainage_radius"):
+                make_producer(
+                    name="P",
+                    perforation_depths=(8000.0, 8020.0),
+                    surface_location=(0.0, 0.0),
+                    target_bhp=1000.0,
+                    drainage_radius=-5.0,
+                )

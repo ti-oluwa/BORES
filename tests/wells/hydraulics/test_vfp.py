@@ -1,0 +1,479 @@
+"""Tests for `bores.wells.hydraulics.vfp`: VFP tables, lookups and sampling."""
+
+import numpy as np
+import pytest
+
+from bores.deck import DeckFile
+from bores.errors import ValidationError
+from bores.types import UnitSystem
+from bores.units import get_conversion_factors
+from bores.wells.base import WellType
+from bores.wells.hydraulics.vfp import (
+    VFPData,
+    VFPFlowType,
+    VFPGasFractionType,
+    VFPTable,
+    VFPTables,
+    VFPWaterFractionType,
+    load_vfp_data,
+    load_vfp_table,
+    load_vfp_tables,
+)
+
+VFPPROD_BODY = """VFPPROD
+ 3 2000 LIQ {wfr} {gfr} THP GRAT {units} BHP /
+ 100 500 /
+ 20 40 /
+ 0 1 /
+ {gor0} {gor1} /
+ 0 1000 /
+""" + "".join(
+    f" {t} {w} {g} {a}  {10 * t + w + g + a} {100 + 10 * t + w + g + a} /\n"
+    for t in (1, 2)
+    for w in (1, 2)
+    for g in (1, 2)
+    for a in (1, 2)
+)
+
+
+def deck_from(tmp_path, text, unit="FIELD"):
+    path = tmp_path / "case.DATA"
+    path.write_text(f"RUNSPEC\n{unit}\nSCHEDULE\n{text}")
+    return DeckFile.from_path(path) if hasattr(DeckFile, "from_path") else DeckFile(path)
+
+
+def producer_table(tmp_path, *, wfr="WCT", gfr="GOR", units="FIELD", unit="FIELD", flo="LIQ"):
+    body = VFPPROD_BODY.format(wfr=wfr, gfr=gfr, units=units, gor0=0.1, gor1=0.5).replace(
+        "LIQ", flo, 1
+    )
+    return deck_from(tmp_path, body, unit=unit)
+
+
+def lookup_table(*, flow_type, water_type, gas_type):
+    return VFPTable(
+        VFPData(
+            table_number=1,
+            well_type=WellType.PRODUCER,
+            datum_depth=2000.0,
+            flow_type=flow_type,
+            water_fraction_type=water_type,
+            gas_fraction_type=gas_type,
+            flow_rates=np.array([1.0, 10.0]),
+            thps=np.array([10.0, 20.0]),
+            water_fractions=np.array([0.0, 2.0]),
+            gas_fractions=np.array([0.0, 7.0]),
+            bhps=np.zeros((2, 2, 2, 2, 1)),
+        )
+    )
+
+
+ALL_TYPE_COMBINATIONS = [
+    (flow, water, gas)
+    for flow in (VFPFlowType.OIL, VFPFlowType.LIQUID, VFPFlowType.GAS)
+    for water in VFPWaterFractionType
+    for gas in VFPGasFractionType
+]
+
+
+def sampled_table(**kwargs):
+    from bores.wells.hydraulics.base import SurfaceSample
+    from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
+    from bores.wells.hydraulics.vfp import as_vfp_table
+
+    return as_vfp_table(
+        homogeneous_wellbore(tubing_inner_diameter=0.25),
+        table_number=1,
+        reference_depth=5000.0,
+        thps=np.array([100.0, 300.0]),
+        surface_sample=SurfaceSample(density=50.0, viscosity=1.0),
+        min_bhp=0.0,
+        max_bhp=20000.0,
+        **kwargs,
+    )
+
+
+class TestVfpTableParsing:
+    """`VFPPROD` and `VFPINJ` tables and their unit conversion."""
+
+    def test_vfpprod_and_vfpinj_tables_parse_with_the_right_layout(self, tmp_path):
+        deck = deck_from(
+            tmp_path,
+            VFPPROD_BODY.format(wfr="WCT", gfr="GOR", units="FIELD", gor0=0.1, gor1=0.5)
+            + "VFPINJ\n 5 2000 WAT THP FIELD BHP /\n 100 200 300 /\n 20 40 /\n 1  50 60 70 /\n 2  80 90 100 /\n",
+        )
+        producer = deck.get("VFPPROD")[0]
+        assert producer["bhps"].shape == (2, 2, 2, 2, 2)
+        assert (
+            producer["bhps"][0, 1, 0, 1, 1] == 10 * 2 + 1 + 2 + 2
+        )  # row `2 1 2 2` -> first flow value
+        injector = deck.get("VFPINJ")[0]
+        assert injector["bhps"].shape == (3, 2) and injector["bhps"][2, 1] == pytest.approx(100.0)
+
+    def test_vfp_table_with_missing_rows_is_rejected(self, tmp_path):
+        text = VFPPROD_BODY.format(wfr="WCT", gfr="GOR", units="FIELD", gor0=0.1, gor1=0.5)
+        truncated = "\n".join(text.splitlines()[:-1]) + "\n"
+        with pytest.raises(Exception, match="cover every combination"):
+            deck_from(tmp_path, truncated).get("VFPPROD")
+
+    def test_field_vfp_table_rescales_gas_oil_ratio_and_queries_exactly(self, tmp_path):
+        deck = producer_table(tmp_path)
+        data = load_vfp_data(deck, table_number=3)
+        assert data.unit_system == UnitSystem.FIELD
+        assert np.allclose(data.gas_fractions, [100.0, 500.0])  # Mscf/STB -> scf/STB
+        table = VFPTable.from_deck(deck, table_number=3)
+        bhp = table.query(
+            flow_rate=500.0,
+            thp=40.0,
+            water_fraction=1.0,
+            gas_fraction=500.0,
+            artificial_lift_quantity=1000.0,
+        )
+        assert float(bhp) == pytest.approx(100 + 10 * 2 + 2 + 2 + 2)
+
+    def test_water_oil_ratio_axis_is_kept_as_a_water_oil_ratio(self, tmp_path):
+        data = load_vfp_data(producer_table(tmp_path, wfr="WOR"), table_number=3)
+        assert data.water_fraction_type == VFPWaterFractionType.WATER_OIL_RATIO
+        assert np.allclose(data.water_fractions, [0.0, 1.0])
+
+    def test_metric_tables_keep_their_gas_oil_ratio(self, tmp_path):
+        deck = producer_table(tmp_path, units="METRIC", unit="METRIC")
+        assert np.allclose(load_vfp_data(deck, table_number=3).gas_fractions, [0.1, 0.5])
+
+    @pytest.mark.parametrize("flow", ["WG", "TM"])
+    def test_flow_definitions_with_no_single_rate_are_rejected_clearly(self, tmp_path, flow):
+        with pytest.raises(ValidationError, match="flow axis"):
+            load_vfp_data(producer_table(tmp_path, flo=flow), table_number=3)
+
+    def test_table_keeps_the_definitions_its_deck_declares(self, tmp_path):
+        deck = producer_table(tmp_path, wfr="WOR", gfr="GLR", flo="OIL")
+        data = load_vfp_data(deck, table_number=3)
+        assert data.flow_type == VFPFlowType.OIL
+        assert data.water_fraction_type == VFPWaterFractionType.WATER_OIL_RATIO
+        assert data.gas_fraction_type == VFPGasFractionType.GAS_LIQUID_RATIO
+        assert np.allclose(data.flow_rates, [100.0, 500.0])
+        assert np.allclose(data.water_fractions, [0.0, 1.0])
+        assert np.allclose(data.gas_fractions, [100.0, 500.0])
+
+    def test_field_gas_axes_are_rescaled_per_their_definition(self, tmp_path):
+        gas_flow = load_vfp_data(
+            producer_table(tmp_path, flo="GAS", wfr="WGR", gfr="OGR"), table_number=3
+        )
+        assert np.allclose(gas_flow.flow_rates, [100_000.0, 500_000.0])  # Mscf/d -> scf/d
+        assert np.allclose(gas_flow.water_fractions, [0.0, 0.001])  # STB/Mscf -> STB/scf
+        assert np.allclose(gas_flow.gas_fractions, [0.0001, 0.0005])  # STB/Mscf -> STB/scf
+        liquid = load_vfp_data(producer_table(tmp_path, gfr="GLR"), table_number=3)
+        assert np.allclose(liquid.gas_fractions, [100.0, 500.0])  # Mscf/STB -> scf/STB
+
+    def test_metric_tables_are_not_rescaled(self, tmp_path):
+        deck = producer_table(
+            tmp_path, units="METRIC", unit="METRIC", flo="GAS", wfr="WGR", gfr="OGR"
+        )
+        data = load_vfp_data(deck, table_number=3)
+        assert np.allclose(data.flow_rates, [100.0, 500.0])
+        assert np.allclose(data.water_fractions, [0.0, 1.0])
+        assert np.allclose(data.gas_fractions, [0.1, 0.5])
+
+    @pytest.mark.parametrize(
+        "flow, expected",
+        [("OIL", VFPFlowType.OIL), ("WAT", VFPFlowType.WATER), ("GAS", VFPFlowType.GAS)],
+    )
+    def test_injector_table_flow_type_is_the_injected_phase(self, tmp_path, flow, expected):
+        deck = deck_from(
+            tmp_path,
+            f"VFPINJ\n 5 2000 {flow} THP FIELD BHP /\n 100 200 /\n 20 40 /\n 1  50 60 /\n 2  80 90 /\n",
+        )
+        assert load_vfp_data(deck, table_number=5).flow_type == expected
+
+    @pytest.mark.parametrize(
+        "flow_type, water_type, gas_type, expected",
+        [
+            (
+                VFPFlowType.OIL,
+                VFPWaterFractionType.WATER_CUT,
+                VFPGasFractionType.GAS_OIL_RATIO,
+                (100.0, 0.2, 50.0),
+            ),
+            (
+                VFPFlowType.LIQUID,
+                VFPWaterFractionType.WATER_OIL_RATIO,
+                VFPGasFractionType.GAS_LIQUID_RATIO,
+                (125.0, 0.25, 40.0),
+            ),
+            (
+                VFPFlowType.GAS,
+                VFPWaterFractionType.WATER_GAS_RATIO,
+                VFPGasFractionType.OIL_GAS_RATIO,
+                (5000.0, 0.005, 0.02),
+            ),
+        ],
+    )
+    def test_lookup_variables_follow_the_table_definitions(
+        self, flow_type, water_type, gas_type, expected
+    ):
+        table = lookup_table(flow_type=flow_type, water_type=water_type, gas_type=gas_type)
+        lookup = table.get_lookup_variables(oil_rate=100.0, water_rate=-25.0, gas_rate=5000.0)
+        assert tuple(lookup) == pytest.approx(expected)
+
+    def test_lookup_variables_with_a_zero_denominator_stay_finite(self):
+        table = lookup_table(
+            flow_type=VFPFlowType.OIL,
+            water_type=VFPWaterFractionType.WATER_OIL_RATIO,
+            gas_type=VFPGasFractionType.GAS_OIL_RATIO,
+        )
+        no_oil = table.get_lookup_variables(oil_rate=0.0, water_rate=5.0, gas_rate=10.0)
+        assert no_oil.water_fraction == pytest.approx(2.0)  # axis maximum
+        assert no_oil.gas_fraction == pytest.approx(7.0)
+        nothing = table.get_lookup_variables(oil_rate=0.0, water_rate=0.0, gas_rate=0.0)
+        assert tuple(nothing) == (0.0, 0.0, 0.0)
+
+    def test_injector_lookup_uses_the_injected_phase_only(self):
+        table = VFPTable(
+            VFPData(
+                table_number=1,
+                well_type=WellType.INJECTOR,
+                datum_depth=2000.0,
+                flow_type=VFPFlowType.WATER,
+                flow_rates=np.array([1.0, 10.0]),
+                thps=np.array([10.0, 20.0]),
+                bhps=np.zeros((2, 2, 1, 1, 1)),
+            )
+        )
+        lookup = table.get_lookup_variables(oil_rate=0.0, water_rate=7.0, gas_rate=900.0)
+        assert tuple(lookup) == (7.0, 0.0, 0.0)
+
+    def test_producer_table_rejects_an_injector_flow_type(self):
+        with pytest.raises(ValidationError, match="flow type"):
+            lookup_table(
+                flow_type=VFPFlowType.WATER,
+                water_type=VFPWaterFractionType.WATER_CUT,
+                gas_type=VFPGasFractionType.GAS_OIL_RATIO,
+            )
+
+    def test_conversion_follows_what_each_axis_measures(self):
+        data = lookup_table(
+            flow_type=VFPFlowType.GAS,
+            water_type=VFPWaterFractionType.WATER_GAS_RATIO,
+            gas_type=VFPGasFractionType.OIL_GAS_RATIO,
+        )._data
+        factors = get_conversion_factors(UnitSystem.FIELD, UnitSystem.METRIC)
+        converted = data.convert(UnitSystem.METRIC)
+        assert np.allclose(converted.flow_rates, data.flow_rates * factors["gas_surface_rate"])
+        ratio = factors["liquid_surface_volume"] / factors["gas_surface_volume"]
+        assert np.allclose(converted.water_fractions, data.water_fractions * ratio)
+        assert np.allclose(converted.gas_fractions, data.gas_fractions * ratio)
+
+        liquid = lookup_table(
+            flow_type=VFPFlowType.OIL,
+            water_type=VFPWaterFractionType.WATER_OIL_RATIO,
+            gas_type=VFPGasFractionType.GAS_LIQUID_RATIO,
+        )._data.convert(UnitSystem.METRIC)
+        assert np.allclose(liquid.flow_rates, data.flow_rates * factors["liquid_surface_rate"])
+        assert np.allclose(liquid.water_fractions, data.water_fractions)
+        assert np.allclose(liquid.gas_fractions, data.gas_fractions * factors["gas_oil_ratio"])
+
+    def test_injector_table_becomes_a_five_axis_table_and_gas_flow_is_rescaled(self, tmp_path):
+        deck = deck_from(
+            tmp_path,
+            "VFPINJ\n 5 2000 GAS THP FIELD BHP /\n 100 200 /\n 20 40 /\n 1  50 60 /\n 2  80 90 /\n",
+        )
+        data = load_vfp_data(deck, table_number=5)
+        assert data.bhps.shape == (2, 2, 1, 1, 1)
+        assert np.allclose(data.flow_rates, [100_000.0, 200_000.0])  # Mscf/d -> scf/d
+        assert data.bhps[1, 0, 0, 0, 0] == pytest.approx(60.0)
+
+    def test_missing_table_is_reported(self, tmp_path):
+        with pytest.raises(ValidationError, match="not found"):
+            load_vfp_table(producer_table(tmp_path), table_number=9)
+        with pytest.raises(ValidationError, match="No `VFPINJ`"):
+            load_vfp_tables(producer_table(tmp_path), well_type=WellType.INJECTOR)
+
+    def test_producer_and_injector_tables_may_share_a_number(self, tmp_path):
+        both = deck_from(
+            tmp_path,
+            VFPPROD_BODY.format(wfr="WCT", gfr="GOR", units="FIELD", gor0=0.1, gor1=0.5)
+            + "VFPINJ\n 3 2000 WAT THP FIELD BHP /\n 100 200 /\n 20 40 /\n 1  50 60 /\n 2  80 90 /\n",
+        )
+        tables = VFPTables.from_deck(both)
+        assert set(tables.producers) == {3} and set(tables.injectors) == {3}
+        assert tables.table(3, well_type=WellType.PRODUCER).well_type == WellType.PRODUCER
+        assert tables.table(3, well_type=WellType.INJECTOR).well_type == WellType.INJECTOR
+        with pytest.raises(ValidationError, match="pass `well_type`"):
+            load_vfp_table(both, table_number=3)
+        assert (
+            load_vfp_table(both, table_number=3, well_type=WellType.INJECTOR).well_type
+            == WellType.INJECTOR
+        )
+        assert set(VFPTables.from_deck(both, well_type=WellType.PRODUCER).injectors) == set()
+
+    def test_later_definition_of_a_table_number_replaces_the_earlier_one(self, tmp_path):
+        first = VFPPROD_BODY.format(wfr="WCT", gfr="GOR", units="FIELD", gor0=0.1, gor1=0.5)
+        second = first.replace("2000 LIQ", "2500 LIQ")
+        deck = deck_from(tmp_path, first + second)
+        assert load_vfp_data(deck, table_number=3).datum_depth == pytest.approx(2500.0)
+        assert len(load_vfp_data(deck)) == 1
+
+
+class TestVfpClasses:
+    """VFP classes built from a parsed table."""
+
+    def test_vfp_classes_build_from_a_parsed_table(self, tmp_path):
+        deck = producer_table(tmp_path)
+        assert isinstance(VFPData.from_deck(deck, table_number=3), VFPData)
+        assert isinstance(VFPTable.from_deck(deck, table_number=3), VFPTable)
+        assert [t.table_number for t in VFPTable.from_deck(deck)] == [3]
+        assert 3 in VFPTables.from_deck(deck).producers
+
+
+class TestVfpThpInversion:
+    """THP from a VFP table by inversion."""
+
+    def test_get_thp_inverts_the_table_and_extends_past_its_ends(self, tmp_path):
+        table = VFPTable.from_deck(producer_table(tmp_path), table_number=3)
+        args = {
+            "flow_rate": 100.0,
+            "water_fraction": 0.0,
+            "gas_fraction": 100.0,
+            "artificial_lift_quantity": 0.0,
+        }
+        low = float(table.query(thp=20.0, **args))
+        high = float(table.query(thp=40.0, **args))
+        assert table.get_thp(bhp=low, **args) == pytest.approx(20.0)
+        assert table.get_thp(bhp=high, **args) == pytest.approx(40.0)
+        assert table.get_thp(bhp=(low + high) / 2, **args) == pytest.approx(30.0)
+        assert table.get_thp(bhp=high + (high - low), **args) == pytest.approx(60.0)  # extended
+        assert table.get_thp(bhp=low - (high - low), **args) == pytest.approx(0.0)
+
+
+class TestVfpThpAndSampling:
+    """VFP THP from surface rates, and sampling tables and correlations."""
+
+    def test_vfp_thp_uses_surface_rates_and_refuses_a_datum_mismatch(self, tmp_path):
+        from bores.types import PhaseValues
+        from bores.wells.resolution.tubing import WellTubing, compute_tubing_head_pressure
+
+        table = VFPTable.from_deck(producer_table(tmp_path), table_number=3)
+        tubing = WellTubing(None, table, 0.0)
+        rates = PhaseValues(oil=100.0, water=0.0, gas=10_000.0)  # gas-oil ratio 100
+        common = {
+            "tubing": tubing,
+            "rates": rates,
+            "surface_rates": rates,
+            "surface_sample": None,
+            "is_injector": False,
+        }
+        expected_bhp = float(
+            table.query(
+                flow_rate=100.0,
+                thp=30.0,
+                water_fraction=0.0,
+                gas_fraction=100.0,
+                artificial_lift_quantity=0.0,
+            )
+        )
+        thp = compute_tubing_head_pressure(
+            reference_depth=2000.0, reference_pressure=expected_bhp, **common
+        )
+        assert thp == pytest.approx(30.0)
+        with pytest.raises(ValidationError, match="datum depth"):
+            compute_tubing_head_pressure(
+                reference_depth=2100.0, reference_pressure=expected_bhp, **common
+            )
+        with pytest.raises(ValidationError, match="no `WellBoreModel` or VFP table"):
+            compute_tubing_head_pressure(
+                reference_depth=2000.0,
+                reference_pressure=1.0,
+                **{**common, "tubing": WellTubing(None, None, 0.0)},
+            )
+
+    def test_vfp_thp_follows_an_oil_rate_table_with_no_gas(self, tmp_path):
+        from bores.types import PhaseValues
+        from bores.wells.resolution.tubing import WellTubing, compute_tubing_head_pressure
+
+        table = VFPTable.from_deck(producer_table(tmp_path, wfr="WOR", flo="OIL"), table_number=3)
+        rates = PhaseValues(oil=100.0, water=100.0, gas=0.0)  # liquid 200, water-oil ratio 1
+        expected_bhp = float(
+            table.query(
+                flow_rate=100.0,  # oil rate, not oil plus water
+                thp=30.0,
+                water_fraction=1.0,
+                gas_fraction=0.0,
+                artificial_lift_quantity=0.0,
+            )
+        )
+        thp = compute_tubing_head_pressure(
+            tubing=WellTubing(None, table, 0.0),
+            reference_depth=2000.0,
+            reference_pressure=expected_bhp,
+            rates=rates,
+            surface_rates=rates,
+            surface_sample=None,
+            is_injector=False,
+        )
+        assert thp == pytest.approx(30.0)
+
+    @pytest.mark.parametrize("flow_type, water_type, gas_type", ALL_TYPE_COMBINATIONS)
+    def test_sampled_rates_reproduce_the_lookup_values_for_every_definition(
+        self, flow_type, water_type, gas_type
+    ):
+        from bores.wells.hydraulics.vfp import compute_surface_rates
+
+        table = lookup_table(flow_type=flow_type, water_type=water_type, gas_type=gas_type)
+        rates = compute_surface_rates(
+            flow_type=flow_type,
+            water_fraction_type=water_type,
+            gas_fraction_type=gas_type,
+            flow_rate=300.0,
+            water_fraction=0.4,
+            gas_fraction=0.3,
+        )
+        lookup = table.get_lookup_variables(
+            oil_rate=rates.oil, water_rate=rates.water, gas_rate=rates.gas
+        )
+        assert tuple(lookup) == pytest.approx((300.0, 0.4, 0.3))
+
+    def test_values_that_describe_no_rates_are_rejected(self):
+        from bores.wells.hydraulics.vfp import compute_surface_rates
+
+        with pytest.raises(ValidationError, match="non-negative"):
+            compute_surface_rates(
+                flow_type=VFPFlowType.OIL,
+                water_fraction_type=VFPWaterFractionType.WATER_CUT,
+                gas_fraction_type=VFPGasFractionType.GAS_OIL_RATIO,
+                flow_rate=100.0,
+                water_fraction=1.0,  # all water, so no oil rate to speak of
+                gas_fraction=0.0,
+            )
+
+    def test_correlation_is_sampled_in_the_declared_terms(self):
+        table = sampled_table(
+            well_type=WellType.PRODUCER,
+            flow_rates=np.array([100.0, 400.0]),
+            flow_type=VFPFlowType.OIL,
+            water_fraction_type=VFPWaterFractionType.WATER_OIL_RATIO,
+            gas_fraction_type=VFPGasFractionType.GAS_LIQUID_RATIO,
+            water_fractions=np.array([0.0, 1.0]),
+            gas_fractions=np.array([0.0, 100.0]),
+        )
+        assert table.flow_type == VFPFlowType.OIL
+        assert table.water_fraction_type == VFPWaterFractionType.WATER_OIL_RATIO
+        assert table.gas_fraction_type == VFPGasFractionType.GAS_LIQUID_RATIO
+        bhps = table._data.bhps
+        assert bhps.shape == (2, 2, 2, 2, 1)
+        assert (bhps < 20000.0).all()
+        assert (np.diff(bhps, axis=1) > 150.0).all()  # THP rises 200, so BHP does
+
+    def test_injector_table_is_sampled_in_the_injected_phase(self):
+        from bores.types import FluidPhase
+
+        table = sampled_table(
+            well_type=WellType.INJECTOR,
+            flow_rates=np.array([100.0, 1000.0]),
+            injected_phase=FluidPhase.WATER,
+        )
+        assert table.flow_type == VFPFlowType.WATER
+        with pytest.raises(ValidationError, match="water or gas"):
+            sampled_table(
+                well_type=WellType.INJECTOR,
+                flow_rates=np.array([100.0, 1000.0]),
+                flow_type=VFPFlowType.OIL,
+            )

@@ -1,0 +1,426 @@
+"""Tests for `bores.wells.resolution.derivatives`."""
+
+import numpy as np
+import pytest
+
+from bores.errors import ValidationError
+from bores.precision import with_precision
+from bores.types import PhaseValues
+from bores.wells.base import FluidPhase
+from bores.wells.compile import InjectorControlModeTag, ProducerControlModeTag
+from bores.wells.controls import (
+    BHPLimit,
+    EconomicLimit,
+    EconomicQuantity,
+    RateLimit,
+    RateQuantity,
+    WorkoverAction,
+)
+from bores.wells.hydraulics.base import (
+    SurfaceSample,
+    compile_connection_derivatives,
+    compile_connection_fluids,
+)
+from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
+from bores.wells.resolution.derivatives import (
+    compute_well_derivatives,
+    get_control_derivatives,
+    get_well_derivatives,
+)
+from bores.wells.resolution.spec import ConnectionPressureMode
+from bores.wells.workspace import build_wells_workspace
+from tests.wells.factories import (
+    CROSSFLOW,
+    F64,
+    HYDRAULIC,
+    NORMAL,
+    SURFACE,
+    WELLBORES,
+    Well,
+    assert_derivatives_match,
+    make_samples,
+    set_control,
+)
+
+pytestmark = [pytest.mark.usefixtures("double_precision"), pytest.mark.slow]
+
+
+class TestWellDerivatives:
+    """Derivatives of well rates."""
+
+    @pytest.mark.parametrize("name", sorted(WELLBORES))
+    def test_producer_derivatives_include_the_wellbore_coupling_of_every_correlation(self, name):
+        wellbore = WELLBORES[name](tubing_inner_diameter=0.25)
+        well = Well(kind="producer", bhp=1500.0, mode=HYDRAULIC, tubing=wellbore)
+        assert_derivatives_match(well, NORMAL, 1500.0, tolerance=5e-4)
+
+    @pytest.mark.parametrize(
+        "scenario",
+        [
+            dict(kind="producer", bhp=1000.0),
+            dict(kind="producer", bhp=1500.0, mode=ConnectionPressureMode.HYDROSTATIC),
+            dict(kind="injector", bhp=4000.0),
+            dict(kind="injector", bhp=4000.0, injected=FluidPhase.GAS),
+            dict(kind="producer", bhp=1500.0, d_factor=2e-6),
+        ],
+        ids=["producer", "hydrostatic", "water_injector", "gas_injector", "non_darcy"],
+    )
+    def test_derivatives_match_finite_differences(self, scenario):
+        well = Well(**scenario)
+        assert_derivatives_match(well, NORMAL, scenario["bhp"])
+
+    @pytest.mark.parametrize("kind,bhp", [("producer", 2000.0), ("injector", 3000.0)])
+    @pytest.mark.parametrize("hydraulic", [False, True])
+    def test_crossflowing_connections_have_derivatives(self, kind, bhp, hydraulic):
+        options = dict(kind=kind, bhp=bhp)
+        if hydraulic:
+            options.update(mode=HYDRAULIC, tubing=homogeneous_wellbore(tubing_inner_diameter=0.25))
+        assert_derivatives_match(Well(**options), CROSSFLOW, bhp)
+
+    def test_producer_without_crossflow_has_no_derivative_on_a_reversed_connection(self):
+        well = Well(kind="producer", bhp=2000.0, allows_crossflow=False)
+        assert_derivatives_match(well, CROSSFLOW, 2000.0)
+        derivatives = get_well_derivatives(
+            compiled_system=well.system, workspace=well.workspace, well_row=0
+        )
+        assert not derivatives.dq_dx[0:3].any()
+
+    @pytest.mark.parametrize(
+        "kind,bhp,density", [("producer", 1500.0, 40.0), ("injector", 4000.0, 62.4)]
+    )
+    def test_tubing_head_pressure_derivatives_match_finite_differences(self, kind, bhp, density):
+        sample = SurfaceSample(
+            density=density,
+            viscosity=1.0,
+            densities=PhaseValues(50.0, 62.4, 0.06),
+            viscosities=PhaseValues(1.0, 0.5, 0.02),
+            gas_liquid_surface_tension=20.0,
+        )
+        well = Well(
+            kind=kind,
+            bhp=bhp,
+            mode=HYDRAULIC,
+            tubing=homogeneous_wellbore(tubing_inner_diameter=0.25),
+            surface_sample=sample,
+        )
+        well.resolve(*NORMAL, bhp=bhp, derivatives=True)
+        derivatives = get_well_derivatives(
+            compiled_system=well.system, workspace=well.workspace, well_row=0
+        )
+
+        def get_thp(state=NORMAL, bhp=bhp):
+            well.resolve(*state, bhp=bhp)
+            return float(well.workspace.thps[0])
+
+        step = 1e-5 * bhp
+        np.testing.assert_allclose(
+            derivatives.dthp_dbhp,
+            (get_thp(bhp=bhp + step) - get_thp(bhp=bhp - step)) / (2 * step),
+            rtol=1e-4,
+        )
+        steps = (0.5, 1e-4, 1e-4)
+        for cell in range(3):
+            for unknown in range(3):
+
+                def at(shift):
+                    shifted = [np.array(values, dtype=F64) for values in NORMAL]
+                    shifted[unknown][cell] += shift
+                    return get_thp(shifted)
+
+                expected = (at(steps[unknown]) - at(-steps[unknown])) / (2 * steps[unknown])
+                np.testing.assert_allclose(
+                    derivatives.dthp_dx[cell, unknown], expected, rtol=1e-3, atol=1e-6
+                )
+
+    def test_well_totals_are_the_sum_of_its_connections(self):
+        well = Well(kind="producer", bhp=1500.0)
+        well.resolve(*NORMAL, derivatives=True)
+        derivatives = get_well_derivatives(
+            compiled_system=well.system, workspace=well.workspace, well_row=0
+        )
+        expected = derivatives.dq_dx.reshape(3, 3, 3, 3).sum(axis=0)
+        np.testing.assert_allclose(derivatives.dq_dx_well, expected.transpose(1, 0, 2))
+        np.testing.assert_allclose(
+            derivatives.dqs_dx_well,
+            derivatives.dqs_dx.reshape(3, 3, 3, 3).sum(axis=0).transpose(1, 0, 2),
+        )
+
+    def test_a_well_shut_in_by_an_economic_limit_has_zero_derivatives(self):
+        limit = EconomicLimit(
+            quantity=EconomicQuantity.WATER_CUT,
+            max_value=1e-4,
+            workover_action=WorkoverAction.WELL,
+        )
+        well = Well(kind="producer", bhp=1000.0, limits=[limit])
+        well.resolve(*NORMAL, derivatives=True)
+        derivatives = get_well_derivatives(
+            compiled_system=well.system, workspace=well.workspace, well_row=0
+        )
+        assert well.workspace.economic_shutins[0] == 1
+        assert not derivatives.dq_dx.any()
+        assert not derivatives.dqs_dbhp.any()
+
+    def test_a_workspace_without_room_for_derivatives_is_rejected(self):
+        well = Well(kind="producer")
+        well.workspace = build_wells_workspace(n_wells=1, n_connections=3, dtype=F64)
+        with pytest.raises(ValidationError, match="no room"):
+            well.resolve(*NORMAL, derivatives=True)
+
+    def test_derivatives_for_the_wrong_number_of_connections_are_rejected(self):
+        well = Well(kind="producer")
+        well.resolve(*NORMAL)
+        samples = make_samples(*NORMAL)
+        with pytest.raises(ValidationError, match="must match"):
+            compute_well_derivatives(
+                compiled_system=well.system,
+                well_row=0,
+                tubing_performance=None,
+                connection_fluids=compile_connection_fluids(connection_samples=samples, dtype=F64),
+                connection_derivatives=compile_connection_derivatives(
+                    connection_samples=samples[:2], dtype=F64
+                ),
+                workspace=well.workspace,
+                spec=well.spec,
+            )
+
+    def test_samples_without_derivatives_give_nan_derivatives(self):
+        well = Well(kind="producer")
+        samples = [sample._replace(derivatives=None) for sample in make_samples(*NORMAL)]
+        well.resolve(*NORMAL)
+        compute_well_derivatives(
+            compiled_system=well.system,
+            well_row=0,
+            tubing_performance=None,
+            connection_fluids=compile_connection_fluids(connection_samples=samples, dtype=F64),
+            connection_derivatives=compile_connection_derivatives(
+                connection_samples=samples, dtype=F64
+            ),
+            workspace=well.workspace,
+            spec=well.spec,
+        )
+        derivatives = get_well_derivatives(
+            compiled_system=well.system, workspace=well.workspace, well_row=0
+        )
+        assert np.isnan(derivatives.dq_dx).all()
+
+    def test_injector_crossflow_reports_the_formation_fluid_it_produces(self):
+        well = Well(kind="injector", bhp=3000.0)
+        well.resolve(*CROSSFLOW)
+        workspace = well.workspace
+        assert workspace.connection_oil_rates[2] < 0.0
+        np.testing.assert_allclose(workspace.oil_rates[0], workspace.connection_oil_rates.sum())
+        np.testing.assert_allclose(workspace.gas_rates[0], workspace.connection_gas_rates.sum())
+        _, surface = well.get_rates(CROSSFLOW)
+        np.testing.assert_allclose(
+            [
+                workspace.surface_oil_rates[0],
+                workspace.surface_water_rates[0],
+                workspace.surface_gas_rates[0],
+            ],
+            surface.sum(axis=0),
+            rtol=1e-9,
+        )
+
+    @pytest.mark.parametrize("action", [WorkoverAction.NONE, WorkoverAction.WELL])
+    def test_a_well_economic_limit_with_no_workover_action_does_not_shut_the_well(self, action):
+        limit = EconomicLimit(
+            quantity=EconomicQuantity.WATER_CUT, max_value=0.2, workover_action=action
+        )
+        well = Well(kind="producer", bhp=1000.0, limits=[limit])
+        well.resolve(*NORMAL)
+        shut_in = action == WorkoverAction.WELL
+        assert bool(well.workspace.economic_shutins[0]) is shut_in
+        assert bool(well.workspace.surface_oil_rates[0] == 0.0) is shut_in
+
+    def test_derivatives_in_a_single_precision_workspace_agree_with_double_precision(self):
+        wellbore = homogeneous_wellbore(tubing_inner_diameter=0.25)
+        reference = Well(kind="producer", bhp=1500.0, mode=HYDRAULIC, tubing=wellbore)
+        reference.resolve(*NORMAL, derivatives=True)
+        expected = get_well_derivatives(
+            compiled_system=reference.system, workspace=reference.workspace, well_row=0
+        )
+        with with_precision(np.float32):
+            single = Well(
+                kind="producer",
+                bhp=1500.0,
+                mode=HYDRAULIC,
+                tubing=homogeneous_wellbore(tubing_inner_diameter=0.25),
+                dtype=np.float32,
+            )
+            single.resolve(*NORMAL, derivatives=True)
+            derivatives = get_well_derivatives(
+                compiled_system=single.system, workspace=single.workspace, well_row=0
+            )
+        assert derivatives.dq_dx.dtype == np.float32
+        np.testing.assert_allclose(
+            derivatives.dq_dx, expected.dq_dx, rtol=1e-3, atol=1e-4 * np.abs(expected.dq_dx).max()
+        )
+        np.testing.assert_allclose(
+            derivatives.dqs_dbhp,
+            expected.dqs_dbhp,
+            rtol=1e-3,
+            atol=1e-4 * np.abs(expected.dqs_dbhp).max(),
+        )
+
+    @pytest.mark.parametrize(
+        "mode,phases,reservoir",
+        [
+            (ProducerControlModeTag.OIL_RATE, [0], False),
+            (ProducerControlModeTag.WATER_RATE, [1], False),
+            (ProducerControlModeTag.GAS_RATE, [2], False),
+            (ProducerControlModeTag.LIQUID_RATE, [0, 1], False),
+            (ProducerControlModeTag.RESERVOIR_VOLUME_RATE, [0, 1, 2], True),
+        ],
+    )
+    def test_a_producers_rate_control_row_sums_the_phases_it_counts(self, mode, phases, reservoir):
+        well = Well(kind="producer", bhp=1500.0)
+        set_control(well, mode, target_rate=1e9)
+        well.resolve(*NORMAL, derivatives=True)
+        derivatives = get_well_derivatives(
+            compiled_system=well.system, workspace=well.workspace, well_row=0
+        )
+        row = get_control_derivatives(
+            compiled_system=well.system, workspace=well.workspace, well_row=0
+        )
+        totals_x = derivatives.dq_dx_well if reservoir else derivatives.dqs_dx_well
+        totals_bhp = derivatives.dq_dbhp_well if reservoir else derivatives.dqs_dbhp_well
+        assert row.quantity == ("reservoir_rate" if reservoir else "surface_rate")
+        np.testing.assert_allclose(row.dr_dx, totals_x[:, phases, :].sum(axis=1))
+        np.testing.assert_allclose(row.dr_dbhp, totals_bhp[phases].sum())
+
+    def test_a_bottom_hole_pressure_control_row_depends_only_on_the_pressure(self):
+        well = Well(kind="producer", bhp=1500.0)
+        well.resolve(*NORMAL, derivatives=True)
+        row = get_control_derivatives(
+            compiled_system=well.system, workspace=well.workspace, well_row=0
+        )
+        assert row.quantity == "bhp"
+        assert row.dr_dbhp == 1.0
+        assert not row.dr_dx.any()
+
+    def test_a_tubing_head_pressure_control_row_is_the_tubing_head_pressure_derivatives(self):
+        well = Well(
+            kind="producer",
+            bhp=1500.0,
+            mode=HYDRAULIC,
+            tubing=homogeneous_wellbore(tubing_inner_diameter=0.25),
+            surface_sample=SURFACE,
+        )
+        set_control(well, ProducerControlModeTag.THP)
+        well.resolve(*NORMAL, derivatives=True)
+        row = get_control_derivatives(
+            compiled_system=well.system, workspace=well.workspace, well_row=0
+        )
+        assert row.quantity == "thp"
+        np.testing.assert_allclose(row.dr_dx, well.workspace.dthp_dx)
+        assert row.dr_dbhp == pytest.approx(float(well.workspace.dthp_dbhp[0]))
+
+    def test_an_injectors_rate_control_row_counts_only_the_injected_phase(self):
+        well = Well(kind="injector", bhp=4000.0, injected=FluidPhase.WATER)
+        set_control(well, InjectorControlModeTag.RATE, target_rate=1e9)
+        well.resolve(*NORMAL, derivatives=True)
+        derivatives = get_well_derivatives(
+            compiled_system=well.system, workspace=well.workspace, well_row=0
+        )
+        row = get_control_derivatives(
+            compiled_system=well.system, workspace=well.workspace, well_row=0
+        )
+        np.testing.assert_allclose(row.dr_dx, derivatives.dqs_dx_well[:, 1, :])
+        np.testing.assert_allclose(row.dr_dbhp, derivatives.dqs_dbhp_well[1])
+
+    def test_a_binding_limit_replaces_the_control_in_the_control_row(self):
+        well = Well(
+            kind="producer",
+            bhp=1000.0,
+            limits=[RateLimit(quantity=RateQuantity.OIL, max_value=3000.0)],
+        )
+        well.resolve(*NORMAL, derivatives=True)
+        assert well.workspace.active_limit_rows[0] != -1
+        derivatives = get_well_derivatives(
+            compiled_system=well.system, workspace=well.workspace, well_row=0
+        )
+        row = get_control_derivatives(
+            compiled_system=well.system, workspace=well.workspace, well_row=0
+        )
+        assert row.quantity == "surface_rate"
+        np.testing.assert_allclose(row.dr_dx, derivatives.dqs_dx_well[:, 0, :])
+
+        bhp_limited = Well(kind="producer", bhp=1000.0, limits=[BHPLimit(min_value=2000.0)])
+        bhp_limited.resolve(*NORMAL, derivatives=True)
+        row = get_control_derivatives(
+            compiled_system=bhp_limited.system, workspace=bhp_limited.workspace, well_row=0
+        )
+        assert row.quantity == "bhp"
+
+    def test_a_well_shut_in_by_an_economic_limit_has_an_empty_control_row(self):
+        limit = EconomicLimit(
+            quantity=EconomicQuantity.WATER_CUT,
+            max_value=1e-4,
+            workover_action=WorkoverAction.WELL,
+        )
+        well = Well(kind="producer", bhp=1000.0, limits=[limit])
+        well.resolve(*NORMAL, derivatives=True)
+        row = get_control_derivatives(
+            compiled_system=well.system, workspace=well.workspace, well_row=0
+        )
+        assert row.quantity == "none"
+        assert not row.dr_dx.any()
+        assert row.dr_dbhp == 0.0
+
+    @pytest.mark.parametrize("name", sorted(WELLBORES))
+    @pytest.mark.parametrize(
+        "kind,bhp,state,reference_depth",
+        [
+            ("producer", 1500.0, NORMAL, None),
+            ("producer", 1500.0, NORMAL, 0.0),
+            ("producer", 1500.0, NORMAL, 1000.0),
+            ("producer", 2000.0, CROSSFLOW, None),
+            ("injector", 4000.0, NORMAL, None),
+            ("injector", 3000.0, CROSSFLOW, 0.0),
+        ],
+        ids=[
+            "producer",
+            "reference_at_top",
+            "reference_at_bottom",
+            "producer_crossflow",
+            "injector",
+            "injector_crossflow",
+        ],
+    )
+    def test_differencing_by_segment_matches_differencing_every_connection(
+        self, name, kind, bhp, state, reference_depth
+    ):
+        wellbore = WELLBORES[name](tubing_inner_diameter=0.25)
+        results = []
+        for exhaustive in (False, True):
+            well = Well(
+                kind=kind,
+                bhp=bhp,
+                mode=HYDRAULIC,
+                tubing=wellbore,
+                reference_depth=reference_depth,
+            )
+            well.resolve(*state, bhp=bhp, derivatives=True, exhaustive=exhaustive)
+            derivatives = get_well_derivatives(
+                compiled_system=well.system, workspace=well.workspace, well_row=0
+            )
+            results.append((
+                derivatives.dq_dx.copy(),
+                derivatives.dq_dbhp.copy(),
+                derivatives.dqs_dx.copy(),
+            ))
+        for fast, slow in zip(results[0], results[1], strict=True):
+            np.testing.assert_allclose(fast, slow, rtol=1e-6, atol=1e-8 * np.abs(slow).max())
+
+    def test_the_hydrostatic_and_uniform_walks_have_no_segment_wise_path_but_still_agree(self):
+        for mode in (ConnectionPressureMode.HYDROSTATIC, ConnectionPressureMode.UNIFORM_BHP):
+            results = []
+            for exhaustive in (False, True):
+                well = Well(kind="producer", bhp=1500.0, mode=mode)
+                well.resolve(*NORMAL, bhp=1500.0, derivatives=True, exhaustive=exhaustive)
+                results.append(
+                    get_well_derivatives(
+                        compiled_system=well.system, workspace=well.workspace, well_row=0
+                    ).dq_dx.copy()
+                )
+            np.testing.assert_allclose(results[0], results[1], rtol=1e-9, atol=1e-12)
