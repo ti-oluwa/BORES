@@ -19,8 +19,12 @@ after. Before adding a file, look for the module's test file and add to it.
 - One `class Test<Unit>:` per function, class or behaviour under test, with a short docstring.
 - Test names state the behaviour: `test_a_water_reference_adds_pcgw_to_gas_only`.
   Never `test_foo_works`.
-- Every test, fixture and helper has type hints, including `-> None`. Use the aliases in
-  `bores.types` (`FloatArray`, `IntArray`, `ThreeDimensions`, ...). Do not use `Any`.
+- Every test, fixture and helper has type hints, including `-> None`. Prefer the specific types:
+  the aliases in `bores.types` with their dimension (`FloatArray[ThreeDimensions]`), `Number`
+  for a quantity that may be an int or a float, and the domain types (`UnitConversionFactors`,
+  `TimerState`, ...). Use `typing.Any` (not `object`) only where the value really can be
+  anything, such as a pass-through `**kwargs` or a deliberately wrong argument. Do not reach for
+  it just because the precise type is tedious to write.
 - Call functions with keyword arguments. Positional is fine for a single obvious argument.
 - Use `@pytest.mark.parametrize` for the same behaviour over several inputs. Do not copy tests.
 - Use `tmp_path`, `monkeypatch` and fixtures, never module-level state.
