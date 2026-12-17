@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from bores.deck import DeckFile
+from bores.deck.file import DEFAULT_KEYWORDS
 from bores.errors import ValidationError
 from bores.reservoir.rock import IMBIBITION_ENDPOINT_KEYWORDS, ImbibitionEndpoints
 from bores.types import UnitSystem
@@ -12,6 +13,37 @@ from bores.types import UnitSystem
 def _deck(body: str, units: str = "FIELD") -> DeckFile:
     return DeckFile(
         f"{units}\nRUNSPEC\nDIMENS\n 3 1 1 /\nSATOPTS\n HYSTER /\nENDSCALE\n/\nPROPS\n{body}"
+    )
+
+
+IMBIBITION_ENDPOINTS = (
+    "ISWL",
+    "ISWLPC",
+    "ISWCR",
+    "ISWU",
+    "ISGL",
+    "ISGLPC",
+    "ISGCR",
+    "ISGU",
+    "ISOWCR",
+    "ISOGCR",
+    "IKRW",
+    "IKRWR",
+    "IKRO",
+    "IKRORW",
+    "IKRORG",
+    "IKRG",
+    "IKRGR",
+    "IPCW",
+    "IPCG",
+    "SWLPC",
+    "SGLPC",
+)
+
+
+def _deck_imbibition_endpoint_keywords(body: str) -> DeckFile:
+    return DeckFile(
+        f"METRIC\nRUNSPEC\nDIMENS\n 2 1 1 /\nSATOPTS\n HYSTER /\nENDSCALE\n/\nPROPS\n{body}"
     )
 
 
@@ -85,3 +117,25 @@ class TestImbibitionEndpoints:
     def test_a_wrong_number_of_values_is_rejected(self):
         with pytest.raises(ValidationError):
             ImbibitionEndpoints.from_deck(_deck("ISWL\n 0.2 0.2 /\n"), n_cells=3)
+
+
+class TestImbibitionKeywords:
+    """The imbibition end-point scaling keywords and the options that switch hysteresis on."""
+
+    def test_every_imbibition_endpoint_keyword_is_registered(self):
+        names = {keyword.name for keyword in DEFAULT_KEYWORDS}
+        assert set(IMBIBITION_ENDPOINTS) <= names
+
+    @pytest.mark.parametrize("name", IMBIBITION_ENDPOINTS)
+    def test_an_imbibition_endpoint_is_read_per_cell(self, name):
+        deck_file = _deck_imbibition_endpoint_keywords(f"{name}\n 0.21 0.34 /\n")
+        np.testing.assert_allclose(deck_file.get(name), [0.21, 0.34])
+
+    def test_an_imbibition_endpoint_a_deck_leaves_out_is_not_invented(self):
+        deck_file = _deck_imbibition_endpoint_keywords("ISGCR\n 0.1 0.2 /\n")
+        assert deck_file.get("ISWL") is None
+
+    def test_hysteresis_is_switched_on_by_the_satopts_option(self):
+        assert _deck_imbibition_endpoint_keywords("ISGCR\n 0.1 0.2 /\n").get("SATOPTS") == [
+            "HYSTER"
+        ]

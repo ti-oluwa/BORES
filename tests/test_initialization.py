@@ -1,0 +1,1480 @@
+"""Tests for `bores.initialization`: equilibrium, saturations and initial phase pressures."""
+
+import re
+import warnings
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import bores.initialization as initialization
+from bores.blackoil.pvt.factories import build_pvt_dataset
+from bores.blackoil.pvt.tables import PVTTables
+from bores.blackoil.satfunc.capillary_pressure.models import (
+    BrooksCoreyCapillaryPressureTable,
+    Wettability,
+)
+from bores.constants import Constants, ConstantsContext, c
+from bores.deck.file import DeckFile
+from bores.errors import CaseLoadError, ValidationError
+from bores.initialization import (
+    get_hydrostatic_gradient_factor,
+    initialize_horizontal_subdivision_equilibrium,
+    initialize_reservoir_state,
+    initialize_water_gas_state,
+    integrate_hydrostatic_pressure,
+    invert_capillary_pressure_curves,
+)
+from bores.reservoir.equilibrium import Equilibrium
+from bores.simulation.case import SimulationCase, load_case
+from bores.types import UnitSystem
+from tests.factories import SPE1_DECK
+
+WATER_PRESSURE_BY_SATURATION = {
+    0.12: 12, 0.18: 9, 0.24: 7, 0.3: 5.5, 0.36: 4.5, 0.42: 3.6, 0.48: 2.8,
+    0.54: 2.1, 0.6: 1.5, 0.66: 1.0, 0.72: 0.6, 0.78: 0.3, 0.84: 0.15, 0.91: 0.05, 1.0: 0.0,
+}  # fmt: skip
+
+
+def make_capillary_deck(path: Path) -> Path:
+    """SPE1 with real capillary pressure curves and a gas cap above and aquifer below the oil."""
+    lines = SPE1_DECK.read_text().split("\n")
+    out: list[str] = []
+    mode = None
+    for line in lines:
+        stripped = line.strip()
+        if stripped == "SWOF":
+            mode = "water"
+        elif stripped == "SGOF":
+            mode = "gas"
+        elif stripped.startswith("EQUIL"):
+            mode = "equil"
+        elif (
+            stripped
+            and not stripped.startswith("--")
+            and mode in ("water", "gas")
+            and re.match(r"^[0-9.]", stripped)
+        ):
+            ends = stripped.endswith("/")
+            tokens = stripped.replace("/", " ").split()
+            if len(tokens) >= 4:
+                saturation = float(tokens[0])
+                tokens[3] = (
+                    str(WATER_PRESSURE_BY_SATURATION.get(round(saturation, 2), 0))
+                    if mode == "water"
+                    else str(round(saturation * 10, 3))
+                )
+                line = "\t".join(tokens[:4]) + (" /" if ends else "")
+            if ends:
+                mode = None
+        elif mode == "equil" and stripped.startswith("8400"):
+            line = "8365 4800 8380 0 8350 0 1 0 0 /"
+            mode = None
+        out.append(line)
+    path.write_text("\n".join(out))
+    return path
+
+
+def load(path: Path):
+    deck_file = DeckFile(str(path), encoding="utf-8", unit_system=UnitSystem.FIELD)
+    case = SimulationCase.from_deck(deck_file, temperature=200.0)
+    return deck_file, case
+
+
+@pytest.fixture(scope="module")
+def spe1():
+    return load(SPE1_DECK)
+
+
+@pytest.fixture(scope="module")
+def spe1_capillary(tmp_path_factory):
+    return load(make_capillary_deck(tmp_path_factory.mktemp("deck") / "spe1_pc.DATA"))
+
+
+class LinearCapillaryPressure:
+    """`Pcow = 4 (1 - Sw)` and `Pcgo = 2 Sg`, so `Pcgw = 6 (1 - Sw)` with no oil."""
+
+    def evaluate(self, water_saturation, oil_saturation, gas_saturation, **endpoints):
+        water_saturation = np.asarray(water_saturation, dtype=float)
+        gas_saturation = np.asarray(gas_saturation, dtype=float)
+        return {"oil_water": 4.0 * (1.0 - water_saturation), "gas_oil": 2.0 * gas_saturation}
+
+
+SALINITIES = np.array([10000.0, 30000.0, 60000.0])
+
+PRESSURES = np.array([1000.0, 2500.0, 4000.0, 5500.0])
+
+TEMPERATURE = np.full(4, 200.0)
+
+SALINITY = np.full(4, 30000.0)
+
+REGION = np.ones(4, dtype=int)
+
+
+class SingleRegionPVT:
+    def __init__(self, tables):
+        self.region_tables = type("Region", (), {"tables": tables})()
+
+    def region(self, pvtnum):
+        return self.region_tables
+
+
+@pytest.fixture(scope="module")
+def tables():
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        dataset = build_pvt_dataset(
+            pressures=np.linspace(500.0, 6000.0, 24),
+            temperatures=np.array([150.0, 200.0, 250.0]),
+            gas_gravity=0.7,
+            build_oil_data=False,
+            salinities=SALINITIES,
+        )
+        return PVTTables.from_dataset(dataset, interpolation_method="linear")
+
+
+def saturated_rsw(tables, pressure):
+    return tables.gas.solubility_in_water(pressure, TEMPERATURE, salinity=SALINITY)
+
+
+def run(tables, **kwargs):
+    return initialize_water_gas_state(
+        pvt=SingleRegionPVT(tables),
+        pvt_region_index=REGION,
+        pressure=PRESSURES,
+        temperature=TEMPERATURE,
+        salinity=SALINITY,
+        **kwargs,
+    )
+
+
+@pytest.fixture(scope="module")
+def spe1_water_gas_state():
+    deck_file = DeckFile(str(SPE1_DECK), encoding="utf-8", unit_system=UnitSystem.FIELD)
+    case = SimulationCase.from_deck(deck_file, temperature=200.0)
+    return deck_file, case
+
+
+def initialize(spe1_water_gas_state, **kwargs):
+    deck_file, case = spe1_water_gas_state
+    return initialize_reservoir_state(
+        case.model.reservoir,
+        case.model.fluid.pvt,
+        deck_file=deck_file,
+        satfunc=None,
+        temperature=200.0,
+        **kwargs,
+    )
+
+
+def make_phases(**overrides):
+    from bores.deck.phases import DeckPhases
+
+    flags = dict(
+        oil=True,
+        water=True,
+        gas=True,
+        dissolved_gas_in_oil=True,
+        vaporized_oil=False,
+        dissolved_gas_in_water=True,
+        vaporized_water=False,
+        co2_storage=False,
+        aqueous_slot="water",
+    )
+    return DeckPhases(**{**flags, **overrides})
+
+
+SPE1 = SPE1_DECK
+
+CELLS = 300
+
+
+def deck_with(solution: str) -> DeckFile:
+    """SPE1 with its `EQUIL` replaced by `solution`, a block of explicit arrays."""
+    text = SPE1.read_text()
+    replaced, count = re.subn(r"(?ms)^EQUIL\b.*?(?=^SUMMARY)", solution + "\n", text, count=1)
+    assert count == 1
+    return DeckFile(replaced)
+
+
+def explicit(water: float | None, gas: float | None, oil: float | None) -> str:
+    arrays = {"PRESSURE": 4000.0, "RS": 1.0, "RV": 0.0, "SWAT": water, "SGAS": gas, "SOIL": oil}
+    return "\n".join(
+        f"{name}\n {CELLS}*{value} /\n" for name, value in arrays.items() if value is not None
+    )
+
+
+def load_oil_saturation_input(solution: str):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return load_case(deck_with(solution), temperature=200.0).initial_state
+
+
+@pytest.fixture(scope="module")
+def deck_with_pressure(tmp_path_factory):
+    text = SPE1_DECK.read_text().replace("EQUIL\n", "PRESSURE\n 300*4000 /\nEQUIL\n", 1)
+    path = tmp_path_factory.mktemp("units") / "pressure.DATA"
+    path.write_text(text)
+    return DeckFile(str(path), encoding="utf-8", unit_system=UnitSystem.FIELD)
+
+
+@pytest.fixture(scope="module")
+def case(deck_with_pressure):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return SimulationCase.from_deck(deck_with_pressure, temperature=200.0)
+
+
+@pytest.fixture(scope="module")
+def deck_with_gas_ratios(tmp_path_factory):
+    text = SPE1_DECK.read_text().replace("EQUIL\n", "RS\n 300*1.1 /\nRSW\n 300*0.0 /\nEQUIL\n", 1)
+    path = tmp_path_factory.mktemp("units") / "ratios.DATA"
+    path.write_text(text)
+    return DeckFile(str(path), encoding="utf-8", unit_system=UnitSystem.FIELD)
+
+
+@pytest.fixture(scope="module")
+def capillary_case(tmp_path_factory):
+    path = make_capillary_deck(tmp_path_factory.mktemp("deck") / "pc.DATA")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return load(path)[1]
+
+
+def implied_masses(case):
+    """The masses the workspace's PVT cache implies for the initial saturations."""
+    state = case.initial_state
+    workspace = case.workspace
+    cache = workspace.physics.pvt
+    reservoir = case.model.reservoir
+    pore_volumes = np.asarray(reservoir.compute_pore_volumes(state.pressure), dtype=np.float64)
+    static = case.model.fluid.pvt.region(1).static
+    oil_mass = (
+        np.asarray(state.oil_saturation)
+        * pore_volumes
+        / np.asarray(cache.oil_formation_volume_factor)
+        * static.stock_tank_oil_density
+    )
+    water_mass = (
+        np.asarray(state.water_saturation)
+        * pore_volumes
+        / np.asarray(cache.water_formation_volume_factor)
+        * static.stock_tank_water_density
+    )
+    gas_mass = (
+        np.asarray(state.gas_saturation)
+        * pore_volumes
+        / np.asarray(cache.gas_formation_volume_factor)
+        * static.stock_tank_gas_density
+    )
+    return oil_mass, water_mass, gas_mass
+
+
+class TestEquilibrium:
+    """Equilibrium initialisation from `EQUIL`."""
+
+    class TestInvertCapillaryPressureCurves:
+        saturation = np.tile(np.linspace(0.12, 1.0, 11), (3, 1))
+
+        def invert(self, pressure_grid, target, *, falls, prefer_highest):
+            return invert_capillary_pressure_curves(
+                saturation_grid=self.saturation,
+                capillary_pressure_grid=pressure_grid,
+                target_capillary_pressure=np.asarray(target, dtype=float),
+                pressure_falls_with_saturation=falls,
+                prefer_highest_pressure_end=prefer_highest,
+            )
+
+        def test_flat_curve_is_a_sharp_contact(self):
+            flat = np.zeros((3, 11))
+            saturation, pressure = self.invert(
+                flat, [5.0, -5.0, 0.0], falls=True, prefer_highest=True
+            )
+            # Above the contact is connate, below it is water-filled, on it is oil-bearing
+            np.testing.assert_allclose(saturation, [0.12, 1.0, 0.12])
+            np.testing.assert_allclose(pressure, 0.0)
+
+        def test_interior_target_is_reproduced_for_either_direction(self):
+            rising = np.tile(np.linspace(0.0, 10.0, 11), (3, 1))
+            for grid, falls in ((rising, False), (rising[:, ::-1], True)):
+                saturation, pressure = self.invert(
+                    grid, [2.5, 5.0, 7.5], falls=falls, prefer_highest=False
+                )
+                reproduced = np.array([
+                    np.interp(s, self.saturation[0], g)
+                    for s, g in zip(saturation, grid, strict=False)
+                ])
+                np.testing.assert_allclose(reproduced, [2.5, 5.0, 7.5], atol=1e-9)
+                np.testing.assert_allclose(pressure, [2.5, 5.0, 7.5])
+
+        def test_unreachable_target_is_clamped(self):
+            falling = np.tile(np.linspace(10.0, 0.0, 11), (3, 1))
+            saturation, pressure = self.invert(
+                falling, [50.0, -50.0, 5.0], falls=True, prefer_highest=True
+            )
+            assert saturation[0] == pytest.approx(0.12)
+            assert saturation[1] == pytest.approx(1.0)
+            np.testing.assert_allclose(pressure, [10.0, 0.0, 5.0])
+
+    class TestCapillaryEquilibrium:
+        def test_zero_capillary_pressure_gives_connate_water_in_the_oil_zone(self, spe1):
+            _, case = spe1
+            state = case.initial_state
+            np.testing.assert_allclose(state.water_saturation, 0.12, atol=1e-6)
+            np.testing.assert_allclose(state.gas_saturation, 0.0, atol=1e-6)
+            assert np.all(state.solution_gor > 0.0)
+
+        def test_gas_cap_oil_zone_and_aquifer(self, spe1_capillary):
+            _, case = spe1_capillary
+            state = case.initial_state
+            depth = case.model.reservoir.depth
+            gas_cap, oil_zone, aquifer = (
+                depth < 8350,
+                (depth > 8350) & (depth < 8380),
+                depth > 8380,
+            )
+            assert state.gas_saturation[gas_cap].min() > 0.1  # was exactly zero before
+            np.testing.assert_allclose(state.gas_saturation[oil_zone], 0.0, atol=1e-6)
+            np.testing.assert_allclose(state.water_saturation[aquifer], 1.0, atol=1e-6)
+
+        def test_pressure_increases_with_depth(self, spe1_capillary):
+            _, case = spe1_capillary
+            order = np.argsort(case.model.reservoir.depth, kind="stable")
+            assert np.all(np.diff(case.initial_state.pressure[order]) >= -1e-3)
+
+    class TestBrooksCoreyDtype:
+        @pytest.mark.parametrize("wettability", list(Wettability))
+        @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+        def test_array_evaluation_keeps_the_input_dtype(self, wettability, dtype):
+            table = BrooksCoreyCapillaryPressureTable(
+                unit_system=UnitSystem.FIELD, wettability=wettability
+            )
+            sw = np.linspace(0.2, 0.9, 7).astype(dtype)
+
+            def full(value):
+                return np.full(7, value, dtype=dtype)
+
+            result = table.evaluate(
+                sw, 1 - sw, np.zeros(7, dtype=dtype),
+                irreducible_water_saturation=full(0.2), residual_oil_saturation_water=full(0.1),
+                residual_oil_saturation_gas=full(0.1), residual_gas_saturation=full(0.05),
+            )  # fmt: skip
+            assert result["oil_water"].dtype == dtype
+            assert result["gas_oil"].dtype == dtype
+
+    class TestSubdivisionAveraging:
+        def test_cell_straddling_the_goc_keeps_the_dissolved_gas_of_its_oil(self, spe1_capillary):
+            deck_file, case = spe1_capillary
+            equilibrium = Equilibrium.from_deck(deck_file)
+            region = equilibrium.region(1)
+            pvt_tables = case.model.fluid.pvt.region(1).tables
+            n = 2
+            arrays = initialize_horizontal_subdivision_equilibrium(
+                region=region,
+                cell_top=np.array([8340.0, 8360.0]),
+                cell_bottom=np.array([8360.0, 8370.0]),  # the first cell straddles the GOC at 8350
+                n_subdivisions=10,
+                connate_water_saturation=np.full(n, 0.12),
+                oil_table=pvt_tables.oil,
+                gas_table=pvt_tables.gas,
+                water_table=pvt_tables.water,
+                rsvd_table=equilibrium.rsvd_tables.get(region.rsvd_table),
+                rvvd_table=None,
+                temperature=np.full(n, 200.0),
+                unit_system=UnitSystem.FIELD,
+                capillary_pressure=None,
+                residual_oil_saturation_water=None,
+                residual_oil_saturation_gas=None,
+                residual_gas_saturation=None,
+                dtype=np.float64,
+            )  # fmt: skip
+            assert 0.0 < arrays.gas_saturation[0] < 0.88
+            assert arrays.solution_gor[0] == pytest.approx(arrays.solution_gor[1])
+            assert arrays.oil_bubble_point_pressure[0] == pytest.approx(
+                arrays.oil_bubble_point_pressure[1]
+            )
+
+    class TestActiveCellsSetTheDepthRange:
+        """A cell that takes no part in the simulation must not stretch the integrated columns."""
+
+        def run(self, spe1_capillary, *, depths, active, monkeypatch):
+            deck_file, case = spe1_capillary
+            equilibrium = Equilibrium.from_deck(deck_file).convert(UnitSystem.FIELD)
+            region = equilibrium.region(1)
+            pvt_tables = case.model.fluid.pvt.region(1).tables
+            deepest_endpoint = []
+            real = initialization.integrate_hydrostatic_pressure
+
+            def spy(*args, **kwargs):
+                deepest_endpoint.append(max(kwargs["reference_depth"], kwargs["endpoint_depth"]))
+                return real(*args, **kwargs)
+
+            monkeypatch.setattr(initialization, "integrate_hydrostatic_pressure", spy)
+            n = len(depths)
+            arrays = initialization.initialize_center_point_equilibrium(
+                region=region,
+                depths=depths,
+                connate_water_saturation=np.full(n, 0.12),
+                oil_table=pvt_tables.oil,
+                gas_table=pvt_tables.gas,
+                water_table=pvt_tables.water,
+                rsvd_table=equilibrium.rsvd_tables.get(region.rsvd_table),
+                rvvd_table=None,
+                temperature=np.full(n, 200.0),
+                unit_system=UnitSystem.FIELD,
+                capillary_pressure=None,
+                dtype=np.float64,
+                active=active,
+            )  # fmt: skip
+            return arrays, max(deepest_endpoint)
+
+        def test_a_corrupt_inactive_depth_is_left_out_of_the_range(
+            self, spe1_capillary, monkeypatch
+        ):
+            sane = np.array([8340.0, 8360.0, 8370.0, 8390.0])
+            corrupt = np.append(sane, 2.0e5)
+            reference, reference_deepest = self.run(
+                spe1_capillary, depths=sane, active=None, monkeypatch=monkeypatch
+            )
+            arrays, deepest = self.run(
+                spe1_capillary,
+                depths=corrupt,
+                active=np.array([True, True, True, True, False]),
+                monkeypatch=monkeypatch,
+            )
+            assert deepest == pytest.approx(reference_deepest)
+            for name in arrays._fields:
+                values = getattr(arrays, name)
+                assert np.all(np.isfinite(values)), name
+                np.testing.assert_allclose(
+                    values[:4], getattr(reference, name), rtol=1e-6, atol=1e-9
+                )
+
+        def test_without_the_mask_the_corrupt_depth_does_stretch_the_range(
+            self, spe1_capillary, monkeypatch
+        ):
+            corrupt = np.array([8340.0, 8360.0, 8370.0, 8390.0, 2.0e5])
+            with pytest.warns(UserWarning, match="hydrostatic column"):
+                _, deepest = self.run(
+                    spe1_capillary, depths=corrupt, active=None, monkeypatch=monkeypatch
+                )
+            assert deepest >= 2.0e5
+
+    class TestStateConsistency:
+        def test_explicit_solution_gor_gets_its_own_bubble_point(self, spe1):
+            deck_file, case = spe1
+            reservoir, pvt = case.model.reservoir, case.model.fluid.pvt
+            with pytest.warns(UserWarning):
+                state = initialize_reservoir_state(
+                    reservoir, pvt, deck_file=deck_file, satfunc=None, temperature=200.0,
+                    solution_gor=np.full(reservoir.n_cells, 600.0, dtype=np.float32),
+                )  # fmt: skip
+            expected = np.ravel(
+                pvt.region(1).tables.oil.bubble_point_pressure(
+                    temperature=np.array([200.0]), solution_gor=np.array([600.0])
+                )
+            )[0]
+            np.testing.assert_allclose(state.oil_bubble_point_pressure, expected, rtol=1e-4)
+
+        def test_an_equilibrium_state_is_consistent(self, spe1):
+            deck_file, case = spe1
+            reservoir, pvt = case.model.reservoir, case.model.fluid.pvt
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                initialize_reservoir_state(
+                    reservoir, pvt, deck_file=deck_file, satfunc=None, temperature=200.0
+                )
+
+        def test_explicit_pressure_below_the_equilibrium_bubble_point_is_reported(self, spe1):
+            deck_file, case = spe1
+            reservoir, pvt = case.model.reservoir, case.model.fluid.pvt
+            with pytest.warns(UserWarning, match="below its bubble point without free gas"):
+                initialize_reservoir_state(
+                    reservoir, pvt, deck_file=deck_file, satfunc=None, temperature=200.0,
+                    pressure=np.full(reservoir.n_cells, 1000.0, dtype=np.float32),
+                )  # fmt: skip
+
+        def test_explicit_free_gas_in_undersaturated_oil_is_reported(self, spe1):
+            deck_file, case = spe1
+            reservoir, pvt = case.model.reservoir, case.model.fluid.pvt
+            with pytest.warns(UserWarning, match="free gas in oil that is above its bubble point"):
+                initialize_reservoir_state(
+                    reservoir, pvt, deck_file=deck_file, satfunc=None, temperature=200.0,
+                    gas_saturation=np.full(reservoir.n_cells, 0.2, dtype=np.float32),
+                )  # fmt: skip
+
+        def test_inactive_cells_are_not_examined(self):
+            count = 4
+            active = np.array([True, True, False, False])
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                initialization.warn_on_inconsistent_phase_state(
+                    pressure=np.array([3000.0, 3000.0, 1000.0, 1000.0]),
+                    oil_bubble_point_pressure=np.array([2000.0, 2000.0, 2500.0, 2500.0]),
+                    gas_dew_point_pressure=np.zeros(count),
+                    water_saturation=np.full(count, 0.2),
+                    gas_saturation=np.zeros(count),
+                    oil_saturation=np.full(count, 0.8),
+                    active=active,
+                    explicit_fields=[],
+                )
+            with pytest.warns(UserWarning, match="2 cell"):
+                initialization.warn_on_inconsistent_phase_state(
+                    pressure=np.array([3000.0, 3000.0, 1000.0, 1000.0]),
+                    oil_bubble_point_pressure=np.array([2000.0, 2000.0, 2500.0, 2500.0]),
+                    gas_dew_point_pressure=np.zeros(count),
+                    water_saturation=np.full(count, 0.2),
+                    gas_saturation=np.zeros(count),
+                    oil_saturation=np.full(count, 0.8),
+                    active=None,
+                    explicit_fields=[],
+                )
+
+        def test_gas_below_its_dew_point_without_free_oil_is_reported(self):
+            with pytest.warns(UserWarning, match="gas below its dew point without free oil"):
+                initialization.warn_on_inconsistent_phase_state(
+                    pressure=np.array([2000.0]),
+                    oil_bubble_point_pressure=np.array([2000.0]),
+                    gas_dew_point_pressure=np.array([3000.0]),
+                    water_saturation=np.array([0.2]),
+                    gas_saturation=np.array([0.8]),
+                    oil_saturation=np.array([0.0]),
+                    active=None,
+                    explicit_fields=["pressure"],
+                )
+
+        @pytest.mark.parametrize("bad", [-0.2, 1.3, np.nan])
+        def test_invalid_explicit_saturation_is_rejected(self, spe1, bad):
+            deck_file, case = spe1
+            reservoir, pvt = case.model.reservoir, case.model.fluid.pvt
+            water = np.full(reservoir.n_cells, 0.12, dtype=np.float32)
+            water[0] = bad
+            with pytest.raises(ValidationError):
+                initialize_reservoir_state(
+                    reservoir, pvt, deck_file=deck_file, satfunc=None, temperature=200.0,
+                    water_saturation=water,
+                )  # fmt: skip
+
+    class TestIntegrateHydrostaticPressure:
+        compressibility = 2.0e-6
+        gradient_factor = get_hydrostatic_gradient_factor(UnitSystem.FIELD)
+
+        def density(self, pressure, depth):
+            # Density proportional to pressure, which has the exact solution `P0 * exp(k * dz)`
+            return self.compressibility * np.asarray(pressure, dtype=np.float64)
+
+        @pytest.mark.parametrize("endpoint", [8000.0, 11000.0])
+        def test_matches_the_analytic_solution_in_both_directions(self, endpoint):
+            depths, pressures = integrate_hydrostatic_pressure(
+                self.density,
+                9000.0,
+                4800.0,
+                endpoint,
+                self.gradient_factor,
+                step=1.0,
+                dtype=np.float64,
+            )
+            assert np.all(np.diff(depths) > 0.0)
+            exact = 4800.0 * np.exp(
+                self.gradient_factor * self.compressibility * (depths - 9000.0)
+            )
+            np.testing.assert_allclose(pressures, exact, rtol=1e-10)
+
+        def test_visits_the_same_depths_as_the_step_by_step_march(self):
+            reference = initialization._rk4_march(
+                self.density,
+                9000.0,
+                4800.0,
+                8333.3,
+                self.gradient_factor,
+                step=1.0,
+                dtype=np.float64,
+            )
+            result = integrate_hydrostatic_pressure(
+                self.density,
+                9000.0,
+                4800.0,
+                8333.3,
+                self.gradient_factor,
+                step=1.0,
+                dtype=np.float64,
+            )
+            np.testing.assert_allclose(result[0], reference[0])
+            np.testing.assert_allclose(result[1], reference[1], rtol=1e-9)
+
+        def test_depth_bound_density_gives_exactly_the_same_profile(self):
+            def bind_depths(depth):
+                return lambda pressure: self.density(pressure, depth)
+
+            plain = integrate_hydrostatic_pressure(
+                self.density,
+                9000.0,
+                4800.0,
+                8333.3,
+                self.gradient_factor,
+                step=1.0,
+                dtype=np.float64,
+            )
+            bound = integrate_hydrostatic_pressure(
+                self.density, 9000.0, 4800.0, 8333.3, self.gradient_factor, step=1.0, dtype=np.float64,
+                bind_depths=bind_depths,
+            )  # fmt: skip
+            np.testing.assert_array_equal(bound[0], plain[0])
+            np.testing.assert_array_equal(bound[1], plain[1])
+
+        def test_warns_when_the_column_is_taller_than_any_reservoir(self):
+            with pytest.warns(UserWarning, match="hydrostatic column"):
+                integrate_hydrostatic_pressure(
+                    self.density, 9000.0, 4800.0, 9000.0 + 2.0 * c.MAX_PLAUSIBLE_COLUMN_SPAN,
+                    self.gradient_factor, step=50.0, dtype=np.float64,
+                )  # fmt: skip
+
+        def test_falls_back_to_the_step_by_step_march_when_the_solve_does_not_settle(self):
+            reference = initialization._rk4_march(
+                self.density,
+                9000.0,
+                4800.0,
+                8000.0,
+                self.gradient_factor,
+                step=1.0,
+                dtype=np.float64,
+            )
+            with ConstantsContext(Constants({"HYDROSTATIC_COLLOCATION_MAX_ITERATIONS": 1})):
+                result = integrate_hydrostatic_pressure(
+                    self.density,
+                    9000.0,
+                    4800.0,
+                    8000.0,
+                    self.gradient_factor,
+                    step=1.0,
+                    dtype=np.float64,
+                )
+            np.testing.assert_array_equal(result[1], reference[1])
+
+    class TestSaturatedDissolvedRatiosOutsideTheOilZone:
+        def test_gas_cap_and_aquifer_cells_carry_the_oil_properties_of_their_depth(
+            self, spe1_capillary
+        ):
+            _, case = spe1_capillary
+            state = case.initial_state
+            depth = case.model.reservoir.depth
+            oil_zone = (depth > 8350) & (depth < 8380)
+            for outside in (depth < 8350, depth > 8380):
+                assert np.all(state.solution_gor[outside] > 0.0)
+                assert np.all(state.oil_bubble_point_pressure[outside] > 0.0)
+            np.testing.assert_allclose(
+                state.solution_gor, state.solution_gor[oil_zone][0], rtol=1e-5
+            )
+
+        def test_sharp_contact_gas_cap_carries_them_too(self, spe1_capillary):
+            deck_file, case = spe1_capillary
+            reservoir, pvt = case.model.reservoir, case.model.fluid.pvt
+            state = initialize_reservoir_state(
+                reservoir, pvt, deck_file=deck_file, satfunc=None, temperature=200.0
+            )
+            gas_cap = reservoir.depth < 8350
+            assert np.all(state.gas_saturation[gas_cap] > 0.8)
+            assert np.all(state.solution_gor[gas_cap] > 0.0)
+
+    class TestTiltedSubdivision:
+        def test_a_flat_grid_gives_the_same_answer_as_horizontal_subdivision(self, spe1_capillary):
+            deck_file, case = spe1_capillary
+            reservoir = case.model.reservoir
+            equilibrium = Equilibrium.from_deck(deck_file)
+            region = equilibrium.region(1)
+            tables = case.model.fluid.pvt.region(1).tables
+            n = reservoir.n_cells
+            shared = dict(
+                region=region,
+                connate_water_saturation=np.full(n, 0.12),
+                oil_table=tables.oil,
+                gas_table=tables.gas,
+                water_table=tables.water,
+                rsvd_table=equilibrium.rsvd_tables.get(region.rsvd_table),
+                rvvd_table=None,
+                temperature=np.full(n, 200.0),
+                unit_system=UnitSystem.FIELD,
+                capillary_pressure=None,
+                residual_oil_saturation_water=None,
+                residual_oil_saturation_gas=None,
+                residual_gas_saturation=None,
+                dtype=np.float64,
+                n_subdivisions=6,
+            )  # fmt: skip
+            grid = reservoir.grid
+            tilted = initialization.initialize_tilted_subdivision_equilibrium(
+                grid=grid, cell_indices=np.arange(n), **shared
+            )
+            horizontal = initialize_horizontal_subdivision_equilibrium(
+                cell_top=grid.cell_min_xyz[:, 2], cell_bottom=grid.cell_max_xyz[:, 2], **shared
+            )
+            for name in tilted._fields:
+                np.testing.assert_allclose(
+                    getattr(tilted, name), getattr(horizontal, name), rtol=1e-6, atol=1e-6
+                )
+
+    class TestTiltedSubdivisionOnADippingGrid:
+        """Checked against a Monte Carlo average over the actual cells, which uses none of the grid's face geometry."""
+
+        def build(self, spe1_capillary, dip_degrees):
+            from bores.grids.factories.corner_point import make_corner_point_grid
+
+            deck_file, case = spe1_capillary
+            nx, ny, nz, dx, dy, dz = 8, 2, 4, 100.0, 100.0, 20.0
+            slope = np.tan(np.deg2rad(dip_degrees))
+            z0 = 8340.0 - slope * 300.0
+            coord = np.zeros((ny + 1, nx + 1, 6))
+            for j in range(ny + 1):
+                for i in range(nx + 1):
+                    coord[j, i] = [i * dx, j * dy, 0.0, i * dx, j * dy, 1000.0]
+            zcorn = np.zeros((nz * 2, ny * 2, nx * 2))
+            for kk in range(nz * 2):
+                for ii in range(nx * 2):
+                    zcorn[kk, :, ii] = z0 + slope * (((ii + 1) // 2) * dx) + ((kk + 1) // 2) * dz
+            grid = make_corner_point_grid(coord=coord, zcorn=zcorn, unit_system=UnitSystem.FIELD)
+
+            cells = np.arange(grid.n_cells)
+            i, _, k = grid.ijk_indices(cells)
+            rng = np.random.default_rng(0)
+            reference = np.empty(grid.n_cells)
+            for cell in cells:
+                u, w = rng.random((2, 20000))
+                z = z0 + slope * (i[cell] + u) * dx + (k[cell] + w) * dz
+                reference[cell] = np.where(
+                    z < 8350.0, 1.0 - 0.12, 0.0
+                ).mean()  # sharp gas cap above 8350
+
+            equilibrium = Equilibrium.from_deck(deck_file)
+            region = equilibrium.region(1)
+            tables = case.model.fluid.pvt.region(1).tables
+            n = grid.n_cells
+            shared = dict(
+                region=region,
+                connate_water_saturation=np.full(n, 0.12),
+                oil_table=tables.oil,
+                gas_table=tables.gas,
+                water_table=tables.water,
+                rsvd_table=equilibrium.rsvd_tables.get(region.rsvd_table),
+                rvvd_table=None,
+                temperature=np.full(n, 200.0),
+                unit_system=UnitSystem.FIELD,
+                capillary_pressure=None,
+                residual_oil_saturation_water=None,
+                residual_oil_saturation_gas=None,
+                residual_gas_saturation=None,
+                dtype=np.float64,
+                n_subdivisions=20,
+            )  # fmt: skip
+            tilted = initialization.initialize_tilted_subdivision_equilibrium(
+                grid=grid, cell_indices=cells, **shared
+            )
+            horizontal = initialize_horizontal_subdivision_equilibrium(
+                cell_top=grid.cell_min_xyz[:, 2], cell_bottom=grid.cell_max_xyz[:, 2], **shared
+            )
+            return reference, tilted, horizontal
+
+        def test_a_moderate_dip_is_averaged_correctly_and_better_than_the_bounding_box(
+            self, spe1_capillary
+        ):
+            reference, tilted, horizontal = self.build(spe1_capillary, dip_degrees=5.0)
+            tilted_error = np.abs(tilted.gas_saturation - reference)
+            horizontal_error = np.abs(horizontal.gas_saturation - reference)
+            assert tilted_error.mean() < 0.005
+            assert tilted_error.max() < 0.03
+            assert tilted_error.mean() < horizontal_error.mean() / 2
+
+    class TestWaterGasSplitWhereThereIsNoOil:
+        def saturations(self, *, gas_pressures, swc=0.0):
+            n = 2
+            zeros = np.zeros(n)
+            return initialization.get_saturations_from_capillary_pressure(
+                depths=np.array([0.0, 10.0]),
+                oil_pressure=np.full(n, 100.0),
+                connate_water_saturation=np.full(n, swc),
+                residual_oil_saturation_water=zeros,
+                residual_oil_saturation_gas=zeros,
+                residual_gas_saturation=zeros,
+                capillary_pressure=LinearCapillaryPressure(),  # type: ignore[arg-type]
+                water_profile=(np.array([0.0, 10.0]), np.array([97.0, 97.0])),  # Pcow = 3
+                gas_profile=(np.array([0.0, 10.0]), np.array(gas_pressures)),
+                dtype=np.float64,
+                saturation_samples=1001,
+            )
+
+        def test_overlapping_curves_split_by_the_gas_water_capillary_pressure(self):
+            # Cell 0: Pcow = 3 alone gives Sw = 0.25 and Pcgo = 1.8 alone gives Sg = 0.9, which sum
+            # above one. Pcgw = 4.8 = 6 (1 - Sw) gives Sw = 0.2 and Sg = 0.8 with no oil.
+            # Cell 1: Pcgo = 0 gives no gas, so the independent water saturation stands.
+            result = self.saturations(gas_pressures=[101.8, 100.0])
+            np.testing.assert_allclose(result.water_saturation, [0.2, 0.25], atol=1e-3)
+            np.testing.assert_allclose(result.gas_saturation, [0.8, 0.0], atol=1e-6)
+            assert np.all(result.water_saturation + result.gas_saturation <= 1.0 + 1e-9)
+
+        def test_capillary_pressures_reported_are_those_of_the_final_saturations(self):
+            result = self.saturations(gas_pressures=[101.8, 100.0])
+            assert result.gas_oil_capillary_pressure[0] == pytest.approx(
+                2.0 * result.gas_saturation[0], abs=1e-9
+            )
+            assert result.oil_water_capillary_pressure[0] == pytest.approx(
+                4.0 * (1.0 - result.water_saturation[0]), abs=1e-9
+            )
+
+        def test_gas_far_above_the_contact_holds_only_gas_and_connate_water(self):
+            # Pcgw = 9 is above the curve's highest value of 6, so the cell sits at connate water.
+            result = self.saturations(gas_pressures=[106.0, 106.0], swc=0.1)
+            np.testing.assert_allclose(result.water_saturation, 0.1, atol=1e-9)
+            np.testing.assert_allclose(result.gas_saturation, 0.9, atol=1e-9)
+
+    class TestRsvdIsCappedAtSaturation:
+        """Oil cannot hold more gas than it dissolves at its own pressure, whatever `RSVD` says."""
+
+        @pytest.fixture(scope="class")
+        def capped(self, tmp_path_factory):
+            text = SPE1_DECK.read_text()
+            text, count = re.subn(
+                r"8400\s+4800\s+8450\s+0\s+8300\s+0\s+1 0 0 /",
+                "8400 4030 8450 0 8300 0 1 0 0 /",
+                text,
+            )
+            assert count == 1
+            path = tmp_path_factory.mktemp("rsvd") / "capped.DATA"
+            path.write_text(text)
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                _, case = load(path)
+            return case, caught
+
+        def layer(self, case, depth):
+            state = case.initial_state
+            cell = int(np.argmin(np.abs(np.asarray(case.model.reservoir.depth) - depth)))
+            return state, cell
+
+        def test_oil_above_the_depth_it_saturates_at_is_saturated_at_its_own_pressure(
+            self, capped
+        ):
+            case, _ = capped
+            state, cell = self.layer(case, 8335.0)
+            pressure = float(state.pressure[cell])
+            oil = case.model.fluid.pvt.region(1).tables.oil
+            assert pressure < 4014.7
+            assert float(state.oil_bubble_point_pressure[cell]) == pytest.approx(
+                pressure, rel=1e-6
+            )
+            saturated = oil.solution_gas_to_oil_ratio(
+                pressure=np.array([pressure]), temperature=np.array([200.0]),
+                bubble_point_pressure=np.array([pressure]),
+            )  # fmt: skip
+            assert float(state.solution_gor[cell]) == pytest.approx(
+                float(np.ravel(saturated)[0]), rel=1e-6
+            )
+            assert float(state.solution_gor[cell]) < 1270.0
+
+        @pytest.mark.parametrize("depth", [8360.0, 8400.0])
+        def test_undersaturated_oil_keeps_the_rs_and_bubble_point_of_the_table(
+            self, capped, depth
+        ):
+            case, _ = capped
+            state, cell = self.layer(case, depth)
+            assert float(state.pressure[cell]) > 4014.7
+            assert float(state.solution_gor[cell]) == pytest.approx(1270.0)
+            assert float(state.oil_bubble_point_pressure[cell]) == pytest.approx(4014.7, rel=1e-4)
+
+        def test_no_cell_has_a_bubble_point_above_its_pressure(self, capped):
+            case, caught = capped
+            state = case.initial_state
+            assert np.all(state.oil_bubble_point_pressure <= state.pressure * (1.0 + 1e-6))
+            assert not [w for w in caught if "bubble point" in str(w.message)]
+
+    class TestFreeOilInUndersaturatedGas:
+        def check(self, *, dew_point):
+            initialization.warn_on_inconsistent_phase_state(
+                pressure=np.array([3000.0]),
+                oil_bubble_point_pressure=np.array([3000.0]),
+                gas_dew_point_pressure=np.array([dew_point]),
+                water_saturation=np.array([0.2]),
+                gas_saturation=np.array([0.4]),
+                oil_saturation=np.array([0.4]),
+                active=None,
+                explicit_fields=[],
+            )
+
+        def test_free_oil_in_gas_above_its_dew_point_is_reported(self):
+            with pytest.warns(UserWarning, match="free oil in gas that is above its dew point"):
+                self.check(dew_point=2000.0)
+
+        def test_free_oil_in_gas_at_its_dew_point_is_not_reported(self):
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                self.check(dew_point=3000.0)
+
+        def test_dry_gas_has_no_dew_point_to_be_above(self):
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                self.check(dew_point=0.0)
+
+    class TestInvertCapillaryPressureCurvesChecksItsShapes:
+        saturation = np.linspace(0.0, 1.0, 11)[None, :]
+        pressure = 100.0 * (1.0 - np.linspace(0.0, 1.0, 11))[None, :]
+
+        def invert(self, *, targets, curve_index=None, pressure=None):
+            return invert_capillary_pressure_curves(
+                saturation_grid=self.saturation,
+                capillary_pressure_grid=self.pressure if pressure is None else pressure,
+                target_capillary_pressure=np.asarray(targets),
+                pressure_falls_with_saturation=True,
+                prefer_highest_pressure_end=False,
+                curve_index=curve_index,
+            )
+
+        def test_several_targets_need_a_curve_index_when_there_is_one_curve(self):
+            with pytest.raises(ValidationError, match="curve_index"):
+                self.invert(targets=[10.0, 20.0, 30.0], curve_index=np.array([0, 0, 1]))
+
+        def test_without_a_curve_index_every_target_needs_its_own_curve(self):
+            with pytest.raises(ValidationError, match="curve_index"):
+                self.invert(targets=[10.0, 20.0, 30.0])
+
+        def test_a_curve_index_must_match_the_targets(self):
+            with pytest.raises(ValidationError, match="curve_index"):
+                self.invert(targets=[10.0, 20.0], curve_index=np.array([0]))
+
+        def test_the_grids_must_have_the_same_shape(self):
+            with pytest.raises(ValidationError, match="same shape"):
+                self.invert(targets=[10.0], pressure=self.pressure[:, :5])
+
+        def test_targets_sharing_one_curve_are_inverted_on_it(self):
+            saturation, _ = self.invert(
+                targets=[10.0, 20.0, 30.0], curve_index=np.zeros(3, dtype=int)
+            )
+            np.testing.assert_allclose(saturation, [0.9, 0.8, 0.7])
+
+    class TestDatumOutsideTheOilZone:
+        """The datum pressure is that of the phase at the datum: gas in the gas cap, water in the aquifer."""
+
+        DEPTHS = np.arange(8300.0, 8481.0, 5.0)
+
+        def pressures(self, spe1, **changes):
+            import attrs
+
+            deck_file, case = spe1
+            equilibrium = Equilibrium.from_deck(deck_file).convert(UnitSystem.FIELD)
+            region = attrs.evolve(equilibrium.region(1), **changes)
+            tables = case.model.fluid.pvt.region(1).tables
+            n = len(self.DEPTHS)
+            arrays = initialization.initialize_center_point_equilibrium(
+                region=region,
+                depths=self.DEPTHS,
+                connate_water_saturation=np.full(n, 0.12),
+                oil_table=tables.oil,
+                gas_table=tables.gas,
+                water_table=tables.water,
+                rsvd_table=equilibrium.rsvd_tables.get(region.rsvd_table),
+                rvvd_table=None,
+                temperature=np.full(n, 200.0),
+                unit_system=UnitSystem.FIELD,
+                capillary_pressure=None,
+                dtype=np.float64,
+            )
+            return arrays.pressure
+
+        def at(self, values, depth):
+            return float(values[int(np.argmin(np.abs(self.DEPTHS - depth)))])
+
+        @pytest.mark.parametrize("pcgo_at_goc", [0.0, 10.0])
+        def test_a_datum_in_the_gas_cap_reproduces_the_pressures_of_an_oil_zone_datum(
+            self, spe1, pcgo_at_goc
+        ):
+            contacts = dict(goc_depth=8350.0, woc_depth=8450.0, pcgo_at_goc=pcgo_at_goc)
+            reference = self.pressures(spe1, datum_depth=8400.0, datum_pressure=4800.0, **contacts)
+            # With a sharp contact the gas cap reports its oil-extended pressure, which is the gas
+            # pressure less the gas-oil capillary pressure
+            gas_pressure = self.at(reference, 8330.0) + pcgo_at_goc
+            moved = self.pressures(
+                spe1, datum_depth=8330.0, datum_pressure=gas_pressure, **contacts
+            )
+            np.testing.assert_allclose(moved, reference, atol=1e-6)
+
+        @pytest.mark.parametrize("pcow_at_woc", [0.0, 5.0])
+        def test_a_datum_in_the_aquifer_reproduces_the_pressures_of_an_oil_zone_datum(
+            self, spe1, pcow_at_woc
+        ):
+            contacts = dict(goc_depth=8300.0, woc_depth=8380.0, pcow_at_woc=pcow_at_woc)
+            reference = self.pressures(spe1, datum_depth=8360.0, datum_pressure=4790.0, **contacts)
+            # The aquifer reports its oil-extended pressure, which is the water pressure plus the
+            # oil-water capillary pressure
+            water_pressure = self.at(reference, 8440.0) - pcow_at_woc
+            moved = self.pressures(
+                spe1, datum_depth=8440.0, datum_pressure=water_pressure, **contacts
+            )
+            np.testing.assert_allclose(moved, reference, atol=1e-6)
+
+        def test_a_datum_in_the_oil_zone_still_gives_its_own_pressure(self, spe1):
+            reference = self.pressures(
+                spe1, datum_depth=8400.0, datum_pressure=4800.0, goc_depth=8350.0, woc_depth=8450.0
+            )
+            assert self.at(reference, 8400.0) == pytest.approx(4800.0)
+
+    class TestEquilibrationRegionSpanningSeveralFluidRegions:
+        """A region of cells in several PVT and saturation regions is equilibrated against its own datum."""
+
+        def arrays(
+            self,
+            case,
+            monkeypatch,
+            *,
+            pvt,
+            equilibrium,
+            pvt_region_index,
+            saturation_region_index=None,
+            satfunc=None,
+        ):
+            import attrs
+
+            reservoir = case.model.reservoir
+            regions = attrs.evolve(
+                reservoir.regions,
+                pvt_region=pvt_region_index,
+                saturation_region=(
+                    saturation_region_index
+                    if saturation_region_index is not None
+                    else reservoir.regions.saturation_region
+                ),
+            )
+            monkeypatch.setattr(reservoir, "regions", regions)
+            return initialization.initialize_equilibrium_arrays(
+                reservoir=reservoir,
+                pvt=pvt,
+                equilibrium=equilibrium,
+                temperature=case.initial_state.temperature,
+                satfunc=satfunc,
+            )
+
+        def test_cells_in_two_pvt_regions_with_the_same_tables_match_the_single_region_result(
+            self, spe1, monkeypatch
+        ):
+            from bores.blackoil.pvt.regions import PVT
+
+            deck_file, case = spe1
+            pvt = case.model.fluid.pvt
+            equilibrium = Equilibrium.from_deck(deck_file).convert(UnitSystem.FIELD)
+            n_cells = case.model.reservoir.n_cells
+            one = np.ones(n_cells, dtype=np.int32)
+            alternating = (1 + (np.arange(n_cells) % 2)).astype(np.int32)
+            two_regions = PVT(
+                regions={1: pvt.region(1), 2: pvt.region(1)}, unit_system=UnitSystem.FIELD
+            )
+            reference = self.arrays(
+                case, monkeypatch, pvt=pvt, equilibrium=equilibrium, pvt_region_index=one
+            )
+            split = self.arrays(
+                case,
+                monkeypatch,
+                pvt=two_regions,
+                equilibrium=equilibrium,
+                pvt_region_index=alternating,
+            )
+            for name in reference._fields:
+                np.testing.assert_allclose(
+                    getattr(split, name), getattr(reference, name), rtol=1e-6, err_msg=name
+                )
+
+        def test_cells_in_two_saturation_regions_with_the_same_curves_match_the_single_region_result(
+            self, spe1_capillary, monkeypatch
+        ):
+            from bores.blackoil.satfunc.regions import SatFunc
+
+            deck_file, case = spe1_capillary
+            pvt = case.model.fluid.pvt
+            satfunc = case.model.fluid.satfunc
+            equilibrium = Equilibrium.from_deck(deck_file).convert(UnitSystem.FIELD)
+            n_cells = case.model.reservoir.n_cells
+            one = np.ones(n_cells, dtype=np.int32)
+            alternating = (1 + (np.arange(n_cells) % 2)).astype(np.int32)
+            two_regions = SatFunc(
+                tables={1: satfunc.region(1), 2: satfunc.region(1)}, unit_system=UnitSystem.FIELD
+            )
+            reference = self.arrays(
+                case,
+                monkeypatch,
+                pvt=pvt,
+                equilibrium=equilibrium,
+                pvt_region_index=one,
+                saturation_region_index=one,
+                satfunc=satfunc,
+            )
+            split = self.arrays(
+                case,
+                monkeypatch,
+                pvt=pvt,
+                equilibrium=equilibrium,
+                pvt_region_index=one,
+                saturation_region_index=alternating,
+                satfunc=two_regions,
+            )
+            for name in reference._fields:
+                np.testing.assert_allclose(
+                    getattr(split, name), getattr(reference, name), rtol=1e-6, err_msg=name
+                )
+
+    class TestOilSaturatedAtTheContactWithoutRsvd:
+        """Without `RSVD` the oil is saturated at the gas-oil contact, and keeps that `Rs` below it."""
+
+        ORIGINAL_EQUIL = r"8400\s+4800\s+8450\s+0\s+8300\s+0\s+1 0 0 /"
+
+        def case_with(self, tmp_path_factory, equil):
+            text, count = re.subn(self.ORIGINAL_EQUIL, equil, SPE1_DECK.read_text())
+            assert count == 1
+            text = re.sub(r"^RSVD\s*\n.*?/\s*\n", "", text, flags=re.M | re.S)
+            assert "RSVD" not in text.replace("-- Item 7: RSVD-table", "")
+            path = tmp_path_factory.mktemp("rs") / "nonrsvd.DATA"
+            path.write_text(text)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                return load(path)[1]
+
+        def layers(self, case):
+            state = case.initial_state
+            depth = np.asarray(case.model.reservoir.depth)
+            cells = {z: int(np.argmin(np.abs(depth - z))) for z in (8335.0, 8360.0, 8400.0)}
+            return state, cells
+
+        def test_rs_is_constant_below_the_contact_and_undersaturated(self, tmp_path_factory):
+            case = self.case_with(tmp_path_factory, "8400 4800 8450 0 8350 0 0 0 0 /")
+            state, cells = self.layers(case)
+            shallow, deep = cells[8360.0], cells[8400.0]
+            assert float(state.solution_gor[shallow]) == pytest.approx(
+                float(state.solution_gor[deep])
+            )
+            assert float(state.oil_bubble_point_pressure[shallow]) == pytest.approx(
+                float(state.oil_bubble_point_pressure[deep])
+            )
+            assert float(state.oil_bubble_point_pressure[deep]) < float(state.pressure[deep])
+
+        def test_the_bubble_point_below_the_contact_is_the_pressure_at_the_contact(
+            self, tmp_path_factory
+        ):
+            case = self.case_with(tmp_path_factory, "8400 4800 8450 0 8350 0 0 0 0 /")
+            state, cells = self.layers(case)
+            shallow, deep = cells[8360.0], cells[8400.0]
+            gradient = (float(state.pressure[deep]) - float(state.pressure[shallow])) / 40.0
+            pressure_at_contact = float(state.pressure[shallow]) - gradient * 10.0
+            assert float(state.oil_bubble_point_pressure[deep]) == pytest.approx(
+                pressure_at_contact, abs=0.05
+            )
+
+        def test_gas_cap_cells_are_saturated_at_their_own_pressure(self, tmp_path_factory):
+            case = self.case_with(tmp_path_factory, "8400 4800 8450 0 8350 0 0 0 0 /")
+            state, cells = self.layers(case)
+            cap, below = cells[8335.0], cells[8360.0]
+            assert float(state.oil_bubble_point_pressure[cap]) == pytest.approx(
+                float(state.pressure[cap]), rel=1e-6
+            )
+            assert float(state.solution_gor[cap]) < float(state.solution_gor[below])
+
+        def test_a_contact_above_the_grid_still_sets_the_rs_of_the_whole_column(
+            self, tmp_path_factory
+        ):
+            case = self.case_with(tmp_path_factory, "8400 4800 8450 0 8250 0 0 0 0 /")
+            state, cells = self.layers(case)
+            values = {float(state.solution_gor[cell]) for cell in cells.values()}
+            assert max(values) - min(values) < 1e-3 * max(values)
+            top, deep = cells[8335.0], cells[8400.0]
+            gradient = (float(state.pressure[deep]) - float(state.pressure[top])) / 65.0
+            pressure_at_contact = float(state.pressure[top]) - gradient * 85.0
+            assert float(state.oil_bubble_point_pressure[top]) == pytest.approx(
+                pressure_at_contact, abs=0.2
+            )
+
+
+class TestWaterGasState:
+    """Initial state of gas-water and oil-water models."""
+
+    def test_default_is_saturated_water(self, tables):
+        rsw, bubble_point = run(tables)
+        assert np.allclose(rsw, saturated_rsw(tables, PRESSURES), rtol=1e-6)
+        assert np.allclose(bubble_point, PRESSURES, rtol=1e-4)
+
+    def test_explicit_undersaturated_rsw_gives_the_pressure_that_holds_it(self, tables):
+        explicit = np.asarray(saturated_rsw(tables, 0.6 * PRESSURES))
+        rsw, bubble_point = run(tables, gas_solubility_in_water=explicit)
+        assert np.allclose(rsw, explicit, rtol=1e-6)
+        assert np.allclose(bubble_point, 0.6 * PRESSURES, rtol=1e-3)
+
+    def test_explicit_rsw_above_saturation_is_capped_at_the_pressure(self, tables):
+        explicit = 1.5 * np.asarray(saturated_rsw(tables, PRESSURES))
+        _, bubble_point = run(tables, gas_solubility_in_water=explicit)
+        assert np.allclose(bubble_point, PRESSURES)
+
+    def test_region_without_rsw_data(self, tables):
+        no_gas = type("Tables", (), {"gas": None, "water": None})()
+        pvt = SingleRegionPVT(no_gas)
+        kwargs = dict(
+            pvt=pvt, pvt_region_index=REGION, pressure=PRESSURES, temperature=TEMPERATURE
+        )
+        rsw, bubble_point = initialize_water_gas_state(**kwargs)
+        assert not rsw.any() and not bubble_point.any()
+        explicit = np.full(4, 3.0)
+        rsw, bubble_point = initialize_water_gas_state(gas_solubility_in_water=explicit, **kwargs)
+        assert np.allclose(rsw, 3.0) and np.allclose(bubble_point, PRESSURES)
+
+    def test_deck_without_rsw_data_keeps_zero_dissolved_gas_in_water(self, spe1_water_gas_state):
+        state = initialize(spe1_water_gas_state)
+        assert not state.gas_solubility_in_water.any()
+        assert not state.water_bubble_point_pressure.any()
+        assert not state.dissolved_gas_mass_in_water.any()
+
+    def test_explicit_rsw_reaches_the_state(self, spe1_water_gas_state):
+        n_cells = spe1_water_gas_state[1].model.reservoir.n_cells
+        state = initialize(spe1_water_gas_state, gas_solubility_in_water=np.full(n_cells, 4.0))
+        assert np.allclose(state.gas_solubility_in_water, 4.0)
+        assert np.allclose(state.water_bubble_point_pressure, state.pressure)
+        assert (state.dissolved_gas_mass_in_water > 0).all()
+
+    def test_rsw_keyword_in_the_deck_reaches_the_state(self, spe1_water_gas_state, tmp_path):
+        n_cells = spe1_water_gas_state[1].model.reservoir.n_cells
+        lines = SPE1_DECK.read_text().split("\n")
+        at = next(i for i, line in enumerate(lines) if line.strip() == "SOLUTION")
+        lines[at + 1 : at + 1] = ["RSW", f"{n_cells}*5.0 /", ""]
+        path = tmp_path / "spe1_rsw.DATA"
+        path.write_text("\n".join(lines))
+        deck_file = DeckFile(str(path), encoding="utf-8", unit_system=UnitSystem.FIELD)
+        case = SimulationCase.from_deck(deck_file, temperature=200.0)
+        state = initialize_reservoir_state(
+            case.model.reservoir,
+            case.model.fluid.pvt,
+            deck_file=deck_file,
+            satfunc=None,
+            temperature=200.0,
+        )
+        # A FIELD deck gives `RSW` in Mscf/stb, and the state holds scf/stb
+        assert np.allclose(state.gas_solubility_in_water, 5000.0)
+
+    @pytest.mark.parametrize("bad", [-1.0, np.nan])
+    def test_invalid_explicit_rsw_is_rejected(self, spe1_water_gas_state, bad):
+        values = np.full(spe1_water_gas_state[1].model.reservoir.n_cells, 4.0)
+        values[0] = bad
+        with pytest.raises(ValidationError):
+            initialize(spe1_water_gas_state, gas_solubility_in_water=values)
+
+    def test_wrong_shape_is_rejected(self, spe1_water_gas_state):
+        with pytest.raises(ValidationError):
+            initialize(spe1_water_gas_state, gas_solubility_in_water=np.zeros(3))
+
+    def test_more_bisection_iterations_tighten_the_bubble_point(self, tables):
+        explicit = np.asarray(saturated_rsw(tables, 0.6 * PRESSURES))
+        _, coarse = run(tables, gas_solubility_in_water=explicit, iterations=3)
+        _, fine = run(tables, gas_solubility_in_water=explicit)
+        assert np.abs(coarse - 0.6 * PRESSURES).max() > np.abs(fine - 0.6 * PRESSURES).max()
+
+    def test_explicit_rsw_above_saturation_is_reported_but_kept(self, tables):
+        explicit = 1.5 * np.asarray(saturated_rsw(tables, PRESSURES))
+        with pytest.warns(
+            UserWarning, match="more dissolved gas in water than the water can hold"
+        ):
+            rsw, _ = run(tables, gas_solubility_in_water=explicit)
+        assert np.allclose(rsw, explicit)
+
+    def test_explicit_rsw_within_saturation_does_not_warn(self, tables):
+        explicit = np.asarray(saturated_rsw(tables, 0.6 * PRESSURES))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            run(tables, gas_solubility_in_water=explicit)
+            run(tables, gas_solubility_in_water=np.asarray(saturated_rsw(tables, PRESSURES)))
+
+    class TestInitialDissolvedGasInWater:
+        @pytest.fixture
+        def calls(self, monkeypatch):
+            import bores.initialization as initialization
+
+            recorded = []
+            original = initialization.initialize_water_gas_state
+
+            def spy(**kwargs):
+                recorded.append(kwargs)
+                return original(**kwargs)
+
+            monkeypatch.setattr(initialization, "initialize_water_gas_state", spy)
+            return recorded
+
+        def test_water_starts_saturated_when_gas_can_dissolve_in_it(
+            self, spe1_water_gas_state, calls
+        ):
+            initialize(spe1_water_gas_state, phases=make_phases())
+            assert len(calls) == 1
+
+        def test_a_co2_storage_model_starts_with_gas_free_water(self, spe1_water_gas_state, calls):
+            state = initialize(spe1_water_gas_state, phases=make_phases(co2_storage=True))
+            assert not calls
+            assert not state.gas_solubility_in_water.any()
+            assert not state.water_bubble_point_pressure.any()
+
+        def test_a_model_that_does_not_dissolve_gas_in_water_starts_gas_free(
+            self, spe1_water_gas_state, calls
+        ):
+            state = initialize(
+                spe1_water_gas_state, phases=make_phases(dissolved_gas_in_water=False)
+            )
+            assert not calls
+            assert not state.gas_solubility_in_water.any()
+
+        def test_an_explicit_rsw_is_still_used_for_a_co2_storage_model(
+            self, spe1_water_gas_state, calls
+        ):
+            n_cells = spe1_water_gas_state[1].model.reservoir.n_cells
+            state = initialize(
+                spe1_water_gas_state,
+                phases=make_phases(co2_storage=True),
+                gas_solubility_in_water=np.full(n_cells, 4.0),
+            )
+            assert len(calls) == 1
+            assert np.allclose(state.gas_solubility_in_water, 4.0)
+
+        def test_dissolved_gas_the_model_does_not_allow_is_reported(self, spe1_water_gas_state):
+            n_cells = spe1_water_gas_state[1].model.reservoir.n_cells
+            with pytest.warns(UserWarning, match="gas_solubility_in_water.*does not allow"):
+                initialize(
+                    spe1_water_gas_state,
+                    phases=make_phases(dissolved_gas_in_water=False),
+                    gas_solubility_in_water=np.full(n_cells, 4.0),
+                )
+
+
+class TestOilSaturationInput:
+    """An explicit oil saturation (`SOIL`) with `SWAT` and `SGAS`: any two fix the third."""
+
+    def test_water_and_oil_give_the_gas_saturation(self):
+        state = load_oil_saturation_input(explicit(water=0.25, gas=None, oil=0.75))
+        np.testing.assert_allclose(state.gas_saturation, 0.0, atol=1e-12)
+        np.testing.assert_allclose(state.oil_saturation, 0.75)
+
+    def test_gas_and_oil_give_the_water_saturation(self):
+        state = load_oil_saturation_input(explicit(water=None, gas=0.05, oil=0.7))
+        np.testing.assert_allclose(state.water_saturation, 0.25)
+        np.testing.assert_allclose(state.oil_saturation, 0.7)
+
+    def test_all_three_that_agree_load(self):
+        state = load_oil_saturation_input(explicit(water=0.25, gas=0.05, oil=0.7))
+        np.testing.assert_allclose(state.oil_saturation, 0.7)
+
+    def test_all_three_that_disagree_are_rejected_naming_the_discrepancy(self):
+        with pytest.raises(CaseLoadError) as raised:
+            load_oil_saturation_input(explicit(water=0.25, gas=0.05, oil=0.5))
+        assert "must add up to 1.0" in str(raised.value.__cause__)
+
+    def test_an_oil_saturation_that_leaves_a_negative_phase_is_rejected(self):
+        with pytest.raises(CaseLoadError) as raised:
+            load_oil_saturation_input(explicit(water=0.6, gas=None, oil=0.6))
+        assert "would be negative" in str(raised.value.__cause__)
+
+    def test_without_soil_oil_is_still_what_water_and_gas_leave(self):
+        state = load_oil_saturation_input(explicit(water=0.25, gas=0.05, oil=None))
+        np.testing.assert_allclose(state.oil_saturation, 0.7)
+
+    def test_soil_alone_is_ignored_with_a_warning_when_equilibration_is_available(self):
+        text = SPE1.read_text().replace("\nEQUIL", f"\nSOIL\n {CELLS}*0.5 /\n\nEQUIL", 1)
+        with pytest.warns(UserWarning, match="oil saturation was given without"):
+            state = load_case(DeckFile(text), temperature=200.0).initial_state
+        assert not np.allclose(state.oil_saturation, 0.5)
+
+
+class TestDeckUnitSystem:
+    """Explicit arrays read from a deck are in the deck's units, so they must match the reservoir's."""
+
+    def test_a_deck_pressure_array_is_rejected_for_a_reservoir_in_other_units(
+        self, case, deck_with_pressure
+    ):
+        model = case.model
+        metric = UnitSystem.METRIC
+        with pytest.raises(ValidationError, match=r"PRESSURE.*wrong units"):
+            initialize_reservoir_state(
+                reservoir=model.reservoir.convert(metric),
+                pvt=model.fluid.pvt.convert(metric),
+                temperature=case.initial_state.convert(metric).temperature,
+                deck_file=deck_with_pressure,
+            )
+
+    def test_a_deck_pressure_array_is_used_when_the_units_match(self, case, deck_with_pressure):
+        model = case.model
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            state = initialize_reservoir_state(
+                reservoir=model.reservoir,
+                pvt=model.fluid.pvt,
+                temperature=case.initial_state.temperature,
+                deck_file=deck_with_pressure,
+            )
+        assert float(state.pressure.min()) == pytest.approx(4000.0)
+
+    def test_a_field_deck_rs_in_mscf_per_stb_is_read_as_scf_per_stb(
+        self, case, deck_with_gas_ratios
+    ):
+        model = case.model
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            state = initialize_reservoir_state(
+                reservoir=model.reservoir,
+                pvt=model.fluid.pvt,
+                temperature=case.initial_state.temperature,
+                deck_file=deck_with_gas_ratios,
+            )
+        assert float(state.solution_gor.min()) == pytest.approx(1100.0)
+        assert float(state.solution_gor.max()) == pytest.approx(1100.0)
+
+    def test_rs_passed_directly_is_taken_to_be_in_scf_per_stb(self, case, deck_with_gas_ratios):
+        model = case.model
+        explicit = case.initial_state.solution_gor * 0.0 + 900.0
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            state = initialize_reservoir_state(
+                reservoir=model.reservoir,
+                pvt=model.fluid.pvt,
+                temperature=case.initial_state.temperature,
+                deck_file=deck_with_gas_ratios,
+                solution_gor=explicit,
+            )
+        assert float(state.solution_gor.min()) == pytest.approx(900.0)
+
+
+class TestPhasePressureConsistency:
+    """The initial masses and the PVT cache evaluate each phase at its own pressure."""
+
+    def test_the_curves_give_the_phases_different_pressures(self, capillary_case):
+        satfunc = capillary_case.workspace.physics.satfunc
+        assert np.abs(satfunc.oil_water_capillary_pressure).max() > 1.0
+        assert np.abs(satfunc.gas_oil_capillary_pressure).max() > 1.0
+
+    def test_initial_masses_match_the_masses_the_pvt_cache_implies(self, capillary_case):
+        state = capillary_case.initial_state
+        oil_mass, water_mass, gas_mass = implied_masses(capillary_case)
+        np.testing.assert_allclose(state.oil_mass, oil_mass, rtol=1e-5)
+        np.testing.assert_allclose(state.water_mass, water_mass, rtol=1e-5)
+        np.testing.assert_allclose(state.free_gas_mass, gas_mass, rtol=1e-5)
+
+    def test_the_gas_and_water_masses_differ_from_reading_every_phase_at_the_reference_pressure(
+        self,
+        capillary_case,
+    ):
+        model = capillary_case.model
+        state = capillary_case.initial_state
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            at_reference = initialize_reservoir_state(
+                reservoir=model.reservoir,
+                pvt=model.fluid.pvt,
+                temperature=state.temperature,
+                pressure=state.pressure,
+                water_saturation=state.water_saturation,
+                gas_saturation=state.gas_saturation,
+                solution_gor=state.solution_gor,
+                vaporized_oil_gas_ratio=state.vaporized_oil_gas_ratio,
+                capillary_effects_enabled=False,
+            )
+        gas_cells = np.asarray(state.gas_saturation) > 0.0
+        water_cells = np.asarray(state.water_saturation) > 0.0
+        assert gas_cells.any() and water_cells.any()
+        assert not np.allclose(
+            state.free_gas_mass[gas_cells], at_reference.free_gas_mass[gas_cells]
+        )
+        assert not np.allclose(state.water_mass[water_cells], at_reference.water_mass[water_cells])
+        # The oil is read at the reference pressure either way
+        np.testing.assert_allclose(state.oil_mass, at_reference.oil_mass, rtol=1e-6)
