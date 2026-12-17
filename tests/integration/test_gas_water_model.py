@@ -1,3 +1,4 @@
+import typing
 import warnings
 from typing import NoReturn
 
@@ -9,7 +10,7 @@ from bores.errors import ValidationError
 from bores.initialization import initialize_reservoir_state
 from bores.reservoir.state import ReservoirState
 from bores.simulation.case import SimulationCase
-from bores.types import FloatArray
+from bores.types import FloatArray, OneDimension
 from tests.factories import SPE1_DECK, build_gas_water_text
 
 
@@ -24,7 +25,7 @@ def gas_water_case(tmp_path_factory: pytest.TempPathFactory) -> SimulationCase:
 
 class TestAbsentOilIsEnforced:
     def initialize(
-        self, gas_water_case: SimulationCase, **arrays: FloatArray
+        self, gas_water_case: SimulationCase, **arrays: FloatArray[OneDimension]
     ) -> ReservoirState | None:
         model = gas_water_case.model
         state = gas_water_case.initial_state
@@ -37,7 +38,7 @@ class TestAbsentOilIsEnforced:
         )
 
     @pytest.fixture
-    def explicit(self, gas_water_case: SimulationCase) -> dict[str, FloatArray]:
+    def explicit(self, gas_water_case: SimulationCase) -> dict[str, FloatArray[OneDimension]]:
         state = gas_water_case.initial_state
         return dict(
             pressure=state.pressure,
@@ -46,21 +47,21 @@ class TestAbsentOilIsEnforced:
         )
 
     def test_explicit_dissolved_gas_in_oil_is_rejected(
-        self, gas_water_case: SimulationCase, explicit: dict[str, FloatArray]
+        self, gas_water_case: SimulationCase, explicit: dict[str, FloatArray[OneDimension]]
     ) -> None:
         solution_gor = np.full_like(explicit["pressure"], 100.0)
         with pytest.raises(ValidationError, match="solution_gor"):
             self.initialize(gas_water_case, solution_gor=solution_gor, **explicit)
 
     def test_explicit_vaporized_oil_is_rejected(
-        self, gas_water_case: SimulationCase, explicit: dict[str, FloatArray]
+        self, gas_water_case: SimulationCase, explicit: dict[str, FloatArray[OneDimension]]
     ) -> None:
         vaporized = np.full_like(explicit["pressure"], 1.0e-3)
         with pytest.raises(ValidationError, match="vaporized_oil_gas_ratio"):
             self.initialize(gas_water_case, vaporized_oil_gas_ratio=vaporized, **explicit)
 
     def test_explicit_pressure_and_saturations_need_no_equilibration_and_no_warning(
-        self, gas_water_case: SimulationCase, explicit: dict[str, FloatArray]
+        self, gas_water_case: SimulationCase, explicit: dict[str, FloatArray[OneDimension]]
     ) -> None:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
@@ -71,12 +72,12 @@ class TestAbsentOilIsEnforced:
     def test_equilibration_is_skipped_when_nothing_needs_it(
         self,
         gas_water_case: SimulationCase,
-        explicit: dict[str, FloatArray],
+        explicit: dict[str, FloatArray[OneDimension]],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         import bores.initialization as initialization
 
-        def fail(*args: object, **kwargs: object) -> NoReturn:
+        def fail(*args: typing.Any, **kwargs: typing.Any) -> NoReturn:
             raise AssertionError("equilibration ran")
 
         monkeypatch.setattr(initialization, "initialize_equilibrium_arrays", fail)

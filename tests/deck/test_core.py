@@ -2,6 +2,7 @@
 
 import itertools
 import random
+import typing
 import warnings
 from collections.abc import Callable
 from pathlib import Path
@@ -27,7 +28,7 @@ from bores.deck.keywords.base import ArrayKeyword
 from bores.deck.keywords.summary import MnemonicReportKeyword
 from bores.errors import GridImportError
 from bores.grids.io.grdecl import load_grdecl
-from bores.types import FloatArray, UnitSystem
+from bores.types import FloatArray, OneDimension, UnitSystem
 
 HEADER = "METRIC\nSPECGRID\n 2 1 1 1 F /\n"
 
@@ -69,7 +70,7 @@ def make(body: str, **kwargs: bool) -> DeckFile:
 
 
 def captured(
-    function: Callable[..., object],
+    function: Callable[..., typing.Any],
 ) -> tuple[DeckFile, list[str]] | tuple[DeckFile, list]:
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -89,10 +90,10 @@ def make_arrays_and_schedule_correctness(
 
 
 def captured_arrays_and_schedule_correctness(
-    function: Callable[..., object],
+    function: Callable[..., typing.Any],
 ) -> (
-    tuple[FloatArray, list[str]]
-    | tuple[FloatArray, list]
+    tuple[FloatArray[OneDimension], list[str]]
+    | tuple[FloatArray[OneDimension], list]
     | tuple[list[float], list[str]]
     | tuple[list[float], list]
 ):
@@ -102,7 +103,7 @@ def captured_arrays_and_schedule_correctness(
     return result, [str(w.message) for w in caught]
 
 
-def runs_of(text: str) -> object:
+def runs_of(text: str) -> typing.Any:
     return [
         (
             run.entry_count,
@@ -288,7 +289,7 @@ class TestReportCaseAndEncoding:
             "RUNSPEC\nFIELD\nSPECGRID\n 2 2 1 1 F /\nGRID\nINCLUDE\n 'inc.inc' /\n",
             encoding="utf-8",
         )
-        with pytest.raises(DeckParseError, match="inc.inc.*pass it as `encoding=`"):
+        with pytest.raises(DeckParseError, match=r"inc.inc.*pass it as `encoding=`"):
             DeckFile(main)
         assert list(DeckFile(main, encoding="utf-8").get("PORO")) == [0.25] * 4
 

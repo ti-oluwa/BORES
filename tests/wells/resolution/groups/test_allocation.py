@@ -1,5 +1,6 @@
 """Tests for `bores.wells.resolution.groups.allocation`."""
 
+import typing
 from collections.abc import Callable
 
 import numpy as np
@@ -140,7 +141,7 @@ def resolve_group_system_again(
     system: tuple[
         CompiledWellSystem | ConnectionFluids | WellBoreModel | WellControlSpec | Wells, ...
     ],
-) -> Callable[..., object]:
+) -> Callable[..., typing.Any]:
     from bores.wells.resolution.system import resolve_wells
 
     compiled, spec, fluids, tubing, _ = system

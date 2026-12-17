@@ -1,6 +1,7 @@
 """Tests for `bores.wells.summary`: well summary vectors."""
 
 import types
+import typing
 from types import SimpleNamespace
 
 import numpy as np
@@ -52,7 +53,7 @@ class TestPerWellVectors:
         ],
     )
     def test_per_well_vectors_only_report_wells_of_their_own_kind(
-        self, vector: object, well_name: str, expected: float
+        self, vector: typing.Any, well_name: str, expected: float
     ) -> None:
         model, context = well_vector_context()
         assert vector(well_name=well_name)(model, context) == pytest.approx(expected)

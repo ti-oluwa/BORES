@@ -7,7 +7,7 @@ from bores.blackoil.caches import transmissibility as transmissibility_module
 from bores.blackoil.caches.mobility import MobilityCache, compute_mobility_cache
 from bores.blackoil.caches.pvt import PVTCache, compute_pvt_cache, compute_saturation_pressures
 from bores.blackoil.caches.satfunc import make_new_cache as make_satfunc_cache
-from bores.types import FloatArray
+from bores.types import FloatArray, OneDimension
 from tests.blackoil.pvt.synthetic_tables import (
     SingleRegionPVT,
     build_gas_table,
@@ -34,7 +34,7 @@ def pvt() -> SingleRegionPVT:
     )
 
 
-def _cache(pvt: SingleRegionPVT, **options: FloatArray | bool) -> PVTCache | None:
+def _cache(pvt: SingleRegionPVT, **options: FloatArray[OneDimension] | bool) -> PVTCache | None:
     return compute_pvt_cache(
         PRESSURE, TEMPERATURE, SOLUTION_GOR, REGION, pvt, salinity=SALINITY, dtype=DTYPE, **options
     )
@@ -46,7 +46,9 @@ def unfrozen(pvt: SingleRegionPVT) -> PVTCache:
 
 
 @pytest.fixture(scope="module")
-def saturation_pressures(pvt: SingleRegionPVT) -> tuple[FloatArray, FloatArray]:
+def saturation_pressures(
+    pvt: SingleRegionPVT,
+) -> tuple[FloatArray[OneDimension], FloatArray[OneDimension]]:
     return compute_saturation_pressures(
         TEMPERATURE,
         SOLUTION_GOR,
@@ -58,7 +60,10 @@ def saturation_pressures(pvt: SingleRegionPVT) -> tuple[FloatArray, FloatArray]:
 
 
 @pytest.fixture(scope="module")
-def frozen(pvt: SingleRegionPVT, saturation_pressures: tuple[FloatArray, FloatArray]) -> PVTCache:
+def frozen(
+    pvt: SingleRegionPVT,
+    saturation_pressures: tuple[FloatArray[OneDimension], FloatArray[OneDimension]],
+) -> PVTCache:
     bubble_point, dew_point = saturation_pressures
     return _cache(
         pvt,
@@ -125,7 +130,9 @@ class TestFrozen:
             )
 
     def test_a_pressure_drop_below_the_frozen_bubble_point_gives_saturated_oil(
-        self, pvt: SingleRegionPVT, saturation_pressures: tuple[FloatArray, FloatArray]
+        self,
+        pvt: SingleRegionPVT,
+        saturation_pressures: tuple[FloatArray[OneDimension], FloatArray[OneDimension]],
     ) -> None:
         bubble_point, dew_point = saturation_pressures
         below = np.minimum(PRESSURE, bubble_point - 100.0)
@@ -239,7 +246,10 @@ class TestEndToEnd:
     VAPORIZED_OIL_RATIO = np.array([2e-5, 3e-5], dtype=DTYPE)
 
     def _mobility(
-        self, pvt: SingleRegionPVT, solution_gor: FloatArray, vaporized_oil_ratio: FloatArray
+        self,
+        pvt: SingleRegionPVT,
+        solution_gor: FloatArray[OneDimension],
+        vaporized_oil_ratio: FloatArray[OneDimension],
     ) -> MobilityCache:
         pvt_cache = compute_pvt_cache(
             self.PRESSURE,

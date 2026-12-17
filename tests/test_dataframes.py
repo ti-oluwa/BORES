@@ -3,6 +3,7 @@
 import datetime
 import subprocess
 import sys
+import typing
 
 import numpy as np
 import pytest
@@ -17,7 +18,7 @@ from bores.dataframes import (
     select_cells,
 )
 from bores.errors import ValidationError
-from bores.types import BooleanArray, IntArray
+from bores.types import BooleanArray, IntArray, OneDimension
 from tests.factories import N_CELLS, as_columns, is_categorical, make_grid
 
 
@@ -28,7 +29,7 @@ class FakeGrid:
         self.active = np.asarray(active)
         self.n_cells = self.active.size
 
-    def are_cells_active(self, indices: IntArray) -> BooleanArray:
+    def are_cells_active(self, indices: IntArray[OneDimension]) -> BooleanArray[OneDimension]:
         return self.active[indices]
 
 
@@ -149,7 +150,7 @@ def test_select_cells_drops_inactive_cells() -> None:
         ({"active_only": True}, "grid"),
     ],
 )
-def test_select_cells_rejects_bad_requests(kwargs: object, message: str) -> None:
+def test_select_cells_rejects_bad_requests(kwargs: typing.Any, message: str) -> None:
     arguments = {"n_cells": 5, "cells": None, "grid": None, "active_only": False} | kwargs
     with pytest.raises(ValidationError, match=message):
         select_cells(**arguments)

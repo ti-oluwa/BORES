@@ -7,7 +7,7 @@ from bores.blackoil.caches.satfunc import compute_satfunc_cache
 from bores.blackoil.satfunc.regions import SatFunc
 from bores.blackoil.satfunc.tables import SatFuncTables
 from bores.reservoir.regions import Regions, group_cells_by_region
-from bores.types import FloatArray
+from bores.types import FloatArray, OneDimension
 from tests.blackoil.satfunc.capillary_pressure.hysteresis.test_killough import (
     _tabular as _capillary_table,
 )
@@ -24,7 +24,9 @@ def _satfunc() -> SatFunc:
     })
 
 
-def _saturations(size: int, seed: int = 4) -> tuple[FloatArray, FloatArray, FloatArray]:
+def _saturations(
+    size: int, seed: int = 4
+) -> tuple[FloatArray[OneDimension], FloatArray[OneDimension], FloatArray[OneDimension]]:
     rng = np.random.default_rng(seed)
     sw = rng.uniform(0.25, 0.6, size)
     sg = rng.uniform(0.07, 0.3, size)

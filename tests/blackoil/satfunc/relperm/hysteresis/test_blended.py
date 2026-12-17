@@ -11,7 +11,7 @@ from bores.blackoil.satfunc.relperm.hysteresis import (
 from bores.blackoil.satfunc.relperm.tables import ThreePhaseRelPermTable
 from bores.blackoil.satfunc.tables import as_three_phase_relperm_table
 from bores.blackoil.satfunc.utils import compute_killough_scanning_weight
-from bores.types import BooleanArray, FloatArray, Wettability
+from bores.types import BooleanArray, FloatArray, OneDimension, Wettability
 from tests.blackoil.satfunc.relperm.test_mixing_rules import RULES, _model, _points, _values
 
 
@@ -29,7 +29,7 @@ def _tabular(rule_name: str, **options: str) -> ThreePhaseRelPermTable:
 def _table(
     base: ThreePhaseRelPermTable,
     imbibition: ThreePhaseRelPermTable | None = None,
-    **options: None | bool | float | str,
+    **options: bool | float | str | None,
 ) -> BlendedKilloughRelPermTable:
     extra = {}
     if imbibition is not None:
@@ -45,7 +45,9 @@ def _table(
     )
 
 
-def _history(sw: FloatArray, sg: FloatArray) -> dict[str, BooleanArray | FloatArray]:
+def _history(
+    sw: FloatArray[OneDimension], sg: FloatArray[OneDimension]
+) -> dict[str, BooleanArray[OneDimension] | FloatArray[OneDimension]]:
     return dict(
         max_water_saturation=sw + 0.08,
         max_gas_saturation=sg + 0.08,
@@ -93,7 +95,9 @@ def test_scanning_derivatives_match_finite_differences(rule_name: str) -> None:
         history["max_water_saturation"] = np.array([sw + 0.1])
         history["max_gas_saturation"] = np.array([sg + 0.1])
 
-        def at(w: float, o: float, g: float) -> FloatArray:
+        def at(
+            w: float, o: float, g: float, history: dict[str, FloatArray[OneDimension]] = history
+        ) -> FloatArray[OneDimension]:
             result = table.evaluate(np.array([w]), np.array([o]), np.array([g]), **history)
             return np.array([float(result[key][0]) for key in ("water", "oil", "gas")])
 
@@ -340,7 +344,9 @@ def test_gas_scanning_derivative_matches_finite_differences() -> None:
     assert slope == pytest.approx(numeric, rel=1e-4)
 
 
-def _gas_history(peak: float, size: int) -> dict[str, BooleanArray | FloatArray]:
+def _gas_history(
+    peak: float, size: int
+) -> dict[str, BooleanArray[OneDimension] | FloatArray[OneDimension]]:
     return dict(
         max_gas_saturation=np.full(size, peak),
         gas_imbibition_flag=np.ones(size, dtype=bool),

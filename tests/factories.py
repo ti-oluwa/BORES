@@ -4,6 +4,7 @@ import datetime
 import math
 import pathlib
 import re
+import typing
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -12,7 +13,7 @@ from bores.grids.base import Grid
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.reservoir.state import Hysteresis, ReservoirState
 from bores.schedule.summary import SummaryReport
-from bores.types import FloatArray, FluidPhase, Phases, PhaseValues, UnitSystem
+from bores.types import FloatArray, FluidPhase, OneDimension, Phases, PhaseValues, UnitSystem
 from bores.wells.base import Perforation
 from bores.wells.controls import (
     BHPLimit,
@@ -56,7 +57,7 @@ def make_reservoir_state(
     dtype: type[np.floating] = np.float64,
     hysteresis: bool = False,
 ) -> ReservoirState:
-    def filled(value: float = 0.0) -> FloatArray:
+    def filled(value: float = 0.0) -> FloatArray[OneDimension]:
         return np.full(N_CELLS, value, dtype=dtype)
 
     water = np.linspace(0.2, 0.4, N_CELLS).astype(dtype)
@@ -162,7 +163,7 @@ def make_summary_report() -> SummaryReport:
     return report
 
 
-def is_missing(value: object) -> bool:
+def is_missing(value: typing.Any) -> bool:
     """Whether a value from either library stands for "no value": None, NaN, `pd.NA` or `NaT`."""
     if value is None:
         return True
@@ -171,7 +172,7 @@ def is_missing(value: object) -> bool:
     return type(value).__name__ in {"NAType", "NaTType"}
 
 
-def as_columns(frame: "pd.DataFrame | pl.DataFrame") -> dict[str, list[object]]:
+def as_columns(frame: "pd.DataFrame | pl.DataFrame") -> dict[str, list[typing.Any]]:
     """
     Any pandas or polars frame as `{column: [values]}`, with every missing value as `None`.
     """

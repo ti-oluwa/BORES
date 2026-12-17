@@ -5,12 +5,12 @@ from scipy.optimize import brentq
 from bores.correlations import gas
 from bores.correlations.elementwise import Elementwise
 from bores.errors import ValidationError
-from bores.types import FloatArray
+from bores.types import FloatArray, OneDimension
 
 
 def pseudocritical(
-    gas_gravity: FloatArray | float,
-) -> tuple[FloatArray, FloatArray] | tuple[float, float]:
+    gas_gravity: FloatArray[OneDimension] | float,
+) -> tuple[FloatArray[OneDimension], FloatArray[OneDimension]] | tuple[float, float]:
     return (
         756.8 - 131.0 * gas_gravity - 3.6 * gas_gravity**2,
         169.2 + 349.5 * gas_gravity - 74.0 * gas_gravity**2,
@@ -179,7 +179,7 @@ class TestCompressibilityFactor:
         ],
     )
     def test_results_are_limited_to_a_physical_range(
-        self, correlation: Elementwise, conditions: dict[str, FloatArray]
+        self, correlation: Elementwise, conditions: dict[str, FloatArray[OneDimension]]
     ) -> None:
         z = correlation(
             conditions["pressure"], conditions["temperature"], conditions["gas_gravity"]
@@ -205,7 +205,7 @@ class TestCompressibilityFactor:
         with pytest.raises(ValidationError, match="Unknown method"):
             gas.compute_gas_compressibility_factor(**kw, method="nope")  # type: ignore[arg-type]
 
-    def test_arrays_match_scalars(self, conditions: dict[str, FloatArray]) -> None:
+    def test_arrays_match_scalars(self, conditions: dict[str, FloatArray[OneDimension]]) -> None:
         c = conditions
         z = gas.compute_gas_compressibility_factor(
             c["pressure"], c["temperature"], c["gas_gravity"]
@@ -307,7 +307,7 @@ class TestGasCompressibility:
         z = gas.compute_gas_compressibility_factor(3000.0, 200.0, 0.7)
         assert gas.compute_gas_compressibility(3000.0, 200.0, 0.7, z) == pytest.approx(computed)
 
-    def test_never_negative(self, conditions: dict[str, FloatArray]) -> None:
+    def test_never_negative(self, conditions: dict[str, FloatArray[OneDimension]]) -> None:
         c = conditions
         result = gas.compute_gas_compressibility(c["pressure"], c["temperature"], c["gas_gravity"])
         assert np.all(result >= 0)

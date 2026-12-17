@@ -1,6 +1,7 @@
 """Tests for `bores.wells.deck`: well keywords read from a deck."""
 
 import types
+import typing
 import warnings
 from pathlib import Path
 from types import SimpleNamespace
@@ -92,7 +93,7 @@ def producer_table(
     return deck_from(tmp_path, body, unit=unit)
 
 
-def build_well_system(**kwargs: object) -> WellSystem | None:
+def build_well_system(**kwargs: typing.Any) -> WellSystem | None:
     from bores.wells.factories import make_producer, make_well_controls, make_wells
     from bores.wells.model import WellSystem
 
@@ -351,7 +352,7 @@ def solver_arguments(
     case: SimpleNamespace,
     workspace: PerforationWorkspace,
     unit_system: UnitSystem,
-) -> object:
+) -> typing.Any:
     from bores.units import get_conversion_factors
     from bores.wells.hydraulics.base import get_hydrostatic_divisor
     from bores.wells.hydraulics.hydrostatic import get_pressure_per_density_and_depth
@@ -498,7 +499,7 @@ def load(
 
 def shut_record(
     status: str, control_mode: str | None = None
-) -> dict[str, None | float | str] | dict[str, float | str]:
+) -> dict[str, float | str | None] | dict[str, float | str]:
     return {"well": "W1", "status": status, "control_mode": control_mode, "schedule_time": 0.0}
 
 
@@ -942,11 +943,11 @@ class TestCompdatOutsideGrid:
         ],
     )
     def test_a_connection_outside_the_grid_is_rejected(self, location: dict[str, int]) -> None:
-        with pytest.raises(ValidationError, match="`COMPDAT` connection.*10 x 10 x 3 grid"):
+        with pytest.raises(ValidationError, match=r"`COMPDAT` connection.*10 x 10 x 3 grid"):
             load(**location)
 
     def test_a_well_head_outside_the_grid_is_rejected(self) -> None:
-        with pytest.raises(ValidationError, match="`WELSPECS` head.*10 x 10 grid"):
+        with pytest.raises(ValidationError, match=r"`WELSPECS` head.*10 x 10 grid"):
             load(head_i=11)
 
 
@@ -974,7 +975,7 @@ class TestDeckControls:
         [shut_record("OPEN"), shut_record("SHUT", control_mode="ORAT"), {"well": "W1"}],
     )
     def test_other_records_are_not_status_only(
-        self, record: dict[str, None | float | str] | dict[str, float | str] | dict[str, str]
+        self, record: dict[str, float | str | None] | dict[str, float | str] | dict[str, str]
     ) -> None:
         assert not is_status_only_producer_record(record)
 
@@ -1139,7 +1140,7 @@ class TestConnectionOverrides:
             assert scaled == pytest.approx(3.0 * plain)
 
     class TestEquivalentRadiusBranch:
-        BASE = dict(
+        BASE: typing.ClassVar[dict[str, float]] = dict(
             permeability=100.0,
             cell_volume=200000.0,
             completion_length=20.0,

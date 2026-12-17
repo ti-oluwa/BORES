@@ -1,5 +1,7 @@
 """Tests for `bores.blackoil.state`."""
 
+import typing
+
 import pytest
 
 from bores.blackoil.state import BlackOilModelState, as_dataframe
@@ -107,7 +109,7 @@ class TestBlackOilModelStateAsDataframe:
         ],
     )
     def test_options_that_do_not_apply_to_the_part_are_rejected(
-        self, kwargs: object, message: str
+        self, kwargs: typing.Any, message: str
     ) -> None:
         with pytest.raises(ValidationError, match=message):
             as_dataframe(make_model_states(), **kwargs)

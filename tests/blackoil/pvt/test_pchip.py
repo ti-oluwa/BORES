@@ -3,6 +3,7 @@ The cubic table interpolators must reproduce SciPy's shape-preserving cubic (PCH
 stage, and their derivative must be the exact pressure derivative of the interpolated surface.
 """
 
+import typing
 from collections.abc import Callable
 
 import numpy as np
@@ -16,15 +17,15 @@ from bores.blackoil.pvt.pchip import (
     build_pchip_3d_interpolator,
 )
 from bores.errors import ValidationError
-from bores.types import FloatArray
+from bores.types import FloatArray, OneDimension, ThreeDimensions, TwoDimensions
 
 PRESSURES = np.linspace(500.0, 6000.0, 23)
 
 
 def reference_2d(
-    pressures: FloatArray,
-    temperatures: FloatArray,
-    table: FloatArray,
+    pressures: FloatArray[OneDimension],
+    temperatures: FloatArray[OneDimension],
+    table: FloatArray[TwoDimensions],
     pressure: float,
     temperature: float,
 ) -> float:
@@ -36,10 +37,10 @@ def reference_2d(
 
 
 def reference_3d(
-    pressures: FloatArray,
-    temperatures: FloatArray,
-    third: FloatArray,
-    table: FloatArray,
+    pressures: FloatArray[OneDimension],
+    temperatures: FloatArray[OneDimension],
+    third: FloatArray[OneDimension],
+    table: FloatArray[ThreeDimensions],
     pressure: float,
     temperature: float,
     third_value: float,
@@ -58,7 +59,10 @@ def reference_3d(
 
 def tables(
     kind: str, rng: np.random.Generator, n_temperatures: int, n_third: int | None = None
-) -> tuple[FloatArray, FloatArray, FloatArray] | tuple[FloatArray, FloatArray]:
+) -> (
+    tuple[FloatArray[OneDimension], FloatArray[OneDimension], FloatArray[ThreeDimensions]]
+    | tuple[FloatArray[OneDimension], FloatArray[TwoDimensions]]
+):
     """Smooth, kinked and non-monotone data, so every branch of the slope rule is used."""
     temperatures = np.linspace(150.0, 250.0, n_temperatures)
     pressure, temperature = np.meshgrid(PRESSURES, temperatures, indexing="ij")
@@ -125,7 +129,7 @@ def test_3d_values_match_scipy(kind: str, n_third: int) -> None:
 
 
 def central_difference(
-    function: Callable[..., object], pressure: float, temperature: float, step: float = 1e-3
+    function: Callable[..., typing.Any], pressure: float, temperature: float, step: float = 1e-3
 ) -> float:
     return (function(pressure + step, temperature) - function(pressure - step, temperature)) / (
         2 * step

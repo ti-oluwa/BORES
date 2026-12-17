@@ -1,5 +1,6 @@
 """Tests for `bores.wells.controls`."""
 
+import typing
 from pathlib import Path
 
 import pytest
@@ -53,7 +54,7 @@ CONTROLS = [
 ]
 
 
-def make_state(control: InjectorControl | ProducerControl, active_limit: object) -> WellState:
+def make_state(control: InjectorControl | ProducerControl, active_limit: typing.Any) -> WellState:
     perforation_state = PerforationState(
         perforation=Perforation(top_depth=1000.0, bottom_depth=1010.0),
         cell_index=3,

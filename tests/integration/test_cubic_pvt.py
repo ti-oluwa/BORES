@@ -14,7 +14,7 @@ from bores.blackoil.caches.pvt import PVTCache, compute_pvt_cache
 from bores.deck import DeckFile
 from bores.precision import with_precision
 from bores.simulation.case import SimulationCase, load_case
-from bores.types import FloatArray
+from bores.types import FloatArray, OneDimension
 
 SALINITY = 30000.0
 TEMPERATURE = 199.4
@@ -53,7 +53,10 @@ def cases() -> dict[str, SimulationCase]:
 
 
 def pvt_cache(
-    case: SimulationCase, pressure: FloatArray, temperature: float, solution_gor: float
+    case: SimulationCase,
+    pressure: FloatArray[OneDimension],
+    temperature: float,
+    solution_gor: float,
 ) -> PVTCache:
     count = pressure.size
     return compute_pvt_cache(

@@ -11,7 +11,7 @@ import numpy as np
 from bores.blackoil.pvt.data import PVTData
 from bores.blackoil.pvt.static import StaticPVT
 from bores.blackoil.pvt.tables import PVTTable, PVTTables
-from bores.types import FloatArray, FluidPhase
+from bores.types import FloatArray, FluidPhase, OneDimension, TwoDimensions
 
 PRESSURES = np.linspace(500.0, 6000.0, 23)
 TEMPERATURES = np.array([150.0, 200.0, 250.0])
@@ -19,23 +19,27 @@ RS_AXIS = np.linspace(20.0, 800.0, 14)
 RV_AXIS = np.linspace(0.0, 1.0e-4, 9)
 
 
-def _solubility_coefficient(temperature: FloatArray | float) -> FloatArray | float:
+def _solubility_coefficient(
+    temperature: FloatArray[TwoDimensions] | float,
+) -> FloatArray[TwoDimensions] | float:
     return 0.02 * (1.0 - 0.002 * (temperature - 150.0))
 
 
 def solution_gor_at_saturation(
-    pressure: FloatArray | float, temperature: FloatArray | float
-) -> FloatArray | float:
+    pressure: FloatArray[TwoDimensions] | float, temperature: FloatArray[TwoDimensions] | float
+) -> FloatArray[TwoDimensions] | float:
     return _solubility_coefficient(temperature) * pressure**1.15
 
 
-def bubble_point(solution_gor: FloatArray | float, temperature: float) -> FloatArray | float:
+def bubble_point(
+    solution_gor: FloatArray[OneDimension] | float, temperature: float
+) -> FloatArray[OneDimension] | float:
     return (solution_gor / _solubility_coefficient(temperature)) ** (1.0 / 1.15)
 
 
 def _oil_fvf_at_saturation(
-    pressure: FloatArray | float, temperature: FloatArray | float
-) -> FloatArray | float:
+    pressure: FloatArray[TwoDimensions] | float, temperature: FloatArray[TwoDimensions] | float
+) -> FloatArray[TwoDimensions] | float:
     return (
         1.05
         + 5e-4 * solution_gor_at_saturation(pressure, temperature)
@@ -44,8 +48,8 @@ def _oil_fvf_at_saturation(
 
 
 def _oil_viscosity_at_saturation(
-    pressure: FloatArray | float, temperature: FloatArray | float
-) -> FloatArray | float:
+    pressure: FloatArray[TwoDimensions] | float, temperature: FloatArray[TwoDimensions] | float
+) -> FloatArray[TwoDimensions] | float:
     return (
         2.0
         * np.exp(-0.0011 * solution_gor_at_saturation(pressure, temperature))
@@ -58,7 +62,9 @@ def _static_pvt() -> StaticPVT:
     return StaticPVT(stock_tank_oil_density=53.0, stock_tank_gas_density=0.0494)
 
 
-def _oil_density_at_saturation(pressure: FloatArray, temperature: FloatArray) -> FloatArray:
+def _oil_density_at_saturation(
+    pressure: FloatArray[TwoDimensions], temperature: FloatArray[TwoDimensions]
+) -> FloatArray[TwoDimensions]:
     return (
         56.0
         - 0.012 * solution_gor_at_saturation(pressure, temperature)
@@ -105,27 +111,39 @@ def build_oil_table(
     return PVTTable(data=PVTData(**data), pvt=_static_pvt(), validate=False)
 
 
-def _vaporization_coefficient(temperature: FloatArray | float) -> FloatArray | float:
+def _vaporization_coefficient(
+    temperature: FloatArray[TwoDimensions] | float,
+) -> FloatArray[TwoDimensions] | float:
     return 1.5e-8 * (1.0 + 0.001 * (temperature - 150.0))
 
 
-def vaporized_oil_ratio_at_saturation(pressure: FloatArray, temperature: FloatArray) -> FloatArray:
+def vaporized_oil_ratio_at_saturation(
+    pressure: FloatArray[TwoDimensions], temperature: FloatArray[TwoDimensions]
+) -> FloatArray[TwoDimensions]:
     return _vaporization_coefficient(temperature) * pressure
 
 
-def dew_point(vaporized_oil_ratio: FloatArray | float, temperature: float) -> FloatArray | float:
+def dew_point(
+    vaporized_oil_ratio: FloatArray[OneDimension] | float, temperature: float
+) -> FloatArray[OneDimension] | float:
     return vaporized_oil_ratio / _vaporization_coefficient(temperature)
 
 
-def _gas_fvf_dry(pressure: FloatArray, temperature: FloatArray) -> FloatArray:
+def _gas_fvf_dry(
+    pressure: FloatArray[TwoDimensions], temperature: FloatArray[TwoDimensions]
+) -> FloatArray[TwoDimensions]:
     return 0.0283 * 0.9 * (temperature + 460.0) / pressure
 
 
-def _gas_viscosity_dry(pressure: FloatArray, temperature: FloatArray) -> FloatArray:
+def _gas_viscosity_dry(
+    pressure: FloatArray[TwoDimensions], temperature: FloatArray[TwoDimensions]
+) -> FloatArray[TwoDimensions]:
     return 0.012 + 2e-6 * pressure + 1e-5 * (temperature - 150.0)
 
 
-def _gas_density_at_saturation(pressure: FloatArray, temperature: FloatArray) -> FloatArray:
+def _gas_density_at_saturation(
+    pressure: FloatArray[TwoDimensions], temperature: FloatArray[TwoDimensions]
+) -> FloatArray[TwoDimensions]:
     return 0.0283 * 0 + 0.0763 * pressure / (0.9 * (temperature + 460.0)) * (
         1.0 + 800.0 * vaporized_oil_ratio_at_saturation(pressure, temperature)
     )

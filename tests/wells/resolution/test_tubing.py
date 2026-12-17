@@ -12,7 +12,7 @@ import pytest
 from bores.deck import DeckFile
 from bores.errors import ValidationError
 from bores.precision import with_precision
-from bores.types import FloatArray, UnitSystem
+from bores.types import FloatArray, OneDimension, UnitSystem
 from bores.units import get_conversion_factors
 from bores.wells.base import WellType
 from bores.wells.compile import CompiledWellSystem, InjectorControlModeTag, ProducerControlModeTag
@@ -269,7 +269,7 @@ def correlation_pressures(
     reference_measured_depth: float | None = None,
     inclinations: list[float] | None = None,
     **kwargs: float,
-) -> FloatArray:
+) -> FloatArray[OneDimension]:
     from bores.wells.hydraulics.homogeneous import (
         compute_perforation_pressures,
         homogeneous_wellbore,

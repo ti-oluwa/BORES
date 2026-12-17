@@ -5,7 +5,7 @@ import pytest
 
 from bores.correlations import core, water
 from bores.errors import ComputationError, ValidationError
-from bores.types import FloatArray
+from bores.types import FloatArray, OneDimension
 
 
 def mccain_bw(pressure: float, temperature: float) -> float:
@@ -62,7 +62,9 @@ class TestViscosity:
             reference, rel=0.1
         )
 
-    def test_arrays_and_invalid_inputs(self, conditions: dict[str, FloatArray]) -> None:
+    def test_arrays_and_invalid_inputs(
+        self, conditions: dict[str, FloatArray[OneDimension]]
+    ) -> None:
         result = water.compute_water_viscosity(
             conditions["temperature"], conditions["salinity"], conditions["pressure"]
         )
@@ -305,7 +307,7 @@ class TestCompressibility:
         )
         assert pure == pytest.approx(reference, rel=0.35)
 
-    def test_never_negative(self, conditions: dict[str, FloatArray]) -> None:
+    def test_never_negative(self, conditions: dict[str, FloatArray[OneDimension]]) -> None:
         c = conditions
         result = water.compute_water_compressibility(
             pressure=c["pressure"],
@@ -350,7 +352,7 @@ class TestDensity:
         assert result / 62.428 == pytest.approx(1.0707, abs=4e-3)
 
     def test_mccain_and_batzle_agree_within_one_percent(
-        self, conditions: dict[str, FloatArray]
+        self, conditions: dict[str, FloatArray[OneDimension]]
     ) -> None:
         c = conditions
         mccain = water.compute_water_density_mccain(c["pressure"], c["temperature"], c["salinity"])

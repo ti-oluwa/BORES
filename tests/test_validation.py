@@ -12,7 +12,7 @@ from bores.deck import DeckFile
 from bores.errors import CaseValidationError, ValidationError
 from bores.simulation.case import SimulationCase, load_case
 from bores.timestep.control import Timer
-from bores.types import FloatArray
+from bores.types import FloatArray, OneDimension
 from bores.validation import Severity, ValidationReport, validator
 from bores.wells.hydraulics.vfp import VFPTable
 
@@ -27,8 +27,8 @@ def case() -> SimulationCase:
 def broken(
     case: SimulationCase,
     *,
-    porosity: FloatArray | None = None,
-    state_changes: dict[str, FloatArray] = None,
+    porosity: FloatArray[OneDimension] | None = None,
+    state_changes: dict[str, FloatArray[OneDimension]] | None = None,
 ) -> SimulationCase:
     reservoir = case.model.reservoir
     if porosity is not None:

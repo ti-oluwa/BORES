@@ -13,7 +13,7 @@ from bores.grids.io.grdecl import load_grdecl
 from bores.simulation.deck import load_run_spec
 from bores.simulation.options import PhysicsOptions
 from bores.simulation.spec import RunSpec
-from bores.types import FloatArray, IntArray, UnitSystem
+from bores.types import FloatArray, IntArray, OneDimension, UnitSystem
 from bores.wells.base import Perforation
 from bores.wells.indices import perforations
 from bores.wells.indices.wells import (
@@ -35,7 +35,9 @@ def grid(request: pytest.FixtureRequest) -> Grid:
     return load(request.param)
 
 
-def search_radius(grid: Grid, point: FloatArray | tuple[float, float, float]) -> float:
+def search_radius(
+    grid: Grid, point: FloatArray[OneDimension] | tuple[float, float, float]
+) -> float:
     nearest = grid.find_nearest_cell(*point)
     return 0.5 * math.sqrt(grid.cell_length_x[nearest] ** 2 + grid.cell_length_y[nearest] ** 2)
 
@@ -86,7 +88,9 @@ def search_radius_locate(
 
 
 def one_at_a_time(
-    grid_locate_cell_candidates: Grid, candidates: IntArray, point: tuple[float, float, float]
+    grid_locate_cell_candidates: Grid,
+    candidates: IntArray[OneDimension],
+    point: tuple[float, float, float],
 ) -> np.integer:
     for candidate in candidates:
         if perforations.check_cell_contains_point(grid_locate_cell_candidates, candidate, point):
@@ -494,7 +498,7 @@ class TestWellIndexConventions:
                 Orientation.Z: np.full(grid.n_cells, 10.0),
             }
 
-            def first_index(**kwargs: FloatArray | float) -> float:
+            def first_index(**kwargs: FloatArray[OneDimension] | float) -> float:
                 compiled = compile_perforations(
                     names=["P"],
                     wells=make_wells(well),

@@ -1,6 +1,7 @@
 """Tests for `bores.deck.file`."""
 
 import collections
+import typing
 from unittest import mock
 
 from bores.blackoil.satfunc.regions import SatFunc
@@ -24,7 +25,7 @@ class GetCounter:
     def __enter__(self) -> "GetCounter":
         counter, original = self, self.original
 
-        def counting(deck: DeckFile, k: str, /, **kwargs: object) -> object:
+        def counting(deck: DeckFile, k: str, /, **kwargs: typing.Any) -> typing.Any:
             counter.counts[k.upper() if isinstance(k, str) else k.name] += 1
             return original(deck, k, **kwargs)
 

@@ -1,6 +1,7 @@
 """Tests for `bores.grids.base.Grid`."""
 
 import types
+import typing
 import warnings
 from collections.abc import Callable
 from types import SimpleNamespace
@@ -30,7 +31,14 @@ from bores.grids.factories.corner_point import (
 from bores.grids.factories.polyhedral import make_polyhedral_grid
 from bores.grids.factories.voronoi import make_voronoi_grid
 from bores.grids.io.grdecl import load_grdecl
-from bores.types import FloatArray, IntArray, UnitSystem
+from bores.types import (
+    FloatArray,
+    IntArray,
+    OneDimension,
+    ThreeDimensions,
+    TwoDimensions,
+    UnitSystem,
+)
 from tests.factories import DATA_DIR
 
 GRID_NAMES = ["cp", "dome", "pillar_36x48", "40X48X13_faults", "cartesian"]
@@ -43,11 +51,13 @@ def grid(request: pytest.FixtureRequest) -> Grid:
         return load_grdecl(DATA_DIR / f"{request.param}.grdecl", unit_system=UnitSystem.FIELD)
 
 
-def sample(grid: Grid, count: int, upper: int, seed: int = 0) -> IntArray:
+def sample(grid: Grid, count: int, upper: int, seed: int = 0) -> IntArray[OneDimension]:
     return np.random.default_rng(seed).integers(0, upper, size=count)
 
 
-def split_rows(ragged: RaggedRows) -> list[FloatArray] | list[IntArray]:
+def split_rows(
+    ragged: RaggedRows,
+) -> list[FloatArray[TwoDimensions]] | list[IntArray[OneDimension]]:
     return [
         ragged.values[a:b] for a, b in zip(ragged.offsets[:-1], ragged.offsets[1:], strict=False)
     ]
@@ -105,7 +115,7 @@ def make_mock_grid() -> SimpleNamespace:
     return grid
 
 
-def voronoi_grid(statuses: IntArray | None = None) -> Grid:
+def voronoi_grid(statuses: IntArray[OneDimension] | None = None) -> Grid:
     rng = np.random.default_rng(3)
     return make_voronoi_grid(
         rng.random((15, 3)) * np.array([100, 100, 50]),
@@ -114,7 +124,7 @@ def voronoi_grid(statuses: IntArray | None = None) -> Grid:
     )
 
 
-def assert_inactive_cells_are_isolated(grid: Grid, inactive: IntArray) -> None:
+def assert_inactive_cells_are_isolated(grid: Grid, inactive: IntArray[OneDimension]) -> None:
     assert np.allclose(grid.cell_volumes[inactive], 0.0)
     assert np.isfinite(grid.cell_centroids).all() and np.isfinite(grid.cell_min_xyz).all()
     for cell in inactive:
@@ -125,8 +135,10 @@ def assert_inactive_cells_are_isolated(grid: Grid, inactive: IntArray) -> None:
 
 
 def reference_csr(
-    face_cell_indices: IntArray, n_cells: int
-) -> tuple[IntArray, IntArray, IntArray, IntArray]:
+    face_cell_indices: IntArray[TwoDimensions], n_cells: int
+) -> tuple[
+    IntArray[OneDimension], IntArray[OneDimension], IntArray[OneDimension], IntArray[OneDimension]
+]:
     cells = face_cell_indices.reshape(-1).astype(np.int64)
     faces = np.repeat(np.arange(len(face_cell_indices), dtype=np.int64), 2)
     present = cells >= 0
@@ -173,9 +185,9 @@ def corner_point(
     nx: int,
     ny: int,
     nz: int,
-    actnum: IntArray | None = None,
-    zcorn_edit: Callable[..., object] | None = None,
-    **kwargs: FloatArray | IntArray,
+    actnum: IntArray[ThreeDimensions] | None = None,
+    zcorn_edit: Callable[..., typing.Any] | None = None,
+    **kwargs: FloatArray[OneDimension] | IntArray[TwoDimensions],
 ) -> Grid:
     coord = np.zeros((ny + 1, nx + 1, 6))
     for j in range(ny + 1):
@@ -681,7 +693,7 @@ class TestGridGeometry:
         assert grid.face_areas[bottom] == pytest.approx(7.5)
 
     def test_cell_thickness_is_vertical_not_bounding_box_height(self) -> None:
-        def dip(zcorn: FloatArray) -> FloatArray:
+        def dip(zcorn: FloatArray[ThreeDimensions]) -> FloatArray[ThreeDimensions]:
             zcorn = zcorn.copy()
             zcorn += (np.arange(zcorn.shape[2]) * 4.0)[None, None, :]  # dips 4 per half-cell in x
             return zcorn

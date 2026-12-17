@@ -1,5 +1,6 @@
 """Tests for `bores.grids.io.vtu`."""
 
+import typing
 from collections.abc import Callable
 
 import numpy as np
@@ -10,7 +11,7 @@ from bores.grids.base import Grid
 from bores.grids.factories.corner_point import make_corner_point_grid
 from bores.grids.factories.voronoi import make_voronoi_grid
 from bores.grids.io.vtu import dump_polyhedral, load_polyhedral
-from bores.types import IntArray
+from bores.types import IntArray, OneDimension
 
 
 def face_set(
@@ -37,7 +38,7 @@ def face_set(
     return faces
 
 
-def voronoi_grid(statuses: IntArray | None = None) -> Grid:
+def voronoi_grid(statuses: IntArray[OneDimension] | None = None) -> Grid:
     rng = np.random.default_rng(3)
     return make_voronoi_grid(
         rng.random((20, 3)) * np.array([100, 100, 50]),
@@ -61,7 +62,9 @@ class TestPolyhedralVtu:
     """VTK XML polyhedron reading and writing."""
 
     @pytest.mark.parametrize("make_grid", [voronoi_grid, faulted_hex_grid])
-    def test_polyhedral_vtu_round_trip_is_exact(self, make_grid: Callable[..., object]) -> None:
+    def test_polyhedral_vtu_round_trip_is_exact(
+        self, make_grid: Callable[..., typing.Any]
+    ) -> None:
         grid = make_grid()
         loaded = load_polyhedral(dump_polyhedral(grid))
         assert loaded is not None

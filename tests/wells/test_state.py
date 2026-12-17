@@ -1,5 +1,7 @@
 """Tests for `bores.wells.state`."""
 
+import typing
+
 import pytest
 
 from bores.errors import ValidationError
@@ -161,7 +163,7 @@ class TestWellStatesAsDataframe:
             ({"backend": "arrow"}, "backend"),
         ],
     )
-    def test_invalid_requests_are_rejected(self, kwargs: object, message: str) -> None:
+    def test_invalid_requests_are_rejected(self, kwargs: typing.Any, message: str) -> None:
         with pytest.raises(ValidationError, match=message):
             as_dataframe([make_well_states(), make_well_states()], **kwargs)
 

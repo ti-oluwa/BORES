@@ -1,6 +1,7 @@
 """Tests for `bores.initialization`: equilibrium, saturations and initial phase pressures."""
 
 import re
+import typing
 import warnings
 from collections.abc import Callable
 from pathlib import Path
@@ -35,7 +36,7 @@ from bores.initialization import (
 from bores.reservoir.equilibrium import Equilibrium
 from bores.reservoir.state import ReservoirState
 from bores.simulation.case import SimulationCase, load_case
-from bores.types import BooleanArray, FloatArray, IntArray, UnitSystem
+from bores.types import BooleanArray, FloatArray, IntArray, OneDimension, TwoDimensions, UnitSystem
 from tests.factories import SPE1_DECK
 
 WATER_PRESSURE_BY_SATURATION = {
@@ -104,11 +105,11 @@ class LinearCapillaryPressure:
 
     def evaluate(
         self,
-        water_saturation: FloatArray,
-        oil_saturation: FloatArray,
-        gas_saturation: FloatArray,
-        **endpoints: FloatArray,
-    ) -> dict[str, FloatArray]:
+        water_saturation: FloatArray[OneDimension],
+        oil_saturation: FloatArray[OneDimension],
+        gas_saturation: FloatArray[OneDimension],
+        **endpoints: FloatArray[OneDimension],
+    ) -> dict[str, FloatArray[OneDimension]]:
         water_saturation = np.asarray(water_saturation, dtype=float)
         gas_saturation = np.asarray(gas_saturation, dtype=float)
         return {"oil_water": 4.0 * (1.0 - water_saturation), "gas_oil": 2.0 * gas_saturation}
@@ -147,11 +148,15 @@ def tables() -> PVTTables:
         return PVTTables.from_dataset(dataset, interpolation_method="linear")
 
 
-def saturated_rsw(tables: PVTTables, pressure: FloatArray) -> FloatArray:
+def saturated_rsw(
+    tables: PVTTables, pressure: FloatArray[OneDimension]
+) -> FloatArray[OneDimension]:
     return tables.gas.solubility_in_water(pressure, TEMPERATURE, salinity=SALINITY)
 
 
-def run(tables: PVTTables, **kwargs: FloatArray | int) -> tuple[FloatArray, FloatArray]:
+def run(
+    tables: PVTTables, **kwargs: FloatArray[OneDimension] | int
+) -> tuple[FloatArray[OneDimension], FloatArray[OneDimension]]:
     return initialize_water_gas_state(
         pvt=SingleRegionPVT(tables),
         pvt_region_index=REGION,
@@ -170,7 +175,8 @@ def spe1_water_gas_state() -> tuple[DeckFile, SimulationCase]:
 
 
 def initialize(
-    spe1_water_gas_state: tuple[DeckFile, SimulationCase], **kwargs: DeckPhases | FloatArray
+    spe1_water_gas_state: tuple[DeckFile, SimulationCase],
+    **kwargs: DeckPhases | FloatArray[OneDimension],
 ) -> ReservoirState | None:
     deck_file, case = spe1_water_gas_state
     return initialize_reservoir_state(
@@ -257,7 +263,9 @@ def capillary_case(tmp_path_factory: pytest.TempPathFactory) -> SimulationCase:
         return load(path)[1]
 
 
-def implied_masses(case: SimulationCase) -> tuple[FloatArray, FloatArray, FloatArray]:
+def implied_masses(
+    case: SimulationCase,
+) -> tuple[FloatArray[OneDimension], FloatArray[OneDimension], FloatArray[OneDimension]]:
     """The masses the workspace's PVT cache implies for the initial saturations."""
     state = case.initial_state
     workspace = case.workspace
@@ -294,12 +302,12 @@ class TestEquilibrium:
 
         def invert(
             self,
-            pressure_grid: FloatArray,
+            pressure_grid: FloatArray[TwoDimensions],
             target: list[float],
             *,
             falls: bool,
             prefer_highest: bool,
-        ) -> tuple[FloatArray, FloatArray]:
+        ) -> tuple[FloatArray[OneDimension], FloatArray[OneDimension]]:
             return invert_capillary_pressure_curves(
                 saturation_grid=self.saturation,
                 capillary_pressure_grid=pressure_grid,
@@ -382,7 +390,7 @@ class TestEquilibrium:
             )
             sw = np.linspace(0.2, 0.9, 7).astype(dtype)
 
-            def full(value: float) -> FloatArray:
+            def full(value: float) -> FloatArray[OneDimension]:
                 return np.full(7, value, dtype=dtype)
 
             result = table.evaluate(
@@ -434,8 +442,8 @@ class TestEquilibrium:
             self,
             spe1_capillary: tuple[DeckFile, SimulationCase],
             *,
-            depths: FloatArray,
-            active: BooleanArray | None,
+            depths: FloatArray[OneDimension],
+            active: BooleanArray[OneDimension] | None,
             monkeypatch: pytest.MonkeyPatch,
         ) -> tuple[EquilibriumArrays, float]:
             deck_file, case = spe1_capillary
@@ -445,7 +453,9 @@ class TestEquilibrium:
             deepest_endpoint = []
             real = initialization.integrate_hydrostatic_pressure
 
-            def spy(*args: object, **kwargs: object) -> tuple[FloatArray, FloatArray]:
+            def spy(
+                *args: typing.Any, **kwargs: typing.Any
+            ) -> tuple[FloatArray[OneDimension], FloatArray[OneDimension]]:
                 deepest_endpoint.append(max(kwargs["reference_depth"], kwargs["endpoint_depth"]))
                 return real(*args, **kwargs)
 
@@ -610,8 +620,10 @@ class TestEquilibrium:
         gradient_factor = get_hydrostatic_gradient_factor(UnitSystem.FIELD)
 
         def density(
-            self, pressure: FloatArray | float, depth: FloatArray | float
-        ) -> FloatArray | float:
+            self,
+            pressure: FloatArray[OneDimension] | float,
+            depth: FloatArray[OneDimension] | float,
+        ) -> FloatArray[OneDimension] | float:
             # Density proportional to pressure, which has the exact solution `P0 * exp(k * dz)`
             return self.compressibility * np.asarray(pressure, dtype=np.float64)
 
@@ -655,7 +667,7 @@ class TestEquilibrium:
             np.testing.assert_allclose(result[1], reference[1], rtol=1e-9)
 
         def test_depth_bound_density_gives_exactly_the_same_profile(self) -> None:
-            def bind_depths(depth: FloatArray) -> Callable[..., object]:
+            def bind_depths(depth: FloatArray[OneDimension]) -> Callable[..., typing.Any]:
                 return lambda pressure: self.density(pressure, depth)
 
             plain = integrate_hydrostatic_pressure(
@@ -774,7 +786,7 @@ class TestEquilibrium:
 
         def build(
             self, spe1_capillary: tuple[DeckFile, SimulationCase], dip_degrees: float
-        ) -> tuple[FloatArray, EquilibriumArrays, EquilibriumArrays]:
+        ) -> tuple[FloatArray[OneDimension], EquilibriumArrays, EquilibriumArrays]:
             from bores.grids.factories.corner_point import make_corner_point_grid
 
             deck_file, case = spe1_capillary
@@ -982,9 +994,9 @@ class TestEquilibrium:
             self,
             *,
             targets: list[float],
-            curve_index: IntArray | None = None,
-            pressure: FloatArray | None = None,
-        ) -> tuple[FloatArray, FloatArray] | None:
+            curve_index: IntArray[OneDimension] | None = None,
+            pressure: FloatArray[TwoDimensions] | None = None,
+        ) -> tuple[FloatArray[OneDimension], FloatArray[OneDimension]] | None:
             return invert_capillary_pressure_curves(
                 saturation_grid=self.saturation,
                 capillary_pressure_grid=self.pressure if pressure is None else pressure,
@@ -1021,7 +1033,9 @@ class TestEquilibrium:
 
         DEPTHS = np.arange(8300.0, 8481.0, 5.0)
 
-        def pressures(self, spe1: tuple[DeckFile, SimulationCase], **changes: float) -> FloatArray:
+        def pressures(
+            self, spe1: tuple[DeckFile, SimulationCase], **changes: float
+        ) -> FloatArray[OneDimension]:
             import attrs
 
             deck_file, case = spe1
@@ -1045,7 +1059,7 @@ class TestEquilibrium:
             )
             return arrays.pressure
 
-        def at(self, values: FloatArray, depth: float) -> float:
+        def at(self, values: FloatArray[OneDimension], depth: float) -> float:
             return float(values[int(np.argmin(np.abs(self.DEPTHS - depth)))])
 
         @pytest.mark.parametrize("pcgo_at_goc", [0.0, 10.0])
@@ -1094,8 +1108,8 @@ class TestEquilibrium:
             *,
             pvt: PVT,
             equilibrium: Equilibrium,
-            pvt_region_index: IntArray,
-            saturation_region_index: IntArray | None = None,
+            pvt_region_index: IntArray[OneDimension],
+            saturation_region_index: IntArray[OneDimension] | None = None,
             satfunc: SatFunc | None = None,
         ) -> EquilibriumArrays:
             import attrs
@@ -1379,7 +1393,9 @@ class TestWaterGasState:
             recorded = []
             original = initialization.initialize_water_gas_state
 
-            def spy(**kwargs: object) -> tuple[FloatArray, FloatArray]:
+            def spy(
+                **kwargs: typing.Any,
+            ) -> tuple[FloatArray[OneDimension], FloatArray[OneDimension]]:
                 recorded.append(kwargs)
                 return original(**kwargs)
 

@@ -14,7 +14,7 @@ from bores.blackoil.satfunc.capillary_pressure.models import BrooksCoreyCapillar
 from bores.blackoil.satfunc.capillary_pressure.tables import ThreePhaseCapillaryPressureTable
 from bores.blackoil.satfunc.tables import as_three_phase_capillary_pressure_table
 from bores.errors import ValidationError
-from bores.types import BooleanArray, FloatArray
+from bores.types import BooleanArray, FloatArray, OneDimension
 from tests.blackoil.satfunc.capillary_pressure.hysteresis.test_killough import ENDPOINTS
 
 
@@ -63,7 +63,7 @@ def _history(
     maximum: float = 0.7,
     reversal: float | None = None,
     imbibing: bool = True,
-) -> dict[str, BooleanArray | FloatArray]:
+) -> dict[str, BooleanArray[OneDimension] | FloatArray[OneDimension]]:
     return dict(
         max_water_saturation=np.full(size, maximum),
         min_water_saturation=np.full(size, minimum),
@@ -74,9 +74,9 @@ def _history(
 
 def _pcow(
     table: CurvatureCapillaryPressureTable | ThreePhaseCapillaryPressureTable,
-    water: FloatArray,
-    **history: BooleanArray | FloatArray,
-) -> FloatArray:
+    water: FloatArray[OneDimension],
+    **history: BooleanArray[OneDimension] | FloatArray[OneDimension],
+) -> FloatArray[OneDimension]:
     water = np.atleast_1d(np.asarray(water, dtype=np.float64))
     gas = np.zeros_like(water)
     return np.asarray(table.evaluate(water, 1.0 - water - gas, gas, **history)["oil_water"])
@@ -202,7 +202,7 @@ def test_the_derivative_matches_finite_differences(imbibing: bool, water: float)
 
 def _gas_history(
     size: int, *, peak: float = 0.4, minimum: float = 0.1, imbibing: bool = True
-) -> dict[str, BooleanArray | FloatArray]:
+) -> dict[str, BooleanArray[OneDimension] | FloatArray[OneDimension]]:
     return dict(
         max_gas_saturation=np.full(size, peak),
         gas_reversal_saturation=np.full(size, peak),
@@ -213,9 +213,9 @@ def _gas_history(
 
 def _pcgo(
     table: CurvatureCapillaryPressureTable | ThreePhaseCapillaryPressureTable,
-    gas: FloatArray,
-    **history: BooleanArray | FloatArray,
-) -> FloatArray:
+    gas: FloatArray[OneDimension],
+    **history: BooleanArray[OneDimension] | FloatArray[OneDimension],
+) -> FloatArray[OneDimension]:
     gas = np.atleast_1d(np.asarray(gas, dtype=np.float64))
     water = np.full_like(gas, 0.3)
     return np.asarray(table.evaluate(water, 1.0 - water - gas, gas, **history)["gas_oil"])
@@ -332,7 +332,7 @@ def test_invalid_configurations_are_rejected() -> None:
 
 def _water_history(
     size: int, *, minimum: float, maximum: float, imbibing: bool
-) -> dict[str, BooleanArray | FloatArray]:
+) -> dict[str, BooleanArray[OneDimension] | FloatArray[OneDimension]]:
     return dict(
         max_water_saturation=np.full(size, maximum),
         min_water_saturation=np.full(size, minimum),

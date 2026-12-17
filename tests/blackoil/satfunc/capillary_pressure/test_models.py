@@ -8,7 +8,7 @@ from bores.blackoil.satfunc.capillary_pressure.models import (
 )
 from bores.blackoil.satfunc.capillary_pressure.tables import ThreePhaseCapillaryPressureTable
 from bores.blackoil.satfunc.tables import as_three_phase_capillary_pressure_table
-from bores.types import FloatArray, FluidPhase, Wettability
+from bores.types import FloatArray, FluidPhase, OneDimension, Wettability
 
 ENDPOINTS = {
     "irreducible_water_saturation": 0.2,
@@ -119,12 +119,12 @@ SORG = ENDPOINTS["residual_oil_saturation_gas"]
 MOBILE_GAS_MAX = 1.0 - SWC - SORG  # gas saturation at which the liquid is exhausted
 
 
-def brooks_corey_capillary_arguments() -> dict[str, FloatArray]:
+def brooks_corey_capillary_arguments() -> dict[str, FloatArray[OneDimension]]:
     from bores.types import Wettability
 
     sw = np.array([0.2, 0.2 + 1e-9, 0.3, 0.6])
 
-    def full(value: float) -> FloatArray:
+    def full(value: float) -> FloatArray[OneDimension]:
         return np.full_like(sw, value)
 
     return dict(

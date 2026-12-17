@@ -395,7 +395,7 @@ class TestRunOptions:
 
         def test_injector_saturation_must_exceed_the_phase_appearance_tolerance(self) -> None:
             with pytest.raises(
-                ValidationError, match="physics_options.minimum_injector_gas_saturation"
+                ValidationError, match=r"physics_options.minimum_injector_gas_saturation"
             ):
                 RunSpec(
                     phase_options=PhaseOptions(phase_appearance_tolerance=1e-3),
@@ -913,7 +913,7 @@ class TestRunSpecLoading:
 
         def test_neither_keyword_is_reported(self) -> None:
             deck_file, grid = small_grid("")
-            with pytest.raises(ValidationError, match="PORO.*PORV"):
+            with pytest.raises(ValidationError, match=r"PORO.*PORV"):
                 Rock.from_deck(deck_file, grid=grid)
 
     class TestDimensions:

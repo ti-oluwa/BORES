@@ -4,7 +4,7 @@ import pytest
 
 from bores.correlations.elementwise import elementwise
 from bores.errors import ValidationError
-from bores.types import FloatArray, IntArray
+from bores.types import FloatArray, IntArray, OneDimension
 
 
 @elementwise
@@ -184,9 +184,9 @@ class TestFloat32Loop:
     )
     def test_operands_that_promote_to_float32_use_it(
         self,
-        operands: tuple[FloatArray, FloatArray]
-        | tuple[FloatArray, float]
-        | tuple[IntArray, FloatArray]
+        operands: tuple[FloatArray[OneDimension], FloatArray[OneDimension]]
+        | tuple[FloatArray[OneDimension], float]
+        | tuple[IntArray[OneDimension], FloatArray[OneDimension]]
         | tuple[np.floating, np.floating],
     ) -> None:
         assert double(*operands).dtype == np.float32

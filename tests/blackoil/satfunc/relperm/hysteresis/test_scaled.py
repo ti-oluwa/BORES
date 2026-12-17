@@ -14,7 +14,7 @@ from bores.blackoil.satfunc.relperm.hysteresis.killough.scaled import (
 from bores.blackoil.satfunc.relperm.tables import ThreePhaseRelPermTable
 from bores.blackoil.satfunc.tables import as_three_phase_relperm_table
 from bores.errors import ValidationError
-from bores.types import BooleanArray, FloatArray, Wettability
+from bores.types import BooleanArray, FloatArray, OneDimension, Wettability
 from tests.blackoil.satfunc.relperm import test_mixing_rules as mixing
 from tests.blackoil.satfunc.relperm.hysteresis.test_blended import _table as _blended_table
 from tests.blackoil.satfunc.relperm.hysteresis.test_blended import _tabular
@@ -68,7 +68,7 @@ def _table(
 
 def _gas_history(
     size: int, peak: float = PEAK, imbibing: bool = True
-) -> dict[str, BooleanArray | FloatArray]:
+) -> dict[str, BooleanArray[OneDimension] | FloatArray[OneDimension]]:
     return dict(
         max_gas_saturation=np.full(size, peak),
         gas_imbibition_flag=np.full(size, imbibing),
@@ -78,7 +78,7 @@ def _gas_history(
 
 def _oil_history(
     size: int, minimum: float = WATER_MINIMUM
-) -> dict[str, BooleanArray | FloatArray]:
+) -> dict[str, BooleanArray[OneDimension] | FloatArray[OneDimension]]:
     return dict(
         max_water_saturation=np.full(size, 0.6),
         water_imbibition_flag=np.ones(size, dtype=bool),
@@ -88,10 +88,10 @@ def _oil_history(
 
 def _relperms(
     table: KilloughRelPermTable | ThreePhaseRelPermTable,
-    water: FloatArray,
-    gas: FloatArray,
-    **history: BooleanArray | FloatArray,
-) -> dict[str, FloatArray]:
+    water: FloatArray[OneDimension],
+    gas: FloatArray[OneDimension],
+    **history: BooleanArray[OneDimension] | FloatArray[OneDimension],
+) -> dict[str, FloatArray[OneDimension]]:
     water = np.atleast_1d(np.asarray(water, dtype=np.float64))
     gas = np.atleast_1d(np.asarray(gas, dtype=np.float64))
     return table.evaluate(water, 1.0 - water - gas, gas, **history)
@@ -99,9 +99,9 @@ def _relperms(
 
 def _gas(
     table: KilloughRelPermTable | ThreePhaseRelPermTable,
-    gas: FloatArray,
-    **history: BooleanArray | FloatArray,
-) -> dict[str, FloatArray]:
+    gas: FloatArray[OneDimension],
+    **history: BooleanArray[OneDimension] | FloatArray[OneDimension],
+) -> dict[str, FloatArray[OneDimension]]:
     gas = np.atleast_1d(np.asarray(gas, dtype=np.float64))
     return _relperms(table, np.full_like(gas, CONNATE_WATER), gas, **history)
 
@@ -273,9 +273,9 @@ def test_the_gas_derivatives_match_finite_differences(gas: float, scan_wetting: 
 
 def _oil(
     table: KilloughRelPermTable | ThreePhaseRelPermTable,
-    water: FloatArray,
-    **history: BooleanArray | FloatArray,
-) -> dict[str, FloatArray]:
+    water: FloatArray[OneDimension],
+    **history: BooleanArray[OneDimension] | FloatArray[OneDimension],
+) -> dict[str, FloatArray[OneDimension]]:
     water = np.atleast_1d(np.asarray(water, dtype=np.float64))
     gas = np.zeros_like(water)
     return table.evaluate(water, 1.0 - water - gas, gas, **history)
@@ -367,7 +367,7 @@ def _axis(
     endpoints: KilloughEndpoints,
     *,
     complement: bool = False,
-) -> list[FloatArray]:
+) -> list[FloatArray[OneDimension]]:
     size = len(saturation)
     outputs = [np.empty(size) for _ in range(4)]
     stretch_saturation_axis(

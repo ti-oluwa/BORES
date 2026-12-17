@@ -1,5 +1,6 @@
 """Tests for `bores.reservoir.state` and `bores.reservoir.workspace`."""
 
+import typing
 import warnings
 
 import numpy as np
@@ -558,7 +559,7 @@ class TestAsDataframe:
             ({"backend": "arrow"}, "backend"),
         ],
     )
-    def test_invalid_requests_are_rejected(self, kwargs: object, message: str) -> None:
+    def test_invalid_requests_are_rejected(self, kwargs: typing.Any, message: str) -> None:
         states = [make_reservoir_state(), make_reservoir_state(shift=1.0)]
         with pytest.raises(ValidationError, match=message):
             as_dataframe(states, **kwargs)

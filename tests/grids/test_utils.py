@@ -1,5 +1,6 @@
 """Tests for `bores.grids.utils`."""
 
+import typing
 import warnings
 from collections.abc import Callable
 
@@ -16,7 +17,7 @@ from bores.grids.utils import (
     make_pyvista_grid,
     resolve_boundary_faces_for_box,
 )
-from bores.types import IntArray, UnitSystem
+from bores.types import IntArray, OneDimension, UnitSystem
 from tests.factories import DATA_DIR
 
 
@@ -31,7 +32,7 @@ def reference(
     k2: int,
     face_direction: str,
     label: str,
-) -> tuple[IntArray, list[str]] | tuple[IntArray, list]:
+) -> tuple[IntArray[OneDimension], list[str]] | tuple[IntArray[OneDimension], list]:
     """Resolves the box one cell at a time, using the scalar grid methods."""
     axis, sign = FACE_DIRECTION_AXIS_SIGN[face_direction]
     nx, ny, nz = grid.dimensions
@@ -72,8 +73,8 @@ def reference(
 
 
 def resolve(
-    function: Callable[..., object], grid: Grid, **box: int | str
-) -> tuple[IntArray, list[str]] | tuple[IntArray, list]:
+    function: Callable[..., typing.Any], grid: Grid, **box: int | str
+) -> tuple[IntArray[OneDimension], list[str]] | tuple[IntArray[OneDimension], list]:
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         result = function(grid, **box)

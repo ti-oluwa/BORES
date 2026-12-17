@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from bores.blackoil.caches.transmissibility import compute_phase_pressures
-from bores.types import FloatArray, FluidPhase
+from bores.types import FloatArray, FluidPhase, OneDimension
 
 
 class TestComputePhasePressures:
@@ -15,7 +15,9 @@ class TestComputePhasePressures:
 
     def compute(
         self, reference_phase: FluidPhase, *, capillary: bool = True
-    ) -> tuple[FloatArray, FloatArray, FloatArray] | None:
+    ) -> (
+        tuple[FloatArray[OneDimension], FloatArray[OneDimension], FloatArray[OneDimension]] | None
+    ):
         return compute_phase_pressures(
             pressure=self.pressure,
             reference_phase=reference_phase,

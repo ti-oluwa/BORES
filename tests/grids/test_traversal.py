@@ -16,7 +16,7 @@ from bores.grids.traversal import (
     get_segment_face_intersection,
     walk_segment_cells,
 )
-from bores.types import FloatArray, UnitSystem
+from bores.types import FloatArray, TwoDimensions, UnitSystem
 from bores.wells.indices import perforations
 from tests.factories import DATA_DIR
 
@@ -41,7 +41,7 @@ def reference_point_on_segment(
 
 
 def reference_point_in_polygon(
-    x: float, y: float, polygon: FloatArray, tolerance: float = 1e-9
+    x: float, y: float, polygon: FloatArray[TwoDimensions], tolerance: float = 1e-9
 ) -> bool:
     inside = False
     previous = len(polygon) - 1

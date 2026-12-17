@@ -1,6 +1,7 @@
 """Tests for `bores.deck.keywords.base`: keyword registry and alignment with OPM."""
 
 import datetime
+import typing
 import warnings
 from collections.abc import Callable
 from pathlib import Path
@@ -28,7 +29,7 @@ def make(body: str) -> DeckFile:
     return DeckFile("METRIC\n" + body + "\n")
 
 
-def read(body: str, keyword: str) -> object:
+def read(body: str, keyword: str) -> typing.Any:
     return DeckFile("METRIC\n" + body).get(keyword)
 
 
@@ -207,7 +208,7 @@ def make_norne_keywords(
 
 
 def captured(
-    function: Callable[..., object],
+    function: Callable[..., typing.Any],
 ) -> tuple[DeckFile, list] | tuple[list[dict], list[str]] | tuple[list[str], list[str]]:
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")

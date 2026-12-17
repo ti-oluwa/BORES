@@ -1,5 +1,6 @@
 """Tests for `bores.reservoir.deck`."""
 
+import typing
 import warnings
 from pathlib import Path
 from types import SimpleNamespace
@@ -45,7 +46,7 @@ HEADER = "RUNSPEC\nFIELD\nSPECGRID\n 10 10 3 1 F /\n"
 
 def parse(
     body: str, keyword: FlagKeyword | RepeatedRecordKeyword | ScheduledRecordKeyword | str
-) -> object:
+) -> typing.Any:
     return DeckFile(HEADER + body, encoding="utf-8").get(keyword)
 
 

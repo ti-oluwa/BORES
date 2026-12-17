@@ -1,6 +1,7 @@
 """Tests for `bores.wells.resolution.solvers`: rate bisection and the compiled solvers."""
 
 import types
+import typing
 from types import SimpleNamespace
 
 import numpy as np
@@ -182,7 +183,7 @@ def solver_arguments(
     case: SimpleNamespace,
     workspace: PerforationWorkspace,
     unit_system: UnitSystem,
-) -> object:
+) -> typing.Any:
     from bores.wells.hydraulics.base import get_hydrostatic_divisor
     from bores.wells.hydraulics.hydrostatic import get_pressure_per_density_and_depth
     from bores.wells.resolution.spec import WellControlSpec
@@ -299,7 +300,7 @@ class TestRateBisection:
         reference_index = {"uniform": 0, "hydrostatic": 1}.get(solver_name, 2)
         bisection = (1500.0, 800.0, 3100.0, False, 60, 1e-9)
 
-        def arguments(copy: PerforationWorkspace) -> object:
+        def arguments(copy: PerforationWorkspace) -> typing.Any:
             solver = list(solver_arguments(solver_name, case, copy, unit_system))
             solver.pop(reference_index)
             return (*solver, *bisection)

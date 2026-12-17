@@ -16,7 +16,7 @@ from bores.serde.stores.base import (
     reraise_storage_error,
     validate_path,
 )
-from bores.utils import safe_json_dumps, safe_json_loads
+from bores.utils import safe_json_dumps
 
 __all__ = ["JSONStore"]
 
@@ -146,7 +146,8 @@ class JSONStore(DataStore[SerializableT, list[typing.Any]]):
             if not self.filepath.exists():
                 return []
             with open(self.filepath, "rb") as f:
-                items = safe_json_loads(f.read())
+                content = f.read()
+            items = orjson.loads(content) if content.strip() else []
 
         return [
             EntryMeta(
@@ -169,7 +170,8 @@ class JSONStore(DataStore[SerializableT, list[typing.Any]]):
             items = list(self._handle)
         else:
             with open(self.filepath, mode="rb") as f:
-                items = orjson.loads(f.read())
+                content = f.read()
+            items = orjson.loads(content) if content.strip() else []
 
         if indices is not None:
             index_set = set(indices)

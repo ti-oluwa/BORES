@@ -6,10 +6,10 @@ import pytest
 from bores.grids.base import Grid
 from bores.grids.factories.polyhedral import make_polyhedral_grid
 from bores.grids.factories.voronoi import make_voronoi_grid
-from bores.types import IntArray
+from bores.types import IntArray, OneDimension
 
 
-def assert_inactive_cells_are_isolated(grid: Grid, inactive: IntArray) -> None:
+def assert_inactive_cells_are_isolated(grid: Grid, inactive: IntArray[OneDimension]) -> None:
     assert np.allclose(grid.cell_volumes[inactive], 0.0)
     assert np.isfinite(grid.cell_centroids).all() and np.isfinite(grid.cell_min_xyz).all()
     for cell in inactive:

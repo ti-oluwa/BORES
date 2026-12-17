@@ -8,7 +8,7 @@ import pytest
 from bores.constants import c
 from bores.errors import WellConvergenceError
 from bores.precision import with_precision
-from bores.types import FloatArray
+from bores.types import FloatArray, OneDimension, TwoDimensions
 from bores.wells.compile import ProducerControlModeTag
 from bores.wells.hydraulics.base import (
     compute_friction_factor,
@@ -41,12 +41,12 @@ def pressure_curve(
     monkeypatch: pytest.MonkeyPatch,
     name: str,
     band: float,
-    flows: FloatArray,
+    flows: FloatArray[OneDimension],
     *,
     water_fraction: float,
     gas_fraction: float,
     thp: float,
-) -> FloatArray:
+) -> FloatArray[OneDimension]:
     monkeypatch.setitem(
         module.WELLBORES,
         name,
@@ -56,7 +56,7 @@ def pressure_curve(
     return np.array([sampled.correlation_bhp(q, thp, water_fraction, gas_fraction) for q in flows])
 
 
-def solved_bhps(band: float, targets: FloatArray) -> FloatArray:
+def solved_bhps(band: float, targets: FloatArray[OneDimension]) -> FloatArray[TwoDimensions]:
     well = DeepWell(
         tubing=beggs_and_brill_wellbore(
             tubing_inner_diameter=0.25, flow_pattern_transition_band=band
@@ -113,7 +113,7 @@ def beggs_and_brill_friction(
 
 def pressure_curve_friction_continuity(
     sampled: Sampled, *, water_fraction: float, gas_fraction: float, thp: float
-) -> FloatArray:
+) -> FloatArray[OneDimension]:
     flows = np.linspace(300.0, 6000.0, 150)
     return np.array([sampled.correlation_bhp(q, thp, water_fraction, gas_fraction) for q in flows])
 
@@ -138,7 +138,7 @@ class TestFlowPatternBlend:
         monkeypatch: pytest.MonkeyPatch,
         name: str,
         band: float,
-        flows: FloatArray,
+        flows: FloatArray[OneDimension],
         fluid: tuple[float, float, float],
     ) -> None:
         water_fraction, gas_fraction, thp = fluid
@@ -165,7 +165,7 @@ class TestFlowPatternBlend:
         monkeypatch: pytest.MonkeyPatch,
         name: str,
         band: float,
-        flows: FloatArray,
+        flows: FloatArray[OneDimension],
         fluid: tuple[float, float, float],
     ) -> None:
         water_fraction, gas_fraction, thp = fluid

@@ -5,7 +5,7 @@ import pytest
 
 from bores.errors import ValidationError
 from bores.precision import with_precision
-from bores.types import FloatArray, PhaseValues
+from bores.types import FloatArray, OneDimension, PhaseValues
 from bores.wells.base import FluidPhase
 from bores.wells.compile import InjectorControlModeTag, ProducerControlModeTag
 from bores.wells.controls import (
@@ -120,7 +120,8 @@ class TestWellDerivatives:
         )
 
         def get_thp(
-            state: list[FloatArray] | tuple[list[float], list[float], list[float]] = NORMAL,
+            state: list[FloatArray[OneDimension]]
+            | tuple[list[float], list[float], list[float]] = NORMAL,
             bhp: float = bhp,
         ) -> float:
             well.resolve(*state, bhp=bhp)
@@ -136,7 +137,7 @@ class TestWellDerivatives:
         for cell in range(3):
             for unknown in range(3):
 
-                def at(shift: float) -> float:
+                def at(shift: float, cell: int = cell, unknown: int = unknown) -> float:
                     shifted = [np.array(values, dtype=F64) for values in NORMAL]
                     shifted[unknown][cell] += shift
                     return get_thp(shifted)

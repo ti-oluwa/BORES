@@ -11,7 +11,7 @@ from bores.blackoil.satfunc.relperm.hysteresis.carlson import (
 from bores.blackoil.satfunc.relperm.tables import ThreePhaseRelPermTable
 from bores.blackoil.satfunc.tables import as_three_phase_relperm_table
 from bores.errors import ValidationError
-from bores.types import BooleanArray, FloatArray, Wettability
+from bores.types import BooleanArray, FloatArray, OneDimension, Wettability
 from tests.blackoil.satfunc.relperm import test_mixing_rules as mixing
 from tests.blackoil.satfunc.relperm.hysteresis.test_blended import _tabular
 
@@ -65,7 +65,7 @@ def _table(
 
 def _history(
     peak: float, size: int, *, imbibing: bool = True
-) -> dict[str, BooleanArray | FloatArray]:
+) -> dict[str, BooleanArray[OneDimension] | FloatArray[OneDimension]]:
     return dict(
         max_gas_saturation=np.full(size, peak),
         gas_imbibition_flag=np.full(size, imbibing),
@@ -75,9 +75,9 @@ def _history(
 
 def _krg(
     table: CarlsonRelPermTable | ThreePhaseRelPermTable,
-    gas: FloatArray,
-    **history: BooleanArray | FloatArray,
-) -> FloatArray:
+    gas: FloatArray[OneDimension],
+    **history: BooleanArray[OneDimension] | FloatArray[OneDimension],
+) -> FloatArray[OneDimension]:
     gas = np.atleast_1d(np.asarray(gas, dtype=np.float64))
     water = np.full_like(gas, CONNATE_WATER)
     return np.asarray(table.evaluate(water, 1.0 - water - gas, gas, **history)["gas"])
@@ -93,7 +93,9 @@ def test_the_translated_curve_passes_through_the_reversal_point() -> None:
         assert shifted[0] == pytest.approx(_krg(base, peak_array)[0], rel=1e-3, abs=1e-6)
 
 
-def _imbibition_krg_at(table: CarlsonRelPermTable, gas: FloatArray) -> FloatArray:
+def _imbibition_krg_at(
+    table: CarlsonRelPermTable, gas: FloatArray[OneDimension]
+) -> FloatArray[OneDimension]:
     return _krg(table.gas_oil_imbibition_table, gas)
 
 
@@ -284,7 +286,7 @@ WATER_MINIMUM = 0.3
 
 def _oil_history(
     size: int, minimum: float = WATER_MINIMUM
-) -> dict[str, BooleanArray | FloatArray]:
+) -> dict[str, BooleanArray[OneDimension] | FloatArray[OneDimension]]:
     return dict(
         max_water_saturation=np.full(size, 0.6),
         water_imbibition_flag=np.ones(size, dtype=bool),
@@ -294,9 +296,9 @@ def _oil_history(
 
 def _kro(
     table: CarlsonRelPermTable | ThreePhaseRelPermTable,
-    water: FloatArray,
-    **history: BooleanArray | FloatArray,
-) -> FloatArray:
+    water: FloatArray[OneDimension],
+    **history: BooleanArray[OneDimension] | FloatArray[OneDimension],
+) -> FloatArray[OneDimension]:
     water = np.atleast_1d(np.asarray(water, dtype=np.float64))
     gas = np.zeros_like(water)
     return np.asarray(table.evaluate(water, 1.0 - water - gas, gas, **history)["oil"])

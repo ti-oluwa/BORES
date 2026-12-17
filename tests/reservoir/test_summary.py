@@ -14,7 +14,7 @@ from bores.reservoir import summary as reservoir_summary
 from bores.reservoir import summary as rs
 from bores.reservoir.deck import get_fluid_in_place_regions
 from bores.simulation.case import load_summary_schedule
-from bores.types import FloatArray, UnitSystem
+from bores.types import FloatArray, OneDimension, UnitSystem
 
 PORE_VOLUMES = np.array([1000.0, 2000.0, 3000.0, 4000.0])
 
@@ -61,7 +61,7 @@ def workspace(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     return workspace
 
 
-def cell_volumes() -> tuple[FloatArray, ...]:
+def cell_volumes() -> tuple[FloatArray[OneDimension], ...]:
     to_stb = c.CUBIC_FEET_TO_STB
     oil = np.array([0.5, 0.6, 0.4, 0.0]) * PORE_VOLUMES / np.array([1.2, 1.25, 1.3, 1.35])
     water = 0.3 * PORE_VOLUMES

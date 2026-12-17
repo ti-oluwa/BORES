@@ -28,7 +28,7 @@ from bores.constants import c
 from bores.deck import DeckFile
 from bores.errors import ValidationError
 from bores.reservoir.regions import Regions
-from bores.types import BooleanArray, FloatArray, FluidPhase, RelPermHysteresisModel
+from bores.types import BooleanArray, FloatArray, FluidPhase, OneDimension, RelPermHysteresisModel
 
 DRAINAGE_WATER_OIL = """
 0.20 0.00 1.00 4.0
@@ -78,7 +78,13 @@ def _satfunc(**options: str) -> SatFunc:
     return SatFunc.from_deck(_deck(**options), dtype=np.float64)
 
 
-def _history(size: int) -> tuple[FloatArray, FloatArray, dict[str, BooleanArray | FloatArray]]:
+def _history(
+    size: int,
+) -> tuple[
+    FloatArray[OneDimension],
+    FloatArray[OneDimension],
+    dict[str, BooleanArray[OneDimension] | FloatArray[OneDimension]],
+]:
     rng = np.random.default_rng(2)
     water = rng.uniform(0.3, 0.6, size)
     gas = rng.uniform(0.1, 0.3, size)

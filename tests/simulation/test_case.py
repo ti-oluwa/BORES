@@ -1,6 +1,7 @@
 """Tests for `bores.simulation.case`."""
 
 import re
+import typing
 import warnings
 from pathlib import Path
 
@@ -32,7 +33,7 @@ def recorded_satfunc_options(monkeypatch: pytest.MonkeyPatch) -> dict:
     received = {}
     real = case_module.SatFunc.from_deck
 
-    def recording(*args: DeckFile, **kwargs: object) -> SatFunc:
+    def recording(*args: DeckFile, **kwargs: typing.Any) -> SatFunc:
         received.update(kwargs)
         return real(*args, **kwargs)
 
@@ -76,7 +77,7 @@ class TestSaturationFunctionOptions:
         built = []
         real = case_module.SatFunc.from_deck
 
-        def recording(*args: DeckFile, **kwargs: object) -> SatFunc:
+        def recording(*args: DeckFile, **kwargs: typing.Any) -> SatFunc:
             satfunc = real(*args, **kwargs)
             built.append(satfunc)
             return satfunc

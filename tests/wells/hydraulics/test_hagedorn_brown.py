@@ -1,5 +1,6 @@
 """Tests for `bores.wells.hydraulics.hagedorn_brown`."""
 
+import typing
 from collections.abc import Callable, Iterator
 
 import numpy as np
@@ -43,7 +44,7 @@ class TestHagedornBrownFactor:
         ],
     )
     def test_the_factor_is_the_published_fit_away_from_the_joins(
-        self, group: float, published: Callable[..., object]
+        self, group: float, published: Callable[..., typing.Any]
     ) -> None:
         assert factor(group) == pytest.approx(published(group), rel=1e-12)
 

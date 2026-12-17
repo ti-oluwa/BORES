@@ -5,7 +5,7 @@ import pytest
 
 from bores.correlations import oil
 from bores.errors import ValidationError
-from bores.types import FloatArray
+from bores.types import FloatArray, OneDimension
 
 STANDARD_PRESSURE = 14.696
 STANDARD_TEMPERATURE = 60.0
@@ -194,7 +194,7 @@ class TestBubblePointAndSolutionGor:
             35.0, 0.75, 0.01, 100.0
         ) == pytest.approx(14.696, rel=1e-4)
 
-    def test_arrays_match_scalars(self, conditions: dict[str, FloatArray]) -> None:
+    def test_arrays_match_scalars(self, conditions: dict[str, FloatArray[OneDimension]]) -> None:
         c = conditions
         arrays = oil.compute_oil_bubble_point_pressure(
             c["gas_gravity"], c["oil_api_gravity"], c["temperature"], c["gas_to_oil_ratio"]

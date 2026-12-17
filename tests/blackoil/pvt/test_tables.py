@@ -1,5 +1,6 @@
 """Tests for `bores.blackoil.pvt.tables`."""
 
+import typing
 import warnings
 from collections.abc import Callable, Iterator
 
@@ -10,7 +11,7 @@ from bores.blackoil.pvt.data import PVTData
 from bores.blackoil.pvt.tables import PVTTable, broadcast_query_arrays, check_physical_consistency
 from bores.errors import ValidationError
 from bores.precision import with_precision
-from bores.types import FloatArray, FluidPhase, UnitSystem
+from bores.types import FloatArray, FluidPhase, OneDimension, UnitSystem
 from tests.blackoil.pvt import synthetic_tables as synthetic
 from tests.blackoil.pvt.synthetic_tables import (
     RS_AXIS,
@@ -52,13 +53,15 @@ def five_temperatures(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(synthetic, "TEMPERATURES", np.linspace(150.0, 250.0, 5))
 
 
-def central_difference(function: Callable[..., object], pressure: float) -> float:
+def central_difference(function: Callable[..., typing.Any], pressure: float) -> float:
     step = pressure * RELATIVE_STEP
     return (function(pressure + step) - function(pressure - step)) / (2.0 * step)
 
 
 def assert_derivative_matches(
-    derivative: Callable[..., object], value: Callable[..., object], pressures: FloatArray
+    derivative: Callable[..., typing.Any],
+    value: Callable[..., typing.Any],
+    pressures: FloatArray[OneDimension],
 ) -> None:
     for pressure in pressures:
         expected = float(central_difference(value, pressure))
@@ -81,7 +84,9 @@ RV_UNDERSATURATED = np.array([RV_AXIS[1] + 6e-6, RV_AXIS[3] + 6e-6, RV_AXIS[5] +
 TEMPERATURE = 200.0
 
 
-def _reference(value: Callable[..., object], state: FloatArray, step: float) -> FloatArray:
+def _reference(
+    value: Callable[..., typing.Any], state: FloatArray[OneDimension], step: float
+) -> FloatArray[OneDimension]:
     """Central difference of the table's own value function, with the saturation pressure following the state."""
     return (value(state + step) - value(state - step)) / (2.0 * step)
 
@@ -253,7 +258,7 @@ class TestBroadcastQueryArrays:
 
 
 class TestOil:
-    def _undersaturated_pressure(self) -> FloatArray:
+    def _undersaturated_pressure(self) -> FloatArray[OneDimension]:
         return bubble_point(RS_UNDERSATURATED, TEMPERATURE) + 800.0
 
     def test_formation_volume_factor_derivative_matches_the_value_function(
@@ -309,7 +314,7 @@ class TestOil:
         pressure = bubble_point(rs, TEMPERATURE) + 1e-3
         temperature = np.full(1, TEMPERATURE)
 
-        def fvf(state: FloatArray) -> float:
+        def fvf(state: FloatArray[OneDimension]) -> float:
             return float(
                 np.asarray(oil.formation_volume_factor(pressure, temperature, solution_gor=state))
             )
@@ -338,7 +343,7 @@ class TestOil:
 
 
 class TestGas:
-    def _undersaturated_pressure(self) -> FloatArray:
+    def _undersaturated_pressure(self) -> FloatArray[OneDimension]:
         return dew_point(RV_UNDERSATURATED, TEMPERATURE) + 1500.0
 
     def test_formation_volume_factor_derivative_matches_the_value_function(

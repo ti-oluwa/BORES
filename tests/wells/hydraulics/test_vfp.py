@@ -1,5 +1,6 @@
 """Tests for `bores.wells.hydraulics.vfp`: VFP tables, lookups and sampling."""
 
+import typing
 from pathlib import Path
 
 import numpy as np
@@ -87,7 +88,7 @@ ALL_TYPE_COMBINATIONS = [
 ]
 
 
-def sampled_table(**kwargs: object) -> VFPTable | None:
+def sampled_table(**kwargs: typing.Any) -> VFPTable | None:
     from bores.wells.hydraulics.base import SurfaceSample
     from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
     from bores.wells.hydraulics.vfp import as_vfp_table

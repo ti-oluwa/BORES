@@ -11,7 +11,7 @@ from bores.deck import DeckFile
 from bores.errors import ValidationError
 from bores.schedule import ThresholdEvent
 from bores.schedule.base import Firings, Schedule, ScheduleContext, ScheduleItem
-from bores.types import FloatArray, PhaseValues, UnitSystem
+from bores.types import FloatArray, OneDimension, PhaseValues, UnitSystem
 from bores.units import get_conversion_factors
 from bores.wells.base import WellType
 from bores.wells.compile import CompiledWellControls
@@ -379,7 +379,7 @@ def reference_rate_bisection(
     low: float,
     high: float,
     condition: str,
-) -> tuple[float, FloatArray, PhaseValues]:
+) -> tuple[float, FloatArray[OneDimension], PhaseValues]:
     """The rate bisection written as a plain Python loop over the compiled solve."""
     from bores.wells.resolution.fixed_point import (
         get_trial_pressure,

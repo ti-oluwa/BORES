@@ -1,5 +1,6 @@
 """Tests for `bores.wells.resolution.compiled`."""
 
+import typing
 from collections.abc import Callable, Iterator
 
 import attrs
@@ -65,7 +66,7 @@ def spy(monkeypatch: pytest.MonkeyPatch) -> list:
     rows = []
     original = system_module.resolve_well_control
 
-    def record(**kwargs: object) -> None:
+    def record(**kwargs: typing.Any) -> None:
         rows.append(int(kwargs["well_row"]))
         return original(**kwargs)
 
@@ -109,7 +110,9 @@ def assert_same(actual: WellsWorkspace, expected: WellsWorkspace) -> None:
 
 
 def set_control(
-    well: Well, mode: InjectorControlModeTag | ProducerControlModeTag, target_rate: float = None
+    well: Well,
+    mode: InjectorControlModeTag | ProducerControlModeTag,
+    target_rate: float | None = None,
 ) -> None:
     well.system.controls.control_modes[0] = mode
     if target_rate is not None:
@@ -121,7 +124,7 @@ def make_well(
     kind: str,
     correlation: str | None,
     mode: ConnectionPressureMode = ConnectionPressureMode.HYDRAULIC,
-    **options: object,
+    **options: typing.Any,
 ) -> Well:
     tubing = CORRELATIONS[correlation](tubing_inner_diameter=0.25) if correlation else None
     bhp = options.pop("bhp", 1000.0 if kind == "producer" else 4500.0)
@@ -136,7 +139,7 @@ def make_well(
     )
 
 
-def check_same_as_one_at_a_time(build: Callable[..., object], spy: list[int]) -> list:
+def check_same_as_one_at_a_time(build: Callable[..., typing.Any], spy: list[int]) -> list:
     reference = build()
     expected = resolve(reference, compiled=False)
     well = build()
@@ -374,7 +377,7 @@ class TestCompiledResolution:
         ],
     )
     def test_a_producer_with_limits_matches(
-        self, limits_for: Callable[..., object], spy: list
+        self, limits_for: Callable[..., typing.Any], spy: list
     ) -> None:
         assert (
             check_same_as_one_at_a_time(
@@ -401,7 +404,7 @@ class TestCompiledResolution:
         ids=["bhp_cap_binds", "rate_cap_binds"],
     )
     def test_an_injector_with_limits_matches(
-        self, limits_for: Callable[..., object], spy: list
+        self, limits_for: Callable[..., typing.Any], spy: list
     ) -> None:
         assert (
             check_same_as_one_at_a_time(

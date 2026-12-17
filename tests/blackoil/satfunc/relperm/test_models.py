@@ -1,5 +1,6 @@
 """Tests for the compiled relative permeability models and their consistency guarantees."""
 
+import typing
 from collections.abc import Callable
 
 import numpy as np
@@ -24,7 +25,7 @@ from bores.blackoil.satfunc.relperm.models import (
     LETThreePhaseRelPermTable,
 )
 from bores.errors import ValidationError
-from bores.types import FloatArray, UnitSystem, Wettability
+from bores.types import FloatArray, OneDimension, UnitSystem, Wettability
 
 ENDPOINTS = dict(
     irreducible_water_saturation=0.2,
@@ -36,7 +37,7 @@ RULES = [min_rule, baker_linear_rule, stone_II_rule, stone_I_rule]
 
 
 def make_table(
-    model: str, **kwargs: Callable[..., object] | Wettability | float
+    model: str, **kwargs: Callable[..., typing.Any] | Wettability | float
 ) -> BrooksCoreyRelPermTable | LETThreePhaseRelPermTable:
     if model == "brooks_corey":
         return BrooksCoreyRelPermTable(
@@ -53,7 +54,9 @@ def make_table(
 
 
 @pytest.fixture(scope="module")
-def saturations() -> tuple[FloatArray, FloatArray, FloatArray]:
+def saturations() -> tuple[
+    FloatArray[OneDimension], FloatArray[OneDimension], FloatArray[OneDimension]
+]:
     rng = np.random.default_rng(11)
     p = rng.dirichlet([2.0, 2.0, 1.0], size=300)
     return p[:, 0].copy(), p[:, 1].copy(), p[:, 2].copy()
@@ -65,8 +68,10 @@ def saturations() -> tuple[FloatArray, FloatArray, FloatArray]:
 def test_fused_call_equals_separate_calls(
     model: str,
     wettability: Wettability,
-    rule: Callable[..., object],
-    saturations: tuple[FloatArray, FloatArray, FloatArray],
+    rule: Callable[..., typing.Any],
+    saturations: tuple[
+        FloatArray[OneDimension], FloatArray[OneDimension], FloatArray[OneDimension]
+    ],
 ) -> None:
     table = make_table(
         model, wettability=wettability, mixing_rule=rule, mixed_wet_water_fraction=0.4
@@ -82,7 +87,10 @@ def test_fused_call_equals_separate_calls(
 
 @pytest.mark.parametrize("model", ["brooks_corey", "let"])
 def test_scalar_and_array_calls_agree(
-    model: str, saturations: tuple[FloatArray, FloatArray, FloatArray]
+    model: str,
+    saturations: tuple[
+        FloatArray[OneDimension], FloatArray[OneDimension], FloatArray[OneDimension]
+    ],
 ) -> None:
     table = make_table(model, wettability=Wettability.MIXED_WET, mixing_rule=stone_II_rule)
     sw, so, sg = saturations
@@ -102,7 +110,10 @@ def test_scalar_and_array_calls_agree(
 
 @pytest.mark.parametrize("model", ["brooks_corey", "let"])
 def test_float32_input_gives_float32_output(
-    model: str, saturations: tuple[FloatArray, FloatArray, FloatArray]
+    model: str,
+    saturations: tuple[
+        FloatArray[OneDimension], FloatArray[OneDimension], FloatArray[OneDimension]
+    ],
 ) -> None:
     table = make_table(model, mixing_rule=stone_II_rule)
     sw, so, sg = (s.astype(np.float32) for s in saturations)
@@ -126,7 +137,10 @@ def test_builtin_rules_are_identified_and_modified_ones_are_not() -> None:
 
 @pytest.mark.parametrize("model", ["brooks_corey", "let"])
 def test_custom_rule_takes_the_python_path_and_agrees_on_values(
-    model: str, saturations: tuple[FloatArray, FloatArray, FloatArray]
+    model: str,
+    saturations: tuple[
+        FloatArray[OneDimension], FloatArray[OneDimension], FloatArray[OneDimension]
+    ],
 ) -> None:
     custom = MixingRule(func=baker_linear_rule.func)
     builtin_table = make_table(model, mixing_rule=baker_linear_rule)
@@ -165,7 +179,10 @@ def test_out_of_range_saturation_raises_in_both_paths(model: str, method: str) -
 
 @pytest.mark.parametrize("model", ["brooks_corey", "let"])
 def test_unknown_wettability_raises_in_the_derivative_path(
-    model: str, saturations: tuple[FloatArray, FloatArray, FloatArray]
+    model: str,
+    saturations: tuple[
+        FloatArray[OneDimension], FloatArray[OneDimension], FloatArray[OneDimension]
+    ],
 ) -> None:
     table = make_table(model, mixing_rule=stone_II_rule)
     object.__setattr__(table, "wettability", "neutral")
@@ -347,7 +364,9 @@ def test_capillary_fused_call_matches_separate_calls(
     | type[LeverettJCapillaryPressureTable]
     | type[VanGenuchtenCapillaryPressureTable],
     wettability: Wettability,
-    saturations: tuple[FloatArray, FloatArray, FloatArray],
+    saturations: tuple[
+        FloatArray[OneDimension], FloatArray[OneDimension], FloatArray[OneDimension]
+    ],
 ) -> None:
     table = table_class(wettability=wettability, mixed_wet_water_fraction=0.4, **ENDPOINTS)
     pressures, derivatives = table.evaluate_with_derivatives(*saturations)

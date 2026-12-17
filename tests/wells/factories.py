@@ -1,8 +1,10 @@
+import typing
+
 import numpy as np
 
 from bores.constants import c
 from bores.grids.factories.cartesian import make_cartesian_grid
-from bores.types import FloatArray, Orientation, PhaseValues
+from bores.types import FloatArray, OneDimension, Orientation, PhaseValues, TwoDimensions
 from bores.wells.base import FluidPhase
 from bores.wells.compile import InjectorControlModeTag, ProducerControlModeTag, compile_well_system
 from bores.wells.factories import make_injector, make_producer, make_well_controls, make_wells
@@ -123,9 +125,9 @@ def get_properties(
 
 
 def make_samples(
-    pressures: FloatArray | list[float],
-    water_saturations: FloatArray | list[float],
-    gas_saturations: FloatArray | list[float],
+    pressures: FloatArray[OneDimension] | list[float],
+    water_saturations: FloatArray[OneDimension] | list[float],
+    gas_saturations: FloatArray[OneDimension] | list[float],
 ) -> list[ConnectionSample]:
     samples = []
     for index, state in enumerate(zip(pressures, water_saturations, gas_saturations, strict=True)):
@@ -163,7 +165,7 @@ class Well:
         surface_sample: SurfaceSample | None = None,
         allows_crossflow: bool = True,
         d_factor: float | None = None,
-        limits: object = None,
+        limits: typing.Any = None,
         injected: FluidPhase = FluidPhase.WATER,
         dtype: np.dtype | type[np.floating] = F64,
         reference_depth: float | None = None,
@@ -203,9 +205,9 @@ class Well:
 
     def resolve(
         self,
-        pressures: FloatArray | list[float],
-        water_saturations: FloatArray | list[float],
-        gas_saturations: FloatArray | list[float],
+        pressures: FloatArray[OneDimension] | list[float],
+        water_saturations: FloatArray[OneDimension] | list[float],
+        gas_saturations: FloatArray[OneDimension] | list[float],
         *,
         bhp: float | None = None,
         derivatives: bool = False,
@@ -240,8 +242,8 @@ class Well:
             )
 
     def get_rates(
-        self, state: list[FloatArray] | tuple[list[float], list[float], list[float]]
-    ) -> tuple[FloatArray, FloatArray]:
+        self, state: list[FloatArray[OneDimension]] | tuple[list[float], list[float], list[float]]
+    ) -> tuple[FloatArray[TwoDimensions], FloatArray[TwoDimensions]]:
         """Connection reservoir rates and surface component rates, from the last resolve."""
         workspace = self.workspace
         rates = np.stack(
@@ -284,7 +286,9 @@ def assert_derivatives_match(
     for cell in range(well.n):
         for unknown in range(3):
 
-            def solve(shift: float) -> tuple[FloatArray, FloatArray]:
+            def solve(
+                shift: float, cell: int = cell, unknown: int = unknown
+            ) -> tuple[FloatArray[TwoDimensions], FloatArray[TwoDimensions]]:
                 shifted = [np.array(values, dtype=F64) for values in state]
                 shifted[unknown][cell] += shift
                 well.resolve(*shifted, bhp=bhp)

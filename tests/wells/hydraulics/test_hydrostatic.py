@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from bores.errors import ValidationError
-from bores.types import FloatArray, UnitSystem
+from bores.types import FloatArray, OneDimension, UnitSystem
 from bores.wells.hydraulics.base import compile_connection_fluids
 from bores.wells.state import ConnectionSample
 from bores.wells.workspace import ConnectionRates
@@ -49,7 +49,7 @@ def hydrostatic_pressures(
     oil: tuple[float, float, float],
     depths: tuple[float, float, float] = (100.0, 200.0, 400.0),
     **kwargs: tuple[float, ...],
-) -> FloatArray:
+) -> FloatArray[OneDimension]:
     from bores.wells.hydraulics.hydrostatic import compute_perforation_pressures
 
     count = len(depths)

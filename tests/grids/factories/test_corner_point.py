@@ -27,12 +27,19 @@ from bores.grids.factories.corner_point import (
     resolve_fault_face_indices,
     subtract_convex_polygon,
 )
-from bores.types import FloatArray, IntArray, UnitSystem
+from bores.types import (
+    FloatArray,
+    IntArray,
+    OneDimension,
+    ThreeDimensions,
+    TwoDimensions,
+    UnitSystem,
+)
 
 
 def faulted_pillar_grid(
     nx: int = 3, ny: int = 2, nz: int = 3, fault_throw: float = 0.5
-) -> tuple[FloatArray, FloatArray]:
+) -> tuple[FloatArray[ThreeDimensions], FloatArray[ThreeDimensions]]:
     """Vertical-pillar grid whose columns with `i >= 1` are shifted down by `fault_throw`."""
     coord = np.zeros((ny + 1, nx + 1, 6))
     for j in range(ny + 1):
@@ -47,8 +54,13 @@ def faulted_pillar_grid(
 
 
 def merged_corners(
-    coord: FloatArray, zcorn: FloatArray
-) -> tuple[FloatArray, FloatArray, IntArray, tuple[int, int, int]]:
+    coord: FloatArray[ThreeDimensions], zcorn: FloatArray[ThreeDimensions]
+) -> tuple[
+    FloatArray[ThreeDimensions],
+    FloatArray[TwoDimensions],
+    IntArray[TwoDimensions],
+    tuple[int, int, int],
+]:
     nz, ny, nx = zcorn.shape[0] // 2, zcorn.shape[1] // 2, zcorn.shape[2] // 2
     cells = np.argwhere(np.ones((nz, ny, nx), dtype=bool)).astype(np.int32)
     corners = compute_cell_corner_coordinates(cells=cells, coord=coord, zcorn=zcorn)
@@ -59,7 +71,9 @@ def merged_corners(
     return corners, flat[first], inverse.reshape(-1, 8), (nx, ny, nz)
 
 
-def _fault_resolution_setup(actnum: IntArray) -> tuple[tuple[int, int, int], IntArray]:
+def _fault_resolution_setup(
+    actnum: IntArray[ThreeDimensions],
+) -> tuple[tuple[int, int, int], IntArray[TwoDimensions]]:
     nz, ny, nx = actnum.shape
     pairs = [
         (i + j * nx + k * nx * ny, (i + 1) + j * nx + k * nx * ny)
@@ -72,10 +86,10 @@ def _fault_resolution_setup(actnum: IntArray) -> tuple[tuple[int, int, int], Int
 
 def _resolve_recording_warnings(
     records: list[FaultRecord],
-    actnum: IntArray,
-    face_cell_indices: IntArray,
+    actnum: IntArray[ThreeDimensions],
+    face_cell_indices: IntArray[TwoDimensions],
     dimensions: tuple[int, int, int],
-) -> tuple[dict, list] | tuple[dict[str, IntArray], list]:
+) -> tuple[dict, list] | tuple[dict[str, IntArray[OneDimension]], list]:
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         resolved = resolve_fault_face_indices(
@@ -88,11 +102,11 @@ def _resolve_recording_warnings(
 
 
 def build_grid(
-    top: FloatArray,
-    thickness: FloatArray,
-    widths_x: FloatArray | list[float],
-    widths_y: FloatArray | list[float],
-    **kwargs: IntArray | dict[str, float] | list[FaultRecord],
+    top: FloatArray[ThreeDimensions],
+    thickness: FloatArray[ThreeDimensions],
+    widths_x: FloatArray[OneDimension] | list[float],
+    widths_y: FloatArray[OneDimension] | list[float],
+    **kwargs: IntArray[ThreeDimensions] | dict[str, float] | list[FaultRecord],
 ) -> Grid:
     nz, ny, nx = top.shape
     x_edges = np.r_[0.0, np.cumsum(widths_x)]
@@ -145,7 +159,7 @@ def vertical_pairs(grid: Grid) -> dict[tuple[int, int], float]:
 
 def build_arrays(
     nx: int = 4, ny: int = 2, nz: int = 2, fault_offset: float = 0.0
-) -> tuple[FloatArray, FloatArray]:
+) -> tuple[FloatArray[ThreeDimensions], FloatArray[ThreeDimensions]]:
     x_edges = np.arange(nx + 1) * 100.0
     y_edges = np.arange(ny + 1) * 80.0
     coord = np.zeros((ny + 1, nx + 1, 6))
@@ -226,7 +240,9 @@ NODE_SIGNS = np.array(
 )
 
 
-def reference_volume_and_centroid(corners: FloatArray) -> tuple[float, FloatArray]:
+def reference_volume_and_centroid(
+    corners: FloatArray[TwoDimensions],
+) -> tuple[float, FloatArray[OneDimension]]:
     """Exact trilinear volume and centroid by 2x2x2 Gauss quadrature, written independently."""
     points = np.array([-1.0, 1.0]) / np.sqrt(3.0)
     volume, weighted = 0.0, np.zeros(3)

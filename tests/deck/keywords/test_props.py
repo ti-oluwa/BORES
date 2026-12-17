@@ -1,5 +1,6 @@
 """Tests for `bores.deck.keywords.props`: saturation and PVT tables."""
 
+import typing
 import warnings
 from collections.abc import Callable
 from pathlib import Path
@@ -117,7 +118,7 @@ def small(body: str, grid: str = "3 1 1", **kwargs: bool) -> DeckFile:
 
 
 def captured(
-    function: Callable[..., object],
+    function: Callable[..., typing.Any],
 ) -> tuple[DeckFile, list[str]] | tuple[DeckFile, list]:
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
