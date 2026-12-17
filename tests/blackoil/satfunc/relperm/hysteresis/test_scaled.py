@@ -14,9 +14,9 @@ from bores.blackoil.satfunc.relperm.hysteresis.killough.scaled import (
 from bores.blackoil.satfunc.tables import as_three_phase_relperm_table
 from bores.errors import ValidationError
 from bores.types import Wettability
-from tests.satfunc import test_mixing_rules as mixing
-from tests.satfunc.test_relperm_hysteresis import _table as _blended_table
-from tests.satfunc.test_relperm_hysteresis import _tabular
+from tests.blackoil.satfunc.relperm import test_mixing_rules as mixing
+from tests.blackoil.satfunc.relperm.hysteresis.test_blended import _table as _blended_table
+from tests.blackoil.satfunc.relperm.hysteresis.test_blended import _tabular
 
 CONNATE_WATER = 0.2
 PEAK = 0.4

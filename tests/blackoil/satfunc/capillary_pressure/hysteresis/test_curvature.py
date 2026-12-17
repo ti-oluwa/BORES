@@ -13,7 +13,7 @@ from bores.blackoil.satfunc.capillary_pressure.hysteresis.curvature import (
 from bores.blackoil.satfunc.capillary_pressure.models import BrooksCoreyCapillaryPressureTable
 from bores.blackoil.satfunc.tables import as_three_phase_capillary_pressure_table
 from bores.errors import ValidationError
-from tests.satfunc.test_capillary_hysteresis import ENDPOINTS
+from tests.blackoil.satfunc.capillary_pressure.hysteresis.test_killough import ENDPOINTS
 
 
 def _tabular(entry_pressure_scale: float = 1.0):

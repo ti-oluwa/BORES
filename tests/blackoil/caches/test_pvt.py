@@ -7,8 +7,7 @@ from bores.blackoil.caches import transmissibility as transmissibility_module
 from bores.blackoil.caches.mobility import compute_mobility_cache
 from bores.blackoil.caches.pvt import compute_pvt_cache, compute_saturation_pressures
 from bores.blackoil.caches.satfunc import make_new_cache as make_satfunc_cache
-
-from .synthetic_tables import (
+from tests.blackoil.pvt.synthetic_tables import (
     SingleRegionPVT,
     build_gas_table,
     build_oil_table,

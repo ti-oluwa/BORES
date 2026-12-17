@@ -12,7 +12,7 @@ from bores.blackoil.satfunc.relperm.tables import RelativePermeabilityTable
 from bores.blackoil.satfunc.tables import as_three_phase_relperm_table
 from bores.blackoil.satfunc.utils import compute_killough_scanning_weight
 from bores.types import Wettability
-from tests.satfunc.test_mixing_rules import RULES, _model, _points, _values
+from tests.blackoil.satfunc.relperm.test_mixing_rules import RULES, _model, _points, _values
 
 
 def _tabular(rule_name, **options):
@@ -245,7 +245,11 @@ def test_collapsed_scanning_range_sits_on_the_flagged_curve(imbibing):
 def _gas_scanning_table(*, tabular_land_trapping: bool = True):
     """A table whose gas imbibition curve lies well below its gas drainage curve."""
     from bores.blackoil.satfunc.tables import as_three_phase_relperm_table
-    from tests.satfunc.test_mixing_rules import ENDPOINTS, NO_FLOORS, LETThreePhaseRelPermTable
+    from tests.blackoil.satfunc.relperm.test_mixing_rules import (
+        ENDPOINTS,
+        NO_FLOORS,
+        LETThreePhaseRelPermTable,
+    )
 
     base = _tabular("baker_linear_rule")
     imbibition = as_three_phase_relperm_table(

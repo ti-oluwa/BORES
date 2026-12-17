@@ -7,8 +7,10 @@ from bores.blackoil.caches.satfunc import compute_satfunc_cache
 from bores.blackoil.satfunc.regions import SatFunc
 from bores.blackoil.satfunc.tables import SatFuncTables
 from bores.reservoir.regions import Regions, group_cells_by_region
-from tests.satfunc.test_capillary_hysteresis import _tabular as _capillary_table
-from tests.satfunc.test_relperm_hysteresis import _tabular as _relperm_table
+from tests.blackoil.satfunc.capillary_pressure.hysteresis.test_killough import (
+    _tabular as _capillary_table,
+)
+from tests.blackoil.satfunc.relperm.hysteresis.test_blended import _tabular as _relperm_table
 
 
 def _satfunc():
