@@ -16,7 +16,7 @@ from bores.grids.traversal import (
     get_segment_face_intersection,
     walk_segment_cells,
 )
-from bores.types import FloatArray, TwoDimensions, UnitSystem
+from bores.types import FloatArray, Number, TwoDimensions, UnitSystem
 from bores.wells.indices import perforations
 from tests.factories import DATA_DIR
 
@@ -28,7 +28,7 @@ def load(name: str) -> Grid:
 
 
 def reference_point_on_segment(
-    px: float, py: float, x1: float, y1: float, x2: float, y2: float, tolerance: float
+    px: Number, py: Number, x1: Number, y1: Number, x2: Number, y2: Number, tolerance: Number
 ) -> bool | np.bool_:
     length = math.hypot(x2 - x1, y2 - y1)
     if length < tolerance:
@@ -41,7 +41,7 @@ def reference_point_on_segment(
 
 
 def reference_point_in_polygon(
-    x: float, y: float, polygon: FloatArray[TwoDimensions], tolerance: float = 1e-9
+    x: Number, y: Number, polygon: FloatArray[TwoDimensions], tolerance: Number = 1e-9
 ) -> bool:
     inside = False
     previous = len(polygon) - 1
@@ -57,8 +57,11 @@ def reference_point_in_polygon(
 
 
 def reference_walk(
-    grid: Grid, first_cell: int, start: tuple[float, float, float], end: tuple[float, float, float]
-) -> tuple[list[int], list[float], list[float]]:
+    grid: Grid,
+    first_cell: int,
+    start: tuple[Number, Number, Number],
+    end: tuple[Number, Number, Number],
+) -> tuple[list[int], list[Number], list[Number]]:
     """The walk written out in plain Python, one face at a time."""
     direction = tuple(e - s for s, e in zip(start, end, strict=True))
     cells, entries, exits = [], [], []

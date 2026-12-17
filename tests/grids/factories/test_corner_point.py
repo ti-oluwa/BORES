@@ -30,6 +30,7 @@ from bores.grids.factories.corner_point import (
 from bores.types import (
     FloatArray,
     IntArray,
+    Number,
     OneDimension,
     ThreeDimensions,
     TwoDimensions,
@@ -38,7 +39,7 @@ from bores.types import (
 
 
 def faulted_pillar_grid(
-    nx: int = 3, ny: int = 2, nz: int = 3, fault_throw: float = 0.5
+    nx: int = 3, ny: int = 2, nz: int = 3, fault_throw: Number = 0.5
 ) -> tuple[FloatArray[ThreeDimensions], FloatArray[ThreeDimensions]]:
     """Vertical-pillar grid whose columns with `i >= 1` are shifted down by `fault_throw`."""
     coord = np.zeros((ny + 1, nx + 1, 6))
@@ -104,9 +105,9 @@ def _resolve_recording_warnings(
 def build_grid(
     top: FloatArray[ThreeDimensions],
     thickness: FloatArray[ThreeDimensions],
-    widths_x: FloatArray[OneDimension] | list[float],
-    widths_y: FloatArray[OneDimension] | list[float],
-    **kwargs: IntArray[ThreeDimensions] | dict[str, float] | list[FaultRecord],
+    widths_x: FloatArray[OneDimension] | list[Number],
+    widths_y: FloatArray[OneDimension] | list[Number],
+    **kwargs: IntArray[ThreeDimensions] | dict[str, Number] | list[FaultRecord],
 ) -> Grid:
     nz, ny, nx = top.shape
     x_edges = np.r_[0.0, np.cumsum(widths_x)]
@@ -126,7 +127,7 @@ def build_grid(
     )
 
 
-def lateral_connection_areas(grid: Grid) -> dict[tuple[int, int], float]:
+def lateral_connection_areas(grid: Grid) -> dict[tuple[int, int], Number]:
     areas = {}
     for face in range(grid.n_faces):
         owner, neighbour = (int(c) for c in grid.face_cell_indices[face])
@@ -139,7 +140,7 @@ def lateral_connection_areas(grid: Grid) -> dict[tuple[int, int], float]:
     return areas
 
 
-def incident_area(grid: Grid, cell: int, axis: int) -> float:
+def incident_area(grid: Grid, cell: int, axis: int) -> Number:
     total = 0.0
     for face in range(grid.n_faces):
         owner, neighbour = (int(c) for c in grid.face_cell_indices[face])
@@ -148,7 +149,7 @@ def incident_area(grid: Grid, cell: int, axis: int) -> float:
     return total
 
 
-def vertical_pairs(grid: Grid) -> dict[tuple[int, int], float]:
+def vertical_pairs(grid: Grid) -> dict[tuple[int, int], Number]:
     pairs = {}
     for face in range(grid.n_faces):
         owner, neighbour = (int(c) for c in grid.face_cell_indices[face])
@@ -158,7 +159,7 @@ def vertical_pairs(grid: Grid) -> dict[tuple[int, int], float]:
 
 
 def build_arrays(
-    nx: int = 4, ny: int = 2, nz: int = 2, fault_offset: float = 0.0
+    nx: int = 4, ny: int = 2, nz: int = 2, fault_offset: Number = 0.0
 ) -> tuple[FloatArray[ThreeDimensions], FloatArray[ThreeDimensions]]:
     x_edges = np.arange(nx + 1) * 100.0
     y_edges = np.arange(ny + 1) * 80.0
@@ -175,7 +176,7 @@ def build_arrays(
     return coord, zcorn
 
 
-def make_axes(angle_degrees: float, y_points_south: bool) -> MapAxes:
+def make_axes(angle_degrees: Number, y_points_south: bool) -> MapAxes:
     """Map axes whose X axis is rotated by `angle_degrees` from east."""
     origin = np.array([1000.0, 5000.0])
     angle = np.radians(angle_degrees)
@@ -242,7 +243,7 @@ NODE_SIGNS = np.array(
 
 def reference_volume_and_centroid(
     corners: FloatArray[TwoDimensions],
-) -> tuple[float, FloatArray[OneDimension]]:
+) -> tuple[Number, FloatArray[OneDimension]]:
     """Exact trilinear volume and centroid by 2x2x2 Gauss quadrature, written independently."""
     points = np.array([-1.0, 1.0]) / np.sqrt(3.0)
     volume, weighted = 0.0, np.zeros(3)
@@ -609,7 +610,7 @@ class TestFaultOverlap:
 
     @pytest.mark.parametrize("second_top", [12.0, 8.0])
     def test_layers_with_a_gap_or_overlap_are_still_connected_vertically(
-        self, second_top: float
+        self, second_top: Number
     ) -> None:
         top = np.array([[[0.0]], [[second_top]]])
         grid = build_grid(top, np.full((2, 1, 1), 10.0), [10.0], [10.0])
@@ -643,7 +644,7 @@ class TestMapAxes:
         [(0.0, True), (0.0, False), (30.0, True), (-30.0, False)],
     )
     def test_map_axes_do_not_change_volumes_or_face_orientation(
-        self, angle_degrees: float, y_points_south: bool, fault_offset: float
+        self, angle_degrees: Number, y_points_south: bool, fault_offset: Number
     ) -> None:
         coord, zcorn = build_arrays(fault_offset=fault_offset)
         local = make_corner_point_grid(coord=coord, zcorn=zcorn, unit_system=UnitSystem.METRIC)

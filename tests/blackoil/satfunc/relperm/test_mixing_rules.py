@@ -16,7 +16,7 @@ from bores.blackoil.satfunc.relperm.models import (
 from bores.blackoil.satfunc.relperm.tables import ThreePhaseRelPermTable
 from bores.blackoil.satfunc.tables import as_three_phase_relperm_table
 from bores.errors import ValidationError
-from bores.types import Wettability
+from bores.types import Number, Wettability
 
 RULES = ["baker_linear_rule", "stone_I_rule", "stone_II_rule", "min_rule"]
 
@@ -41,12 +41,12 @@ NO_FLOORS = {
 
 
 def _normalized(
-    saturation: float | np.floating, low: float, high: float, exponent: float
-) -> float | np.floating:
+    saturation: Number | np.floating, low: Number, high: Number, exponent: Number
+) -> Number | np.floating:
     return np.clip((saturation - low) / (high - low), 0.0, 1.0) ** exponent
 
 
-def _rule_inputs(sw: float, sg: float, krocw: float) -> dict:
+def _rule_inputs(sw: Number, sg: Number, krocw: Number) -> dict:
     """Corey-type two-phase curves: kro_w depends on Sw only and kro_g on Sg only."""
     return {
         "kro_w": krocw * _normalized(1.0 - sw, SORW, 1.0 - SWC, 2.5),
@@ -80,7 +80,7 @@ def _model(
     )
 
 
-def _points(count: int = 25, seed: int = 3) -> list[tuple[float, float, float]]:
+def _points(count: int = 25, seed: int = 3) -> list[tuple[Number, Number, Number]]:
     rng = np.random.default_rng(seed)
     points = []
     while len(points) < count:
@@ -95,9 +95,9 @@ def _values(
     | BrooksCoreyRelPermTable
     | LETThreePhaseRelPermTable
     | ThreePhaseRelPermTable,
-    sw: float,
-    so: float,
-    sg: float,
+    sw: Number,
+    so: Number,
+    sg: Number,
 ) -> np.ndarray:
     result = table.evaluate(sw, so, sg)
     return np.array([float(result["water"]), float(result["oil"]), float(result["gas"])])
@@ -108,9 +108,9 @@ def _assert_derivatives_match_finite_differences(
     | BrooksCoreyRelPermTable
     | LETThreePhaseRelPermTable
     | ThreePhaseRelPermTable,
-    points: list[tuple[float, float, float]],
-    step: float = 1e-6,
-    tolerance: float = 1e-6,
+    points: list[tuple[Number, Number, Number]],
+    step: Number = 1e-6,
+    tolerance: Number = 1e-6,
 ) -> None:
     """The solver uses `dkr_dsw - dkr_dso` and `dkr_dsg - dkr_dso`."""
     for sw, so, sg in points:
@@ -180,23 +180,23 @@ def test_duplicate_registration_is_rejected() -> None:
 @pytest.mark.parametrize("krocw", [1.0, 0.8])
 @pytest.mark.parametrize("rule_name", RULES)
 class TestTwoPhaseLimits:
-    def test_no_gas_gives_oil_water_kro(self, rule_name: str, krocw: float) -> None:
+    def test_no_gas_gives_oil_water_kro(self, rule_name: str, krocw: Number) -> None:
         rule = get_mixing_rule(rule_name)
         for sw in (0.3, 0.45, 0.6):
             inputs = _rule_inputs(sw, 0.0, krocw)
             assert float(rule(**inputs)) == pytest.approx(inputs["kro_w"], abs=1e-12)
 
-    def test_connate_water_gives_gas_oil_kro(self, rule_name: str, krocw: float) -> None:
+    def test_connate_water_gives_gas_oil_kro(self, rule_name: str, krocw: Number) -> None:
         rule = get_mixing_rule(rule_name)
         for sg in (0.1, 0.3, 0.5):
             inputs = _rule_inputs(SWC, sg, krocw)
             assert float(rule(**inputs)) == pytest.approx(inputs["kro_g"], abs=1e-12)
 
-    def test_pure_oil_gives_the_oil_endpoint(self, rule_name: str, krocw: float) -> None:
+    def test_pure_oil_gives_the_oil_endpoint(self, rule_name: str, krocw: Number) -> None:
         rule = get_mixing_rule(rule_name)
         assert float(rule(**_rule_inputs(SWC, 0.0, krocw))) == pytest.approx(krocw, abs=1e-12)
 
-    def test_result_is_bounded_by_the_oil_endpoint(self, rule_name: str, krocw: float) -> None:
+    def test_result_is_bounded_by_the_oil_endpoint(self, rule_name: str, krocw: Number) -> None:
         rule = get_mixing_rule(rule_name)
         for sw in np.linspace(SWC, 0.75, 9):
             for sg in np.linspace(0.0, 0.8 - sw + SWC, 9):
@@ -343,7 +343,7 @@ class TestRuleFormulas:
     def test_a_rule_without_an_analytical_derivative_falls_back_to_finite_differences(
         self,
     ) -> None:
-        def weighted(kro_w: float, kro_g: float, **kwargs: float) -> float:
+        def weighted(kro_w: Number, kro_g: Number, **kwargs: Number) -> Number:
             return 0.3 * np.asarray(kro_w) + 0.7 * np.asarray(kro_g)
 
         rule = MixingRule(func=weighted)  # type: ignore[arg-type]

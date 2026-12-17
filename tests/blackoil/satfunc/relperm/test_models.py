@@ -25,7 +25,7 @@ from bores.blackoil.satfunc.relperm.models import (
     LETThreePhaseRelPermTable,
 )
 from bores.errors import ValidationError
-from bores.types import FloatArray, OneDimension, UnitSystem, Wettability
+from bores.types import FloatArray, Number, OneDimension, UnitSystem, Wettability
 
 ENDPOINTS = dict(
     irreducible_water_saturation=0.2,
@@ -37,7 +37,7 @@ RULES = [min_rule, baker_linear_rule, stone_II_rule, stone_I_rule]
 
 
 def make_table(
-    model: str, **kwargs: Callable[..., typing.Any] | Wettability | float
+    model: str, **kwargs: Callable[..., typing.Any] | Wettability | Number
 ) -> BrooksCoreyRelPermTable | LETThreePhaseRelPermTable:
     if model == "brooks_corey":
         return BrooksCoreyRelPermTable(
@@ -239,7 +239,7 @@ def test_degenerate_mobile_range_is_consistent_between_value_and_derivative(mode
 )
 @pytest.mark.parametrize("model", ["brooks_corey", "let"])
 def test_invalid_table_parameters_are_rejected(
-    model: str, overrides: dict[str, float], message: str
+    model: str, overrides: dict[str, Number], message: str
 ) -> None:
     with pytest.raises(ValidationError, match=message):
         if model == "brooks_corey":
@@ -250,7 +250,7 @@ def test_invalid_table_parameters_are_rejected(
 
 @pytest.mark.parametrize("name", ["water_exponent", "oil_exponent", "gas_exponent"])
 @pytest.mark.parametrize("value", [0.0, -1.0])
-def test_non_positive_corey_exponents_are_rejected(name: str, value: float) -> None:
+def test_non_positive_corey_exponents_are_rejected(name: str, value: Number) -> None:
     with pytest.raises(ValidationError, match=name):
         BrooksCoreyRelPermTable(**{name: value})
 
@@ -323,7 +323,7 @@ def test_leverett_j_table_uses_the_conversion_of_its_unit_system(unit_system: Un
     ],
 )
 def test_reference_saturation_must_be_strictly_increasing_with_a_located_message(
-    saturation: list[float], position: int, kind: str
+    saturation: list[Number], position: int, kind: str
 ) -> None:
     from bores.blackoil.satfunc.capillary_pressure.tables import TwoPhaseCapillaryPressureTable
     from bores.blackoil.satfunc.relperm.tables import TwoPhaseRelPermTable

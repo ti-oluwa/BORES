@@ -17,7 +17,7 @@ from bores.blackoil.pvt.pchip import (
     build_pchip_3d_interpolator,
 )
 from bores.errors import ValidationError
-from bores.types import FloatArray, OneDimension, ThreeDimensions, TwoDimensions
+from bores.types import FloatArray, Number, OneDimension, ThreeDimensions, TwoDimensions
 
 PRESSURES = np.linspace(500.0, 6000.0, 23)
 
@@ -26,9 +26,9 @@ def reference_2d(
     pressures: FloatArray[OneDimension],
     temperatures: FloatArray[OneDimension],
     table: FloatArray[TwoDimensions],
-    pressure: float,
-    temperature: float,
-) -> float:
+    pressure: Number,
+    temperature: Number,
+) -> Number:
     over_pressure = [
         PchipInterpolator(pressures, table[:, j], extrapolate=True)(pressure)
         for j in range(len(temperatures))
@@ -41,10 +41,10 @@ def reference_3d(
     temperatures: FloatArray[OneDimension],
     third: FloatArray[OneDimension],
     table: FloatArray[ThreeDimensions],
-    pressure: float,
-    temperature: float,
-    third_value: float,
-) -> float:
+    pressure: Number,
+    temperature: Number,
+    third_value: Number,
+) -> Number:
     over_third = []
     for j in range(len(temperatures)):
         over_pressure = [
@@ -129,8 +129,8 @@ def test_3d_values_match_scipy(kind: str, n_third: int) -> None:
 
 
 def central_difference(
-    function: Callable[..., typing.Any], pressure: float, temperature: float, step: float = 1e-3
-) -> float:
+    function: Callable[..., typing.Any], pressure: Number, temperature: Number, step: Number = 1e-3
+) -> Number:
     return (function(pressure + step, temperature) - function(pressure - step, temperature)) / (
         2 * step
     )

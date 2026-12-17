@@ -8,7 +8,7 @@ import pytest
 from bores.constants import c
 from bores.errors import WellConvergenceError
 from bores.precision import with_precision
-from bores.types import FloatArray, OneDimension, TwoDimensions
+from bores.types import FloatArray, Number, OneDimension, TwoDimensions
 from bores.wells.compile import ProducerControlModeTag
 from bores.wells.hydraulics.base import (
     compute_friction_factor,
@@ -40,12 +40,12 @@ def double_precision() -> Iterator[None]:
 def pressure_curve(
     monkeypatch: pytest.MonkeyPatch,
     name: str,
-    band: float,
+    band: Number,
     flows: FloatArray[OneDimension],
     *,
-    water_fraction: float,
-    gas_fraction: float,
-    thp: float,
+    water_fraction: Number,
+    gas_fraction: Number,
+    thp: Number,
 ) -> FloatArray[OneDimension]:
     monkeypatch.setitem(
         module.WELLBORES,
@@ -56,7 +56,7 @@ def pressure_curve(
     return np.array([sampled.correlation_bhp(q, thp, water_fraction, gas_fraction) for q in flows])
 
 
-def solved_bhps(band: float, targets: FloatArray[OneDimension]) -> FloatArray[TwoDimensions]:
+def solved_bhps(band: Number, targets: FloatArray[OneDimension]) -> FloatArray[TwoDimensions]:
     well = DeepWell(
         tubing=beggs_and_brill_wellbore(
             tubing_inner_diameter=0.25, flow_pattern_transition_band=band
@@ -82,7 +82,7 @@ LAMINAR_LIMIT = float(c.WELLBORE_LAMINAR_REYNOLDS_LIMIT)
 TURBULENT_LIMIT = float(c.WELLBORE_TURBULENT_REYNOLDS_LIMIT)
 
 
-def friction(reynolds_number: float, relative_roughness: float, method: int = 0) -> float:
+def friction(reynolds_number: Number, relative_roughness: Number, method: int = 0) -> Number:
     return compute_friction_factor(
         reynolds_number=reynolds_number,
         relative_roughness=relative_roughness,
@@ -95,8 +95,8 @@ def friction(reynolds_number: float, relative_roughness: float, method: int = 0)
 
 
 def beggs_and_brill_friction(
-    reynolds_number: float, relative_roughness: float, method: int = 0
-) -> float:
+    reynolds_number: Number, relative_roughness: Number, method: int = 0
+) -> Number:
     """With a no-slip holdup of 0.25 and an in-situ holdup of 0.5 the holdup correction is one."""
     return compute_two_phase_friction_factor(
         no_slip_holdup=0.25,
@@ -112,7 +112,7 @@ def beggs_and_brill_friction(
 
 
 def pressure_curve_friction_continuity(
-    sampled: Sampled, *, water_fraction: float, gas_fraction: float, thp: float
+    sampled: Sampled, *, water_fraction: Number, gas_fraction: Number, thp: Number
 ) -> FloatArray[OneDimension]:
     flows = np.linspace(300.0, 6000.0, 150)
     return np.array([sampled.correlation_bhp(q, thp, water_fraction, gas_fraction) for q in flows])
@@ -137,9 +137,9 @@ class TestFlowPatternBlend:
         self,
         monkeypatch: pytest.MonkeyPatch,
         name: str,
-        band: float,
+        band: Number,
         flows: FloatArray[OneDimension],
-        fluid: tuple[float, float, float],
+        fluid: tuple[Number, Number, Number],
     ) -> None:
         water_fraction, gas_fraction, thp = fluid
         kwargs = {"water_fraction": water_fraction, "gas_fraction": gas_fraction, "thp": thp}
@@ -164,9 +164,9 @@ class TestFlowPatternBlend:
         self,
         monkeypatch: pytest.MonkeyPatch,
         name: str,
-        band: float,
+        band: Number,
         flows: FloatArray[OneDimension],
-        fluid: tuple[float, float, float],
+        fluid: tuple[Number, Number, Number],
     ) -> None:
         water_fraction, gas_fraction, thp = fluid
         kwargs = {"water_fraction": water_fraction, "gas_fraction": gas_fraction, "thp": thp}
@@ -193,7 +193,7 @@ class TestFrictionContinuity:
     @pytest.mark.parametrize("method", [0, 1])
     @pytest.mark.parametrize("relative_roughness", [0.0, 1e-5, 1e-3, 5e-2])
     def test_friction_factor_has_no_steps_in_reynolds_number(
-        self, method: int, relative_roughness: float
+        self, method: int, relative_roughness: Number
     ) -> None:
         reynolds_numbers = np.geomspace(200.0, 5e7, 6000)
         if method == 1:
@@ -204,7 +204,7 @@ class TestFrictionContinuity:
     @pytest.mark.parametrize("relative_roughness", [0.0, 1e-3, 5e-2])
     def test_simplified_friction_factor_is_laminar_below_and_turbulent_above_its_limits(
         self,
-        relative_roughness: float,
+        relative_roughness: Number,
     ) -> None:
         for reynolds_number in (100.0, 1500.0, LAMINAR_LIMIT):
             assert friction(reynolds_number, relative_roughness) == pytest.approx(
@@ -219,7 +219,7 @@ class TestFrictionContinuity:
 
     @pytest.mark.parametrize("relative_roughness", [0.0, 1e-4, 1e-3])
     def test_turbulent_friction_factor_stays_within_two_percent_of_colebrook(
-        self, relative_roughness: float
+        self, relative_roughness: Number
     ) -> None:
         for reynolds_number in np.geomspace(5e3, 1e7, 60):
             assert friction(reynolds_number, relative_roughness, method=0) == pytest.approx(
@@ -229,7 +229,7 @@ class TestFrictionContinuity:
     @pytest.mark.parametrize("method", [0, 1])
     @pytest.mark.parametrize("relative_roughness", [0.0, 1e-3])
     def test_beggs_and_brill_uses_the_shared_friction_factor(
-        self, method: int, relative_roughness: float
+        self, method: int, relative_roughness: Number
     ) -> None:
         for reynolds_number in np.geomspace(3e3, 5e7, 40):
             assert beggs_and_brill_friction(
@@ -238,7 +238,7 @@ class TestFrictionContinuity:
 
     @pytest.mark.parametrize("relative_roughness", [0.0, 1e-3, 5e-2])
     def test_beggs_and_brill_friction_factor_has_no_steps_in_reynolds_number(
-        self, relative_roughness: float
+        self, relative_roughness: Number
     ) -> None:
         reynolds_numbers = np.geomspace(200.0, 5e7, 6000)
         factors = np.array([
@@ -251,7 +251,7 @@ class TestFrictionContinuity:
         ("water_fraction", "gas_fraction", "thp"), [(0.3, 400.0, 1000.0), (0.0, 800.0, 600.0)]
     )
     def test_correlation_pressure_changes_smoothly_with_flow_rate(
-        self, name: str, water_fraction: float, gas_fraction: float, thp: float
+        self, name: str, water_fraction: Number, gas_fraction: Number, thp: Number
     ) -> None:
         sampled = Sampled(name, "producer")
         curve = pressure_curve_friction_continuity(

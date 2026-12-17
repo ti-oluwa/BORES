@@ -14,7 +14,7 @@ from bores.deck import keywords as k
 from bores.errors import ValidationError
 from bores.grids.base import Grid
 from bores.grids.factories.cartesian import make_cartesian_grid
-from bores.types import FluidPhase, UnitSystem
+from bores.types import FluidPhase, Number, UnitSystem
 from bores.units import get_conversion_factors
 from bores.wells.base import Perforation, Well, convert_perforation
 from bores.wells.controls import (
@@ -25,6 +25,8 @@ from bores.wells.controls import (
     ProducerControlMode,
 )
 from bores.wells.deck import (
+    FIELD_SUMMARY_VECTORS,
+    WELL_SUMMARY_VECTORS,
     apply_weltarg,
     is_status_only_producer_record,
     load_controls_from_records,
@@ -32,6 +34,7 @@ from bores.wells.deck import (
     load_group_controls_from_records,
     load_group_economic_limits_from_record,
     load_producer_control_from_record,
+    load_summary_quantities,
     load_wells,
     load_wells_from_records,
     positive_or_none,
@@ -251,11 +254,11 @@ def welopen_well(
 
 
 def wpimult_perforations(
-    wpimult_records: list[dict[str, float | int | str] | dict[str, float | str]]
-    | list[dict[str, float | int | str]],
+    wpimult_records: list[dict[str, Number | int | str] | dict[str, Number | str]]
+    | list[dict[str, Number | int | str]],
     *,
-    current_time: float,
-) -> list[None] | list[float] | None:
+    current_time: Number,
+) -> list[None] | list[Number] | None:
     from bores.datastructures import GridDimensions
     from bores.wells.deck import load_well_from_records
 
@@ -284,8 +287,8 @@ def build_case_workspace(
     *,
     unit_system: UnitSystem,
     geometry: str = "vertical",
-    mobility: float = 1e-4,
-    d_factor: float = float("nan"),
+    mobility: Number = 1e-4,
+    d_factor: Number = float("nan"),
 ) -> tuple[SimpleNamespace, PerforationWorkspace]:
     """A real perforation workspace for six connections, with rates of an ordinary size."""
     from bores.types import PhaseValues
@@ -403,9 +406,9 @@ def reentry_records() -> list[dict[str, int | str]]:
 
 def load_reentered_well(
     *,
-    current_time: float,
+    current_time: Number,
     compdat: list[dict[str, int | str]] | None = None,
-    wpimult: list[dict[str, float | str]] | None = None,
+    wpimult: list[dict[str, Number | str]] | None = None,
 ) -> Well | None:
     from bores.datastructures import GridDimensions
     from bores.wells.deck import load_well_from_records
@@ -499,7 +502,7 @@ def load(
 
 def shut_record(
     status: str, control_mode: str | None = None
-) -> dict[str, float | str | None] | dict[str, float | str]:
+) -> dict[str, Number | str | None] | dict[str, Number | str]:
     return {"well": "W1", "status": status, "control_mode": control_mode, "schedule_time": 0.0}
 
 
@@ -517,7 +520,9 @@ def grid() -> Grid:
     return Grid.from_deck(DeckFile(DECK))
 
 
-def terms(perforation: Perforation, **kwargs: float) -> tuple[float, None] | tuple[float, float]:
+def terms(
+    perforation: Perforation, **kwargs: Number
+) -> tuple[Number, None] | tuple[Number, Number]:
     return resolve_connection_terms(
         perforation=perforation,
         grid=grid(),
@@ -531,7 +536,7 @@ def terms(perforation: Perforation, **kwargs: float) -> tuple[float, None] | tup
     )
 
 
-def vertical(**fields: float) -> Perforation:
+def vertical(**fields: Number) -> Perforation:
     return Perforation(
         top_depth=8000.0, bottom_depth=8020.0, wellbore_radius=0.25, skin=0.5, **fields
     )
@@ -749,7 +754,7 @@ class TestConnectionFactorMultipliers:
     @pytest.mark.parametrize("unit_system", list(UnitSystem))
     @pytest.mark.parametrize("d_factor", [float("nan"), 0.002])
     def test_each_compiled_solver_matches_the_same_code_run_as_python(
-        self, solver_name: str, unit_system: UnitSystem, d_factor: float
+        self, solver_name: str, unit_system: UnitSystem, d_factor: Number
     ) -> None:
         from bores.wells.resolution import fixed_point
 
@@ -975,7 +980,7 @@ class TestDeckControls:
         [shut_record("OPEN"), shut_record("SHUT", control_mode="ORAT"), {"well": "W1"}],
     )
     def test_other_records_are_not_status_only(
-        self, record: dict[str, float | str | None] | dict[str, float | str] | dict[str, str]
+        self, record: dict[str, Number | str | None] | dict[str, Number | str] | dict[str, str]
     ) -> None:
         assert not is_status_only_producer_record(record)
 
@@ -1013,7 +1018,7 @@ class TestDeckGasUnitConversion:
             ("injector_type", "expected"), [("GAS", 5.0e6), ("WATER", 5000.0)]
         )
         def test_only_a_gas_injection_target_is_converted(
-            self, injector_type: str, expected: float
+            self, injector_type: str, expected: Number
         ) -> None:
             record = {"control_mode": "RATE", "rate": 5000.0, "injector_type": injector_type}
             control = load_group_control_from_record(record, is_injection=True, unit_system=FIELD)
@@ -1140,7 +1145,7 @@ class TestConnectionOverrides:
             assert scaled == pytest.approx(3.0 * plain)
 
     class TestEquivalentRadiusBranch:
-        BASE: typing.ClassVar[dict[str, float]] = dict(
+        BASE: typing.ClassVar[dict[str, Number]] = dict(
             permeability=100.0,
             cell_volume=200000.0,
             completion_length=20.0,
@@ -1220,3 +1225,71 @@ class TestConnectionOverrides:
                     target_bhp=1000.0,
                     drainage_radius=-5.0,
                 )
+
+
+class TestLoadSummaryQuantities:
+    """The `SUMMARY` section's field and well mnemonics become the matching summary vectors."""
+
+    HEADER: typing.ClassVar[str] = "RUNSPEC\nFIELD\nSPECGRID\n 4 4 1 1 F /\n"
+    WELSPECS: typing.ClassVar[str] = (
+        "WELSPECS\n 'P1' 'G' 1 1 1* OIL /\n 'P2' 'G' 2 2 1* OIL /\n 'I1' 'G' 3 3 1* WATER /\n/\n"
+    )
+
+    def load(self, summary: str, *, wells: bool = True) -> list[str]:
+        deck = DeckFile(
+            self.HEADER
+            + f"SUMMARY\n{summary}"
+            + "SCHEDULE\n"
+            + (self.WELSPECS if wells else "")
+            + "TSTEP\n 1 /\n",
+            encoding="utf-8",
+        )
+        return [quantity.key for quantity in load_summary_quantities(deck)]
+
+    @pytest.mark.parametrize("mnemonic", sorted(FIELD_SUMMARY_VECTORS))
+    def test_a_field_mnemonic_requests_one_field_vector(self, mnemonic: str) -> None:
+        assert self.load(f"{mnemonic}\n") == [mnemonic]
+
+    @pytest.mark.parametrize("mnemonic", sorted(FIELD_SUMMARY_VECTORS))
+    def test_a_field_mnemonic_builds_the_vector_it_names(self, mnemonic: str) -> None:
+        deck = DeckFile(
+            self.HEADER + f"SUMMARY\n{mnemonic}\nSCHEDULE\nTSTEP\n 1 /\n", encoding="utf-8"
+        )
+        (quantity,) = load_summary_quantities(deck)
+        assert type(quantity) is FIELD_SUMMARY_VECTORS[mnemonic]
+        assert quantity.mnemonic == mnemonic
+
+    @pytest.mark.parametrize("mnemonic", sorted(WELL_SUMMARY_VECTORS))
+    def test_a_well_mnemonic_without_a_list_requests_every_well(self, mnemonic: str) -> None:
+        assert self.load(f"{mnemonic}\n") == [f"{mnemonic}:P1", f"{mnemonic}:P2", f"{mnemonic}:I1"]
+
+    @pytest.mark.parametrize("mnemonic", sorted(WELL_SUMMARY_VECTORS))
+    def test_a_well_mnemonic_with_a_list_requests_only_those_wells(self, mnemonic: str) -> None:
+        assert self.load(f"{mnemonic}\n 'P2' /\n") == [f"{mnemonic}:P2"]
+
+    @pytest.mark.parametrize("mnemonic", sorted(WELL_SUMMARY_VECTORS))
+    def test_a_well_mnemonic_builds_the_vector_it_names(self, mnemonic: str) -> None:
+        deck = DeckFile(
+            self.HEADER + f"SUMMARY\n{mnemonic}\n 'P1' /\nSCHEDULE\nTSTEP\n 1 /\n",
+            encoding="utf-8",
+        )
+        (quantity,) = load_summary_quantities(deck)
+        assert type(quantity) is WELL_SUMMARY_VECTORS[mnemonic]
+        assert quantity.well_name == "P1"
+
+    def test_field_vectors_come_before_well_vectors(self) -> None:
+        assert self.load("WOPR\n 'P1' /\nFOPR\n") == ["FOPR", "WOPR:P1"]
+
+    def test_repeated_well_requests_are_all_kept(self) -> None:
+        assert self.load("WOPR\n 'P1' /\nWOPR\n 'P2' /\n") == ["WOPR:P1", "WOPR:P2"]
+
+    def test_a_well_mnemonic_with_no_wells_in_the_deck_requests_nothing(self) -> None:
+        assert self.load("WOPR\n", wells=False) == []
+
+    def test_a_deck_that_requests_none_gives_none(self) -> None:
+        assert self.load("NEWTON\n") == []
+
+    def test_every_deck_mnemonic_has_a_class_with_the_same_mnemonic(self) -> None:
+        for table in (FIELD_SUMMARY_VECTORS, WELL_SUMMARY_VECTORS):
+            for mnemonic, vector in table.items():
+                assert vector.mnemonic == mnemonic

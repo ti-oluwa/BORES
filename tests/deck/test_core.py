@@ -28,7 +28,7 @@ from bores.deck.keywords.base import ArrayKeyword
 from bores.deck.keywords.summary import MnemonicReportKeyword
 from bores.errors import GridImportError
 from bores.grids.io.grdecl import load_grdecl
-from bores.types import FloatArray, OneDimension, UnitSystem
+from bores.types import FloatArray, Number, OneDimension, UnitSystem
 
 HEADER = "METRIC\nSPECGRID\n 2 1 1 1 F /\n"
 
@@ -58,7 +58,7 @@ HEADER_report_case_and_encoding = "RUNSPEC\nFIELD\nSPECGRID\n 10 10 3 1 F /\n"
 
 def parse(
     body: str, keyword: MnemonicReportKeyword
-) -> list[dict[str, dict | float | list]] | None:
+) -> list[dict[str, dict | Number | list]] | None:
     return DeckFile(HEADER_report_case_and_encoding + body, encoding="utf-8").get(keyword)
 
 
@@ -94,8 +94,8 @@ def captured_arrays_and_schedule_correctness(
 ) -> (
     tuple[FloatArray[OneDimension], list[str]]
     | tuple[FloatArray[OneDimension], list]
-    | tuple[list[float], list[str]]
-    | tuple[list[float], list]
+    | tuple[list[Number], list[str]]
+    | tuple[list[Number], list]
 ):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -119,8 +119,8 @@ COORD_1x1 = "0 0 0 0 0 1 1 0 0 1 0 1 0 1 0 0 1 1 1 1 0 1 1 1"
 
 
 def reference(
-    nx: int, ny: int, nz: int, initial: float, ops: list[tuple[str, float, tuple]]
-) -> list[float]:
+    nx: int, ny: int, nz: int, initial: Number, ops: list[tuple[str, Number, tuple]]
+) -> list[Number]:
     cells = {(i, j, k): initial for i, j, k in itertools.product(range(nx), range(ny), range(nz))}
     for op, value, (i1, i2, j1, j2, k1, k2) in ops:
         for i, j, k in itertools.product(range(i1 - 1, i2), range(j1 - 1, j2), range(k1 - 1, k2)):
@@ -135,7 +135,7 @@ def reference(
     return [cells[i, j, k] for k in range(nz) for j in range(ny) for i in range(nx)]
 
 
-def clock(body: str, **kwargs: bool) -> list[float]:
+def clock(body: str, **kwargs: bool) -> list[Number]:
     return DeckFile("METRIC\n" + body, **kwargs).report_times
 
 

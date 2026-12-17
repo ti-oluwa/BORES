@@ -13,7 +13,7 @@ from bores.grids.io.grdecl import load_grdecl
 from bores.simulation.deck import load_run_spec
 from bores.simulation.options import PhysicsOptions
 from bores.simulation.spec import RunSpec
-from bores.types import FloatArray, IntArray, OneDimension, UnitSystem
+from bores.types import FloatArray, IntArray, Number, OneDimension, UnitSystem
 from bores.wells.base import Perforation
 from bores.wells.indices import perforations
 from bores.wells.indices.wells import (
@@ -36,8 +36,8 @@ def grid(request: pytest.FixtureRequest) -> Grid:
 
 
 def search_radius(
-    grid: Grid, point: FloatArray[OneDimension] | tuple[float, float, float]
-) -> float:
+    grid: Grid, point: FloatArray[OneDimension] | tuple[Number, Number, Number]
+) -> Number:
     nearest = grid.find_nearest_cell(*point)
     return 0.5 * math.sqrt(grid.cell_length_x[nearest] ** 2 + grid.cell_length_y[nearest] ** 2)
 
@@ -78,8 +78,8 @@ def points_near_cell_faces(
 
 
 def search_radius_locate(
-    grid_locate_cell_candidates: Grid, point: tuple[float, float, float]
-) -> float:
+    grid_locate_cell_candidates: Grid, point: tuple[Number, Number, Number]
+) -> Number:
     nearest = grid_locate_cell_candidates.find_nearest_cell(*point)
     return 0.5 * math.sqrt(
         grid_locate_cell_candidates.cell_length_x[nearest] ** 2
@@ -90,7 +90,7 @@ def search_radius_locate(
 def one_at_a_time(
     grid_locate_cell_candidates: Grid,
     candidates: IntArray[OneDimension],
-    point: tuple[float, float, float],
+    point: tuple[Number, Number, Number],
 ) -> np.integer:
     for candidate in candidates:
         if perforations.check_cell_contains_point(grid_locate_cell_candidates, candidate, point):
@@ -108,7 +108,7 @@ DECK = (
 PERMEABILITY, LENGTH, RADIUS, SKIN, EQUIVALENT_RADIUS = 100.0, 20.0, 0.25, 0.5, 15.0
 
 
-def terms(**kwargs: float) -> tuple[float, float]:
+def terms(**kwargs: Number) -> tuple[Number, Number]:
     perforation = Perforation(
         top_depth=8000.0,
         bottom_depth=8020.0,
@@ -465,7 +465,7 @@ class TestWellIndexConventions:
                 permeability_thickness=1500.0,
             )
 
-            def with_ntg(net_to_gross: float) -> tuple[float, float]:
+            def with_ntg(net_to_gross: Number) -> tuple[Number, Number]:
                 return resolve_connection_terms(
                     perforation=perforation,
                     grid=Grid.from_deck(DeckFile(DECK)),
@@ -498,7 +498,7 @@ class TestWellIndexConventions:
                 Orientation.Z: np.full(grid.n_cells, 10.0),
             }
 
-            def first_index(**kwargs: FloatArray[OneDimension] | float) -> float:
+            def first_index(**kwargs: FloatArray[OneDimension] | Number) -> Number:
                 compiled = compile_perforations(
                     names=["P"],
                     wells=make_wells(well),

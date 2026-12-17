@@ -14,11 +14,11 @@ from bores.blackoil.satfunc.capillary_pressure.models import BrooksCoreyCapillar
 from bores.blackoil.satfunc.capillary_pressure.tables import ThreePhaseCapillaryPressureTable
 from bores.blackoil.satfunc.tables import as_three_phase_capillary_pressure_table
 from bores.errors import ValidationError
-from bores.types import BooleanArray, FloatArray, OneDimension
+from bores.types import BooleanArray, FloatArray, Number, OneDimension
 from tests.blackoil.satfunc.capillary_pressure.hysteresis.test_killough import ENDPOINTS
 
 
-def _tabular(entry_pressure_scale: float = 1.0) -> ThreePhaseCapillaryPressureTable:
+def _tabular(entry_pressure_scale: Number = 1.0) -> ThreePhaseCapillaryPressureTable:
     defaults = BrooksCoreyCapillaryPressureTable(**ENDPOINTS)
     return as_three_phase_capillary_pressure_table(
         BrooksCoreyCapillaryPressureTable(
@@ -34,7 +34,7 @@ def _tabular(entry_pressure_scale: float = 1.0) -> ThreePhaseCapillaryPressureTa
 
 
 def _table(
-    curvature: float = 0.1, with_imbibition: bool = True, retrace: bool = True
+    curvature: Number = 0.1, with_imbibition: bool = True, retrace: bool = True
 ) -> tuple[
     CurvatureCapillaryPressureTable,
     ThreePhaseCapillaryPressureTable,
@@ -59,9 +59,9 @@ def _table(
 def _history(
     size: int,
     *,
-    minimum: float = 0.3,
-    maximum: float = 0.7,
-    reversal: float | None = None,
+    minimum: Number = 0.3,
+    maximum: Number = 0.7,
+    reversal: Number | None = None,
     imbibing: bool = True,
 ) -> dict[str, BooleanArray[OneDimension] | FloatArray[OneDimension]]:
     return dict(
@@ -94,7 +94,7 @@ def test_the_scanning_weight_runs_from_zero_at_the_start_to_one_at_the_far_end()
 
 
 @pytest.mark.parametrize("curvature", [0.01, 0.1, 1.0])
-def test_the_imbibition_weight_matches_killoughs_equation(curvature: float) -> None:
+def test_the_imbibition_weight_matches_killoughs_equation(curvature: Number) -> None:
     low, high = 0.3, 0.7
     for saturation in (0.35, 0.5, 0.65):
         weight, _ = compute_curvature_scanning_weight(saturation, low, high, 1.0, curvature, 1e-12)
@@ -104,7 +104,7 @@ def test_the_imbibition_weight_matches_killoughs_equation(curvature: float) -> N
 
 
 @pytest.mark.parametrize("curvature", [0.01, 0.1, 1.0])
-def test_the_drainage_weight_matches_killoughs_equation(curvature: float) -> None:
+def test_the_drainage_weight_matches_killoughs_equation(curvature: Number) -> None:
     low, high = 0.3, 0.7
     for saturation in (0.35, 0.5, 0.65):
         weight, _ = compute_curvature_scanning_weight(saturation, low, high, 0.0, curvature, 1e-12)
@@ -125,7 +125,7 @@ def test_a_smaller_curvature_moves_the_scan_over_to_the_other_bound_sooner() -> 
 @pytest.mark.parametrize("imbibing", [1.0, 0.0])
 @pytest.mark.parametrize("saturation", [0.32, 0.4, 0.55, 0.68])
 def test_the_weight_derivative_matches_finite_differences(
-    imbibing: float, saturation: float
+    imbibing: Number, saturation: Number
 ) -> None:
     step = 1e-7
     _, slope = compute_curvature_scanning_weight(saturation, 0.3, 0.7, imbibing, 0.1, 1e-12)
@@ -182,7 +182,7 @@ def test_without_history_or_an_imbibition_curve_the_drainage_curve_is_used() -> 
 
 @pytest.mark.parametrize("imbibing", [True, False])
 @pytest.mark.parametrize("water", [0.36, 0.5, 0.64])
-def test_the_derivative_matches_finite_differences(imbibing: bool, water: float) -> None:
+def test_the_derivative_matches_finite_differences(imbibing: bool, water: Number) -> None:
     table, _, _ = _table(retrace=False)
     step = 1e-6
     history = dict(
@@ -192,7 +192,7 @@ def test_the_derivative_matches_finite_differences(imbibing: bool, water: float)
         water_reversal_saturation=0.3 if imbibing else 0.7,
     )
 
-    def pc(value: float) -> float:
+    def pc(value: Number) -> Number:
         return float(table.evaluate(value, 1.0 - value, 0.0, **history)["oil_water"])
 
     analytic = float(table.derivatives(water, 1.0 - water, 0.0, **history)["dpcow_dsw"])
@@ -201,7 +201,7 @@ def test_the_derivative_matches_finite_differences(imbibing: bool, water: float)
 
 
 def _gas_history(
-    size: int, *, peak: float = 0.4, minimum: float = 0.1, imbibing: bool = True
+    size: int, *, peak: Number = 0.4, minimum: Number = 0.1, imbibing: bool = True
 ) -> dict[str, BooleanArray[OneDimension] | FloatArray[OneDimension]]:
     return dict(
         max_gas_saturation=np.full(size, peak),
@@ -284,12 +284,12 @@ def test_the_gas_peak_defaults_to_the_reversal_saturation_or_the_maximum() -> No
 
 
 @pytest.mark.parametrize("gas", [0.14, 0.2, 0.3, 0.38])
-def test_the_gas_derivative_matches_finite_differences(gas: float) -> None:
+def test_the_gas_derivative_matches_finite_differences(gas: Number) -> None:
     table, _, _ = _table()
     step = 1e-6
     history = dict(max_gas_saturation=0.4, gas_reversal_saturation=0.4, min_gas_saturation=0.1)
 
-    def pc(value: float) -> float:
+    def pc(value: Number) -> Number:
         return float(table.evaluate(0.3, 0.7 - value, value, **history)["gas_oil"])
 
     analytic = table.derivatives(0.3, 0.7 - gas, gas, **history)
@@ -331,7 +331,7 @@ def test_invalid_configurations_are_rejected() -> None:
 
 
 def _water_history(
-    size: int, *, minimum: float, maximum: float, imbibing: bool
+    size: int, *, minimum: Number, maximum: Number, imbibing: bool
 ) -> dict[str, BooleanArray[OneDimension] | FloatArray[OneDimension]]:
     return dict(
         max_water_saturation=np.full(size, maximum),
@@ -379,7 +379,7 @@ def test_new_scanning_curves_start_where_imbibition_turned_around_and_close_a_lo
 
 
 @pytest.mark.parametrize("water", [0.34, 0.4, 0.46])
-def test_the_retraced_derivative_matches_finite_differences(water: float) -> None:
+def test_the_retraced_derivative_matches_finite_differences(water: Number) -> None:
     table, _, _ = _table(retrace=True)
     step = 1e-6
     history = dict(
@@ -389,7 +389,7 @@ def test_the_retraced_derivative_matches_finite_differences(water: float) -> Non
         water_reversal_saturation=0.5,
     )
 
-    def pc(value: float) -> float:
+    def pc(value: Number) -> Number:
         return float(table.evaluate(value, 1.0 - value, 0.0, **history)["oil_water"])
 
     analytic = float(table.derivatives(water, 1.0 - water, 0.0, **history)["dpcow_dsw"])

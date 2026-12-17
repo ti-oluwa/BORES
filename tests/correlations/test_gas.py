@@ -5,19 +5,19 @@ from scipy.optimize import brentq
 from bores.correlations import gas
 from bores.correlations.elementwise import Elementwise
 from bores.errors import ValidationError
-from bores.types import FloatArray, OneDimension
+from bores.types import FloatArray, Number, OneDimension
 
 
 def pseudocritical(
-    gas_gravity: FloatArray[OneDimension] | float,
-) -> tuple[FloatArray[OneDimension], FloatArray[OneDimension]] | tuple[float, float]:
+    gas_gravity: FloatArray[OneDimension] | Number,
+) -> tuple[FloatArray[OneDimension], FloatArray[OneDimension]] | tuple[Number, Number]:
     return (
         756.8 - 131.0 * gas_gravity - 3.6 * gas_gravity**2,
         169.2 + 349.5 * gas_gravity - 74.0 * gas_gravity**2,
     )
 
 
-def hall_yarborough_reference(reduced_pressure: float, reduced_temperature: float) -> float:
+def hall_yarborough_reference(reduced_pressure: Number, reduced_temperature: Number) -> Number:
     """Hall-Yarborough solved with a bracketing root finder."""
     t = 1.0 / reduced_temperature
     a = 0.06125 * t * np.exp(-1.2 * (1.0 - t) ** 2)
@@ -25,7 +25,7 @@ def hall_yarborough_reference(reduced_pressure: float, reduced_temperature: floa
     c = t * (90.7 - 242.2 * t + 42.4 * t**2)
     d = 2.18 + 2.82 * t
 
-    def residual(y: float) -> float:
+    def residual(y: Number) -> Number:
         return (
             -a * reduced_pressure + (y + y**2 + y**3 - y**4) / (1 - y) ** 3 - b * y**2 + c * y**d
         )
@@ -82,7 +82,7 @@ class TestPseudocriticalProperties:
 class TestCompressibilityFactor:
     @pytest.mark.parametrize(("pressure", "temperature"), Z_GRID)
     def test_hall_yarborough_matches_an_independent_solution(
-        self, pressure: float, temperature: float
+        self, pressure: Number, temperature: Number
     ) -> None:
         ppc, tpc = pseudocritical(0.7)
         reference = hall_yarborough_reference(pressure / ppc, (temperature + 459.67) / tpc)
@@ -91,7 +91,7 @@ class TestCompressibilityFactor:
 
     @pytest.mark.parametrize(("pressure", "temperature"), Z_GRID)
     def test_dak_agrees_with_hall_yarborough_within_one_percent(
-        self, pressure: float, temperature: float
+        self, pressure: Number, temperature: Number
     ) -> None:
         dak = gas.compute_gas_compressibility_factor_dranchuk_abou_kassem(
             pressure, temperature, 0.7
@@ -138,7 +138,7 @@ class TestCompressibilityFactor:
         assert z == pytest.approx(0.91, abs=0.02)
 
     @pytest.mark.parametrize(("pressure", "temperature"), Z_GRID[:3])
-    def test_papay_matches_published_formula(self, pressure: float, temperature: float) -> None:
+    def test_papay_matches_published_formula(self, pressure: Number, temperature: Number) -> None:
         ppc, tpc = pseudocritical(0.7)
         pr, tr = pressure / ppc, (temperature + 459.67) / tpc
         expected = 1 - 3.52 * pr / 10 ** (0.9813 * tr) + 0.274 * pr**2 / 10 ** (0.8157 * tr)
@@ -288,7 +288,7 @@ class TestGasCompressibility:
     def test_matches_a_finite_difference_of_the_factor(self) -> None:
         pressure, temperature, gravity = 3000.0, 200.0, 0.7
 
-        def z(p: float) -> float:
+        def z(p: Number) -> Number:
             return gas.compute_gas_compressibility_factor(p, temperature, gravity)
 
         dz = (z(pressure + 0.5) - z(pressure - 0.5)) / 1.0
@@ -350,7 +350,7 @@ class TestGasGravity:
 
 class TestCo2Fugacity:
     @staticmethod
-    def reference(pressure_bar: float, temperature_kelvin: float) -> float:
+    def reference(pressure_bar: Number, temperature_kelvin: Number) -> Number:
         """The Duan et al. (1992) equation solved with a bracketing root finder."""
         a = [
             8.99288497e-2,
@@ -376,7 +376,7 @@ class TestCo2Fugacity:
         e = a[9] + a[10] / tr**2 + a[11] / tr**3
         f = a[12] / tr**3
 
-        def z(v: float) -> float:
+        def z(v: Number) -> Number:
             return (
                 1
                 + b / v
@@ -403,7 +403,7 @@ class TestCo2Fugacity:
         ("pressure", "temperature"),
         [(200.0, 150.0), (1450.0, 122.0), (3000.0, 200.0), (10000.0, 300.0), (20000.0, 400.0)],
     )
-    def test_matches_an_independent_solution(self, pressure: float, temperature: float) -> None:
+    def test_matches_an_independent_solution(self, pressure: Number, temperature: Number) -> None:
         expected = self.reference(pressure * 0.0689476, (temperature - 32) / 1.8 + 273.15)
         assert gas.compute_co2_fugacity_coefficient(pressure, temperature) == pytest.approx(
             expected, rel=1e-5

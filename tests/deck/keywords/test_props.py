@@ -12,6 +12,7 @@ from bores.blackoil.pvt.static import StaticPVT
 from bores.blackoil.satfunc.regions import SatFunc
 from bores.deck import Deck, DeckFile
 from bores.deck.core import DeckParseError, find_terminator, strip_comments, strip_record_notes
+from bores.types import Number
 
 # Two stretches of the Norne deck (opm-data, NORNE_ATW2013.DATA), exactly as written there: every
 # record carries a note after its closing `/`, and one of them contains a tab.
@@ -20,13 +21,13 @@ from bores.deck.core import DeckParseError, find_terminator, strip_comments, str
 HEAD = "FIELD\nSPECGRID\n 2 2 1 1 F /\n"
 
 
-def table(body: str) -> list[dict[str, float]] | None:
+def table(body: str) -> list[dict[str, Number]] | None:
     tables = DeckFile(HEAD + body).get("SWOF")
     assert tables is not None and len(tables) == 1
     return tables[0]
 
 
-def column(rows: list[dict[str, float]], name: str) -> list[float]:
+def column(rows: list[dict[str, Number]], name: str) -> list[Number]:
     return [row[name] for row in rows]
 
 
@@ -37,12 +38,12 @@ TABLES = [
 ]
 
 
-def row_text(row: tuple[float, float, float, float] | tuple[float, float, float]) -> str:
+def row_text(row: tuple[Number, Number, Number, Number] | tuple[Number, Number, Number]) -> str:
     return " ".join(str(value) for value in row)
 
 
 def packed(
-    table: list[tuple[float, float, float, float]] | list[tuple[float, float, float]],
+    table: list[tuple[Number, Number, Number, Number]] | list[tuple[Number, Number, Number]],
 ) -> str:
     return "\n".join(row_text(row) for row in table)
 
@@ -54,7 +55,7 @@ def make(tabdims: str | None, body: str) -> DeckFile:
     return DeckFile(header + body + "\n")
 
 
-def first_columns(deck_file: DeckFile, keyword: str) -> list[list[float]]:
+def first_columns(deck_file: DeckFile, keyword: str) -> list[list[Number]]:
     return [[row[next(iter(row))] for row in table] for table in deck_file.get(keyword)]
 
 

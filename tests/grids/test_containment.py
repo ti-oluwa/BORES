@@ -9,7 +9,7 @@ from bores.grids.base import Grid
 from bores.grids.containment import cell_contains_point, get_first_cell_containing_point
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.grids.io.grdecl import load_grdecl
-from bores.types import FloatArray, OneDimension, UnitSystem
+from bores.types import FloatArray, Number, OneDimension, UnitSystem
 from tests.factories import DATA_DIR
 
 WARPED_GRIDS = ["dome", "snarkgrid", "40X48X13_faults", "Johansen"]
@@ -21,7 +21,7 @@ def load(name: str) -> Grid:
         return load_grdecl(DATA_DIR / f"{name}.grdecl", unit_system=UnitSystem.FIELD)
 
 
-def compute_solid_angle_fraction(grid: Grid, cell: int, point: FloatArray[OneDimension]) -> float:
+def compute_solid_angle_fraction(grid: Grid, cell: int, point: FloatArray[OneDimension]) -> Number:
     """Independent reference: the solid angle the cell's faces subtend at the point."""
     total = 0.0
     for face in grid.get_cell_face_indices(cell):
@@ -51,7 +51,7 @@ def brute_force_triangle_distance_squared(
     b: FloatArray[OneDimension],
     c: FloatArray[OneDimension],
     samples: int = 400,
-) -> float:
+) -> Number:
     """Distance to a triangle found by testing a fine lattice of points on it."""
     u = np.linspace(0.0, 1.0, samples)
     uu, vv = np.meshgrid(u, u)

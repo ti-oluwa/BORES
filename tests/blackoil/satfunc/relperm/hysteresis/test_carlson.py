@@ -11,7 +11,7 @@ from bores.blackoil.satfunc.relperm.hysteresis.carlson import (
 from bores.blackoil.satfunc.relperm.tables import ThreePhaseRelPermTable
 from bores.blackoil.satfunc.tables import as_three_phase_relperm_table
 from bores.errors import ValidationError
-from bores.types import BooleanArray, FloatArray, OneDimension, Wettability
+from bores.types import BooleanArray, FloatArray, Number, OneDimension, Wettability
 from tests.blackoil.satfunc.relperm import test_mixing_rules as mixing
 from tests.blackoil.satfunc.relperm.hysteresis.test_blended import _tabular
 
@@ -20,7 +20,7 @@ PEAK = 0.4
 
 
 def _imbibition_table(
-    maximum_gas_relperm: float = 0.9, maximum_oil_relperm: float = 0.8
+    maximum_gas_relperm: Number = 0.9, maximum_oil_relperm: Number = 0.8
 ) -> ThreePhaseRelPermTable:
     """
     A table whose gas curve lies below the drainage gas curve (it has a larger critical gas
@@ -64,7 +64,7 @@ def _table(
 
 
 def _history(
-    peak: float, size: int, *, imbibing: bool = True
+    peak: Number, size: int, *, imbibing: bool = True
 ) -> dict[str, BooleanArray[OneDimension] | FloatArray[OneDimension]]:
     return dict(
         max_gas_saturation=np.full(size, peak),
@@ -164,12 +164,12 @@ def test_without_history_or_an_imbibition_curve_the_drainage_curve_is_used() -> 
 
 
 @pytest.mark.parametrize("gas", [0.18, 0.27, 0.33, 0.38])
-def test_the_gas_derivative_matches_finite_differences(gas: float) -> None:
+def test_the_gas_derivative_matches_finite_differences(gas: Number) -> None:
     table, _ = _table()
     step = 1e-6
     history = dict(max_gas_saturation=PEAK, gas_imbibition_flag=True, gas_reversal_saturation=PEAK)
 
-    def krg(value: float) -> float:
+    def krg(value: Number) -> Number:
         return float(table.evaluate(0.2, 0.8 - value, value, **history)["gas"])
 
     analytic = table.derivatives(0.2, 0.8 - gas, gas, **history)
@@ -285,7 +285,7 @@ WATER_MINIMUM = 0.3
 
 
 def _oil_history(
-    size: int, minimum: float = WATER_MINIMUM
+    size: int, minimum: Number = WATER_MINIMUM
 ) -> dict[str, BooleanArray[OneDimension] | FloatArray[OneDimension]]:
     return dict(
         max_water_saturation=np.full(size, 0.6),
@@ -340,14 +340,14 @@ def test_oil_scanning_needs_the_minimum_water_saturation_history() -> None:
 
 
 @pytest.mark.parametrize("water", [0.34, 0.42, 0.5])
-def test_the_oil_derivative_matches_finite_differences(water: float) -> None:
+def test_the_oil_derivative_matches_finite_differences(water: Number) -> None:
     table, _ = _table(with_oil_water=True)
     step = 1e-6
     history = dict(
         max_water_saturation=0.6, water_imbibition_flag=True, min_water_saturation=WATER_MINIMUM
     )
 
-    def kro(value: float) -> float:
+    def kro(value: Number) -> Number:
         return float(table.evaluate(value, 1.0 - value, 0.0, **history)["oil"])
 
     analytic = table.derivatives(water, 1.0 - water, 0.0, **history)
@@ -380,12 +380,12 @@ def test_an_imbibition_curve_that_tops_out_low_is_lifted_onto_the_drainage_curve
 
 
 @pytest.mark.parametrize("gas", [0.3, 0.35, 0.38])
-def test_the_lifted_curve_derivative_matches_finite_differences(gas: float) -> None:
+def test_the_lifted_curve_derivative_matches_finite_differences(gas: Number) -> None:
     table, _ = _table(imbibition=_imbibition_table(maximum_gas_relperm=0.5))
     step = 1e-6
     history = dict(max_gas_saturation=PEAK, gas_imbibition_flag=True, gas_reversal_saturation=PEAK)
 
-    def krg(value: float) -> float:
+    def krg(value: Number) -> Number:
         return float(table.evaluate(0.2, 0.8 - value, value, **history)["gas"])
 
     analytic = table.derivatives(0.2, 0.8 - gas, gas, **history)

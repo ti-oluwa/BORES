@@ -3,7 +3,7 @@ from collections.abc import Iterator
 
 import numpy as np
 
-from bores.types import FluidPhase, UnitSystem
+from bores.types import FluidPhase, Number, UnitSystem
 from bores.wells.base import WellType
 from bores.wells.hydraulics.base import PhaseValues, SurfaceSample
 from bores.wells.hydraulics.beggs_and_brill import beggs_and_brill_wellbore
@@ -59,7 +59,7 @@ SMOOTH_PRODUCERS = {"homogeneous"}
 class Sampled:
     """A wellbore, its table, and a tightly converged way to ask the correlation the same question."""
 
-    def __init__(self, name: str, kind: str, **table_options: bool | float) -> None:
+    def __init__(self, name: str, kind: str, **table_options: bool | Number) -> None:
         self.wellbore = WELLBORES[name](tubing_inner_diameter=0.25)
         self.is_injector = kind == "injector"
         self.fvf = INJECTOR_FVF if self.is_injector else PRODUCER_FVF
@@ -87,7 +87,7 @@ class Sampled:
         )
 
     def rates_at(
-        self, flow: float, water_fraction: float, gas_fraction: float
+        self, flow: Number, water_fraction: Number, gas_fraction: Number
     ) -> tuple[PhaseValues, PhaseValues]:
         table = self.table
         if self.is_injector:
@@ -109,8 +109,8 @@ class Sampled:
         return surface, reservoir
 
     def correlation_bhp(
-        self, flow: float, thp: float, water_fraction: float = 0.0, gas_fraction: float = 0.0
-    ) -> float:
+        self, flow: Number, thp: Number, water_fraction: Number = 0.0, gas_fraction: Number = 0.0
+    ) -> Number:
         surface, reservoir = self.rates_at(flow, water_fraction, gas_fraction)
         return bisect_bhp_for_thp(
             wellbore=self.wellbore,
@@ -127,8 +127,8 @@ class Sampled:
         )
 
     def table_bhp(
-        self, flow: float, thp: float, water_fraction: float = 0.0, gas_fraction: float = 0.0
-    ) -> float:
+        self, flow: Number, thp: Number, water_fraction: Number = 0.0, gas_fraction: Number = 0.0
+    ) -> Number:
         """Looks the table up the way a running well does, from surface phase rates."""
         surface, _ = self.rates_at(flow, water_fraction, gas_fraction)
         lookup = self.table.get_lookup_variables(
@@ -142,8 +142,8 @@ class Sampled:
         )
 
     def correlation_thp(
-        self, bhp: float, flow: float, water_fraction: float = 0.0, gas_fraction: float = 0.0
-    ) -> float:
+        self, bhp: Number, flow: Number, water_fraction: Number = 0.0, gas_fraction: Number = 0.0
+    ) -> Number:
         _, reservoir = self.rates_at(flow, water_fraction, gas_fraction)
         return compute_tubing_head_pressure(
             wellbore=self.wellbore,
@@ -158,7 +158,7 @@ class Sampled:
 CASES = [(name, kind) for name in WELLBORES for kind in ("producer", "injector")]
 
 
-def grid_points(sampled: Sampled) -> Iterator[tuple[float, ...]]:
+def grid_points(sampled: Sampled) -> Iterator[tuple[Number, ...]]:
     return itertools.product(
         sampled.flows[::3], sampled.thps[::2], sampled.water_fractions, sampled.gas_fractions
     )
@@ -166,7 +166,7 @@ def grid_points(sampled: Sampled) -> Iterator[tuple[float, ...]]:
 
 def random_points(
     sampled: Sampled, count: int = 60, seed: int = 0
-) -> Iterator[tuple[float, float, float, float]]:
+) -> Iterator[tuple[Number, Number, Number, Number]]:
     rng = np.random.default_rng(seed)
     for _ in range(count):
         flow = rng.uniform(sampled.flows[0], sampled.flows[-1])

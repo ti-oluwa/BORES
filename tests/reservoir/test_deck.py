@@ -15,10 +15,15 @@ from bores.deck.core import DeckParseError
 from bores.deck.keywords.base import FlagKeyword, RepeatedRecordKeyword, ScheduledRecordKeyword
 from bores.errors import SummaryError
 from bores.reservoir import summary as reservoir_summary
-from bores.reservoir.deck import BLOCK_SUMMARY_VECTORS
+from bores.reservoir.deck import (
+    BLOCK_SUMMARY_VECTORS,
+    FIELD_SUMMARY_VECTORS,
+    REGION_SUMMARY_VECTORS,
+    load_summary_quantities,
+)
 from bores.schedule.base import Schedule
 from bores.simulation.case import SimulationCase, load_summary_schedule
-from bores.types import UnitSystem
+from bores.types import Number, UnitSystem
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 from tests.factories import SPE1_DECK
 
@@ -160,7 +165,7 @@ class TestBlockSummaryKeywords:
             ("1e-4 /", (1e-4, "ALL")),
         ],
     )
-    def test_drsdt_variants(self, body: str, expected: tuple[float, str]) -> None:
+    def test_drsdt_variants(self, body: str, expected: tuple[Number, str]) -> None:
         (record,) = parse(f"DRSDT\n {body}\n", k.DRSDT)
         assert (record["max_rate"], record["option"]) == expected
 
@@ -259,3 +264,76 @@ class TestBlockSummaryKeywords:
         _, model, context = spe1
         with pytest.raises(SummaryError, match="outside"):
             reservoir_summary.BlockPressure(i=10, j=0, k=0)(model, context)
+
+
+class TestLoadSummaryQuantities:
+    """The `SUMMARY` section's field, region and block mnemonics become the matching vectors."""
+
+    def load(self, summary: str, *, grid: str = "4 4 1", props: str = "") -> list[typing.Any]:
+        deck = DeckFile(
+            f"RUNSPEC\nFIELD\nSPECGRID\n {grid} 1 F /\n{props}SUMMARY\n{summary}"
+            "SCHEDULE\nTSTEP\n 1 /\n",
+            encoding="utf-8",
+        )
+        return load_summary_quantities(deck)
+
+    @pytest.mark.parametrize("mnemonic", sorted(FIELD_SUMMARY_VECTORS))
+    def test_a_field_mnemonic_requests_the_vector_it_names(self, mnemonic: str) -> None:
+        (quantity,) = self.load(f"{mnemonic}\n")
+        assert type(quantity) is FIELD_SUMMARY_VECTORS[mnemonic]
+        assert quantity.key == mnemonic
+
+    @pytest.mark.parametrize("mnemonic", sorted(REGION_SUMMARY_VECTORS))
+    def test_a_region_mnemonic_requests_each_listed_region(self, mnemonic: str) -> None:
+        quantities = self.load(f"{mnemonic}\n 2 3 /\n")
+        assert [type(quantity) for quantity in quantities] == [
+            REGION_SUMMARY_VECTORS[mnemonic]
+        ] * 2
+        assert [quantity.key for quantity in quantities] == [f"{mnemonic}:2", f"{mnemonic}:3"]
+
+    @pytest.mark.parametrize("mnemonic", sorted(REGION_SUMMARY_VECTORS))
+    def test_a_region_mnemonic_without_a_list_requests_the_fipnum_regions(
+        self, mnemonic: str
+    ) -> None:
+        quantities = self.load(
+            f"{mnemonic}\n", props="FIPNUM\n 1 1 2 2 3 3 3 3 1 1 1 1 2 2 2 2 /\n"
+        )
+        assert [quantity.key for quantity in quantities] == [f"{mnemonic}:{n}" for n in (1, 2, 3)]
+
+    @pytest.mark.parametrize("mnemonic", sorted(REGION_SUMMARY_VECTORS))
+    def test_a_region_mnemonic_without_fipnum_requests_region_one(self, mnemonic: str) -> None:
+        assert [quantity.key for quantity in self.load(f"{mnemonic}\n")] == [f"{mnemonic}:1"]
+
+    @pytest.mark.parametrize("mnemonic", sorted(BLOCK_SUMMARY_VECTORS))
+    def test_a_block_mnemonic_requests_each_listed_cell(self, mnemonic: str) -> None:
+        quantities = self.load(f"{mnemonic}\n 1 1 1 /\n 4 3 1 /\n/\n")
+        assert [type(quantity) for quantity in quantities] == [BLOCK_SUMMARY_VECTORS[mnemonic]] * 2
+        assert [(q.i, q.j, q.k) for q in quantities] == [(0, 0, 0), (3, 2, 0)]
+
+    @pytest.mark.parametrize("mnemonic", sorted(BLOCK_SUMMARY_VECTORS))
+    def test_a_block_cell_outside_the_grid_is_rejected(self, mnemonic: str) -> None:
+        with pytest.raises(DeckParseError, match="outside"):
+            self.load(f"{mnemonic}\n 5 1 1 /\n/\n")
+
+    @pytest.mark.parametrize(
+        ("alternative", "mnemonic"),
+        [("BPRESSUR", "BPR"), ("BSGAS", "BGSAT"), ("BSOIL", "BOSAT"), ("BSWAT", "BWSAT")],
+    )
+    def test_the_alternative_spellings_name_the_same_vector(
+        self, alternative: str, mnemonic: str
+    ) -> None:
+        assert BLOCK_SUMMARY_VECTORS[alternative] is BLOCK_SUMMARY_VECTORS[mnemonic]
+        (quantity,) = self.load(f"{alternative}\n 2 2 1 /\n/\n")
+        assert quantity.key == f"{mnemonic}:2,2,1"
+
+    def test_block_vectors_need_the_grid_dimensions(self) -> None:
+        deck = DeckFile("RUNSPEC\nFIELD\nSUMMARY\nBPR\n 1 1 1 /\n/\nSCHEDULE\nTSTEP\n 1 /\n")
+        with pytest.raises(DeckParseError, match="grid dimensions"):
+            load_summary_quantities(deck)
+
+    def test_the_order_is_field_then_region_then_block(self) -> None:
+        keys = [q.key for q in self.load("BPR\n 1 1 1 /\n/\nROIP\n 1 /\nFPR\n")]
+        assert keys == ["FPR", "ROIP:1", "BPR:1,1,1"]
+
+    def test_a_deck_that_requests_none_gives_none(self) -> None:
+        assert self.load("FOPR\nNEWTON\n") == []

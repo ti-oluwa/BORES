@@ -34,6 +34,7 @@ from bores.grids.io.grdecl import load_grdecl
 from bores.types import (
     FloatArray,
     IntArray,
+    Number,
     OneDimension,
     ThreeDimensions,
     TwoDimensions,
@@ -63,7 +64,7 @@ def split_rows(
     ]
 
 
-def reference_top_bottom(grid: Grid, cell_index: int) -> tuple[float, float, float, float]:
+def reference_top_bottom(grid: Grid, cell_index: int) -> tuple[Number, Number, Number, Number]:
     """One cell at a time, straight from the definition."""
     faces = grid.cell_face_indices[
         grid.cell_face_offsets[cell_index] : grid.cell_face_offsets[cell_index + 1]
@@ -707,7 +708,7 @@ class TestGridGeometry:
         [(UnitSystem.METRIC, 0.00852702), (UnitSystem.LAB, 3.6)],
     )
     def test_convert_scales_explicit_nnc_flow_transmissibility(
-        self, target: UnitSystem, eclipse_darcy_constant: float
+        self, target: UnitSystem, eclipse_darcy_constant: Number
     ) -> None:
         from bores.units import get_conversion_factors
 

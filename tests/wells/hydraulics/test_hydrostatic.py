@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from bores.errors import ValidationError
-from bores.types import FloatArray, OneDimension, UnitSystem
+from bores.types import FloatArray, Number, OneDimension, UnitSystem
 from bores.wells.hydraulics.base import compile_connection_fluids
 from bores.wells.state import ConnectionSample
 from bores.wells.workspace import ConnectionRates
@@ -12,9 +12,9 @@ from bores.wells.workspace import ConnectionRates
 
 def connection_rates(
     *,
-    oil: tuple[float, float, float],
-    water: tuple[float, float, float] = (0.0, 0.0),
-    gas: tuple[float, float, float] = (0.0, 0.0),
+    oil: tuple[Number, Number, Number],
+    water: tuple[Number, Number, Number] = (0.0, 0.0),
+    gas: tuple[Number, Number, Number] = (0.0, 0.0),
 ) -> ConnectionRates:
     from bores.wells.workspace import ConnectionRates
 
@@ -22,7 +22,7 @@ def connection_rates(
 
 
 def hydrostatic_samples(
-    oil_densities: tuple[float, float, float] = (40.0, 50.0, 60.0), mobility: float = 1.0
+    oil_densities: tuple[Number, Number, Number] = (40.0, 50.0, 60.0), mobility: Number = 1.0
 ) -> list[ConnectionSample]:
     from bores.types import PhaseValues
     from bores.wells.state import ConnectionSample
@@ -45,10 +45,10 @@ def hydrostatic_samples(
 
 def hydrostatic_pressures(
     *,
-    reference_depth: float,
-    oil: tuple[float, float, float],
-    depths: tuple[float, float, float] = (100.0, 200.0, 400.0),
-    **kwargs: tuple[float, ...],
+    reference_depth: Number,
+    oil: tuple[Number, Number, Number],
+    depths: tuple[Number, Number, Number] = (100.0, 200.0, 400.0),
+    **kwargs: tuple[Number, ...],
 ) -> FloatArray[OneDimension]:
     from bores.wells.hydraulics.hydrostatic import compute_perforation_pressures
 

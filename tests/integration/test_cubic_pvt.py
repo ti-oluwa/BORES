@@ -14,7 +14,7 @@ from bores.blackoil.caches.pvt import PVTCache, compute_pvt_cache
 from bores.deck import DeckFile
 from bores.precision import with_precision
 from bores.simulation.case import SimulationCase, load_case
-from bores.types import FloatArray, OneDimension
+from bores.types import FloatArray, Number, OneDimension
 
 SALINITY = 30000.0
 TEMPERATURE = 199.4
@@ -55,8 +55,8 @@ def cases() -> dict[str, SimulationCase]:
 def pvt_cache(
     case: SimulationCase,
     pressure: FloatArray[OneDimension],
-    temperature: float,
-    solution_gor: float,
+    temperature: Number,
+    solution_gor: Number,
 ) -> PVTCache:
     count = pressure.size
     return compute_pvt_cache(
@@ -72,7 +72,7 @@ def pvt_cache(
 
 @pytest.mark.parametrize("solution_gor", [600.0, 900.0])
 def test_cache_derivatives_match_finite_differences_across_both_regimes(
-    cases: dict[str, SimulationCase], solution_gor: float
+    cases: dict[str, SimulationCase], solution_gor: Number
 ) -> None:
     pressure = np.linspace(900.0, 4600.0, 60)
     step = pressure * 1e-5

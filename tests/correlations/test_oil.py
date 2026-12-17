@@ -5,17 +5,17 @@ import pytest
 
 from bores.correlations import oil
 from bores.errors import ValidationError
-from bores.types import FloatArray, OneDimension
+from bores.types import FloatArray, Number, OneDimension
 
 STANDARD_PRESSURE = 14.696
 STANDARD_TEMPERATURE = 60.0
 
 
-def api_of(specific_gravity: float) -> float:
+def api_of(specific_gravity: Number) -> Number:
     return 141.5 / specific_gravity - 131.5
 
 
-def vb_bubble_coefficients(api: float) -> tuple[float, float, float]:
+def vb_bubble_coefficients(api: Number) -> tuple[Number, Number, Number]:
     return (0.0362, 1.0937, 25.7240) if api <= 30 else (0.0178, 1.1870, 23.9310)
 
 
@@ -268,7 +268,7 @@ class TestViscosity:
 
 
 class TestCompressibility:
-    args: typing.ClassVar[dict[str, float]] = dict(
+    args: typing.ClassVar[dict[str, Number]] = dict(
         temperature=200.0,
         bubble_point_pressure=2500.0,
         oil_api_gravity=35.0,
@@ -311,7 +311,7 @@ class TestCompressibility:
     def test_liberation_term_matches_finite_difference(self) -> None:
         pressure = 1500.0
 
-        def rs(p: float) -> float:
+        def rs(p: Number) -> Number:
             return oil.compute_gas_to_oil_ratio(p, 200.0, 2500.0, 0.75, 35.0, 600.0)
 
         derivative = (rs(pressure + 1.0) - rs(pressure - 1.0)) / 2.0
@@ -396,10 +396,10 @@ class TestMiscibility:
 
 
 class TestToddLongstaff:
-    viscosities: typing.ClassVar[dict[str, float]] = dict(
+    viscosities: typing.ClassVar[dict[str, Number]] = dict(
         oil_viscosity=10.0, solvent_viscosity=0.05
     )
-    densities: typing.ClassVar[dict[str, float]] = dict(oil_density=50.0, solvent_density=20.0)
+    densities: typing.ClassVar[dict[str, Number]] = dict(oil_density=50.0, solvent_density=20.0)
 
     def test_mixture_viscosity_uses_quarter_power_rule(self) -> None:
         cs = 0.3

@@ -17,7 +17,7 @@ from bores.reservoir.boundary.aquifers.carter_tracy import (
 )
 from bores.reservoir.boundary.deck import compute_default_aquifer_pressure
 from bores.simulation.case import SimulationCase
-from bores.types import UnitSystem
+from bores.types import Number, UnitSystem
 from bores.utils import get_hydrostatic_gradient_factor
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 from tests.factories import DATA_DIR
@@ -42,7 +42,7 @@ def deck_with_aquct(pressure: str) -> DeckFile:
     return DeckFile(text, unit_system=UnitSystem.FIELD)
 
 
-def fake_pvt(viscosity: float = 0.5) -> SimpleNamespace:
+def fake_pvt(viscosity: Number = 0.5) -> SimpleNamespace:
     static = types.SimpleNamespace(water_reference_viscosity=viscosity)
     return types.SimpleNamespace(region=lambda number: types.SimpleNamespace(static=static))
 

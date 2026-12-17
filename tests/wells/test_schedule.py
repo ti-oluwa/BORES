@@ -11,7 +11,7 @@ from bores.deck import DeckFile
 from bores.errors import ValidationError
 from bores.schedule import ThresholdEvent
 from bores.schedule.base import Firings, Schedule, ScheduleContext, ScheduleItem
-from bores.types import FloatArray, OneDimension, PhaseValues, UnitSystem
+from bores.types import FloatArray, Number, OneDimension, PhaseValues, UnitSystem
 from bores.units import get_conversion_factors
 from bores.wells.base import WellType
 from bores.wells.compile import CompiledWellControls
@@ -75,9 +75,9 @@ class StubWorkspace:
 
     def __init__(
         self,
-        oil: tuple[float, float, float] | tuple[float, int, int],
-        water: tuple[float, float, float] | tuple[float, int, int],
-        gas: tuple[float, float, float] | tuple[float, int, int],
+        oil: tuple[Number, Number, Number] | tuple[Number, int, int],
+        water: tuple[Number, Number, Number] | tuple[Number, int, int],
+        gas: tuple[Number, Number, Number] | tuple[Number, int, int],
     ) -> None:
         self.wells = types.SimpleNamespace(
             surface_oil_rates=np.array(oil, dtype=float),
@@ -95,10 +95,10 @@ def stub_workspace_type(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def event_context(
-    time: float,
-    oil: tuple[float, float, float] | tuple[float, int, int] = (0.0, 0.0, 0.0),
-    water: tuple[float, float, float] | tuple[float, int, int] = (0.0, 0.0, 0.0),
-    gas: tuple[float, float, float] | tuple[float, int, int] = (0.0, 0.0, 0.0),
+    time: Number,
+    oil: tuple[Number, Number, Number] | tuple[Number, int, int] = (0.0, 0.0, 0.0),
+    water: tuple[Number, Number, Number] | tuple[Number, int, int] = (0.0, 0.0, 0.0),
+    gas: tuple[Number, Number, Number] | tuple[Number, int, int] = (0.0, 0.0, 0.0),
 ) -> SimpleNamespace:
     return types.SimpleNamespace(
         time=time, previous_time=None, extra={"workspace": StubWorkspace(oil, water, gas)}
@@ -262,13 +262,13 @@ def always_high_threshold() -> ThresholdEvent:
     from bores.schedule import ComparisonOperator
 
     class Always(ThresholdEvent):
-        def get_value(self, *, model: None, context: ScheduleContext) -> float:
+        def get_value(self, *, model: None, context: ScheduleContext) -> Number:
             return 10.0
 
     return Always(op=ComparisonOperator.GT, threshold=1.0)
 
 
-def run_checks(schedule: Schedule, *, times: list[float], firings: Firings) -> None:
+def run_checks(schedule: Schedule, *, times: list[Number], firings: Firings) -> None:
     for time in times:
         schedule.advance(None, time=time, firings=firings)
 
@@ -277,8 +277,8 @@ def build_case_workspace(
     *,
     unit_system: UnitSystem,
     geometry: str = "vertical",
-    mobility: float = 1e-4,
-    d_factor: float = float("nan"),
+    mobility: Number = 1e-4,
+    d_factor: Number = float("nan"),
 ) -> tuple[SimpleNamespace, PerforationWorkspace]:
     """A real perforation workspace for six connections, with rates of an ordinary size."""
     from bores.types import PhaseValues
@@ -375,11 +375,11 @@ def reference_rate_bisection(
     mask: PhaseValues,
     is_injector: bool,
     spec: WellControlSpec,
-    target: float,
-    low: float,
-    high: float,
+    target: Number,
+    low: Number,
+    high: Number,
     condition: str,
-) -> tuple[float, FloatArray[OneDimension], PhaseValues]:
+) -> tuple[Number, FloatArray[OneDimension], PhaseValues]:
     """The rate bisection written as a plain Python loop over the compiled solve."""
     from bores.wells.resolution.fixed_point import (
         get_trial_pressure,
@@ -445,7 +445,7 @@ class TestLiftActionsAndEvents:
             {"well_name": "P1", "efficiency_factor": 1.5},
         ],
     )
-    def test_set_well_lift_rejects_invalid_requests(self, kwargs: dict[str, float | str]) -> None:
+    def test_set_well_lift_rejects_invalid_requests(self, kwargs: dict[str, Number | str]) -> None:
         from bores.wells.schedule import SetWellLift
 
         with pytest.raises(ValidationError):
@@ -778,7 +778,7 @@ class TestScheduleNames:
     @pytest.mark.parametrize("condition", ["surface", "reservoir"])
     @pytest.mark.parametrize("fraction", [0.4, 50.0])
     def test_the_rate_bisection_matches_a_python_loop_over_the_solve(
-        self, solver_name: str, is_injector: bool, condition: str, fraction: float
+        self, solver_name: str, is_injector: bool, condition: str, fraction: Number
     ) -> None:
         from bores.types import PhaseValues
         from bores.wells.resolution.solvers import (

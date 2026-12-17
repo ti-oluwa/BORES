@@ -6,6 +6,7 @@ from collections.abc import Callable
 import numpy as np
 import pytest
 
+from bores.types import Number
 from bores.wells.base import Wells
 from bores.wells.compile import CompiledWellSystem
 from bores.wells.controls import EconomicLimit
@@ -26,14 +27,14 @@ def build_group_system(
 ) -> (
     tuple[
         WellsWorkspace
-        | float
+        | Number
         | int
         | tuple[
             CompiledWellSystem | ConnectionFluids | WellBoreModel | WellControlSpec | Wells, ...
         ],
         ...,
     ]
-    | tuple[WellsWorkspace, float, int, int]
+    | tuple[WellsWorkspace, Number, int, int]
 ):
     """
     Resolves producers in group control, in several groups, each with an oil rate target, on a real

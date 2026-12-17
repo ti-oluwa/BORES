@@ -11,7 +11,7 @@ from bores.blackoil.pvt.data import PVTData
 from bores.blackoil.pvt.tables import PVTTable, broadcast_query_arrays, check_physical_consistency
 from bores.errors import ValidationError
 from bores.precision import with_precision
-from bores.types import FloatArray, FluidPhase, OneDimension, UnitSystem
+from bores.types import FloatArray, FluidPhase, Number, OneDimension, UnitSystem
 from tests.blackoil.pvt import synthetic_tables as synthetic
 from tests.blackoil.pvt.synthetic_tables import (
     RS_AXIS,
@@ -28,7 +28,7 @@ from tests.blackoil.pvt.synthetic_tables import (
 KG_PER_M3_PER_LBM_PER_FT3 = 16.018463
 
 
-def gas_data(density: float, unit_system: UnitSystem) -> PVTData:
+def gas_data(density: Number, unit_system: UnitSystem) -> PVTData:
     return PVTData(
         phase=FluidPhase.GAS,
         pressures=np.array([1000.0, 2000.0]),
@@ -53,7 +53,7 @@ def five_temperatures(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(synthetic, "TEMPERATURES", np.linspace(150.0, 250.0, 5))
 
 
-def central_difference(function: Callable[..., typing.Any], pressure: float) -> float:
+def central_difference(function: Callable[..., typing.Any], pressure: Number) -> Number:
     step = pressure * RELATIVE_STEP
     return (function(pressure + step) - function(pressure - step)) / (2.0 * step)
 
@@ -85,7 +85,7 @@ TEMPERATURE = 200.0
 
 
 def _reference(
-    value: Callable[..., typing.Any], state: FloatArray[OneDimension], step: float
+    value: Callable[..., typing.Any], state: FloatArray[OneDimension], step: Number
 ) -> FloatArray[OneDimension]:
     """Central difference of the table's own value function, with the saturation pressure following the state."""
     return (value(state + step) - value(state - step)) / (2.0 * step)
@@ -145,8 +145,8 @@ class TestPressureDerivatives:
         five_temperatures: None,
         method: str,
         with_undersaturated_tables: bool,
-        solution_gor: float,
-        temperature: float,
+        solution_gor: Number,
+        temperature: Number,
     ) -> None:
         oil = resample(synthetic.build_oil_table(with_undersaturated_tables), method)
         bubble_point = float(
@@ -181,7 +181,11 @@ class TestPressureDerivatives:
     @pytest.mark.parametrize("vaporized_oil_ratio", [2e-5, 6e-5])
     @pytest.mark.parametrize("temperature", TEMPERATURES)
     def test_gas_pressure_derivatives_match_finite_differences(
-        self, five_temperatures: None, method: str, vaporized_oil_ratio: float, temperature: float
+        self,
+        five_temperatures: None,
+        method: str,
+        vaporized_oil_ratio: Number,
+        temperature: Number,
     ) -> None:
         gas = resample(synthetic.build_gas_table(), method)
         dew_point = float(
@@ -314,7 +318,7 @@ class TestOil:
         pressure = bubble_point(rs, TEMPERATURE) + 1e-3
         temperature = np.full(1, TEMPERATURE)
 
-        def fvf(state: FloatArray[OneDimension]) -> float:
+        def fvf(state: FloatArray[OneDimension]) -> Number:
             return float(
                 np.asarray(oil.formation_volume_factor(pressure, temperature, solution_gor=state))
             )

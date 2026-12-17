@@ -1,6 +1,7 @@
 """Tests for `bores.reservoir.summary`."""
 
 import types
+import typing
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,12 +15,12 @@ from bores.reservoir import summary as reservoir_summary
 from bores.reservoir import summary as rs
 from bores.reservoir.deck import get_fluid_in_place_regions
 from bores.simulation.case import load_summary_schedule
-from bores.types import FloatArray, OneDimension, UnitSystem
+from bores.types import FloatArray, Number, OneDimension, UnitSystem
 
 PORE_VOLUMES = np.array([1000.0, 2000.0, 3000.0, 4000.0])
 
 
-def make_workspace(pressure: float = 3000.0) -> SimpleNamespace:
+def make_workspace(pressure: Number = 3000.0) -> SimpleNamespace:
     state = types.SimpleNamespace(
         pressure=np.full(4, pressure),
         oil_saturation=np.array([0.5, 0.6, 0.4, 0.0]),
@@ -322,3 +323,189 @@ class TestRegionInPlaceAtPressure:
         reference = reservoir_summary.RegionWaterInPlace(region=1)(region_model(None), None)
         compressed = 0.3 * 1000 + 0.3 * 2000 + 0.3 * 3000 + 0.3 * 4000
         assert reference == pytest.approx(compressed * 1.01)
+
+
+class TestInPlaceMnemonics:
+    """Every fluid-in-place mnemonic, for the field and for a region, reads its own fluid."""
+
+    REGIONS: typing.ClassVar[list[int]] = [1, 1, 2, 2]
+
+    @staticmethod
+    def cells(quantity: str) -> FloatArray[OneDimension]:
+        oil, vaporized, free_gas, gas_in_oil, gas_in_water, water = cell_volumes()
+        return {
+            "OIP": oil + vaporized,
+            "OIPL": oil,
+            "OIPG": vaporized,
+            "GIP": free_gas + gas_in_oil + gas_in_water,
+            "GIPL": gas_in_oil + gas_in_water,
+            "GIPG": free_gas,
+            "WIP": water,
+        }[quantity]
+
+    @pytest.mark.parametrize("quantity", ["OIP", "OIPL", "OIPG", "GIP", "GIPL", "GIPG", "WIP"])
+    def test_the_field_vector_totals_every_cell(
+        self, workspace: SimpleNamespace, quantity: str
+    ) -> None:
+        vector = getattr(rs, f"F{quantity}")()
+        assert vector(make_model(), None) == pytest.approx(self.cells(quantity).sum())
+        assert vector.key == f"F{quantity}"
+
+    @pytest.mark.parametrize("quantity", ["OIP", "OIPL", "OIPG", "GIP", "GIPL", "GIPG", "WIP"])
+    @pytest.mark.parametrize(("region", "cells"), [(1, slice(0, 2)), (2, slice(2, 4))])
+    def test_the_region_vector_totals_only_its_cells(
+        self, workspace: SimpleNamespace, quantity: str, region: int, cells: slice
+    ) -> None:
+        vector = getattr(rs, f"R{quantity}")(region=region)
+        model = make_model(regions=self.REGIONS)
+        assert vector(model, None) == pytest.approx(self.cells(quantity)[cells].sum())
+        assert vector.key == f"R{quantity}:{region}"
+
+    def test_the_oil_split_adds_up(self, workspace: SimpleNamespace) -> None:
+        model = make_model()
+        assert rs.FOIP()(model, None) == pytest.approx(
+            rs.FOIPL()(model, None) + rs.FOIPG()(model, None)
+        )
+
+    def test_the_gas_split_adds_up(self, workspace: SimpleNamespace) -> None:
+        model = make_model()
+        assert rs.FGIP()(model, None) == pytest.approx(
+            rs.FGIPL()(model, None) + rs.FGIPG()(model, None)
+        )
+
+    def test_volumes_do_not_need_conversion_outside_field_units(
+        self, workspace: SimpleNamespace
+    ) -> None:
+        """Only FIELD states its ratios per stock-tank barrel, so gas in oil is bigger there."""
+        field = rs.FGIPL()(make_model(unit_system=UnitSystem.FIELD), None)
+        metric = rs.FGIPL()(make_model(unit_system=UnitSystem.METRIC), None)
+        assert field / metric == pytest.approx(c.CUBIC_FEET_TO_STB)
+
+
+class TestPressureAndPoreVolumeMnemonics:
+    """Average pressure and pore volume, for the field and for a region."""
+
+    @pytest.fixture
+    def pressures(self, workspace: SimpleNamespace) -> FloatArray[OneDimension]:
+        workspace.reservoir.pressure = np.array([1000.0, 2000.0, 3000.0, 4000.0])
+        return workspace.reservoir.pressure
+
+    @pytest.mark.parametrize("region", [1, 2])
+    def test_region_pore_volume_and_average_pressure(
+        self, pressures: FloatArray[OneDimension], region: int
+    ) -> None:
+        model = make_model(regions=[1, 1, 2, 2])
+        cells = slice(0, 2) if region == 1 else slice(2, 4)
+        volumes = model.reservoir.compute_pore_volumes(pressures)[cells]
+        hydrocarbon = (
+            ((np.array([0.5, 0.6, 0.4, 0.0]) + np.array([0.2, 0.1, 0.3, 0.7]))[cells]) * volumes
+        )
+        assert rs.RPORV(region=region)(model, None) == pytest.approx(volumes.sum())
+        assert rs.RPR(region=region)(model, None) == pytest.approx(
+            (pressures[cells] * volumes).sum() / volumes.sum()
+        )
+        assert rs.RPRH(region=region)(model, None) == pytest.approx(
+            (pressures[cells] * hydrocarbon).sum() / hydrocarbon.sum()
+        )
+
+    def test_the_region_hydrocarbon_pressure_is_nan_without_hydrocarbon(
+        self, workspace: SimpleNamespace
+    ) -> None:
+        workspace.reservoir.oil_saturation = np.zeros(4)
+        workspace.reservoir.gas_saturation = np.zeros(4)
+        assert np.isnan(rs.RPRH()(make_model(), None))
+
+    @pytest.mark.parametrize(
+        ("mnemonic", "key"),
+        [
+            ("FPR", "FPR"),
+            ("FPRH", "FPRH"),
+            ("FPORV", "FPORV"),
+            ("RPR", "RPR:2"),
+            ("RPRH", "RPRH:2"),
+            ("RPORV", "RPORV:2"),
+        ],
+    )
+    def test_keys(self, mnemonic: str, key: str) -> None:
+        vector = getattr(rs, mnemonic)(region=2) if mnemonic[0] == "R" else getattr(rs, mnemonic)()
+        assert vector.key == key
+
+
+class TestBlockMnemonics:
+    """Every block vector reads its own property of the cell it names."""
+
+    @pytest.fixture
+    def block_workspace(self, workspace: SimpleNamespace) -> SimpleNamespace:
+        workspace.reservoir.pressure = np.array([3000.0, 3100.0, 3200.0, 3300.0])
+        workspace.reservoir.vaporized_oil_gas_ratio = np.array([1e-4, np.nan, 3e-4, 5e-5])
+        workspace.physics.satfunc = types.SimpleNamespace(
+            oil_relative_permeability=np.array([0.9, 0.8, 0.7, 0.6]),
+            water_relative_permeability=np.array([0.1, 0.2, 0.3, 0.4]),
+            gas_relative_permeability=np.array([0.01, 0.02, 0.03, 0.04]),
+        )
+        return workspace
+
+    # (i, j, k) -> flat index with nx = 2: (0,0)=0, (1,0)=1, (0,1)=2, (1,1)=3
+    CELLS: typing.ClassVar[list[tuple[tuple[int, int, int], int]]] = [
+        ((0, 0, 0), 0),
+        ((1, 0, 0), 1),
+        ((0, 1, 0), 2),
+        ((1, 1, 0), 3),
+    ]
+
+    @pytest.mark.parametrize(
+        ("mnemonics", "expected"),
+        [
+            (("BPR", "BPRESSUR"), [3000.0, 3100.0, 3200.0, 3300.0]),
+            (("BGSAT", "BSGAS"), [0.2, 0.1, 0.3, 0.7]),
+            (("BOSAT", "BSOIL"), [0.5, 0.6, 0.4, 0.0]),
+            (("BWSAT", "BSWAT"), [0.3, 0.3, 0.3, 0.3]),
+            (("BRS",), [500.0, 400.0, 300.0, 200.0]),
+            (("BRV",), [1e-4, 0.0, 3e-4, 5e-5]),
+            (("BOKR",), [0.9, 0.8, 0.7, 0.6]),
+            (("BWKR",), [0.1, 0.2, 0.3, 0.4]),
+            (("BGKR",), [0.01, 0.02, 0.03, 0.04]),
+            (("BPORV",), [1000.0 * 1.0, 2000.0 * 1.001, 3000.0 * 1.002, 4000.0 * 1.003]),
+        ],
+        ids=[
+            "pressure",
+            "gas-sat",
+            "oil-sat",
+            "water-sat",
+            "rs",
+            "rv",
+            "kro",
+            "krw",
+            "krg",
+            "pore-volume",
+        ],
+    )
+    def test_reads_that_property_of_each_cell(
+        self,
+        block_workspace: SimpleNamespace,
+        mnemonics: tuple[str, ...],
+        expected: list[Number],
+    ) -> None:
+        model = make_model()
+        for mnemonic in mnemonics:
+            for (i, j, k), cell in self.CELLS:
+                vector = getattr(rs, mnemonic)(i=i, j=j, k=k)
+                assert vector(model, None) == pytest.approx(expected[cell]), (mnemonic, i, j)
+
+    def test_the_key_counts_cells_from_one(self) -> None:
+        assert rs.BPR(i=0, j=1, k=2).key == "BPR:1,2,3"
+
+    @pytest.mark.parametrize(
+        ("i", "j", "k"), [(-1, 0, 0), (2, 0, 0), (0, 2, 0), (0, 0, 1), (0, -1, 0)]
+    )
+    def test_a_cell_outside_the_grid_is_an_error(
+        self, block_workspace: SimpleNamespace, i: int, j: int, k: int
+    ) -> None:
+        with pytest.raises(SummaryError, match="outside the 2 x 2 x 1 grid"):
+            rs.BPR(i=i, j=j, k=k)(make_model(), None)
+
+    def test_a_grid_without_a_layout_is_an_error(self, block_workspace: SimpleNamespace) -> None:
+        model = make_model()
+        model.reservoir.grid.dimensions = None
+        with pytest.raises(SummaryError, match="no `i`, `j`, `k` layout"):
+            rs.BPR(i=0, j=0, k=0)(model, None)

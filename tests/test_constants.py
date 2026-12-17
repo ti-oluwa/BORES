@@ -13,6 +13,7 @@ from bores.constants import (
     set_constants,
 )
 from bores.errors import ValidationError
+from bores.types import Number
 
 
 @pytest.fixture
@@ -51,7 +52,7 @@ class TestConstantFactory:
         assert [factory.value, factory.value, factory.value] == [1, 2, 3]
 
     def test_str_survives_a_failing_factory(self) -> None:
-        def broken() -> float:
+        def broken() -> Number:
             raise RuntimeError("no value")
 
         assert str(ConstantFactory(factory=broken, unit="ft")) == "<unevaluated>ft"

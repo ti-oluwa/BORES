@@ -14,7 +14,7 @@ from bores.blackoil.satfunc.relperm.hysteresis.killough.scaled import (
 from bores.blackoil.satfunc.relperm.tables import ThreePhaseRelPermTable
 from bores.blackoil.satfunc.tables import as_three_phase_relperm_table
 from bores.errors import ValidationError
-from bores.types import BooleanArray, FloatArray, OneDimension, Wettability
+from bores.types import BooleanArray, FloatArray, Number, OneDimension, Wettability
 from tests.blackoil.satfunc.relperm import test_mixing_rules as mixing
 from tests.blackoil.satfunc.relperm.hysteresis.test_blended import _table as _blended_table
 from tests.blackoil.satfunc.relperm.hysteresis.test_blended import _tabular
@@ -49,7 +49,7 @@ def _imbibition_table() -> ThreePhaseRelPermTable:
 
 
 def _table(
-    **options: bool | float,
+    **options: bool | Number,
 ) -> tuple[KilloughRelPermTable, ThreePhaseRelPermTable, ThreePhaseRelPermTable]:
     base = _tabular("baker_linear_rule")
     imbibition = _imbibition_table()
@@ -67,7 +67,7 @@ def _table(
 
 
 def _gas_history(
-    size: int, peak: float = PEAK, imbibing: bool = True
+    size: int, peak: Number = PEAK, imbibing: bool = True
 ) -> dict[str, BooleanArray[OneDimension] | FloatArray[OneDimension]]:
     return dict(
         max_gas_saturation=np.full(size, peak),
@@ -77,7 +77,7 @@ def _gas_history(
 
 
 def _oil_history(
-    size: int, minimum: float = WATER_MINIMUM
+    size: int, minimum: Number = WATER_MINIMUM
 ) -> dict[str, BooleanArray[OneDimension] | FloatArray[OneDimension]]:
     return dict(
         max_water_saturation=np.full(size, 0.6),
@@ -106,7 +106,7 @@ def _gas(
     return _relperms(table, np.full_like(gas, CONNATE_WATER), gas, **history)
 
 
-def _trapped(system: KilloughEndpoints, peak: float) -> float:
+def _trapped(system: KilloughEndpoints, peak: Number) -> Number:
     excess = peak - system.drainage_critical_saturation
     return system.drainage_critical_saturation + excess / (
         1.0 + system.land_trapping_coefficient * excess
@@ -253,12 +253,12 @@ def test_it_is_not_the_blended_scheme() -> None:
 
 @pytest.mark.parametrize("scan_wetting", [False, True])
 @pytest.mark.parametrize("gas", [0.18, 0.25, 0.33, 0.38])
-def test_the_gas_derivatives_match_finite_differences(gas: float, scan_wetting: bool) -> None:
+def test_the_gas_derivatives_match_finite_differences(gas: Number, scan_wetting: bool) -> None:
     table, _, _ = _table(wetting_phase_hysteresis=scan_wetting)
     step = 1e-6
     history = dict(max_gas_saturation=PEAK, gas_imbibition_flag=True, gas_reversal_saturation=PEAK)
 
-    def value(name: str, point: float) -> float:
+    def value(name: str, point: Number) -> Number:
         return float(
             table.evaluate(CONNATE_WATER, 1.0 - CONNATE_WATER - point, point, **history)[name]
         )
@@ -314,7 +314,7 @@ def test_above_the_minimum_water_saturation_oil_is_the_stretched_and_scaled_imbi
 @pytest.mark.parametrize("scan_wetting", [False, True])
 @pytest.mark.parametrize("water", [0.34, 0.42, 0.5])
 def test_the_oil_water_derivatives_match_finite_differences(
-    water: float, scan_wetting: bool
+    water: Number, scan_wetting: bool
 ) -> None:
     table, _, _ = _table(wetting_phase_hysteresis=scan_wetting)
     step = 1e-6
@@ -322,7 +322,7 @@ def test_the_oil_water_derivatives_match_finite_differences(
         max_water_saturation=0.6, water_imbibition_flag=True, min_water_saturation=WATER_MINIMUM
     )
 
-    def value(name: str, point: float) -> float:
+    def value(name: str, point: Number) -> Number:
         return float(table.evaluate(point, 1.0 - point, 0.0, **history)[name])
 
     analytic = table.derivatives(water, 1.0 - water, 0.0, **history)
@@ -340,7 +340,7 @@ def test_oil_scanning_needs_the_minimum_water_saturation_history() -> None:
 
 
 def _endpoints(
-    *, imbibition_critical: float = 0.15, coefficient: float | None = None
+    *, imbibition_critical: Number = 0.15, coefficient: Number | None = None
 ) -> KilloughEndpoints:
     """Endpoints of a system whose drainage curve is critical at 0.05 and that reaches 0.65."""
     drainage_critical, maximum = 0.05, 0.65
@@ -362,8 +362,8 @@ def _endpoints(
 
 
 def _axis(
-    saturation: list[float],
-    peak: list[float],
+    saturation: list[Number],
+    peak: list[Number],
     endpoints: KilloughEndpoints,
     *,
     complement: bool = False,

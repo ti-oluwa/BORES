@@ -48,7 +48,7 @@ from bores.timestep.deck import (
     load_timer_schedule,
 )
 from bores.timestep.schedule import TIMER_CONTEXT_KEY, RetuneTimer
-from bores.types import Phases, UnitSystem
+from bores.types import Number, Phases, UnitSystem
 from bores.units import get_conversion_factors
 from bores.wells.deck import load_well_control_spec
 from bores.wells.resolution.spec import ConnectionPressureMode
@@ -303,7 +303,7 @@ class TestRunSettings:
             assert timer.maximum_step_size == 7.0
 
     class TestPresenceConstants:
-        def state(self, **options: float) -> list[warnings.WarningMessage]:
+        def state(self, **options: Number) -> list[warnings.WarningMessage]:
             pressure = np.array([100.0, 100.0])
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")

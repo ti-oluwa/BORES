@@ -4,31 +4,31 @@ import pytest
 
 from bores.correlations.elementwise import elementwise
 from bores.errors import ValidationError
-from bores.types import FloatArray, IntArray, OneDimension
+from bores.types import FloatArray, IntArray, Number, OneDimension
 
 
 @elementwise
-def double(x: float, offset: float = 1.0) -> float:
+def double(x: Number, offset: Number = 1.0) -> Number:
     return 2.0 * x + offset
 
 
 @elementwise
-def chained(x: float, y: float) -> float:
+def chained(x: Number, y: Number) -> Number:
     return double(x, 0.5) * y
 
 
 @elementwise(positive=("x",), non_negative=("y",), bounds={"z": (0.0, 1.0)})
-def checked(x: float, y: float, z: float) -> float:
+def checked(x: Number, y: Number, z: Number) -> Number:
     return x + y + z
 
 
-def check_two_arguments(values: dict[str, float]) -> None:
+def check_two_arguments(values: dict[str, Number]) -> None:
     if np.max(values["x"] + values["y"]) > 10:
         raise ValidationError("sum too large")
 
 
 @elementwise(validators=(check_two_arguments,))
-def validated(x: float, y: float) -> float:
+def validated(x: Number, y: Number) -> Number:
     return x + y
 
 
@@ -75,7 +75,7 @@ def test_float32_arrays_stay_float32() -> None:
 
 def test_callable_from_njit_code() -> None:
     @numba.njit
-    def use(x: float, y: float) -> float:
+    def use(x: Number, y: Number) -> Number:
         return chained(x, y) + double(x, 1.0)
 
     assert use(2.0, 3.0) == pytest.approx(chained(2.0, 3.0) + double(2.0, 1.0))
@@ -106,7 +106,7 @@ def test_unknown_checked_argument_is_rejected_at_definition() -> None:
     with pytest.raises(ValueError, match="not parameters"):
 
         @elementwise(positive=("missing",))
-        def broken(x: float) -> float:
+        def broken(x: Number) -> Number:
             return x
 
 
@@ -143,7 +143,7 @@ class TestResultDtype:
 
 
 @elementwise
-def product(x: float, y: float) -> float:
+def product(x: Number, y: Number) -> Number:
     return x * y
 
 
@@ -185,7 +185,7 @@ class TestFloat32Loop:
     def test_operands_that_promote_to_float32_use_it(
         self,
         operands: tuple[FloatArray[OneDimension], FloatArray[OneDimension]]
-        | tuple[FloatArray[OneDimension], float]
+        | tuple[FloatArray[OneDimension], Number]
         | tuple[IntArray[OneDimension], FloatArray[OneDimension]]
         | tuple[np.floating, np.floating],
     ) -> None:
@@ -193,7 +193,7 @@ class TestFloat32Loop:
 
     def test_float32_loop_is_compiled_once_and_only_when_needed(self) -> None:
         @elementwise(cache=False)
-        def fresh(x: float) -> float:
+        def fresh(x: Number) -> Number:
             return x + 1.0
 
         fresh(np.ones(3))
@@ -212,12 +212,12 @@ class TestFloat32Loop:
 
 
 @elementwise(target="parallel")
-def parallel_scaled(x: float, y: float) -> float:
+def parallel_scaled(x: Number, y: Number) -> Number:
     return 3.0 * x + y
 
 
 @elementwise(cache=False, numba_options={"fastmath": True})
-def uncached_fast(x: float) -> float:
+def uncached_fast(x: Number) -> Number:
     return x * 2.0
 
 
@@ -251,5 +251,5 @@ class TestCompilationOptions:
         with pytest.raises(ValueError, match="Unknown target"):
 
             @elementwise(target="gpu")  # type: ignore[call-overload]
-            def broken(x: float) -> float:
+            def broken(x: Number) -> Number:
                 return x

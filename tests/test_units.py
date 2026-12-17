@@ -5,7 +5,7 @@ import itertools
 import pytest
 
 from bores.errors import ValidationError
-from bores.types import UnitSystem
+from bores.types import Number, UnitSystem
 from bores.units import (
     IDENTITY_FACTORS,
     UNIT_CONVERSION_TABLE,
@@ -83,24 +83,24 @@ class TestFieldToMetric:
     """Spot checks of field to metric factors against the known conversions."""
 
     @pytest.fixture
-    def factors(self) -> dict[str, float]:
+    def factors(self) -> dict[str, Number]:
         return dict(get_conversion_factors(UnitSystem.FIELD, UnitSystem.METRIC))
 
-    def test_length_is_feet_to_metres(self, factors: dict[str, float]) -> None:
+    def test_length_is_feet_to_metres(self, factors: dict[str, Number]) -> None:
         assert factors["length"] == pytest.approx(0.3048)
 
-    def test_pressure_is_psi_to_bar(self, factors: dict[str, float]) -> None:
+    def test_pressure_is_psi_to_bar(self, factors: dict[str, Number]) -> None:
         assert factors["pressure"] == pytest.approx(0.0689476, rel=1e-5)
 
-    def test_mass_is_pounds_to_kilograms(self, factors: dict[str, float]) -> None:
+    def test_mass_is_pounds_to_kilograms(self, factors: dict[str, Number]) -> None:
         assert factors["mass"] == pytest.approx(0.45359237)
 
-    def test_area_and_volume_follow_the_length_factor(self, factors: dict[str, float]) -> None:
+    def test_area_and_volume_follow_the_length_factor(self, factors: dict[str, Number]) -> None:
         assert factors["area"] == pytest.approx(factors["length"] ** 2)
         assert factors["volume"] == pytest.approx(factors["length"] ** 3)
 
     def test_oil_volume_is_stock_tank_barrels_to_cubic_metres(
-        self, factors: dict[str, float]
+        self, factors: dict[str, Number]
     ) -> None:
         assert factors["liquid_surface_volume"] == pytest.approx(0.158987, rel=1e-5)
 
@@ -108,7 +108,7 @@ class TestFieldToMetric:
         ("fahrenheit", "celsius"), [(32.0, 0.0), (212.0, 100.0), (-40.0, -40.0)]
     )
     def test_temperature_is_fahrenheit_to_celsius(
-        self, factors: dict[str, float], fahrenheit: float, celsius: float
+        self, factors: dict[str, Number], fahrenheit: Number, celsius: Number
     ) -> None:
         converted = fahrenheit * factors["temperature"] + factors["temperature_offset"]
         assert converted == pytest.approx(celsius)

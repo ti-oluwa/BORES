@@ -10,7 +10,7 @@ import pytest
 from bores.errors import ValidationError
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.precision import get_dtype, with_precision
-from bores.types import FluidPhase, Orientation
+from bores.types import FluidPhase, Number, Orientation
 from bores.wells.compile import (
     CompiledWellSystem,
     InjectorControlModeTag,
@@ -112,7 +112,7 @@ def assert_same(actual: WellsWorkspace, expected: WellsWorkspace) -> None:
 def set_control(
     well: Well,
     mode: InjectorControlModeTag | ProducerControlModeTag,
-    target_rate: float | None = None,
+    target_rate: Number | None = None,
 ) -> None:
     well.system.controls.control_modes[0] = mode
     if target_rate is not None:
@@ -158,18 +158,18 @@ PRODUCER_MODES = [
 ]
 
 
-def rate_of(kind: str, field: str, **options: FluidPhase) -> float:
+def rate_of(kind: str, field: str, **options: FluidPhase) -> Number:
     well = make_well(kind=kind, correlation="beggs_and_brill", **options)
     return float(getattr(resolve(well, compiled=False), field)[0])
 
 
-def thp_of(*, kind: str, correlation: str) -> float:
+def thp_of(*, kind: str, correlation: str) -> Number:
     """The tubing head pressure a well under BHP control reports."""
     well = make_well(kind=kind, correlation=correlation, surface_sample=SURFACE)
     return float(resolve(well, compiled=False).thps[0])
 
 
-def make_thp_well(*, kind: str, correlation: str, target_thp: float) -> Well:
+def make_thp_well(*, kind: str, correlation: str, target_thp: Number) -> Well:
     well = make_well(kind=kind, correlation=correlation, surface_sample=SURFACE)
     tag = ProducerControlModeTag.THP if kind == "producer" else InjectorControlModeTag.THP
     well.system.controls.control_modes[0] = tag
@@ -216,7 +216,7 @@ def make_mixed_wells(
 
 
 def resolve_mixed(
-    *, compiled: bool, chunk_size: int = 1, targets: tuple[float, float] | None = None
+    *, compiled: bool, chunk_size: int = 1, targets: tuple[Number, Number] | None = None
 ) -> WellsWorkspace:
     system, workspace = make_mixed_wells()
     n_wells = len(system.names)
@@ -420,7 +420,7 @@ class TestCompiledResolution:
         )
 
     @pytest.mark.parametrize("d_factor", [None, 3e-6])
-    def test_a_non_darcy_well_matches(self, d_factor: float | None, spy: list) -> None:
+    def test_a_non_darcy_well_matches(self, d_factor: Number | None, spy: list) -> None:
         assert (
             check_same_as_one_at_a_time(
                 lambda: make_well(kind="producer", correlation="gray", d_factor=d_factor), spy
@@ -616,7 +616,7 @@ class TestCompiledResolution:
         ids=["both_bind", "bhp_cap_looser", "rate_cap_tighter"],
     )
     def test_an_injector_held_by_two_limits_follows_the_one_that_allows_less(
-        self, bhp_cap: float, rate_fraction: float, spy: list
+        self, bhp_cap: Number, rate_fraction: Number, spy: list
     ) -> None:
         water_rate = rate_of("injector", "surface_water_rates", injected=FluidPhase.WATER)
 

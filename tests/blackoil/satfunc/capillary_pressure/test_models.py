@@ -8,7 +8,7 @@ from bores.blackoil.satfunc.capillary_pressure.models import (
 )
 from bores.blackoil.satfunc.capillary_pressure.tables import ThreePhaseCapillaryPressureTable
 from bores.blackoil.satfunc.tables import as_three_phase_capillary_pressure_table
-from bores.types import FloatArray, FluidPhase, OneDimension, Wettability
+from bores.types import FloatArray, FluidPhase, Number, OneDimension, Wettability
 
 ENDPOINTS = {
     "irreducible_water_saturation": 0.2,
@@ -53,7 +53,7 @@ def _model(
     return cls(**ENDPOINTS, **options, wettability=wettability)
 
 
-def _points(count: int = 25, seed: int = 5) -> list[tuple[float, float, float]]:
+def _points(count: int = 25, seed: int = 5) -> list[tuple[Number, Number, Number]]:
     rng = np.random.default_rng(seed)
     points = []
     while len(points) < count:
@@ -68,9 +68,9 @@ def _pressures(
     | LeverettJCapillaryPressureTable
     | ThreePhaseCapillaryPressureTable
     | VanGenuchtenCapillaryPressureTable,
-    sw: float,
-    so: float,
-    sg: float,
+    sw: Number,
+    so: Number,
+    sg: Number,
 ) -> np.ndarray:
     result = table.evaluate(sw, so, sg)
     return np.array([float(result["oil_water"]), float(result["gas_oil"])])
@@ -81,9 +81,9 @@ def _assert_derivatives_match_finite_differences(
     | LeverettJCapillaryPressureTable
     | ThreePhaseCapillaryPressureTable
     | VanGenuchtenCapillaryPressureTable,
-    points: list[tuple[float, float, float]],
-    step: float = 1e-6,
-    tolerance: float = 1e-5,
+    points: list[tuple[Number, Number, Number]],
+    step: Number = 1e-6,
+    tolerance: Number = 1e-5,
 ) -> None:
     """
     The solver uses the derivatives with respect to the independent `Sw` and `Sg`:
@@ -124,7 +124,7 @@ def brooks_corey_capillary_arguments() -> dict[str, FloatArray[OneDimension]]:
 
     sw = np.array([0.2, 0.2 + 1e-9, 0.3, 0.6])
 
-    def full(value: float) -> FloatArray[OneDimension]:
+    def full(value: Number) -> FloatArray[OneDimension]:
         return np.full_like(sw, value)
 
     return dict(
@@ -268,7 +268,7 @@ class TestGasOilCapillaryPressure:
     ],
 )
 def test_derivative_vanishes_where_the_value_is_clipped(
-    name: str, label: str, point: tuple[float, float, float]
+    name: str, label: str, point: tuple[Number, Number, Number]
 ) -> None:
     """
     Where the saturation is clipped the curve is flat, so its slope is exactly zero. A slope

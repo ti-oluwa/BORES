@@ -11,7 +11,7 @@ from bores.blackoil.satfunc.relperm.hysteresis import (
 from bores.blackoil.satfunc.relperm.tables import ThreePhaseRelPermTable
 from bores.blackoil.satfunc.tables import as_three_phase_relperm_table
 from bores.blackoil.satfunc.utils import compute_killough_scanning_weight
-from bores.types import BooleanArray, FloatArray, OneDimension, Wettability
+from bores.types import BooleanArray, FloatArray, Number, OneDimension, Wettability
 from tests.blackoil.satfunc.relperm.test_mixing_rules import RULES, _model, _points, _values
 
 
@@ -29,7 +29,7 @@ def _tabular(rule_name: str, **options: str) -> ThreePhaseRelPermTable:
 def _table(
     base: ThreePhaseRelPermTable,
     imbibition: ThreePhaseRelPermTable | None = None,
-    **options: bool | float | str | None,
+    **options: bool | Number | str | None,
 ) -> BlendedKilloughRelPermTable:
     extra = {}
     if imbibition is not None:
@@ -96,7 +96,7 @@ def test_scanning_derivatives_match_finite_differences(rule_name: str) -> None:
         history["max_gas_saturation"] = np.array([sg + 0.1])
 
         def at(
-            w: float, o: float, g: float, history: dict[str, FloatArray[OneDimension]] = history
+            w: Number, o: Number, g: Number, history: dict[str, FloatArray[OneDimension]] = history
         ) -> FloatArray[OneDimension]:
             result = table.evaluate(np.array([w]), np.array([o]), np.array([g]), **history)
             return np.array([float(result[key][0]) for key in ("water", "oil", "gas")])
@@ -160,7 +160,7 @@ def test_scalar_and_array_inputs_agree() -> None:
 
 
 @pytest.mark.parametrize("coefficient", [0.0, 1.5])
-def test_land_residual_scalar_and_array_agree(coefficient: float) -> None:
+def test_land_residual_scalar_and_array_agree(coefficient: Number) -> None:
     initial = np.array([0.0, 0.01, 0.3, 0.6])
     array = compute_land_residual_saturation(initial, 0.25, coefficient)
     for value, expected in zip(initial, array, strict=False):
@@ -214,7 +214,7 @@ def test_land_form_is_the_standard_one() -> None:
 
 @pytest.mark.parametrize("exponent", [1.0, 1.8])
 @pytest.mark.parametrize("imbibing", [True, False])
-def test_scanning_weight_is_continuous_and_bounded(exponent: float, imbibing: bool) -> None:
+def test_scanning_weight_is_continuous_and_bounded(exponent: Number, imbibing: bool) -> None:
     saturations = np.linspace(0.2, 0.6, 4001)
     weights = np.array([
         compute_killough_scanning_weight(
@@ -335,7 +335,7 @@ def test_gas_scanning_derivative_matches_finite_differences() -> None:
         gas_reversal_saturation=0.4,
     )
 
-    def krg(gas: float) -> float:
+    def krg(gas: Number) -> Number:
         return float(table.evaluate(0.2, 0.8 - gas, gas, **history)["gas"])
 
     analytic = table.derivatives(0.2, 0.8 - sg, sg, **history)
@@ -345,7 +345,7 @@ def test_gas_scanning_derivative_matches_finite_differences() -> None:
 
 
 def _gas_history(
-    peak: float, size: int
+    peak: Number, size: int
 ) -> dict[str, BooleanArray[OneDimension] | FloatArray[OneDimension]]:
     return dict(
         max_gas_saturation=np.full(size, peak),
@@ -464,7 +464,7 @@ def test_tabular_gas_derivative_matches_finite_differences_with_the_land_rescali
     step = 1e-6
     history = dict(max_gas_saturation=0.4, gas_imbibition_flag=True, gas_reversal_saturation=0.4)
 
-    def krg(gas: float) -> float:
+    def krg(gas: Number) -> Number:
         return float(table.evaluate(0.2, 0.8 - gas, gas, **history)["gas"])
 
     for sg in (0.18, 0.27, 0.33):

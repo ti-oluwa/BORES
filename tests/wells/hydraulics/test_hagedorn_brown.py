@@ -8,6 +8,7 @@ import pytest
 
 from bores.errors import WellConvergenceError
 from bores.precision import with_precision
+from bores.types import Number
 from bores.wells.compile import ProducerControlModeTag
 from bores.wells.hydraulics.hagedorn_brown import (
     compute_secondary_correlation_factor,
@@ -23,7 +24,7 @@ def double_precision() -> Iterator[None]:
         yield
 
 
-def factor(secondary_group: float) -> float:
+def factor(secondary_group: Number) -> Number:
     return compute_secondary_correlation_factor(secondary_group)
 
 
@@ -44,7 +45,7 @@ class TestHagedornBrownFactor:
         ],
     )
     def test_the_factor_is_the_published_fit_away_from_the_joins(
-        self, group: float, published: Callable[..., typing.Any]
+        self, group: Number, published: Callable[..., typing.Any]
     ) -> None:
         assert factor(group) == pytest.approx(published(group), rel=1e-12)
 

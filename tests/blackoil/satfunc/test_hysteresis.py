@@ -28,7 +28,14 @@ from bores.constants import c
 from bores.deck import DeckFile
 from bores.errors import ValidationError
 from bores.reservoir.regions import Regions
-from bores.types import BooleanArray, FloatArray, FluidPhase, OneDimension, RelPermHysteresisModel
+from bores.types import (
+    BooleanArray,
+    FloatArray,
+    FluidPhase,
+    Number,
+    OneDimension,
+    RelPermHysteresisModel,
+)
 
 DRAINAGE_WATER_OIL = """
 0.20 0.00 1.00 4.0
@@ -533,7 +540,7 @@ class TestHysteresisOptions:
     )
     def test_out_of_range_options_are_rejected(
         self,
-        overrides: dict[str, FluidPhase] | dict[str, float],
+        overrides: dict[str, FluidPhase] | dict[str, Number],
     ) -> None:
         with pytest.raises(ValidationError):
             HysteresisOptions(**overrides)

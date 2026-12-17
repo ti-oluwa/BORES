@@ -7,7 +7,7 @@ import pytest
 
 from bores.blackoil.pvt.tables import PVTTables
 from bores.precision import with_precision
-from bores.types import FluidPhase
+from bores.types import FluidPhase, Number
 from bores.wells.compile import InjectorControlModeTag, ProducerControlModeTag
 from bores.wells.hydraulics.base import PhaseValues, compile_connection_fluids
 from bores.wells.resolution.engine import resolve_well_control
@@ -37,7 +37,7 @@ def double_precision() -> Iterator[None]:
 
 
 def gas_water_samples(
-    pressures: list[float] = PRESSURES, water_saturations: list[float] = WATER_SATURATIONS
+    pressures: list[Number] = PRESSURES, water_saturations: list[Number] = WATER_SATURATIONS
 ) -> list[ConnectionSample]:
     """Samples with water and gas filling the pores and the oil values of an absent oil."""
     gas_saturations = [1.0 - water for water in water_saturations]
@@ -63,7 +63,7 @@ def resolve(
     well: Well,
     *,
     control_mode: InjectorControlModeTag | ProducerControlModeTag,
-    target_rate: float | None = None,
+    target_rate: Number | None = None,
     bhp: None = None,
 ) -> WellsWorkspace:
     well.system.controls.control_modes[0] = control_mode

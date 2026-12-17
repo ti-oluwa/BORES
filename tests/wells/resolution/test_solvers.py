@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from bores.errors import ValidationError
-from bores.types import UnitSystem
+from bores.types import Number, UnitSystem
 from bores.units import get_conversion_factors
 from bores.wells.hydraulics.base import compile_connection_fluids
 from bores.wells.workspace import PerforationWorkspace
@@ -116,8 +116,8 @@ def build_case_workspace(
     *,
     unit_system: UnitSystem,
     geometry: str = "vertical",
-    mobility: float = 1e-4,
-    d_factor: float = float("nan"),
+    mobility: Number = 1e-4,
+    d_factor: Number = float("nan"),
 ) -> tuple[SimpleNamespace, PerforationWorkspace]:
     """A real perforation workspace for six connections, with rates of an ordinary size."""
     from bores.types import PhaseValues

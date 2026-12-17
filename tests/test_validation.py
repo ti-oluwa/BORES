@@ -12,7 +12,7 @@ from bores.deck import DeckFile
 from bores.errors import CaseValidationError, ValidationError
 from bores.simulation.case import SimulationCase, load_case
 from bores.timestep.control import Timer
-from bores.types import FloatArray, OneDimension
+from bores.types import FloatArray, Number, OneDimension
 from bores.validation import Severity, ValidationReport, validator
 from bores.wells.hydraulics.vfp import VFPTable
 
@@ -189,7 +189,7 @@ def _small_vfp_table(VFPTable: type[VFPTable]) -> VFPTable:
 
 
 def relperm(
-    wetting: list[float], non_wetting: list[float], reference_phase: str = "wetting"
+    wetting: list[Number], non_wetting: list[Number], reference_phase: str = "wetting"
 ) -> TwoPhaseRelPermTable:
     from bores.blackoil.satfunc.relperm.tables import TwoPhaseRelPermTable
     from bores.types import FluidPhase
@@ -205,7 +205,7 @@ def relperm(
 
 
 def capillary(
-    values: list[float], reference_phase: str = "wetting"
+    values: list[Number], reference_phase: str = "wetting"
 ) -> TwoPhaseCapillaryPressureTable:
     from bores.blackoil.satfunc.capillary_pressure.tables import TwoPhaseCapillaryPressureTable
     from bores.types import FluidPhase

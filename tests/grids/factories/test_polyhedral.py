@@ -6,7 +6,7 @@ import pytest
 from bores.grids.base import Grid
 from bores.grids.factories.polyhedral import make_polyhedral_grid
 from bores.grids.factories.voronoi import make_voronoi_grid
-from bores.types import IntArray, OneDimension
+from bores.types import IntArray, Number, OneDimension
 
 
 def assert_inactive_cells_are_isolated(grid: Grid, inactive: IntArray[OneDimension]) -> None:
@@ -68,8 +68,8 @@ class TestMakePolyhedralGrid:
     def test_element_face_tables_have_outward_normals(
         self,
         cell_type: str,
-        points: list[list[float | int] | list[int]] | list[list[int]],
-        volume: float,
+        points: list[list[Number | int] | list[int]] | list[list[int]],
+        volume: Number,
     ) -> None:
         grid = make_polyhedral_grid(
             vertex_coordinates=np.array(points, float),

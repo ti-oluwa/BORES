@@ -16,7 +16,7 @@ from bores.errors import ValidationError
 from bores.grids.base import Grid
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.grids.io.grdecl import GridImportError, build_grdecl_text, dump_grdecl, load_grdecl
-from bores.types import UnitSystem
+from bores.types import Number, UnitSystem
 from tests.factories import DATA_DIR
 
 
@@ -61,7 +61,7 @@ def write_deck(tmp_path: Path, body: str) -> Path:
     return path
 
 
-def keyword(name: str, values: list[float] | list[int]) -> str:
+def keyword(name: str, values: list[Number] | list[int]) -> str:
     return f"{name}\n" + " ".join(map(str, values)) + " /\n"
 
 
@@ -72,7 +72,7 @@ N = NX * NY * NZ
 
 def cartesian_deck(
     dx: list[int] | None = None,
-    dz: list[float] | None = None,
+    dz: list[Number] | None = None,
     tops: list[int] | None = None,
     actnum: list[int] | None = None,
     extra: str = "",

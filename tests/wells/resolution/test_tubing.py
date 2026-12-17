@@ -12,7 +12,7 @@ import pytest
 from bores.deck import DeckFile
 from bores.errors import ValidationError
 from bores.precision import with_precision
-from bores.types import FloatArray, OneDimension, UnitSystem
+from bores.types import FloatArray, Number, OneDimension, UnitSystem
 from bores.units import get_conversion_factors
 from bores.wells.base import WellType
 from bores.wells.compile import CompiledWellSystem, InjectorControlModeTag, ProducerControlModeTag
@@ -106,7 +106,7 @@ def tubing_stand_ins(
     return types.SimpleNamespace(controls=controls), VFPTables.from_deck(producer_table(tmp_path))
 
 
-def flowing_fluid(*, zero_flow_density: float = 50.0) -> FlowingFluid:
+def flowing_fluid(*, zero_flow_density: Number = 50.0) -> FlowingFluid:
     from bores.wells.resolution.tubing import FlowingFluid
 
     return FlowingFluid(
@@ -119,9 +119,9 @@ def flowing_fluid(*, zero_flow_density: float = 50.0) -> FlowingFluid:
 
 def connection_rates(
     *,
-    oil: tuple[float, float, float] | tuple[float, float],
-    water: tuple[float, float, float] | tuple[float, float] = (0.0, 0.0),
-    gas: tuple[float, float, float] | tuple[float, float] = (0.0, 0.0),
+    oil: tuple[Number, Number, Number] | tuple[Number, Number],
+    water: tuple[Number, Number, Number] | tuple[Number, Number] = (0.0, 0.0),
+    gas: tuple[Number, Number, Number] | tuple[Number, Number] = (0.0, 0.0),
 ) -> ConnectionRates:
     from bores.wells.workspace import ConnectionRates
 
@@ -134,7 +134,7 @@ def resolve_producer(
     vfp_tables: VFPTables | WellBoreModel = None,
     vfp_number: int | None = None,
     mode: ConnectionPressureMode | None = None,
-    target_rate: float | None = None,
+    target_rate: Number | None = None,
 ) -> tuple[WellsWorkspace, list[ConnectionSample]] | None:
     """Resolves a three-connection producer on a real compiled system, and returns the workspace."""
     import attrs
@@ -193,10 +193,10 @@ def resolve_producer(
 
 
 def hydrostatic_samples(
-    oil_densities: tuple[float, float, float, float]
-    | tuple[float, float, float]
-    | tuple[float, float] = (40.0, 50.0, 60.0),
-    mobility: float = 1.0,
+    oil_densities: tuple[Number, Number, Number, Number]
+    | tuple[Number, Number, Number]
+    | tuple[Number, Number] = (40.0, 50.0, 60.0),
+    mobility: Number = 1.0,
 ) -> list[ConnectionSample]:
     from bores.types import PhaseValues
     from bores.wells.state import ConnectionSample
@@ -219,11 +219,11 @@ def hydrostatic_samples(
 
 def walk(
     *,
-    reference_depth: float,
-    depths: list[float],
-    oil: list[float] | list[int],
-    measured_depths: list[float] | None = None,
-    reference_measured_depth: float | None = None,
+    reference_depth: Number,
+    depths: list[Number],
+    oil: list[Number] | list[int],
+    measured_depths: list[Number] | None = None,
+    reference_measured_depth: Number | None = None,
     dtype: type[np.floating] = np.float64,
 ) -> list[SimpleNamespace]:
     from bores.types import PhaseValues
@@ -263,12 +263,12 @@ def walk(
 def correlation_pressures(
     *,
     is_injector: bool,
-    depths: tuple[float, float, float] | tuple[float, float] = (100.0, 200.0),
-    reference_depth: float = 150.0,
-    measured_depths: tuple[float, float, float] | None = None,
-    reference_measured_depth: float | None = None,
-    inclinations: list[float] | None = None,
-    **kwargs: float,
+    depths: tuple[Number, Number, Number] | tuple[Number, Number] = (100.0, 200.0),
+    reference_depth: Number = 150.0,
+    measured_depths: tuple[Number, Number, Number] | None = None,
+    reference_measured_depth: Number | None = None,
+    inclinations: list[Number] | None = None,
+    **kwargs: Number,
 ) -> FloatArray[OneDimension]:
     from bores.wells.hydraulics.homogeneous import (
         compute_perforation_pressures,
@@ -311,7 +311,7 @@ WELLBORE_FACTORIES = [
 ]
 
 
-def trajectory(*points: tuple[float, float]) -> WellTrajectory:
+def trajectory(*points: tuple[Number, Number]) -> WellTrajectory:
     from bores.wells.trajectory import TrajectoryStation, WellTrajectory
 
     return WellTrajectory(
@@ -320,7 +320,7 @@ def trajectory(*points: tuple[float, float]) -> WellTrajectory:
 
 
 def resolve_horizontal_producer(
-    *, bhp: float, mobility: float = 1e-4, max_fixed_point_iterations: int | None = None
+    *, bhp: Number, mobility: Number = 1e-4, max_fixed_point_iterations: int | None = None
 ) -> tuple[CompiledWellSystem, WellsWorkspace] | None:
     from bores.grids.factories.cartesian import make_cartesian_grid
     from bores.types import Orientation
@@ -487,7 +487,7 @@ def double_precision() -> Iterator[None]:
         yield
 
 
-def make_well(*, kind: str, bhp: float) -> Well:
+def make_well(*, kind: str, bhp: Number) -> Well:
     return Well(
         kind=kind,
         n=3,
@@ -498,7 +498,7 @@ def make_well(*, kind: str, bhp: float) -> Well:
     )
 
 
-def make_thp_well(*, kind: str, target_thp: float) -> Well:
+def make_thp_well(*, kind: str, target_thp: Number) -> Well:
     well = make_well(kind=kind, bhp=1000.0)
     tag = ProducerControlModeTag.THP if kind == "producer" else InjectorControlModeTag.THP
     well.system.controls.control_modes[0] = tag
@@ -832,7 +832,7 @@ class TestWellboreWalk:
 
         model = homogeneous_wellbore(tubing_inner_diameter=0.25).options
 
-        def hydrostatic(*, length: float, inclination: float) -> float:
+        def hydrostatic(*, length: Number, inclination: Number) -> Number:
             return compute_segment_drop(
                 model=model,
                 length=length,
@@ -1207,7 +1207,7 @@ class TestThpControlSolution:
         ("kind", "bhp"), [(kind, bhp) for kind, values in REACHABLE_BHPS.items() for bhp in values]
     )
     def test_a_thp_controlled_well_recovers_the_bhp_that_gave_its_target(
-        self, kind: str, bhp: float
+        self, kind: str, bhp: Number
     ) -> None:
         reference = make_well(kind=kind, bhp=bhp)
         reference.resolve(*NORMAL)
@@ -1238,7 +1238,7 @@ class TestThpControlSolution:
 
     @pytest.mark.parametrize(("target_thp", "warns"), [(2900.0, False), (6000.0, True)])
     def test_a_thp_target_the_well_cannot_reach_is_reported(
-        self, caplog: pytest.LogCaptureFixture, target_thp: float, warns: bool
+        self, caplog: pytest.LogCaptureFixture, target_thp: Number, warns: bool
     ) -> None:
         well = make_thp_well(kind="producer", target_thp=target_thp)
         with caplog.at_level(logging.WARNING, logger="bores.wells.resolution.engine"):

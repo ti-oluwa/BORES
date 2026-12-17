@@ -5,10 +5,10 @@ import pytest
 
 from bores.correlations import core, water
 from bores.errors import ComputationError, ValidationError
-from bores.types import FloatArray, OneDimension
+from bores.types import FloatArray, Number, OneDimension
 
 
-def mccain_bw(pressure: float, temperature: float) -> float:
+def mccain_bw(pressure: Number, temperature: Number) -> Number:
     delta_t = -0.010001 + 1.33391e-4 * temperature + 5.50654e-7 * temperature**2
     delta_p = (
         -1.95301e-9 * pressure * temperature
@@ -247,7 +247,7 @@ class TestBubblePointPressure:
 
 
 class TestCompressibility:
-    base: typing.ClassVar[dict[str, float]] = dict(
+    base: typing.ClassVar[dict[str, Number]] = dict(
         pressure=3000.0,
         temperature=200.0,
         gas_formation_volume_factor=0.005,
@@ -259,7 +259,7 @@ class TestCompressibility:
     def test_undersaturated_value_follows_mccain_with_dissolved_gas_correction(self) -> None:
         t = 200.0
 
-        def bw(p: float) -> float:
+        def bw(p: Number) -> Number:
             return mccain_bw(p, t)
 
         pure = -(bw(3001.0) - bw(2999.0)) / 2.0 / bw(3000.0)
@@ -439,8 +439,8 @@ class TestWaterHelpers:
 
 class TestDuanSunCo2:
     def molality(
-        self, pressure_bar: float, temperature_kelvin: float, salinity: float = 0.0
-    ) -> float:
+        self, pressure_bar: Number, temperature_kelvin: Number, salinity: Number = 0.0
+    ) -> Number:
         pressure = pressure_bar / 0.0689476
         temperature = (temperature_kelvin - 273.15) * 1.8 + 32
         scf = water.compute_gas_solubility_in_water_duan_sun_co2(pressure, temperature, salinity)
@@ -469,7 +469,7 @@ class TestDuanSunCo2:
         ],
     )
     def test_agrees_with_the_independent_spycher_pruess_model(
-        self, pressure: float, temperature: float, salinity: float, reference: float
+        self, pressure: Number, temperature: Number, salinity: Number, reference: Number
     ) -> None:
         result = water.compute_gas_solubility_in_water_duan_sun_co2(
             pressure, temperature, salinity

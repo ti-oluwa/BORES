@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from bores.precision import with_precision
+from bores.types import Number
 from bores.wells.base import WellType
 from bores.wells.hydraulics.vfp import (
     as_vfp_table,
@@ -182,7 +183,7 @@ class TestVfpMatchesCorrelation:
         self,
         caplog: pytest.LogCaptureFixture,
         name: str,
-        options: dict[str, bool | float] | dict[str, float],
+        options: dict[str, bool | Number] | dict[str, Number],
         warns: bool,
     ) -> None:
         with (

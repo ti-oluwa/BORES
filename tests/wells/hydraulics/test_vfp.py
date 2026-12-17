@@ -8,7 +8,7 @@ import pytest
 
 from bores.deck import DeckFile
 from bores.errors import ValidationError
-from bores.types import UnitSystem
+from bores.types import Number, UnitSystem
 from bores.units import get_conversion_factors
 from bores.wells.base import WellType
 from bores.wells.hydraulics.vfp import (
@@ -231,7 +231,7 @@ class TestVfpTableParsing:
         flow_type: VFPFlowType,
         water_type: VFPWaterFractionType,
         gas_type: VFPGasFractionType,
-        expected: tuple[float, float, float],
+        expected: tuple[Number, Number, Number],
     ) -> None:
         table = lookup_table(flow_type=flow_type, water_type=water_type, gas_type=gas_type)
         lookup = table.get_lookup_variables(oil_rate=100.0, water_rate=-25.0, gas_rate=5000.0)

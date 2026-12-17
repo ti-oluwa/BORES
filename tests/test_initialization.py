@@ -36,7 +36,15 @@ from bores.initialization import (
 from bores.reservoir.equilibrium import Equilibrium
 from bores.reservoir.state import ReservoirState
 from bores.simulation.case import SimulationCase, load_case
-from bores.types import BooleanArray, FloatArray, IntArray, OneDimension, TwoDimensions, UnitSystem
+from bores.types import (
+    BooleanArray,
+    FloatArray,
+    IntArray,
+    Number,
+    OneDimension,
+    TwoDimensions,
+    UnitSystem,
+)
 from tests.factories import SPE1_DECK
 
 WATER_PRESSURE_BY_SATURATION = {
@@ -219,7 +227,7 @@ def deck_with(solution: str) -> DeckFile:
     return DeckFile(replaced)
 
 
-def explicit(water: float | None, gas: float | None, oil: float | None) -> str:
+def explicit(water: Number | None, gas: Number | None, oil: Number | None) -> str:
     arrays = {"PRESSURE": 4000.0, "RS": 1.0, "RV": 0.0, "SWAT": water, "SGAS": gas, "SOIL": oil}
     return "\n".join(
         f"{name}\n {CELLS}*{value} /\n" for name, value in arrays.items() if value is not None
@@ -303,7 +311,7 @@ class TestEquilibrium:
         def invert(
             self,
             pressure_grid: FloatArray[TwoDimensions],
-            target: list[float],
+            target: list[Number],
             *,
             falls: bool,
             prefer_highest: bool,
@@ -390,7 +398,7 @@ class TestEquilibrium:
             )
             sw = np.linspace(0.2, 0.9, 7).astype(dtype)
 
-            def full(value: float) -> FloatArray[OneDimension]:
+            def full(value: Number) -> FloatArray[OneDimension]:
                 return np.full(7, value, dtype=dtype)
 
             result = table.evaluate(
@@ -445,7 +453,7 @@ class TestEquilibrium:
             depths: FloatArray[OneDimension],
             active: BooleanArray[OneDimension] | None,
             monkeypatch: pytest.MonkeyPatch,
-        ) -> tuple[EquilibriumArrays, float]:
+        ) -> tuple[EquilibriumArrays, Number]:
             deck_file, case = spe1_capillary
             equilibrium = Equilibrium.from_deck(deck_file).convert(UnitSystem.FIELD)
             region = equilibrium.region(1)
@@ -603,7 +611,7 @@ class TestEquilibrium:
 
         @pytest.mark.parametrize("bad", [-0.2, 1.3, np.nan])
         def test_invalid_explicit_saturation_is_rejected(
-            self, spe1: tuple[DeckFile, SimulationCase], bad: float
+            self, spe1: tuple[DeckFile, SimulationCase], bad: Number
         ) -> None:
             deck_file, case = spe1
             reservoir, pvt = case.model.reservoir, case.model.fluid.pvt
@@ -621,14 +629,14 @@ class TestEquilibrium:
 
         def density(
             self,
-            pressure: FloatArray[OneDimension] | float,
-            depth: FloatArray[OneDimension] | float,
-        ) -> FloatArray[OneDimension] | float:
+            pressure: FloatArray[OneDimension] | Number,
+            depth: FloatArray[OneDimension] | Number,
+        ) -> FloatArray[OneDimension] | Number:
             # Density proportional to pressure, which has the exact solution `P0 * exp(k * dz)`
             return self.compressibility * np.asarray(pressure, dtype=np.float64)
 
         @pytest.mark.parametrize("endpoint", [8000.0, 11000.0])
-        def test_matches_the_analytic_solution_in_both_directions(self, endpoint: float) -> None:
+        def test_matches_the_analytic_solution_in_both_directions(self, endpoint: Number) -> None:
             depths, pressures = integrate_hydrostatic_pressure(
                 self.density,
                 9000.0,
@@ -785,7 +793,7 @@ class TestEquilibrium:
         """Checked against a Monte Carlo average over the actual cells, which uses none of the grid's face geometry."""
 
         def build(
-            self, spe1_capillary: tuple[DeckFile, SimulationCase], dip_degrees: float
+            self, spe1_capillary: tuple[DeckFile, SimulationCase], dip_degrees: Number
         ) -> tuple[FloatArray[OneDimension], EquilibriumArrays, EquilibriumArrays]:
             from bores.grids.factories.corner_point import make_corner_point_grid
 
@@ -855,7 +863,7 @@ class TestEquilibrium:
 
     class TestWaterGasSplitWhereThereIsNoOil:
         def saturations(
-            self, *, gas_pressures: list[float], swc: float = 0.0
+            self, *, gas_pressures: list[Number], swc: Number = 0.0
         ) -> CapillarySaturations:
             n = 2
             zeros = np.zeros(n)
@@ -916,7 +924,7 @@ class TestEquilibrium:
                 _, case = load(path)
             return case, caught
 
-        def layer(self, case: SimulationCase, depth: float) -> tuple[ReservoirState, int]:
+        def layer(self, case: SimulationCase, depth: Number) -> tuple[ReservoirState, int]:
             state = case.initial_state
             cell = int(np.argmin(np.abs(np.asarray(case.model.reservoir.depth) - depth)))
             return state, cell
@@ -943,7 +951,7 @@ class TestEquilibrium:
 
         @pytest.mark.parametrize("depth", [8360.0, 8400.0])
         def test_undersaturated_oil_keeps_the_rs_and_bubble_point_of_the_table(
-            self, capped: tuple[SimulationCase, list], depth: float
+            self, capped: tuple[SimulationCase, list], depth: Number
         ) -> None:
             case, _ = capped
             state, cell = self.layer(case, depth)
@@ -960,7 +968,7 @@ class TestEquilibrium:
             assert not [w for w in caught if "bubble point" in str(w.message)]
 
     class TestFreeOilInUndersaturatedGas:
-        def check(self, *, dew_point: float) -> None:
+        def check(self, *, dew_point: Number) -> None:
             initialization.warn_on_inconsistent_phase_state(
                 pressure=np.array([3000.0]),
                 oil_bubble_point_pressure=np.array([3000.0]),
@@ -993,7 +1001,7 @@ class TestEquilibrium:
         def invert(
             self,
             *,
-            targets: list[float],
+            targets: list[Number],
             curve_index: IntArray[OneDimension] | None = None,
             pressure: FloatArray[TwoDimensions] | None = None,
         ) -> tuple[FloatArray[OneDimension], FloatArray[OneDimension]] | None:
@@ -1034,7 +1042,7 @@ class TestEquilibrium:
         DEPTHS = np.arange(8300.0, 8481.0, 5.0)
 
         def pressures(
-            self, spe1: tuple[DeckFile, SimulationCase], **changes: float
+            self, spe1: tuple[DeckFile, SimulationCase], **changes: Number
         ) -> FloatArray[OneDimension]:
             import attrs
 
@@ -1059,12 +1067,12 @@ class TestEquilibrium:
             )
             return arrays.pressure
 
-        def at(self, values: FloatArray[OneDimension], depth: float) -> float:
+        def at(self, values: FloatArray[OneDimension], depth: Number) -> Number:
             return float(values[int(np.argmin(np.abs(self.DEPTHS - depth)))])
 
         @pytest.mark.parametrize("pcgo_at_goc", [0.0, 10.0])
         def test_a_datum_in_the_gas_cap_reproduces_the_pressures_of_an_oil_zone_datum(
-            self, spe1: tuple[DeckFile, SimulationCase], pcgo_at_goc: float
+            self, spe1: tuple[DeckFile, SimulationCase], pcgo_at_goc: Number
         ) -> None:
             contacts = dict(goc_depth=8350.0, woc_depth=8450.0, pcgo_at_goc=pcgo_at_goc)
             reference = self.pressures(spe1, datum_depth=8400.0, datum_pressure=4800.0, **contacts)
@@ -1078,7 +1086,7 @@ class TestEquilibrium:
 
         @pytest.mark.parametrize("pcow_at_woc", [0.0, 5.0])
         def test_a_datum_in_the_aquifer_reproduces_the_pressures_of_an_oil_zone_datum(
-            self, spe1: tuple[DeckFile, SimulationCase], pcow_at_woc: float
+            self, spe1: tuple[DeckFile, SimulationCase], pcow_at_woc: Number
         ) -> None:
             contacts = dict(goc_depth=8300.0, woc_depth=8380.0, pcow_at_woc=pcow_at_woc)
             reference = self.pressures(spe1, datum_depth=8360.0, datum_pressure=4790.0, **contacts)
@@ -1218,7 +1226,7 @@ class TestEquilibrium:
                 warnings.simplefilter("ignore")
                 return load(path)[1]
 
-        def layers(self, case: SimulationCase) -> tuple[ReservoirState, dict[float, int]]:
+        def layers(self, case: SimulationCase) -> tuple[ReservoirState, dict[Number, int]]:
             state = case.initial_state
             depth = np.asarray(case.model.reservoir.depth)
             cells = {z: int(np.argmin(np.abs(depth - z))) for z in (8335.0, 8360.0, 8400.0)}
@@ -1351,7 +1359,7 @@ class TestWaterGasState:
 
     @pytest.mark.parametrize("bad", [-1.0, np.nan])
     def test_invalid_explicit_rsw_is_rejected(
-        self, spe1_water_gas_state: tuple[DeckFile, SimulationCase], bad: float
+        self, spe1_water_gas_state: tuple[DeckFile, SimulationCase], bad: Number
     ) -> None:
         values = np.full(spe1_water_gas_state[1].model.reservoir.n_cells, 4.0)
         values[0] = bad

@@ -9,6 +9,7 @@ from bores.errors import ActionError, EventError, ValidationError
 from bores.schedule.base import Firings, Schedule, ScheduleContext, ScheduleItem
 from bores.schedule.events import TimeEvent
 from bores.schedule.utils import at, item, schedule
+from bores.types import Number
 
 Model = list[str]
 
@@ -253,7 +254,7 @@ class TestTimeEvent:
         ],
     )
     def test_fires_when_at_lies_in_the_interval_just_advanced(
-        self, previous_time: float | None, time: float, fires: bool
+        self, previous_time: Number | None, time: Number, fires: bool
     ) -> None:
         context = ScheduleContext(time=time, previous_time=previous_time)
         assert TimeEvent(at=10.0)([], context) is fires

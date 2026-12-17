@@ -4,7 +4,7 @@ import numpy as np
 
 from bores.constants import c
 from bores.grids.factories.cartesian import make_cartesian_grid
-from bores.types import FloatArray, OneDimension, Orientation, PhaseValues, TwoDimensions
+from bores.types import FloatArray, Number, OneDimension, Orientation, PhaseValues, TwoDimensions
 from bores.wells.base import FluidPhase
 from bores.wells.compile import InjectorControlModeTag, ProducerControlModeTag, compile_well_system
 from bores.wells.factories import make_injector, make_producer, make_well_controls, make_wells
@@ -53,8 +53,8 @@ CROSSFLOW = ([1500.0, 2500.0, 3500.0], [0.2, 0.25, 0.3], [0.1, 0.05, 0.12])
 
 
 def get_properties(
-    pressure: float, water_saturation: float, gas_saturation: float
-) -> tuple[dict[str, PhaseValues | float], ConnectionSampleDerivatives]:
+    pressure: Number, water_saturation: Number, gas_saturation: Number
+) -> tuple[dict[str, PhaseValues | Number], ConnectionSampleDerivatives]:
     """
     Every fluid property of one cell as an explicit function of its unknowns, with exact
     derivatives. Each property depends on pressure and on saturation, so a dependence the well
@@ -73,11 +73,11 @@ def get_properties(
     d_sg = (0.0, 0.0, 1.0)
 
     def quotient(
-        numerator: float,
-        d_numerator: tuple[float, float, float],
-        denominator: float,
-        d_denominator: tuple[float, float, float],
-    ) -> tuple[float, float, float]:
+        numerator: Number,
+        d_numerator: tuple[Number, Number, Number],
+        denominator: Number,
+        d_denominator: tuple[Number, Number, Number],
+    ) -> tuple[Number, Number, Number]:
         return tuple(
             dn / denominator - numerator * dd / denominator**2
             for dn, dd in zip(d_numerator, d_denominator, strict=True)
@@ -125,9 +125,9 @@ def get_properties(
 
 
 def make_samples(
-    pressures: FloatArray[OneDimension] | list[float],
-    water_saturations: FloatArray[OneDimension] | list[float],
-    gas_saturations: FloatArray[OneDimension] | list[float],
+    pressures: FloatArray[OneDimension] | list[Number],
+    water_saturations: FloatArray[OneDimension] | list[Number],
+    gas_saturations: FloatArray[OneDimension] | list[Number],
 ) -> list[ConnectionSample]:
     samples = []
     for index, state in enumerate(zip(pressures, water_saturations, gas_saturations, strict=True)):
@@ -159,16 +159,16 @@ class Well:
         *,
         kind: str = "producer",
         n: int = 3,
-        bhp: float = 1000.0,
+        bhp: Number = 1000.0,
         mode: ConnectionPressureMode = ConnectionPressureMode.UNIFORM_BHP,
         tubing: WellBoreModel | None = None,
         surface_sample: SurfaceSample | None = None,
         allows_crossflow: bool = True,
-        d_factor: float | None = None,
+        d_factor: Number | None = None,
         limits: typing.Any = None,
         injected: FluidPhase = FluidPhase.WATER,
         dtype: np.dtype | type[np.floating] = F64,
-        reference_depth: float | None = None,
+        reference_depth: Number | None = None,
     ) -> None:
         self.dtype = dtype
         grid = make_cartesian_grid(nx=1, ny=1, nz=n, dx=50.0, dy=50.0, dz=50.0)
@@ -205,11 +205,11 @@ class Well:
 
     def resolve(
         self,
-        pressures: FloatArray[OneDimension] | list[float],
-        water_saturations: FloatArray[OneDimension] | list[float],
-        gas_saturations: FloatArray[OneDimension] | list[float],
+        pressures: FloatArray[OneDimension] | list[Number],
+        water_saturations: FloatArray[OneDimension] | list[Number],
+        gas_saturations: FloatArray[OneDimension] | list[Number],
         *,
-        bhp: float | None = None,
+        bhp: Number | None = None,
         derivatives: bool = False,
         exhaustive: bool = False,
     ) -> None:
@@ -242,7 +242,8 @@ class Well:
             )
 
     def get_rates(
-        self, state: list[FloatArray[OneDimension]] | tuple[list[float], list[float], list[float]]
+        self,
+        state: list[FloatArray[OneDimension]] | tuple[list[Number], list[Number], list[Number]],
     ) -> tuple[FloatArray[TwoDimensions], FloatArray[TwoDimensions]]:
         """Connection reservoir rates and surface component rates, from the last resolve."""
         workspace = self.workspace
@@ -271,10 +272,10 @@ class Well:
 
 def assert_derivatives_match(
     well: Well,
-    state: tuple[list[float], list[float], list[float]],
-    bhp: float,
+    state: tuple[list[Number], list[Number], list[Number]],
+    bhp: Number,
     *,
-    tolerance: float = 2e-4,
+    tolerance: Number = 2e-4,
 ) -> None:
     """Compares every derivative of `well` at `state` with a central finite difference."""
     _pressures, _water_saturations, _gas_saturations = state
@@ -287,7 +288,7 @@ def assert_derivatives_match(
         for unknown in range(3):
 
             def solve(
-                shift: float, cell: int = cell, unknown: int = unknown
+                shift: Number, cell: int = cell, unknown: int = unknown
             ) -> tuple[FloatArray[TwoDimensions], FloatArray[TwoDimensions]]:
                 shifted = [np.array(values, dtype=F64) for values in state]
                 shifted[unknown][cell] += shift
@@ -355,7 +356,7 @@ def set_control(
     well: Well,
     mode: InjectorControlModeTag | ProducerControlModeTag,
     *,
-    target_rate: float | None = None,
+    target_rate: Number | None = None,
 ) -> None:
     well.system.controls.control_modes[0] = mode
     if target_rate is not None:
@@ -371,7 +372,7 @@ class DeepWell(Well):
         tubing: WellBoreModel,
         surface_sample: SurfaceSample,
         n: int = 3,
-        bhp: float = 3000.0,
+        bhp: Number = 3000.0,
     ) -> None:
         top = 7900.0
         grid = make_cartesian_grid(

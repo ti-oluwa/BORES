@@ -7,6 +7,7 @@ from bores.blackoil.satfunc.capillary_pressure.hysteresis import KilloughCapilla
 from bores.blackoil.satfunc.capillary_pressure.models import BrooksCoreyCapillaryPressureTable
 from bores.blackoil.satfunc.capillary_pressure.tables import ThreePhaseCapillaryPressureTable
 from bores.blackoil.satfunc.tables import as_three_phase_capillary_pressure_table
+from bores.types import Number
 
 ENDPOINTS = {
     "irreducible_water_saturation": 0.2,
@@ -47,7 +48,7 @@ def _hysteresis(
     )
 
 
-def _points(count: int = 20, seed: int = 5) -> list[tuple[float, float, float]]:
+def _points(count: int = 20, seed: int = 5) -> list[tuple[Number, Number, Number]]:
     rng = np.random.default_rng(seed)
     points = []
     while len(points) < count:
@@ -59,9 +60,9 @@ def _points(count: int = 20, seed: int = 5) -> list[tuple[float, float, float]]:
 
 def _pressures(
     table: KilloughCapillaryPressureTable | ThreePhaseCapillaryPressureTable,
-    sw: float,
-    so: float,
-    sg: float,
+    sw: Number,
+    so: Number,
+    sg: Number,
 ) -> np.ndarray:
     result = table.evaluate(sw, so, sg)
     return np.array([float(result["oil_water"]), float(result["gas_oil"])])

@@ -5,10 +5,11 @@ import math
 import pytest
 
 from bores.errors import ValidationError
+from bores.types import Number
 from bores.wells.trajectory import TrajectoryStation, WellTrajectory
 
 
-def station(measured_depth: float, x: float, y: float, z: float) -> TrajectoryStation:
+def station(measured_depth: Number, x: Number, y: Number, z: Number) -> TrajectoryStation:
     return TrajectoryStation(measured_depth=measured_depth, x=x, y=y, z=z)
 
 
@@ -40,7 +41,7 @@ class TestWellTrajectory:
             WellTrajectory(stations=[station(0.0, 0.0, 0.0, 0.0)])
 
     @pytest.mark.parametrize("second_depth", [0.0, -5.0])
-    def test_measured_depth_must_strictly_increase(self, second_depth: float) -> None:
+    def test_measured_depth_must_strictly_increase(self, second_depth: Number) -> None:
         with pytest.raises(ValidationError, match="strictly increasing"):
             WellTrajectory(
                 stations=[station(0.0, 0.0, 0.0, 0.0), station(second_depth, 0.0, 0.0, 10.0)]
@@ -64,14 +65,14 @@ class TestPositionAndDirection:
 
     @pytest.mark.parametrize("measured_depth", [0.0, 1500.0])
     def test_position_at_the_ends_is_the_end_station(
-        self, horizontal_well: WellTrajectory, measured_depth: float
+        self, horizontal_well: WellTrajectory, measured_depth: Number
     ) -> None:
         end = horizontal_well.stations[0 if measured_depth == 0.0 else -1]
         assert horizontal_well.position_at(measured_depth) == pytest.approx((end.x, end.y, end.z))
 
     @pytest.mark.parametrize("measured_depth", [-1.0, 1500.1])
     def test_a_depth_outside_the_range_is_rejected(
-        self, horizontal_well: WellTrajectory, measured_depth: float
+        self, horizontal_well: WellTrajectory, measured_depth: Number
     ) -> None:
         with pytest.raises(ValidationError, match="outside"):
             horizontal_well.position_at(measured_depth)
@@ -129,7 +130,7 @@ class TestMeasuredDepthAtVerticalDepth:
 
     @pytest.mark.parametrize("depth", [-1.0, 1000.5])
     def test_a_depth_the_path_never_reaches_is_rejected(
-        self, vertical: WellTrajectory, depth: float
+        self, vertical: WellTrajectory, depth: Number
     ) -> None:
         with pytest.raises(ValidationError, match="never reaches"):
             vertical.get_measured_depth_at(depth)

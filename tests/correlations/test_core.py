@@ -5,6 +5,7 @@ import pytest
 
 from bores.correlations import core
 from bores.errors import ValidationError
+from bores.types import Number
 
 coolprop = pytest.importorskip("CoolProp")
 
@@ -123,7 +124,7 @@ class TestTotalCompressibility:
 
 
 class TestHydrocarbonInPlace:
-    base: typing.ClassVar[dict[str, float]] = dict(
+    base: typing.ClassVar[dict[str, Number]] = dict(
         area=100.0,
         thickness=50.0,
         porosity=0.2,
@@ -165,7 +166,7 @@ class TestHydrocarbonInPlace:
             {"hydrocarbon_type": "steam"},
         ],
     )
-    def test_invalid_inputs_raise(self, change: dict[str, float] | dict[str, str]) -> None:
+    def test_invalid_inputs_raise(self, change: dict[str, Number] | dict[str, str]) -> None:
         with pytest.raises(ValidationError):
             core.compute_fluid_in_place(**{**self.base, **change})
 

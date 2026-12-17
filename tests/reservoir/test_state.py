@@ -19,7 +19,7 @@ from bores.reservoir.state import (
 )
 from bores.reservoir.workspace import HysteresisWorkspace
 from bores.simulation.case import SimulationCase
-from bores.types import UnitSystem
+from bores.types import Number, UnitSystem
 from tests.factories import N_CELLS, SPE1_DECK, as_columns, make_grid, make_reservoir_state
 
 WATER_PATH = [0.5, 0.3, 0.2, 0.35, 0.5, 0.4]
@@ -29,8 +29,8 @@ GAS_PATH = [0.10, 0.25, 0.40, 0.30, 0.20, 0.30, 0.45]
 
 def _walk(
     *,
-    water_path: list[float],
-    gas_path: list[float],
+    water_path: list[Number],
+    gas_path: list[Number],
     water_imbibition_when_increasing: bool,
     gas_imbibition_when_increasing: bool,
 ) -> list[Hysteresis]:

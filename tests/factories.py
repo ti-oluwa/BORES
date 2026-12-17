@@ -13,7 +13,15 @@ from bores.grids.base import Grid
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.reservoir.state import Hysteresis, ReservoirState
 from bores.schedule.summary import SummaryReport
-from bores.types import FloatArray, FluidPhase, OneDimension, Phases, PhaseValues, UnitSystem
+from bores.types import (
+    FloatArray,
+    FluidPhase,
+    Number,
+    OneDimension,
+    Phases,
+    PhaseValues,
+    UnitSystem,
+)
 from bores.wells.base import Perforation
 from bores.wells.controls import (
     BHPLimit,
@@ -52,12 +60,12 @@ def make_grid() -> Grid:
 
 
 def make_reservoir_state(
-    shift: float = 0.0,
+    shift: Number = 0.0,
     unit_system: UnitSystem = UnitSystem.FIELD,
     dtype: type[np.floating] = np.float64,
     hysteresis: bool = False,
 ) -> ReservoirState:
-    def filled(value: float = 0.0) -> FloatArray[OneDimension]:
+    def filled(value: Number = 0.0) -> FloatArray[OneDimension]:
         return np.full(N_CELLS, value, dtype=dtype)
 
     water = np.linspace(0.2, 0.4, N_CELLS).astype(dtype)
@@ -91,7 +99,7 @@ def make_reservoir_state(
 
 
 def make_perforation_state(
-    cell_index: int, flowing_pressure: float, oil: float, water: float, gas: float
+    cell_index: int, flowing_pressure: Number, oil: Number, water: Number, gas: Number
 ) -> PerforationState:
     return PerforationState(
         perforation=Perforation(top_depth=1000.0, bottom_depth=1010.0),
@@ -101,7 +109,7 @@ def make_perforation_state(
     )
 
 
-def make_well_states(shift: float = 0.0) -> WellStates:
+def make_well_states(shift: Number = 0.0) -> WellStates:
     producer = WellState(
         well_name="PROD1",
         is_open=True,

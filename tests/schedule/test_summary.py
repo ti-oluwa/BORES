@@ -1,10 +1,25 @@
 """Tests for `bores.schedule.summary`."""
 
+import datetime
+import types
+
 import numpy as np
 import pytest
 
-from bores.errors import ValidationError
-from bores.schedule.summary import SummaryReport, as_dataframe
+from bores.errors import SummaryError, ValidationError
+from bores.schedule.base import Firings, Schedule, ScheduleContext
+from bores.schedule.summary import (
+    RecordSummary,
+    SummaryRecord,
+    SummaryReport,
+    as_dataframe,
+    build_summary_items,
+    build_summary_schedule,
+    get_workspace,
+    record_at,
+    record_every,
+)
+from bores.types import Number, UnitSystem
 from tests.factories import START_DATE, as_columns, is_categorical, make_summary_report
 
 
@@ -142,7 +157,7 @@ class TestSummaryReportAsDataframe:
     )
     def test_invalid_requests_are_rejected(
         self,
-        kwargs: dict[str, bool] | dict[str, float] | dict[str, list[str]] | dict[str, str],
+        kwargs: dict[str, bool] | dict[str, Number] | dict[str, list[str]] | dict[str, str],
         message: str,
     ) -> None:
         with pytest.raises(ValidationError, match=message):
@@ -153,3 +168,338 @@ class TestSummaryReportAsDataframe:
         assert as_columns(report.as_dataframe(backend=backend, layout="long")) == as_columns(
             as_dataframe(report, backend=backend, layout="long")
         )
+
+
+class Constant:
+    """A summary vector that always reads `value`."""
+
+    def __init__(self, key: str, value: Number) -> None:
+        self.key = key
+        self.value = value
+
+    def __call__(self, model: object, context: ScheduleContext) -> Number:
+        return self.value
+
+
+class Elapsed:
+    """A summary vector that reads twice the elapsed time."""
+
+    key = "TWICE"
+
+    def __call__(self, model: object, context: ScheduleContext) -> Number:
+        return 2.0 * context.time
+
+
+def recorded(*entries: tuple[str, Number, Number]) -> SummaryReport:
+    report = SummaryReport()
+    for key, time, value in entries:
+        report.record(key=key, time=time, value=value)
+    return report
+
+
+class TestSummaryReportRecording:
+    """Records go in at strictly increasing times for each vector, and can be discarded."""
+
+    def test_record_returns_what_it_stored(self) -> None:
+        stamp = datetime.datetime(2020, 1, 2)
+        record = SummaryReport().record(key="FOPR", time=1.0, value=5.0, time_step=3, date=stamp)
+        assert record == SummaryRecord(key="FOPR", time=1.0, value=5.0, time_step=3, date=stamp)
+
+    @pytest.mark.parametrize("time", [2.0, 1.0])
+    def test_a_vector_cannot_be_recorded_at_or_before_its_latest_time(self, time: Number) -> None:
+        report = recorded(("FOPR", 2.0, 1.0))
+        with pytest.raises(SummaryError, match="strictly increasing"):
+            report.record(key="FOPR", time=time, value=9.0)
+        assert len(report) == 1
+
+    def test_different_vectors_may_share_a_time(self) -> None:
+        report = recorded(("FOPR", 1.0, 1.0), ("FWPR", 1.0, 2.0))
+        assert len(report) == 2
+
+    def test_discard_after_removes_later_records_of_every_vector(self) -> None:
+        report = recorded(
+            ("FOPR", 1.0, 1.0), ("FOPR", 2.0, 2.0), ("FOPR", 3.0, 3.0), ("FWPR", 3.0, 9.0)
+        )
+        assert report.discard_after(time=2.0) == 2
+        assert [record.time for record in report] == [1.0, 2.0]
+        assert "FWPR" not in report
+
+    def test_a_record_at_exactly_the_cutoff_is_kept(self) -> None:
+        report = recorded(("FOPR", 1.0, 1.0), ("FOPR", 2.0, 2.0))
+        assert report.discard_after(time=2.0) == 0
+        assert len(report) == 2
+
+    def test_a_discarded_time_can_be_recorded_again(self) -> None:
+        report = recorded(("FOPR", 1.0, 1.0), ("FOPR", 2.0, 2.0))
+        report.discard_after(time=1.0)
+        report.record(key="FOPR", time=2.0, value=8.0)
+        assert report.series("FOPR")[1].tolist() == [1.0, 8.0]
+
+    def test_discarding_refreshes_a_series_that_was_already_read(self) -> None:
+        report = recorded(("FOPR", 1.0, 1.0), ("FOPR", 2.0, 2.0))
+        report.series("FOPR")
+        report.discard_after(time=1.0)
+        assert report.series("FOPR")[0].tolist() == [1.0]
+
+
+class TestSummaryReportQueries:
+    """A report answers questions about each vector from its own records."""
+
+    @pytest.fixture
+    def report(self) -> SummaryReport:
+        return recorded(
+            ("FOPR", 1.0, 10.0),
+            ("WBHP:P1", 1.0, 3000.0),
+            ("FOPR", 2.0, 20.0),
+            ("FOPR", 4.0, 40.0),
+        )
+
+    def test_keys_are_the_distinct_vectors(self, report: SummaryReport) -> None:
+        assert report.keys() == frozenset({"FOPR", "WBHP:P1"})
+
+    def test_count_is_per_vector(self, report: SummaryReport) -> None:
+        assert (report.count("FOPR"), report.count("WBHP:P1"), report.count("NONE")) == (3, 1, 0)
+
+    def test_get_returns_a_vectors_records_in_order(self, report: SummaryReport) -> None:
+        assert [record.value for record in report.get("FOPR")] == [10.0, 20.0, 40.0]
+        assert report.get("NONE") == []
+
+    def test_series_gives_double_precision_times_and_values(self, report: SummaryReport) -> None:
+        times, values = report.series("FOPR")
+        assert times.tolist() == [1.0, 2.0, 4.0]
+        assert values.tolist() == [10.0, 20.0, 40.0]
+        assert times.dtype == values.dtype == np.float64
+
+    def test_series_of_an_unrecorded_vector_is_empty(self, report: SummaryReport) -> None:
+        times, values = report.series("NONE")
+        assert times.size == values.size == 0
+
+    def test_series_is_reused_until_the_vector_gains_a_record(self, report: SummaryReport) -> None:
+        first = report.series("FOPR")
+        assert report.series("FOPR")[0] is first[0]
+        report.record(key="FOPR", time=5.0, value=50.0)
+        assert report.series("FOPR")[1].tolist() == [10.0, 20.0, 40.0, 50.0]
+
+    def test_last_is_the_latest_record(self, report: SummaryReport) -> None:
+        last = report.last("FOPR")
+        assert last is not None
+        assert (last.time, last.value) == (4.0, 40.0)
+        assert report.last("NONE") is None
+
+    @pytest.mark.parametrize(
+        ("time", "expected"),
+        [
+            (0.5, None),
+            (1.0, 10.0),
+            (1.9, 10.0),
+            (2.0, 20.0),
+            (3.0, 20.0),
+            (4.0, 40.0),
+            (99.0, 40.0),
+        ],
+    )
+    def test_at_is_the_latest_record_at_or_before_the_time(
+        self, report: SummaryReport, time: Number, expected: Number | None
+    ) -> None:
+        found = report.at("FOPR", time=time)
+        assert (found.value if found else None) == expected
+
+    def test_at_for_an_unrecorded_vector_is_none(self, report: SummaryReport) -> None:
+        assert report.at("NONE", time=1.0) is None
+
+    def test_between_is_inclusive_at_both_ends(self, report: SummaryReport) -> None:
+        times, values = report.between("FOPR", start=2.0, end=4.0)
+        assert times.tolist() == [2.0, 4.0]
+        assert values.tolist() == [20.0, 40.0]
+
+    def test_between_an_empty_window_is_empty(self, report: SummaryReport) -> None:
+        assert report.between("FOPR", start=2.5, end=3.5)[0].size == 0
+
+    def test_membership_is_by_vector_key(self, report: SummaryReport) -> None:
+        assert "FOPR" in report
+        assert "NONE" not in report
+        assert 3 not in report
+
+    def test_records_appended_directly_are_picked_up(self, report: SummaryReport) -> None:
+        report.records.append(SummaryRecord(key="NEW", time=1.0, value=1.0))
+        assert report.count("NEW") == 1
+        assert "NEW" in report
+
+    def test_it_survives_a_dump_and_load(self, report: SummaryReport) -> None:
+        restored = SummaryReport.load(report.dump())
+        assert restored.records == report.records
+        assert restored.series("FOPR")[1].tolist() == [10.0, 20.0, 40.0]
+
+
+class TestRecordSummary:
+    """The action reads each vector and records it under the vector's own key."""
+
+    def context(self, report: object, **fields: object) -> ScheduleContext:
+        return ScheduleContext(time=10.0, time_step=4, extra={"summary_report": report}, **fields)
+
+    def test_records_every_quantity_at_the_context_time(self) -> None:
+        report = SummaryReport()
+        action = RecordSummary(quantities=[Constant("FOPR", 5.0), Elapsed()])
+        action(None, self.context(report))
+        assert [(r.key, r.time, r.value, r.time_step) for r in report] == [
+            ("FOPR", 10.0, 5.0, 4),
+            ("TWICE", 10.0, 20.0, 4),
+        ]
+
+    def test_returns_the_model_it_was_given(self) -> None:
+        model = types.SimpleNamespace()
+        action = RecordSummary(quantities=[Constant("FOPR", 5.0)])
+        assert action(model, self.context(SummaryReport())) is model
+
+    def test_dates_are_recorded_only_when_the_run_has_a_start_date(self) -> None:
+        report = SummaryReport()
+        action = RecordSummary(quantities=[Constant("FOPR", 5.0)])
+        action(None, self.context(report))
+        action(
+            None,
+            ScheduleContext(
+                time=11.0,
+                extra={"summary_report": report},
+                start_date=datetime.datetime(2020, 1, 1),
+                unit_system=UnitSystem.FIELD,
+            ),
+        )
+        assert [record.date for record in report] == [None, datetime.datetime(2020, 1, 12)]
+
+    @pytest.mark.parametrize("report", [None, {}, "report"], ids=["none", "dict", "str"])
+    def test_a_missing_or_wrong_report_is_an_error(self, report: object) -> None:
+        action = RecordSummary(quantities=[Constant("FOPR", 5.0)])
+        with pytest.raises(SummaryError, match="summary_report"):
+            action(None, self.context(report))
+
+    def test_a_context_without_the_report_is_an_error(self) -> None:
+        action = RecordSummary(quantities=[Constant("FOPR", 5.0)])
+        with pytest.raises(SummaryError, match="summary_report"):
+            action(None, ScheduleContext(time=1.0))
+
+
+class TestGetWorkspace:
+    """The workspace comes out of the context, and anything else is an error."""
+
+    @pytest.mark.parametrize("extra", [{}, {"workspace": "no"}], ids=["missing", "wrong-type"])
+    def test_a_missing_or_wrong_workspace_is_an_error(self, extra: dict[str, object]) -> None:
+        with pytest.raises(SummaryError, match="workspace"):
+            get_workspace(context=ScheduleContext(time=1.0, extra=extra))
+
+
+class TestBuildSummaryItems:
+    """One item per report time, all recording the same vectors."""
+
+    def test_builds_one_time_item_per_report_time(self) -> None:
+        items = build_summary_items([Constant("FOPR", 1.0)], report_times=[10.0, 20.0])
+        assert [item.name for item in items] == ["summary@10.0", "summary@20.0"]
+        assert [item.event.at for item in items] == [10.0, 20.0]
+        assert items[0].action is items[1].action
+
+    def test_report_times_at_or_before_the_compile_point_are_dropped(self) -> None:
+        items = build_summary_items(
+            [Constant("FOPR", 1.0)], report_times=[0.0, 10.0, 20.0], compiled_at=10.0
+        )
+        assert [item.event.at for item in items] == [20.0]
+
+    def test_the_time_factor_converts_the_event_time_but_not_the_name(self) -> None:
+        items = build_summary_items([Constant("FOPR", 1.0)], report_times=[2.0], time_factor=365.0)
+        assert (items[0].event.at, items[0].name) == (730.0, "summary@2.0")
+
+    def test_no_vectors_means_no_items(self) -> None:
+        assert build_summary_items([], report_times=[10.0]) == []
+
+
+class TestBuildSummarySchedule:
+    """A deck's report times become the schedule's recording times, in the schedule's units."""
+
+    def deck(self, unit_system: UnitSystem) -> types.SimpleNamespace:
+        return types.SimpleNamespace(unit_system=unit_system, report_times=[30.0, 60.0])
+
+    def test_records_at_each_report_time(self) -> None:
+        schedule = build_summary_schedule(
+            [Constant("FOPR", 1.0)], deck_file=self.deck(UnitSystem.FIELD)
+        )
+        assert [item.event.at for item in schedule] == [30.0, 60.0]
+
+    def test_the_schedule_unit_system_converts_the_times(self) -> None:
+        field = build_summary_schedule(
+            [Constant("FOPR", 1.0)],
+            deck_file=self.deck(UnitSystem.FIELD),
+            unit_system=UnitSystem.METRIC,
+        )
+        assert [item.event.at for item in field] == pytest.approx([30.0, 60.0])
+
+    def test_only_times_after_the_compile_point_are_recorded(self) -> None:
+        schedule = build_summary_schedule(
+            [Constant("FOPR", 1.0)], deck_file=self.deck(UnitSystem.FIELD), compiled_at=30.0
+        )
+        assert [item.event.at for item in schedule] == [60.0]
+
+    def test_running_the_schedule_records_the_vectors(self) -> None:
+        schedule = build_summary_schedule(
+            [Constant("FOPR", 5.0)], deck_file=self.deck(UnitSystem.FIELD)
+        )
+        report = SummaryReport()
+        schedule.advance(None, time=45.0, previous_time=0.0, extra={"summary_report": report})
+        assert [(r.key, r.value) for r in report] == [("FOPR", 5.0)]
+
+
+class TestRecordEvery:
+    """Records at a fixed cadence."""
+
+    def test_records_at_each_interval(self) -> None:
+        plan = Schedule(items=[record_every(every=10.0, quantities=[Elapsed()])])
+        report = SummaryReport()
+        previous: Number | None = 0.0
+        for time in (5.0, 10.0, 15.0, 20.0, 25.0, 30.0):
+            plan.advance(
+                None,
+                time=time,
+                previous_time=previous,
+                extra={"summary_report": report},
+                firings=Firings(),
+            )
+            previous = time
+        assert report.series("TWICE")[0].tolist() == [10.0, 20.0, 30.0]
+
+    def test_the_default_name_lists_the_vectors(self) -> None:
+        item = record_every(every=10.0, quantities=[Constant("FOPR", 1.0), Constant("FWPR", 1.0)])
+        assert "FOPR,FWPR" in item.name
+
+    def test_max_firings_caps_the_number_of_records(self) -> None:
+        item = record_every(every=1.0, quantities=[Elapsed()], max_firings=2)
+        assert item.max_firings == 2
+
+
+class TestRecordAt:
+    """Records once, at a time or a time step."""
+
+    def test_at_a_time(self) -> None:
+        item = record_at(quantities=[Constant("FOPR", 1.0)], time=50.0)
+        assert item.event.at == 50.0
+
+    def test_at_a_time_step(self) -> None:
+        item = record_at(quantities=[Constant("FOPR", 1.0)], time_step=7)
+        assert item.event.at == 7
+
+    def test_a_time_step_event_fires_on_that_step(self) -> None:
+        item = record_at(quantities=[Elapsed()], time_step=7)
+        report = SummaryReport()
+        context = ScheduleContext(
+            time=3.0,
+            time_step=7,
+            previous_time_step=6,
+            extra={"summary_report": report},
+        )
+        assert item.event(None, context)
+        item.action(None, context)
+        assert report.count("TWICE") == 1
+
+    @pytest.mark.parametrize("given", [{}, {"time": 1.0, "time_step": 2}], ids=["neither", "both"])
+    def test_exactly_one_of_time_or_time_step_is_required(self, given: dict[str, Number]) -> None:
+        with pytest.raises(ValidationError, match="exactly one"):
+            record_at(quantities=[Constant("FOPR", 1.0)], **given)
+
+    def test_a_custom_name_is_kept(self) -> None:
+        assert record_at(quantities=[Elapsed()], time=1.0, name="mine").name == "mine"

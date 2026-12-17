@@ -14,6 +14,7 @@ from bores.types import (
     FloatArray,
     FloatOrArray,
     IntCellArray,
+    Number,
     NumberArray,
     OneDimension,
     UnitSystem,
@@ -62,7 +63,7 @@ class TestClip:
     @pytest.mark.parametrize(
         ("value", "expected"), [(-1.0, 0.0), (0.5, 0.5), (2.0, 1.0), (0.0, 0.0), (1.0, 1.0)]
     )
-    def test_clip_scalar(self, value: float, expected: float) -> None:
+    def test_clip_scalar(self, value: Number, expected: Number) -> None:
         assert clip_scalar(value, 0.0, 1.0) == expected
 
     def test_clip_applies_elementwise(self) -> None:
@@ -198,7 +199,7 @@ class TestDates:
         ],
     )
     def test_get_current_date(
-        self, unit_system: UnitSystem, elapsed: float, expected: timedelta
+        self, unit_system: UnitSystem, elapsed: Number, expected: timedelta
     ) -> None:
         date = get_current_date(
             start_date=self.START, elapsed_time=elapsed, unit_system=unit_system

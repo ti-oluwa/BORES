@@ -5,7 +5,7 @@ import pytest
 
 from bores.errors import ValidationError
 from bores.precision import with_precision
-from bores.types import FloatArray, OneDimension, PhaseValues
+from bores.types import FloatArray, Number, OneDimension, PhaseValues
 from bores.wells.base import FluidPhase
 from bores.wells.compile import InjectorControlModeTag, ProducerControlModeTag
 from bores.wells.controls import (
@@ -69,9 +69,9 @@ class TestWellDerivatives:
     )
     def test_derivatives_match_finite_differences(
         self,
-        scenario: dict[str, ConnectionPressureMode | float | str]
-        | dict[str, FluidPhase | float | str]
-        | dict[str, float | str],
+        scenario: dict[str, ConnectionPressureMode | Number | str]
+        | dict[str, FluidPhase | Number | str]
+        | dict[str, Number | str],
     ) -> None:
         well = Well(**scenario)
         assert_derivatives_match(well, NORMAL, scenario["bhp"])
@@ -79,7 +79,7 @@ class TestWellDerivatives:
     @pytest.mark.parametrize("kind,bhp", [("producer", 2000.0), ("injector", 3000.0)])
     @pytest.mark.parametrize("hydraulic", [False, True])
     def test_crossflowing_connections_have_derivatives(
-        self, kind: str, bhp: float, hydraulic: bool
+        self, kind: str, bhp: Number, hydraulic: bool
     ) -> None:
         options = dict(kind=kind, bhp=bhp)
         if hydraulic:
@@ -98,7 +98,7 @@ class TestWellDerivatives:
         "kind,bhp,density", [("producer", 1500.0, 40.0), ("injector", 4000.0, 62.4)]
     )
     def test_tubing_head_pressure_derivatives_match_finite_differences(
-        self, kind: str, bhp: float, density: float
+        self, kind: str, bhp: Number, density: Number
     ) -> None:
         sample = SurfaceSample(
             density=density,
@@ -121,9 +121,9 @@ class TestWellDerivatives:
 
         def get_thp(
             state: list[FloatArray[OneDimension]]
-            | tuple[list[float], list[float], list[float]] = NORMAL,
-            bhp: float = bhp,
-        ) -> float:
+            | tuple[list[Number], list[Number], list[Number]] = NORMAL,
+            bhp: Number = bhp,
+        ) -> Number:
             well.resolve(*state, bhp=bhp)
             return float(well.workspace.thps[0])
 
@@ -137,7 +137,7 @@ class TestWellDerivatives:
         for cell in range(3):
             for unknown in range(3):
 
-                def at(shift: float, cell: int = cell, unknown: int = unknown) -> float:
+                def at(shift: Number, cell: int = cell, unknown: int = unknown) -> Number:
                     shifted = [np.array(values, dtype=F64) for values in NORMAL]
                     shifted[unknown][cell] += shift
                     return get_thp(shifted)
@@ -412,9 +412,9 @@ class TestWellDerivatives:
         self,
         name: str,
         kind: str,
-        bhp: float,
-        state: tuple[list[float], list[float], list[float]],
-        reference_depth: float | None,
+        bhp: Number,
+        state: tuple[list[Number], list[Number], list[Number]],
+        reference_depth: Number | None,
     ) -> None:
         wellbore = WELLBORES[name](tubing_inner_diameter=0.25)
         results = []

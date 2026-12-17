@@ -16,7 +16,7 @@ from bores.blackoil.satfunc.tables import (
 )
 from bores.blackoil.satfunc.utils import pchip_resample
 from bores.errors import ValidationError
-from bores.types import FloatArray, FluidPhase, OneDimension, UnitSystem
+from bores.types import FloatArray, FluidPhase, Number, OneDimension, UnitSystem
 
 ENDPOINTS = {
     "irreducible_water_saturation": 0.2,
@@ -42,7 +42,7 @@ def _capillary_source(**kwargs: str) -> ThreePhaseCapillaryPressureTable:
     )
 
 
-def _count_near_start(axis: FloatArray[OneDimension], span: float) -> int:
+def _count_near_start(axis: FloatArray[OneDimension], span: Number) -> int:
     """Number of knots in the first 10 % of the range."""
     return int(np.sum(axis < axis[0] + 0.1 * span))
 
