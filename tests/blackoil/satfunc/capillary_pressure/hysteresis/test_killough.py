@@ -5,6 +5,7 @@ import pytest
 
 from bores.blackoil.satfunc.capillary_pressure.hysteresis import KilloughCapillaryPressureTable
 from bores.blackoil.satfunc.capillary_pressure.models import BrooksCoreyCapillaryPressureTable
+from bores.blackoil.satfunc.capillary_pressure.tables import ThreePhaseCapillaryPressureTable
 from bores.blackoil.satfunc.tables import as_three_phase_capillary_pressure_table
 
 ENDPOINTS = {
@@ -17,7 +18,7 @@ SWC = ENDPOINTS["irreducible_water_saturation"]
 REORIENTED = {"oil_water_reference_phase": "non_wetting", "gas_oil_reference_phase": "wetting"}
 
 
-def _tabular(**options):
+def _tabular(**options: str) -> ThreePhaseCapillaryPressureTable:
     return as_three_phase_capillary_pressure_table(
         BrooksCoreyCapillaryPressureTable(**ENDPOINTS),
         n_points=500,
@@ -27,7 +28,9 @@ def _tabular(**options):
     )
 
 
-def _hysteresis(oriented: bool = False, with_imbibition: bool = False):
+def _hysteresis(
+    oriented: bool = False, with_imbibition: bool = False
+) -> KilloughCapillaryPressureTable:
     base = _tabular(**(REORIENTED if oriented else {}))
     options = (
         {
@@ -44,7 +47,7 @@ def _hysteresis(oriented: bool = False, with_imbibition: bool = False):
     )
 
 
-def _points(count: int = 20, seed: int = 5):
+def _points(count: int = 20, seed: int = 5) -> list[tuple[float, float, float]]:
     rng = np.random.default_rng(seed)
     points = []
     while len(points) < count:
@@ -54,13 +57,18 @@ def _points(count: int = 20, seed: int = 5):
     return points
 
 
-def _pressures(table, sw, so, sg) -> np.ndarray:
+def _pressures(
+    table: KilloughCapillaryPressureTable | ThreePhaseCapillaryPressureTable,
+    sw: float,
+    so: float,
+    sg: float,
+) -> np.ndarray:
     result = table.evaluate(sw, so, sg)
     return np.array([float(result["oil_water"]), float(result["gas_oil"])])
 
 
 @pytest.mark.parametrize("oriented", [False, True], ids=["default", "reoriented"])
-def test_drainage_matches_the_tabular_table(oriented):
+def test_drainage_matches_the_tabular_table(oriented: bool) -> None:
     """Whatever the reference axes, a two-phase table is queried at its own system's saturations."""
     reference = _tabular()
     table = _hysteresis(oriented=oriented)
@@ -71,7 +79,7 @@ def test_drainage_matches_the_tabular_table(oriented):
 
 
 @pytest.mark.parametrize("oriented", [False, True], ids=["default", "reoriented"])
-def test_derivatives_match_finite_differences(oriented):
+def test_derivatives_match_finite_differences(oriented: bool) -> None:
     """The solver uses `dpcow_dsw - dpcow_dso`, `-dpcow_dso`, `-dpcgo_dso`, `dpcgo_dsg - dpcgo_dso`."""
     table = _hysteresis(oriented=oriented)
     step = 1e-6
@@ -97,7 +105,7 @@ def test_derivatives_match_finite_differences(oriented):
 
 
 @pytest.mark.parametrize("oriented", [False, True], ids=["default", "reoriented"])
-def test_scanning_between_identical_curves_reproduces_the_curve(oriented):
+def test_scanning_between_identical_curves_reproduces_the_curve(oriented: bool) -> None:
     """Boolean imbibition flags must work, and identical drainage and imbibition curves give the same Pc."""
     table = _hysteresis(oriented=oriented, with_imbibition=True)
     reference = _tabular()
@@ -120,12 +128,12 @@ def test_scanning_between_identical_curves_reproduces_the_curve(oriented):
     np.testing.assert_allclose(result["gas_oil"], expected["gas_oil"], rtol=1e-9)
 
 
-def test_connate_water_is_read_from_the_oil_water_table():
+def test_connate_water_is_read_from_the_oil_water_table() -> None:
     assert _hysteresis().get_connate_water_saturation() == pytest.approx(SWC)
     assert _hysteresis(oriented=True).get_connate_water_saturation() == pytest.approx(SWC)
 
 
-def test_a_parametric_oil_water_table_with_a_tabular_gas_oil_table():
+def test_a_parametric_oil_water_table_with_a_tabular_gas_oil_table() -> None:
     """The connate water saturation comes from the parametric model when it is the oil-water table."""
     reoriented = _tabular(**REORIENTED)
     table = KilloughCapillaryPressureTable(
@@ -140,7 +148,7 @@ def test_a_parametric_oil_water_table_with_a_tabular_gas_oil_table():
         )
 
 
-def test_evaluate_with_derivatives_equals_the_separate_calls():
+def test_evaluate_with_derivatives_equals_the_separate_calls() -> None:
     table = _hysteresis(with_imbibition=False)
     other = _tabular(**REORIENTED)
     table = KilloughCapillaryPressureTable(

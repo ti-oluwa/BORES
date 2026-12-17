@@ -1,6 +1,7 @@
 """Tests for `bores.grids.io.grdecl`."""
 
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -12,13 +13,14 @@ from bores.datastructures import (
     IndexDirection,
 )
 from bores.errors import ValidationError
+from bores.grids.base import Grid
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.grids.io.grdecl import GridImportError, build_grdecl_text, dump_grdecl, load_grdecl
 from bores.types import UnitSystem
 from tests.factories import DATA_DIR
 
 
-def cartesian_deck_text(comment=""):
+def cartesian_deck_text(comment: str = "") -> str:
     cells = NX * NY * NZ
     text = f"{comment}SPECGRID\n{NX} {NY} {NZ} 1 F /\n\nGRIDUNIT\nFEET /\n\n"
     text += keyword("DX", [10] * cells) + keyword("DY", [12] * cells)
@@ -47,19 +49,19 @@ def build(orientation_block: str = "") -> str:
     return BASE.format(orientation=orientation_block)
 
 
-def load(orientation_block: str = ""):
+def load(orientation_block: str = "") -> Grid:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return load_grdecl(build(orientation_block))
 
 
-def write_deck(tmp_path, body):
+def write_deck(tmp_path: Path, body: str) -> Path:
     path = tmp_path / "grid.grdecl"
     path.write_text(body)
     return path
 
 
-def keyword(name, values):
+def keyword(name: str, values: list[float] | list[int]) -> str:
     return f"{name}\n" + " ".join(map(str, values)) + " /\n"
 
 
@@ -68,7 +70,13 @@ NX, NY, NZ = 4, 3, 3
 N = NX * NY * NZ
 
 
-def cartesian_deck(dx=None, dz=None, tops=None, actnum=None, extra=""):
+def cartesian_deck(
+    dx: list[int] | None = None,
+    dz: list[float] | None = None,
+    tops: list[int] | None = None,
+    actnum: list[int] | None = None,
+    extra: str = "",
+) -> str:
     text = f"SPECGRID\n{NX} {NY} {NZ} 1 F /\nGRIDUNIT\nFEET /\n"
     text += keyword("DX", dx or [10] * N) + keyword("DY", [12] * N) + keyword("DZ", dz or [2] * N)
     text += keyword("TOPS", tops or [2000] * (NX * NY))
@@ -89,13 +97,13 @@ class TestMapAxesFromDecks:
             ("40X48X13_faults", UnitSystem.FIELD),
         ],
     )
-    def test_bundled_decks_with_map_axes_load(self, name, unit_system):
+    def test_bundled_decks_with_map_axes_load(self, name: str, unit_system: UnitSystem) -> None:
         grid = load_grdecl(DATA_DIR / f"{name}.grdecl", unit_system=unit_system)
         active = grid.cell_statuses == 1
         assert active.any()
         assert (grid.cell_volumes[active] >= 0.0).all()
 
-    def test_deck_with_swapped_map_axes_values_reports_map_axes(self, tmp_path):
+    def test_deck_with_swapped_map_axes_values_reports_map_axes(self, tmp_path: Path) -> None:
         deck = (DATA_DIR / "cartesian.grdecl").read_text()
         broken = deck.replace(
             "450000.000000  6299900.000000    450000.000000  6300000.000000    450100.000000  6300000.000000",
@@ -111,7 +119,7 @@ class TestMapAxesFromDecks:
 class TestSources:
     """Loading a grid from a path, a string path or raw text."""
 
-    def test_raw_text_loads_the_same_grid_as_the_file(self, tmp_path):
+    def test_raw_text_loads_the_same_grid_as_the_file(self, tmp_path: Path) -> None:
         text = cartesian_deck_text()
         path = tmp_path / "deck.grdecl"
         path.write_text(text)
@@ -122,23 +130,23 @@ class TestSources:
         assert from_text.cell_volumes.sum() == pytest.approx(from_file.cell_volumes.sum())
         assert from_text.dimensions == from_file.dimensions
 
-    def test_raw_text_longer_than_the_filename_limit_loads(self):
+    def test_raw_text_longer_than_the_filename_limit_loads(self) -> None:
         text = cartesian_deck_text(comment="-- " + "x" * 5000 + "\n")
         assert len(text) > 4096
         grid = load_grdecl(text, unit_system=UnitSystem.FIELD)
         assert grid.cell_volumes.sum() == pytest.approx(NX * 10 * NY * 12 * NZ * 2)
 
-    def test_string_path_still_loads(self, tmp_path):
+    def test_string_path_still_loads(self, tmp_path: Path) -> None:
         path = tmp_path / "deck.grdecl"
         path.write_text(cartesian_deck_text())
         grid = load_grdecl(str(path), unit_system=UnitSystem.FIELD)
         assert grid.cell_volumes.sum() == pytest.approx(NX * 10 * NY * 12 * NZ * 2)
 
-    def test_missing_file_path_is_reported_as_missing(self, tmp_path):
+    def test_missing_file_path_is_reported_as_missing(self, tmp_path: Path) -> None:
         with pytest.raises(GridImportError, match="No file exists"):
             load_grdecl(str(tmp_path / "absent.grdecl"), unit_system=UnitSystem.FIELD)
 
-    def test_very_long_single_line_string_is_reported_not_crashed(self):
+    def test_very_long_single_line_string_is_reported_not_crashed(self) -> None:
         with pytest.raises(GridImportError, match="No file exists"):
             load_grdecl("x" * 5000, unit_system=UnitSystem.FIELD)
 
@@ -146,20 +154,20 @@ class TestSources:
 class TestGridOrientation:
     """`GDORIENT` is recorded, written back, and never changes the geometry."""
 
-    def test_absent_keyword_gives_no_orientation(self):
+    def test_absent_keyword_gives_no_orientation(self) -> None:
         assert load().orientation is None
 
-    def test_default_record_is_recorded_without_a_warning(self):
+    def test_default_record_is_recorded_without_a_warning(self) -> None:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             grid = load_grdecl(build("GDORIENT\n INC INC INC DOWN RIGHT /"))
         assert grid.orientation == GridOrientation()
         assert grid.orientation.is_default
 
-    def test_bare_record_takes_defaults(self):
+    def test_bare_record_takes_defaults(self) -> None:
         assert load("GDORIENT\n /").orientation == GridOrientation()
 
-    def test_items_are_translated_from_deck_spelling(self):
+    def test_items_are_translated_from_deck_spelling(self) -> None:
         orientation = load("GDORIENT\n DEC INC DEC UP LEFT /").orientation
         assert orientation == GridOrientation(
             i_direction=IndexDirection.DECREASING,
@@ -175,21 +183,21 @@ class TestGridOrientation:
             "handedness": "left",
         }
 
-    def test_non_default_orientation_warns_that_it_is_not_applied(self):
+    def test_non_default_orientation_warns_that_it_is_not_applied(self) -> None:
         with pytest.warns(UserWarning, match=r"GDORIENT.*i_direction=decreasing.*used as written"):
             load_grdecl(build("GDORIENT\n DEC INC INC DOWN RIGHT /"))
 
-    def test_upward_depth_warning_mentions_gravity(self):
+    def test_upward_depth_warning_mentions_gravity(self) -> None:
         with pytest.warns(UserWarning, match="gravity"):
             load_grdecl(build("GDORIENT\n INC INC INC UP RIGHT /"))
 
-    def test_geometry_is_not_changed_by_orientation(self):
+    def test_geometry_is_not_changed_by_orientation(self) -> None:
         plain = load()
         flipped = load("GDORIENT\n DEC DEC DEC UP LEFT /")
         assert (plain.cell_centroids == flipped.cell_centroids).all()
         assert (plain.cell_volumes == flipped.cell_volumes).all()
 
-    def test_dump_writes_non_default_orientation_and_round_trips(self):
+    def test_dump_writes_non_default_orientation_and_round_trips(self) -> None:
         grid = load("GDORIENT\n DEC INC DEC UP LEFT /")
         text = dump_grdecl(grid)
         assert "GDORIENT" in text
@@ -200,10 +208,10 @@ class TestGridOrientation:
         assert reloaded.orientation == grid.orientation
 
     @pytest.mark.parametrize("block", ["", "GDORIENT\n INC INC INC DOWN RIGHT /"])
-    def test_dump_omits_default_or_absent_orientation(self, block):
+    def test_dump_omits_default_or_absent_orientation(self, block: str) -> None:
         assert "GDORIENT" not in dump_grdecl(load(block))
 
-    def test_invalid_item_is_rejected(self):
+    def test_invalid_item_is_rejected(self) -> None:
         with pytest.raises(Exception, match="GDORIENT"):
             load_grdecl(build("GDORIENT\n SIDEWAYS /"))
 
@@ -211,12 +219,12 @@ class TestGridOrientation:
 class TestAssembleGrid:
     """Cartesian and NNC data read from a deck."""
 
-    def test_uniform_deck_stays_a_cartesian_grid(self, tmp_path):
+    def test_uniform_deck_stays_a_cartesian_grid(self, tmp_path: Path) -> None:
         grid = load_grdecl(write_deck(tmp_path, cartesian_deck()), unit_system=UnitSystem.FIELD)
         assert grid.metadata["source_format"] == "grdecl_cartesian"
         assert grid.cell_volumes.sum() == pytest.approx(NX * 10 * NY * 12 * NZ * 2)
 
-    def test_dipping_tops_and_varying_dz_are_kept_and_connected(self, tmp_path):
+    def test_dipping_tops_and_varying_dz_are_kept_and_connected(self, tmp_path: Path) -> None:
         tops = [2000 + 5 * i + 3 * j for j in range(NY) for i in range(NX)]
         dz = [1 + 0.2 * i + 0.1 * k for k in range(NZ) for j in range(NY) for i in range(NX)]
         grid = load_grdecl(
@@ -233,7 +241,7 @@ class TestAssembleGrid:
             and grid.cell_thickness.max() <= max(dz) + 1e-9
         )
 
-    def test_actnum_in_a_cartesian_deck_is_applied(self, tmp_path):
+    def test_actnum_in_a_cartesian_deck_is_applied(self, tmp_path: Path) -> None:
         actnum = [1] * N
         actnum[4] = 0
         grid = load_grdecl(
@@ -242,14 +250,14 @@ class TestAssembleGrid:
         assert grid.cell_statuses[grid.flat_index(0, 1, 0)] == 0
         assert grid.cell_statuses.sum() == N - 1
 
-    def test_dx_varying_across_rows_is_rejected(self, tmp_path):
+    def test_dx_varying_across_rows_is_rejected(self, tmp_path: Path) -> None:
         dx = [10 + j for _ in range(NZ) for j in range(NY) for _ in range(NX)]
         with pytest.raises(GridImportError):
             load_grdecl(write_deck(tmp_path, cartesian_deck(dx=dx)), unit_system=UnitSystem.FIELD)
 
     def test_deck_nnc_flow_transmissibility_is_rescaled_to_cubic_feet_and_round_trips(
-        self, tmp_path
-    ):
+        self, tmp_path: Path
+    ) -> None:
         deck = cartesian_deck(extra="NNC\n1 1 1 4 3 3 0.5 /\n/\n")
         grid = load_grdecl(write_deck(tmp_path, deck), unit_system=UnitSystem.FIELD)
         from bores.constants import c
@@ -262,7 +270,7 @@ class TestAssembleGrid:
             0.5 * c.BARRELS_TO_CUBIC_FEET, rel=1e-5
         )
 
-    def test_nnc_flow_transmissibility_is_passed_through_unchanged(self):
+    def test_nnc_flow_transmissibility_is_passed_through_unchanged(self) -> None:
         import bores.reservoir.rock as rock_module
         from bores.reservoir.transmissibility import compute_connection_transmissibilities
 
@@ -294,7 +302,7 @@ class TestAssembleGrid:
         result = compute_connection_transmissibilities(grid, rock)
         assert result.nnc.tolist() == [5.0, 7.0]
 
-    def test_nnc_requires_a_finite_non_negative_transmissibility(self):
+    def test_nnc_requires_a_finite_non_negative_transmissibility(self) -> None:
         kwargs = dict(
             nx=4, ny=3, nz=2, dx=10.0, dy=10.0, dz=1.0, nnc_cell_indices=np.array([[0, 23]])
         )
@@ -305,7 +313,7 @@ class TestAssembleGrid:
         with pytest.raises(ValidationError):
             make_cartesian_grid(**kwargs, nnc_transmissibilities=np.array([-1.0]))
 
-    def test_export_round_trip_with_inactive_cells(self, tmp_path):
+    def test_export_round_trip_with_inactive_cells(self, tmp_path: Path) -> None:
         actnum = [1] * N
         actnum[4] = actnum[20] = 0
         dz = [1 + 0.1 * k + 0.05 * i for k in range(NZ) for j in range(NY) for i in range(NX)]

@@ -9,7 +9,7 @@ from bores.timestep import summary as ts
 from bores.timestep.control import StepMetrics
 
 
-def timer_context(metrics):
+def timer_context(metrics: list[StepMetrics]) -> ScheduleContext:
     from bores.timestep.control import Timer
 
     timer = Timer(
@@ -19,7 +19,7 @@ def timer_context(metrics):
     return ScheduleContext(time=1.0, extra={"timer": timer})
 
 
-def test_timestep_vectors_read_the_latest_accepted_step():
+def test_timestep_vectors_read_the_latest_accepted_step() -> None:
     context = timer_context([
         StepMetrics(step=1, step_size=2.0, newton_iterations=4, success=True),
         StepMetrics(step=2, step_size=8.0, newton_iterations=12, success=False),
@@ -28,13 +28,13 @@ def test_timestep_vectors_read_the_latest_accepted_step():
     assert ts.NewtonIterations()(None, context) == 4
 
 
-def test_timestep_vectors_are_nan_before_a_step_or_without_a_count():
+def test_timestep_vectors_are_nan_before_a_step_or_without_a_count() -> None:
     assert np.isnan(ts.TimeStepSize()(None, timer_context([])))
     untracked = timer_context([StepMetrics(step=1, step_size=2.0, newton_iterations=None)])
     assert ts.TimeStepSize()(None, untracked) == pytest.approx(2.0)
     assert np.isnan(ts.NewtonIterations()(None, untracked))
 
 
-def test_timestep_vectors_need_the_timer_in_the_context():
+def test_timestep_vectors_need_the_timer_in_the_context() -> None:
     with pytest.raises(SummaryError, match="timer"):
         ts.TimeStepSize()(None, ScheduleContext(time=1.0))

@@ -2,19 +2,21 @@
 
 import re
 import warnings
+from pathlib import Path
 
 import pytest
 
 import bores.simulation.case as case_module
+from bores.blackoil.satfunc.regions import SatFunc
 from bores.blackoil.satfunc.relperm.tables import TwoPhaseRelPermTable
 from bores.deck import DeckFile
 from bores.errors import CaseLoadError, ValidationError
-from bores.simulation.case import SimulationCase
+from bores.simulation.case import SimulationCase, load_summary_schedule
 from tests.factories import SPE1_DECK
 
 
 @pytest.fixture(scope="module")
-def gas_oil_only_deck(tmp_path_factory) -> DeckFile:
+def gas_oil_only_deck(tmp_path_factory: pytest.TempPathFactory) -> DeckFile:
     """SPE1 without its oil-water table, so that it defines only the gas-oil system."""
     text = SPE1_DECK.read_text(encoding="utf-8")
     without_oil_water = re.sub(r"^SWOF\s*\n.*?/\s*\n", "", text, count=1, flags=re.M | re.S)
@@ -25,12 +27,12 @@ def gas_oil_only_deck(tmp_path_factory) -> DeckFile:
 
 
 @pytest.fixture
-def recorded_satfunc_options(monkeypatch):
+def recorded_satfunc_options(monkeypatch: pytest.MonkeyPatch) -> dict:
     """The keyword arguments `SatFunc.from_deck` receives; the real one still runs."""
     received = {}
     real = case_module.SatFunc.from_deck
 
-    def recording(*args, **kwargs):
+    def recording(*args: DeckFile, **kwargs: object) -> SatFunc:
         received.update(kwargs)
         return real(*args, **kwargs)
 
@@ -41,7 +43,9 @@ def recorded_satfunc_options(monkeypatch):
 class TestSaturationFunctionOptions:
     """Options `SimulationCase.from_deck` forwards to the saturation functions."""
 
-    def test_a_deck_with_one_system_is_rejected_by_default(self, gas_oil_only_deck):
+    def test_a_deck_with_one_system_is_rejected_by_default(
+        self, gas_oil_only_deck: DeckFile
+    ) -> None:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             with pytest.raises(CaseLoadError) as raised:
@@ -49,7 +53,7 @@ class TestSaturationFunctionOptions:
         assert isinstance(raised.value.__cause__, ValidationError)
         assert "allow_two_phase" in str(raised.value.__cause__)
 
-    def test_the_option_is_off_unless_asked_for(self, recorded_satfunc_options):
+    def test_the_option_is_off_unless_asked_for(self, recorded_satfunc_options: dict) -> None:
         deck_file = DeckFile(SPE1_DECK, encoding="utf-8")
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -57,8 +61,8 @@ class TestSaturationFunctionOptions:
         assert recorded_satfunc_options["allow_two_phase"] is False
 
     def test_the_option_reaches_the_saturation_functions(
-        self, gas_oil_only_deck, recorded_satfunc_options
-    ):
+        self, gas_oil_only_deck: DeckFile, recorded_satfunc_options: dict
+    ) -> None:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             SimulationCase.from_deck(
@@ -67,12 +71,12 @@ class TestSaturationFunctionOptions:
         assert recorded_satfunc_options["allow_two_phase"] is True
 
     def test_a_deck_with_one_system_loads_with_a_two_phase_table_when_allowed(
-        self, gas_oil_only_deck, monkeypatch
-    ):
+        self, gas_oil_only_deck: DeckFile, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         built = []
         real = case_module.SatFunc.from_deck
 
-        def recording(*args, **kwargs):
+        def recording(*args: DeckFile, **kwargs: object) -> SatFunc:
             satfunc = real(*args, **kwargs)
             built.append(satfunc)
             return satfunc
@@ -86,3 +90,17 @@ class TestSaturationFunctionOptions:
         assert case is not None
         (satfunc,) = built
         assert isinstance(satfunc[1].relative_permeability, TwoPhaseRelPermTable)
+
+
+class TestWellScheduleSummary:
+    """The well schedule holds no summary items."""
+
+    def test_well_schedule_holds_no_summary_items(self, tmp_path: Path) -> None:
+        from bores.wells.deck import load_well_schedule
+
+        path = tmp_path / "summary.DATA"
+        path.write_text("RUNSPEC\nFIELD\nSUMMARY\nFOPR\nSCHEDULE\nTSTEP\n 10 /\n")
+        deck = DeckFile.from_path(path) if hasattr(DeckFile, "from_path") else DeckFile(path)
+
+        assert load_well_schedule(deck).items == ()
+        assert [item.name for item in load_summary_schedule(deck)] == ["summary@10.0"]

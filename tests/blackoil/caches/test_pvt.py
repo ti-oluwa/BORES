@@ -4,9 +4,10 @@ import numpy as np
 import pytest
 
 from bores.blackoil.caches import transmissibility as transmissibility_module
-from bores.blackoil.caches.mobility import compute_mobility_cache
-from bores.blackoil.caches.pvt import compute_pvt_cache, compute_saturation_pressures
+from bores.blackoil.caches.mobility import MobilityCache, compute_mobility_cache
+from bores.blackoil.caches.pvt import PVTCache, compute_pvt_cache, compute_saturation_pressures
 from bores.blackoil.caches.satfunc import make_new_cache as make_satfunc_cache
+from bores.types import FloatArray
 from tests.blackoil.pvt.synthetic_tables import (
     SingleRegionPVT,
     build_gas_table,
@@ -27,25 +28,25 @@ REGION = np.ones(6, dtype=int)
 
 
 @pytest.fixture(scope="module")
-def pvt():
+def pvt() -> SingleRegionPVT:
     return SingleRegionPVT(
         oil=build_oil_table(dtype=np.dtype(DTYPE)), gas=build_gas_table(dtype=np.dtype(DTYPE))
     )
 
 
-def _cache(pvt, **options):
+def _cache(pvt: SingleRegionPVT, **options: FloatArray | bool) -> PVTCache | None:
     return compute_pvt_cache(
         PRESSURE, TEMPERATURE, SOLUTION_GOR, REGION, pvt, salinity=SALINITY, dtype=DTYPE, **options
     )
 
 
 @pytest.fixture(scope="module")
-def unfrozen(pvt):
+def unfrozen(pvt: SingleRegionPVT) -> PVTCache:
     return _cache(pvt, vaporized_oil_ratio=VAPORIZED_OIL_RATIO)
 
 
 @pytest.fixture(scope="module")
-def saturation_pressures(pvt):
+def saturation_pressures(pvt: SingleRegionPVT) -> tuple[FloatArray, FloatArray]:
     return compute_saturation_pressures(
         TEMPERATURE,
         SOLUTION_GOR,
@@ -57,7 +58,7 @@ def saturation_pressures(pvt):
 
 
 @pytest.fixture(scope="module")
-def frozen(pvt, saturation_pressures):
+def frozen(pvt: SingleRegionPVT, saturation_pressures: tuple[FloatArray, FloatArray]) -> PVTCache:
     bubble_point, dew_point = saturation_pressures
     return _cache(
         pvt,
@@ -68,7 +69,7 @@ def frozen(pvt, saturation_pressures):
 
 
 class TestUnfrozen:
-    def test_oil_derivatives_exist_only_for_undersaturated_cells(self, unfrozen):
+    def test_oil_derivatives_exist_only_for_undersaturated_cells(self, unfrozen: PVTCache) -> None:
         undersaturated = ~unfrozen.is_saturated
         assert undersaturated.any()
         assert (~undersaturated).any()
@@ -77,31 +78,33 @@ class TestUnfrozen:
             assert np.isfinite(values[undersaturated]).all()
             assert np.isnan(values[~undersaturated]).all()
 
-    def test_gas_derivatives_exist_only_for_undersaturated_cells(self, unfrozen):
+    def test_gas_derivatives_exist_only_for_undersaturated_cells(self, unfrozen: PVTCache) -> None:
         for name in ("dbg_drv", "dμg_drv"):
             values = getattr(unfrozen, name)
             assert np.isfinite(values).any()
             assert np.isnan(values).any()
 
-    def test_the_cache_matches_the_table_derivatives(self, pvt, unfrozen):
+    def test_the_cache_matches_the_table_derivatives(
+        self, pvt: SingleRegionPVT, unfrozen: PVTCache
+    ) -> None:
         oil = pvt[1].tables.oil
         expected = np.asarray(oil.db_drs(PRESSURE, TEMPERATURE, SOLUTION_GOR))
         np.testing.assert_allclose(unfrozen.dbo_drs, expected, equal_nan=True)
 
-    def test_the_derivatives_have_the_expected_sign(self, unfrozen):
+    def test_the_derivatives_have_the_expected_sign(self, unfrozen: PVTCache) -> None:
         finite = np.isfinite(unfrozen.dbo_drs)
         assert (unfrozen.dbo_drs[finite] > 0.0).all()  # more dissolved gas swells the oil
         assert (unfrozen.dμo_drs[finite] < 0.0).all()  # and thins it
 
 
 class TestFrozen:
-    def test_the_state_derivatives_are_not_defined(self, frozen):
+    def test_the_state_derivatives_are_not_defined(self, frozen: PVTCache) -> None:
         for name in STATE_FIELDS:
             assert np.isnan(getattr(frozen, name)).all(), name
 
     def test_matches_the_unfrozen_cache_when_the_state_is_that_of_the_frozen_saturation_pressure(
-        self, unfrozen, frozen
-    ):
+        self, unfrozen: PVTCache, frozen: PVTCache
+    ) -> None:
         """Each cell was frozen at its own `Rs` and `Rv`, so the two modes must agree exactly."""
         assert frozen.is_saturated.tolist() == unfrozen.is_saturated.tolist()
         for name in (
@@ -122,8 +125,8 @@ class TestFrozen:
             )
 
     def test_a_pressure_drop_below_the_frozen_bubble_point_gives_saturated_oil(
-        self, pvt, saturation_pressures
-    ):
+        self, pvt: SingleRegionPVT, saturation_pressures: tuple[FloatArray, FloatArray]
+    ) -> None:
         bubble_point, dew_point = saturation_pressures
         below = np.minimum(PRESSURE, bubble_point - 100.0)
         cache = compute_pvt_cache(
@@ -147,12 +150,12 @@ class TestFrozen:
         )
         np.testing.assert_allclose(cache.solution_gas_oil_ratio, expected, rtol=1e-9)
 
-    def test_the_frozen_bubble_point_is_required(self, pvt):
+    def test_the_frozen_bubble_point_is_required(self, pvt: SingleRegionPVT) -> None:
         with pytest.raises(ValueError, match="frozen_bubble_point_pressure"):
             _cache(pvt, freeze_saturation_pressure=True)
 
 
-def test_saturation_pressures_are_taken_from_the_state(pvt):
+def test_saturation_pressures_are_taken_from_the_state(pvt: SingleRegionPVT) -> None:
     bubble_point, dew_point = compute_saturation_pressures(
         TEMPERATURE,
         SOLUTION_GOR,
@@ -172,7 +175,7 @@ def test_saturation_pressures_are_taken_from_the_state(pvt):
     assert np.isnan(without_rv).all()
 
 
-def _mobility(pvt_cache):
+def _mobility(pvt_cache: PVTCache) -> MobilityCache:
     satfunc = make_satfunc_cache(len(PRESSURE), DTYPE)
     satfunc.water_relative_permeability[:] = 0.2
     satfunc.oil_relative_permeability[:] = 0.5
@@ -181,7 +184,7 @@ def _mobility(pvt_cache):
 
 
 class TestMobility:
-    def test_the_state_derivatives_follow_the_quotient_rule(self, unfrozen):
+    def test_the_state_derivatives_follow_the_quotient_rule(self, unfrozen: PVTCache) -> None:
         mobility = _mobility(unfrozen)
         oil_expected = -0.5 * unfrozen.dμo_drs / unfrozen.oil_viscosity**2
         gas_expected = -0.1 * unfrozen.dμg_drv / unfrozen.gas_viscosity**2
@@ -191,14 +194,14 @@ class TestMobility:
         np.testing.assert_allclose(mobility.dʎT_drs, oil_expected, equal_nan=True)
         np.testing.assert_allclose(mobility.dʎT_drv, gas_expected, equal_nan=True)
 
-    def test_there_is_no_state_derivative_when_frozen(self, frozen):
+    def test_there_is_no_state_derivative_when_frozen(self, frozen: PVTCache) -> None:
         mobility = _mobility(frozen)
         assert np.isnan(mobility.dʎo_drs).all()
         assert np.isnan(mobility.dʎg_drv).all()
 
 
 class TestTransmissibility:
-    def test_the_state_derivatives_use_the_upstream_cell(self, unfrozen):
+    def test_the_state_derivatives_use_the_upstream_cell(self, unfrozen: PVTCache) -> None:
         mobility = _mobility(unfrozen)
         owners = np.array([0, 1])
         neighbours = np.array([1, 2])
@@ -235,7 +238,9 @@ class TestEndToEnd:
     SOLUTION_GOR = np.array([150.0, 200.0], dtype=DTYPE)
     VAPORIZED_OIL_RATIO = np.array([2e-5, 3e-5], dtype=DTYPE)
 
-    def _mobility(self, pvt, solution_gor, vaporized_oil_ratio):
+    def _mobility(
+        self, pvt: SingleRegionPVT, solution_gor: FloatArray, vaporized_oil_ratio: FloatArray
+    ) -> MobilityCache:
         pvt_cache = compute_pvt_cache(
             self.PRESSURE,
             self.TEMPERATURE,
@@ -252,7 +257,7 @@ class TestEndToEnd:
         satfunc.gas_relative_permeability[:] = 0.1
         return compute_mobility_cache(pvt_cache, satfunc, dtype=DTYPE)
 
-    def test_oil_mobility_derivative_with_respect_to_rs(self, pvt):
+    def test_oil_mobility_derivative_with_respect_to_rs(self, pvt: SingleRegionPVT) -> None:
         step = 1e-3 * self.SOLUTION_GOR
         analytic = self._mobility(pvt, self.SOLUTION_GOR, self.VAPORIZED_OIL_RATIO).dʎo_drs
         plus = self._mobility(pvt, self.SOLUTION_GOR + step, self.VAPORIZED_OIL_RATIO).oil_mobility
@@ -262,7 +267,7 @@ class TestEndToEnd:
         assert np.isfinite(analytic).all()
         np.testing.assert_allclose(analytic, (plus - minus) / (2.0 * step), rtol=1e-3)
 
-    def test_gas_mobility_derivative_with_respect_to_rv(self, pvt):
+    def test_gas_mobility_derivative_with_respect_to_rv(self, pvt: SingleRegionPVT) -> None:
         step = 1e-3 * self.VAPORIZED_OIL_RATIO
         analytic = self._mobility(pvt, self.SOLUTION_GOR, self.VAPORIZED_OIL_RATIO).dʎg_drv
         plus = self._mobility(pvt, self.SOLUTION_GOR, self.VAPORIZED_OIL_RATIO + step).gas_mobility
@@ -273,12 +278,12 @@ class TestEndToEnd:
         np.testing.assert_allclose(analytic, (plus - minus) / (2.0 * step), rtol=1e-3)
 
 
-def _slice(cache, count):
+def _slice(cache: MobilityCache | PVTCache, count: int) -> MobilityCache | PVTCache:
     """The first `count` cells of a per-cell NamedTuple cache."""
     return type(cache)(*(np.asarray(field)[:count] for field in cache))
 
 
-def _with_densities(cache):
+def _with_densities(cache: PVTCache) -> PVTCache:
     """The synthetic tables have no density, which would make the potential (and the upstream cell) undefined."""
     ones = np.ones(len(cache.oil_density), dtype=DTYPE)
     return cache._replace(

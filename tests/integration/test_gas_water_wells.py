@@ -1,14 +1,19 @@
 """Wells in a gas-water model resolve without oil."""
 
+from collections.abc import Iterator
+
 import numpy as np
 import pytest
 
+from bores.blackoil.pvt.tables import PVTTables
 from bores.precision import with_precision
 from bores.types import FluidPhase
 from bores.wells.compile import InjectorControlModeTag, ProducerControlModeTag
 from bores.wells.hydraulics.base import PhaseValues, compile_connection_fluids
 from bores.wells.resolution.engine import resolve_well_control
 from bores.wells.resolution.spec import ConnectionPressureMode
+from bores.wells.state import ConnectionSample
+from bores.wells.workspace import WellsWorkspace
 from tests.wells.factories import CORRELATIONS, Well, make_samples
 
 WATER_SATURATIONS = [0.6, 0.7, 0.8]
@@ -26,12 +31,14 @@ ABSENT_OIL_FORMATION_VOLUME_FACTOR = 1.0
 
 
 @pytest.fixture(autouse=True)
-def double_precision():
+def double_precision() -> Iterator[None]:
     with with_precision(np.float64):
         yield
 
 
-def gas_water_samples(pressures=PRESSURES, water_saturations=WATER_SATURATIONS):
+def gas_water_samples(
+    pressures: list[float] = PRESSURES, water_saturations: list[float] = WATER_SATURATIONS
+) -> list[ConnectionSample]:
     """Samples with water and gas filling the pores and the oil values of an absent oil."""
     gas_saturations = [1.0 - water for water in water_saturations]
     samples = []
@@ -52,7 +59,13 @@ def gas_water_samples(pressures=PRESSURES, water_saturations=WATER_SATURATIONS):
     return samples
 
 
-def resolve(well, *, control_mode, target_rate=None, bhp=None):
+def resolve(
+    well: Well,
+    *,
+    control_mode: InjectorControlModeTag | ProducerControlModeTag,
+    target_rate: float | None = None,
+    bhp: None = None,
+) -> WellsWorkspace:
     well.system.controls.control_modes[0] = control_mode
     if target_rate is not None:
         well.system.controls.target_rates[0] = target_rate
@@ -72,7 +85,7 @@ def resolve(well, *, control_mode, target_rate=None, bhp=None):
 
 
 @pytest.fixture(scope="module")
-def gas_water_pvt_tables(tmp_path_factory):
+def gas_water_pvt_tables(tmp_path_factory: pytest.TempPathFactory) -> PVTTables:
     import warnings
 
     from bores.deck import DeckFile
@@ -93,7 +106,9 @@ class TestGasWaterWells:
     @pytest.mark.parametrize(
         "mode", [ConnectionPressureMode.UNIFORM_BHP, ConnectionPressureMode.HYDRAULIC]
     )
-    def test_a_rate_controlled_gas_injector_reaches_its_target_with_no_oil(self, mode):
+    def test_a_rate_controlled_gas_injector_reaches_its_target_with_no_oil(
+        self, mode: ConnectionPressureMode
+    ) -> None:
         from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 
         tubing = homogeneous_wellbore(tubing_inner_diameter=0.25)
@@ -115,7 +130,7 @@ class TestGasWaterWells:
     @pytest.mark.parametrize(
         "mode", [ConnectionPressureMode.UNIFORM_BHP, ConnectionPressureMode.HYDRAULIC]
     )
-    def test_a_producer_makes_water_and_gas_and_no_oil(self, mode):
+    def test_a_producer_makes_water_and_gas_and_no_oil(self, mode: ConnectionPressureMode) -> None:
         from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 
         tubing = homogeneous_wellbore(tubing_inner_diameter=0.25)
@@ -128,7 +143,9 @@ class TestGasWaterWells:
         for field in ("bhps", "connection_water_rates", "connection_gas_rates"):
             assert np.all(np.isfinite(getattr(workspace, field))), field
 
-    def test_tubing_fluids_are_built_without_an_oil_table(self, gas_water_pvt_tables):
+    def test_tubing_fluids_are_built_without_an_oil_table(
+        self, gas_water_pvt_tables: PVTTables
+    ) -> None:
         from bores.wells.hydraulics.tubing_fluids import build_tubing_fluid_table
 
         assert gas_water_pvt_tables.oil is None
@@ -150,8 +167,8 @@ class TestGasWaterWells:
         ["homogeneous", "beggs_and_brill", "hagedorn_brown", "gray", "woldesemayat_ghajar"],
     )
     def test_tubing_head_pressure_is_finite_and_below_bottom_hole_pressure_with_no_oil(
-        self, gas_water_pvt_tables, name
-    ):
+        self, gas_water_pvt_tables: PVTTables, name: str
+    ) -> None:
         from bores.wells.hydraulics.dispatch import compute_tubing_head_pressure_from_table
         from bores.wells.hydraulics.tubing_fluids import build_tubing_fluid_table
 

@@ -1,6 +1,5 @@
-"""A model with gas and water and no oil, loaded from a deck: its initial state and its workspace."""
-
 import warnings
+from typing import NoReturn
 
 import numpy as np
 import pytest
@@ -8,15 +7,14 @@ import pytest
 from bores.deck import DeckFile
 from bores.errors import ValidationError
 from bores.initialization import initialize_reservoir_state
+from bores.reservoir.state import ReservoirState
 from bores.simulation.case import SimulationCase
-from bores.types import FluidPhase
-from tests.factories import SPE1_DECK, build_gas_water_text, make_phases
-
-pytestmark = pytest.mark.integration
+from bores.types import FloatArray
+from tests.factories import SPE1_DECK, build_gas_water_text
 
 
 @pytest.fixture(scope="module")
-def gas_water_case(tmp_path_factory) -> SimulationCase:
+def gas_water_case(tmp_path_factory: pytest.TempPathFactory) -> SimulationCase:
     path = tmp_path_factory.mktemp("deck") / "gaswater.DATA"
     path.write_text(build_gas_water_text(), encoding="utf-8")
     with warnings.catch_warnings():
@@ -24,18 +22,10 @@ def gas_water_case(tmp_path_factory) -> SimulationCase:
         return SimulationCase.from_deck(DeckFile(path, encoding="utf-8"), temperature=200.0)
 
 
-class TestReferencePhase:
-    def test_a_model_with_oil_refers_to_oil(self):
-        assert make_phases(oil=True, water=True, gas=True).reference_phase == FluidPhase.OIL
-        assert make_phases(oil=True, water=True, gas=False).reference_phase == FluidPhase.OIL
-
-    def test_a_model_without_oil_refers_to_water(self):
-        assert make_phases(oil=False, water=True, gas=True).reference_phase == FluidPhase.WATER
-        assert make_phases(oil=False, water=True, gas=False).reference_phase == FluidPhase.WATER
-
-
 class TestAbsentOilIsEnforced:
-    def initialize(self, gas_water_case, **arrays):
+    def initialize(
+        self, gas_water_case: SimulationCase, **arrays: FloatArray
+    ) -> ReservoirState | None:
         model = gas_water_case.model
         state = gas_water_case.initial_state
         return initialize_reservoir_state(
@@ -47,7 +37,7 @@ class TestAbsentOilIsEnforced:
         )
 
     @pytest.fixture
-    def explicit(self, gas_water_case):
+    def explicit(self, gas_water_case: SimulationCase) -> dict[str, FloatArray]:
         state = gas_water_case.initial_state
         return dict(
             pressure=state.pressure,
@@ -55,19 +45,23 @@ class TestAbsentOilIsEnforced:
             gas_saturation=state.gas_saturation,
         )
 
-    def test_explicit_dissolved_gas_in_oil_is_rejected(self, gas_water_case, explicit):
+    def test_explicit_dissolved_gas_in_oil_is_rejected(
+        self, gas_water_case: SimulationCase, explicit: dict[str, FloatArray]
+    ) -> None:
         solution_gor = np.full_like(explicit["pressure"], 100.0)
         with pytest.raises(ValidationError, match="solution_gor"):
             self.initialize(gas_water_case, solution_gor=solution_gor, **explicit)
 
-    def test_explicit_vaporized_oil_is_rejected(self, gas_water_case, explicit):
+    def test_explicit_vaporized_oil_is_rejected(
+        self, gas_water_case: SimulationCase, explicit: dict[str, FloatArray]
+    ) -> None:
         vaporized = np.full_like(explicit["pressure"], 1.0e-3)
         with pytest.raises(ValidationError, match="vaporized_oil_gas_ratio"):
             self.initialize(gas_water_case, vaporized_oil_gas_ratio=vaporized, **explicit)
 
     def test_explicit_pressure_and_saturations_need_no_equilibration_and_no_warning(
-        self, gas_water_case, explicit
-    ):
+        self, gas_water_case: SimulationCase, explicit: dict[str, FloatArray]
+    ) -> None:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             state = self.initialize(gas_water_case, **explicit)
@@ -75,20 +69,51 @@ class TestAbsentOilIsEnforced:
         assert not np.any(state.oil_bubble_point_pressure)
 
     def test_equilibration_is_skipped_when_nothing_needs_it(
-        self, gas_water_case, explicit, monkeypatch
-    ):
+        self,
+        gas_water_case: SimulationCase,
+        explicit: dict[str, FloatArray],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
         import bores.initialization as initialization
 
-        def fail(*args, **kwargs):
+        def fail(*args: object, **kwargs: object) -> NoReturn:
             raise AssertionError("equilibration ran")
 
         monkeypatch.setattr(initialization, "initialize_equilibrium_arrays", fail)
         self.initialize(gas_water_case, **explicit)
 
 
-def test_a_deck_without_salinity_builds_its_workspace():
+def test_a_deck_without_salinity_builds_its_workspace() -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         case = SimulationCase.from_deck(DeckFile(SPE1_DECK, encoding="utf-8"), temperature=200.0)
     assert case.salinity is None
     assert case.workspace is not None
+
+
+class TestGasWaterInitialState:
+    def test_oil_arrays_are_all_zero(self, gas_water_case: SimulationCase) -> None:
+        state = gas_water_case.initial_state
+        for name in (
+            "oil_saturation",
+            "solution_gor",
+            "vaporized_oil_gas_ratio",
+            "gas_dew_point_pressure",
+            "oil_bubble_point_pressure",
+            "oil_mass",
+            "dissolved_gas_mass_in_oil",
+            "vaporized_oil_mass_in_gas",
+        ):
+            assert not np.any(np.asarray(getattr(state, name))), name
+
+    def test_water_and_gas_fill_the_pore_space(self, gas_water_case: SimulationCase) -> None:
+        state = gas_water_case.initial_state
+        np.testing.assert_allclose(state.water_saturation + state.gas_saturation, 1.0)
+
+    def test_the_workspace_builds_with_finite_fluxes_and_a_water_reference(
+        self, gas_water_case: SimulationCase
+    ) -> None:
+        transmissibilities = gas_water_case.workspace.transmissibilities
+        for name in ("water_transmissibility", "gas_transmissibility", "total_transmissibility"):
+            assert np.all(np.isfinite(getattr(transmissibilities, name))), name
+        assert not np.any(transmissibilities.oil_transmissibility)

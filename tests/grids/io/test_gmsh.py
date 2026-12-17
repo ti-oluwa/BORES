@@ -36,22 +36,22 @@ $EndElements
 class TestLoadMsh:
     """Reading Gmsh `.msh` text."""
 
-    def test_gmsh_reads_raw_text_and_reduces_higher_order_elements(self):
+    def test_gmsh_reads_raw_text_and_reduces_higher_order_elements(self) -> None:
         grid = load_msh(TETRA10_MESH)
         assert grid.n_cells == 1
         assert grid.cell_volumes[0] == pytest.approx(1 / 6)
 
-    def test_gmsh_unit_system_declares_the_mesh_units_and_does_not_rescale(self):
+    def test_gmsh_unit_system_declares_the_mesh_units_and_does_not_rescale(self) -> None:
         grid = load_msh(TETRA10_MESH, unit_system=UnitSystem.METRIC)
         assert grid.unit_system == UnitSystem.METRIC
         assert grid.cell_volumes[0] == pytest.approx(1 / 6)
 
-    def test_gmsh_malformed_numbers_raise_grid_import_error(self):
+    def test_gmsh_malformed_numbers_raise_grid_import_error(self) -> None:
         with pytest.raises(GridImportError):
             load_msh(TETRA10_MESH.replace("1 0 0 0", "1 0 abc 0"))
 
     @pytest.mark.parametrize("file_format", ["vtk", "vtu"])
-    def test_meshio_bytes_round_trip_and_inactive_cells(self, file_format):
+    def test_meshio_bytes_round_trip_and_inactive_cells(self, file_format: str) -> None:
         pytest.importorskip("meshio")
         from bores.grids.io import meshio as mesh_io
 

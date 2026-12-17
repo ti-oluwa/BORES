@@ -5,14 +5,16 @@ same case with linear tables.
 """
 
 import warnings
+from collections.abc import Iterator
 
 import numpy as np
 import pytest
 
-from bores.blackoil.caches.pvt import compute_pvt_cache
+from bores.blackoil.caches.pvt import PVTCache, compute_pvt_cache
 from bores.deck import DeckFile
 from bores.precision import with_precision
-from bores.simulation.case import load_case
+from bores.simulation.case import SimulationCase, load_case
+from bores.types import FloatArray
 
 SALINITY = 30000.0
 TEMPERATURE = 199.4
@@ -33,14 +35,14 @@ VALUE_AND_DERIVATIVE = [
 
 
 @pytest.fixture(autouse=True)
-def double_precision():
+def double_precision() -> Iterator[None]:
     with with_precision(np.float64), warnings.catch_warnings():
         warnings.simplefilter("ignore")
         yield
 
 
 @pytest.fixture(scope="module")
-def cases():
+def cases() -> dict[str, SimulationCase]:
     with with_precision(np.float64), warnings.catch_warnings():
         warnings.simplefilter("ignore")
         deck = DeckFile.from_file("data/SPE1CASE1.DATA", encoding="utf-8")
@@ -50,7 +52,9 @@ def cases():
         }
 
 
-def pvt_cache(case, pressure, temperature, solution_gor):
+def pvt_cache(
+    case: SimulationCase, pressure: FloatArray, temperature: float, solution_gor: float
+) -> PVTCache:
     count = pressure.size
     return compute_pvt_cache(
         pressure=pressure.copy(),
@@ -64,7 +68,9 @@ def pvt_cache(case, pressure, temperature, solution_gor):
 
 
 @pytest.mark.parametrize("solution_gor", [600.0, 900.0])
-def test_cache_derivatives_match_finite_differences_across_both_regimes(cases, solution_gor):
+def test_cache_derivatives_match_finite_differences_across_both_regimes(
+    cases: dict[str, SimulationCase], solution_gor: float
+) -> None:
     pressure = np.linspace(900.0, 4600.0, 60)
     step = pressure * 1e-5
     case = cases["cubic"]
@@ -87,7 +93,9 @@ def test_cache_derivatives_match_finite_differences_across_both_regimes(cases, s
         )
 
 
-def test_cubic_and_linear_cases_give_close_fluid_properties_on_the_initial_state(cases):
+def test_cubic_and_linear_cases_give_close_fluid_properties_on_the_initial_state(
+    cases: dict[str, SimulationCase],
+) -> None:
     caches = {}
     for method, case in cases.items():
         state = case.initial_state

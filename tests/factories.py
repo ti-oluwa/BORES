@@ -4,13 +4,15 @@ import datetime
 import math
 import pathlib
 import re
+from typing import TYPE_CHECKING
 
 import numpy as np
 
+from bores.grids.base import Grid
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.reservoir.state import Hysteresis, ReservoirState
 from bores.schedule.summary import SummaryReport
-from bores.types import FluidPhase, Phases, PhaseValues, UnitSystem
+from bores.types import FloatArray, FluidPhase, Phases, PhaseValues, UnitSystem
 from bores.wells.base import Perforation
 from bores.wells.controls import (
     BHPLimit,
@@ -24,6 +26,10 @@ from bores.wells.controls import (
     RateQuantity,
 )
 from bores.wells.state import PerforationState, WellState, WellStates
+
+if TYPE_CHECKING:
+    import pandas as pd
+    import polars as pl
 
 DATA_DIR = pathlib.Path(__file__).resolve().parent.parent / "data"
 """Directory holding the bundled decks and grids (`SPE1CASE1.DATA`, `Norne.grdecl`, ...)."""
@@ -39,15 +45,18 @@ N_CELLS = 12
 START_DATE = datetime.datetime(2020, 1, 1)
 
 
-def make_grid():
+def make_grid() -> Grid:
     nx, ny, nz = GRID_SHAPE
     return make_cartesian_grid(nx=nx, ny=ny, nz=nz, dx=10.0, dy=20.0, dz=5.0)
 
 
 def make_reservoir_state(
-    shift=0.0, unit_system=UnitSystem.FIELD, dtype=np.float64, hysteresis=False
-):
-    def filled(value=0.0):
+    shift: float = 0.0,
+    unit_system: UnitSystem = UnitSystem.FIELD,
+    dtype: type[np.floating] = np.float64,
+    hysteresis: bool = False,
+) -> ReservoirState:
+    def filled(value: float = 0.0) -> FloatArray:
         return np.full(N_CELLS, value, dtype=dtype)
 
     water = np.linspace(0.2, 0.4, N_CELLS).astype(dtype)
@@ -80,7 +89,9 @@ def make_reservoir_state(
     return state
 
 
-def make_perforation_state(cell_index, flowing_pressure, oil, water, gas):
+def make_perforation_state(
+    cell_index: int, flowing_pressure: float, oil: float, water: float, gas: float
+) -> PerforationState:
     return PerforationState(
         perforation=Perforation(top_depth=1000.0, bottom_depth=1010.0),
         cell_index=cell_index,
@@ -89,7 +100,7 @@ def make_perforation_state(cell_index, flowing_pressure, oil, water, gas):
     )
 
 
-def make_well_states(shift=0.0):
+def make_well_states(shift: float = 0.0) -> WellStates:
     producer = WellState(
         well_name="PROD1",
         is_open=True,
@@ -134,7 +145,7 @@ def make_well_states(shift=0.0):
     return WellStates({"PROD1": producer, "INJ1": injector, "PROD2": shut})
 
 
-def make_summary_report():
+def make_summary_report() -> SummaryReport:
     """FOPR and WBHP:PROD1 at times 1, 2, 3, WBHP:INJ1 at 1 and 3 only, and FOPT at 3 with no step or date."""
     report = SummaryReport()
     for step, time in enumerate([1.0, 2.0, 3.0]):
@@ -151,7 +162,7 @@ def make_summary_report():
     return report
 
 
-def is_missing(value):
+def is_missing(value: object) -> bool:
     """Whether a value from either library stands for "no value": None, NaN, `pd.NA` or `NaT`."""
     if value is None:
         return True
@@ -160,7 +171,7 @@ def is_missing(value):
     return type(value).__name__ in {"NAType", "NaTType"}
 
 
-def as_columns(frame):
+def as_columns(frame: "pd.DataFrame | pl.DataFrame") -> dict[str, list[object]]:
     """
     Any pandas or polars frame as `{column: [values]}`, with every missing value as `None`.
     """
@@ -174,7 +185,7 @@ def as_columns(frame):
     }
 
 
-def is_categorical(series):
+def is_categorical(series: "pd.Series | pl.Series") -> bool:
     """Whether a pandas or polars column is stored as a categorical."""
     return str(series.dtype).startswith(("category", "Categorical"))
 
@@ -201,12 +212,12 @@ def build_gas_water_text() -> str:
     text = re.sub(r"^OIL\s*\n", "", text, flags=re.M)
     text = re.sub(r"^DISGAS\s*\n", "", text, flags=re.M)
 
-    def block(name: str):
+    def block(name: str) -> re.Match[str]:
         found = re.search(rf"^{name}\s*\n(.*?)/\s*\n", text, flags=re.M | re.S)
         assert found is not None
         return found
 
-    def rows(found):
+    def rows(found: re.Match[str]) -> list[list[str]]:
         lines = (line.split("--")[0].strip().rstrip("/") for line in found.group(1).splitlines())
         return [line.split() for line in lines if line]
 

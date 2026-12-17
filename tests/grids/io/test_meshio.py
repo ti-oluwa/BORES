@@ -5,12 +5,21 @@ import warnings
 import numpy as np
 import pytest
 
+from bores.grids.base import Grid
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.grids.factories.voronoi import make_voronoi_grid
 from bores.types import UnitSystem
 
 
-def face_set(grid):
+def face_set(
+    grid: Grid,
+) -> (
+    dict[
+        tuple[tuple, ...] | tuple[tuple, tuple, tuple, tuple] | tuple[tuple, tuple, tuple],
+        tuple[int, int],
+    ]
+    | dict[tuple[tuple, tuple, tuple, tuple], tuple[int, int]]
+):
     faces = {}
     for face in range(grid.n_faces):
         start, end = grid.face_vertex_offsets[face], grid.face_vertex_offsets[face + 1]
@@ -26,7 +35,7 @@ def face_set(grid):
     return faces
 
 
-def voronoi_grid(statuses=None):
+def voronoi_grid(statuses: None = None) -> Grid:
     rng = np.random.default_rng(3)
     return make_voronoi_grid(
         rng.random((20, 3)) * np.array([100, 100, 50]),
@@ -38,7 +47,7 @@ def voronoi_grid(statuses=None):
 class TestMeshio:
     """Round trips and unit handling through `meshio`."""
 
-    def test_meshio_unit_system_declares_the_mesh_units(self):
+    def test_meshio_unit_system_declares_the_mesh_units(self) -> None:
         pytest.importorskip("meshio")
         from bores.grids.io import meshio as mesh_io
 
@@ -54,7 +63,7 @@ class TestMeshio:
 class TestMeshioExport:
     """Exporting skewed hexahedra through `meshio`."""
 
-    def test_meshio_warns_when_a_cell_has_to_be_approximated(self):
+    def test_meshio_warns_when_a_cell_has_to_be_approximated(self) -> None:
         pytest.importorskip("meshio")
         from bores.grids.factories.voronoi import make_voronoi_grid
         from bores.grids.io import meshio as mesh_io
@@ -71,7 +80,9 @@ class TestMeshioExport:
 class TestMeshioVtk:
     """`meshio` and VTK files that hold polyhedra."""
 
-    def test_meshio_uses_exact_polyhedra_for_vtu_and_standard_cells_for_hexahedral_grids(self):
+    def test_meshio_uses_exact_polyhedra_for_vtu_and_standard_cells_for_hexahedral_grids(
+        self,
+    ) -> None:
         pytest.importorskip("meshio")
         from bores.grids.io import meshio as mesh_io
 
@@ -88,7 +99,7 @@ class TestMeshioVtk:
         assert b'<DataArray type="UInt8" Name="types"' not in payload or b">42" not in payload
         assert face_set(mesh_io.load_mesh(payload, file_format="vtu")) == face_set(cartesian)
 
-    def test_vtk_legacy_still_warns_when_it_has_to_approximate(self):
+    def test_vtk_legacy_still_warns_when_it_has_to_approximate(self) -> None:
         pytest.importorskip("meshio")
         from bores.grids.io import meshio as mesh_io
 

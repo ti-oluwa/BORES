@@ -3,6 +3,8 @@ The cubic table interpolators must reproduce SciPy's shape-preserving cubic (PCH
 stage, and their derivative must be the exact pressure derivative of the interpolated surface.
 """
 
+from collections.abc import Callable
+
 import numpy as np
 import pytest
 from scipy.interpolate import PchipInterpolator
@@ -14,11 +16,18 @@ from bores.blackoil.pvt.pchip import (
     build_pchip_3d_interpolator,
 )
 from bores.errors import ValidationError
+from bores.types import FloatArray
 
 PRESSURES = np.linspace(500.0, 6000.0, 23)
 
 
-def reference_2d(pressures, temperatures, table, pressure, temperature):
+def reference_2d(
+    pressures: FloatArray,
+    temperatures: FloatArray,
+    table: FloatArray,
+    pressure: float,
+    temperature: float,
+) -> float:
     over_pressure = [
         PchipInterpolator(pressures, table[:, j], extrapolate=True)(pressure)
         for j in range(len(temperatures))
@@ -26,7 +35,15 @@ def reference_2d(pressures, temperatures, table, pressure, temperature):
     return float(PchipInterpolator(temperatures, over_pressure, extrapolate=True)(temperature))
 
 
-def reference_3d(pressures, temperatures, third, table, pressure, temperature, third_value):
+def reference_3d(
+    pressures: FloatArray,
+    temperatures: FloatArray,
+    third: FloatArray,
+    table: FloatArray,
+    pressure: float,
+    temperature: float,
+    third_value: float,
+) -> float:
     over_third = []
     for j in range(len(temperatures)):
         over_pressure = [
@@ -39,7 +56,9 @@ def reference_3d(pressures, temperatures, third, table, pressure, temperature, t
     return float(PchipInterpolator(temperatures, over_third, extrapolate=True)(temperature))
 
 
-def tables(kind, rng, n_temperatures, n_third=None):
+def tables(
+    kind: str, rng: np.random.Generator, n_temperatures: int, n_third: int | None = None
+) -> tuple[FloatArray, FloatArray, FloatArray] | tuple[FloatArray, FloatArray]:
     """Smooth, kinked and non-monotone data, so every branch of the slope rule is used."""
     temperatures = np.linspace(150.0, 250.0, n_temperatures)
     pressure, temperature = np.meshgrid(PRESSURES, temperatures, indexing="ij")
@@ -78,7 +97,7 @@ QUERIES = np.array([
 
 @pytest.mark.parametrize("kind", ["smooth", "kinked", "non_monotone", "flat_runs"])
 @pytest.mark.parametrize("n_temperatures", [2, 3, 5])
-def test_2d_values_match_scipy(kind, n_temperatures):
+def test_2d_values_match_scipy(kind: str, n_temperatures: int) -> None:
     temperatures, table = tables(kind, np.random.default_rng(0), n_temperatures)
     interpolate = build_pchip_2d_interpolator(PRESSURES, temperatures, table, np.float64)
     for pressure, temperature in QUERIES:
@@ -91,7 +110,7 @@ def test_2d_values_match_scipy(kind, n_temperatures):
 
 @pytest.mark.parametrize("kind", ["smooth", "kinked", "non_monotone", "flat_runs"])
 @pytest.mark.parametrize("n_third", [2, 3, 9])
-def test_3d_values_match_scipy(kind, n_third):
+def test_3d_values_match_scipy(kind: str, n_third: int) -> None:
     rng = np.random.default_rng(1)
     temperatures, third, table = tables(kind, rng, 4, n_third)
     interpolate = build_pchip_3d_interpolator(PRESSURES, temperatures, third, table, np.float64)
@@ -105,14 +124,16 @@ def test_3d_values_match_scipy(kind, n_third):
         )
 
 
-def central_difference(function, pressure, temperature, step=1e-3):
+def central_difference(
+    function: Callable[..., object], pressure: float, temperature: float, step: float = 1e-3
+) -> float:
     return (function(pressure + step, temperature) - function(pressure - step, temperature)) / (
         2 * step
     )
 
 
 @pytest.mark.parametrize("kind", ["smooth", "kinked", "non_monotone", "flat_runs"])
-def test_2d_derivative_is_the_slope_of_the_interpolated_surface(kind):
+def test_2d_derivative_is_the_slope_of_the_interpolated_surface(kind: str) -> None:
     temperatures, table = tables(kind, np.random.default_rng(0), 5)
     value = build_pchip_2d_interpolator(PRESSURES, temperatures, table, np.float64)
     derivative = build_pchip_2d_derivative_interpolator(PRESSURES, temperatures, table, np.float64)
@@ -130,7 +151,7 @@ def test_2d_derivative_is_the_slope_of_the_interpolated_surface(kind):
 
 
 @pytest.mark.parametrize("kind", ["smooth", "kinked", "non_monotone"])
-def test_3d_derivative_is_the_slope_of_the_interpolated_surface(kind):
+def test_3d_derivative_is_the_slope_of_the_interpolated_surface(kind: str) -> None:
     rng = np.random.default_rng(2)
     temperatures, third, table = tables(kind, rng, 5, 9)
     value = build_pchip_3d_interpolator(PRESSURES, temperatures, third, table, np.float64)
@@ -152,7 +173,7 @@ def test_3d_derivative_is_the_slope_of_the_interpolated_surface(kind):
         ) == pytest.approx(expected, rel=1e-6, abs=1e-12)
 
 
-def test_results_take_the_shape_of_the_query_and_the_requested_dtype():
+def test_results_take_the_shape_of_the_query_and_the_requested_dtype() -> None:
     temperatures, table = tables("smooth", np.random.default_rng(0), 5)
     interpolate = build_pchip_2d_interpolator(PRESSURES, temperatures, table, np.float32)
     pressure = np.full((3, 4), 2000.0)
@@ -162,7 +183,7 @@ def test_results_take_the_shape_of_the_query_and_the_requested_dtype():
     assert interpolate(np.array([2000.0, 3000.0]), 190.0).shape == (2,)
 
 
-def test_axes_must_be_increasing_and_the_table_must_fit_them():
+def test_axes_must_be_increasing_and_the_table_must_fit_them() -> None:
     temperatures, table = tables("smooth", np.random.default_rng(0), 5)
     with pytest.raises(ValidationError, match="strictly increasing"):
         build_pchip_2d_interpolator(PRESSURES[::-1], temperatures, table, np.float64)

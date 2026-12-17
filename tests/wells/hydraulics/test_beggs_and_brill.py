@@ -1,11 +1,14 @@
 """Tests for `bores.wells.hydraulics.beggs_and_brill`."""
 
+from collections.abc import Iterator
+
 import numpy as np
 import pytest
 
 from bores.constants import c
 from bores.errors import WellConvergenceError
 from bores.precision import with_precision
+from bores.types import FloatArray
 from bores.wells.compile import ProducerControlModeTag
 from bores.wells.hydraulics.base import (
     compute_friction_factor,
@@ -29,12 +32,21 @@ FACTORIES = {
 
 
 @pytest.fixture(autouse=True)
-def double_precision():
+def double_precision() -> Iterator[None]:
     with with_precision(np.float64):
         yield
 
 
-def pressure_curve(monkeypatch, name, band, flows, *, water_fraction, gas_fraction, thp):
+def pressure_curve(
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    band: float,
+    flows: FloatArray,
+    *,
+    water_fraction: float,
+    gas_fraction: float,
+    thp: float,
+) -> FloatArray:
     monkeypatch.setitem(
         module.WELLBORES,
         name,
@@ -44,7 +56,7 @@ def pressure_curve(monkeypatch, name, band, flows, *, water_fraction, gas_fracti
     return np.array([sampled.correlation_bhp(q, thp, water_fraction, gas_fraction) for q in flows])
 
 
-def solved_bhps(band, targets):
+def solved_bhps(band: float, targets: FloatArray) -> FloatArray:
     well = DeepWell(
         tubing=beggs_and_brill_wellbore(
             tubing_inner_diameter=0.25, flow_pattern_transition_band=band
@@ -70,7 +82,7 @@ LAMINAR_LIMIT = float(c.WELLBORE_LAMINAR_REYNOLDS_LIMIT)
 TURBULENT_LIMIT = float(c.WELLBORE_TURBULENT_REYNOLDS_LIMIT)
 
 
-def friction(reynolds_number, relative_roughness, method=0):
+def friction(reynolds_number: float, relative_roughness: float, method: int = 0) -> float:
     return compute_friction_factor(
         reynolds_number=reynolds_number,
         relative_roughness=relative_roughness,
@@ -82,7 +94,9 @@ def friction(reynolds_number, relative_roughness, method=0):
     )
 
 
-def beggs_and_brill_friction(reynolds_number, relative_roughness, method=0):
+def beggs_and_brill_friction(
+    reynolds_number: float, relative_roughness: float, method: int = 0
+) -> float:
     """With a no-slip holdup of 0.25 and an in-situ holdup of 0.5 the holdup correction is one."""
     return compute_two_phase_friction_factor(
         no_slip_holdup=0.25,
@@ -97,7 +111,9 @@ def beggs_and_brill_friction(reynolds_number, relative_roughness, method=0):
     )
 
 
-def pressure_curve_friction_continuity(sampled, *, water_fraction, gas_fraction, thp):
+def pressure_curve_friction_continuity(
+    sampled: Sampled, *, water_fraction: float, gas_fraction: float, thp: float
+) -> FloatArray:
     flows = np.linspace(300.0, 6000.0, 150)
     return np.array([sampled.correlation_bhp(q, thp, water_fraction, gas_fraction) for q in flows])
 
@@ -106,7 +122,7 @@ class TestFlowPatternBlend:
     """Flow patterns blend smoothly."""
 
     @pytest.mark.parametrize("name", FACTORIES)
-    def test_the_blend_is_off_unless_asked_for(self, name):
+    def test_the_blend_is_off_unless_asked_for(self, name: str) -> None:
         options = FACTORIES[name](tubing_inner_diameter=0.25).options
         assert options.flow_pattern_transition_band == pytest.approx(0.0)
 
@@ -118,8 +134,13 @@ class TestFlowPatternBlend:
         ],
     )
     def test_the_blend_spreads_a_jump_in_pressure_over_the_band(
-        self, monkeypatch, name, band, flows, fluid
-    ):
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        name: str,
+        band: float,
+        flows: FloatArray,
+        fluid: tuple[float, float, float],
+    ) -> None:
         water_fraction, gas_fraction, thp = fluid
         kwargs = {"water_fraction": water_fraction, "gas_fraction": gas_fraction, "thp": thp}
         abrupt = pressure_curve(monkeypatch, name, 0.0, flows, **kwargs)
@@ -140,8 +161,13 @@ class TestFlowPatternBlend:
         ],
     )
     def test_the_blend_changes_nothing_away_from_the_switch(
-        self, monkeypatch, name, band, flows, fluid
-    ):
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        name: str,
+        band: float,
+        flows: FloatArray,
+        fluid: tuple[float, float, float],
+    ) -> None:
         water_fraction, gas_fraction, thp = fluid
         kwargs = {"water_fraction": water_fraction, "gas_fraction": gas_fraction, "thp": thp}
         np.testing.assert_allclose(
@@ -150,7 +176,9 @@ class TestFlowPatternBlend:
             rtol=1e-9,
         )
 
-    def test_a_thp_controlled_well_converges_and_its_bhp_is_smooth_across_the_blended_switch(self):
+    def test_a_thp_controlled_well_converges_and_its_bhp_is_smooth_across_the_blended_switch(
+        self,
+    ) -> None:
         targets = np.linspace(200.0, 2500.0, 461)
         abrupt = solved_bhps(0.0, targets)
         blended = solved_bhps(0.1, targets)
@@ -164,7 +192,9 @@ class TestFrictionContinuity:
 
     @pytest.mark.parametrize("method", [0, 1])
     @pytest.mark.parametrize("relative_roughness", [0.0, 1e-5, 1e-3, 5e-2])
-    def test_friction_factor_has_no_steps_in_reynolds_number(self, method, relative_roughness):
+    def test_friction_factor_has_no_steps_in_reynolds_number(
+        self, method: int, relative_roughness: float
+    ) -> None:
         reynolds_numbers = np.geomspace(200.0, 5e7, 6000)
         if method == 1:
             reynolds_numbers = reynolds_numbers[reynolds_numbers > LAMINAR_LIMIT]
@@ -174,8 +204,8 @@ class TestFrictionContinuity:
     @pytest.mark.parametrize("relative_roughness", [0.0, 1e-3, 5e-2])
     def test_simplified_friction_factor_is_laminar_below_and_turbulent_above_its_limits(
         self,
-        relative_roughness,
-    ):
+        relative_roughness: float,
+    ) -> None:
         for reynolds_number in (100.0, 1500.0, LAMINAR_LIMIT):
             assert friction(reynolds_number, relative_roughness) == pytest.approx(
                 64.0 / reynolds_number
@@ -189,8 +219,8 @@ class TestFrictionContinuity:
 
     @pytest.mark.parametrize("relative_roughness", [0.0, 1e-4, 1e-3])
     def test_turbulent_friction_factor_stays_within_two_percent_of_colebrook(
-        self, relative_roughness
-    ):
+        self, relative_roughness: float
+    ) -> None:
         for reynolds_number in np.geomspace(5e3, 1e7, 60):
             assert friction(reynolds_number, relative_roughness, method=0) == pytest.approx(
                 friction(reynolds_number, relative_roughness, method=1), rel=2e-2
@@ -198,7 +228,9 @@ class TestFrictionContinuity:
 
     @pytest.mark.parametrize("method", [0, 1])
     @pytest.mark.parametrize("relative_roughness", [0.0, 1e-3])
-    def test_beggs_and_brill_uses_the_shared_friction_factor(self, method, relative_roughness):
+    def test_beggs_and_brill_uses_the_shared_friction_factor(
+        self, method: int, relative_roughness: float
+    ) -> None:
         for reynolds_number in np.geomspace(3e3, 5e7, 40):
             assert beggs_and_brill_friction(
                 reynolds_number, relative_roughness, method
@@ -206,8 +238,8 @@ class TestFrictionContinuity:
 
     @pytest.mark.parametrize("relative_roughness", [0.0, 1e-3, 5e-2])
     def test_beggs_and_brill_friction_factor_has_no_steps_in_reynolds_number(
-        self, relative_roughness
-    ):
+        self, relative_roughness: float
+    ) -> None:
         reynolds_numbers = np.geomspace(200.0, 5e7, 6000)
         factors = np.array([
             beggs_and_brill_friction(re, relative_roughness) for re in reynolds_numbers
@@ -219,15 +251,17 @@ class TestFrictionContinuity:
         ("water_fraction", "gas_fraction", "thp"), [(0.3, 400.0, 1000.0), (0.0, 800.0, 600.0)]
     )
     def test_correlation_pressure_changes_smoothly_with_flow_rate(
-        self, name, water_fraction, gas_fraction, thp
-    ):
+        self, name: str, water_fraction: float, gas_fraction: float, thp: float
+    ) -> None:
         sampled = Sampled(name, "producer")
         curve = pressure_curve_friction_continuity(
             sampled, water_fraction=water_fraction, gas_fraction=gas_fraction, thp=thp
         )
         assert np.abs(np.diff(curve, n=2)).max() < 5.0
 
-    def test_gray_limits_its_wet_film_roughness_so_slow_flow_stays_bounded(self, monkeypatch):
+    def test_gray_limits_its_wet_film_roughness_so_slow_flow_stays_bounded(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from tests.wells.hydraulics import sampling as module
 
         results = {}

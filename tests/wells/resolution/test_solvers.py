@@ -1,6 +1,7 @@
 """Tests for `bores.wells.resolution.solvers`: rate bisection and the compiled solvers."""
 
 import types
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -9,9 +10,17 @@ from bores.errors import ValidationError
 from bores.types import UnitSystem
 from bores.units import get_conversion_factors
 from bores.wells.hydraulics.base import compile_connection_fluids
+from bores.wells.workspace import PerforationWorkspace
 
 
-def scenario(*, unit_system, geometry, reference_kind, rate_kind, dtype):
+def scenario(
+    *,
+    unit_system: UnitSystem,
+    geometry: str,
+    reference_kind: str,
+    rate_kind: str,
+    dtype: type[np.floating],
+) -> SimpleNamespace:
     """Per-connection inputs for one well in `unit_system`, consistent in its units."""
     import math
 
@@ -103,8 +112,12 @@ KERNELS = [
 
 
 def build_case_workspace(
-    *, unit_system, geometry="vertical", mobility=1e-4, d_factor=float("nan")
-):
+    *,
+    unit_system: UnitSystem,
+    geometry: str = "vertical",
+    mobility: float = 1e-4,
+    d_factor: float = float("nan"),
+) -> tuple[SimpleNamespace, PerforationWorkspace]:
     """A real perforation workspace for six connections, with rates of an ordinary size."""
     from bores.types import PhaseValues
     from bores.wells.state import ConnectionSample
@@ -157,14 +170,19 @@ def build_case_workspace(
     return case, workspace
 
 
-def copy_workspace(workspace):
+def copy_workspace(workspace: PerforationWorkspace) -> PerforationWorkspace:
     """A deep copy of a perforation workspace, since solving updates its arrays in place."""
     import copy
 
     return copy.deepcopy(workspace)
 
 
-def solver_arguments(solver_name, case, workspace, unit_system):
+def solver_arguments(
+    solver_name: str,
+    case: SimpleNamespace,
+    workspace: PerforationWorkspace,
+    unit_system: UnitSystem,
+) -> object:
     from bores.wells.hydraulics.base import get_hydrostatic_divisor
     from bores.wells.hydraulics.hydrostatic import get_pressure_per_density_and_depth
     from bores.wells.resolution.spec import WellControlSpec
@@ -207,7 +225,7 @@ FIXED_POINT_DRIVERS = ["uniform", "hydrostatic", *[name for name, _ in KERNELS]]
 class TestCompiledSolvers:
     """Compiled solvers match their Python versions."""
 
-    def test_a_total_rate_only_settles_when_it_is_finite(self):
+    def test_a_total_rate_only_settles_when_it_is_finite(self) -> None:
         from bores.wells.resolution.fixed_point import has_settled
 
         assert has_settled(100.0, 100.0, 1e-6)
@@ -217,7 +235,7 @@ class TestCompiledSolvers:
         assert not has_settled(float("inf"), 0.0, 1e-6)
         assert not has_settled(float("nan"), 0.0, 1e-6)
 
-    def test_a_non_finite_rate_raises_instead_of_being_reported_as_converged(self):
+    def test_a_non_finite_rate_raises_instead_of_being_reported_as_converged(self) -> None:
         from bores.errors import WellConvergenceError
         from bores.wells.resolution.solvers import solve_connection_pressures_and_rates
         from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
@@ -235,7 +253,7 @@ class TestCompiledSolvers:
                 spec=WellControlSpec(connection_pressure_mode=ConnectionPressureMode.UNIFORM_BHP),
             )
 
-    def test_an_unknown_wellbore_model_is_rejected_by_name(self):
+    def test_an_unknown_wellbore_model_is_rejected_by_name(self) -> None:
         from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
         from bores.wells.resolution.solvers import solve_connection_pressures_and_rates
         from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
@@ -261,7 +279,9 @@ class TestRateBisection:
     """The rate bisection matches a Python loop."""
 
     @pytest.mark.parametrize("solver_name", FIXED_POINT_DRIVERS)
-    def test_each_compiled_bisection_matches_the_same_code_run_as_python(self, solver_name):
+    def test_each_compiled_bisection_matches_the_same_code_run_as_python(
+        self, solver_name: str
+    ) -> None:
         from bores.wells.resolution import fixed_point
 
         bisector = {
@@ -279,7 +299,7 @@ class TestRateBisection:
         reference_index = {"uniform": 0, "hydrostatic": 1}.get(solver_name, 2)
         bisection = (1500.0, 800.0, 3100.0, False, 60, 1e-9)
 
-        def arguments(copy):
+        def arguments(copy: PerforationWorkspace) -> object:
             solver = list(solver_arguments(solver_name, case, copy, unit_system))
             solver.pop(reference_index)
             return (*solver, *bisection)

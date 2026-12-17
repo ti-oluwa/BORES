@@ -1,20 +1,38 @@
 """Tests for `bores.wells.resolution.groups.allocation`."""
 
+from collections.abc import Callable
+
 import numpy as np
 import pytest
 
-from bores.wells.hydraulics.base import compile_connection_fluids
+from bores.wells.base import Wells
+from bores.wells.compile import CompiledWellSystem
+from bores.wells.controls import EconomicLimit
+from bores.wells.hydraulics.base import ConnectionFluids, WellBoreModel, compile_connection_fluids
+from bores.wells.resolution.spec import WellControlSpec
+from bores.wells.workspace import WellsWorkspace
 
 
 def build_group_system(
     *,
-    wells_per_group=4,
-    groups=2,
-    connections=4,
-    weak_well=None,
-    gas_heavy_well=None,
-    group_limits=(),
-    return_system=False,
+    wells_per_group: int = 4,
+    groups: int = 2,
+    connections: int = 4,
+    weak_well: int | None = None,
+    gas_heavy_well: int | None = None,
+    group_limits: tuple[EconomicLimit] = (),
+    return_system: bool = False,
+) -> (
+    tuple[
+        WellsWorkspace
+        | float
+        | int
+        | tuple[
+            CompiledWellSystem | ConnectionFluids | WellBoreModel | WellControlSpec | Wells, ...
+        ],
+        ...,
+    ]
+    | tuple[WellsWorkspace, float, int, int]
 ):
     """
     Resolves producers in group control, in several groups, each with an oil rate target, on a real
@@ -98,7 +116,7 @@ def build_group_system(
         ]
     )
 
-    def get_fluids(row):
+    def get_fluids(row: int | np.integer) -> ConnectionFluids:
         return heavy_fluids if row == gas_heavy_well else fluids
 
     tubing = homogeneous_wellbore(tubing_inner_diameter=0.25)
@@ -118,7 +136,11 @@ def build_group_system(
     return workspace, group_target, groups, count
 
 
-def resolve_group_system_again(system):
+def resolve_group_system_again(
+    system: tuple[
+        CompiledWellSystem | ConnectionFluids | WellBoreModel | WellControlSpec | Wells, ...
+    ],
+) -> Callable[..., object]:
     from bores.wells.resolution.system import resolve_wells
 
     compiled, spec, fluids, tubing, _ = system
@@ -134,14 +156,16 @@ def resolve_group_system_again(system):
 class TestGroupAllocation:
     """Group targets are allocated across member wells."""
 
-    def test_group_oil_rate_targets_are_met_across_the_wells_of_each_group(self):
+    def test_group_oil_rate_targets_are_met_across_the_wells_of_each_group(self) -> None:
         workspace, group_target, groups, count = build_group_system()
         for group in range(groups):
             total = float(workspace.surface_oil_rates[group:count:groups].sum())
             assert total == pytest.approx(group_target, rel=1e-3)
         assert np.all(workspace.surface_oil_rates > 0.0)
 
-    def test_a_well_that_cannot_reach_its_share_has_the_shortfall_taken_up_by_its_group(self):
+    def test_a_well_that_cannot_reach_its_share_has_the_shortfall_taken_up_by_its_group(
+        self,
+    ) -> None:
         even, group_target, groups, count = build_group_system()
         workspace, _, _, _ = build_group_system(weak_well=0)
         # The weak well falls short of what it produced with the others, and its group still makes
@@ -152,7 +176,7 @@ class TestGroupAllocation:
         others = workspace.surface_oil_rates[groups:count:groups]
         assert np.all(others > even.surface_oil_rates[groups:count:groups])
 
-    def test_group_control_stays_configured_after_wells_are_resolved(self):
+    def test_group_control_stays_configured_after_wells_are_resolved(self) -> None:
         from bores.wells.compile import ProducerControlModeTag
 
         workspace, _, _, count, system = build_group_system(return_system=True)
@@ -162,7 +186,7 @@ class TestGroupAllocation:
         assert not np.isnan(workspace.group_target_rates).any()
         assert workspace.group_control_modes.shape[0] == count
 
-    def test_a_changed_group_target_is_allocated_again_on_the_next_resolve(self):
+    def test_a_changed_group_target_is_allocated_again_on_the_next_resolve(self) -> None:
         workspace, target, groups, count, system = build_group_system(return_system=True)
         compiled = system[0]
         compiled.group_controls.target_rates[:] = 1.5 * target
@@ -171,7 +195,7 @@ class TestGroupAllocation:
             delivered = workspace.surface_oil_rates[group:count:groups].sum()
             assert delivered == pytest.approx(1.5 * target, rel=1e-3)
 
-    def test_a_member_that_was_short_of_its_share_recovers_when_it_can_deliver_again(self):
+    def test_a_member_that_was_short_of_its_share_recovers_when_it_can_deliver_again(self) -> None:
         workspace, target, groups, count, system = build_group_system(
             weak_well=0, return_system=True
         )
@@ -183,7 +207,7 @@ class TestGroupAllocation:
         assert workspace.surface_oil_rates[0] > shortfall
         assert workspace.surface_oil_rates[0:count:groups].sum() == pytest.approx(target, rel=1e-3)
 
-    def test_a_group_member_is_reported_with_the_control_its_group_gave_it(self):
+    def test_a_group_member_is_reported_with_the_control_its_group_gave_it(self) -> None:
         from bores.wells.compile import ProducerControlModeTag
         from bores.wells.workspace import load_wells_states
 
@@ -196,7 +220,7 @@ class TestGroupAllocation:
         )
         assert all(state.active_control.target_rate > 0.0 for state in states.states.values())
 
-    def test_a_group_reallocates_a_shut_in_members_share_to_the_wells_still_open(self):
+    def test_a_group_reallocates_a_shut_in_members_share_to_the_wells_still_open(self) -> None:
         from bores.wells.controls import EconomicLimit, EconomicQuantity, WorkoverAction
 
         limit = EconomicLimit(

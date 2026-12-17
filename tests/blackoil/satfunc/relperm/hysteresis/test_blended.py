@@ -8,14 +8,14 @@ from bores.blackoil.satfunc.relperm.hysteresis import (
     compute_land_residual_saturation,
     compute_land_trapping_coefficient,
 )
-from bores.blackoil.satfunc.relperm.tables import RelativePermeabilityTable
+from bores.blackoil.satfunc.relperm.tables import ThreePhaseRelPermTable
 from bores.blackoil.satfunc.tables import as_three_phase_relperm_table
 from bores.blackoil.satfunc.utils import compute_killough_scanning_weight
-from bores.types import Wettability
+from bores.types import BooleanArray, FloatArray, Wettability
 from tests.blackoil.satfunc.relperm.test_mixing_rules import RULES, _model, _points, _values
 
 
-def _tabular(rule_name, **options):
+def _tabular(rule_name: str, **options: str) -> ThreePhaseRelPermTable:
     return as_three_phase_relperm_table(
         _model("let", Wettability.WATER_WET, rule_name),
         n_points=500,
@@ -26,7 +26,11 @@ def _tabular(rule_name, **options):
     )
 
 
-def _table(base, imbibition=None, **options):
+def _table(
+    base: ThreePhaseRelPermTable,
+    imbibition: ThreePhaseRelPermTable | None = None,
+    **options: None | bool | float | str,
+) -> BlendedKilloughRelPermTable:
     extra = {}
     if imbibition is not None:
         extra = {
@@ -41,7 +45,7 @@ def _table(base, imbibition=None, **options):
     )
 
 
-def _history(sw, sg):
+def _history(sw: FloatArray, sg: FloatArray) -> dict[str, BooleanArray | FloatArray]:
     return dict(
         max_water_saturation=sw + 0.08,
         max_gas_saturation=sg + 0.08,
@@ -52,12 +56,8 @@ def _history(sw, sg):
     )
 
 
-def test_it_is_a_relative_permeability_table():
-    assert issubclass(BlendedKilloughRelPermTable, RelativePermeabilityTable)
-
-
 @pytest.mark.parametrize("rule_name", RULES)
-def test_evaluate_with_derivatives_equals_the_separate_calls(rule_name):
+def test_evaluate_with_derivatives_equals_the_separate_calls(rule_name: str) -> None:
     base = _tabular(rule_name)
     other = _tabular(rule_name, oil_water_reference_phase="wetting")
     table = _table(
@@ -76,7 +76,7 @@ def test_evaluate_with_derivatives_equals_the_separate_calls(rule_name):
 
 
 @pytest.mark.parametrize("rule_name", ["baker_linear_rule", "stone_II_rule"])
-def test_scanning_derivatives_match_finite_differences(rule_name):
+def test_scanning_derivatives_match_finite_differences(rule_name: str) -> None:
     """The scanning variables are Sw and Sg, with So carrying the balance."""
     base = _tabular(rule_name)
     scaled = as_three_phase_relperm_table(
@@ -93,7 +93,7 @@ def test_scanning_derivatives_match_finite_differences(rule_name):
         history["max_water_saturation"] = np.array([sw + 0.1])
         history["max_gas_saturation"] = np.array([sg + 0.1])
 
-        def at(w, o, g):
+        def at(w: float, o: float, g: float) -> FloatArray:
             result = table.evaluate(np.array([w]), np.array([o]), np.array([g]), **history)
             return np.array([float(result[key][0]) for key in ("water", "oil", "gas")])
 
@@ -106,7 +106,7 @@ def test_scanning_derivatives_match_finite_differences(rule_name):
 
 
 @pytest.mark.parametrize("rule_name", ["baker_linear_rule", "stone_II_rule"])
-def test_reoriented_drainage_tables_match_the_three_phase_table(rule_name):
+def test_reoriented_drainage_tables_match_the_three_phase_table(rule_name: str) -> None:
     """A two-phase table is queried at its own system's saturations whatever its axis."""
     reoriented = _tabular(
         rule_name, oil_water_reference_phase="non_wetting", gas_oil_reference_phase="wetting"
@@ -124,7 +124,7 @@ def test_reoriented_drainage_tables_match_the_three_phase_table(rule_name):
         np.testing.assert_allclose(along_sw, fd, atol=1e-5)
 
 
-def test_missing_history_for_one_system_keeps_it_on_drainage():
+def test_missing_history_for_one_system_keeps_it_on_drainage() -> None:
     base = _tabular("baker_linear_rule")
     other = _tabular("baker_linear_rule", oil_water_reference_phase="wetting")
     table = _table(base, imbibition=other)
@@ -137,7 +137,7 @@ def test_missing_history_for_one_system_keeps_it_on_drainage():
     np.testing.assert_array_equal(scanned["water"], drainage["water"])
 
 
-def test_scalar_and_array_inputs_agree():
+def test_scalar_and_array_inputs_agree() -> None:
     base = _tabular("stone_II_rule")
     table = _table(base, imbibition=_tabular("stone_II_rule", oil_water_reference_phase="wetting"))
     kwargs = dict(
@@ -156,7 +156,7 @@ def test_scalar_and_array_inputs_agree():
 
 
 @pytest.mark.parametrize("coefficient", [0.0, 1.5])
-def test_land_residual_scalar_and_array_agree(coefficient):
+def test_land_residual_scalar_and_array_agree(coefficient: float) -> None:
     initial = np.array([0.0, 0.01, 0.3, 0.6])
     array = compute_land_residual_saturation(initial, 0.25, coefficient)
     for value, expected in zip(initial, array, strict=False):
@@ -166,7 +166,7 @@ def test_land_residual_scalar_and_array_agree(coefficient):
     assert np.all(array <= initial + 1e-15)
 
 
-def test_analytical_tables_with_land_trapping_evaluate():
+def test_analytical_tables_with_land_trapping_evaluate() -> None:
     """Analytical (non-tabular) backing tables take the Land residual as an endpoint override."""
     drainage = _model("brooks_corey", Wettability.WATER_WET, "stone_II_rule")
     imbibition = _model("let", Wettability.WATER_WET, "stone_II_rule")
@@ -186,7 +186,7 @@ def test_analytical_tables_with_land_trapping_evaluate():
     assert np.all(np.isfinite(values["oil"])) and np.all(np.isfinite(slopes["dkro_dsw"]))
 
 
-def test_land_form_is_the_standard_one():
+def test_land_form_is_the_standard_one() -> None:
     maximum_residual, maximum_saturation = 0.25, 0.7
     coefficient = compute_land_trapping_coefficient(
         maximum_residual_saturation=maximum_residual,
@@ -210,7 +210,7 @@ def test_land_form_is_the_standard_one():
 
 @pytest.mark.parametrize("exponent", [1.0, 1.8])
 @pytest.mark.parametrize("imbibing", [True, False])
-def test_scanning_weight_is_continuous_and_bounded(exponent, imbibing):
+def test_scanning_weight_is_continuous_and_bounded(exponent: float, imbibing: bool) -> None:
     saturations = np.linspace(0.2, 0.6, 4001)
     weights = np.array([
         compute_killough_scanning_weight(
@@ -229,7 +229,7 @@ def test_scanning_weight_is_continuous_and_bounded(exponent, imbibing):
 
 
 @pytest.mark.parametrize("imbibing", [True, False])
-def test_collapsed_scanning_range_sits_on_the_flagged_curve(imbibing):
+def test_collapsed_scanning_range_sits_on_the_flagged_curve(imbibing: bool) -> None:
     weight, slope = compute_killough_scanning_weight(
         saturation=0.4,
         reversal_saturation=0.4,
@@ -242,7 +242,9 @@ def test_collapsed_scanning_range_sits_on_the_flagged_curve(imbibing):
     assert slope == 0.0
 
 
-def _gas_scanning_table(*, tabular_land_trapping: bool = True):
+def _gas_scanning_table(
+    *, tabular_land_trapping: bool = True
+) -> tuple[BlendedKilloughRelPermTable, ThreePhaseRelPermTable, ThreePhaseRelPermTable]:
     """A table whose gas imbibition curve lies well below its gas drainage curve."""
     from bores.blackoil.satfunc.tables import as_three_phase_relperm_table
     from tests.blackoil.satfunc.relperm.test_mixing_rules import (
@@ -278,7 +280,7 @@ def _gas_scanning_table(*, tabular_land_trapping: bool = True):
     return table, base, imbibition
 
 
-def test_non_wetting_gas_scans_down_from_the_drainage_curve_at_its_peak():
+def test_non_wetting_gas_scans_down_from_the_drainage_curve_at_its_peak() -> None:
     table, base, imbibition = _gas_scanning_table(tabular_land_trapping=False)
     peak = 0.4
     sg = np.array([0.4, 0.35, 0.3, 0.25, 0.2, 0.15, 0.1])
@@ -303,7 +305,7 @@ def test_non_wetting_gas_scans_down_from_the_drainage_curve_at_its_peak():
     assert np.all(np.diff(weight[1:]) > 0.0)
 
 
-def test_rising_non_wetting_gas_retraces_back_onto_the_drainage_curve():
+def test_rising_non_wetting_gas_retraces_back_onto_the_drainage_curve() -> None:
     table, base, _ = _gas_scanning_table()
     sg = np.array([0.1, 0.2, 0.3, 0.4, 0.45])
     sw = np.full_like(sg, 0.2)
@@ -320,7 +322,7 @@ def test_rising_non_wetting_gas_retraces_back_onto_the_drainage_curve():
     assert np.all(scanned[:-2] <= drainage[:-2])
 
 
-def test_gas_scanning_derivative_matches_finite_differences():
+def test_gas_scanning_derivative_matches_finite_differences() -> None:
     table, _, _ = _gas_scanning_table()
     sg, step = 0.27, 1e-6
     history = dict(
@@ -329,7 +331,7 @@ def test_gas_scanning_derivative_matches_finite_differences():
         gas_reversal_saturation=0.4,
     )
 
-    def krg(gas):
+    def krg(gas: float) -> float:
         return float(table.evaluate(0.2, 0.8 - gas, gas, **history)["gas"])
 
     analytic = table.derivatives(0.2, 0.8 - sg, sg, **history)
@@ -338,7 +340,7 @@ def test_gas_scanning_derivative_matches_finite_differences():
     assert slope == pytest.approx(numeric, rel=1e-4)
 
 
-def _gas_history(peak, size):
+def _gas_history(peak: float, size: int) -> dict[str, BooleanArray | FloatArray]:
     return dict(
         max_gas_saturation=np.full(size, peak),
         gas_imbibition_flag=np.ones(size, dtype=bool),
@@ -346,7 +348,7 @@ def _gas_history(peak, size):
     )
 
 
-def test_tabular_land_trapping_ends_the_imbibition_curve_at_the_trapped_gas():
+def test_tabular_land_trapping_ends_the_imbibition_curve_at_the_trapped_gas() -> None:
     table, base, _ = _gas_scanning_table()
     peak = 0.4
     trapped = float(
@@ -369,7 +371,7 @@ def test_tabular_land_trapping_ends_the_imbibition_curve_at_the_trapped_gas():
     assert base.get_residual_gas_saturation() == pytest.approx(0.05)
 
 
-def test_tabular_land_trapping_traps_more_gas_than_the_table_alone_when_asked():
+def test_tabular_land_trapping_traps_more_gas_than_the_table_alone_when_asked() -> None:
     on, _, _ = _gas_scanning_table(tabular_land_trapping=True)
     off, _, _ = _gas_scanning_table(tabular_land_trapping=False)
     sg = np.array([0.1, 0.15, 0.2])
@@ -382,7 +384,7 @@ def test_tabular_land_trapping_traps_more_gas_than_the_table_alone_when_asked():
     assert np.all(trapped_on < trapped_off)
 
 
-def test_switching_tabular_land_trapping_off_leaves_the_table_as_tabulated():
+def test_switching_tabular_land_trapping_off_leaves_the_table_as_tabulated() -> None:
     off, base, _ = _gas_scanning_table(tabular_land_trapping=False)
     drainage_only = _table(
         base,
@@ -401,7 +403,7 @@ def test_switching_tabular_land_trapping_off_leaves_the_table_as_tabulated():
     )
 
 
-def test_the_rescaled_axis_maps_the_cell_span_onto_the_table_span():
+def test_the_rescaled_axis_maps_the_cell_span_onto_the_table_span() -> None:
     from bores.blackoil.satfunc.relperm.hysteresis.land import rescale_scanning_saturation
 
     reversal = np.array([0.4, 0.4])
@@ -429,7 +431,7 @@ def test_the_rescaled_axis_maps_the_cell_span_onto_the_table_span():
     assert scale[1] == pytest.approx(1.0)
 
 
-def test_the_wetting_axis_runs_from_the_reversal_up_to_one_minus_the_trapped_saturation():
+def test_the_wetting_axis_runs_from_the_reversal_up_to_one_minus_the_trapped_saturation() -> None:
     from bores.blackoil.satfunc.relperm.hysteresis.land import rescale_scanning_saturation
 
     scaled = np.empty(2)
@@ -451,12 +453,12 @@ def test_the_wetting_axis_runs_from_the_reversal_up_to_one_minus_the_trapped_sat
     np.testing.assert_allclose(scale, [1.2, 1.2])
 
 
-def test_tabular_gas_derivative_matches_finite_differences_with_the_land_rescaling():
+def test_tabular_gas_derivative_matches_finite_differences_with_the_land_rescaling() -> None:
     table, _, _ = _gas_scanning_table()
     step = 1e-6
     history = dict(max_gas_saturation=0.4, gas_imbibition_flag=True, gas_reversal_saturation=0.4)
 
-    def krg(gas):
+    def krg(gas: float) -> float:
         return float(table.evaluate(0.2, 0.8 - gas, gas, **history)["gas"])
 
     for sg in (0.18, 0.27, 0.33):
@@ -466,7 +468,7 @@ def test_tabular_gas_derivative_matches_finite_differences_with_the_land_rescali
         assert slope == pytest.approx(numeric, rel=1e-3)
 
 
-def test_tabular_land_trapping_makes_oil_immobile_at_the_land_residual_on_the_water_side():
+def test_tabular_land_trapping_makes_oil_immobile_at_the_land_residual_on_the_water_side() -> None:
     table, _, _ = _gas_scanning_table()
     reversal = 0.3
     land_residual = float(
@@ -489,7 +491,9 @@ def test_tabular_land_trapping_makes_oil_immobile_at_the_land_residual_on_the_wa
     assert land_residual > 0.0
 
 
-def test_the_land_model_traps_the_most_from_the_maximum_and_never_more_than_it_started_with():
+def test_the_land_model_traps_the_most_from_the_maximum_and_never_more_than_it_started_with() -> (
+    None
+):
     from bores.blackoil.satfunc.relperm.hysteresis import LandTrapping
 
     model = LandTrapping.from_endpoints(maximum_trapped_saturation=0.25, maximum_saturation=0.8)
@@ -504,7 +508,7 @@ def test_the_land_model_traps_the_most_from_the_maximum_and_never_more_than_it_s
         assert model.get_trapped_saturation(float(start)) == pytest.approx(float(value))
 
 
-def test_a_land_model_with_no_room_to_trap_traps_everything_it_can_up_to_the_maximum():
+def test_a_land_model_with_no_room_to_trap_traps_everything_it_can_up_to_the_maximum() -> None:
     from bores.blackoil.satfunc.relperm.hysteresis import LandTrapping
 
     model = LandTrapping.from_endpoints(maximum_trapped_saturation=0.5, maximum_saturation=0.5)

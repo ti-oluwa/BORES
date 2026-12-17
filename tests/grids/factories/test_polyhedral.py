@@ -3,11 +3,13 @@
 import numpy as np
 import pytest
 
+from bores.grids.base import Grid
 from bores.grids.factories.polyhedral import make_polyhedral_grid
 from bores.grids.factories.voronoi import make_voronoi_grid
+from bores.types import IntArray
 
 
-def assert_inactive_cells_are_isolated(grid, inactive):
+def assert_inactive_cells_are_isolated(grid: Grid, inactive: IntArray) -> None:
     assert np.allclose(grid.cell_volumes[inactive], 0.0)
     assert np.isfinite(grid.cell_centroids).all() and np.isfinite(grid.cell_min_xyz).all()
     for cell in inactive:
@@ -20,7 +22,7 @@ def assert_inactive_cells_are_isolated(grid, inactive):
 class TestInactiveCells:
     """Inactive cells in a polyhedral grid."""
 
-    def test_polyhedral_inactive_cells_have_no_faces(self):
+    def test_polyhedral_inactive_cells_have_no_faces(self) -> None:
         points = np.array(
             [[x, y, z] for z in (0, 1) for y in (0, 1) for x in (0, 1, 2)], dtype=float
         )
@@ -38,7 +40,7 @@ class TestInactiveCells:
 class TestMakePolyhedralGrid:
     """Building a polyhedral grid from lists and element tables."""
 
-    def test_polyhedral_accepts_plain_lists_and_wide_dtypes(self):
+    def test_polyhedral_accepts_plain_lists_and_wide_dtypes(self) -> None:
         points = [
             [0, 0, 0],
             [1, 0, 0],
@@ -63,7 +65,12 @@ class TestMakePolyhedralGrid:
             ("pyramid", [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0.5, 0.5, 1]], 1 / 3),
         ],
     )
-    def test_element_face_tables_have_outward_normals(self, cell_type, points, volume):
+    def test_element_face_tables_have_outward_normals(
+        self,
+        cell_type: str,
+        points: list[list[float | int] | list[int]] | list[list[int]],
+        volume: float,
+    ) -> None:
         grid = make_polyhedral_grid(
             vertex_coordinates=np.array(points, float),
             cell_blocks=[{"cell_type": cell_type, "connectivity": [list(range(len(points)))]}],
@@ -74,7 +81,7 @@ class TestMakePolyhedralGrid:
             assert np.dot(grid.get_face_normal_for_cell(face, 0), outward) > 0
 
     @pytest.mark.parametrize("seed", range(10))
-    def test_voronoi_2d_fills_the_box(self, seed):
+    def test_voronoi_2d_fills_the_box(self, seed: int) -> None:
         rng = np.random.default_rng(seed)
         thickness = rng.random(int(rng.integers(1, 4))) * 10 + 1
         grid = make_voronoi_grid(

@@ -7,13 +7,14 @@ from bores.blackoil.caches.satfunc import compute_satfunc_cache
 from bores.blackoil.satfunc.regions import SatFunc
 from bores.blackoil.satfunc.tables import SatFuncTables
 from bores.reservoir.regions import Regions, group_cells_by_region
+from bores.types import FloatArray
 from tests.blackoil.satfunc.capillary_pressure.hysteresis.test_killough import (
     _tabular as _capillary_table,
 )
 from tests.blackoil.satfunc.relperm.hysteresis.test_blended import _tabular as _relperm_table
 
 
-def _satfunc():
+def _satfunc() -> SatFunc:
     first = _relperm_table("baker_linear_rule")
     second = _relperm_table("baker_linear_rule", oil_water_reference_phase="wetting")
     return SatFunc({
@@ -23,27 +24,27 @@ def _satfunc():
     })
 
 
-def _saturations(size, seed=4):
+def _saturations(size: int, seed: int = 4) -> tuple[FloatArray, FloatArray, FloatArray]:
     rng = np.random.default_rng(seed)
     sw = rng.uniform(0.25, 0.6, size)
     sg = rng.uniform(0.07, 0.3, size)
     return sw, 1.0 - sw - sg, sg
 
 
-def test_groups_hold_ascending_cells_of_each_region():
+def test_groups_hold_ascending_cells_of_each_region() -> None:
     groups = group_cells_by_region(saturation_region=np.array([2, 1, 2, 1, 3], dtype=np.int32))
     assert groups.saturation_regions == (1, 2, 3)
     assert groups.imbibition_regions == (0, 0, 0)
     assert [cells.tolist() for cells in groups.cell_indices] == [[1, 3], [0, 2], [4]]
 
 
-def test_one_region_is_a_single_group_over_every_cell():
+def test_one_region_is_a_single_group_over_every_cell() -> None:
     groups = group_cells_by_region(saturation_region=np.ones(5, dtype=np.int32))
     assert len(groups) == 1
     assert groups.cell_indices == (None,)
 
 
-def test_groups_follow_the_pair_of_saturation_and_imbibition_regions():
+def test_groups_follow_the_pair_of_saturation_and_imbibition_regions() -> None:
     groups = group_cells_by_region(
         saturation_region=np.array([1, 1, 2, 1], dtype=np.int32),
         imbibition_region=np.array([2, 1, 1, 2], dtype=np.int32),
@@ -56,7 +57,7 @@ def test_groups_follow_the_pair_of_saturation_and_imbibition_regions():
     assert [cells.tolist() for cells in groups.cell_indices] == [[1], [0, 3], [2]]
 
 
-def test_regions_without_a_saturation_region_cannot_be_grouped():
+def test_regions_without_a_saturation_region_cannot_be_grouped() -> None:
     from bores.errors import ValidationError
 
     with pytest.raises(ValidationError):
@@ -64,7 +65,7 @@ def test_regions_without_a_saturation_region_cannot_be_grouped():
 
 
 @pytest.mark.parametrize("precomputed", [True, False])
-def test_each_cell_gets_the_value_of_its_own_regions_tables(precomputed):
+def test_each_cell_gets_the_value_of_its_own_regions_tables(precomputed: bool) -> None:
     satfunc = _satfunc()
     size = 60
     region = (np.arange(size) % 3 + 1).astype(np.int32)
@@ -100,7 +101,7 @@ def test_each_cell_gets_the_value_of_its_own_regions_tables(precomputed):
     np.testing.assert_array_equal(cache.saturation_region, region)
 
 
-def test_reusing_the_cache_leaves_no_value_from_the_previous_regions():
+def test_reusing_the_cache_leaves_no_value_from_the_previous_regions() -> None:
     satfunc = _satfunc()
     size = 30
     sw, so, sg = _saturations(size)
@@ -133,7 +134,7 @@ def test_reusing_the_cache_leaves_no_value_from_the_previous_regions():
     assert not np.isnan(reused.water_relative_permeability).any()
 
 
-def test_region_numbers_without_a_table_are_reported_together():
+def test_region_numbers_without_a_table_are_reported_together() -> None:
     from bores.errors import ValidationError
 
     satfunc = _satfunc()
@@ -145,7 +146,7 @@ def test_region_numbers_without_a_table_are_reported_together():
         satfunc.validate_region_groups(groups)
 
 
-def test_valid_region_numbers_and_unused_imbibition_regions_pass():
+def test_valid_region_numbers_and_unused_imbibition_regions_pass() -> None:
     satfunc = _satfunc()
     satfunc.validate_region_groups(
         group_cells_by_region(saturation_region=np.array([1, 2, 3], dtype=np.int32))

@@ -4,17 +4,26 @@ import numpy as np
 import pytest
 
 from bores.errors import ValidationError
-from bores.types import UnitSystem
+from bores.types import FloatArray, UnitSystem
 from bores.wells.hydraulics.base import compile_connection_fluids
+from bores.wells.state import ConnectionSample
+from bores.wells.workspace import ConnectionRates
 
 
-def connection_rates(*, oil, water=(0.0, 0.0), gas=(0.0, 0.0)):
+def connection_rates(
+    *,
+    oil: tuple[float, float, float],
+    water: tuple[float, float, float] = (0.0, 0.0),
+    gas: tuple[float, float, float] = (0.0, 0.0),
+) -> ConnectionRates:
     from bores.wells.workspace import ConnectionRates
 
     return ConnectionRates(oil=np.array(oil), water=np.array(water), gas=np.array(gas))
 
 
-def hydrostatic_samples(oil_densities=(40.0, 50.0, 60.0), mobility=1.0):
+def hydrostatic_samples(
+    oil_densities: tuple[float, float, float] = (40.0, 50.0, 60.0), mobility: float = 1.0
+) -> list[ConnectionSample]:
     from bores.types import PhaseValues
     from bores.wells.state import ConnectionSample
 
@@ -34,7 +43,13 @@ def hydrostatic_samples(oil_densities=(40.0, 50.0, 60.0), mobility=1.0):
     ]
 
 
-def hydrostatic_pressures(*, reference_depth, oil, depths=(100.0, 200.0, 400.0), **kwargs):
+def hydrostatic_pressures(
+    *,
+    reference_depth: float,
+    oil: tuple[float, float, float],
+    depths: tuple[float, float, float] = (100.0, 200.0, 400.0),
+    **kwargs: tuple[float, ...],
+) -> FloatArray:
     from bores.wells.hydraulics.hydrostatic import compute_perforation_pressures
 
     count = len(depths)
@@ -63,7 +78,7 @@ PSI_PER_LB_FT2 = 1.0 / 144.0
 class TestHydrostaticConnectionPressures:
     """Hydrostatic pressures inside the wellbore."""
 
-    def test_hydrostatic_segments_carry_the_mixture_of_every_connection_beneath(self):
+    def test_hydrostatic_segments_carry_the_mixture_of_every_connection_beneath(self) -> None:
         # Reference at the top connection (100 ft). A segment carries only the connections beneath
         # it: 100-200 ft the middle and bottom ones (oil densities 50, 60 at rates 20, 30), and
         # 200-400 ft only the bottom one.
@@ -76,7 +91,7 @@ class TestHydrostaticConnectionPressures:
             pressures[1] + middle_to_bottom * 200.0 * PSI_PER_LB_FT2
         )
 
-    def test_hydrostatic_pressure_falls_above_the_reference_depth(self):
+    def test_hydrostatic_pressure_falls_above_the_reference_depth(self) -> None:
         # Reference between the first and second connection: the first is above it.
         pressures = hydrostatic_pressures(reference_depth=150.0, oil=(10.0, 20.0, 30.0))
         above = (20 * 50.0 + 30 * 60.0) / 50.0  # everything at or below the reference depth
@@ -85,7 +100,7 @@ class TestHydrostaticConnectionPressures:
         assert pressures[1] == pytest.approx(1000.0 + below * 50.0 * PSI_PER_LB_FT2)
         assert pressures[2] > pressures[1]
 
-    def test_hydrostatic_pressure_with_no_flow_uses_the_static_reservoir_fluid(self):
+    def test_hydrostatic_pressure_with_no_flow_uses_the_static_reservoir_fluid(self) -> None:
         pressures = hydrostatic_pressures(reference_depth=100.0, oil=(0.0, 0.0, 0.0))
         # Saturation-weighted densities: 0.5*d + 0.3*60 + 0.2*10 for oil densities 40, 50, 60.
         # The 100-200 ft segment has the middle and bottom connections beneath it.
@@ -93,7 +108,7 @@ class TestHydrostaticConnectionPressures:
         top_to_middle = sum(static) / 2
         assert pressures[1] == pytest.approx(1000.0 + top_to_middle * 100.0 * PSI_PER_LB_FT2)
 
-    def test_hydrostatic_pressure_is_independent_of_connection_order_and_rate_sign(self):
+    def test_hydrostatic_pressure_is_independent_of_connection_order_and_rate_sign(self) -> None:
         forward = hydrostatic_pressures(reference_depth=100.0, oil=(10.0, 20.0, 30.0))
         reverse = hydrostatic_pressures(
             reference_depth=100.0, oil=(-30.0, -20.0, -10.0), depths=(400.0, 200.0, 100.0)
@@ -103,7 +118,7 @@ class TestHydrostaticConnectionPressures:
         assert np.all(np.diff(forward) > 0.0)
         assert reverse[2] == pytest.approx(1000.0) and reverse[0] > reverse[1] > reverse[2]
 
-    def test_hydrostatic_mode_is_refused_with_mismatched_lengths(self):
+    def test_hydrostatic_mode_is_refused_with_mismatched_lengths(self) -> None:
         from bores.wells.hydraulics.hydrostatic import compute_perforation_pressures
 
         with pytest.raises(ValidationError, match="same length"):

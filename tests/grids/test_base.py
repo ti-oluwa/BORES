@@ -2,6 +2,8 @@
 
 import types
 import warnings
+from collections.abc import Callable
+from types import SimpleNamespace
 
 import attrs
 import numpy as np
@@ -15,6 +17,7 @@ from bores.errors import (
 )
 from bores.grids import Grid
 from bores.grids.base import (
+    RaggedRows,
     build_cell_face_csr,
     build_cell_neighbor_csr,
     compute_cell_bounding_boxes,
@@ -27,30 +30,30 @@ from bores.grids.factories.corner_point import (
 from bores.grids.factories.polyhedral import make_polyhedral_grid
 from bores.grids.factories.voronoi import make_voronoi_grid
 from bores.grids.io.grdecl import load_grdecl
-from bores.types import UnitSystem
+from bores.types import FloatArray, IntArray, UnitSystem
 from tests.factories import DATA_DIR
 
 GRID_NAMES = ["cp", "dome", "pillar_36x48", "40X48X13_faults", "cartesian"]
 
 
 @pytest.fixture(scope="module", params=GRID_NAMES)
-def grid(request) -> Grid:
+def grid(request: pytest.FixtureRequest) -> Grid:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return load_grdecl(DATA_DIR / f"{request.param}.grdecl", unit_system=UnitSystem.FIELD)
 
 
-def sample(grid, count, upper, seed=0):
+def sample(grid: Grid, count: int, upper: int, seed: int = 0) -> IntArray:
     return np.random.default_rng(seed).integers(0, upper, size=count)
 
 
-def split_rows(ragged):
+def split_rows(ragged: RaggedRows) -> list[FloatArray] | list[IntArray]:
     return [
         ragged.values[a:b] for a, b in zip(ragged.offsets[:-1], ragged.offsets[1:], strict=False)
     ]
 
 
-def reference_top_bottom(grid, cell_index):
+def reference_top_bottom(grid: Grid, cell_index: int) -> tuple[float, float, float, float]:
     """One cell at a time, straight from the definition."""
     faces = grid.cell_face_indices[
         grid.cell_face_offsets[cell_index] : grid.cell_face_offsets[cell_index + 1]
@@ -76,7 +79,7 @@ def reference_top_bottom(grid, cell_index):
     )
 
 
-def make_mock_grid():
+def make_mock_grid() -> SimpleNamespace:
     # Cell 0 has a top and a bottom, cell 1 has two faces at one depth (zero thickness),
     # cell 2 has no faces, cell 3 has a tilted-enough top and bottom plus a side face
     face_cells = np.array([[0, -1], [0, 1], [0, -1], [1, -1], [1, -1], [3, -1], [3, -1], [3, -1]])
@@ -102,7 +105,7 @@ def make_mock_grid():
     return grid
 
 
-def voronoi_grid(statuses=None):
+def voronoi_grid(statuses: IntArray | None = None) -> Grid:
     rng = np.random.default_rng(3)
     return make_voronoi_grid(
         rng.random((15, 3)) * np.array([100, 100, 50]),
@@ -111,7 +114,7 @@ def voronoi_grid(statuses=None):
     )
 
 
-def assert_inactive_cells_are_isolated(grid, inactive):
+def assert_inactive_cells_are_isolated(grid: Grid, inactive: IntArray) -> None:
     assert np.allclose(grid.cell_volumes[inactive], 0.0)
     assert np.isfinite(grid.cell_centroids).all() and np.isfinite(grid.cell_min_xyz).all()
     for cell in inactive:
@@ -121,7 +124,9 @@ def assert_inactive_cells_are_isolated(grid, inactive):
         assert not set(grid.get_cell_neighbor_indices(cell)) & set(inactive.tolist())
 
 
-def reference_csr(face_cell_indices, n_cells):
+def reference_csr(
+    face_cell_indices: IntArray, n_cells: int
+) -> tuple[IntArray, IntArray, IntArray, IntArray]:
     cells = face_cell_indices.reshape(-1).astype(np.int64)
     faces = np.repeat(np.arange(len(face_cell_indices), dtype=np.int64), 2)
     present = cells >= 0
@@ -147,7 +152,7 @@ def reference_csr(face_cell_indices, n_cells):
     )
 
 
-def assert_lengths_follow_vertices(grid):
+def assert_lengths_follow_vertices(grid: Grid) -> None:
     low, high = compute_cell_bounding_boxes(
         face_cell_indices=grid.face_cell_indices,
         face_vertex_indices=grid.face_vertex_indices,
@@ -164,7 +169,14 @@ def assert_lengths_follow_vertices(grid):
     assert grid.bounding_box[1] == pytest.approx(high[has_faces, 0].max())
 
 
-def corner_point(nx, ny, nz, actnum=None, zcorn_edit=None, **kwargs):
+def corner_point(
+    nx: int,
+    ny: int,
+    nz: int,
+    actnum: IntArray | None = None,
+    zcorn_edit: Callable[..., object] | None = None,
+    **kwargs: FloatArray | IntArray,
+) -> Grid:
     coord = np.zeros((ny + 1, nx + 1, 6))
     for j in range(ny + 1):
         for i in range(nx + 1):
@@ -181,7 +193,7 @@ def corner_point(nx, ny, nz, actnum=None, zcorn_edit=None, **kwargs):
 
 
 class TestIndexConversion:
-    def test_ijk_and_flat_round_trip_and_match_the_scalar_methods(self, grid):
+    def test_ijk_and_flat_round_trip_and_match_the_scalar_methods(self, grid: Grid) -> None:
         cells = sample(grid, 200, grid.n_cells)
         i, j, k = grid.ijk_indices(cells)
         expected = np.array([grid.ijk_index(int(c)) for c in cells])
@@ -191,7 +203,7 @@ class TestIndexConversion:
             grid.flat_indices(i, j, k), [grid.flat_index(*map(int, ijk)) for ijk in expected]
         )
 
-    def test_multidimensional_shapes_are_kept_and_inputs_broadcast(self, grid):
+    def test_multidimensional_shapes_are_kept_and_inputs_broadcast(self, grid: Grid) -> None:
         cells = sample(grid, 24, grid.n_cells).reshape(2, 3, 4)
         i, j, k = grid.ijk_indices(cells)
         assert i.shape == j.shape == k.shape == (2, 3, 4)
@@ -201,7 +213,9 @@ class TestIndexConversion:
         assert grid.flat_indices(plane_i, plane_j, 0).shape == (2, 3)
 
     @pytest.mark.parametrize("small", [np.int8, np.int16, np.uint8, np.uint16])
-    def test_small_integer_inputs_do_not_overflow(self, grid, small):
+    def test_small_integer_inputs_do_not_overflow(
+        self, grid: Grid, small: type[np.integer]
+    ) -> None:
         dims = grid.dimensions
         largest = np.iinfo(small).max
         i = np.array([min(dims.nx - 1, largest)], dtype=small)
@@ -210,7 +224,7 @@ class TestIndexConversion:
         expected = int(i[0]) + int(j[0]) * dims.nx + int(k[0]) * dims.nx * dims.ny
         assert int(grid.flat_indices(i, j, k)[0]) == expected
 
-    def test_out_of_range_indices_are_rejected(self, grid):
+    def test_out_of_range_indices_are_rejected(self, grid: Grid) -> None:
         for bad in (-1, grid.n_cells):
             with pytest.raises(CellNotFoundError):
                 grid.ijk_indices(np.array([0, bad]))
@@ -219,7 +233,7 @@ class TestIndexConversion:
         with pytest.raises(ValidationError):
             grid.ijk_indices(np.array([0.5]))
 
-    def test_cell_centers_match_the_scalar_method(self, grid):
+    def test_cell_centers_match_the_scalar_method(self, grid: Grid) -> None:
         cells = sample(grid, 50, grid.n_cells)
         i, j, k = grid.ijk_indices(cells)
         centers = grid.get_cell_centers_at(i, j, k)
@@ -232,7 +246,7 @@ class TestIndexConversion:
 
 
 class TestFlags:
-    def test_cell_flags_match_the_scalar_methods(self, grid):
+    def test_cell_flags_match_the_scalar_methods(self, grid: Grid) -> None:
         cells = sample(grid, 200, grid.n_cells)
         np.testing.assert_array_equal(
             grid.are_cells_active(cells), [grid.is_cell_active(int(c)) for c in cells]
@@ -241,13 +255,13 @@ class TestFlags:
             grid.are_boundary_cells(cells), [grid.is_boundary_cell(int(c)) for c in cells]
         )
 
-    def test_boundary_cells_agree_with_the_boundary_cell_listing(self, grid):
+    def test_boundary_cells_agree_with_the_boundary_cell_listing(self, grid: Grid) -> None:
         every_cell = np.arange(grid.n_cells)
         np.testing.assert_array_equal(
             np.flatnonzero(grid.are_boundary_cells(every_cell)), grid.get_boundary_cell_indices()
         )
 
-    def test_face_flags_match_the_scalar_methods(self, grid):
+    def test_face_flags_match_the_scalar_methods(self, grid: Grid) -> None:
         faces = sample(grid, 300, grid.n_faces)
         np.testing.assert_array_equal(
             grid.get_face_types(faces), [int(grid.get_face_type(int(f))) for f in faces]
@@ -259,7 +273,7 @@ class TestFlags:
             grid.are_fault_faces(faces), [grid.is_fault_face(int(f)) for f in faces]
         )
 
-    def test_flags_keep_the_shape_of_the_input(self, grid):
+    def test_flags_keep_the_shape_of_the_input(self, grid: Grid) -> None:
         faces = sample(grid, 12, grid.n_faces).reshape(3, 4)
         assert grid.are_boundary_faces(faces).shape == (3, 4)
         assert grid.are_boundary_cells(sample(grid, 12, grid.n_cells).reshape(3, 4)).shape == (
@@ -267,7 +281,7 @@ class TestFlags:
             4,
         )
 
-    def test_out_of_range_is_rejected(self, grid):
+    def test_out_of_range_is_rejected(self, grid: Grid) -> None:
         with pytest.raises(CellNotFoundError):
             grid.are_cells_active(np.array([-1]))
         with pytest.raises(CellNotFoundError):
@@ -277,7 +291,7 @@ class TestFlags:
 
 
 class TestRaggedLookups:
-    def test_cell_faces_and_neighbors_match_the_scalar_methods(self, grid):
+    def test_cell_faces_and_neighbors_match_the_scalar_methods(self, grid: Grid) -> None:
         cells = sample(grid, 100, grid.n_cells)
         for bulk, scalar in (
             (grid.get_cells_face_indices, grid.get_cell_face_indices),
@@ -288,18 +302,18 @@ class TestRaggedLookups:
             for row, cell in zip(rows, cells, strict=False):
                 np.testing.assert_array_equal(row, scalar(int(cell)))
 
-    def test_face_vertices_match_the_scalar_method(self, grid):
+    def test_face_vertices_match_the_scalar_method(self, grid: Grid) -> None:
         faces = sample(grid, 100, grid.n_faces)
         ragged = grid.get_faces_vertex_coordinates(faces)
         assert ragged.values.ndim == 2 and ragged.values.shape[1] == 3
         for row, face in zip(split_rows(ragged), faces, strict=False):
             np.testing.assert_allclose(row, grid.get_face_vertex_coordinates(int(face)))
 
-    def test_empty_requests(self, grid):
+    def test_empty_requests(self, grid: Grid) -> None:
         empty = grid.get_cells_face_indices(np.array([], dtype=int))
         assert empty.offsets.tolist() == [0] and empty.values.size == 0
 
-    def test_face_owner_and_neighbor_cells_keep_the_shape(self, grid):
+    def test_face_owner_and_neighbor_cells_keep_the_shape(self, grid: Grid) -> None:
         faces = sample(grid, 12, grid.n_faces).reshape(3, 4)
         result = grid.get_faces_cell_indices(faces)
         assert result.shape == (3, 4, 2)
@@ -307,7 +321,7 @@ class TestRaggedLookups:
 
 
 class TestFaceNormals:
-    def test_match_the_scalar_method_for_owners_and_neighbours(self, grid):
+    def test_match_the_scalar_method_for_owners_and_neighbours(self, grid: Grid) -> None:
         faces = sample(grid, 300, grid.n_faces)
         owners = grid.face_cell_indices[faces]
         for side in (0, 1):
@@ -319,14 +333,14 @@ class TestFaceNormals:
             ])
             np.testing.assert_allclose(normals, expected)
 
-    def test_broadcasts_to_a_multidimensional_result(self, grid):
+    def test_broadcasts_to_a_multidimensional_result(self, grid: Grid) -> None:
         face = int(np.flatnonzero(grid.face_cell_indices[:, 1] >= 0)[0])
         cells = grid.face_cell_indices[face]
         normals = grid.get_face_normals_for_cells(face, cells.reshape(1, 2))
         assert normals.shape == (1, 2, 3)
         np.testing.assert_allclose(normals[0, 0], -normals[0, 1])
 
-    def test_rejects_unconnected_and_invalid_cells(self, grid):
+    def test_rejects_unconnected_and_invalid_cells(self, grid: Grid) -> None:
         face = int(np.flatnonzero(grid.face_cell_indices[:, 1] >= 0)[0])
         unconnected = int(np.setdiff1d(np.arange(grid.n_cells), grid.face_cell_indices[face])[0])
         with pytest.raises(ValidationError, match="not connected"):
@@ -340,7 +354,7 @@ class TestFaceNormals:
 
 
 class TestSpatialQueries:
-    def test_nearest_cells_match_the_scalar_method(self, grid):
+    def test_nearest_cells_match_the_scalar_method(self, grid: Grid) -> None:
         rng = np.random.default_rng(1)
         low, high = grid.cell_centroids.min(axis=0), grid.cell_centroids.max(axis=0)
         points = rng.uniform(low, high, size=(150, 3))
@@ -352,18 +366,18 @@ class TestSpatialQueries:
             np.column_stack([i, j, k]), [grid.find_cell_at_position(*p) for p in points]
         )
 
-    def test_multidimensional_points(self, grid):
+    def test_multidimensional_points(self, grid: Grid) -> None:
         points = grid.cell_centroids[:12].reshape(3, 4, 3)
         np.testing.assert_array_equal(grid.find_nearest_cells(points), np.arange(12).reshape(3, 4))
 
-    def test_max_distance_is_enforced(self, grid):
+    def test_max_distance_is_enforced(self, grid: Grid) -> None:
         far = grid.cell_centroids.max(axis=0) + 1e6
         with pytest.raises(ValidationError, match="no cell center"):
             grid.find_nearest_cells(np.array([far, grid.cell_centroids[0]]), max_distance=1.0)
         with pytest.raises(ValidationError):
             grid.find_nearest_cells(np.array([1.0, 2.0]))
 
-    def test_cells_in_radius_match_the_scalar_method(self, grid):
+    def test_cells_in_radius_match_the_scalar_method(self, grid: Grid) -> None:
         points = grid.cell_centroids[:20]
         radius = float(np.linalg.norm(np.ptp(grid.cell_centroids, axis=0))) / 10
         ragged = grid.find_cells_in_radii(points, radius)
@@ -383,7 +397,7 @@ class TestCellTopBottomFaces:
     @pytest.mark.parametrize(
         "name", ["cp", "dome", "pillar_36x48", "40X48X13_faults", "cartesian"]
     )
-    def test_matches_the_per_cell_definition_on_real_grids(self, name):
+    def test_matches_the_per_cell_definition_on_real_grids(self, name: str) -> None:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             grid = load_grdecl(DATA_DIR / f"{name}.grdecl", unit_system=UnitSystem.FIELD)
@@ -392,13 +406,13 @@ class TestCellTopBottomFaces:
         expected = np.array([reference_top_bottom(grid, int(c)) for c in cells])
         np.testing.assert_allclose(np.column_stack(result), expected, rtol=1e-9)
 
-    def test_defaults_to_every_cell(self):
+    def test_defaults_to_every_cell(self) -> None:
         grid = load_grdecl(DATA_DIR / "cp.grdecl", unit_system=UnitSystem.FIELD)
         everything = grid.get_cell_top_bottom_faces()
         assert everything.top_depth.shape == (grid.n_cells,)
         assert np.all(everything.bottom_depth >= everything.top_depth - 1e-9)
 
-    def test_degenerate_cells(self):
+    def test_degenerate_cells(self) -> None:
         grid = make_mock_grid()
         result = Grid.get_cell_top_bottom_faces(grid, cell_indices=np.array([1, 2]))
         # Zero thickness: the same depth and area at both ends instead of an error
@@ -408,21 +422,21 @@ class TestCellTopBottomFaces:
         assert (result.top_depth[1], result.bottom_depth[1]) == (95.0, 115.0)
         assert (result.top_area[1], result.bottom_area[1]) == (1.0, 1.0)
 
-    def test_repeated_cells_and_order_are_kept(self):
+    def test_repeated_cells_and_order_are_kept(self) -> None:
         grid = make_mock_grid()
         result = Grid.get_cell_top_bottom_faces(grid, cell_indices=np.array([3, 0, 3]))
         assert result.top_depth[0] == pytest.approx(300.0) == pytest.approx(result.top_depth[2])
         assert result.top_depth[1] == pytest.approx(100.0)
         assert result.bottom_depth[1] == pytest.approx(110.0)
 
-    def test_a_face_not_connected_to_its_cell_is_rejected(self):
+    def test_a_face_not_connected_to_its_cell_is_rejected(self) -> None:
         grid = make_mock_grid()
         grid.face_cell_indices = grid.face_cell_indices.copy()
         grid.face_cell_indices[0] = [9, -1]
         with pytest.raises(ValidationError):
             Grid.get_cell_top_bottom_faces(grid, cell_indices=np.array([0]))
 
-    def test_an_out_of_range_cell_is_rejected_with_a_clear_error(self):
+    def test_an_out_of_range_cell_is_rejected_with_a_clear_error(self) -> None:
         grid = load_grdecl(DATA_DIR / "cp.grdecl", unit_system=UnitSystem.FIELD)
         for bad in (-1, grid.n_cells):
             with pytest.raises(CellNotFoundError):
@@ -432,7 +446,7 @@ class TestCellTopBottomFaces:
 class TestInactiveCells:
     """Marking cells inactive on an existing grid."""
 
-    def test_marking_cells_inactive_with_evolve_gives_the_same_result(self):
+    def test_marking_cells_inactive_with_evolve_gives_the_same_result(self) -> None:
         full = voronoi_grid()
         statuses = np.ones(full.n_cells, dtype=np.int8)
         statuses[4] = 0
@@ -446,7 +460,7 @@ class TestInactiveCells:
 class TestFaultFaces:
     """Removing faces renumbers named faults."""
 
-    def test_removing_faces_renumbers_named_faults(self):
+    def test_removing_faces_renumbers_named_faults(self) -> None:
         base = make_cartesian_grid(
             nx=5,
             ny=1,
@@ -466,7 +480,9 @@ class TestFaultFaces:
 class TestConnectivityKernels:
     """The CSR builders and per-cell geometry kernels against NumPy references."""
 
-    def test_csr_builders_match_the_numpy_reference_with_duplicate_and_boundary_faces(self):
+    def test_csr_builders_match_the_numpy_reference_with_duplicate_and_boundary_faces(
+        self,
+    ) -> None:
         rng = np.random.default_rng(3)
         n_cells = 200
         pairs = rng.integers(0, n_cells, size=(1500, 2))
@@ -492,7 +508,7 @@ class TestConnectivityKernels:
             assert result.dtype == reference.dtype
             assert np.array_equal(result, reference)
 
-    def test_csr_builders_handle_cells_without_faces(self):
+    def test_csr_builders_handle_cells_without_faces(self) -> None:
         face_cell_indices = np.array([[0, 2]], dtype=np.int32)
         face_indices, face_offsets = build_cell_face_csr(
             face_cell_indices=face_cell_indices, n_cells=5
@@ -505,7 +521,7 @@ class TestConnectivityKernels:
         assert neighbour_offsets.tolist() == [0, 1, 1, 2, 2, 2]
         assert face_indices.tolist() == [0, 0]
 
-    def test_per_cell_geometry_kernels_match_the_face_scatter_kernels(self):
+    def test_per_cell_geometry_kernels_match_the_face_scatter_kernels(self) -> None:
         from bores.grids.base import (
             compute_cell_bounding_boxes,
             compute_cell_bounding_boxes_by_cell,
@@ -552,7 +568,7 @@ class TestConnectivityKernels:
 class TestGeometryPrecision:
     """Volumes stay accurate at large coordinate offsets."""
 
-    def test_volume_precision_at_large_coordinate_offsets(self):
+    def test_volume_precision_at_large_coordinate_offsets(self) -> None:
         ox, oy, oz = 4.5e5, 7.2e6, 2000.0
         rng = np.random.default_rng(5)
         seeds = rng.random((60, 3)) * np.array([1000, 800, 100]) + np.array([ox, oy, oz])
@@ -563,7 +579,7 @@ class TestGeometryPrecision:
 class TestCellBoundingBoxes:
     """Cell bounding boxes ignore connections across a layer gap."""
 
-    def test_cell_bounding_boxes_ignore_the_connection_across_a_layer_gap(self):
+    def test_cell_bounding_boxes_ignore_the_connection_across_a_layer_gap(self) -> None:
         from bores.grids.factories.corner_point import make_corner_point_grid
 
         coord = np.zeros((2, 2, 6))
@@ -590,7 +606,7 @@ class TestCellBoundingBoxes:
 class TestConvert:
     """Converting a grid's units keeps every length-based array consistent."""
 
-    def test_a_converted_cartesian_grid_has_the_converted_cell_sizes(self):
+    def test_a_converted_cartesian_grid_has_the_converted_cell_sizes(self) -> None:
         metric = make_cartesian_grid(
             nx=4, ny=3, nz=2, dx=100.0, dy=50.0, dz=10.0, unit_system=UnitSystem.METRIC
         )
@@ -602,7 +618,7 @@ class TestConvert:
         assert_lengths_follow_vertices(field.convert(UnitSystem.METRIC))
 
     @pytest.mark.parametrize("name", ["dome", "Johansen", "40X48X13_faults"])
-    def test_a_loaded_corner_point_grid_is_consistent(self, name):
+    def test_a_loaded_corner_point_grid_is_consistent(self, name: str) -> None:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             grid = load_grdecl(DATA_DIR / f"{name}.grdecl", unit_system=UnitSystem.FIELD)
@@ -612,7 +628,7 @@ class TestConvert:
 class TestGridGeometry:
     """Inactive cells, NNCs, centroids and unit conversion on a `Grid`."""
 
-    def test_inactive_cells_keep_their_flat_index(self):
+    def test_inactive_cells_keep_their_flat_index(self) -> None:
         actnum = np.ones((2, 2, 3), dtype=np.int32)
         actnum[0, 0, 0] = 0
         grid = corner_point(3, 2, 2, actnum)
@@ -625,7 +641,7 @@ class TestGridGeometry:
             assert np.allclose(grid.cell_centroids[flat], [i * 10 + 5, j * 10 + 5, k * 10 + 5])
         assert grid.cell_volumes.sum() == pytest.approx(11 * 1000.0)
 
-    def test_user_nnc_on_inactive_cell_is_dropped(self):
+    def test_user_nnc_on_inactive_cell_is_dropped(self) -> None:
         actnum = np.ones((2, 2, 3), dtype=np.int32)
         actnum[0, 0, 0] = 0
         grid = corner_point(
@@ -638,7 +654,7 @@ class TestGridGeometry:
         )
         assert grid.nnc_cell_indices.tolist() == [[1, 11]]
 
-    def test_face_centroid_is_area_weighted(self):
+    def test_face_centroid_is_area_weighted(self) -> None:
         # Trapezoid in the z=0 plane with parallel sides 4 and 1 (height 3); the area-weighted
         # centroid sits at y = 3 * (4 + 2 * 1) / (3 * (4 + 1)) = 1.2, not at the vertex mean 1.5.
         points = np.array(
@@ -664,8 +680,8 @@ class TestGridGeometry:
         assert grid.face_centroids[bottom][1] == pytest.approx(1.2)
         assert grid.face_areas[bottom] == pytest.approx(7.5)
 
-    def test_cell_thickness_is_vertical_not_bounding_box_height(self):
-        def dip(zcorn):
+    def test_cell_thickness_is_vertical_not_bounding_box_height(self) -> None:
+        def dip(zcorn: FloatArray) -> FloatArray:
             zcorn = zcorn.copy()
             zcorn += (np.arange(zcorn.shape[2]) * 4.0)[None, None, :]  # dips 4 per half-cell in x
             return zcorn
@@ -679,8 +695,8 @@ class TestGridGeometry:
         [(UnitSystem.METRIC, 0.00852702), (UnitSystem.LAB, 3.6)],
     )
     def test_convert_scales_explicit_nnc_flow_transmissibility(
-        self, target, eclipse_darcy_constant
-    ):
+        self, target: UnitSystem, eclipse_darcy_constant: float
+    ) -> None:
         from bores.units import get_conversion_factors
 
         grid = make_cartesian_grid(
@@ -713,7 +729,7 @@ class TestGridGeometry:
 class TestValidation:
     """`Grid.validate` rejects inconsistent inputs."""
 
-    def test_validation_rejects_inconsistent_inputs(self):
+    def test_validation_rejects_inconsistent_inputs(self) -> None:
         good = make_cartesian_grid(nx=3, ny=2, nz=2, dx=1.0, dy=1.0, dz=1.0)
         import attrs
 

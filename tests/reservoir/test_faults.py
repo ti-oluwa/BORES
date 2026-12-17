@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from bores.errors import ValidationError
-from bores.grids.base import ConnectionType
+from bores.grids.base import ConnectionType, Grid
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.reservoir.faults import (
     Fault,
@@ -18,18 +18,18 @@ NX, NY, NZ = 8, 6, 4
 
 
 @pytest.fixture(scope="module")
-def grid():
+def grid() -> Grid:
     return make_cartesian_grid(nx=NX, ny=NY, nz=NZ, dx=10.0, dy=10.0, dz=5.0)
 
 
-def flat(i, j, k):
+def flat(i: int, j: int, k: int) -> int:
     return (i - 1) + (j - 1) * NX + (k - 1) * NX * NY
 
 
 class TestFaults:
     """Applying and removing named faults on a grid."""
 
-    def test_pairs_follow_the_box_order_and_put_the_lower_cell_first(self):
+    def test_pairs_follow_the_box_order_and_put_the_lower_cell_first(self) -> None:
         fault = Fault(name="A", i1=2, i2=3, j1=1, j2=2, k1=1, k2=2, face_direction="X-")
         pairs = resolve_fault_cell_pairs(fault, NX, NY, NZ)
         expected = [
@@ -41,7 +41,7 @@ class TestFaults:
         assert list(zip(pairs.lower.tolist(), pairs.upper.tolist(), strict=True)) == expected
 
     @pytest.mark.parametrize("direction", ["X", "Y", "Z"])
-    def test_pairs_leaving_the_grid_are_skipped_with_a_warning(self, direction):
+    def test_pairs_leaving_the_grid_are_skipped_with_a_warning(self, direction: str) -> None:
         fault = Fault(
             name="edge", i1=NX, i2=NX, j1=NY, j2=NY, k1=NZ, k2=NZ, face_direction=direction
         )
@@ -49,7 +49,7 @@ class TestFaults:
             pairs = resolve_fault_cell_pairs(fault, NX, NY, NZ)
         assert pairs.lower.shape == (0,)
 
-    def test_apply_classifies_the_shared_faces_and_stores_the_multiplier(self, grid):
+    def test_apply_classifies_the_shared_faces_and_stores_the_multiplier(self, grid: Grid) -> None:
         fault = Fault(
             name="A",
             i1=3,
@@ -77,7 +77,9 @@ class TestFaults:
             } | {flat(4, j, k) for j in range(1, NY + 1) for k in range(1, NZ + 1)}
         assert grid.fault_face_indices is None or "A" not in grid.fault_face_indices
 
-    def test_reapplying_a_name_replaces_the_fault_and_drops_the_old_multiplier(self, grid):
+    def test_reapplying_a_name_replaces_the_fault_and_drops_the_old_multiplier(
+        self, grid: Grid
+    ) -> None:
         first = apply_faults(
             grid,
             Fault(
@@ -99,7 +101,7 @@ class TestFaults:
         assert not second.fault_transmissibility_multipliers
         assert (second.face_connection_types == int(ConnectionType.INTERIOR_FAULT_FACE)).sum() == 3
 
-    def test_remove_restores_the_original_classification(self, grid):
+    def test_remove_restores_the_original_classification(self, grid: Grid) -> None:
         faults = [
             Fault(name="A", i1=3, i2=3, j1=1, j2=NY, k1=1, k2=NZ, face_direction="X"),
             Fault(
@@ -124,7 +126,7 @@ class TestFaults:
         with pytest.raises(ValidationError):
             remove_faults(faulted, "missing")
 
-    def test_face_lookup_is_sorted_and_only_has_interior_faces(self, grid):
+    def test_face_lookup_is_sorted_and_only_has_interior_faces(self, grid: Grid) -> None:
         lookup = build_face_lookup(grid)
         assert (np.diff(lookup.keys) >= 0).all()
         cells = grid.face_cell_indices[lookup.faces]

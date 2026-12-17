@@ -6,21 +6,30 @@ import attrs
 import numpy as np
 import pytest
 
+from bores.blackoil.satfunc.capillary_pressure.tables import TwoPhaseCapillaryPressureTable
+from bores.blackoil.satfunc.relperm.tables import TwoPhaseRelPermTable
 from bores.deck import DeckFile
 from bores.errors import CaseValidationError, ValidationError
-from bores.simulation.case import load_case
+from bores.simulation.case import SimulationCase, load_case
 from bores.timestep.control import Timer
+from bores.types import FloatArray
 from bores.validation import Severity, ValidationReport, validator
+from bores.wells.hydraulics.vfp import VFPTable
 
 
 @pytest.fixture(scope="module")
-def case():
+def case() -> SimulationCase:
     return load_case(
         DeckFile.from_file("data/SPE1CASE1.DATA", encoding="utf-8"), temperature=200.0
     )
 
 
-def broken(case, *, porosity=None, state_changes=None):
+def broken(
+    case: SimulationCase,
+    *,
+    porosity: FloatArray | None = None,
+    state_changes: dict[str, FloatArray] = None,
+) -> SimulationCase:
     reservoir = case.model.reservoir
     if porosity is not None:
         # Corrupt the values after construction, which is what `validate` is there to catch.
@@ -31,7 +40,7 @@ def broken(case, *, porosity=None, state_changes=None):
     return attrs.evolve(case, model=case.model._replace(reservoir=reservoir), initial_state=state)
 
 
-def test_report_collects_scopes_and_drops_repeats():
+def test_report_collects_scopes_and_drops_repeats() -> None:
     report = ValidationReport()
     with report.scope(label="PVT region 2"):
         report.error(source="Table", message="bad")
@@ -44,10 +53,12 @@ def test_report_collects_scopes_and_drops_repeats():
     assert not report.passed
 
 
-def test_alone_a_validator_raises_once_with_every_error_and_logs_warnings(caplog):
+def test_alone_a_validator_raises_once_with_every_error_and_logs_warnings(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     class Thing:
         @validator
-        def validate(self, report):
+        def validate(self, report: ValidationReport) -> None:
             report.error(source=self, message="first")
             report.error(source=self, message="second")
             report.warn(source=self, message="careful")
@@ -63,13 +74,13 @@ def test_alone_a_validator_raises_once_with_every_error_and_logs_warnings(caplog
     assert len(report.errors) == 2 and report.warnings[0].severity is Severity.WARNING
 
 
-def test_a_clean_case_has_no_findings(case):
+def test_a_clean_case_has_no_findings(case: SimulationCase) -> None:
     report = ValidationReport()
     case.validate(report=report)
     assert report.issues == []
 
 
-def test_a_broken_case_reports_every_problem_at_once(case):
+def test_a_broken_case_reports_every_problem_at_once(case: SimulationCase) -> None:
     porosity = case.model.reservoir.rock.porosity.copy()
     porosity[0] = 1.4
     pressure = case.initial_state.pressure.copy()
@@ -87,7 +98,7 @@ def test_a_broken_case_reports_every_problem_at_once(case):
     assert "Saturations do not add up to 1" in message
 
 
-def test_a_region_number_without_a_table_is_reported(case):
+def test_a_region_number_without_a_table_is_reported(case: SimulationCase) -> None:
     regions = case.model.reservoir.regions
     assert regions is not None and regions.pvt_region is not None
     pvt_region = regions.pvt_region.copy()
@@ -105,7 +116,7 @@ def test_a_region_number_without_a_table_is_reported(case):
     assert any("pvt_region" in issue.message and "99" in issue.message for issue in report.errors)
 
 
-def test_a_state_with_the_wrong_cell_count_is_reported(case):
+def test_a_state_with_the_wrong_cell_count_is_reported(case: SimulationCase) -> None:
     short = {
         name: getattr(case.initial_state, name)[:-1]
         for name in (
@@ -123,7 +134,7 @@ def test_a_state_with_the_wrong_cell_count_is_reported(case):
     assert any("initial state has" in issue.message for issue in report.errors)
 
 
-def test_zero_permeability_is_a_warning_not_an_error(case):
+def test_zero_permeability_is_a_warning_not_an_error(case: SimulationCase) -> None:
     rock = case.model.reservoir.rock
     x = rock.absolute_permeability.x.copy()
     x[0] = 0.0
@@ -135,12 +146,12 @@ def test_zero_permeability_is_a_warning_not_an_error(case):
     assert report.passed and len(report.warnings) == 1
 
 
-def test_a_timer_still_fails_fast_when_built_badly():
+def test_a_timer_still_fails_fast_when_built_badly() -> None:
     with pytest.raises(ValidationError, match="simulation_time"):
         Timer(simulation_time=-1, initial_step_size=1, maximum_step_size=2, minimum_step_size=0.5)
 
 
-def test_a_vfp_table_whose_bhp_falls_with_thp_is_a_warning(case):
+def test_a_vfp_table_whose_bhp_falls_with_thp_is_a_warning(case: SimulationCase) -> None:
     from bores.wells.hydraulics.vfp import VFPTable
 
     wells = case.model.wells
@@ -151,7 +162,7 @@ def test_a_vfp_table_whose_bhp_falls_with_thp_is_a_warning(case):
     assert report.passed and len(report.warnings) == 1
 
 
-def _small_vfp_table(VFPTable):
+def _small_vfp_table(VFPTable: type[VFPTable]) -> VFPTable:
     from bores.wells.base import WellType
     from bores.wells.hydraulics.vfp import (
         VFPData,
@@ -177,7 +188,9 @@ def _small_vfp_table(VFPTable):
     return VFPTable(data)
 
 
-def relperm(wetting, non_wetting, reference_phase="wetting"):
+def relperm(
+    wetting: list[float], non_wetting: list[float], reference_phase: str = "wetting"
+) -> TwoPhaseRelPermTable:
     from bores.blackoil.satfunc.relperm.tables import TwoPhaseRelPermTable
     from bores.types import FluidPhase
 
@@ -191,7 +204,9 @@ def relperm(wetting, non_wetting, reference_phase="wetting"):
     )
 
 
-def capillary(values, reference_phase="wetting"):
+def capillary(
+    values: list[float], reference_phase: str = "wetting"
+) -> TwoPhaseCapillaryPressureTable:
     from bores.blackoil.satfunc.capillary_pressure.tables import TwoPhaseCapillaryPressureTable
     from bores.types import FluidPhase
 
@@ -204,38 +219,38 @@ def capillary(values, reference_phase="wetting"):
     )
 
 
-def test_a_sensible_relperm_and_capillary_table_have_no_findings():
+def test_a_sensible_relperm_and_capillary_table_have_no_findings() -> None:
     report = ValidationReport()
     relperm([0.0, 0.3, 1.0], [1.0, 0.4, 0.0]).validate(report)
     capillary([5.0, 1.0, 0.0]).validate(report)
     assert report.issues == []
 
 
-def test_relperm_values_out_of_range_are_an_error():
+def test_relperm_values_out_of_range_are_an_error() -> None:
     report = ValidationReport()
     relperm([0.0, 0.3, 1.5], [1.0, 0.4, 0.0]).validate(report)
     assert len(report.errors) == 1 and "[0, 1]" in report.errors[0].message
 
 
-def test_relperm_moving_the_wrong_way_is_a_warning():
+def test_relperm_moving_the_wrong_way_is_a_warning() -> None:
     report = ValidationReport()
     relperm([0.0, 0.6, 0.3], [0.0, 0.4, 1.0]).validate(report)
     assert report.passed and len(report.warnings) == 2
 
 
-def test_relperm_direction_flips_when_indexed_by_the_non_wetting_phase():
+def test_relperm_direction_flips_when_indexed_by_the_non_wetting_phase() -> None:
     report = ValidationReport()
     relperm([1.0, 0.3, 0.0], [0.0, 0.4, 1.0], reference_phase="non_wetting").validate(report)
     assert report.issues == []
 
 
-def test_capillary_pressure_rising_with_wetting_saturation_is_a_warning():
+def test_capillary_pressure_rising_with_wetting_saturation_is_a_warning() -> None:
     report = ValidationReport()
     capillary([0.0, 1.0, 5.0]).validate(report)
     assert report.passed and len(report.warnings) == 1
 
 
-def test_option_classes_flag_what_they_can_see():
+def test_option_classes_flag_what_they_can_see() -> None:
     from bores.simulation.options import (
         EquilibrationOptions,
         MessageLimits,
@@ -260,7 +275,7 @@ def test_option_classes_flag_what_they_can_see():
         OutputOptions(message_limits=limits).validate()
 
 
-def test_a_runspec_validates_its_options(case):
+def test_a_runspec_validates_its_options(case: SimulationCase) -> None:
     runspec = attrs.evolve(
         case.runspec,
         step_limit_options=attrs.evolve(case.runspec.step_limit_options, cfl_threshold=-1.0),

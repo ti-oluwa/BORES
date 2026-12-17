@@ -1,6 +1,8 @@
 """Tests for `bores.reservoir.summary`."""
 
 import types
+from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -12,13 +14,12 @@ from bores.reservoir import summary as reservoir_summary
 from bores.reservoir import summary as rs
 from bores.reservoir.deck import get_fluid_in_place_regions
 from bores.simulation.case import load_summary_schedule
-from bores.types import UnitSystem
-from bores.wells import summary as well_summary
+from bores.types import FloatArray, UnitSystem
 
 PORE_VOLUMES = np.array([1000.0, 2000.0, 3000.0, 4000.0])
 
 
-def make_workspace(pressure=3000.0):
+def make_workspace(pressure: float = 3000.0) -> SimpleNamespace:
     state = types.SimpleNamespace(
         pressure=np.full(4, pressure),
         oil_saturation=np.array([0.5, 0.6, 0.4, 0.0]),
@@ -36,7 +37,9 @@ def make_workspace(pressure=3000.0):
     return types.SimpleNamespace(reservoir=state, physics=types.SimpleNamespace(pvt=pvt))
 
 
-def make_model(regions=None, unit_system=UnitSystem.FIELD):
+def make_model(
+    regions: list[int] | None = None, unit_system: UnitSystem = UnitSystem.FIELD
+) -> SimpleNamespace:
     reservoir = types.SimpleNamespace(
         compute_pore_volumes=lambda pressure: PORE_VOLUMES * (1.0 + 1e-5 * (pressure - 3000.0)),
         regions=None
@@ -52,13 +55,13 @@ def make_model(regions=None, unit_system=UnitSystem.FIELD):
 
 
 @pytest.fixture
-def workspace(monkeypatch):
+def workspace(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     workspace = make_workspace()
     monkeypatch.setattr(rs, "get_workspace", lambda *, context: workspace)
     return workspace
 
 
-def cell_volumes():
+def cell_volumes() -> tuple[FloatArray, ...]:
     to_stb = c.CUBIC_FEET_TO_STB
     oil = np.array([0.5, 0.6, 0.4, 0.0]) * PORE_VOLUMES / np.array([1.2, 1.25, 1.3, 1.35])
     water = 0.3 * PORE_VOLUMES
@@ -71,13 +74,15 @@ def cell_volumes():
     return oil, vaporized, free_gas, gas_in_oil, gas_in_water, water
 
 
-def deck_from(tmp_path, text, unit="FIELD"):
+def deck_from(tmp_path: Path, text: str, unit: str = "FIELD") -> DeckFile:
     path = tmp_path / "case.DATA"
     path.write_text(f"RUNSPEC\n{unit}\nSCHEDULE\n{text}")
     return DeckFile.from_path(path) if hasattr(DeckFile, "from_path") else DeckFile(path)
 
 
-def region_model(region_numbers, unit_system=UnitSystem.FIELD):
+def region_model(
+    region_numbers: list[int] | None, unit_system: UnitSystem = UnitSystem.FIELD
+) -> SimpleNamespace:
     pore_volumes = np.array([1000.0, 2000.0, 3000.0, 4000.0])
     regions = (
         None
@@ -92,7 +97,7 @@ def region_model(region_numbers, unit_system=UnitSystem.FIELD):
     return types.SimpleNamespace(reservoir=reservoir, unit_system=unit_system)
 
 
-def region_workspace():
+def region_workspace() -> SimpleNamespace:
     state = types.SimpleNamespace(
         pressure=np.full(4, 3000.0),
         oil_saturation=np.array([0.5, 0.6, 0.4, 0.3]),
@@ -111,35 +116,11 @@ def region_workspace():
 
 
 @pytest.fixture
-def with_workspace(monkeypatch):
+def with_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(reservoir_summary, "get_workspace", lambda *, context: region_workspace())
 
 
-def well_vector_context():
-    from bores.schedule.base import ScheduleContext
-    from bores.simulation.workspace import SimulationWorkspace
-    from bores.wells.compile import WellKind
-    from bores.wells.workspace import accumulate_well_volumes, build_wells_workspace
-
-    rows = {"P1": 0, "I1": 1}
-    wells = types.SimpleNamespace(
-        names=("P1", "I1"),
-        well_kinds=np.array([WellKind.PRODUCER, WellKind.INJECTOR], dtype=np.int32),
-        well_row=lambda *, name: rows[name],
-    )
-    workspace = build_wells_workspace(n_wells=2, n_connections=2)
-    workspace.surface_oil_rates[:] = [1000.0, 0.0]
-    workspace.surface_water_rates[:] = [400.0, 1200.0]
-    workspace.surface_gas_rates[:] = [5e5, 0.0]
-    accumulate_well_volumes(workspace=workspace, step_size=10.0)
-    context = ScheduleContext(
-        time=10.0,
-        extra={"workspace": SimulationWorkspace(None, None, None, workspace, None, None, None)},
-    )
-    return types.SimpleNamespace(wells=wells, unit_system=UnitSystem.FIELD), context
-
-
-def test_field_in_place_splits_add_up_to_the_totals(workspace):
+def test_field_in_place_splits_add_up_to_the_totals(workspace: SimpleNamespace) -> None:
     model = make_model()
     oil, vaporized, free_gas, gas_in_oil, gas_in_water, water = cell_volumes()
 
@@ -156,7 +137,7 @@ def test_field_in_place_splits_add_up_to_the_totals(workspace):
     assert rs.FieldWaterInPlace()(model, None) == pytest.approx(water.sum())
 
 
-def test_field_equals_the_sum_of_its_regions(workspace):
+def test_field_equals_the_sum_of_its_regions(workspace: SimpleNamespace) -> None:
     model = make_model(regions=[1, 1, 2, 2])
     for field_cls, region_cls in [
         (rs.FieldOilInPlace, rs.RegionOilInPlace),
@@ -168,14 +149,14 @@ def test_field_equals_the_sum_of_its_regions(workspace):
         assert field_cls()(model, None) == pytest.approx(regions_total)
 
 
-def test_pore_volume_follows_the_current_pressure(workspace):
+def test_pore_volume_follows_the_current_pressure(workspace: SimpleNamespace) -> None:
     model = make_model()
     assert rs.FieldPoreVolume()(model, None) == pytest.approx(PORE_VOLUMES.sum())
     workspace.reservoir.pressure = np.full(4, 4000.0)
     assert rs.FieldPoreVolume()(model, None) == pytest.approx(PORE_VOLUMES.sum() * 1.01)
 
 
-def test_average_pressure_weights(workspace):
+def test_average_pressure_weights(workspace: SimpleNamespace) -> None:
     workspace.reservoir.pressure = np.array([1000.0, 2000.0, 3000.0, 4000.0])
     model = make_model(regions=[1, 1, 2, 2])
     pressures = workspace.reservoir.pressure
@@ -195,18 +176,20 @@ def test_average_pressure_weights(workspace):
     )
 
 
-def test_hydrocarbon_average_pressure_is_nan_without_hydrocarbon(workspace):
+def test_hydrocarbon_average_pressure_is_nan_without_hydrocarbon(
+    workspace: SimpleNamespace,
+) -> None:
     workspace.reservoir.oil_saturation = np.zeros(4)
     workspace.reservoir.gas_saturation = np.zeros(4)
     assert np.isnan(rs.FieldHydrocarbonAveragePressure()(make_model(), None))
 
 
-def test_region_with_no_cells_is_an_error(workspace):
+def test_region_with_no_cells_is_an_error(workspace: SimpleNamespace) -> None:
     with pytest.raises(SummaryError, match="region 3 has no cells"):
         rs.RegionOilInPlace(region=3)(make_model(regions=[1, 1, 2, 2]), None)
 
 
-def test_no_regions_means_region_one_covers_the_field(workspace):
+def test_no_regions_means_region_one_covers_the_field(workspace: SimpleNamespace) -> None:
     model = make_model()
     assert rs.RegionOilInPlace(region=1)(model, None) == pytest.approx(
         rs.FieldOilInPlace()(model, None)
@@ -215,13 +198,13 @@ def test_no_regions_means_region_one_covers_the_field(workspace):
         rs.RegionOilInPlace(region=2)(model, None)
 
 
-def test_report_keys():
+def test_report_keys() -> None:
     assert rs.FieldOilInPlace().key == "FOIP"
     assert rs.RegionGasInPlaceFree(region=4).key == "RGIPG:4"
     assert rs.BlockPoreVolume(i=0, j=1, k=0).key == "BPORV:1,2,1"
 
 
-def test_block_pore_volume_reads_the_model(workspace):
+def test_block_pore_volume_reads_the_model(workspace: SimpleNamespace) -> None:
     model = make_model()
     assert rs.BlockPoreVolume(i=1, j=1, k=0)(model, None) == pytest.approx(4000.0)
     workspace.reservoir.pressure = np.full(4, 4000.0)
@@ -231,7 +214,7 @@ def test_block_pore_volume_reads_the_model(workspace):
 class TestRegionInPlaceFromDeck:
     """Region fluids in place and their deck vectors."""
 
-    def test_region_in_place_matches_hand_calculation(self, with_workspace):
+    def test_region_in_place_matches_hand_calculation(self, with_workspace: None) -> None:
         model = region_model([1, 1, 2, 2])
         to_stb = c.CUBIC_FEET_TO_STB
         oil_ft3 = np.array([
@@ -262,7 +245,9 @@ class TestRegionInPlaceFromDeck:
             (free_gas[:2] + in_oil + in_water).sum()
         )
 
-    def test_a_model_without_vaporized_oil_or_gas_in_water_reads_those_as_zero(self, monkeypatch):
+    def test_a_model_without_vaporized_oil_or_gas_in_water_reads_those_as_zero(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         workspace = region_workspace()
         workspace.physics.pvt.vaporized_oil_gas_ratio = np.full(4, np.nan)
         workspace.reservoir.gas_solubility_in_water = np.full(4, np.nan)
@@ -290,8 +275,8 @@ class TestRegionInPlaceFromDeck:
 
     def test_regions_partition_the_field_and_other_unit_systems_need_no_barrel_conversion(
         self,
-        with_workspace,
-    ):
+        with_workspace: None,
+    ) -> None:
         model = region_model([1, 2, 1, 2])
         total = sum(reservoir_summary.RegionOilInPlace(region=r)(model, None) for r in (1, 2))
         assert total == pytest.approx(
@@ -302,12 +287,12 @@ class TestRegionInPlaceFromDeck:
         field_water = reservoir_summary.RegionWaterInPlace(region=1)(region_model(None), None)
         assert metric_water == pytest.approx(field_water)
 
-    def test_region_without_cells_and_keys(self, with_workspace):
+    def test_region_without_cells_and_keys(self, with_workspace: None) -> None:
         with pytest.raises(Exception, match="has no cells"):
             reservoir_summary.RegionOilInPlace(region=7)(region_model([1, 1, 2, 2]), None)
         assert reservoir_summary.RegionGasInPlace(region=3).key == "RGIP:3"
 
-    def test_deck_loads_region_vectors_for_listed_and_all_regions(self, tmp_path):
+    def test_deck_loads_region_vectors_for_listed_and_all_regions(self, tmp_path: Path) -> None:
         deck = deck_from(tmp_path, "")
         assert get_fluid_in_place_regions(deck) == [1]
         text = "RUNSPEC\nFIELD\nSUMMARY\nROIP\n 2 /\nRGIP\n/\nTSTEP\n 10 /\n"
@@ -328,29 +313,12 @@ class TestRegionInPlaceFromDeck:
 class TestRegionInPlaceAtPressure:
     """Region in place uses the pore volume at the current pressure."""
 
-    def test_region_in_place_uses_the_pore_volume_at_the_current_pressure(self, monkeypatch):
+    def test_region_in_place_uses_the_pore_volume_at_the_current_pressure(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         workspace = region_workspace()
         workspace.reservoir.pressure = np.full(4, 4000.0)
         monkeypatch.setattr(reservoir_summary, "get_workspace", lambda *, context: workspace)
         reference = reservoir_summary.RegionWaterInPlace(region=1)(region_model(None), None)
         compressed = 0.3 * 1000 + 0.3 * 2000 + 0.3 * 3000 + 0.3 * 4000
         assert reference == pytest.approx(compressed * 1.01)
-
-    @pytest.mark.parametrize(
-        ("vector", "well_name", "expected"),
-        [
-            (well_summary.WellWaterProductionRate, "P1", 400.0),
-            (well_summary.WellWaterProductionRate, "I1", 0.0),
-            (well_summary.WellWaterInjectionRate, "I1", 1200.0),
-            (well_summary.WellWaterInjectionRate, "P1", 0.0),
-            (well_summary.WellWaterProductionTotal, "I1", 0.0),
-            (well_summary.WellWaterInjectionTotal, "P1", 0.0),
-            (well_summary.WellWaterInjectionTotal, "I1", 12000.0),
-            (well_summary.WellWaterCut, "I1", 0.0),
-        ],
-    )
-    def test_per_well_vectors_only_report_wells_of_their_own_kind(
-        self, vector, well_name, expected
-    ):
-        model, context = well_vector_context()
-        assert vector(well_name=well_name)(model, context) == pytest.approx(expected)

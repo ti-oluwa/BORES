@@ -1,4 +1,4 @@
-"""Tests for `bores.wells.resolution.spec`."""
+"""Tests for `bores.wells.hydraulics.base`."""
 
 import pytest
 
@@ -19,8 +19,8 @@ class TestWellboreOptions:
     @pytest.mark.parametrize("module, factory", WELLBORE_FACTORIES)
     @pytest.mark.parametrize("unit_system", list(UnitSystem))
     def test_wellbore_unit_system_survives_the_numeric_tag_and_conversion(
-        self, module, factory, unit_system
-    ):
+        self, module: str, factory: str, unit_system: UnitSystem
+    ) -> None:
         import importlib
 
         make = getattr(importlib.import_module(f"bores.wells.hydraulics.{module}"), factory)

@@ -3,10 +3,12 @@
 import numpy as np
 import pytest
 
+from bores.grids.base import Grid
 from bores.grids.factories.voronoi import make_voronoi_grid
+from bores.types import IntArray
 
 
-def voronoi_grid(statuses=None):
+def voronoi_grid(statuses: IntArray | None = None) -> Grid:
     rng = np.random.default_rng(3)
     return make_voronoi_grid(
         rng.random((15, 3)) * np.array([100, 100, 50]),
@@ -15,7 +17,7 @@ def voronoi_grid(statuses=None):
     )
 
 
-def assert_inactive_cells_are_isolated(grid, inactive):
+def assert_inactive_cells_are_isolated(grid: Grid, inactive: IntArray) -> None:
     assert np.allclose(grid.cell_volumes[inactive], 0.0)
     assert np.isfinite(grid.cell_centroids).all() and np.isfinite(grid.cell_min_xyz).all()
     for cell in inactive:
@@ -28,7 +30,7 @@ def assert_inactive_cells_are_isolated(grid, inactive):
 class TestInactiveCells:
     """Inactive cells in a Voronoi grid."""
 
-    def test_voronoi_inactive_cells_have_no_faces_and_zero_volume(self):
+    def test_voronoi_inactive_cells_have_no_faces_and_zero_volume(self) -> None:
         full = voronoi_grid()
         statuses = np.ones(full.n_cells, dtype=np.int8)
         statuses[[4, 9]] = 0

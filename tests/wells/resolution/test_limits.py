@@ -1,19 +1,28 @@
 """Tests for `bores.wells.resolution.limits`."""
 
+from collections.abc import Iterator
+
 import numpy as np
 import pytest
 
 from bores.precision import with_precision
-from bores.wells.controls import EconomicLimit, EconomicQuantity, WorkoverAction
+from bores.wells.controls import EconomicLimit, EconomicQuantity, RateLimit, WorkoverAction
 from bores.wells.hydraulics.base import compile_connection_fluids
 from bores.wells.hydraulics.beggs_and_brill import beggs_and_brill_wellbore
 from bores.wells.resolution.spec import ConnectionPressureMode
+from bores.wells.state import ConnectionSample
+from bores.wells.workspace import WellsWorkspace
 from tests.wells.factories import NORMAL, Well
 
 
 def resolve_producer(
-    *, limits=None, vfp_tables=None, vfp_number=None, mode=None, target_rate=None
-):
+    *,
+    limits: list[RateLimit] | None = None,
+    vfp_tables: None = None,
+    vfp_number: None = None,
+    mode: None = None,
+    target_rate: None = None,
+) -> tuple[WellsWorkspace, list[ConnectionSample]]:
     """Resolves a three-connection producer on a real compiled system, and returns the workspace."""
     import attrs
 
@@ -86,12 +95,12 @@ FIELDS = (
 
 
 @pytest.fixture(autouse=True)
-def double_precision():
+def double_precision() -> Iterator[None]:
     with with_precision(np.float64):
         yield
 
 
-def make_well(*, limits):
+def make_well(*, limits: list[EconomicLimit] | None) -> Well:
     return Well(
         kind="producer",
         n=3,
@@ -105,7 +114,7 @@ def make_well(*, limits):
 class TestLimitsLeaveRatesUnchanged:
     """A limit that is not violated leaves the rates unchanged."""
 
-    def test_a_limit_that_is_not_violated_leaves_the_connection_rates_unchanged(self):
+    def test_a_limit_that_is_not_violated_leaves_the_connection_rates_unchanged(self) -> None:
         from bores.wells.controls import RateLimit, RateQuantity
 
         plain, _ = resolve_producer()
@@ -121,7 +130,7 @@ class TestLimitsLeaveRatesUnchanged:
 class TestApplyLimitsFastPath:
     """The fast path of `apply_limits`."""
 
-    def test_economic_limits_that_are_not_violated_leave_the_resolution_untouched(self):
+    def test_economic_limits_that_are_not_violated_leave_the_resolution_untouched(self) -> None:
         reference = make_well(limits=None)
         reference.resolve(*NORMAL)
         well = make_well(
@@ -142,7 +151,9 @@ class TestApplyLimitsFastPath:
             )
         assert (well.workspace.connection_oil_rates > 0.0).all()
 
-    def test_a_violated_economic_limit_zeroes_the_rates_and_keeps_the_pressure_profile(self):
+    def test_a_violated_economic_limit_zeroes_the_rates_and_keeps_the_pressure_profile(
+        self,
+    ) -> None:
         reference = make_well(limits=None)
         reference.resolve(*NORMAL)
         well = make_well(

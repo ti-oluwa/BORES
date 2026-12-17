@@ -50,10 +50,10 @@ def _deck_imbibition_endpoint_keywords(body: str) -> DeckFile:
 class TestImbibitionEndpoints:
     """Imbibition end-point arrays read from the deck."""
 
-    def test_a_deck_without_imbibition_endpoints_gives_none(self):
+    def test_a_deck_without_imbibition_endpoints_gives_none(self) -> None:
         assert ImbibitionEndpoints.from_deck(_deck("SWL\n 0.2 0.2 0.2 /\n"), n_cells=3) is None
 
-    def test_each_keyword_lands_on_its_own_field_in_the_decks_units(self):
+    def test_each_keyword_lands_on_its_own_field_in_the_decks_units(self) -> None:
         deck_file = _deck(
             "ISWL\n 0.18 0.2 0.22 /\n"
             "ISGCR\n 0.05 0.06 0.07 /\n"
@@ -70,10 +70,10 @@ class TestImbibitionEndpoints:
         assert endpoints.critical_water_saturation is None
         assert endpoints.unit_system == UnitSystem.FIELD
 
-    def test_every_keyword_this_class_reads_is_a_distinct_one(self):
+    def test_every_keyword_this_class_reads_is_a_distinct_one(self) -> None:
         assert len(set(IMBIBITION_ENDPOINT_KEYWORDS)) == len(IMBIBITION_ENDPOINT_KEYWORDS) == 19
 
-    def test_only_the_capillary_pressures_change_with_the_unit_system(self):
+    def test_only_the_capillary_pressures_change_with_the_unit_system(self) -> None:
         endpoints = ImbibitionEndpoints(
             critical_gas_saturation=np.array([0.05, np.nan]),
             maximum_oil_water_capillary_pressure=np.array([10.0, np.nan]),
@@ -99,7 +99,7 @@ class TestImbibitionEndpoints:
             endpoints.maximum_gas_oil_capillary_pressure
         )
 
-    def test_unset_cells_stay_nan_so_they_take_the_table_endpoint(self):
+    def test_unset_cells_stay_nan_so_they_take_the_table_endpoint(self) -> None:
         endpoints = ImbibitionEndpoints.from_deck(
             _deck("EQUALS\nISGCR 0.1 1 2 1 1 1 1 /\n/\n"), n_cells=3, dtype=np.float64
         )
@@ -110,11 +110,11 @@ class TestImbibitionEndpoints:
         "body",
         ["ISWL\n 0.2 1.4 0.2 /\n", "IKRG\n -0.1 0.2 0.2 /\n", "IPCG\n -5 1 1 /\n"],
     )
-    def test_out_of_range_values_are_rejected(self, body):
+    def test_out_of_range_values_are_rejected(self, body: str) -> None:
         with pytest.raises(ValidationError):
             ImbibitionEndpoints.from_deck(_deck(body), n_cells=3)
 
-    def test_a_wrong_number_of_values_is_rejected(self):
+    def test_a_wrong_number_of_values_is_rejected(self) -> None:
         with pytest.raises(ValidationError):
             ImbibitionEndpoints.from_deck(_deck("ISWL\n 0.2 0.2 /\n"), n_cells=3)
 
@@ -122,20 +122,20 @@ class TestImbibitionEndpoints:
 class TestImbibitionKeywords:
     """The imbibition end-point scaling keywords and the options that switch hysteresis on."""
 
-    def test_every_imbibition_endpoint_keyword_is_registered(self):
+    def test_every_imbibition_endpoint_keyword_is_registered(self) -> None:
         names = {keyword.name for keyword in DEFAULT_KEYWORDS}
         assert set(IMBIBITION_ENDPOINTS) <= names
 
     @pytest.mark.parametrize("name", IMBIBITION_ENDPOINTS)
-    def test_an_imbibition_endpoint_is_read_per_cell(self, name):
+    def test_an_imbibition_endpoint_is_read_per_cell(self, name: str) -> None:
         deck_file = _deck_imbibition_endpoint_keywords(f"{name}\n 0.21 0.34 /\n")
         np.testing.assert_allclose(deck_file.get(name), [0.21, 0.34])
 
-    def test_an_imbibition_endpoint_a_deck_leaves_out_is_not_invented(self):
+    def test_an_imbibition_endpoint_a_deck_leaves_out_is_not_invented(self) -> None:
         deck_file = _deck_imbibition_endpoint_keywords("ISGCR\n 0.1 0.2 /\n")
         assert deck_file.get("ISWL") is None
 
-    def test_hysteresis_is_switched_on_by_the_satopts_option(self):
+    def test_hysteresis_is_switched_on_by_the_satopts_option(self) -> None:
         assert _deck_imbibition_endpoint_keywords("ISGCR\n 0.1 0.2 /\n").get("SATOPTS") == [
             "HYSTER"
         ]

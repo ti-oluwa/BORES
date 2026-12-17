@@ -17,33 +17,34 @@ from bores.dataframes import (
     select_cells,
 )
 from bores.errors import ValidationError
+from bores.types import BooleanArray, IntArray
 from tests.factories import N_CELLS, as_columns, is_categorical, make_grid
 
 
 class FakeGrid:
     """Just what `select_cells` reads of a grid: a cell count and which cells are active."""
 
-    def __init__(self, active):
+    def __init__(self, active: list[bool]) -> None:
         self.active = np.asarray(active)
         self.n_cells = self.active.size
 
-    def are_cells_active(self, indices):
+    def are_cells_active(self, indices: IntArray) -> BooleanArray:
         return self.active[indices]
 
 
-def test_unknown_backend_is_rejected():
+def test_unknown_backend_is_rejected() -> None:
     with pytest.raises(ValidationError, match="backend"):
         resolve_backend("arrow")
 
 
 @pytest.mark.parametrize("name", ["pandas", "polars"])
-def test_missing_library_gives_an_install_hint(monkeypatch, name):
+def test_missing_library_gives_an_install_hint(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
     monkeypatch.setitem(sys.modules, name, None)
     with pytest.raises(ImportError, match=rf"bores-framework\[{name}\]"):
         build_dataframe([Column(name="a", values=np.zeros(1))], backend=name)
 
 
-def test_importing_bores_does_not_import_either_library():
+def test_importing_bores_does_not_import_either_library() -> None:
     code = (
         "import sys, bores.dataframes, bores.schedule.summary, bores.reservoir.state, "
         "bores.wells.state, bores.blackoil.state\n"
@@ -53,7 +54,7 @@ def test_importing_bores_does_not_import_either_library():
     assert result.returncode == 0, result.stderr
 
 
-def test_columns_keep_their_values_and_missing_entries(backend):
+def test_columns_keep_their_values_and_missing_entries(backend: str) -> None:
     dates = [datetime.datetime(2020, 1, 1), None, datetime.datetime(2020, 1, 3)]
     frame = build_dataframe(
         [
@@ -75,7 +76,7 @@ def test_columns_keep_their_values_and_missing_entries(backend):
     assert [None if d is None else d.day for d in columns["date"]] == [1, None, 3]
 
 
-def test_missing_float_is_a_null_in_polars_and_nan_in_pandas(backend):
+def test_missing_float_is_a_null_in_polars_and_nan_in_pandas(backend: str) -> None:
     frame = build_dataframe(
         [Column(name="x", values=np.array([1.0, np.nan]), missing_is_null=True)], backend=backend
     )
@@ -85,13 +86,13 @@ def test_missing_float_is_a_null_in_polars_and_nan_in_pandas(backend):
         assert np.isnan(frame["x"].iloc[1])
 
 
-def test_float_column_that_is_not_marked_keeps_nan_in_polars(backend):
+def test_float_column_that_is_not_marked_keeps_nan_in_polars(backend: str) -> None:
     frame = build_dataframe([Column(name="x", values=np.array([1.0, np.nan]))], backend=backend)
     if backend == "polars":
         assert frame["x"].null_count() == 0 and frame["x"].is_nan().sum() == 1
 
 
-def test_categorical_text_column(backend):
+def test_categorical_text_column(backend: str) -> None:
     frame = build_dataframe(
         [Column(name="well", values=["a", "b", "a"], kind="str", categorical=True)],
         backend=backend,
@@ -100,7 +101,7 @@ def test_categorical_text_column(backend):
     assert as_columns(frame)["well"] == ["a", "b", "a"]
 
 
-def test_repeated_names_and_unequal_lengths_are_rejected(backend):
+def test_repeated_names_and_unequal_lengths_are_rejected(backend: str) -> None:
     with pytest.raises(ValidationError, match="distinct"):
         build_dataframe(
             [Column(name="a", values=np.zeros(2)), Column(name="a", values=np.zeros(2))],
@@ -113,22 +114,22 @@ def test_repeated_names_and_unequal_lengths_are_rejected(backend):
         )
 
 
-def test_no_columns_gives_an_empty_frame(backend):
+def test_no_columns_gives_an_empty_frame(backend: str) -> None:
     assert build_dataframe([], backend=backend).shape == (0, 0)
 
 
-def test_select_cells_by_default_takes_every_cell():
+def test_select_cells_by_default_takes_every_cell() -> None:
     chosen = select_cells(n_cells=5, cells=None, grid=None, active_only=False)
     assert chosen.tolist() == [0, 1, 2, 3, 4]
 
 
-def test_select_cells_by_indices_and_by_mask_keep_the_request_order():
+def test_select_cells_by_indices_and_by_mask_keep_the_request_order() -> None:
     assert select_cells(n_cells=5, cells=[3, 1], grid=None, active_only=False).tolist() == [3, 1]
     mask = np.array([False, True, False, True, True])
     assert select_cells(n_cells=5, cells=mask, grid=None, active_only=False).tolist() == [1, 3, 4]
 
 
-def test_select_cells_drops_inactive_cells():
+def test_select_cells_drops_inactive_cells() -> None:
     grid = FakeGrid([True, False, True, True, False])
     chosen = select_cells(n_cells=5, cells=None, grid=grid, active_only=True)
     assert chosen.tolist() == [0, 2, 3]
@@ -148,18 +149,18 @@ def test_select_cells_drops_inactive_cells():
         ({"active_only": True}, "grid"),
     ],
 )
-def test_select_cells_rejects_bad_requests(kwargs, message):
+def test_select_cells_rejects_bad_requests(kwargs: object, message: str) -> None:
     arguments = {"n_cells": 5, "cells": None, "grid": None, "active_only": False} | kwargs
     with pytest.raises(ValidationError, match=message):
         select_cells(**arguments)
 
 
-def test_select_cells_rejects_a_grid_of_another_size():
+def test_select_cells_rejects_a_grid_of_another_size() -> None:
     with pytest.raises(ValidationError, match="cells"):
         select_cells(n_cells=5, cells=None, grid=FakeGrid([True] * 4), active_only=False)
 
 
-def test_grid_columns_give_ijk_that_round_trip_and_centroids():
+def test_grid_columns_give_ijk_that_round_trip_and_centroids() -> None:
     grid = make_grid()
     indices = np.array([0, 4, 7, 11], dtype=np.int64)
     columns = {
@@ -175,14 +176,14 @@ def test_grid_columns_give_ijk_that_round_trip_and_centroids():
     )
 
 
-def test_grid_columns_without_a_grid():
+def test_grid_columns_without_a_grid() -> None:
     indices = np.array([0], dtype=np.int64)
     assert get_grid_columns(grid=None, cell_indices=indices, centroids=False) == []
     with pytest.raises(ValidationError, match="grid"):
         get_grid_columns(grid=None, cell_indices=indices, centroids=True)
 
 
-def test_resolve_times():
+def test_resolve_times() -> None:
     assert resolve_times(None, count=2) is None
     assert resolve_times(5.0, count=1) == [5.0]
     assert resolve_times([1.0, 2.0], count=2) == [1.0, 2.0]
@@ -190,7 +191,7 @@ def test_resolve_times():
         resolve_times([1.0], count=2)
 
 
-def test_label_column_is_time_or_snapshot_or_nothing():
+def test_label_column_is_time_or_snapshot_or_nothing() -> None:
     time = get_label_column(times=[0.0, 30.0], row_counts=[2, 1], is_single=False)
     assert time.name == "time" and time.values.tolist() == [0.0, 0.0, 30.0]
     snapshot = get_label_column(times=None, row_counts=[2, 1], is_single=False)

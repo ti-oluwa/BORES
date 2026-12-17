@@ -20,13 +20,13 @@ def deck(body: str) -> DeckFile:
     return DeckFile("METRIC\n" + body + "\n")
 
 
-def test_gas_oil_only_deck_is_rejected_by_default():
+def test_gas_oil_only_deck_is_rejected_by_default() -> None:
     with pytest.raises(ValidationError, match="allow_two_phase"):
         with pytest.warns(UserWarning):
             SatFunc.from_deck(deck(SGOF), dtype=np.float64)
 
 
-def test_gas_oil_only_deck_builds_a_two_phase_table_when_allowed():
+def test_gas_oil_only_deck_builds_a_two_phase_table_when_allowed() -> None:
     satfunc = SatFunc.from_deck(deck(SGOF), allow_two_phase=True, dtype=np.float64)
     relperm = satfunc[1].relative_permeability
     assert isinstance(relperm, TwoPhaseRelPermTable)
@@ -36,7 +36,7 @@ def test_gas_oil_only_deck_builds_a_two_phase_table_when_allowed():
     assert float(result["oil"]) > 0.0
 
 
-def test_oil_water_only_deck_builds_a_two_phase_table_when_allowed():
+def test_oil_water_only_deck_builds_a_two_phase_table_when_allowed() -> None:
     satfunc = SatFunc.from_deck(deck(SWOF), allow_two_phase=True, dtype=np.float64)
     relperm = satfunc[1].relative_permeability
     assert isinstance(relperm, TwoPhaseRelPermTable)
@@ -45,12 +45,12 @@ def test_oil_water_only_deck_builds_a_two_phase_table_when_allowed():
     assert float(result["water"]) > 0.0
 
 
-def test_complete_deck_is_unaffected_by_the_flag():
+def test_complete_deck_is_unaffected_by_the_flag() -> None:
     satfunc = SatFunc.from_deck(deck(SWOF + SGOF), allow_two_phase=True, dtype=np.float64)
     assert isinstance(satfunc[1].relative_permeability, ThreePhaseRelPermTable)
 
 
-def test_auto_family_prefers_the_family_that_is_complete():
+def test_auto_family_prefers_the_family_that_is_complete() -> None:
     systems = detect_saturation_systems(deck(SGOF + SWFN_SOF3), 1)
     assert systems.family == "second"
     assert systems.oil_water and systems.gas_oil

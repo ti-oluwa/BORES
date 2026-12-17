@@ -1524,7 +1524,7 @@ class Constants:
 
     def _unregister_aliases_for(self, canonical: str) -> None:
         """Drops every alias currently pointing at *canonical* (used on delete)."""
-        for alias in (a for a, c in self._aliases.items() if c == canonical):
+        for alias in [a for a, target in self._aliases.items() if target == canonical]:
             del self._aliases[alias]
 
     def _wrap(self, canonical: str, value: typing.Any) -> Constant | ConstantFactory:

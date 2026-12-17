@@ -5,22 +5,23 @@ import warnings
 import numpy as np
 import pytest
 
+from bores.grids.base import Grid
 from bores.grids.containment import cell_contains_point, get_first_cell_containing_point
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.grids.io.grdecl import load_grdecl
-from bores.types import UnitSystem
+from bores.types import FloatArray, UnitSystem
 from tests.factories import DATA_DIR
 
 WARPED_GRIDS = ["dome", "snarkgrid", "40X48X13_faults", "Johansen"]
 
 
-def load(name):
+def load(name: str) -> Grid:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return load_grdecl(DATA_DIR / f"{name}.grdecl", unit_system=UnitSystem.FIELD)
 
 
-def compute_solid_angle_fraction(grid, cell, point):
+def compute_solid_angle_fraction(grid: Grid, cell: int, point: FloatArray) -> float:
     """Independent reference: the solid angle the cell's faces subtend at the point."""
     total = 0.0
     for face in grid.get_cell_face_indices(cell):
@@ -40,11 +41,13 @@ def compute_solid_angle_fraction(grid, cell, point):
 
 
 @pytest.fixture(scope="module")
-def box():
+def box() -> Grid:
     return make_cartesian_grid(nx=3, ny=3, nz=3, dx=10.0, dy=20.0, dz=5.0)
 
 
-def brute_force_triangle_distance_squared(point, a, b, c, samples=400):
+def brute_force_triangle_distance_squared(
+    point: FloatArray, a: FloatArray, b: FloatArray, c: FloatArray, samples: int = 400
+) -> float:
     """Distance to a triangle found by testing a fine lattice of points on it."""
     u = np.linspace(0.0, 1.0, samples)
     uu, vv = np.meshgrid(u, u)
@@ -53,7 +56,7 @@ def brute_force_triangle_distance_squared(point, a, b, c, samples=400):
     return float(np.min(np.sum((lattice - point) ** 2, axis=1)))
 
 
-def test_a_box_cell_contains_exactly_its_own_volume(box):
+def test_a_box_cell_contains_exactly_its_own_volume(box: Grid) -> None:
     cell = int(box.flat_index(1, 1, 1))
     low, high = box.cell_min_xyz[cell], box.cell_max_xyz[cell]
     centre = (low + high) / 2
@@ -67,7 +70,7 @@ def test_a_box_cell_contains_exactly_its_own_volume(box):
         assert not cell_contains_point(box, cell, tuple(outside))
 
 
-def test_points_on_a_face_or_within_the_tolerance_count_as_inside(box):
+def test_points_on_a_face_or_within_the_tolerance_count_as_inside(box: Grid) -> None:
     cell = int(box.flat_index(1, 1, 1))
     low, high = box.cell_min_xyz[cell], box.cell_max_xyz[cell]
     on_face = (low + high) / 2
@@ -82,7 +85,7 @@ def test_points_on_a_face_or_within_the_tolerance_count_as_inside(box):
 
 
 @pytest.mark.parametrize("name", WARPED_GRIDS)
-def test_agrees_with_the_independent_reference_on_warped_cells(name):
+def test_agrees_with_the_independent_reference_on_warped_cells(name: str) -> None:
     grid = load(name)
     rng = np.random.default_rng(0)
     with_faces = np.flatnonzero(np.diff(grid.cell_face_offsets) > 0)
@@ -102,13 +105,13 @@ def test_agrees_with_the_independent_reference_on_warped_cells(name):
 
 
 @pytest.mark.parametrize("name", ["dome", "Johansen"])
-def test_a_cell_without_faces_contains_nothing(name):
+def test_a_cell_without_faces_contains_nothing(name: str) -> None:
     grid = load(name)
     for cell in np.flatnonzero(np.diff(grid.cell_face_offsets) == 0)[:20]:
         assert not cell_contains_point(grid, int(cell), tuple(grid.cell_centroids[cell]))
 
 
-def test_the_first_containing_candidate_in_order_wins(box):
+def test_the_first_containing_candidate_in_order_wins(box: Grid) -> None:
     shared_face = (
         int(box.interior_face_indices[0]) if hasattr(box, "interior_face_indices") else None
     )
@@ -126,20 +129,20 @@ def test_the_first_containing_candidate_in_order_wins(box):
         assert found == order[0]
 
 
-def test_no_candidate_containing_the_point_gives_none(box):
+def test_no_candidate_containing_the_point_gives_none(box: Grid) -> None:
     candidates = np.arange(box.n_cells, dtype=np.int32)
     assert get_first_cell_containing_point(box, candidates, (1e6, 1e6, 1e6)) is None
     assert get_first_cell_containing_point(box, candidates[:0], (5.0, 5.0, 2.0)) is None
 
 
-def test_candidates_may_be_any_integer_array(box):
+def test_candidates_may_be_any_integer_array(box: Grid) -> None:
     point = tuple((box.cell_min_xyz[7] + box.cell_max_xyz[7]) / 2)
     candidates = np.arange(box.n_cells, dtype=np.int64)
     assert get_first_cell_containing_point(box, candidates[::-1], point) == 7
     assert get_first_cell_containing_point(box, np.asarray(candidates[::2]), point) in (None, 7)
 
 
-def test_triangle_distance_matches_a_brute_force_search():
+def test_triangle_distance_matches_a_brute_force_search() -> None:
     from bores.grids.containment import compute_triangle_distance_squared
 
     rng = np.random.default_rng(3)
@@ -155,7 +158,7 @@ def test_triangle_distance_matches_a_brute_force_search():
         assert exact == pytest.approx(approximate, abs=0.05)
 
 
-def test_triangle_distance_copes_with_a_triangle_that_has_no_area():
+def test_triangle_distance_copes_with_a_triangle_that_has_no_area() -> None:
     from bores.grids.containment import compute_triangle_distance_squared
 
     corner = np.array([1.0, 2.0, 3.0])

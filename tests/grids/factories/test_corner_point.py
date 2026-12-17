@@ -8,6 +8,7 @@ import pytest
 
 from bores.datastructures import MapAxes
 from bores.errors import InvalidGridError, ValidationError
+from bores.grids.base import Grid
 from bores.grids.factories.base import FaultRecord
 from bores.grids.factories.corner_point import (
     FACE_CORNER_TABLE,
@@ -26,10 +27,12 @@ from bores.grids.factories.corner_point import (
     resolve_fault_face_indices,
     subtract_convex_polygon,
 )
-from bores.types import UnitSystem
+from bores.types import FloatArray, IntArray, UnitSystem
 
 
-def faulted_pillar_grid(nx=3, ny=2, nz=3, fault_throw=0.5):
+def faulted_pillar_grid(
+    nx: int = 3, ny: int = 2, nz: int = 3, fault_throw: float = 0.5
+) -> tuple[FloatArray, FloatArray]:
     """Vertical-pillar grid whose columns with `i >= 1` are shifted down by `fault_throw`."""
     coord = np.zeros((ny + 1, nx + 1, 6))
     for j in range(ny + 1):
@@ -43,7 +46,9 @@ def faulted_pillar_grid(nx=3, ny=2, nz=3, fault_throw=0.5):
     return coord, zcorn
 
 
-def merged_corners(coord, zcorn):
+def merged_corners(
+    coord: FloatArray, zcorn: FloatArray
+) -> tuple[FloatArray, FloatArray, IntArray, tuple[int, int, int]]:
     nz, ny, nx = zcorn.shape[0] // 2, zcorn.shape[1] // 2, zcorn.shape[2] // 2
     cells = np.argwhere(np.ones((nz, ny, nx), dtype=bool)).astype(np.int32)
     corners = compute_cell_corner_coordinates(cells=cells, coord=coord, zcorn=zcorn)
@@ -54,7 +59,7 @@ def merged_corners(coord, zcorn):
     return corners, flat[first], inverse.reshape(-1, 8), (nx, ny, nz)
 
 
-def _fault_resolution_setup(actnum):
+def _fault_resolution_setup(actnum: IntArray) -> tuple[tuple[int, int, int], IntArray]:
     nz, ny, nx = actnum.shape
     pairs = [
         (i + j * nx + k * nx * ny, (i + 1) + j * nx + k * nx * ny)
@@ -65,7 +70,12 @@ def _fault_resolution_setup(actnum):
     return (nx, ny, nz), np.asarray(pairs, dtype=np.int32)
 
 
-def _resolve_recording_warnings(records, actnum, face_cell_indices, dimensions):
+def _resolve_recording_warnings(
+    records: list[FaultRecord],
+    actnum: IntArray,
+    face_cell_indices: IntArray,
+    dimensions: tuple[int, int, int],
+) -> tuple[dict, list] | tuple[dict[str, IntArray], list]:
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         resolved = resolve_fault_face_indices(
@@ -77,7 +87,13 @@ def _resolve_recording_warnings(records, actnum, face_cell_indices, dimensions):
     return resolved, [str(w.message) for w in caught]
 
 
-def build_grid(top, thickness, widths_x, widths_y, **kwargs):
+def build_grid(
+    top: FloatArray,
+    thickness: FloatArray,
+    widths_x: FloatArray | list[float],
+    widths_y: FloatArray | list[float],
+    **kwargs: IntArray | dict[str, float] | list[FaultRecord],
+) -> Grid:
     nz, ny, nx = top.shape
     x_edges = np.r_[0.0, np.cumsum(widths_x)]
     y_edges = np.r_[0.0, np.cumsum(widths_y)]
@@ -96,7 +112,7 @@ def build_grid(top, thickness, widths_x, widths_y, **kwargs):
     )
 
 
-def lateral_connection_areas(grid):
+def lateral_connection_areas(grid: Grid) -> dict[tuple[int, int], float]:
     areas = {}
     for face in range(grid.n_faces):
         owner, neighbour = (int(c) for c in grid.face_cell_indices[face])
@@ -109,7 +125,7 @@ def lateral_connection_areas(grid):
     return areas
 
 
-def incident_area(grid, cell, axis):
+def incident_area(grid: Grid, cell: int, axis: int) -> float:
     total = 0.0
     for face in range(grid.n_faces):
         owner, neighbour = (int(c) for c in grid.face_cell_indices[face])
@@ -118,7 +134,7 @@ def incident_area(grid, cell, axis):
     return total
 
 
-def vertical_pairs(grid):
+def vertical_pairs(grid: Grid) -> dict[tuple[int, int], float]:
     pairs = {}
     for face in range(grid.n_faces):
         owner, neighbour = (int(c) for c in grid.face_cell_indices[face])
@@ -127,7 +143,9 @@ def vertical_pairs(grid):
     return pairs
 
 
-def build_arrays(nx=4, ny=2, nz=2, fault_offset=0.0):
+def build_arrays(
+    nx: int = 4, ny: int = 2, nz: int = 2, fault_offset: float = 0.0
+) -> tuple[FloatArray, FloatArray]:
     x_edges = np.arange(nx + 1) * 100.0
     y_edges = np.arange(ny + 1) * 80.0
     coord = np.zeros((ny + 1, nx + 1, 6))
@@ -143,7 +161,7 @@ def build_arrays(nx=4, ny=2, nz=2, fault_offset=0.0):
     return coord, zcorn
 
 
-def make_axes(angle_degrees, y_points_south):
+def make_axes(angle_degrees: float, y_points_south: bool) -> MapAxes:
     """Map axes whose X axis is rotated by `angle_degrees` from east."""
     origin = np.array([1000.0, 5000.0])
     angle = np.radians(angle_degrees)
@@ -159,7 +177,7 @@ def make_axes(angle_degrees, y_points_south):
     )
 
 
-def inward_face_count(grid):
+def inward_face_count(grid: Grid) -> int:
     owner = grid.face_cell_indices[:, 0]
     has_owner = owner >= 0
     outward = np.einsum(
@@ -170,15 +188,13 @@ def inward_face_count(grid):
     return int((outward < 0.0).sum())
 
 
-def build_grid_with_inverted_cell(**kwargs):
+def build_grid_with_inverted_cell() -> None:
     coord, zcorn = build_arrays(nx=3, ny=1, nz=1)
     # Lift the bottom of the middle cell above its own top.
     zcorn[1, :, 2:4] = zcorn[0, :, 2:4] - 5.0
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return make_corner_point_grid(
-            coord=coord, zcorn=zcorn, unit_system=UnitSystem.METRIC, **kwargs
-        )
+        return make_corner_point_grid(coord=coord, zcorn=zcorn, unit_system=UnitSystem.METRIC)
 
 
 BOX = np.array(
@@ -210,7 +226,7 @@ NODE_SIGNS = np.array(
 )
 
 
-def reference_volume_and_centroid(corners):
+def reference_volume_and_centroid(corners: FloatArray) -> tuple[float, FloatArray]:
     """Exact trilinear volume and centroid by 2x2x2 Gauss quadrature, written independently."""
     points = np.array([-1.0, 1.0]) / np.sqrt(3.0)
     volume, weighted = 0.0, np.zeros(3)
@@ -232,7 +248,7 @@ def reference_volume_and_centroid(corners):
     return volume, weighted / volume
 
 
-def skewed_corner_point_grid():
+def skewed_corner_point_grid() -> Grid:
     nx, ny, nz = 3, 3, 2
     coord = np.zeros((ny + 1, nx + 1, 6))
     for j in range(ny + 1):
@@ -253,7 +269,7 @@ def skewed_corner_point_grid():
 class TestFaceRegistry:
     """Face matching and fault resolution in the corner-point factory."""
 
-    def test_registry_matches_shared_faces_of_a_regular_grid(self):
+    def test_registry_matches_shared_faces_of_a_regular_grid(self) -> None:
         coord, zcorn = faulted_pillar_grid(fault_throw=0.0)
         _corners, vertices, corner_global, (nx, ny, nz) = merged_corners(coord, zcorn)
         n_cells = nx * ny * nz
@@ -274,7 +290,7 @@ class TestFaceRegistry:
         assert len(degenerate) == 0 and not pinched.any() and ignored == 0
         assert len(owners) == n_faces
 
-    def test_connect_kernel_reports_overflow_so_the_caller_can_retry(self):
+    def test_connect_kernel_reports_overflow_so_the_caller_can_retry(self) -> None:
         coord, zcorn = faulted_pillar_grid()
         corners, vertices, corner_global, (nx, ny, nz) = merged_corners(coord, zcorn)
         n_cells = nx * ny * nz
@@ -317,7 +333,7 @@ class TestFaceRegistry:
         )
         assert status == 0 and n_new > 0
 
-    def test_faulted_grid_connects_each_column_pair_across_the_throw(self):
+    def test_faulted_grid_connects_each_column_pair_across_the_throw(self) -> None:
         coord, zcorn = faulted_pillar_grid(nx=2, ny=1, nz=3, fault_throw=0.5)
         grid = make_corner_point_grid(coord=coord, zcorn=zcorn, metadata={"dimensions": (2, 1, 3)})
         cross = {}
@@ -331,7 +347,7 @@ class TestFaceRegistry:
         for pair in ((0, 1), (1, 2), (2, 3), (3, 4), (4, 5)):
             assert abs(cross[pair] - 0.5) < 1e-12
 
-    def test_merge_coincident_points_matches_np_unique(self):
+    def test_merge_coincident_points_matches_np_unique(self) -> None:
         rng = np.random.default_rng(7)
         base = rng.uniform(-1e3, 1e3, size=(500, 3))
         points = np.concatenate([base, base[rng.integers(0, 500, 2000)], base[:50] + 1e-12])
@@ -347,7 +363,7 @@ class TestFaceRegistry:
         assert np.array_equal(first, expected_first)
         assert np.array_equal(merged, expected_inverse.reshape(-1))
 
-    def test_fault_resolution_matches_a_brute_force_search(self):
+    def test_fault_resolution_matches_a_brute_force_search(self) -> None:
         rng = np.random.default_rng(5)
         nx, ny, nz = 4, 3, 5
         actnum = (rng.random((nz, ny, nx)) > 0.15).astype(np.int32)
@@ -367,7 +383,7 @@ class TestFaceRegistry:
             FaultRecord(name="B", i1=1, i2=4, j1=1, j2=3, k1=1, k2=2, face_direction="Z"),
         ]
 
-        def brute_force(record):
+        def brute_force(record: FaultRecord) -> set[int]:
             active = {(kk, jj, ii) for kk, jj, ii in np.argwhere(actnum > 0)}
             pair_to_face = {}
             for face, (a, b) in enumerate(face_cell_indices):
@@ -406,7 +422,7 @@ class TestFaceRegistry:
             name: faces for name, faces in expected.items() if faces
         }
 
-    def test_faults_bordering_inactive_cells_resolve_without_warning(self):
+    def test_faults_bordering_inactive_cells_resolve_without_warning(self) -> None:
         actnum = np.ones((2, 2, 3), dtype=np.int32)
         actnum[0, 0, 2] = 0
         actnum[1, 1, 1] = 0
@@ -427,7 +443,7 @@ class TestFaceRegistry:
         }
         assert set(resolved["F"].tolist()) == expected
 
-    def test_fault_entirely_in_inactive_cells_resolves_to_nothing_without_warning(self):
+    def test_fault_entirely_in_inactive_cells_resolves_to_nothing_without_warning(self) -> None:
         actnum = np.zeros((1, 2, 3), dtype=np.int32)
         dimensions, face_cell_indices = _fault_resolution_setup(actnum)
         record = FaultRecord(name="F", i1=1, i2=2, j1=1, j2=2, k1=1, k2=1, face_direction="X")
@@ -439,7 +455,9 @@ class TestFaceRegistry:
         assert resolved == {}
         assert messages == []
 
-    def test_fault_with_active_cells_but_no_shared_face_is_logged_not_warned(self, caplog):
+    def test_fault_with_active_cells_but_no_shared_face_is_logged_not_warned(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
         actnum = np.ones((1, 2, 3), dtype=np.int32)
         dimensions = (3, 2, 1)
         face_cell_indices = np.empty((0, 2), dtype=np.int32)
@@ -461,7 +479,7 @@ class TestFaceRegistry:
 class TestFaultOverlap:
     """Partial faces across offset faults, and vertical connections across gaps."""
 
-    def test_polygon_clipping_returns_the_intersection(self):
+    def test_polygon_clipping_returns_the_intersection(self) -> None:
         square = np.array([(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)])
         shifted = np.array([(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0)])
         assert compute_polygon_signed_area(clip_convex_polygon(square, shifted)) == pytest.approx(
@@ -470,13 +488,13 @@ class TestFaultOverlap:
         far = np.array([(5.0, 5.0), (6.0, 5.0), (6.0, 6.0), (5.0, 6.0)])
         assert clip_convex_polygon(square, far).shape[0] == 0
 
-    def test_polygon_subtraction_returns_the_remaining_pieces(self):
+    def test_polygon_subtraction_returns_the_remaining_pieces(self) -> None:
         square = np.array([(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)])
         middle = np.array([(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0)])
         pieces = subtract_convex_polygon(square, middle)
         assert sum(compute_polygon_signed_area(piece) for piece in pieces) == pytest.approx(12.0)
 
-    def test_offset_fault_connects_cells_across_the_fault_with_partial_areas(self):
+    def test_offset_fault_connects_cells_across_the_fault_with_partial_areas(self) -> None:
         top = np.zeros((2, 1, 2))
         top[0, 0] = [0.0, 5.0]
         top[1, 0] = [10.0, 15.0]
@@ -491,7 +509,7 @@ class TestFaultOverlap:
             assert np.dot(grid.face_unit_normals[face], outward) > 0
 
     @pytest.mark.parametrize("seed", range(8))
-    def test_random_faulted_grids_match_the_analytic_overlap(self, seed):
+    def test_random_faulted_grids_match_the_analytic_overlap(self, seed: int) -> None:
         rng = np.random.default_rng(seed)
         nx, ny, nz = (int(rng.integers(2, 5)), int(rng.integers(2, 4)), int(rng.integers(2, 5)))
         widths_x, widths_y = rng.uniform(5, 15, nx), rng.uniform(5, 15, ny)
@@ -501,7 +519,7 @@ class TestFaultOverlap:
         bottom = top + thickness
         grid = build_grid(top, thickness, widths_x, widths_y)
 
-        def flat(i, j, k):
+        def flat(i: int, j: int, k: int) -> int:
             return i + j * nx + k * nx * ny
 
         expected = {}
@@ -525,7 +543,7 @@ class TestFaultOverlap:
         for key, area in expected.items():
             assert actual[key] == pytest.approx(area, rel=1e-9)
 
-    def test_named_fault_over_an_offset_uses_the_overlap_faces(self):
+    def test_named_fault_over_an_offset_uses_the_overlap_faces(self) -> None:
         top = np.zeros((2, 1, 2))
         top[0, 0] = [0.0, 5.0]
         top[1, 0] = [10.0, 15.0]
@@ -540,7 +558,9 @@ class TestFaultOverlap:
         assert len(grid.fault_face_indices["F"]) == 3
 
     @pytest.mark.parametrize("seed", range(6))
-    def test_overlaps_and_uncovered_remainders_add_back_up_to_the_full_face(self, seed):
+    def test_overlaps_and_uncovered_remainders_add_back_up_to_the_full_face(
+        self, seed: int
+    ) -> None:
         rng = np.random.default_rng(seed)
         nx, ny, nz = (int(rng.integers(2, 4)), int(rng.integers(2, 4)), int(rng.integers(2, 4)))
         widths_x, widths_y = rng.uniform(5, 15, nx), rng.uniform(5, 15, ny)
@@ -559,7 +579,7 @@ class TestFaultOverlap:
                         2 * widths_x[i] * thickness[k, j, i], rel=1e-9
                     )
 
-    def test_uncovered_part_of_an_offset_face_stays_a_boundary_face(self):
+    def test_uncovered_part_of_an_offset_face_stays_a_boundary_face(self) -> None:
         top = np.zeros((2, 1, 2))
         top[0, 0] = [0.0, 5.0]
         top[1, 0] = [10.0, 15.0]
@@ -572,7 +592,9 @@ class TestFaultOverlap:
         assert boundary_areas == [50.0]
 
     @pytest.mark.parametrize("second_top", [12.0, 8.0])
-    def test_layers_with_a_gap_or_overlap_are_still_connected_vertically(self, second_top):
+    def test_layers_with_a_gap_or_overlap_are_still_connected_vertically(
+        self, second_top: float
+    ) -> None:
         top = np.array([[[0.0]], [[second_top]]])
         grid = build_grid(top, np.full((2, 1, 1), 10.0), [10.0], [10.0])
         assert vertical_pairs(grid) == {(0, 1): pytest.approx(100.0)}
@@ -583,13 +605,13 @@ class TestFaultOverlap:
         ]
         assert len(boundary_vertical) == 2  # only the grid's own top and bottom
 
-    def test_an_inactive_cell_blocks_the_vertical_connection(self):
+    def test_an_inactive_cell_blocks_the_vertical_connection(self) -> None:
         top = np.array([[[0.0]], [[12.0]], [[24.0]]])
         actnum = np.array([[[1]], [[0]], [[1]]], dtype=np.int32)
         grid = build_grid(top, np.full((3, 1, 1), 10.0), [10.0], [10.0], actnum=actnum)
         assert vertical_pairs(grid) == {}
 
-    def test_a_zero_thickness_cell_is_connected_across(self):
+    def test_a_zero_thickness_cell_is_connected_across(self) -> None:
         top = np.array([[[0.0]], [[10.0]], [[12.0]]])
         thickness = np.array([[[10.0]], [[0.0]], [[10.0]]])
         grid = build_grid(top, thickness, [10.0], [10.0])
@@ -605,8 +627,8 @@ class TestMapAxes:
         [(0.0, True), (0.0, False), (30.0, True), (-30.0, False)],
     )
     def test_map_axes_do_not_change_volumes_or_face_orientation(
-        self, angle_degrees, y_points_south, fault_offset
-    ):
+        self, angle_degrees: float, y_points_south: bool, fault_offset: float
+    ) -> None:
         coord, zcorn = build_arrays(fault_offset=fault_offset)
         local = make_corner_point_grid(coord=coord, zcorn=zcorn, unit_system=UnitSystem.METRIC)
         placed = make_corner_point_grid(
@@ -622,7 +644,7 @@ class TestMapAxes:
         assert inward_face_count(placed) == inward_face_count(local) == 0
         np.testing.assert_allclose(placed.face_areas, local.face_areas, rtol=1e-9)
 
-    def test_map_axes_that_are_not_perpendicular_are_refused(self):
+    def test_map_axes_that_are_not_perpendicular_are_refused(self) -> None:
         coord, zcorn = build_arrays()
         shear = MapAxes(
             origin=np.array([1000.0, 5000.0]),
@@ -639,11 +661,11 @@ class TestMapAxes:
 class TestInvertedCells:
     """What the factory does with cells whose volume is negative."""
 
-    def test_inverted_cell_is_refused_by_default(self):
+    def test_inverted_cell_is_refused_by_default(self) -> None:
         with pytest.raises(InvalidGridError, match="negative volume"):
             build_grid_with_inverted_cell()
 
-    def test_inverted_cell_can_be_deactivated(self):
+    def test_inverted_cell_can_be_deactivated(self) -> None:
         coord, zcorn = build_arrays(nx=3, ny=1, nz=1)
         zcorn[1, :, 2:4] = zcorn[0, :, 2:4] - 5.0
         with pytest.warns(UserWarning, match="1 active cell.*deactivated"):
@@ -657,7 +679,7 @@ class TestInvertedCells:
         assert (grid.cell_volumes[[0, 2]] > 0.0).all()
         assert grid.cell_volumes[1] == pytest.approx(0.0)
 
-    def test_inverted_cell_can_keep_the_magnitude_of_its_volume(self):
+    def test_inverted_cell_can_keep_the_magnitude_of_its_volume(self) -> None:
         coord, zcorn = build_arrays(nx=3, ny=1, nz=1)
         zcorn[1, :, 2:4] = zcorn[0, :, 2:4] - 5.0
         with pytest.warns(UserWarning, match="1 active cell.*magnitude"):
@@ -671,7 +693,7 @@ class TestInvertedCells:
         assert (grid.cell_volumes > 0.0).all()
         assert grid.cell_volumes[1] == pytest.approx(100.0 * 80.0 * 5.0)
 
-    def test_absolute_policy_leaves_valid_grids_untouched(self):
+    def test_absolute_policy_leaves_valid_grids_untouched(self) -> None:
         coord, zcorn = build_arrays()
         with warnings.catch_warnings():
             warnings.simplefilter("error")
@@ -684,7 +706,7 @@ class TestInvertedCells:
         default = make_corner_point_grid(coord=coord, zcorn=zcorn, unit_system=UnitSystem.METRIC)
         np.testing.assert_array_equal(kept.cell_volumes, default.cell_volumes)
 
-    def test_inverted_cell_policy_accepts_any_letter_case_and_rejects_unknown_values(self):
+    def test_inverted_cell_policy_accepts_any_letter_case_and_rejects_unknown_values(self) -> None:
         assert InvertedCellPolicy("DEACTIVATE") is InvertedCellPolicy.DEACTIVATE
         assert InvertedCellPolicy("Absolute") is InvertedCellPolicy.ABSOLUTE
         with pytest.raises(ValueError):
@@ -695,7 +717,9 @@ class TestHexahedronVolumes:
     """The hexahedron volume kernel against the exact trilinear integral."""
 
     @pytest.mark.parametrize("seed", range(6))
-    def test_hex_kernel_matches_the_exact_trilinear_integral_for_warped_cells(self, seed):
+    def test_hex_kernel_matches_the_exact_trilinear_integral_for_warped_cells(
+        self, seed: int
+    ) -> None:
         rng = np.random.default_rng(seed)
         offset = np.array([4.5e5, 7.2e6, 2000.0])
         shifted = BOX + rng.uniform(-2.5, 2.5, (8, 3)) + offset
@@ -707,7 +731,7 @@ class TestHexahedronVolumes:
         assert volumes[0] == pytest.approx(expected_volume, rel=1e-12)
         assert np.allclose(centroids[0], expected_centroid + offset, atol=1e-8)
 
-    def test_hex_kernel_keeps_the_centroid_of_a_collapsed_cell_inside_its_corners(self):
+    def test_hex_kernel_keeps_the_centroid_of_a_collapsed_cell_inside_its_corners(self) -> None:
         # Top and bottom corners coincide, so the true volume is zero. The quadrature returns a
         # volume of about 1e-15 (rounding noise) and the volume weighted centroid is a ratio of
         # two such numbers, which used to land hundreds of kilometres away.
@@ -725,13 +749,13 @@ class TestHexahedronVolumes:
         assert np.all(centroids[0] >= collapsed.min(axis=0))
         assert np.all(centroids[0] <= collapsed.max(axis=0))
 
-    def test_hex_kernel_reports_an_inverted_cell_as_negative(self):
+    def test_hex_kernel_reports_an_inverted_cell_as_negative(self) -> None:
         volumes, _ = compute_hex_volumes_and_centroids(
             np.arange(8, dtype=np.int32)[None, :], BOX[[4, 5, 6, 7, 0, 1, 2, 3]]
         )
         assert volumes[0] == pytest.approx(-1000.0)
 
-    def test_an_inverted_active_cell_is_rejected(self):
+    def test_an_inverted_active_cell_is_rejected(self) -> None:
         coord = np.zeros((2, 2, 6))
         for j in range(2):
             for i in range(2):
@@ -745,7 +769,7 @@ class TestHexahedronVolumes:
 class TestPillarExtrapolation:
     """Depths beyond a tilted pillar extrapolate along the pillar."""
 
-    def test_corner_point_depth_beyond_a_tilted_pillar_extrapolates_along_the_pillar(self):
+    def test_corner_point_depth_beyond_a_tilted_pillar_extrapolates_along_the_pillar(self) -> None:
         from bores.grids.factories.corner_point import _interpolate_pillar_point
 
         top = np.array([0.0, 0.0, 0.0])
@@ -755,7 +779,9 @@ class TestPillarExtrapolation:
         assert _interpolate_pillar_point(top, bottom, 50.0)[0] == pytest.approx(5.0)
 
     @pytest.mark.parametrize("file_format", ["vtk", "vtu"])
-    def test_meshio_exports_skewed_hexahedra_exactly(self, file_format, recwarn):
+    def test_meshio_exports_skewed_hexahedra_exactly(
+        self, file_format: str, recwarn: pytest.WarningsRecorder
+    ) -> None:
         pytest.importorskip("meshio")
         from bores.grids.io import meshio as mesh_io
 

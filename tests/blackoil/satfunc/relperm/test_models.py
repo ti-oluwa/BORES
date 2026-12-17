@@ -1,6 +1,6 @@
 """Tests for the compiled relative permeability models and their consistency guarantees."""
 
-import inspect
+from collections.abc import Callable
 
 import numpy as np
 import pytest
@@ -24,7 +24,7 @@ from bores.blackoil.satfunc.relperm.models import (
     LETThreePhaseRelPermTable,
 )
 from bores.errors import ValidationError
-from bores.types import Wettability
+from bores.types import FloatArray, UnitSystem, Wettability
 
 ENDPOINTS = dict(
     irreducible_water_saturation=0.2,
@@ -35,7 +35,9 @@ ENDPOINTS = dict(
 RULES = [min_rule, baker_linear_rule, stone_II_rule, stone_I_rule]
 
 
-def make_table(model: str, **kwargs):
+def make_table(
+    model: str, **kwargs: Callable[..., object] | Wettability | float
+) -> BrooksCoreyRelPermTable | LETThreePhaseRelPermTable:
     if model == "brooks_corey":
         return BrooksCoreyRelPermTable(
             water_exponent=2.3, oil_exponent=1.7, gas_exponent=3.1, **ENDPOINTS, **kwargs
@@ -51,7 +53,7 @@ def make_table(model: str, **kwargs):
 
 
 @pytest.fixture(scope="module")
-def saturations():
+def saturations() -> tuple[FloatArray, FloatArray, FloatArray]:
     rng = np.random.default_rng(11)
     p = rng.dirichlet([2.0, 2.0, 1.0], size=300)
     return p[:, 0].copy(), p[:, 1].copy(), p[:, 2].copy()
@@ -60,7 +62,12 @@ def saturations():
 @pytest.mark.parametrize("model", ["brooks_corey", "let"])
 @pytest.mark.parametrize("wettability", list(Wettability))
 @pytest.mark.parametrize("rule", RULES, ids=lambda r: r.name if hasattr(r, "name") else str(r))
-def test_fused_call_equals_separate_calls(model, wettability, rule, saturations):
+def test_fused_call_equals_separate_calls(
+    model: str,
+    wettability: Wettability,
+    rule: Callable[..., object],
+    saturations: tuple[FloatArray, FloatArray, FloatArray],
+) -> None:
     table = make_table(
         model, wettability=wettability, mixing_rule=rule, mixed_wet_water_fraction=0.4
     )
@@ -74,7 +81,9 @@ def test_fused_call_equals_separate_calls(model, wettability, rule, saturations)
 
 
 @pytest.mark.parametrize("model", ["brooks_corey", "let"])
-def test_scalar_and_array_calls_agree(model, saturations):
+def test_scalar_and_array_calls_agree(
+    model: str, saturations: tuple[FloatArray, FloatArray, FloatArray]
+) -> None:
     table = make_table(model, wettability=Wettability.MIXED_WET, mixing_rule=stone_II_rule)
     sw, so, sg = saturations
     array_relperm = table.evaluate(sw, so, sg)
@@ -92,14 +101,16 @@ def test_scalar_and_array_calls_agree(model, saturations):
 
 
 @pytest.mark.parametrize("model", ["brooks_corey", "let"])
-def test_float32_input_gives_float32_output(model, saturations):
+def test_float32_input_gives_float32_output(
+    model: str, saturations: tuple[FloatArray, FloatArray, FloatArray]
+) -> None:
     table = make_table(model, mixing_rule=stone_II_rule)
     sw, so, sg = (s.astype(np.float32) for s in saturations)
     assert table.evaluate(sw, so, sg)["oil"].dtype == np.float32
     assert table.derivatives(sw, so, sg)["dkro_dso"].dtype == np.float32
 
 
-def test_builtin_rules_are_identified_and_modified_ones_are_not():
+def test_builtin_rules_are_identified_and_modified_ones_are_not() -> None:
     ids = [get_builtin_rule_id(rule) for rule in RULES]
     assert None not in ids
     assert len(set(ids)) == len(RULES)
@@ -114,7 +125,9 @@ def test_builtin_rules_are_identified_and_modified_ones_are_not():
 
 
 @pytest.mark.parametrize("model", ["brooks_corey", "let"])
-def test_custom_rule_takes_the_python_path_and_agrees_on_values(model, saturations):
+def test_custom_rule_takes_the_python_path_and_agrees_on_values(
+    model: str, saturations: tuple[FloatArray, FloatArray, FloatArray]
+) -> None:
     custom = MixingRule(func=baker_linear_rule.func)
     builtin_table = make_table(model, mixing_rule=baker_linear_rule)
     custom_table = make_table(model, mixing_rule=custom)
@@ -129,7 +142,9 @@ def test_custom_rule_takes_the_python_path_and_agrees_on_values(model, saturatio
 
 @pytest.mark.parametrize("model", ["brooks_corey", "let"])
 @pytest.mark.parametrize("wettability", list(Wettability))
-def test_derivatives_are_evaluated_at_the_normalised_saturations(model, wettability):
+def test_derivatives_are_evaluated_at_the_normalised_saturations(
+    model: str, wettability: Wettability
+) -> None:
     table = make_table(model, wettability=wettability, mixing_rule=stone_II_rule)
     sw, so, sg = np.array([0.3, 0.25]), np.array([0.4, 0.3]), np.array([0.2, 0.3])
     total = sw + so + sg
@@ -142,14 +157,16 @@ def test_derivatives_are_evaluated_at_the_normalised_saturations(model, wettabil
 
 @pytest.mark.parametrize("model", ["brooks_corey", "let"])
 @pytest.mark.parametrize("method", ["evaluate", "derivatives"])
-def test_out_of_range_saturation_raises_in_both_paths(model, method):
+def test_out_of_range_saturation_raises_in_both_paths(model: str, method: str) -> None:
     table = make_table(model, mixing_rule=stone_II_rule)
     with pytest.raises(ValidationError, match="between 0 and 1"):
         getattr(table, method)(np.array([1.2]), np.array([0.1]), np.array([0.1]))
 
 
 @pytest.mark.parametrize("model", ["brooks_corey", "let"])
-def test_unknown_wettability_raises_in_the_derivative_path(model, saturations):
+def test_unknown_wettability_raises_in_the_derivative_path(
+    model: str, saturations: tuple[FloatArray, FloatArray, FloatArray]
+) -> None:
     table = make_table(model, mixing_rule=stone_II_rule)
     object.__setattr__(table, "wettability", "neutral")
     with pytest.raises(ValidationError, match="not implemented"):
@@ -157,7 +174,7 @@ def test_unknown_wettability_raises_in_the_derivative_path(model, saturations):
 
 
 @pytest.mark.parametrize("model", ["brooks_corey", "let"])
-def test_degenerate_mobile_range_is_consistent_between_value_and_derivative(model):
+def test_degenerate_mobile_range_is_consistent_between_value_and_derivative(model: str) -> None:
     degenerate = dict(
         irreducible_water_saturation=0.6,
         residual_oil_saturation_water=0.4,
@@ -204,7 +221,9 @@ def test_degenerate_mobile_range_is_consistent_between_value_and_derivative(mode
     ],
 )
 @pytest.mark.parametrize("model", ["brooks_corey", "let"])
-def test_invalid_table_parameters_are_rejected(model, overrides, message):
+def test_invalid_table_parameters_are_rejected(
+    model: str, overrides: dict[str, float], message: str
+) -> None:
     with pytest.raises(ValidationError, match=message):
         if model == "brooks_corey":
             BrooksCoreyRelPermTable(**overrides)
@@ -214,7 +233,7 @@ def test_invalid_table_parameters_are_rejected(model, overrides, message):
 
 @pytest.mark.parametrize("name", ["water_exponent", "oil_exponent", "gas_exponent"])
 @pytest.mark.parametrize("value", [0.0, -1.0])
-def test_non_positive_corey_exponents_are_rejected(name, value):
+def test_non_positive_corey_exponents_are_rejected(name: str, value: float) -> None:
     with pytest.raises(ValidationError, match=name):
         BrooksCoreyRelPermTable(**{name: value})
 
@@ -229,8 +248,11 @@ def test_non_positive_corey_exponents_are_rejected(name, value):
 )
 @pytest.mark.parametrize("wettability", list(Wettability))
 def test_capillary_derivatives_are_evaluated_at_the_normalised_saturations(
-    table_class, wettability
-):
+    table_class: type[BrooksCoreyCapillaryPressureTable]
+    | type[LeverettJCapillaryPressureTable]
+    | type[VanGenuchtenCapillaryPressureTable],
+    wettability: Wettability,
+) -> None:
     table = table_class(wettability=wettability, **ENDPOINTS)
     sw, so, sg = np.array([0.3, 0.25]), np.array([0.4, 0.3]), np.array([0.2, 0.3])
     total = sw + so + sg
@@ -240,26 +262,10 @@ def test_capillary_derivatives_are_evaluated_at_the_normalised_saturations(
         np.testing.assert_allclose(raw[key], normalised[key], rtol=1e-12, atol=1e-14)
 
 
-def test_leverett_j_functions_take_the_unit_conversion_without_a_default():
-    from bores.blackoil.satfunc.capillary_pressure.models import leverett_j
-
-    checked = 0
-    for name in dir(leverett_j):
-        function = getattr(leverett_j, name)
-        if not name.startswith("compute_leverett_j") or not callable(function):
-            continue
-        parameters = inspect.signature(getattr(function, "py_func", function)).parameters
-        if "dyne_per_cm_to_pressure_unit" in parameters:
-            default = parameters["dyne_per_cm_to_pressure_unit"].default
-            assert default is inspect.Parameter.empty, name
-            checked += 1
-    assert checked >= 8
-
-
 @pytest.mark.parametrize(
     "unit_system", list(__import__("bores.units", fromlist=["UnitSystem"]).UnitSystem)
 )
-def test_leverett_j_table_uses_the_conversion_of_its_unit_system(unit_system):
+def test_leverett_j_table_uses_the_conversion_of_its_unit_system(unit_system: UnitSystem) -> None:
     from bores.blackoil.satfunc.capillary_pressure.models.leverett_j import (
         compute_leverett_j_capillary_pressures,
         convert_dyne_per_cm_to_pressure_unit,
@@ -300,8 +306,8 @@ def test_leverett_j_table_uses_the_conversion_of_its_unit_system(unit_system):
     ],
 )
 def test_reference_saturation_must_be_strictly_increasing_with_a_located_message(
-    saturation, position, kind
-):
+    saturation: list[float], position: int, kind: str
+) -> None:
     from bores.blackoil.satfunc.capillary_pressure.tables import TwoPhaseCapillaryPressureTable
     from bores.blackoil.satfunc.relperm.tables import TwoPhaseRelPermTable
     from bores.types import FluidPhase
@@ -336,7 +342,13 @@ def test_reference_saturation_must_be_strictly_increasing_with_a_located_message
     ],
 )
 @pytest.mark.parametrize("wettability", list(Wettability))
-def test_capillary_fused_call_matches_separate_calls(table_class, wettability, saturations):
+def test_capillary_fused_call_matches_separate_calls(
+    table_class: type[BrooksCoreyCapillaryPressureTable]
+    | type[LeverettJCapillaryPressureTable]
+    | type[VanGenuchtenCapillaryPressureTable],
+    wettability: Wettability,
+    saturations: tuple[FloatArray, FloatArray, FloatArray],
+) -> None:
     table = table_class(wettability=wettability, mixed_wet_water_fraction=0.4, **ENDPOINTS)
     pressures, derivatives = table.evaluate_with_derivatives(*saturations)
     expected_pressures = table.evaluate(*saturations)

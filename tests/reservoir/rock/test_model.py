@@ -19,7 +19,7 @@ class Grid:
     n_cells = 2
 
 
-def rock(body: str, **options) -> Rock:
+def rock(body: str, **options: bool) -> Rock:
     return Rock.from_deck(DeckFile(BASE + body), grid=Grid(), **options)  # type: ignore[arg-type]
 
 
@@ -31,7 +31,7 @@ def rock_from(extra: str) -> Rock:
 
 
 class TestGate:
-    def test_arrays_without_endscale_are_ignored_with_a_warning(self):
+    def test_arrays_without_endscale_are_ignored_with_a_warning(self) -> None:
         with pytest.warns(
             UserWarning, match="`SWL`, `SWCR`, `SGCR` are in the deck but end point"
         ):
@@ -39,30 +39,30 @@ class TestGate:
         np.testing.assert_allclose(result.connate_water_saturation, 0.0)
         np.testing.assert_allclose(result.residual_gas_saturation, 0.0)
 
-    def test_the_warning_names_only_what_is_present(self):
+    def test_the_warning_names_only_what_is_present(self) -> None:
         with pytest.warns(UserWarning, match="`SWL` is in the deck"):
             rock("SWL\n 0.04 0.16 /\n")
 
-    def test_arrays_with_endscale_are_used_and_nothing_warns(self):
+    def test_arrays_with_endscale_are_used_and_nothing_warns(self) -> None:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             result = rock("ENDSCALE\n /\n" + ARRAYS)
         np.testing.assert_allclose(result.connate_water_saturation, [0.04, 0.16])
         np.testing.assert_allclose(result.residual_gas_saturation, [0.03, 0.05])
 
-    def test_a_deck_with_no_arrays_and_no_endscale_is_silent(self):
+    def test_a_deck_with_no_arrays_and_no_endscale_is_silent(self) -> None:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             rock("")
 
-    def test_the_argument_overrides_the_deck_both_ways(self):
+    def test_the_argument_overrides_the_deck_both_ways(self) -> None:
         with pytest.warns(UserWarning):
             off = rock("ENDSCALE\n /\n" + ARRAYS, endpoint_scaling=False)
         np.testing.assert_allclose(off.connate_water_saturation, 0.0)
         on = rock(ARRAYS, endpoint_scaling=True)
         np.testing.assert_allclose(on.connate_water_saturation, [0.04, 0.16])
 
-    def test_every_gated_keyword_is_one_the_rock_reads(self):
+    def test_every_gated_keyword_is_one_the_rock_reads(self) -> None:
         assert {
             "SWL",
             "SWCR",
@@ -76,7 +76,7 @@ class TestGate:
             "SGLPC",
         } <= set(ENDPOINT_SCALING_KEYWORDS)
 
-    def test_the_run_spec_flag_follows_the_deck_unless_set(self):
+    def test_the_run_spec_flag_follows_the_deck_unless_set(self) -> None:
         assert (
             load_saturation_options(DeckFile(BASE + "ENDSCALE\n /\n")).endpoint_scaling_enabled
             is True
@@ -88,14 +88,14 @@ class TestGate:
 
 
 class TestNewEndpoints:
-    def test_they_are_none_when_the_deck_gives_none(self):
+    def test_they_are_none_when_the_deck_gives_none(self) -> None:
         result = rock("ENDSCALE\n /\n" + ARRAYS)
         assert result.connate_gas_saturation is None and result.maximum_gas_saturation is None
         assert result.maximum_water_saturation is None
         assert result.capillary_connate_water_saturation is None
         assert result.capillary_connate_gas_saturation is None
 
-    def test_they_are_read(self):
+    def test_they_are_read(self) -> None:
         result = rock(
             "ENDSCALE\n /\nSWL\n 0.1 0.2 /\nSGL\n 0.01 0.02 /\nSGU\n 0.8 0.7 /\nSWU\n 0.95 0.9 /\n"
             "SWLPC\n 0.11 0.21 /\nSGLPC\n 0.012 0.022 /\n"
@@ -106,7 +106,7 @@ class TestNewEndpoints:
         np.testing.assert_allclose(result.capillary_connate_water_saturation, [0.11, 0.21])
         np.testing.assert_allclose(result.capillary_connate_gas_saturation, [0.012, 0.022])
 
-    def test_a_cell_the_deck_does_not_set_takes_the_value_the_functions_would_give(self):
+    def test_a_cell_the_deck_does_not_set_takes_the_value_the_functions_would_give(self) -> None:
         body = (
             "ENDSCALE\n /\nSWL\n 0.1 0.2 /\n"
             "EQUALS\n SGL 0.01 1 1 1 1 1 1 /\n SGU 0.8 1 1 1 1 1 1 /\n SWU 0.9 1 1 1 1 1 1 /\n"
@@ -119,11 +119,11 @@ class TestNewEndpoints:
         np.testing.assert_allclose(result.capillary_connate_water_saturation, [0.15, 0.2])
         np.testing.assert_allclose(result.capillary_connate_gas_saturation, [0.02, 0.0])
 
-    def test_a_saturation_outside_zero_to_one_is_rejected(self):
+    def test_a_saturation_outside_zero_to_one_is_rejected(self) -> None:
         with pytest.raises(ValidationError, match="maximum_water_saturation"):
             rock("ENDSCALE\n /\nSWU\n 1.5 1 /\n")
 
-    def test_they_survive_unit_conversion_unchanged(self):
+    def test_they_survive_unit_conversion_unchanged(self) -> None:
         from bores.types import UnitSystem
 
         result = rock("ENDSCALE\n /\nSGL\n 0.01 0.02 /\n")
@@ -134,17 +134,17 @@ class TestNewEndpoints:
 class TestEndpointsFromDeck:
     """`Rock.from_deck` reads saturation endpoints under their Eclipse names or BORES aliases."""
 
-    def test_eclipse_names_are_read(self):
+    def test_eclipse_names_are_read(self) -> None:
         rock = rock_from("SWL\n 0.04 0.16 /\nSWCR\n 0.12 0.24 /\n")
         np.testing.assert_allclose(rock.connate_water_saturation, [0.04, 0.16])
         np.testing.assert_allclose(rock.irreducible_water_saturation, [0.12, 0.24])
 
-    def test_bores_aliases_are_read_when_the_eclipse_name_is_absent(self):
+    def test_bores_aliases_are_read_when_the_eclipse_name_is_absent(self) -> None:
         rock = rock_from("SWCON\n 0.05 0.06 /\nSWCRIT\n 0.1 0.11 /\n")
         np.testing.assert_allclose(rock.connate_water_saturation, [0.05, 0.06])
         np.testing.assert_allclose(rock.irreducible_water_saturation, [0.1, 0.11])
 
-    def test_eclipse_name_wins_over_its_alias(self):
+    def test_eclipse_name_wins_over_its_alias(self) -> None:
         rock = rock_from(
             "SWL\n 0.04 0.16 /\nSWCON\n 0.5 0.5 /\nSWCR\n 0.12 0.24 /\nSWCRIT\n 0.9 0.9 /\n"
         )
@@ -152,17 +152,19 @@ class TestEndpointsFromDeck:
         np.testing.assert_allclose(rock.irreducible_water_saturation, [0.12, 0.24])
 
     @pytest.mark.parametrize("name", ["SWL", "SWCON"])
-    def test_absent_critical_saturation_defaults_to_connate_under_either_name(self, name):
+    def test_absent_critical_saturation_defaults_to_connate_under_either_name(
+        self, name: str
+    ) -> None:
         rock = rock_from(f"{name}\n 0.04 0.16 /\n")
         np.testing.assert_allclose(rock.irreducible_water_saturation, [0.04, 0.16])
 
-    def test_other_endpoints_keep_their_eclipse_names(self):
+    def test_other_endpoints_keep_their_eclipse_names(self) -> None:
         rock = rock_from("SOWCR\n 0.13 0.13 /\nSOGCR\n 0.07 0.07 /\nSGCR\n 0.03 0.03 /\n")
         np.testing.assert_allclose(rock.residual_oil_saturation_water, 0.13)
         np.testing.assert_allclose(rock.residual_oil_saturation_gas, 0.07)
         np.testing.assert_allclose(rock.residual_gas_saturation, 0.03)
 
-    def test_cells_no_record_assigns_fall_back_to_zero_without_satfunc(self):
+    def test_cells_no_record_assigns_fall_back_to_zero_without_satfunc(self) -> None:
         rock = rock_from("EQUALS\n SWL 0.04 1 1 1 1 1 1 /\n SWCR 0.12 1 1 1 1 1 1 /\n/\n")
         np.testing.assert_allclose(rock.connate_water_saturation, [0.04, 0.0])
         np.testing.assert_allclose(rock.irreducible_water_saturation, [0.12, 0.0])

@@ -1,10 +1,12 @@
 """Tests for `bores.grids.utils`."""
 
 import warnings
+from collections.abc import Callable
 
 import numpy as np
 import pytest
 
+from bores.grids.base import Grid
 from bores.grids.factories.cartesian import (
     make_cartesian_grid,
 )
@@ -14,11 +16,22 @@ from bores.grids.utils import (
     make_pyvista_grid,
     resolve_boundary_faces_for_box,
 )
-from bores.types import UnitSystem
+from bores.types import IntArray, UnitSystem
 from tests.factories import DATA_DIR
 
 
-def reference(grid, *, i1, i2, j1, j2, k1, k2, face_direction, label):
+def reference(
+    grid: Grid,
+    *,
+    i1: int,
+    i2: int,
+    j1: int,
+    j2: int,
+    k1: int,
+    k2: int,
+    face_direction: str,
+    label: str,
+) -> tuple[IntArray, list[str]] | tuple[IntArray, list]:
     """Resolves the box one cell at a time, using the scalar grid methods."""
     axis, sign = FACE_DIRECTION_AXIS_SIGN[face_direction]
     nx, ny, nz = grid.dimensions
@@ -58,14 +71,16 @@ def reference(grid, *, i1, i2, j1, j2, k1, k2, face_direction, label):
     return np.asarray(sorted(positions), dtype=np.int32), messages
 
 
-def resolve(function, grid, **box):
+def resolve(
+    function: Callable[..., object], grid: Grid, **box: int | str
+) -> tuple[IntArray, list[str]] | tuple[IntArray, list]:
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         result = function(grid, **box)
     return result, [str(item.message) for item in caught]
 
 
-def boxes(nx, ny, nz):
+def boxes(nx: int, ny: int, nz: int) -> list[tuple[int, ...]]:
     return [
         (1, nx, 1, ny, 1, nz),
         (1, 1, 1, ny, 1, nz),
@@ -97,12 +112,12 @@ VTK_POLYHEDRON = 42
 
 
 @pytest.fixture(scope="module")
-def cartesian_grid():
+def cartesian_grid() -> Grid:
     return make_cartesian_grid(nx=6, ny=5, nz=4, dx=10.0, dy=12.0, dz=3.0)
 
 
 @pytest.fixture(scope="module")
-def corner_point_grid():
+def corner_point_grid() -> Grid:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return load_grdecl(DATA_DIR / "40X48X13_faults.grdecl", unit_system=UnitSystem.FIELD)
@@ -112,7 +127,7 @@ class TestResolveBoundaryFacesForBox:
     """`resolve_boundary_faces_for_box` against a plain one-cell-at-a-time reference."""
 
     @pytest.mark.parametrize("name", sorted(GRIDS))
-    def test_matches_the_one_cell_at_a_time_reference(self, name):
+    def test_matches_the_one_cell_at_a_time_reference(self, name: str) -> None:
         grid = GRIDS[name]()
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -132,12 +147,14 @@ class TestResolveBoundaryFacesForBox:
 class TestMakePyvistaGrid:
     """`make_pyvista_grid` converts a grid to PyVista polyhedra or hexahedra."""
 
-    def test_default_cells_are_all_polyhedra(self, cartesian_grid):
+    def test_default_cells_are_all_polyhedra(self, cartesian_grid: Grid) -> None:
         mesh = make_pyvista_grid(cartesian_grid)
         assert mesh.n_cells == cartesian_grid.n_cells
         assert (mesh.celltypes == VTK_POLYHEDRON).all()
 
-    def test_hexahedra_keep_cell_count_data_and_volumes_on_flat_cells(self, cartesian_grid):
+    def test_hexahedra_keep_cell_count_data_and_volumes_on_flat_cells(
+        self, cartesian_grid: Grid
+    ) -> None:
         data = {"index": np.arange(cartesian_grid.n_cells, dtype=float)}
         polyhedra = make_pyvista_grid(cartesian_grid, cell_data=data)
         hexahedra = make_pyvista_grid(cartesian_grid, cell_data=data, use_hexahedra=True)
@@ -149,7 +166,7 @@ class TestMakePyvistaGrid:
         )
         assert (volumes > 0).all()
 
-    def test_hexahedron_corners_follow_the_cell_faces(self, corner_point_grid):
+    def test_hexahedron_corners_follow_the_cell_faces(self, corner_point_grid: Grid) -> None:
         from bores.grids.utils import compute_hexahedron_corners
 
         grid = corner_point_grid
@@ -191,7 +208,9 @@ class TestMakePyvistaGrid:
             assert expected == actual
         assert found > 0
 
-    def test_hexahedra_on_corner_point_grid_are_positive_and_keep_data(self, corner_point_grid):
+    def test_hexahedra_on_corner_point_grid_are_positive_and_keep_data(
+        self, corner_point_grid: Grid
+    ) -> None:
         data = {"index": np.arange(corner_point_grid.n_cells, dtype=float)}
         plain = make_pyvista_grid(corner_point_grid, cell_data=data)
         hexahedra = make_pyvista_grid(corner_point_grid, cell_data=data, use_hexahedra=True)
@@ -201,7 +220,7 @@ class TestMakePyvistaGrid:
         volumes = hexahedra.compute_cell_sizes(length=False, area=False)["Volume"]
         assert (volumes[hexahedra.celltypes == VTK_HEXAHEDRON] > 0).all()
 
-    def test_hollow_keeps_exactly_the_shell_of_a_box(self, cartesian_grid):
+    def test_hollow_keeps_exactly_the_shell_of_a_box(self, cartesian_grid: Grid) -> None:
         data = {"index": np.arange(cartesian_grid.n_cells, dtype=float)}
         shell = make_pyvista_grid(cartesian_grid, cell_data=data, hollow=True)
         nx, ny, nz = cartesian_grid.dimensions
@@ -210,12 +229,12 @@ class TestMakePyvistaGrid:
         interior = index[1:-1, 1:-1, 1:-1].ravel()
         assert not np.isin(shell.cell_data["index"], interior).any()
 
-    def test_hollow_with_hexahedra_matches_either_option_alone(self, cartesian_grid):
+    def test_hollow_with_hexahedra_matches_either_option_alone(self, cartesian_grid: Grid) -> None:
         both = make_pyvista_grid(cartesian_grid, hollow=True, use_hexahedra=True)
         shell = make_pyvista_grid(cartesian_grid, hollow=True)
         assert both.n_cells == shell.n_cells
         assert (both.celltypes == VTK_HEXAHEDRON).all()
 
-    def test_wrong_cell_data_length_raises(self, cartesian_grid):
+    def test_wrong_cell_data_length_raises(self, cartesian_grid: Grid) -> None:
         with pytest.raises(ValueError):
             make_pyvista_grid(cartesian_grid, cell_data={"bad": np.zeros(3)})

@@ -11,9 +11,10 @@ from bores.blackoil.satfunc.relperm.hysteresis.killough.scaled import (
     KilloughEndpoints,
     stretch_saturation_axis,
 )
+from bores.blackoil.satfunc.relperm.tables import ThreePhaseRelPermTable
 from bores.blackoil.satfunc.tables import as_three_phase_relperm_table
 from bores.errors import ValidationError
-from bores.types import Wettability
+from bores.types import BooleanArray, FloatArray, Wettability
 from tests.blackoil.satfunc.relperm import test_mixing_rules as mixing
 from tests.blackoil.satfunc.relperm.hysteresis.test_blended import _table as _blended_table
 from tests.blackoil.satfunc.relperm.hysteresis.test_blended import _tabular
@@ -23,7 +24,7 @@ PEAK = 0.4
 WATER_MINIMUM = 0.3
 
 
-def _imbibition_table():
+def _imbibition_table() -> ThreePhaseRelPermTable:
     """A table with larger critical gas and residual oil, so it traps more than drainage."""
     return as_three_phase_relperm_table(
         mixing.LETThreePhaseRelPermTable(
@@ -47,7 +48,9 @@ def _imbibition_table():
     )
 
 
-def _table(**options):
+def _table(
+    **options: bool | float,
+) -> tuple[KilloughRelPermTable, ThreePhaseRelPermTable, ThreePhaseRelPermTable]:
     base = _tabular("baker_linear_rule")
     imbibition = _imbibition_table()
     return (
@@ -63,7 +66,9 @@ def _table(**options):
     )
 
 
-def _gas_history(size, peak=PEAK, imbibing=True):
+def _gas_history(
+    size: int, peak: float = PEAK, imbibing: bool = True
+) -> dict[str, BooleanArray | FloatArray]:
     return dict(
         max_gas_saturation=np.full(size, peak),
         gas_imbibition_flag=np.full(size, imbibing),
@@ -71,7 +76,9 @@ def _gas_history(size, peak=PEAK, imbibing=True):
     )
 
 
-def _oil_history(size, minimum=WATER_MINIMUM):
+def _oil_history(
+    size: int, minimum: float = WATER_MINIMUM
+) -> dict[str, BooleanArray | FloatArray]:
     return dict(
         max_water_saturation=np.full(size, 0.6),
         water_imbibition_flag=np.ones(size, dtype=bool),
@@ -79,25 +86,36 @@ def _oil_history(size, minimum=WATER_MINIMUM):
     )
 
 
-def _relperms(table, water, gas, **history):
+def _relperms(
+    table: KilloughRelPermTable | ThreePhaseRelPermTable,
+    water: FloatArray,
+    gas: FloatArray,
+    **history: BooleanArray | FloatArray,
+) -> dict[str, FloatArray]:
     water = np.atleast_1d(np.asarray(water, dtype=np.float64))
     gas = np.atleast_1d(np.asarray(gas, dtype=np.float64))
     return table.evaluate(water, 1.0 - water - gas, gas, **history)
 
 
-def _gas(table, gas, **history):
+def _gas(
+    table: KilloughRelPermTable | ThreePhaseRelPermTable,
+    gas: FloatArray,
+    **history: BooleanArray | FloatArray,
+) -> dict[str, FloatArray]:
     gas = np.atleast_1d(np.asarray(gas, dtype=np.float64))
     return _relperms(table, np.full_like(gas, CONNATE_WATER), gas, **history)
 
 
-def _trapped(system, peak):
+def _trapped(system: KilloughEndpoints, peak: float) -> float:
     excess = peak - system.drainage_critical_saturation
     return system.drainage_critical_saturation + excess / (
         1.0 + system.land_trapping_coefficient * excess
     )
 
 
-def test_the_endpoints_come_from_the_two_tables_and_the_largest_start_traps_the_critical_saturation():
+def test_the_endpoints_come_from_the_two_tables_and_the_largest_start_traps_the_critical_saturation() -> (
+    None
+):
     table, base, _ = _table()
     system = table.gas_oil_endpoints
     assert system.drainage_critical_saturation == pytest.approx(base.get_residual_gas_saturation())
@@ -114,14 +132,14 @@ def test_the_endpoints_come_from_the_two_tables_and_the_largest_start_traps_the_
     assert table.oil_water_endpoints.imbibition_critical_saturation == pytest.approx(0.35)
 
 
-def test_gas_is_on_the_drainage_curve_at_and_above_its_peak():
+def test_gas_is_on_the_drainage_curve_at_and_above_its_peak() -> None:
     table, base, _ = _table()
     gas = np.array([PEAK, 0.45, 0.5])
     scanned = _gas(table, gas, **_gas_history(3))["gas"]
     np.testing.assert_allclose(scanned, _gas(base, gas)["gas"], rtol=1e-9)
 
 
-def test_gas_below_its_peak_is_the_stretched_and_scaled_imbibition_curve():
+def test_gas_below_its_peak_is_the_stretched_and_scaled_imbibition_curve() -> None:
     table, base, imbibition = _table()
     system = table.gas_oil_endpoints
     gas = np.array([0.37, 0.3, 0.25, 0.2])
@@ -140,7 +158,9 @@ def test_gas_below_its_peak_is_the_stretched_and_scaled_imbibition_curve():
     assert np.all(np.diff(scanned) < 0.0)
 
 
-def test_gas_is_continuous_at_the_reversal_and_immobile_at_and_below_the_trapped_saturation():
+def test_gas_is_continuous_at_the_reversal_and_immobile_at_and_below_the_trapped_saturation() -> (
+    None
+):
     table, base, _ = _table()
     system = table.gas_oil_endpoints
     trapped = _trapped(system, PEAK)
@@ -151,7 +171,7 @@ def test_gas_is_continuous_at_the_reversal_and_immobile_at_and_below_the_trapped
     assert trapped > system.drainage_critical_saturation
 
 
-def test_the_scanning_curve_is_retraced_whichever_way_gas_moves():
+def test_the_scanning_curve_is_retraced_whichever_way_gas_moves() -> None:
     table, _, _ = _table()
     gas = np.array([0.35, 0.3, 0.25])
     falling = _gas(table, gas, **_gas_history(3, imbibing=True))["gas"]
@@ -159,7 +179,7 @@ def test_the_scanning_curve_is_retraced_whichever_way_gas_moves():
     np.testing.assert_array_equal(falling, rising)
 
 
-def test_without_history_or_an_imbibition_table_the_drainage_curves_are_used():
+def test_without_history_or_an_imbibition_table_the_drainage_curves_are_used() -> None:
     table, base, _ = _table()
     gas = np.array([0.15, 0.3])
     np.testing.assert_array_equal(_gas(table, gas)["gas"], _gas(base, gas)["gas"])
@@ -171,7 +191,7 @@ def test_without_history_or_an_imbibition_table_the_drainage_curves_are_used():
     )
 
 
-def test_the_wetting_phase_stays_on_drainage_unless_it_is_asked_to_scan():
+def test_the_wetting_phase_stays_on_drainage_unless_it_is_asked_to_scan() -> None:
     plain, base, _ = _table()
     scanning, _, _ = _table(wetting_phase_hysteresis=True)
     gas = np.array([0.35, 0.28, 0.22])
@@ -181,7 +201,9 @@ def test_the_wetting_phase_stays_on_drainage_unless_it_is_asked_to_scan():
     assert not np.allclose(scanned_oil, drainage_oil)
 
 
-def test_the_wetting_phase_scans_from_the_drainage_value_to_its_value_at_the_trapped_saturation():
+def test_the_wetting_phase_scans_from_the_drainage_value_to_its_value_at_the_trapped_saturation() -> (
+    None
+):
     table, base, _ = _table(wetting_phase_hysteresis=True, wetting_phase_curvature=1.5)
     system = table.gas_oil_endpoints
     trapped = _trapped(system, PEAK)
@@ -200,7 +222,7 @@ def test_the_wetting_phase_scans_from_the_drainage_value_to_its_value_at_the_tra
     assert at_trapped == pytest.approx(expected_at_trapped, rel=1e-6)
 
 
-def test_it_is_not_the_blended_scheme():
+def test_it_is_not_the_blended_scheme() -> None:
     killough, base, imbibition = _table()
     blended = _blended_table(
         base,
@@ -231,12 +253,12 @@ def test_it_is_not_the_blended_scheme():
 
 @pytest.mark.parametrize("scan_wetting", [False, True])
 @pytest.mark.parametrize("gas", [0.18, 0.25, 0.33, 0.38])
-def test_the_gas_derivatives_match_finite_differences(gas, scan_wetting):
+def test_the_gas_derivatives_match_finite_differences(gas: float, scan_wetting: bool) -> None:
     table, _, _ = _table(wetting_phase_hysteresis=scan_wetting)
     step = 1e-6
     history = dict(max_gas_saturation=PEAK, gas_imbibition_flag=True, gas_reversal_saturation=PEAK)
 
-    def value(name, point):
+    def value(name: str, point: float) -> float:
         return float(
             table.evaluate(CONNATE_WATER, 1.0 - CONNATE_WATER - point, point, **history)[name]
         )
@@ -249,13 +271,17 @@ def test_the_gas_derivatives_match_finite_differences(gas, scan_wetting):
         assert float(analytic[key] - analytic[other]) == pytest.approx(numeric, rel=2e-3, abs=1e-6)
 
 
-def _oil(table, water, **history):
+def _oil(
+    table: KilloughRelPermTable | ThreePhaseRelPermTable,
+    water: FloatArray,
+    **history: BooleanArray | FloatArray,
+) -> dict[str, FloatArray]:
     water = np.atleast_1d(np.asarray(water, dtype=np.float64))
     gas = np.zeros_like(water)
     return table.evaluate(water, 1.0 - water - gas, gas, **history)
 
 
-def test_oil_is_on_the_drainage_curve_at_and_below_the_minimum_water_saturation():
+def test_oil_is_on_the_drainage_curve_at_and_below_the_minimum_water_saturation() -> None:
     table, base, _ = _table()
     water = np.array([WATER_MINIMUM, 0.27, 0.22])
     np.testing.assert_allclose(
@@ -263,7 +289,9 @@ def test_oil_is_on_the_drainage_curve_at_and_below_the_minimum_water_saturation(
     )
 
 
-def test_above_the_minimum_water_saturation_oil_is_the_stretched_and_scaled_imbibition_curve():
+def test_above_the_minimum_water_saturation_oil_is_the_stretched_and_scaled_imbibition_curve() -> (
+    None
+):
     table, base, imbibition = _table()
     system = table.oil_water_endpoints
     water = np.array([0.35, 0.45, 0.55])
@@ -285,14 +313,16 @@ def test_above_the_minimum_water_saturation_oil_is_the_stretched_and_scaled_imbi
 
 @pytest.mark.parametrize("scan_wetting", [False, True])
 @pytest.mark.parametrize("water", [0.34, 0.42, 0.5])
-def test_the_oil_water_derivatives_match_finite_differences(water, scan_wetting):
+def test_the_oil_water_derivatives_match_finite_differences(
+    water: float, scan_wetting: bool
+) -> None:
     table, _, _ = _table(wetting_phase_hysteresis=scan_wetting)
     step = 1e-6
     history = dict(
         max_water_saturation=0.6, water_imbibition_flag=True, min_water_saturation=WATER_MINIMUM
     )
 
-    def value(name, point):
+    def value(name: str, point: float) -> float:
         return float(table.evaluate(point, 1.0 - point, 0.0, **history)[name])
 
     analytic = table.derivatives(water, 1.0 - water, 0.0, **history)
@@ -301,7 +331,7 @@ def test_the_oil_water_derivatives_match_finite_differences(water, scan_wetting)
         assert float(analytic[key] - analytic[other]) == pytest.approx(numeric, rel=2e-3, abs=1e-6)
 
 
-def test_oil_scanning_needs_the_minimum_water_saturation_history():
+def test_oil_scanning_needs_the_minimum_water_saturation_history() -> None:
     table, base, _ = _table()
     water = np.array([0.4, 0.5])
     history = _oil_history(2)
@@ -309,7 +339,9 @@ def test_oil_scanning_needs_the_minimum_water_saturation_history():
     np.testing.assert_array_equal(_oil(table, water, **history)["oil"], _oil(base, water)["oil"])
 
 
-def _endpoints(*, imbibition_critical=0.15, coefficient=None):
+def _endpoints(
+    *, imbibition_critical: float = 0.15, coefficient: float | None = None
+) -> KilloughEndpoints:
     """Endpoints of a system whose drainage curve is critical at 0.05 and that reaches 0.65."""
     drainage_critical, maximum = 0.05, 0.65
     if coefficient is None:
@@ -329,7 +361,13 @@ def _endpoints(*, imbibition_critical=0.15, coefficient=None):
     )
 
 
-def _axis(saturation, peak, endpoints, *, complement=False):
+def _axis(
+    saturation: list[float],
+    peak: list[float],
+    endpoints: KilloughEndpoints,
+    *,
+    complement: bool = False,
+) -> list[FloatArray]:
     size = len(saturation)
     outputs = [np.empty(size) for _ in range(4)]
     stretch_saturation_axis(
@@ -346,7 +384,9 @@ def _axis(saturation, peak, endpoints, *, complement=False):
     return outputs
 
 
-def test_the_axis_kernel_maps_the_reversal_to_the_maximum_and_the_trapped_saturation_to_critical():
+def test_the_axis_kernel_maps_the_reversal_to_the_maximum_and_the_trapped_saturation_to_critical() -> (
+    None
+):
     endpoints = _endpoints()
     trapped, mapped, _, scanning = _axis([0.4, 0.3, 0.45], [0.4], endpoints)
     coefficient = endpoints.land_trapping_coefficient
@@ -359,13 +399,13 @@ def test_the_axis_kernel_maps_the_reversal_to_the_maximum_and_the_trapped_satura
     )
 
 
-def test_nothing_is_trapped_beyond_the_critical_saturation_when_the_curves_share_it():
+def test_nothing_is_trapped_beyond_the_critical_saturation_when_the_curves_share_it() -> None:
     endpoints = _endpoints(imbibition_critical=0.05, coefficient=1e12)
     trapped, _, _, _ = _axis([0.3], [0.4], endpoints)
     assert trapped[0] == pytest.approx(0.05)
 
 
-def test_the_axis_kernel_reads_oil_off_the_water_saturation_and_its_minimum():
+def test_the_axis_kernel_reads_oil_off_the_water_saturation_and_its_minimum() -> None:
     endpoints = _endpoints()
     trapped, mapped, _, scanning = _axis([0.5, 0.3], [0.3], endpoints, complement=True)
     # Water of 0.5 is oil of 0.5, and its minimum of 0.3 is an oil peak of 0.7, so it is scanning.
@@ -375,7 +415,7 @@ def test_the_axis_kernel_reads_oil_off_the_water_saturation_and_its_minimum():
     assert mapped[0] >= endpoints.imbibition_critical_saturation
 
 
-def test_invalid_configurations_are_rejected():
+def test_invalid_configurations_are_rejected() -> None:
     base = _tabular("baker_linear_rule")
     with pytest.raises(ValidationError):
         KilloughRelPermTable(
@@ -392,7 +432,9 @@ def test_invalid_configurations_are_rejected():
         )
 
 
-def test_gas_that_has_shrunk_to_below_the_trapped_saturation_is_immobile_and_does_not_break_the_wetting_phase():
+def test_gas_that_has_shrunk_to_below_the_trapped_saturation_is_immobile_and_does_not_break_the_wetting_phase() -> (
+    None
+):
     table, _, _ = _table(wetting_phase_hysteresis=True)
     system = table.gas_oil_endpoints
     trapped = _trapped(system, PEAK)

@@ -13,7 +13,7 @@ from bores.grids.io.grdecl import load_grdecl
 from bores.simulation.deck import load_run_spec
 from bores.simulation.options import PhysicsOptions
 from bores.simulation.spec import RunSpec
-from bores.types import UnitSystem
+from bores.types import FloatArray, IntArray, UnitSystem
 from bores.wells.base import Perforation
 from bores.wells.indices import perforations
 from bores.wells.indices.wells import (
@@ -24,18 +24,18 @@ from bores.wells.indices.wells import (
 from tests.factories import DATA_DIR
 
 
-def load(name):
+def load(name: str) -> Grid:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return load_grdecl(DATA_DIR / f"{name}.grdecl", unit_system=UnitSystem.FIELD)
 
 
 @pytest.fixture(scope="module", params=["dome", "Johansen", "cartesian"])
-def grid(request):
+def grid(request: pytest.FixtureRequest) -> Grid:
     return load(request.param)
 
 
-def search_radius(grid, point):
+def search_radius(grid: Grid, point: FloatArray | tuple[float, float, float]) -> float:
     nearest = grid.find_nearest_cell(*point)
     return 0.5 * math.sqrt(grid.cell_length_x[nearest] ** 2 + grid.cell_length_y[nearest] ** 2)
 
@@ -44,13 +44,15 @@ GRIDS = ["dome", "cp", "40X48X13_faults", "Simple10x10x3_FlatCross_Fault"]
 
 
 @pytest.fixture(scope="module", params=GRIDS)
-def grid_locate_cell_candidates(request):
+def grid_locate_cell_candidates(request: pytest.FixtureRequest) -> Grid:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return load_grdecl(DATA_DIR / f"{request.param}.grdecl", unit_system=UnitSystem.FIELD)
 
 
-def points_near_cell_faces(grid_locate_cell_candidates, count, seed=0):
+def points_near_cell_faces(
+    grid_locate_cell_candidates: Grid, count: int, seed: int = 0
+) -> list[tuple[tuple, int]]:
     """Points just inside cells that do contain them, with the cell that holds each one."""
     rng = np.random.default_rng(seed)
     with_faces = np.flatnonzero(
@@ -73,7 +75,9 @@ def points_near_cell_faces(grid_locate_cell_candidates, count, seed=0):
     return found[:count]
 
 
-def search_radius_locate(grid_locate_cell_candidates, point):
+def search_radius_locate(
+    grid_locate_cell_candidates: Grid, point: tuple[float, float, float]
+) -> float:
     nearest = grid_locate_cell_candidates.find_nearest_cell(*point)
     return 0.5 * math.sqrt(
         grid_locate_cell_candidates.cell_length_x[nearest] ** 2
@@ -81,7 +85,9 @@ def search_radius_locate(grid_locate_cell_candidates, point):
     )
 
 
-def one_at_a_time(grid_locate_cell_candidates, candidates, point):
+def one_at_a_time(
+    grid_locate_cell_candidates: Grid, candidates: IntArray, point: tuple[float, float, float]
+) -> np.integer:
     for candidate in candidates:
         if perforations.check_cell_contains_point(grid_locate_cell_candidates, candidate, point):
             return candidate
@@ -98,7 +104,7 @@ DECK = (
 PERMEABILITY, LENGTH, RADIUS, SKIN, EQUIVALENT_RADIUS = 100.0, 20.0, 0.25, 0.5, 15.0
 
 
-def terms(**kwargs):
+def terms(**kwargs: float) -> tuple[float, float]:
     perforation = Perforation(
         top_depth=8000.0,
         bottom_depth=8020.0,
@@ -122,7 +128,7 @@ def terms(**kwargs):
 class TestCellsWithoutFaces:
     """Wells in cells that have no faces."""
 
-    def test_a_cell_without_faces_contains_no_point(self, grid):
+    def test_a_cell_without_faces_contains_no_point(self, grid: Grid) -> None:
         cells = np.flatnonzero(np.diff(grid.cell_face_offsets) == 0)
         assert len(cells) > 0
         for cell in cells[:25]:
@@ -130,7 +136,7 @@ class TestCellsWithoutFaces:
             assert not perforations.check_cell_contains_point(grid, int(cell), centre)
             assert not perforations.check_cell_contains_point(grid, int(cell), (0.0, 0.0, -1e9))
 
-    def test_locate_cell_never_returns_a_cell_without_faces(self, grid):
+    def test_locate_cell_never_returns_a_cell_without_faces(self, grid: Grid) -> None:
         rng = np.random.default_rng(5)
         without_faces = np.flatnonzero(np.diff(grid.cell_face_offsets) == 0)
         with_faces = np.flatnonzero(np.diff(grid.cell_face_offsets) > 0)
@@ -150,8 +156,8 @@ class TestCellsWithoutFaces:
                 assert perforations.check_cell_contains_point(grid, int(found), point)
 
     def test_a_point_inside_an_active_cell_is_not_claimed_by_a_neighbouring_cell_without_faces(
-        self, grid
-    ):
+        self, grid: Grid
+    ) -> None:
         # Whichever cells the fallback search lists first, the active cell holding the point wins.
         # A few distorted cells next to pinch-outs fail the containment test for their own
         # centroid, so no search could place a point in them; those are left out.
@@ -166,7 +172,7 @@ class TestCellsWithoutFaces:
             assert perforations.locate_cell(grid, point, search_radius(grid, point)) == cell
         assert checked > 250
 
-    def test_a_leg_starting_in_an_inactive_cell_gets_no_connections(self):
+    def test_a_leg_starting_in_an_inactive_cell_gets_no_connections(self) -> None:
         grid = load("Johansen")
         cell = int(np.flatnonzero(grid.cell_statuses == 0)[10000])
         x, y, z = grid.cell_centroids[cell]
@@ -175,7 +181,7 @@ class TestCellsWithoutFaces:
         )
         assert legs == []
 
-    def test_legs_never_contain_a_cell_without_faces(self, grid):
+    def test_legs_never_contain_a_cell_without_faces(self, grid: Grid) -> None:
         rng = np.random.default_rng(2)
         with_faces = np.flatnonzero(np.diff(grid.cell_face_offsets) > 0)
         for cell in rng.choice(with_faces, 120):
@@ -203,8 +209,8 @@ class TestLocateCellCandidates:
     """Locating the cell a well position falls in."""
 
     def test_first_containing_cell_matches_testing_one_at_a_time(
-        self, grid_locate_cell_candidates
-    ):
+        self, grid_locate_cell_candidates: Grid
+    ) -> None:
         for point, _ in points_near_cell_faces(grid_locate_cell_candidates, 60):
             radius = search_radius_locate(grid_locate_cell_candidates, point)
             for scale in (1.0, 4.0, 16.0):
@@ -216,8 +222,8 @@ class TestLocateCellCandidates:
                 ) == one_at_a_time(grid_locate_cell_candidates, candidates, point)
 
     def test_the_cell_holding_a_point_is_among_the_candidates_it_is_found_in(
-        self, grid_locate_cell_candidates
-    ):
+        self, grid_locate_cell_candidates: Grid
+    ) -> None:
         for point, _cell in points_near_cell_faces(grid_locate_cell_candidates, 60, seed=1):
             candidates = grid_locate_cell_candidates.find_cells_in_radius(
                 *point, 4.0 * search_radius_locate(grid_locate_cell_candidates, point)
@@ -230,7 +236,9 @@ class TestLocateCellCandidates:
                 grid_locate_cell_candidates, int(found), point
             )
 
-    def test_a_point_in_none_of_the_candidates_gives_none(self, grid_locate_cell_candidates):
+    def test_a_point_in_none_of_the_candidates_gives_none(
+        self, grid_locate_cell_candidates: Grid
+    ) -> None:
         centre = grid_locate_cell_candidates.cell_centroids[0]
         candidates = grid_locate_cell_candidates.find_cells_in_radius(*centre, 1e4)
         far = (centre[0], centre[1], centre[2] - 1e6)
@@ -245,7 +253,7 @@ class TestLocateCellCandidates:
             is None
         )
 
-    def test_a_cell_without_faces_is_never_returned(self):
+    def test_a_cell_without_faces_is_never_returned(self) -> None:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             grid_locate_cell_candidates = load_grdecl(
@@ -264,8 +272,8 @@ class TestLocateCellCandidates:
         )
 
     def test_candidate_order_decides_between_two_containing_cells(
-        self, grid_locate_cell_candidates
-    ):
+        self, grid_locate_cell_candidates: Grid
+    ) -> None:
         # A point on a shared face lies in both neighbours; the first listed one wins either way.
         interior = np.flatnonzero((grid_locate_cell_candidates.face_cell_indices >= 0).all(axis=1))
         face = int(interior[len(interior) // 2])
@@ -283,8 +291,8 @@ class TestLocateCellCandidates:
                 assert found == order[0]
 
     def test_locate_cell_finds_a_cell_that_really_contains_the_point(
-        self, grid_locate_cell_candidates
-    ):
+        self, grid_locate_cell_candidates: Grid
+    ) -> None:
         for point, _ in points_near_cell_faces(grid_locate_cell_candidates, 80, seed=3):
             found = perforations.locate_cell(
                 grid_locate_cell_candidates,
@@ -301,7 +309,9 @@ class TestWellIndexConventions:
     """Well index conventions."""
 
     class TestOneConvention:
-        def test_the_two_branches_agree_when_given_the_same_radius_and_no_regime_constant(self):
+        def test_the_two_branches_agree_when_given_the_same_radius_and_no_regime_constant(
+            self,
+        ) -> None:
             peaceman = compute_peaceman_well_index(
                 permeability=PERMEABILITY,
                 interval_thickness=LENGTH,
@@ -321,7 +331,7 @@ class TestWellIndexConventions:
             )
             assert equivalent == pytest.approx(peaceman)
 
-        def test_the_radial_flow_constant_turns_either_index_into_the_textbook_rate(self):
+        def test_the_radial_flow_constant_turns_either_index_into_the_textbook_rate(self) -> None:
             textbook = (
                 2
                 * np.pi
@@ -350,7 +360,7 @@ class TestWellIndexConventions:
             assert c.RADIAL_FLOW_CONSTANT_FIELD * equivalent == pytest.approx(textbook, rel=1e-3)
             assert c.RADIAL_FLOW_CONSTANT_FIELD * peaceman == pytest.approx(textbook, rel=1e-3)
 
-        def test_the_index_is_the_conductivity_over_the_resistance_plus_skin(self):
+        def test_the_index_is_the_conductivity_over_the_resistance_plus_skin(self) -> None:
             equivalent = compute_equivalent_radius_well_index(
                 permeability=PERMEABILITY,
                 cell_volume=1.0,
@@ -364,15 +374,15 @@ class TestWellIndexConventions:
             )
 
     class TestRegimeConstant:
-        def test_the_constant_is_registered_as_pseudo_steady_state(self):
+        def test_the_constant_is_registered_as_pseudo_steady_state(self) -> None:
             assert c.WELL_INDEX_REGIME_CONSTANT == -0.75
 
-        def test_none_uses_the_constant_and_matches_an_explicit_value(self):
+        def test_none_uses_the_constant_and_matches_an_explicit_value(self) -> None:
             default, _ = terms()
             explicit, _ = terms(regime_constant=-0.75)
             assert default == explicit
 
-        def test_a_given_value_changes_the_index_by_the_formula(self):
+        def test_a_given_value_changes_the_index_by_the_formula(self) -> None:
             zero, conductivity = terms(regime_constant=0.0)
             assert zero == pytest.approx(
                 conductivity / (np.log(EQUIVALENT_RADIUS / RADIUS) + SKIN)
@@ -380,17 +390,17 @@ class TestWellIndexConventions:
             transient, _ = terms(regime_constant=0.5)
             assert transient < zero < terms()[0]
 
-        def test_the_default_follows_the_runtime_constants(self):
+        def test_the_default_follows_the_runtime_constants(self) -> None:
             with ConstantsContext(Constants({"WELL_INDEX_REGIME_CONSTANT": 0.0})):
                 overridden, _ = terms()
             assert overridden == pytest.approx(terms(regime_constant=0.0)[0])
 
-        def test_the_run_spec_defaults_to_the_constant_and_a_deck_loads_zero(self):
+        def test_the_run_spec_defaults_to_the_constant_and_a_deck_loads_zero(self) -> None:
             assert RunSpec().physics_options.well_index_regime_constant is None
             spec = load_run_spec(DeckFile(DECK + "TSTEP\n 5 /\n"))
             assert spec.physics_options.well_index_regime_constant == 0.0
 
-        def test_a_user_can_set_it_on_the_run_spec_options(self):
+        def test_a_user_can_set_it_on_the_run_spec_options(self) -> None:
             spec = RunSpec(
                 unit_system=UnitSystem.FIELD,
                 physics_options=PhysicsOptions(well_index_regime_constant=0.5),
@@ -398,7 +408,7 @@ class TestWellIndexConventions:
             assert spec.physics_options.well_index_regime_constant == 0.5
 
     class TestNetToGross:
-        def test_the_equivalent_radius_function_scales_a_worked_out_thickness_only(self):
+        def test_the_equivalent_radius_function_scales_a_worked_out_thickness_only(self) -> None:
             base = dict(
                 permeability=PERMEABILITY,
                 cell_volume=1.0,
@@ -417,12 +427,14 @@ class TestWellIndexConventions:
             ) == pytest.approx(given)
 
         @pytest.fixture
-        def non_cartesian(self, monkeypatch):
+        def non_cartesian(self, monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.setattr(
                 "bores.wells.indices.wells.is_locally_cartesian", lambda grid, cell_index: False
             )
 
-        def test_both_branches_apply_it_to_the_index_and_the_conductivity(self, monkeypatch):
+        def test_both_branches_apply_it_to_the_index_and_the_conductivity(
+            self, monkeypatch: pytest.MonkeyPatch
+        ) -> None:
             cartesian_full, cartesian_conductivity = terms()
             cartesian_half, half_conductivity = terms(net_to_gross=0.5)
             assert cartesian_half == pytest.approx(0.5 * cartesian_full)
@@ -440,7 +452,7 @@ class TestWellIndexConventions:
                 scaled_conductivity / (np.log(EQUIVALENT_RADIUS / RADIUS) + SKIN)
             )
 
-        def test_a_given_kh_is_not_scaled_by_it(self, non_cartesian):
+        def test_a_given_kh_is_not_scaled_by_it(self, non_cartesian: None) -> None:
             perforation = Perforation(
                 top_depth=8000.0,
                 bottom_depth=8020.0,
@@ -449,7 +461,7 @@ class TestWellIndexConventions:
                 permeability_thickness=1500.0,
             )
 
-            def with_ntg(net_to_gross: float):
+            def with_ntg(net_to_gross: float) -> tuple[float, float]:
                 return resolve_connection_terms(
                     perforation=perforation,
                     grid=Grid.from_deck(DeckFile(DECK)),
@@ -464,7 +476,7 @@ class TestWellIndexConventions:
 
             assert with_ntg(0.5) == with_ntg(1.0)
 
-        def test_the_compiled_path_applies_a_scalar_or_a_per_cell_net_to_gross(self):
+        def test_the_compiled_path_applies_a_scalar_or_a_per_cell_net_to_gross(self) -> None:
             from bores.types import Orientation
             from bores.wells.compile import compile_perforations
             from bores.wells.factories import make_producer, make_wells
@@ -482,7 +494,7 @@ class TestWellIndexConventions:
                 Orientation.Z: np.full(grid.n_cells, 10.0),
             }
 
-            def first_index(**kwargs) -> float:
+            def first_index(**kwargs: FloatArray | float) -> float:
                 compiled = compile_perforations(
                     names=["P"],
                     wells=make_wells(well),

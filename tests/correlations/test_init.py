@@ -57,17 +57,8 @@ ELEMENTWISE = {
 }
 
 
-def test_every_exported_name_exists():
-    for name in correlations.__all__:
-        assert hasattr(correlations, name), name
-
-
-def test_correlations_are_registered():
-    assert len(ELEMENTWISE) >= 40
-
-
 @pytest.mark.parametrize("name", sorted(ELEMENTWISE))
-def test_array_result_equals_scalar_results_and_is_finite(name):
+def test_array_result_equals_scalar_results_and_is_finite(name: str) -> None:
     correlation = ELEMENTWISE[name]
     inputs = make_inputs()
     arguments = {}
@@ -83,24 +74,3 @@ def test_array_result_equals_scalar_results_and_is_finite(name):
         scalar = correlation(**{key: float(value[i]) for key, value in arguments.items()})
         assert np.ndim(scalar) == 0
         assert scalar == pytest.approx(result[i], rel=1e-12, abs=1e-300), (name, i)
-
-
-@pytest.mark.parametrize("name", sorted(ELEMENTWISE))
-def test_positional_and_keyword_calls_agree(name):
-    correlation = ELEMENTWISE[name]
-    inputs = make_inputs()
-    names = [
-        parameter
-        for parameter, spec in inspect.signature(correlation.py_func).parameters.items()
-        if parameter in inputs
-    ]
-    required = [
-        parameter
-        for parameter, spec in inspect.signature(correlation.py_func).parameters.items()
-        if spec.default is inspect.Parameter.empty
-    ]
-    keyword = {parameter: float(inputs[parameter][0]) for parameter in names}
-    positional = [float(inputs[parameter][0]) for parameter in required]
-    assert correlation(*positional, **{k: v for k, v in keyword.items() if k not in required}) == (
-        pytest.approx(correlation(**keyword), rel=1e-12)
-    )

@@ -6,9 +6,10 @@ import numpy as np
 import pytest
 
 from bores.wells.base import WellType
+from bores.wells.compile import CompiledWellControls
 
 
-def build_compiled_controls():
+def build_compiled_controls() -> CompiledWellControls:
     from bores.types import FluidPhase
     from bores.wells.compile import compile_well_controls
     from bores.wells.controls import (
@@ -46,7 +47,7 @@ def build_compiled_controls():
 class TestVfpControls:
     """Compiled controls carry VFP table numbers and ALQ."""
 
-    def test_compiled_controls_carry_vfp_table_numbers_and_alq(self):
+    def test_compiled_controls_carry_vfp_table_numbers_and_alq(self) -> None:
         from bores.wells.compile import UNSET_INT
 
         compiled = build_compiled_controls()

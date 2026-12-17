@@ -8,12 +8,14 @@ from tests.wells.hydraulics.sampling import Sampled
 
 
 @pytest.fixture(scope="module")
-def sampled_cache():
+def sampled_cache() -> dict:
     return {}
 
 
 @pytest.fixture
-def sampled(request, sampled_cache):
+def sampled(
+    request: pytest.FixtureRequest, sampled_cache: dict[tuple[str, str], Sampled]
+) -> Sampled:
     name, kind = request.param
     if (name, kind) not in sampled_cache:
         with with_precision(np.float64):

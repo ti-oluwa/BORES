@@ -6,6 +6,7 @@ import warnings
 import numpy as np
 import pytest
 
+from bores.grids.base import Grid
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.grids.io.grdecl import load_grdecl
 from bores.grids.traversal import (
@@ -15,18 +16,20 @@ from bores.grids.traversal import (
     get_segment_face_intersection,
     walk_segment_cells,
 )
-from bores.types import UnitSystem
+from bores.types import FloatArray, UnitSystem
 from bores.wells.indices import perforations
 from tests.factories import DATA_DIR
 
 
-def load(name):
+def load(name: str) -> Grid:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return load_grdecl(DATA_DIR / f"{name}.grdecl", unit_system=UnitSystem.FIELD)
 
 
-def reference_point_on_segment(px, py, x1, y1, x2, y2, tolerance):
+def reference_point_on_segment(
+    px: float, py: float, x1: float, y1: float, x2: float, y2: float, tolerance: float
+) -> bool | np.bool_:
     length = math.hypot(x2 - x1, y2 - y1)
     if length < tolerance:
         return math.hypot(px - x1, py - y1) < tolerance
@@ -37,7 +40,9 @@ def reference_point_on_segment(px, py, x1, y1, x2, y2, tolerance):
     return -tolerance <= dot <= (length**2 + tolerance)
 
 
-def reference_point_in_polygon(x, y, polygon, tolerance=1e-9):
+def reference_point_in_polygon(
+    x: float, y: float, polygon: FloatArray, tolerance: float = 1e-9
+) -> bool:
     inside = False
     previous = len(polygon) - 1
     for current in range(len(polygon)):
@@ -51,7 +56,9 @@ def reference_point_in_polygon(x, y, polygon, tolerance=1e-9):
     return inside
 
 
-def reference_walk(grid, first_cell, start, end):
+def reference_walk(
+    grid: Grid, first_cell: int, start: tuple[float, float, float], end: tuple[float, float, float]
+) -> tuple[list[int], list[float], list[float]]:
     """The walk written out in plain Python, one face at a time."""
     direction = tuple(e - s for s, e in zip(start, end, strict=True))
     cells, entries, exits = [], [], []
@@ -80,7 +87,7 @@ def reference_walk(grid, first_cell, start, end):
     return cells, entries, exits
 
 
-def test_point_on_segment_matches_the_plain_formula():
+def test_point_on_segment_matches_the_plain_formula() -> None:
     rng = np.random.default_rng(0)
     for _ in range(500):
         x1, y1, x2, y2 = rng.normal(size=4) * 5.0
@@ -94,7 +101,7 @@ def test_point_on_segment_matches_the_plain_formula():
     assert check_point_on_segment(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1e-9)  # a segment of no length
 
 
-def test_point_in_polygon_matches_the_plain_ray_cast():
+def test_point_in_polygon_matches_the_plain_ray_cast() -> None:
     rng = np.random.default_rng(1)
     polygons = [
         np.array([[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]]),
@@ -112,7 +119,7 @@ def test_point_in_polygon_matches_the_plain_ray_cast():
             )
 
 
-def test_point_in_a_tilted_polygon_uses_the_least_aligned_axes():
+def test_point_in_a_tilted_polygon_uses_the_least_aligned_axes() -> None:
     # A steeply tilted square: dropping the wrong axis would collapse it to a line.
     corners = np.array([[0.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.2, 4.0, 4.0], [0.2, 0.0, 4.0]])
     normal = np.cross(corners[1] - corners[0], corners[3] - corners[0])
@@ -122,7 +129,7 @@ def test_point_in_a_tilted_polygon_uses_the_least_aligned_axes():
     assert not check_point_in_polygon_3d((0.1, 2.0, 5.0), corners, normal)
 
 
-def test_a_segment_through_a_box_visits_the_cells_it_passes_through():
+def test_a_segment_through_a_box_visits_the_cells_it_passes_through() -> None:
     grid = make_cartesian_grid(nx=4, ny=3, nz=2, dx=10.0, dy=10.0, dz=10.0)
     first = int(grid.flat_index(0, 0, 0))
     start = tuple(grid.cell_centroids[first])
@@ -134,7 +141,7 @@ def test_a_segment_through_a_box_visits_the_cells_it_passes_through():
     assert exit_[-1] == pytest.approx(1.0)  # the segment ends inside the last cell
 
 
-def test_a_segment_leaving_the_grid_stops_at_the_boundary():
+def test_a_segment_leaving_the_grid_stops_at_the_boundary() -> None:
     grid = make_cartesian_grid(nx=3, ny=1, nz=1, dx=10.0, dy=10.0, dz=10.0)
     start = tuple(grid.cell_centroids[2])
     cells, _, exit_ = walk_segment_cells(grid, start, (start[0] + 100.0, start[1], start[2]), 2)
@@ -142,7 +149,7 @@ def test_a_segment_leaving_the_grid_stops_at_the_boundary():
     assert exit_[0] == pytest.approx(5.0 / 100.0)
 
 
-def test_a_segment_with_no_length_visits_nothing():
+def test_a_segment_with_no_length_visits_nothing() -> None:
     grid = make_cartesian_grid(nx=2, ny=2, nz=2, dx=1.0, dy=1.0, dz=1.0)
     point = tuple(grid.cell_centroids[0])
     cells, entry, exit_ = walk_segment_cells(grid, point, point, 0)
@@ -150,7 +157,7 @@ def test_a_segment_with_no_length_visits_nothing():
 
 
 @pytest.mark.parametrize("name", ["dome", "snarkgrid", "40X48X13_faults", "Johansen", "cp"])
-def test_the_walk_matches_the_reference_on_warped_grids(name):
+def test_the_walk_matches_the_reference_on_warped_grids(name: str) -> None:
     grid = load(name)
     rng = np.random.default_rng(7)
     with_faces = np.flatnonzero(np.diff(grid.cell_face_offsets) > 0)
@@ -178,7 +185,7 @@ def test_the_walk_matches_the_reference_on_warped_grids(name):
     assert compared > 100
 
 
-def test_a_long_walk_grows_past_the_initial_room_for_cells():
+def test_a_long_walk_grows_past_the_initial_room_for_cells() -> None:
     grid = make_cartesian_grid(nx=200, ny=1, nz=1, dx=1.0, dy=1.0, dz=1.0)
     start = tuple(grid.cell_centroids[0])
     cells, entry, exit_ = walk_segment_cells(
@@ -188,7 +195,7 @@ def test_a_long_walk_grows_past_the_initial_room_for_cells():
     assert np.all(np.diff(entry) > 0) and exit_[-1] == pytest.approx(1.0)
 
 
-def test_the_intersection_helper_reports_a_crossing_or_none():
+def test_the_intersection_helper_reports_a_crossing_or_none() -> None:
     grid = make_cartesian_grid(nx=2, ny=1, nz=1, dx=10.0, dy=10.0, dz=10.0)
     start = tuple(grid.cell_centroids[0])
     faces = [int(face) for face in grid.get_cell_face_indices(0)]

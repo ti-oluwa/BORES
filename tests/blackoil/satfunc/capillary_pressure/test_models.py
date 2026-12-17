@@ -1,5 +1,3 @@
-"""Tests for the capillary pressure models and their tabular conversion."""
-
 import numpy as np
 import pytest
 
@@ -8,8 +6,9 @@ from bores.blackoil.satfunc.capillary_pressure.models import (
     LeverettJCapillaryPressureTable,
     VanGenuchtenCapillaryPressureTable,
 )
+from bores.blackoil.satfunc.capillary_pressure.tables import ThreePhaseCapillaryPressureTable
 from bores.blackoil.satfunc.tables import as_three_phase_capillary_pressure_table
-from bores.types import FluidPhase, Wettability
+from bores.types import FloatArray, FluidPhase, Wettability
 
 ENDPOINTS = {
     "irreducible_water_saturation": 0.2,
@@ -17,9 +16,11 @@ ENDPOINTS = {
     "residual_oil_saturation_gas": 0.15,
     "residual_gas_saturation": 0.05,
 }
+
 SWC = ENDPOINTS["irreducible_water_saturation"]
 
 # Distinct oil-wet parameters and an unbalanced blend, so the mixed-wet curves are not zero
+
 MODEL_OPTIONS = {
     "brooks_corey": (
         BrooksCoreyCapillaryPressureTable,
@@ -41,12 +42,18 @@ MODEL_OPTIONS = {
 }
 
 
-def _model(name: str, wettability: Wettability = Wettability.WATER_WET):
+def _model(
+    name: str, wettability: Wettability = Wettability.WATER_WET
+) -> (
+    BrooksCoreyCapillaryPressureTable
+    | LeverettJCapillaryPressureTable
+    | VanGenuchtenCapillaryPressureTable
+):
     cls, options = MODEL_OPTIONS[name]
     return cls(**ENDPOINTS, **options, wettability=wettability)
 
 
-def _points(count: int = 25, seed: int = 5):
+def _points(count: int = 25, seed: int = 5) -> list[tuple[float, float, float]]:
     rng = np.random.default_rng(seed)
     points = []
     while len(points) < count:
@@ -56,12 +63,28 @@ def _points(count: int = 25, seed: int = 5):
     return points
 
 
-def _pressures(table, sw, so, sg) -> np.ndarray:
+def _pressures(
+    table: BrooksCoreyCapillaryPressureTable
+    | LeverettJCapillaryPressureTable
+    | ThreePhaseCapillaryPressureTable
+    | VanGenuchtenCapillaryPressureTable,
+    sw: float,
+    so: float,
+    sg: float,
+) -> np.ndarray:
     result = table.evaluate(sw, so, sg)
     return np.array([float(result["oil_water"]), float(result["gas_oil"])])
 
 
-def _assert_derivatives_match_finite_differences(table, points, step=1e-6, tolerance=1e-5):
+def _assert_derivatives_match_finite_differences(
+    table: BrooksCoreyCapillaryPressureTable
+    | LeverettJCapillaryPressureTable
+    | ThreePhaseCapillaryPressureTable
+    | VanGenuchtenCapillaryPressureTable,
+    points: list[tuple[float, float, float]],
+    step: float = 1e-6,
+    tolerance: float = 1e-5,
+) -> None:
     """
     The solver uses the derivatives with respect to the independent `Sw` and `Sg`:
     `dpcow_dsw - dpcow_dso`, `-dpcow_dso`, `-dpcgo_dso` and `dpcgo_dsg - dpcgo_dso`.
@@ -89,20 +112,53 @@ def _assert_derivatives_match_finite_differences(table, points, step=1e-6, toler
         )
 
 
+SGR = ENDPOINTS["residual_gas_saturation"]
+
+SORG = ENDPOINTS["residual_oil_saturation_gas"]
+
+MOBILE_GAS_MAX = 1.0 - SWC - SORG  # gas saturation at which the liquid is exhausted
+
+
+def brooks_corey_capillary_arguments() -> dict[str, FloatArray]:
+    from bores.types import Wettability
+
+    sw = np.array([0.2, 0.2 + 1e-9, 0.3, 0.6])
+
+    def full(value: float) -> FloatArray:
+        return np.full_like(sw, value)
+
+    return dict(
+        water_saturation=sw,
+        oil_saturation=1.0 - sw,
+        gas_saturation=np.zeros_like(sw),
+        irreducible_water_saturation=full(0.2),
+        residual_oil_saturation_water=full(0.2),
+        residual_oil_saturation_gas=full(0.1),
+        residual_gas_saturation=full(0.05),
+        wettability=Wettability.WATER_WET,
+        oil_water_entry_pressure_water_wet=2.0,
+        oil_water_entry_pressure_oil_wet=1.0,
+        oil_water_pore_size_distribution_index_water_wet=2.0,
+        oil_water_pore_size_distribution_index_oil_wet=2.0,
+        gas_oil_entry_pressure=1.0,
+        gas_oil_pore_size_distribution_index=2.0,
+    )
+
+
 @pytest.mark.parametrize("wettability", list(Wettability), ids=lambda w: w.name)
 @pytest.mark.parametrize("name", list(MODEL_OPTIONS))
-def test_model_derivatives_match_finite_differences(name, wettability):
+def test_model_derivatives_match_finite_differences(name: str, wettability: Wettability) -> None:
     _assert_derivatives_match_finite_differences(_model(name, wettability), _points())
 
 
-def test_mixed_wet_curve_is_not_trivially_zero():
+def test_mixed_wet_curve_is_not_trivially_zero() -> None:
     for name in MODEL_OPTIONS:
         assert abs(_pressures(_model(name, Wettability.MIXED_WET), 0.4, 0.4, 0.2)[0]) > 1e-6
 
 
 @pytest.mark.parametrize("name", list(MODEL_OPTIONS))
 class TestTabularConversion:
-    def test_matches_the_analytic_model(self, name):
+    def test_matches_the_analytic_model(self, name: str) -> None:
         model = _model(name)
         table = as_three_phase_capillary_pressure_table(
             model, n_points=400, n_endpoint_extra=0, dtype=np.float64
@@ -112,7 +168,7 @@ class TestTabularConversion:
                 _pressures(table, *point), _pressures(model, *point), rtol=1e-2
             )
 
-    def test_pcow_depends_on_sw_only_and_pcgo_on_sg_only(self, name):
+    def test_pcow_depends_on_sw_only_and_pcgo_on_sg_only(self, name: str) -> None:
         table = as_three_phase_capillary_pressure_table(
             _model(name), n_points=300, n_endpoint_extra=0, dtype=np.float64
         )
@@ -123,7 +179,7 @@ class TestTabularConversion:
             _pressures(table, 0.4, 0.4, 0.2)[1]
         )
 
-    def test_orientation_does_not_change_the_pressures(self, name):
+    def test_orientation_does_not_change_the_pressures(self, name: str) -> None:
         """A table is queried at its own system's saturations whatever its reference axis."""
         model = _model(name)
         default = as_three_phase_capillary_pressure_table(
@@ -145,7 +201,7 @@ class TestTabularConversion:
             )
 
     @pytest.mark.parametrize("oriented", [False, True], ids=["default", "reoriented"])
-    def test_tabular_derivatives_match_finite_differences(self, name, oriented):
+    def test_tabular_derivatives_match_finite_differences(self, name: str, oriented: bool) -> None:
         options = (
             {"oil_water_reference_phase": "non_wetting", "gas_oil_reference_phase": "wetting"}
             if oriented
@@ -158,7 +214,7 @@ class TestTabularConversion:
 
 
 @pytest.mark.parametrize("oil_water_reference_phase", ["wetting", "non_wetting"])
-def test_connate_water_is_recovered_from_either_axis(oil_water_reference_phase):
+def test_connate_water_is_recovered_from_either_axis(oil_water_reference_phase: str) -> None:
     table = as_three_phase_capillary_pressure_table(
         _model("brooks_corey"),
         n_points=300,
@@ -172,33 +228,30 @@ def test_connate_water_is_recovered_from_either_axis(oil_water_reference_phase):
 # --------------------------------------------------------------------------------------
 # Gas-oil capillary pressure and clipped regions
 # --------------------------------------------------------------------------------------
-SGR = ENDPOINTS["residual_gas_saturation"]
-SORG = ENDPOINTS["residual_oil_saturation_gas"]
-MOBILE_GAS_MAX = 1.0 - SWC - SORG  # gas saturation at which the liquid is exhausted
 
 
 @pytest.mark.parametrize("name", list(MODEL_OPTIONS))
 class TestGasOilCapillaryPressure:
-    def test_rises_with_gas_saturation(self, name):
+    def test_rises_with_gas_saturation(self, name: str) -> None:
         """Pcgo = Pg - Po grows as gas displaces oil (it is driven by the liquid saturation)."""
         model = _model(name)
         gas_saturations = np.linspace(SGR + 0.01, MOBILE_GAS_MAX - 0.02, 25)
         pcgo = np.array([_pressures(model, SWC, 1.0 - SWC - sg, sg)[1] for sg in gas_saturations])
         assert np.all(np.diff(pcgo) > 0.0)
 
-    def test_is_largest_where_the_oil_is_nearly_exhausted(self, name):
+    def test_is_largest_where_the_oil_is_nearly_exhausted(self, name: str) -> None:
         model = _model(name)
         low = _pressures(model, SWC, 1.0 - SWC - 0.1, 0.1)[1]
         high = _pressures(model, SWC, 1.0 - SWC - 0.6, 0.6)[1]
         assert high > 3.0 * low > 0.0
 
-    def test_does_not_depend_on_water_saturation(self, name):
+    def test_does_not_depend_on_water_saturation(self, name: str) -> None:
         model = _model(name)
         assert _pressures(model, 0.3, 0.5, 0.2)[1] == pytest.approx(
             _pressures(model, 0.45, 0.35, 0.2)[1]
         )
 
-    def test_brooks_corey_is_zero_without_mobile_gas(self, name):
+    def test_brooks_corey_is_zero_without_mobile_gas(self, name: str) -> None:
         if name != "brooks_corey":
             pytest.skip("Only the Brooks-Corey model sets Pc to zero at full liquid saturation")
         assert _pressures(_model(name), 0.4, 0.57, 0.03)[1] == pytest.approx(0.0, abs=1e-12)
@@ -214,7 +267,9 @@ class TestGasOilCapillaryPressure:
         ("water above the mobile range", (0.76, 0.2, 0.04)),
     ],
 )
-def test_derivative_vanishes_where_the_value_is_clipped(name, label, point):
+def test_derivative_vanishes_where_the_value_is_clipped(
+    name: str, label: str, point: tuple[float, float, float]
+) -> None:
     """
     Where the saturation is clipped the curve is flat, so its slope is exactly zero. A slope
     taken at the clipping value would be enormous (e.g. -5e9 for Brooks-Corey at connate water).
@@ -241,7 +296,7 @@ def test_derivative_vanishes_where_the_value_is_clipped(name, label, point):
     np.testing.assert_allclose(analytical_sg, numerical_sg, atol=1e-6, err_msg=label)
 
 
-def test_derivative_at_exactly_connate_water_is_finite_and_flat():
+def test_derivative_at_exactly_connate_water_is_finite_and_flat() -> None:
     """A cell at connate water (the usual initial state) must not feed a huge slope to the Jacobian."""
     for name in MODEL_OPTIONS:
         derivatives = _model(name).derivatives(SWC, 0.5, 0.3)

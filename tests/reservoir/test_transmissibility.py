@@ -9,7 +9,7 @@ from bores.grids.factories.cartesian import make_cartesian_grid
 class TestBoundaryTransmissibility:
     """Boundary transmissibility uses the adjacent cell's permeability."""
 
-    def test_boundary_transmissibility_uses_the_adjacent_cell_permeability(self):
+    def test_boundary_transmissibility_uses_the_adjacent_cell_permeability(self) -> None:
         import bores.reservoir.rock as rock_module
         from bores.reservoir.transmissibility import compute_connection_transmissibilities
 

@@ -1,6 +1,8 @@
 """Tests for `bores.deck.keywords.props`: saturation and PVT tables."""
 
 import warnings
+from collections.abc import Callable
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -17,13 +19,13 @@ from bores.deck.core import DeckParseError, find_terminator, strip_comments, str
 HEAD = "FIELD\nSPECGRID\n 2 2 1 1 F /\n"
 
 
-def table(body: str):
+def table(body: str) -> list[dict[str, float]] | None:
     tables = DeckFile(HEAD + body).get("SWOF")
     assert tables is not None and len(tables) == 1
     return tables[0]
 
 
-def column(rows, name):
+def column(rows: list[dict[str, float]], name: str) -> list[float]:
     return [row[name] for row in rows]
 
 
@@ -34,11 +36,13 @@ TABLES = [
 ]
 
 
-def row_text(row) -> str:
+def row_text(row: tuple[float, float, float, float] | tuple[float, float, float]) -> str:
     return " ".join(str(value) for value in row)
 
 
-def packed(table) -> str:
+def packed(
+    table: list[tuple[float, float, float, float]] | list[tuple[float, float, float]],
+) -> str:
     return "\n".join(row_text(row) for row in table)
 
 
@@ -104,15 +108,17 @@ PERMZ_PER_LAYER = [
 ]  # fmt: skip
 
 
-def norne_grid_deck(body: str, **kwargs) -> DeckFile:
+def norne_grid_deck(body: str, **kwargs: bool) -> DeckFile:
     return DeckFile(f"METRIC\nSPECGRID\n {NX} {NY} {NZ} 1 F /\n{body}", **kwargs)
 
 
-def small(body: str, grid: str = "3 1 1", **kwargs) -> DeckFile:
+def small(body: str, grid: str = "3 1 1", **kwargs: bool) -> DeckFile:
     return DeckFile(f"METRIC\nSPECGRID\n {grid} 1 F /\n{body}", **kwargs)
 
 
-def captured(function):
+def captured(
+    function: Callable[..., object],
+) -> tuple[DeckFile, list[str]] | tuple[DeckFile, list]:
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         result = function()
@@ -129,7 +135,7 @@ def rows_per_region(deck: DeckFile, keyword: str) -> list[int]:
 class TestTableDefaults:
     """A defaulted (`1*`) entry in a saturation table is interpolated from the entries around it."""
 
-    def test_a_defaulted_entry_is_interpolated_against_the_first_column(self):
+    def test_a_defaulted_entry_is_interpolated_against_the_first_column(self) -> None:
         rows = table(
             "SWOF\n 0.2 0.0 1.0 0.0\n 0.3 1* 0.7 1*\n 0.6 0.3 0.2 0.3\n 1.0 1.0 0.0 0.9 /\n"
         )
@@ -138,30 +144,30 @@ class TestTableDefaults:
         assert column(rows, "pcow") == pytest.approx([0.0, 0.075, 0.3, 0.9])
         assert column(rows, "krow") == pytest.approx([1.0, 0.7, 0.2, 0.0])
 
-    def test_several_consecutive_defaults_lie_on_one_line(self):
+    def test_several_consecutive_defaults_lie_on_one_line(self) -> None:
         rows = table(
             "SWOF\n 0.2 0.0 1.0 0\n 0.4 1* 0.6 0\n 0.6 1* 0.3 0\n 0.8 0.8 0.1 0\n 1.0 1.0 0.0 0 /\n"
         )
         assert column(rows, "krw") == pytest.approx([0.0, 0.8 / 3, 1.6 / 3, 0.8, 1.0])
 
-    def test_repeated_defaults_written_with_a_count_are_filled_too(self):
+    def test_repeated_defaults_written_with_a_count_are_filled_too(self) -> None:
         rows = table("SWOF\n 0.2 0.0 1.0 0\n 0.4 2* 0\n 0.6 0.6 0.5 0\n 1.0 1.0 0.0 0 /\n")
         assert column(rows, "krw") == pytest.approx([0.0, 0.3, 0.6, 1.0])
         assert column(rows, "krow") == pytest.approx([1.0, 0.75, 0.5, 0.0])
 
-    def test_a_default_with_no_entry_on_one_side_is_reported(self):
+    def test_a_default_with_no_entry_on_one_side_is_reported(self) -> None:
         with pytest.raises(DeckParseError, match="default designator"):
             table("SWOF\n 0.2 1* 1.0 0\n 0.6 0.3 0.2 0\n 1.0 1.0 0.0 0 /\n")
 
-    def test_a_default_in_the_first_column_is_reported(self):
+    def test_a_default_in_the_first_column_is_reported(self) -> None:
         with pytest.raises(DeckParseError, match="default designator"):
             table("SWOF\n 0.2 0.0 1.0 0\n 1* 0.3 0.2 0\n 1.0 1.0 0.0 0 /\n")
 
-    def test_a_table_without_defaults_is_unchanged(self):
+    def test_a_table_without_defaults_is_unchanged(self) -> None:
         rows = table("SWOF\n 0.2 0.0 1.0 0\n 1.0 1.0 0.0 0 /\n")
         assert column(rows, "krw") == pytest.approx([0.0, 1.0])
 
-    def test_a_single_row_table_still_rejects_a_default(self):
+    def test_a_single_row_table_still_rejects_a_default(self) -> None:
         with pytest.raises(DeckParseError, match="default designator"):
             DeckFile(HEAD + "PVTW\n 3600 1.0 3e-6 1* 0 /\n").get("PVTW")
 
@@ -177,7 +183,7 @@ class TestRegionTables:
             "extra slash closing the keyword",
         ],
     )
-    def test_each_region_gets_its_own_table(self, layout):
+    def test_each_region_gets_its_own_table(self, layout: str) -> None:
         if layout == "closing slash on the last row":
             body = "\n".join(packed(table) + " /" for table in TABLES)
         elif layout == "closing slash on its own line":
@@ -189,20 +195,20 @@ class TestRegionTables:
         for table, expected in zip(deck_file.get("SWOF"), TABLES, strict=True):
             assert [row["krow"] for row in table] == [row[2] for row in expected]
 
-    def test_missing_tabdims_means_one_table(self):
+    def test_missing_tabdims_means_one_table(self) -> None:
         deck_file = make(None, "PROPS\nSWOF\n" + packed(TABLES[0]) + " /")
         assert first_columns(deck_file, "SWOF") == [EXPECTED[0]]
 
-    def test_defaulted_table_count_means_one_table(self):
+    def test_defaulted_table_count_means_one_table(self) -> None:
         deck_file = make("1*", "PROPS\nSWOF\n" + packed(TABLES[0]) + " /")
         assert first_columns(deck_file, "SWOF") == [EXPECTED[0]]
 
-    def test_keyword_repeated_once_per_region_gives_one_table_each(self):
+    def test_keyword_repeated_once_per_region_gives_one_table_each(self) -> None:
         body = "\n".join("SWOF\n" + packed(table) + " /" for table in TABLES)
         deck_file = make("3 1", "PROPS\n" + body)
         assert first_columns(deck_file, "SWOF") == EXPECTED
 
-    def test_gas_oil_and_pvt_tables_are_split_per_region(self):
+    def test_gas_oil_and_pvt_tables_are_split_per_region(self) -> None:
         sgof = [[(0.0, 0.0, 1.0, 0.0), (0.5, 0.4, 0.2, 0.2), (0.9, 1.0, 0.0, 0.5)]] * 2
         pvdo = [[(100.0, 1.2, 1.0), (4000.0, 1.1, 1.2)], [(110.0, 1.3, 1.0), (4100.0, 1.15, 1.2)]]
         body = (
@@ -222,7 +228,9 @@ class TestRegionTables:
 class TestRecordNotesAndRegionTables:
     """Record notes and per-region tables."""
 
-    def test_norne_vertical_permeability_multipliers_all_apply_whatever_follows_each_slash(self):
+    def test_norne_vertical_permeability_multipliers_all_apply_whatever_follows_each_slash(
+        self,
+    ) -> None:
         deck = norne_grid_deck(f"PERMX\n {NX * NY * NZ}*100 /\n{NORNE_PERMZ_BLOCK}", strict=True)
         permz = deck.get("PERMZ").reshape(NZ, NY, NX)
         # One multiplier per layer, uniform across the layer.
@@ -230,7 +238,7 @@ class TestRecordNotesAndRegionTables:
         assert np.allclose(permz[:, 0, 0] / 100.0, PERMZ_PER_LAYER)
         assert np.allclose(deck.get("PERMY"), 100.0)
 
-    def test_norne_notes_cause_no_warnings_and_no_phantom_operators(self):
+    def test_norne_notes_cause_no_warnings_and_no_phantom_operators(self) -> None:
         _, messages = captured(
             lambda: norne_grid_deck(f"PERMX\n {NX * NY * NZ}*100 /\n{NORNE_PERMZ_BLOCK}")
         )
@@ -239,7 +247,7 @@ class TestRecordNotesAndRegionTables:
         # `Garn`, `Ile`, `Tofte`, ... were once read as the targets of operators of their own.
         assert deck.get("GARN") is None and deck.get("TOFTE") is None
 
-    def test_norne_multz_barriers_apply_to_the_layers_they_name(self):
+    def test_norne_multz_barriers_apply_to_the_layers_they_name(self) -> None:
         deck = norne_grid_deck(NORNE_MULTZ_BLOCK, strict=True)
         multz = deck.get("MULTZ").reshape(NZ, NY, NX)[:, 0, 0]
         expected = np.ones(NZ)
@@ -248,16 +256,16 @@ class TestRecordNotesAndRegionTables:
 
     # --- notes after the closing slash -------------------------------------------------------------
 
-    def test_text_after_a_records_closing_slash_is_dropped(self):
+    def test_text_after_a_records_closing_slash_is_dropped(self) -> None:
         body = "\n 'PERMZ' 0.2 1 1 /  Garn 3\n 'PERMZ' 0.04 2 2 /\tGarn 2 (x)\n/\n"
         assert strip_record_notes(body) == "\n 'PERMZ' 0.2 1 1 /\n 'PERMZ' 0.04 2 2 /\n/\n"
 
-    def test_a_second_slash_is_not_a_note_and_a_quoted_slash_is_not_a_record_end(self):
+    def test_a_second_slash_is_not_a_note_and_a_quoted_slash_is_not_a_record_end(self) -> None:
         assert strip_record_notes("\n 'A' 1 / /  \n") == "\n 'A' 1 / /  \n"
         assert strip_record_notes("\n 'a / b' 2 / note\n") == "\n 'a / b' 2 /\n"
         assert strip_record_notes("\n 1 2 3\n") == "\n 1 2 3\n"
 
-    def test_a_note_never_makes_a_single_record_keyword_a_multi_record_one(self):
+    def test_a_note_never_makes_a_single_record_keyword_a_multi_record_one(self) -> None:
         deck = Deck(
             strip_comments("PORO\n 1 2 3 / porosity, from the core data\nPERMX\n 4 5 6 /\n")
         )
@@ -265,7 +273,7 @@ class TestRecordNotesAndRegionTables:
         assert poro is not None and "/" not in poro.body
         assert poro.body.split() == ["1", "2", "3"]
 
-    def test_notes_are_dropped_in_every_kind_of_keyword(self):
+    def test_notes_are_dropped_in_every_kind_of_keyword(self) -> None:
         deck = small(
             "PORO\n 0.1 0.2 0.3 / the porosity\n"
             "EQUALS\n 'PERMX' 5 / first layer\n 'PERMY' 6 / second layer\n/\n"
@@ -277,11 +285,11 @@ class TestRecordNotesAndRegionTables:
         assert deck.get("PERMY").tolist() == pytest.approx([6.0] * 3)
         assert deck.report_times == [0.0, 10.0]
 
-    def test_a_note_with_an_apostrophe_is_not_an_unterminated_quote(self):
+    def test_a_note_with_an_apostrophe_is_not_an_unterminated_quote(self) -> None:
         _, messages = captured(lambda: small("PORO\n 0.1 0.2 0.3 / don't round it\n", strict=True))
         assert messages == []
 
-    def test_a_slash_in_a_note_that_is_not_a_record_is_dropped_without_comment(self):
+    def test_a_slash_in_a_note_that_is_not_a_record_is_dropped_without_comment(self) -> None:
         deck, messages = captured(
             lambda: small("EQUALS\n 'PERMX' 5 / kv/kh factor\n 'PERMY' 6 /\n/\n", strict=True)
         )
@@ -289,7 +297,7 @@ class TestRecordNotesAndRegionTables:
         assert deck.get("PERMX").tolist() == pytest.approx([5.0] * 3)
         assert deck.get("PERMY").tolist() == pytest.approx([6.0] * 3)
 
-    def test_a_second_record_on_the_same_line_is_ignored_with_a_warning(self):
+    def test_a_second_record_on_the_same_line_is_ignored_with_a_warning(self) -> None:
         body = "EQUALS\n 'PERMX' 5 / 'PERMY' 6 /\n/\n"
         deck, messages = captured(lambda: small(body))
         assert any("looks like another record" in m and "PERMY" in m for m in messages)
@@ -298,15 +306,15 @@ class TestRecordNotesAndRegionTables:
         with pytest.raises(DeckParseError, match="looks like another record"):
             small(body, strict=True)
 
-    def test_a_second_record_after_a_single_record_is_also_reported(self):
+    def test_a_second_record_after_a_single_record_is_also_reported(self) -> None:
         _, messages = captured(lambda: small("PORO\n 0.1 0.2 0.3 / 0.4 0.5 0.6 /\n"))
         assert any("looks like another record" in m for m in messages)
 
-    def test_free_text_keeps_a_slash_in_its_text(self):
+    def test_free_text_keeps_a_slash_in_its_text(self) -> None:
         deck = small("TITLE\nbase case / sensitivity 2\n")
         assert deck.get("TITLE") == "base case / sensitivity 2"
 
-    def test_include_ignores_a_note_after_its_closing_slash(self, tmp_path):
+    def test_include_ignores_a_note_after_its_closing_slash(self, tmp_path: Path) -> None:
         (tmp_path / "poro.inc").write_text("PORO\n 0.1 0.2 0.3 /")  # no trailing newline
         main = tmp_path / "main.DATA"
         main.write_text(
@@ -316,12 +324,12 @@ class TestRecordNotesAndRegionTables:
         assert deck.get("PORO").tolist() == pytest.approx([0.1, 0.2, 0.3])
         assert deck.get("PERMX").tolist() == pytest.approx([4.0, 5.0, 6.0])
 
-    def test_terminator_search_is_unchanged_by_notes(self):
+    def test_terminator_search_is_unchanged_by_notes(self) -> None:
         assert find_terminator("'a/b' 1 / note") == 8
 
     # --- one table per region ----------------------------------------------------------------------
 
-    def test_one_row_per_region_keywords_give_one_entry_per_region(self):
+    def test_one_row_per_region_keywords_give_one_entry_per_region(self) -> None:
         deck = DeckFile(
             "FIELD\nDENSITY\n 50 62 0.06 /\n 45 63 0.07 /\n"
             "PVTW\n 4000 1.0 3e-6 0.5 0 /\n 3000 1.1 3e-6 0.6 0 /\n"
@@ -332,7 +340,7 @@ class TestRecordNotesAndRegionTables:
         assert [table[0]["oil"] for table in deck.get("DENSITY")] == [50.0, 45.0]
         assert [table[0]["reference_pressure"] for table in deck.get("PVTW")] == [4000.0, 3000.0]
 
-    def test_one_table_per_region_keywords_give_one_entry_per_region(self):
+    def test_one_table_per_region_keywords_give_one_entry_per_region(self) -> None:
         deck = DeckFile(
             "FIELD\nSWOF\n 0.2 0 1 0\n 0.6 0.3 0.3 0\n 1.0 1 0 0 /\n 0.1 0 1 0\n 0.9 1 0 0 /\n"
             "PVDO\n 100 1.2 0.8\n 200 1.1 0.9 /\n 100 1.3 0.7\n 200 1.2 0.8\n 300 1.1 0.9 /\n"
@@ -343,7 +351,7 @@ class TestRecordNotesAndRegionTables:
         assert rows_per_region(deck, "RSVD") == [2, 2]
         assert deck.get("SWOF")[1][0]["sw"] == pytest.approx(0.1)
 
-    def test_a_single_region_is_a_single_entry_however_it_is_written(self):
+    def test_a_single_region_is_a_single_entry_however_it_is_written(self) -> None:
         packed = DeckFile("FIELD\nSWOF\n 0.2 0 1 0\n 0.6 0.3 0.3 0\n 1.0 1 0 0 /\n").get("SWOF")
         compact = DeckFile("FIELD\nSWOF\n 0.2 0 1 0 /\n 0.6 0.3 0.3 0 /\n 1.0 1 0 0 /\n/\n").get(
             "SWOF"
@@ -351,26 +359,26 @@ class TestRecordNotesAndRegionTables:
         assert len(packed) == len(compact) == 1
         assert packed == compact
 
-    def test_compact_style_needs_the_closing_lone_slash(self):
+    def test_compact_style_needs_the_closing_lone_slash(self) -> None:
         # Without it, rows each closed by a `/` are separate regions, as in Eclipse.
         rows = DeckFile("FIELD\nSWOF\n 0.2 0 1 0 /\n 1.0 1 0 0 /\n").get("SWOF")
         assert [len(table) for table in rows] == [1, 1]
 
-    def test_a_segment_with_a_partial_row_is_rejected(self):
+    def test_a_segment_with_a_partial_row_is_rejected(self) -> None:
         with pytest.raises(DeckParseError, match="expected a multiple of 4"):
             DeckFile("FIELD\nSWOF\n 0.2 0 1 0\n 0.6 0.3 /\n").get("SWOF")
 
-    def test_empty_segments_are_not_regions(self):
+    def test_empty_segments_are_not_regions(self) -> None:
         tables = DeckFile("FIELD\nSWOF\n 0.2 0 1 0\n 1.0 1 0 0 /\n /\n").get("SWOF")
         assert [len(table) for table in tables] == [2]
 
-    def test_tracer_tables_are_one_per_region(self):
+    def test_tracer_tables_are_one_per_region(self) -> None:
         deck = small("TVDPFSEA\n 1000 0.0\n 5000 1.5 /\n 1000 2.0\n 5000 3.0 /\n")
         first, second = deck.get("TVDPFSEA")
         assert [row["concentration"] for row in first] == [0.0, 1.5]
         assert [row["concentration"] for row in second] == [2.0, 3.0]
 
-    def test_the_pvt_of_each_region_comes_from_its_own_entries(self):
+    def test_the_pvt_of_each_region_comes_from_its_own_entries(self) -> None:
         deck = DeckFile(
             "FIELD\nSPECGRID\n 2 1 1 1 F /\n"
             "DENSITY\n 50 62 0.06 /\n 45 63 0.07 /\n"
@@ -384,7 +392,7 @@ class TestRecordNotesAndRegionTables:
         )
         assert (first.water_reference_fvf, second.water_reference_fvf) == (1.0, 1.1)
 
-    def test_two_saturation_tables_make_two_saturation_regions(self):
+    def test_two_saturation_tables_make_two_saturation_regions(self) -> None:
         deck = DeckFile(
             "FIELD\nSPECGRID\n 2 1 1 1 F /\n"
             "SWOF\n 0.2 0 1 0\n 0.6 0.3 0.3 0\n 1.0 1 0 0 /\n 0.1 0 1 0\n 0.5 0.2 0.4 0\n 1.0 1 0 0 /\n"

@@ -32,7 +32,9 @@ WELL_COLUMNS = [
 class TestWellStatesAsDataframe:
     """`WellStates.as_dataframe` reports wells and perforations."""
 
-    def test_well_level_has_a_row_for_each_well_with_its_control_and_rates(self, backend):
+    def test_well_level_has_a_row_for_each_well_with_its_control_and_rates(
+        self, backend: str
+    ) -> None:
         columns = as_columns(as_dataframe(make_well_states(), backend=backend))
         assert list(columns) == WELL_COLUMNS
         assert columns["well_name"] == ["PROD1", "INJ1", "PROD2"]
@@ -41,14 +43,14 @@ class TestWellStatesAsDataframe:
         assert columns["control_mode"] == ["oil_rate", "bhp", "bhp"]
         assert columns["injected_phase"] == [None, "water", None]
 
-    def test_targets_the_control_does_not_have_are_missing(self, backend):
+    def test_targets_the_control_does_not_have_are_missing(self, backend: str) -> None:
         columns = as_columns(as_dataframe(make_well_states(), backend=backend))
         assert columns["target_rate"] == [500.0, None, None]
         assert columns["target_bhp"] == [None, 4500.0, 1500.0]
         assert columns["target_thp"] == [None, None, None]
         assert columns["thp"] == [300.0, None, None]
 
-    def test_rates_and_the_active_limit(self, backend):
+    def test_rates_and_the_active_limit(self, backend: str) -> None:
         columns = as_columns(as_dataframe(make_well_states(), backend=backend))
         assert columns["oil_rate"] == [250.0, 0.0, 0.0]
         assert columns["water_rate"] == [11.0, -800.0, 0.0]
@@ -57,11 +59,13 @@ class TestWellStatesAsDataframe:
         assert columns["active_limit"] == ["rate", None, "economic"]
         assert columns["active_limit_quantity"] == ["liquid", None, "water_cut"]
 
-    def test_a_single_wellstates_is_not_mistaken_for_a_sequence_of_names(self, backend):
+    def test_a_single_wellstates_is_not_mistaken_for_a_sequence_of_names(
+        self, backend: str
+    ) -> None:
         frame = as_dataframe(make_well_states(), backend=backend)
         assert frame.shape == (3, len(WELL_COLUMNS))
 
-    def test_several_times_stack_in_order(self, backend):
+    def test_several_times_stack_in_order(self, backend: str) -> None:
         states = [make_well_states(), make_well_states(shift=-50.0)]
         columns = as_columns(as_dataframe(states, backend=backend, times=[0.0, 30.0]))
         assert columns["time"] == [0.0] * 3 + [30.0] * 3
@@ -69,7 +73,7 @@ class TestWellStatesAsDataframe:
         snapshot = as_columns(as_dataframe(states, backend=backend))
         assert snapshot["snapshot"] == [0, 0, 0, 1, 1, 1]
 
-    def test_perforation_level_has_a_row_for_each_open_perforation(self, backend):
+    def test_perforation_level_has_a_row_for_each_open_perforation(self, backend: str) -> None:
         columns = as_columns(
             as_dataframe(make_well_states(), backend=backend, level="perforation")
         )
@@ -88,7 +92,7 @@ class TestWellStatesAsDataframe:
         assert columns["flowing_pressure"] == [2100.0, 2200.0, 4300.0]
         assert columns["water_rate"] == [5.0, 6.0, -800.0]
 
-    def test_perforation_level_stacks_times_and_adds_grid_columns(self, backend):
+    def test_perforation_level_stacks_times_and_adds_grid_columns(self, backend: str) -> None:
         grid = make_grid()
         states = [make_well_states(), make_well_states(shift=-50.0)]
         columns = as_columns(
@@ -109,7 +113,9 @@ class TestWellStatesAsDataframe:
             )
         assert {"x", "y", "z"} <= set(columns)
 
-    def test_wells_can_be_chosen_by_name_or_pattern_and_shut_ones_dropped(self, backend):
+    def test_wells_can_be_chosen_by_name_or_pattern_and_shut_ones_dropped(
+        self, backend: str
+    ) -> None:
         states = make_well_states()
         assert as_columns(as_dataframe(states, backend=backend, wells="PROD*"))["well_name"] == [
             "PROD1",
@@ -127,19 +133,19 @@ class TestWellStatesAsDataframe:
         )
         assert perforations["well_name"] == ["INJ1"]
 
-    def test_units_are_converted_before_reporting(self, backend):
+    def test_units_are_converted_before_reporting(self, backend: str) -> None:
         states = make_well_states()
         columns = as_columns(as_dataframe(states, backend=backend, unit_system=UnitSystem.METRIC))
         expected = states.convert(UnitSystem.METRIC)["PROD1"].bhp
         assert columns["bhp"][0] == pytest.approx(expected)
         assert columns["bhp"][0] < 1000.0
 
-    def test_categorical_text_columns(self, backend):
+    def test_categorical_text_columns(self, backend: str) -> None:
         frame = as_dataframe(make_well_states(), backend=backend, categorical=True)
         assert is_categorical(frame["well_name"])
         assert as_columns(frame)["well_name"] == ["PROD1", "INJ1", "PROD2"]
 
-    def test_empty_input(self, backend):
+    def test_empty_input(self, backend: str) -> None:
         assert as_dataframe([], backend=backend).shape == (0, 1 + len(WELL_COLUMNS))
         assert as_dataframe([], backend=backend, level="perforation").shape[0] == 0
 
@@ -155,18 +161,18 @@ class TestWellStatesAsDataframe:
             ({"backend": "arrow"}, "backend"),
         ],
     )
-    def test_invalid_requests_are_rejected(self, kwargs, message):
+    def test_invalid_requests_are_rejected(self, kwargs: object, message: str) -> None:
         with pytest.raises(ValidationError, match=message):
             as_dataframe([make_well_states(), make_well_states()], **kwargs)
 
-    def test_inconsistent_inputs_are_rejected(self):
+    def test_inconsistent_inputs_are_rejected(self) -> None:
         with pytest.raises(ValidationError, match="WellStates"):
             as_dataframe([make_well_states(), "wells"])
         metric = make_well_states().convert(UnitSystem.METRIC)
         with pytest.raises(ValidationError, match="unit systems"):
             as_dataframe([make_well_states(), metric])
 
-    def test_the_method_gives_the_same_frame_as_the_function(self, backend):
+    def test_the_method_gives_the_same_frame_as_the_function(self, backend: str) -> None:
         states = make_well_states()
         kwargs = {
             "backend": backend,

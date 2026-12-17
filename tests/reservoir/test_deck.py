@@ -1,23 +1,28 @@
 """Tests for `bores.reservoir.deck`."""
 
 import warnings
+from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from bores.blackoil.compile import CompiledBlackOilModel
 from bores.deck import DeckFile
 from bores.deck import keywords as k
 from bores.deck.core import DeckParseError
+from bores.deck.keywords.base import FlagKeyword, RepeatedRecordKeyword, ScheduledRecordKeyword
 from bores.errors import SummaryError
 from bores.reservoir import summary as reservoir_summary
 from bores.reservoir.deck import BLOCK_SUMMARY_VECTORS
+from bores.schedule.base import Schedule
 from bores.simulation.case import SimulationCase, load_summary_schedule
 from bores.types import UnitSystem
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 from tests.factories import SPE1_DECK
 
 
-def summary_deck(tmp_path):
+def summary_deck(tmp_path: Path) -> DeckFile:
     from bores.deck.file import DeckFile
 
     path = tmp_path / "case.DATA"
@@ -28,7 +33,7 @@ def summary_deck(tmp_path):
     return DeckFile.from_path(path) if hasattr(DeckFile, "from_path") else DeckFile(path)
 
 
-def recorded_keys(schedule):
+def recorded_keys(schedule: Schedule) -> set[str]:
     keys = set()
     for item in schedule.items:
         keys |= {quantity.key for quantity in item.action.quantities}
@@ -38,12 +43,14 @@ def recorded_keys(schedule):
 HEADER = "RUNSPEC\nFIELD\nSPECGRID\n 10 10 3 1 F /\n"
 
 
-def parse(body: str, keyword):
+def parse(
+    body: str, keyword: FlagKeyword | RepeatedRecordKeyword | ScheduledRecordKeyword | str
+) -> object:
     return DeckFile(HEADER + body, encoding="utf-8").get(keyword)
 
 
 @pytest.fixture(scope="module")
-def spe1():
+def spe1() -> tuple[DeckFile, CompiledBlackOilModel, SimpleNamespace]:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         deck = DeckFile(SPE1_DECK, encoding="utf-8")
@@ -56,13 +63,10 @@ def spe1():
         )
         workspace = case.build_workspace()
 
-    class Context:
-        extra = {"workspace": workspace}
-
-    return deck, case.model, Context()
+    return deck, case.model, SimpleNamespace(extra={"workspace": workspace})
 
 
-def test_deck_requests_become_vectors(tmp_path):
+def test_deck_requests_become_vectors(tmp_path: Path) -> None:
     from bores.deck.file import DeckFile
     from bores.reservoir.deck import load_summary_quantities as load_reservoir
     from bores.timestep.deck import load_summary_quantities as load_timestep
@@ -78,7 +82,7 @@ def test_deck_requests_become_vectors(tmp_path):
     assert [q.key for q in load_timestep(deck)] == ["TIMESTEP", "NEWTON"]
 
 
-def test_each_module_schedules_only_its_own_vectors(tmp_path):
+def test_each_module_schedules_only_its_own_vectors(tmp_path: Path) -> None:
     from bores.reservoir.deck import load_summary_schedule as load_reservoir
     from bores.simulation.case import load_summary_schedule as load_all
     from bores.timestep.deck import load_summary_schedule as load_timestep
@@ -92,14 +96,14 @@ def test_each_module_schedules_only_its_own_vectors(tmp_path):
     assert len(load_reservoir(deck).items) == 2
 
 
-def test_summary_schedule_skips_report_times_already_passed(tmp_path):
+def test_summary_schedule_skips_report_times_already_passed(tmp_path: Path) -> None:
     from bores.reservoir.deck import load_summary_schedule as load_reservoir
 
     deck = summary_deck(tmp_path)
     assert len(load_reservoir(deck, compiled_at=10.0).items) == 1
 
 
-def test_a_module_with_no_requested_vectors_gives_an_empty_schedule(tmp_path):
+def test_a_module_with_no_requested_vectors_gives_an_empty_schedule(tmp_path: Path) -> None:
     from bores.deck.file import DeckFile
     from bores.reservoir.deck import load_summary_schedule as load_reservoir
 
@@ -113,32 +117,34 @@ class TestBlockSummaryKeywords:
     """Deck support for `INIT`, `DRSDT`, `DRVDT` and the `B*` block summary vectors."""
 
     @pytest.mark.parametrize("mnemonic", sorted(BLOCK_SUMMARY_VECTORS))
-    def test_every_block_mnemonic_parses_cells(self, mnemonic):
+    def test_every_block_mnemonic_parses_cells(self, mnemonic: str) -> None:
         cells = parse(f"{mnemonic}\n1 1 1 /\n10 10 3 /\n/\n", mnemonic)
         assert cells == [{"i": 1, "j": 1, "k": 1}, {"i": 10, "j": 10, "k": 3}]
 
-    def test_block_cells_repeat_across_lines_and_blocks(self):
+    def test_block_cells_repeat_across_lines_and_blocks(self) -> None:
         assert parse("BPR\n1 1 1 /\n2 2 2 /\n/\nBPR\n3 3 3 /\n/\n", k.BPR) == [
             {"i": 1, "j": 1, "k": 1},
             {"i": 2, "j": 2, "k": 2},
             {"i": 3, "j": 3, "k": 3},
         ]
 
-    def test_a_second_cell_on_the_same_line_is_ignored_as_eclipse_does_with_a_warning(self):
+    def test_a_second_cell_on_the_same_line_is_ignored_as_eclipse_does_with_a_warning(
+        self,
+    ) -> None:
         # Whatever follows a record's closing `/` on its line is a note to Eclipse and to OPM, so a
         # second cell written there is not read. Silently dropping it would be worse, so it is said.
         with pytest.warns(UserWarning, match="'2 2 2 /' looks like another record"):
             cells = parse("BPR\n1 1 1 / 2 2 2 /\n/\n", k.BPR)
         assert cells == [{"i": 1, "j": 1, "k": 1}]
 
-    def test_block_cell_missing_an_index_is_rejected(self):
+    def test_block_cell_missing_an_index_is_rejected(self) -> None:
         with pytest.raises(DeckParseError):
             parse("BPR\n1 1 /\n/\n", k.BPR)
 
-    def test_block_keyword_with_no_cells_reads_as_absent(self):
+    def test_block_keyword_with_no_cells_reads_as_absent(self) -> None:
         assert parse("BPR\n/\n", k.BPR) is None
 
-    def test_init_is_a_flag(self):
+    def test_init_is_a_flag(self) -> None:
         assert parse("INIT\nPORO\n300*0.2 /\n", k.INIT) is True
         assert parse("PORO\n300*0.2 /\n", k.INIT) is None
 
@@ -153,17 +159,17 @@ class TestBlockSummaryKeywords:
             ("1e-4 /", (1e-4, "ALL")),
         ],
     )
-    def test_drsdt_variants(self, body, expected):
+    def test_drsdt_variants(self, body: str, expected: tuple[float, str]) -> None:
         (record,) = parse(f"DRSDT\n {body}\n", k.DRSDT)
         assert (record["max_rate"], record["option"]) == expected
 
-    def test_drsdt_rejects_bad_option_and_defaulted_rate(self):
+    def test_drsdt_rejects_bad_option_and_defaulted_rate(self) -> None:
         with pytest.raises(DeckParseError):
             parse("DRSDT\n 0 BAD /\n", k.DRSDT)
         with pytest.raises(DeckParseError):
             parse("DRSDT\n 1* ALL /\n", k.DRSDT)
 
-    def test_drsdt_and_drvdt_are_stamped_with_their_schedule_time(self):
+    def test_drsdt_and_drvdt_are_stamped_with_their_schedule_time(self) -> None:
         records = parse(
             "START\n 1 JAN 2020 /\nDRSDT\n 0 /\nDATES\n 1 FEB 2020 /\n/\nDRSDT\n 0.2 FREE /\nDRVDT\n 0 /\n",
             k.DRSDT,
@@ -174,7 +180,7 @@ class TestBlockSummaryKeywords:
         ]
         assert parse("DRVDT\n 0 /\n", k.DRVDT) == [{"max_rate": 0.0, "schedule_time": 0.0}]
 
-    def test_summary_loader_places_block_vectors_and_dedupes(self):
+    def test_summary_loader_places_block_vectors_and_dedupes(self) -> None:
         deck = DeckFile(
             HEADER
             + "SUMMARY\nBPR\n1 1 1 /\n1 1 1 /\n/\nBPRESSUR\n1 1 1 /\n2 1 1 /\n/\nBGSAT\n10 10 3 /\n/\n"
@@ -188,7 +194,7 @@ class TestBlockSummaryKeywords:
             "BGSAT:10,10,3",
         ]
 
-    def test_summary_loader_rejects_cells_outside_the_grid(self):
+    def test_summary_loader_rejects_cells_outside_the_grid(self) -> None:
         deck = DeckFile(
             "RUNSPEC\nFIELD\nSPECGRID\n 2 2 2 1 F /\nSUMMARY\nBPR\n3 1 1 /\n/\nSCHEDULE\nTSTEP\n 1 /\n",
             encoding="utf-8",
@@ -196,7 +202,9 @@ class TestBlockSummaryKeywords:
         with pytest.raises(DeckParseError, match="outside"):
             load_summary_schedule(deck)
 
-    def test_spe1_deck_keywords(self, spe1):
+    def test_spe1_deck_keywords(
+        self, spe1: tuple[DeckFile, CompiledBlackOilModel, SimpleNamespace]
+    ) -> None:
         deck, _, _ = spe1
         assert deck.get(k.INIT) is True
         assert deck.get(k.RPTSCHED) == [
@@ -211,7 +219,9 @@ class TestBlockSummaryKeywords:
         ]
         assert deck.get(k.DRSDT) == [{"max_rate": 0.0, "option": "ALL", "schedule_time": 0.0}]
 
-    def test_spe1_block_vectors_report_the_initial_state(self, spe1):
+    def test_spe1_block_vectors_report_the_initial_state(
+        self, spe1: tuple[DeckFile, CompiledBlackOilModel, SimpleNamespace]
+    ) -> None:
         deck, model, context = spe1
         quantities = {
             quantity.key: quantity
@@ -242,7 +252,9 @@ class TestBlockSummaryKeywords:
         assert reservoir_summary.BlockWaterRelativePermeability(**cell)(model, context) == 0.0
         assert reservoir_summary.BPRESSUR is reservoir_summary.BPR
 
-    def test_block_vector_outside_the_grid_raises(self, spe1):
+    def test_block_vector_outside_the_grid_raises(
+        self, spe1: tuple[DeckFile, CompiledBlackOilModel, SimpleNamespace]
+    ) -> None:
         _, model, context = spe1
         with pytest.raises(SummaryError, match="outside"):
             reservoir_summary.BlockPressure(i=10, j=0, k=0)(model, context)

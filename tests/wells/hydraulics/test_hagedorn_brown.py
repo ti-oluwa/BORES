@@ -1,5 +1,7 @@
 """Tests for `bores.wells.hydraulics.hagedorn_brown`."""
 
+from collections.abc import Callable, Iterator
+
 import numpy as np
 import pytest
 
@@ -15,19 +17,19 @@ from tests.wells.factories import DeepWell
 
 
 @pytest.fixture(autouse=True)
-def double_precision():
+def double_precision() -> Iterator[None]:
     with with_precision(np.float64):
         yield
 
 
-def factor(secondary_group):
+def factor(secondary_group: float) -> float:
     return compute_secondary_correlation_factor(secondary_group)
 
 
 class TestHagedornBrownFactor:
     """The Hagedorn and Brown correction factor."""
 
-    def test_the_secondary_correlation_factor_has_no_steps(self):
+    def test_the_secondary_correlation_factor_has_no_steps(self) -> None:
         groups = np.linspace(0.001, 0.2, 20001)
         values = np.array([factor(x) for x in groups])
         assert (np.abs(np.diff(values)) / values[:-1]).max() < 1e-3
@@ -40,10 +42,12 @@ class TestHagedornBrownFactor:
             (0.1, lambda x: 2.5714 * x + 1.5962),
         ],
     )
-    def test_the_factor_is_the_published_fit_away_from_the_joins(self, group, published):
+    def test_the_factor_is_the_published_fit_away_from_the_joins(
+        self, group: float, published: Callable[..., object]
+    ) -> None:
         assert factor(group) == pytest.approx(published(group), rel=1e-12)
 
-    def test_a_thp_controlled_gas_dominated_well_reaches_every_reachable_target(self):
+    def test_a_thp_controlled_gas_dominated_well_reaches_every_reachable_target(self) -> None:
         well = DeepWell(
             tubing=hagedorn_brown_wellbore(tubing_inner_diameter=0.25),
             surface_sample=wells.SURFACE,

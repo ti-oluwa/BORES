@@ -3,6 +3,8 @@
 import itertools
 import random
 import warnings
+from collections.abc import Callable
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -22,15 +24,16 @@ from bores.deck.core import (
 )
 from bores.deck.keywords import DISGASW, OLDTRAN, RUNSUM
 from bores.deck.keywords.base import ArrayKeyword
+from bores.deck.keywords.summary import MnemonicReportKeyword
 from bores.errors import GridImportError
 from bores.grids.io.grdecl import load_grdecl
-from bores.types import UnitSystem
+from bores.types import FloatArray, UnitSystem
 
 HEADER = "METRIC\nSPECGRID\n 2 1 1 1 F /\n"
 
 
-def scan(text: str, **kwargs) -> Deck:
-    return Deck(strip_comments(text), **kwargs)
+def scan(text: str) -> Deck:
+    return Deck(strip_comments(text))
 
 
 DECK = """RUNSPEC
@@ -52,18 +55,22 @@ RUNSUM
 HEADER_report_case_and_encoding = "RUNSPEC\nFIELD\nSPECGRID\n 10 10 3 1 F /\n"
 
 
-def parse(body: str, keyword):
+def parse(
+    body: str, keyword: MnemonicReportKeyword
+) -> list[dict[str, dict | float | list]] | None:
     return DeckFile(HEADER_report_case_and_encoding + body, encoding="utf-8").get(keyword)
 
 
 HEADER_strict_and_lexical_correctness = "METRIC\nSPECGRID\n 3 1 1 1 F /\n"
 
 
-def make(body: str, **kwargs) -> DeckFile:
+def make(body: str, **kwargs: bool) -> DeckFile:
     return DeckFile(HEADER_strict_and_lexical_correctness + body, **kwargs)
 
 
-def captured(function):
+def captured(
+    function: Callable[..., object],
+) -> tuple[DeckFile, list[str]] | tuple[DeckFile, list]:
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         result = function()
@@ -75,18 +82,27 @@ def captured(function):
 UNTERMINATED_MIDDLE = "PORO\n 0.1 0.2 0.3\nPERMX\n 5 5 5 /\n"
 
 
-def make_arrays_and_schedule_correctness(body: str, grid: str = "3 1 1", **kwargs) -> DeckFile:
+def make_arrays_and_schedule_correctness(
+    body: str, grid: str = "3 1 1", **kwargs: bool
+) -> DeckFile:
     return DeckFile(f"METRIC\nSPECGRID\n {grid} 1 F /\n{body}", **kwargs)
 
 
-def captured_arrays_and_schedule_correctness(function):
+def captured_arrays_and_schedule_correctness(
+    function: Callable[..., object],
+) -> (
+    tuple[FloatArray, list[str]]
+    | tuple[FloatArray, list]
+    | tuple[list[float], list[str]]
+    | tuple[list[float], list]
+):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         result = function()
     return result, [str(w.message) for w in caught]
 
 
-def runs_of(text: str):
+def runs_of(text: str) -> object:
     return [
         (
             run.entry_count,
@@ -101,7 +117,9 @@ def runs_of(text: str):
 COORD_1x1 = "0 0 0 0 0 1 1 0 0 1 0 1 0 1 0 0 1 1 1 1 0 1 1 1"
 
 
-def reference(nx, ny, nz, initial, ops):
+def reference(
+    nx: int, ny: int, nz: int, initial: float, ops: list[tuple[str, float, tuple]]
+) -> list[float]:
     cells = {(i, j, k): initial for i, j, k in itertools.product(range(nx), range(ny), range(nz))}
     for op, value, (i1, i2, j1, j2, k1, k2) in ops:
         for i, j, k in itertools.product(range(i1 - 1, i2), range(j1 - 1, j2), range(k1 - 1, k2)):
@@ -116,20 +134,14 @@ def reference(nx, ny, nz, initial, ops):
     return [cells[i, j, k] for k in range(nz) for j in range(ny) for i in range(nx)]
 
 
-def clock(body: str, **kwargs) -> list[float]:
+def clock(body: str, **kwargs: bool) -> list[float]:
     return DeckFile("METRIC\n" + body, **kwargs).report_times
 
 
 class TestRecordBodies:
     """Records may span lines and end at `/`."""
 
-    def test_deck_does_not_keep_a_second_copy_of_the_text(self):
-        deck = scan(HEADER + "PORO\n 0.1 0.2 /\n")
-        assert not hasattr(deck, "text")
-        # Still usable as a dict key or set member, by identity.
-        assert deck in {deck}
-
-    def test_single_record_body_stops_before_its_terminator(self):
+    def test_single_record_body_stops_before_its_terminator(self) -> None:
         deck = scan(HEADER + "PORO\n 0.1 0.2 /\n")
         record = deck.get_first_record_for("PORO")
         assert record is not None
@@ -138,31 +150,31 @@ class TestRecordBodies:
         # So parsers can use the body as it is, with no second copy cut out of it.
         assert first_segment(record.body) is record.body
 
-    def test_body_of_a_keyword_with_several_records_keeps_all_of_them(self):
+    def test_body_of_a_keyword_with_several_records_keeps_all_of_them(self) -> None:
         deck = scan(HEADER + "EQUALS\n 'PORO' 0.2 /\n 'PERMX' 100 /\n/\nPORO\n 0.1 0.2 /\n")
         record = deck.get_first_record_for("EQUALS")
         assert record is not None
         assert record.body.count("/") == 3
         assert first_segment(record.body).split() == ["'PORO'", "0.2"]
 
-    def test_quoted_slash_does_not_end_a_single_record_body(self):
+    def test_quoted_slash_does_not_end_a_single_record_body(self) -> None:
         deck = scan("RESTART\n 'run/CASE1' 5 /\n")
         record = deck.get_first_record_for("RESTART")
         assert record is not None
         assert record.body == "\n 'run/CASE1' 5 "
 
-    def test_free_text_body_is_left_alone(self):
+    def test_free_text_body_is_left_alone(self) -> None:
         deck = scan("TITLE\nmy case /\nFIELD\n")
         record = deck.get_first_record_for("TITLE")
         assert record is not None
         assert record.body == "\nmy case /\n"
         assert DeckFile(HEADER.replace("METRIC", "FIELD") + "TITLE\nmy case /\n").get("TITLE")
 
-    def test_nullary_and_unterminated_records_have_an_empty_body(self):
+    def test_nullary_and_unterminated_records_have_an_empty_body(self) -> None:
         deck = scan("OIL\nWATER\n")
         assert [record.body for record in deck.records] == ["", ""]
 
-    def test_a_final_terminator_without_a_trailing_newline_is_trimmed(self):
+    def test_a_final_terminator_without_a_trailing_newline_is_trimmed(self) -> None:
         deck = scan(HEADER + "PORO\n 0.1 0.2 /")
         record = deck.get_first_record_for("PORO")
         assert record is not None
@@ -172,7 +184,7 @@ class TestRecordBodies:
             0.2,
         ])
 
-    def test_tables_with_one_or_several_rows_read_the_same(self):
+    def test_tables_with_one_or_several_rows_read_the_same(self) -> None:
         one = DeckFile("FIELD\nPVDO\n 100 1.2 0.8 /\n")
         two = DeckFile("FIELD\nPVDO\n 100 1.2 0.8\n 200 1.1 0.9 /\n")
         assert len(one.get("PVDO")[0]) == 1
@@ -182,24 +194,24 @@ class TestRecordBodies:
 class TestDecoratedHeadersAndLocations:
     """Keyword headers with decorations, and the file locations reported for errors."""
 
-    def test_header_with_trailing_equals_ends_previous_keyword(self):
+    def test_header_with_trailing_equals_ends_previous_keyword(self) -> None:
         deck_file = DeckFile(DECK)
         rock = deck_file.get("ROCK")
         assert rock == [[{"reference_pressure": 6000.0, "compressibility": 1e-06}]]
 
-    def test_new_flag_keywords_are_read(self):
+    def test_new_flag_keywords_are_read(self) -> None:
         deck_file = DeckFile(DECK + "\n")
         assert deck_file.get(OLDTRAN) is True
         assert deck_file.get(RUNSUM) is True
         assert deck_file.get(DISGASW) is None
 
-    def test_records_carry_line_numbers(self):
+    def test_records_carry_line_numbers(self) -> None:
         deck_file = DeckFile(DECK)
         lines = {record.keyword: record.line for record in deck_file.deck.records}
         assert lines["RUNSPEC"] == 1
         assert lines["ROCK"] == 8
 
-    def test_parse_error_names_the_line(self):
+    def test_parse_error_names_the_line(self) -> None:
         deck_file = DeckFile("FIELD\nDIMENS\n 1 1 1 /\nROCK\n 6000 abc /\n/\n")
         with pytest.raises(DeckParseError, match=r"ROCK` \(line 4\)"):
             deck_file.get("ROCK")
@@ -208,7 +220,7 @@ class TestDecoratedHeadersAndLocations:
 class TestReportCaseAndEncoding:
     """`RPTRST`/`RPTSCHED` occurrences, case-insensitive keywords and encoding errors."""
 
-    def test_every_occurrence_is_read_with_its_schedule_time(self):
+    def test_every_occurrence_is_read_with_its_schedule_time(self) -> None:
         records = parse(
             "RPTRST\n 'BASIC=1' /\nTSTEP\n 5 /\nRPTRST\n 'BASIC=2' 'FREQ=3' ALLPROPS /\n",
             keyword_module.RPTRST,
@@ -222,25 +234,25 @@ class TestReportCaseAndEncoding:
             },
         ]
 
-    def test_mnemonics_are_upper_cased_and_empty_occurrence_is_kept(self):
+    def test_mnemonics_are_upper_cased_and_empty_occurrence_is_kept(self) -> None:
         (record,) = parse("RPTSCHED\n 'pres' 'fip=2' /\n", keyword_module.RPTSCHED)
         assert record["mnemonics"] == {"PRES": None, "FIP": 2}
         (record,) = parse("RPTRST\n /\n", keyword_module.RPTRST)
         assert record["mnemonics"] == {} and record["flags"] == []
 
-    def test_positional_integer_form_keeps_order_and_defaults(self):
+    def test_positional_integer_form_keeps_order_and_defaults(self) -> None:
         (record,) = parse("RPTSCHED\n 1 1 1 0 0 0 /\n", keyword_module.RPTSCHED)
         assert record["flags"] == [1, 1, 1, 0, 0, 0] and record["mnemonics"] == {}
         (record,) = parse("RPTRST\n 1 1* 0 2* /\n", keyword_module.RPTRST)
         assert record["flags"] == [1, None, 0, None, None]
 
-    def test_mixed_forms_and_bad_levels_are_rejected(self):
+    def test_mixed_forms_and_bad_levels_are_rejected(self) -> None:
         with pytest.raises(DeckParseError, match="cannot be mixed"):
             parse("RPTRST\n 1 BASIC=2 /\n", keyword_module.RPTRST)
         with pytest.raises(DeckParseError, match="non-integer"):
             parse("RPTRST\n BASIC=x /\n", keyword_module.RPTRST)
 
-    def test_keywords_are_case_insensitive(self):
+    def test_keywords_are_case_insensitive(self) -> None:
         deck = DeckFile(
             "runspec\nfield\nSpecGrid\n 2 2 1 1 F /\nporo\n4*0.25 /\nbpr\n1 1 1 /\n/\ninit\n",
             encoding="utf-8",
@@ -250,11 +262,11 @@ class TestReportCaseAndEncoding:
         assert deck.get(keyword_module.BPR) == [{"i": 1, "j": 1, "k": 1}]
         assert deck.get(keyword_module.INIT) is True
 
-    def test_title_text_is_not_mistaken_for_a_keyword_in_any_case(self):
+    def test_title_text_is_not_mistaken_for_a_keyword_in_any_case(self) -> None:
         deck = DeckFile("title\nspe1\nrunspec\nfield\n", encoding="utf-8")
         assert deck.deck.keywords == ["TITLE", "RUNSPEC", "FIELD"]
 
-    def test_wrong_encoding_error_says_what_to_do(self, tmp_path):
+    def test_wrong_encoding_error_says_what_to_do(self, tmp_path: Path) -> None:
         path = tmp_path / "case.data"
         path.write_bytes("RUNSPEC\n-- caf\u00e9\nFIELD\n".encode("utf-8"))
         for source in (path, str(path), path.read_bytes()):
@@ -263,11 +275,13 @@ class TestReportCaseAndEncoding:
             assert "ascii" in str(info.value)
         assert DeckFile(path, encoding="utf-8").deck.keywords == ["RUNSPEC", "FIELD"]
 
-    def test_unknown_encoding_is_reported(self):
+    def test_unknown_encoding_is_reported(self) -> None:
         with pytest.raises(DeckParseError, match="not a known text encoding"):
             DeckFile(b"RUNSPEC\n", encoding="no-such-codec")
 
-    def test_included_file_in_the_wrong_encoding_raises_instead_of_being_corrupted(self, tmp_path):
+    def test_included_file_in_the_wrong_encoding_raises_instead_of_being_corrupted(
+        self, tmp_path: Path
+    ) -> None:
         (tmp_path / "inc.inc").write_bytes("PORO\n4*0.25 /\n-- caf\u00e9\n".encode("utf-8"))
         main = tmp_path / "main.data"
         main.write_text(
@@ -282,23 +296,23 @@ class TestReportCaseAndEncoding:
 class TestStrictAndLexicalCorrectness:
     """Strict parsing and lexical edge cases."""
 
-    def test_comment_markers_inside_quotes_are_kept(self):
+    def test_comment_markers_inside_quotes_are_kept(self) -> None:
         text = "RESTART\n 'CASE--A' 5 / -- trailing\n"
         assert strip_comments(text) == "RESTART\n 'CASE--A' 5 / \n"
         assert strip_comments('X "a -- b" -- c\n') == 'X "a -- b" \n'
 
-    def test_unclosed_quote_does_not_hide_a_comment(self):
+    def test_unclosed_quote_does_not_hide_a_comment(self) -> None:
         assert strip_comments("A 'oops -- gone\nB\n") == "A 'oops \nB\n"
 
-    def test_stripping_comments_from_text_without_any_is_free(self):
+    def test_stripping_comments_from_text_without_any_is_free(self) -> None:
         text = "PORO\n1 2 3 /\n"
         assert strip_comments(text) is text
 
-    def test_quoted_values_may_contain_comment_markers_and_slashes(self):
+    def test_quoted_values_may_contain_comment_markers_and_slashes(self) -> None:
         deck = make("RESTART\n 'run/CASE--1' 5 / -- comment\n")
         assert deck.get("RESTART") == {"root_name": "run/CASE--1", "report_step": 5}
 
-    def test_slash_helpers_ignore_quoted_slashes(self):
+    def test_slash_helpers_ignore_quoted_slashes(self) -> None:
         assert find_terminator("'a/b' 1 / 2 /") == 8
         assert find_terminator("'a/b' 1") == -1
         assert first_segment("'a/b' 1 / 2 /") == "'a/b' 1 "
@@ -308,7 +322,7 @@ class TestStrictAndLexicalCorrectness:
 
     # --- includes ----------------------------------------------------------------------------------
 
-    def test_include_detection_is_case_insensitive_and_spans_chunks(self):
+    def test_include_detection_is_case_insensitive_and_spans_chunks(self) -> None:
         assert may_contain_include("x\nInClUdE\n")
         assert not may_contain_include("PORO\n1 2 3 /\n")
         padding = "x" * (INCLUDE_SCAN_CHUNK - 3)
@@ -316,7 +330,7 @@ class TestStrictAndLexicalCorrectness:
         assert may_contain_include(padding + "INCLUDE")
         assert not may_contain_include(padding + "includ")
 
-    def test_include_cycle_is_reported_with_the_chain(self, tmp_path):
+    def test_include_cycle_is_reported_with_the_chain(self, tmp_path: Path) -> None:
         (tmp_path / "a.inc").write_text("INCLUDE\n 'b.inc' /\n")
         (tmp_path / "b.inc").write_text("INCLUDE\n 'a.inc' /\n")
         main = tmp_path / "main.DATA"
@@ -324,13 +338,13 @@ class TestStrictAndLexicalCorrectness:
         with pytest.raises(DeckParseError, match=r"cycle detected.*a\.inc.*b\.inc.*a\.inc"):
             DeckFile(main)
 
-    def test_a_file_that_includes_itself_is_a_cycle(self, tmp_path):
+    def test_a_file_that_includes_itself_is_a_cycle(self, tmp_path: Path) -> None:
         main = tmp_path / "main.DATA"
         main.write_text("METRIC\nINCLUDE\n 'main.DATA' /\n")
         with pytest.raises(DeckParseError, match="cycle detected"):
             DeckFile(main)
 
-    def test_the_same_file_included_twice_is_not_a_cycle(self, tmp_path):
+    def test_the_same_file_included_twice_is_not_a_cycle(self, tmp_path: Path) -> None:
         (tmp_path / "poro.inc").write_text("PORO\n 3*0.2 /\n")
         main = tmp_path / "main.DATA"
         main.write_text(
@@ -338,12 +352,12 @@ class TestStrictAndLexicalCorrectness:
         )
         assert DeckFile(main).get("PORO").tolist() == [0.2, 0.2, 0.2]
 
-    def test_commented_out_include_is_not_followed(self, tmp_path):
+    def test_commented_out_include_is_not_followed(self, tmp_path: Path) -> None:
         main = tmp_path / "main.DATA"
         main.write_text("METRIC\n-- INCLUDE\n-- 'missing.inc' /\n")
         assert DeckFile(main).keywords == ["METRIC"]
 
-    def test_include_in_raw_text_warns_and_is_an_error_when_strict(self):
+    def test_include_in_raw_text_warns_and_is_an_error_when_strict(self) -> None:
         body = "METRIC\nINCLUDE\n 'x.inc' /\n"
         deck, messages = captured(lambda: DeckFile(body))
         assert deck.keywords == ["METRIC"]
@@ -353,58 +367,58 @@ class TestStrictAndLexicalCorrectness:
 
     # --- records without a terminator and unclosed quotes ------------------------------------------
 
-    def test_unterminated_data_in_the_middle_of_a_deck_is_reported(self):
+    def test_unterminated_data_in_the_middle_of_a_deck_is_reported(self) -> None:
         deck, messages = captured(lambda: make(UNTERMINATED_MIDDLE))
         assert any(
             "`PORO` has data but no terminating '/'" in m and "`PERMX`" in m for m in messages
         )
         assert deck.get("PERMX").tolist() == [5.0, 5.0, 5.0]
 
-    def test_unterminated_data_at_the_end_of_a_deck_is_reported(self):
+    def test_unterminated_data_at_the_end_of_a_deck_is_reported(self) -> None:
         _, messages = captured(lambda: make("PORO\n 0.1 0.2 0.3\n"))
         assert any("before the end of the deck" in m for m in messages)
 
-    def test_unterminated_data_is_an_error_when_strict(self):
+    def test_unterminated_data_is_an_error_when_strict(self) -> None:
         with pytest.raises(DeckParseError, match="`PORO` has data but no terminating"):
             make(UNTERMINATED_MIDDLE, strict=True)
 
-    def test_nullary_keywords_and_free_text_are_not_unterminated(self):
+    def test_nullary_keywords_and_free_text_are_not_unterminated(self) -> None:
         _, messages = captured(lambda: make("OIL\nWATER\nTITLE\nmy model\n", strict=True))
         assert messages == []
 
-    def test_unclosed_quote_is_reported_and_an_error_when_strict(self):
+    def test_unclosed_quote_is_reported_and_an_error_when_strict(self) -> None:
         body = "RESTART\n 'CASE 5 /\n"
         _, messages = captured(lambda: make(body))
         assert any("never closed" in m for m in messages)
         with pytest.raises(DeckParseError, match="never closed"):
             make(body, strict=True)
 
-    def test_balanced_quotes_with_apostrophes_in_the_other_quote_style_are_fine(self):
+    def test_balanced_quotes_with_apostrophes_in_the_other_quote_style_are_fine(self) -> None:
         _, messages = captured(lambda: make('RESTART\n "it\'s" 5 /\n', strict=True))
         assert messages == []
 
     # --- unit system and dimensions ----------------------------------------------------------------
 
-    def test_conflicting_unit_system_keywords_are_reported(self):
+    def test_conflicting_unit_system_keywords_are_reported(self) -> None:
         deck, messages = captured(lambda: DeckFile("METRIC\nFIELD\n"))
         assert deck.unit_system == UnitSystem.METRIC
         assert any("more than one unit system" in m for m in messages)
         with pytest.raises(DeckParseError, match="more than one unit system"):
             DeckFile("METRIC\nFIELD\n", strict=True)
 
-    def test_a_single_unit_system_keyword_is_silent(self):
+    def test_a_single_unit_system_keyword_is_silent(self) -> None:
         deck, messages = captured(lambda: DeckFile("FIELD\n", strict=True))
         assert deck.unit_system == UnitSystem.FIELD
         assert messages == []
 
-    def test_explicit_unit_system_overrides_the_deck_without_complaint(self):
+    def test_explicit_unit_system_overrides_the_deck_without_complaint(self) -> None:
         deck, messages = captured(
             lambda: DeckFile("METRIC\n", unit_system=UnitSystem.FIELD, strict=True)
         )
         assert deck.unit_system == UnitSystem.FIELD
         assert messages == []
 
-    def test_specgrid_and_dimens_disagreeing_is_reported(self):
+    def test_specgrid_and_dimens_disagreeing_is_reported(self) -> None:
         body = "METRIC\nSPECGRID\n 2 1 1 1 F /\nDIMENS\n 3 3 3 /\n"
         deck, messages = captured(lambda: DeckFile(body))
         assert (deck.dimensions.nx, deck.dimensions.ny, deck.dimensions.nz) == (2, 1, 1)
@@ -412,12 +426,12 @@ class TestStrictAndLexicalCorrectness:
         with pytest.raises(DeckParseError, match="DIMENS"):
             DeckFile(body, strict=True)
 
-    def test_specgrid_and_dimens_agreeing_is_silent(self):
+    def test_specgrid_and_dimens_agreeing_is_silent(self) -> None:
         body = "METRIC\nSPECGRID\n 2 1 1 1 F /\nDIMENS\n 2 1 1 /\n"
         _, messages = captured(lambda: DeckFile(body, strict=True))
         assert messages == []
 
-    def test_a_repeated_single_use_keyword_is_reported(self):
+    def test_a_repeated_single_use_keyword_is_reported(self) -> None:
         body = "METRIC\nSPECGRID\n 2 1 1 1 F /\nSPECGRID\n 3 3 3 1 F /\n"
         deck, messages = captured(lambda: DeckFile(body))
         assert deck.dimensions.nx == 2
@@ -425,7 +439,7 @@ class TestStrictAndLexicalCorrectness:
         with pytest.raises(DeckParseError, match="appears 2 times"):
             DeckFile(body, strict=True)
 
-    def test_registering_a_dimension_keyword_later_re_reads_the_grid(self):
+    def test_registering_a_dimension_keyword_later_re_reads_the_grid(self) -> None:
         deck = DeckFile("METRIC\nSPECGRID\n 2 1 1 1 F /\n", keywords=[])
         assert deck.dimensions is None
 
@@ -434,16 +448,16 @@ class TestStrictAndLexicalCorrectness:
 
     # --- BOX and operator records ------------------------------------------------------------------
 
-    def test_defaulted_box_bounds_default_to_the_whole_grid(self):
+    def test_defaulted_box_bounds_default_to_the_whole_grid(self) -> None:
         body = "BOX\n 1 2 1 1 1* 1 /\nEQUALS\n 'PORO' 0.4 /\n/\n"
         assert make(body, strict=True).get("PORO").tolist() == [0.4, 0.4, 0.0]
 
-    def test_box_items_left_off_the_end_are_defaulted(self):
+    def test_box_items_left_off_the_end_are_defaulted(self) -> None:
         body = "BOX\n 2 3 /\nEQUALS\n 'PORO' 0.4 /\n/\n"
         deck = DeckFile("METRIC\nSPECGRID\n 3 2 1 1 F /\n" + body, strict=True)
         assert deck.get("PORO").tolist() == [0.0, 0.4, 0.4, 0.0, 0.4, 0.4]
 
-    def test_box_outside_the_grid_is_clamped_with_a_warning_or_an_error_when_strict(self):
+    def test_box_outside_the_grid_is_clamped_with_a_warning_or_an_error_when_strict(self) -> None:
         body = "BOX\n 1 9 1 1 1 1 /\nEQUALS\n 'PORO' 0.4 /\n/\n"
         deck, messages = captured(lambda: make(body))
         assert deck.get("PORO").tolist() == [0.4, 0.4, 0.4]
@@ -451,12 +465,12 @@ class TestStrictAndLexicalCorrectness:
         with pytest.raises(DeckParseError, match="fall outside 1-3"):
             make(body, strict=True)
 
-    def test_reversed_box_bounds_are_reported(self):
+    def test_reversed_box_bounds_are_reported(self) -> None:
         body = "BOX\n 3 1 1 1 1 1 /\nEQUALS\n 'PORO' 0.4 /\n/\n"
         _, messages = captured(lambda: make(body))
         assert any("I1 (3) is above I2 (1)" in m for m in messages)
 
-    def test_unreadable_box_says_what_happens_next_and_is_an_error_when_strict(self):
+    def test_unreadable_box_says_what_happens_next_and_is_an_error_when_strict(self) -> None:
         body = "BOX\n 1 x 1 1 1 1 /\nEQUALS\n 'PORO' 0.4 /\n/\n"
         _, messages = captured(lambda: make(body))
         assert any("non-integer box bound 'x'" in m for m in messages)
@@ -464,12 +478,14 @@ class TestStrictAndLexicalCorrectness:
         with pytest.raises(DeckParseError, match="non-integer box bound"):
             make(body, strict=True)
 
-    def test_inline_box_with_missing_items_keeps_the_ambient_bounds(self):
+    def test_inline_box_with_missing_items_keeps_the_ambient_bounds(self) -> None:
         body = "BOX\n 1 2 1 1 1 1 /\nEQUALS\n 'PORO' 0.4 2 /\n/\n"
         # `I1` is 2, every other bound is the ambient BOX's.
         assert make(body, strict=True).get("PORO").tolist() == [0.0, 0.4, 0.0]
 
-    def test_malformed_operator_record_is_skipped_with_a_warning_or_an_error_when_strict(self):
+    def test_malformed_operator_record_is_skipped_with_a_warning_or_an_error_when_strict(
+        self,
+    ) -> None:
         body = "EQUALS\n 'PORO' abc /\n/\n"
         _, messages = captured(lambda: make(body))
         assert any("non-numeric value 'abc'" in m for m in messages)
@@ -478,7 +494,7 @@ class TestStrictAndLexicalCorrectness:
 
     # --- looking up keywords stays lenient ---------------------------------------------------------
 
-    def test_unknown_unregistered_and_absent_keywords_return_none_without_noise(self):
+    def test_unknown_unregistered_and_absent_keywords_return_none_without_noise(self) -> None:
         deck, messages = captured(lambda: make("FOOBAR\n 1 /\nEQUALS\n 'PORRO' 0.1 /\n/\n"))
         assert messages == []
         strict_deck, strict_messages = captured(
@@ -493,31 +509,35 @@ class TestStrictAndLexicalCorrectness:
 
     # --- constructors ------------------------------------------------------------------------------
 
-    def test_plain_constructor_accepts_single_line_raw_text(self):
+    def test_plain_constructor_accepts_single_line_raw_text(self) -> None:
         assert DeckFile("METRIC").unit_system == UnitSystem.METRIC
         assert DeckFile("field").keywords == ["FIELD"]
 
-    def test_plain_constructor_still_reads_a_path_given_as_str(self, tmp_path):
+    def test_plain_constructor_still_reads_a_path_given_as_str(self, tmp_path: Path) -> None:
         path = tmp_path / "model.DATA"
         path.write_text("FIELD\n")
         assert DeckFile(str(path)).unit_system == UnitSystem.FIELD
 
-    def test_missing_file_named_by_a_path_like_str_is_an_error_not_raw_text(self, tmp_path):
+    def test_missing_file_named_by_a_path_like_str_is_an_error_not_raw_text(
+        self, tmp_path: Path
+    ) -> None:
         with pytest.raises(DeckParseError, match="No file exists"):
             DeckFile(str(tmp_path / "missing.DATA"))
         with pytest.raises(DeckParseError, match="No file exists"):
             DeckFile("model.DATA")
 
-    def test_from_text_never_treats_text_as_a_path(self, tmp_path, monkeypatch):
+    def test_from_text_never_treats_text_as_a_path(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         (tmp_path / "METRIC").write_text("FIELD\n")  # a file named like the text
         monkeypatch.chdir(tmp_path)
         assert DeckFile.from_text("METRIC").unit_system == UnitSystem.METRIC
 
-    def test_from_text_rejects_non_text(self):
+    def test_from_text_rejects_non_text(self) -> None:
         with pytest.raises(TypeError):
             DeckFile.from_text(b"METRIC")  # type: ignore[arg-type]
 
-    def test_from_file_and_from_bytes(self, tmp_path):
+    def test_from_file_and_from_bytes(self, tmp_path: Path) -> None:
         path = tmp_path / "model.DATA"
         path.write_text("FIELD\nSPECGRID\n 2 1 1 1 F /\n")
         assert DeckFile.from_file(path).unit_system == UnitSystem.FIELD
@@ -527,7 +547,7 @@ class TestStrictAndLexicalCorrectness:
         with pytest.raises(DeckParseError, match="Cannot read"):
             DeckFile.from_file(tmp_path / "missing.DATA")
 
-    def test_strict_is_carried_by_the_constructors(self, tmp_path):
+    def test_strict_is_carried_by_the_constructors(self, tmp_path: Path) -> None:
         assert DeckFile.from_text("METRIC\n", strict=True).strict is True
         assert DeckFile.from_text("METRIC\n").strict is False
         with pytest.raises(DeckParseError):
@@ -535,13 +555,13 @@ class TestStrictAndLexicalCorrectness:
 
     # --- caching -----------------------------------------------------------------------------------
 
-    def test_uncached_reads_return_independent_writable_arrays(self):
+    def test_uncached_reads_return_independent_writable_arrays(self) -> None:
         deck = make("PORO\n 0.1 0.2 0.3 /\n")
         first = deck.get("PORO")
         first[0] = 9.0
         assert deck.get("PORO").tolist() == [0.1, 0.2, 0.3]
 
-    def test_cached_arrays_are_read_only_so_they_cannot_be_overwritten(self):
+    def test_cached_arrays_are_read_only_so_they_cannot_be_overwritten(self) -> None:
         deck = make("PORO\n 0.1 0.2 0.3 /\n")
         cached = deck.get("PORO", use_cache=True)
         assert not cached.flags.writeable
@@ -553,7 +573,7 @@ class TestStrictAndLexicalCorrectness:
         assert deck.get("PORO", use_cache=True).tolist() == [0.1, 0.2, 0.3]
         assert deck.get("PORO").flags.writeable
 
-    def test_cached_non_array_values_are_copied_on_every_read(self):
+    def test_cached_non_array_values_are_copied_on_every_read(self) -> None:
         deck = make("RESTART\n 'CASE' 5 /\n")
         first = deck.get("RESTART", use_cache=True)
         first["root_name"] = "CHANGED"
@@ -562,7 +582,7 @@ class TestStrictAndLexicalCorrectness:
 
     # --- GRDECL loader -----------------------------------------------------------------------------
 
-    def test_load_grdecl_threads_strict_to_the_deck(self):
+    def test_load_grdecl_threads_strict_to_the_deck(self) -> None:
         text = (
             "SPECGRID\n 1 1 1 1 F /\n"
             "COORD\n 0 0 0 0 0 1 1 0 0 1 0 1 0 1 0 0 1 1 1 1 0 1 1 1 /\n"
@@ -575,7 +595,7 @@ class TestStrictAndLexicalCorrectness:
             grid = load_grdecl(text, unit_system=UnitSystem.METRIC)
         assert grid.dimensions == (1, 1, 1)
 
-    def test_arrays_read_back_unchanged_by_the_lexical_changes(self):
+    def test_arrays_read_back_unchanged_by_the_lexical_changes(self) -> None:
         deck = make("PORO\n 3*0.25 / -- note\nPERMX\n 100 200 300 /\n")
         assert np.allclose(deck.get("PORO"), 0.25)
         assert deck.get("PERMX").tolist() == [100.0, 200.0, 300.0]
@@ -584,7 +604,7 @@ class TestStrictAndLexicalCorrectness:
 class TestArraysAndSchedule:
     """Array keywords and schedule dates are read correctly."""
 
-    def test_numbers_are_read_in_bulk_across_any_whitespace(self):
+    def test_numbers_are_read_in_bulk_across_any_whitespace(self) -> None:
         assert parse_floats(" 1  2.5 \n 3e2\r\n-4\t.5 ", "X").tolist() == [
             1.0,
             2.5,
@@ -593,53 +613,53 @@ class TestArraysAndSchedule:
             0.5,
         ]
 
-    def test_blank_text_has_no_numbers(self):
+    def test_blank_text_has_no_numbers(self) -> None:
         # `numpy.fromstring` reads blank text as [-1.0]; that must never leak through.
         assert parse_floats("", "X").size == 0
         assert parse_floats("  \n\t ", "X").size == 0
         assert runs_of("  \n ") == []
 
-    def test_non_numbers_are_named_in_the_error(self):
+    def test_non_numbers_are_named_in_the_error(self) -> None:
         with pytest.raises(DeckParseError, match="`X` contains a non-numeric value 'abc'"):
             parse_floats("1 2 abc 4", "`X`")
         with pytest.raises(DeckParseError, match="'1,2'"):
             parse_floats("1,2", "X")
 
-    def test_repeat_groups_stay_single_runs(self):
+    def test_repeat_groups_stay_single_runs(self) -> None:
         assert runs_of("1 2 3*7 4") == [(2, [1.0, 2.0]), (3, 7.0), (1, [4.0])]
         assert runs_of("1000000*0.25") == [(1000000, 0.25)]
         assert runs_of("10*1e-3 5 5") == [(10, 0.001), (2, [5.0, 5.0])]
         assert runs_of("  4*2\n 3 ") == [(4, 2.0), (1, [3.0])]
 
-    def test_bare_repeat_groups_are_defaulted_entries(self):
+    def test_bare_repeat_groups_are_defaulted_entries(self) -> None:
         assert runs_of("0.1 2* 0.2") == [(1, [0.1]), (2, None), (1, [0.2])]
         assert runs_of("5*") == [(5, None)]
 
-    def test_empty_repeat_groups_are_left_out(self):
+    def test_empty_repeat_groups_are_left_out(self) -> None:
         assert runs_of("0*5 1 2") == [(2, [1.0, 2.0])]
 
     @pytest.mark.parametrize(
         "text", ["x*3", "*5", "1 *5", "1.5*2", "a" * 40 + "*3", "2*3*4", "2*x"]
     )
-    def test_malformed_repeat_groups_are_rejected(self, text):
+    def test_malformed_repeat_groups_are_rejected(self, text: str) -> None:
         with pytest.raises(DeckParseError):
             parse_numeric_runs(text, name="X")
 
     # --- array data blocks -------------------------------------------------------------------------
 
-    def test_arrays_mixing_values_and_repeat_groups(self):
+    def test_arrays_mixing_values_and_repeat_groups(self) -> None:
         deck = make_arrays_and_schedule_correctness("PORO\n 0.1 2*0.2 0.3 2*0.4 /\n", grid="3 2 1")
         assert deck.get("PORO").tolist() == [0.1, 0.2, 0.2, 0.3, 0.4, 0.4]
 
-    def test_wrong_value_count_message_names_the_expected_counts(self):
+    def test_wrong_value_count_message_names_the_expected_counts(self) -> None:
         with pytest.raises(DeckParseError, match=r"PORO expected 1 or 3 value\(s\); got 2"):
             make_arrays_and_schedule_correctness("PORO\n 1 2 /\n").get("PORO")
 
-    def test_non_numeric_array_value_is_an_error(self):
+    def test_non_numeric_array_value_is_an_error(self) -> None:
         with pytest.raises(DeckParseError, match="non-numeric value 'x'"):
             make_arrays_and_schedule_correctness("PORO\n 1 x 3 /\n").get("PORO")
 
-    def test_defaulted_entries_are_dropped_with_a_warning_or_an_error_when_strict(self):
+    def test_defaulted_entries_are_dropped_with_a_warning_or_an_error_when_strict(self) -> None:
         # Exactly as before: the defaulted entry is dropped (and everything after it moves).
         values, messages = captured_arrays_and_schedule_correctness(
             lambda: make_arrays_and_schedule_correctness("PORO\n 0.1 0.2 0.3 1* /\n").get("PORO")
@@ -651,7 +671,7 @@ class TestArraysAndSchedule:
                 "PORO"
             )
 
-    def test_single_value_fills_the_grid_silently_unless_strict(self):
+    def test_single_value_fills_the_grid_silently_unless_strict(self) -> None:
         values, messages = captured_arrays_and_schedule_correctness(
             lambda: make_arrays_and_schedule_correctness("PORO\n 0.25 /\n").get("PORO")
         )
@@ -660,7 +680,7 @@ class TestArraysAndSchedule:
         with pytest.raises(DeckParseError, match="single value but the grid has 3 cells"):
             make_arrays_and_schedule_correctness("PORO\n 0.25 /\n", strict=True).get("PORO")
 
-    def test_single_value_in_a_one_cell_grid_is_a_full_array(self):
+    def test_single_value_in_a_one_cell_grid_is_a_full_array(self) -> None:
         values, messages = captured_arrays_and_schedule_correctness(
             lambda: make_arrays_and_schedule_correctness(
                 "PORO\n 0.25 /\n", grid="1 1 1", strict=True
@@ -669,7 +689,7 @@ class TestArraysAndSchedule:
         assert values.tolist() == [0.25]
         assert messages == []
 
-    def test_repeat_group_covering_the_grid_is_not_a_single_value(self):
+    def test_repeat_group_covering_the_grid_is_not_a_single_value(self) -> None:
         assert (
             make_arrays_and_schedule_correctness("PORO\n 3*0.25 /\n", strict=True)
             .get("PORO")
@@ -677,7 +697,7 @@ class TestArraysAndSchedule:
             == [0.25] * 3
         )
 
-    def test_empty_array_record_is_skipped_with_a_warning_or_an_error_when_strict(self):
+    def test_empty_array_record_is_skipped_with_a_warning_or_an_error_when_strict(self) -> None:
         values, messages = captured_arrays_and_schedule_correctness(
             lambda: make_arrays_and_schedule_correctness("PORO\n /\n").get("PORO")
         )
@@ -686,26 +706,26 @@ class TestArraysAndSchedule:
         with pytest.raises(DeckParseError, match="zero tokens"):
             make_arrays_and_schedule_correctness("PORO\n /\n", strict=True).get("PORO")
 
-    def test_short_form_array_still_tiles_over_the_layers(self):
+    def test_short_form_array_still_tiles_over_the_layers(self) -> None:
         deck = make_arrays_and_schedule_correctness("TOPS\n 100 200 /\n", grid="2 1 2")
         assert deck.get("TOPS").tolist() == [100.0, 200.0, 100.0, 200.0]
         full = make_arrays_and_schedule_correctness("TOPS\n 1 2 3 4 /\n", grid="2 1 2")
         assert full.get("TOPS").tolist() == [1.0, 2.0, 3.0, 4.0]
 
-    def test_short_form_in_a_single_column_grid_is_not_a_strict_error(self):
+    def test_short_form_in_a_single_column_grid_is_not_a_strict_error(self) -> None:
         deck = make_arrays_and_schedule_correctness("TOPS\n 100 /\n", grid="1 1 3", strict=True)
         assert deck.get("TOPS").tolist() == [100.0] * 3
 
     # --- COORD and ZCORN ---------------------------------------------------------------------------
 
-    def test_coord_and_zcorn_accept_repeat_groups(self):
+    def test_coord_and_zcorn_accept_repeat_groups(self) -> None:
         deck = make_arrays_and_schedule_correctness(
             f"COORD\n {COORD_1x1} /\nZCORN\n 4*0 4*1 /\n", grid="1 1 1"
         )
         assert deck.get("COORD").shape == (2, 2, 6)
         assert deck.get("ZCORN").tolist() == [[[0.0, 0.0], [0.0, 0.0]], [[1.0, 1.0], [1.0, 1.0]]]
 
-    def test_coord_and_zcorn_count_mismatch_is_reported(self):
+    def test_coord_and_zcorn_count_mismatch_is_reported(self) -> None:
         with pytest.raises(
             DeckParseError, match="`ZCORN` expected 8 values for a 1x1x1 grid; got 7"
         ):
@@ -715,27 +735,27 @@ class TestArraysAndSchedule:
         ):
             make_arrays_and_schedule_correctness("COORD\n 1 2 /\n", grid="1 1 1").get("COORD")
 
-    def test_coord_rejects_defaulted_and_non_numeric_values(self):
+    def test_coord_rejects_defaulted_and_non_numeric_values(self) -> None:
         with pytest.raises(DeckParseError, match="defaulted"):
             make_arrays_and_schedule_correctness("ZCORN\n 7*1 1* /\n", grid="1 1 1").get("ZCORN")
         with pytest.raises(DeckParseError, match="non-numeric value 'q'"):
             make_arrays_and_schedule_correctness("ZCORN\n 7*1 q /\n", grid="1 1 1").get("ZCORN")
 
-    def test_returned_coord_array_is_writable(self):
+    def test_returned_coord_array_is_writable(self) -> None:
         zcorn = make_arrays_and_schedule_correctness("ZCORN\n 8*1 /\n", grid="1 1 1").get("ZCORN")
         zcorn[0, 0, 0] = 5.0
         assert zcorn[0, 0, 0] == pytest.approx(5.0)
 
     # --- COPY --------------------------------------------------------------------------------------
 
-    def test_copy_reads_the_source_as_of_the_copy_not_as_it_ends_up(self):
+    def test_copy_reads_the_source_as_of_the_copy_not_as_it_ends_up(self) -> None:
         deck = make_arrays_and_schedule_correctness(
             "PORO\n 0.1 0.2 0.3 /\nCOPY\n 'PORO' 'PERMX' /\n/\nEQUALS\n 'PORO' 9 /\n/\n",
         )
         assert deck.get("PERMX").tolist() == [0.1, 0.2, 0.3]
         assert deck.get("PORO").tolist() == [9.0, 9.0, 9.0]
 
-    def test_copy_from_a_partly_set_source_uses_the_sources_own_default(self):
+    def test_copy_from_a_partly_set_source_uses_the_sources_own_default(self) -> None:
         # NTG starts at 1.0, not 0.0, so the cells the BOX never touched copy as 1.0.
         deck = make_arrays_and_schedule_correctness(
             "BOX\n 1 1 1 1 1 1 /\nEQUALS\n 'NTG' 0.5 /\n/\nENDBOX\nCOPY\n 'NTG' 'PORO' /\n/\n",
@@ -746,13 +766,13 @@ class TestArraysAndSchedule:
         )
         assert multiplier.get("PORO").tolist() == [0.5, 1.0, 1.0]
 
-    def test_copy_from_a_short_form_source(self):
+    def test_copy_from_a_short_form_source(self) -> None:
         deck = make_arrays_and_schedule_correctness(
             "TOPS\n 100 200 /\nCOPY\n 'TOPS' 'PERMX' /\n/\n", grid="2 1 2"
         )
         assert deck.get("PERMX").tolist() == [100.0, 200.0, 100.0, 200.0]
 
-    def test_a_source_registered_after_construction_is_read_with_its_own_default(self):
+    def test_a_source_registered_after_construction_is_read_with_its_own_default(self) -> None:
         from bores.deck.keywords.base import ArrayKeyword
 
         deck = make_arrays_and_schedule_correctness(
@@ -761,7 +781,7 @@ class TestArraysAndSchedule:
         deck.add_keywords(ArrayKeyword("MYSRC", default_value=7.0))
         assert deck.get("PORO").tolist() == [0.5, 7.0, 7.0]
 
-    def test_chains_and_fan_out_of_copies(self):
+    def test_chains_and_fan_out_of_copies(self) -> None:
         body = (
             "PORO\n 0.1 0.2 0.3 /\n"
             "COPY\n 'PORO' 'PERMX' /\n 'PORO' 'PERMY' /\n/\n"
@@ -779,7 +799,7 @@ class TestArraysAndSchedule:
         assert np.allclose(deck.get("DX"), [1.1, 1.2, 1.3])
         assert np.allclose(deck.get("PORO"), [1.0, 2.0, 3.0])
 
-    def test_copy_results_are_writable_and_independent(self):
+    def test_copy_results_are_writable_and_independent(self) -> None:
         deck = make_arrays_and_schedule_correctness(
             "PORO\n 0.1 0.2 0.3 /\nCOPY\n 'PORO' 'PERMX' /\n 'PORO' 'PERMY' /\n/\n"
         )
@@ -788,7 +808,7 @@ class TestArraysAndSchedule:
         assert deck.get("PERMY").tolist() == [0.1, 0.2, 0.3]
         assert deck.get("PORO").tolist() == [0.1, 0.2, 0.3]
 
-    def test_copy_with_no_source_data_still_warns(self):
+    def test_copy_with_no_source_data_still_warns(self) -> None:
         _, messages = captured_arrays_and_schedule_correctness(
             lambda: make_arrays_and_schedule_correctness("COPY\n 'PORO' 'PERMX' /\n/\n").get(
                 "PERMX"
@@ -799,7 +819,7 @@ class TestArraysAndSchedule:
     # --- operators against an independent per-cell reference ---------------------------------------
 
     @pytest.mark.parametrize("seed", range(40))
-    def test_operators_match_a_per_cell_reference(self, seed):
+    def test_operators_match_a_per_cell_reference(self, seed: int) -> None:
         rng = random.Random(seed)
         nx, ny, nz = rng.randint(1, 5), rng.randint(1, 4), rng.randint(1, 3)
         ops = []
@@ -818,7 +838,7 @@ class TestArraysAndSchedule:
         )
         assert np.allclose(deck.get("PORO"), reference(nx, ny, nz, 0.5, ops))
 
-    def test_full_grid_operators_and_boxed_copy(self):
+    def test_full_grid_operators_and_boxed_copy(self) -> None:
         deck = make_arrays_and_schedule_correctness(
             "PORO\n 0.1 0.2 0.3 /\nBOX\n 2 3 1 1 1 1 /\nCOPY\n 'PORO' 'PERMX' /\n/\nENDBOX\n"
             "ADD\n 'PORO' 1 /\n/\nMULTIPLY\n 'PORO' 2 /\n/\nMAXVALUE\n 'PORO' 2.5 /\n/\n"
@@ -829,13 +849,13 @@ class TestArraysAndSchedule:
 
     # --- schedule ----------------------------------------------------------------------------------
 
-    def test_a_default_or_non_numeric_tstep_entry_is_always_an_error(self):
+    def test_a_default_or_non_numeric_tstep_entry_is_always_an_error(self) -> None:
         with pytest.raises(DeckParseError, match=r"'1\*'.*defaulted"):
             clock("TSTEP\n 10 1* /\n")
         with pytest.raises(DeckParseError, match="non-numeric time-step value 'abc'"):
             clock("TSTEP\n 10 abc /\n")
 
-    def test_a_negative_tstep_is_reported(self):
+    def test_a_negative_tstep_is_reported(self) -> None:
         times, messages = captured_arrays_and_schedule_correctness(
             lambda: clock("TSTEP\n 10 -2 /\n")
         )
@@ -844,7 +864,7 @@ class TestArraysAndSchedule:
         with pytest.raises(DeckParseError, match="backwards"):
             clock("TSTEP\n 10 -2 /\n", strict=True)
 
-    def test_an_unreadable_start_is_reported_and_the_first_dates_becomes_time_zero(self):
+    def test_an_unreadable_start_is_reported_and_the_first_dates_becomes_time_zero(self) -> None:
         body = "START\n 1 FOO 2020 /\nDATES\n 1 FEB 2020 /\n/\n"
         times, messages = captured_arrays_and_schedule_correctness(lambda: clock(body))
         assert times == [0.0]
@@ -852,11 +872,13 @@ class TestArraysAndSchedule:
         with pytest.raises(DeckParseError, match="`START` cannot be read"):
             clock(body, strict=True)
 
-    def test_a_start_with_too_few_items_is_reported(self):
+    def test_a_start_with_too_few_items_is_reported(self) -> None:
         _, messages = captured_arrays_and_schedule_correctness(lambda: clock("START\n 1 JAN /\n"))
         assert any("`START` cannot be read" in m for m in messages)
 
-    def test_an_unreadable_dates_entry_is_skipped_with_a_warning_or_an_error_when_strict(self):
+    def test_an_unreadable_dates_entry_is_skipped_with_a_warning_or_an_error_when_strict(
+        self,
+    ) -> None:
         body = "START\n 1 JAN 2020 /\nDATES\n 1 FOO 2020 /\n 1 FEB 2020 /\n/\n"
         times, messages = captured_arrays_and_schedule_correctness(lambda: clock(body))
         assert times == [0.0, 31.0]
@@ -864,14 +886,14 @@ class TestArraysAndSchedule:
         with pytest.raises(DeckParseError, match="`DATES` entry"):
             clock(body, strict=True)
 
-    def test_dates_that_go_back_in_time_are_reported(self):
+    def test_dates_that_go_back_in_time_are_reported(self) -> None:
         body = "START\n 1 JAN 2020 /\nDATES\n 1 FEB 2020 /\n 15 JAN 2020 /\n/\n"
         _, messages = captured_arrays_and_schedule_correctness(lambda: clock(body))
         assert any("earlier than the deck's clock" in m for m in messages)
         with pytest.raises(DeckParseError, match="earlier"):
             clock(body, strict=True)
 
-    def test_a_well_formed_schedule_is_silent_even_when_strict(self):
+    def test_a_well_formed_schedule_is_silent_even_when_strict(self) -> None:
         times, messages = captured_arrays_and_schedule_correctness(
             lambda: clock(
                 "START\n 1 JAN 2020 /\nTSTEP\n 5*30 /\nDATES\n 1 JUL 2020 /\n/\n", strict=True

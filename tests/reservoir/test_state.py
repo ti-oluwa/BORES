@@ -12,6 +12,7 @@ from bores.reservoir.state import (
     DEFAULT_DATAFRAME_FIELDS,
     HYSTERESIS_DATAFRAME_FIELDS,
     Hysteresis,
+    ReservoirState,
     advance_phase_hysteresis,
     as_dataframe,
 )
@@ -26,8 +27,12 @@ GAS_PATH = [0.10, 0.25, 0.40, 0.30, 0.20, 0.30, 0.45]
 
 
 def _walk(
-    *, water_path, gas_path, water_imbibition_when_increasing, gas_imbibition_when_increasing
-):
+    *,
+    water_path: list[float],
+    gas_path: list[float],
+    water_imbibition_when_increasing: bool,
+    gas_imbibition_when_increasing: bool,
+) -> list[Hysteresis]:
     state = Hysteresis.from_saturation(
         water_saturation=np.array([water_path[0]]),
         gas_saturation=np.array([gas_path[0]]),
@@ -61,7 +66,7 @@ ARRAYS = [
 
 
 @pytest.fixture(scope="module")
-def state():
+def state() -> ReservoirState:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         case = SimulationCase.from_deck(
@@ -73,7 +78,7 @@ def state():
 class TestHysteresisTracking:
     """The saturation history that feeds the hysteresis scanning curves."""
 
-    def test_non_wetting_gas_imbibes_while_it_falls_from_its_peak(self):
+    def test_non_wetting_gas_imbibes_while_it_falls_from_its_peak(self) -> None:
         history = _walk(
             water_path=[0.2] * len(GAS_PATH),
             gas_path=GAS_PATH,
@@ -106,7 +111,7 @@ class TestHysteresisTracking:
             0.45,
         ])
 
-    def test_wetting_water_imbibes_while_it_rises_from_its_minimum(self):
+    def test_wetting_water_imbibes_while_it_rises_from_its_minimum(self) -> None:
         history = _walk(
             water_path=WATER_PATH,
             gas_path=[0.1] * len(WATER_PATH),
@@ -135,7 +140,7 @@ class TestHysteresisTracking:
             0.5,
         ])
 
-    def test_a_change_inside_the_tolerance_does_not_flip_the_regime(self):
+    def test_a_change_inside_the_tolerance_does_not_flip_the_regime(self) -> None:
         state = Hysteresis.from_saturation(
             water_saturation=np.array([0.2]), gas_saturation=np.array([0.3])
         )
@@ -150,7 +155,7 @@ class TestHysteresisTracking:
         )
         assert not wobbled.gas_imbibition_flag[0]
 
-    def test_each_cell_is_tracked_on_its_own(self):
+    def test_each_cell_is_tracked_on_its_own(self) -> None:
         previous = np.array([0.1, 0.4, 0.4])
         new = np.array([0.3, 0.3, 0.4])
         flag = np.zeros(3, dtype=bool)
@@ -168,7 +173,7 @@ class TestHysteresisTracking:
         np.testing.assert_allclose(new_max, [0.3, 0.4, 0.4])
         np.testing.assert_allclose(new_reversal, [0.3, 0.4, 0.4])
 
-    def test_the_workspace_updates_in_place_and_matches_the_immutable_state(self):
+    def test_the_workspace_updates_in_place_and_matches_the_immutable_state(self) -> None:
         rng = np.random.default_rng(7)
         shape = (3, 4)
         water = rng.uniform(0.2, 0.6, shape)
@@ -227,7 +232,7 @@ class TestHysteresisTracking:
             )
         )
 
-    def test_an_output_that_cannot_be_written_in_place_is_rejected(self):
+    def test_an_output_that_cannot_be_written_in_place_is_rejected(self) -> None:
         saturation = np.full(4, 0.3)
         with pytest.raises(ValidationError):
             advance_phase_hysteresis(
@@ -240,7 +245,7 @@ class TestHysteresisTracking:
                 out_max_saturation=np.zeros(8)[::2],
             )
 
-    def test_the_historical_minimum_water_saturation_only_ever_falls(self):
+    def test_the_historical_minimum_water_saturation_only_ever_falls(self) -> None:
         history = _walk(
             water_path=WATER_PATH,
             gas_path=[0.1] * len(WATER_PATH),
@@ -255,13 +260,13 @@ class TestHysteresisTracking:
             0.2,
         ])
 
-    def test_the_minimum_starts_at_the_initial_water_saturation(self):
+    def test_the_minimum_starts_at_the_initial_water_saturation(self) -> None:
         state = Hysteresis.from_saturation(
             water_saturation=np.array([0.4, 0.6]), gas_saturation=np.array([0.0, 0.1])
         )
         np.testing.assert_allclose(state.min_water_saturation, [0.4, 0.6])
 
-    def test_the_workspace_snapshot_carries_the_minimum(self):
+    def test_the_workspace_snapshot_carries_the_minimum(self) -> None:
         state = Hysteresis.from_saturation(
             water_saturation=np.array([0.5, 0.5]), gas_saturation=np.array([0.1, 0.1])
         )
@@ -276,7 +281,7 @@ class TestHysteresisTracking:
         )
         np.testing.assert_allclose(workspace.snapshot().min_water_saturation, [0.3, 0.5])
 
-    def test_the_minimum_and_where_it_is_written_must_be_given_together(self):
+    def test_the_minimum_and_where_it_is_written_must_be_given_together(self) -> None:
         saturation = np.full(4, 0.3)
         arguments = dict(
             new_saturation=saturation,
@@ -291,7 +296,7 @@ class TestHysteresisTracking:
         with pytest.raises(ValidationError):
             advance_phase_hysteresis(**arguments, out_min_saturation=np.empty(4))
 
-    def test_the_historical_minimum_gas_saturation_only_ever_falls(self):
+    def test_the_historical_minimum_gas_saturation_only_ever_falls(self) -> None:
         history = _walk(
             water_path=[0.2] * len(GAS_PATH),
             gas_path=GAS_PATH,
@@ -319,7 +324,7 @@ class TestHysteresisTracking:
             0.1,
         ])
 
-    def test_the_workspace_tracks_the_minimum_gas_saturation_in_place(self):
+    def test_the_workspace_tracks_the_minimum_gas_saturation_in_place(self) -> None:
         state = Hysteresis.from_saturation(
             water_saturation=np.array([0.5, 0.5]), gas_saturation=np.array([0.3, 0.3])
         )
@@ -337,7 +342,9 @@ class TestHysteresisTracking:
         assert workspace.min_gas_saturation is array
         np.testing.assert_allclose(workspace.snapshot().min_gas_saturation, [0.1, 0.3])
 
-    def test_a_wetting_phase_that_turns_back_before_its_peak_reverses_where_it_turned(self):
+    def test_a_wetting_phase_that_turns_back_before_its_peak_reverses_where_it_turned(
+        self,
+    ) -> None:
         # Water falls to 0.2, climbs to 0.6 (its peak), falls to 0.35, climbs to 0.5, then falls again.
         water_path = [0.5, 0.2, 0.6, 0.35, 0.5, 0.45]
         history = _walk(
@@ -358,18 +365,18 @@ class TestHysteresisTracking:
 class TestValidate:
     """`ReservoirState.validate` covers every array of the state."""
 
-    def test_a_state_built_from_a_deck_is_valid(self, state):
+    def test_a_state_built_from_a_deck_is_valid(self, state: ReservoirState) -> None:
         state.validate()
 
     @pytest.mark.parametrize("name", ARRAYS)
-    def test_a_non_finite_value_is_rejected(self, state, name):
+    def test_a_non_finite_value_is_rejected(self, state: ReservoirState, name: str) -> None:
         broken = np.array(getattr(state, name), copy=True)
         broken[0] = np.nan
         with pytest.raises(ValidationError, match=name):
             state.evolve(**{name: broken}).validate()
 
     @pytest.mark.parametrize("name", ARRAYS)
-    def test_a_negative_value_is_rejected(self, state, name):
+    def test_a_negative_value_is_rejected(self, state: ReservoirState, name: str) -> None:
         broken = np.array(getattr(state, name), copy=True)
         broken[0] = -1.0
         with pytest.raises(ValidationError, match=f"{name}.*negative"):
@@ -379,7 +386,7 @@ class TestValidate:
 class TestAsDataframe:
     """`ReservoirState.as_dataframe` and `as_dataframe`."""
 
-    def test_a_single_state_has_a_row_for_each_cell_and_no_label(self, backend):
+    def test_a_single_state_has_a_row_for_each_cell_and_no_label(self, backend: str) -> None:
         state = make_reservoir_state()
         columns = as_columns(as_dataframe(state, backend=backend))
         assert list(columns) == ["cell_index", *DEFAULT_DATAFRAME_FIELDS]
@@ -387,14 +394,14 @@ class TestAsDataframe:
         assert columns["pressure"] == state.pressure.tolist()
         assert columns["water_saturation"] == pytest.approx(state.water_saturation.tolist())
 
-    def test_several_states_stack_in_order_with_a_snapshot_label(self, backend):
+    def test_several_states_stack_in_order_with_a_snapshot_label(self, backend: str) -> None:
         first, second = make_reservoir_state(), make_reservoir_state(shift=-100.0)
         columns = as_columns(as_dataframe([first, second], backend=backend))
         assert columns["snapshot"] == [0] * N_CELLS + [1] * N_CELLS
         assert columns["cell_index"] == list(range(N_CELLS)) * 2
         assert columns["pressure"] == first.pressure.tolist() + second.pressure.tolist()
 
-    def test_times_replace_the_snapshot_label(self, backend):
+    def test_times_replace_the_snapshot_label(self, backend: str) -> None:
         states = [make_reservoir_state(), make_reservoir_state(shift=-1.0)]
         columns = as_columns(as_dataframe(states, backend=backend, times=[0.0, 30.0]))
         assert "snapshot" not in columns
@@ -402,11 +409,11 @@ class TestAsDataframe:
         single = as_columns(as_dataframe(states[0], backend=backend, times=5.0))
         assert single["time"] == [5.0] * N_CELLS
 
-    def test_a_generator_of_states_is_accepted(self, backend):
+    def test_a_generator_of_states_is_accepted(self, backend: str) -> None:
         states = (make_reservoir_state(shift=float(i)) for i in range(3))
         assert as_dataframe(states, backend=backend).shape[0] == 3 * N_CELLS
 
-    def test_fields_choose_the_columns_and_include_derived_ones(self, backend):
+    def test_fields_choose_the_columns_and_include_derived_ones(self, backend: str) -> None:
         state = make_reservoir_state()
         columns = as_columns(
             as_dataframe(state, backend=backend, fields=["total_gas_mass", "pressure"])
@@ -414,13 +421,13 @@ class TestAsDataframe:
         assert list(columns) == ["cell_index", "total_gas_mass", "pressure"]
         assert columns["total_gas_mass"] == state.total_gas_mass.tolist()
 
-    def test_all_fields_leave_out_those_without_values(self, backend):
+    def test_all_fields_leave_out_those_without_values(self, backend: str) -> None:
         columns = as_columns(as_dataframe(make_reservoir_state(), backend=backend, fields="all"))
         assert "solvent_concentration" not in columns
         assert "pressure" in columns and "oil_mass" in columns
         assert not set(HYSTERESIS_DATAFRAME_FIELDS) & set(columns)
 
-    def test_cells_by_index_and_by_mask(self, backend):
+    def test_cells_by_index_and_by_mask(self, backend: str) -> None:
         state = make_reservoir_state()
         by_index = as_columns(as_dataframe(state, backend=backend, cells=[5, 2]))
         assert by_index["cell_index"] == [5, 2]
@@ -429,7 +436,7 @@ class TestAsDataframe:
         mask[[1, 2]] = True
         assert as_columns(as_dataframe(state, backend=backend, cells=mask))["cell_index"] == [1, 2]
 
-    def test_grid_adds_ijk_and_optionally_centroids(self, backend):
+    def test_grid_adds_ijk_and_optionally_centroids(self, backend: str) -> None:
         grid = make_grid()
         columns = as_columns(
             as_dataframe(make_reservoir_state(), backend=backend, grid=grid, centroids=True)
@@ -443,7 +450,7 @@ class TestAsDataframe:
                 grid.cell_centroids[cell].tolist()
             )
 
-    def test_grid_columns_repeat_for_every_stacked_state(self, backend):
+    def test_grid_columns_repeat_for_every_stacked_state(self, backend: str) -> None:
         states = [make_reservoir_state(), make_reservoir_state(shift=1.0)]
         columns = as_columns(
             as_dataframe(states, backend=backend, grid=make_grid(), cells=[0, 11])
@@ -451,21 +458,21 @@ class TestAsDataframe:
         assert columns["cell_index"] == [0, 11, 0, 11]
         assert columns["k"] == [0, 1, 0, 1]
 
-    def test_units_are_converted_before_reporting(self, backend):
+    def test_units_are_converted_before_reporting(self, backend: str) -> None:
         state = make_reservoir_state()
         columns = as_columns(as_dataframe(state, backend=backend, unit_system=UnitSystem.METRIC))
         expected = state.convert(UnitSystem.METRIC).pressure.tolist()
         assert columns["pressure"] == pytest.approx(expected)
         assert columns["pressure"][0] != state.pressure[0]
 
-    def test_dtype_is_kept_unless_overridden(self, backend):
+    def test_dtype_is_kept_unless_overridden(self, backend: str) -> None:
         state = make_reservoir_state(dtype=np.float32)
         kept = as_dataframe(state, backend=backend, fields=["pressure"])
         assert "32" in str(kept["pressure"].dtype)
         forced = as_dataframe(state, backend=backend, fields=["pressure"], dtype=np.float64)
         assert "64" in str(forced["pressure"].dtype)
 
-    def test_hysteresis_arrays_are_exported_when_the_state_tracks_them(self, backend):
+    def test_hysteresis_arrays_are_exported_when_the_state_tracks_them(self, backend: str) -> None:
         state = make_reservoir_state(hysteresis=True)
         frame = as_dataframe(state, backend=backend, fields=list(HYSTERESIS_DATAFRAME_FIELDS))
         columns = as_columns(frame)
@@ -479,7 +486,9 @@ class TestAsDataframe:
         assert columns["water_imbibition_flag"] == [False] * N_CELLS
         assert "bool" in str(frame["gas_imbibition_flag"].dtype).lower()
 
-    def test_hysteresis_export_follows_an_advance_of_the_tracked_history(self, backend):
+    def test_hysteresis_export_follows_an_advance_of_the_tracked_history(
+        self, backend: str
+    ) -> None:
         state = make_reservoir_state(hysteresis=True)
         rising = np.zeros(N_CELLS)
         rising[:4] = 0.1
@@ -510,7 +519,9 @@ class TestAsDataframe:
         )
         assert columns["max_water_saturation"][0] > state.hysteresis.max_water_saturation[0]
 
-    def test_all_fields_include_hysteresis_only_when_every_state_has_it(self, backend):
+    def test_all_fields_include_hysteresis_only_when_every_state_has_it(
+        self, backend: str
+    ) -> None:
         tracked, untracked = make_reservoir_state(hysteresis=True), make_reservoir_state()
         assert "max_water_saturation" in as_columns(
             as_dataframe(tracked, backend=backend, fields="all")
@@ -518,7 +529,7 @@ class TestAsDataframe:
         mixed = as_columns(as_dataframe([tracked, untracked], backend=backend, fields="all"))
         assert "max_water_saturation" not in mixed
 
-    def test_asking_for_hysteresis_a_state_does_not_track_is_rejected(self, backend):
+    def test_asking_for_hysteresis_a_state_does_not_track_is_rejected(self, backend: str) -> None:
         with pytest.raises(ValidationError, match="hysteresis"):
             as_dataframe(make_reservoir_state(), backend=backend, fields=["max_water_saturation"])
         with pytest.raises(ValidationError, match="state 1"):
@@ -528,7 +539,7 @@ class TestAsDataframe:
                 fields=["max_water_saturation"],
             )
 
-    def test_empty_input_gives_an_empty_frame_with_the_columns(self, backend):
+    def test_empty_input_gives_an_empty_frame_with_the_columns(self, backend: str) -> None:
         frame = as_dataframe([], backend=backend)
         assert frame.shape == (0, 2 + len(DEFAULT_DATAFRAME_FIELDS))
         assert list(frame.columns)[:2] == ["snapshot", "cell_index"]
@@ -547,12 +558,12 @@ class TestAsDataframe:
             ({"backend": "arrow"}, "backend"),
         ],
     )
-    def test_invalid_requests_are_rejected(self, kwargs, message):
+    def test_invalid_requests_are_rejected(self, kwargs: object, message: str) -> None:
         states = [make_reservoir_state(), make_reservoir_state(shift=1.0)]
         with pytest.raises(ValidationError, match=message):
             as_dataframe(states, **kwargs)
 
-    def test_inconsistent_inputs_are_rejected(self):
+    def test_inconsistent_inputs_are_rejected(self) -> None:
         with pytest.raises(ValidationError, match="ReservoirState"):
             as_dataframe([make_reservoir_state(), "state"])
         with pytest.raises(ValidationError, match="unit systems"):
@@ -563,7 +574,7 @@ class TestAsDataframe:
         with pytest.raises(ValidationError, match="cells"):
             as_dataframe(make_reservoir_state(), grid=make_cartesian_grid(nx=2, ny=2, nz=2))
 
-    def test_the_method_gives_the_same_frame_as_the_function(self, backend):
+    def test_the_method_gives_the_same_frame_as_the_function(self, backend: str) -> None:
         state = make_reservoir_state(hysteresis=True)
         kwargs = {
             "backend": backend,

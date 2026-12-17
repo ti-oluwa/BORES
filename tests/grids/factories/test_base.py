@@ -6,7 +6,9 @@ import numpy as np
 class TestFaceDeduplication:
     """Faces are numbered by first listing; a third cell is rejected."""
 
-    def test_face_deduplication_numbers_faces_by_first_listing_and_rejects_a_third_cell(self):
+    def test_face_deduplication_numbers_faces_by_first_listing_and_rejects_a_third_cell(
+        self,
+    ) -> None:
         import pytest
 
         from bores.errors import InvalidFaceConnectivityError

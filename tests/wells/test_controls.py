@@ -1,5 +1,7 @@
 """Tests for `bores.wells.controls`."""
 
+from pathlib import Path
+
 import pytest
 
 from bores.serde.stores.json import JSONStore
@@ -51,7 +53,7 @@ CONTROLS = [
 ]
 
 
-def make_state(control, active_limit):
+def make_state(control: InjectorControl | ProducerControl, active_limit: object) -> WellState:
     perforation_state = PerforationState(
         perforation=Perforation(top_depth=1000.0, bottom_depth=1010.0),
         cell_index=3,
@@ -74,12 +76,16 @@ class TestControlSerde:
     """Controls survive a save and load."""
 
     @pytest.mark.parametrize("limit", LIMITS, ids=lambda limit: type(limit).__name__)
-    def test_limit_dump_and_load_keep_values(self, limit):
+    def test_limit_dump_and_load_keep_values(
+        self, limit: BHPLimit | EconomicLimit | RateLimit | THPLimit
+    ) -> None:
         loaded = type(limit).load(limit.dump())
         assert loaded == limit
 
     @pytest.mark.parametrize("control", CONTROLS, ids=lambda control: type(control).__name__)
-    def test_control_dump_and_load_keep_values_and_limit_subclasses(self, control):
+    def test_control_dump_and_load_keep_values_and_limit_subclasses(
+        self, control: InjectorControl | ProducerControl
+    ) -> None:
         loaded = type(control).load(control.dump())
         assert loaded == control
         assert tuple(type(limit) for limit in loaded.limits) == tuple(
@@ -90,7 +96,9 @@ class TestControlSerde:
     @pytest.mark.parametrize(
         "active_limit", [None, BHPLimit(min_value=1000.0)], ids=["none", "bhp"]
     )
-    def test_well_state_dump_contains_only_plain_data(self, control, active_limit):
+    def test_well_state_dump_contains_only_plain_data(
+        self, control: InjectorControl | ProducerControl, active_limit: BHPLimit | None
+    ) -> None:
         state = make_state(control, active_limit)
         dumped = state.dump()
         assert isinstance(dumped["active_control"], dict)
@@ -99,7 +107,12 @@ class TestControlSerde:
 
     @pytest.mark.parametrize("control", CONTROLS, ids=lambda control: type(control).__name__)
     @pytest.mark.parametrize("limit", LIMITS, ids=lambda limit: type(limit).__name__)
-    def test_well_state_round_trips_through_a_json_file(self, tmp_path, control, limit):
+    def test_well_state_round_trips_through_a_json_file(
+        self,
+        tmp_path: Path,
+        control: InjectorControl | ProducerControl,
+        limit: BHPLimit | EconomicLimit | RateLimit | THPLimit,
+    ) -> None:
         state = make_state(control, limit)
         path = tmp_path / "well_state.json"
         state.save(JSONStore(path))
@@ -108,7 +121,7 @@ class TestControlSerde:
         assert type(loaded.active_control) is type(control)
         assert type(loaded.active_limit) is type(limit)
 
-    def test_well_state_round_trips_through_an_hdf5_file(self, tmp_path):
+    def test_well_state_round_trips_through_an_hdf5_file(self, tmp_path: Path) -> None:
         pytest.importorskip("h5py")
         from bores.serde.stores.hdf5 import HDF5Store
 
@@ -119,7 +132,7 @@ class TestControlSerde:
         assert loaded == state
         assert type(loaded.active_limit) is EconomicLimit
 
-    def test_unit_system_survives_the_round_trip(self):
+    def test_unit_system_survives_the_round_trip(self) -> None:
         control = ProducerControl(
             mode=ProducerControlMode.BHP, target_bhp=100.0, unit_system=UnitSystem.METRIC
         )

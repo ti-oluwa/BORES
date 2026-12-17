@@ -6,7 +6,9 @@ import pytest
 from scipy.interpolate import PchipInterpolator
 
 from bores.blackoil.satfunc.capillary_pressure.models import BrooksCoreyCapillaryPressureTable
+from bores.blackoil.satfunc.capillary_pressure.tables import ThreePhaseCapillaryPressureTable
 from bores.blackoil.satfunc.relperm.models import BrooksCoreyRelPermTable
+from bores.blackoil.satfunc.relperm.tables import ThreePhaseRelPermTable
 from bores.blackoil.satfunc.tables import (
     as_three_phase_capillary_pressure_table,
     as_three_phase_relperm_table,
@@ -14,7 +16,7 @@ from bores.blackoil.satfunc.tables import (
 )
 from bores.blackoil.satfunc.utils import pchip_resample
 from bores.errors import ValidationError
-from bores.types import FluidPhase, UnitSystem
+from bores.types import FloatArray, FluidPhase, UnitSystem
 
 ENDPOINTS = {
     "irreducible_water_saturation": 0.2,
@@ -24,7 +26,7 @@ ENDPOINTS = {
 }
 
 
-def _relperm_source(**kwargs):
+def _relperm_source(**kwargs: str) -> ThreePhaseRelPermTable:
     kwargs.setdefault("n_points", 60)
     kwargs.setdefault("n_endpoint_extra", 0)
     return as_three_phase_relperm_table(
@@ -32,7 +34,7 @@ def _relperm_source(**kwargs):
     )
 
 
-def _capillary_source(**kwargs):
+def _capillary_source(**kwargs: str) -> ThreePhaseCapillaryPressureTable:
     kwargs.setdefault("n_points", 60)
     kwargs.setdefault("n_endpoint_extra", 0)
     return as_three_phase_capillary_pressure_table(
@@ -40,12 +42,14 @@ def _capillary_source(**kwargs):
     )
 
 
-def _count_near_start(axis, span):
+def _count_near_start(axis: FloatArray, span: float) -> int:
     """Number of knots in the first 10 % of the range."""
     return int(np.sum(axis < axis[0] + 0.1 * span))
 
 
-def _assert_relperm_matches_source(result, source):
+def _assert_relperm_matches_source(
+    result: ThreePhaseRelPermTable, source: ThreePhaseRelPermTable
+) -> None:
     """Resampled arrays equal an independent PCHIP of the source evaluated on the new axis."""
     for name in ("oil_water_table", "gas_oil_table"):
         new, old = getattr(result, name), getattr(source, name)
@@ -60,7 +64,9 @@ def _assert_relperm_matches_source(result, source):
             np.testing.assert_allclose(getattr(new, attribute), expected, atol=1e-9)
 
 
-def _assert_capillary_matches_source(result, source):
+def _assert_capillary_matches_source(
+    result: ThreePhaseCapillaryPressureTable, source: ThreePhaseCapillaryPressureTable
+) -> None:
     for name in ("oil_water_table", "gas_oil_table"):
         new, old = getattr(result, name), getattr(source, name)
         axis = np.clip(
@@ -71,7 +77,7 @@ def _assert_capillary_matches_source(result, source):
 
 
 class TestPchipResample:
-    def test_target_saturations_are_used_and_clipped_for_evaluation(self):
+    def test_target_saturations_are_used_and_clipped_for_evaluation(self) -> None:
         knots = np.array([0.2, 0.4, 0.6, 0.8])
         values = knots**2
         targets = np.array([0.1, 0.3, 0.9])
@@ -81,18 +87,18 @@ class TestPchipResample:
         assert resampled[0] == pytest.approx(values[0])
         assert resampled[2] == pytest.approx(values[-1])
 
-    def test_requires_a_grid(self):
+    def test_requires_a_grid(self) -> None:
         with pytest.raises(ValueError, match="number_of_output_points"):
             pchip_resample(np.array([0.0, 1.0]), np.array([0.0, 1.0]))
 
 
 class TestTabularRelPerm:
-    def test_needs_no_saturation_endpoints(self):
+    def test_needs_no_saturation_endpoints(self) -> None:
         source = _relperm_source()
         result = as_three_phase_relperm_table(source, n_points=80, n_endpoint_extra=0)
         assert len(result.oil_water_table.reference_saturation) == 80
 
-    def test_axis_spans_source_range_and_matches_source_values(self):
+    def test_axis_spans_source_range_and_matches_source_values(self) -> None:
         source = _relperm_source()
         result = as_three_phase_relperm_table(
             source, n_points=120, n_endpoint_extra=0, dtype=np.float64
@@ -104,7 +110,7 @@ class TestTabularRelPerm:
             assert new[-1] == pytest.approx(old[-1])
         _assert_relperm_matches_source(result, source)
 
-    def test_endpoint_enrichment_is_honored(self):
+    def test_endpoint_enrichment_is_honored(self) -> None:
         source = _relperm_source()
         plain = as_three_phase_relperm_table(
             source, n_points=60, n_endpoint_extra=0, dtype=np.float64
@@ -119,7 +125,7 @@ class TestTabularRelPerm:
         assert _count_near_start(enriched_axis, span) > _count_near_start(plain_axis, span)
         _assert_relperm_matches_source(enriched, source)
 
-    def test_custom_axes_are_honored(self):
+    def test_custom_axes_are_honored(self) -> None:
         source = _relperm_source()
         oil_water_axis = np.linspace(0.2, 0.75, 11)
         gas_oil_axis = np.linspace(0.05, 0.65, 7)
@@ -133,7 +139,7 @@ class TestTabularRelPerm:
         np.testing.assert_allclose(result.gas_oil_table.reference_saturation, gas_oil_axis)
         _assert_relperm_matches_source(result, source)
 
-    def test_orientation_defaults_to_the_source(self):
+    def test_orientation_defaults_to_the_source(self) -> None:
         source = _relperm_source(
             oil_water_reference_phase="non_wetting", gas_oil_reference_phase="wetting"
         )
@@ -145,7 +151,7 @@ class TestTabularRelPerm:
             assert getattr(result, name).wetting_phase == getattr(source, name).wetting_phase
         _assert_relperm_matches_source(result, source)
 
-    def test_matching_explicit_orientation_is_accepted(self):
+    def test_matching_explicit_orientation_is_accepted(self) -> None:
         source = _relperm_source(oil_water_reference_phase="non_wetting")
         as_three_phase_relperm_table(
             source,
@@ -163,12 +169,14 @@ class TestTabularRelPerm:
             {"gas_oil_wetting_phase": FluidPhase.GAS},
         ],
     )
-    def test_conflicting_explicit_orientation_raises(self, kwargs):
+    def test_conflicting_explicit_orientation_raises(
+        self, kwargs: dict[str, FluidPhase] | dict[str, str]
+    ) -> None:
         source = _relperm_source()
         with pytest.raises(ValidationError, match="re-orient"):
             as_three_phase_relperm_table(source, **kwargs)
 
-    def test_minimum_relperm_floors_are_carried_over(self):
+    def test_minimum_relperm_floors_are_carried_over(self) -> None:
         source = _relperm_source()
         floored_oil_water = attrs.evolve(
             source.oil_water_table, min_wetting_relperm=1e-3, min_non_wetting_relperm=2e-3
@@ -182,7 +190,7 @@ class TestTabularRelPerm:
             float(result.oil_water_table.get_wetting_phase_relative_permeability(residual)) >= 1e-3
         )
 
-    def test_mixing_rule_is_kept(self):
+    def test_mixing_rule_is_kept(self) -> None:
         source = as_three_phase_relperm_table(
             BrooksCoreyRelPermTable(**ENDPOINTS),
             mixing_rule="stone_II_rule",
@@ -194,13 +202,13 @@ class TestTabularRelPerm:
 
 
 class TestAnalyticRelPerm:
-    def test_default_orientation_is_unchanged(self):
+    def test_default_orientation_is_unchanged(self) -> None:
         result = _relperm_source()
         assert result.oil_water_table.reference_phase == "wetting"
         assert result.gas_oil_table.reference_phase == "non_wetting"
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
-    def test_samplers_honor_dtype(self, dtype):
+    def test_samplers_honor_dtype(self, dtype: type[np.floating]) -> None:
         axis = np.linspace(0.2, 0.75, 9)
         _, wetting_kr, non_wetting_kr = sample_oil_water_relative_permeabilities(
             relperm_table=BrooksCoreyRelPermTable(**ENDPOINTS),
@@ -217,12 +225,12 @@ class TestAnalyticRelPerm:
 
 
 class TestTabularCapillaryPressure:
-    def test_needs_no_saturation_endpoints(self):
+    def test_needs_no_saturation_endpoints(self) -> None:
         source = _capillary_source()
         result = as_three_phase_capillary_pressure_table(source, n_points=80, n_endpoint_extra=0)
         assert len(result.oil_water_table.reference_saturation) == 80
 
-    def test_values_match_source_and_enrichment_is_honored(self):
+    def test_values_match_source_and_enrichment_is_honored(self) -> None:
         source = _capillary_source()
         plain = as_three_phase_capillary_pressure_table(
             source, n_points=60, n_endpoint_extra=0, dtype=np.float64
@@ -236,7 +244,7 @@ class TestTabularCapillaryPressure:
         _assert_capillary_matches_source(plain, source)
         _assert_capillary_matches_source(enriched, source)
 
-    def test_custom_axes_are_honored(self):
+    def test_custom_axes_are_honored(self) -> None:
         source = _capillary_source()
         axis = np.linspace(0.2, 0.75, 9)
         result = as_three_phase_capillary_pressure_table(
@@ -245,7 +253,7 @@ class TestTabularCapillaryPressure:
         np.testing.assert_allclose(result.oil_water_table.reference_saturation, axis)
         _assert_capillary_matches_source(result, source)
 
-    def test_orientation_defaults_to_the_source(self):
+    def test_orientation_defaults_to_the_source(self) -> None:
         source = _capillary_source(
             oil_water_reference_phase="non_wetting", gas_oil_reference_phase="wetting"
         )
@@ -264,13 +272,15 @@ class TestTabularCapillaryPressure:
             {"oil_water_wetting_phase": FluidPhase.OIL},
         ],
     )
-    def test_conflicting_explicit_orientation_raises(self, kwargs):
+    def test_conflicting_explicit_orientation_raises(
+        self, kwargs: dict[str, FluidPhase] | dict[str, str]
+    ) -> None:
         # Previously this silently relabeled the data
         source = _capillary_source()
         with pytest.raises(ValidationError, match="re-orient"):
             as_three_phase_capillary_pressure_table(source, **kwargs)
 
-    def test_unit_conversion_is_applied_to_the_resampled_table(self):
+    def test_unit_conversion_is_applied_to_the_resampled_table(self) -> None:
         source = _capillary_source()
         assert source.unit_system == UnitSystem.FIELD
         same = as_three_phase_capillary_pressure_table(

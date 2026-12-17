@@ -33,21 +33,23 @@ class TestVfpMatchesCorrelation:
     """A VFP table sampled from a correlation reproduces it."""
 
     @pytest.mark.parametrize("sampled", CASES, indirect=True, ids=lambda case: "-".join(case))
-    def test_table_reproduces_the_correlation_at_its_grid_points(self, sampled):
+    def test_table_reproduces_the_correlation_at_its_grid_points(self, sampled: Sampled) -> None:
         for flow, thp, water_fraction, gas_fraction in grid_points(sampled):
             expected = sampled.correlation_bhp(flow, thp, water_fraction, gas_fraction)
             actual = sampled.table_bhp(flow, thp, water_fraction, gas_fraction)
             assert actual == pytest.approx(expected, rel=1e-6)
 
     @pytest.mark.parametrize("sampled", CASES, indirect=True, ids=lambda case: "-".join(case))
-    def test_table_bhp_gives_the_correlation_back_its_thp_at_grid_points(self, sampled):
+    def test_table_bhp_gives_the_correlation_back_its_thp_at_grid_points(
+        self, sampled: Sampled
+    ) -> None:
         for flow, thp, water_fraction, gas_fraction in grid_points(sampled):
             bhp = sampled.table_bhp(flow, thp, water_fraction, gas_fraction)
             recovered = sampled.correlation_thp(bhp, flow, water_fraction, gas_fraction)
             assert recovered == pytest.approx(thp, rel=1e-5)
 
     @pytest.mark.parametrize("sampled", CASES, indirect=True, ids=lambda case: "-".join(case))
-    def test_table_tracks_the_correlation_between_grid_points(self, sampled):
+    def test_table_tracks_the_correlation_between_grid_points(self, sampled: Sampled) -> None:
         errors = np.array([
             abs(sampled.table_bhp(*point) - (truth := sampled.correlation_bhp(*point))) / truth
             for point in random_points(sampled)
@@ -62,8 +64,8 @@ class TestVfpMatchesCorrelation:
 
     @pytest.mark.parametrize("name", ["homogeneous", "beggs_and_brill"])
     def test_table_built_with_tubing_fluids_reproduces_the_correlation_at_its_grid_points(
-        self, name
-    ):
+        self, name: str
+    ) -> None:
         """The tubing is marched up with fluids read from a PVT-derived table, not one surface sample."""
         from bores.deck import DeckFile
         from bores.simulation.case import load_case
@@ -141,7 +143,9 @@ class TestVfpMatchesCorrelation:
             )
             assert recovered == pytest.approx(thp, rel=1e-5)
 
-    def test_error_estimate_separates_the_axes_and_ranks_correlations(self, sampled_cache):
+    def test_error_estimate_separates_the_axes_and_ranks_correlations(
+        self, sampled_cache: dict[tuple[str, str], Sampled]
+    ) -> None:
         with with_precision(np.float64):
             smooth = sampled_cache.setdefault(
                 ("homogeneous", "producer"), Sampled("homogeneous", "producer")
@@ -175,8 +179,12 @@ class TestVfpMatchesCorrelation:
         ],
     )
     def test_building_a_table_warns_only_when_asked_and_when_it_departs_from_the_correlation(
-        self, caplog, name, options, warns
-    ):
+        self,
+        caplog: pytest.LogCaptureFixture,
+        name: str,
+        options: dict[str, bool | float] | dict[str, float],
+        warns: bool,
+    ) -> None:
         with (
             with_precision(np.float64),
             caplog.at_level(logging.WARNING, logger="bores.wells.hydraulics.vfp"),

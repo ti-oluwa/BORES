@@ -6,10 +6,11 @@ import numpy as np
 import pytest
 
 from bores.types import UnitSystem
-from bores.wells.base import WellType
+from bores.wells.base import Wells, WellType
+from bores.wells.compile import CompiledWellControls, CompiledWellSystem
 
 
-def build_compiled_controls():
+def build_compiled_controls() -> CompiledWellControls:
     from bores.types import FluidPhase
     from bores.wells.compile import compile_well_controls
     from bores.wells.controls import (
@@ -44,7 +45,7 @@ def build_compiled_controls():
     return compile_well_controls(names=["P1", "I1", "P2"], controls=controls, wells=wells)
 
 
-def changed_compiled_system():
+def changed_compiled_system() -> tuple[Wells, CompiledWellSystem]:
     """A compiled system whose controls, limits, connections and group limits have all been changed."""
     import attrs
 
@@ -144,7 +145,7 @@ def changed_compiled_system():
 class TestVfpDecompile:
     """Decompiled controls reflect patched VFP tables and ALQ."""
 
-    def test_decompiled_controls_reflect_a_patched_vfp_table_and_alq(self):
+    def test_decompiled_controls_reflect_a_patched_vfp_table_and_alq(self) -> None:
         from bores.wells.decompile import decompile_well_control
 
         compiled = build_compiled_controls()
@@ -161,7 +162,7 @@ class TestVfpDecompile:
 class TestDecompile:
     """Decompiling shows every change made to controls, limits and groups."""
 
-    def test_decompile_shows_every_change_made_to_the_controls_limits_and_groups(self):
+    def test_decompile_shows_every_change_made_to_the_controls_limits_and_groups(self) -> None:
         from bores.wells.controls import EconomicQuantity, ProducerControlMode
         from bores.wells.decompile import decompile_group_controls, decompile_well_controls
 
@@ -184,7 +185,7 @@ class TestDecompile:
         assert group_limit.quantity == EconomicQuantity.OIL_RATE
         assert group_limit.min_value == pytest.approx(75.0)
 
-    def test_decompiled_connections_show_their_own_status_and_current_well_index(self):
+    def test_decompiled_connections_show_their_own_status_and_current_well_index(self) -> None:
         from bores.wells.base import CompletionStatus
         from bores.wells.decompile import decompile_perforations
 

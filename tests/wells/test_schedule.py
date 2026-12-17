@@ -1,25 +1,33 @@
 """Tests for `bores.wells.schedule`: lift actions, events and repeating items."""
 
 import types
+from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from bores.deck import DeckFile
 from bores.errors import ValidationError
-from bores.types import UnitSystem
+from bores.schedule import ThresholdEvent
+from bores.schedule.base import Firings, Schedule, ScheduleContext, ScheduleItem
+from bores.types import FloatArray, PhaseValues, UnitSystem
 from bores.units import get_conversion_factors
 from bores.wells.base import WellType
+from bores.wells.compile import CompiledWellControls
 from bores.wells.hydraulics.base import compile_connection_fluids
+from bores.wells.resolution.spec import WellControlSpec
+from bores.wells.resolution.tubing import WellTubing
+from bores.wells.workspace import PerforationWorkspace
 
 
-def deck_from(tmp_path, text, unit="FIELD"):
+def deck_from(tmp_path: Path, text: str, unit: str = "FIELD") -> DeckFile:
     path = tmp_path / "case.DATA"
     path.write_text(f"RUNSPEC\n{unit}\nSCHEDULE\n{text}")
     return DeckFile.from_path(path) if hasattr(DeckFile, "from_path") else DeckFile(path)
 
 
-def build_compiled_controls():
+def build_compiled_controls() -> CompiledWellControls:
     from bores.types import FluidPhase
     from bores.wells.compile import compile_well_controls
     from bores.wells.controls import (
@@ -54,7 +62,7 @@ def build_compiled_controls():
     return compile_well_controls(names=["P1", "I1", "P2"], controls=controls, wells=wells)
 
 
-def lift_model():
+def lift_model() -> SimpleNamespace:
     controls = build_compiled_controls()
     rows = {"P1": 0, "I1": 1, "P2": 2}
     return types.SimpleNamespace(
@@ -65,7 +73,12 @@ def lift_model():
 class StubWorkspace:
     """Stands in for `SimulationWorkspace`, which the rate events type-check their input against."""
 
-    def __init__(self, oil, water, gas):
+    def __init__(
+        self,
+        oil: tuple[float, float, float] | tuple[float, int, int],
+        water: tuple[float, float, float] | tuple[float, int, int],
+        gas: tuple[float, float, float] | tuple[float, int, int],
+    ) -> None:
         self.wells = types.SimpleNamespace(
             surface_oil_rates=np.array(oil, dtype=float),
             surface_water_rates=np.array(water, dtype=float),
@@ -77,11 +90,16 @@ class StubWorkspace:
 
 
 @pytest.fixture
-def stub_workspace_type(monkeypatch):
+def stub_workspace_type(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("bores.simulation.workspace.SimulationWorkspace", StubWorkspace)
 
 
-def event_context(time, oil=(0.0, 0.0, 0.0), water=(0.0, 0.0, 0.0), gas=(0.0, 0.0, 0.0)):
+def event_context(
+    time: float,
+    oil: tuple[float, float, float] | tuple[float, int, int] = (0.0, 0.0, 0.0),
+    water: tuple[float, float, float] | tuple[float, int, int] = (0.0, 0.0, 0.0),
+    gas: tuple[float, float, float] | tuple[float, int, int] = (0.0, 0.0, 0.0),
+) -> SimpleNamespace:
     return types.SimpleNamespace(
         time=time, previous_time=None, extra={"workspace": StubWorkspace(oil, water, gas)}
     )
@@ -94,7 +112,7 @@ WLIFT_SCHEDULE = (
 )
 
 
-def wlift_item(tmp_path, text=WLIFT_SCHEDULE):
+def wlift_item(tmp_path: Path, text: str = WLIFT_SCHEDULE) -> ScheduleItem:
     from bores.wells.deck import load_well_schedule
 
     deck = deck_from(tmp_path, text)
@@ -105,7 +123,14 @@ def wlift_item(tmp_path, text=WLIFT_SCHEDULE):
     )
 
 
-def scenario(*, unit_system, geometry, reference_kind, rate_kind, dtype):
+def scenario(
+    *,
+    unit_system: UnitSystem,
+    geometry: str,
+    reference_kind: str,
+    rate_kind: str,
+    dtype: type[np.floating],
+) -> SimpleNamespace:
     """Per-connection inputs for one well in `unit_system`, consistent in its units."""
     import math
 
@@ -196,10 +221,10 @@ KERNELS = [
 ]
 
 
-def control_model():
+def control_model() -> SimpleNamespace:
     rows = {"P1": 0, "I1": 1, "P2": 2}
 
-    def well_row(*, name):
+    def well_row(*, name: tuple[str, str] | tuple[str]) -> list[int]:
         return [rows[one] for one in name] if isinstance(name, (list, tuple)) else rows[name]
 
     return types.SimpleNamespace(
@@ -207,7 +232,7 @@ def control_model():
     )
 
 
-def connection_target(**target):
+def connection_target(**target: int) -> list[int]:
     from bores.datastructures import GridDimensions
     from bores.wells.schedule import get_matching_connection_rows
 
@@ -225,32 +250,36 @@ def connection_target(**target):
 class FiringProbe:
     """Counts how many times it has run."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.runs = 0
 
-    def __call__(self, model, context):
+    def __call__(self, model: None, context: ScheduleContext) -> None:
         self.runs += 1
         return model
 
 
-def always_high_threshold():
-    from bores.schedule import ComparisonOperator, ThresholdEvent
+def always_high_threshold() -> ThresholdEvent:
+    from bores.schedule import ComparisonOperator
 
     class Always(ThresholdEvent):
-        def get_value(self, *, model, context):
+        def get_value(self, *, model: None, context: ScheduleContext) -> float:
             return 10.0
 
     return Always(op=ComparisonOperator.GT, threshold=1.0)
 
 
-def run_checks(schedule, *, times, firings):
+def run_checks(schedule: Schedule, *, times: list[float], firings: Firings) -> None:
     for time in times:
         schedule.advance(None, time=time, firings=firings)
 
 
 def build_case_workspace(
-    *, unit_system, geometry="vertical", mobility=1e-4, d_factor=float("nan")
-):
+    *,
+    unit_system: UnitSystem,
+    geometry: str = "vertical",
+    mobility: float = 1e-4,
+    d_factor: float = float("nan"),
+) -> tuple[SimpleNamespace, PerforationWorkspace]:
     """A real perforation workspace for six connections, with rates of an ordinary size."""
     from bores.types import PhaseValues
     from bores.wells.state import ConnectionSample
@@ -303,7 +332,7 @@ def build_case_workspace(
     return case, workspace
 
 
-def copy_workspace(workspace):
+def copy_workspace(workspace: PerforationWorkspace) -> PerforationWorkspace:
     """A deep copy of a perforation workspace, since solving updates its arrays in place."""
     import copy
 
@@ -313,7 +342,9 @@ def copy_workspace(workspace):
 FIXED_POINT_DRIVERS = ["uniform", "hydrostatic", *[name for name, _ in KERNELS]]
 
 
-def mode_setup(solver_name, case, unit_system):
+def mode_setup(
+    solver_name: str, case: SimpleNamespace, unit_system: UnitSystem
+) -> tuple[WellTubing, WellControlSpec]:
     """The tubing and control spec that select each of the seven fixed-point solvers."""
     import importlib
 
@@ -337,8 +368,18 @@ def mode_setup(solver_name, case, unit_system):
 
 
 def reference_rate_bisection(
-    *, tubing, case, workspace, mask, is_injector, spec, target, low, high, condition
-):
+    *,
+    tubing: WellTubing,
+    case: SimpleNamespace,
+    workspace: PerforationWorkspace,
+    mask: PhaseValues,
+    is_injector: bool,
+    spec: WellControlSpec,
+    target: float,
+    low: float,
+    high: float,
+    condition: str,
+) -> tuple[float, FloatArray, PhaseValues]:
     """The rate bisection written as a plain Python loop over the compiled solve."""
     from bores.wells.resolution.fixed_point import (
         get_trial_pressure,
@@ -377,7 +418,7 @@ def reference_rate_bisection(
 class TestLiftActionsAndEvents:
     """`WLIFT` actions, triggers and time-window events."""
 
-    def test_set_well_lift_patches_only_what_it_is_given(self):
+    def test_set_well_lift_patches_only_what_it_is_given(self) -> None:
         from bores.wells.compile import UNSET_INT
         from bores.wells.schedule import SetWellLift
 
@@ -404,13 +445,15 @@ class TestLiftActionsAndEvents:
             {"well_name": "P1", "efficiency_factor": 1.5},
         ],
     )
-    def test_set_well_lift_rejects_invalid_requests(self, kwargs):
+    def test_set_well_lift_rejects_invalid_requests(self, kwargs: dict[str, float | str]) -> None:
         from bores.wells.schedule import SetWellLift
 
         with pytest.raises(ValidationError):
             SetWellLift(**kwargs)(lift_model(), None)
 
-    def test_schedule_turns_wlift_and_reissued_controls_into_lift_actions(self, tmp_path):
+    def test_schedule_turns_wlift_and_reissued_controls_into_lift_actions(
+        self, tmp_path: Path
+    ) -> None:
         from bores.wells.deck import load_well_schedule
         from bores.wells.schedule import SetWellLift
 
@@ -433,7 +476,7 @@ class TestLiftActionsAndEvents:
             0.8,
         )
 
-    def test_time_window_event_is_live_only_inside_the_window(self):
+    def test_time_window_event_is_live_only_inside_the_window(self) -> None:
         from bores.schedule.events import TimeWindowEvent
 
         window = TimeWindowEvent(start=30.0, end=90.0)
@@ -448,7 +491,9 @@ class TestLiftActionsAndEvents:
         ]
         assert TimeWindowEvent(start=30.0)(None, types.SimpleNamespace(time=1e9))
 
-    def test_rate_water_cut_and_gas_oil_ratio_events_read_the_workspace(self, stub_workspace_type):
+    def test_rate_water_cut_and_gas_oil_ratio_events_read_the_workspace(
+        self, stub_workspace_type: None
+    ) -> None:
         from bores.schedule.events import ComparisonOperator
         from bores.wells.controls import RateQuantity
         from bores.wells.schedule import GasOilRatioThreshold, RateThreshold, WaterCutThreshold
@@ -485,8 +530,8 @@ class TestLiftActionsAndEvents:
 
     def test_water_cut_and_gas_oil_ratio_are_safe_for_a_well_with_no_oil_or_liquid(
         self,
-        stub_workspace_type,
-    ):
+        stub_workspace_type: None,
+    ) -> None:
         from bores.schedule.events import ComparisonOperator
         from bores.wells.schedule import GasOilRatioThreshold, WaterCutThreshold
 
@@ -500,8 +545,8 @@ class TestLiftActionsAndEvents:
         )
 
     def test_triggered_wlift_is_live_between_the_record_and_the_next_lift_change(
-        self, tmp_path, stub_workspace_type
-    ):
+        self, tmp_path: Path, stub_workspace_type: None
+    ) -> None:
         item = wlift_item(tmp_path)
         model = lift_model()
         low, high = (50.0, 0, 0), (150.0, 0, 0)
@@ -513,8 +558,8 @@ class TestLiftActionsAndEvents:
         assert not item.event(model, event_context(95.0, oil=low))  # after the next WCONPROD
 
     def test_triggered_wlift_changes_persist_after_the_trigger_clears(
-        self, tmp_path, stub_workspace_type
-    ):
+        self, tmp_path: Path, stub_workspace_type: None
+    ) -> None:
         item = wlift_item(tmp_path)
         model = lift_model()
         assert item.event(model, event_context(40.0, oil=(50.0, 0, 0)))
@@ -526,7 +571,7 @@ class TestLiftActionsAndEvents:
         assert not item.event(model, event_context(50.0, oil=(500.0, 0, 0)))
         assert controls.get_vfp_table_number(well_row=0) == 2
 
-    def test_wlift_combines_its_triggers_and_applies_a_new_thp_limit(self, tmp_path):
+    def test_wlift_combines_its_triggers_and_applies_a_new_thp_limit(self, tmp_path: Path) -> None:
         from bores.schedule.actions import RunSequence
         from bores.schedule.events import AllOf, AnyOf
 
@@ -539,8 +584,8 @@ class TestLiftActionsAndEvents:
         assert item.event.events[0].end is None  # nothing later changes this well's lift
 
     def test_wlift_with_no_trigger_applies_at_its_own_time_and_shifts_stay_unsupported(
-        self, tmp_path
-    ):
+        self, tmp_path: Path
+    ) -> None:
         from bores.errors import NotSupportedError
         from bores.schedule.events import TimeEvent
         from bores.wells.deck import load_well_schedule
@@ -558,7 +603,7 @@ class TestLiftActionsAndEvents:
 class TestEventsAndActions:
     """Interval events and well control actions."""
 
-    def test_interval_event_does_not_miss_a_boundary_to_floating_point_error(self):
+    def test_interval_event_does_not_miss_a_boundary_to_floating_point_error(self) -> None:
         from bores.schedule.base import ScheduleContext
         from bores.schedule.events import IntervalEvent
 
@@ -571,7 +616,7 @@ class TestEventsAndActions:
         with pytest.raises(ValueError):
             IntervalEvent(every=0.0)
 
-    def test_default_record_item_names_tell_different_quantities_apart(self):
+    def test_default_record_item_names_tell_different_quantities_apart(self) -> None:
         from bores.schedule import record_every
 
         first = types.SimpleNamespace(key="FOPR")
@@ -581,7 +626,7 @@ class TestEventsAndActions:
             != record_every(every=30, quantities=[second]).name
         )
 
-    def test_control_mode_of_the_wrong_kind_is_rejected_before_anything_changes(self):
+    def test_control_mode_of_the_wrong_kind_is_rejected_before_anything_changes(self) -> None:
         from bores.wells.controls import ProducerControlMode
         from bores.wells.schedule import SetWellControls
 
@@ -595,7 +640,7 @@ class TestEventsAndActions:
             )
         assert model.wells.controls.control_modes.tolist() == before.tolist()
 
-    def test_set_well_target_without_a_needed_value_changes_nothing(self):
+    def test_set_well_target_without_a_needed_value_changes_nothing(self) -> None:
         from bores.wells.controls import WellTargetMode
         from bores.wells.schedule import SetWellTargets
 
@@ -605,7 +650,7 @@ class TestEventsAndActions:
             SetWellTargets(well_names=("P1",), control_mode=WellTargetMode.OIL_RATE)(model, None)
         assert model.wells.controls.control_modes.tolist() == before.tolist()
 
-    def test_negative_vfp_table_number_is_rejected(self):
+    def test_negative_vfp_table_number_is_rejected(self) -> None:
         from bores.wells.schedule import SetWellLift
 
         with pytest.raises(ValidationError):
@@ -621,14 +666,16 @@ class TestEventsAndActions:
             ({"i": 0, "j": 0, "k1": 3, "k2": 3}, [2]),
         ],
     )
-    def test_connection_targets_treat_zero_as_any(self, target, expected):
+    def test_connection_targets_treat_zero_as_any(
+        self, target: dict[str, int], expected: list[int]
+    ) -> None:
         assert connection_target(**target) == expected
 
 
 class TestRepeatingItems:
     """Schedule items that repeat or wait."""
 
-    def test_a_threshold_item_runs_its_action_once_by_default(self):
+    def test_a_threshold_item_runs_its_action_once_by_default(self) -> None:
         from bores.schedule import Firings, Schedule, ScheduleItem
 
         probe, firings = FiringProbe(), Firings()
@@ -638,7 +685,7 @@ class TestRepeatingItems:
         assert firings.count("cut") == 1
         assert firings.last_time("cut") == pytest.approx(1.0)
 
-    def test_an_item_can_be_told_to_repeat_or_to_wait_between_runs(self):
+    def test_an_item_can_be_told_to_repeat_or_to_wait_between_runs(self) -> None:
         import math
 
         from bores.schedule import Firings, Schedule, ScheduleItem
@@ -665,7 +712,7 @@ class TestRepeatingItems:
         )
         assert spaced_probe.runs == 3  # at 1.0, 6.0 and 11.0
 
-    def test_events_that_fire_once_by_nature_are_not_limited(self):
+    def test_events_that_fire_once_by_nature_are_not_limited(self) -> None:
         from bores.schedule import AllOf, ScheduleItem, TimeEvent
 
         plain = ScheduleItem(event=TimeEvent(at=5.0), action=FiringProbe())
@@ -675,7 +722,7 @@ class TestRepeatingItems:
         )
         assert wrapped.max_firings == 1
 
-    def test_a_limited_item_needs_firings_and_a_distinct_name(self):
+    def test_a_limited_item_needs_firings_and_a_distinct_name(self) -> None:
         from bores.errors import ValidationError
         from bores.schedule import Schedule, ScheduleItem
 
@@ -685,7 +732,7 @@ class TestRepeatingItems:
         with pytest.raises(ValidationError, match="distinct names"):
             Schedule(items=(item, item))
 
-    def test_firings_survive_a_save_and_load(self):
+    def test_firings_survive_a_save_and_load(self) -> None:
         from bores.schedule import Firings
 
         firings = Firings()
@@ -699,7 +746,7 @@ class TestRepeatingItems:
 class TestScheduleNames:
     """Schedule names and lookup by name."""
 
-    def test_schedule_names_may_repeat_but_lookup_by_name_must_be_unambiguous(self):
+    def test_schedule_names_may_repeat_but_lookup_by_name_must_be_unambiguous(self) -> None:
         from bores.errors import ValidationError
         from bores.schedule import Schedule, ScheduleItem, TimeEvent
 
@@ -731,8 +778,8 @@ class TestScheduleNames:
     @pytest.mark.parametrize("condition", ["surface", "reservoir"])
     @pytest.mark.parametrize("fraction", [0.4, 50.0])
     def test_the_rate_bisection_matches_a_python_loop_over_the_solve(
-        self, solver_name, is_injector, condition, fraction
-    ):
+        self, solver_name: str, is_injector: bool, condition: str, fraction: float
+    ) -> None:
         from bores.types import PhaseValues
         from bores.wells.resolution.solvers import (
             get_pressure_bracket,
