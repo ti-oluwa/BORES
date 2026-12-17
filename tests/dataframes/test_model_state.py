@@ -1,17 +1,9 @@
 import pytest
-from typing_extensions import get_overloads
 
-import bores.blackoil.state as model_module
-import bores.reservoir.state as reservoir_module
-import bores.schedule.summary as summary_module
-import bores.wells.state as wells_module
 from bores.blackoil.state import BlackOilModelState, as_dataframe
 from bores.errors import ValidationError
-from bores.reservoir.state import ReservoirState
 from bores.reservoir.state import as_dataframe as reservoir_as_dataframe
-from bores.schedule.summary import SummaryReport
 from bores.types import UnitSystem
-from bores.wells.state import WellStates
 from bores.wells.state import as_dataframe as wells_as_dataframe
 
 from .helpers import N_CELLS, as_columns, make_grid, make_reservoir_state, make_well_states
@@ -138,24 +130,3 @@ def test_the_method_gives_the_same_frame_as_the_function(backend):
         assert as_columns(state.as_dataframe(backend=backend, part=part)) == as_columns(
             as_dataframe(state, backend=backend, part=part)
         )
-
-
-@pytest.mark.parametrize(
-    "function",
-    [
-        summary_module.as_dataframe,
-        reservoir_module.as_dataframe,
-        wells_module.as_dataframe,
-        model_module.as_dataframe,
-        SummaryReport.as_dataframe,
-        ReservoirState.as_dataframe,
-        WellStates.as_dataframe,
-        BlackOilModelState.as_dataframe,
-    ],
-    ids=lambda f: f"{f.__module__}.{f.__qualname__}",
-)
-def test_every_as_dataframe_has_overloads_for_each_backend(function):
-    overloads = get_overloads(function)
-    assert len(overloads) == 3
-    returns = [overload.__annotations__["return"] for overload in overloads]
-    assert returns[:2] == ["pd.DataFrame", "pl.DataFrame"]

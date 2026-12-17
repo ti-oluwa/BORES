@@ -5,7 +5,6 @@ import typing
 import numpy as np
 import numpy.typing as npt
 
-from bores.blackoil.pressure import compute_phase_pressures
 from bores.constants import c
 from bores.errors import ValidationError
 from bores.precision import get_dtype
@@ -117,6 +116,9 @@ def compute_masses(
         missing a gas/water PVT table for a cell with nonzero gas/water
         saturation, or has no `stock_tank_gas_density` where gas is free or dissolved in oil.
     """
+    # Imported here: `bores.blackoil` imports `bores.reservoir.workspace`, which imports this module.
+    from bores.blackoil.pressure import compute_phase_pressures
+
     dtype = np.dtype(dtype) if dtype is not None else get_dtype()
     n_cells = len(pressure)
     if pvt_region_index is None:

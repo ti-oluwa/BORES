@@ -30,6 +30,7 @@ from bores.errors import ValidationError
 from bores.types import (
     AnyDimension,
     Boolean,
+    IntArray,
     Integer,
     Number,
     NumberArray,
@@ -1802,6 +1803,25 @@ def differentiate_tubing_head_pressure(
     return dthp_dbhp, dthp_dq, dthp_dqs, dthp_dq_connection
 
 
+def take_into(
+    source: NumberArray[OneDimension],
+    indices: IntArray[OneDimension],
+    out: NumberArray[OneDimension],
+) -> None:
+    """
+    Copies `source[indices]` into `out`, widening it when `source` is in single precision.
+
+    :param source: Array to read from, in the workspace's precision.
+    :param indices: Positions to read. Out-of-range positions are clipped.
+    :param out: Double precision buffer to write into.
+    """
+    if source.dtype == out.dtype:
+        np.take(source, indices, out=out, mode="clip")
+    else:
+        # `np.take(out=...)` refuses to narrow or widen, so go through a temporary.
+        out[:] = np.take(source, indices, mode="clip")
+
+
 def compute_well_derivatives(
     *,
     compiled_system: CompiledWellSystem,
@@ -1936,21 +1956,13 @@ def compute_well_derivatives(
     perforation_workspace = perforation_workspace._replace(
         connection_fluids=ConnectionFluids(*fluid_rows)  # type: ignore[arg-type]
     )
-    np.take(
-        workspace.connection_oil_rates, active_open, out=scratch.oil_rates[:count], mode="clip"
-    )
-    np.take(
-        workspace.connection_water_rates, active_open, out=scratch.water_rates[:count], mode="clip"
-    )
-    np.take(
-        workspace.connection_gas_rates, active_open, out=scratch.gas_rates[:count], mode="clip"
-    )
-    np.take(
-        workspace.connection_pressures,
-        active_open,
-        out=scratch.connection_pressures[:count],
-        mode="clip",
-    )
+    for source, buffer in (
+        (workspace.connection_oil_rates, scratch.oil_rates),
+        (workspace.connection_water_rates, scratch.water_rates),
+        (workspace.connection_gas_rates, scratch.gas_rates),
+        (workspace.connection_pressures, scratch.connection_pressures),
+    ):
+        take_into(source, active_open, buffer[:count])
     apply_non_darcy_correction_to_well_indices(
         static_well_indices=perforation_workspace.static_well_indices,
         connection_conductivities=perforation_workspace.connection_conductivities,

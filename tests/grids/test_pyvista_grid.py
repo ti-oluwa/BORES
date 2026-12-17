@@ -94,9 +94,9 @@ def test_hexahedra_on_corner_point_grid_are_positive_and_keep_data(corner_point_
     assert (volumes[hexahedra.celltypes == VTK_HEXAHEDRON] > 0).all()
 
 
-def test_exterior_only_keeps_exactly_the_shell_of_a_box(cartesian_grid):
+def test_hollow_keeps_exactly_the_shell_of_a_box(cartesian_grid):
     data = {"index": np.arange(cartesian_grid.n_cells, dtype=float)}
-    shell = make_pyvista_grid(cartesian_grid, cell_data=data, exterior_only=True)
+    shell = make_pyvista_grid(cartesian_grid, cell_data=data, hollow=True)
     nx, ny, nz = cartesian_grid.dimensions
     assert shell.n_cells == nx * ny * nz - (nx - 2) * (ny - 2) * (nz - 2)
     index = np.arange(cartesian_grid.n_cells).reshape(nz, ny, nx)
@@ -104,9 +104,9 @@ def test_exterior_only_keeps_exactly_the_shell_of_a_box(cartesian_grid):
     assert not np.isin(shell.cell_data["index"], interior).any()
 
 
-def test_exterior_only_with_hexahedra_matches_either_option_alone(cartesian_grid):
-    both = make_pyvista_grid(cartesian_grid, exterior_only=True, use_hexahedra=True)
-    shell = make_pyvista_grid(cartesian_grid, exterior_only=True)
+def test_hollow_with_hexahedra_matches_either_option_alone(cartesian_grid):
+    both = make_pyvista_grid(cartesian_grid, hollow=True, use_hexahedra=True)
+    shell = make_pyvista_grid(cartesian_grid, hollow=True)
     assert both.n_cells == shell.n_cells
     assert (both.celltypes == VTK_HEXAHEDRON).all()
 
