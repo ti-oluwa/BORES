@@ -155,33 +155,36 @@ def build_oil_pvt_data(
     **kwargs: typing.Any,
 ) -> PVTData:
     """
-    Builds a `PVTData` for the oil phase using empirical correlations.
+        Builds a `PVTData` for the oil phase using empirical correlations.
 
-    Missing primary tables (Bo, μo, Rs) are computed from correlations
-    (Standing, Vazquez-Beggs, Beggs-Robinson). Missing derived tables
-    (density, compressibility) are built from the primary tables and the
-    stock-tank reference densities if supplied.
+        Missing primary tables (Bo, μo, Rs) are computed from correlations
+        (Standing, Vazquez-Beggs, Beggs-Robinson). Missing derived tables
+        (density, compressibility) are built from the primary tables and the
+        stock-tank reference densities if supplied.
 
-    :param pressures: 1-D array of pressures (psi), strictly increasing.
-    :param temperatures: 1-D array of temperatures (°F), strictly increasing.
-    :param oil_specific_gravity: Oil specific gravity (dimensionless, water=1).
-        Defaults to the `DEFAULT_OIL_SPECIFIC_GRAVITY` constant.
-    :param gas_gravity: Gas specific gravity (air=1). Derived from `gas` if absent.
-    :param estimated_solution_gor: Estimated Rs (SCF/STB) for the 1-D Pb
-        correlation. Estimated from API if absent. (Formerly `estimatedsolution_gor`, which is
-        still accepted with a `DeprecationWarning`.)
-    :param bubble_point_pressures: Pre-computed Pb array. 1-D Pb(T) or 2-D Pb(Rs, T).
-    :param solution_gas_to_oil_ratios: Rs axis for the 2-D Pb table.
-    :param gas: Gas identity (string name or `Fluid`).
-    :param viscosity_table: Pre-computed μo(P, T) (n_p, n_t) in cP.
-    :param density_table: Pre-computed ρo(P, T) (n_p, n_t) in lbm/ft³.
-    :param formation_volume_factor_table: Pre-computed Bo(P, T) (n_p, n_t) in bbl/STB.
-    :param compressibility_table: Pre-computed co(P, T) (n_p, n_t) in psi⁻¹.
-    :param solution_gas_to_oil_ratio_table: Pre-computed Rs(P, T) (n_p, n_t) in SCF/STB.
-    :param stock_tank_oil_density: Stock-tank oil density (lbm/ft³). Used to derive
-        `density_table` when absent.
-    :param stock_tank_gas_density: Stock-tank gas density (lbm/ft³). Used to derive
-        `density_table` when absent.
+        :param pressures: 1-D array of pressures (psi), strictly increasing.
+        :param temperatures: 1-D array of temperatures (°F), strictly increasing.
+        :param oil_specific_gravity: Oil specific gravity (dimensionless, water=1).
+            Defaults to the `DEFAULT_OIL_SPECIFIC_GRAVITY` constant.
+        :param gas_gravity: Gas specific gravity (air=1). Derived from `gas` if absent.
+        :param estimated_solution_gor: Estimated Rs (SCF/STB) for the 1-D Pb
+            correlation. Estimated from API if absent. (Formerly `estimatedsolution_gor`, which is
+            still accepted with a `DeprecationWarning`.)
+        :param bubble_point_pressures: Pre-computed Pb array. 1-D Pb(T) or 2-D Pb(Rs, T).
+        :param solution_gas_to_oil_ratios: Rs axis for the 2-D Pb table.
+        :param gas: Gas identity (string name or `Fluid`).
+        :param viscosity_table: Pre-computed μo(P, T) (n_p, n_t) in cP.
+        :param density_table: Pre-computed ρo(P, T) (n_p, n_t) in lbm/ft³.
+        :param formation_volume_factor_table: Pre-computed Bo(P, T) (n_p, n_t) in bbl/STB.
+        :param compressibility_table: Pre-computed co(P, T) (n_p, n_t) in psi⁻¹.
+        :param solution_gas_to_oil_ratio_table: Pre-computed Rs(P, T) (n_p, n_t) in SCF/STB.
+        :param stock_tank_oil_density: Stock-tank oil density (lbm/ft³). Used to derive
+            `density_table` when absent.
+        :param stock_tank_gas_density: Stock-tank gas density (lbm/ft³). Used to derive
+            `density_table` when absent.
+            :param unit_system: Unit system of the data returned. Everything given, and every correlation
+            used, is in FIELD units (psi, °F, lbm/ft³, SCF/STB, ...), and the tables are converted to
+            this at the end, so that the data is never labelled with units its values are not in.
     :returns: `PVTData` with `phase=OIL`.
     """
     if oil_specific_gravity is None:
@@ -418,10 +421,10 @@ def build_oil_pvt_data(
         )
 
     # Derived density table using the formula ρo = (ρo,SC + Rs·ρg,SC / f) / Bo,
-    # where f = ft³/STB in FIELD units (Rs in SCF/STB) and 1 otherwise.
+    # where f = ft³/STB (Rs in SCF/STB, all in FIELD units here, converted at the end).
     if density_table is None:
         if stock_tank_oil_density is not None and stock_tank_gas_density is not None:
-            stb_to_volume = get_stb_to_volume_factor(unit_system)
+            stb_to_volume = get_stb_to_volume_factor(UnitSystem.FIELD)
             density_table = (
                 (
                     stock_tank_oil_density
@@ -465,8 +468,8 @@ def build_oil_pvt_data(
         compressibility_table=compressibility_table,
         solution_gor_table=solution_gas_to_oil_ratio_table,
         dtype=dtype,
-        unit_system=unit_system,
-    )
+        unit_system=UnitSystem.FIELD,
+    ).convert(unit_system)
 
 
 def build_gas_pvt_data(
@@ -491,33 +494,36 @@ def build_gas_pvt_data(
     **kwargs: typing.Any,
 ) -> PVTData:
     """
-    Builds a `PVTData` for the gas phase using empirical correlations.
+        Builds a `PVTData` for the gas phase using empirical correlations.
 
-    Computes missing tables from correlations (DAK z-factor, Lee-Gonzalez-Eakin
-    viscosity, etc.). Density is derived from `ρg = ρg,SC / Bg` (dry gas)
-    or `ρg = (ρg,SC + Rv·ρo,SC) / Bg` (wet gas) when reference densities
-    are provided; otherwise falls back to the correlation-based grid builder.
+        Computes missing tables from correlations (DAK z-factor, Lee-Gonzalez-Eakin
+        viscosity, etc.). Density is derived from `ρg = ρg,SC / Bg` (dry gas)
+        or `ρg = (ρg,SC + Rv·ρo,SC) / Bg` (wet gas) when reference densities
+        are provided; otherwise falls back to the correlation-based grid builder.
 
-    :param pressures: 1-D array of pressures (psi), strictly increasing.
-    :param temperatures: 1-D array of temperatures (°F), strictly increasing.
-    :param gas_gravity: Gas specific gravity (air=1). Derived from `gas` if absent.
-    :param gas: Gas identity (string or `Fluid`).
-    :param water_salinities: 1-D salinity array (ppm) for Rsw(P, T, S) table.
-    :param viscosity_table: Pre-computed μg(P, T) (n_p, n_t) in cP.
-    :param density_table: Pre-computed ρg(P, T) (n_p, n_t) in lbm/ft³.
-    :param formation_volume_factor_table: Pre-computed Bg(P, T) (n_p, n_t) in ft³/SCF.
-    :param compressibility_table: Pre-computed cg(P, T) (n_p, n_t) in psi⁻¹.
-    :param compressibility_factor_table: Pre-computed z(P, T) (n_p, n_t).
-    :param molecular_weight: Pre-computed Mg in lbm/lb-mol. NOTE: takes
-        precedence over `molecular_weight_table`. If you're passing a
-        pre-computed table instead of a scalar, this function currently
-        still recomputes it from `gas_gravity` unless `molecular_weight`
-        (the scalar) is also given.
-    :param solubility_in_water_table: Pre-computed Rsw(P, T, S) (n_p, n_t, n_s).
-    :param stock_tank_gas_density: Stock-tank gas density (lbm/ft³) for density derivation.
-    :param stock_tank_oil_density: Stock-tank oil density (lbm/ft³) for wet-gas density
-        derivation when `vaporized_oil_ratio_table` is provided.
-    :param vaporized_oil_ratio_table: Pre-computed Rv(P, T) (n_p, n_t) in STB/SCF.
+        :param pressures: 1-D array of pressures (psi), strictly increasing.
+        :param temperatures: 1-D array of temperatures (°F), strictly increasing.
+        :param gas_gravity: Gas specific gravity (air=1). Derived from `gas` if absent.
+        :param gas: Gas identity (string or `Fluid`).
+        :param water_salinities: 1-D salinity array (ppm) for Rsw(P, T, S) table.
+        :param viscosity_table: Pre-computed μg(P, T) (n_p, n_t) in cP.
+        :param density_table: Pre-computed ρg(P, T) (n_p, n_t) in lbm/ft³.
+        :param formation_volume_factor_table: Pre-computed Bg(P, T) (n_p, n_t) in ft³/SCF.
+        :param compressibility_table: Pre-computed cg(P, T) (n_p, n_t) in psi⁻¹.
+        :param compressibility_factor_table: Pre-computed z(P, T) (n_p, n_t).
+        :param molecular_weight: Pre-computed Mg in lbm/lb-mol. NOTE: takes
+            precedence over `molecular_weight_table`. If you're passing a
+            pre-computed table instead of a scalar, this function currently
+            still recomputes it from `gas_gravity` unless `molecular_weight`
+            (the scalar) is also given.
+        :param solubility_in_water_table: Pre-computed Rsw(P, T, S) (n_p, n_t, n_s).
+        :param stock_tank_gas_density: Stock-tank gas density (lbm/ft³) for density derivation.
+        :param stock_tank_oil_density: Stock-tank oil density (lbm/ft³) for wet-gas density
+            derivation when `vaporized_oil_ratio_table` is provided.
+        :param vaporized_oil_ratio_table: Pre-computed Rv(P, T) (n_p, n_t) in STB/SCF.
+            :param unit_system: Unit system of the data returned. Everything given, and every correlation
+            used, is in FIELD units (psi, °F, lbm/ft³, SCF/STB, ...), and the tables are converted to
+            this at the end, so that the data is never labelled with units its values are not in.
     :returns: `PVTData` with `phase=GAS`.
     """
     if pressures.ndim != 1 or not np.all(np.diff(pressures) > 0):
@@ -613,7 +619,7 @@ def build_gas_pvt_data(
     if density_table is None:
         if stock_tank_gas_density is not None:
             if vaporized_oil_ratio_table is not None and stock_tank_oil_density is not None:
-                stb_to_volume = get_stb_to_volume_factor(unit_system)
+                stb_to_volume = get_stb_to_volume_factor(UnitSystem.FIELD)
                 density_table = (  # type: ignore[assignment]
                     (
                         stock_tank_gas_density
@@ -677,8 +683,8 @@ def build_gas_pvt_data(
         solubility_in_water_table=solubility_in_water_table,
         vaporized_oil_ratio_table=vaporized_oil_ratio_table,
         dtype=dtype,
-        unit_system=unit_system,
-    )
+        unit_system=UnitSystem.FIELD,
+    ).convert(unit_system)
 
 
 def build_water_pvt_data(
@@ -700,28 +706,31 @@ def build_water_pvt_data(
     **kwargs: typing.Any,
 ) -> PVTData:
     """
-    Builds a `PVTData` for the water phase using empirical correlations.
+        Builds a `PVTData` for the water phase using empirical correlations.
 
-    All property tables are 3-D with shape `(n_pressures, n_temperatures,
-    n_salinities)`. Density is derived from `ρw = ρw,SC / Bw` when
-    `stock_tank_water_density` is provided; otherwise falls back to the
-    McCain-based grid builder.
+        All property tables are 3-D with shape `(n_pressures, n_temperatures,
+        n_salinities)`. Density is derived from `ρw = ρw,SC / Bw` when
+        `stock_tank_water_density` is provided; otherwise falls back to the
+        McCain-based grid builder.
 
-    :param pressures: 1-D array of pressures (psi), strictly increasing.
-    :param temperatures: 1-D array of temperatures (°F), strictly increasing.
-    :param salinities: 1-D array of salinities (ppm NaCl), strictly increasing.
-        Falls back to `[water_salinity]` or library default when absent.
-    :param water_salinity: Single salinity scalar (ppm). Used when `salinities`
-        is absent.
-    :param gas_gravity: Gas specific gravity for compressibility liberation correction.
-    :param gas: Gas identity (string or `Fluid`).
-    :param viscosity_table: Pre-computed μw(P, T, S) (n_p, n_t, n_s) in cP.
-    :param density_table: Pre-computed ρw(P, T, S) (n_p, n_t, n_s) in lbm/ft³.
-    :param formation_volume_factor_table: Pre-computed Bw(P, T, S) (n_p, n_t, n_s).
-    :param compressibility_table: Pre-computed cw(P, T, S) (n_p, n_t, n_s) in psi⁻¹.
-    :param bubble_point_pressure_table: Pre-computed Pbw(P, T, S) (n_p, n_t, n_s).
-    :param gas_free_water_fvf_table: Pre-computed Bw_gf(P, T) (n_p, n_t) in bbl/STB.
-    :param stock_tank_water_density: Stock-tank water density (lbm/ft³) for density derivation.
+        :param pressures: 1-D array of pressures (psi), strictly increasing.
+        :param temperatures: 1-D array of temperatures (°F), strictly increasing.
+        :param salinities: 1-D array of salinities (ppm NaCl), strictly increasing.
+            Falls back to `[water_salinity]` or library default when absent.
+        :param water_salinity: Single salinity scalar (ppm). Used when `salinities`
+            is absent.
+        :param gas_gravity: Gas specific gravity for compressibility liberation correction.
+        :param gas: Gas identity (string or `Fluid`).
+        :param viscosity_table: Pre-computed μw(P, T, S) (n_p, n_t, n_s) in cP.
+        :param density_table: Pre-computed ρw(P, T, S) (n_p, n_t, n_s) in lbm/ft³.
+        :param formation_volume_factor_table: Pre-computed Bw(P, T, S) (n_p, n_t, n_s).
+        :param compressibility_table: Pre-computed cw(P, T, S) (n_p, n_t, n_s) in psi⁻¹.
+        :param bubble_point_pressure_table: Pre-computed Pbw(P, T, S) (n_p, n_t, n_s).
+        :param gas_free_water_fvf_table: Pre-computed Bw_gf(P, T) (n_p, n_t) in bbl/STB.
+        :param stock_tank_water_density: Stock-tank water density (lbm/ft³) for density derivation.
+            :param unit_system: Unit system of the data returned. Everything given, and every correlation
+            used, is in FIELD units (psi, °F, lbm/ft³, SCF/STB, ...), and the tables are converted to
+            this at the end, so that the data is never labelled with units its values are not in.
     :returns: `PVTData` with `phase=WATER`.
     """
     if pressures.ndim != 1 or not np.all(np.diff(pressures) > 0):
@@ -890,8 +899,8 @@ def build_water_pvt_data(
         bubble_point_pressure_table=bubble_point_pressure_table,
         gas_free_water_fvf_table=gas_free_water_fvf_table,
         dtype=dtype,
-        unit_system=unit_system,
-    )
+        unit_system=UnitSystem.FIELD,
+    ).convert(unit_system)
 
 
 def build_pvt_dataset(
@@ -916,34 +925,37 @@ def build_pvt_dataset(
     **kwargs: typing.Any,
 ) -> PVTDataSet:
     """
-    Builds water, oil, and gas `PVTData` and returns a `PVTDataSet`.
+        Builds water, oil, and gas `PVTData` and returns a `PVTDataSet`.
 
-    Keyword arguments prefixed with `oil_`, `gas_`, or `water_` are
-    forwarded to the appropriate phase builder after stripping the prefix.
-    All other `kwargs` are forwarded to all three builders.
+        Keyword arguments prefixed with `oil_`, `gas_`, or `water_` are
+        forwarded to the appropriate phase builder after stripping the prefix.
+        All other `kwargs` are forwarded to all three builders.
 
-    :param pressures: 1-D array of pressures (psi).
-    :param temperatures: 1-D array of temperatures (°F).
-    :param oil_specific_gravity: Oil specific gravity (water=1).
-        Defaults to the `DEFAULT_OIL_SPECIFIC_GRAVITY` constant.
-    :param gas_gravity: Gas specific gravity (air=1).
-    :param water_salinity: Single salinity scalar (ppm).
-    :param salinities: 1-D salinity array (ppm).
-    :param estimated_solution_gor: Estimated Rs (SCF/STB) for bubble-point correlation.
-        (Formerly `estimatedsolution_gor`, which is still accepted with a `DeprecationWarning`.)
-    :param bubble_point_pressures: Pre-computed Pb array.
-    :param solution_gas_to_oil_ratios: Rs axis for 2-D Pb table.
-    :param gas: Gas identity (string or `Fluid`).
-    :param build_oil_data: Skip oil builder when `False`.
-    :param build_gas_data: Skip gas builder when `False`.
-    :param build_water_data: Skip water builder when `False`.
-    :param stock_tank_oil_density: Stock-tank oil density (lbm/ft³).
-    :param stock_tank_gas_density: Stock-tank gas density (lbm/ft³).
-    :param stock_tank_water_density: Stock-tank water density (lbm/ft³).
+        :param pressures: 1-D array of pressures (psi).
+        :param temperatures: 1-D array of temperatures (°F).
+        :param oil_specific_gravity: Oil specific gravity (water=1).
+            Defaults to the `DEFAULT_OIL_SPECIFIC_GRAVITY` constant.
+        :param gas_gravity: Gas specific gravity (air=1).
+        :param water_salinity: Single salinity scalar (ppm).
+        :param salinities: 1-D salinity array (ppm).
+        :param estimated_solution_gor: Estimated Rs (SCF/STB) for bubble-point correlation.
+            (Formerly `estimatedsolution_gor`, which is still accepted with a `DeprecationWarning`.)
+        :param bubble_point_pressures: Pre-computed Pb array.
+        :param solution_gas_to_oil_ratios: Rs axis for 2-D Pb table.
+        :param gas: Gas identity (string or `Fluid`).
+        :param build_oil_data: Skip oil builder when `False`.
+        :param build_gas_data: Skip gas builder when `False`.
+        :param build_water_data: Skip water builder when `False`.
+        :param stock_tank_oil_density: Stock-tank oil density (lbm/ft³).
+        :param stock_tank_gas_density: Stock-tank gas density (lbm/ft³).
+        :param stock_tank_water_density: Stock-tank water density (lbm/ft³).
+            :param unit_system: Unit system of the data returned. Everything given, and every correlation
+            used, is in FIELD units (psi, °F, lbm/ft³, SCF/STB, ...), and the tables are converted to
+            this at the end, so that the data is never labelled with units its values are not in.
     :returns: `PVTDataSet`.
-    :raises ValidationError: If a keyword argument is not accepted by the builder it is
-        routed to (the builders themselves ignore unknown keywords, so a typo would
-        otherwise vanish silently).
+        :raises ValidationError: If a keyword argument is not accepted by the builder it is
+            routed to (the builders themselves ignore unknown keywords, so a typo would
+            otherwise vanish silently).
     """
     if oil_specific_gravity is None:
         oil_specific_gravity = c.DEFAULT_OIL_SPECIFIC_GRAVITY
