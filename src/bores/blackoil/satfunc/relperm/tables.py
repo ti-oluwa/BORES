@@ -2206,6 +2206,34 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
             self.gas_oil_table, self.oil_water_table.get_connate_water_saturation()
         )
 
+    def get_mixing_inputs(self, endpoints: CellEndpoints | None) -> dict[str, typing.Any]:
+        """
+        Returns what the mixing rule needs besides the two-phase values: the oil relative
+        permeability at connate water and the connate water and residual oil saturations. Those
+        of the table, or, for cells with their own end-points, each cell's. A cell that gives no
+        `KRO` keeps the table's oil relative permeability.
+
+        :param endpoints: End-points of the cells, or `None` for those of the table.
+        :returns: Keyword arguments of the mixing rule.
+        """
+        if endpoints is None:
+            return dict(
+                kr_max=self.get_oil_relperm_endpoint(),
+                irreducible_water_saturation=self.get_connate_water_saturation(),
+                residual_oil_saturation_water=self.get_residual_oil_saturation_water(),
+                residual_oil_saturation_gas=self.get_residual_oil_saturation_gas(),
+            )
+        return dict(
+            kr_max=np.where(
+                np.isnan(endpoints.maximum_oil_relperm),
+                self.get_oil_relperm_endpoint(),
+                endpoints.maximum_oil_relperm,
+            ),
+            irreducible_water_saturation=endpoints.connate_water,
+            residual_oil_saturation_water=endpoints.critical_oil_water,
+            residual_oil_saturation_gas=endpoints.critical_oil_gas,
+        )
+
     @staticmethod
     def _normalize_saturations(
         water_saturation: NumberArray[NDimension],
@@ -2263,6 +2291,8 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
         water_saturation: NumberOrArray[NDimension],
         oil_saturation: NumberOrArray[NDimension],
         gas_saturation: NumberOrArray[NDimension],
+        endpoints: CellEndpoints | None = None,
+        scratch: ScalingScratch | None = None,
         **kwargs: typing.Any,
     ) -> RelativePermeabilities:
         """
@@ -2310,23 +2340,27 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
         )
 
         connate_water_saturation = self.get_connate_water_saturation()
-        krw, kro_w = query_oil_water_system(self.oil_water_table, sw)
-        krg, kro_g = query_gas_oil_system(self.gas_oil_table, sg, connate_water_saturation)
+        krw, kro_w = query_oil_water_system(
+            self.oil_water_table, sw, endpoints=endpoints, scratch=scratch
+        )
+        krg, kro_g = query_gas_oil_system(
+            self.gas_oil_table,
+            sg,
+            connate_water_saturation,
+            endpoints=endpoints,
+            scratch=scratch,
+        )
 
-        kr_max = self.get_oil_relperm_endpoint()
         if self.mixing_rule is not None:
             kro = self.mixing_rule(  # type: ignore
                 kro_w=kro_w,
                 kro_g=kro_g,
                 krw=krw,
                 krg=krg,
-                kr_max=kr_max,
                 water_saturation=sw,
                 oil_saturation=so,
                 gas_saturation=sg,
-                irreducible_water_saturation=connate_water_saturation,
-                residual_oil_saturation_water=self.get_residual_oil_saturation_water(),
-                residual_oil_saturation_gas=self.get_residual_oil_saturation_gas(),
+                **self.get_mixing_inputs(endpoints),
             )
         else:
             kro = np.minimum(kro_w, kro_g)
@@ -2351,6 +2385,8 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
         water_saturation: NumberOrArray[NDimension],
         oil_saturation: NumberOrArray[NDimension],
         gas_saturation: NumberOrArray[NDimension],
+        endpoints: CellEndpoints | None = None,
+        scratch: ScalingScratch | None = None,
         **kwargs: typing.Any,
     ) -> RelativePermeabilityDerivatives:
         """
@@ -2417,20 +2453,34 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
         connate_water_saturation = self.get_connate_water_saturation()
 
         # krw and kro_w depend on Sw only. krg and kro_g depend on Sg only.
-        dkrw_dsw, dkro_w_dsw = query_oil_water_system(oil_water_table, sw, derivative=True)
+        dkrw_dsw, dkro_w_dsw = query_oil_water_system(
+            oil_water_table, sw, derivative=True, endpoints=endpoints, scratch=scratch
+        )
         dkrw_dso, dkrw_dsg = zeros.copy(), zeros.copy()
         dkro_w_dso, dkro_w_dsg = zeros.copy(), zeros.copy()
         dkrg_dsg, dkro_g_dsg = query_gas_oil_system(
-            gas_oil_table, sg, connate_water_saturation, derivative=True
+            gas_oil_table,
+            sg,
+            connate_water_saturation,
+            derivative=True,
+            endpoints=endpoints,
+            scratch=scratch,
         )
         dkrg_dsw, dkrg_dso = zeros.copy(), zeros.copy()
         dkro_g_dsw, dkro_g_dso = zeros.copy(), zeros.copy()
 
         # Forward two-phase kr values for mixing rule
-        krw, kro_w = query_oil_water_system(oil_water_table, sw)
-        krg, kro_g = query_gas_oil_system(gas_oil_table, sg, connate_water_saturation)
+        krw, kro_w = query_oil_water_system(
+            oil_water_table, sw, endpoints=endpoints, scratch=scratch
+        )
+        krg, kro_g = query_gas_oil_system(
+            gas_oil_table,
+            sg,
+            connate_water_saturation,
+            endpoints=endpoints,
+            scratch=scratch,
+        )
 
-        kr_max = self.get_oil_relperm_endpoint()
         # Mixing rule partial derivatives
         mixing_rule = typing.cast("MixingRule | None", self.mixing_rule)
         if mixing_rule is None:
@@ -2450,13 +2500,10 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
                 kro_g=kro_g,
                 krw=krw,
                 krg=krg,
-                kr_max=kr_max,
                 water_saturation=sw,
                 oil_saturation=so,
                 gas_saturation=sg,
-                irreducible_water_saturation=connate_water_saturation,
-                residual_oil_saturation_water=self.get_residual_oil_saturation_water(),
-                residual_oil_saturation_gas=self.get_residual_oil_saturation_gas(),
+                **self.get_mixing_inputs(endpoints),
                 epsilon=c.FINITE_DIFFERENCE_EPSILON,
             )
             dkro_dkro_w = derivatives["dkro_dkro_w"]

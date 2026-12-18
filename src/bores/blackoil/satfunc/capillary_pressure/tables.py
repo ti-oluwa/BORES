@@ -1175,6 +1175,8 @@ class ThreePhaseCapillaryPressureTable(CapillaryPressureTable):
         water_saturation: NumberOrArray[NDimension],
         oil_saturation: NumberOrArray[NDimension],
         gas_saturation: NumberOrArray[NDimension],
+        endpoints: CellEndpoints | None = None,
+        scratch: ScalingScratch | None = None,
         **kwargs: typing.Any,
     ) -> CapillaryPressures:
         """
@@ -1193,9 +1195,15 @@ class ThreePhaseCapillaryPressureTable(CapillaryPressureTable):
         :return: `CapillaryPressures` dictionary.
         """
         # Pcow depends on Sw only and Pcgo on Sg only (see the query helpers)
-        pcow = query_oil_water_capillary_pressure(self.oil_water_table, water_saturation)
+        pcow = query_oil_water_capillary_pressure(
+            self.oil_water_table, water_saturation, endpoints=endpoints, scratch=scratch
+        )
         pcgo = query_gas_oil_capillary_pressure(
-            self.gas_oil_table, gas_saturation, self.get_connate_water_saturation()
+            self.gas_oil_table,
+            gas_saturation,
+            self.get_connate_water_saturation(),
+            endpoints=endpoints,
+            scratch=scratch,
         )
         return CapillaryPressures(
             oil_water=pcow,
@@ -1208,6 +1216,8 @@ class ThreePhaseCapillaryPressureTable(CapillaryPressureTable):
         water_saturation: NumberOrArray[NDimension],
         oil_saturation: NumberOrArray[NDimension],
         gas_saturation: NumberOrArray[NDimension],
+        endpoints: CellEndpoints | None = None,
+        scratch: ScalingScratch | None = None,
         **kwargs: typing.Any,
     ) -> CapillaryPressureDerivatives:
         """
@@ -1238,6 +1248,8 @@ class ThreePhaseCapillaryPressureTable(CapillaryPressureTable):
             oil_water_table,
             water_saturation=water_saturation,  # type: ignore[arg-type]
             derivative=True,
+            endpoints=endpoints,
+            scratch=scratch,
         )
         dpcow_dso = zero
         dpcgo_dsg = query_gas_oil_capillary_pressure(
@@ -1245,6 +1257,8 @@ class ThreePhaseCapillaryPressureTable(CapillaryPressureTable):
             gas_saturation=gas_saturation,  # type: ignore[arg-type]
             connate_water_saturation=self.get_connate_water_saturation(),
             derivative=True,
+            endpoints=endpoints,
+            scratch=scratch,
         )
         dpcgo_dso = zero
 

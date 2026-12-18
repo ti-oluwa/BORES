@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from bores.blackoil.satfunc.capillary_pressure.tables import (
+    ThreePhaseCapillaryPressureTable,
     TwoPhaseCapillaryPressureTable,
     query_gas_oil_capillary_pressure,
     query_oil_water_capillary_pressure,
@@ -188,3 +189,36 @@ class TestScaledCapillaryPressure:
             table, points - step, SWC, endpoints=endpoints, scratch=SCRATCH
         )
         np.testing.assert_allclose(slope, (up - down) / (2.0 * step), atol=2e-4)
+
+
+class TestThreePhaseTableScaling:
+    """A three-phase table scales both of its curves, and the slopes follow."""
+
+    def test_both_curves_reach_the_cells_maximum_and_the_slopes_are_consistent(self) -> None:
+        table = ThreePhaseCapillaryPressureTable(
+            oil_water_table=make_oil_water("water"), gas_oil_table=make_gas_oil("gas")
+        )
+        endpoints = make_endpoints(
+            maximum_oil_water_capillary_pressure=22.0, maximum_gas_oil_capillary_pressure=3.0
+        )
+        arguments = dict(
+            water_saturation=np.array([0.2, 0.5]),
+            oil_saturation=np.array([0.8, 0.3]),
+            gas_saturation=np.array([0.75, 0.3]),
+            endpoints=endpoints,
+            scratch=SCRATCH,
+        )
+        pressures = table.evaluate(**arguments)
+        assert pressures["oil_water"][0] == pytest.approx(22.0, abs=1e-6)
+        assert pressures["gas_oil"][0] == pytest.approx(3.0, abs=1e-6)
+        slopes = table.derivatives(**arguments)
+        step = 1e-6
+        shifted = table.evaluate(**{
+            **arguments,
+            "water_saturation": arguments["water_saturation"] + step,
+        })
+        np.testing.assert_allclose(
+            slopes["dpcow_dsw"],
+            (shifted["oil_water"] - pressures["oil_water"]) / step,
+            atol=2e-3,
+        )

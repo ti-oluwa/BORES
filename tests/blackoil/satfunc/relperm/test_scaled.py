@@ -1,11 +1,14 @@
 """Tests for `bores.blackoil.satfunc.relperm.scaled`: tables read through each cell's end-points."""
 
+import typing
+
 import numpy as np
 import pytest
 
 from bores.blackoil.satfunc.endpoints import CellEndpoints, make_scaling_scratch
 from bores.blackoil.satfunc.relperm.scaled import gas_oil_table_points
 from bores.blackoil.satfunc.relperm.tables import (
+    ThreePhaseRelPermTable,
     TwoPhaseRelPermTable,
     query_gas_oil_system,
     query_oil_water_system,
@@ -293,3 +296,57 @@ class TestScaledShape:
         grid = np.full((2, 3, 4), 0.5)
         krw, kro = query_oil_water_system(table, grid, endpoints=endpoints, scratch=SCRATCH)
         assert krw.shape == kro.shape == grid.shape
+
+
+class TestThreePhaseTableScaling:
+    """A three-phase table passes the cell's end-points to the mixing rule too."""
+
+    RULES: typing.ClassVar[list[str]] = [
+        "min_rule",
+        "baker_linear_rule",
+        "stone_II_rule",
+        "stone_I_rule",
+    ]
+    SW = np.array([0.3, 0.4, 0.5, 0.35])
+    SG = np.array([0.1, 0.2, 0.15, 0.3])
+
+    def make(self, rule: str) -> ThreePhaseRelPermTable:
+        return ThreePhaseRelPermTable(
+            oil_water_table=make_oil_water("water"),
+            gas_oil_table=make_gas_oil("gas"),
+            mixing_rule=rule,
+        )
+
+    @pytest.mark.parametrize("rule", RULES)
+    def test_the_tables_own_end_points_change_nothing(self, rule: str) -> None:
+        table = self.make(rule)
+        endpoints = make_endpoints(table.oil_water_table, table.gas_oil_table, three_point=True)
+        arguments = dict(
+            water_saturation=self.SW,
+            oil_saturation=1.0 - self.SW - self.SG,
+            gas_saturation=self.SG,
+        )
+        plain, scaled = (
+            table.evaluate(**arguments),
+            table.evaluate(**arguments, endpoints=endpoints, scratch=SCRATCH),
+        )
+        for phase in ("water", "oil", "gas"):
+            np.testing.assert_allclose(scaled[phase], plain[phase], atol=1e-9)
+        plain_slopes = table.derivatives(**arguments)
+        scaled_slopes = table.derivatives(**arguments, endpoints=endpoints, scratch=SCRATCH)
+        for name, value in plain_slopes.items():
+            np.testing.assert_allclose(scaled_slopes[name], value, atol=1e-7, err_msg=name)
+
+    @pytest.mark.parametrize("rule", RULES)
+    def test_the_oil_maximum_scales_the_mixed_oil_relative_permeability(self, rule: str) -> None:
+        table = self.make(rule)
+        endpoints = make_endpoints(
+            table.oil_water_table, table.gas_oil_table, maximum_oil_relperm=0.5
+        )
+        arguments = dict(
+            water_saturation=np.array([0.2]),
+            oil_saturation=np.array([0.8]),
+            gas_saturation=np.array([0.0]),
+        )
+        kro = table.evaluate(**arguments, endpoints=endpoints, scratch=SCRATCH)["oil"]
+        assert kro[0] == pytest.approx(0.5, abs=1e-6)
