@@ -1,5 +1,39 @@
 # Multi-lateral wells (WELSEGS/COMPSEGS branch != 1)
 
+## Status
+- Done and committed: phase 1 (friction follows the walk direction, `walk_signs`,
+  `combine_segment_drop`), phase 2 (main-bore deck fixes) and phase 3 (data model and compile).
+- Phase 3 as built: `Perforation.branch`, `WellLateral` and `Well.laterals`, with
+  `Well.get_trajectory(branch)` and `Well.validate_branches`. Compiled: `branch_indices` per
+  connection, and per well `branch_offsets`, `branch_numbers`, `branch_parents`,
+  `junction_measured_depths` and `junction_depths`. Decompile needed no change, since it evolves
+  the original `Well`.
+- Not done in phase 3: the branch column in `build_perforation_dataframe`. That frame is built
+  from per-perforation state, not the compiled arrays, and nothing reads the column yet.
+- Decisions made: branch-level model only (no per-segment nodes); junctions shallower than the
+  reference MD keep raising `NotSupportedError`; deck laterals need no x/y, since `COMPDAT` owns
+  their cells.
+- Next: phase 4, with the node numbering below.
+
+## Phase 4 design, simplified
+- Number junctions as extra nodes after the connections: nodes `0..n-1` are connections and
+  `n..n+J-1` are junctions. Each kernel holds one `node_pressures` array of size `n + J` and
+  copies the first `n` into `pressures` at the end.
+- `ConnectionWalk` gains `fluid_indices` (the connection whose fluids and inclination a step
+  uses), `end_nodes` (the node whose pressure the step finds) and a junction count.
+  `previous_indices` then names a node, with no negative-index encoding. For a single bore,
+  `fluid_indices` and `end_nodes` equal `connection_indices`, so results stay bit-for-bit
+  identical.
+- Each kernel changes in three places: fluids are read at `fluid_indices[step]`, the previous
+  pressure is read from `node_pressures[previous]`, and the result is written to
+  `node_pressures[end_nodes[step]]`.
+- Bundle the branch arrays into one NamedTuple, `BranchTree`, passed wherever
+  `representative_measured_depths` goes today (about 40 call sites: `fixed_point.py`,
+  `derivatives.py`, `engine.py`, `compiled.py`, `workspace.py`, and the ten kernels with their
+  wrappers). A single bore gets an all-ones branch array and no laterals.
+- A parent segment that a junction splits uses the fluids of the connection at its far end for
+  both halves.
+
 Rejected shortcut: treating a lateral as part of the main bore. Lateral MDs continue from the
 junction and overlap main-bore MDs, so `plan_connection_walk` would interleave the two. Segments
 would join lateral to main-bore connections and sum rates across branches, with no error raised.
@@ -30,7 +64,7 @@ would join lateral to main-bore connections and sum rates across branches, with 
   - `fluid_indices`, the connection whose fluids and inclination each segment uses;
   - `junction_pressures`;
   - `walk_signs`.
-- `previous_indices <= -2` marks a segment that starts at junction `-2 - p`.
+- Superseded by the node numbering in the status section: `previous_indices` names a node.
 - Carried rate is the signed sum over the subtree beyond a segment's end. Above the reference on
   the main bore, it is the total minus that sum. `get_flow_magnitudes` sets the direction.
 - An injecting lateral therefore reverses only the segments it dominates. Rate is conserved at
