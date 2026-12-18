@@ -1667,3 +1667,40 @@ class TestDeadOilWithoutGas:
         assert np.isfinite(mobility.total_mobility).all()
         assert (mobility.gas_mobility == 0.0).all()
         assert (mobility.total_mobility > 0.0).all()
+
+
+class TestExplicitStateWithoutUnusedRatios:
+    """A model that does not let a component move between phases needs no ratio for it."""
+
+    def state(
+        self,
+        spe1_water_gas_state: tuple[DeckFile, SimulationCase],
+        phases: DeckPhases,
+    ) -> ReservoirState | None:
+        _, case = spe1_water_gas_state
+        count = case.model.reservoir.rock.porosity.size
+        return initialize_reservoir_state(
+            case.model.reservoir,
+            case.model.fluid.pvt,
+            deck_file=None,
+            satfunc=None,
+            temperature=200.0,
+            phases=phases,
+            pressure=np.full(count, 3000.0),
+            water_saturation=np.full(count, 0.2),
+            gas_saturation=np.zeros(count),
+            solution_gor=np.full(count, 500.0),
+        )
+
+    def test_no_vaporized_oil_ratio_is_needed_when_oil_cannot_vaporize(
+        self, spe1_water_gas_state: tuple[DeckFile, SimulationCase]
+    ) -> None:
+        state = self.state(spe1_water_gas_state, make_phases(vaporized_oil=False))
+        assert state is not None
+        np.testing.assert_array_equal(state.vaporized_oil_gas_ratio, 0.0)
+
+    def test_a_vaporized_oil_ratio_is_still_needed_when_oil_can_vaporize(
+        self, spe1_water_gas_state: tuple[DeckFile, SimulationCase]
+    ) -> None:
+        with pytest.raises(ValidationError, match="vaporized_oil_gas_ratio"):
+            self.state(spe1_water_gas_state, make_phases(vaporized_oil=True))

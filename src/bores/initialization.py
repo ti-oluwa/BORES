@@ -1924,7 +1924,8 @@ def initial_state_needs_equilibration(
 
     The initial state is covered without it when the deck gives the pressure, the solution gas-oil
     ratio (`RS`) and the vaporized oil-gas ratio (`RV`), and two of the three saturations
-    (`SWAT`, `SGAS`, `SOIL`), which fix the third. A model without oil has no `RS`, `RV` or `SOIL`
+    (`SWAT`, `SGAS`, `SOIL`), which fix the third. A model that does not let gas dissolve in oil
+    needs no `RS`, and one that does not let oil vaporize needs no `RV`. A model without oil has no `RS`, `RV` or `SOIL`
     to give, so it needs the pressure and both of `SWAT` and `SGAS`.
 
     :param deck_file: The deck to read.
@@ -1936,7 +1937,10 @@ def initial_state_needs_equilibration(
     if phases is not None and not phases.oil:
         return not (present["PRESSURE"] and present["SWAT"] and present["SGAS"])
     saturations_given = sum(present[name] for name in ("SWAT", "SGAS", "SOIL"))
-    return not (present["PRESSURE"] and present["RS"] and present["RV"] and saturations_given >= 2)
+    needs_rs = phases is None or phases.dissolved_gas_in_oil
+    needs_rv = phases is None or phases.vaporized_oil
+    ratios_given = (present["RS"] or not needs_rs) and (present["RV"] or not needs_rv)
+    return not (present["PRESSURE"] and ratios_given and saturations_given >= 2)
 
 
 def derive_saturation_from_oil(
@@ -2757,12 +2761,16 @@ def initialize_reservoir_state(
             )
             explicit_oil_saturation = None
 
-    # A model without oil has no dissolved gas or vaporized oil to derive, so only the pressure and
-    # the saturations can call for equilibration.
+    # A model without oil has no dissolved gas or vaporized oil to derive, and a model that does
+    # not let gas dissolve in oil or oil vaporize into gas has no use for that ratio, so only
+    # the rest can call for equilibration.
     oil_dependent_fields = ("solution_gor", "vaporized_oil_gas_ratio")
-    equilibrated_fields = [
-        field for field in explicit if has_oil or field not in oil_dependent_fields
-    ]
+    unused_fields = {
+        "solution_gor": not has_oil or (phases is not None and not phases.dissolved_gas_in_oil),
+        "vaporized_oil_gas_ratio": not has_oil
+        or (phases is not None and not phases.vaporized_oil),
+    }
+    equilibrated_fields = [field for field in explicit if not unused_fields.get(field)]
     if not has_oil:
         for field in oil_dependent_fields:
             check_absent_oil_field(field=field, values=explicit[field])
@@ -2824,8 +2832,10 @@ def initialize_reservoir_state(
 
     def resolve(field: str, equilibrium_value: CellArray | None) -> CellArray:
         value = explicit[field]
-        if value is None and not has_oil and field in oil_dependent_fields:
-            return typing.cast("CellArray", np.zeros(n_cells, dtype=dtype))
+        if value is None and unused_fields.get(field):
+            if not has_oil or equilibrium_value is None:
+                return typing.cast("CellArray", np.zeros(n_cells, dtype=dtype))
+            return equilibrium_value
         if value is not None:
             array = np.asarray(value, dtype=dtype)
             if array.shape != (n_cells,):
