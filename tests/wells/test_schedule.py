@@ -835,3 +835,47 @@ class TestScheduleNames:
         assert bhp == pytest.approx(expected_bhp, rel=agreement)
         assert pressures == pytest.approx(expected_pressures, rel=agreement)
         assert tuple(rates) == pytest.approx(tuple(expected_rates), rel=agreement)
+
+
+class TestScheduledDeckTargetsAndLimits:
+    """A reissued `WELTARG` or `WCONPROD` reaches the schedule in the units the model uses."""
+
+    def items(self, tmp_path: Path, text: str) -> dict[str, ScheduleItem]:
+        from bores.wells.deck import load_well_schedule
+
+        deck = deck_from(tmp_path, text)
+        return {
+            item.name.split("@")[0]: item for item in load_well_schedule(deck, compiled_at=-1.0)
+        }
+
+    def test_a_gas_rate_target_is_taken_from_the_decks_thousands_of_cubic_feet(
+        self, tmp_path: Path
+    ) -> None:
+        items = self.items(
+            tmp_path,
+            "WCONPROD\n 'P1' OPEN LRAT 1* 1* 1* 500 1* 80 /\n/\nTSTEP\n 30 /\n"
+            "WELTARG\n 'P1' GRAT 40 /\n/\nTSTEP\n 30 /\n",
+        )
+        assert items["weltarg:P1"].action.value == pytest.approx(40_000.0)
+
+    def test_a_liquid_rate_target_is_left_as_written(self, tmp_path: Path) -> None:
+        items = self.items(
+            tmp_path,
+            "WCONPROD\n 'P1' OPEN LRAT 1* 1* 1* 500 1* 80 /\n/\nTSTEP\n 30 /\n"
+            "WELTARG\n 'P1' LRAT 400 /\n/\nTSTEP\n 30 /\n",
+        )
+        assert items["weltarg:P1"].action.value == pytest.approx(400.0)
+
+    def test_a_reissued_wconprod_carries_its_rate_limits(self, tmp_path: Path) -> None:
+        from bores.wells.compile import LimitKind
+        from bores.wells.controls import RateQuantity
+
+        items = self.items(
+            tmp_path,
+            "WCONPROD\n 'P1' OPEN LRAT 1* 1* 1* 500 1* 80 /\n/\nTSTEP\n 30 /\n"
+            "WCONPROD\n 'P1' OPEN ORAT 300 2* 600 1* 80 /\n/\nTSTEP\n 30 /\n",
+        )
+        action = items["wconprod-ratelimit-liquid:P1"].action
+        assert action.kinds == (LimitKind.RATE,)
+        assert action.quantities == RateQuantity.LIQUID
+        assert action.max_values == pytest.approx(600.0)

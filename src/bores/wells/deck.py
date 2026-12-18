@@ -1857,6 +1857,31 @@ def get_item_start_time(item: ScheduleItem["CompiledBlackOilModel"]) -> Number:
     return event.at  # type: ignore[attr-defined]
 
 
+def get_injected_phase_at(
+    wconinje_records: typing.Iterable[typing.Mapping[str, typing.Any]],
+    *,
+    well: str,
+    time: Number,
+) -> FluidPhase | None:
+    """
+    Returns the phase a well was injecting at a point in the schedule.
+
+    :param wconinje_records: Every `WCONINJE` record of the deck.
+    :param well: The well's name.
+    :param time: The point on the schedule clock, in the deck's time unit.
+    :returns: The injected phase of the latest `WCONINJE` record for `well` at or before `time`, or
+        `None` if there is none.
+    """
+    phase = None
+    latest = -float("inf")
+    for record in wconinje_records:
+        record_time = record.get("schedule_time", 0.0)
+        if record["well"] == well and latest <= record_time <= time:
+            latest = record_time
+            phase = FluidPhase(str(record["injector_type"]).lower())
+    return phase
+
+
 def load_well_schedule(
     deck_file: DeckFile,
     *,
@@ -1897,8 +1922,9 @@ def load_well_schedule(
     Every `SetLimits`/`SetGroupLimit` action here can only patch a limit
     row the well/group already had for that kind/quantity at compile
     time. Neither `CompiledLimits`' nor `CompiledGroupLimits`' CSR table
-    can grow a new row mid-schedule. `RateLimit` has no deck-record
-    source in this codebase at all, so it's never emitted here.
+    can grow a new row mid-schedule. A `WCONPROD` reissue's rate limits
+    (its rates other than the controlling one) patch the well's rate limits the same way,
+    so a rate limit the well never had at compile time raises when its action runs.
 
     A `WLIFT` item with trigger conditions holds across checks, so it runs once by default.
     Advance the returned schedule with a `Firings` to count that.
@@ -2122,21 +2148,39 @@ def load_well_schedule(
         for limit in control.limits:
             if isinstance(limit, BHPLimit):
                 kind = LimitKind.BHP
+                limit_action = SetLimits(
+                    well_names=(record["well"],),
+                    kinds=(kind,),
+                    min_values=limit.min_value,
+                    max_values=limit.max_value,
+                )
             elif isinstance(limit, THPLimit):
                 kind = LimitKind.THP
+                limit_action = SetLimits(
+                    well_names=(record["well"],),
+                    kinds=(kind,),
+                    min_values=limit.min_value,
+                    max_values=limit.max_value,
+                )
+            elif isinstance(limit, RateLimit):
+                kind = LimitKind.RATE
+                limit_action = SetLimits(
+                    well_names=(record["well"],),
+                    kinds=(kind,),
+                    quantities=limit.quantity,
+                    max_values=limit.max_value,
+                )
             else:
                 continue
-            limit_action = SetLimits(
-                well_names=(record["well"],),
-                kinds=(kind,),
-                min_values=limit.min_value,
-                max_values=limit.max_value,
-            )
             items.append(
                 ScheduleItem(
                     event=TimeEvent(at=schedule_time * time_factor),
                     action=limit_action,
-                    name=f"wconprod-{kind.name.lower()}limit:{record['well']}@{schedule_time}",
+                    name=(
+                        f"wconprod-{kind.name.lower()}limit"
+                        f"{'-' + limit.quantity.value if isinstance(limit, RateLimit) else ''}"
+                        f":{record['well']}@{schedule_time}"
+                    ),
                 )
             )
         items.append(
@@ -2214,10 +2258,24 @@ def load_well_schedule(
         if not is_due(record):
             continue
         schedule_time = record["schedule_time"]
+        value = record.get("value")
+        if value is not None and (
+            record["control_mode"] == "GRAT"
+            or (
+                record["control_mode"] == "RATE"
+                and get_injected_phase_at(
+                    deck_file.get_shared("WCONINJE") or empty,
+                    well=record["well"],
+                    time=schedule_time,
+                )
+                is FluidPhase.GAS
+            )
+        ):
+            value = from_deck_gas_rate(value, deck_unit_system)
         action = SetWellTargets(
             well_names=(record["well"],),
             control_mode=WellTargetMode(record["control_mode"]),
-            value=record.get("value"),
+            value=value,
             unit_system=deck_unit_system,
         )
         items.append(
