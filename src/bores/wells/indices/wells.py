@@ -248,16 +248,20 @@ def compute_3D_effective_drainage_radius(
     dx, dy, dz = interval_thickness
     kx, ky, kz = permeability
 
+    # Peaceman's formula for the plane normal to the well, written for a Z well as
+    # `sqrt(ky/kx) * dx**2 + sqrt(kx/ky) * dy**2`: each cell side is weighted by the root of the
+    # permeability ratio of the *other* direction over its own. The X and Y wells use the same
+    # form on their own planes, (y, z) and (x, z).
     if well_orientation == Orientation.X:
         if ky <= 0.0 or kz <= 0.0:
             return 0.0
-        r1, r2 = ky / kz, kz / ky
+        r1, r2 = kz / ky, ky / kz
         numerator = np.sqrt(r1) * dy**2 + np.sqrt(r2) * dz**2
         denominator = r1**0.25 + r2**0.25
     elif well_orientation == Orientation.Y:
         if kx <= 0.0 or kz <= 0.0:
             return 0.0
-        r1, r2 = kx / kz, kz / kx
+        r1, r2 = kz / kx, kx / kz
         numerator = np.sqrt(r1) * dx**2 + np.sqrt(r2) * dz**2
         denominator = r1**0.25 + r2**0.25
     elif well_orientation == Orientation.Z:
@@ -269,7 +273,7 @@ def compute_3D_effective_drainage_radius(
     else:
         raise ValidationError("Invalid well orientation")
 
-    return 0.28 * np.sqrt(numerator / denominator)
+    return 0.28 * np.sqrt(numerator) / denominator
 
 
 @numba.njit(cache=True)
@@ -294,7 +298,7 @@ def compute_2D_effective_drainage_radius(
     r1, r2 = ky / kx, kx / ky
     numerator = np.sqrt(r1) * dx**2 + np.sqrt(r2) * dy**2
     denominator = r1**0.25 + r2**0.25
-    return 0.28 * np.sqrt(numerator / denominator)
+    return 0.28 * np.sqrt(numerator) / denominator
 
 
 @numba.njit(cache=True, inline="always")

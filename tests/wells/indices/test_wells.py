@@ -13,10 +13,12 @@ from bores.grids.io.grdecl import load_grdecl
 from bores.simulation.deck import load_run_spec
 from bores.simulation.options import PhysicsOptions
 from bores.simulation.spec import RunSpec
-from bores.types import FloatArray, IntArray, Number, OneDimension, UnitSystem
+from bores.types import FloatArray, IntArray, Number, OneDimension, Orientation, UnitSystem
 from bores.wells.base import Perforation
 from bores.wells.indices import perforations
 from bores.wells.indices.wells import (
+    compute_2D_effective_drainage_radius,
+    compute_3D_effective_drainage_radius,
     compute_equivalent_radius_well_index,
     compute_peaceman_well_index,
     resolve_connection_terms,
@@ -513,3 +515,37 @@ class TestWellIndexConventions:
             assert first_index(net_to_gross=np.full(grid.n_cells, 0.5)) == pytest.approx(
                 0.5 * full
             )
+
+
+class TestPeacemanRadiusOrientation:
+    """The Peaceman radius of a cell is a property of the cell, not of how it is labelled."""
+
+    CELL = (100.0, 10.0, 50.0)
+    PERMEABILITY = (1.0, 100.0, 7.0)
+
+    def test_it_reduces_to_the_isotropic_value_in_a_square_cell(self) -> None:
+        radius = compute_3D_effective_drainage_radius(
+            interval_thickness=(40.0, 40.0, 40.0),
+            permeability=(5.0, 5.0, 5.0),
+            well_orientation=Orientation.Z,
+        )
+        assert radius == pytest.approx(0.14 * math.sqrt(2.0) * 40.0)
+
+    @pytest.mark.parametrize(
+        ("orientation", "axes"),
+        [(Orientation.X, (1, 2)), (Orientation.Y, (0, 2)), (Orientation.Z, (0, 1))],
+    )
+    def test_it_matches_the_two_dimensional_radius_of_the_plane_normal_to_the_well(
+        self, orientation: Orientation, axes: tuple[int, int]
+    ) -> None:
+        first, second = axes
+        radius = compute_3D_effective_drainage_radius(
+            interval_thickness=self.CELL,
+            permeability=self.PERMEABILITY,
+            well_orientation=orientation,
+        )
+        expected = compute_2D_effective_drainage_radius(
+            interval_thickness=(self.CELL[first], self.CELL[second]),
+            permeability=(self.PERMEABILITY[first], self.PERMEABILITY[second]),
+        )
+        assert radius == pytest.approx(expected)
