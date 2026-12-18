@@ -1,5 +1,6 @@
 """Leverett J-function capillary pressure model and table."""
 
+import math
 import typing
 
 import attrs
@@ -966,11 +967,22 @@ def compute_leverett_j_derivatives(
 
 
 def convert_dyne_per_cm_to_pressure_unit(unit_system: UnitSystem) -> Number:
+    """
+    Returns the factor that turns `sigma * sqrt(phi / k)` into a pressure in `unit_system`, where
+    `sigma` is in dyne/cm and `k` in that unit system's permeability unit.
+
+    The constant is calibrated for permeability in mD. Where permeability is in another unit
+    (m² in SI), `sqrt(phi / k)` differs by the square root of the conversion, which is taken out
+    here so that the same rock gives the same pressure in every unit system.
+
+    :param unit_system: The unit system of the table's permeability and of the pressure.
+    :returns: The factor, in pressure per dyne/cm times the square root of the permeability unit.
+    """
     dyne_per_cm_to_psi = c.DYNE_PER_CENTIMETER_TO_PSI
     if unit_system == UnitSystem.FIELD:
         return dyne_per_cm_to_psi
     factors = get_conversion_factors(UnitSystem.FIELD, unit_system)
-    return dyne_per_cm_to_psi * factors["pressure"]
+    return dyne_per_cm_to_psi * factors["pressure"] * math.sqrt(factors["permeability"])
 
 
 @numba.njit(cache=True, error_model="numpy")
