@@ -126,6 +126,7 @@ __all__ = [
     "SOGCR",
     "SOWCR",
     "STCOND",
+    "SWATINIT",
     "SWCON",
     "SWCR",
     "SWCRIT",
@@ -890,6 +891,10 @@ KRGR = endpoint_array("KRGR")
 
 PCW = endpoint_array("PCW")
 """`PCW` - maximum oil-water capillary pressure of the drainage curve, per cell. `NaN` where never set."""
+
+
+SWATINIT = endpoint_array("SWATINIT")
+"""`SWATINIT` - initial water saturation to honour, per cell: the cell's oil-water capillary pressure curve is rescaled so equilibrium leaves the cell at it. `NaN` where never set."""
 
 
 PCG = endpoint_array("PCG")

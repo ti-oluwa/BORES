@@ -310,7 +310,7 @@ cell with `SWU - SWLPC <= RANGE_EPSILON` steps (existing `map_saturation` behavi
    contact path with `NaN`. Subdivision averaging uses `SAMPLE_WEIGHTS` (the target is linear in
    depth, so the plain mean of symmetric samples is the centre value).
 4. New `initialization.py` function
-   `honour_initial_water_saturation(*, initial_water_saturation: CellArray, capillary_target: CellArray, water_saturation: CellArray, gas_saturation: CellArray, endpoint_scaling: EndpointScaling | None, satfunc: SatFunc, saturation_region: IntCellArray, rock: Rock, dtype: npt.DTypeLike) -> InitialWaterSaturationResult`
+   `scale_capillary_pressure_to_initial_water(*, initial_water_saturation: CellArray, capillary_target: CellArray, water_saturation: CellArray, gas_saturation: CellArray, endpoint_scaling: EndpointScaling | None, satfunc: SatFunc, saturation_region: IntCellArray, rock: Rock, dtype: npt.DTypeLike) -> InitialWaterScaling`
    (NamedTuple: `water_saturation`, `gas_saturation`, `maximum_water_capillary_pressure: CellArray`
    (NaN where unchanged), `connate_water_saturation: CellArray | None` (moved SWL, NaN where
    unchanged), `honoured: BooleanCellArray`). Per SATNUM group (`iterate_regions`), vectorised:

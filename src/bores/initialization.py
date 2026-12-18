@@ -12,6 +12,7 @@ import functools
 import typing
 import warnings
 
+import attrs
 import numba
 import numpy as np
 import numpy.typing as npt
@@ -29,6 +30,7 @@ from bores.blackoil.satfunc.endpoints import (
     EndpointScaling,
     build_endpoint_scaling,
     get_capillary_overrides,
+    get_table_endpoints,
     make_scaling_scratch,
 )
 from bores.blackoil.satfunc.regions import SatFunc
@@ -42,6 +44,7 @@ from bores.reservoir.equilibrium import DepthTable, Equilibrium, EquilibriumRegi
 from bores.reservoir.mass import compute_masses
 from bores.reservoir.model import Reservoir
 from bores.reservoir.rock import Rock
+from bores.reservoir.rock.endpoints import EndpointValues
 from bores.reservoir.state import Hysteresis, ReservoirState
 from bores.reservoir.temperature import Temperature, TemperatureGradient, TemperatureTable
 from bores.types import (
@@ -71,6 +74,7 @@ __all__ = [
     "get_active_cells",
     "initial_state_needs_equilibration",
     "initialize_equilibrium_arrays",
+    "initialize_reservoir",
     "initialize_reservoir_state",
     "initialize_water_gas_state",
     "invert_capillary_pressure_curves",
@@ -89,6 +93,11 @@ class EquilibriumArrays(typing.NamedTuple):
     oil_bubble_point_pressure: CellArray
     vaporized_oil_gas_ratio: CellArray
     gas_dew_point_pressure: CellArray
+    oil_water_capillary_target: CellArray
+    """
+    The capillary pressure the cell is in equilibrium at, `Po - Pw` (`Pg - Pw` with no oil), at
+    its depth. `NaN` where the algorithm has no water profile, such as a sharp contact.
+    """
 
 
 ColumnValues: typing.TypeAlias = Number | NumberArray[OneDimension]
@@ -331,6 +340,12 @@ class CapillarySaturations(typing.NamedTuple):
     """
     Oil-water capillary pressure each cell actually sits at, which is the equilibrium value
     limited to the range the cell's capillary pressure curve can reach.
+    """
+
+    oil_water_capillary_target: CellArray
+    """
+    Oil-water capillary pressure `Po - Pw` that equilibrium asks of each cell, unlimited by its
+    curve. `NaN` where there is no water profile.
     """
 
     gas_oil_capillary_pressure: CellArray
@@ -810,11 +825,13 @@ def get_saturations_from_capillary_pressure(
             (saturation_grid, np.reshape(pcow_grid + pcgo_grid, saturation_grid.shape)),
         )
 
+    capillary_target = np.full(n, np.nan, dtype=dtype)
     if water_profile is not None:
         water_pressure_at_depth = np.interp(depths, water_profile[0], water_profile[1])
         target_pcow = typing.cast(
             "NumberArray[OneDimension]", oil_pressure - water_pressure_at_depth
         )  # Pcow = Po - Pw
+        capillary_target[:] = target_pcow
         water_saturation, oil_water_capillary_pressure = invert_curves_per_cell(
             curve_ids=curve_ids,
             unique_endpoints=unique_endpoints,
@@ -877,7 +894,7 @@ def get_saturations_from_capillary_pressure(
                 residual_oil_saturation_water=sorw[overlapping],
                 residual_oil_saturation_gas=sorg[overlapping],
                 residual_gas_saturation=sgr[overlapping],
-                **(
+                **(  # type: ignore[arg-type]
                     dict(
                         endpoints=scaling.select(overlapping),
                         scratch=make_scaling_scratch(size=len(overlapping), dtype=np.float64),
@@ -894,6 +911,7 @@ def get_saturations_from_capillary_pressure(
         gas_saturation=typing.cast("CellArray", gas_saturation),
         oil_water_capillary_pressure=typing.cast("CellArray", oil_water_capillary_pressure),
         gas_oil_capillary_pressure=typing.cast("CellArray", gas_oil_capillary_pressure),
+        oil_water_capillary_target=typing.cast("CellArray", capillary_target),
     )
 
 
@@ -1258,6 +1276,7 @@ def initialize_center_point_equilibrium(
     )
 
     n = len(depths)
+    capillary_target = np.full(n, np.nan, dtype=dtype)
     if capillary_pressure is not None:
         oil_pressure = np.interp(
             depths,
@@ -1292,6 +1311,7 @@ def initialize_center_point_equilibrium(
         )
         water_saturation = capillary_saturations.water_saturation
         gas_saturation = capillary_saturations.gas_saturation
+        capillary_target = capillary_saturations.oil_water_capillary_target
 
         # Outside the oil zone the oil phase is not continuous, so the pressure reported for a
         # cell is the pressure of the phase that fills it, less the capillary pressure it sits at.
@@ -1394,6 +1414,7 @@ def initialize_center_point_equilibrium(
         oil_bubble_point_pressure=typing.cast("CellArray", oil_bubble_point_pressure),
         vaporized_oil_gas_ratio=typing.cast("CellArray", vaporized_oil_gas_ratio),
         gas_dew_point_pressure=typing.cast("CellArray", gas_dew_point_pressure),
+        oil_water_capillary_target=typing.cast("CellArray", capillary_target),
     )
 
 
@@ -1531,6 +1552,7 @@ def initialize_gas_water_center_point_equilibrium(
 
     n = len(depths)
     swc = np.asarray(connate_water_saturation, dtype=dtype)
+    capillary_target = np.full(n, np.nan, dtype=dtype)
     if capillary_pressure is not None:
         sgr = (
             np.asarray(residual_gas_saturation, dtype=dtype)
@@ -1572,11 +1594,13 @@ def initialize_gas_water_center_point_equilibrium(
             flat_water = saturation_grid.ravel()
             scaling_arguments: dict[str, typing.Any] = {}
             if scaling is not None and scales_table:
+                assert saturation_samples is not None
                 cells = endpoints[-1].astype(np.intp)
                 scaling_arguments = dict(
                     endpoints=scaling.select(cells).repeat(saturation_samples),
                     scratch=make_scaling_scratch(
-                        size=len(cells) * saturation_samples, dtype=np.float64
+                        size=len(cells) * saturation_samples,
+                        dtype=np.float64,  # type: ignore[operator]
                     ),
                 )
             pcgw_grid = capillary_pressure.evaluate(
@@ -1598,6 +1622,7 @@ def initialize_gas_water_center_point_equilibrium(
             "NumberArray[OneDimension]",
             np.interp(depths, gas_depths, gas_pressures) - pressure,
         )
+        capillary_target[:] = target_capillary_pressure
         water_saturation, _ = invert_curves_per_cell(
             curve_ids=curve_ids,
             unique_endpoints=unique_endpoints,
@@ -1623,6 +1648,7 @@ def initialize_gas_water_center_point_equilibrium(
         oil_bubble_point_pressure=typing.cast("CellArray", zeros.copy()),
         vaporized_oil_gas_ratio=typing.cast("CellArray", zeros.copy()),
         gas_dew_point_pressure=typing.cast("CellArray", zeros.copy()),
+        oil_water_capillary_target=typing.cast("CellArray", capillary_target),
     )
 
 
@@ -2686,7 +2712,228 @@ def warn_on_inconsistent_phase_state(
             )
 
 
-def initialize_reservoir_state(
+class InitialWaterScaling(typing.NamedTuple):
+    """What honouring `SWATINIT` changed, see `scale_capillary_pressure_to_initial_water`."""
+
+    water_saturation: CellArray
+    """Water saturation of each cell, `SWATINIT` where it was honoured."""
+
+    gas_saturation: CellArray
+    """Gas saturation of each cell, limited to what the water leaves."""
+
+    maximum_water_capillary_pressure: CellArray
+    """`PCW` each honoured cell's capillary pressure curve is scaled to, `NaN` elsewhere."""
+
+    connate_water_saturation: CellArray
+    """The connate water of each honoured cell whose `SWL` was moved down to `SWATINIT`, `NaN` elsewhere."""
+
+    honoured: BooleanCellArray
+    """Which cells hold their `SWATINIT`."""
+
+
+def apply_initial_water_saturation_to_rock(*, rock: Rock, result: InitialWaterScaling) -> Rock:
+    """
+    Returns the rock with the capillary pressure end-points `scale_capillary_pressure_to_initial_water`
+    found, so that the simulator reads the same curves equilibrium was held on. Endpoint scaling
+    is switched on, since the curves are now scaled.
+
+    :param rock: The rock, left as it is.
+    :param result: What honouring `SWATINIT` found.
+    :returns: A rock whose `PCW` and `SWLPC` of the honoured cells are the found ones.
+    """
+    if not result.honoured.any():
+        return rock
+
+    def merged(current: CellArray | None, found: CellArray) -> CellArray:
+        base = (
+            np.full(len(found), np.nan, dtype=found.dtype)
+            if current is None
+            else np.array(current, dtype=found.dtype)
+        )
+        given = np.isfinite(found)
+        base[given] = found[given]
+        return typing.cast("CellArray", base)
+
+    values = rock.endpoint_values or EndpointValues(unit_system=rock.unit_system)
+    values = attrs.evolve(
+        values,
+        maximum_oil_water_capillary_pressure=merged(
+            values.maximum_oil_water_capillary_pressure, result.maximum_water_capillary_pressure
+        ),
+    )
+    return attrs.evolve(
+        rock,
+        endpoint_values=values,
+        capillary_connate_water_saturation=(
+            merged(rock.capillary_connate_water_saturation, result.connate_water_saturation)
+            if np.isfinite(result.connate_water_saturation).any()
+            else rock.capillary_connate_water_saturation
+        ),
+        endpoint_scaling=True,
+    )
+
+
+def get_water_table_maximum(
+    capillary_pressure: CapillaryPressureTable | None,
+) -> tuple[Number, str] | None:
+    """
+    Returns the largest absolute pressure of the water curve of a tabulated capillary pressure
+    table, which a cell's `PCW` is a multiple of, and the key its pressure is returned under
+    (`oil_water`, or `gas_water` for a table with no oil). `None` for a table without one.
+    """
+    if isinstance(capillary_pressure, ThreePhaseCapillaryPressureTable):
+        table, key = capillary_pressure.oil_water_table, "oil_water"
+    elif isinstance(capillary_pressure, TwoPhaseCapillaryPressureTable):
+        phases = {capillary_pressure.wetting_phase, capillary_pressure.non_wetting_phase}
+        if phases == {FluidPhase.WATER, FluidPhase.OIL}:
+            table, key = capillary_pressure, "oil_water"
+        elif phases == {FluidPhase.WATER, FluidPhase.GAS}:
+            table, key = capillary_pressure, "gas_water"
+        else:
+            return None
+    else:
+        return None
+    return np.max(np.abs(table.capillary_pressure)), key
+
+
+def scale_capillary_pressure_to_initial_water(
+    *,
+    initial_water_saturation: CellArray,
+    capillary_target: CellArray,
+    water_saturation: CellArray,
+    gas_saturation: CellArray,
+    rock: Rock,
+    satfunc: SatFunc,
+    saturation_region: IntCellArray,
+    dtype: npt.DTypeLike = None,
+) -> InitialWaterScaling:
+    """
+    Holds each cell at its `SWATINIT` by rescaling its oil-water capillary pressure curve, as
+    Eclipse does: the curve's `PCW` becomes `P_target * Pc_t,max / Pc_t(a(SWATINIT))`, where
+    `P_target = Po - Pw` is the capillary pressure equilibrium asks of the cell, `Pc_t` the
+    table's own curve, `Pc_t,max` its largest pressure and `a` the cell's map of its saturation
+    range onto the table's. The cell then holds `SWATINIT` and is in equilibrium on its own curve.
+
+    A cell whose `SWATINIT` is below its `SWLPC` has its connate water, and the start of its
+    capillary pressure curve, moved down to it. Gas in a cell is limited to `1 - SWATINIT`,
+    so `SWATINIT` wins where it and the gas-oil inversion overlap.
+
+    A cell keeps the saturation equilibrium gave it, with a warning that counts them, when
+    equilibrium asks for no positive capillary pressure of it (it is at or below the free water
+    level, or no water profile reaches it), when its region has no tabulated oil-water capillary
+    pressure curve, which excludes parametric models and hysteresis tables, or when the table's
+    curve is zero at its `SWATINIT`, which leaves nothing to scale.
+
+    :param initial_water_saturation: `SWATINIT` of each cell, `NaN` where the deck gave none.
+    :param capillary_target: `Po - Pw` of each cell from equilibration, `NaN` where unknown.
+    :param water_saturation: Water saturation equilibration gave.
+    :param gas_saturation: Gas saturation equilibration gave.
+    :param rock: The rock, whose end-points scale the curves.
+    :param satfunc: The saturation functions.
+    :param saturation_region: Saturation region number of each cell.
+    :param dtype: Floating point type of the result.
+    :returns: The saturations and what the honoured cells' curves are scaled to.
+    """
+    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    n_cells = len(water_saturation)
+    water = np.array(water_saturation, dtype=dtype)
+    gas = np.array(gas_saturation, dtype=dtype)
+    maximum_pressure = np.full(n_cells, np.nan, dtype=dtype)
+    connate = np.full(n_cells, np.nan, dtype=dtype)
+    honoured = np.zeros(n_cells, dtype=np.bool_)
+    wanted = np.isfinite(initial_water_saturation)
+    if not wanted.any():
+        return InitialWaterScaling(
+            water_saturation=typing.cast("CellArray", water),
+            gas_saturation=typing.cast("CellArray", gas),
+            maximum_water_capillary_pressure=typing.cast("CellArray", maximum_pressure),
+            connate_water_saturation=typing.cast("CellArray", connate),
+            honoured=typing.cast("BooleanCellArray", honoured),
+        )
+
+    unreachable = np.count_nonzero(wanted & ~(capillary_target > 0.0))
+    wanted &= capillary_target > 0.0
+    scaling = build_endpoint_scaling(
+        rock=rock, satfunc=satfunc, saturation_region=saturation_region
+    )
+    without_table = flat_curve = 0
+    for satnum, selector in iterate_regions(saturation_region):
+        region = satfunc.region(satnum)
+        water_table = get_water_table_maximum(region.capillary_pressure)
+        cells = np.flatnonzero(wanted if isinstance(selector, slice) else wanted & selector)
+        if cells.size == 0:
+            continue
+        if water_table is None or water_table[0] <= 0.0:
+            without_table += cells.size
+            continue
+        table_maximum, pressure_key = water_table
+        gas_water = pressure_key == "gas_water"
+
+        target = np.asarray(capillary_target[cells], dtype=np.float64)
+        swatinit = np.asarray(initial_water_saturation[cells], dtype=np.float64)
+        endpoints = (
+            scaling.select(cells)  # type: ignore[arg-type]
+            if scaling is not None
+            else get_table_endpoints(table=region.relative_permeability)
+        )
+        start = np.broadcast_to(endpoints.capillary_connate_water, swatinit.shape)
+        moved = swatinit < start - 1e-12
+        # The curve is read as the table has it, so no `PCW` scales it, and from the saturation
+        # the cell is held at, which is where its range starts if that is below `SWLPC`
+        unscaled = endpoints._replace(
+            capillary_connate_water=np.where(moved, swatinit, start),
+            maximum_oil_water_capillary_pressure=np.full(1, np.nan),
+        )
+        pressure = np.asarray(
+            region.capillary_pressure.evaluate(  # type: ignore[union-attr]
+                water_saturation=swatinit,
+                oil_saturation=np.zeros_like(swatinit) if gas_water else 1.0 - swatinit,
+                gas_saturation=1.0 - swatinit if gas_water else np.zeros_like(swatinit),
+                endpoints=unscaled,
+                scratch=make_scaling_scratch(size=cells.size, dtype=np.float64),
+            )[pressure_key],
+            dtype=np.float64,
+        )
+        usable = pressure > 0.0
+        flat_curve += np.count_nonzero(~usable)
+        cells, target, swatinit, pressure, moved = (
+            cells[usable],
+            target[usable],
+            swatinit[usable],
+            pressure[usable],
+            moved[usable],
+        )
+        maximum_pressure[cells] = target * table_maximum / pressure
+        connate[cells[moved]] = swatinit[moved]
+        water[cells] = swatinit
+        honoured[cells] = True
+
+    gas[honoured] = np.minimum(gas[honoured], 1.0 - water[honoured])
+    for count, reason in (
+        (
+            unreachable,
+            "equilibrium asks them for no positive capillary pressure (at or below the free water level)",
+        ),
+        (without_table, "their region has no tabulated oil-water capillary pressure curve"),
+        (flat_curve, "their capillary pressure curve is zero at that saturation"),
+    ):
+        if count:
+            warnings.warn(
+                f"`SWATINIT` is not honoured in {count} cell(s), because {reason}; they keep "
+                "the water saturation equilibration gave them.",
+                category=UserWarning,
+                stacklevel=3,
+            )
+    return InitialWaterScaling(
+        water_saturation=typing.cast("CellArray", water),
+        gas_saturation=typing.cast("CellArray", gas),
+        maximum_water_capillary_pressure=typing.cast("CellArray", maximum_pressure),
+        connate_water_saturation=typing.cast("CellArray", connate),
+        honoured=typing.cast("BooleanCellArray", honoured),
+    )
+
+
+def initialize_reservoir(
     reservoir: Reservoir,
     pvt: PVT,
     *,
@@ -2712,9 +2959,16 @@ def initialize_reservoir_state(
     free_phase_saturation: Number | None = None,
     pressure_consistency_tolerance: Number | None = None,
     capillary_effects_enabled: Boolean = True,
-) -> ReservoirState:
+) -> tuple[ReservoirState, Rock]:
     """
-    Builds a complete `ReservoirState` from equilibration data (e.g `EQUIL`) and/or explicit arrays.
+    Builds a complete `ReservoirState` from equilibration data (e.g `EQUIL`) and/or explicit
+    arrays, and the rock the state is in equilibrium on.
+
+    The rock is the one of `reservoir`, unless the rock gives `SWATINIT` and the water
+    saturation comes from equilibration with capillary pressure: then each cell's oil-water
+    capillary pressure curve is scaled to hold that saturation (see
+    `scale_capillary_pressure_to_initial_water`), and the rock returned has those curves' `PCW` and `SWLPC`.
+    A simulation has to use that rock, or the state would not be in equilibrium.
 
     "Explicit array/keyword" means either the corresponding kwarg here, or
     (if the kwarg is `None`) the matching `PRESSURE`/`SWAT`/`SGAS`/`RS`/`RV`
@@ -3063,6 +3317,47 @@ def initialize_reservoir_state(
         )
         gas_dew_point_pressure_array = np.zeros(n_cells, dtype=dtype)
 
+    initial_water_saturation = reservoir.rock.initial_water_saturation
+    if initial_water_saturation is not None and np.isfinite(initial_water_saturation).any():
+        if (
+            equilibrium_arrays is None
+            or explicit["water_saturation"] is not None
+            or satfunc is None
+            or not capillary_effects_enabled
+        ):
+            warnings.warn(
+                "`SWATINIT` is ignored, because the water saturation is given explicitly or "
+                "equilibrium does not use capillary pressure.",
+                category=UserWarning,
+                stacklevel=2,
+            )
+        else:
+            honoured = scale_capillary_pressure_to_initial_water(
+                initial_water_saturation=initial_water_saturation,
+                capillary_target=equilibrium_arrays.oil_water_capillary_target,
+                water_saturation=water_saturation_array,
+                gas_saturation=gas_saturation_array,
+                rock=reservoir.rock,
+                satfunc=satfunc,
+                saturation_region=(
+                    reservoir.regions.saturation_region
+                    if reservoir.regions is not None
+                    and reservoir.regions.saturation_region is not None
+                    else typing.cast(IntCellArray, np.ones(n_cells, dtype=np.int32))
+                ),
+                dtype=dtype,
+            )
+            water_saturation_array = honoured.water_saturation
+            if explicit["gas_saturation"] is None:
+                gas_saturation_array = honoured.gas_saturation
+            reservoir = Reservoir(
+                grid=reservoir.grid,
+                rock=apply_initial_water_saturation_to_rock(rock=reservoir.rock, result=honoured),
+                regions=reservoir.regions,
+                faults=reservoir.faults,
+                unit_system=reservoir.unit_system,
+            )
+
     for field_name, field_array in (
         ("pressure", pressure_array),
         ("water_saturation", water_saturation_array),
@@ -3296,7 +3591,7 @@ def initialize_reservoir_state(
         if hysteresis_enabled
         else None
     )
-    return ReservoirState(
+    state = ReservoirState(
         pressure=pressure_array,
         temperature=temperature_array,
         oil_saturation=oil_saturation_array,  # type: ignore[arg-type]
@@ -3317,3 +3612,22 @@ def initialize_reservoir_state(
         hysteresis=hysteresis,
         unit_system=unit_system,
     )
+    return state, reservoir.rock
+
+
+Params = typing.ParamSpec("Params")
+
+
+def return_state_only(
+    function: typing.Callable[Params, tuple[ReservoirState, Rock]],
+) -> typing.Callable[Params, ReservoirState]:
+    """Makes a function that returns the state and the rock return only the state."""
+
+    @functools.wraps(function)
+    def wrapper(*args: Params.args, **kwargs: Params.kwargs) -> ReservoirState:
+        return function(*args, **kwargs)[0]
+
+    return wrapper
+
+
+initialize_reservoir_state = return_state_only(initialize_reservoir)

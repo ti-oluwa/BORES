@@ -323,6 +323,14 @@ class Rock:
     curves (fraction, `SGLPC`). `None` when the deck gave none.
     """
 
+    initial_water_saturation: CellArray | None = None
+    """
+    Shape (n_cells,) - the water saturation each cell is to start at (fraction, `SWATINIT`), `NaN`
+    where the deck gave none and the cell keeps what equilibration finds. After equilibration
+    the cell's oil-water capillary pressure curve is rescaled so it holds that saturation, see
+    `bores.initialization.scale_capillary_pressure_to_initial_water`. `None` when the deck gave none.
+    """
+
     endpoint_values: "EndpointValues | None" = None
     """
     The per-cell relative permeability and capillary pressure values of the drainage curves
@@ -361,6 +369,14 @@ class Rock:
     """
 
     def __attrs_post_init__(self) -> None:
+        initial = self.initial_water_saturation
+        if initial is not None and initial.size > 0:
+            given = initial[np.isfinite(initial)]
+            if given.size and (given.min() < 0.0 or given.max() > 1.0):
+                raise ValidationError(
+                    f"`initial_water_saturation` must lie between 0 and 1; found range "
+                    f"[{given.min():.6g}, {given.max():.6g}]."
+                )
         for name, array, upper in (
             ("porosity", self.porosity, 1.0),
             ("net_to_gross", self.net_to_gross, 1.0),
@@ -1031,6 +1047,7 @@ class Rock:
             maximum_water_saturation=maximum_water_saturation,
             capillary_connate_water_saturation=capillary_connate_water_saturation,
             capillary_connate_gas_saturation=capillary_connate_gas_saturation,
+            initial_water_saturation=load_cell_array(deck_file, "SWATINIT", n_cells, dtype=dtype),
             endpoint_values=endpoint_values,
             imbibition_endpoints=imbibition_endpoints,
             endpoint_scaling=bool(endpoint_scaling),

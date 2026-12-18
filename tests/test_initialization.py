@@ -34,6 +34,7 @@ from bores.initialization import (
     invert_capillary_pressure_curves,
 )
 from bores.reservoir.equilibrium import Equilibrium
+from bores.reservoir.model import Reservoir
 from bores.reservoir.state import ReservoirState
 from bores.simulation.case import SimulationCase, load_case
 from bores.types import (
@@ -506,7 +507,8 @@ class TestEquilibrium:
                 monkeypatch=monkeypatch,
             )
             assert deepest == pytest.approx(reference_deepest)
-            for name in arrays._fields:
+            # The capillary target is `NaN` where equilibrium has no water profile, by design
+            for name in set(arrays._fields) - {"oil_water_capillary_target"}:
                 values = getattr(arrays, name)
                 assert np.all(np.isfinite(values)), name
                 np.testing.assert_allclose(
@@ -1859,3 +1861,137 @@ class TestScaledGasWaterCapillaryInversion:
         scaled = self.equilibrate(tables, maximum_pressure=8.0)
         assert np.all(scaled.water_saturation >= plain.water_saturation - 1e-9)
         assert np.any(scaled.water_saturation > plain.water_saturation + 1e-3)
+
+
+class TestSwatinitHonoured:
+    """`SWATINIT` is held by scaling each cell's oil-water capillary pressure curve."""
+
+    @pytest.fixture(scope="class")
+    def run(self, tmp_path_factory: pytest.TempPathFactory) -> dict[str, typing.Any]:
+        import attrs
+
+        from bores.initialization import initialize_reservoir
+        from bores.reservoir.equilibrium import Equilibrium
+
+        path = make_capillary_deck(tmp_path_factory.mktemp("deck") / "swatinit.DATA")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            deck_file, case = load(path)
+        reservoir = case.model.reservoir
+        satfunc = case.model.fluid.satfunc
+        pvt = case.model.fluid.pvt
+        equilibrium = Equilibrium.from_deck(deck_file)
+        plain_state, plain_rock = initialize_reservoir(
+            reservoir=reservoir,
+            pvt=pvt,
+            deck_file=deck_file,
+            equilibrium=equilibrium,
+            satfunc=satfunc,
+            temperature=200.0,
+            dtype=np.float64,
+        )
+        wanted = np.full(reservoir.n_cells, np.nan)
+        # Every cell of the first layer asks for 0.05 more water than equilibrium gave it
+        layer = np.arange(reservoir.n_cells) % 3 == 0
+        wanted[layer] = np.clip(np.asarray(plain_state.water_saturation)[layer] + 0.05, 0.0, 1.0)
+        rock = attrs.evolve(reservoir.rock, initial_water_saturation=wanted)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            state, new_rock = initialize_reservoir(
+                reservoir=Reservoir(grid=reservoir.grid, rock=rock, regions=reservoir.regions),
+                pvt=pvt,
+                deck_file=deck_file,
+                equilibrium=equilibrium,
+                satfunc=satfunc,
+                temperature=200.0,
+                dtype=np.float64,
+            )
+        return dict(
+            wanted=wanted,
+            plain=plain_state,
+            state=state,
+            rock=new_rock,
+            warnings=[str(item.message) for item in caught],
+            plain_rock=plain_rock,
+        )
+
+    def test_a_cell_with_swatinit_starts_at_it(self, run: dict[str, typing.Any]) -> None:
+        honoured = np.asarray(run["rock"].endpoint_values.maximum_oil_water_capillary_pressure)
+        honoured = np.isfinite(honoured)
+        assert honoured.any()
+        np.testing.assert_allclose(
+            np.asarray(run["state"].water_saturation)[honoured], run["wanted"][honoured]
+        )
+
+    def test_a_cell_without_swatinit_keeps_what_equilibrium_gave_it(
+        self, run: dict[str, typing.Any]
+    ) -> None:
+        free = ~np.isfinite(run["wanted"])
+        np.testing.assert_allclose(
+            np.asarray(run["state"].water_saturation)[free],
+            np.asarray(run["plain"].water_saturation)[free],
+        )
+
+    def test_the_scaled_curve_gives_the_pressure_equilibrium_asked_for(
+        self, run: dict[str, typing.Any], capillary_case: SimulationCase
+    ) -> None:
+        """Held at `SWATINIT` on the scaled curve, a cell sits at the pressure it was in equilibrium at."""
+        from bores.initialization import compute_initial_capillary_pressures
+        from bores.reservoir.model import Reservoir
+
+        reservoir = capillary_case.model.reservoir
+        satfunc = capillary_case.model.fluid.satfunc
+
+        def pressures(rock: typing.Any, state: typing.Any) -> np.ndarray:
+            return np.asarray(
+                compute_initial_capillary_pressures(
+                    reservoir=Reservoir(grid=reservoir.grid, rock=rock, regions=reservoir.regions),
+                    water_saturation=state.water_saturation,
+                    oil_saturation=state.oil_saturation,
+                    gas_saturation=state.gas_saturation,
+                    satfunc=satfunc,
+                    dtype=np.float64,
+                ).oil_water
+            )
+
+        honoured = np.isfinite(
+            np.asarray(run["rock"].endpoint_values.maximum_oil_water_capillary_pressure)
+        )
+        held = pressures(run["rock"], run["state"])[honoured]
+        asked = pressures(run["plain_rock"], run["plain"])[honoured]
+        np.testing.assert_allclose(held, asked, rtol=1e-3, atol=1e-6)
+
+
+class TestSwatinitNotHonoured:
+    """A cell that cannot hold its `SWATINIT` keeps equilibrium's saturation, and is counted."""
+
+    def honour(self, case: SimulationCase, target: float) -> typing.Any:
+        from bores.initialization import scale_capillary_pressure_to_initial_water
+
+        reservoir = case.model.reservoir
+        n_cells = reservoir.n_cells
+        return scale_capillary_pressure_to_initial_water(
+            initial_water_saturation=np.full(n_cells, 0.5),
+            capillary_target=np.full(n_cells, target),
+            water_saturation=np.full(n_cells, 0.3),
+            gas_saturation=np.zeros(n_cells),
+            rock=reservoir.rock,
+            satfunc=case.model.fluid.satfunc,
+            saturation_region=np.ones(n_cells, dtype=np.int32),
+            dtype=np.float64,
+        )
+
+    @pytest.mark.parametrize("target", [0.0, -2.0, float("nan")])
+    def test_no_positive_capillary_pressure_keeps_the_saturation(
+        self, capillary_case: SimulationCase, target: float
+    ) -> None:
+        with pytest.warns(UserWarning, match="not honoured in 300 cell"):
+            result = self.honour(capillary_case, target)
+        assert not result.honoured.any()
+        np.testing.assert_array_equal(result.water_saturation, 0.3)
+
+    def test_a_positive_capillary_pressure_holds_it(self, capillary_case: SimulationCase) -> None:
+        result = self.honour(capillary_case, 3.0)
+        assert result.honoured.all()
+        np.testing.assert_array_equal(result.water_saturation, 0.5)
+        assert np.all(result.maximum_water_capillary_pressure > 0.0)

@@ -27,7 +27,7 @@ from bores.grids.io.grdecl import grid_geometry_requirements
 from bores.initialization import (
     compute_water_phase_pressure,
     initial_state_needs_equilibration,
-    initialize_reservoir_state,
+    initialize_reservoir,
 )
 from bores.precision import get_dtype
 from bores.reservoir.boundary.conditions import BoundaryConditions
@@ -960,7 +960,7 @@ def load_case(
             elif deck_file.has("EQUIL"):
                 equilibrium = Equilibrium.from_deck(deck_file)
 
-            initial_state = initialize_reservoir_state(
+            initial_state, equilibrated_rock = initialize_reservoir(
                 reservoir=reservoir,
                 pvt=pvt,
                 deck_file=deck_file,
@@ -980,6 +980,10 @@ def load_case(
                 phases=phases,
                 capillary_effects_enabled=runspec.physics_options.capillary_effects_enabled,
             )
+            if equilibrated_rock is not reservoir.rock:
+                # `SWATINIT` scaled the capillary pressure curves, which the simulator must use
+                rock = equilibrated_rock
+                reservoir = Reservoir(grid=grid, rock=rock, regions=regions)
             print("Loaded state")
         except Exception as exc:
             raise CaseLoadError(

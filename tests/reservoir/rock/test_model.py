@@ -242,3 +242,21 @@ class TestEndpointValues:
             loaded = rock("KRW\n 0.6 0.7 /\n")
         assert loaded.endpoint_values is None
         assert loaded.endpoint_scaling is False
+
+
+class TestSwatinitLoads:
+    def test_it_is_read_without_endscale(self) -> None:
+        result = rock("SWATINIT\n 0.3 0.4 /\n" + ARRAYS)
+        np.testing.assert_allclose(result.initial_water_saturation, [0.3, 0.4])
+
+    def test_it_is_none_when_the_deck_gives_none(self) -> None:
+        assert rock(ARRAYS).initial_water_saturation is None
+
+    def test_a_cell_the_deck_does_not_set_is_nan(self) -> None:
+        result = rock("EQUALS\n SWATINIT 0.3 1 1 1 1 1 1 /\n/\n" + ARRAYS)
+        assert result.initial_water_saturation[0] == pytest.approx(0.3)
+        assert np.isnan(result.initial_water_saturation[1])
+
+    def test_a_saturation_outside_zero_to_one_is_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="initial_water_saturation"):
+            rock("SWATINIT\n 1.5 0.4 /\n" + ARRAYS)
