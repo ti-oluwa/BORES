@@ -1,0 +1,319 @@
+"""
+Kernels that scale a saturation function to the end-points of a cell, as `ENDSCALE` does.
+
+A curve is scaled in two steps. Its saturation is first mapped from the cell's range onto the
+range of the table, piecewise linearly through the end-points, and the table is read at the
+mapped saturation. The value that comes back is then scaled to the cell's maximum, or to the
+values the cell gives at its critical saturations.
+
+Nothing here allocates. The mapped saturations and the slope of the map are written to buffers
+that the caller owns, and the values and derivatives are scaled in place.
+"""
+
+import numba
+import numpy as np
+
+from bores.blackoil.satfunc.endpoints import CellEndpoints
+from bores.blackoil.satfunc.utils import element_at
+from bores.types import Boolean, FloatArray, Integer, Number, OneDimension
+
+__all__ = [
+    "GAS",
+    "GAS_OIL_PC",
+    "OIL_GAS",
+    "OIL_WATER",
+    "OIL_WATER_PC",
+    "WATER",
+    "map_saturation",
+    "map_to_table_axis",
+    "scale_capillary_pressure",
+    "scale_relperm",
+]
+
+WATER = 0
+"""The water relative permeability, a function of water saturation."""
+
+OIL_WATER = 1
+"""The oil relative permeability of the oil-water system, a function of oil saturation `1 - Sw`."""
+
+GAS = 2
+"""The gas relative permeability, a function of gas saturation."""
+
+OIL_GAS = 3
+"""The oil relative permeability of the gas-oil system, a function of oil saturation `1 - SWL - Sg`."""
+
+OIL_WATER_PC = 4
+"""The oil-water capillary pressure, a function of water saturation."""
+
+GAS_OIL_PC = 5
+"""The gas-oil capillary pressure, a function of gas saturation."""
+
+
+@numba.njit(cache=True, inline="always", error_model="numpy")
+def map_saturation(
+    saturation: Number,
+    low: Number,
+    middle: Number,
+    high: Number,
+    table_low: Number,
+    table_middle: Number,
+    table_high: Number,
+    three_point: Boolean,
+    epsilon: Number,
+) -> tuple[Number, Number]:
+    """
+    Maps a saturation from the range of a cell onto the range of its table.
+
+    The map is two-point, through `(low, high)` onto `(table_low, table_high)`, or three-point,
+    through `(low, middle, high)` onto `(table_low, table_middle, table_high)`, in which case the
+    slope at `middle` is that of the upper segment. A middle point that is not strictly between
+    the ends, in either range, leaves that cell two-point. The map is not clamped: the table
+    holds its values constant beyond its ends.
+
+    A range of no width has no slope, so the cell is a step from `table_low` to `table_high`.
+
+    :param saturation: The saturation in the cell.
+    :param low: Where the curve starts in the cell.
+    :param middle: The middle point in the cell, or `NaN`.
+    :param high: Where the curve ends in the cell.
+    :param table_low: Where the curve starts in the table.
+    :param table_middle: The middle point in the table, or `NaN`.
+    :param table_high: Where the curve ends in the table.
+    :param three_point: Whether to map through the middle point.
+    :param epsilon: The width at or below which a range counts as having none.
+    :returns: The saturation in the table, and the slope of the map.
+    """
+    if high - low <= epsilon:
+        return (table_low if saturation <= low else table_high), 0.0
+    if table_high - table_low <= epsilon:
+        return table_low, 0.0
+    if three_point and low < middle < high and table_low < table_middle < table_high:
+        if saturation >= middle:
+            slope = (table_high - table_middle) / (high - middle)
+            return table_middle + (saturation - middle) * slope, slope
+        slope = (table_middle - table_low) / (middle - low)
+        return table_low + (saturation - low) * slope, slope
+    slope = (table_high - table_low) / (high - low)
+    return table_low + (saturation - low) * slope, slope
+
+
+@numba.njit(cache=True, inline="always", error_model="numpy")
+def get_curve_points(
+    curve: Integer, endpoints: CellEndpoints, index: Integer
+) -> tuple[Number, Number, Number, Number]:
+    """
+    Returns the start, middle and end of a curve in a cell, and the connate water that fixes its
+    saturation frame, all read from the cell's end-points.
+    """
+    connate_water = element_at(endpoints.connate_water, index)
+    if curve == WATER:
+        return (
+            element_at(endpoints.critical_water, index),
+            1.0 - element_at(endpoints.critical_oil_water, index),
+            element_at(endpoints.maximum_water, index),
+            connate_water,
+        )
+    if curve == OIL_WATER:
+        return (
+            element_at(endpoints.critical_oil_water, index),
+            1.0 - element_at(endpoints.critical_water, index),
+            1.0 - connate_water,
+            connate_water,
+        )
+    if curve == GAS:
+        return (
+            element_at(endpoints.critical_gas, index),
+            1.0 - element_at(endpoints.critical_oil_gas, index) - connate_water,
+            element_at(endpoints.maximum_gas, index),
+            connate_water,
+        )
+    if curve == OIL_GAS:
+        return (
+            element_at(endpoints.critical_oil_gas, index),
+            1.0 - element_at(endpoints.critical_gas, index) - connate_water,
+            1.0 - connate_water - element_at(endpoints.connate_gas, index),
+            connate_water,
+        )
+    if curve == OIL_WATER_PC:
+        return (
+            element_at(endpoints.capillary_connate_water, index),
+            np.nan,
+            element_at(endpoints.maximum_water, index),
+            connate_water,
+        )
+    return (
+        element_at(endpoints.capillary_connate_gas, index),
+        np.nan,
+        element_at(endpoints.maximum_gas, index),
+        connate_water,
+    )
+
+
+@numba.njit(cache=True, error_model="numpy")
+def map_to_table_axis(
+    curve: Integer,
+    saturation: FloatArray[OneDimension],
+    endpoints: CellEndpoints,
+    table_low: Number,
+    table_middle: Number,
+    table_high: Number,
+    complement: Number,
+    axis_is_own: Boolean,
+    epsilon: Number,
+    out_axis: FloatArray[OneDimension],
+    out_slope: FloatArray[OneDimension],
+) -> None:
+    """
+    Finds where to read the table for a curve, and how fast that moves with the saturation.
+
+    The curve is a function of its own phase's saturation, which for the oil curves is derived
+    from the saturation it is queried at: `1 - S` for oil-water, and `1 - SWL - S` for gas-oil.
+    That saturation is mapped onto the table's range. If the table is indexed by another phase,
+    the mapped saturation is subtracted from `complement`, which is `1` in the oil-water system
+    and `1 - SWL` of the table in the gas-oil system.
+
+    :param curve: Which curve, one of `WATER`, `OIL_WATER`, `GAS`, `OIL_GAS`, `OIL_WATER_PC` and
+        `GAS_OIL_PC`.
+    :param saturation: Water saturation for the oil-water curves, gas saturation for the others.
+    :param endpoints: The end-points of the cells.
+    :param table_low: Where the curve starts in the table.
+    :param table_middle: The middle point of the curve in the table, or `NaN` for a capillary
+        pressure curve.
+    :param table_high: Where the curve ends in the table.
+    :param complement: What the table's axis saturation adds up to with the curve's own phase.
+    :param axis_is_own: Whether the table is indexed by the curve's own phase.
+    :param epsilon: The width at or below which a range counts as having none.
+    :param out_axis: Output, the saturation to read the table at.
+    :param out_slope: Output, the derivative of `out_axis` with respect to `saturation`.
+    """
+    flips_phase = curve == OIL_WATER or curve == OIL_GAS
+    axis_sign = 1.0 if axis_is_own else -1.0
+    query_sign = -1.0 if flips_phase else 1.0
+    for i in range(saturation.shape[0]):
+        low, middle, high, connate_water = get_curve_points(curve, endpoints, i)
+        if curve == OIL_WATER:
+            own = 1.0 - saturation[i]
+        elif curve == OIL_GAS:
+            own = 1.0 - connate_water - saturation[i]
+        else:
+            own = saturation[i]
+        mapped, slope = map_saturation(
+            own,
+            low,
+            middle,
+            high,
+            table_low,
+            table_middle,
+            table_high,
+            endpoints.three_point,
+            epsilon,
+        )
+        out_axis[i] = mapped if axis_is_own else complement - mapped
+        out_slope[i] = axis_sign * query_sign * slope
+
+
+@numba.njit(cache=True, error_model="numpy")
+def scale_relperm(
+    curve: Integer,
+    relperm: FloatArray[OneDimension],
+    derivative: FloatArray[OneDimension],
+    axis_slope: FloatArray[OneDimension],
+    axis_saturation: FloatArray[OneDimension],
+    with_derivative: Boolean,
+    endpoints: CellEndpoints,
+    table_maximum: Number,
+    table_middle_value: Number,
+    table_middle_saturation: Number,
+    complement: Number,
+    axis_is_own: Boolean,
+) -> None:
+    """
+    Scales the relative permeability that the table gave, and its slope, to the cell's values.
+
+    A cell that gives only the maximum has its curve scaled to reach it. A cell that also gives
+    the value at the critical saturation is scaled piecewise linearly through it: its two parts
+    are each scaled to reach their ends. Where nothing is given, the relative permeability is
+    left as it is, and so is the slope but for the slope of the saturation map.
+
+    :param curve: Which curve, one of `WATER`, `OIL_WATER`, `GAS` and `OIL_GAS`.
+    :param relperm: The table's value for each cell, scaled in place.
+    :param derivative: The table's slope with respect to its axis. Scaled in place, to the slope
+        with respect to the saturation the curve was queried at. Not read if `with_derivative`
+        is false.
+    :param axis_slope: The slope of the saturation map, from `map_to_table_axis`.
+    :param axis_saturation: Where the table was read, from `map_to_table_axis`.
+    :param with_derivative: Whether to scale `derivative`.
+    :param endpoints: The end-points of the cells.
+    :param table_maximum: The table's value at the end of the curve.
+    :param table_middle_value: The table's value at its middle point.
+    :param table_middle_saturation: The middle point of the curve in the table.
+    :param complement: What the table's axis saturation adds up to with the curve's own phase.
+    :param axis_is_own: Whether the table is indexed by the curve's own phase.
+    """
+    for i in range(relperm.shape[0]):
+        if curve == WATER:
+            maximum = element_at(endpoints.maximum_water_relperm, i)
+            middle = element_at(endpoints.water_relperm_at_critical_oil, i)
+        elif curve == OIL_WATER:
+            maximum = element_at(endpoints.maximum_oil_relperm, i)
+            middle = element_at(endpoints.oil_relperm_at_critical_water, i)
+        elif curve == GAS:
+            maximum = element_at(endpoints.maximum_gas_relperm, i)
+            middle = element_at(endpoints.gas_relperm_at_critical_oil, i)
+        else:
+            maximum = element_at(endpoints.maximum_oil_relperm, i)
+            middle = element_at(endpoints.oil_relperm_at_critical_gas, i)
+
+        factor = 1.0
+        if not np.isnan(maximum) or not np.isnan(middle):
+            end_value = table_maximum if np.isnan(maximum) else maximum
+            if not np.isnan(middle) and table_middle_value > 0.0:
+                own = axis_saturation[i] if axis_is_own else complement - axis_saturation[i]
+                if own <= table_middle_saturation:
+                    factor = middle / table_middle_value
+                    relperm[i] = relperm[i] * factor
+                else:
+                    span = table_maximum - table_middle_value
+                    factor = (end_value - middle) / span if span != 0.0 else 1.0
+                    relperm[i] = middle + (relperm[i] - table_middle_value) * factor
+            elif table_maximum > 0.0:
+                factor = end_value / table_maximum
+                relperm[i] = relperm[i] * factor
+        if with_derivative:
+            derivative[i] = derivative[i] * axis_slope[i] * factor
+
+
+@numba.njit(cache=True, error_model="numpy")
+def scale_capillary_pressure(
+    curve: Integer,
+    capillary_pressure: FloatArray[OneDimension],
+    derivative: FloatArray[OneDimension],
+    axis_slope: FloatArray[OneDimension],
+    with_derivative: Boolean,
+    endpoints: CellEndpoints,
+    table_maximum: Number,
+) -> None:
+    """
+    Scales the capillary pressure that the table gave, and its slope, to the cell's maximum.
+
+    :param curve: `OIL_WATER_PC` or `GAS_OIL_PC`.
+    :param capillary_pressure: The table's value for each cell, scaled in place.
+    :param derivative: The table's slope with respect to its axis. Scaled in place, to the slope
+        with respect to the saturation the curve was queried at. Not read if `with_derivative`
+        is false.
+    :param axis_slope: The slope of the saturation map, from `map_to_table_axis`.
+    :param with_derivative: Whether to scale `derivative`.
+    :param endpoints: The end-points of the cells.
+    :param table_maximum: The largest absolute value on the table.
+    """
+    for i in range(capillary_pressure.shape[0]):
+        if curve == OIL_WATER_PC:
+            maximum = element_at(endpoints.maximum_oil_water_capillary_pressure, i)
+        else:
+            maximum = element_at(endpoints.maximum_gas_oil_capillary_pressure, i)
+        factor = 1.0
+        if not np.isnan(maximum) and table_maximum > 0.0:
+            factor = maximum / table_maximum
+            capillary_pressure[i] = capillary_pressure[i] * factor
+        if with_derivative:
+            derivative[i] = derivative[i] * axis_slope[i] * factor
