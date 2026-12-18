@@ -147,9 +147,9 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
             (otherwise `None`).
         """
         inputs, history = self.prepare_scan_inputs(
-            water_saturation,
-            oil_saturation,
-            gas_saturation,
+            water_saturation=water_saturation,
+            oil_saturation=oil_saturation,
+            gas_saturation=gas_saturation,
             max_water_saturation=max_water_saturation,
             max_gas_saturation=max_gas_saturation,
             water_imbibition_flag=water_imbibition_flag,
@@ -188,10 +188,10 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
         }
 
         krw_d, kro_water_d, dkrw_d, dkro_water_d = query_oil_water_curves(
-            drainage_water_system, **curve_arguments, **drainage_scaling, **kwargs
+            table=drainage_water_system, **curve_arguments, **drainage_scaling, **kwargs
         )
         kro_gas_d, krg_d, dkro_gas_d, dkrg_d = query_gas_oil_curves(
-            drainage_gas_system, **gas_oil_arguments, **drainage_scaling, **kwargs
+            table=drainage_gas_system, **gas_oil_arguments, **drainage_scaling, **kwargs
         )
 
         krw_i, kro_water_i, dkrw_i, dkro_water_i = krw_d, kro_water_d, dkrw_d, dkro_water_d
@@ -254,11 +254,11 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
 
             if imbibition_table is not None and imbibition_table is not drainage_water_system:
                 krw_i, kro_water_i, dkrw_i, dkro_water_i = query_oil_water_curves(
-                    imbibition_table, **water_arguments, **land_kwargs
+                    table=imbibition_table, **water_arguments, **land_kwargs
                 )
             elif land_kwargs is not kwargs or water_scale is not None:
                 krw_i, kro_water_i, dkrw_i, dkro_water_i = query_oil_water_curves(
-                    drainage_water_system, **water_arguments, **land_kwargs
+                    table=drainage_water_system, **water_arguments, **land_kwargs
                 )
 
             if water_scale is not None and with_derivatives:
@@ -343,11 +343,11 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
 
             if imbibition_table is not None and imbibition_table is not drainage_gas_system:
                 kro_gas_i, krg_i, dkro_gas_i, dkrg_i = query_gas_oil_curves(
-                    imbibition_table, **gas_arguments, **land_kwargs
+                    table=imbibition_table, **gas_arguments, **land_kwargs
                 )
             elif land_kwargs is not kwargs or gas_scale is not None:
                 kro_gas_i, krg_i, dkro_gas_i, dkrg_i = query_gas_oil_curves(
-                    drainage_gas_system, **gas_arguments, **land_kwargs
+                    table=drainage_gas_system, **gas_arguments, **land_kwargs
                 )
 
             if gas_scale is not None and with_derivatives:
@@ -455,7 +455,7 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
                 "oil_saturation": 1.0 - rescaled - gas_saturation,
             }
         krw, kro, dkrw, dkro = query_oil_water_curves(
-            water_table,
+            table=water_table,
             **arguments,
             endpoints=imbibition,
             scratch=frame.scratch,
@@ -469,7 +469,12 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
             assert dkrw is not None and dkro is not None
             dkrw = typing.cast("NumberOrArray[OneDimension]", dkrw * scale)
             dkro = typing.cast("NumberOrArray[OneDimension]", dkro * scale)
-        return TwoPhaseRelPerms(krw, kro, dkrw, dkro)
+        return TwoPhaseRelPerms(
+            wetting_relperm=krw,
+            non_wetting_relperm=kro,
+            wetting_relperm_slope=dkrw,
+            non_wetting_relperm_slope=dkro,
+        )
 
     def scan_scaled_gas_oil(
         self,
@@ -542,7 +547,7 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
                 "oil_saturation": 1.0 - water_saturation - rescaled,
             }
         kro, krg, dkro, dkrg = query_gas_oil_curves(
-            gas_table,
+            table=gas_table,
             **arguments,
             endpoints=imbibition,
             scratch=frame.scratch,
@@ -556,4 +561,9 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
             assert dkro is not None and dkrg is not None
             dkro = typing.cast("NumberOrArray[OneDimension]", dkro * scale)
             dkrg = typing.cast("NumberOrArray[OneDimension]", dkrg * scale)
-        return TwoPhaseRelPerms(kro, krg, dkro, dkrg), trapped
+        return TwoPhaseRelPerms(
+            wetting_relperm=kro,
+            non_wetting_relperm=krg,
+            wetting_relperm_slope=dkro,
+            non_wetting_relperm_slope=dkrg,
+        ), trapped

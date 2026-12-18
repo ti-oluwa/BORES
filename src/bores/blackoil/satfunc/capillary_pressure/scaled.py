@@ -46,17 +46,17 @@ def scale_curve(
     size = flat.shape[0]
     axis, slope = scratch.axis_saturation[:size], scratch.axis_slope[:size]
     scaling.map_to_table_axis(
-        curve_id,
-        flat,
-        endpoints,
-        low,
-        np.nan,
-        high,
-        complement,
-        axis_is_own,
-        scaling.RANGE_EPSILON,
-        axis,
-        slope,
+        curve=curve_id,
+        saturation=flat,
+        endpoints=endpoints,
+        table_low=low,
+        table_middle=np.nan,
+        table_high=high,
+        complement=complement,
+        axis_is_own=axis_is_own,
+        epsilon=scaling.RANGE_EPSILON,
+        out_axis=axis,
+        out_slope=slope,
     )
     # Only the saturation of the phase the table is indexed by is read, so give it for both.
     values = np.array(
@@ -74,13 +74,13 @@ def scale_curve(
         else values
     )
     scaling.scale_capillary_pressure(
-        curve_id,
-        values,
-        slopes,
-        slope,
-        derivative,
-        endpoints,
-        float(np.max(np.abs(table.capillary_pressure))),
+        curve=curve_id,
+        capillary_pressure=values,
+        derivative=slopes,
+        axis_slope=slope,
+        with_derivative=derivative,
+        endpoints=endpoints,
+        table_maximum=float(np.max(np.abs(table.capillary_pressure))),
     )
     return (slopes if derivative else values).reshape(array.shape)
 

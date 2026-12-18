@@ -77,8 +77,8 @@ def make_table_curve(
         complement=complement,
     )
     return curve._replace(
-        middle_value=read_table_at(table, phase, middle, curve),
-        maximum=read_table_at(table, phase, high, curve),
+        middle_value=read_table_at(table=table, phase=phase, own_saturation=middle, curve=curve),
+        maximum=read_table_at(table=table, phase=phase, own_saturation=high, curve=curve),
     )
 
 
@@ -100,33 +100,33 @@ def scale_phase(
     size = saturation.shape[0]
     axis, slope = scratch.axis_saturation[:size], scratch.axis_slope[:size]
     scaling.map_to_table_axis(
-        curve_id,
-        saturation,
-        endpoints,
-        curve.low,
-        curve.middle,
-        curve.high,
-        curve.complement,
-        curve.axis_is_own,
-        scaling.RANGE_EPSILON,
-        axis,
-        slope,
+        curve=curve_id,
+        saturation=saturation,
+        endpoints=endpoints,
+        table_low=curve.low,
+        table_middle=curve.middle,
+        table_high=curve.high,
+        complement=curve.complement,
+        axis_is_own=curve.axis_is_own,
+        epsilon=scaling.RANGE_EPSILON,
+        out_axis=axis,
+        out_slope=slope,
     )
     values = read_table(table, phase, axis, derivative=False)
     slopes = read_table(table, phase, axis, derivative=True) if derivative else values
     scaling.scale_relperm(
-        curve_id,
-        values,
-        slopes,
-        slope,
-        axis,
-        derivative,
-        endpoints,
-        curve.maximum,
-        curve.middle_value,
-        curve.middle,
-        curve.complement,
-        curve.axis_is_own,
+        curve=curve_id,
+        relperm=values,
+        derivative=slopes,
+        axis_slope=slope,
+        axis_saturation=axis,
+        with_derivative=derivative,
+        endpoints=endpoints,
+        table_maximum=curve.maximum,
+        table_middle_value=curve.middle_value,
+        table_middle_saturation=curve.middle,
+        complement=curve.complement,
+        axis_is_own=curve.axis_is_own,
     )
     return slopes if derivative else values
 
@@ -160,16 +160,16 @@ def query_scaled_oil_water_system(
     swcr = table.get_critical_water_saturation()
     sowcr = table.get_residual_oil_saturation_water()
     water = make_table_curve(
-        table,
-        FluidPhase.WATER,
+        table=table,
+        phase=FluidPhase.WATER,
         low=swcr,
         middle=1.0 - sowcr,
         high=table.get_maximum_water_saturation(),
         complement=1.0,
     )
     oil = make_table_curve(
-        table,
-        FluidPhase.OIL,
+        table=table,
+        phase=FluidPhase.OIL,
         low=sowcr,
         middle=1.0 - swcr,
         high=1.0 - table.get_connate_water_saturation(),
@@ -254,18 +254,20 @@ def query_scaled_gas_oil_system(
     """
     sg, shape = as_flat(gas_saturation)
     swc = connate_water_saturation
-    critical_gas, maximum_gas, connate_gas, critical_oil = gas_oil_table_points(table, swc)
+    critical_gas, maximum_gas, connate_gas, critical_oil = gas_oil_table_points(
+        table=table, connate_water=swc
+    )
     gas = make_table_curve(
-        table,
-        FluidPhase.GAS,
+        table=table,
+        phase=FluidPhase.GAS,
         low=critical_gas,
         middle=1.0 - critical_oil - swc,
         high=maximum_gas,
         complement=1.0 - swc,
     )
     oil = make_table_curve(
-        table,
-        FluidPhase.OIL,
+        table=table,
+        phase=FluidPhase.OIL,
         low=critical_oil,
         middle=1.0 - critical_gas - swc,
         high=1.0 - swc - connate_gas,

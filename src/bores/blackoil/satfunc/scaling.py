@@ -110,46 +110,46 @@ def get_curve_points(
     Returns the start, middle and end of a curve in a cell, and the connate water that fixes its
     saturation frame, all read from the cell's end-points.
     """
-    connate_water = element_at(endpoints.connate_water, index)
+    connate_water = element_at(array=endpoints.connate_water, index=index)
     if curve == WATER:
         return (
-            element_at(endpoints.critical_water, index),
-            1.0 - element_at(endpoints.critical_oil_water, index),
-            element_at(endpoints.maximum_water, index),
+            element_at(array=endpoints.critical_water, index=index),
+            1.0 - element_at(array=endpoints.critical_oil_water, index=index),
+            element_at(array=endpoints.maximum_water, index=index),
             connate_water,
         )
     if curve == OIL_WATER:
         return (
-            element_at(endpoints.critical_oil_water, index),
-            1.0 - element_at(endpoints.critical_water, index),
+            element_at(array=endpoints.critical_oil_water, index=index),
+            1.0 - element_at(array=endpoints.critical_water, index=index),
             1.0 - connate_water,
             connate_water,
         )
     if curve == GAS:
         return (
-            element_at(endpoints.critical_gas, index),
-            1.0 - element_at(endpoints.critical_oil_gas, index) - connate_water,
-            element_at(endpoints.maximum_gas, index),
+            element_at(array=endpoints.critical_gas, index=index),
+            1.0 - element_at(array=endpoints.critical_oil_gas, index=index) - connate_water,
+            element_at(array=endpoints.maximum_gas, index=index),
             connate_water,
         )
     if curve == OIL_GAS:
         return (
-            element_at(endpoints.critical_oil_gas, index),
-            1.0 - element_at(endpoints.critical_gas, index) - connate_water,
-            1.0 - connate_water - element_at(endpoints.connate_gas, index),
+            element_at(array=endpoints.critical_oil_gas, index=index),
+            1.0 - element_at(array=endpoints.critical_gas, index=index) - connate_water,
+            1.0 - connate_water - element_at(array=endpoints.connate_gas, index=index),
             connate_water,
         )
     if curve == OIL_WATER_PC:
         return (
-            element_at(endpoints.capillary_connate_water, index),
+            element_at(array=endpoints.capillary_connate_water, index=index),
             np.nan,
-            element_at(endpoints.maximum_water, index),
+            element_at(array=endpoints.maximum_water, index=index),
             connate_water,
         )
     return (
-        element_at(endpoints.capillary_connate_gas, index),
+        element_at(array=endpoints.capillary_connate_gas, index=index),
         np.nan,
-        element_at(endpoints.maximum_gas, index),
+        element_at(array=endpoints.maximum_gas, index=index),
         connate_water,
     )
 
@@ -195,7 +195,9 @@ def map_to_table_axis(
     axis_sign = 1.0 if axis_is_own else -1.0
     query_sign = -1.0 if flips_phase else 1.0
     for i in range(saturation.shape[0]):
-        low, middle, high, connate_water = get_curve_points(curve, endpoints, i)
+        low, middle, high, connate_water = get_curve_points(
+            curve=curve, endpoints=endpoints, index=i
+        )
         if curve == OIL_WATER:
             own = 1.0 - saturation[i]
         elif curve == OIL_GAS:
@@ -257,17 +259,17 @@ def scale_relperm(
     """
     for i in range(relperm.shape[0]):
         if curve == WATER:
-            maximum = element_at(endpoints.maximum_water_relperm, i)
-            middle = element_at(endpoints.water_relperm_at_critical_oil, i)
+            maximum = element_at(array=endpoints.maximum_water_relperm, index=i)
+            middle = element_at(array=endpoints.water_relperm_at_critical_oil, index=i)
         elif curve == OIL_WATER:
-            maximum = element_at(endpoints.maximum_oil_relperm, i)
-            middle = element_at(endpoints.oil_relperm_at_critical_water, i)
+            maximum = element_at(array=endpoints.maximum_oil_relperm, index=i)
+            middle = element_at(array=endpoints.oil_relperm_at_critical_water, index=i)
         elif curve == GAS:
-            maximum = element_at(endpoints.maximum_gas_relperm, i)
-            middle = element_at(endpoints.gas_relperm_at_critical_oil, i)
+            maximum = element_at(array=endpoints.maximum_gas_relperm, index=i)
+            middle = element_at(array=endpoints.gas_relperm_at_critical_oil, index=i)
         else:
-            maximum = element_at(endpoints.maximum_oil_relperm, i)
-            middle = element_at(endpoints.oil_relperm_at_critical_gas, i)
+            maximum = element_at(array=endpoints.maximum_oil_relperm, index=i)
+            middle = element_at(array=endpoints.oil_relperm_at_critical_gas, index=i)
 
         factor = 1.0
         if not np.isnan(maximum) or not np.isnan(middle):
@@ -313,9 +315,9 @@ def scale_capillary_pressure(
     """
     for i in range(capillary_pressure.shape[0]):
         if curve == OIL_WATER_PC:
-            maximum = element_at(endpoints.maximum_oil_water_capillary_pressure, i)
+            maximum = element_at(array=endpoints.maximum_oil_water_capillary_pressure, index=i)
         else:
-            maximum = element_at(endpoints.maximum_gas_oil_capillary_pressure, i)
+            maximum = element_at(array=endpoints.maximum_gas_oil_capillary_pressure, index=i)
         factor = 1.0
         if not np.isnan(maximum) and table_maximum > 0.0:
             factor = maximum / table_maximum

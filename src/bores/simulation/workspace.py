@@ -208,7 +208,7 @@ def build_simulation_workspace(
     )
     aquifer_workspace = (
         build_aquifer_workspace(
-            boundary_conditions.aquifers,
+            compiled=boundary_conditions.aquifers,
             dtype=dtype,
             start_time=start_time,
         )

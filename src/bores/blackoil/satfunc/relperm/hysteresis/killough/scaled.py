@@ -232,7 +232,9 @@ def stretch_saturation_axis(
     for i in range(size):
         drainage_critical = value_at(value=endpoints.drainage_critical_saturation, index=i)
         imbibition_critical = value_at(value=endpoints.imbibition_critical_saturation, index=i)
-        imbibition_span = value_at(value=endpoints.maximum_saturation, index=i) - imbibition_critical
+        imbibition_span = (
+            value_at(value=endpoints.maximum_saturation, index=i) - imbibition_critical
+        )
         current = saturation[i] if saturation.size > 1 else saturation[0]
         reversal = (
             reversal_saturation[i] if reversal_saturation.size > 1 else reversal_saturation[0]
@@ -245,7 +247,9 @@ def stretch_saturation_axis(
             trapped_excess = compute_land_residual_saturation_scalar(
                 initial_non_wetting_saturation=excess,
                 maximum_residual_saturation=imbibition_critical - drainage_critical,
-                land_trapping_coefficient=value_at(value=endpoints.land_trapping_coefficient, index=i),
+                land_trapping_coefficient=value_at(
+                    value=endpoints.land_trapping_coefficient, index=i
+                ),
                 saturation_epsilon=SATURATION_EPSILON,
             )
             trapped = drainage_critical + trapped_excess
@@ -341,17 +345,17 @@ def scan_killough_curves(
         stretch = axis_scale[i]
         imbibition_critical = value_at(value=endpoints.imbibition_critical_saturation, index=i)
         non_wetting_at_critical = value_at(
-            endpoints.imbibition_non_wetting_relperm_at_critical_saturation, i
+            value=endpoints.imbibition_non_wetting_relperm_at_critical_saturation, index=i
         )
         non_wetting_range = (
             value_at(value=endpoints.imbibition_non_wetting_relperm_at_maximum_saturation, index=i)
             - non_wetting_at_critical
         )
         wetting_at_critical = value_at(
-            endpoints.imbibition_wetting_relperm_at_critical_saturation, i
+            value=endpoints.imbibition_wetting_relperm_at_critical_saturation, index=i
         )
         wetting_at_maximum = value_at(
-            endpoints.imbibition_wetting_relperm_at_maximum_saturation, i
+            value=endpoints.imbibition_wetting_relperm_at_maximum_saturation, index=i
         )
         wetting_range = wetting_at_critical - wetting_at_maximum
 
@@ -385,7 +389,8 @@ def scan_killough_curves(
                 + (
                     wetting_at_critical
                     - value_at(
-                        endpoints.drainage_wetting_relperm_at_imbibition_critical_saturation, i
+                        value=endpoints.drainage_wetting_relperm_at_imbibition_critical_saturation,
+                        index=i,
                     )
                 )
                 * trapped_fraction
@@ -483,7 +488,7 @@ class KilloughRelPermTable(HysteresisRelPermTable):
         :returns: The oil and gas relative permeabilities, with slopes with respect to gas.
         """
         return query_gas_oil_curves(
-            table,
+            table=table,
             water_saturation=water_saturation,
             oil_saturation=typing.cast(
                 "NumberArray[OneDimension]",
@@ -522,7 +527,7 @@ class KilloughRelPermTable(HysteresisRelPermTable):
             saturation, not to water.
         """
         relperms = query_oil_water_curves(
-            table,
+            table=table,
             water_saturation=typing.cast(
                 "NumberArray[OneDimension]", 1.0 - typing.cast(typing.Any, oil_saturation)
             ),
@@ -552,15 +557,19 @@ class KilloughRelPermTable(HysteresisRelPermTable):
         drainage_critical = drainage.get_residual_gas_saturation()
         imbibition_critical = imbibition.get_residual_gas_saturation()
         maximum = (
-            1.0 - connate_water - resolve_residual_oil_saturation_gas(drainage, connate_water)
+            1.0
+            - connate_water
+            - resolve_residual_oil_saturation_gas(
+                gas_oil_table=drainage, connate_water_saturation=connate_water
+            )
         )
         if maximum - imbibition_critical <= SATURATION_EPSILON:
             return None
 
         def get_relperms_at(table: RelativePermeabilityTable, gas: Number) -> TwoPhaseRelPerms:
             return self.get_gas_oil_relperms_at(
-                table,
-                typing.cast("NumberArray[OneDimension]", np.array([gas])),
+                table=table,
+                gas_saturation=typing.cast("NumberArray[OneDimension]", np.array([gas])),
                 water_saturation=typing.cast(
                     "NumberArray[OneDimension]", np.array([connate_water])
                 ),
@@ -610,8 +619,8 @@ class KilloughRelPermTable(HysteresisRelPermTable):
 
         def get_relperms_at(table: RelativePermeabilityTable, oil: Number) -> TwoPhaseRelPerms:
             return self.get_oil_water_relperms_at(
-                table,
-                typing.cast("NumberArray[OneDimension]", np.array([oil])),
+                table=table,
+                oil_saturation=typing.cast("NumberArray[OneDimension]", np.array([oil])),
                 gas_saturation=typing.cast("NumberArray[OneDimension]", np.zeros(1)),
                 with_derivatives=False,
             )
@@ -673,8 +682,8 @@ class KilloughRelPermTable(HysteresisRelPermTable):
                 endpoints: CellEndpoints,
             ) -> TwoPhaseRelPerms:
                 return self.get_gas_oil_relperms_at(
-                    table,
-                    gas,
+                    table=table,
+                    gas_saturation=gas,
                     water_saturation=connate_water,
                     with_derivatives=False,
                     endpoints=endpoints,
@@ -723,8 +732,8 @@ class KilloughRelPermTable(HysteresisRelPermTable):
                 endpoints: CellEndpoints,
             ) -> TwoPhaseRelPerms:
                 return self.get_oil_water_relperms_at(
-                    table,
-                    oil,
+                    table=table,
+                    oil_saturation=oil,
                     gas_saturation=no_gas,
                     with_derivatives=False,
                     endpoints=endpoints,
@@ -929,9 +938,9 @@ class KilloughRelPermTable(HysteresisRelPermTable):
             (otherwise `None`).
         """
         inputs, history = self.prepare_scan_inputs(
-            water_saturation,
-            oil_saturation,
-            gas_saturation,
+            water_saturation=water_saturation,
+            oil_saturation=oil_saturation,
+            gas_saturation=gas_saturation,
             max_water_saturation=max_water_saturation,
             max_gas_saturation=max_gas_saturation,
             water_imbibition_flag=water_imbibition_flag,
@@ -980,10 +989,10 @@ class KilloughRelPermTable(HysteresisRelPermTable):
             with_derivatives=with_derivatives,
         )
         oil_water = query_oil_water_curves(
-            self.oil_water_drainage_table, **curve_arguments, **drainage_scaling, **kwargs
+            table=self.oil_water_drainage_table, **curve_arguments, **drainage_scaling, **kwargs
         )
         gas_oil = query_gas_oil_curves(
-            self.gas_oil_drainage_table,
+            table=self.gas_oil_drainage_table,
             **curve_arguments,
             connate_water_saturation=self.get_connate_water_saturation(),
             **drainage_scaling,
@@ -1013,8 +1022,8 @@ class KilloughRelPermTable(HysteresisRelPermTable):
                 ),
                 get_relperms_at=lambda table, oil, with_slopes, scaling: (
                     self.get_oil_water_relperms_at(
-                        table,
-                        oil,
+                        table=table,
+                        oil_saturation=oil,
                         gas_saturation=sg,
                         with_derivatives=with_slopes,
                         endpoints=scaling,
@@ -1058,8 +1067,8 @@ class KilloughRelPermTable(HysteresisRelPermTable):
                 drainage_relperms=gas_oil,
                 get_relperms_at=lambda table, gas, with_slopes, scaling: (
                     self.get_gas_oil_relperms_at(
-                        table,
-                        gas,
+                        table=table,
+                        gas_saturation=gas,
                         water_saturation=sw,
                         with_derivatives=with_slopes,
                         endpoints=scaling,

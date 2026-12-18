@@ -936,8 +936,8 @@ def initialize_center_point_equilibrium(
 
             def oil_density_at(pressure: ColumnValues) -> ColumnValues:
                 density = oil_table.density(
-                    pressure,
-                    temperature_at_depth,
+                    pressure=pressure,
+                    temperature=temperature_at_depth,
                     solution_gor=solution_gor_at_depth,  # type: ignore[arg-type]
                     bubble_point_pressure=bubble_point_at_depth,
                 )
@@ -950,7 +950,7 @@ def initialize_center_point_equilibrium(
             # `bubble_point_pressure=pressure` selects the saturated branch, which reads the
             # density straight off the table at `P`.
             density = oil_table.density(  # type: ignore[union-attr]
-                pressure, temperature_at_depth, bubble_point_pressure=pressure
+                pressure=pressure, temperature=temperature_at_depth, bubble_point_pressure=pressure
             )
             return density.astype(dtype, copy=False)  # type: ignore[union-attr, return-value]
 
@@ -968,8 +968,8 @@ def initialize_center_point_equilibrium(
 
         def gas_density_at(pressure: ColumnValues) -> ColumnValues:
             density = gas_table.density(  # type: ignore[union-attr]
-                pressure,
-                temperature_at_depth,
+                pressure=pressure,
+                temperature=temperature_at_depth,
                 vaporized_oil_ratio=vaporized_oil_ratio_at_depth,
             )
             return density.astype(dtype, copy=False)  # type: ignore[union-attr, return-value]
@@ -981,7 +981,7 @@ def initialize_center_point_equilibrium(
         temperature_at_depth = get_temperature_at(depth)
 
         def water_density_at(pressure: ColumnValues) -> ColumnValues:
-            return water_table.density(pressure, temperature_at_depth).astype(  # type: ignore[union-attr, return-value]
+            return water_table.density(pressure=pressure, temperature=temperature_at_depth).astype(  # type: ignore[union-attr, return-value]
                 dtype, copy=False
             )
 
@@ -1313,7 +1313,7 @@ def initialize_center_point_equilibrium(
                 supersaturated = gas_dew_point_pressure > pressure
                 if supersaturated.any():
                     saturated_rv = gas_table.vaporized_oil_gas_ratio(
-                        pressure[supersaturated], temperature[supersaturated]
+                        pressure=pressure[supersaturated], temperature=temperature[supersaturated]
                     )
                     if saturated_rv is not None:
                         vaporized_oil_gas_ratio[supersaturated] = np.minimum(
@@ -1323,7 +1323,9 @@ def initialize_center_point_equilibrium(
                         gas_dew_point_pressure[supersaturated] = pressure[supersaturated]
     elif is_wet_gas and gas_table is not None:
         # No `RVVD`: assume saturated gas (`Pdew = P`), so `Rv = Rv_sat(P, T)`
-        saturated_rv = gas_table.vaporized_oil_gas_ratio(pressure, temperature)
+        saturated_rv = gas_table.vaporized_oil_gas_ratio(
+            pressure=pressure, temperature=temperature
+        )
         if saturated_rv is not None:
             vaporized_oil_gas_ratio = saturated_rv.astype(dtype, copy=False)  # type: ignore[union-attr]
             gas_dew_point_pressure = pressure.copy()
@@ -1429,7 +1431,7 @@ def initialize_gas_water_center_point_equilibrium(
             temperature_at_depth = np.interp(depth, sorted_depths, sorted_temperature)
 
             def density_at(pressure: ColumnValues) -> ColumnValues:
-                return table.density(pressure, temperature_at_depth).astype(  # type: ignore[union-attr, return-value]
+                return table.density(pressure=pressure, temperature=temperature_at_depth).astype(  # type: ignore[union-attr, return-value]
                     dtype, copy=False
                 )
 
@@ -1678,7 +1680,8 @@ def initialize_horizontal_subdivision_equilibrium(
     sub_depth = cell_top[:, None] + fractions[None, :] * (cell_bottom - cell_top)[:, None]
 
     repeated_kwargs = {
-        key: repeat_per_sample(value, n_cells, n_sub) for key, value in kwargs.items()
+        key: repeat_per_sample(value=value, n_cells=n_cells, count=n_sub)
+        for key, value in kwargs.items()
     }
     sub_arrays = center_point_initializer(
         region=region,
@@ -1686,7 +1689,7 @@ def initialize_horizontal_subdivision_equilibrium(
         **repeated_kwargs,  # type: ignore[arg-type]
     )
     return average_equilibrium_samples(
-        sub_arrays,
+        sample_arrays=sub_arrays,
         n_cells=n_cells,
         sample_weights=typing.cast(
             "NumberArray[TwoDimensions]", np.ones((n_cells, n_sub), dtype=cell_top.dtype)
@@ -1739,14 +1742,17 @@ def initialize_tilted_subdivision_equilibrium(
     area_weights = np.clip(area_weights, np.finfo(dtype).tiny, None)
 
     repeated_kwargs = {
-        key: repeat_per_sample(value, n_cells, n_sub) for key, value in kwargs.items()
+        key: repeat_per_sample(value=value, n_cells=n_cells, count=n_sub)
+        for key, value in kwargs.items()
     }
     sub_arrays = center_point_initializer(
         region=region,
         depths=sub_depth.ravel(),
         **repeated_kwargs,  # type: ignore[arg-type]
     )
-    return average_equilibrium_samples(sub_arrays, n_cells=n_cells, sample_weights=area_weights)
+    return average_equilibrium_samples(
+        sample_arrays=sub_arrays, n_cells=n_cells, sample_weights=area_weights
+    )
 
 
 def initialize_equilibrium_arrays(
@@ -1853,7 +1859,7 @@ def initialize_equilibrium_arrays(
         saturation_region_index = typing.cast(IntCellArray, np.ones(n_cells, dtype=np.int32))
 
     depth = reservoir.depth
-    active_cells = get_active_cells(reservoir.grid, n_cells)
+    active_cells = get_active_cells(grid=reservoir.grid, n_cells=n_cells)
     connate_water_saturation = reservoir.rock.connate_water_saturation
     residual_oil_saturation_water = reservoir.rock.residual_oil_saturation_water
     residual_oil_saturation_gas = reservoir.rock.residual_oil_saturation_gas
@@ -2139,7 +2145,7 @@ def resolve_temperature(
         else typing.cast(IntCellArray, np.ones(n_cells, dtype=np.int32))
     )
     return get_temperature_array_from_regions(
-        source,
+        temperature=source,
         pvt_region_index=pvt_region_index,
         depth=reservoir.depth,
         dtype=dtype,
@@ -2344,7 +2350,7 @@ def initialize_water_gas_state(
         water = tables.water
 
         saturated = (
-            gas.solubility_in_water(p, t, salinity=s)
+            gas.solubility_in_water(pressure=p, temperature=t, salinity=s)
             if gas is not None and gas.has_solubility_in_water
             else None
         )
@@ -2354,7 +2360,7 @@ def initialize_water_gas_state(
                 continue
             solubility[mask] = saturated  # type: ignore
             region_bubble_point = (
-                water.bubble_point_pressure(t, pressure=p, salinity=s)
+                water.bubble_point_pressure(temperature=t, pressure=p, salinity=s)
                 if water is not None
                 else None
             )
@@ -2382,7 +2388,7 @@ def initialize_water_gas_state(
         for _ in range(iterations):  # type: ignore[arg-type]
             np.add(low, high, out=middle)
             middle *= 0.5
-            holds = gas.solubility_in_water(middle, t, salinity=s)  # type: ignore[union-attr]
+            holds = gas.solubility_in_water(pressure=middle, temperature=t, salinity=s)  # type: ignore[union-attr]
             below = np.broadcast_to(holds, p.shape) < rsw  # type: ignore[arg-type]
             np.logical_not(below, out=above)
             np.copyto(low, middle, where=below)
@@ -3083,7 +3089,7 @@ def initialize_reservoir_state(
         water_saturation=water_saturation_array,
         gas_saturation=gas_saturation_array,
         oil_saturation=oil_saturation_array,
-        active=get_active_cells(reservoir.grid, n_cells),
+        active=get_active_cells(grid=reservoir.grid, n_cells=n_cells),
         explicit_fields=[field for field, value in explicit.items() if value is not None],
         oil_presence_saturation=oil_presence_saturation,
         gas_presence_saturation=gas_presence_saturation,

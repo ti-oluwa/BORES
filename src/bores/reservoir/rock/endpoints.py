@@ -137,7 +137,9 @@ class EndpointValues:
         dtype = np.dtype(dtype) if dtype is not None else get_dtype()
         arrays: dict[str, CellArray] = {}
         for keyword, field in (*RELATIVE_PERMEABILITY_FIELDS, *PRESSURE_FIELDS):
-            array = load_cell_array(deck_file, keyword, n_cells, dtype=dtype)
+            array = load_cell_array(
+                deck_file=deck_file, keyword=keyword, n_cells=n_cells, dtype=dtype
+            )
             if array is not None:
                 arrays[field] = array
         if not arrays:

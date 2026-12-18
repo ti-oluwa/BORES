@@ -466,7 +466,7 @@ class CurvatureCapillaryPressureTable(HysteresisCapillaryPressureTable):
         gas_oil, gas_oil_slope = gas_oil_drainage
         if use_gas_hysteresis:
             gas_oil_imbibition = query_gas_oil_curve(
-                typing.cast("AnyCapillaryTable", self.gas_oil_imbibition_table),
+                table=typing.cast("AnyCapillaryTable", self.gas_oil_imbibition_table),
                 connate_water_saturation=connate_water_saturation,
                 **arguments,
                 **imbibition_scaling,
@@ -492,7 +492,7 @@ class CurvatureCapillaryPressureTable(HysteresisCapillaryPressureTable):
         oil_water, oil_water_slope = oil_water_drainage
         if use_water_hysteresis:
             oil_water_imbibition = query_oil_water_curve(
-                typing.cast("AnyCapillaryTable", self.oil_water_imbibition_table),
+                table=typing.cast("AnyCapillaryTable", self.oil_water_imbibition_table),
                 **arguments,
                 **imbibition_scaling,
                 **kwargs,

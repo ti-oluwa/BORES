@@ -337,12 +337,12 @@ class EndpointScaling:
             largest = max(largest, self.n_cells if cells is None else len(cells))
             drainage = self.select(cells)
             table = satfunc.resolve(saturation_region, imbibition_region).relative_permeability
-            scaled = not is_table_own(drainage, table)
+            scaled = not is_table_own(endpoints=drainage, table=table)
             imbibition = None
             if self.imbibition is not None and satfunc.hysteresis is not None:
                 imbibition = pick(endpoints=self.imbibition, cells=cells)
                 imbibition_table = satfunc.region(imbibition_region).relative_permeability
-                scaled = scaled or not is_table_own(imbibition, imbibition_table)
+                scaled = scaled or not is_table_own(endpoints=imbibition, table=imbibition_table)
             drainage_groups.append(drainage if scaled else None)
             imbibition_groups.append(imbibition if scaled else None)
         return GroupedEndpoints(
@@ -603,7 +603,9 @@ def build_endpoint_scaling(
     if (
         rock.endpoint_scaling is None
         and all(
-            is_table_own(scaling.select(np.flatnonzero(saturation_region == region)), table)
+            is_table_own(
+                endpoints=scaling.select(np.flatnonzero(saturation_region == region)), table=table
+            )
             for region, table in tables.items()
         )
         and (
@@ -611,8 +613,10 @@ def build_endpoint_scaling(
             or imbibition_region is None
             or all(
                 is_table_own(
-                    pick(endpoints=imbibition, cells=np.flatnonzero(imbibition_region == region)),
-                    satfunc.region(region).relative_permeability,
+                    endpoints=pick(
+                        endpoints=imbibition, cells=np.flatnonzero(imbibition_region == region)
+                    ),
+                    table=satfunc.region(region).relative_permeability,
                 )
                 for region in np.unique(imbibition_region)
             )

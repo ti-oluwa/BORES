@@ -101,10 +101,10 @@ def query_oil_water_curve(
             table=table, water_saturation=water_saturation, endpoints=endpoints, scratch=scratch
         )
         if not with_derivatives:
-            return CapillaryCurve(value, None)
+            return CapillaryCurve(pressure=value, pressure_slope=None)
         return CapillaryCurve(
-            value,
-            query_oil_water_capillary_pressure(
+            pressure=value,
+            pressure_slope=query_oil_water_capillary_pressure(
                 table=table,
                 water_saturation=water_saturation,
                 derivative=True,
@@ -178,10 +178,10 @@ def query_gas_oil_curve(
             scratch=scratch,
         )
         if not with_derivatives:
-            return CapillaryCurve(value, None)
+            return CapillaryCurve(pressure=value, pressure_slope=None)
         return CapillaryCurve(
-            value,
-            query_gas_oil_capillary_pressure(
+            pressure=value,
+            pressure_slope=query_gas_oil_capillary_pressure(
                 table=table,
                 gas_saturation=gas_saturation,
                 connate_water_saturation=connate_water_saturation,

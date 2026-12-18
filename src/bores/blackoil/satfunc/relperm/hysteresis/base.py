@@ -125,7 +125,12 @@ def query_oil_water_curves(
             table=table, water_saturation=water_saturation, endpoints=endpoints, scratch=scratch
         )
         if not with_derivatives:
-            return TwoPhaseRelPerms(krw, kro, None, None)
+            return TwoPhaseRelPerms(
+                wetting_relperm=krw,
+                non_wetting_relperm=kro,
+                wetting_relperm_slope=None,
+                non_wetting_relperm_slope=None,
+            )
 
         dkrw, dkro = query_oil_water_system(
             table=table,
@@ -134,7 +139,12 @@ def query_oil_water_curves(
             endpoints=endpoints,
             scratch=scratch,
         )
-        return TwoPhaseRelPerms(krw, kro, dkrw, dkro)
+        return TwoPhaseRelPerms(
+            wetting_relperm=krw,
+            non_wetting_relperm=kro,
+            wetting_relperm_slope=dkrw,
+            non_wetting_relperm_slope=dkro,
+        )
 
     if with_derivatives:
         values, slopes = table.evaluate_with_derivatives(
@@ -144,10 +154,12 @@ def query_oil_water_curves(
             **kwargs,
         )
         return TwoPhaseRelPerms(
-            values["water"],
-            values["oil"],
-            typing.cast("NumberOrArray[OneDimension]", slopes["dkrw_dsw"]),
-            typing.cast("NumberOrArray[OneDimension]", slopes["dkro_dsw"]),
+            wetting_relperm=values["water"],
+            non_wetting_relperm=values["oil"],
+            wetting_relperm_slope=typing.cast("NumberOrArray[OneDimension]", slopes["dkrw_dsw"]),
+            non_wetting_relperm_slope=typing.cast(
+                "NumberOrArray[OneDimension]", slopes["dkro_dsw"]
+            ),
         )
 
     values = table.evaluate(
@@ -156,7 +168,12 @@ def query_oil_water_curves(
         gas_saturation=gas_saturation,
         **kwargs,
     )
-    return TwoPhaseRelPerms(values["water"], values["oil"], None, None)
+    return TwoPhaseRelPerms(
+        wetting_relperm=values["water"],
+        non_wetting_relperm=values["oil"],
+        wetting_relperm_slope=None,
+        non_wetting_relperm_slope=None,
+    )
 
 
 def query_gas_oil_curves(
@@ -202,7 +219,12 @@ def query_gas_oil_curves(
             scratch=scratch,
         )
         if not with_derivatives:
-            return TwoPhaseRelPerms(kro, krg, None, None)
+            return TwoPhaseRelPerms(
+                wetting_relperm=kro,
+                non_wetting_relperm=krg,
+                wetting_relperm_slope=None,
+                non_wetting_relperm_slope=None,
+            )
 
         dkrg, dkro = query_gas_oil_system(
             table=table,
@@ -212,7 +234,12 @@ def query_gas_oil_curves(
             endpoints=endpoints,
             scratch=scratch,
         )
-        return TwoPhaseRelPerms(kro, krg, dkro, dkrg)
+        return TwoPhaseRelPerms(
+            wetting_relperm=kro,
+            non_wetting_relperm=krg,
+            wetting_relperm_slope=dkro,
+            non_wetting_relperm_slope=dkrg,
+        )
 
     if with_derivatives:
         values, slopes = table.evaluate_with_derivatives(
@@ -222,10 +249,12 @@ def query_gas_oil_curves(
             **kwargs,
         )
         return TwoPhaseRelPerms(
-            values["oil"],
-            values["gas"],
-            typing.cast("NumberOrArray[OneDimension]", slopes["dkro_dsg"]),
-            typing.cast("NumberOrArray[OneDimension]", slopes["dkrg_dsg"]),
+            wetting_relperm=values["oil"],
+            non_wetting_relperm=values["gas"],
+            wetting_relperm_slope=typing.cast("NumberOrArray[OneDimension]", slopes["dkro_dsg"]),
+            non_wetting_relperm_slope=typing.cast(
+                "NumberOrArray[OneDimension]", slopes["dkrg_dsg"]
+            ),
         )
 
     values = table.evaluate(
@@ -234,7 +263,12 @@ def query_gas_oil_curves(
         gas_saturation=gas_saturation,
         **kwargs,
     )
-    return TwoPhaseRelPerms(values["oil"], values["gas"], None, None)
+    return TwoPhaseRelPerms(
+        wetting_relperm=values["oil"],
+        non_wetting_relperm=values["gas"],
+        wetting_relperm_slope=None,
+        non_wetting_relperm_slope=None,
+    )
 
 
 class ScanInputs(typing.NamedTuple):
@@ -597,7 +631,7 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
             )
         three_point = (endpoints or imbibition_endpoints).three_point  # type: ignore[union-attr]
         if endpoints is None:
-            endpoints = get_table_endpoints(self, three_point=three_point)
+            endpoints = get_table_endpoints(table=self, three_point=three_point)
         if imbibition_endpoints is None:
             imbibition_endpoints = self.get_imbibition_table_endpoints(three_point=three_point)
         frame = ScaledFrame(
@@ -625,7 +659,7 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
         """
         oil_water = self.oil_water_imbibition_table or self.oil_water_drainage_table
         gas_oil = self.gas_oil_imbibition_table or self.gas_oil_drainage_table
-        endpoints = get_table_endpoints(oil_water, three_point=three_point)
+        endpoints = get_table_endpoints(table=oil_water, three_point=three_point)
         if gas_oil is oil_water:
             return endpoints
         connate_water = oil_water.get_connate_water_saturation()

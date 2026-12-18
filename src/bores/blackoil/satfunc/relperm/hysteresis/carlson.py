@@ -452,8 +452,10 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
             connate_water_saturation=connate_water,
             with_derivatives=False,
         )
-        _, drainage_krg, _, _ = query_gas_oil_curves(self.gas_oil_drainage_table, **arguments)  # type: ignore[arg-type]
-        _, imbibition_krg, _, _ = query_gas_oil_curves(imbibition_table, **arguments)  # type: ignore[arg-type]
+        _, drainage_krg, _, _ = query_gas_oil_curves(
+            table=self.gas_oil_drainage_table, **arguments
+        )  # type: ignore[arg-type]
+        _, imbibition_krg, _, _ = query_gas_oil_curves(table=imbibition_table, **arguments)  # type: ignore[arg-type]
         shift, scale = tabulate_translation(
             axis=axis,
             drainage_values=typing.cast("NumberArray[OneDimension]", np.asarray(drainage_krg)),
@@ -482,8 +484,10 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
             gas_saturation=np.zeros_like(axis),
             with_derivatives=False,
         )
-        _, drainage_kro, _, _ = query_oil_water_curves(self.oil_water_drainage_table, **arguments)  # type: ignore[arg-type]
-        _, imbibition_kro, _, _ = query_oil_water_curves(imbibition_table, **arguments)  # type: ignore[arg-type]
+        _, drainage_kro, _, _ = query_oil_water_curves(
+            table=self.oil_water_drainage_table, **arguments
+        )  # type: ignore[arg-type]
+        _, imbibition_kro, _, _ = query_oil_water_curves(table=imbibition_table, **arguments)  # type: ignore[arg-type]
         shift, scale = tabulate_translation(
             axis=axis,
             drainage_values=typing.cast("NumberArray[OneDimension]", np.asarray(drainage_kro)),
@@ -504,16 +508,16 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
         def build() -> ImbibitionEnvelope:
             if gas:
                 table = get_two_phase_table(
-                    typing.cast(RelativePermeabilityTable, self.gas_oil_imbibition_table),
+                    table=typing.cast(RelativePermeabilityTable, self.gas_oil_imbibition_table),
                     gas=True,
                 )
                 connate_water = self.get_table_connate_water(gas_oil_table=True)
                 critical_gas, maximum_gas, _, critical_oil = gas_oil_table_points(
-                    table, connate_water
+                    table=table, connate_water=connate_water
                 )
                 curve = make_table_curve(
-                    table,
-                    FluidPhase.GAS,
+                    table=table,
+                    phase=FluidPhase.GAS,
                     low=critical_gas,
                     middle=1.0 - critical_oil - connate_water,
                     high=maximum_gas,
@@ -522,13 +526,13 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
                 phase = FluidPhase.GAS
             else:
                 table = get_two_phase_table(
-                    typing.cast(RelativePermeabilityTable, self.oil_water_imbibition_table),
+                    table=typing.cast(RelativePermeabilityTable, self.oil_water_imbibition_table),
                     gas=False,
                 )
                 connate_water = table.get_connate_water_saturation()
                 curve = make_table_curve(
-                    table,
-                    FluidPhase.OIL,
+                    table=table,
+                    phase=FluidPhase.OIL,
                     low=table.get_residual_oil_saturation_water(),
                     middle=1.0 - table.get_critical_water_saturation(),
                     high=1.0 - connate_water,
@@ -593,7 +597,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
             # Gas is read at the cells' connate water, as its drainage curve was tabulated.
             connate_water = np.broadcast_to(frame.drainage.connate_water, (size,))
             reversal_relperm = query_gas_oil_curves(
-                self.gas_oil_drainage_table,
+                table=self.gas_oil_drainage_table,
                 water_saturation=typing.cast("NumberArray[OneDimension]", connate_water),
                 oil_saturation=typing.cast(
                     "NumberArray[OneDimension]", 1.0 - connate_water - reversal
@@ -606,7 +610,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
             ).non_wetting_relperm
         else:
             reversal_relperm = query_oil_water_curves(
-                self.oil_water_drainage_table,
+                table=self.oil_water_drainage_table,
                 water_saturation=reversal,
                 oil_saturation=typing.cast("NumberArray[OneDimension]", 1.0 - reversal),
                 gas_saturation=typing.cast("NumberArray[OneDimension]", np.zeros(size)),
@@ -694,9 +698,9 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
             (otherwise `None`).
         """
         inputs, history = self.prepare_scan_inputs(
-            water_saturation,
-            oil_saturation,
-            gas_saturation,
+            water_saturation=water_saturation,
+            oil_saturation=oil_saturation,
+            gas_saturation=gas_saturation,
             max_water_saturation=max_water_saturation,
             max_gas_saturation=max_gas_saturation,
             water_imbibition_flag=water_imbibition_flag,
@@ -751,10 +755,10 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
             drainage_scaling = {"endpoints": frame.drainage, "scratch": frame.scratch}
             imbibition_scaling = {"endpoints": frame.imbibition, "scratch": frame.scratch}
         krw_d, kro_water_d, dkrw_d, dkro_water_d = query_oil_water_curves(
-            drainage_water_system, **curve_arguments, **drainage_scaling, **kwargs
+            table=drainage_water_system, **curve_arguments, **drainage_scaling, **kwargs
         )
         kro_gas_d, krg_d, dkro_gas_d, dkrg_d = query_gas_oil_curves(
-            drainage_gas_system, **gas_oil_arguments, **drainage_scaling, **kwargs
+            table=drainage_gas_system, **gas_oil_arguments, **drainage_scaling, **kwargs
         )
 
         water_kwargs = {
@@ -773,11 +777,11 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
         if self.wetting_phase_uses_imbibition:
             if water_table is not None and oil_is_non_wetting:
                 krw_d, _, dkrw_d, _ = query_oil_water_curves(
-                    water_table, **curve_arguments, **water_kwargs
+                    table=water_table, **curve_arguments, **water_kwargs
                 )
             if gas_table is not None and self.get_gas_oil_wetting_phase() != FluidPhase.GAS:
                 kro_gas_d, _, dkro_gas_d, _ = query_gas_oil_curves(
-                    gas_table, **gas_oil_arguments, **gas_kwargs
+                    table=gas_table, **gas_oil_arguments, **gas_kwargs
                 )
         krw_i, kro_water_i, dkrw_i, dkro_water_i = krw_d, kro_water_d, dkrw_d, dkro_water_d
         kro_gas_i, krg_i, dkro_gas_i, dkrg_i = kro_gas_d, krg_d, dkro_gas_d, dkrg_d
@@ -807,7 +811,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
         if use_oil_hysteresis:
             assert water_table is not None
             _, kro_water_i, _, dkro_water_i = query_oil_water_curves(
-                water_table,
+                table=water_table,
                 **{
                     **curve_arguments,
                     "water_saturation": translated_water,
@@ -847,7 +851,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
         if use_gas_hysteresis:
             assert gas_table is not None
             _, krg_i, _, dkrg_i = query_gas_oil_curves(
-                gas_table,
+                table=gas_table,
                 **{
                     **gas_oil_arguments,
                     "gas_saturation": translated_gas,
