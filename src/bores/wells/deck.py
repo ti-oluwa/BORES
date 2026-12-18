@@ -33,6 +33,7 @@ from bores.wells.controls import (
     Limit,
     ProducerControl,
     ProducerControlMode,
+    RateLimit,
     RateQuantity,
     THPLimit,
     WellControl,
@@ -938,6 +939,16 @@ def is_status_only_producer_record(record: typing.Mapping[str, typing.Any]) -> b
     }
 
 
+PRODUCER_MODE_RATE_QUANTITY: typing.Final[dict[ProducerControlMode, RateQuantity]] = {
+    ProducerControlMode.OIL_RATE: RateQuantity.OIL,
+    ProducerControlMode.WATER_RATE: RateQuantity.WATER,
+    ProducerControlMode.GAS_RATE: RateQuantity.GAS,
+    ProducerControlMode.LIQUID_RATE: RateQuantity.LIQUID,
+    ProducerControlMode.RESERVOIR_VOLUME_RATE: RateQuantity.RESERVOIR,
+}
+"""The rate each rate-controlled producer mode targets."""
+
+
 def load_producer_control_from_record(
     record: typing.Mapping[str, typing.Any], unit_system: UnitSystem
 ) -> ProducerControl:
@@ -967,18 +978,21 @@ def load_producer_control_from_record(
     if thp is not None and mode is not ProducerControlMode.THP:
         limits.append(THPLimit(min_value=thp, unit_system=unit_system))
 
-    if mode is ProducerControlMode.OIL_RATE:
-        target_rate = record.get("oil_rate")
-    elif mode is ProducerControlMode.WATER_RATE:
-        target_rate = record.get("water_rate")
-    elif mode is ProducerControlMode.GAS_RATE:
-        target_rate = from_deck_gas_rate(record.get("gas_rate"), unit_system)
-    elif mode is ProducerControlMode.LIQUID_RATE:
-        target_rate = record.get("liquid_rate")
-    elif mode is ProducerControlMode.RESERVOIR_VOLUME_RATE:
-        target_rate = record.get("reservoir_volume_rate")
-    else:
-        target_rate = None
+    rates = {
+        RateQuantity.OIL: record.get("oil_rate"),
+        RateQuantity.WATER: record.get("water_rate"),
+        RateQuantity.GAS: from_deck_gas_rate(record.get("gas_rate"), unit_system),
+        RateQuantity.LIQUID: record.get("liquid_rate"),
+        RateQuantity.RESERVOIR: record.get("reservoir_volume_rate"),
+    }
+    controlling = PRODUCER_MODE_RATE_QUANTITY.get(mode)
+    target_rate = None if controlling is None else rates[controlling]
+
+    # Every other rate in the record is a limit, whatever the control mode: a well on `ORAT`
+    # with a liquid rate given moves to liquid rate control when that rate is reached.
+    for quantity, value in rates.items():
+        if quantity is not controlling and value is not None and value > 0.0:
+            limits.append(RateLimit(quantity=quantity, max_value=value, unit_system=unit_system))
 
     vfp_table = record.get("vfp_table")
     return ProducerControl(

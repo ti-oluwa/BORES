@@ -24,6 +24,8 @@ from bores.wells.controls import (
     InjectorControlMode,
     ProducerControl,
     ProducerControlMode,
+    RateLimit,
+    RateQuantity,
 )
 from bores.wells.deck import (
     FIELD_SUMMARY_VECTORS,
@@ -1337,3 +1339,47 @@ class TestCompdatConnectionDefaults:
         index = get_connection_factor_well_index(10.0, unit_system=UnitSystem.METRIC)
         assert index is not None
         assert float(c.RADIAL_FLOW_CONSTANT_METRIC) * index == pytest.approx(10.0)
+
+
+class TestWconprodRateLimits:
+    """Every rate in a `WCONPROD` record other than the controlling one is a limit."""
+
+    # well status mode oil water gas liquid resv bhp
+    ORAT = "WCONPROD\n 'P1' OPEN ORAT 1000 2* 5000 1* 1000 /\n/\n"
+
+    def control(self, tmp_path: Path, text: str) -> ProducerControl:
+        deck = deck_from(tmp_path, text)
+        return load_producer_control_from_record(deck.get("WCONPROD")[0], UnitSystem.FIELD)
+
+    def test_the_controlling_rate_is_the_target_and_not_also_a_limit(self, tmp_path: Path) -> None:
+        control = self.control(tmp_path, self.ORAT)
+        assert control.target_rate == 1000.0
+        assert {limit.quantity for limit in control.limits if isinstance(limit, RateLimit)} == {
+            RateQuantity.LIQUID
+        }
+
+    def test_the_other_rates_become_limits_with_their_values(self, tmp_path: Path) -> None:
+        control = self.control(tmp_path, self.ORAT)
+        liquid = next(limit for limit in control.limits if isinstance(limit, RateLimit))
+        assert liquid.max_value == 5000.0
+
+    def test_a_gas_rate_limit_is_taken_from_the_decks_thousands_of_cubic_feet(
+        self, tmp_path: Path
+    ) -> None:
+        control = self.control(tmp_path, "WCONPROD\n 'P1' OPEN LRAT 1* 1* 40 500 /\n/\n")
+        gas = next(
+            limit
+            for limit in control.limits
+            if isinstance(limit, RateLimit) and limit.quantity is RateQuantity.GAS
+        )
+        assert gas.max_value == pytest.approx(40_000.0)
+
+    def test_a_well_on_bottom_hole_pressure_control_keeps_all_its_rate_limits(
+        self, tmp_path: Path
+    ) -> None:
+        control = self.control(tmp_path, "WCONPROD\n 'P1' OPEN BHP 1000 2* 5000 1* 1500 /\n/\n")
+        assert control.target_rate is None
+        assert {limit.quantity for limit in control.limits if isinstance(limit, RateLimit)} == {
+            RateQuantity.OIL,
+            RateQuantity.LIQUID,
+        }
