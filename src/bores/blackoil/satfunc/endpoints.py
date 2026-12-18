@@ -287,12 +287,19 @@ class GroupedEndpoints:
     capillary_overrides: tuple[dict[str, NumberArray[OneDimension]] | None, ...]
     """The same for the capillary pressure of each group, whose water end-point is `SWLPC`."""
 
+    imbibition_overrides: tuple[dict[str, NumberArray[OneDimension]] | None, ...]
+    """
+    For each group whose relative permeability is a hysteresis table built on parametric curves
+    that read their imbibition end-points, those end-points as the keywords the imbibition curves
+    take. `None` for any other group.
+    """
+
     scratch: ScalingScratch
     """Buffers for scaling, large enough for the largest group."""
 
 
 def get_relperm_overrides(
-    *, endpoints: CellEndpoints, size: Integer, table: "RelativePermeabilityTable"
+    *, endpoints: CellEndpoints, size: Integer, maxima: tuple[Number, Number, Number]
 ) -> dict[str, NumberArray[OneDimension]]:
     """
     Returns the end-points a parametric relative permeability model is evaluated with, as the
@@ -304,7 +311,7 @@ def get_relperm_overrides(
 
     :param endpoints: The end-points of the cells.
     :param size: Number of cells, which every array is broadcast to without copying.
-    :param table: The parametric model, which gives the maxima a cell does not.
+    :param maxima: The model's own water, oil and gas maxima, which a cell that gives none keeps.
     :returns: `swc` (the critical water saturation), `sorw`, `sorg` and `sgr`, per cell, and
         the maxima that some cell gives.
     """
@@ -319,19 +326,45 @@ def get_relperm_overrides(
         },
     )
     for keyword, given, own in (
-        (
-            "maximum_water_relperm",
-            endpoints.maximum_water_relperm,
-            table.get_water_relperm_endpoint,
-        ),
-        ("maximum_oil_relperm", endpoints.maximum_oil_relperm, table.get_oil_relperm_endpoint),
-        ("maximum_gas_relperm", endpoints.maximum_gas_relperm, table.get_gas_relperm_endpoint),
+        ("maximum_water_relperm", endpoints.maximum_water_relperm, maxima[0]),
+        ("maximum_oil_relperm", endpoints.maximum_oil_relperm, maxima[1]),
+        ("maximum_gas_relperm", endpoints.maximum_gas_relperm, maxima[2]),
     ):
         missing = np.isnan(given)
         if missing.all():
             continue
-        overrides[keyword] = np.broadcast_to(np.where(missing, np.float64(own()), given), shape)
+        overrides[keyword] = np.broadcast_to(np.where(missing, np.float64(own), given), shape)
     return overrides
+
+
+def get_imbibition_overrides(
+    *, endpoints: CellEndpoints, size: Integer, table: "RelativePermeabilityTable"
+) -> dict[str, NumberArray[OneDimension]] | None:
+    """
+    Returns the end-points the imbibition curves of a hysteresis table built on parametric models
+    are evaluated with, as the keywords they take, or `None` for a table that does not read them.
+
+    :param endpoints: The imbibition end-points of the cells.
+    :param size: Number of cells.
+    :param table: The relative permeability table of the cells' region.
+    :returns: The keywords of `get_relperm_overrides`, a cell that gives no maximum keeping the
+        imbibition table's own.
+    """
+    from bores.blackoil.satfunc.relperm.hysteresis.base import HysteresisRelPermTable
+
+    if not isinstance(table, HysteresisRelPermTable) or not table.scales_parametric_imbibition:
+        return None
+    oil_water = table.oil_water_imbibition_table or table.oil_water_drainage_table
+    gas_oil = table.gas_oil_imbibition_table or table.gas_oil_drainage_table
+    return get_relperm_overrides(
+        endpoints=endpoints,
+        size=size,
+        maxima=(
+            oil_water.get_water_relperm_endpoint(),
+            oil_water.get_oil_relperm_endpoint(),
+            gas_oil.get_gas_relperm_endpoint(),
+        ),
+    )
 
 
 def get_capillary_overrides(
@@ -421,6 +454,7 @@ class EndpointScaling:
         drainage_groups: list[CellEndpoints | None] = []
         relperm_overrides: list[dict[str, NumberArray[OneDimension]] | None] = []
         capillary_overrides: list[dict[str, NumberArray[OneDimension]] | None] = []
+        imbibition_overrides: list[dict[str, NumberArray[OneDimension]] | None] = []
         imbibition_groups: list[CellEndpoints | None] = []
         largest = 1
         for saturation_region, imbibition_region, cells in zip(
@@ -442,9 +476,23 @@ class EndpointScaling:
                 scaled = scaled or not is_table_own(endpoints=imbibition, table=imbibition_table)
 
             drainage_groups.append(drainage if scaled else None)
+            parametric = scaled and not is_scalable(table)
             relperm_overrides.append(
-                get_relperm_overrides(endpoints=drainage, size=size, table=table)
-                if scaled and not is_scalable(table)
+                get_relperm_overrides(
+                    endpoints=drainage,
+                    size=size,
+                    maxima=(
+                        table.get_water_relperm_endpoint(),
+                        table.get_oil_relperm_endpoint(),
+                        table.get_gas_relperm_endpoint(),
+                    ),
+                )
+                if parametric
+                else None
+            )
+            imbibition_overrides.append(
+                get_imbibition_overrides(endpoints=imbibition, size=size, table=table)
+                if parametric and imbibition is not None
                 else None
             )
             capillary_overrides.append(
@@ -460,6 +508,7 @@ class EndpointScaling:
             imbibition=tuple(imbibition_groups),
             relperm_overrides=tuple(relperm_overrides),
             capillary_overrides=tuple(capillary_overrides),
+            imbibition_overrides=tuple(imbibition_overrides),
             scratch=make_scaling_scratch(size=largest, dtype=np.float64),
         )
 
@@ -537,12 +586,15 @@ def warn_on_unscaled_tables(tables: dict[int, "RelativePermeabilityTable"]) -> N
     unscaled = sorted(
         region
         for region, table in tables.items()
-        if isinstance(table, HysteresisRelPermTable) and not is_scalable(table)
+        if isinstance(table, HysteresisRelPermTable)
+        and not is_scalable(table)
+        and not table.scales_parametric_imbibition
     )
     if unscaled:
         warnings.warn(
             f"End point scaling does not rescale the relative permeability curves of saturation "
-            f"regions {unscaled}, because they are hysteresis tables built on parametric models.",
+            f"regions {unscaled}, because they are hysteresis tables built on parametric models, "
+            f"which only the blended Killough model scales.",
             UserWarning,
             stacklevel=3,
         )

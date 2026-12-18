@@ -23,6 +23,7 @@ from bores.blackoil.satfunc.relperm.hysteresis.kernels import (
     scan_relative_permeabilities_parallel,
 )
 from bores.blackoil.satfunc.relperm.hysteresis.land import (
+    compute_land_residual_for_cells,
     compute_land_residual_from_reversal,
 )
 from bores.blackoil.satfunc.relperm.mixing_rules import get_builtin_rule_id
@@ -410,6 +411,9 @@ DRAINAGE_ENDPOINT_KEYWORDS = (
     "residual_oil_saturation_water",
     "residual_oil_saturation_gas",
     "residual_gas_saturation",
+    "maximum_water_relperm",
+    "maximum_oil_relperm",
+    "maximum_gas_relperm",
 )
 """Endpoint keywords that the rock's drainage endpoints are passed to a table as."""
 
@@ -419,10 +423,12 @@ def get_imbibition_kwargs(
     table: RelativePermeabilityTable | None,
     drainage_table: RelativePermeabilityTable,
     kwargs: dict[str, typing.Any],
+    imbibition_overrides: dict[str, NumberArray[OneDimension]] | None = None,
 ) -> dict[str, typing.Any]:
     """
-    Returns the keywords to query a table with, leaving out the residual saturations of the
-    rock if the table is a parametric imbibition curve.
+    Returns the keywords to query a table with, leaving out the residual saturations and maxima of
+    the rock if the table is a parametric imbibition curve, and giving it the cells' imbibition
+    end-points instead where they are known.
 
     The rock's residual saturations are those of the drainage curves. A parametric table takes
     keywords as overrides of its own endpoints, so handing it those would replace the residual
@@ -432,11 +438,49 @@ def get_imbibition_kwargs(
     :param table: The table about to be queried.
     :param drainage_table: The drainage table of the same system.
     :param kwargs: The keywords the rock's endpoints are passed in.
-    :returns: `kwargs`, or a copy of it without the residual saturations.
+    :param imbibition_overrides: The cells' imbibition end-points as keywords, or `None`.
+    :returns: `kwargs`, or a copy of it without the drainage end-points and with the imbibition
+        ones.
     """
     if table is None or table is drainage_table or uses_tabular_endpoints(table):
         return kwargs
-    return {key: value for key, value in kwargs.items() if key not in DRAINAGE_ENDPOINT_KEYWORDS}
+    kept = {key: value for key, value in kwargs.items() if key not in DRAINAGE_ENDPOINT_KEYWORDS}
+    return {**kept, **imbibition_overrides} if imbibition_overrides else kept
+
+
+def get_cell_land_endpoints(
+    *,
+    imbibition_overrides: dict[str, NumberArray[OneDimension]] | None,
+    drainage_kwargs: dict[str, typing.Any] | None,
+    trapped: str,
+) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension]] | None:
+    """
+    Returns what Land's relation needs of each cell's own end-points: the most it can trap, the
+    cell's imbibition critical saturation of the non-wetting phase, and the largest saturation
+    of that phase its drainage curve reaches. `None` when the cells' end-points are not known.
+
+    The oil of the oil-water system is largest at the connate water, the gas of the gas-oil
+    system where the drainage curves leave the residual oil, and the oil of the gas-oil system
+    at the connate water.
+
+    :param imbibition_overrides: The cells' imbibition end-points as keywords.
+    :param drainage_kwargs: The cells' drainage end-points as keywords.
+    :param trapped: Keyword of the saturation Land's relation gives.
+    :returns: The most trapped and the largest saturation, one value per cell.
+    """
+    if not imbibition_overrides or not drainage_kwargs:
+        return None
+    most_trapped = imbibition_overrides.get(trapped)
+    connate_water = drainage_kwargs.get("irreducible_water_saturation")
+    if most_trapped is None or connate_water is None:
+        return None
+    largest = 1.0 - connate_water
+    if trapped == "residual_gas_saturation":
+        residual_oil = drainage_kwargs.get("residual_oil_saturation_gas")
+        if residual_oil is None:
+            return None
+        largest = largest - residual_oil
+    return most_trapped, typing.cast("NumberArray[OneDimension]", largest)
 
 
 @attrs.frozen(slots=True)
@@ -448,6 +492,12 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
 
     A model supplies `compute`, which returns the relative permeabilities and optionally their
     derivatives for the saturation history passed as keyword arguments.
+    """
+
+    scales_parametric_imbibition: typing.ClassVar[Boolean] = False
+    """
+    Whether the model reads the imbibition end-points of a cell for imbibition curves that are
+    parametric models, and takes Land's trapped saturation of each cell from them.
     """
 
     oil_water_drainage_table: RelativePermeabilityTable
@@ -1336,10 +1386,13 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
         water_reversal: NumberArray[OneDimension],
         table: RelativePermeabilityTable,
         kwargs: dict[str, typing.Any],
+        imbibition_overrides: dict[str, NumberArray[OneDimension]] | None = None,
+        drainage_kwargs: dict[str, typing.Any] | None = None,
     ) -> dict[str, typing.Any]:
         """
         Builds the keyword arguments for the oil-water imbibition table with the Land residual oil saturation
-        in place.
+        in place. With the cells' imbibition end-points (`imbibition_overrides`) and drainage
+        ones (`drainage_kwargs`), Land's relation uses each cell's own.
 
         Only a parametric curve takes its endpoints as overrides, so a tabular table and a model
         without a configured maximum residual get `kwargs` back as it is. A tabular table has its
@@ -1348,9 +1401,27 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
         if uses_tabular_endpoints(table):
             return kwargs
 
-        residual = self.get_land_residual_oil_water(
-            size=size, gas_saturation=gas_saturation, water_reversal=water_reversal
+        cells = get_cell_land_endpoints(
+            imbibition_overrides=imbibition_overrides,
+            drainage_kwargs=drainage_kwargs,
+            trapped="residual_oil_saturation_water",
         )
+        if cells is not None and self.maximum_residual_oil_saturation_water is not None:
+            residual = np.empty(size, dtype=np.float64)
+            compute_land_residual_for_cells(
+                size=size,
+                reversal_saturation=water_reversal,
+                other_saturation=gas_saturation,
+                from_remaining_oil=True,
+                maximum_trapped_saturation=cells[0],
+                maximum_saturation=cells[1],
+                land_epsilon=c.LAND_EPSILON,
+                out=residual,
+            )
+        else:
+            residual = self.get_land_residual_oil_water(
+                size=size, gas_saturation=gas_saturation, water_reversal=water_reversal
+            )
         if residual is None:
             return kwargs
         return {**kwargs, "residual_oil_saturation_water": residual}
@@ -1363,10 +1434,13 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
         gas_reversal: NumberArray[OneDimension],
         table: RelativePermeabilityTable,
         kwargs: dict[str, typing.Any],
+        imbibition_overrides: dict[str, NumberArray[OneDimension]] | None = None,
+        drainage_kwargs: dict[str, typing.Any] | None = None,
     ) -> dict[str, typing.Any]:
         """
         Builds the keyword arguments for the gas-oil imbibition table with the Land residual gas and oil
-        saturations in place.
+        saturations in place, from each cell's own end-points when `imbibition_overrides` and
+        `drainage_kwargs` give them.
 
         Same rule as `get_land_override_kwargs_water`: a tabular table, or a model with no configured
         maximum residual, leaves the entries out.
@@ -1375,17 +1449,37 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
             return kwargs
 
         overrides: dict[str, typing.Any] = {}
-        residual_gas = self.get_land_residual_gas(
-            size=size, water_saturation=water_saturation, gas_reversal=gas_reversal
-        )
-        if residual_gas is not None:
-            overrides["residual_gas_saturation"] = residual_gas
-
-        residual_oil = self.get_land_residual_oil_gas(
-            size=size, water_saturation=water_saturation, gas_reversal=gas_reversal
-        )
-        if residual_oil is not None:
-            overrides["residual_oil_saturation_gas"] = residual_oil
+        for trapped, maximum, from_remaining_oil in (
+            ("residual_gas_saturation", self.maximum_residual_gas_saturation, False),
+            ("residual_oil_saturation_gas", self.maximum_residual_oil_saturation_gas, True),
+        ):
+            cells = get_cell_land_endpoints(
+                imbibition_overrides=imbibition_overrides,
+                drainage_kwargs=drainage_kwargs,
+                trapped=trapped,
+            )
+            if cells is not None and maximum is not None:
+                residual = np.empty(size, dtype=np.float64)
+                compute_land_residual_for_cells(
+                    size=size,
+                    reversal_saturation=gas_reversal,
+                    other_saturation=water_saturation,
+                    from_remaining_oil=from_remaining_oil,
+                    maximum_trapped_saturation=cells[0],
+                    maximum_saturation=cells[1],
+                    land_epsilon=c.LAND_EPSILON,
+                    out=residual,
+                )
+            elif from_remaining_oil:
+                residual = self.get_land_residual_oil_gas(
+                    size=size, water_saturation=water_saturation, gas_reversal=gas_reversal
+                )
+            else:
+                residual = self.get_land_residual_gas(
+                    size=size, water_saturation=water_saturation, gas_reversal=gas_reversal
+                )
+            if residual is not None:
+                overrides[trapped] = residual
         return {**kwargs, **overrides} if overrides else kwargs
 
     def evaluate(

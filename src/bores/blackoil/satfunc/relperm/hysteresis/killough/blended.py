@@ -90,6 +90,8 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
     and the largest saturation that of its drainage curves.
     """
 
+    scales_parametric_imbibition: typing.ClassVar[Boolean] = True
+
     scanning_interpolation_exponent: Number = 1.0
     """Killough scanning curve interpolation exponent *n* (1 = linear)."""
 
@@ -111,6 +113,7 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
         endpoints: CellEndpoints | None = None,
         imbibition_endpoints: CellEndpoints | None = None,
         scratch: ScalingScratch | None = None,
+        imbibition_overrides: dict[str, NumberArray[OneDimension]] | None = None,
         **kwargs: typing.Any,
     ) -> tuple[RelativePermeabilities, RelativePermeabilityDerivatives | None]:
         """
@@ -141,6 +144,8 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
         :param imbibition_endpoints: Each cell's imbibition end-points. Those of the imbibition
             table when not given and `endpoints` is.
         :param scratch: Scaling buffers, at least as large as the number of cells.
+        :param imbibition_overrides: Each cell's imbibition end-points as the keywords a
+            parametric imbibition curve takes, and Land's relation uses.
         :param kwargs: Extra arguments forwarded to the backing tables, such as residual
             saturation overrides for analytical models.
         :return: The relative permeabilities and, when requested, their derivatives
@@ -214,8 +219,13 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
                 water_reversal=typing.cast("NumberArray[OneDimension]", water_reversal),
                 table=water_table,
                 kwargs=get_imbibition_kwargs(
-                    table=imbibition_table, drainage_table=drainage_water_system, kwargs=kwargs
+                    table=imbibition_table,
+                    drainage_table=drainage_water_system,
+                    kwargs=kwargs,
+                    imbibition_overrides=imbibition_overrides,
                 ),
+                imbibition_overrides=imbibition_overrides,
+                drainage_kwargs=kwargs,
             )
             water_arguments = curve_arguments
             water_scale = None
@@ -291,8 +301,13 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
                 gas_reversal=typing.cast("NumberArray[OneDimension]", gas_reversal),
                 table=gas_table,
                 kwargs=get_imbibition_kwargs(
-                    table=imbibition_table, drainage_table=drainage_gas_system, kwargs=kwargs
+                    table=imbibition_table,
+                    drainage_table=drainage_gas_system,
+                    kwargs=kwargs,
+                    imbibition_overrides=imbibition_overrides,
                 ),
+                imbibition_overrides=imbibition_overrides,
+                drainage_kwargs=kwargs,
             )
             gas_residual = None
             if not uses_tabular_endpoints(gas_table) or self.tabular_land_trapping:

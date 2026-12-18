@@ -558,3 +558,108 @@ class TestParametricImbibitionKeepsItsOwnEndpoints:
         alone = table.evaluate(sw, 1.0 - sw - sg, sg, **history)
         with_rock = table.evaluate(sw, 1.0 - sw - sg, sg, **history, **rock)
         assert np.asarray(with_rock["gas"]) == pytest.approx(np.asarray(alone["gas"]), rel=1e-9)
+
+
+class TestParametricImbibitionTakesEachCellsEndpoints:
+    """A cell's imbibition end-points (`ISGCR`...) are those its imbibition curve and Land's
+    trapping use, and a cell that gives none keeps the imbibition model's own."""
+
+    @staticmethod
+    def build(*, land: bool) -> tuple[BlendedKilloughRelPermTable, dict[str, float]]:
+        import attrs
+
+        drainage = _model("brooks_corey", Wettability.WATER_WET, "stone_II_rule")
+        imbibition = attrs.evolve(
+            drainage,
+            residual_gas_saturation=drainage.residual_gas_saturation + 0.1,
+            residual_oil_saturation_gas=drainage.residual_oil_saturation_gas + 0.05,
+        )
+        land_options = (
+            dict(
+                maximum_residual_gas_saturation=imbibition.residual_gas_saturation,
+                maximum_residual_oil_saturation_gas=imbibition.residual_oil_saturation_gas,
+            )
+            if land
+            else {}
+        )
+        table = BlendedKilloughRelPermTable(
+            oil_water_drainage_table=drainage,
+            gas_oil_drainage_table=drainage,
+            oil_water_imbibition_table=imbibition,
+            gas_oil_imbibition_table=imbibition,
+            mixing_rule="stone_II_rule",
+            **land_options,
+        )
+        own = dict(
+            irreducible_water_saturation=drainage.irreducible_water_saturation,
+            residual_oil_saturation_water=drainage.residual_oil_saturation_water,
+            residual_oil_saturation_gas=drainage.residual_oil_saturation_gas,
+            residual_gas_saturation=drainage.residual_gas_saturation,
+            imbibition_gas=imbibition.residual_gas_saturation,
+            imbibition_oil=imbibition.residual_oil_saturation_gas,
+            imbibition_oil_water=imbibition.residual_oil_saturation_water,
+        )
+        return table, own
+
+    def test_the_imbibition_models_own_endpoints_give_the_unscaled_curve(self) -> None:
+        table, own = self.build(land=False)
+        sg = np.array([0.15, 0.25, 0.35])
+        sw = np.full_like(sg, 0.3)
+        history = dict(
+            max_gas_saturation=np.full_like(sg, 0.4),
+            gas_imbibition_flag=np.ones_like(sg, dtype=bool),
+            gas_reversal_saturation=np.full_like(sg, 0.4),
+        )
+        drainage = {
+            name: np.full_like(sg, own[name])
+            for name in (
+                "irreducible_water_saturation",
+                "residual_oil_saturation_water",
+                "residual_oil_saturation_gas",
+                "residual_gas_saturation",
+            )
+        }
+        imbibition = dict(
+            irreducible_water_saturation=drainage["irreducible_water_saturation"],
+            residual_oil_saturation_water=np.full_like(sg, own["imbibition_oil_water"]),
+            residual_oil_saturation_gas=np.full_like(sg, own["imbibition_oil"]),
+            residual_gas_saturation=np.full_like(sg, own["imbibition_gas"]),
+        )
+        alone = table.evaluate(sw, 1.0 - sw - sg, sg, **history)
+        scaled = table.evaluate(
+            sw, 1.0 - sw - sg, sg, **history, **drainage, imbibition_overrides=imbibition
+        )
+        assert np.asarray(scaled["gas"]) == pytest.approx(np.asarray(alone["gas"]), rel=1e-9)
+        assert np.asarray(scaled["oil"]) == pytest.approx(np.asarray(alone["oil"]), rel=1e-9)
+
+    def test_land_traps_each_cells_own_critical_gas_from_the_largest_gas(self) -> None:
+        table, own = self.build(land=True)
+        swc, sorg = own["irreducible_water_saturation"], own["residual_oil_saturation_gas"]
+        sgmax = 1.0 - swc - sorg
+        trapped = np.array([0.06, 0.14])
+        sg = np.array([0.1, 0.1])
+        sw = np.full_like(sg, swc)
+        drainage = dict(
+            irreducible_water_saturation=np.full_like(sg, swc),
+            residual_oil_saturation_water=np.full_like(sg, own["residual_oil_saturation_water"]),
+            residual_oil_saturation_gas=np.full_like(sg, sorg),
+            residual_gas_saturation=np.full_like(sg, own["residual_gas_saturation"]),
+        )
+        imbibition = dict(
+            irreducible_water_saturation=drainage["irreducible_water_saturation"],
+            residual_oil_saturation_water=np.full_like(sg, own["imbibition_oil_water"]),
+            residual_oil_saturation_gas=np.full_like(sg, sorg),
+            residual_gas_saturation=trapped,
+        )
+        history = dict(
+            max_gas_saturation=np.full_like(sg, sgmax),
+            gas_imbibition_flag=np.ones_like(sg, dtype=bool),
+            gas_reversal_saturation=np.full_like(sg, sgmax),
+        )
+        result = table.evaluate(
+            sw, 1.0 - sw - sg, sg, **history, **drainage, imbibition_overrides=imbibition
+        )
+        krg = np.asarray(result["gas"])
+        # Sg = 0.1 is above the first cell's trapped gas and below the second's
+        assert krg[0] > 1e-6
+        assert krg[1] == pytest.approx(0.0, abs=1e-12)

@@ -24,6 +24,7 @@ from bores.types import (
 
 __all__ = [
     "LandTrapping",
+    "compute_land_residual_for_cells",
     "compute_land_residual_from_reversal",
     "compute_land_residual_saturation",
     "compute_land_residual_saturation_array",
@@ -213,6 +214,58 @@ def compute_land_residual_from_reversal(
             maximum_residual_saturation=maximum_residual_saturation,
             land_trapping_coefficient=land_trapping_coefficient,
             saturation_epsilon=saturation_epsilon,
+        )
+
+
+@numba.njit(cache=True, error_model="numpy")
+def compute_land_residual_for_cells(
+    size: Integer,
+    reversal_saturation: NumberArray[OneDimension],
+    other_saturation: NumberArray[OneDimension],
+    from_remaining_oil: Boolean,
+    maximum_trapped_saturation: Number | NumberArray[OneDimension],
+    maximum_saturation: Number | NumberArray[OneDimension],
+    land_epsilon: Number,
+    out: NumberArray[OneDimension],
+) -> None:
+    """
+    Returns Land's trapped saturation of each cell with the cell's own end-points, for a curve
+    that takes the trapped saturation as a parameter instead of being stretched onto it.
+
+    Land's coefficient is worked out for each cell from the most it can trap and the largest
+    saturation it reaches, as `trap_scanning_saturation` does. A cell that can trap nothing
+    returns the most it can trap.
+
+    :param size: Number of cells.
+    :param reversal_saturation: Saturation at the drainage to imbibition reversal.
+    :param other_saturation: The saturation that, with the reversal, leaves the oil when
+        `from_remaining_oil` is set.
+    :param from_remaining_oil: Whether the non-wetting phase is the oil left at the reversal.
+    :param maximum_trapped_saturation: The most each cell traps, one value or one per cell.
+    :param maximum_saturation: The largest non-wetting saturation of each cell's drainage curve.
+    :param land_epsilon: Guard of Land's relation against division by zero.
+    :param out: Receives each cell's trapped saturation.
+    """
+    for i in range(size):
+        most_trapped = value_at(value=maximum_trapped_saturation, index=i)
+        if most_trapped <= 0.0:
+            out[i] = most_trapped
+            continue
+
+        reversal = element_at(array=reversal_saturation, index=i)
+        if from_remaining_oil:
+            initial = max(0.0, 1.0 - reversal - element_at(array=other_saturation, index=i))
+        else:
+            initial = reversal
+        out[i] = compute_land_residual_saturation_scalar(
+            initial_non_wetting_saturation=initial,
+            maximum_residual_saturation=most_trapped,
+            land_trapping_coefficient=compute_land_trapping_coefficient_scalar(
+                maximum_residual_saturation=most_trapped,
+                maximum_non_wetting_saturation=value_at(value=maximum_saturation, index=i),
+                saturation_epsilon=land_epsilon,
+            ),
+            saturation_epsilon=land_epsilon,
         )
 
 

@@ -315,6 +315,12 @@ def compute_satfunc_cache(
                 "imbibition_endpoints": endpoints.imbibition[group],
             }
 
+        imbibition_overrides = (
+            endpoints.imbibition_overrides[group] if endpoints is not None else None
+        )
+        imbibition_kwargs = (
+            {} if imbibition_overrides is None else {"imbibition_overrides": imbibition_overrides}
+        )
         relperm_table = tables.relative_permeability
         relperm, relperm_derivatives = relperm_table.evaluate_with_derivatives(
             water_saturation=sw,
@@ -322,6 +328,7 @@ def compute_satfunc_cache(
             gas_saturation=sg,
             **state_kwargs,
             **(endpoints.relperm_overrides[group] or {} if endpoints is not None else {}),
+            **imbibition_kwargs,
             **get_scaling_kwargs(
                 table=relperm_table,
                 scaling_kwargs=scaling_kwargs,
