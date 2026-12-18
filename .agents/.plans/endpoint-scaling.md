@@ -1,6 +1,8 @@
 # Saturation-function endpoint scaling (ENDSCALE)
 
 ## Status
+Phases 1–5 are done (commits `feat(satfunc)`…`feat(initialization)`). Phase 6 (hysteresis) is not: hysteresis/analytical regions are not scaled and a warning says so. Phase 7 (docs) done.
+
 - Today: `Rock.from_deck` reads `SWL/SWCR/SWU/SGL/SGCR/SGU/SOWCR/SOGCR/SWLPC/SGLPC` when `ENDSCALE`
   is on. `workspace.py` passes four of them (`irreducible_water_saturation` = SWCR, sorw, sorg,
   sgr) to `compute_satfunc_cache`. Tabular tables ignore them. Analytical models take them as

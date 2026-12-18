@@ -1,6 +1,7 @@
 """The end-points that scale a saturation function to a cell, and the table's own to scale from."""
 
 import typing
+import warnings
 
 import attrs
 import numpy as np
@@ -266,7 +267,9 @@ class EndpointScaling:
     n_cells: Integer
     """Number of cells."""
 
-    def select(self, cells: "IntArray[OneDimension] | BooleanArray[OneDimension] | slice | None") -> CellEndpoints:
+    def select(
+        self, cells: "IntArray[OneDimension] | BooleanArray[OneDimension] | slice | None"
+    ) -> CellEndpoints:
         """
         Returns the end-points of some cells.
 
@@ -317,6 +320,27 @@ def is_table_own(endpoints: CellEndpoints, table: "RelativePermeabilityTable") -
         np.all(np.abs(getattr(endpoints, name) - value) <= IDENTITY_TOLERANCE)
         for name, value in own.items()
     )
+
+
+def warn_on_unscaled_tables(tables: dict[int, "RelativePermeabilityTable"]) -> None:
+    """
+    Warns that a region's relative permeability is not scaled to its end-points, naming the
+    regions. Only tabulated curves of the drainage branch are, a parametric model takes the
+    saturations as its own parameters, and the imbibition branch of a hysteresis table is not yet.
+    """
+    from bores.blackoil.satfunc.relperm.tables import ThreePhaseRelPermTable
+
+    unscaled = sorted(
+        region for region, table in tables.items() if not isinstance(table, ThreePhaseRelPermTable)
+    )
+    if unscaled:
+        warnings.warn(
+            f"End point scaling does not rescale the relative permeability curves of saturation "
+            f"regions {unscaled}, because they are not tabulated drainage curves. A parametric "
+            "model reads its saturations as parameters, and hysteresis curves are not scaled.",
+            UserWarning,
+            stacklevel=3,
+        )
 
 
 def build_endpoint_scaling(
@@ -398,4 +422,5 @@ def build_endpoint_scaling(
         for region, table in tables.items()
     ):
         return None
+    warn_on_unscaled_tables(tables)
     return scaling

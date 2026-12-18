@@ -8,3 +8,5 @@
 - Consistency checks/warnings: `warn_on_inconsistent_phase_state`, `warn_on_unused_dissolution_data`, `check_absent_oil_field`, `compute_initial_capillary_pressures`, `compute_water_phase_pressure`.
 - Recent commits: unit conversion of deck gas values, any datum allowed, mixed regions split, table defaults interpolated, RSVD/RVVD capped, unit mismatches rejected.
 Tests: `tests/initialization/` (deck unit system, equilibrium, oil saturation input, phase pressure consistency, water–gas state).
+
+- Capillary inversion is scaled to each cell's end-points: `get_saturations_from_capillary_pressure(scaling=CellEndpoints)` keys the distinct curves on the scaling arrays too (`CAPILLARY_SCALING_FIELDS`) and evaluates the three-phase Pc table through them; `initialize_equilibrium_arrays` and `compute_initial_capillary_pressures` build the scaling with `build_endpoint_scaling`, the same call the simulator workspace makes. The gas-water initializer is not scaled.

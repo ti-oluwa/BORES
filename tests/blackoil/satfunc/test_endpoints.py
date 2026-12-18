@@ -119,3 +119,26 @@ class TestGroupedEndpoints:
     def test_the_scratch_holds_the_largest_group(self) -> None:
         grouped, _ = self.groups("KRW\n 0.5 0.5 0.9 0.9 /\n")
         assert grouped.scratch.axis_saturation.shape[0] >= 2
+
+
+class TestUnscaledTables:
+    """Scaling that cannot reach a region's curves says so instead of being skipped silently."""
+
+    def test_a_region_that_is_not_a_tabulated_three_phase_table_is_named(self) -> None:
+        from bores.blackoil.satfunc.relperm.tables import TwoPhaseRelPermTable
+
+        satfunc = make_satfunc()
+        parametric = SatFuncTables(
+            TwoPhaseRelPermTable(
+                wetting_phase="water",
+                non_wetting_phase="oil",
+                reference_saturation=[0.2, 0.5, 0.8],
+                wetting_phase_relative_permeability=[0.0, 0.3, 1.0],
+                non_wetting_phase_relative_permeability=[1.0, 0.4, 0.0],
+                reference_phase="wetting",
+            )
+        )
+        mixed = SatFunc(tables={1: satfunc.region(1), 2: parametric})
+        rock = make_rock("KRW\n 0.5 0.5 0.9 0.9 /\n")
+        with pytest.warns(UserWarning, match=r"regions \[2\]"):
+            build_endpoint_scaling(rock=rock, satfunc=mixed, saturation_region=REGIONS)
