@@ -302,7 +302,7 @@ def load_well_from_records(
         bottom_depth = grid.cell_max_xyz[bottom_cell, 2]
         direction = record.get("direction")
         saturation_region = record.get("saturation_table") or None  # 0 should map to None too
-        radius = (record.get("diameter") or 0) * 0.5
+        radius = get_connection_radius(record.get("diameter"), unit_system=unit_system)
         skin = record.get("skin", 0.0) or 0.0
         status = (
             CompletionStatus.OPEN
@@ -321,7 +321,9 @@ def load_well_from_records(
             "wellbore_radius": radius,
             "status": status,
             "saturation_region": saturation_region,
-            "connection_factor_override": record.get("connection_factor"),
+            "connection_factor_override": get_connection_factor_well_index(
+                record.get("connection_factor"), unit_system=unit_system
+            ),
             # A deck leaves these to be worked out by writing nothing, zero or a negative number
             "permeability_thickness": positive_or_none(record.get("kh")),
             "pressure_equivalent_radius": positive_or_none(
@@ -495,6 +497,49 @@ def load_well_from_records(
         allows_crossflow=bool(welspecs_record.get("enable_crossflow", True)),
         drainage_radius=positive_or_none(welspecs_record.get("drainage_radius")),
     )
+
+
+def get_connection_radius(diameter: typing.Any, *, unit_system: UnitSystem) -> float:
+    """
+    Returns the wellbore radius of a `COMPDAT` connection.
+
+    A diameter that is missing, zero or negative takes the Eclipse default of 1 ft (0.3 m
+    in METRIC), expressed in the deck's unit system.
+
+    :param diameter: `COMPDAT` item 9 as parsed, possibly `None`.
+    :param unit_system: The deck's unit system.
+    :returns: The wellbore radius.
+    """
+    value = positive_or_none(diameter)
+    if value is None:
+        value = get_conversion_factors(UnitSystem.FIELD, unit_system)["length"]
+    return 0.5 * value
+
+
+def get_connection_factor_well_index(
+    connection_factor: typing.Any, *, unit_system: UnitSystem
+) -> float | None:
+    """
+    Converts a `COMPDAT` connection factor into the well index the library works in.
+
+    A deck connection factor already carries the radial-flow constant and the reservoir volume
+    unit, `cP * rb/day/psi` in FIELD (`cP * rm3/day/bar` in METRIC), so that the rate is
+    `CF * mobility * drawdown`. A well index in `mD*ft` is multiplied by `c.RADIAL_FLOW_CONSTANT`
+    to give the rate in cubic feet, so the factor is divided by that constant, after taking barrels to
+    cubic feet in FIELD. A missing, zero or negative factor means "work it out".
+
+    :param connection_factor: `COMPDAT` item 8 as parsed, possibly `None`.
+    :param unit_system: The deck's unit system.
+    :returns: The well index, or `None` to work it out from the grid.
+    """
+    value = positive_or_none(connection_factor)
+    if value is None:
+        return None
+    radial_flow_constant = typing.cast(
+        "float", getattr(c, f"RADIAL_FLOW_CONSTANT_{unit_system.name}")
+    )
+    volume_factor = c.STB_TO_CUBIC_FEET if unit_system == UnitSystem.FIELD else 1.0
+    return value * volume_factor / radial_flow_constant
 
 
 def positive_or_none(value: typing.Any) -> float | None:

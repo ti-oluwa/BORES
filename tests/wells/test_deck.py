@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from bores.constants import c
 from bores.deck import DeckFile
 from bores.deck import keywords as k
 from bores.errors import ValidationError
@@ -28,6 +29,8 @@ from bores.wells.deck import (
     FIELD_SUMMARY_VECTORS,
     WELL_SUMMARY_VECTORS,
     apply_weltarg,
+    get_connection_factor_well_index,
+    get_connection_radius,
     is_status_only_producer_record,
     load_controls_from_records,
     load_group_control_from_record,
@@ -1293,3 +1296,44 @@ class TestLoadSummaryQuantities:
         for table in (FIELD_SUMMARY_VECTORS, WELL_SUMMARY_VECTORS):
             for mnemonic, vector in table.items():
                 assert vector.mnemonic == mnemonic
+
+
+class TestCompdatConnectionDefaults:
+    """`COMPDAT` items left at their defaults mean what Eclipse says they mean."""
+
+    COMPDAT = "WELSPECS\n 'P' 'G' 1 1 1* OIL /\n/\nCOMPDAT\n{rows}/\n"
+
+    def load(self, rows: str) -> Well:
+        deck = DeckFile(DECK + self.COMPDAT.format(rows=rows))
+        return load_wells(deck, Grid.from_deck(deck))["P"]
+
+    def test_a_missing_diameter_is_one_foot(self) -> None:
+        well = self.load(" 'P' 1 1 1 1 OPEN /\n")
+        assert well.perforations[0].wellbore_radius == pytest.approx(0.5)
+
+    def test_a_missing_diameter_is_one_foot_in_the_decks_own_units(self) -> None:
+        metres = get_conversion_factors(UnitSystem.FIELD, UnitSystem.METRIC)["length"]
+        assert get_connection_radius(None, unit_system=UnitSystem.METRIC) == pytest.approx(
+            0.5 * metres
+        )
+
+    def test_the_diameter_is_halved_into_a_radius(self) -> None:
+        assert self.load(" 'P' 1 1 1 1 OPEN 1* 1* 0.5 /\n").perforations[0].wellbore_radius == 0.25
+
+    @pytest.mark.parametrize("item", ["1*", "-1", "0"])
+    def test_a_missing_zero_or_negative_connection_factor_is_worked_out(self, item: str) -> None:
+        well = self.load(f" 'P' 1 1 1 1 OPEN 1* {item} /\n")
+        assert well.perforations[0].connection_factor_override is None
+
+    def test_a_field_connection_factor_gives_that_rate_in_barrels_per_day(self) -> None:
+        """`CF` is `cP*rb/day/psi`, so the rate per cP and psi is `CF` barrels a day."""
+        well = self.load(" 'P' 1 1 1 1 OPEN 1* 10 /\n")
+        index = well.perforations[0].connection_factor_override
+        assert index is not None
+        rate_in_cubic_feet = float(c.RADIAL_FLOW_CONSTANT_FIELD) * index
+        assert rate_in_cubic_feet / c.STB_TO_CUBIC_FEET == pytest.approx(10.0)
+
+    def test_a_metric_connection_factor_gives_that_rate_in_cubic_metres_per_day(self) -> None:
+        index = get_connection_factor_well_index(10.0, unit_system=UnitSystem.METRIC)
+        assert index is not None
+        assert float(c.RADIAL_FLOW_CONSTANT_METRIC) * index == pytest.approx(10.0)
