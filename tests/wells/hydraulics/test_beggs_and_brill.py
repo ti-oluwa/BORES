@@ -63,7 +63,9 @@ def solved_bhps(band: Number, targets: FloatArray[OneDimension]) -> FloatArray[T
         ),
         surface_sample=wells.SURFACE,
     )
-    well.system.perforations.well_indices[:] *= 0.2
+    # The switch between flow patterns has to fall inside the targets, which takes a well index of
+    # about 114 mD*ft per connection.
+    well.system.perforations.well_indices[:] *= 0.2 / 3.0
     well.system.controls.control_modes[0] = ProducerControlModeTag.THP
     pressures = np.array([4500.0, 4505.0, 4510.0])
     results = []

@@ -9,14 +9,17 @@ import pytest
 from bores.constants import Constants, ConstantsContext, c
 from bores.deck import DeckFile
 from bores.grids.base import Grid
+from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.grids.io.grdecl import load_grdecl
 from bores.simulation.deck import load_run_spec
 from bores.simulation.options import PhysicsOptions
 from bores.simulation.spec import RunSpec
 from bores.types import FloatArray, IntArray, Number, OneDimension, Orientation, UnitSystem
 from bores.wells.base import Perforation
+from bores.wells.factories import make_producer
 from bores.wells.indices import perforations
 from bores.wells.indices.wells import (
+    build_well_index,
     compute_2D_effective_drainage_radius,
     compute_3D_effective_drainage_radius,
     compute_equivalent_radius_well_index,
@@ -549,3 +552,32 @@ class TestPeacemanRadiusOrientation:
             permeability=(self.PERMEABILITY[first], self.PERMEABILITY[second]),
         )
         assert radius == pytest.approx(expected)
+
+
+class TestPerforationLengthInCell:
+    """A connection's well index is proportional to the length of perforation inside its cell."""
+
+    def well_index_per_cell(self, depths: tuple[float, float]) -> FloatArray[OneDimension]:
+        grid = make_cartesian_grid(nx=1, ny=1, nz=3, dx=50.0, dy=50.0, dz=50.0)
+        well, _ = make_producer(
+            "W",
+            surface_location=(25.0, 25.0),
+            perforation_depths=depths,
+            reference_depth=75.0,
+            target_bhp=1000.0,
+        )
+        index = build_well_index(
+            grid,
+            well,
+            permeabilities={axis: np.full(3, 100.0) for axis in Orientation},
+        )
+        return np.array([perforation.well_index for perforation in index.perforations])
+
+    def test_a_perforation_across_three_cells_equals_one_perforation_per_cell(self) -> None:
+        across = self.well_index_per_cell((0.0, 150.0))
+        assert across == pytest.approx(self.well_index_per_cell((0.0, 50.0))[0])
+        assert across[0] == pytest.approx(across[1])
+
+    def test_the_index_scales_with_the_length_perforated_in_a_cell(self) -> None:
+        full = self.well_index_per_cell((0.0, 50.0))[0]
+        assert self.well_index_per_cell((10.0, 35.0))[0] == pytest.approx(0.5 * full)

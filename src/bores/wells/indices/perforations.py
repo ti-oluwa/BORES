@@ -50,7 +50,10 @@ class PerforationIndex:
     partial_penetration_fraction: Number
     """
     Fraction of the cell's completion-direction length that `perforation`
-    actually overlaps, in `(0, 1]`.
+    actually overlaps, in `(0, 1]`. A perforation walked along a measured-depth
+    trajectory has no single cell length along its path, so there it is the fraction
+    of the perforation's own length that lies in this cell, which is how
+    `resolve_connection_terms` reads it.
     """
 
     representative_depth: Number
@@ -448,7 +451,7 @@ def resolve_perforations_indices(
                     PerforationIndex(
                         perforation=perforation,
                         cell_index=cell_index,
-                        partial_penetration_fraction=length / perforation.length,
+                        partial_penetration_fraction=length / (bottom_depth - top_depth),
                         representative_depth=0.5 * (overlap_top + overlap_bottom),
                         representative_measured_depth=0.5 * (overlap_top + overlap_bottom),
                         inclination_from_vertical=inclination,
