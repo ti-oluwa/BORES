@@ -637,8 +637,8 @@ def apply_well_segments(
         a well not named there is returned unchanged.
     :raises NotSupportedError: If a `COMPSEGS` record targets a branch
         other than `1`.
-    :raises ValidationError: If a `COMPSEGS` record has no explicit
-        `start_length`/`end_length`, names a connection with no matching
+    :raises ValidationError: If a `WELSEGS` segment's outlet is never defined, or a
+        `COMPSEGS` record has no explicit `start_length`/`end_length`, names a connection with no matching
         `COMPDAT` perforation, or leaves some of a well's perforations
         without a measured depth.
     """
@@ -671,36 +671,53 @@ def apply_well_segments(
                 "`COMPSEGS` connections can be matched back to perforations by position."
             )
 
-        # Segment tree built as a mapping of segment number -> (cumulative measured depth,
-        # cumulative true vertical depth), walked from the first segment
-        # node (already at (tubing_length_to_first_segment, reference_depth))
-        # via each detail record's own outlet_segment. Records are expected
-        # in an order where a segment's outlet is already resolved by the
-        # time that segment's own record is reached, the same assumption
-        # a deck itself makes.
+        # Segment tree built as a mapping of segment number -> (measured depth, true vertical
+        # depth) of its node. The first segment's node is at `tubing_length_to_first_segment`
+        # and `reference_depth`. A record gives a range of segments, which chain from the one
+        # before them: the first's outlet is the record's outlet, and each later segment's outlet
+        # is the segment before it. In `INC` mode each adds the record's length and depth change.
+        # In `ABS` mode the record's length and depth are those of the last segment in the
+        # range, measured from the wellhead and from the surface, and the earlier ones lie
+        # evenly between the outlet and it. A record whose outlet is defined further down the
+        # deck waits for it.
         tubing_length_to_first_segment = header["tubing_length_to_first_segment"]
         reference_depth = header["reference_depth"]
         mode = header.get("length_depth_mode") or "INC"
         node_md = {1: tubing_length_to_first_segment}
         node_tvd = {1: reference_depth}
-        for detail in header["details"]:
-            if detail["branch"] != 1:
-                continue  # a lateral's own segments; only the main bore matters here
+        pending = [detail for detail in header["details"] if detail["branch"] == 1]
+        while pending:
+            waiting = []
+            for detail in pending:
+                outlet = detail["outlet_segment"]
+                if outlet not in node_md:
+                    waiting.append(detail)
+                    continue
 
-            outlet = detail["outlet_segment"]
-            if outlet not in node_md:
-                continue  # outlet not yet resolved; skip rather than guess
+                count = detail["last_segment"] - detail["first_segment"] + 1
+                for step, segment in enumerate(
+                    range(detail["first_segment"], detail["last_segment"] + 1), start=1
+                ):
+                    if mode == "ABS":
+                        fraction = step / count
+                        node_md[segment] = node_md[outlet] + fraction * (
+                            detail["length"] - node_md[outlet]
+                        )
+                        node_tvd[segment] = node_tvd[outlet] + fraction * (
+                            detail["depth_change"] - node_tvd[outlet]
+                        )
+                    else:
+                        node_md[segment] = node_md[outlet] + step * detail["length"]
+                        node_tvd[segment] = node_tvd[outlet] + step * detail["depth_change"]
 
-            if mode == "ABS":
-                md = tubing_length_to_first_segment + detail["length"]
-                tvd = reference_depth + detail["depth_change"]
-            else:
-                md = node_md[outlet] + detail["length"]
-                tvd = node_tvd[outlet] + detail["depth_change"]
-
-            for segment in range(detail["first_segment"], detail["last_segment"] + 1):
-                node_md[segment] = md
-                node_tvd[segment] = tvd
+            if len(waiting) == len(pending):
+                raise ValidationError(
+                    f"`WELSEGS` on well {well_name!r} has segment(s) "
+                    f"{[detail['first_segment'] for detail in waiting]} whose outlet "
+                    f"segment(s) {sorted({detail['outlet_segment'] for detail in waiting})} "
+                    "are never defined on the main bore."
+                )
+            pending = waiting
 
         if len(node_md) <= 1:
             continue  # no main-bore segment resolved; nothing to attach
@@ -749,8 +766,8 @@ def apply_well_segments(
                         f"({i}, {j}, {k}), but no `COMPDAT` connection there was found."
                     )
 
-                top_md = tubing_length_to_first_segment + start_length
-                bottom_md = tubing_length_to_first_segment + end_length
+                top_md = start_length
+                bottom_md = end_length
                 new_perforations[match_index] = attrs.evolve(
                     new_perforations[match_index],
                     top_md=min(top_md, bottom_md),

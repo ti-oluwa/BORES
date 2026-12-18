@@ -30,6 +30,7 @@ from bores.wells.controls import (
 from bores.wells.deck import (
     FIELD_SUMMARY_VECTORS,
     WELL_SUMMARY_VECTORS,
+    apply_well_segments,
     apply_weltarg,
     get_connection_factor_well_index,
     get_connection_radius,
@@ -1383,3 +1384,83 @@ class TestWconprodRateLimits:
             RateQuantity.OIL,
             RateQuantity.LIQUID,
         }
+
+
+class TestWellSegments:
+    """`WELSEGS` and `COMPSEGS` give a well's connections their measured depths."""
+
+    WELLS = (
+        "WELSPECS\n 'P' 'G' 1 1 1* OIL /\n/\n"
+        "COMPDAT\n 'P' 1 1 1 1 OPEN /\n 'P' 1 1 2 2 OPEN /\n/\n"
+    )
+    COMPSEGS = "COMPSEGS\n 'P' /\n 1 1 1 1 {first} /\n 1 1 2 1 {second} /\n/\n"
+
+    def apply(self, *, welsegs: str, first: str, second: str) -> Well:
+        text = DECK + self.WELLS + welsegs + self.COMPSEGS.format(first=first, second=second)
+        deck = DeckFile(text)
+        wells = load_wells_from_records(
+            Grid.from_deck(deck), deck.get(k.WELSPECS), deck.get(k.COMPDAT)
+        )
+        return apply_well_segments(
+            wells,
+            welsegs_records=deck.get(k.WELSEGS),
+            compsegs_records=deck.get(k.COMPSEGS),
+            compdat_records=deck.get(k.COMPDAT),
+        )["P"]
+
+    @staticmethod
+    def stations(well: Well) -> list[tuple[Number, Number]]:
+        assert well.trajectory is not None
+        return [(station.measured_depth, station.z) for station in well.trajectory.stations]
+
+    def test_a_range_of_segments_steps_down_the_bore_by_its_length_and_depth_change(self) -> None:
+        well = self.apply(
+            welsegs="WELSEGS\n 'P' 8000 100 1* INC /\n 2 4 1 1 50 40 0.5 /\n/\n",
+            first="110 150",
+            second="150 240",
+        )
+        assert self.stations(well) == [
+            (100.0, 8000.0),
+            (150.0, 8040.0),
+            (200.0, 8080.0),
+            (250.0, 8120.0),
+        ]
+
+    def test_absolute_lengths_and_depths_are_measured_from_the_wellhead_and_the_surface(
+        self,
+    ) -> None:
+        well = self.apply(
+            welsegs="WELSEGS\n 'P' 8000 100 1* ABS /\n 2 3 1 1 300 8100 0.5 /\n/\n",
+            first="110 200",
+            second="200 290",
+        )
+        assert self.stations(well) == [(100.0, 8000.0), (200.0, 8050.0), (300.0, 8100.0)]
+
+    def test_connection_distances_are_measured_from_the_wellhead(self) -> None:
+        well = self.apply(
+            welsegs="WELSEGS\n 'P' 8000 100 1* INC /\n 2 2 1 1 100 100 0.5 /\n/\n",
+            first="110 150",
+            second="150 190",
+        )
+        assert [(p.top_md, p.bottom_md) for p in well.perforations] == [
+            (110.0, 150.0),
+            (150.0, 190.0),
+        ]
+
+    def test_a_segment_whose_outlet_comes_later_in_the_deck_is_still_placed(self) -> None:
+        well = self.apply(
+            welsegs=(
+                "WELSEGS\n 'P' 8000 0 1* INC /\n 3 3 1 2 50 20 0.5 /\n 2 2 1 1 50 20 0.5 /\n/\n"
+            ),
+            first="10 50",
+            second="50 90",
+        )
+        assert self.stations(well) == [(0.0, 8000.0), (50.0, 8020.0), (100.0, 8040.0)]
+
+    def test_a_segment_whose_outlet_is_never_defined_is_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="never defined"):
+            self.apply(
+                welsegs="WELSEGS\n 'P' 8000 0 1* INC /\n 3 3 1 2 50 20 0.5 /\n/\n",
+                first="10 50",
+                second="50 90",
+            )
