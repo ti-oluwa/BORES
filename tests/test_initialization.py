@@ -1995,3 +1995,36 @@ class TestSwatinitNotHonoured:
         assert result.honoured.all()
         np.testing.assert_array_equal(result.water_saturation, 0.5)
         assert np.all(result.maximum_water_capillary_pressure > 0.0)
+
+
+class TestSwatinitBelowConnate:
+    """A cell whose `SWATINIT` is under its connate water starts its curve at `SWATINIT`."""
+
+    def test_a_rock_without_swlpc_gets_a_complete_one(
+        self, capillary_case: SimulationCase
+    ) -> None:
+        from bores.initialization import (
+            apply_initial_water_saturation_to_rock,
+            scale_capillary_pressure_to_initial_water,
+        )
+
+        reservoir = capillary_case.model.reservoir
+        rock = reservoir.rock
+        assert rock.capillary_connate_water_saturation is None
+        n_cells = reservoir.n_cells
+        below = np.full(n_cells, np.nan)
+        below[::2] = rock.connate_water_saturation[::2] * 0.5
+        result = scale_capillary_pressure_to_initial_water(
+            initial_water_saturation=below,
+            capillary_target=np.full(n_cells, 3.0),
+            water_saturation=np.full(n_cells, 0.3),
+            gas_saturation=np.zeros(n_cells),
+            rock=rock,
+            satfunc=capillary_case.model.fluid.satfunc,
+            saturation_region=np.ones(n_cells, dtype=np.int32),
+            dtype=np.float64,
+        )
+        scaled = apply_initial_water_saturation_to_rock(rock=rock, result=result)
+        start = scaled.capillary_connate_water_saturation
+        np.testing.assert_allclose(start[::2], below[::2])
+        np.testing.assert_allclose(start[1::2], rock.connate_water_saturation[1::2])

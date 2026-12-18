@@ -401,3 +401,35 @@ class TestRecordNotesAndRegionTables:
             "SGOF\n 0 0 1 0\n 0.5 0.4 0.1 0\n 0.9 1 0 0 /\n 0 0 1 0\n 0.4 0.3 0.1 0\n 0.9 1 0 0 /\n"
         )
         assert len(SatFunc.from_deck(deck)) == 2
+
+
+class TestJfuncParses:
+    def test_every_item_is_read(self) -> None:
+        from bores.deck import DeckFile
+
+        record = DeckFile("METRIC\nSPECGRID\n 2 1 1 1 F /\nJFUNC\n GAS 30 20 0.4 0.6 Z /\n").get(
+            "JFUNC"
+        )
+        assert record == dict(
+            curves="GAS",
+            oil_water_surface_tension=30.0,
+            gas_oil_surface_tension=20.0,
+            alpha=0.4,
+            beta=0.6,
+            direction="Z",
+        )
+
+    def test_the_items_left_out_take_their_defaults(self) -> None:
+        from bores.deck import DeckFile
+
+        record = DeckFile("METRIC\nSPECGRID\n 2 1 1 1 F /\nJFUNC\n WATER 30 /\n").get("JFUNC")
+        assert record["curves"] == "WATER"
+        assert record["gas_oil_surface_tension"] is None
+        assert (record["alpha"], record["beta"], record["direction"]) == (0.5, 0.5, "XY")
+
+    def test_a_bare_keyword_means_both_curves_with_the_defaults(self) -> None:
+        from bores.deck import DeckFile
+
+        record = DeckFile("METRIC\nSPECGRID\n 2 1 1 1 F /\nJFUNC\n /\n").get("JFUNC")
+        assert record["curves"] == "BOTH"
+        assert record["oil_water_surface_tension"] is None

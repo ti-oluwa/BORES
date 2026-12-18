@@ -10,6 +10,7 @@ import numpy.typing as npt
 from bores.types import (
     Boolean,
     BooleanArray,
+    FluidPhase,
     IntArray,
     IntCellArray,
     Integer,
@@ -32,7 +33,10 @@ __all__ = [
     "ScalingScratch",
     "TableCurve",
     "build_endpoint_scaling",
+    "get_gas_oil_table_maximum",
+    "get_j_function_heights",
     "get_table_endpoints",
+    "get_water_table_maximum",
     "is_scalable",
     "make_scaling_scratch",
     "pick",
@@ -691,6 +695,109 @@ def resolve_imbibition_endpoints(
     )  # type: ignore[arg-type]
 
 
+def get_water_table_maximum(
+    capillary_pressure: "CapillaryPressureTable | None",
+) -> tuple[Number, str] | None:
+    """
+    Returns the largest absolute pressure of the water curve of a tabulated capillary pressure
+    table, which a cell's `PCW` is a multiple of, and the key its pressure is returned under
+    (`oil_water`, or `gas_water` for a table with no oil). `None` for a table without one.
+    """
+    from bores.blackoil.satfunc.capillary_pressure.tables import (
+        ThreePhaseCapillaryPressureTable,
+        TwoPhaseCapillaryPressureTable,
+    )
+
+    if isinstance(capillary_pressure, ThreePhaseCapillaryPressureTable):
+        table, key = capillary_pressure.oil_water_table, "oil_water"
+    elif isinstance(capillary_pressure, TwoPhaseCapillaryPressureTable):
+        phases = {capillary_pressure.wetting_phase, capillary_pressure.non_wetting_phase}
+        if phases == {FluidPhase.WATER, FluidPhase.OIL}:
+            table, key = capillary_pressure, "oil_water"
+        elif phases == {FluidPhase.WATER, FluidPhase.GAS}:
+            table, key = capillary_pressure, "gas_water"
+        else:
+            return None
+    else:
+        return None
+    return np.max(np.abs(table.capillary_pressure)), key
+
+
+def get_gas_oil_table_maximum(
+    capillary_pressure: "CapillaryPressureTable | None",
+) -> tuple[Number, str] | None:
+    """
+    Returns the largest absolute pressure of the gas-oil curve of a tabulated capillary pressure
+    table, which a cell's `PCG` is a multiple of, and the key its pressure is returned under.
+    `None` for a table without one.
+    """
+    from bores.blackoil.satfunc.capillary_pressure.tables import (
+        ThreePhaseCapillaryPressureTable,
+        TwoPhaseCapillaryPressureTable,
+    )
+
+    if isinstance(capillary_pressure, ThreePhaseCapillaryPressureTable):
+        table = capillary_pressure.gas_oil_table
+    elif isinstance(capillary_pressure, TwoPhaseCapillaryPressureTable) and {
+        capillary_pressure.wetting_phase,
+        capillary_pressure.non_wetting_phase,
+    } == {FluidPhase.OIL, FluidPhase.GAS}:
+        table = capillary_pressure
+    else:
+        return None
+    return np.max(np.abs(table.capillary_pressure)), "gas_oil"
+
+
+def get_j_function_heights(
+    *, rock: "Rock", satfunc: "SatFunc", saturation_region: IntCellArray
+) -> dict[str, NumberArray[OneDimension]]:
+    """
+    Returns the `PCW` and `PCG` that the rock's `JFUNC` gives each cell: its tables' largest `J`
+    times the cell's `sigma * U * phi**beta / K**alpha`. `NaN` where a cell's region has no
+    tabulated curve to scale.
+
+    :param rock: The rock, whose `j_function`, porosity and permeability are read.
+    :param satfunc: The saturation functions, by region.
+    :param saturation_region: `SATNUM` of every cell.
+    :returns: The heights by `CellEndpoints` field name, only for the curves `JFUNC` names.
+    """
+    j_function = rock.j_function
+    assert j_function is not None
+    permeability = rock.absolute_permeability
+    regions = np.unique(saturation_region)
+    heights: dict[str, NumberArray[OneDimension]] = {}
+    for field, applies, tension, find in (
+        (
+            "maximum_oil_water_capillary_pressure",
+            j_function.scales_water,
+            j_function.oil_water_surface_tension,
+            get_water_table_maximum,
+        ),
+        (
+            "maximum_gas_oil_capillary_pressure",
+            j_function.scales_gas,
+            j_function.gas_oil_surface_tension,
+            get_gas_oil_table_maximum,
+        ),
+    ):
+        if not applies:
+            continue
+        maxima: dict[int, Number] = {}
+        for region in regions.tolist():
+            found = find(satfunc.region(region).capillary_pressure)
+            maxima[region] = np.nan if found is None else found[0]
+        factor = j_function.get_height_factor(
+            surface_tension=tension,  # type: ignore[arg-type]
+            porosity=rock.porosity,
+            permeability_x=permeability.x,
+            permeability_y=permeability.y,
+            permeability_z=permeability.z,
+            unit_system=rock.unit_system,
+        )
+        heights[field] = gather_by_region(regions=saturation_region, values=maxima) * factor
+    return heights
+
+
 def build_endpoint_scaling(
     *,
     rock: "Rock",
@@ -770,6 +877,22 @@ def build_endpoint_scaling(
         resolved[name] = (  # type: ignore[assignment]
             np.full(1, np.nan) if array is None else np.ascontiguousarray(array, dtype=np.float64)
         )
+
+    if rock.j_function is not None:
+        replaced = 0
+        for name, height in get_j_function_heights(
+            rock=rock, satfunc=satfunc, saturation_region=saturation_region
+        ).items():
+            given_height = resolved[name]
+            replaced += np.count_nonzero(np.isfinite(given_height) & np.isfinite(height))
+            resolved[name] = np.where(np.isnan(given_height), height, given_height)  # type: ignore[assignment]
+        if replaced:
+            warnings.warn(
+                f"`PCW` or `PCG` is given in {replaced} cell(s) that `JFUNC` also sets the height "
+                "of, so the given value is used there.",
+                category=UserWarning,
+                stacklevel=2,
+            )
 
     endpoints = CellEndpoints(
         **{name: collapse(array) for name, array in resolved.items()},

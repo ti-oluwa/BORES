@@ -31,6 +31,7 @@ from bores.blackoil.satfunc.endpoints import (
     build_endpoint_scaling,
     get_capillary_overrides,
     get_table_endpoints,
+    get_water_table_maximum,
     make_scaling_scratch,
 )
 from bores.blackoil.satfunc.regions import SatFunc
@@ -2769,35 +2770,18 @@ def apply_initial_water_saturation_to_rock(*, rock: Rock, result: InitialWaterSc
         rock,
         endpoint_values=values,
         capillary_connate_water_saturation=(
-            merged(rock.capillary_connate_water_saturation, result.connate_water_saturation)
+            merged(
+                # A curve starts at the cell's own connate water unless `SWLPC` says otherwise
+                rock.connate_water_saturation
+                if rock.capillary_connate_water_saturation is None
+                else rock.capillary_connate_water_saturation,
+                result.connate_water_saturation,
+            )
             if np.isfinite(result.connate_water_saturation).any()
             else rock.capillary_connate_water_saturation
         ),
         endpoint_scaling=True,
     )
-
-
-def get_water_table_maximum(
-    capillary_pressure: CapillaryPressureTable | None,
-) -> tuple[Number, str] | None:
-    """
-    Returns the largest absolute pressure of the water curve of a tabulated capillary pressure
-    table, which a cell's `PCW` is a multiple of, and the key its pressure is returned under
-    (`oil_water`, or `gas_water` for a table with no oil). `None` for a table without one.
-    """
-    if isinstance(capillary_pressure, ThreePhaseCapillaryPressureTable):
-        table, key = capillary_pressure.oil_water_table, "oil_water"
-    elif isinstance(capillary_pressure, TwoPhaseCapillaryPressureTable):
-        phases = {capillary_pressure.wetting_phase, capillary_pressure.non_wetting_phase}
-        if phases == {FluidPhase.WATER, FluidPhase.OIL}:
-            table, key = capillary_pressure, "oil_water"
-        elif phases == {FluidPhase.WATER, FluidPhase.GAS}:
-            table, key = capillary_pressure, "gas_water"
-        else:
-            return None
-    else:
-        return None
-    return np.max(np.abs(table.capillary_pressure)), key
 
 
 def scale_capillary_pressure_to_initial_water(
@@ -2916,7 +2900,7 @@ def scale_capillary_pressure_to_initial_water(
     for count, reason in (
         (
             unreachable,
-            "equilibrium asks them for no positive capillary pressure (at or below the free water level)",
+            "equilibrium asks them for no positive capillary pressure (they are at or below the free water level, or no water contact reaches them)",
         ),
         (without_table, "their region has no tabulated oil-water capillary pressure curve"),
         (flat_curve, "their capillary pressure curve is zero at that saturation"),

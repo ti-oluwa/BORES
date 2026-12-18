@@ -271,3 +271,145 @@ class TestParametricMaxima:
             )
             assert cache.gas_relative_permeability[i] == pytest.approx(expected["gas"], rel=1e-6)
             assert cache.oil_relative_permeability[i] == pytest.approx(expected["oil"], rel=1e-6)
+
+
+def make_capillary_satfunc() -> SatFunc:
+    from bores.blackoil.satfunc.capillary_pressure.tables import ThreePhaseCapillaryPressureTable
+    from tests.blackoil.satfunc.capillary_pressure.test_scaled import (
+        make_gas_oil as make_gas_oil_pressure,
+    )
+    from tests.blackoil.satfunc.capillary_pressure.test_scaled import (
+        make_oil_water as make_oil_water_pressure,
+    )
+
+    relperm = ThreePhaseRelPermTable(
+        oil_water_table=make_oil_water("water"),
+        gas_oil_table=make_gas_oil("oil"),
+        mixing_rule="min_rule",
+    )
+    pressure = ThreePhaseCapillaryPressureTable(
+        oil_water_table=make_oil_water_pressure("water"),
+        gas_oil_table=make_gas_oil_pressure("gas"),
+    )
+    return SatFunc(
+        tables={
+            1: SatFuncTables(relperm, capillary_pressure=pressure),
+            2: SatFuncTables(relperm, capillary_pressure=pressure),
+        }
+    )
+
+
+def j_function_heights(deck: str, *, unit: str = "METRIC") -> tuple[np.ndarray, np.ndarray]:
+    """`PCW` and `PCG` of the four cells that the deck's `JFUNC` gives, and the tables' largest J."""
+    rock = Rock.from_deck(
+        DeckFile(HEADER.replace("METRIC", unit) + deck),
+        grid=Grid(),  # type: ignore[arg-type]
+        satfunc=make_capillary_satfunc(),
+        saturation_region=REGIONS,
+    )
+    scaling = build_endpoint_scaling(
+        rock=rock, satfunc=make_capillary_satfunc(), saturation_region=REGIONS
+    )
+    assert scaling is not None
+    drainage = scaling.drainage
+    shape = (4,)
+    return (
+        np.broadcast_to(drainage.maximum_oil_water_capillary_pressure, shape),
+        np.broadcast_to(drainage.maximum_gas_oil_capillary_pressure, shape),
+    )
+
+
+def table_maxima() -> tuple[float, float]:
+    from tests.blackoil.satfunc.capillary_pressure.test_scaled import (
+        make_gas_oil as make_gas_oil_pressure,
+    )
+    from tests.blackoil.satfunc.capillary_pressure.test_scaled import (
+        make_oil_water as make_oil_water_pressure,
+    )
+
+    return (
+        float(np.max(np.abs(make_oil_water_pressure("water").capillary_pressure))),
+        float(np.max(np.abs(make_gas_oil_pressure("gas").capillary_pressure))),
+    )
+
+
+class TestJFunctionHeights:
+    """`JFUNC` turns each cell's porosity and permeability into the height of its curves."""
+
+    def test_the_height_follows_the_hand_value_in_metric(self) -> None:
+        water_maximum, _ = table_maxima()
+        pcw, _ = j_function_heights("JFUNC\n WATER 30 /\n")
+        expected = water_maximum * 30.0 * 0.318316 * np.sqrt(0.2 / 100.0)
+        np.testing.assert_allclose(pcw, expected, rtol=1e-5)
+
+    def test_the_height_follows_the_hand_value_in_field(self) -> None:
+        water_maximum, _ = table_maxima()
+        pcw, _ = j_function_heights("JFUNC\n WATER 30 /\n", unit="FIELD")
+        expected = water_maximum * 30.0 * 4.61678 * np.sqrt(0.2 / 100.0)
+        np.testing.assert_allclose(pcw, expected, rtol=1e-5)
+
+    @pytest.mark.parametrize(
+        ("direction", "permeability"),
+        [("X", 100.0), ("Y", 400.0), ("Z", 25.0), ("XY", 250.0), ("", 250.0)],
+    )
+    def test_the_direction_picks_the_permeability(
+        self, direction: str, permeability: float
+    ) -> None:
+        water_maximum, _ = table_maxima()
+        pcw, _ = j_function_heights(
+            f"PERMY\n 400 400 400 400 /\nPERMZ\n 25 25 25 25 /\n"
+            f"JFUNC\n WATER 30 1* 0.5 0.5 {direction or 'XY'} /\n"
+        )
+        expected = water_maximum * 30.0 * 0.318316 * np.sqrt(0.2 / permeability)
+        np.testing.assert_allclose(pcw, expected, rtol=1e-5)
+
+    def test_the_exponents_are_the_decks(self) -> None:
+        water_maximum, _ = table_maxima()
+        pcw, _ = j_function_heights("JFUNC\n WATER 30 1* 0.3 0.7 /\n")
+        expected = water_maximum * 30.0 * 0.318316 * 0.2**0.7 / 100.0**0.3
+        np.testing.assert_allclose(pcw, expected, rtol=1e-5)
+
+    def test_both_curves_use_their_own_surface_tension(self) -> None:
+        water_maximum, gas_maximum = table_maxima()
+        pcw, pcg = j_function_heights("JFUNC\n BOTH 30 20 /\n")
+        factor = 0.318316 * np.sqrt(0.2 / 100.0)
+        np.testing.assert_allclose(pcw, water_maximum * 30.0 * factor, rtol=1e-5)
+        np.testing.assert_allclose(pcg, gas_maximum * 20.0 * factor, rtol=1e-5)
+
+    def test_water_curves_leave_the_gas_curve_to_its_table(self) -> None:
+        _, pcg = j_function_heights("JFUNC\n WATER 30 /\n")
+        assert np.isnan(pcg).all()
+
+    def test_gas_curves_leave_the_water_curve_to_its_table(self) -> None:
+        pcw, _ = j_function_heights("JFUNC\n GAS 1* 20 /\n")
+        assert np.isnan(pcw).all()
+
+    def test_a_cell_without_permeability_holds_no_pressure(self) -> None:
+        pcw, _ = j_function_heights("EQUALS\n PERMX 0 1 1 1 1 1 1 /\n/\nJFUNC\n WATER 30 /\n")
+        assert pcw[0] == 0.0
+        assert np.all(pcw[1:] > 0.0)
+
+    def test_a_given_pcw_wins_and_is_warned_about(self) -> None:
+        with pytest.warns(UserWarning, match="`PCW` or `PCG` is given in 2 cell"):
+            pcw, _ = j_function_heights("EQUALS\n PCW 7 1 2 1 1 1 1 /\n/\nJFUNC\n WATER 30 /\n")
+        np.testing.assert_allclose(pcw[:2], 7.0)
+        assert np.all(pcw[2:] != 7.0)
+
+    def test_a_missing_surface_tension_is_rejected(self) -> None:
+        from bores.errors import ValidationError
+
+        with pytest.raises(ValidationError, match="surface tension"):
+            j_function_heights("JFUNC\n WATER /\n")
+
+
+class TestJFunctionUnitsAgree:
+    def test_the_same_rock_gives_the_same_pressure_in_both_unit_systems(self) -> None:
+        from bores.types import UnitSystem
+        from bores.units import get_conversion_factors
+
+        deck = "PERMY\n 300 300 300 300 /\nJFUNC\n BOTH 30 20 /\n"
+        metric = j_function_heights(deck, unit="METRIC")
+        field = j_function_heights(deck, unit="FIELD")
+        to_metric = get_conversion_factors(UnitSystem.FIELD, UnitSystem.METRIC)["pressure"]
+        for in_metric, in_field in zip(metric, field, strict=True):
+            np.testing.assert_allclose(in_metric, in_field * to_metric, rtol=1e-6)

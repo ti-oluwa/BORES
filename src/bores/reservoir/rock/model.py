@@ -23,6 +23,7 @@ from bores.reservoir.rock.compressibility import (
     RockCompressibility,
     RockCompressibilityTables,
 )
+from bores.reservoir.rock.jfunction import JFunctionScaling
 from bores.types import (
     Boolean,
     CellArray,
@@ -323,6 +324,13 @@ class Rock:
     curves (fraction, `SGLPC`). `None` when the deck gave none.
     """
 
+    j_function: JFunctionScaling | None = None
+    """
+    The deck's `JFUNC`, which says the capillary pressure tables hold dimensionless J-functions.
+    Each cell's `PCW` and `PCG` then follow from its porosity and permeability, wherever the deck
+    does not give them. `None` when the deck has no `JFUNC`.
+    """
+
     initial_water_saturation: CellArray | None = None
     """
     Shape (n_cells,) - the water saturation each cell is to start at (fraction, `SWATINIT`), `NaN`
@@ -400,8 +408,10 @@ class Rock:
         ):
             if array is None or array.size == 0:
                 continue
+
             if not np.all(np.isfinite(array)):
                 raise ValidationError(f"`{name}` contains NaN or infinite values.")
+
             if float(array.min()) < 0.0 or (upper is not None and float(array.max()) > upper):
                 bound = "" if upper is None else f" and {upper}"
                 raise ValidationError(
@@ -445,7 +455,7 @@ class Rock:
         if self.compressibility is None:
             return RockCompressibility(
                 reference_pressure=pressure,
-                compressibility=typing.cast(CellArray, np.zeros_like(pressure, dtype=dtype)),
+                compressibility=typing.cast("CellArray", np.zeros_like(pressure, dtype=dtype)),
                 unit_system=target_unit_system,
             )
 
@@ -478,9 +488,9 @@ class Rock:
         """
         dtype = np.dtype(dtype if dtype is not None else get_dtype())
         if self.compressibility is None:
-            return typing.cast(CellArray, np.ones(np.shape(pressure), dtype=dtype))
+            return typing.cast("CellArray", np.ones(np.shape(pressure), dtype=dtype))
         return typing.cast(
-            CellArray,
+            "CellArray",
             self.compressibility.evaluate(
                 quantity="pore_volume_multiplier", pressure=pressure, rock_region=rock_region
             ).astype(dtype, copy=False),
@@ -881,7 +891,7 @@ class Rock:
             return data
 
         if endpoint_scaling is None:
-            endpoint_scaling = deck_file.has("ENDSCALE")
+            endpoint_scaling = deck_file.has("ENDSCALE") or deck_file.has("JFUNC")
         if not endpoint_scaling:
             ignored = [name for name in ENDPOINT_SCALING_KEYWORDS if deck_file.has(name)]
             if ignored:
@@ -1020,6 +1030,7 @@ class Rock:
                 deck_file, n_cells=n_cells, dtype=dtype
             )
 
+        j_function = JFunctionScaling.from_deck(deck_file)
         net_to_gross = optional("NTG", 1.0)
         return cls(
             porosity=cls.load_porosity(
@@ -1047,10 +1058,11 @@ class Rock:
             maximum_water_saturation=maximum_water_saturation,
             capillary_connate_water_saturation=capillary_connate_water_saturation,
             capillary_connate_gas_saturation=capillary_connate_gas_saturation,
+            j_function=j_function,
             initial_water_saturation=load_cell_array(deck_file, "SWATINIT", n_cells, dtype=dtype),
             endpoint_values=endpoint_values,
             imbibition_endpoints=imbibition_endpoints,
-            endpoint_scaling=bool(endpoint_scaling),
+            endpoint_scaling=bool(endpoint_scaling) or j_function is not None,
             scale_critical_saturations=scale_critical_saturations,
             unit_system=unit_system,
         )

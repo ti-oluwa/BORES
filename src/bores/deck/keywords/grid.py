@@ -107,6 +107,33 @@ Fields:
 """
 
 
+JFUNC = RecordKeyword(
+    "JFUNC",
+    fields=[
+        Field("curves", str, required=False, default="BOTH", options=("WATER", "GAS", "BOTH")),
+        Field("oil_water_surface_tension", float, required=False),
+        Field("gas_oil_surface_tension", float, required=False),
+        Field("alpha", float, required=False, default=0.5),
+        Field("beta", float, required=False, default=0.5),
+        Field("direction", str, required=False, default="XY", options=("XY", "X", "Y", "Z")),
+    ],
+)
+"""
+`JFUNC curves sigma_ow sigma_go alpha beta direction /` - the capillary pressure columns of the
+saturation tables are dimensionless J-functions, turned into pressures with each cell's porosity
+and permeability: `Pc = J * sigma * U * phi**beta / K**alpha`.
+
+Fields:
+
+- `curves`: which curves are J-functions, `WATER`, `GAS` or `BOTH`. `BOTH` if omitted.
+- `oil_water_surface_tension`: oil-water (and gas-water) surface tension, dyne/cm.
+- `gas_oil_surface_tension`: gas-oil surface tension, dyne/cm.
+- `alpha`: permeability exponent. `0.5` if omitted.
+- `beta`: porosity exponent. `0.5` if omitted.
+- `direction`: permeability to use, `XY` (mean of `PERMX` and `PERMY`), `X`, `Y` or `Z`.
+"""
+
+
 def read_exact_values(
     body: str, *, name: str, expected: int, describe: str
 ) -> FloatArray[OneDimension]:
