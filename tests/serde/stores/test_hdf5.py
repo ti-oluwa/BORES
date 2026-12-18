@@ -1,0 +1,209 @@
+"""Tests for `bores.serde.stores.hdf5`."""
+
+import base64
+import os
+import typing
+from pathlib import Path
+
+import attrs
+import h5py
+import numpy as np
+import pytest
+
+from bores.errors import StorageError
+from bores.serde import Serializable
+from bores.serde.stores.hdf5 import HDF5Store
+from bores.types import FloatArray, OneDimension, ThreeDimensions, TwoDimensions
+from tests.serde.factories import LARGE_GRID, Inner, Sample, assert_samples_equal, make_sample
+
+
+@attrs.define
+class Field(Serializable):
+    values: FloatArray[OneDimension] | FloatArray[TwoDimensions] | FloatArray[ThreeDimensions]
+
+
+@pytest.fixture
+def store(tmp_path: Path) -> HDF5Store:
+    return HDF5Store(tmp_path / "data.h5")
+
+
+class TestDatasets:
+    """Dense arrays become chunked, compressed HDF5 datasets, other arrays stay compact."""
+
+    def test_a_large_dense_array_is_a_compressed_dataset(self, store: HDF5Store) -> None:
+        store.dump([make_sample(step=0, shape=LARGE_GRID)])
+        with h5py.File(store.filepath) as file:
+            entry = file["entry_0000000000"]
+            assert isinstance(entry["pressure"], h5py.Dataset)
+            assert entry["pressure"].shape == LARGE_GRID
+            assert entry["pressure"].compression == "gzip"
+
+    def test_a_uniform_array_keeps_its_compact_encoding(self, store: HDF5Store) -> None:
+        store.dump([make_sample(step=0, shape=LARGE_GRID)])
+        with h5py.File(store.filepath) as file:
+            assert isinstance(file["entry_0000000000"]["saturation"], h5py.Group)
+
+    def test_without_compression_the_file_is_as_small_as_the_data(self, tmp_path: Path) -> None:
+        array = np.random.default_rng(1).random((60, 60, 30))
+        store = HDF5Store(tmp_path / "data.h5", compression=None)
+        store.dump([Field(values=array)])
+        assert os.path.getsize(store.filepath) < array.nbytes * 1.02  # base64 would add a third
+        with h5py.File(store.filepath) as file:
+            assert file["entry_0000000000"]["values"].chunks is None
+
+    def test_the_base64_format_can_be_kept(self, tmp_path: Path) -> None:
+        store = HDF5Store(tmp_path / "data.h5", native_arrays=False)
+        sample = make_sample(step=0, shape=LARGE_GRID)
+        store.dump([sample])
+        assert_samples_equal(actual=next(store.load(Sample)), expected=sample)
+        with h5py.File(store.filepath) as file:
+            assert isinstance(file["entry_0000000000"]["pressure"], h5py.Group)
+
+    @pytest.mark.parametrize(
+        "options",
+        [{"compression": None}, {"compression": "lzf"}, {"compression": "gzip", "shuffle": True}],
+        ids=["none", "lzf", "gzip_shuffle"],
+    )
+    def test_every_compression_option_round_trips(
+        self, tmp_path: Path, options: dict[str, typing.Any]
+    ) -> None:
+        store = HDF5Store(tmp_path / "data.h5", **options)
+        sample = make_sample(step=0, shape=LARGE_GRID)
+        store.dump([sample])
+        assert_samples_equal(actual=next(store.load(Sample)), expected=sample)
+
+    def test_chunks_of_another_rank_are_ignored(self, tmp_path: Path) -> None:
+        store = HDF5Store(tmp_path / "data.h5", chunks=(10, 10, 10))
+        flat = np.random.default_rng(2).random(5000)  # rank 1, the chunk shape has rank 3
+        store.dump([Field(values=flat)])
+        np.testing.assert_array_equal(next(store.load(Field)).values, flat)
+
+
+class TestKeys:
+    """HDF5 reserves `/` in names."""
+
+    def test_a_key_with_a_slash_is_rejected_by_name(self, store: HDF5Store) -> None:
+        @attrs.define
+        class Slashed(Serializable):
+            table: dict[str, float]
+
+        with pytest.raises(StorageError, match="'/'"):
+            store.dump([Slashed(table={"oil/water": 1.0})])
+
+
+class TestCrashRecovery:
+    """A store that died mid-run keeps every entry it had finished."""
+
+    def test_finished_entries_survive_and_new_ones_do_not_overwrite_them(
+        self, tmp_path: Path
+    ) -> None:
+        live = HDF5Store(tmp_path / "live.h5")
+        live.open(mode="a")
+        for step in range(3):
+            live.append(make_sample(step=step))
+        live._handle.flush()  # type: ignore[union-attr]
+        crashed_file = tmp_path / "crashed.h5"
+        crashed_file.write_bytes((tmp_path / "live.h5").read_bytes())  # what a kill leaves
+        live.close()
+
+        crashed = HDF5Store(crashed_file)
+        assert [entry.idx for entry in crashed.entries()] == [0, 1, 2]
+        assert crashed.append(make_sample(step=99)).idx == 3
+        assert [sample.step for sample in crashed.load(Sample)] == [0, 1, 2, 99]
+
+    def test_a_half_written_entry_is_ignored_and_then_rewritten(self, store: HDF5Store) -> None:
+        store.dump([make_sample(step=step) for step in range(3)])
+        with h5py.File(store.filepath, "a") as file:
+            del file["entry_0000000002"].attrs["_index"]  # data written, entry never committed
+
+        assert [entry.idx for entry in store.entries()] == [0, 1]
+        assert [sample.step for sample in store.load(Sample)] == [0, 1]
+        with pytest.raises(IndexError):
+            list(store.load(Sample, indices=[2]))
+
+        assert store.append(make_sample(step=7)).idx == 2
+        assert [sample.step for sample in store.load(Sample)] == [0, 1, 7]
+
+    def test_a_rewritten_entry_does_not_keep_what_the_crash_left_in_it(
+        self, store: HDF5Store
+    ) -> None:
+        store.dump([make_sample(step=0, shape=LARGE_GRID)])
+        with h5py.File(store.filepath, "a") as file:
+            del file["entry_0000000000"].attrs["_index"]
+            file["entry_0000000000"].create_dataset("stale_leftover", data=np.arange(3))
+
+        store.append(make_sample(step=1))
+        with h5py.File(store.filepath) as file:
+            assert "stale_leftover" not in file["entry_0000000000"]
+        assert next(store.load(Sample)).step == 1
+
+
+class TestFailures:
+    """Problems are reported, not swallowed."""
+
+    def test_closing_a_broken_file_raises_and_still_releases_it(self, tmp_path: Path) -> None:
+        store = HDF5Store(tmp_path / "data.h5")
+        store.open(mode="a")
+        store.append(make_sample(step=0))
+        store._handle.close()  # type: ignore[union-attr]  # break the file underneath the store
+        with pytest.raises(StorageError):
+            store.close()
+        store.open(mode="a")  # the store is usable again
+        store.close()
+
+    def test_a_file_that_is_not_hdf5_is_a_storage_error(self, tmp_path: Path) -> None:
+        path = tmp_path / "bad.h5"
+        path.write_bytes(b"not an hdf5 file at all")
+        store = HDF5Store(path)
+        with pytest.raises(StorageError):
+            list(store.load(Sample))
+        with pytest.raises(StorageError):
+            store.entries()
+
+
+def _legacy_array_attributes(array: FloatArray[OneDimension]) -> dict[str, typing.Any]:
+    return {
+        "__ndarray__": True,
+        "dtype": array.dtype.str,
+        "encoding": "dense",
+        "data": base64.b64encode(array.tobytes()).decode(),
+    }
+
+
+@attrs.define
+class LegacyItem(Serializable):
+    step: int
+    values: FloatArray[TwoDimensions]
+    parts: list[Inner]
+
+
+class TestEntriesWrittenBeforeLayout2:
+    """Files written before layout 2 still load, with the rules they were written under."""
+
+    def test_arrays_as_attribute_groups_and_untagged_sequences_load(self, tmp_path: Path) -> None:
+        values = np.arange(12.0).reshape(3, 4)
+        profile = np.arange(5.0)
+        path = tmp_path / "legacy.h5"
+        with h5py.File(path, "w") as file:
+            entry = file.create_group("entry_0000000000")
+            entry.attrs["step"] = 4
+            array_group = entry.create_group("values")  # arrays were groups of attributes
+            for name, value in _legacy_array_attributes(values.reshape(-1)).items():
+                array_group.attrs[name] = value
+            array_group.create_dataset("shape", data=np.array(values.shape))  # shape was a dataset
+            parts = entry.create_group("parts")  # sequences of mappings had no tag
+            for position in range(2):
+                part = parts.create_group(str(position))
+                part.attrs["coefficient"] = float(position)
+                profile_group = part.create_group("profile")
+                for name, value in _legacy_array_attributes(profile).items():
+                    profile_group.attrs[name] = value
+                profile_group.create_dataset("shape", data=np.array(profile.shape))
+            entry.attrs.update({"_meta": b"{}", "_index": 0, "_group_name": "entry_0000000000"})
+            file.attrs["count"] = 1
+
+        loaded = next(HDF5Store(path).load(LegacyItem))
+        assert loaded.step == 4
+        np.testing.assert_array_equal(loaded.values, values)
+        assert [part.coefficient for part in loaded.parts] == [0.0, 1.0]
+        np.testing.assert_array_equal(loaded.parts[1].profile, profile)

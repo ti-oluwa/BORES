@@ -11,14 +11,8 @@ import yaml
 
 from bores.errors import StorageError
 from bores.serde.base import SerializableT
-from bores.serde.stores.base import (
-    DataStore,
-    DataValidator,
-    EntryMeta,
-    _get_group_name,
-    reraise_storage_error,
-    validate_path,
-)
+from bores.serde.stores._listfile import EntryRecord, ListFileStore
+from bores.serde.stores.base import atomic_write
 
 __all__ = ["YAMLStore"]
 
@@ -80,11 +74,10 @@ def _ndarray_constructor(
             raise ValueError(f"Array size {array.size} does not match shape {shape}")
         return array.reshape(shape)
     except Exception:
-        print("Failed !ndarray constructor:")
-        print(f"  tag: {node.tag}")
-        print(f"  line: {node.start_mark.line + 1}, column: {node.start_mark.column + 1}")
-        print(f"  node type: {type(node).__name__}")
-        print(f"  node content: {node.value if hasattr(node, 'value') else node}")
+        logger.error(
+            f"Failed `!ndarray` constructor (tag: {node.tag}, line: {node.start_mark.line + 1}, "
+            f"column: {node.start_mark.column + 1}, node type: {type(node).__name__})"
+        )
         raise
 
 
@@ -105,11 +98,12 @@ yaml.SafeDumper.add_representer(np.ndarray, _ndarray_representer)
 yaml.add_representer(np.ndarray, _ndarray_representer)
 
 yaml.SafeDumper.add_representer(np.generic, _np_scalar_representer)
-for _t in [
+yaml.add_representer(np.generic, _np_scalar_representer)
+for _scalar_type in [
     np.float16,
     np.float32,
     np.float64,
-    np.float128,
+    getattr(np, "float128", None),  # not available on every platform (e.g. Windows, macOS arm64)
     np.int8,
     np.int16,
     np.int32,
@@ -119,11 +113,11 @@ for _t in [
     np.uint32,
     np.uint64,
 ]:
-    yaml.SafeDumper.add_representer(_t, _np_scalar_representer)
-    yaml.add_representer(np.generic, _np_scalar_representer)
+    if _scalar_type is not None:
+        yaml.SafeDumper.add_representer(_scalar_type, _np_scalar_representer)
 
 
-class YAMLStore(DataStore[SerializableT, list[typing.Any]]):
+class YAMLStore(ListFileStore[SerializableT]):
     """
     YAML-based storage.
 
@@ -133,7 +127,7 @@ class YAMLStore(DataStore[SerializableT, list[typing.Any]]):
 
     Like `JSONStore`, YAML files must be read/written as a whole.
     `open()` deserialises the file into `self._handle` (a list) and
-    `close()` serialises it back. All mutations happen in memory; the file
+    `close()` serialises it back atomically. All mutations happen in memory; the file
     is touched only on `close()`:
 
     ```python
@@ -144,8 +138,6 @@ class YAMLStore(DataStore[SerializableT, list[typing.Any]]):
     ```
     """
 
-    can_append: bool = False
-
     def __init__(self, filepath: PathLike | str):
         """
         Initializes the store
@@ -153,134 +145,19 @@ class YAMLStore(DataStore[SerializableT, list[typing.Any]]):
         :param filepath: Path to the YAML file
         :raises StorageError: If filepath is invalid or has wrong extension
         """
-        super().__init__()
-        self.filepath = validate_path(
-            filepath, expected_extension=".yaml", create_if_not_exists=True
-        )
+        super().__init__(filepath, expected_extension=".yaml")
 
-    def open(self, mode: str = "a", **kwargs: typing.Any) -> None:
-        """
-        Loads the YAML file into memory as `self._handle` (a list).
-
-        :param mode: `"a"` to load existing contents for appending (default),
-            `"w"` to start with an empty list (discard existing data).
-        :raises StorageError: If the file cannot be parsed.
-        """
-        if self._handle is not None:
-            logger.debug(
-                f"`{self.__class__.__name__}.open()` called while handle already open; ignored."
+    def _read_items(self) -> list[EntryRecord]:
+        if not self.filepath.exists():
+            return []
+        with open(self.filepath, encoding="utf-8") as file:
+            items = yaml.load(file, Loader=yaml.FullLoader) or []
+        if not isinstance(items, list):
+            raise StorageError(
+                f"Expected a list of entries in {self.filepath}, got {type(items).__name__}"
             )
-            return
-        try:
-            if mode == "w" or not self.filepath.exists():
-                self._handle = []
-            else:
-                with open(self.filepath, encoding="utf-8") as f:
-                    self._handle = yaml.load(f, Loader=yaml.FullLoader) or []
-            logger.debug(f"{self.__class__.__name__} opened (mode={mode!r}): {self.filepath}")
-        except Exception as exc:
-            self._handle = None
-            raise StorageError(f"Failed to open {self.__class__.__name__}: {exc}") from exc
+        return items
 
-    def close(self) -> None:
-        """
-        Serialises `self._handle` back to disk and release it.
-
-        Idempotent. Safe to call when no handle is open.
-        """
-        if self._handle is None:
-            return
-        try:
-            with open(self.filepath, "w", encoding="utf-8") as f:
-                yaml.safe_dump(self._handle, f, sort_keys=False)
-            logger.debug(
-                f"{self.__class__.__name__} closed (wrote {len(self._handle)} entries): {self.filepath}"
-            )
-        except Exception as exc:
-            raise StorageError(f"Failed to close/write {self.__class__.__name__}: {exc}") from exc
-        finally:
-            self._handle = None
-
-    @reraise_storage_error
-    def dump(
-        self,
-        data: typing.Iterable[SerializableT],
-        validator: DataValidator[SerializableT] | None = None,
-        meta: typing.Callable[[SerializableT], dict[str, typing.Any]] | None = None,
-    ) -> None:
-        items = []
-        for index, item in enumerate(data):
-            if validator is not None:
-                item = validator(item)
-            items.append({
-                "_index": index,
-                "_group_name": _get_group_name(index),
-                "_meta": meta(item) if meta is not None else {},
-                "data": item.dump(),
-            })
-
-        if self._handle is not None:
-            self._handle.clear()
-            self._handle.extend(items)
-        else:
-            with open(self.filepath, "w", encoding="utf-8") as f:
-                yaml.safe_dump(items, f, sort_keys=False)
-
-    @reraise_storage_error
-    def entries(self) -> list[EntryMeta]:
-        if self._handle is not None:
-            items = self._handle
-        else:
-            if not self.filepath.exists():
-                return []
-            with open(self.filepath, encoding="utf-8") as f:
-                items = yaml.load(f, Loader=yaml.FullLoader) or []
-
-        return [
-            EntryMeta(
-                idx=e["_index"],
-                group_name=e["_group_name"],
-                meta=e["_meta"],
-            )
-            for e in items
-        ]
-
-    @reraise_storage_error
-    def load(
-        self,
-        typ: type[SerializableT],
-        indices: typing.Sequence[int] | None = None,
-        predicate: typing.Callable[[EntryMeta], bool] | None = None,
-        validator: DataValidator[SerializableT] | None = None,
-    ) -> typing.Generator[SerializableT, None, None]:
-        if self._handle is not None:
-            items = list(self._handle)
-        else:
-            with open(self.filepath, encoding="utf-8") as f:
-                items = yaml.load(f, Loader=yaml.FullLoader) or []
-
-        if indices is not None:
-            index_set = set(indices)
-            items = [e for e in items if e["_index"] in index_set]
-        elif predicate is not None:
-            items = [
-                e
-                for e in items
-                if predicate(
-                    EntryMeta(
-                        idx=e["_index"],
-                        group_name=e["_group_name"],
-                        meta=e["_meta"],
-                    )
-                )
-            ]
-
-        for entry in items:
-            obj = typ.load(entry["data"])
-            yield validator(obj) if validator is not None else obj
-
-    def flush(self) -> None:
-        self.dump([])
-
-    def __repr__(self) -> str:
-        return f"{self.__class__.__name__}(filepath={self.filepath!r})"
+    def _write_items(self, items: list[EntryRecord]) -> None:
+        with atomic_write(self.filepath, mode="w", encoding="utf-8") as file:
+            yaml.safe_dump(items, file, sort_keys=False)

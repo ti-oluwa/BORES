@@ -1,154 +1,402 @@
 import base64
+import binascii
+import contextvars
 import typing
+from contextlib import contextmanager
 
 import numpy as np
 import numpy.typing as npt
 
+from bores.types import AnyDimension, BooleanArray, FloatArray, IntArray, Integer, OneDimension
+
+AnyArray = FloatArray[AnyDimension] | IntArray[AnyDimension] | BooleanArray[AnyDimension]
+"""Any array the wire format has to carry."""
+
+BitArray = IntArray[AnyDimension]
+"""An array viewed as unsigned integers, so that elements compare by bit pattern."""
+
 SPARSE_DENSITY_THRESHOLD = 0.05  # < 5% non-fill cells means array is sparse
 MIN_SPARSE_CELLS = 10  # Do not bother with sparse on tiny arrays
 
+NDARRAY_SENTINEL = "__ndarray__"
+"""Key that marks a mapping as the wire format of a serialized numpy array."""
 
-def _b64_encode(array: npt.NDArray) -> str:
-    return base64.b64encode(np.ascontiguousarray(array).tobytes()).decode("ascii")
+_BLOCK_ELEMENTS = 1 << 20
+"""Number of elements examined per pass. Bounds temporary memory (one boolean per element) and lets every check stop at the first block that disproves it."""
+
+_SPARSE_PROBE_COUNT = 4096
+"""Number of randomly picked elements used to guess the fill value of a sparse array."""
+
+_SPARSE_MIN_PROBE_FILL_FRACTION = 0.9
+"""Minimum share of the probes the guessed fill value must cover before a full pass is spent verifying it."""
+
+_MAX_SPARSE_CELLS = int(np.iinfo(np.int32).max)
+"""Sparse indices are stored as int32, so larger arrays are never encoded as sparse."""
+
+_UNSIGNED_BY_ITEMSIZE: dict[int, type[np.unsignedinteger]] = {
+    1: np.uint8,
+    2: np.uint16,
+    4: np.uint32,
+    8: np.uint64,
+}
 
 
-def _b64_decode(s: str, dtype: npt.DTypeLike, shape: tuple[int, ...]) -> npt.NDArray:
-    raw = base64.b64decode(s)
-    return np.frombuffer(raw, dtype=dtype).reshape(shape).copy()
+def _b64_encode(array: AnyArray) -> str:
+    """Encodes the raw bytes of `array` (C order) as base64 without copying the array."""
+    contiguous = np.ascontiguousarray(array).reshape(-1)
+    return base64.b64encode(contiguous.view(np.uint8)).decode("ascii")
 
 
-def _sniff_scalar(array: npt.NDArray) -> bool:
-    """Returns all values bit-identical to array.flat[0]."""
-    return bool(np.all(array == array.flat[0]))
+def _b64_decode_flat(text: str, dtype: npt.DTypeLike) -> AnyArray:
+    """
+    Decodes base64 into a flat, read-only array of `dtype`. No copy is made beyond the decode itself.
+    """
+    stored_dtype = np.dtype(dtype)
+    raw = binascii.a2b_base64(text)
+    if len(raw) % stored_dtype.itemsize:
+        raise ValueError(
+            f"Byte-length {len(raw)} is not a multiple of the item size {stored_dtype.itemsize}"
+        )
+    return np.frombuffer(raw, dtype=stored_dtype)
 
 
-def _sniff_layered(array: npt.NDArray):
-    for axis in (2, 1, 0):
-        if axis >= array.ndim:
+def _b64_decode(text: str, dtype: npt.DTypeLike, shape: tuple[int, ...]) -> AnyArray:
+    """Decodes base64 into a new, writable array of the given `dtype` and `shape`."""
+    stored_dtype = np.dtype(dtype)
+    flat = _b64_decode_flat(text=text, dtype=stored_dtype)
+    expected = int(np.prod(shape, dtype=np.int64)) if shape else 1
+    if flat.size != expected:
+        raise ValueError(
+            f"Byte-length mismatch. Expected {stored_dtype.itemsize * expected}, got {flat.nbytes}"
+        )
+    return flat.reshape(shape).copy()
+
+
+def _as_bits(array: AnyArray) -> BitArray | None:
+    """
+    Views a C-contiguous array as unsigned integers of the same width.
+
+    Comparing bit patterns is exact: `-0.0` differs from `0.0`, NaN equals NaN with the same
+    payload, and no floating point comparison rules get in the way. Returns `None` for item
+    sizes that have no unsigned integer counterpart (e.g. 16 byte complex numbers).
+    """
+    unsigned = _UNSIGNED_BY_ITEMSIZE.get(array.dtype.itemsize)
+    if unsigned is None:
+        return None
+    return array.view(unsigned)
+
+
+def _is_uniform(flat_bits: BitArray, value: Integer) -> bool:
+    """Returns True if every element of `flat_bits` equals `value`. Stops at the first mismatch."""
+    for start in range(0, flat_bits.size, _BLOCK_ELEMENTS):
+        if not (flat_bits[start : start + _BLOCK_ELEMENTS] == value).all():
+            return False
+    return True
+
+
+def _matches_reference(bits: BitArray, reference: BitArray, *, axis: int) -> bool:
+    """
+    Returns True if `bits` equals `reference` broadcast along every axis but `axis`.
+
+    Walks `bits` in blocks of leading rows so the temporary comparison stays small and the
+    walk ends at the first block that disagrees.
+    """
+    rows = bits.shape[0]
+    rows_per_block = max(1, _BLOCK_ELEMENTS // (bits.size // rows))
+    for start in range(0, rows, rows_per_block):
+        stop = min(start + rows_per_block, rows)
+        block_reference = reference[start:stop] if axis == 0 else reference
+        if not (bits[start:stop] == block_reference).all():
+            return False
+    return True
+
+
+def _sniff_layered(array: AnyArray, bits: BitArray) -> tuple[int, AnyArray] | None:
+    """
+    Returns `(axis, layer_values)` if the array only varies along a single axis, i.e. every
+    slice perpendicular to `axis` holds one repeated value. Otherwise returns None.
+
+    At most one axis can qualify for a non-constant array. Constant arrays are handled earlier.
+    An axis only qualifies if the layers are at most half of the cells, otherwise the encoding
+    would not save anything over dense.
+    """
+    if array.ndim < 2:
+        return None
+
+    for axis in range(array.ndim):
+        layer_count = array.shape[axis]
+        if layer_count < 2 or layer_count * 2 > array.size:
             continue
-        # Move target axis to front, then check if each slice is uniform
-        moved = np.moveaxis(array, axis, 0)
-        layer_values = []
-        uniform = True
-        for idx in range(moved.shape[0]):
-            sl = moved[idx]  # view, no copy
-            v0 = sl.flat[0]
-            if not np.all(sl == v0):
-                uniform = False
-                break
-            layer_values.append(v0)
-        if uniform:
-            return axis, np.array(layer_values, dtype=array.dtype)
+
+        first_of_each_layer = tuple(slice(None) if dim == axis else 0 for dim in range(array.ndim))
+        broadcast_shape = tuple(layer_count if dim == axis else 1 for dim in range(array.ndim))
+        reference = bits[first_of_each_layer].reshape(broadcast_shape)
+        if _matches_reference(bits=bits, reference=reference, axis=axis):
+            return axis, np.ascontiguousarray(array[first_of_each_layer])
     return None
 
 
 def _sniff_sparse(
-    array: npt.NDArray,
+    array: AnyArray,
+    bits: BitArray,
     *,
-    min_sparse_cells: int = 10,
-    sparse_density_threshold: float = 0.05,
-) -> tuple[typing.Any, npt.NDArray, npt.NDArray] | None:
+    min_sparse_cells: int = MIN_SPARSE_CELLS,
+    sparse_density_threshold: float = SPARSE_DENSITY_THRESHOLD,
+) -> tuple[np.generic, IntArray[OneDimension], AnyArray] | None:
     """
-    Returns (fill_value, flat_indices_int32, values) if the array is sparse,
-    else None. Fill value is the most common scalar value (exact, lossless).
+    Returns `(fill_value, flat_indices_int32, values)` if the array is sparse, else None.
 
-    Uses O(N) candidate-probe approach instead of O(N log N) sort:
-    sample ~20 evenly-spaced positions as fill-value candidates, then verify
-    each with a single O(N) count pass. If the fill covers >95% of elements,
-    at least one probe will hit it (probability > 1 - 0.05^20 ≈ 1 - 10^-26).
+    The fill value is the most common bit pattern, so the encoding is exact. A few thousand
+    random probes guess the fill value and reject dense arrays immediately. A single blocked
+    pass then verifies the guess and collects the non-fill indices, giving up as soon as more
+    than `sparse_density_threshold` of the cells are not the fill value.
     """
-    if array.size < min_sparse_cells:
+    size = array.size
+    if size < min_sparse_cells or size > _MAX_SPARSE_CELLS:
         return None
 
-    flat = array.ravel()
-    n = flat.size
-    max_non_fill = int(n * sparse_density_threshold)
+    flat_bits = bits.reshape(-1)
+    if size <= _SPARSE_PROBE_COUNT:
+        probes = flat_bits
+    else:
+        # Fixed seed keeps the output reproducible. Random positions cannot alias with the
+        # layout of the grid the way evenly spaced ones can.
+        probe_positions = np.random.default_rng(0).integers(0, size, size=_SPARSE_PROBE_COUNT)
+        probes = flat_bits[probe_positions]
 
-    # Sample evenly-spaced positions as fill-value candidates.
-    n_probes = min(20, n)
-    step = max(1, n // n_probes)
-    candidates = np.unique(flat[::step])
+    candidates, counts = np.unique(probes, return_counts=True)
+    most_common = int(counts.argmax())
+    if counts[most_common] < _SPARSE_MIN_PROBE_FILL_FRACTION * probes.size:
+        return None
+    fill_bits = candidates[most_common]
 
-    for candidate in candidates:
-        non_fill_count = np.count_nonzero(flat != candidate)
-        if non_fill_count <= max_non_fill:
-            non_fill_mask = flat != candidate
-            indices = np.where(non_fill_mask)[0].astype(np.int32)
-            values = flat[non_fill_mask]
-            return candidate, indices, values
+    max_non_fill = int(size * sparse_density_threshold)
+    index_blocks: list[IntArray[OneDimension]] = []
+    non_fill_count = 0
+    for start in range(0, size, _BLOCK_ELEMENTS):
+        local = np.flatnonzero(flat_bits[start : start + _BLOCK_ELEMENTS] != fill_bits)
+        if local.size == 0:
+            continue
+        non_fill_count += local.size
+        if non_fill_count > max_non_fill:
+            return None
+        index_blocks.append((local + start).astype(np.int32))
 
-    return None
+    indices = np.concatenate(index_blocks)
+    values = array.reshape(-1)[indices]
+    fill_value = fill_bits.reshape(1).view(array.dtype)[0]
+    return fill_value, indices, values
 
 
-def serialize_ndarray(
-    array: npt.ArrayLike,
+def _put_scalar(payload: dict[str, typing.Any], key: str, value: np.generic) -> None:
+    """
+    Writes a scalar into `payload` under `key`.
+
+    Booleans, integers and finite floats up to 64 bit are stored as plain JSON compatible
+    numbers. Everything else (NaN, infinities, complex numbers, long doubles) is stored as
+    base64 under `<key>_b64`, because JSON has no faithful representation of them.
+    """
+    dtype = value.dtype
+    if dtype.kind in "biu" or (dtype.kind == "f" and dtype.itemsize <= 8 and np.isfinite(value)):
+        payload[key] = value.item()
+    else:
+        payload[f"{key}_b64"] = _b64_encode(np.asarray(value).reshape(1))
+
+
+def _get_scalar(data: typing.Mapping[str, typing.Any], key: str, dtype: np.dtype) -> np.generic:
+    """Reads a scalar written by `_put_scalar`. Payloads without `<key>_b64` are the older format."""
+    encoded = data.get(f"{key}_b64")
+    if encoded is not None:
+        return _b64_decode(text=encoded, dtype=dtype, shape=(1,))[0]
+    return dtype.type(data[key])
+
+
+def _compact_payload(
+    a: AnyArray,
     *,
-    min_sparse_cells: int = 10,
-    sparse_density_threshold: float = 0.05,
-) -> dict[str, typing.Any]:
+    min_sparse_cells: int,
+    sparse_density_threshold: float,
+) -> dict[str, typing.Any] | None:
     """
-    Serializes a numpy array.
+    Encodes `a` as `empty`, `scalar`, `layered` or `sparse` if one of them applies, else None.
 
-    Tries encodings in order: `scalar` -> `layered` -> `sparse` -> `dense`.
-    Falls back to `dense` (base64 raw bytes) when no compression applies.
-    Ensure that all encodings are exact and there are no approximation.
-
-    Wire format is a dict with `'__ndarray__': True` and an `encoding` key
-    so `deserialize_ndarray` can dispatch correctly.
+    `a` must be C-contiguous and free of object/structured dtypes.
     """
-    a = np.asarray(array)
-    dtype = a.dtype
-    shape = list(a.shape)
-    base = {"__ndarray__": True, "dtype": dtype.str, "shape": shape}
+    payload: dict[str, typing.Any] = {
+        NDARRAY_SENTINEL: True,
+        "dtype": a.dtype.str,
+        "shape": list(a.shape),
+    }
 
     # Handle empty arrays before any access to elements
     if a.size == 0:
-        return {**base, "encoding": "empty"}
+        return {**payload, "encoding": "empty"}
 
-    if _sniff_scalar(a):
-        # Store the fill value as a Python scalar so JSON/orjson can encode it.
-        # Use item() to convert numpy scalar -> Python native.
-        return {**base, "encoding": "scalar", "value": a.flat[0].item()}
+    bits = _as_bits(a)
+    if bits is None:
+        return None
 
-    layered = _sniff_layered(a)
+    flat_bits = bits.reshape(-1)
+    if _is_uniform(flat_bits=flat_bits, value=flat_bits[0]):
+        payload["encoding"] = "scalar"
+        _put_scalar(payload=payload, key="value", value=a.reshape(-1)[0])
+        return payload
+
+    layered = _sniff_layered(array=a, bits=bits)
     if layered is not None:
         axis, layer_values = layered
         return {
-            **base,
+            **payload,
             "encoding": "layered",
             "axis": axis,
             "data": _b64_encode(layer_values),
         }
 
     sparse = _sniff_sparse(
-        a,
+        array=a,
+        bits=bits,
         min_sparse_cells=min_sparse_cells,
         sparse_density_threshold=sparse_density_threshold,
     )
     if sparse is not None:
         fill_value, indices, values = sparse
-        return {
-            **base,
-            "encoding": "sparse",
-            "fill": fill_value.item(),
-            "indices": _b64_encode(indices),  # int32 flat indices
-            "values": _b64_encode(values),
-        }
+        payload["encoding"] = "sparse"
+        _put_scalar(payload=payload, key="fill", value=fill_value)
+        payload["indices"] = _b64_encode(indices)  # int32 flat indices
+        payload["values"] = _b64_encode(values)
+        return payload
+
+    return None
+
+
+def _checked_contiguous(array: npt.ArrayLike) -> AnyArray:
+    a = np.asarray(array)
+    dtype = a.dtype
+    if dtype.hasobject or dtype.names is not None:
+        raise TypeError(
+            f"Cannot serialize an array of dtype {dtype}. "
+            "Object and structured dtypes are not supported."
+        )
+    return a if a.flags.c_contiguous else np.ascontiguousarray(a)
+
+
+def serialize_ndarray(
+    array: npt.ArrayLike,
+    *,
+    min_sparse_cells: int = MIN_SPARSE_CELLS,
+    sparse_density_threshold: float = SPARSE_DENSITY_THRESHOLD,
+) -> dict[str, typing.Any]:
+    """
+    Serializes a numpy array.
+
+    Tries encodings in order: `scalar` -> `layered` -> `sparse` -> `dense`.
+    Falls back to `dense` (base64 raw bytes) when no compression applies.
+    All encodings are bit-exact: signed zeros, NaN and infinities survive a round trip.
+
+    Wire format is a dict with `'__ndarray__': True` and an `encoding` key
+    so `deserialize_ndarray` can dispatch correctly.
+
+    :param array: The array to serialize.
+    :param min_sparse_cells: Arrays with fewer cells are never encoded as sparse.
+    :param sparse_density_threshold: Largest share of non-fill cells for an array to be sparse.
+    :raises TypeError: For object and structured dtypes, which have no byte representation.
+    """
+    a = _checked_contiguous(array)
+    compact = _compact_payload(
+        a,
+        min_sparse_cells=min_sparse_cells,
+        sparse_density_threshold=sparse_density_threshold,
+    )
+    if compact is not None:
+        return compact
 
     # Dense fallback
-    return {**base, "encoding": "dense", "data": _b64_encode(a)}
+    return {
+        NDARRAY_SENTINEL: True,
+        "dtype": a.dtype.str,
+        "shape": list(a.shape),
+        "encoding": "dense",
+        "data": _b64_encode(a),
+    }
+
+
+_native_array_min_size: contextvars.ContextVar[int | None] = contextvars.ContextVar(
+    "bores_serde_native_array_min_size", default=None
+)
+
+_NATIVE_DTYPE_KINDS = "biuf"
+"""Kinds of dtypes that array-backed stores can hold natively: bool, signed/unsigned int, float."""
+
+
+@contextmanager
+def native_ndarrays(*, min_size: int) -> typing.Generator[None, None, None]:
+    """
+    Within this context `dump_ndarray` hands large dense arrays over as numpy arrays.
+
+    Stores that can keep arrays natively (HDF5, Zarr) dump items inside it. They get the
+    array itself, with no base64 text and no copy, so it can be written chunked and
+    compressed and read back lazily. Everything else keeps the wire format: arrays smaller
+    than `min_size` cells, dtypes the stores cannot hold natively, and arrays that have a
+    compact encoding (`empty`, `scalar`, `layered`, `sparse`), which is smaller than any
+    chunked dataset.
+
+    The setting is per thread and per async task, so a background I/O thread is not affected
+    by what another thread dumps.
+
+    :param min_size: Smallest number of cells for an array to be handed over natively.
+    """
+    token = _native_array_min_size.set(min_size)
+    try:
+        yield
+    finally:
+        _native_array_min_size.reset(token)
+
+
+def dump_ndarray(
+    array: npt.ArrayLike,
+    *,
+    min_sparse_cells: int = MIN_SPARSE_CELLS,
+    sparse_density_threshold: float = SPARSE_DENSITY_THRESHOLD,
+) -> dict[str, typing.Any] | AnyArray:
+    """
+    Dumps a numpy array the way the running `Serializable.dump()` wants it.
+
+    Returns the wire dict of `serialize_ndarray` normally. Inside `native_ndarrays` it
+    returns the array itself when that is the better representation (see there).
+    """
+    min_size = _native_array_min_size.get()
+    if min_size is not None:
+        a = np.asarray(array)
+        if a.size >= min_size and a.dtype.kind in _NATIVE_DTYPE_KINDS and a.dtype.itemsize <= 8:
+            compact = _compact_payload(
+                _checked_contiguous(a),
+                min_sparse_cells=min_sparse_cells,
+                sparse_density_threshold=sparse_density_threshold,
+            )
+            return a if compact is None else compact
+    return serialize_ndarray(
+        array,
+        min_sparse_cells=min_sparse_cells,
+        sparse_density_threshold=sparse_density_threshold,
+    )
 
 
 def deserialize_ndarray(
-    data: typing.Mapping[str, typing.Any] | typing.Sequence[typing.Any] | npt.NDArray,
+    data: typing.Mapping[str, typing.Any] | typing.Sequence[typing.Any] | AnyArray,
     *,
     dtype: npt.DTypeLike = None,
-) -> npt.NDArray:
+) -> AnyArray:
     """
     Reconstructs a numpy array from a wire dict produced by `serialize_ndarray`.
+
+    Arrays and plain sequences are accepted as well, so values that a store already holds
+    as native arrays pass straight through.
     """
     if isinstance(data, np.ndarray):
         return data.astype(dtype, copy=False) if dtype is not None else data  # type: ignore[return-value]
+
+    if isinstance(data, np.generic):
+        return np.asarray(data, dtype=dtype)
 
     if isinstance(data, (list, tuple)):
         return np.asarray(data, dtype=dtype)
@@ -156,46 +404,46 @@ def deserialize_ndarray(
     if not isinstance(data, typing.Mapping):
         raise TypeError(f"Expected dict, list, or ndarray; got {type(data).__name__!r}")
 
-    if not data.get("__ndarray__", None):  # type: ignore
+    if not data.get(NDARRAY_SENTINEL, None):  # type: ignore
         raise ValueError("Missing '__ndarray__' sentinel.")
 
     stored_dtype = np.dtype(data["dtype"])  # type: ignore
     shape = tuple(int(s) for s in data["shape"])  # type: ignore
+    size = int(np.prod(shape, dtype=np.int64)) if shape else 1
     encoding = data.get("encoding", "dense")  # type: ignore # legacy dicts have no encoding key
 
     if encoding == "empty":
         array = np.empty(shape, dtype=stored_dtype)
 
     elif encoding == "scalar":
-        array = np.full(shape, fill_value=data["value"], dtype=stored_dtype)  # type: ignore
+        fill_value = _get_scalar(data=data, key="value", dtype=stored_dtype)
+        array = np.full(shape, fill_value=fill_value, dtype=stored_dtype)
 
     elif encoding == "layered":
         axis = int(data["axis"])  # type: ignore
-        n_layers = shape[axis]
-        layer_values = _b64_decode(data["data"], stored_dtype, (n_layers,))  # type: ignore
+        layer_count = shape[axis]
+        layer_values = _b64_decode(
+            text=data["data"],  # type: ignore
+            dtype=stored_dtype,
+            shape=(layer_count,),
+        )
+        broadcast_shape = tuple(layer_count if dim == axis else 1 for dim in range(len(shape)))
         array = np.empty(shape, dtype=stored_dtype)
-        for idx, val in enumerate(layer_values):
-            # Build index tuple: slice(None) for all axes except `axis`
-            idx_tuple = tuple(idx if dim == axis else slice(None) for dim in range(array.ndim))
-            array[idx_tuple] = val
+        array[...] = layer_values.reshape(broadcast_shape)
 
     elif encoding == "sparse":
-        fill_value = stored_dtype.type(data["fill"])  # type: ignore
+        fill_value = _get_scalar(data=data, key="fill", dtype=stored_dtype)
+        indices = _b64_decode_flat(text=data["indices"], dtype=np.int32)  # type: ignore
+        values = _b64_decode_flat(text=data["values"], dtype=stored_dtype)  # type: ignore
+        if indices.size != values.size:
+            raise ValueError(f"Sparse payload has {indices.size} indices but {values.size} values")
+        if indices.size and (indices.min() < 0 or indices.max() >= size):
+            raise ValueError("Sparse payload has indices outside of the array")
         array = np.full(shape, fill_value=fill_value, dtype=stored_dtype)
-        n_non_fill = int(
-            len(base64.b64decode(data["indices"])) // np.dtype(np.int32).itemsize  # type: ignore
-        )
-        indices = _b64_decode(data["indices"], np.int32, (n_non_fill,))  # type: ignore
-        values = _b64_decode(data["values"], stored_dtype, (n_non_fill,))  # type: ignore
-        array.ravel()[indices] = values
+        array.reshape(-1)[indices] = values
 
     elif encoding == "dense":
-        n_elements = int(np.prod(shape)) if shape else 1
-        raw = base64.b64decode(data["data"])  # type: ignore
-        expected = stored_dtype.itemsize * n_elements
-        if len(raw) != expected:
-            raise ValueError(f"Byte-length mismatch. Expected {expected}, got {len(raw)}")
-        array = np.frombuffer(raw, dtype=stored_dtype).reshape(shape).copy()
+        array = _b64_decode(text=data["data"], dtype=stored_dtype, shape=shape)  # type: ignore
 
     else:
         raise ValueError(f"Unknown encoding {encoding!r}")

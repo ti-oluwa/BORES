@@ -1,0 +1,118 @@
+"""Tests for `bores.serde.stores._listfile`, through the JSON and YAML stores built on it."""
+
+import typing
+from pathlib import Path
+
+import pytest
+
+from bores.errors import StorageError
+from bores.serde.stores._listfile import ListFileStore
+from bores.serde.stores.base import atomic_write
+from bores.serde.stores.json import JSONStore
+from bores.serde.stores.yaml import YAMLStore
+from tests.serde.factories import Sample, make_sample
+
+FILE_STORES: dict[str, typing.Callable[[Path], ListFileStore]] = {
+    "json": lambda directory: JSONStore(directory / "data.json"),
+    "yaml": lambda directory: YAMLStore(directory / "data.yaml"),
+}
+
+
+@pytest.fixture(params=list(FILE_STORES))
+def file_store(request: pytest.FixtureRequest, tmp_path: Path) -> ListFileStore:
+    return FILE_STORES[request.param](tmp_path)
+
+
+class TestOpenSession:
+    """While the store is open the entries live in memory and the file is written on close."""
+
+    def test_nothing_reaches_the_file_until_the_session_ends(
+        self, file_store: ListFileStore
+    ) -> None:
+        file_store.dump([make_sample(step=0)])
+        before = file_store.filepath.read_bytes()
+        with file_store(mode="a"):
+            file_store.append(make_sample(step=1))
+            file_store.append(make_sample(step=2))
+            assert file_store.count() == 3  # visible to this store...
+            assert file_store.filepath.read_bytes() == before  # ...but not on disk yet
+        assert [sample.step for sample in file_store.load(Sample)] == [0, 1, 2]
+
+    def test_opening_in_write_mode_discards_the_existing_entries(
+        self, file_store: ListFileStore
+    ) -> None:
+        file_store.dump([make_sample(step=0), make_sample(step=1)])
+        with file_store(mode="w"):
+            file_store.append(make_sample(step=7))
+        assert [sample.step for sample in file_store.load(Sample)] == [7]
+
+    def test_an_inner_session_does_not_write_the_file_early(
+        self, file_store: ListFileStore
+    ) -> None:
+        with file_store(mode="a"):
+            with file_store(mode="a"):
+                file_store.append(make_sample(step=0))
+            assert file_store.filepath.stat().st_size == 0
+        assert file_store.count() == 1
+
+
+class TestAppendWithoutASession:
+    """Without an open session every append reads and rewrites the file."""
+
+    def test_entries_accumulate_with_consecutive_indices(self, file_store: ListFileStore) -> None:
+        first = file_store.append(make_sample(step=0))
+        second = file_store.append(make_sample(step=1))
+        assert (first.idx, second.idx) == (0, 1)
+        assert [sample.step for sample in file_store.load(Sample)] == [0, 1]
+
+
+class TestEntriesOfLargeArrays:
+    """Reading the entries of a file does not have to decode the arrays in it."""
+
+    def test_entries_work_for_entries_that_hold_arrays(self, file_store: ListFileStore) -> None:
+        file_store.dump([make_sample(step=step, shape=(20, 20, 12)) for step in range(3)])
+        assert [entry.idx for entry in file_store.entries()] == [0, 1, 2]
+
+
+class TestDamagedFile:
+    """A file that cannot be read is reported as a `StorageError`."""
+
+    def test_garbage_is_a_storage_error_when_loading_and_listing(
+        self, file_store: ListFileStore
+    ) -> None:
+        file_store.dump([make_sample(step=0)])
+        file_store.filepath.write_text("{ definitely: [not valid")
+        with pytest.raises(StorageError):
+            list(file_store.load(Sample))
+        with pytest.raises(StorageError):
+            file_store.entries()
+
+    def test_a_document_that_is_not_a_list_is_rejected(self, file_store: ListFileStore) -> None:
+        file_store.filepath.write_text(
+            '{"not": "a list"}' if file_store.filepath.suffix == ".json" else "not: a list"
+        )
+        with pytest.raises(StorageError, match="list of entries"):
+            file_store.entries()
+
+
+class TestFailedWrite:
+    """A write that fails halfway leaves the previous file as it was."""
+
+    def test_the_old_file_survives_and_no_temporary_file_is_left(
+        self, file_store: ListFileStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        file_store.dump([make_sample(step=0)])
+        before = file_store.filepath.read_bytes()
+
+        def crash_halfway(self: ListFileStore, items: list[typing.Any]) -> None:
+            with atomic_write(self.filepath) as file:
+                file.write(b"half a documen")
+                raise RuntimeError("crash mid-write")
+
+        monkeypatch.setattr(type(file_store), "_write_items", crash_halfway)
+        with pytest.raises(StorageError):
+            file_store.dump([make_sample(step=5), make_sample(step=6)])
+        assert file_store.filepath.read_bytes() == before
+        assert [path.name for path in file_store.filepath.parent.iterdir()] == [
+            file_store.filepath.name
+        ]

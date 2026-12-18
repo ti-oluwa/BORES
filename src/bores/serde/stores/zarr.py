@@ -1,10 +1,10 @@
 """Zarr storage backend"""
 
 import logging
-import shutil
 import sys
 import typing
 from collections.abc import Mapping, Sequence
+from contextlib import contextmanager
 from importlib.metadata import version
 from os import PathLike
 from pathlib import Path
@@ -13,6 +13,7 @@ import numpy as np
 import numpy.typing as npt
 import orjson
 import zarr  # type: ignore[import-untyped]
+import zarr.errors  # type: ignore[import-untyped]
 from numcodecs.vlen import VLenUTF8
 from packaging.version import Version
 from zarr.storage import StoreLike  # type: ignore[import-untyped]
@@ -21,6 +22,7 @@ from bores.errors import StorageError
 from bores.serde.base import SerializableT
 from bores.serde.stores.base import (
     DataStore,
+    DataValidator,
     EntryMeta,
     _get_group_name,
     _get_index_from_group_name,
@@ -28,10 +30,14 @@ from bores.serde.stores.base import (
     validate_path,
 )
 from bores.serde.stores.utils import (
+    LAYOUT_VERSION,
     denormalize_from_storage,
     normalize_loaded_value,
     sequence_to_ndarray,
+    wire_encode_arrays,
+    wire_encode_sequence_arrays,
 )
+from bores.serde.utils import NDARRAY_SENTINEL, native_ndarrays
 
 __all__ = ["ZarrStore"]
 
@@ -40,6 +46,19 @@ ZARR_VERSION_GTE_3 = Version(version("zarr")) >= Version("3.0.0")
 
 
 logger = logging.getLogger(__name__)
+
+_MISSING_GROUP_ERRORS: tuple[type[Exception], ...] = tuple(
+    getattr(zarr.errors, name)
+    for name in ("GroupNotFoundError", "PathNotFoundError")
+    if hasattr(zarr.errors, name)
+)
+"""Errors zarr raises when the store holds no group yet."""
+
+_PAYLOAD_GROUP = "payload"
+"""Group inside an entry that holds the item's datasets and scalar attributes (layout 2)."""
+
+_COMPRESSION_MIN_ELEMENTS = 1024
+"""Arrays with fewer elements are stored uncompressed; a codec would only add overhead."""
 
 
 # Sentinel for None values to avoid object dtype issues
@@ -125,8 +144,11 @@ def _split_path(flat_key: str) -> list[str]:
 _VTYPE_JSON = "json"  # list-of-mappings or arbitrary list/dict -> orjson
 _VTYPE_NONE = "none"  # Python None
 _VTYPE_BOOL = "bool"  # Python bool
+_VTYPE_NDARRAY = "ndarray"  # wire format of a small or compactly encoded array -> orjson
 
-_INTERNAL = {"_vtypes", "_meta", "_index", "_group_name", "count", "version"}
+_INTERNAL = {"_vtypes", "_meta", "_index", "_group_name", "_layout"}
+_LEGACY_INTERNAL = {*_INTERNAL, "count", "version"}
+"""Attributes that layout 1 entries kept apart from the data. Those entries sit directly in the entry group."""
 
 
 def _flatten(
@@ -168,6 +190,11 @@ def _flatten(
             continue
 
         if isinstance(value, Mapping):
+            if NDARRAY_SENTINEL in value:
+                # An array in wire format is one opaque value, not a nest of tiny fields
+                out_scalars[flat_key] = orjson.dumps(dict(value)).decode()
+                out_vtypes[flat_key] = _VTYPE_NDARRAY
+                continue
             _flatten(value, path, out_arrays, out_scalars, out_vtypes)
             continue
 
@@ -198,7 +225,8 @@ def _flatten(
                 # the complexity of flattening further since these are always
                 # small (well perforations, schedule entries, etc.)
                 out_scalars[flat_key] = orjson.dumps(
-                    [dict(item) for item in value], option=orjson.OPT_SERIALIZE_NUMPY
+                    wire_encode_arrays([dict(item) for item in value]),
+                    option=orjson.OPT_SERIALIZE_NUMPY,
                 ).decode()
                 out_vtypes[flat_key] = _VTYPE_JSON
                 continue
@@ -260,7 +288,7 @@ def _unflatten(
 
         if vtype == _VTYPE_NONE:
             value = None
-        elif vtype == _VTYPE_JSON:
+        elif vtype in (_VTYPE_JSON, _VTYPE_NDARRAY):
             value = orjson.loads(raw)
         elif vtype == _VTYPE_BOOL:
             value = bool(raw)
@@ -283,14 +311,16 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
     ```mermaid
     <root.zarr>/
         entry_0000000000/          <- one group per item
-            <encoded->path>         <- zarr dataset  (numpy arrays)
             attrs:
-                <encoded->path>     <- scalar values
-                _scalars_encoded->path: value
-                _vtypes:           <- type tags for non-trivial scalars
                 _meta:             <- user metadata
-                _index:            <- insertion index
+                _index:            <- insertion index, written last (commits the entry)
                 _group_name:       <- group name
+                _layout:           <- layout version
+            payload/               <- the item's data, apart from the metadata
+                <encoded->path>     <- zarr dataset  (large dense numpy arrays)
+                attrs:
+                    <encoded->path> <- scalar values, small or compactly encoded arrays (JSON)
+                    _vtypes:       <- type tags for non-trivial scalars
         entry_0000000001/
         ...
         attrs:
@@ -299,9 +329,22 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
 
     All nesting from the original `Serializable.dump()` dict is
     encoded into flat dataset/attr names using `->`-separated percent-encoded
-    path segments. No sub-groups are created inside entry groups, so every
+    path segments. No sub-groups are created inside the payload, so every
     `append` performs exactly `(number of arrays)` `create_dataset` calls
-    plus two `group.attrs.update` calls, one for scalars and one for metadata.
+    plus two `attrs.update` calls.
+
+    Keeping the metadata apart from the payload means `entries()` and predicate filtering
+    only read a few bytes per entry, however much data the entry holds.
+
+    An entry only exists once its `_index` attribute is written, which is the last thing
+    `append` does. A crash halfway through an entry leaves a group that is ignored when
+    reading and rewritten by the next `append`.
+
+    **Arrays**
+
+    Dense arrays with at least `native_array_min_size` cells are written as chunked, compressed
+    zarr arrays. Arrays that are uniform, layered or sparse keep their compact encoding, and
+    small arrays stay inline, because both are smaller than a zarr array would be.
 
     **Persistent-handle notes**
 
@@ -319,6 +362,9 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         compressor: typing.Literal["zstd", "lz4", "blosclz"] = "lz4",
         compression_level: int = 1,
         chunks: tuple[int, ...] | None = None,
+        *,
+        native_arrays: bool = True,
+        native_array_min_size: int = 4096,
     ) -> None:
         """
         Initialises the store.
@@ -327,8 +373,11 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         :param compressor: Compression algorithm - `'lz4'`, `'zstd'`, or
             `'blosclz'`.
         :param compression_level: Compression level (1-9).
-        :param chunks: Optional explicit chunk shape. When `None` the store
-            picks sensible defaults based on array rank.
+        :param chunks: Optional explicit chunk shape. Only used for arrays of the same rank;
+            every other array gets a chunk shape chosen by zarr.
+        :param native_arrays: Write large dense arrays as zarr arrays. If `False` every array
+            is written in the base64 wire format, as the first versions of this store did.
+        :param native_array_min_size: Smallest number of cells for an array to become a zarr array.
         :raises StorageError: If the path is invalid or has an incompatible
             extension.
         """
@@ -339,6 +388,10 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             else store
         )
         self.chunks = chunks
+        self.native_arrays = native_arrays
+        self.native_array_min_size = native_array_min_size
+        # Index the next appended entry gets. Seeded when a handle is opened and kept in memory
+        # so appends do not have to look at the store.
         self._pending_count: int = 0
 
         # if IS_PYTHON_310_OR_LOWER:
@@ -356,6 +409,22 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         #         shuffle=BloscShuffle.bitshuffle,
         #     )
 
+    @staticmethod
+    def _next_index(root: zarr.Group) -> int:
+        """
+        Returns the index the next entry should get.
+
+        The `count` attribute is only a hint, because it is written when the store is closed
+        and a crash leaves it behind. Existing entries beyond it are skipped, and a last entry
+        that was never committed (no `_index` attribute) is reused so it gets rewritten.
+        """
+        index = int(root.attrs.get("count", 0))  # type: ignore[arg-type]
+        while _get_group_name(index) in root:
+            index += 1
+        if index > 0 and "_index" not in root[_get_group_name(index - 1)].attrs:  # type: ignore[index]
+            index -= 1
+        return index
+
     def open(self, mode: str = "a", **kwargs: typing.Any) -> None:
         """
         Opens the Zarr root group and attaches it to `self._handle`.
@@ -367,57 +436,74 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         if self._handle is not None:
             return
         try:
-            self._handle = zarr.open_group(
+            handle = zarr.open_group(
                 store=self.store,
                 mode=mode,  # type: ignore[arg-type]
                 zarr_version=2,
             )
-            # Seed in-memory counter
-            self._pending_count = int(self._handle.attrs.get("count", 0))  # type: ignore
-            logger.debug(f"{self.__class__.__name__} opened (mode={mode!r}): {self.store!s}")
+            self._pending_count = 0 if mode == "r" else self._next_index(handle)
         except Exception as exc:
             raise StorageError(f"Failed to open {self.__class__.__name__}: {exc}") from exc
+        self._handle = handle
+        logger.debug(f"{self.__class__.__name__} opened (mode={mode!r}): {self.store!s}")
 
     def close(self, consolidate: bool = False) -> None:
         """
-        Flushes in-memory count` to disk and release the open Zarr handle.
+        Writes the entry count and releases the open Zarr handle.
 
         :param consolidate: If `True`, call `zarr.consolidate_metadata`
             before releasing. False by default. Pass `True` when you want
             faster subsequent reads and are willing to pay the one-time
             directory scan cost.
+        :raises StorageError: If the count cannot be written. The handle is released either way.
         """
         if self._handle is None:
-            logger.debug(
-                f"`{self.__class__.__name__}.open()` called while handle already open; ignored."
-            )
             return
-        try:
-            self._handle.attrs["count"] = self._pending_count
-            if consolidate and isinstance(self.store, Path) and self.store.exists():
-                try:
-                    zarr.consolidate_metadata(self.store)  # type: ignore[arg-type]
-                except Exception as exc:
-                    logger.error(
-                        f"An error occurred while consolidating metadata: {exc}",
-                        exc_info=True,
-                    )
-        except Exception as exc:
-            logger.warning(f"Error closing {self.__class__.__name__}: {exc}", exc_info=True)
-        finally:
-            self._handle = None
-            self._pending_count = 0
 
-    def _get_chunks(self, shape: tuple[int, ...]) -> tuple[int, ...] | None:
-        if self.chunks:
-            return self.chunks
-        limit = 1024 if len(shape) == 1 else 100 if len(shape) == 2 else 20
-        # A chunk can not be empty, even for an array that has no elements along an axis.
-        return tuple(max(1, min(limit, size)) for size in shape)
+        handle, self._handle = self._handle, None
+        next_index, self._pending_count = self._pending_count, 0
+        try:
+            if not handle.read_only:
+                handle.attrs["count"] = next_index
+        except Exception as exc:
+            raise StorageError(f"Failed to close {self.__class__.__name__}: {exc}") from exc
+
+        if consolidate and isinstance(self.store, Path) and self.store.exists():
+            try:
+                zarr.consolidate_metadata(self.store)  # type: ignore[arg-type]
+            except Exception as exc:
+                logger.error(
+                    f"An error occurred while consolidating metadata: {exc}",
+                    exc_info=True,
+                )
+
+    @contextmanager
+    def _released_handle(self) -> typing.Generator[None, None, None]:
+        """Closes the persistent handle (if any) for the block and reopens it in append mode."""
+        had_open_handle = self._handle is not None
+        if had_open_handle:
+            self.close()
+        try:
+            yield
+        finally:
+            if had_open_handle:
+                self.open(mode="a")
+
+    def _get_chunks(self, shape: tuple[int, ...]) -> tuple[int, ...] | bool:
+        """The configured chunk shape if it fits this rank, otherwise `True` (zarr decides)."""
+        if 0 in shape:
+            # A chunk can not be empty, even for an array that has no elements along an axis.
+            return tuple(max(1, size) for size in shape)
+        if self.chunks and len(self.chunks) == len(shape):
+            return tuple(
+                max(1, min(chunk, size)) for chunk, size in zip(self.chunks, shape, strict=True)
+            )
+        return True
 
     def _create_dataset(self, group: zarr.Group, name: str, data: np.ndarray) -> zarr.Array:
         chunks = self._get_chunks(data.shape)
         is_string_array = data.dtype == object
+        compressor = self.compressor if data.size >= _COMPRESSION_MIN_ELEMENTS else None
         # `_sequence_to_ndarray`/`_zarr_string_array` only ever produce
         # `dtype=object` for the "sequence of str" case (every other path
         # raises rather than falling back to `object`), so this is an
@@ -427,8 +513,8 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
                 name=name,
                 data=data,
                 dtype=str if is_string_array else data.dtype,
-                chunks=chunks or "auto",
-                compressor=self.compressor,
+                chunks="auto" if chunks is True else chunks,
+                compressor=compressor,
                 overwrite=True,
             )
         return group.create_dataset(
@@ -438,7 +524,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             dtype=object if is_string_array else data.dtype,
             object_codec=VLenUTF8() if is_string_array else None,
             chunks=chunks,
-            compressor=self.compressor,
+            compressor=compressor,
             overwrite=True,
         )
 
@@ -453,6 +539,20 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             return self._handle
         return zarr.open_group(store=self.store, mode=mode, zarr_version=2)  # type: ignore[arg-type]
 
+    def _existing_root(self) -> zarr.Group | None:
+        """The root group for reading, or None if nothing has been written to the store yet."""
+        try:
+            return self._open_root("r")
+        except _MISSING_GROUP_ERRORS:
+            return None
+
+    def _dump_item(self, item: SerializableT) -> Mapping[str, typing.Any]:
+        if not self.native_arrays:
+            return item.dump()
+        with native_ndarrays(min_size=self.native_array_min_size):
+            dumped = item.dump()
+        return wire_encode_sequence_arrays(dumped)
+
     def _write_entry(
         self,
         root: zarr.Group,
@@ -463,15 +563,15 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         """
         Writes one `Serializable` into *root* at position *index*.
 
-        The entry group contains only flat datasets and two `group.attrs.update`
-        calls; one for all scalar values (keyed by encoded path) and one for
-        entry metadata. No sub-groups are created.
+        The payload group contains only flat datasets and one `attrs.update` call for all
+        scalar values (keyed by encoded path). No sub-groups are created below it.
         """
         group_name = _get_group_name(index)
-        item_group = root.require_group(group_name)
+        # `overwrite` clears whatever a crashed write left behind under this name
+        item_group = root.create_group(group_name, overwrite=True)
+        payload_group = item_group.create_group(_PAYLOAD_GROUP)
 
-        raw = item.dump()
-        arrays, scalars, vtypes = _flatten(raw)
+        arrays, scalars, vtypes = _flatten(self._dump_item(item))
 
         # Collision guard. Two paths must never produce the same key
         assert len(arrays) + len(scalars) == len(set(list(arrays) + list(scalars))), (
@@ -481,19 +581,17 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
 
         # Write all arrays as flat datasets
         for flat_key, array in arrays.items():
-            self._create_dataset(item_group, name=flat_key, data=array)
+            self._create_dataset(payload_group, name=flat_key, data=array)
+        payload_group.attrs.update({**scalars, "_vtypes": vtypes})
 
-        # Write all scalars and vtypes in two `attrs.update` calls
-        if scalars:
-            item_group.attrs.update(scalars)
-
+        entry_meta = meta(item) if meta is not None else {}
         item_group.attrs.update({
-            "_vtypes": vtypes,
-            "_meta": meta(item) if meta is not None else {},
-            "_index": index,
+            "_meta": entry_meta,
             "_group_name": group_name,
+            "_layout": LAYOUT_VERSION,
+            "_index": index,  # Written last: this is what makes the entry exist for readers
         })
-        return EntryMeta(idx=index, group_name=group_name, meta={})
+        return EntryMeta(idx=index, group_name=group_name, meta=entry_meta)
 
     def _read_entry(self, item_group: zarr.Group) -> dict[str, typing.Any]:
         """
@@ -501,24 +599,38 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
 
         Strips internal metadata keys before returning.
         """
+        layout = int(item_group.attrs.get("_layout", 1))  # type: ignore[arg-type]
+        if layout >= LAYOUT_VERSION:
+            source, internal = item_group[_PAYLOAD_GROUP], _INTERNAL  # type: ignore[index]
+        else:
+            source, internal = item_group, _LEGACY_INTERNAL
+
         # Collect flat arrays
         arrays = {
-            key: item_group[key][:]  # type: ignore[index]
-            for key in item_group.array_keys()  # type: ignore[attr-defined]
+            key: source[key][:]  # type: ignore[index]
+            for key in source.array_keys()  # type: ignore[attr-defined]
         }
 
         # Collect flat scalars, stripping internal keys
         scalars: dict[str, typing.Any] = {
-            k: v for k, v in item_group.attrs.items() if k not in _INTERNAL
+            k: v for k, v in source.attrs.items() if k not in internal
         }
-        vtypes: dict[str, str] = dict(item_group.attrs.get("_vtypes", {}))
+        vtypes: dict[str, str] = dict(source.attrs.get("_vtypes", {}))
         return _unflatten(arrays, scalars, vtypes)  # type: ignore[arg-type]
+
+    @staticmethod
+    def _entry_meta(group: zarr.Group, name: str) -> EntryMeta | None:
+        """The metadata record of an entry group, or None if `name` is not a committed entry."""
+        idx = _get_index_from_group_name(name)
+        if idx is None or "_index" not in group.attrs:
+            return None
+        return EntryMeta(idx=idx, group_name=name, meta=dict(group.attrs.get("_meta", {})))  # type: ignore[arg-type]
 
     @reraise_storage_error
     def dump(
         self,
         data: typing.Iterable[SerializableT],
-        validator: typing.Callable[[SerializableT], SerializableT] | None = None,
+        validator: DataValidator[SerializableT] | None = None,
         meta: typing.Callable[[SerializableT], dict[str, typing.Any]] | None = None,
     ) -> None:
         """
@@ -528,32 +640,25 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         :param validator: Optional per-item validator/transformer.
         :param meta: Optional callable returning a metadata dict for each item.
         """
-        had_open_handle = self._handle is not None
-        if had_open_handle:
-            # Flush and close existing handle before truncating
-            self.close()
+        with self._released_handle():
+            root = zarr.open_group(store=self.store, mode="w", zarr_version=2)  # type: ignore[arg-type]
+            count = 0
+            for index, item in enumerate(data):
+                if validator is not None:
+                    item = validator(item)
+                self._write_entry(root=root, index=index, item=item, meta=meta)
+                count += 1
 
-        root = zarr.open_group(store=self.store, mode="w", zarr_version=2)  # type: ignore[arg-type]
-        count = 0
-        for index, item in enumerate(data):
-            if validator is not None:
-                item = validator(item)
-            self._write_entry(root, index, item, meta)
-            count += 1
-
-        root.attrs["count"] = count
+            root.attrs["count"] = count
         logger.debug(
             f"{self.__class__.__name__}: dump complete, {count} entries -> {self.store!s}"
         )
-        if had_open_handle:
-            # Re-open so subsequent operations still work
-            self.open(mode="a")
 
     @reraise_storage_error
     def append(
         self,
         item: SerializableT,
-        validator: typing.Callable[[SerializableT], SerializableT] | None = None,
+        validator: DataValidator[SerializableT] | None = None,
         meta: typing.Callable[[SerializableT], dict[str, typing.Any]] | None = None,
     ) -> EntryMeta:
         """
@@ -565,19 +670,14 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         :returns: The `EntryMeta` record for the appended item.
         """
         root = self._open_root("a")
-
-        if self._handle is not None:
-            # Uses the in-memory `_pending_count` when a persistent handle is open
-            index = self._pending_count
-        else:
-            index = int(root.attrs.get("count", 0))  # type: ignore
+        index = self._pending_count if self._handle is not None else self._next_index(root)
 
         if validator is not None:
             item = validator(item)
 
-        entry = self._write_entry(root, index, item, meta)
+        entry = self._write_entry(root=root, index=index, item=item, meta=meta)
         if self._handle is not None:
-            self._pending_count += 1
+            self._pending_count = index + 1  # Written to the store on `close()`
         else:
             root.attrs["count"] = index + 1
 
@@ -593,24 +693,15 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
 
         :returns: List of `EntryMeta` instances in insertion order.
         """
-        try:
-            root = self._open_root("r")
-        except Exception as exc:
-            logger.error(exc, exc_info=True)
+        root = self._existing_root()
+        if root is None:
             return []
 
         metas = []
         for name in sorted(root.group_keys()):  # type: ignore[attr-defined]
-            idx = _get_index_from_group_name(name)
-            if idx is not None:
-                group = root[name]
-                metas.append(
-                    EntryMeta(
-                        idx=idx,
-                        group_name=name,
-                        meta=dict(group.attrs.get("_meta", {})),
-                    )
-                )
+            entry_meta = self._entry_meta(group=root[name], name=name)  # type: ignore[arg-type,index]
+            if entry_meta is not None:
+                metas.append(entry_meta)
         return metas
 
     @reraise_storage_error
@@ -619,7 +710,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         typ: type[SerializableT],
         indices: typing.Sequence[int] | None = None,
         predicate: typing.Callable[[EntryMeta], bool] | None = None,
-        validator: typing.Callable[[SerializableT], SerializableT] | None = None,
+        validator: DataValidator[SerializableT] | None = None,
     ) -> typing.Generator[SerializableT, None, None]:
         """
         Loads and yield items from the store in insertion order.
@@ -627,42 +718,43 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         Filtering is applied before any array data is deserialised.
 
         :param typ: The `Serializable` subclass to deserialise into.
-        :param indices: If given, load only entries at these positions.
+        :param indices: If given, load only entries at these positions, in the order given.
+            Unknown positions raise `IndexError`.
         :param predicate: If given (and `indices` is `None`), yield only
             entries for which `predicate(entry_meta)` returns `True`.
         :param validator: Optional post-load callable applied before yielding.
         :returns: Generator of deserialised items.
         """
-        root = self._open_root("r")
+        root = self._existing_root()
+        if root is None:
+            if indices:
+                raise IndexError(f"Entry index {indices[0]} is out of range")
+            return
 
         if indices is not None:
-            index_set = set(indices)
-            for name in sorted(root.group_keys()):  # type: ignore[attr-defined]
-                idx = _get_index_from_group_name(name)
-                if idx is not None and idx in index_set:
-                    raw = self._read_entry(root[name])  # type: ignore[index]
-                    obj = typ.load(raw)
-                    yield validator(obj) if validator is not None else obj
+            names = []
+            for index in indices:
+                name = _get_group_name(index)
+                if index < 0 or name not in root or "_index" not in root[name].attrs:  # type: ignore[index]
+                    raise IndexError(f"Entry index {index} is out of range")
+                names.append(name)
         else:
+            names = []
             for name in sorted(root.group_keys()):  # type: ignore[attr-defined]
-                idx = _get_index_from_group_name(name)
-                if idx is not None:
-                    group = root[name]
-                    entry_meta = EntryMeta(
-                        idx=idx,
-                        group_name=name,
-                        meta=dict(group.attrs.get("_meta", {})),
-                    )
-                    if predicate is None or predicate(entry_meta):
-                        raw = self._read_entry(group)  # type: ignore[arg-type]
-                        obj = typ.load(raw)
-                        yield validator(obj) if validator is not None else obj
+                entry_meta = self._entry_meta(group=root[name], name=name)  # type: ignore[arg-type,index]
+                if entry_meta is None:
+                    continue
+                if predicate is None or predicate(entry_meta):
+                    names.append(name)
+
+        for name in names:
+            loaded = typ.load(self._read_entry(root[name]))  # type: ignore[arg-type,index]
+            yield validator(loaded) if validator is not None else loaded
 
     def flush(self) -> None:
         """Clears every data item stored (destructive)."""
-        store = self.store
-        if isinstance(store, Path):
-            shutil.rmtree(store)
+        with self._released_handle():
+            zarr.open_group(store=self.store, mode="w", zarr_version=2)  # type: ignore[arg-type]
 
     def __repr__(self) -> str:
         cname = getattr(self.compressor, "cname", str(self.compressor))

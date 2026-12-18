@@ -1,0 +1,195 @@
+"""Shared implementation of the stores that keep every entry in one text file."""
+
+import logging
+import typing
+from abc import abstractmethod
+from os import PathLike
+
+from bores.errors import StorageError
+from bores.serde.base import SerializableT
+from bores.serde.stores.base import (
+    DataStore,
+    DataValidator,
+    EntryMeta,
+    _get_group_name,
+    reraise_storage_error,
+    resolve_indices,
+    validate_path,
+)
+
+__all__ = ["ListFileStore"]
+
+logger = logging.getLogger(__name__)
+
+EntryRecord = dict[str, typing.Any]
+"""One persisted entry: `_index`, `_group_name`, `_meta` and the dumped `data`."""
+
+
+def _entry_meta(record: EntryRecord) -> EntryMeta:
+    return EntryMeta(
+        idx=record["_index"],
+        group_name=record["_group_name"],
+        meta=record["_meta"],
+    )
+
+
+class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
+    """
+    Base class of the stores that hold all entries in a single file (`JSONStore`, `YAMLStore`).
+
+    Such a file can only be read and written as a whole, so `open()` loads it into
+    `self._handle` (a plain list of entry records) and `close()` writes that list back
+    atomically. While the handle is open, `dump` and `append` only touch the list:
+
+    ```python
+    with store(mode="a"):
+        for item in items:
+            store.append(item)  # in-memory only
+    # <- file written once here by close()
+    ```
+
+    `append` also works without an open handle, but then every call reads and rewrites the
+    whole file, which is why `can_append` is `False`: it tells callers such as `DataStream`
+    that this store is not meant for appending one item at a time.
+
+    Subclasses provide the file format through `_read_items` and `_write_items`.
+    """
+
+    can_append: bool = False
+
+    def __init__(self, filepath: PathLike | str, *, expected_extension: str) -> None:
+        super().__init__()
+        self.filepath = validate_path(
+            filepath, expected_extension=expected_extension, create_if_not_exists=True
+        )
+
+    @abstractmethod
+    def _read_items(self) -> list[EntryRecord]:
+        """Parses the file. Returns an empty list if the file is missing or empty."""
+        ...
+
+    @abstractmethod
+    def _write_items(self, items: list[EntryRecord]) -> None:
+        """Writes `items` to the file. Must leave the old file intact if writing fails."""
+        ...
+
+    def open(self, mode: str = "a", **kwargs: typing.Any) -> None:
+        """
+        Loads the file into memory as `self._handle` (a list).
+
+        :param mode: `"a"` to load existing contents for appending (default),
+            `"w"` to start with an empty list (discard existing data).
+        :raises StorageError: If the file cannot be read.
+        """
+        if self._handle is not None:
+            logger.debug(
+                f"`{self.__class__.__name__}.open()` called while handle already open; ignored."
+            )
+            return
+        try:
+            self._handle = [] if mode == "w" else self._read_items()
+            logger.debug(f"{self.__class__.__name__} opened (mode={mode!r}): {self.filepath}")
+        except Exception as exc:
+            self._handle = None
+            raise StorageError(f"Failed to open {self.__class__.__name__}: {exc}") from exc
+
+    def close(self) -> None:
+        """
+        Writes `self._handle` back to disk and releases it.
+
+        Idempotent. Safe to call when no handle is open.
+
+        :raises StorageError: If the file cannot be written. The previous file is kept.
+        """
+        if self._handle is None:
+            return
+        items, self._handle = self._handle, None
+        try:
+            self._write_items(items)
+            logger.debug(
+                f"{self.__class__.__name__} closed (wrote {len(items)} entries): {self.filepath}"
+            )
+        except Exception as exc:
+            raise StorageError(f"Failed to close/write {self.__class__.__name__}: {exc}") from exc
+
+    @staticmethod
+    def _build_record(
+        index: int,
+        item: SerializableT,
+        validator: DataValidator[SerializableT] | None,
+        meta: typing.Callable[[SerializableT], dict[str, typing.Any]] | None,
+    ) -> EntryRecord:
+        if validator is not None:
+            item = validator(item)
+        return {
+            "_index": index,
+            "_group_name": _get_group_name(index),
+            "_meta": meta(item) if meta is not None else {},
+            "data": item.dump(),
+        }
+
+    def _items(self) -> list[EntryRecord]:
+        """The open handle if there is one, otherwise a fresh read of the file."""
+        return self._handle if self._handle is not None else self._read_items()
+
+    @reraise_storage_error
+    def dump(
+        self,
+        data: typing.Iterable[SerializableT],
+        validator: DataValidator[SerializableT] | None = None,
+        meta: typing.Callable[[SerializableT], dict[str, typing.Any]] | None = None,
+    ) -> None:
+        items = [
+            self._build_record(index=index, item=item, validator=validator, meta=meta)
+            for index, item in enumerate(data)
+        ]
+        if self._handle is not None:
+            # Replace in-memory list; file written on close()
+            self._handle[:] = items
+        else:
+            self._write_items(items)
+
+    @reraise_storage_error
+    def append(
+        self,
+        item: SerializableT,
+        validator: DataValidator[SerializableT] | None = None,
+        meta: typing.Callable[[SerializableT], dict[str, typing.Any]] | None = None,
+    ) -> EntryMeta:
+        items = self._items()
+        index = items[-1]["_index"] + 1 if items else 0
+        record = self._build_record(index=index, item=item, validator=validator, meta=meta)
+        items.append(record)
+        if self._handle is None:
+            self._write_items(items)
+        return _entry_meta(record)
+
+    @reraise_storage_error
+    def entries(self) -> list[EntryMeta]:
+        return [_entry_meta(record) for record in self._items()]
+
+    @reraise_storage_error
+    def load(
+        self,
+        typ: type[SerializableT],
+        indices: typing.Sequence[int] | None = None,
+        predicate: typing.Callable[[EntryMeta], bool] | None = None,
+        validator: DataValidator[SerializableT] | None = None,
+    ) -> typing.Generator[SerializableT, None, None]:
+        records = list(self._items()) if self._handle is not None else self._items()
+
+        if indices is not None:
+            by_index = {record["_index"]: record for record in records}
+            records = resolve_indices(requested=indices, available=by_index)
+        elif predicate is not None:
+            records = [record for record in records if predicate(_entry_meta(record))]
+
+        for record in records:
+            loaded = typ.load(record["data"])
+            yield validator(loaded) if validator is not None else loaded
+
+    def flush(self) -> None:
+        self.dump([])
+
+    def __repr__(self) -> str:
+        return f"{self.__class__.__name__}(filepath={self.filepath!r})"

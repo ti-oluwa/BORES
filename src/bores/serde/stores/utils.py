@@ -6,14 +6,28 @@ from collections.abc import Mapping, Sequence
 import numpy as np
 import numpy.typing as npt
 
+from bores.serde.utils import serialize_ndarray
+
 __all__ = [
+    "LAYOUT_VERSION",
     "NONE_SENTINEL",
     "denormalize_from_storage",
     "is_none_sentinel",
     "normalize_for_storage",
     "normalize_loaded_value",
     "sequence_to_ndarray",
+    "wire_encode_arrays",
+    "wire_encode_sequence_arrays",
 ]
+
+LAYOUT_VERSION = 2
+"""
+Version of the on-disk entry layout, written to every entry by the array-backed stores.
+
+Version 2 keeps large arrays as native datasets, tags groups that hold a sequence of
+mappings, and stores each entry's bulk data apart from its metadata. Entries without the
+marker were written by version 1 and are read with the original rules.
+"""
 
 # Sentinel for None values to avoid object dtype issues
 NONE_SENTINEL = "__NONE_SENTINEL__"
@@ -114,3 +128,35 @@ def normalize_loaded_value(value: typing.Any) -> typing.Any:
             return denormalize_from_storage(result)
         return value
     return denormalize_from_storage(value)
+
+
+def wire_encode_arrays(value: typing.Any) -> typing.Any:
+    """
+    Replaces every numpy array inside `value` (mappings and sequences are searched) with its
+    wire format, so the result can be written as JSON without losing dtype or shape.
+    """
+    if isinstance(value, np.ndarray):
+        return serialize_ndarray(value)
+    if isinstance(value, Mapping):
+        return {key: wire_encode_arrays(item) for key, item in value.items()}
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
+        return [wire_encode_arrays(item) for item in value]
+    return value
+
+
+def wire_encode_sequence_arrays(data: Mapping[str, typing.Any]) -> dict[str, typing.Any]:
+    """
+    Returns `data` with the arrays that sit inside sequences replaced by their wire format.
+
+    Arrays that are direct values of a mapping can become native datasets, but a list of arrays
+    has no dataset to live in, so those travel as wire-format entries of the sequence instead.
+    """
+    result: dict[str, typing.Any] = {}
+    for key, value in data.items():
+        if isinstance(value, Mapping):
+            result[key] = wire_encode_sequence_arrays(value)
+        elif isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
+            result[key] = wire_encode_arrays(value)
+        else:
+            result[key] = value
+    return result

@@ -16,7 +16,7 @@ import numpy.typing as npt
 from typing_extensions import Self
 
 from bores.errors import DeserializationError, SerializationError, ValidationError
-from bores.serde.utils import deserialize_ndarray, serialize_ndarray
+from bores.serde.utils import deserialize_ndarray, dump_ndarray
 
 __all__ = [
     "Serializable",
@@ -427,16 +427,16 @@ converter.register_structure_hook_factory(
 )
 
 
-def ndarray_serializer(array: npt.NDArray) -> dict[str, typing.Any]:
-    return serialize_ndarray(array)
+def ndarray_serializer(array: npt.NDArray) -> dict[str, typing.Any] | npt.NDArray:
+    return dump_ndarray(array)
 
 
 def ndarray_deserializer(data: typing.Any) -> npt.NDArray:
     return deserialize_ndarray(data)
 
 
-def unstructure_ndarray(obj: npt.NDArray) -> dict[str, typing.Any]:
-    return serialize_ndarray(obj)
+def unstructure_ndarray(obj: npt.NDArray) -> dict[str, typing.Any] | npt.NDArray:
+    return dump_ndarray(obj)
 
 
 def structure_ndarray(data: typing.Any, typ: typing.Any) -> npt.NDArray:
@@ -453,7 +453,7 @@ def register_ndarray_serializers() -> None:
         if _ndarray_serializers_registered:
             return
 
-        register_type_serializer(typ=np.ndarray, serializer=serialize_ndarray)
+        register_type_serializer(typ=np.ndarray, serializer=ndarray_serializer)
         register_type_deserializer(typ=np.ndarray, deserializer=ndarray_deserializer)
         converter.register_unstructure_hook_func(is_ndarray_type, unstructure_ndarray)
         converter.register_structure_hook_func(is_ndarray_type, structure_ndarray)

@@ -1,0 +1,369 @@
+"""Tests for `bores.serde.stores.base`, and the behaviour every store shares."""
+
+import typing
+from pathlib import Path
+
+import attrs
+import numpy as np
+import pytest
+
+from bores.errors import DeserializationError, StorageError
+from bores.serde import Serializable
+from bores.serde.stores.base import (
+    DataStore,
+    StoreSerializable,
+    atomic_write,
+    reraise_storage_error,
+    resolve_indices,
+)
+from bores.serde.utils import AnyArray
+from bores.types import FloatArray, OneDimension, ThreeDimensions
+from tests.serde.factories import LARGE_GRID, Inner, Sample, assert_samples_equal, make_sample
+
+
+class TestResolveIndices:
+    """`resolve_indices` looks entries up in the order the caller asked for them."""
+
+    def test_follows_the_requested_order_and_keeps_repeats(self) -> None:
+        available = {0: "a", 1: "b", 2: "c"}
+        assert resolve_indices(requested=[2, 0, 2], available=available) == ["c", "a", "c"]
+
+    @pytest.mark.parametrize("unknown", [3, -1])
+    def test_an_index_that_does_not_exist_raises_index_error(self, unknown: int) -> None:
+        with pytest.raises(IndexError, match=str(unknown)):
+            resolve_indices(requested=[0, unknown], available={0: "a", 1: "b", 2: "c"})
+
+
+class TestAtomicWrite:
+    """`atomic_write` leaves either the whole old file or the whole new one."""
+
+    def test_the_new_content_replaces_the_old(self, tmp_path: Path) -> None:
+        path = tmp_path / "data.bin"
+        path.write_bytes(b"old")
+        with atomic_write(path) as file:
+            file.write(b"new")
+        assert path.read_bytes() == b"new"
+
+    def test_a_failure_keeps_the_old_content_and_leaves_no_temporary_file(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "data.bin"
+        path.write_bytes(b"old")
+        with pytest.raises(RuntimeError, match="crash"):
+            with atomic_write(path) as file:
+                file.write(b"half a docum")
+                raise RuntimeError("crash mid-write")
+        assert path.read_bytes() == b"old"
+        assert [entry.name for entry in tmp_path.iterdir()] == ["data.bin"]
+
+    def test_the_permissions_of_the_existing_file_are_kept(self, tmp_path: Path) -> None:
+        path = tmp_path / "data.bin"
+        path.write_bytes(b"old")
+        path.chmod(0o640)
+        with atomic_write(path) as file:
+            file.write(b"new")
+        assert path.stat().st_mode & 0o777 == 0o640
+
+    def test_a_text_file_can_be_written(self, tmp_path: Path) -> None:
+        path = tmp_path / "data.txt"
+        with atomic_write(path, mode="w", encoding="utf-8") as file:
+            file.write("héllo")
+        assert path.read_text(encoding="utf-8") == "héllo"
+
+
+class TestReraiseStorageError:
+    """`reraise_storage_error` turns unexpected failures into `StorageError`."""
+
+    def test_an_ordinary_error_becomes_a_storage_error_that_names_it(self) -> None:
+        @reraise_storage_error
+        def fail() -> None:
+            raise OSError("disk full")
+
+        with pytest.raises(StorageError, match="OSError: disk full"):
+            fail()
+
+    def test_errors_raised_while_a_generator_is_iterated_are_wrapped_too(self) -> None:
+        @reraise_storage_error
+        def read() -> typing.Iterator[int]:
+            yield 1
+            raise OSError("unreadable")
+
+        iterator = read()
+        assert next(iterator) == 1
+        with pytest.raises(StorageError, match="unreadable"):
+            next(iterator)
+
+    def test_bores_errors_and_index_errors_keep_their_type(self) -> None:
+        @reraise_storage_error
+        def broken() -> None:
+            raise DeserializationError("bad data")
+
+        @reraise_storage_error
+        def missing() -> typing.Iterator[int]:
+            raise IndexError("no such entry")
+            yield
+
+        with pytest.raises(DeserializationError):
+            broken()
+        with pytest.raises(IndexError):
+            list(missing())
+
+
+class TestStoreSerializableRead:
+    """`read` takes the first entry and releases the store's generator."""
+
+    def test_the_load_generator_is_closed_after_reading(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from bores.serde.stores.json import JSONStore
+
+        closed: list[bool] = []
+
+        def tracking_load(*args: typing.Any, **kwargs: typing.Any) -> typing.Iterator[Sample]:
+            try:
+                yield make_sample(step=0)
+                yield make_sample(step=1)
+            finally:
+                closed.append(True)
+
+        @attrs.define
+        class Record(StoreSerializable):
+            step: int
+
+        store = JSONStore(tmp_path / "data.json")
+        monkeypatch.setattr(store, "load", tracking_load)
+        record = Record.read(store)
+        assert record is not None and record.step == 0
+        assert closed == [True]
+
+
+class TestEveryStore:
+    """Behaviour that `HDF5Store`, `ZarrStore`, `JSONStore` and `YAMLStore` all share."""
+
+    def test_samples_round_trip(self, store: DataStore) -> None:
+        samples = [make_sample(step=step, shape=LARGE_GRID) for step in range(3)]
+        store.dump(samples)
+        loaded = list(store.load(Sample))
+        assert len(loaded) == 3
+        for actual, expected in zip(loaded, samples, strict=True):
+            assert_samples_equal(actual=actual, expected=expected)
+
+    def test_a_dict_keyed_by_numbers_stays_a_dict(self, store: DataStore) -> None:
+        # Region numbers ("1", "2", ...) were turned into a list when loading from HDF5.
+        store.dump([make_sample(step=1)])
+        assert list(next(store.load(Sample)).regions) == ["1", "2"]
+
+    def test_entries_report_the_index_and_the_metadata(self, store: DataStore) -> None:
+        store.dump(
+            [make_sample(step=step) for step in range(3)], meta=lambda item: {"s": item.step}
+        )
+        entries = store.entries()
+        assert [entry.idx for entry in entries] == [0, 1, 2]
+        assert [entry.meta for entry in entries] == [{"s": 0}, {"s": 1}, {"s": 2}]
+        assert store.count() == 3
+        assert store.max_index() == 2
+
+    def test_a_store_that_was_never_written_is_empty(self, store: DataStore) -> None:
+        assert store.entries() == []
+        assert list(store.load(Sample)) == []
+        assert store.count() == 0
+        assert store.max_index() is None
+        with pytest.raises(IndexError):
+            list(store.load(Sample, indices=[0]))
+
+    def test_dump_replaces_what_was_stored(self, store: DataStore) -> None:
+        store.dump([make_sample(step=0), make_sample(step=1)])
+        store.dump([make_sample(step=9)])
+        assert [sample.step for sample in store.load(Sample)] == [9]
+
+    def test_flush_empties_the_store_and_it_stays_usable(self, store: DataStore) -> None:
+        store.dump([make_sample(step=0), make_sample(step=1)])
+        store.flush()
+        assert store.count() == 0
+        store.append(make_sample(step=5))
+        assert [sample.step for sample in store.load(Sample)] == [5]
+
+
+class TestAppend:
+    """`append` adds one entry after the ones that are there."""
+
+    def test_the_returned_entry_holds_the_stored_metadata(self, store: DataStore) -> None:
+        entry = store.append(make_sample(step=4), meta=lambda item: {"step": item.step})
+        assert (entry.idx, entry.meta) == (0, {"step": 4})
+        assert store.entries()[0].meta == {"step": 4}
+
+    def test_each_append_without_an_open_store_continues_the_index(self, store: DataStore) -> None:
+        assert [store.append(make_sample(step=step)).idx for step in range(3)] == [0, 1, 2]
+        assert store.count() == 3
+
+    def test_appends_continue_across_sessions(self, store: DataStore) -> None:
+        with store(mode="a"):
+            for step in range(3):
+                store.append(make_sample(step=step))
+        with store(mode="a"):
+            store.append(make_sample(step=3))
+        assert [sample.step for sample in store.load(Sample)] == [0, 1, 2, 3]
+
+    def test_dump_inside_an_open_store_replaces_and_appending_goes_on(
+        self, store: DataStore
+    ) -> None:
+        with store(mode="a"):
+            store.append(make_sample(step=0))
+            store.dump([make_sample(step=10), make_sample(step=11)])
+            store.append(make_sample(step=12))
+        assert [sample.step for sample in store.load(Sample)] == [10, 11, 12]
+
+    def test_flush_inside_an_open_store_empties_it_and_appending_goes_on(
+        self, store: DataStore
+    ) -> None:
+        with store(mode="a"):
+            store.append(make_sample(step=0))
+            store.flush()
+            store.append(make_sample(step=1))
+        assert [sample.step for sample in store.load(Sample)] == [1]
+
+
+class TestLoad:
+    """`load` picks entries by index or by metadata and can transform them."""
+
+    def test_indices_are_returned_in_the_order_requested(self, store: DataStore) -> None:
+        store.dump([make_sample(step=step) for step in range(5)])
+        assert [s.step for s in store.load(Sample, indices=[3, 1, 3])] == [3, 1, 3]
+
+    @pytest.mark.parametrize("unknown", [5, 99, -1])
+    def test_an_index_that_does_not_exist_raises_index_error(
+        self, store: DataStore, unknown: int
+    ) -> None:
+        store.dump([make_sample(step=step) for step in range(5)])
+        with pytest.raises(IndexError):
+            list(store.load(Sample, indices=[0, unknown]))
+
+    def test_a_predicate_selects_by_metadata(self, store: DataStore) -> None:
+        store.dump(
+            [make_sample(step=step) for step in range(6)], meta=lambda item: {"s": item.step}
+        )
+        even = list(store.load(Sample, predicate=lambda entry: entry.meta["s"] % 2 == 0))
+        assert [sample.step for sample in even] == [0, 2, 4]
+
+    def test_indices_win_over_a_predicate(self, store: DataStore) -> None:
+        store.dump([make_sample(step=step) for step in range(4)])
+        loaded = list(store.load(Sample, indices=[2], predicate=lambda entry: False))
+        assert [sample.step for sample in loaded] == [2]
+
+    def test_a_validator_is_applied_on_the_way_in_and_on_the_way_out(
+        self, store: DataStore
+    ) -> None:
+        def doubled(item: Sample) -> Sample:
+            item.step *= 2
+            return item
+
+        store.dump([make_sample(step=1)], validator=doubled)
+        assert next(store.load(Sample)).step == 2
+        assert next(store.load(Sample, validator=doubled)).step == 4
+
+
+class TestContextManager:
+    """`with store(mode=...)` opens the store once for a run of calls."""
+
+    def test_nesting_leaves_the_outer_session_open(self, store: DataStore) -> None:
+        with store(mode="a"):
+            with store(mode="a"):
+                store.append(make_sample(step=0))
+            assert store._handle is not None  # the inner exit must not close the outer session
+            store.append(make_sample(step=1))
+        assert store._handle is None
+        assert store.count() == 2
+
+
+@attrs.define
+class Reserved(Serializable):
+    """Fields named like attributes the stores keep for themselves."""
+
+    count: int
+    version: str
+    values: FloatArray[OneDimension]
+
+
+@attrs.define
+class ArrayContainers(Serializable):
+    big_list: list[FloatArray[OneDimension]]
+    named: dict[str, FloatArray[OneDimension]]
+    nested: list[Inner]
+
+
+@attrs.define
+class Field(Serializable):
+    values: AnyArray
+
+
+class TestArrays:
+    """Arrays come back with the dtype, shape and bits they went in with."""
+
+    def test_fields_named_like_internal_attributes_survive(self, store: DataStore) -> None:
+        item = Reserved(count=7, version="v3", values=np.arange(10.0))
+        store.dump([item])
+        loaded = next(store.load(Reserved))
+        assert (loaded.count, loaded.version) == (7, "v3")
+        np.testing.assert_array_equal(loaded.values, item.values)
+
+    def test_arrays_inside_lists_and_dicts_round_trip(self, store: DataStore) -> None:
+        rng = np.random.default_rng(3)
+        item = ArrayContainers(
+            big_list=[rng.random(5000), rng.random(9)],
+            named={"p": rng.random(6000), "q": np.zeros(7000)},
+            nested=[Inner(coefficient=float(i), profile=rng.random(5000)) for i in range(3)],
+        )
+        store.dump([item])
+        loaded = next(store.load(ArrayContainers))
+        for actual, expected in zip(loaded.big_list, item.big_list, strict=True):
+            np.testing.assert_array_equal(actual, expected)
+        assert set(loaded.named) == {"p", "q"}
+        for key, expected in item.named.items():
+            np.testing.assert_array_equal(loaded.named[key], expected)
+        assert [inner.coefficient for inner in loaded.nested] == [0.0, 1.0, 2.0]
+        for actual_inner, expected_inner in zip(loaded.nested, item.nested, strict=True):
+            np.testing.assert_array_equal(actual_inner.profile, expected_inner.profile)
+
+    @pytest.mark.parametrize(
+        "make_array",
+        [
+            lambda rng: rng.random((30, 30, 10)).astype(np.float32),
+            lambda rng: rng.random((30, 30, 10)).astype(np.float16),
+            lambda rng: rng.integers(-5, 5, size=(30, 30, 10)),
+            lambda rng: rng.random((30, 30, 10)) > 0.5,
+            lambda rng: rng.random((30, 30, 10)).astype(">f8"),
+            lambda rng: rng.random((10, 30, 30)).transpose(2, 1, 0),
+            lambda rng: np.asfortranarray(rng.random((30, 30, 10))),
+        ],
+        ids=["float32", "float16", "int64", "bool", "big_endian", "transposed", "fortran"],
+    )
+    def test_dtype_shape_and_values_are_kept(
+        self,
+        store: DataStore,
+        make_array: typing.Callable[[np.random.Generator], AnyArray],
+    ) -> None:
+        array = make_array(np.random.default_rng(5))
+        store.dump([Field(values=array)])
+        loaded = next(store.load(Field)).values
+        assert loaded.dtype == array.dtype
+        assert loaded.shape == array.shape
+        np.testing.assert_array_equal(loaded, array)
+
+    @pytest.mark.parametrize(
+        "make_array",
+        [
+            lambda rng: np.where(rng.random((40, 40, 10)) < 0.02, 1.5, np.nan),
+            lambda rng: np.broadcast_to(rng.random(10), (40, 40, 10)).copy(),
+            lambda rng: np.full((40, 40, 10), np.inf),
+            lambda rng: np.zeros((40, 40, 10)),
+        ],
+        ids=["nan_masked", "layered", "infinite", "zero"],
+    )
+    def test_compactly_encoded_arrays_are_bit_exact(
+        self,
+        store: DataStore,
+        make_array: typing.Callable[[np.random.Generator], FloatArray[ThreeDimensions]],
+    ) -> None:
+        array = make_array(np.random.default_rng(8))
+        store.dump([Field(values=array)])
+        assert next(store.load(Field)).values.tobytes() == array.tobytes()

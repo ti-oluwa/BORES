@@ -1,0 +1,157 @@
+"""Tests for `bores.serde.stores.zarr`."""
+
+import base64
+import typing
+from pathlib import Path
+
+import attrs
+import numpy as np
+import pytest
+import zarr
+
+from bores.serde import Serializable
+from bores.serde.stores.zarr import ZarrStore
+from bores.types import FloatArray, OneDimension, TwoDimensions
+from tests.serde.factories import LARGE_GRID, Sample, assert_samples_equal, make_sample
+
+
+@pytest.fixture
+def store(tmp_path: Path) -> ZarrStore:
+    return ZarrStore(tmp_path / "data.zarr")
+
+
+def _entry(store: ZarrStore, index: int = 0) -> zarr.Group:
+    return zarr.open_group(str(store.store), mode="a")[f"entry_{index:010d}"]
+
+
+class TestArrays:
+    """Dense arrays become zarr arrays, other arrays stay compact."""
+
+    def test_a_large_dense_array_is_a_zarr_array(self, store: ZarrStore) -> None:
+        store.dump([make_sample(step=0, shape=LARGE_GRID)])
+        payload = _entry(store)["payload"]
+        assert "pressure" in set(payload.array_keys())
+        assert payload["pressure"].shape == LARGE_GRID
+
+    def test_a_uniform_array_keeps_its_compact_encoding(self, store: ZarrStore) -> None:
+        store.dump([make_sample(step=0, shape=LARGE_GRID)])
+        assert "saturation" not in set(_entry(store)["payload"].array_keys())
+
+    def test_the_base64_format_can_be_kept(self, tmp_path: Path) -> None:
+        store = ZarrStore(tmp_path / "data.zarr", native_arrays=False)
+        sample = make_sample(step=0, shape=LARGE_GRID)
+        store.dump([sample])
+        assert_samples_equal(actual=next(store.load(Sample)), expected=sample)
+        assert "pressure" not in set(_entry(store)["payload"].array_keys())
+
+    def test_chunks_of_another_rank_are_ignored(self, tmp_path: Path) -> None:
+        @attrs.define
+        class Flat(Serializable):
+            values: FloatArray[OneDimension]
+
+        store = ZarrStore(tmp_path / "data.zarr", chunks=(10, 10, 10))
+        flat = np.random.default_rng(2).random(5000)  # rank 1, the chunk shape has rank 3
+        store.dump([Flat(values=flat)])
+        np.testing.assert_array_equal(next(store.load(Flat)).values, flat)
+
+
+class TestEntryMetadata:
+    """Listing entries must not have to read their data."""
+
+    def test_the_attributes_of_an_entry_stay_small_however_much_data_it_holds(
+        self, store: ZarrStore
+    ) -> None:
+        store.dump([make_sample(step=0, shape=(60, 60, 30))], meta=lambda item: {"s": item.step})
+        assert (store.store / "entry_0000000000" / ".zattrs").stat().st_size < 1024
+
+    def test_entries_report_the_metadata(self, store: ZarrStore) -> None:
+        store.dump(
+            [make_sample(step=step) for step in range(3)], meta=lambda item: {"s": item.step}
+        )
+        assert [entry.meta for entry in store.entries()] == [{"s": 0}, {"s": 1}, {"s": 2}]
+
+
+class TestCrashRecovery:
+    """A store that died mid-run keeps every entry it had finished."""
+
+    def test_finished_entries_survive_and_new_ones_do_not_overwrite_them(
+        self, tmp_path: Path
+    ) -> None:
+        import shutil
+
+        live = ZarrStore(tmp_path / "live.zarr")
+        live.open(mode="a")
+        for step in range(3):
+            live.append(make_sample(step=step))
+        shutil.copytree(tmp_path / "live.zarr", tmp_path / "crashed.zarr")  # what a kill leaves
+        live.close()
+
+        crashed = ZarrStore(tmp_path / "crashed.zarr")
+        assert [entry.idx for entry in crashed.entries()] == [0, 1, 2]
+        assert crashed.append(make_sample(step=99)).idx == 3
+        assert [sample.step for sample in crashed.load(Sample)] == [0, 1, 2, 99]
+
+    def test_a_half_written_entry_is_ignored_and_then_rewritten(self, store: ZarrStore) -> None:
+        store.dump([make_sample(step=step) for step in range(3)])
+        del _entry(store, index=2).attrs["_index"]  # data written, entry never committed
+
+        assert [entry.idx for entry in store.entries()] == [0, 1]
+        assert [sample.step for sample in store.load(Sample)] == [0, 1]
+        with pytest.raises(IndexError):
+            list(store.load(Sample, indices=[2]))
+
+        assert store.append(make_sample(step=7)).idx == 2
+        assert [sample.step for sample in store.load(Sample)] == [0, 1, 7]
+
+    def test_a_rewritten_entry_does_not_keep_what_the_crash_left_in_it(
+        self, store: ZarrStore
+    ) -> None:
+        store.dump([make_sample(step=0, shape=LARGE_GRID)])
+        entry = _entry(store)
+        del entry.attrs["_index"]
+        entry["payload"].create_dataset("stale_leftover", data=np.arange(3))
+
+        store.append(make_sample(step=1))
+        assert "stale_leftover" not in set(_entry(store)["payload"].array_keys())
+        assert next(store.load(Sample)).step == 1
+
+
+def _legacy_array_attributes(array: FloatArray[OneDimension]) -> dict[str, typing.Any]:
+    return {
+        "__ndarray__": True,
+        "dtype": array.dtype.str,
+        "encoding": "dense",
+        "data": base64.b64encode(array.tobytes()).decode(),
+    }
+
+
+class TestEntriesWrittenBeforeLayout2:
+    """Stores written before layout 2 still load, with the rules they were written under."""
+
+    def test_arrays_flattened_into_the_entry_group_load(self, tmp_path: Path) -> None:
+        @attrs.define
+        class Legacy(Serializable):
+            step: int
+            values: FloatArray[TwoDimensions]
+
+        values = np.arange(12.0).reshape(3, 4)
+        path = tmp_path / "legacy.zarr"
+        root = zarr.open_group(str(path), mode="w", zarr_version=2)
+        entry = root.create_group("entry_0000000000")
+        # Fields sat directly in the entry group, with the names of nested keys joined by an arrow
+        scalars: dict[str, typing.Any] = {"step": 4}
+        for name, value in _legacy_array_attributes(values.reshape(-1)).items():
+            scalars[f"values\u2192{name}"] = value
+        entry.create_dataset("values\u2192shape", data=np.array(values.shape))
+        entry.attrs.update(scalars)
+        entry.attrs.update({
+            "_vtypes": {},
+            "_meta": {},
+            "_index": 0,
+            "_group_name": "entry_0000000000",
+        })
+        root.attrs["count"] = 1
+
+        loaded = next(ZarrStore(path).load(Legacy))
+        assert loaded.step == 4
+        np.testing.assert_array_equal(loaded.values, values)

@@ -1,15 +1,20 @@
 import functools
+import inspect
 import logging
+import os
+import shutil
+import tempfile
 import typing
 from abc import ABC, abstractmethod
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from os import PathLike
 from pathlib import Path
 
 from typing_extensions import ParamSpec, Self
 
-from bores.errors import StorageError
+from bores.errors import BORESError, StorageError
 from bores.serde.base import Serializable, SerializableT
+from bores.utils import close_iterator
 
 __all__ = ["DataStore", "StoreSerializable"]
 
@@ -137,14 +142,20 @@ class DataStore(ABC, typing.Generic[SerializableT, HandleT]):
                 s.append(item)
         ```
 
+        If the store is already open the existing handle is reused and left open on exit, so
+        the context manager can be nested (e.g. a caller holding the store open around a
+        `DataStream` that opens it again) without the inner exit closing the outer handle.
+
         :param kwargs: Forwarded verbatim to `open(**kwargs)`.
         :raises StorageError: Re-raised from `open` or `close`.
         """
+        opened_here = self._handle is None
         self.open(**kwargs)
         try:
             yield self
         finally:
-            self.close()
+            if opened_here:
+                self.close()
 
     @abstractmethod
     def dump(
@@ -192,7 +203,9 @@ class DataStore(ABC, typing.Generic[SerializableT, HandleT]):
 
         :param typ: The `Serializable` subclass to deserialise each entry into.
         :param indices: If given, load only the entries at these zero-based
-            insertion-order positions. Out-of-range indices raise `IndexError`.
+            insertion-order positions, yielded in the order requested (an index listed
+            twice is yielded twice). Indices that do not exist, including negative
+            ones, raise `IndexError`.
         :param predicate: If given (and `indices` is `None`), yield only entries
             for which `predicate(entry_meta)` returns `True`. The predicate
             receives an `EntryMeta` instance and may inspect `entry_meta.meta`
@@ -352,6 +365,63 @@ def validate_path(
     return path
 
 
+T = typing.TypeVar("T")
+
+
+def resolve_indices(requested: typing.Iterable[int], available: typing.Mapping[int, T]) -> list[T]:
+    """
+    Looks up the entries for `requested` insertion indices, in the order requested.
+
+    :param requested: Insertion indices asked for by the caller.
+    :param available: Mapping of every existing insertion index to its entry.
+    :raises IndexError: If an index does not exist (negative indices never do).
+    """
+    resolved: list[T] = []
+    for index in requested:
+        try:
+            resolved.append(available[index])
+        except KeyError:
+            raise IndexError(f"Entry index {index} is out of range") from None
+    return resolved
+
+
+@contextmanager
+def atomic_write(
+    path: Path, *, mode: str = "wb", encoding: str | None = None
+) -> typing.Generator[typing.IO[typing.Any], None, None]:
+    """
+    Writes to `path` so that readers see either the complete old file or the complete new one.
+
+    The content goes to a temporary file in the same directory, is flushed to disk and then
+    moved over `path` in one atomic step. If the body raises, `path` is left untouched and the
+    temporary file is removed. A crash halfway through a write therefore never destroys the
+    previous contents, which a plain `open(path, "wb")` would.
+
+    :param path: Destination file.
+    :param mode: Open mode of the temporary file (`"wb"` or `"w"`).
+    :param encoding: Text encoding, for text modes.
+    """
+    descriptor, temporary_name = tempfile.mkstemp(
+        dir=path.parent, prefix=f".{path.name}.", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(descriptor, mode, encoding=encoding) as handle:
+            yield handle
+            handle.flush()
+            os.fsync(handle.fileno())
+
+        if path.exists():
+            shutil.copymode(path, temporary_name)
+        else:
+            os.chmod(temporary_name, 0o644)
+
+        os.replace(temporary_name, path)
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(temporary_name)
+        raise
+
+
 def _get_group_name(index: int) -> str:
     """
     Returns a group name using fixed naming scheme: `entry_{index:010d}`.
@@ -380,17 +450,38 @@ def reraise_storage_error(func: typing.Callable[P, R]) -> typing.Callable[P, R]:
     """
     Wraps a function to raise `StorageError` on exceptions.
 
+    Works for generator functions too. Errors raised while the generator is being iterated
+    (which is when `load` does its reading) are wrapped, not just errors raised at call time.
+    BORES errors such as `DeserializationError` and `IndexError` (an index that does not
+    exist) keep their type because callers rely on them.
+
     :param func: Function to wrap
     """
+
+    def _as_storage_error(exc: Exception) -> StorageError:
+        return StorageError(f"{type(exc).__name__}: {exc}")
+
+    if inspect.isgeneratorfunction(func):
+
+        @functools.wraps(func)
+        def _generator_wrapper(*args: P.args, **kwargs: P.kwargs):  # type: ignore[no-untyped-def]
+            try:
+                yield from func(*args, **kwargs)  # type: ignore[misc]
+            except (BORESError, IndexError):
+                raise
+            except Exception as exc:
+                raise _as_storage_error(exc) from exc
+
+        return _generator_wrapper  # type: ignore[return-value]
 
     @functools.wraps(func)
     def _wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
         try:
             return func(*args, **kwargs)
-        except StorageError:
+        except (BORESError, IndexError):
             raise
         except Exception as exc:
-            raise StorageError(exc) from exc
+            raise _as_storage_error(exc) from exc
 
     return _wrapper
 
@@ -408,7 +499,12 @@ class StoreSerializable(Serializable):
         :param store: `DataStore` to load the `Serializable` from.
         :return: Loaded `Serializable` instance.
         """
-        return next(iter(store.load(cls, **load_kwargs)), None)
+        loaded = store.load(cls, **load_kwargs)
+        try:
+            return next(loaded, None)
+        finally:
+            # Stop the generator now so the store releases its file instead of waiting for GC
+            close_iterator(loaded)
 
     def save(self, store: DataStore[Self, typing.Any], **dump_kwargs: typing.Any) -> None:
         """
