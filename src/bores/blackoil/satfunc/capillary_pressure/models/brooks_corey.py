@@ -41,6 +41,40 @@ __all__ = [
 
 
 @numba.njit(cache=True, inline="always", error_model="numpy")
+def compute_oil_wet_pressure(
+    effective_water_saturation: Number,
+    entry_pressure: Number,
+    pore_size_distribution_index: Number,
+    saturation_epsilon: Number,
+) -> tuple[Number, Number]:
+    """
+    Returns the oil-wet oil-water capillary pressure and its slope in the effective water saturation.
+
+    In an oil-wet rock oil is the wetting phase, so `Pcow = Po - Pw` is `-Pe * So_e ** (-1 / λ)`
+    with the effective oil saturation `So_e = 1 - Sw_e`. It is zero at connate water, where oil
+    fills the rock, and falls without bound as the oil is displaced, so it decreases as the water
+    saturation rises, as `Pcow` does in every wettability.
+
+    :param effective_water_saturation: Effective water saturation, already clamped to `[ε, 1]`.
+    :param entry_pressure: Oil-wet entry pressure.
+    :param pore_size_distribution_index: Oil-wet pore size distribution index `λ`.
+    :param saturation_epsilon: Smallest effective saturation.
+    :returns: `(Pcow, dPcow/dSw_e)`. Both are zero where the water saturation is clamped at its
+        lower bound, and the slope is zero where the effective oil saturation is clamped.
+    """
+    if effective_water_saturation <= saturation_epsilon:
+        return 0.0, 0.0
+    effective_oil_saturation = 1.0 - effective_water_saturation
+    exponent = -1.0 / pore_size_distribution_index
+    if effective_oil_saturation <= saturation_epsilon:
+        return -(entry_pressure * saturation_epsilon**exponent), 0.0
+    return (
+        -(entry_pressure * effective_oil_saturation**exponent),
+        entry_pressure * exponent * effective_oil_saturation ** (exponent - 1.0),
+    )
+
+
+@numba.njit(cache=True, inline="always", error_model="numpy")
 def compute_brooks_corey_capillary_pressures_cell(
     water_saturation: Number,
     oil_saturation: Number,
@@ -92,31 +126,31 @@ def compute_brooks_corey_capillary_pressures_cell(
         effective_water_saturation = (sw - swc) / total_mobile_pore_space_water
         effective_water_saturation = min(max(effective_water_saturation, saturation_epsilon), 1.0)
 
-        if effective_water_saturation < 1.0 - saturation_epsilon:
-            if wettability == Wettability.WATER_WET:
-                oil_water_capillary_pressure = oil_water_entry_pressure_water_wet * (
-                    effective_water_saturation
-                    ** (-1.0 / oil_water_pore_size_distribution_index_water_wet)
-                )
-            elif wettability == Wettability.OIL_WET:
-                oil_water_capillary_pressure = -(
-                    oil_water_entry_pressure_oil_wet
-                    * effective_water_saturation
-                    ** (-1.0 / oil_water_pore_size_distribution_index_oil_wet)
-                )
-            elif wettability == Wettability.MIXED_WET:
-                pcow_ww = oil_water_entry_pressure_water_wet * (
-                    effective_water_saturation
-                    ** (-1.0 / oil_water_pore_size_distribution_index_water_wet)
-                )
-                pcow_ow = -(
-                    oil_water_entry_pressure_oil_wet
-                    * effective_water_saturation
-                    ** (-1.0 / oil_water_pore_size_distribution_index_oil_wet)
-                )
-                oil_water_capillary_pressure = (
-                    mixed_wet_water_fraction * pcow_ww + (1.0 - mixed_wet_water_fraction) * pcow_ow
-                )
+        pcow_ww = 0.0
+        if (
+            wettability != Wettability.OIL_WET
+            and effective_water_saturation < 1.0 - saturation_epsilon
+        ):
+            pcow_ww = oil_water_entry_pressure_water_wet * (
+                effective_water_saturation
+                ** (-1.0 / oil_water_pore_size_distribution_index_water_wet)
+            )
+        pcow_ow = 0.0
+        if wettability != Wettability.WATER_WET:
+            pcow_ow, _ = compute_oil_wet_pressure(
+                effective_water_saturation,
+                oil_water_entry_pressure_oil_wet,
+                oil_water_pore_size_distribution_index_oil_wet,
+                saturation_epsilon,
+            )
+        if wettability == Wettability.WATER_WET:
+            oil_water_capillary_pressure = pcow_ww
+        elif wettability == Wettability.OIL_WET:
+            oil_water_capillary_pressure = pcow_ow
+        else:
+            oil_water_capillary_pressure = (
+                mixed_wet_water_fraction * pcow_ww + (1.0 - mixed_wet_water_fraction) * pcow_ow
+            )
 
     # Pcgo (Pg - Po)
     gas_oil_capillary_pressure: Number = 0.0
@@ -547,27 +581,31 @@ def compute_brooks_corey_derivatives_scalar(
     # No slope where the value is clipped (flat) or set to zero
     raw_se_w = (sw - swc) / mobile_water_range
     dpcow_dsw = zero
-    if valid_water and raw_se_w > saturation_epsilon and raw_se_w < one - saturation_epsilon:
-        if wettability == Wettability.MIXED_WET:
+    if valid_water:
+        dpcow_dse_w = zero
+        if wettability != Wettability.OIL_WET and (
+            raw_se_w > saturation_epsilon and raw_se_w < one - saturation_epsilon
+        ):
             exp_ww = -one / oil_water_pore_size_distribution_index_water_wet
-            exp_ow = -one / oil_water_pore_size_distribution_index_oil_wet
             dse_w_ww = oil_water_entry_pressure_water_wet * exp_ww * (se_w ** (exp_ww - one))
-            dse_w_ow = -(oil_water_entry_pressure_oil_wet * exp_ow * (se_w ** (exp_ow - one)))
+        else:
+            dse_w_ww = zero
+        dse_w_ow = zero
+        if wettability != Wettability.WATER_WET:
+            _, dse_w_ow = compute_oil_wet_pressure(
+                se_w,
+                oil_water_entry_pressure_oil_wet,
+                oil_water_pore_size_distribution_index_oil_wet,
+                saturation_epsilon,
+            )
+        if wettability == Wettability.WATER_WET:
+            dpcow_dse_w = dse_w_ww
+        elif wettability == Wettability.OIL_WET:
+            dpcow_dse_w = dse_w_ow
+        else:
             dpcow_dse_w = (
                 mixed_wet_water_fraction * dse_w_ww + (one - mixed_wet_water_fraction) * dse_w_ow
             )
-        else:
-            if wettability == Wettability.WATER_WET:
-                pore_distribution_index = oil_water_pore_size_distribution_index_water_wet
-                entry_pressure = oil_water_entry_pressure_water_wet
-                sign = one
-            else:  # OIL_WET
-                pore_distribution_index = oil_water_pore_size_distribution_index_oil_wet
-                entry_pressure = oil_water_entry_pressure_oil_wet
-                sign = -one
-            exp = -one / pore_distribution_index
-            dpcow_dse_w = sign * entry_pressure * exp * (se_w ** (exp - one))
-
         dpcow_dsw = dpcow_dse_w / mobile_water_range
 
     dpcow_dso = zero
@@ -907,43 +945,43 @@ def compute_brooks_corey_capillary_pressures_and_derivatives_cell(
             max(raw_effective_water_saturation, saturation_epsilon), 1.0
         )
 
-        if effective_water_saturation < 1.0 - saturation_epsilon:
-            # The slope of `entry_pressure * Se ** exponent` is `pc * exponent / Se`, so the power
-            # is evaluated once and shared by the value and the slope.
-            dpcow_dse_w: Number = 0.0
-            if wettability == Wettability.WATER_WET:
-                exponent_ww = -1.0 / oil_water_pore_size_distribution_index_water_wet
-                pcow_ww = oil_water_entry_pressure_water_wet * (
-                    effective_water_saturation**exponent_ww
-                )
-                oil_water_capillary_pressure = pcow_ww
-                dpcow_dse_w = pcow_ww * exponent_ww / effective_water_saturation
-            elif wettability == Wettability.OIL_WET:
-                exponent_ow = -1.0 / oil_water_pore_size_distribution_index_oil_wet
-                pcow_ow = -(
-                    oil_water_entry_pressure_oil_wet * effective_water_saturation**exponent_ow
-                )
-                oil_water_capillary_pressure = pcow_ow
-                dpcow_dse_w = pcow_ow * exponent_ow / effective_water_saturation
-            elif wettability == Wettability.MIXED_WET:
-                exponent_ww = -1.0 / oil_water_pore_size_distribution_index_water_wet
-                exponent_ow = -1.0 / oil_water_pore_size_distribution_index_oil_wet
-                pcow_ww = oil_water_entry_pressure_water_wet * (
-                    effective_water_saturation**exponent_ww
-                )
-                pcow_ow = -(
-                    oil_water_entry_pressure_oil_wet * effective_water_saturation**exponent_ow
-                )
-                oil_water_capillary_pressure = (
-                    mixed_wet_water_fraction * pcow_ww + (1.0 - mixed_wet_water_fraction) * pcow_ow
-                )
-                dpcow_dse_w = mixed_wet_water_fraction * (
-                    pcow_ww * exponent_ww / effective_water_saturation
-                ) + (1.0 - mixed_wet_water_fraction) * (
-                    pcow_ow * exponent_ow / effective_water_saturation
-                )
+        # The slope of `entry_pressure * Se ** exponent` is `pc * exponent / Se`, so the power
+        # is evaluated once and shared by the value and the slope.
+        pcow_ww = 0.0
+        dse_w_ww = 0.0
+        if (
+            wettability != Wettability.OIL_WET
+            and effective_water_saturation < 1.0 - saturation_epsilon
+        ):
+            exponent_ww = -1.0 / oil_water_pore_size_distribution_index_water_wet
+            pcow_ww = oil_water_entry_pressure_water_wet * (
+                effective_water_saturation**exponent_ww
+            )
             if raw_effective_water_saturation > saturation_epsilon:
-                dpcow_dsw = dpcow_dse_w / total_mobile_pore_space_water
+                dse_w_ww = pcow_ww * exponent_ww / effective_water_saturation
+        pcow_ow = 0.0
+        dse_w_ow = 0.0
+        if wettability != Wettability.WATER_WET:
+            pcow_ow, dse_w_ow = compute_oil_wet_pressure(
+                effective_water_saturation,
+                oil_water_entry_pressure_oil_wet,
+                oil_water_pore_size_distribution_index_oil_wet,
+                saturation_epsilon,
+            )
+        if wettability == Wettability.WATER_WET:
+            oil_water_capillary_pressure = pcow_ww
+            dpcow_dse_w = dse_w_ww
+        elif wettability == Wettability.OIL_WET:
+            oil_water_capillary_pressure = pcow_ow
+            dpcow_dse_w = dse_w_ow
+        else:
+            oil_water_capillary_pressure = (
+                mixed_wet_water_fraction * pcow_ww + (1.0 - mixed_wet_water_fraction) * pcow_ow
+            )
+            dpcow_dse_w = (
+                mixed_wet_water_fraction * dse_w_ww + (1.0 - mixed_wet_water_fraction) * dse_w_ow
+            )
+        dpcow_dsw = dpcow_dse_w / total_mobile_pore_space_water
 
     gas_oil_capillary_pressure: Number = 0.0
     dpcgo_dsg: Number = 0.0

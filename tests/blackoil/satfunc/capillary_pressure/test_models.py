@@ -344,3 +344,53 @@ class TestClosedForms:
     def test_water_wet_pressure_falls_as_water_saturation_rises(self) -> None:
         table = BrooksCoreyCapillaryPressureTable(**ENDPOINTS, wettability=Wettability.WATER_WET)  # type: ignore[arg-type]
         assert (np.diff(self.oil_water_pressure(table)) < 0.0).all()
+
+
+@pytest.mark.parametrize("name", list(MODEL_OPTIONS))
+class TestOilWaterCurveDirection:
+    """`Pcow = Po - Pw` never rises with water saturation, whatever the wettability."""
+
+    SW = np.linspace(0.25, 0.74, 30)
+
+    def curve(self, name: str, wettability: Wettability) -> FloatArray[OneDimension]:
+        result = _model(name, wettability).evaluate(
+            water_saturation=self.SW,
+            oil_saturation=1.0 - self.SW,
+            gas_saturation=np.zeros_like(self.SW),
+        )
+        return np.asarray(result["oil_water"])  # type: ignore[return-value]
+
+    @pytest.mark.parametrize("wettability", list(Wettability))
+    def test_it_does_not_rise_with_water_saturation(
+        self, name: str, wettability: Wettability
+    ) -> None:
+        assert (np.diff(self.curve(name, wettability)) <= 1e-12).all()
+
+    def test_oil_wet_pressure_is_negative_and_grows_in_size_as_the_oil_is_displaced(
+        self, name: str
+    ) -> None:
+        curve = self.curve(name, Wettability.OIL_WET)
+        assert (curve < 0.0).all()
+        assert (np.diff(np.abs(curve)) >= -1e-12).all()
+
+    def test_mixed_wet_pressure_changes_sign_as_water_saturation_rises(self, name: str) -> None:
+        curve = self.curve(name, Wettability.MIXED_WET)
+        assert curve[0] > 0.0 > curve[-1]
+
+
+def test_brooks_corey_oil_wet_is_minus_entry_pressure_times_effective_oil_saturation_power() -> (
+    None
+):
+    table = BrooksCoreyCapillaryPressureTable(
+        **ENDPOINTS,  # type: ignore[arg-type]
+        oil_water_entry_pressure_oil_wet=3.0,
+        oil_water_pore_size_distribution_index_oil_wet=1.5,
+        wettability=Wettability.OIL_WET,
+    )
+    sw = np.array([0.25, 0.35, 0.5, 0.6, 0.7])
+    result = table.evaluate(
+        water_saturation=sw, oil_saturation=1.0 - sw, gas_saturation=np.zeros_like(sw)
+    )
+    effective_water = (sw - SWC) / (1.0 - SWC - ENDPOINTS["residual_oil_saturation_water"])
+    expected = -3.0 * (1.0 - effective_water) ** (-1.0 / 1.5)
+    assert np.asarray(result["oil_water"]) == pytest.approx(expected)

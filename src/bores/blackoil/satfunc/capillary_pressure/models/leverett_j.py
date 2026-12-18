@@ -116,14 +116,24 @@ def compute_leverett_j_capillary_pressures_cell(
             * j_value_oil_water
         )
 
+        # Oil is the wetting phase of an oil-wet rock, so its curve is that of the effective oil
+        # saturation `1 - Se`, and falls as the water saturation rises.
+        pcow_oil_wet = (
+            oil_water_interfacial_tension
+            * dyne_per_cm_to_pressure_unit
+            * np.cos(oil_water_angle_radians)
+            * leverett_factor
+            * j_function_coefficient
+            * ((1.0 - effective_water_saturation) ** (-j_function_exponent))
+        )
         if wettability == Wettability.WATER_WET:
             oil_water_capillary_pressure = pcow
         elif wettability == Wettability.OIL_WET:
-            oil_water_capillary_pressure = -pcow
+            oil_water_capillary_pressure = -pcow_oil_wet
         else:  # MIXED_WET
             oil_water_capillary_pressure = mixed_wet_water_fraction * pcow + (
                 1.0 - mixed_wet_water_fraction
-            ) * (-pcow)
+            ) * (-pcow_oil_wet)
 
     # Pcgo (Pg - Po)
     gas_oil_capillary_pressure: Number = 0.0
@@ -613,14 +623,26 @@ def compute_leverett_j_derivatives_scalar(
             * leverett_rock_factor
         )
 
+        # The oil-wet curve is that of the effective oil saturation `1 - Se`, so its slope in
+        # `Se` is `scale * J'(1 - Se)`, which is negative like the water-wet one.
+        dj_dse_o = (
+            -j_function_coefficient
+            * j_function_exponent
+            * ((one - se_w) ** (-j_function_exponent - one))
+        )
+        water_wet_slope = oil_water_scale * dj_dse_w
+        oil_wet_slope = oil_water_scale * dj_dse_o
         if wettability == Wettability.WATER_WET:
-            wettability_sign = one
+            dpcow_dse = water_wet_slope
         elif wettability == Wettability.OIL_WET:
-            wettability_sign = -one
+            dpcow_dse = oil_wet_slope
         else:  # MIXED_WET
-            wettability_sign = 2.0 * mixed_wet_water_fraction - one
+            dpcow_dse = (
+                mixed_wet_water_fraction * water_wet_slope
+                + (one - mixed_wet_water_fraction) * oil_wet_slope
+            )
 
-        dpcow_dsw = wettability_sign * oil_water_scale * dj_dse_w / mobile_water_range
+        dpcow_dsw = dpcow_dse / mobile_water_range
 
     dpcow_dso = zero
 
@@ -1032,27 +1054,38 @@ def compute_leverett_j_capillary_pressures_and_derivatives_cell(
             * j_value_oil_water
         )
 
+        # The oil-wet curve is that of the effective oil saturation `1 - Se`.
+        effective_oil_saturation = 1.0 - effective_water_saturation
+        pcow_oil_wet = (
+            oil_water_interfacial_tension
+            * dyne_per_cm_to_pressure_unit
+            * np.cos(oil_water_angle_radians)
+            * leverett_factor
+            * j_function_coefficient
+            * (effective_oil_saturation ** (-j_function_exponent))
+        )
+        water_wet_slope = pcow * (-j_function_exponent) / effective_water_saturation
+        oil_wet_slope = pcow_oil_wet * (-j_function_exponent) / effective_oil_saturation
         if wettability == Wettability.WATER_WET:
             oil_water_capillary_pressure = pcow
-            wettability_sign = 1.0
+            dpcow_dse = water_wet_slope
         elif wettability == Wettability.OIL_WET:
-            oil_water_capillary_pressure = -pcow
-            wettability_sign = -1.0
+            oil_water_capillary_pressure = -pcow_oil_wet
+            dpcow_dse = oil_wet_slope
         else:  # MIXED_WET
             oil_water_capillary_pressure = mixed_wet_water_fraction * pcow + (
                 1.0 - mixed_wet_water_fraction
-            ) * (-pcow)
-            wettability_sign = 2.0 * mixed_wet_water_fraction - 1.0
+            ) * (-pcow_oil_wet)
+            dpcow_dse = (
+                mixed_wet_water_fraction * water_wet_slope
+                + (1.0 - mixed_wet_water_fraction) * oil_wet_slope
+            )
 
         if (
             raw_effective_water_saturation > saturation_epsilon
             and raw_effective_water_saturation < 1.0 - saturation_epsilon
         ):
-            dpcow_dsw = (
-                wettability_sign
-                * (pcow * (-j_function_exponent) / effective_water_saturation)
-                / total_mobile_pore_space_water
-            )
+            dpcow_dsw = dpcow_dse / total_mobile_pore_space_water
 
     gas_oil_capillary_pressure: Number = 0.0
     dpcgo_dsg: Number = 0.0

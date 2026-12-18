@@ -105,7 +105,7 @@ def compute_van_genuchten_capillary_pressures_cell(
 
         elif wettability == Wettability.OIL_WET:
             m_ow = 1.0 - 1.0 / oil_water_n_oil_wet
-            term = (effective_water_saturation ** (-1.0 / m_ow) - 1.0) ** (
+            term = ((1.0 - effective_water_saturation) ** (-1.0 / m_ow) - 1.0) ** (
                 1.0 / oil_water_n_oil_wet
             )
             oil_water_capillary_pressure = -(1.0 / oil_water_alpha_oil_wet) * term
@@ -118,7 +118,7 @@ def compute_van_genuchten_capillary_pressures_cell(
             pcow_ww = (1.0 / oil_water_alpha_water_wet) * term_ww
 
             m_ow = 1.0 - 1.0 / oil_water_n_oil_wet
-            term_ow = (effective_water_saturation ** (-1.0 / m_ow) - 1.0) ** (
+            term_ow = ((1.0 - effective_water_saturation) ** (-1.0 / m_ow) - 1.0) ** (
                 1.0 / oil_water_n_oil_wet
             )
             pcow_ow = -(1.0 / oil_water_alpha_oil_wet) * term_ow
@@ -607,14 +607,14 @@ def compute_van_genuchten_derivatives_scalar(
             dpcow_dse_w = dpc_du * du_dse
         elif wettability == Wettability.OIL_WET:
             m_ow = one - one / oil_water_n_oil_wet
-            u = se_w ** (-one / m_ow) - one
+            u = (one - se_w) ** (-one / m_ow) - one
             u_safe = max(u, 1e-30)
             dpc_du = (
                 -(one / oil_water_alpha_oil_wet)
                 * (one / oil_water_n_oil_wet)
                 * (u_safe ** (one / oil_water_n_oil_wet - one))
             )
-            du_dse = (-one / m_ow) * (se_w ** (-one / m_ow - one))
+            du_dse = (one / m_ow) * ((one - se_w) ** (-one / m_ow - one))
             dpcow_dse_w = dpc_du * du_dse
         else:  # MIXED_WET
             # Water-wet component
@@ -631,14 +631,14 @@ def compute_van_genuchten_derivatives_scalar(
 
             # Oil-wet component
             m_ow = one - one / oil_water_n_oil_wet
-            u_ow = se_w ** (-one / m_ow) - one
+            u_ow = (one - se_w) ** (-one / m_ow) - one
             u_ow_safe = max(u_ow, 1e-30)
             dpc_du_ow = (
                 -(one / oil_water_alpha_oil_wet)
                 * (one / oil_water_n_oil_wet)
                 * (u_ow_safe ** (one / oil_water_n_oil_wet - one))
             )
-            du_dse_ow = (-one / m_ow) * (se_w ** (-one / m_ow - one))
+            du_dse_ow = (one / m_ow) * ((one - se_w) ** (-one / m_ow - one))
             d_ow = dpc_du_ow * du_dse_ow
 
             dpcow_dse_w = mixed_wet_water_fraction * d_ww + (one - mixed_wet_water_fraction) * d_ow
@@ -1006,7 +1006,7 @@ def compute_van_genuchten_capillary_pressures_and_derivatives_cell(
             )
         elif wettability == Wettability.OIL_WET:
             m_ow = 1.0 - 1.0 / oil_water_n_oil_wet
-            w_ow = effective_water_saturation ** (-1.0 / m_ow)
+            w_ow = (1.0 - effective_water_saturation) ** (-1.0 / m_ow)
             u_ow = w_ow - 1.0
             term_ow = u_ow ** (1.0 / oil_water_n_oil_wet)
             oil_water_capillary_pressure = -(1.0 / oil_water_alpha_oil_wet) * term_ow
@@ -1014,7 +1014,7 @@ def compute_van_genuchten_capillary_pressures_and_derivatives_cell(
                 -(1.0 / oil_water_alpha_oil_wet)
                 * (1.0 / oil_water_n_oil_wet)
                 * (term_ow / max(u_ow, 1e-30))
-                * ((-1.0 / m_ow) * (w_ow / effective_water_saturation))
+                * ((1.0 / m_ow) * (w_ow / (1.0 - effective_water_saturation)))
             )
         elif wettability == Wettability.MIXED_WET:
             m_ww = 1.0 - 1.0 / oil_water_n_water_wet
@@ -1030,7 +1030,7 @@ def compute_van_genuchten_capillary_pressures_and_derivatives_cell(
             )
 
             m_ow = 1.0 - 1.0 / oil_water_n_oil_wet
-            w_ow = effective_water_saturation ** (-1.0 / m_ow)
+            w_ow = (1.0 - effective_water_saturation) ** (-1.0 / m_ow)
             u_ow = w_ow - 1.0
             term_ow = u_ow ** (1.0 / oil_water_n_oil_wet)
             pcow_ow = -(1.0 / oil_water_alpha_oil_wet) * term_ow
@@ -1038,7 +1038,7 @@ def compute_van_genuchten_capillary_pressures_and_derivatives_cell(
                 -(1.0 / oil_water_alpha_oil_wet)
                 * (1.0 / oil_water_n_oil_wet)
                 * (term_ow / max(u_ow, 1e-30))
-                * ((-1.0 / m_ow) * (w_ow / effective_water_saturation))
+                * ((1.0 / m_ow) * (w_ow / (1.0 - effective_water_saturation)))
             )
 
             oil_water_capillary_pressure = (
