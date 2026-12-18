@@ -94,8 +94,12 @@ def compute_corey_slope(
     exponent: Number,
     minimum_mobile_pore_space: Number,
 ) -> Number:
-    """Returns slope of a Corey power-law relative permeability with respect to the saturation of its phase."""
-    if mobile_range > minimum_mobile_pore_space and effective_saturation > 0.0:
+    """
+    Returns slope of a Corey power-law relative permeability with respect to the saturation of its
+    phase. It is zero at and beyond the top of the mobile range, where the relative permeability
+    stays at its maximum.
+    """
+    if mobile_range > minimum_mobile_pore_space and 0.0 < effective_saturation < 1.0:
         return maximum_relperm * (
             exponent * (effective_saturation ** max(exponent - 1.0, 0.0)) / mobile_range
         )

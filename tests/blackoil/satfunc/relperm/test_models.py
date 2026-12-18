@@ -432,3 +432,20 @@ class TestPhysicalCurves:
         water_oil, _ = self.paths(model, wettability)
         assert water_oil["oil"][0] == pytest.approx(1.0)
         assert water_oil["water"][0] < 1e-5
+
+
+class TestBrooksCoreyDerivativeAboveTheMobileRange:
+    """Above the top of its mobile range a phase's relative permeability stays at its maximum."""
+
+    @pytest.mark.parametrize("wettability", [Wettability.WATER_WET])
+    def test_water_slope_is_zero_where_water_relative_permeability_is_flat(
+        self, wettability: Wettability
+    ) -> None:
+        table = make_table("brooks_corey", wettability=wettability)
+        # The mobile range of water ends at 1 - Sorw = 0.75.
+        sw = np.array([0.5, 0.9, 1.0])
+        derivatives = table.derivatives(sw, 1.0 - sw, np.zeros(3))
+        relperm = table.evaluate(sw, 1.0 - sw, np.zeros(3))["water"]
+        assert derivatives["dkrw_dsw"][0] > 0.0
+        assert derivatives["dkrw_dsw"][1:] == pytest.approx(0.0, abs=1e-12)
+        assert relperm[1] == pytest.approx(relperm[2])
