@@ -122,6 +122,23 @@ class TestTotalCompressibility:
         )
         assert total == pytest.approx(0.3 * 3e-6 + 0.5 * 1e-5 + 0.2 * 1e-4)
 
+    @pytest.mark.parametrize(
+        "gas",
+        [{"gas_saturation": 0.2}, {"gas_compressibility": 1e-4}],
+        ids=["saturation", "compressibility"],
+    )
+    def test_gas_needs_both_its_saturation_and_its_compressibility(
+        self, gas: dict[str, float]
+    ) -> None:
+        with pytest.raises(ValidationError, match="given together"):
+            core.compute_total_fluid_compressibility(
+                water_saturation=0.3,
+                oil_saturation=0.5,
+                water_compressibility=3e-6,
+                oil_compressibility=1e-5,
+                **gas,
+            )
+
 
 class TestHydrocarbonInPlace:
     base: typing.ClassVar[dict[str, Number]] = dict(

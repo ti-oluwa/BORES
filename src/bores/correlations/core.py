@@ -357,7 +357,12 @@ def compute_total_fluid_compressibility(
     :param gas_saturation: Gas saturation (fraction), for three-phase systems.
     :param gas_compressibility: Gas compressibility (psi⁻¹), for three-phase systems.
     :return: Total fluid compressibility (psi⁻¹).
+    :raises ValidationError: If only one of the gas saturation and gas compressibility is given.
     """
+    if (gas_saturation is None) != (gas_compressibility is None):
+        raise ValidationError(
+            "`gas_saturation` and `gas_compressibility` must be given together, or both left out."
+        )
     total = water_saturation * water_compressibility + oil_saturation * oil_compressibility
     if gas_saturation is not None and gas_compressibility is not None:
         total = total + gas_saturation * gas_compressibility
