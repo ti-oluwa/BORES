@@ -29,6 +29,7 @@ from bores.wells.hydraulics.base import (
     PressureDrop,
     SurfaceSample,
     WellBoreModel,
+    compute_acceleration_drop,
     compute_friction_factor,
     compute_static_mixture_density,
     compute_superficial_velocity,
@@ -445,6 +446,7 @@ def compute_segment_drop(
     liquid_viscosity: Number,
     gas_viscosity: Number,
     gas_liquid_surface_tension: Number,
+    local_pressure: Number,
 ) -> PressureDrop:
     """
     Computes the pressure drop across one tubing segment.
@@ -467,6 +469,8 @@ def compute_segment_drop(
     :param liquid_viscosity: Combined oil-and-water viscosity.
     :param gas_viscosity: Gas viscosity.
     :param gas_liquid_surface_tension: Gas-liquid surface tension.
+    :param local_pressure: Pressure the velocities and densities refer to, for the acceleration
+        correction of a producer. `NaN` leaves the correction out.
     :returns: Pressure drop for this segment.
     """
     mixture_velocity = superficial_liquid_velocity + superficial_gas_velocity
@@ -538,14 +542,19 @@ def compute_segment_drop(
             * model.hydrostatic_scale
         )
 
-    # The acceleration (kinetic energy) term is neglected. Evaluating it needs the fluid's velocity at
-    # both ends of the segment, which means fluid properties at the flowing pressure at each end, and
-    # the connection fluids are only known at reservoir conditions. It is small for oil wells, but a
-    # high gas rate at a low wellhead pressure can make it matter.
+    # The gas speeding up as the pressure falls, as `1 - Ek` at `local_pressure`, with the in-situ
+    # density, the same as Beggs and Brill.
     return PressureDrop(
         hydrostatic=hydrostatic_drop,
         friction=friction_drop,
-        acceleration=0.0,
+        acceleration=compute_acceleration_drop(
+            friction_and_hydrostatic_drop=hydrostatic_drop + friction_drop,
+            density=in_situ_density,
+            mixture_velocity=mixture_velocity,
+            superficial_gas_velocity=superficial_gas_velocity,
+            hydrostatic_scale=model.hydrostatic_scale,
+            local_pressure=local_pressure,
+        ),
     )
 
 
@@ -671,6 +680,7 @@ def walk_perforation_pressures(
                 liquid_viscosity=liquid_viscosity,
                 gas_viscosity=gas_viscosity,
                 gas_liquid_surface_tension=connection_fluids.gas_liquid_surface_tensions[idx],  # type: ignore[arg-type]
+                local_pressure=math.nan if is_injector else connection_fluids.pressures[idx],  # type: ignore[arg-type]
             )
             pressures[idx] = (
                 previous_pressure
@@ -842,6 +852,7 @@ def compute_tubing_head_pressure(
         liquid_viscosity=liquid_viscosity,
         gas_viscosity=gas_viscosity,
         gas_liquid_surface_tension=gas_liquid_surface_tension,
+        local_pressure=math.nan,
     )
     return (
         reference_pressure - (drop.hydrostatic + drop.acceleration) - friction_sign * drop.friction
@@ -916,6 +927,7 @@ def march_segment_from_table(
                 liquid_viscosity=flow.liquid_viscosity,
                 gas_viscosity=flow.gas_viscosity,
                 gas_liquid_surface_tension=flow.gas_liquid_surface_tension,
+                local_pressure=math.nan if is_injector else local_pressure,
             )
             next_end_pressure = (
                 pressure

@@ -41,6 +41,7 @@ __all__ = [
     "WellBoreModelOptions",
     "compile_connection_derivatives",
     "compile_connection_fluids",
+    "compute_acceleration_drop",
     "compute_friction_factor",
     "compute_hydrostatic_pressure",
     "compute_mixture_density",
@@ -957,6 +958,41 @@ def plan_connection_walk(
     )
 
 
+@numba.njit(cache=True, inline="always")
+def compute_acceleration_drop(
+    friction_and_hydrostatic_drop: Number,
+    density: Number,
+    mixture_velocity: Number,
+    superficial_gas_velocity: Number,
+    hydrostatic_scale: Number,
+    local_pressure: Number,
+) -> Number:
+    """
+    Returns the extra pressure drop from gas speeding up as the pressure falls along a producer.
+
+    The pressure gradient is the hydrostatic and friction gradient divided by `1 - Ek`, with
+    `Ek = density * mixture velocity * gas velocity / pressure`, so the extra drop is that sum
+    times `Ek / (1 - Ek)`. `Ek` is held below 0.95, as it reaches 1 where the flow would choke.
+
+    :param friction_and_hydrostatic_drop: Hydrostatic plus friction drop of the segment, with the
+        friction counted in the flow direction.
+    :param density: In-situ mixture density.
+    :param mixture_velocity: Superficial mixture velocity.
+    :param superficial_gas_velocity: Superficial gas velocity.
+    :param hydrostatic_scale: Factor converting `density * velocity ** 2` to the pressure unit.
+    :param local_pressure: Pressure the density and velocities refer to. `NaN` leaves the
+        correction out.
+    :returns: The acceleration drop, `0` where `local_pressure` is `NaN`.
+    """
+    if math.isnan(local_pressure) or local_pressure <= 0.0:
+        return 0.0
+    kinetic_ratio = min(
+        density * mixture_velocity * superficial_gas_velocity * hydrostatic_scale / local_pressure,
+        0.95,
+    )
+    return friction_and_hydrostatic_drop * kinetic_ratio / (1.0 - kinetic_ratio)
+
+
 @numba.njit(cache=True)
 def compute_segment_pressure_drop(
     length: Number,
@@ -966,6 +1002,8 @@ def compute_segment_pressure_drop(
     mixture_density: Number,
     mixture_viscosity: Number,
     mixture_velocity: Number,
+    superficial_gas_velocity: Number,
+    local_pressure: Number,
     gravitational_acceleration: Number,
     hydrostatic_scale: Number,
     viscosity_scale: Number,
@@ -986,6 +1024,9 @@ def compute_segment_pressure_drop(
     :param mixture_density: No-slip mixture density for this segment.
     :param mixture_viscosity: No-slip mixture viscosity for this segment.
     :param mixture_velocity: Superficial mixture velocity in the segment.
+    :param superficial_gas_velocity: Superficial velocity of the gas in the segment.
+    :param local_pressure: Pressure the density and velocities refer to, for the acceleration
+        correction of a producer. `NaN` leaves the correction out.
     :param gravitational_acceleration: Acceleration due to gravity, already unit-resolved.
     :param hydrostatic_scale: Unit-conversion factor converting a
         `density * velocity-squared` or `density * gravitational_acceleration
@@ -1041,14 +1082,20 @@ def compute_segment_pressure_drop(
             * hydrostatic_scale
         )
 
-    # The acceleration (kinetic energy) term is neglected. Evaluating it needs the fluid's velocity at
-    # both ends of the segment, which means fluid properties at the flowing pressure at each end, and
-    # the connection fluids are only known at reservoir conditions. It is small for oil wells, but a
-    # high gas rate at a low wellhead pressure can make it matter.
+    # The mixture is taken at one pressure, so the gas speeding up along the segment is the
+    # `1 - Ek` correction at `local_pressure`, not an exact difference of the two end velocities.
+    acceleration_drop = compute_acceleration_drop(
+        friction_and_hydrostatic_drop=hydrostatic_drop + friction_drop,
+        density=mixture_density,
+        mixture_velocity=mixture_velocity,
+        superficial_gas_velocity=superficial_gas_velocity,
+        hydrostatic_scale=hydrostatic_scale,
+        local_pressure=local_pressure,
+    )
     return PressureDrop(
         hydrostatic=hydrostatic_drop,
         friction=friction_drop,
-        acceleration=0.0,
+        acceleration=acceleration_drop,
     )
 
 

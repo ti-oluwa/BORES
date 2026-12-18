@@ -786,7 +786,7 @@ def walk_perforation_pressures(
                 liquid_viscosity=liquid_viscosity,
                 gas_viscosity=gas_viscosity,
                 liquid_surface_tension=connection_fluids.gas_liquid_surface_tensions[idx],  # type: ignore[arg-type]
-                local_pressure=connection_fluids.pressures[idx],  # type: ignore[arg-type]
+                local_pressure=math.nan if is_injector else connection_fluids.pressures[idx],  # type: ignore[arg-type]
                 is_injector=is_injector,
             )
             pressures[idx] = (

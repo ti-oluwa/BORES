@@ -29,6 +29,7 @@ from bores.wells.hydraulics.base import (
     PressureDrop,
     SurfaceSample,
     WellBoreModel,
+    compute_acceleration_drop,
     compute_friction_factor,
     compute_static_mixture_density,
     compute_superficial_velocity,
@@ -758,10 +759,8 @@ def compute_regime_segment_drop(
             * model.hydrostatic_scale
         )
 
-    # The acceleration (kinetic energy) term is neglected. Evaluating it needs the fluid's velocity at
-    # both ends of the segment, which means fluid properties at the flowing pressure at each end, and
-    # the connection fluids are only known at reservoir conditions. It is small for oil wells, but a
-    # high gas rate at a low wellhead pressure can make it matter.
+    # The acceleration is left to the caller: `add_acceleration_drop` for a walk, and the exact
+    # difference of the end kinetic energies for a march.
     return PressureDrop(
         hydrostatic=hydrostatic_drop,
         friction=friction_drop,
@@ -867,6 +866,60 @@ def compute_segment_drop(
         hydrostatic=weight * bubble.hydrostatic + (1.0 - weight) * outside.hydrostatic,
         friction=weight * bubble.friction + (1.0 - weight) * outside.friction,
         acceleration=weight * bubble.acceleration + (1.0 - weight) * outside.acceleration,
+    )
+
+
+@numba.njit(cache=True)
+def add_acceleration_drop(
+    model: HagedornBrownWellbore,
+    drop: PressureDrop,
+    length: Number,
+    inclination_from_vertical: Number,
+    superficial_liquid_velocity: Number,
+    superficial_gas_velocity: Number,
+    liquid_density: Number,
+    gas_density: Number,
+    local_pressure: Number,
+) -> PressureDrop:
+    """
+    Adds the acceleration drop of a producer to a segment drop, as `1 - Ek` at `local_pressure`.
+
+    The in-situ density is recovered from the hydrostatic drop, or taken as the velocity-weighted
+    one for a near-horizontal segment. Not for the table march, which subtracts the exact
+    difference of the end kinetic energies instead.
+
+    :param model: Wellbore configuration.
+    :param drop: The segment's drop, without acceleration.
+    :param length: Length of the segment.
+    :param inclination_from_vertical: Angle of the segment from vertical, in radians.
+    :param superficial_liquid_velocity: Superficial liquid velocity.
+    :param superficial_gas_velocity: Superficial gas velocity.
+    :param liquid_density: Liquid density.
+    :param gas_density: Gas density.
+    :param local_pressure: Pressure the velocities refer to.
+    :returns: The same drop with its acceleration set.
+    """
+    vertical_extent = length * abs(math.cos(inclination_from_vertical))
+    mixture_velocity = superficial_liquid_velocity + superficial_gas_velocity
+    if vertical_extent > 0.1 * length:
+        in_situ_density = drop.hydrostatic / (
+            model.gravitational_acceleration * vertical_extent * model.hydrostatic_scale
+        )
+    else:
+        in_situ_density = (
+            liquid_density * superficial_liquid_velocity + gas_density * superficial_gas_velocity
+        ) / mixture_velocity
+    return PressureDrop(
+        hydrostatic=drop.hydrostatic,
+        friction=drop.friction,
+        acceleration=compute_acceleration_drop(
+            friction_and_hydrostatic_drop=drop.hydrostatic + drop.friction,
+            density=in_situ_density,
+            mixture_velocity=mixture_velocity,
+            superficial_gas_velocity=superficial_gas_velocity,
+            hydrostatic_scale=model.hydrostatic_scale,
+            local_pressure=local_pressure,
+        ),
     )
 
 
@@ -995,6 +1048,26 @@ def walk_perforation_pressures(
                 pressure=connection_fluids.pressures[idx],  # type: ignore[arg-type]
                 is_injector=is_injector,
             )
+            if not is_injector:
+                drop = add_acceleration_drop(
+                    model=model,
+                    drop=drop,
+                    length=walk.segment_lengths[step],
+                    inclination_from_vertical=inclinations_from_vertical[idx],  # type: ignore[arg-type]
+                    superficial_liquid_velocity=compute_superficial_velocity(
+                        rate=liquid_rate,
+                        tubing_inner_diameter=model.tubing_inner_diameter,
+                        rate_time_factor=model.rate_time_factor,
+                    ),
+                    superficial_gas_velocity=compute_superficial_velocity(
+                        rate=gas_rate,
+                        tubing_inner_diameter=model.tubing_inner_diameter,
+                        rate_time_factor=model.rate_time_factor,
+                    ),
+                    liquid_density=liquid_density,
+                    gas_density=gas_density,
+                    local_pressure=connection_fluids.pressures[idx],  # type: ignore[arg-type]
+                )
             pressures[idx] = (
                 previous_pressure
                 + geometric_sign * (drop.hydrostatic + drop.acceleration)

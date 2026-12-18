@@ -903,6 +903,8 @@ class TestWellboreWalk:
                 mixture_density=50.0,
                 mixture_viscosity=1.0,
                 mixture_velocity=1.0,
+                superficial_gas_velocity=0.0,
+                local_pressure=float("nan"),
             ).hydrostatic
 
         import math

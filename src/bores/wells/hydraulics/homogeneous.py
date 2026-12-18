@@ -1,5 +1,6 @@
 """No-slip mixture wellbore hydraulics."""
 
+import math
 import typing
 
 import numba
@@ -277,6 +278,8 @@ def compute_segment_drop(
     mixture_density: Number,
     mixture_viscosity: Number,
     mixture_velocity: Number,
+    superficial_gas_velocity: Number,
+    local_pressure: Number,
 ) -> PressureDrop:
     """
     Computes the pressure drop across one tubing segment.
@@ -287,6 +290,9 @@ def compute_segment_drop(
     :param mixture_density: No-slip mixture density for this segment.
     :param mixture_viscosity: No-slip mixture viscosity for this segment.
     :param mixture_velocity: Superficial mixture velocity in the segment.
+    :param superficial_gas_velocity: Superficial velocity of the gas in the segment.
+    :param local_pressure: Pressure the velocities refer to, for the acceleration correction of a
+        producer. `NaN` leaves the correction out.
     :returns: Pressure drop for this segment.
     """
     return compute_segment_pressure_drop(
@@ -297,6 +303,8 @@ def compute_segment_drop(
         mixture_density=mixture_density,
         mixture_viscosity=mixture_viscosity,
         mixture_velocity=mixture_velocity,
+        superficial_gas_velocity=superficial_gas_velocity,
+        local_pressure=local_pressure,
         gravitational_acceleration=model.gravitational_acceleration,
         hydrostatic_scale=model.hydrostatic_scale,
         viscosity_scale=model.viscosity_scale,
@@ -415,6 +423,10 @@ def walk_perforation_pressures(
                 mixture_density=mixture_density,
                 mixture_viscosity=mixture_viscosity,
                 mixture_velocity=velocity,
+                superficial_gas_velocity=velocity
+                * remaining_rates.gas
+                / (remaining_rates.oil + remaining_rates.water + remaining_rates.gas),
+                local_pressure=math.nan if is_injector else connection_fluids.pressures[idx],  # type: ignore[arg-type]
             )
             pressures[idx] = (
                 previous_pressure
@@ -568,6 +580,8 @@ def compute_tubing_head_pressure(
         mixture_density=mixture_density,
         mixture_viscosity=mixture_viscosity,
         mixture_velocity=mixture_velocity,
+        superficial_gas_velocity=0.0,
+        local_pressure=math.nan,
     )
     return (
         reference_pressure
@@ -655,6 +669,8 @@ def march_segment_from_table(
                 mixture_density=middle.density,
                 mixture_viscosity=middle.viscosity,
                 mixture_velocity=middle.velocity,
+                superficial_gas_velocity=0.0,
+                local_pressure=math.nan,
             )
             mass_flux = 0.5 * (start.density * start.velocity + end.density * end.velocity)
             kinetic_drop = mass_flux * (end.velocity - start.velocity) * model.hydrostatic_scale
