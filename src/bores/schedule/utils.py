@@ -2,11 +2,12 @@
 
 from bores.schedule.base import Action, Event, ModelT, Schedule, ScheduleItem
 from bores.schedule.events import AllOf, AnyOf, TimeEvent
+from bores.types import Number
 
 __all__ = ["all_of", "any_of", "at", "item", "schedule"]
 
 
-def at(*, time: float, action: Action[ModelT], name: str | None = None) -> ScheduleItem[ModelT]:
+def at(*, time: Number, action: Action[ModelT], name: str | None = None) -> ScheduleItem[ModelT]:
     """
     Builds a `ScheduleItem` that runs `action` once, at `time`.
 
@@ -25,8 +26,8 @@ def item(
     event: Event[ModelT],
     action: Action[ModelT],
     name: str | None = None,
-    max_firings: float | None = None,
-    min_interval: float = 0.0,
+    max_firings: Number | None = None,
+    min_interval: Number = 0.0,
 ) -> ScheduleItem[ModelT]:
     """
     Builds a `ScheduleItem` from an event and an action.

@@ -29,14 +29,14 @@ logger = logging.getLogger(__name__)
 
 def Time(
     *,
-    milliseconds: float = 0,
-    seconds: float = 0,
-    minutes: float = 0,
-    hours: float = 0,
-    days: float = 0,
-    weeks: float = 0,
-    months: float = 0,
-    years: float = 0,
+    milliseconds: Number = 0,
+    seconds: Number = 0,
+    minutes: Number = 0,
+    hours: Number = 0,
+    days: Number = 0,
+    weeks: Number = 0,
+    months: Number = 0,
+    years: Number = 0,
     unit_system: UnitSystem | None = UnitSystem.FIELD,
     table: UnitConversionTable | None = None,
 ) -> Number:
@@ -543,13 +543,13 @@ class Timer:
         return sum(self._cfl_window) / len(self._cfl_window)
 
     @property
-    def average_newton_iterations(self) -> float | None:
+    def average_newton_iterations(self) -> Number | None:
         """Returns average Newton iterations over the recent window, or None if no data."""
         if not self._newton_window:
             return None
         return sum(self._newton_window) / len(self._newton_window)
 
-    def compute_performance_factor(self) -> float:
+    def compute_performance_factor(self) -> Number:
         """
         Derives a multiplicative adjustment factor from recent solver trends.
 

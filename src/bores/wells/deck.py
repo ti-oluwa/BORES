@@ -161,7 +161,7 @@ def replay_open_status(
     *,
     control_records: typing.Sequence[typing.Mapping[str, typing.Any]] | None,
     welopen_records: typing.Sequence[typing.Mapping[str, typing.Any]] | None,
-    current_time: float,
+    current_time: Number,
 ) -> CompletionStatus:
     """
     Returns a well's own open or shut flag at a point in the schedule, found by replaying every record
@@ -178,7 +178,7 @@ def replay_open_status(
     :param current_time: Records scheduled after this time are not replayed yet.
     :returns: The well's open or shut status as of `current_time`.
     """
-    changes: list[tuple[float, int, CompletionStatus]] = []
+    changes: list[tuple[Number, int, CompletionStatus]] = []
     for record in control_records or ():
         time = record.get("schedule_time", 0.0)
         if time <= current_time:
@@ -209,7 +209,7 @@ def load_well_from_records(
     control_records: typing.Sequence[typing.Mapping[str, typing.Any]] | None = None,
     unit_system: UnitSystem = UnitSystem.FIELD,
     well_type: WellType = WellType.PRODUCER,
-    current_time: float = 0.0,
+    current_time: Number = 0.0,
 ) -> Well:
     """
     Builds one well from its `WELSPECS` record and its `COMPDAT` records.
@@ -358,7 +358,7 @@ def load_well_from_records(
         for earlier, later in itertools.pairwise(group):
             earlier["end_time"] = later["start_time"]
 
-    def in_effect(spec: typing.Mapping[str, typing.Any], time: float) -> bool:
+    def in_effect(spec: typing.Mapping[str, typing.Any], time: Number) -> bool:
         return spec["start_time"] <= time < spec["end_time"]
 
     def select(
@@ -500,7 +500,7 @@ def load_well_from_records(
     )
 
 
-def get_connection_radius(diameter: typing.Any, *, unit_system: UnitSystem) -> float:
+def get_connection_radius(diameter: typing.Any, *, unit_system: UnitSystem) -> Number:
     """
     Returns the wellbore radius of a `COMPDAT` connection.
 
@@ -519,7 +519,7 @@ def get_connection_radius(diameter: typing.Any, *, unit_system: UnitSystem) -> f
 
 def get_connection_factor_well_index(
     connection_factor: typing.Any, *, unit_system: UnitSystem
-) -> float | None:
+) -> Number | None:
     """
     Converts a `COMPDAT` connection factor into the well index the library works in.
 
@@ -543,7 +543,7 @@ def get_connection_factor_well_index(
     return value * volume_factor / radial_flow_constant
 
 
-def positive_or_none(value: typing.Any) -> float | None:
+def positive_or_none(value: typing.Any) -> Number | None:
     """
     Returns a deck value that means "work it out" when it is missing, zero or negative.
 
@@ -802,7 +802,7 @@ def load_wells_from_records(
     control_records: typing.Sequence[typing.Mapping[str, typing.Any]] | None = None,
     unit_system: UnitSystem = UnitSystem.FIELD,
     injector_names: typing.Container[str] = (),
-    current_time: float = 0.0,
+    current_time: Number = 0.0,
 ) -> Wells:
     """
     Builds a full well roster from every `WELSPECS` and `COMPDAT` record in a
@@ -870,7 +870,7 @@ def load_wells_from_records(
     return Wells(wells=wells)
 
 
-def from_deck_gas_rate(value: float | None, unit_system: UnitSystem) -> float | None:
+def from_deck_gas_rate(value: Number | None, unit_system: UnitSystem) -> Number | None:
     """
     Converts a gas rate as written in the deck to the unit the rest of the code uses.
 
@@ -893,7 +893,7 @@ def select_current_records(
     records: typing.Sequence[typing.Mapping[str, typing.Any]],
     *,
     key: str,
-    current_time: float,
+    current_time: Number,
 ) -> dict[str, typing.Mapping[str, typing.Any]]:
     """
     Picks, for each well or group name, whichever one record from a
@@ -909,7 +909,7 @@ def select_current_records(
     :returns: One record per name, the one currently in effect.
     """
     current: dict[str, typing.Mapping[str, typing.Any]] = {}
-    current_times: dict[str, float] = {}
+    current_times: dict[str, Number] = {}
     for record in records:
         schedule_time = record.get("schedule_time", 0.0)
         if schedule_time > current_time:
@@ -1108,7 +1108,7 @@ def apply_economic_limits(
     controls: WellControls,
     wecon_records: typing.Sequence[typing.Mapping[str, typing.Any]],
     unit_system: UnitSystem,
-    current_time: float = 0.0,
+    current_time: Number = 0.0,
 ) -> None:
     """
     Adds each well's economic limits onto its existing control in
@@ -1204,7 +1204,7 @@ def apply_group_economic_limits(
     group_controls: GroupControls,
     gecon_records: typing.Sequence[typing.Mapping[str, typing.Any]],
     unit_system: UnitSystem,
-    current_time: float = 0.0,
+    current_time: Number = 0.0,
 ) -> None:
     """
     Adds each group's economic limits onto its existing control in
@@ -1287,7 +1287,7 @@ def load_controls_from_records(
     wconinje_records: typing.Sequence[typing.Mapping[str, typing.Any]],
     unit_system: UnitSystem,
     weltarg_records: typing.Sequence[typing.Mapping[str, typing.Any]] | None = None,
-    current_time: float = 0.0,
+    current_time: Number = 0.0,
 ) -> WellControls:
     """
     Builds well controls from every `WCONPROD`, `WCONINJE`, and `WELTARG`
@@ -1316,7 +1316,7 @@ def load_controls_from_records(
     # `WCONPROD`/`WCONINJE` before a `WELTARG`, so a full control restatement
     # establishes the baseline a same-timestep `WELTARG` then fine-tunes,
     # rather than the two racing in file order.
-    events_by_well: dict[str, list[tuple[float, int, str, typing.Mapping[str, typing.Any]]]] = {}
+    events_by_well: dict[str, list[tuple[Number, int, str, typing.Mapping[str, typing.Any]]]] = {}
     for record in wconprod_records:
         events_by_well.setdefault(record["well"], []).append((
             record.get("schedule_time", 0.0),
@@ -1440,7 +1440,7 @@ def load_group_controls_from_records(
     gconprod_records: typing.Sequence[typing.Mapping[str, typing.Any]],
     gconinje_records: typing.Sequence[typing.Mapping[str, typing.Any]],
     unit_system: UnitSystem,
-    current_time: float = 0.0,
+    current_time: Number = 0.0,
 ) -> GroupControls:
     """
     Builds group controls from every `GCONPROD` and `GCONINJE` record in a
@@ -1467,7 +1467,7 @@ def load_group_controls_from_records(
     ] + [(record, True) for record in gconinje_records]
 
     current: dict[str, tuple[typing.Mapping[str, typing.Any], bool]] = {}
-    current_times: dict[str, float] = {}
+    current_times: dict[str, Number] = {}
     for record, is_injection in candidates:
         schedule_time = record.get("schedule_time", 0.0)
         if schedule_time > current_time:
@@ -1488,7 +1488,7 @@ def load_group_controls_from_records(
 def apply_guide_rates(
     controls: WellControls,
     wgrupcon_records: typing.Sequence[typing.Mapping[str, typing.Any]],
-    current_time: float = 0.0,
+    current_time: Number = 0.0,
 ) -> None:
     """
     Sets each well's guide rate on its existing control in `controls`, in
@@ -1515,7 +1515,7 @@ def apply_guide_rates(
 def apply_d_factors(
     wells: Wells,
     wdfac_records: typing.Sequence[typing.Mapping[str, typing.Any]],
-    current_time: float = 0.0,
+    current_time: Number = 0.0,
 ) -> None:
     """
     Sets each well's non-Darcy coefficient on its existing `Well` in
@@ -1599,7 +1599,7 @@ def deck_defines_wells(deck_file: DeckFile) -> bool:
     return deck_file.has("WELSPECS")
 
 
-def load_wells(deck_file: DeckFile, grid: Grid, current_time: float = 0.0) -> Wells:
+def load_wells(deck_file: DeckFile, grid: Grid, current_time: Number = 0.0) -> Wells:
     """
     Builds the full well roster from a parsed deck, covering every well
     and completion the deck ever defines across the whole schedule.
@@ -1643,7 +1643,7 @@ def load_wells(deck_file: DeckFile, grid: Grid, current_time: float = 0.0) -> We
     return load_well_segments(deck_file, wells, compdat_records=compdat)
 
 
-def load_well_controls(deck_file: DeckFile, current_time: float = 0.0) -> WellControls:
+def load_well_controls(deck_file: DeckFile, current_time: Number = 0.0) -> WellControls:
     """
     Builds well controls from a parsed deck, resolved to whatever is
     actually in effect for each well at a given point in the schedule.
@@ -1691,7 +1691,7 @@ def load_groups(deck_file: DeckFile) -> WellGroups:
     return load_groups_from_records(gruptree)
 
 
-def load_group_controls(deck_file: DeckFile, current_time: float = 0.0) -> GroupControls:
+def load_group_controls(deck_file: DeckFile, current_time: Number = 0.0) -> GroupControls:
     """
     Builds group controls from a parsed deck, resolved to whatever is
     actually in effect for each group at a given point in the schedule.
@@ -1885,7 +1885,7 @@ def get_injected_phase_at(
 def load_well_schedule(
     deck_file: DeckFile,
     *,
-    compiled_at: float = 0.0,
+    compiled_at: Number = 0.0,
     unit_system: UnitSystem | None = None,
 ) -> Schedule["CompiledBlackOilModel"]:
     """

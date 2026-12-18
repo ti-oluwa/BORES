@@ -21,7 +21,14 @@ import numpy.typing as npt
 from bores.blackoil.pressure import compute_phase_pressures
 from bores.blackoil.pvt.regions import PVT
 from bores.precision import get_dtype
-from bores.types import Boolean, BooleanCellArray, CellArray, FluidPhase, IntCellArray
+from bores.types import (
+    Boolean,
+    BooleanCellArray,
+    CellArray,
+    FluidPhase,
+    IntCellArray,
+    Number,
+)
 
 __all__ = ["PVTCache", "compute_pvt_cache"]
 
@@ -193,7 +200,7 @@ CACHE_NAN_FIELDS: tuple[str, ...] = tuple(
 )
 
 
-INERT_WATER: dict[str, float] = {
+INERT_WATER: dict[str, Number] = {
     "water_formation_volume_factor": 1.0,
     "water_viscosity": 1.0,
     "water_density": 0.0,
@@ -206,7 +213,7 @@ INERT_WATER: dict[str, float] = {
 }
 """Properties of the water in a region with no water table."""
 
-INERT_GAS: dict[str, float] = {
+INERT_GAS: dict[str, Number] = {
     "gas_formation_volume_factor": 1.0,
     "gas_viscosity": 1.0,
     "gas_density": 0.0,

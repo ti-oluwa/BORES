@@ -244,7 +244,7 @@ def compute_local_vertical_extent_exact(
     :returns: `(top_depth, bottom_depth)`, or `None` if `(x, y)` does not actually
         fall within this cell's horizontal footprint.
     """
-    crossings: list[float] = []
+    crossings: list[Number] = []
     for face_idx in grid.get_cell_face_indices(cell_index):
         normal = grid.get_face_normal_for_cell(face_idx, cell_index)
         normal_z = normal[2]

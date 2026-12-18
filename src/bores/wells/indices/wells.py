@@ -539,7 +539,7 @@ def resolve_connection_factor(
     wellbore_radius: Number,
     permeabilities: typing.Mapping[Orientation, Number],
     regime_constant: Number | None = None,
-    net_to_gross: float = 1.0,
+    net_to_gross: Number = 1.0,
 ) -> Number:
     """
     Resolves the connection factor for one (perforation, cell) pair.

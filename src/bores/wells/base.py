@@ -724,7 +724,7 @@ class Wells:
         return tuple(well for well in self.wells.values() if not well.is_active)
 
     @classmethod
-    def from_deck(cls, deck_file: DeckFile, *, grid: Grid, current_time: float = 0) -> Self:
+    def from_deck(cls, deck_file: DeckFile, *, grid: Grid, current_time: Number = 0) -> Self:
         """
         Loads the `Wells` object from a parsed `DeckFile`.
 

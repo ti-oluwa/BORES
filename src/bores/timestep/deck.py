@@ -138,7 +138,7 @@ def tuning_to_timer_settings(
     time_step_items = tuning.get("time_step", {})
     convergence_items = tuning.get("convergence", {})
 
-    def item_value(items: dict[str, typing.Any], name: str) -> float:
+    def item_value(items: dict[str, typing.Any], name: str) -> Number:
         return float(items.get(name, TUNING_DEFAULTS[name]))
 
     def differs_from_default(items: dict[str, typing.Any], name: str) -> bool:
