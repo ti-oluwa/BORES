@@ -728,6 +728,13 @@ class ConnectionWalk(typing.NamedTuple):
     against the well have turned the net flow of the segment around.
     """
 
+    branch_split: Integer
+    """
+    Number of segments in the first branch of the walk, the connections at or beyond the
+    reference measured depth. The segments from this one on are the connections between the
+    reference and the surface.
+    """
+
 
 def compile_connection_fluids(
     *, connection_samples: typing.Sequence[ConnectionSample], dtype: npt.DTypeLike = None
@@ -827,40 +834,33 @@ def plan_connection_walk(
     connection_gas_rates: NumberArray[OneDimension],
 ) -> ConnectionWalk:
     """
-    Plans the walk outward from a well's reference depth to every connection, both down and up.
+    Plans the walk outward from a well's reference point to every connection along the wellbore.
 
-    Each segment carries the flow of every connection beneath it: a producer's flow rises past
-    them, and an injector's falls to them. So moving down from the reference depth, a segment
-    carries the connection it ends at and every deeper one. Moving up, it carries every
-    connection at or below the reference depth, plus every connection above it that the walk has
-    already passed. A connection exactly at the reference depth belongs to the downward walk.
-    Connections at the same depth are visited in index order.
+    The connections are visited in order of measured depth, since that is the order the fluid
+    meets them in, and not of true vertical depth, which only agrees with it where the well
+    keeps going down. The walk has two branches from the reference. The first goes to the
+    connections at or beyond the reference measured depth, in increasing measured depth, and
+    the second to those between the reference and the surface, in decreasing measured depth. A
+    segment's vertical extent comes from the true vertical depths, its length from the measured
+    depths, and its sign says whether it ends deeper (`1`) or shallower (`-1`) than it starts.
 
-    A connection that flows against the well, which only happens when the well allows
-    crossflow, has a negative rate. Each segment carries the net of the rates beneath it, and
-    `ConnectionWalk.flow_directions` says whether that net still flows the well's way. The
-    carried rates themselves are never negative.
-
-    The reference depths are taken in the data type of the depth arrays, so a connection at the
-    reference depth is at it exactly, whatever precision the reference was given in.
-
-    :param reference_depth: The well's BHP/THP reporting datum.
+    :param reference_depth: True vertical depth the bottom-hole pressure refers to.
     :param reference_measured_depth: Measured depth along the wellbore of `reference_depth`.
-    :param representative_depths: One vertical depth per connection.
+    :param representative_depths: One true vertical depth per connection.
     :param representative_measured_depths: One measured depth along the wellbore per connection.
-    :param connection_oil_rates: Each connection's own oil rate, at reservoir conditions.
-    :param connection_water_rates: Each connection's own water rate, at reservoir conditions.
-    :param connection_gas_rates: Each connection's own gas rate, at reservoir conditions.
-    :returns: The segments.
+    :param connection_oil_rates: Oil rate of each connection, at reservoir conditions.
+    :param connection_water_rates: Water rate of each connection, at reservoir conditions.
+    :param connection_gas_rates: Gas rate of each connection, at reservoir conditions.
+    :returns: The planned walk.
     """
     reference_depth = representative_depths.dtype.type(reference_depth)
     reference_measured_depth = representative_measured_depths.dtype.type(reference_measured_depth)
     count = representative_depths.shape[0]
-    ascending = np.argsort(representative_depths, kind="mergesort")
-    descending = np.argsort(-representative_depths, kind="mergesort")
+    ascending = np.argsort(representative_measured_depths, kind="mergesort")
+    descending = np.argsort(-representative_measured_depths, kind="mergesort")
     below_count = 0
     for k in range(count):
-        if representative_depths[k] >= reference_depth:
+        if representative_measured_depths[k] >= reference_measured_depth:
             below_count += 1
 
     connection_indices = np.empty(count, dtype=np.int64)
@@ -905,7 +905,7 @@ def plan_connection_walk(
         segment_lengths[step] = max(
             abs(representative_measured_depths[idx] - previous_measured_depth), vertical_distance
         )
-        geometric_signs[step] = 1.0
+        geometric_signs[step] = 1.0 if representative_depths[idx] >= previous_depth else -1.0
         previous_index = idx
         previous_depth = representative_depths[idx]
         previous_measured_depth = representative_measured_depths[idx]
@@ -925,7 +925,7 @@ def plan_connection_walk(
         segment_lengths[step] = max(
             abs(representative_measured_depths[idx] - previous_measured_depth), vertical_distance
         )
-        geometric_signs[step] = -1.0
+        geometric_signs[step] = 1.0 if representative_depths[idx] >= previous_depth else -1.0
         (
             carried_oil_rates[step],
             carried_water_rates[step],
@@ -953,6 +953,7 @@ def plan_connection_walk(
         carried_water_rates=carried_water_rates,  # type: ignore[arg-type]
         carried_gas_rates=carried_gas_rates,  # type: ignore[arg-type]
         flow_directions=flow_directions,  # type: ignore[arg-type]
+        branch_split=below_count,
     )
 
 

@@ -735,10 +735,8 @@ def differentiate_pressures_by_segment(
     )
     order = plan.connection_indices
     previous = plan.previous_indices
-    below_count = 0
+    below_count = plan.branch_split
     for connection in range(count):
-        if workspace.representative_depths[connection] >= setup.reference_depth:
-            below_count += 1
         step_of[connection] = 0.0
 
     for step in range(count):

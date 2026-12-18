@@ -818,6 +818,69 @@ class TestWellboreWalk:
         assert by_connection[1].segment_length == pytest.approx(400.0)
         assert by_connection[2].segment_length == pytest.approx(500.0)
 
+    def test_an_undulating_lateral_is_walked_in_measured_depth_not_in_depth(self) -> None:
+        # The depths go 8000, 8003, 7999, 8002 ft along the hole, so by depth the order would
+        # be 0, 3, 1, 2 and the lengths 300, 200 and 200 ft instead of 100 ft each.
+        steps = walk(
+            reference_depth=8000.0,
+            depths=[8000.0, 8003.0, 7999.0, 8002.0],
+            measured_depths=[10000.0, 10100.0, 10200.0, 10300.0],
+            reference_measured_depth=10000.0,
+            oil=[1, 2, 4, 8],
+        )
+        assert [step.connection_index for step in steps] == [0, 1, 2, 3]
+        assert [float(step.segment_length) for step in steps] == pytest.approx([
+            0.0,
+            100.0,
+            100.0,
+            100.0,
+        ])
+        assert [float(step.vertical_distance) for step in steps] == pytest.approx([
+            0.0,
+            3.0,
+            4.0,
+            3.0,
+        ])
+
+    def test_the_head_of_a_segment_follows_whether_it_ends_deeper_or_shallower(self) -> None:
+        steps = walk(
+            reference_depth=8000.0,
+            depths=[8000.0, 8003.0, 7999.0, 8002.0],
+            measured_depths=[10000.0, 10100.0, 10200.0, 10300.0],
+            reference_measured_depth=10000.0,
+            oil=[1, 1, 1, 1],
+        )
+        assert [float(step.geometric_sign) for step in steps] == [1.0, 1.0, -1.0, 1.0]
+
+    def test_an_undulating_lateral_carries_the_rate_of_everything_beyond_each_segment(
+        self,
+    ) -> None:
+        steps = walk(
+            reference_depth=8000.0,
+            depths=[8000.0, 8003.0, 7999.0, 8002.0],
+            measured_depths=[10000.0, 10100.0, 10200.0, 10300.0],
+            reference_measured_depth=10000.0,
+            oil=[1, 2, 4, 8],
+        )
+        assert [float(step.carried_rates.oil) for step in steps] == pytest.approx([
+            15.0,
+            14.0,
+            12.0,
+            8.0,
+        ])
+
+    def test_a_lateral_that_rises_to_its_toe_is_walked_toe_ward_from_the_heel(self) -> None:
+        # The toe is 20 ft shallower than the heel, so the head falls along the walk.
+        steps = walk(
+            reference_depth=8000.0,
+            depths=[8000.0, 7995.0, 7990.0, 7980.0],
+            measured_depths=[10000.0, 10200.0, 10400.0, 10600.0],
+            reference_measured_depth=10000.0,
+            oil=[1, 1, 1, 1],
+        )
+        assert [step.connection_index for step in steps] == [0, 1, 2, 3]
+        assert all(float(step.geometric_sign) <= 0.0 for step in steps[1:])
+
     def test_a_segment_is_never_shorter_than_its_vertical_extent(self) -> None:
         steps = walk(
             reference_depth=100.0,
