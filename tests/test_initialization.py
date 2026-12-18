@@ -1704,3 +1704,44 @@ class TestExplicitStateWithoutUnusedRatios:
     ) -> None:
         with pytest.raises(ValidationError, match="vaporized_oil_gas_ratio"):
             self.state(spe1_water_gas_state, make_phases(vaporized_oil=True))
+
+
+class TestSharpGasWaterContact:
+    """Without a capillary pressure curve, the gas above the contact is in equilibrium itself."""
+
+    def equilibrate(self, tables: PVTTables, *, capillary_pressure: object = None) -> tuple:
+        from bores.initialization import initialize_gas_water_center_point_equilibrium
+        from bores.reservoir.equilibrium import EquilibriumRegion
+
+        depths = np.array([7900.0, 7950.0, 8000.0, 8050.0, 8100.0, 8200.0])
+        arrays = initialize_gas_water_center_point_equilibrium(
+            region=EquilibriumRegion(
+                datum_depth=8000.0,
+                datum_pressure=3500.0,
+                woc_depth=8000.0,
+                unit_system=UnitSystem.FIELD,
+            ),
+            depths=depths,
+            connate_water_saturation=np.full(depths.size, 0.2),
+            gas_table=tables.gas,
+            water_table=tables.water,
+            temperature=np.full(depths.size, 200.0),
+            unit_system=UnitSystem.FIELD,
+            capillary_pressure=capillary_pressure,
+            dtype=np.float64,
+        )
+        return depths, arrays
+
+    def test_gas_above_the_contact_follows_the_gas_gradient(self, tables: PVTTables) -> None:
+        depths, arrays = self.equilibrate(tables)
+        above = depths < 8000.0
+        gradient = np.diff(arrays.pressure[above]) / np.diff(depths[above])
+        water_gradient = np.diff(arrays.pressure[~above]) / np.diff(depths[~above])
+        # Gas is far lighter than water, so its pressure gradient is far smaller.
+        assert np.all(gradient > 0.0)
+        assert gradient.max() < 0.5 * water_gradient.min()
+
+    def test_pressure_is_continuous_across_the_contact(self, tables: PVTTables) -> None:
+        _, arrays = self.equilibrate(tables)
+        assert arrays.pressure[2] == pytest.approx(3500.0, rel=1e-3)
+        assert arrays.pressure[1] < arrays.pressure[2] < arrays.pressure[3]

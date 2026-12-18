@@ -1394,7 +1394,7 @@ def initialize_gas_water_center_point_equilibrium(
         bind_depths=bind_gas_density,
         reference_depth=contact_depth,
         reference_pressure=np.interp(contact_depth, water_depths, water_pressures)
-        + contact_capillary_pressure,
+        + (contact_capillary_pressure if capillary_pressure is not None else 0.0),
         min_depth=min_depth,
         max_depth=max_depth,
         gradient_factor=gradient_factor,
@@ -1402,6 +1402,11 @@ def initialize_gas_water_center_point_equilibrium(
         dtype=dtype,
     )
     pressure = np.interp(depths, water_depths, water_pressures).astype(dtype, copy=False)
+    if capillary_pressure is None:
+        # Without a capillary pressure curve the gas pressure is the reference pressure, so a
+        # cell holding gas must carry the gas gradient to be in equilibrium.
+        in_gas = depths < contact_depth
+        pressure[in_gas] = np.interp(depths[in_gas], gas_depths, gas_pressures)
 
     n = len(depths)
     swc = np.asarray(connate_water_saturation, dtype=dtype)
