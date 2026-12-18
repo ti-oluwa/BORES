@@ -384,3 +384,51 @@ def test_capillary_fused_call_matches_separate_calls(
     assert scalar_derivatives["dpcow_dsw"] == pytest.approx(
         derivatives["dpcow_dsw"][5], rel=1e-9, abs=1e-10
     )
+
+
+@pytest.mark.parametrize("model", ["brooks_corey", "let"])
+@pytest.mark.parametrize("wettability", list(Wettability))
+class TestPhysicalCurves:
+    """Along each two-phase path the curves are bounded and move the way the saturations do."""
+
+    @staticmethod
+    def paths(
+        model: str, wettability: Wettability
+    ) -> tuple[dict[str, FloatArray[OneDimension]], dict[str, FloatArray[OneDimension]]]:
+        table = make_table(model, wettability=wettability)
+        sw = np.linspace(0.2, 0.75, 40)
+        zero = np.zeros_like(sw)
+        water_oil = table.evaluate(
+            water_saturation=sw, oil_saturation=1.0 - sw, gas_saturation=zero
+        )
+        sg = np.linspace(0.0, 0.8, 40)
+        gas_oil = table.evaluate(
+            water_saturation=np.full_like(sg, 0.2),
+            oil_saturation=0.8 - sg,
+            gas_saturation=sg,
+        )
+        return water_oil, gas_oil  # type: ignore[return-value]
+
+    def test_every_value_is_between_zero_and_one(
+        self, model: str, wettability: Wettability
+    ) -> None:
+        for path in self.paths(model, wettability):
+            for values in path.values():
+                assert np.min(values) >= 0.0
+                assert np.max(values) <= 1.0 + 1e-9
+
+    def test_water_and_gas_rise_and_oil_falls_with_their_own_saturation(
+        self, model: str, wettability: Wettability
+    ) -> None:
+        water_oil, gas_oil = self.paths(model, wettability)
+        assert (np.diff(water_oil["water"]) >= -1e-12).all()
+        assert (np.diff(water_oil["oil"]) <= 1e-12).all()
+        assert (np.diff(gas_oil["gas"]) >= -1e-12).all()
+        assert (np.diff(gas_oil["oil"]) <= 1e-12).all()
+
+    def test_oil_flows_freely_and_water_barely_at_connate_water(
+        self, model: str, wettability: Wettability
+    ) -> None:
+        water_oil, _ = self.paths(model, wettability)
+        assert water_oil["oil"][0] == pytest.approx(1.0)
+        assert water_oil["water"][0] < 1e-5

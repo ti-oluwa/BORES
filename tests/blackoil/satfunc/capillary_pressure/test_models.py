@@ -301,3 +301,46 @@ def test_derivative_at_exactly_connate_water_is_finite_and_flat() -> None:
     for name in MODEL_OPTIONS:
         derivatives = _model(name).derivatives(SWC, 0.5, 0.3)
         assert float(derivatives["dpcow_dsw"]) == pytest.approx(0.0, abs=1e-12)
+
+
+class TestClosedForms:
+    """The water-wet oil-water curves are the textbook functions of the effective water saturation."""
+
+    SW = np.array([0.25, 0.35, 0.5, 0.6, 0.7])
+
+    @staticmethod
+    def effective_water_saturation(sw: FloatArray[OneDimension]) -> FloatArray[OneDimension]:
+        return (sw - SWC) / (1.0 - SWC - ENDPOINTS["residual_oil_saturation_water"])  # type: ignore[return-value]
+
+    def oil_water_pressure(
+        self, table: BrooksCoreyCapillaryPressureTable | VanGenuchtenCapillaryPressureTable
+    ) -> FloatArray[OneDimension]:
+        sw = self.SW
+        result = table.evaluate(
+            water_saturation=sw, oil_saturation=1.0 - sw, gas_saturation=np.zeros_like(sw)
+        )
+        return np.asarray(result["oil_water"])  # type: ignore[return-value]
+
+    def test_brooks_corey_is_entry_pressure_times_effective_saturation_to_minus_one_over_lambda(
+        self,
+    ) -> None:
+        table = BrooksCoreyCapillaryPressureTable(
+            **ENDPOINTS,  # type: ignore[arg-type]
+            oil_water_entry_pressure_water_wet=5.0,
+            oil_water_pore_size_distribution_index_water_wet=2.0,
+            wettability=Wettability.WATER_WET,
+        )
+        expected = 5.0 * self.effective_water_saturation(self.SW) ** (-1.0 / 2.0)  # type: ignore[arg-type]
+        assert self.oil_water_pressure(table) == pytest.approx(expected)
+
+    def test_van_genuchten_is_the_inverse_of_its_retention_curve(self) -> None:
+        table = VanGenuchtenCapillaryPressureTable(**ENDPOINTS, wettability=Wettability.WATER_WET)  # type: ignore[arg-type]
+        alpha, n = table.oil_water_alpha_water_wet, table.oil_water_n_water_wet
+        m = 1.0 - 1.0 / n
+        se = self.effective_water_saturation(self.SW)  # type: ignore[arg-type]
+        expected = (1.0 / alpha) * (se ** (-1.0 / m) - 1.0) ** (1.0 / n)
+        assert self.oil_water_pressure(table) == pytest.approx(expected)
+
+    def test_water_wet_pressure_falls_as_water_saturation_rises(self) -> None:
+        table = BrooksCoreyCapillaryPressureTable(**ENDPOINTS, wettability=Wettability.WATER_WET)  # type: ignore[arg-type]
+        assert (np.diff(self.oil_water_pressure(table)) < 0.0).all()
