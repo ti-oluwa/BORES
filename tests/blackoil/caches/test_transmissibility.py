@@ -36,7 +36,10 @@ DENSITY = {
 
 
 def make_reservoir(
-    *, depths: FloatArray[OneDimension] = DEPTHS, geometric: Number = 2.0, unit_system: UnitSystem
+    *,
+    depths: FloatArray[OneDimension] = DEPTHS,  # type: ignore[arg-type]
+    geometric: Number = 2.0,
+    unit_system: UnitSystem,  # type: ignore[arg-type]
 ) -> Reservoir:
     """A column of cells, one connection between each pair, standing in for a `Reservoir`."""
     n_cells = len(depths)
@@ -104,7 +107,7 @@ def compute(
 def hydrostatic_pressure(
     density: Number, *, unit_system: UnitSystem, datum: Number = 3000.0
 ) -> FloatArray[OneDimension]:
-    return datum + density * GRADIENT_OF_ONE_DENSITY_UNIT[unit_system] * DEPTHS
+    return datum + density * GRADIENT_OF_ONE_DENSITY_UNIT[unit_system] * DEPTHS  # type: ignore[return-value]
 
 
 class TestGravityTerm:
@@ -145,7 +148,7 @@ class TestGravityTerm:
 
     def test_without_gravity_the_potential_difference_is_the_pressure_difference(self) -> None:
         pressure = np.array([3000.0, 2990.0, 2995.0])
-        cache = compute(pressure=pressure, gravity_enabled=False)
+        cache = compute(pressure=pressure, gravity_enabled=False)  # type: ignore[arg-type]
         expected = pressure[:-1] - pressure[1:]
         for phase in ("water", "oil", "gas"):
             assert getattr(cache, f"{phase}_potential_difference") == pytest.approx(expected)
@@ -160,12 +163,12 @@ class TestUpwinding:
     """A connection takes the mobility of the cell the phase flows out of."""
 
     def test_a_phase_flowing_from_the_owner_takes_the_owners_mobility(self) -> None:
-        cache = compute(pressure=np.array([3100.0, 3000.0, 2900.0]), gravity_enabled=False)
+        cache = compute(pressure=np.array([3100.0, 3000.0, 2900.0]), gravity_enabled=False)  # type: ignore[arg-type]
         assert list(cache.oil_upstream_cell) == [0, 1]
         assert cache.oil_transmissibility == pytest.approx([2.0 * 10.0, 2.0 * 20.0])
 
     def test_a_phase_flowing_from_the_neighbour_takes_the_neighbours_mobility(self) -> None:
-        cache = compute(pressure=np.array([2900.0, 3000.0, 3100.0]), gravity_enabled=False)
+        cache = compute(pressure=np.array([2900.0, 3000.0, 3100.0]), gravity_enabled=False)  # type: ignore[arg-type]
         assert list(cache.oil_upstream_cell) == [1, 2]
         assert cache.oil_transmissibility == pytest.approx([2.0 * 20.0, 2.0 * 30.0])
 
@@ -189,7 +192,7 @@ class TestUpwinding:
             reservoir=make_reservoir(unit_system=UnitSystem.FIELD),
             pvt_cache=pvt,
             mobility_cache=mobility,
-            pressure=pressure,
+            pressure=pressure,  # type: ignore[arg-type]
             reference_phase=FluidPhase.OIL,
             oil_water_capillary_pressure=zero,
             gas_oil_capillary_pressure=zero,
@@ -202,7 +205,7 @@ class TestUpwinding:
         assert cache.water_face_density == pytest.approx([61.0, 62.0])
 
     def test_the_total_is_the_sum_of_the_phases(self) -> None:
-        cache = compute(pressure=np.array([3100.0, 3000.0, 2900.0]), gravity_enabled=False)
+        cache = compute(pressure=np.array([3100.0, 3000.0, 2900.0]), gravity_enabled=False)  # type: ignore[arg-type]
         assert cache.total_transmissibility == pytest.approx(
             cache.water_transmissibility + cache.oil_transmissibility + cache.gas_transmissibility
         )
@@ -215,7 +218,7 @@ class TestUpwinding:
             reservoir=reservoir,
             pvt_cache=pvt,
             mobility_cache=mobility,
-            pressure=np.array([3100.0, 3000.0, 2900.0]),
+            pressure=np.array([3100.0, 3000.0, 2900.0]),  # type: ignore[arg-type]
             reference_phase=FluidPhase.OIL,
             oil_water_capillary_pressure=zero,
             gas_oil_capillary_pressure=zero,
@@ -240,7 +243,7 @@ class TestCapillaryPressure:
             mobility_cache=mobility,
             pressure=pressure,
             reference_phase=FluidPhase.OIL,
-            oil_water_capillary_pressure=pcow,
+            oil_water_capillary_pressure=pcow,  # type: ignore[arg-type]
             gas_oil_capillary_pressure=zero,
             gas_water_capillary_pressure=zero,
             dtype=DTYPE,
@@ -259,7 +262,7 @@ class TestCapillaryPressure:
             mobility_cache=mobility,
             pressure=np.full(3, 3000.0),
             reference_phase=FluidPhase.OIL,
-            oil_water_capillary_pressure=pcow,
+            oil_water_capillary_pressure=pcow,  # type: ignore[arg-type]
             gas_oil_capillary_pressure=zero,
             gas_water_capillary_pressure=zero,
             capillary_effects_enabled=False,
@@ -272,14 +275,14 @@ class TestReuse:
     """A cache passed back in is refilled and returned."""
 
     def test_the_cache_given_is_refilled_in_place(self) -> None:
-        first = compute(pressure=np.array([3100.0, 3000.0, 2900.0]), gravity_enabled=False)
+        first = compute(pressure=np.array([3100.0, 3000.0, 2900.0]), gravity_enabled=False)  # type: ignore[arg-type]
         pvt, mobility = make_caches(water_density=0.0, oil_density=0.0, gas_density=0.0)
         zero = np.zeros(3)
         again = compute_transmissibility_cache(
             reservoir=make_reservoir(unit_system=UnitSystem.FIELD),
             pvt_cache=pvt,
             mobility_cache=mobility,
-            pressure=np.array([2900.0, 3000.0, 3100.0]),
+            pressure=np.array([2900.0, 3000.0, 3100.0]),  # type: ignore[arg-type]
             reference_phase=FluidPhase.OIL,
             oil_water_capillary_pressure=zero,
             gas_oil_capillary_pressure=zero,

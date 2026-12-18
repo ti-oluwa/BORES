@@ -368,6 +368,9 @@ def get_box_view(
     :param dims: Grid extent.
     :returns: A view of `array` over the box, indexed `[k, j, i]`.
     """
+    if not array.flags.c_contiguous:
+        # `reshape` of a strided array copies, and a write to the copy would be lost.
+        raise ValueError("A box can only be taken from a contiguous array.")
     i1, i2, j1, j2, k1, k2 = box
     grid = array.reshape(dims.nz, dims.ny, dims.nx)
     return typing.cast("FloatArray[ThreeDimensions]", grid[k1 : k2 + 1, j1 : j2 + 1, i1 : i2 + 1])

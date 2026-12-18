@@ -1209,9 +1209,14 @@ def initialize_center_point_equilibrium(
     solution_gor_by_depth = get_solution_gor_at(depths)
     assert solution_gor_by_depth is not None  # `Rs` comes from `RSVD`, or the contact above
     solution_gor = solution_gor_by_depth.astype(dtype)  # type: ignore[attr-defined]
-    oil_bubble_point_pressure = oil_table.bubble_point_pressure(
+    oil_bubble_point = oil_table.bubble_point_pressure(
         temperature=temperature, solution_gor=solution_gor
-    ).astype(dtype)  # type: ignore[union-attr]
+    )
+    # Dead oil (`PVDO`, `PVCDO`) dissolves no gas, so it has no bubble point: it is
+    # undersaturated at every pressure, which a zero bubble point says.
+    oil_bubble_point_pressure = (
+        np.zeros(n, dtype=dtype) if oil_bubble_point is None else oil_bubble_point.astype(dtype)  # type: ignore[union-attr]
+    )
 
     # Oil cannot hold more gas than it dissolves at its own pressure. Where the `Rs` of the table
     # or the contact is more, such as a cell above the depth the oil saturates at, it is saturated.

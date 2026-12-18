@@ -45,7 +45,7 @@ from bores.types import (
     TwoDimensions,
     UnitSystem,
 )
-from tests.factories import SPE1_DECK
+from tests.factories import DEAD_OIL_WATER_DECK, SPE1_DECK
 
 WATER_PRESSURE_BY_SATURATION = {
     0.12: 12, 0.18: 9, 0.24: 7, 0.3: 5.5, 0.36: 4.5, 0.42: 3.6, 0.48: 2.8,
@@ -1627,3 +1627,43 @@ class TestPhasePressureConsistency:
         assert not np.allclose(state.water_mass[water_cells], at_reference.water_mass[water_cells])
         # The oil is read at the reference pressure either way
         np.testing.assert_allclose(state.oil_mass, at_reference.oil_mass, rtol=1e-6)
+
+
+@pytest.mark.integration
+class TestDeadOilWithoutGas:
+    """A deck of dead oil and water, which has no bubble point and no gas table."""
+
+    @pytest.fixture(scope="class")
+    def dead_oil_case(self, tmp_path_factory: pytest.TempPathFactory) -> SimulationCase:
+        path = tmp_path_factory.mktemp("dead_oil") / "dead_oil.DATA"
+        path.write_text(DEAD_OIL_WATER_DECK)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            deck = DeckFile(str(path), encoding="utf-8", unit_system=UnitSystem.FIELD)
+            return SimulationCase.from_deck(deck, temperature=200.0)
+
+    def test_the_oil_is_undersaturated_everywhere(self, dead_oil_case: SimulationCase) -> None:
+        state = dead_oil_case.initial_state
+        assert (state.solution_gor == 0.0).all()
+        assert (state.oil_bubble_point_pressure == 0.0).all()
+        assert (state.gas_saturation == 0.0).all()
+
+    def test_the_saturations_fill_the_pore_space(self, dead_oil_case: SimulationCase) -> None:
+        state = dead_oil_case.initial_state
+        total = state.oil_saturation + state.water_saturation + state.gas_saturation
+        assert total == pytest.approx(1.0)
+
+    def test_the_oil_zone_holds_oil_and_the_aquifer_water(
+        self, dead_oil_case: SimulationCase
+    ) -> None:
+        state = dead_oil_case.initial_state
+        assert state.oil_saturation.max() > 0.5
+        assert state.water_saturation.max() == pytest.approx(1.0)
+
+    def test_the_missing_gas_does_not_make_the_mobilities_nan(
+        self, dead_oil_case: SimulationCase
+    ) -> None:
+        mobility = dead_oil_case.workspace.physics.mobility
+        assert np.isfinite(mobility.total_mobility).all()
+        assert (mobility.gas_mobility == 0.0).all()
+        assert (mobility.total_mobility > 0.0).all()

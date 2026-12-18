@@ -241,3 +241,73 @@ def build_gas_water_text() -> str:
     )
     assert count == 1
     return text
+
+
+DEAD_OIL_WATER_DECK = """
+RUNSPEC
+TITLE
+   Dead oil and water
+DIMENS
+   4 1 2 /
+OIL
+WATER
+FIELD
+START
+   1 'JAN' 2015 /
+WELLDIMS
+   2 1 1 2 /
+GRID
+DX
+   8*1000 /
+DY
+   8*1000 /
+DZ
+   4*20 4*30 /
+TOPS
+   4*8325 /
+PORO
+   8*0.3 /
+PERMX
+   8*300 /
+PERMY
+   8*300 /
+PERMZ
+   8*100 /
+PROPS
+PVDO
+14.7 1.2 1.0
+9014.7 1.1 1.2 /
+PVTW
+   4017.55 1.038 3.22E-6 0.318 0.0 /
+ROCK
+   14.7 3E-6 /
+SWOF
+0.12 0.0 1.0 0
+0.40 0.1 0.4 0
+0.70 0.4 0.05 0
+1.0  1.0 0.0 0 /
+DENSITY
+   53.66 64.49 0.0533 /
+SOLUTION
+EQUIL
+   8400 4800 8345 0 0 0 0 0 0 /
+SCHEDULE
+WELSPECS
+   'PROD' 'G1' 4 1 8400 'OIL' /
+   'INJ'  'G1' 1 1 8335 'WATER' /
+/
+COMPDAT
+   'PROD' 4 1 2 2 'OPEN' 1* 1* 0.5 /
+   'INJ'  1 1 1 1 'OPEN' 1* 1* 0.5 /
+/
+WCONPROD
+   'PROD' 'OPEN' 'ORAT' 2000 4* 1000 /
+/
+WCONINJE
+   'INJ' 'WATER' 'OPEN' 'RATE' 2000 1* 9014 /
+/
+TSTEP
+   10*1 /
+END
+"""
+"""A deck with dead oil and water, no gas: no gas table, no dissolved gas."""

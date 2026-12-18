@@ -34,8 +34,8 @@ def viscosity(pressure: NumberOrArray[typing.Any]) -> NumberOrArray[typing.Any]:
     return pressure * 0.0 + VISCOSITY
 
 
-z_factor._supports_arrays = True
-viscosity._supports_arrays = True
+z_factor._supports_arrays = True  # type: ignore[attr-defined]
+viscosity._supports_arrays = True  # type: ignore[attr-defined]
 
 
 def constant_pseudo_pressure(pressure: Number, reference: Number) -> Number:
@@ -50,8 +50,8 @@ class TestComputeGasPseudoPressure:
     def test_it_is_the_closed_form_for_a_constant_z_and_viscosity(self, pressure: Number) -> None:
         value = compute_gas_pseudo_pressure(
             pressure=pressure,
-            z_factor_func=z_factor,
-            viscosity_func=viscosity,
+            z_factor_func=z_factor,  # type: ignore[arg-type]
+            viscosity_func=viscosity,  # type: ignore[arg-type]
             reference_pressure=100.0,
         )
         assert value == pytest.approx(constant_pseudo_pressure(pressure, 100.0), rel=1e-4)
@@ -60,8 +60,8 @@ class TestComputeGasPseudoPressure:
         assert (
             compute_gas_pseudo_pressure(
                 pressure=500.0,
-                z_factor_func=z_factor,
-                viscosity_func=viscosity,
+                z_factor_func=z_factor,  # type: ignore[arg-type]
+                viscosity_func=viscosity,  # type: ignore[arg-type]
                 reference_pressure=500.0,
             )
             == 0.0
@@ -70,8 +70,8 @@ class TestComputeGasPseudoPressure:
     def test_it_is_negative_below_the_reference_pressure(self) -> None:
         value = compute_gas_pseudo_pressure(
             pressure=200.0,
-            z_factor_func=z_factor,
-            viscosity_func=viscosity,
+            z_factor_func=z_factor,  # type: ignore[arg-type]
+            viscosity_func=viscosity,  # type: ignore[arg-type]
             reference_pressure=1000.0,
         )
         assert value == pytest.approx(constant_pseudo_pressure(200.0, 1000.0), rel=1e-4)
@@ -84,16 +84,16 @@ class TestComputeGasPseudoPressure:
         with pytest.raises(ValidationError, match="must be positive"):
             compute_gas_pseudo_pressure(
                 pressure=pressure,
-                z_factor_func=z_factor,
-                viscosity_func=viscosity,
+                z_factor_func=z_factor,  # type: ignore[arg-type]
+                viscosity_func=viscosity,  # type: ignore[arg-type]
                 reference_pressure=reference,
             )
 
     def test_a_larger_pressure_range_is_integrated_in_segments_to_the_same_value(self) -> None:
         value = compute_gas_pseudo_pressure(
             pressure=9000.0,
-            z_factor_func=z_factor,
-            viscosity_func=viscosity,
+            z_factor_func=z_factor,  # type: ignore[arg-type]
+            viscosity_func=viscosity,  # type: ignore[arg-type]
             reference_pressure=15.0,
         )
         assert value == pytest.approx(constant_pseudo_pressure(9000.0, 15.0), rel=1e-3)
@@ -109,18 +109,22 @@ class TestComputePseudoPressures:
         values = compute_pseudo_pressures_vectorized(PRESSURES, z_factor, viscosity, reference)
         if reference <= PRESSURES[0]:
             # The first point is the zero when the reference is not inside the table
-            expected = constant_pseudo_pressure(PRESSURES, PRESSURES[0])
+            expected = constant_pseudo_pressure(PRESSURES, PRESSURES[0])  # type: ignore[arg-type]
         elif reference >= PRESSURES[-1]:
-            expected = constant_pseudo_pressure(PRESSURES, PRESSURES[-1])
+            expected = constant_pseudo_pressure(PRESSURES, PRESSURES[-1])  # type: ignore[arg-type]
         else:
-            expected = constant_pseudo_pressure(PRESSURES, reference)
+            expected = constant_pseudo_pressure(PRESSURES, reference)  # type: ignore[arg-type]
         assert values == pytest.approx(expected, rel=1e-9, abs=1e-6)
 
     @pytest.mark.parametrize("reference", [100.0, 1234.5, 5000.0])
     def test_the_vectorized_and_the_threaded_scalar_builds_agree(self, reference: Number) -> None:
         vectorized = compute_pseudo_pressures_vectorized(PRESSURES, z_factor, viscosity, reference)
         scalar = compute_pseudo_pressures_scalar(
-            PRESSURES, z_factor, viscosity, reference, max_workers=2
+            PRESSURES,
+            z_factor,  # type: ignore[arg-type]
+            viscosity,  # type: ignore[arg-type]
+            reference,
+            max_workers=2,  # type: ignore[arg-type]
         )
         assert vectorized == pytest.approx(scalar, rel=1e-3, abs=1e-3 * np.abs(scalar).max())
 
@@ -142,20 +146,25 @@ class TestComputePseudoPressures:
             return VISCOSITY
 
         values = compute_pseudo_pressures(
-            PRESSURES[:10], scalar_z_factor, scalar_viscosity, reference_pressure=PRESSURES[0]
+            PRESSURES[:10],
+            scalar_z_factor,  # type: ignore[arg-type]
+            scalar_viscosity,  # type: ignore[arg-type]
+            reference_pressure=PRESSURES[0],  # type: ignore[arg-type]
         )
         assert values == pytest.approx(
-            constant_pseudo_pressure(PRESSURES[:10], PRESSURES[0]), rel=1e-3, abs=1.0
+            constant_pseudo_pressure(PRESSURES[:10], PRESSURES[0]),  # type: ignore[arg-type]
+            rel=1e-3,
+            abs=1.0,  # type: ignore[arg-type]
         )
 
     def test_invalid_z_factors_and_viscosities_are_clamped_not_propagated(self) -> None:
         def bad_z_factor(pressure: FloatArray[OneDimension]) -> FloatArray[OneDimension]:
-            return np.where(pressure > 3000.0, -1.0, Z_FACTOR)
+            return np.where(pressure > 3000.0, -1.0, Z_FACTOR)  # type: ignore[return-value]
 
         def bad_viscosity(pressure: FloatArray[OneDimension]) -> FloatArray[OneDimension]:
-            return np.where(pressure > 4000.0, np.nan, VISCOSITY)
+            return np.where(pressure > 4000.0, np.nan, VISCOSITY)  # type: ignore[return-value]
 
-        values = compute_pseudo_pressures_vectorized(PRESSURES, bad_z_factor, bad_viscosity, 100.0)
+        values = compute_pseudo_pressures_vectorized(PRESSURES, bad_z_factor, bad_viscosity, 100.0)  # type: ignore[arg-type]
         assert np.isfinite(values).all()
 
 
@@ -186,8 +195,8 @@ class TestPseudoPressureTable:
     ) -> None:
         pressure = np.array([[500.0, 1000.0], [2000.0, 3000.0]])
         result = table.query(pressure)
-        assert result.shape == pressure.shape
-        assert result == pytest.approx(constant_pseudo_pressure(pressure, 100.0), rel=1e-3)
+        assert result.shape == pressure.shape  # type: ignore[attr-defined]
+        assert result == pytest.approx(constant_pseudo_pressure(pressure, 100.0), rel=1e-3)  # type: ignore[arg-type]
 
     def test_calling_the_table_is_a_query(self, table: PseudoPressureTable) -> None:
         assert table(1234.0) == table.query(1234.0)
@@ -262,21 +271,21 @@ class TestPseudoPressureTableConstruction:
 
     def test_the_modes_cannot_be_mixed(self) -> None:
         with pytest.raises(ValidationError, match="Cannot mix"):
-            PseudoPressureTable(
+            PseudoPressureTable(  # type: ignore[call-arg]
                 z_factor_func=z_factor, pressures=PRESSURES, pseudo_pressures=PRESSURES
             )
 
     def test_one_mode_is_required(self) -> None:
         with pytest.raises(ValidationError, match="Must provide"):
-            PseudoPressureTable()
+            PseudoPressureTable()  # type: ignore[call-arg]
 
     def test_function_mode_needs_both_functions(self) -> None:
         with pytest.raises(ValidationError, match="requires both"):
-            PseudoPressureTable(z_factor_func=z_factor)
+            PseudoPressureTable(z_factor_func=z_factor)  # type: ignore[call-arg]
 
     def test_value_mode_needs_both_arrays(self) -> None:
         with pytest.raises(ValidationError, match="requires both"):
-            PseudoPressureTable(pressures=PRESSURES)
+            PseudoPressureTable(pressures=PRESSURES)  # type: ignore[call-arg]
 
     def test_the_arrays_must_have_the_same_shape(self) -> None:
         with pytest.raises(ValidationError, match="same shape"):

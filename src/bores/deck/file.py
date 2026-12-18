@@ -1035,7 +1035,7 @@ class DeckFile:
         :param k: Keyword `k`, case-insensitive or a `Keyword` object (never cached if `Keyword` object).
         :param use_cache: Whether to read/write the per-`DeckFile`
             value cache. Off by default, so every call parses afresh and returns an array of its
-            own. Set `False` to force re-parsing (mainly for testing).
+            own. With `True`, a repeated call returns the cached value (see the warning below).
 
             Warning:
                 A cached value is shared by every caller, so changing it in place would change

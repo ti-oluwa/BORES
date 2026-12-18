@@ -193,6 +193,40 @@ CACHE_NAN_FIELDS: tuple[str, ...] = tuple(
 )
 
 
+INERT_WATER: dict[str, float] = {
+    "water_formation_volume_factor": 1.0,
+    "water_viscosity": 1.0,
+    "water_density": 0.0,
+    "water_compressibility": 0.0,
+    "dbw_dp": 0.0,
+    "dμw_dp": 0.0,
+    "dρw_dp": 0.0,
+    "dbw_drsw": 0.0,
+    "dρw_drsw": 0.0,
+}
+"""Properties of the water in a region with no water table."""
+
+INERT_GAS: dict[str, float] = {
+    "gas_formation_volume_factor": 1.0,
+    "gas_viscosity": 1.0,
+    "gas_density": 0.0,
+    "gas_compressibility": 0.0,
+    "gas_compressibility_factor": 1.0,
+    "vaporized_oil_gas_ratio": 0.0,
+    "water_gas_solubility_ratio": 0.0,
+    "dbg_dp": 0.0,
+    "dμg_dp": 0.0,
+    "dρg_dp": 0.0,
+    "dz_dp": 0.0,
+    "drv_dp": 0.0,
+    "drsw_dp": 0.0,
+    "dbg_drv": 0.0,
+    "dμg_drv": 0.0,
+    "dρg_drv": 0.0,
+}
+"""Properties of the gas in a region with no gas table."""
+
+
 def make_new_cache(n_cells: int, dtype: npt.DTypeLike) -> PVTCache:
     fields = {name: np.full(n_cells, np.nan, dtype=dtype) for name in CACHE_NAN_FIELDS}
     return PVTCache(
@@ -494,6 +528,12 @@ def compute_pvt_cache(
                 water_density_drsw = water.dρ_drsw(p_water, t, s, dissolved_gas)  # type: ignore[arg-type]
                 if water_density_drsw is not None:
                     cache.dρw_drsw[mask] = water_density_drsw
+        else:
+            # A region with no water table holds inert water, as one with no oil table holds inert
+            # oil: no volume (`Bw = 1`), no mass (`ρw = 0`) and no flow (`μw = 1` with a zero
+            # relative permeability), so a zero water saturation does not turn into `NaN`.
+            for name, value in INERT_WATER.items():
+                getattr(cache, name)[mask] = value
 
         gas = tables.gas
         if gas is not None:
@@ -568,6 +608,13 @@ def compute_pvt_cache(
             solubility_dp = gas.drsw_dp(p_water, t, salinity=s)
             if solubility_dp is not None:
                 cache.drsw_dp[mask] = solubility_dp
+        else:
+            # A region with no gas table holds inert gas: no volume (`Bg = 1`), no mass
+            # (`ρg = 0`), no flow (`μg = 1` with a zero relative permeability) and no vaporized
+            # oil. Its dew point is the pressure, as the saturation pressure of the inert oil is.
+            for name, value in INERT_GAS.items():
+                getattr(cache, name)[mask] = value
+            cache.dew_point_pressure[mask] = p_gas
 
     return cache
 

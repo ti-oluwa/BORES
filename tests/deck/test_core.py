@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from bores.datastructures import GridDimensions
 from bores.deck import Deck, DeckFile
 from bores.deck import keywords as keyword_module
 from bores.deck.core import (
@@ -26,6 +27,7 @@ from bores.deck.core import (
 from bores.deck.keywords import DISGASW, OLDTRAN, RUNSUM
 from bores.deck.keywords.base import ArrayKeyword
 from bores.deck.keywords.summary import MnemonicReportKeyword
+from bores.deck.operators import get_box_view
 from bores.errors import GridImportError
 from bores.grids.io.grdecl import load_grdecl
 from bores.types import FloatArray, Number, OneDimension, UnitSystem
@@ -902,3 +904,22 @@ class TestArraysAndSchedule:
         )
         assert times == [0.0, 30.0, 60.0, 90.0, 120.0, 150.0, 182.0]
         assert messages == []
+
+
+class TestBoxView:
+    """A box is a writable view of the flat array, so a write through it reaches the array."""
+
+    DIMS = GridDimensions(nx=3, ny=2, nz=2)
+
+    def test_a_write_through_the_view_changes_the_array(self) -> None:
+        array = np.zeros(self.DIMS.n_cells)
+        get_box_view(array, (1, 2, 0, 0, 1, 1), self.DIMS)[...] = 7.0
+        expected = np.zeros(self.DIMS.n_cells)
+        for i in (1, 2):
+            expected[i + 3 * (0 + 2 * 1)] = 7.0
+        np.testing.assert_array_equal(array, expected)
+
+    def test_an_array_that_would_be_copied_is_rejected_instead_of_losing_writes(self) -> None:
+        strided = np.zeros(2 * self.DIMS.n_cells)[::2]
+        with pytest.raises(ValueError, match="contiguous"):
+            get_box_view(strided, (0, 2, 0, 1, 0, 1), self.DIMS)  # type: ignore[arg-type]

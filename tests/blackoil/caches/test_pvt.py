@@ -36,25 +36,32 @@ def pvt() -> SingleRegionPVT:
 
 def _cache(pvt: SingleRegionPVT, **options: FloatArray[OneDimension] | bool) -> PVTCache | None:
     return compute_pvt_cache(
-        PRESSURE, TEMPERATURE, SOLUTION_GOR, REGION, pvt, salinity=SALINITY, dtype=DTYPE, **options
+        PRESSURE,  # type: ignore[arg-type]
+        TEMPERATURE,
+        SOLUTION_GOR,  # type: ignore[arg-type]
+        REGION,
+        pvt,  # type: ignore[arg-type]
+        salinity=SALINITY,
+        dtype=DTYPE,
+        **options,  # type: ignore[arg-type]
     )
 
 
 @pytest.fixture(scope="module")
 def unfrozen(pvt: SingleRegionPVT) -> PVTCache:
-    return _cache(pvt, vaporized_oil_ratio=VAPORIZED_OIL_RATIO)
+    return _cache(pvt, vaporized_oil_ratio=VAPORIZED_OIL_RATIO)  # type: ignore[arg-type,return-value]
 
 
 @pytest.fixture(scope="module")
 def saturation_pressures(
     pvt: SingleRegionPVT,
 ) -> tuple[FloatArray[OneDimension], FloatArray[OneDimension]]:
-    return compute_saturation_pressures(
+    return compute_saturation_pressures(  # type: ignore[return-value]
         TEMPERATURE,
-        SOLUTION_GOR,
+        SOLUTION_GOR,  # type: ignore[arg-type]
         REGION,
-        pvt,
-        vaporized_oil_ratio=VAPORIZED_OIL_RATIO,
+        pvt,  # type: ignore[arg-type]
+        vaporized_oil_ratio=VAPORIZED_OIL_RATIO,  # type: ignore[arg-type]
         dtype=DTYPE,
     )
 
@@ -65,7 +72,7 @@ def frozen(
     saturation_pressures: tuple[FloatArray[OneDimension], FloatArray[OneDimension]],
 ) -> PVTCache:
     bubble_point, dew_point = saturation_pressures
-    return _cache(
+    return _cache(  # type: ignore[return-value]
         pvt,
         freeze_saturation_pressure=True,
         frozen_bubble_point_pressure=bubble_point,
@@ -100,6 +107,54 @@ class TestUnfrozen:
         finite = np.isfinite(unfrozen.dbo_drs)
         assert (unfrozen.dbo_drs[finite] > 0.0).all()  # more dissolved gas swells the oil
         assert (unfrozen.dμo_drs[finite] < 0.0).all()  # and thins it
+
+
+class TestRegionWithoutAPhase:
+    """A region with no table for a phase holds inert properties of it, never `NaN`."""
+
+    @pytest.fixture(scope="class")
+    def oil_only(self) -> PVTCache:
+        pvt = SingleRegionPVT(oil=build_oil_table(dtype=np.dtype(DTYPE)))
+        return _cache(pvt)  # type: ignore[return-value]
+
+    @pytest.fixture(scope="class")
+    def oil_and_gas(self) -> PVTCache:
+        pvt = SingleRegionPVT(
+            oil=build_oil_table(dtype=np.dtype(DTYPE)), gas=build_gas_table(dtype=np.dtype(DTYPE))
+        )
+        return _cache(pvt, vaporized_oil_ratio=VAPORIZED_OIL_RATIO)  # type: ignore[arg-type,return-value]
+
+    @pytest.mark.parametrize("phase", ["gas", "water"])
+    def test_a_missing_phase_has_no_volume_no_mass_and_no_flow_of_its_own(
+        self, oil_only: PVTCache, phase: str
+    ) -> None:
+        assert (getattr(oil_only, f"{phase}_formation_volume_factor") == 1.0).all()
+        assert (getattr(oil_only, f"{phase}_viscosity") == 1.0).all()
+        assert (getattr(oil_only, f"{phase}_density") == 0.0).all()
+        assert (getattr(oil_only, f"{phase}_compressibility") == 0.0).all()
+
+    @pytest.mark.parametrize("name", ["dbg_dp", "dμg_dp", "dρg_dp", "dbw_dp", "dμw_dp", "dρw_dp"])
+    def test_a_missing_phase_does_not_change_with_pressure(
+        self, oil_only: PVTCache, name: str
+    ) -> None:
+        assert (getattr(oil_only, name) == 0.0).all()
+
+    def test_the_inert_gas_vaporizes_no_oil_and_is_at_its_dew_point(
+        self, oil_only: PVTCache
+    ) -> None:
+        assert (oil_only.vaporized_oil_gas_ratio == 0.0).all()
+        assert oil_only.dew_point_pressure == pytest.approx(PRESSURE)
+
+    def test_the_phases_that_are_present_keep_their_own_properties(
+        self, oil_only: PVTCache, oil_and_gas: PVTCache
+    ) -> None:
+        assert np.isfinite(oil_only.oil_formation_volume_factor).all()
+        assert (oil_and_gas.gas_formation_volume_factor != 1.0).all()
+        assert (oil_and_gas.gas_density > 0.0).all()
+        assert (oil_and_gas.water_formation_volume_factor == 1.0).all()
+        assert oil_and_gas.oil_formation_volume_factor == pytest.approx(
+            oil_only.oil_formation_volume_factor
+        )
 
 
 class TestFrozen:
@@ -137,11 +192,11 @@ class TestFrozen:
         bubble_point, dew_point = saturation_pressures
         below = np.minimum(PRESSURE, bubble_point - 100.0)
         cache = compute_pvt_cache(
-            below,
+            below,  # type: ignore[arg-type]
             TEMPERATURE,
-            SOLUTION_GOR,
+            SOLUTION_GOR,  # type: ignore[arg-type]
             REGION,
-            pvt,
+            pvt,  # type: ignore[arg-type]
             salinity=SALINITY,
             freeze_saturation_pressure=True,
             frozen_bubble_point_pressure=bubble_point,
@@ -165,10 +220,10 @@ class TestFrozen:
 def test_saturation_pressures_are_taken_from_the_state(pvt: SingleRegionPVT) -> None:
     bubble_point, dew_point = compute_saturation_pressures(
         TEMPERATURE,
-        SOLUTION_GOR,
+        SOLUTION_GOR,  # type: ignore[arg-type]
         REGION,
-        pvt,
-        vaporized_oil_ratio=VAPORIZED_OIL_RATIO,
+        pvt,  # type: ignore[arg-type]
+        vaporized_oil_ratio=VAPORIZED_OIL_RATIO,  # type: ignore[arg-type]
         dtype=DTYPE,
     )
     expected_bubble_point = np.asarray(
@@ -177,7 +232,11 @@ def test_saturation_pressures_are_taken_from_the_state(pvt: SingleRegionPVT) -> 
     np.testing.assert_allclose(bubble_point, expected_bubble_point)
     assert np.isfinite(dew_point).all()
     _, without_rv = compute_saturation_pressures(
-        TEMPERATURE, SOLUTION_GOR, REGION, pvt, dtype=DTYPE
+        TEMPERATURE,
+        SOLUTION_GOR,  # type: ignore[arg-type]
+        REGION,
+        pvt,  # type: ignore[arg-type]
+        dtype=DTYPE,  # type: ignore[arg-type]
     )
     assert np.isnan(without_rv).all()
 
@@ -217,16 +276,16 @@ class TestTransmissibility:
         falling = np.array([4000.0, 3000.0, 2000.0], dtype=DTYPE)
         cache = transmissibility_module.make_new_cache(2, DTYPE)
         transmissibility_module.update_transmissibility_cache(
-            owners,
-            neighbours,
-            geometric,
+            owners,  # type: ignore[arg-type]
+            neighbours,  # type: ignore[arg-type]
+            geometric,  # type: ignore[arg-type]
             np.zeros(3, dtype=DTYPE),
             0.0,
-            _with_densities(_slice(unfrozen, 3)),
-            _slice(mobility, 3),
-            falling,
-            falling,
-            falling,
+            _with_densities(_slice(unfrozen, 3)),  # type: ignore[arg-type]
+            _slice(mobility, 3),  # type: ignore[arg-type]
+            falling,  # type: ignore[arg-type]
+            falling,  # type: ignore[arg-type]
+            falling,  # type: ignore[arg-type]
             cache,
         )
         np.testing.assert_allclose(
@@ -252,11 +311,11 @@ class TestEndToEnd:
         vaporized_oil_ratio: FloatArray[OneDimension],
     ) -> MobilityCache:
         pvt_cache = compute_pvt_cache(
-            self.PRESSURE,
+            self.PRESSURE,  # type: ignore[arg-type]
             self.TEMPERATURE,
             solution_gor,
             np.ones(2, dtype=int),
-            pvt,
+            pvt,  # type: ignore[arg-type]
             salinity=np.full(2, 35000.0, dtype=DTYPE),
             vaporized_oil_ratio=vaporized_oil_ratio,
             dtype=DTYPE,
@@ -269,20 +328,24 @@ class TestEndToEnd:
 
     def test_oil_mobility_derivative_with_respect_to_rs(self, pvt: SingleRegionPVT) -> None:
         step = 1e-3 * self.SOLUTION_GOR
-        analytic = self._mobility(pvt, self.SOLUTION_GOR, self.VAPORIZED_OIL_RATIO).dʎo_drs
-        plus = self._mobility(pvt, self.SOLUTION_GOR + step, self.VAPORIZED_OIL_RATIO).oil_mobility
+        analytic = self._mobility(pvt, self.SOLUTION_GOR, self.VAPORIZED_OIL_RATIO).dʎo_drs  # type: ignore[arg-type]
+        plus = self._mobility(pvt, self.SOLUTION_GOR + step, self.VAPORIZED_OIL_RATIO).oil_mobility  # type: ignore[arg-type]
         minus = self._mobility(
-            pvt, self.SOLUTION_GOR - step, self.VAPORIZED_OIL_RATIO
+            pvt,
+            self.SOLUTION_GOR - step,  # type: ignore[arg-type]
+            self.VAPORIZED_OIL_RATIO,  # type: ignore[arg-type]
         ).oil_mobility
         assert np.isfinite(analytic).all()
         np.testing.assert_allclose(analytic, (plus - minus) / (2.0 * step), rtol=1e-3)
 
     def test_gas_mobility_derivative_with_respect_to_rv(self, pvt: SingleRegionPVT) -> None:
         step = 1e-3 * self.VAPORIZED_OIL_RATIO
-        analytic = self._mobility(pvt, self.SOLUTION_GOR, self.VAPORIZED_OIL_RATIO).dʎg_drv
-        plus = self._mobility(pvt, self.SOLUTION_GOR, self.VAPORIZED_OIL_RATIO + step).gas_mobility
+        analytic = self._mobility(pvt, self.SOLUTION_GOR, self.VAPORIZED_OIL_RATIO).dʎg_drv  # type: ignore[arg-type]
+        plus = self._mobility(pvt, self.SOLUTION_GOR, self.VAPORIZED_OIL_RATIO + step).gas_mobility  # type: ignore[arg-type]
         minus = self._mobility(
-            pvt, self.SOLUTION_GOR, self.VAPORIZED_OIL_RATIO - step
+            pvt,
+            self.SOLUTION_GOR,  # type: ignore[arg-type]
+            self.VAPORIZED_OIL_RATIO - step,  # type: ignore[arg-type]
         ).gas_mobility
         assert np.isfinite(analytic).all()
         np.testing.assert_allclose(analytic, (plus - minus) / (2.0 * step), rtol=1e-3)
@@ -290,7 +353,7 @@ class TestEndToEnd:
 
 def _slice(cache: MobilityCache | PVTCache, count: int) -> MobilityCache | PVTCache:
     """The first `count` cells of a per-cell NamedTuple cache."""
-    return type(cache)(*(np.asarray(field)[:count] for field in cache))
+    return type(cache)(*(np.asarray(field)[:count] for field in cache))  # type: ignore[arg-type]
 
 
 def _with_densities(cache: PVTCache) -> PVTCache:

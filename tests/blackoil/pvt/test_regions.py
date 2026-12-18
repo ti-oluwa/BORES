@@ -53,7 +53,7 @@ def pvt() -> PVT:
 
 
 def at(pressure: Number) -> FloatArray[OneDimension]:
-    return np.array([float(pressure)])
+    return np.array([float(pressure)])  # type: ignore[return-value]
 
 
 class TestLiveOil:
@@ -283,12 +283,14 @@ class TestUnitSystem:
         pressure = at(3000.0)
         temperature = at(TEMPERATURE * factors["temperature"] + factors["temperature_offset"])
         assert water.viscosity(pressure * factors["pressure"], temperature) == pytest.approx(
-            float(original.viscosity(pressure, T)) * factors["viscosity"], rel=1e-4
+            float(original.viscosity(pressure, T)) * factors["viscosity"],  # type: ignore[arg-type]
+            rel=1e-4,  # type: ignore[arg-type]
         )
         assert water.formation_volume_factor(
             pressure * factors["pressure"], temperature
         ) == pytest.approx(
-            float(original.formation_volume_factor(pressure, T)) * factors["liquid_fvf"], rel=1e-4
+            float(original.formation_volume_factor(pressure, T)) * factors["liquid_fvf"],  # type: ignore[arg-type]
+            rel=1e-4,  # type: ignore[arg-type]
         )
 
     @pytest.mark.parametrize("target", [UnitSystem.METRIC, UnitSystem.LAB, UnitSystem.SI])

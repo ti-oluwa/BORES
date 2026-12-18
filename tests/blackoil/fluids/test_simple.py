@@ -70,15 +70,15 @@ class TestGetPseudoPressureTable:
         self, gas_table: PVTTable
     ) -> None:
         fluid = Fluid(name="gas", phase="gas", pvt=gas_table)
-        table = fluid.get_pseudo_pressure_table(**TABLE_OPTIONS)
+        table = fluid.get_pseudo_pressure_table(**TABLE_OPTIONS)  # type: ignore[arg-type]
         pressure = 3000.0
         z = float(
-            np.squeeze(
-                gas_table.compressibility_factor(np.array([pressure]), np.array([TEMPERATURE]))
+            np.squeeze(  # type: ignore[call-arg]
+                gas_table.compressibility_factor(np.array([pressure]), np.array([TEMPERATURE]))  # type: ignore[arg-type]
             )
         )
         viscosity = float(
-            np.squeeze(gas_table.viscosity(np.array([pressure]), np.array([TEMPERATURE])))
+            np.squeeze(gas_table.viscosity(np.array([pressure]), np.array([TEMPERATURE])))  # type: ignore[arg-type,call-arg]
         )
         assert table.gradient(pressure) == pytest.approx(
             2.0 * pressure / (viscosity * z), rel=5e-3
@@ -90,15 +90,18 @@ class TestGetPseudoPressureTable:
         from bores.blackoil.pvt.tables import PVTTables
 
         own = Fluid(name="gas", phase="gas", pvt=gas_table).get_pseudo_pressure_table(
-            use_cache=False, **TABLE_OPTIONS
+            use_cache=False,
+            **TABLE_OPTIONS,  # type: ignore[arg-type]
         )
         shared = Fluid(name="gas", phase="gas").get_pseudo_pressure_table(
-            pvt_tables=PVTTables(gas=gas_table), use_cache=False, **TABLE_OPTIONS
+            pvt_tables=PVTTables(gas=gas_table),
+            use_cache=False,
+            **TABLE_OPTIONS,  # type: ignore[arg-type]
         )
         assert shared.query(4000.0) == pytest.approx(own.query(4000.0))
 
     def test_the_correlations_are_used_for_a_fluid_with_a_gravity_and_no_tables(self) -> None:
-        table = GasWithGravity(name="gas", phase="gas").get_pseudo_pressure_table(**TABLE_OPTIONS)
+        table = GasWithGravity(name="gas", phase="gas").get_pseudo_pressure_table(**TABLE_OPTIONS)  # type: ignore[arg-type]
         assert table.query(5000.0) > table.query(1000.0) > 0.0
 
     def test_a_denser_gas_has_a_different_pseudo_pressure(self) -> None:
@@ -108,8 +111,9 @@ class TestGetPseudoPressureTable:
         heavy = GasWithGravity(
             name="gas", phase="gas", specific_gravity=0.9, molecular_weight=26.0
         )
-        assert light.get_pseudo_pressure_table(**TABLE_OPTIONS).query(4000.0) != pytest.approx(
-            heavy.get_pseudo_pressure_table(**TABLE_OPTIONS).query(4000.0), rel=1e-2
+        assert light.get_pseudo_pressure_table(**TABLE_OPTIONS).query(4000.0) != pytest.approx(  # type: ignore[arg-type]
+            heavy.get_pseudo_pressure_table(**TABLE_OPTIONS).query(4000.0),  # type: ignore[arg-type]
+            rel=1e-2,  # type: ignore[arg-type]
         )
 
     def test_without_tables_or_a_gravity_it_cannot_be_built(self) -> None:
@@ -118,7 +122,8 @@ class TestGetPseudoPressureTable:
 
     def test_the_unit_system_is_the_one_asked_for(self, gas_table: PVTTable) -> None:
         table = Fluid(name="gas", phase="gas", pvt=gas_table).get_pseudo_pressure_table(
-            unit_system=UnitSystem.FIELD, **TABLE_OPTIONS
+            unit_system=UnitSystem.FIELD,
+            **TABLE_OPTIONS,  # type: ignore[arg-type]
         )
         assert table.unit_system is UnitSystem.FIELD
 
@@ -128,21 +133,21 @@ class TestPseudoPressureCache:
 
     def test_the_same_fluid_and_options_give_the_same_table(self, gas_table: PVTTable) -> None:
         fluid = Fluid(name="gas", phase="gas", pvt=gas_table)
-        assert fluid.get_pseudo_pressure_table(**TABLE_OPTIONS) is fluid.get_pseudo_pressure_table(
-            **TABLE_OPTIONS
+        assert fluid.get_pseudo_pressure_table(**TABLE_OPTIONS) is fluid.get_pseudo_pressure_table(  # type: ignore[arg-type]
+            **TABLE_OPTIONS  # type: ignore[arg-type]
         )
 
     def test_the_cache_can_be_bypassed(self, gas_table: PVTTable) -> None:
         fluid = Fluid(name="gas", phase="gas", pvt=gas_table)
-        first = fluid.get_pseudo_pressure_table(use_cache=False, **TABLE_OPTIONS)
-        assert fluid.get_pseudo_pressure_table(use_cache=False, **TABLE_OPTIONS) is not first
+        first = fluid.get_pseudo_pressure_table(use_cache=False, **TABLE_OPTIONS)  # type: ignore[arg-type]
+        assert fluid.get_pseudo_pressure_table(use_cache=False, **TABLE_OPTIONS) is not first  # type: ignore[arg-type]
 
     def test_another_temperature_gives_another_table(self, gas_table: PVTTable) -> None:
         fluid = Fluid(name="gas", phase="gas", pvt=gas_table)
         options = dict(TABLE_OPTIONS)
         options["temperature"] = 150.0
-        assert fluid.get_pseudo_pressure_table(**options) is not fluid.get_pseudo_pressure_table(
-            **TABLE_OPTIONS
+        assert fluid.get_pseudo_pressure_table(**options) is not fluid.get_pseudo_pressure_table(  # type: ignore[arg-type]
+            **TABLE_OPTIONS  # type: ignore[arg-type]
         )
 
     @pytest.mark.parametrize("second_slope", [1e-4, 2e-5])
@@ -151,9 +156,9 @@ class TestPseudoPressureCache:
     ) -> None:
         """Their tables span the same pressures and temperatures and differ only in the values."""
         first = Fluid(name="gas", phase="gas", pvt=build_gas_table(z_slope=4e-5))
-        second = Fluid(name="gas", phase="gas", pvt=build_gas_table(z_slope=second_slope))
-        a = first.get_pseudo_pressure_table(**TABLE_OPTIONS)
-        b = second.get_pseudo_pressure_table(**TABLE_OPTIONS)
+        second = Fluid(name="gas", phase="gas", pvt=build_gas_table(z_slope=second_slope))  # type: ignore[arg-type]
+        a = first.get_pseudo_pressure_table(**TABLE_OPTIONS)  # type: ignore[arg-type]
+        b = second.get_pseudo_pressure_table(**TABLE_OPTIONS)  # type: ignore[arg-type]
         assert a is not b
         assert a.query(5000.0) != pytest.approx(b.query(5000.0), rel=1e-3)
 
