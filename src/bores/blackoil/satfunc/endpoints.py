@@ -110,7 +110,7 @@ class CellEndpoints(typing.NamedTuple):
     three_point: Boolean
     """Whether the critical saturations are scaled too (`SCALECRS YES`)."""
 
-    def repeat(self, count: int) -> "CellEndpoints":
+    def repeat(self, count: Integer) -> "CellEndpoints":
         """
         Returns the end-points with each cell's repeated `count` times in a row, as when every
         cell is sampled at several depths. An array that holds a single value is passed through.
@@ -333,7 +333,7 @@ def get_relperm_overrides(
         missing = np.isnan(given)
         if missing.all():
             continue
-        overrides[keyword] = np.broadcast_to(np.where(missing, np.float64(own), given), shape)
+        overrides[keyword] = np.broadcast_to(np.where(missing, np.float64(own), given), shape)  # type: ignore[assignment]
     return overrides
 
 

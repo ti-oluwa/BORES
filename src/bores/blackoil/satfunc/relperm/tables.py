@@ -1237,10 +1237,10 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         phases = {self.wetting_phase, self.non_wetting_phase}
 
         if endpoints is not None:
-            return self.evaluate_scaled(
-                water_saturation=sw,
-                gas_saturation=sg,
-                zeros=zeros,
+            return self.scaled_evaluate(
+                water_saturation=sw,  # type: ignore[arg-type]
+                gas_saturation=sg,  # type: ignore[arg-type]
+                zeros=zeros,  # type: ignore[arg-type]
                 is_scalar=is_scalar,
                 endpoints=endpoints,
                 scratch=typing.cast(ScalingScratch, scratch),
@@ -1347,10 +1347,10 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         phases = {self.wetting_phase, self.non_wetting_phase}
 
         if endpoints is not None:
-            return self.derivatives_scaled(
-                water_saturation=sw,
-                gas_saturation=sg,
-                zeros=zeros,
+            return self.scaled_derivatives(
+                water_saturation=sw,  # type: ignore[arg-type]
+                gas_saturation=sg,  # type: ignore[arg-type]
+                zeros=zeros,  # type: ignore[arg-type]
                 is_scalar=is_scalar,
                 endpoints=endpoints,
                 scratch=typing.cast(ScalingScratch, scratch),
@@ -1532,7 +1532,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                 endpoints=endpoints,
                 scratch=scratch,
             )
-            return first, second, FluidPhase.WATER, FluidPhase.OIL
+            return first, second, FluidPhase.WATER, FluidPhase.OIL  # type: ignore[return-value]
 
         if phases == {FluidPhase.OIL, FluidPhase.GAS}:
             first, second = query_gas_oil_system(
@@ -1543,7 +1543,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                 endpoints=endpoints,
                 scratch=scratch,
             )
-            return first, second, FluidPhase.GAS, FluidPhase.OIL
+            return first, second, FluidPhase.GAS, FluidPhase.OIL  # type: ignore[return-value]
 
         if phases == {FluidPhase.WATER, FluidPhase.GAS}:
             first, second = query_scaled_gas_water_system(
@@ -1553,13 +1553,13 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                 scratch=scratch,
                 derivative=derivative,
             )
-            return first, second, FluidPhase.WATER, FluidPhase.GAS
+            return first, second, FluidPhase.WATER, FluidPhase.GAS  # type: ignore[return-value]
         raise ValidationError(
             f"Cannot dispatch three-phase saturations to a two-phase table with phases "
             f"{self.wetting_phase!r} / {self.non_wetting_phase!r}."
         )
 
-    def evaluate_scaled(
+    def scaled_evaluate(
         self,
         *,
         water_saturation: NumberArray[OneDimension],
@@ -1579,8 +1579,8 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
             derivative=False,
         )
         values = {FluidPhase.WATER: zeros, FluidPhase.OIL: zeros, FluidPhase.GAS: zeros}
-        values[first_phase] = np.asarray(first, dtype=dtype)
-        values[second_phase] = np.asarray(second, dtype=dtype)
+        values[first_phase] = np.asarray(first, dtype=dtype)  # type: ignore[assignment]
+        values[second_phase] = np.asarray(second, dtype=dtype)  # type: ignore[assignment]
         if is_scalar:
             return RelativePermeabilities(
                 water=dtype.type(values[FluidPhase.WATER].item()),  # type: ignore
@@ -1593,7 +1593,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
             gas=values[FluidPhase.GAS],  # type: ignore[typeddict-item]
         )
 
-    def derivatives_scaled(
+    def scaled_derivatives(
         self,
         *,
         water_saturation: NumberArray[OneDimension],
@@ -1632,7 +1632,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
             for wrt in (FluidPhase.WATER, FluidPhase.OIL, FluidPhase.GAS)
         }
         for phase, value in ((first_phase, first), (second_phase, second)):
-            slots[phase, axis] = np.asarray(sign * np.asarray(value), dtype=dtype)
+            slots[phase, axis] = np.asarray(sign * np.asarray(value), dtype=dtype)  # type: ignore[assignment]
 
         results = tuple(
             slots[phase, wrt]

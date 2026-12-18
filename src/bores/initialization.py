@@ -630,12 +630,15 @@ def get_capillary_endpoint_arrays(
         `residual_oil_saturation_gas` and `residual_gas_saturation`, one value per cell.
     """
     if scaling is None:
-        return {
-            "connate_water_saturation": rock.connate_water_saturation[cells],
-            "residual_oil_saturation_water": rock.residual_oil_saturation_water[cells],
-            "residual_oil_saturation_gas": rock.residual_oil_saturation_gas[cells],
-            "residual_gas_saturation": rock.residual_gas_saturation[cells],
-        }
+        return typing.cast(
+            "dict[str, CellArray]",
+            {
+                "connate_water_saturation": rock.connate_water_saturation[cells],
+                "residual_oil_saturation_water": rock.residual_oil_saturation_water[cells],
+                "residual_oil_saturation_gas": rock.residual_oil_saturation_gas[cells],
+                "residual_gas_saturation": rock.residual_gas_saturation[cells],
+            },
+        )
     overrides = get_capillary_overrides(
         endpoints=scaling.select(cells), size=rock.connate_water_saturation[cells].shape[0]
     )
@@ -751,6 +754,7 @@ def get_saturations_from_capillary_pressure(
         if scaling is None or not scales_table:
             return {}
         cells = endpoints[-1].astype(np.intp)
+        assert saturation_samples is not None
         return dict(
             endpoints=scaling.select(cells).repeat(saturation_samples),
             scratch=make_scaling_scratch(size=len(cells) * saturation_samples, dtype=np.float64),
@@ -896,7 +900,7 @@ def get_saturations_from_capillary_pressure(
                 residual_gas_saturation=sgr[overlapping],
                 **(  # type: ignore[arg-type]
                     dict(
-                        endpoints=scaling.select(overlapping),
+                        endpoints=scaling.select(overlapping),  # type: ignore[arg-type]
                         scratch=make_scaling_scratch(size=len(overlapping), dtype=np.float64),
                     )
                     if scaling is not None and scales_table

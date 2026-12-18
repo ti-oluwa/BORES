@@ -541,7 +541,7 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
         phases = {self.wetting_phase, self.non_wetting_phase}
 
         if endpoints is not None:
-            return self.evaluate_scaled(
+            return self.scaled_evaluate(
                 water_saturation=sw,
                 gas_saturation=sg,
                 zeros=zeros,
@@ -657,7 +657,7 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
         phases = {self.wetting_phase, self.non_wetting_phase}
 
         if endpoints is not None:
-            return self.derivatives_scaled(
+            return self.scaled_derivatives(
                 water_saturation=sw,
                 gas_saturation=sg,
                 zeros=zeros,
@@ -816,7 +816,7 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
             f"with phases {self.wetting_phase!r} / {self.non_wetting_phase!r}."
         )
 
-    def evaluate_scaled(
+    def scaled_evaluate(
         self,
         *,
         water_saturation: NumberArray[OneDimension],
@@ -845,7 +845,7 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
             values = {key: dtype.type(row.item()) for key, row in values.items()}  # type: ignore
         return CapillaryPressures(**values)  # type: ignore[typeddict-item]
 
-    def derivatives_scaled(
+    def scaled_derivatives(
         self,
         *,
         water_saturation: NumberArray[OneDimension],
