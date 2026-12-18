@@ -3,6 +3,7 @@
 import typing
 
 import attrs
+import numpy as np
 from typing_extensions import Self
 
 from bores.blackoil.satfunc.capillary_pressure.tables import (
@@ -12,12 +13,18 @@ from bores.blackoil.satfunc.capillary_pressure.tables import (
     query_gas_oil_capillary_pressure,
     query_oil_water_capillary_pressure,
 )
+from bores.blackoil.satfunc.endpoints import (
+    CellEndpoints,
+    ScalingScratch,
+    make_scaling_scratch,
+)
 from bores.errors import ValidationError
 from bores.types import (
     Boolean,
     CapillaryPressureDerivatives,
     CapillaryPressures,
     FluidPhase,
+    Integer,
     NDimension,
     Number,
     NumberArray,
@@ -30,6 +37,7 @@ from bores.units import UnitConversionTable
 __all__ = [
     "AnyCapillaryTable",
     "CapillaryCurve",
+    "EvaluationMemo",
     "HysteresisCapillaryPressureTable",
     "ThreePhaseEvaluation",
     "evaluate_three_phase_table",
@@ -53,6 +61,9 @@ class CapillaryCurve(typing.NamedTuple):
 ThreePhaseEvaluation = tuple[CapillaryPressures, CapillaryPressureDerivatives | None]
 """What a three-phase table returns: its pressures and, when asked for, their derivatives."""
 
+EvaluationMemo = dict[tuple[int, int], ThreePhaseEvaluation]
+"""Evaluations of three-phase tables made in one call, by table and end-points."""
+
 
 def query_oil_water_curve(
     table: AnyCapillaryTable,
@@ -61,7 +72,9 @@ def query_oil_water_curve(
     oil_saturation: NumberArray[OneDimension],
     gas_saturation: NumberArray[OneDimension],
     with_derivatives: Boolean,
-    memo: dict[int, ThreePhaseEvaluation],
+    memo: EvaluationMemo,
+    endpoints: CellEndpoints | None = None,
+    scratch: ScalingScratch | None = None,
     **kwargs: typing.Any,
 ) -> CapillaryCurve:
     """
@@ -76,18 +89,27 @@ def query_oil_water_curve(
     :param oil_saturation: Flat oil saturation array.
     :param gas_saturation: Flat gas saturation array.
     :param with_derivatives: Whether to compute the slope. It is `None` otherwise.
-    :param memo: Evaluations of three-phase tables already made in this call, by table id.
+    :param memo: Evaluations of three-phase tables already made in this call.
+    :param endpoints: End-points to read a tabulated table through, one value per cell or one
+        shared, or `None` to read it as it is.
+    :param scratch: Scaling buffers, needed with `endpoints`.
     :param kwargs: Extra arguments forwarded to a three-phase table.
     :return: Tuple of `Pcow` and `dPcow/dSw`.
     """
     if isinstance(table, TwoPhaseCapillaryPressureTable):
-        value = query_oil_water_capillary_pressure(table=table, water_saturation=water_saturation)
+        value = query_oil_water_capillary_pressure(
+            table=table, water_saturation=water_saturation, endpoints=endpoints, scratch=scratch
+        )
         if not with_derivatives:
             return CapillaryCurve(value, None)
         return CapillaryCurve(
             value,
             query_oil_water_capillary_pressure(
-                table=table, water_saturation=water_saturation, derivative=True
+                table=table,
+                water_saturation=water_saturation,
+                derivative=True,
+                endpoints=endpoints,
+                scratch=scratch,
             ),
         )
 
@@ -98,6 +120,8 @@ def query_oil_water_curve(
         gas_saturation=gas_saturation,
         with_derivatives=with_derivatives,
         memo=memo,
+        endpoints=endpoints,
+        scratch=scratch,
         **kwargs,
     )
     return CapillaryCurve(
@@ -118,7 +142,9 @@ def query_gas_oil_curve(
     gas_saturation: NumberArray[OneDimension],
     connate_water_saturation: Number,
     with_derivatives: Boolean,
-    memo: dict[int, ThreePhaseEvaluation],
+    memo: EvaluationMemo,
+    endpoints: CellEndpoints | None = None,
+    scratch: ScalingScratch | None = None,
     **kwargs: typing.Any,
 ) -> CapillaryCurve:
     """
@@ -133,9 +159,13 @@ def query_gas_oil_curve(
     :param water_saturation: Flat water saturation array.
     :param oil_saturation: Flat oil saturation array.
     :param gas_saturation: Flat gas saturation array.
-    :param connate_water_saturation: Connate water saturation, which places the gas-oil system.
+    :param connate_water_saturation: Connate water saturation, which places the gas-oil system
+        in the table. A cell read through `endpoints` has its own.
     :param with_derivatives: Whether to compute the slope. It is `None` otherwise.
-    :param memo: Evaluations of three-phase tables already made in this call, by table id.
+    :param memo: Evaluations of three-phase tables already made in this call.
+    :param endpoints: End-points to read a tabulated table through, one value per cell or one
+        shared, or `None` to read it as it is.
+    :param scratch: Scaling buffers, needed with `endpoints`.
     :param kwargs: Extra arguments forwarded to a three-phase table.
     :return: Tuple of `Pcgo` and `dPcgo/dSg`.
     """
@@ -144,6 +174,8 @@ def query_gas_oil_curve(
             table=table,
             gas_saturation=gas_saturation,
             connate_water_saturation=connate_water_saturation,
+            endpoints=endpoints,
+            scratch=scratch,
         )
         if not with_derivatives:
             return CapillaryCurve(value, None)
@@ -154,6 +186,8 @@ def query_gas_oil_curve(
                 gas_saturation=gas_saturation,
                 connate_water_saturation=connate_water_saturation,
                 derivative=True,
+                endpoints=endpoints,
+                scratch=scratch,
             ),
         )
 
@@ -164,6 +198,8 @@ def query_gas_oil_curve(
         gas_saturation=gas_saturation,
         with_derivatives=with_derivatives,
         memo=memo,
+        endpoints=endpoints,
+        scratch=scratch,
         **kwargs,
     )
     return CapillaryCurve(
@@ -183,16 +219,31 @@ def evaluate_three_phase_table(
     oil_saturation: NumberArray[OneDimension],
     gas_saturation: NumberArray[OneDimension],
     with_derivatives: Boolean,
-    memo: dict[int, ThreePhaseEvaluation],
+    memo: EvaluationMemo,
+    endpoints: CellEndpoints | None = None,
+    scratch: ScalingScratch | None = None,
     **kwargs: typing.Any,
 ) -> ThreePhaseEvaluation:
     """
-    Evaluates a three-phase capillary pressure table, once per call for a table used by both systems.
+    Evaluates a three-phase capillary pressure table, once per call for a table used by both
+    systems with the same end-points.
 
     The values and derivatives come from a single `evaluate_with_derivatives` call when the
     derivatives are wanted, which shares work inside models that can.
+
+    :param table: The three-phase table.
+    :param water_saturation: Flat water saturation array.
+    :param oil_saturation: Flat oil saturation array.
+    :param gas_saturation: Flat gas saturation array.
+    :param with_derivatives: Whether to compute the derivatives.
+    :param memo: Evaluations already made in this call.
+    :param endpoints: End-points to read the table through, or `None` to read it as it is.
+    :param scratch: Scaling buffers, needed with `endpoints`.
+    :param kwargs: Extra arguments forwarded to the table.
+    :returns: The pressures and, when asked for, their derivatives.
     """
-    cached = memo.get(id(table), None)
+    key = (id(table), id(endpoints))
+    cached = memo.get(key, None)
     if cached is not None and (cached[1] is not None or not with_derivatives):
         return cached
 
@@ -202,11 +253,13 @@ def evaluate_three_phase_table(
         gas_saturation=gas_saturation,
         **kwargs,
     )
+    if endpoints is not None:
+        arguments.update(endpoints=endpoints, scratch=scratch)
     if with_derivatives:
         result = table.evaluate_with_derivatives(**arguments)
     else:
         result = (table.evaluate(**arguments), None)
-    memo[id(table)] = result
+    memo[key] = result
     return result
 
 
@@ -360,10 +413,67 @@ class HysteresisCapillaryPressureTable(CapillaryPressureTable):
 
     @staticmethod
     def is_distinct_imbibition(
-        imbibition_table: AnyCapillaryTable | None, drainage_table: AnyCapillaryTable
+        imbibition_table: AnyCapillaryTable | None,
+        drainage_table: AnyCapillaryTable,
+        endpoints: CellEndpoints | None = None,
+        imbibition_endpoints: CellEndpoints | None = None,
     ) -> Boolean:
-        """Checks whether the imbibition curve can differ from the drainage curve."""
-        return imbibition_table is not None and imbibition_table is not drainage_table
+        """
+        Checks whether the imbibition curve can differ from the drainage curve: it is another
+        table, or the same one scaled to other end-points.
+        """
+        return imbibition_table is not None and (
+            imbibition_table is not drainage_table or imbibition_endpoints is not endpoints
+        )
+
+    def resolve_scratch(
+        self,
+        *,
+        size: Integer,
+        endpoints: CellEndpoints | None,
+        imbibition_endpoints: CellEndpoints | None,
+        scratch: ScalingScratch | None,
+    ) -> ScalingScratch | None:
+        """
+        Returns the buffers to scale the cells' curves with, allocating them when end-points are
+        given without them.
+
+        :param size: Number of cells.
+        :param endpoints: End-points of the drainage curves, or `None`.
+        :param imbibition_endpoints: End-points of the imbibition curves, or `None`.
+        :param scratch: The buffers given, if any.
+        :returns: The buffers, or `None` when nothing is scaled.
+        :raises ValidationError: If end-points are given for a parametric curve, which takes them
+            as its parameters.
+        """
+        if endpoints is None and imbibition_endpoints is None:
+            return scratch
+        if not self.has_tabular_curves():
+            raise ValidationError(
+                "Only tabulated curves are scaled to each cell's end-points. A parametric model "
+                "takes them as its parameters."
+            )
+        if scratch is None:
+            return make_scaling_scratch(size=int(size), dtype=np.float64)
+        return scratch
+
+    def has_tabular_curves(self) -> Boolean:
+        """
+        Checks whether every curve of the table is tabulated, so that it can be read through each
+        cell's end-points. A parametric model takes its end-points as parameters instead.
+        """
+        return all(
+            table is None
+            or isinstance(
+                table, (TwoPhaseCapillaryPressureTable, ThreePhaseCapillaryPressureTable)
+            )
+            for table in (
+                self.oil_water_drainage_table,
+                self.gas_oil_drainage_table,
+                self.oil_water_imbibition_table,
+                self.gas_oil_imbibition_table,
+            )
+        )
 
     def evaluate(
         self,

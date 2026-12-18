@@ -2,7 +2,7 @@
 Killough (1976) scanning curves for relative permeability hysteresis.
 
 The blended scheme of `BlendedKilloughRelPermTable` weighs the drainage and imbibition curves of
-                np.ascontiguousarray(np.broadcast_to(array, typing.cast("tuple[int]", (size,)))),
+every phase against each other. Here the two kinds of phase are treated differently, and nothing is
 blended with the drainage curve at the same saturation.
 
 **Non-wetting phase.** Imbibition from a reversal at the saturation `s_hy` traps `s_t` of the
@@ -40,9 +40,11 @@ import attrs
 import numba
 import numpy as np
 
+from bores.blackoil.satfunc.endpoints import CellEndpoints, ScalingScratch
 from bores.blackoil.satfunc.relperm.hysteresis.base import (
     BoundingCurves,
     HysteresisRelPermTable,
+    ScaledFrame,
     TwoPhaseRelPerms,
     query_gas_oil_curves,
     query_oil_water_curves,
@@ -55,6 +57,8 @@ from bores.blackoil.satfunc.relperm.tables import (
     RelativePermeabilityTable,
     resolve_residual_oil_saturation_gas,
 )
+from bores.blackoil.satfunc.utils import value_at
+from bores.constants import c
 from bores.errors import ValidationError
 from bores.types import (
     Boolean,
@@ -81,12 +85,28 @@ SATURATION_EPSILON = 1e-12
 """Smallest saturation span that is scanned."""
 
 
+def make_per_cell(
+    *, size: int
+) -> typing.Callable[[NumberOrArray[OneDimension]], NumberArray[OneDimension]]:
+    """Returns a function that spreads a value, or an array of one, to `size` cells as a new array."""
+
+    def per_cell(value: NumberOrArray[OneDimension]) -> NumberArray[OneDimension]:
+        return typing.cast(
+            "NumberArray[OneDimension]",
+            np.array(np.broadcast_to(np.asarray(value, dtype=np.float64), (size,))),
+        )
+
+    return per_cell
+
+
 class KilloughEndpoints(typing.NamedTuple):
     """
     What Killough's scheme needs to know about one two-phase system, read off its two tables.
 
     Saturations are those of the system's non-wetting phase: gas in the gas-oil system, and oil in
-    the oil-water system, where the saturation is `1 - Sw`.
+    the oil-water system, where the saturation is `1 - Sw`. Each is a number, the tables' own, or
+    an array with one value per cell (or a single one), for cells whose curves are scaled to
+    their own end-points. The kernels read either with `value_at`.
     """
 
     drainage_critical_saturation: Number
@@ -123,6 +143,58 @@ class KilloughEndpoints(typing.NamedTuple):
     """Wetting relative permeability of the drainage table at the imbibition critical saturation."""
 
 
+def make_cell_endpoints(
+    *,
+    drainage_critical: NumberArray[OneDimension],
+    imbibition_critical: NumberArray[OneDimension],
+    maximum: NumberArray[OneDimension],
+    at_critical: "TwoPhaseRelPerms",
+    at_maximum: "TwoPhaseRelPerms",
+    drainage_at_critical: "TwoPhaseRelPerms",
+) -> KilloughEndpoints:
+    """
+    Assembles a system's end-points for cells with their own, from its saturations and the
+    scaled curves read at them.
+
+    :param drainage_critical: Each cell's drainage critical non-wetting saturation.
+    :param imbibition_critical: Each cell's imbibition critical non-wetting saturation.
+    :param maximum: The largest non-wetting saturation of each cell.
+    :param at_critical: The imbibition curves at `imbibition_critical`.
+    :param at_maximum: The imbibition curves at `maximum`.
+    :param drainage_at_critical: The drainage curves at `imbibition_critical`.
+    :returns: The end-points, one value per cell.
+    """
+    epsilon = c.LAND_EPSILON
+    coefficient = np.maximum(
+        1.0 / np.maximum(imbibition_critical - drainage_critical, epsilon)
+        - 1.0 / np.maximum(maximum - drainage_critical, epsilon),
+        0.0,
+    )
+
+    def as_array(value: NumberOrArray[OneDimension]) -> NumberArray[OneDimension]:
+        return typing.cast(
+            "NumberArray[OneDimension]", np.ascontiguousarray(value, dtype=np.float64)
+        )
+
+    return KilloughEndpoints(
+        drainage_critical_saturation=drainage_critical,  # type: ignore[arg-type]
+        imbibition_critical_saturation=imbibition_critical,  # type: ignore[arg-type]
+        maximum_saturation=maximum,  # type: ignore[arg-type]
+        land_trapping_coefficient=coefficient,
+        imbibition_non_wetting_relperm_at_critical_saturation=as_array(
+            at_critical.non_wetting_relperm
+        ),  # type: ignore[arg-type]
+        imbibition_non_wetting_relperm_at_maximum_saturation=as_array(
+            at_maximum.non_wetting_relperm
+        ),  # type: ignore[arg-type]
+        imbibition_wetting_relperm_at_critical_saturation=as_array(at_critical.wetting_relperm),  # type: ignore[arg-type]
+        imbibition_wetting_relperm_at_maximum_saturation=as_array(at_maximum.wetting_relperm),  # type: ignore[arg-type]
+        drainage_wetting_relperm_at_imbibition_critical_saturation=as_array(
+            drainage_at_critical.wetting_relperm
+        ),  # type: ignore[arg-type]
+    )
+
+
 @numba.njit(cache=True, error_model="numpy")
 def stretch_saturation_axis(
     size: Integer,
@@ -157,10 +229,10 @@ def stretch_saturation_axis(
     :param out_is_scanning: Receives 1 for a cell on a scanning curve and 0 for one on the drainage
         curve.
     """
-    drainage_critical = endpoints.drainage_critical_saturation
-    imbibition_critical = endpoints.imbibition_critical_saturation
-    imbibition_span = endpoints.maximum_saturation - imbibition_critical
     for i in range(size):
+        drainage_critical = value_at(value=endpoints.drainage_critical_saturation, index=i)
+        imbibition_critical = value_at(value=endpoints.imbibition_critical_saturation, index=i)
+        imbibition_span = value_at(value=endpoints.maximum_saturation, index=i) - imbibition_critical
         current = saturation[i] if saturation.size > 1 else saturation[0]
         reversal = (
             reversal_saturation[i] if reversal_saturation.size > 1 else reversal_saturation[0]
@@ -173,7 +245,7 @@ def stretch_saturation_axis(
             trapped_excess = compute_land_residual_saturation_scalar(
                 initial_non_wetting_saturation=excess,
                 maximum_residual_saturation=imbibition_critical - drainage_critical,
-                land_trapping_coefficient=endpoints.land_trapping_coefficient,
+                land_trapping_coefficient=value_at(value=endpoints.land_trapping_coefficient, index=i),
                 saturation_epsilon=SATURATION_EPSILON,
             )
             trapped = drainage_critical + trapped_excess
@@ -258,15 +330,6 @@ def scan_killough_curves(
     :param out_non_wetting_relperm_slope: Receives its slope, when wanted.
     :param out_wetting_relperm_slope: Receives its slope, when wanted.
     """
-    imbibition_critical = endpoints.imbibition_critical_saturation
-    non_wetting_at_critical = endpoints.imbibition_non_wetting_relperm_at_critical_saturation
-    non_wetting_range = (
-        endpoints.imbibition_non_wetting_relperm_at_maximum_saturation - non_wetting_at_critical
-    )
-    wetting_at_maximum = endpoints.imbibition_wetting_relperm_at_maximum_saturation
-    wetting_range = (
-        endpoints.imbibition_wetting_relperm_at_critical_saturation - wetting_at_maximum
-    )
     for i in range(size):
         out_non_wetting_relperm[i] = drainage_non_wetting_relperm[i]
         out_wetting_relperm[i] = drainage_wetting_relperm[i]
@@ -276,6 +339,21 @@ def scan_killough_curves(
         if is_scanning[i] < 0.5:
             continue
         stretch = axis_scale[i]
+        imbibition_critical = value_at(value=endpoints.imbibition_critical_saturation, index=i)
+        non_wetting_at_critical = value_at(
+            endpoints.imbibition_non_wetting_relperm_at_critical_saturation, i
+        )
+        non_wetting_range = (
+            value_at(value=endpoints.imbibition_non_wetting_relperm_at_maximum_saturation, index=i)
+            - non_wetting_at_critical
+        )
+        wetting_at_critical = value_at(
+            endpoints.imbibition_wetting_relperm_at_critical_saturation, i
+        )
+        wetting_at_maximum = value_at(
+            endpoints.imbibition_wetting_relperm_at_maximum_saturation, i
+        )
+        wetting_range = wetting_at_critical - wetting_at_maximum
 
         if abs(non_wetting_range) > SATURATION_EPSILON:
             progress = (mapped_imbibition_non_wetting_relperm[i] - non_wetting_at_critical) / (
@@ -305,8 +383,10 @@ def scan_killough_curves(
             trapped_relperm = (
                 trapped_drainage_wetting_relperm[i]
                 + (
-                    endpoints.imbibition_wetting_relperm_at_critical_saturation
-                    - endpoints.drainage_wetting_relperm_at_imbibition_critical_saturation
+                    wetting_at_critical
+                    - value_at(
+                        endpoints.drainage_wetting_relperm_at_imbibition_critical_saturation, i
+                    )
                 )
                 * trapped_fraction
             )
@@ -388,6 +468,8 @@ class KilloughRelPermTable(HysteresisRelPermTable):
         *,
         water_saturation: NumberArray[OneDimension],
         with_derivatives: Boolean,
+        endpoints: CellEndpoints | None = None,
+        scratch: ScalingScratch | None = None,
     ) -> TwoPhaseRelPerms:
         """
         Returns relative permeabilities of the gas-oil system at the given gas saturations.
@@ -396,6 +478,8 @@ class KilloughRelPermTable(HysteresisRelPermTable):
         :param gas_saturation: Gas saturation of every cell.
         :param water_saturation: Water saturation of every cell.
         :param with_derivatives: Whether to also read the slopes.
+        :param endpoints: End-points to scale the table to, or `None` for its own.
+        :param scratch: Scaling buffers, needed with `endpoints`.
         :returns: The oil and gas relative permeabilities, with slopes with respect to gas.
         """
         return query_gas_oil_curves(
@@ -410,6 +494,8 @@ class KilloughRelPermTable(HysteresisRelPermTable):
             gas_saturation=gas_saturation,
             connate_water_saturation=self.get_connate_water_saturation(),
             with_derivatives=with_derivatives,
+            endpoints=endpoints,
+            scratch=scratch,
         )
 
     def get_oil_water_relperms_at(
@@ -419,6 +505,8 @@ class KilloughRelPermTable(HysteresisRelPermTable):
         *,
         gas_saturation: NumberArray[OneDimension],
         with_derivatives: Boolean,
+        endpoints: CellEndpoints | None = None,
+        scratch: ScalingScratch | None = None,
     ) -> TwoPhaseRelPerms:
         """
         Returns relative permeabilities of the oil-water system at the given oil saturations, where oil
@@ -428,6 +516,8 @@ class KilloughRelPermTable(HysteresisRelPermTable):
         :param oil_saturation: One minus the water saturation of every cell.
         :param gas_saturation: Gas saturation of every cell.
         :param with_derivatives: Whether to also read the slopes.
+        :param endpoints: End-points to scale the table to, or `None` for its own.
+        :param scratch: Scaling buffers, needed with `endpoints`.
         :returns: The water and oil relative permeabilities, with slopes with respect to the oil
             saturation, not to water.
         """
@@ -441,6 +531,8 @@ class KilloughRelPermTable(HysteresisRelPermTable):
             ),
             gas_saturation=gas_saturation,
             with_derivatives=with_derivatives,
+            endpoints=endpoints,
+            scratch=scratch,
         )
         if relperms.wetting_relperm_slope is None or relperms.non_wetting_relperm_slope is None:
             return relperms
@@ -554,6 +646,109 @@ class KilloughRelPermTable(HysteresisRelPermTable):
             ),
         )
 
+    def get_scaled_gas_oil_endpoints(self, frame: ScaledFrame) -> KilloughEndpoints:
+        """
+        Returns the gas-oil system's end-points in each cell's own frame: its drainage critical
+        gas, its imbibition critical gas, the largest gas its drainage curves reach, Land's
+        coefficient between them, and the scaled curves' values there. Worked out once for a set
+        of end-points.
+
+        :param frame: The cells' end-points.
+        :returns: The end-points, one value per cell.
+        """
+
+        def build() -> KilloughEndpoints:
+            per_cell = make_per_cell(size=frame.size)
+            connate_water = per_cell(frame.drainage.connate_water)
+            drainage_critical = per_cell(frame.drainage.critical_gas)
+            imbibition_critical = per_cell(frame.imbibition.critical_gas)
+            maximum = typing.cast(
+                "NumberArray[OneDimension]",
+                1.0 - connate_water - per_cell(frame.drainage.critical_oil_gas),
+            )
+
+            def get_relperms_at(
+                table: RelativePermeabilityTable,
+                gas: NumberArray[OneDimension],
+                endpoints: CellEndpoints,
+            ) -> TwoPhaseRelPerms:
+                return self.get_gas_oil_relperms_at(
+                    table,
+                    gas,
+                    water_saturation=connate_water,
+                    with_derivatives=False,
+                    endpoints=endpoints,
+                    scratch=frame.scratch,
+                )
+
+            imbibition_table = typing.cast(
+                RelativePermeabilityTable, self.gas_oil_imbibition_table
+            )
+            return make_cell_endpoints(
+                drainage_critical=drainage_critical,
+                imbibition_critical=imbibition_critical,
+                maximum=maximum,
+                at_critical=get_relperms_at(
+                    imbibition_table, imbibition_critical, frame.imbibition
+                ),
+                at_maximum=get_relperms_at(imbibition_table, maximum, frame.imbibition),
+                drainage_at_critical=get_relperms_at(
+                    self.gas_oil_drainage_table, imbibition_critical, frame.drainage
+                ),
+            )
+
+        return self.remember(key="killough_gas_oil", frame=frame, build=build)
+
+    def get_scaled_oil_water_endpoints(self, frame: ScaledFrame) -> KilloughEndpoints:
+        """
+        Returns the oil-water system's end-points in each cell's own frame, as
+        `get_scaled_gas_oil_endpoints` does for the gas-oil system, in oil saturation `1 - Sw`.
+
+        :param frame: The cells' end-points.
+        :returns: The end-points, one value per cell.
+        """
+
+        def build() -> KilloughEndpoints:
+            per_cell = make_per_cell(size=frame.size)
+            drainage_critical = per_cell(frame.drainage.critical_oil_water)
+            imbibition_critical = per_cell(frame.imbibition.critical_oil_water)
+            maximum = typing.cast(
+                "NumberArray[OneDimension]", 1.0 - per_cell(frame.drainage.connate_water)
+            )
+            no_gas = typing.cast("NumberArray[OneDimension]", np.zeros(frame.size))
+
+            def get_relperms_at(
+                table: RelativePermeabilityTable,
+                oil: NumberArray[OneDimension],
+                endpoints: CellEndpoints,
+            ) -> TwoPhaseRelPerms:
+                return self.get_oil_water_relperms_at(
+                    table,
+                    oil,
+                    gas_saturation=no_gas,
+                    with_derivatives=False,
+                    endpoints=endpoints,
+                    scratch=frame.scratch,
+                )
+
+            imbibition_table = typing.cast(
+                RelativePermeabilityTable, self.oil_water_imbibition_table
+            )
+            return make_cell_endpoints(
+                drainage_critical=drainage_critical,
+                imbibition_critical=imbibition_critical,
+                maximum=maximum,
+                at_critical=get_relperms_at(
+                    imbibition_table, imbibition_critical, frame.imbibition
+                ),
+                at_maximum=get_relperms_at(imbibition_table, maximum, frame.imbibition),
+                drainage_at_critical=get_relperms_at(
+                    self.oil_water_drainage_table, imbibition_critical, frame.drainage
+                ),
+            )
+
+        return self.remember(key="killough_oil_water", frame=frame, build=build)
+
     def scan_system(
         self,
         *,
@@ -564,11 +759,13 @@ class KilloughRelPermTable(HysteresisRelPermTable):
         non_wetting_is_complement: Boolean,
         drainage_relperms: TwoPhaseRelPerms,
         get_relperms_at: typing.Callable[
-            [RelativePermeabilityTable, NumberArray[OneDimension], Boolean], TwoPhaseRelPerms
+            [RelativePermeabilityTable, NumberArray[OneDimension], Boolean, CellEndpoints | None],
+            TwoPhaseRelPerms,
         ],
         drainage_table: RelativePermeabilityTable,
         imbibition_table: RelativePermeabilityTable,
         with_derivatives: Boolean,
+        frame: ScaledFrame | None = None,
     ) -> TwoPhaseRelPerms:
         """
         Returns Killough's scanning curves of one two-phase system, in the saturation of its non-wetting
@@ -584,10 +781,13 @@ class KilloughRelPermTable(HysteresisRelPermTable):
         :param drainage_relperms: The system's drainage curves at the cells' own saturations, with
             slopes with respect to the non-wetting saturation.
         :param get_relperms_at: Reads a table's curves at an array of non-wetting saturations, with
-            slopes with respect to that saturation, and whether to read the slopes.
+            slopes with respect to that saturation, given whether to read the slopes and the
+            end-points to scale the table to.
         :param drainage_table: The drainage table.
         :param imbibition_table: The imbibition table.
         :param with_derivatives: Whether to also compute the slopes.
+        :param frame: The cells' end-points, which scale the drainage and the imbibition table,
+            or `None` for the tables' own.
         :returns: The scanned curves, with slopes with respect to the non-wetting saturation.
         """
         dtype = typing.cast("NumberArray[OneDimension]", drainage_relperms.wetting_relperm).dtype
@@ -612,9 +812,15 @@ class KilloughRelPermTable(HysteresisRelPermTable):
             if non_wetting_is_complement
             else reversal_saturation,
         )
-        at_reversal = get_relperms_at(drainage_table, reversal_non_wetting, False)
-        at_trapped = get_relperms_at(drainage_table, trapped_saturation, False)
-        mapped = get_relperms_at(imbibition_table, mapped_saturation, with_derivatives)
+        drainage_endpoints = None if frame is None else frame.drainage
+        imbibition_endpoints = None if frame is None else frame.imbibition
+        at_reversal = get_relperms_at(
+            drainage_table, reversal_non_wetting, False, drainage_endpoints
+        )
+        at_trapped = get_relperms_at(drainage_table, trapped_saturation, False, drainage_endpoints)
+        mapped = get_relperms_at(
+            imbibition_table, mapped_saturation, with_derivatives, imbibition_endpoints
+        )
 
         def per_cell(array: NumberOrArray[OneDimension]) -> NumberArray[OneDimension]:
             shape = typing.cast("tuple[int]", (size,))
@@ -685,10 +891,17 @@ class KilloughRelPermTable(HysteresisRelPermTable):
         gas_reversal_saturation: NumberOrArray[NDimension] | None = None,
         min_water_saturation: NumberOrArray[NDimension] | None = None,
         min_gas_saturation: NumberOrArray[NDimension] | None = None,
+        endpoints: CellEndpoints | None = None,
+        imbibition_endpoints: CellEndpoints | None = None,
+        scratch: ScalingScratch | None = None,
         **kwargs: typing.Any,
     ) -> tuple[RelativePermeabilities, RelativePermeabilityDerivatives | None]:
         """
         Returns relative permeabilities, and optionally their nine derivatives, in one pass.
+
+        With `endpoints` the drainage curves are scaled to them and the imbibition curves to
+        `imbibition_endpoints`, and every saturation of the scheme (the critical ones, the
+        largest, the trapped one and Land's coefficient) is each cell's own.
 
         :param water_saturation: Water saturation (fraction) - scalar or array.
         :param oil_saturation: Oil saturation (fraction) - scalar or array.
@@ -707,6 +920,10 @@ class KilloughRelPermTable(HysteresisRelPermTable):
         :param min_water_saturation: Historical minimum water saturation per cell, where oil, the
             non-wetting phase of a water-wet system, peaked.
         :param min_gas_saturation: Historical minimum gas saturation per cell. Not used.
+        :param endpoints: Each cell's drainage end-points, or `None` for the tables' own.
+        :param imbibition_endpoints: Each cell's imbibition end-points. Those of the imbibition
+            table when not given and `endpoints` is.
+        :param scratch: Scaling buffers, at least as large as the number of cells.
         :param kwargs: Extra arguments forwarded to the backing tables.
         :return: The relative permeabilities and, when requested, their derivatives
             (otherwise `None`).
@@ -725,19 +942,36 @@ class KilloughRelPermTable(HysteresisRelPermTable):
         )
         size = inputs.size
         sw, so, sg = inputs.sw, inputs.so, inputs.sg
+        frame = self.resolve_frame(
+            size=size,
+            endpoints=endpoints,
+            imbibition_endpoints=imbibition_endpoints,
+            scratch=scratch,
+        )
+        scratch = None if frame is None else frame.scratch
         gas_oil_endpoints = self.gas_oil_endpoints
         oil_water_endpoints = self.oil_water_endpoints
-        scan_gas = (
-            inputs.use_gas_hysteresis
-            and gas_oil_endpoints is not None
-            and inputs.gas_is_non_wetting
-        )
-        scan_oil = (
-            inputs.use_water_hysteresis
-            and oil_water_endpoints is not None
-            and min_water_saturation is not None
-        )
+        scan_gas = inputs.use_gas_hysteresis and inputs.gas_is_non_wetting
+        scan_oil = inputs.use_water_hysteresis and min_water_saturation is not None
+        if frame is None:
+            scan_gas = scan_gas and gas_oil_endpoints is not None
+            scan_oil = scan_oil and oil_water_endpoints is not None
+        else:
+            # Each cell has its own span, and one with none stays on its drainage curve.
+            scan_gas = scan_gas and self.gas_oil_imbibition_table is not None
+            scan_oil = (
+                scan_oil
+                and self.oil_water_imbibition_table is not None
+                and self.get_oil_water_wetting_phase() == FluidPhase.WATER
+            )
+            if scan_gas:
+                gas_oil_endpoints = self.get_scaled_gas_oil_endpoints(frame)
+            if scan_oil:
+                oil_water_endpoints = self.get_scaled_oil_water_endpoints(frame)
         inputs = inputs._replace(use_water_hysteresis=False, use_gas_hysteresis=False)
+        drainage_scaling = (
+            {} if frame is None else {"endpoints": frame.drainage, "scratch": frame.scratch}
+        )
 
         curve_arguments = dict(
             water_saturation=sw,
@@ -746,12 +980,13 @@ class KilloughRelPermTable(HysteresisRelPermTable):
             with_derivatives=with_derivatives,
         )
         oil_water = query_oil_water_curves(
-            self.oil_water_drainage_table, **curve_arguments, **kwargs
+            self.oil_water_drainage_table, **curve_arguments, **drainage_scaling, **kwargs
         )
         gas_oil = query_gas_oil_curves(
             self.gas_oil_drainage_table,
             **curve_arguments,
             connate_water_saturation=self.get_connate_water_saturation(),
+            **drainage_scaling,
             **kwargs,
         )
 
@@ -776,14 +1011,22 @@ class KilloughRelPermTable(HysteresisRelPermTable):
                         else -oil_water.non_wetting_relperm_slope
                     ),
                 ),
-                get_relperms_at=lambda table, oil, with_slopes: self.get_oil_water_relperms_at(
-                    table, oil, gas_saturation=sg, with_derivatives=with_slopes
+                get_relperms_at=lambda table, oil, with_slopes, scaling: (
+                    self.get_oil_water_relperms_at(
+                        table,
+                        oil,
+                        gas_saturation=sg,
+                        with_derivatives=with_slopes,
+                        endpoints=scaling,
+                        scratch=scratch,
+                    )
                 ),
                 drainage_table=self.oil_water_drainage_table,
                 imbibition_table=typing.cast(
                     RelativePermeabilityTable, self.oil_water_imbibition_table
                 ),
                 with_derivatives=with_derivatives,
+                frame=frame,
             )
             # The scanned slopes are with respect to oil, and the models take them with respect to water.
             oil_water = TwoPhaseRelPerms(
@@ -813,14 +1056,22 @@ class KilloughRelPermTable(HysteresisRelPermTable):
                 reversal_saturation=inputs.gas_reversal,
                 non_wetting_is_complement=False,
                 drainage_relperms=gas_oil,
-                get_relperms_at=lambda table, gas, with_slopes: self.get_gas_oil_relperms_at(
-                    table, gas, water_saturation=sw, with_derivatives=with_slopes
+                get_relperms_at=lambda table, gas, with_slopes, scaling: (
+                    self.get_gas_oil_relperms_at(
+                        table,
+                        gas,
+                        water_saturation=sw,
+                        with_derivatives=with_slopes,
+                        endpoints=scaling,
+                        scratch=scratch,
+                    )
                 ),
                 drainage_table=self.gas_oil_drainage_table,
                 imbibition_table=typing.cast(
                     RelativePermeabilityTable, self.gas_oil_imbibition_table
                 ),
                 with_derivatives=with_derivatives,
+                frame=frame,
             )
             gas_oil = TwoPhaseRelPerms(
                 wetting_relperm=(
@@ -863,4 +1114,5 @@ class KilloughRelPermTable(HysteresisRelPermTable):
             scanning_exponent=1.0,
             gas_translated_scanning=False,
             with_derivatives=with_derivatives,
+            frame=frame,
         )

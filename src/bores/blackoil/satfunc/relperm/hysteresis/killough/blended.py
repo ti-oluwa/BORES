@@ -10,22 +10,30 @@ import typing
 import attrs
 import numpy as np
 
+from bores.blackoil.satfunc.endpoints import CellEndpoints, ScalingScratch
 from bores.blackoil.satfunc.relperm.hysteresis.base import (
     BoundingCurves,
     HysteresisRelPermTable,
+    ScaledFrame,
+    TwoPhaseRelPerms,
     get_imbibition_kwargs,
     query_gas_oil_curves,
     query_oil_water_curves,
     uses_tabular_endpoints,
 )
-from bores.blackoil.satfunc.relperm.hysteresis.land import rescale_scanning_saturation
+from bores.blackoil.satfunc.relperm.hysteresis.land import (
+    rescale_scanning_saturation,
+    trap_scanning_saturation,
+)
 from bores.blackoil.satfunc.relperm.tables import (
     resolve_residual_oil_saturation_gas,
 )
+from bores.constants import c
 from bores.types import (
     Boolean,
     BooleanArray,
     FluidPhase,
+    Integer,
     NDimension,
     Number,
     NumberArray,
@@ -74,6 +82,12 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
     supplied stays on its primary drainage curves, which is the correct behaviour for the first
     drainage cycle. Imbibition curves are only evaluated for a sub-system that has history and an
     imbibition curve that differs from its drainage curve.
+
+    With end-point scaling (`endpoints` and `imbibition_endpoints`), the drainage curves are
+    scaled to the drainage end-points and the imbibition curves to the imbibition ones, and Land
+    trapping and the stretch of a tabular imbibition curve take each cell's end-points where they
+    take the tables' otherwise: the most trapped is the cell's imbibition critical saturation,
+    and the largest saturation that of its drainage curves.
     """
 
     scanning_interpolation_exponent: Number = 1.0
@@ -94,6 +108,9 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
         gas_reversal_saturation: NumberOrArray[NDimension] | None = None,
         min_water_saturation: NumberOrArray[NDimension] | None = None,
         min_gas_saturation: NumberOrArray[NDimension] | None = None,
+        endpoints: CellEndpoints | None = None,
+        imbibition_endpoints: CellEndpoints | None = None,
+        scratch: ScalingScratch | None = None,
         **kwargs: typing.Any,
     ) -> tuple[RelativePermeabilities, RelativePermeabilityDerivatives | None]:
         """
@@ -120,6 +137,10 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
             Killough model.
         :param gas_reversal_saturation: Gas saturation at the last reversal. Defaults to
             `max_gas_saturation`.
+        :param endpoints: Each cell's drainage end-points, or `None` for the tables' own.
+        :param imbibition_endpoints: Each cell's imbibition end-points. Those of the imbibition
+            table when not given and `endpoints` is.
+        :param scratch: Scaling buffers, at least as large as the number of cells.
         :param kwargs: Extra arguments forwarded to the backing tables, such as residual
             saturation overrides for analytical models.
         :return: The relative permeabilities and, when requested, their derivatives
@@ -142,6 +163,15 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
         use_water_hysteresis = inputs.use_water_hysteresis
         use_gas_hysteresis = inputs.use_gas_hysteresis
         gas_is_non_wetting = inputs.gas_is_non_wetting
+        frame = self.resolve_frame(
+            size=size,
+            endpoints=endpoints,
+            imbibition_endpoints=imbibition_endpoints,
+            scratch=scratch,
+        )
+        drainage_scaling = (
+            {} if frame is None else {"endpoints": frame.drainage, "scratch": frame.scratch}
+        )
 
         # Bounding curves
         drainage_water_system = self.oil_water_drainage_table
@@ -158,14 +188,24 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
         }
 
         krw_d, kro_water_d, dkrw_d, dkro_water_d = query_oil_water_curves(
-            drainage_water_system, **curve_arguments, **kwargs
+            drainage_water_system, **curve_arguments, **drainage_scaling, **kwargs
         )
         kro_gas_d, krg_d, dkro_gas_d, dkrg_d = query_gas_oil_curves(
-            drainage_gas_system, **gas_oil_arguments, **kwargs
+            drainage_gas_system, **gas_oil_arguments, **drainage_scaling, **kwargs
         )
 
         krw_i, kro_water_i, dkrw_i, dkro_water_i = krw_d, kro_water_d, dkrw_d, dkro_water_d
-        if use_water_hysteresis:
+        if use_water_hysteresis and frame is not None:
+            krw_i, kro_water_i, dkrw_i, dkro_water_i = self.scan_scaled_oil_water(
+                frame=frame,
+                size=size,
+                curve_arguments=curve_arguments,
+                gas_saturation=sg,
+                water_reversal=typing.cast("NumberArray[OneDimension]", water_reversal),
+                with_derivatives=with_derivatives,
+                kwargs=kwargs,
+            )
+        elif use_water_hysteresis:
             imbibition_table = self.oil_water_imbibition_table
             water_table = imbibition_table or drainage_water_system
             land_kwargs = self.get_land_override_kwargs_water(
@@ -230,7 +270,19 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
                 )
 
         kro_gas_i, krg_i, dkro_gas_i, dkrg_i = kro_gas_d, krg_d, dkro_gas_d, dkrg_d
-        if use_gas_hysteresis:
+        if use_gas_hysteresis and frame is not None:
+            (kro_gas_i, krg_i, dkro_gas_i, dkrg_i), trapped_gas = self.scan_scaled_gas_oil(
+                frame=frame,
+                size=size,
+                gas_oil_arguments=gas_oil_arguments,
+                water_saturation=sw,
+                gas_reversal=typing.cast("NumberArray[OneDimension]", gas_reversal),
+                with_derivatives=with_derivatives,
+                kwargs=kwargs,
+            )
+            if gas_is_non_wetting:
+                history = history._replace(gas_trapped_saturation=trapped_gas)
+        elif use_gas_hysteresis:
             imbibition_table = self.gas_oil_imbibition_table
             gas_table = imbibition_table or drainage_gas_system
             land_kwargs = self.get_land_override_kwargs_gas(
@@ -329,4 +381,179 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
             scanning_exponent=self.scanning_interpolation_exponent,
             gas_translated_scanning=False,
             with_derivatives=with_derivatives,
+            frame=frame,
         )
+
+    def scan_scaled_oil_water(
+        self,
+        *,
+        frame: ScaledFrame,
+        size: Integer,
+        curve_arguments: dict[str, typing.Any],
+        gas_saturation: NumberArray[OneDimension],
+        water_reversal: NumberArray[OneDimension],
+        with_derivatives: Boolean,
+        kwargs: dict[str, typing.Any],
+    ) -> TwoPhaseRelPerms:
+        """
+        Returns the oil-water imbibition curves of cells with their own end-points: the imbibition
+        table scaled to the imbibition end-points, read where Land trapping with the cells'
+        end-points stretches the water saturation to, with slopes with respect to water.
+
+        :param frame: The cells' end-points.
+        :param size: Number of cells.
+        :param curve_arguments: The saturations the drainage curves were read at.
+        :param gas_saturation: Gas saturation of every cell.
+        :param water_reversal: Water saturation at each cell's last reversal.
+        :param with_derivatives: Whether to read the slopes.
+        :param kwargs: Extra arguments forwarded to the backing tables.
+        :returns: Water and oil on the imbibition curve, and their slopes.
+        """
+        imbibition_table = self.oil_water_imbibition_table
+        water_table = imbibition_table or self.oil_water_drainage_table
+        imbibition = frame.imbibition if imbibition_table is not None else frame.drainage
+        arguments = curve_arguments
+        scale = None
+        if (
+            self.tabular_land_trapping
+            and self.maximum_residual_oil_saturation_water is not None
+            and self.get_oil_water_wetting_phase() == FluidPhase.WATER
+        ):
+            sw = typing.cast("NumberArray[OneDimension]", curve_arguments["water_saturation"])
+            # Oil is largest at the drainage curves' connate water, and its imbibition curve
+            # ends where the imbibition curves leave the critical oil.
+            largest_oil, curve_end = self.remember(
+                key="oil_water_land",
+                frame=frame,
+                build=lambda: (
+                    1.0 - frame.drainage.connate_water,
+                    1.0 - imbibition.critical_oil_water,
+                ),
+            )
+            rescaled = np.empty_like(sw)
+            scale = np.empty_like(sw)
+            trap_scanning_saturation(
+                size=size,
+                saturation=sw,
+                reversal_saturation=water_reversal,
+                other_saturation=gas_saturation,
+                from_remaining_oil=True,
+                on_wetting_axis=True,
+                maximum_trapped_saturation=imbibition.critical_oil_water,
+                maximum_saturation=largest_oil,
+                curve_start=imbibition.connate_water,
+                curve_end=curve_end,
+                land_epsilon=c.LAND_EPSILON,
+                span_epsilon=1e-12,
+                out_trapped_saturation=np.empty_like(sw),
+                out_saturation=rescaled,
+                out_scale=scale,
+            )
+            arguments = {
+                **curve_arguments,
+                "water_saturation": rescaled,
+                "oil_saturation": 1.0 - rescaled - gas_saturation,
+            }
+        krw, kro, dkrw, dkro = query_oil_water_curves(
+            water_table,
+            **arguments,
+            endpoints=imbibition,
+            scratch=frame.scratch,
+            **get_imbibition_kwargs(
+                table=imbibition_table,
+                drainage_table=self.oil_water_drainage_table,
+                kwargs=kwargs,
+            ),
+        )
+        if scale is not None and with_derivatives:
+            assert dkrw is not None and dkro is not None
+            dkrw = typing.cast("NumberOrArray[OneDimension]", dkrw * scale)
+            dkro = typing.cast("NumberOrArray[OneDimension]", dkro * scale)
+        return TwoPhaseRelPerms(krw, kro, dkrw, dkro)
+
+    def scan_scaled_gas_oil(
+        self,
+        *,
+        frame: ScaledFrame,
+        size: Integer,
+        gas_oil_arguments: dict[str, typing.Any],
+        water_saturation: NumberArray[OneDimension],
+        gas_reversal: NumberArray[OneDimension],
+        with_derivatives: Boolean,
+        kwargs: dict[str, typing.Any],
+    ) -> tuple[TwoPhaseRelPerms, NumberArray[OneDimension]]:
+        """
+        Returns the gas-oil imbibition curves of cells with their own end-points, as
+        `scan_scaled_oil_water` does for the oil-water ones, and each cell's trapped gas.
+
+        :param frame: The cells' end-points.
+        :param size: Number of cells.
+        :param gas_oil_arguments: The saturations the drainage curves were read at, and the
+            connate water that places the system in the table.
+        :param water_saturation: Water saturation of every cell.
+        :param gas_reversal: Gas saturation at each cell's last reversal.
+        :param with_derivatives: Whether to read the slopes.
+        :param kwargs: Extra arguments forwarded to the backing tables.
+        :returns: Oil and gas on the imbibition curve with their slopes with respect to gas, and
+            the gas each cell traps, where its gas imbibition ends.
+        """
+        imbibition_table = self.gas_oil_imbibition_table
+        gas_table = imbibition_table or self.gas_oil_drainage_table
+        imbibition = frame.imbibition if imbibition_table is not None else frame.drainage
+        drainage = frame.drainage
+        sg = typing.cast("NumberArray[OneDimension]", gas_oil_arguments["gas_saturation"])
+        arguments = gas_oil_arguments
+        scale = None
+        trapped = typing.cast("NumberArray[OneDimension]", imbibition.critical_gas)
+        if self.tabular_land_trapping and self.maximum_residual_gas_saturation is not None:
+            # Gas is largest where the drainage curves leave the critical oil, and its imbibition
+            # curve ends where the imbibition curves do.
+            largest_gas, curve_end = self.remember(
+                key="gas_oil_land",
+                frame=frame,
+                build=lambda: (
+                    1.0 - drainage.connate_water - drainage.critical_oil_gas,
+                    1.0 - drainage.connate_water - imbibition.critical_oil_gas,
+                ),
+            )
+            rescaled = np.empty_like(sg)
+            scale = np.empty_like(sg)
+            trapped = typing.cast("NumberArray[OneDimension]", np.empty_like(sg))
+            trap_scanning_saturation(
+                size=size,
+                saturation=sg,
+                reversal_saturation=gas_reversal,
+                other_saturation=water_saturation,
+                from_remaining_oil=False,
+                on_wetting_axis=False,
+                maximum_trapped_saturation=imbibition.critical_gas,
+                maximum_saturation=largest_gas,
+                curve_start=imbibition.critical_gas,
+                curve_end=curve_end,
+                land_epsilon=c.LAND_EPSILON,
+                span_epsilon=1e-12,
+                out_trapped_saturation=trapped,
+                out_saturation=rescaled,
+                out_scale=scale,
+            )
+            arguments = {
+                **gas_oil_arguments,
+                "gas_saturation": rescaled,
+                "oil_saturation": 1.0 - water_saturation - rescaled,
+            }
+        kro, krg, dkro, dkrg = query_gas_oil_curves(
+            gas_table,
+            **arguments,
+            endpoints=imbibition,
+            scratch=frame.scratch,
+            **get_imbibition_kwargs(
+                table=imbibition_table,
+                drainage_table=self.gas_oil_drainage_table,
+                kwargs=kwargs,
+            ),
+        )
+        if scale is not None and with_derivatives:
+            assert dkro is not None and dkrg is not None
+            dkro = typing.cast("NumberOrArray[OneDimension]", dkro * scale)
+            dkrg = typing.cast("NumberOrArray[OneDimension]", dkrg * scale)
+        return TwoPhaseRelPerms(kro, krg, dkro, dkrg), trapped

@@ -6,6 +6,12 @@ import typing
 import attrs
 import numpy as np
 
+from bores.blackoil.satfunc.endpoints import (
+    CellEndpoints,
+    ScalingScratch,
+    get_table_endpoints,
+    make_scaling_scratch,
+)
 from bores.blackoil.satfunc.relperm.hysteresis.kernels import (
     CurveSet,
     HistoryArrays,
@@ -55,6 +61,7 @@ from bores.types import (
 
 __all__ = [
     "HysteresisRelPermTable",
+    "ScaledFrame",
     "TwoPhaseRelPerms",
     "query_gas_oil_curves",
     "query_oil_water_curves",
@@ -89,6 +96,8 @@ def query_oil_water_curves(
     oil_saturation: NumberArray[OneDimension],
     gas_saturation: NumberArray[OneDimension],
     with_derivatives: Boolean,
+    endpoints: CellEndpoints | None = None,
+    scratch: ScalingScratch | None = None,
     **kwargs: typing.Any,
 ) -> TwoPhaseRelPerms:
     """
@@ -103,16 +112,27 @@ def query_oil_water_curves(
     :param oil_saturation: Flat oil saturation array.
     :param gas_saturation: Flat gas saturation array.
     :param with_derivatives: Whether to compute the slopes. They are `None` otherwise.
+    :param endpoints: End-points to read a tabulated table through, one value per cell or one
+        shared, or `None` to read it as it is.
+    :param scratch: Scaling buffers, needed with `endpoints`.
     :param kwargs: Extra arguments forwarded to a three-phase table.
     :return: `krw`, `kro`, `dkrw/dSw` and `dkro/dSw`, wetting phase first.
     """
+    if endpoints is not None:
+        kwargs = {**kwargs, "endpoints": endpoints, "scratch": scratch}
     if isinstance(table, TwoPhaseRelPermTable):
-        krw, kro = query_oil_water_system(table=table, water_saturation=water_saturation)
+        krw, kro = query_oil_water_system(
+            table=table, water_saturation=water_saturation, endpoints=endpoints, scratch=scratch
+        )
         if not with_derivatives:
             return TwoPhaseRelPerms(krw, kro, None, None)
 
         dkrw, dkro = query_oil_water_system(
-            table=table, water_saturation=water_saturation, derivative=True
+            table=table,
+            water_saturation=water_saturation,
+            derivative=True,
+            endpoints=endpoints,
+            scratch=scratch,
         )
         return TwoPhaseRelPerms(krw, kro, dkrw, dkro)
 
@@ -147,6 +167,8 @@ def query_gas_oil_curves(
     gas_saturation: NumberArray[OneDimension],
     connate_water_saturation: Number,
     with_derivatives: Boolean,
+    endpoints: CellEndpoints | None = None,
+    scratch: ScalingScratch | None = None,
     **kwargs: typing.Any,
 ) -> TwoPhaseRelPerms:
     """
@@ -160,16 +182,24 @@ def query_gas_oil_curves(
     :param water_saturation: Flat water saturation array.
     :param oil_saturation: Flat oil saturation array.
     :param gas_saturation: Flat gas saturation array.
-    :param connate_water_saturation: Connate water saturation, which places the gas-oil system.
+    :param connate_water_saturation: Connate water saturation, which places the gas-oil system
+        in the table. A cell read through `endpoints` has its own.
     :param with_derivatives: Whether to compute the slopes. They are `None` otherwise.
+    :param endpoints: End-points to read a tabulated table through, one value per cell or one
+        shared, or `None` to read it as it is.
+    :param scratch: Scaling buffers, needed with `endpoints`.
     :param kwargs: Extra arguments forwarded to a three-phase table.
     :return: `kro`, `krg`, `dkro/dSg` and `dkrg/dSg`, wetting phase first.
     """
+    if endpoints is not None:
+        kwargs = {**kwargs, "endpoints": endpoints, "scratch": scratch}
     if isinstance(table, TwoPhaseRelPermTable):
         krg, kro = query_gas_oil_system(
             table=table,
             gas_saturation=gas_saturation,
             connate_water_saturation=connate_water_saturation,
+            endpoints=endpoints,
+            scratch=scratch,
         )
         if not with_derivatives:
             return TwoPhaseRelPerms(kro, krg, None, None)
@@ -179,6 +209,8 @@ def query_gas_oil_curves(
             gas_saturation=gas_saturation,
             connate_water_saturation=connate_water_saturation,
             derivative=True,
+            endpoints=endpoints,
+            scratch=scratch,
         )
         return TwoPhaseRelPerms(kro, krg, dkro, dkrg)
 
@@ -303,6 +335,31 @@ class BoundingCurves(typing.NamedTuple):
     """Gas imbibition-curve slope with respect to gas saturation, or `None` if not requested."""
 
 
+class ScaledFrame(typing.NamedTuple):
+    """
+    The end-points that put a hysteresis table's curves in each cell's own frame, as `ENDSCALE`
+    does: the drainage curves are scaled to `drainage`, the imbibition curves to `imbibition`, and
+    every scanning curve is worked out between the two scaled curves.
+    """
+
+    drainage: CellEndpoints
+    """End-points of the drainage curves, one value per cell or one shared."""
+
+    imbibition: CellEndpoints
+    """End-points of the imbibition curves, one value per cell or one shared."""
+
+    scratch: ScalingScratch
+    """Buffers for scaling, at least as large as the number of cells."""
+
+    @property
+    def size(self) -> int:
+        """The number of cells the end-points are given for, 1 when each holds a single value."""
+        return max(
+            max(value.size for value in self.drainage if isinstance(value, np.ndarray)),
+            max(value.size for value in self.imbibition if isinstance(value, np.ndarray)),
+        )
+
+
 def uses_tabular_endpoints(table: RelativePermeabilityTable) -> bool:
     """
     Checks whether a table's curves have fixed endpoints, so Land's trapped saturation cannot be handed to
@@ -310,6 +367,9 @@ def uses_tabular_endpoints(table: RelativePermeabilityTable) -> bool:
     """
     return isinstance(table, (TwoPhaseRelPermTable, ThreePhaseRelPermTable))
 
+
+DERIVED_CACHE_SIZE = 16
+"""How many sets of end-points a hysteresis table keeps what it worked out from."""
 
 DRAINAGE_ENDPOINT_KEYWORDS = (
     "residual_oil_saturation_water",
@@ -412,6 +472,14 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
 
     supports_vector: Boolean = attrs.field(init=False, repr=False, default=True)
 
+    derived: dict[tuple[str, int, int], tuple[typing.Any, ...]] = attrs.field(
+        init=False, repr=False, eq=False, factory=dict
+    )
+    """
+    What a model works out once from its tables and a set of cells' end-points, by what it is and
+    the end-points it came from, see `remember`.
+    """
+
     def __attrs_post_init__(self) -> None:
         if isinstance(self.mixing_rule, str):
             object.__setattr__(self, "mixing_rule", get_mixing_rule(name=self.mixing_rule))
@@ -448,6 +516,186 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
             ):
                 involved = " and ".join(sorted(phase.value for phase in phases))
                 raise ValidationError(f"`{name}` must involve {involved} phases.")
+
+    def has_tabular_curves(self) -> Boolean:
+        """
+        Checks whether every curve of the table is tabulated, so that it can be read through each
+        cell's end-points. A parametric model takes its end-points as parameters instead.
+        """
+        return all(
+            table is None or uses_tabular_endpoints(table)
+            for table in (
+                self.oil_water_drainage_table,
+                self.gas_oil_drainage_table,
+                self.oil_water_imbibition_table,
+                self.gas_oil_imbibition_table,
+            )
+        )
+
+    def remember(
+        self,
+        *,
+        key: str,
+        frame: ScaledFrame | None,
+        build: typing.Callable[[], typing.Any],
+    ) -> typing.Any:
+        """
+        Returns what `build` works out for a set of cells' end-points, building it only the first
+        time those end-points are seen.
+
+        A simulation hands the same end-points of a region group to every call, so what depends
+        on them alone, and not on the saturations, is worked out once. The end-points are held
+        with the result, so a key is never taken by other end-points, and only the latest few are
+        kept.
+
+        :param key: What is being worked out.
+        :param frame: The end-points it depends on, or `None` for what depends on the tables
+            alone.
+        :param build: Works it out.
+        :returns: What `build` returned for these end-points.
+        """
+        drainage = None if frame is None else frame.drainage
+        imbibition = None if frame is None else frame.imbibition
+        index = (key, id(drainage), id(imbibition))
+        cached = self.derived.get(index)
+        if cached is not None and cached[0] is drainage and cached[1] is imbibition:
+            return cached[2]
+        value = build()
+        if len(self.derived) >= DERIVED_CACHE_SIZE:
+            self.derived.pop(next(iter(self.derived)))
+        self.derived[index] = (drainage, imbibition, value)
+        return value
+
+    def resolve_frame(
+        self,
+        *,
+        size: Integer,
+        endpoints: CellEndpoints | None,
+        imbibition_endpoints: CellEndpoints | None,
+        scratch: ScalingScratch | None,
+    ) -> ScaledFrame | None:
+        """
+        Returns the frame the cells' curves are scaled to, or `None` for the tables' own.
+
+        Imbibition end-points that are not given are those of the imbibition table, as Eclipse
+        takes them where a cell has no `I*` value.
+
+        :param size: Number of cells.
+        :param endpoints: End-points of the drainage curves, or `None` for the tables' own.
+        :param imbibition_endpoints: End-points of the imbibition curves.
+        :param scratch: Scaling buffers, allocated when not given.
+        :returns: The frame.
+        :raises ValidationError: If the end-points are given for a table with a parametric
+            curve, which takes its end-points as parameters.
+        """
+        if endpoints is None and imbibition_endpoints is None:
+            return None
+        if not self.has_tabular_curves():
+            raise ValidationError(
+                "Only tabulated curves are scaled to each cell's end-points. A parametric model "
+                "takes them as its parameters."
+            )
+        three_point = (endpoints or imbibition_endpoints).three_point  # type: ignore[union-attr]
+        if endpoints is None:
+            endpoints = get_table_endpoints(self, three_point=three_point)
+        if imbibition_endpoints is None:
+            imbibition_endpoints = self.get_imbibition_table_endpoints(three_point=three_point)
+        frame = ScaledFrame(
+            drainage=endpoints,
+            imbibition=imbibition_endpoints,
+            scratch=scratch
+            if scratch is not None
+            else make_scaling_scratch(size=int(size), dtype=np.float64),
+        )
+        if frame.scratch.axis_saturation.shape[0] < size:
+            raise ValidationError(
+                f"The scaling buffers hold {frame.scratch.axis_saturation.shape[0]} cells, "
+                f"but {size} are evaluated."
+            )
+        return frame
+
+    def get_imbibition_table_endpoints(self, *, three_point: Boolean) -> CellEndpoints:
+        """
+        Returns the imbibition tables' own end-points, as those of a cell that gives none: the
+        water and oil-in-water ones from the oil-water table, the gas and oil-in-gas ones from the
+        gas-oil table. A system without an imbibition table takes its drainage table's.
+
+        :param three_point: Whether the critical saturations are scaled too.
+        :returns: The end-points, one shared value each.
+        """
+        oil_water = self.oil_water_imbibition_table or self.oil_water_drainage_table
+        gas_oil = self.gas_oil_imbibition_table or self.gas_oil_drainage_table
+        endpoints = get_table_endpoints(oil_water, three_point=three_point)
+        if gas_oil is oil_water:
+            return endpoints
+        connate_water = oil_water.get_connate_water_saturation()
+        connate_gas = resolve_connate_gas_saturation(
+            gas_oil_table=gas_oil, connate_water_saturation=connate_water
+        )
+
+        def shared(value: Number) -> NumberArray[OneDimension]:
+            return typing.cast("NumberArray[OneDimension]", np.full(1, value, dtype=np.float64))
+
+        return endpoints._replace(
+            connate_gas=shared(connate_gas),
+            capillary_connate_gas=shared(connate_gas),
+            critical_gas=shared(gas_oil.get_residual_gas_saturation()),
+            maximum_gas=shared(
+                resolve_maximum_gas_saturation(
+                    gas_oil_table=gas_oil, connate_water_saturation=connate_water
+                )
+            ),
+            critical_oil_gas=shared(
+                resolve_residual_oil_saturation_gas(
+                    gas_oil_table=gas_oil, connate_water_saturation=connate_water
+                )
+            ),
+        )
+
+    def get_mixing_endpoints(
+        self, frame: ScaledFrame | None
+    ) -> tuple[
+        Number | NumberArray[OneDimension],
+        Number | NumberArray[OneDimension],
+        Number | NumberArray[OneDimension],
+        Number | NumberArray[OneDimension],
+    ]:
+        """
+        Returns what the mixing rule takes besides the curves: the oil relative permeability at
+        connate water, and the connate water and residual oil saturations. They are the drainage
+        table's, or each cell's drainage end-points, with the table's oil maximum where a cell
+        gives no `KRO`.
+
+        :param frame: The cells' frame, or `None` for the tables' own.
+        :returns: `(kr_max, connate_water, residual_oil_water, residual_oil_gas)`.
+        """
+        if frame is None:
+            return (
+                self.get_oil_relperm_endpoint(),
+                self.get_connate_water_saturation(),
+                self.get_residual_oil_saturation_water(),
+                self.get_residual_oil_saturation_gas(),
+            )
+        drainage = frame.drainage
+
+        def build() -> NumberArray[OneDimension]:
+            maximum = drainage.maximum_oil_relperm
+            if np.all(np.isnan(maximum)):
+                return typing.cast(
+                    "NumberArray[OneDimension]",
+                    np.full(1, self.get_oil_relperm_endpoint(), dtype=np.float64),
+                )
+            return typing.cast(
+                "NumberArray[OneDimension]",
+                np.where(np.isnan(maximum), self.get_oil_relperm_endpoint(), maximum),
+            )
+
+        return (
+            self.remember(key="mixing", frame=frame, build=build),
+            drainage.connate_water,
+            drainage.critical_oil_water,
+            drainage.critical_oil_gas,
+        )
 
     def get_oil_water_wetting_phase(self) -> FluidPhase:
         """
@@ -690,6 +938,7 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
         gas_translated_scanning: Boolean,
         water_translated_scanning: Boolean = False,
         with_derivatives: Boolean,
+        frame: ScaledFrame | None = None,
     ) -> tuple[RelativePermeabilities, RelativePermeabilityDerivatives | None]:
         """
         Blends the bounding curves cell by cell and applies the three-phase mixing rule, in one
@@ -706,6 +955,8 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
             the oil-water system, is a step, 1 above the reversal saturation (the minimum water
             saturation) and 0 at and below it, as the Carlson translated curve needs.
         :param with_derivatives: Whether to also compute the derivatives.
+        :param frame: The cells' end-points, whose drainage ones the mixing rule takes, or
+            `None` for the drainage table's own.
         :returns: The relative permeabilities and, when requested, their derivatives.
         """
         is_scalar, shape, size = inputs.is_scalar, inputs.shape, inputs.size
@@ -832,10 +1083,12 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
                 "NumberArray[OneDimension]", np.empty(size if with_derivatives else 1, dtype=dtype)
             ),
         )
-        kr_max = self.get_oil_relperm_endpoint()
-        irreducible_water_saturation = self.get_connate_water_saturation()
-        residual_oil_saturation_water = self.get_residual_oil_saturation_water()
-        residual_oil_saturation_gas = self.get_residual_oil_saturation_gas()
+        (
+            kr_max,
+            irreducible_water_saturation,
+            residual_oil_saturation_water,
+            residual_oil_saturation_gas,
+        ) = self.get_mixing_endpoints(frame)
         scan = (
             scan_relative_permeabilities_parallel
             if size >= PARALLEL_SIZE_THRESHOLD

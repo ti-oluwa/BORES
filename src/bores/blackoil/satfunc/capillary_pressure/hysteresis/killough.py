@@ -14,11 +14,12 @@ import numpy as np
 from bores.blackoil.satfunc.capillary_pressure.hysteresis.base import (
     AnyCapillaryTable,
     CapillaryCurve,
+    EvaluationMemo,
     HysteresisCapillaryPressureTable,
-    ThreePhaseEvaluation,
     query_gas_oil_curve,
     query_oil_water_curve,
 )
+from bores.blackoil.satfunc.endpoints import CellEndpoints, ScalingScratch
 from bores.blackoil.satfunc.utils import flatten_kernel_input, scan_curve_kernel
 from bores.types import (
     Boolean,
@@ -154,6 +155,9 @@ class KilloughCapillaryPressureTable(HysteresisCapillaryPressureTable):
         gas_reversal_saturation: NumberOrArray[NDimension] | None = None,
         min_water_saturation: NumberOrArray[NDimension] | None = None,
         min_gas_saturation: NumberOrArray[NDimension] | None = None,
+        endpoints: CellEndpoints | None = None,
+        imbibition_endpoints: CellEndpoints | None = None,
+        scratch: ScalingScratch | None = None,
         **kwargs: typing.Any,
     ) -> tuple[CapillaryPressures, CapillaryPressureDerivatives | None]:
         """
@@ -178,6 +182,12 @@ class KilloughCapillaryPressureTable(HysteresisCapillaryPressureTable):
             model.
         :param min_water_saturation: Historical minimum water saturation per cell. Not used by
             this model.
+        :param endpoints: Each cell's drainage end-points, which the drainage curves are scaled
+            to, or `None` for the tables' own.
+        :param imbibition_endpoints: Each cell's imbibition end-points, which the imbibition
+            curves are scaled to, or `None` for the tables' own. The scanning curves run
+            between the two scaled curves.
+        :param scratch: Scaling buffers, at least as large as the number of cells.
         :param kwargs: Extra arguments forwarded to the backing tables.
         :return: The capillary pressures and, when requested, their derivatives (otherwise
             `None`).
@@ -191,14 +201,20 @@ class KilloughCapillaryPressureTable(HysteresisCapillaryPressureTable):
             max_water_saturation is not None
             and water_imbibition_flag is not None
             and self.is_distinct_imbibition(
-                self.oil_water_imbibition_table, self.oil_water_drainage_table
+                imbibition_table=self.oil_water_imbibition_table,
+                drainage_table=self.oil_water_drainage_table,
+                endpoints=endpoints,
+                imbibition_endpoints=imbibition_endpoints,
             )
         )
         use_gas_hysteresis = (
             max_gas_saturation is not None
             and gas_imbibition_flag is not None
             and self.is_distinct_imbibition(
-                self.gas_oil_imbibition_table, self.gas_oil_drainage_table
+                imbibition_table=self.gas_oil_imbibition_table,
+                drainage_table=self.gas_oil_drainage_table,
+                endpoints=endpoints,
+                imbibition_endpoints=imbibition_endpoints,
             )
         )
 
@@ -222,7 +238,15 @@ class KilloughCapillaryPressureTable(HysteresisCapillaryPressureTable):
         sg = flatten_kernel_input(value=gas_saturation, shape=flat_shape)
 
         connate_water_saturation = self.get_connate_water_saturation()
-        memo: dict[int, ThreePhaseEvaluation] = {}
+        memo: EvaluationMemo = {}
+        scratch = self.resolve_scratch(
+            size=size,
+            endpoints=endpoints,
+            imbibition_endpoints=imbibition_endpoints,
+            scratch=scratch,
+        )
+        drainage_scaling = {"endpoints": endpoints, "scratch": scratch}
+        imbibition_scaling = {"endpoints": imbibition_endpoints, "scratch": scratch}
         arguments = dict(
             water_saturation=sw,
             oil_saturation=so,
@@ -231,12 +255,13 @@ class KilloughCapillaryPressureTable(HysteresisCapillaryPressureTable):
             memo=memo,
         )
         oil_water_drainage = query_oil_water_curve(
-            table=self.oil_water_drainage_table, **arguments, **kwargs
+            table=self.oil_water_drainage_table, **arguments, **drainage_scaling, **kwargs
         )
         gas_oil_drainage = query_gas_oil_curve(
             table=self.gas_oil_drainage_table,
             connate_water_saturation=connate_water_saturation,
             **arguments,
+            **drainage_scaling,
             **kwargs,
         )
 
@@ -245,6 +270,7 @@ class KilloughCapillaryPressureTable(HysteresisCapillaryPressureTable):
             oil_water_imbibition = query_oil_water_curve(
                 table=typing.cast("AnyCapillaryTable", self.oil_water_imbibition_table),
                 **arguments,
+                **imbibition_scaling,
                 **kwargs,
             )
             maximum = flatten_kernel_input(value=max_water_saturation, shape=flat_shape)
@@ -271,6 +297,7 @@ class KilloughCapillaryPressureTable(HysteresisCapillaryPressureTable):
                 table=typing.cast("AnyCapillaryTable", self.gas_oil_imbibition_table),
                 connate_water_saturation=connate_water_saturation,
                 **arguments,
+                **imbibition_scaling,
                 **kwargs,
             )
             maximum = flatten_kernel_input(value=max_gas_saturation, shape=flat_shape)

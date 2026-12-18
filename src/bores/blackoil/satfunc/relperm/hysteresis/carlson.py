@@ -24,20 +24,36 @@ import attrs
 import numba
 import numpy as np
 
+from bores.blackoil.satfunc import scaling
+from bores.blackoil.satfunc.endpoints import CellEndpoints, ScalingScratch, TableCurve
 from bores.blackoil.satfunc.relperm.hysteresis.base import (
     BoundingCurves,
     HysteresisRelPermTable,
+    ScaledFrame,
     get_imbibition_kwargs,
     query_gas_oil_curves,
     query_oil_water_curves,
 )
+from bores.blackoil.satfunc.relperm.scaled import (
+    gas_oil_table_points,
+    make_table_curve,
+    read_table,
+)
+from bores.blackoil.satfunc.relperm.tables import (
+    RelativePermeabilityTable,
+    ThreePhaseRelPermTable,
+    TwoPhaseRelPermTable,
+)
+from bores.blackoil.satfunc.utils import element_at
 from bores.errors import ValidationError
 from bores.types import (
     Boolean,
     BooleanArray,
+    FloatArray,
     FluidPhase,
     Integer,
     NDimension,
+    Number,
     NumberArray,
     NumberOrArray,
     OneDimension,
@@ -45,7 +61,12 @@ from bores.types import (
     RelativePermeabilityDerivatives,
 )
 
-__all__ = ["CarlsonRelPermTable", "translate_scanning_saturation"]
+__all__ = [
+    "CarlsonRelPermTable",
+    "ImbibitionEnvelope",
+    "translate_scaled_scanning_saturation",
+    "translate_scanning_saturation",
+]
 
 SHIFT_CURVE_POINTS = 513
 """Points on the saturation axis at which the translation `Δ` is tabulated, once per table."""
@@ -115,6 +136,162 @@ def translate_scanning_saturation(
         out_vertical_scale[i] = factor
 
 
+class ImbibitionEnvelope(typing.NamedTuple):
+    """
+    Where a table's imbibition curve of a non-wetting phase first reaches each value, in the
+    phase's own saturation and the table's frame, so the curve can be inverted.
+    """
+
+    curve: TableCurve
+    """Where the curve starts, bends and ends in the table, and its values there."""
+
+    levels: FloatArray[OneDimension]
+    """The values the curve rises through, ascending and distinct."""
+
+    saturation: FloatArray[OneDimension]
+    """The saturation at which the curve first reaches each of `levels`."""
+
+
+@numba.njit(cache=True, inline="always", error_model="numpy")
+def interpolate_ascending(
+    value: Number, levels: FloatArray[OneDimension], points: FloatArray[OneDimension]
+) -> Number:
+    """Interpolates `points` linearly over ascending `levels`, holding the end values beyond them."""
+    last = levels.size - 1
+    if value <= levels[0]:
+        return points[0]
+    if value >= levels[last]:
+        return points[last]
+    upper = np.searchsorted(levels, value)
+    lower = upper - 1
+    fraction = (value - levels[lower]) / (levels[upper] - levels[lower])
+    return points[lower] + fraction * (points[upper] - points[lower])
+
+
+@numba.njit(cache=True, error_model="numpy")
+def translate_scaled_scanning_saturation(
+    size: Integer,
+    curve: Integer,
+    saturation: NumberArray[OneDimension],
+    reversal_saturation: NumberArray[OneDimension],
+    reversal_relperm: NumberArray[OneDimension],
+    reflect: Boolean,
+    endpoints: CellEndpoints,
+    table_low: Number,
+    table_middle: Number,
+    table_high: Number,
+    table_middle_value: Number,
+    table_maximum: Number,
+    levels: FloatArray[OneDimension],
+    level_saturation: FloatArray[OneDimension],
+    epsilon: Number,
+    out_saturation: NumberArray[OneDimension],
+    out_vertical_scale: NumberArray[OneDimension],
+) -> None:
+    """
+    Translates each cell's saturation along its own imbibition curve, scaled to the cell's
+    imbibition end-points, so the translated curve passes through the drainage value at the
+    reversal, as `translate_scanning_saturation` does for the table's own curves.
+
+    The translation `Δ` solves `kr_imb(s_hst + Δ) = kr_drn(s_hst)` with both curves the cell's.
+    The drainage value at the reversal is given. It is taken off the cell's height scaling to a
+    value of the table, the table's imbibition curve is inverted at it through `levels`, and the
+    saturation found is mapped back from the table's range onto the cell's. Where the drainage
+    value is above the most the cell's imbibition curve reaches, the curve's top is put at the
+    reversal and lifted onto the drainage value by the factor returned.
+
+    :param size: Number of cells.
+    :param curve: `scaling.GAS`, or `scaling.OIL_WATER` for oil scanning over water.
+    :param saturation: Each cell's gas, or water, saturation.
+    :param reversal_saturation: Each cell's peak gas, or minimum water, saturation.
+    :param reversal_relperm: The non-wetting phase's drainage relative permeability at the
+        reversal, scaled to the cell.
+    :param reflect: Whether the scanning phase is the complement of the saturation given.
+    :param endpoints: The cells' imbibition end-points.
+    :param table_low: Where the table's imbibition curve starts, in the phase's saturation.
+    :param table_middle: Its middle point.
+    :param table_high: Where it ends.
+    :param table_middle_value: Its value at the middle point.
+    :param table_maximum: Its value at the end.
+    :param levels: The values the table's curve rises through, ascending.
+    :param level_saturation: Where it first reaches each of `levels`.
+    :param epsilon: The width at or below which a saturation range counts as having none.
+    :param out_saturation: Receives the saturation, gas or water, to read the imbibition curve at.
+    :param out_vertical_scale: Receives the factor to multiply its values and slopes by.
+    """
+    top = levels[levels.size - 1]
+    for i in range(size):
+        reversal = element_at(array=reversal_saturation, index=i)
+        current = element_at(array=saturation, index=i)
+        if reflect:
+            reversal = 1.0 - reversal
+            current = 1.0 - current
+        target = reversal_relperm[i]
+
+        if curve == scaling.GAS:
+            maximum = element_at(array=endpoints.maximum_gas_relperm, index=i)
+            middle = element_at(array=endpoints.gas_relperm_at_critical_oil, index=i)
+        else:
+            maximum = element_at(array=endpoints.maximum_oil_relperm, index=i)
+            middle = element_at(array=endpoints.oil_relperm_at_critical_water, index=i)
+        end_value = table_maximum if np.isnan(maximum) else maximum
+
+        # The cell's curve is the table's scaled in height, so the top and the value sought are
+        # carried between the two through that scaling, segment by segment.
+        three_point = not np.isnan(middle) and table_middle_value > 0.0
+        two_point = (
+            not three_point
+            and not (np.isnan(maximum) and np.isnan(middle))
+            and table_maximum > 0.0
+        )
+        if three_point:
+            upper_span = table_maximum - table_middle_value
+            upper_factor = (end_value - middle) / upper_span if upper_span != 0.0 else 1.0
+            if top <= table_middle_value:
+                top_value = top * middle / table_middle_value
+            else:
+                top_value = middle + (top - table_middle_value) * upper_factor
+            if target <= middle:
+                table_value = target * table_middle_value / middle if middle > 0.0 else 0.0
+            elif upper_factor != 0.0:
+                table_value = table_middle_value + (target - middle) / upper_factor
+            else:
+                table_value = top
+        elif two_point:
+            factor = end_value / table_maximum
+            top_value = top * factor
+            table_value = target / factor if factor > 0.0 else top
+        else:
+            top_value = top
+            table_value = target
+
+        vertical_scale = 1.0
+        if top_value > 0.0 and target > top_value:
+            vertical_scale = target / top_value
+            table_value = top
+        table_saturation = interpolate_ascending(
+            value=table_value, levels=levels, points=level_saturation
+        )
+
+        low, cell_middle, high, _ = scaling.get_curve_points(
+            curve=curve, endpoints=endpoints, index=i
+        )
+        reached = scaling.unmap_saturation(
+            table_saturation=table_saturation,
+            low=low,
+            middle=cell_middle,
+            high=high,
+            table_low=table_low,
+            table_middle=table_middle,
+            table_high=table_high,
+            three_point=endpoints.three_point,
+            epsilon=epsilon,
+        )
+        translated = current + (reached - reversal)
+        out_saturation[i] = 1.0 - translated if reflect else translated
+        out_vertical_scale[i] = vertical_scale
+
+
 def tabulate_translation(
     *,
     axis: NumberArray[OneDimension],
@@ -151,6 +328,21 @@ def tabulate_translation(
         typing.cast("NumberArray[OneDimension]", shift),
         typing.cast("NumberArray[OneDimension]", factor),
     )
+
+
+def get_two_phase_table(table: RelativePermeabilityTable, *, gas: Boolean) -> TwoPhaseRelPermTable:
+    """
+    Returns the two-phase table a tabulated table reads one system from.
+
+    :param table: A two-phase table, or a three-phase one.
+    :param gas: Whether the gas-oil system is wanted, rather than the oil-water one.
+    :returns: The two-phase table.
+    """
+    if isinstance(table, ThreePhaseRelPermTable):
+        return typing.cast(
+            TwoPhaseRelPermTable, table.gas_oil_table if gas else table.oil_water_table
+        )
+    return typing.cast(TwoPhaseRelPermTable, table)
 
 
 @attrs.frozen(slots=True)
@@ -299,6 +491,156 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
         )
         return axis, shift, scale
 
+    def get_imbibition_envelope(self, *, gas: Boolean) -> ImbibitionEnvelope:
+        """
+        Returns where the imbibition table's curve of a non-wetting phase first reaches each
+        value, in the phase's own saturation and the table's frame, worked out once.
+
+        :param gas: The gas curve of the gas-oil table if set, else the oil curve of the
+            oil-water table.
+        :returns: The envelope, with the curve's start, middle and end points in the table.
+        """
+
+        def build() -> ImbibitionEnvelope:
+            if gas:
+                table = get_two_phase_table(
+                    typing.cast(RelativePermeabilityTable, self.gas_oil_imbibition_table),
+                    gas=True,
+                )
+                connate_water = self.get_table_connate_water(gas_oil_table=True)
+                critical_gas, maximum_gas, _, critical_oil = gas_oil_table_points(
+                    table, connate_water
+                )
+                curve = make_table_curve(
+                    table,
+                    FluidPhase.GAS,
+                    low=critical_gas,
+                    middle=1.0 - critical_oil - connate_water,
+                    high=maximum_gas,
+                    complement=1.0 - connate_water,
+                )
+                phase = FluidPhase.GAS
+            else:
+                table = get_two_phase_table(
+                    typing.cast(RelativePermeabilityTable, self.oil_water_imbibition_table),
+                    gas=False,
+                )
+                connate_water = table.get_connate_water_saturation()
+                curve = make_table_curve(
+                    table,
+                    FluidPhase.OIL,
+                    low=table.get_residual_oil_saturation_water(),
+                    middle=1.0 - table.get_critical_water_saturation(),
+                    high=1.0 - connate_water,
+                    complement=1.0,
+                )
+                phase = FluidPhase.OIL
+            own = np.linspace(0.0, 1.0 - connate_water, SHIFT_CURVE_POINTS)
+            axis = own if curve.axis_is_own else curve.complement - own
+            rising = np.maximum.accumulate(read_table(table, phase, axis, derivative=False))
+            levels, first = np.unique(rising, return_index=True)
+            return ImbibitionEnvelope(
+                curve=curve,
+                levels=typing.cast("FloatArray[OneDimension]", levels.astype(np.float64)),
+                saturation=typing.cast("FloatArray[OneDimension]", own[first]),
+            )
+
+        return self.remember(
+            key="carlson_gas_envelope" if gas else "carlson_oil_envelope",
+            frame=None,
+            build=build,
+        )
+
+    def get_table_connate_water(self, *, gas_oil_table: Boolean) -> Number:
+        """
+        Returns the connate water the imbibition table of a system is read at, which places a
+        gas-oil table indexed by oil.
+
+        :param gas_oil_table: The gas-oil table's if set, else the oil-water table's.
+        :returns: Its connate water saturation.
+        """
+        table = self.gas_oil_imbibition_table if gas_oil_table else self.oil_water_imbibition_table
+        if isinstance(table, ThreePhaseRelPermTable) or not gas_oil_table:
+            return typing.cast(RelativePermeabilityTable, table).get_connate_water_saturation()
+        return self.get_connate_water_saturation()
+
+    def translate_scaled(
+        self,
+        *,
+        frame: ScaledFrame,
+        size: Integer,
+        saturation: NumberArray[OneDimension],
+        reversal_saturation: NumberArray[OneDimension],
+        gas: Boolean,
+    ) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension]]:
+        """
+        Returns the saturation at which each cell reads its imbibition curve, and the factor on
+        it, for cells with their own end-points (see `translate_scaled_scanning_saturation`).
+
+        :param frame: The cells' end-points.
+        :param size: Number of cells.
+        :param saturation: Each cell's gas saturation, or water saturation for the oil.
+        :param reversal_saturation: Each cell's peak gas, or minimum water, saturation.
+        :param gas: Whether gas scans, rather than oil over water.
+        :returns: The translated gas, or water, saturation, and the vertical factor.
+        """
+        envelope = self.get_imbibition_envelope(gas=gas)
+        reversal = typing.cast(
+            "NumberArray[OneDimension]",
+            np.ascontiguousarray(np.broadcast_to(reversal_saturation, (size,))),
+        )
+        if gas:
+            # Gas is read at the cells' connate water, as its drainage curve was tabulated.
+            connate_water = np.broadcast_to(frame.drainage.connate_water, (size,))
+            reversal_relperm = query_gas_oil_curves(
+                self.gas_oil_drainage_table,
+                water_saturation=typing.cast("NumberArray[OneDimension]", connate_water),
+                oil_saturation=typing.cast(
+                    "NumberArray[OneDimension]", 1.0 - connate_water - reversal
+                ),
+                gas_saturation=reversal,
+                connate_water_saturation=self.get_connate_water_saturation(),
+                with_derivatives=False,
+                endpoints=frame.drainage,
+                scratch=frame.scratch,
+            ).non_wetting_relperm
+        else:
+            reversal_relperm = query_oil_water_curves(
+                self.oil_water_drainage_table,
+                water_saturation=reversal,
+                oil_saturation=typing.cast("NumberArray[OneDimension]", 1.0 - reversal),
+                gas_saturation=typing.cast("NumberArray[OneDimension]", np.zeros(size)),
+                with_derivatives=False,
+                endpoints=frame.drainage,
+                scratch=frame.scratch,
+            ).non_wetting_relperm
+        translated = np.empty_like(saturation)
+        factor = np.empty_like(saturation)
+        curve = envelope.curve
+        translate_scaled_scanning_saturation(
+            size=size,
+            curve=scaling.GAS if gas else scaling.OIL_WATER,
+            saturation=saturation,
+            reversal_saturation=reversal_saturation,
+            reversal_relperm=typing.cast(
+                "NumberArray[OneDimension]",
+                np.ascontiguousarray(reversal_relperm, dtype=np.float64),
+            ),
+            reflect=not gas,
+            endpoints=frame.imbibition,
+            table_low=curve.low,
+            table_middle=curve.middle,
+            table_high=curve.high,
+            table_middle_value=curve.middle_value,
+            table_maximum=curve.maximum,
+            levels=envelope.levels,
+            level_saturation=envelope.saturation,
+            epsilon=scaling.RANGE_EPSILON,
+            out_saturation=translated,
+            out_vertical_scale=factor,
+        )
+        return translated, factor
+
     def compute(
         self,
         water_saturation: NumberOrArray[NDimension],
@@ -314,6 +656,9 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
         gas_reversal_saturation: NumberOrArray[NDimension] | None = None,
         min_water_saturation: NumberOrArray[NDimension] | None = None,
         min_gas_saturation: NumberOrArray[NDimension] | None = None,
+        endpoints: CellEndpoints | None = None,
+        imbibition_endpoints: CellEndpoints | None = None,
+        scratch: ScalingScratch | None = None,
         **kwargs: typing.Any,
     ) -> tuple[RelativePermeabilities, RelativePermeabilityDerivatives | None]:
         """
@@ -337,6 +682,13 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
             model.
         :param min_water_saturation: Historical minimum water saturation per cell, where oil, the
             non-wetting phase of a water-wet system, peaked.
+        :param endpoints: Each cell's drainage end-points, or `None` for the tables' own. With
+            them every curve is scaled, drainage to these and imbibition to
+            `imbibition_endpoints`, and each cell's translation is worked out between its own
+            curves.
+        :param imbibition_endpoints: Each cell's imbibition end-points. Those of the imbibition
+            table when not given and `endpoints` is.
+        :param scratch: Scaling buffers, at least as large as the number of cells.
         :param kwargs: Extra arguments forwarded to the backing tables.
         :return: The relative permeabilities and, when requested, their derivatives
             (otherwise `None`).
@@ -375,6 +727,12 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
             # The step weight of the water side compares water with its minimum.
             history = history._replace(water_reversal_saturation=inputs.minimum_water)
 
+        frame = self.resolve_frame(
+            size=size,
+            endpoints=endpoints,
+            imbibition_endpoints=imbibition_endpoints,
+            scratch=scratch,
+        )
         drainage_water_system = self.oil_water_drainage_table
         drainage_gas_system = self.gas_oil_drainage_table
         curve_arguments = dict(
@@ -387,19 +745,30 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
             **curve_arguments,
             "connate_water_saturation": self.get_connate_water_saturation(),
         }
+        drainage_scaling: dict[str, typing.Any] = {}
+        imbibition_scaling: dict[str, typing.Any] = {}
+        if frame is not None:
+            drainage_scaling = {"endpoints": frame.drainage, "scratch": frame.scratch}
+            imbibition_scaling = {"endpoints": frame.imbibition, "scratch": frame.scratch}
         krw_d, kro_water_d, dkrw_d, dkro_water_d = query_oil_water_curves(
-            drainage_water_system, **curve_arguments, **kwargs
+            drainage_water_system, **curve_arguments, **drainage_scaling, **kwargs
         )
         kro_gas_d, krg_d, dkro_gas_d, dkrg_d = query_gas_oil_curves(
-            drainage_gas_system, **gas_oil_arguments, **kwargs
+            drainage_gas_system, **gas_oil_arguments, **drainage_scaling, **kwargs
         )
 
-        water_kwargs = get_imbibition_kwargs(
-            table=water_table, drainage_table=drainage_water_system, kwargs=kwargs
-        )
-        gas_kwargs = get_imbibition_kwargs(
-            table=gas_table, drainage_table=drainage_gas_system, kwargs=kwargs
-        )
+        water_kwargs = {
+            **get_imbibition_kwargs(
+                table=water_table, drainage_table=drainage_water_system, kwargs=kwargs
+            ),
+            **imbibition_scaling,
+        }
+        gas_kwargs = {
+            **get_imbibition_kwargs(
+                table=gas_table, drainage_table=drainage_gas_system, kwargs=kwargs
+            ),
+            **imbibition_scaling,
+        }
         # The wetting phases have no scanning curve, only a choice of curve.
         if self.wetting_phase_uses_imbibition:
             if water_table is not None and oil_is_non_wetting:
@@ -413,7 +782,15 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
         krw_i, kro_water_i, dkrw_i, dkro_water_i = krw_d, kro_water_d, dkrw_d, dkro_water_d
         kro_gas_i, krg_i, dkro_gas_i, dkrg_i = kro_gas_d, krg_d, dkro_gas_d, dkrg_d
 
-        if use_oil_hysteresis:
+        if use_oil_hysteresis and frame is not None:
+            translated_water, oil_factor = self.translate_scaled(
+                frame=frame,
+                size=size,
+                saturation=sw,
+                reversal_saturation=inputs.minimum_water,
+                gas=False,
+            )
+        elif use_oil_hysteresis:
             translated_water = np.empty_like(sw)
             oil_factor = np.empty_like(sw)
             translate_scanning_saturation(
@@ -427,6 +804,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
                 out_saturation=translated_water,
                 out_vertical_scale=oil_factor,
             )
+        if use_oil_hysteresis:
             assert water_table is not None
             _, kro_water_i, _, dkro_water_i = query_oil_water_curves(
                 water_table,
@@ -444,7 +822,15 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
                     "NumberOrArray[OneDimension]", dkro_water_i * oil_factor
                 )
 
-        if use_gas_hysteresis:
+        if use_gas_hysteresis and frame is not None:
+            translated_gas, gas_factor = self.translate_scaled(
+                frame=frame,
+                size=size,
+                saturation=sg,
+                reversal_saturation=inputs.gas_reversal,
+                gas=True,
+            )
+        elif use_gas_hysteresis:
             translated_gas = np.empty_like(sg)
             gas_factor = np.empty_like(sg)
             translate_scanning_saturation(
@@ -458,6 +844,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
                 out_saturation=translated_gas,
                 out_vertical_scale=gas_factor,
             )
+        if use_gas_hysteresis:
             assert gas_table is not None
             _, krg_i, _, dkrg_i = query_gas_oil_curves(
                 gas_table,
@@ -499,4 +886,5 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
             gas_translated_scanning=True,
             water_translated_scanning=True,
             with_derivatives=with_derivatives,
+            frame=frame,
         )

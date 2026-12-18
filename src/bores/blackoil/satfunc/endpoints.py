@@ -5,6 +5,7 @@ import warnings
 
 import attrs
 import numpy as np
+import numpy.typing as npt
 
 from bores.types import (
     Boolean,
@@ -18,6 +19,7 @@ from bores.types import (
 )
 
 if typing.TYPE_CHECKING:
+    from bores.blackoil.satfunc.capillary_pressure.tables import CapillaryPressureTable
     from bores.blackoil.satfunc.regions import SatFunc
     from bores.blackoil.satfunc.relperm.tables import RelativePermeabilityTable
     from bores.reservoir.regions import RegionGroups
@@ -30,7 +32,11 @@ __all__ = [
     "ScalingScratch",
     "TableCurve",
     "build_endpoint_scaling",
+    "get_table_endpoints",
+    "is_scalable",
     "make_scaling_scratch",
+    "pick",
+    "resolve_imbibition_endpoints",
 ]
 
 
@@ -175,7 +181,7 @@ class ScalingScratch(typing.NamedTuple):
     """The derivative of that saturation with respect to the saturation the curve is queried at."""
 
 
-def make_scaling_scratch(*, size: int, dtype: np.dtype | type) -> ScalingScratch:
+def make_scaling_scratch(*, size: Integer, dtype: npt.DTypeLike) -> ScalingScratch:
     """
     Returns scratch buffers for scaling up to `size` cells at once.
 
@@ -249,8 +255,32 @@ class GroupedEndpoints:
     takes its table's own end-points, which is read as it always has been.
     """
 
+    imbibition: tuple[CellEndpoints | None, ...]
+    """
+    The end-points of each group's imbibition curves, in the order of the groups. `None` for a
+    group without hysteresis, and for one that takes its tables' own end-points. A group with
+    hysteresis has both or neither, so its scanning curves are worked out in one frame.
+    """
+
     scratch: ScalingScratch
     """Buffers for scaling, large enough for the largest group."""
+
+
+def pick(
+    endpoints: CellEndpoints,
+    cells: "IntArray[OneDimension] | BooleanArray[OneDimension] | slice | None",
+) -> CellEndpoints:
+    """
+    Returns the end-points of some cells.
+
+    :param endpoints: End-points of every cell.
+    :param cells: Indices or a mask of the cells, a slice, or `None` for all of them.
+    :returns: The end-points of those cells.
+    """
+    if cells is None or isinstance(cells, slice):
+        return endpoints
+    indices = np.flatnonzero(cells) if cells.dtype == np.bool_ else cells
+    return endpoints.select(indices)
 
 
 @attrs.frozen(slots=True)
@@ -267,6 +297,12 @@ class EndpointScaling:
     n_cells: Integer
     """Number of cells."""
 
+    imbibition: CellEndpoints | None = None
+    """
+    End-points of every cell's imbibition curves, from the `I*` arrays and, where a cell has
+    none, from its `IMBNUM` table. `None` without hysteresis.
+    """
+
     def select(
         self, cells: "IntArray[OneDimension] | BooleanArray[OneDimension] | slice | None"
     ) -> CellEndpoints:
@@ -276,22 +312,21 @@ class EndpointScaling:
         :param cells: Indices or a mask of the cells, a slice, or `None` for all of them.
         :returns: The end-points of those cells.
         """
-        if cells is None or isinstance(cells, slice):
-            return self.drainage
-        indices = np.flatnonzero(cells) if cells.dtype == np.bool_ else cells
-        return self.drainage.select(indices)
+        return pick(endpoints=self.drainage, cells=cells)
 
     def for_groups(self, *, region_groups: "RegionGroups", satfunc: "SatFunc") -> GroupedEndpoints:
         """
         Splits the end-points as the regions are grouped. A group whose cells all have their
-        table's own end-points, and no relative permeability or capillary pressure values, gets
-        `None`.
+        tables' own end-points, and no relative permeability or capillary pressure values, gets
+        `None`. A group with hysteresis is scaled when either its drainage or its imbibition
+        end-points differ from those of their tables, and then gets both.
 
         :param region_groups: The cells grouped by region.
         :param satfunc: The saturation functions the groups are evaluated with.
         :returns: The end-points of each group and the scratch buffers to scale them with.
         """
-        groups: list[CellEndpoints | None] = []
+        drainage_groups: list[CellEndpoints | None] = []
+        imbibition_groups: list[CellEndpoints | None] = []
         largest = 1
         for saturation_region, imbibition_region, cells in zip(
             region_groups.saturation_regions,
@@ -300,11 +335,19 @@ class EndpointScaling:
             strict=True,
         ):
             largest = max(largest, self.n_cells if cells is None else len(cells))
-            endpoints = self.select(cells)
+            drainage = self.select(cells)
             table = satfunc.resolve(saturation_region, imbibition_region).relative_permeability
-            groups.append(None if is_table_own(endpoints, table) else endpoints)
+            scaled = not is_table_own(drainage, table)
+            imbibition = None
+            if self.imbibition is not None and satfunc.hysteresis is not None:
+                imbibition = pick(endpoints=self.imbibition, cells=cells)
+                imbibition_table = satfunc.region(imbibition_region).relative_permeability
+                scaled = scaled or not is_table_own(imbibition, imbibition_table)
+            drainage_groups.append(drainage if scaled else None)
+            imbibition_groups.append(imbibition if scaled else None)
         return GroupedEndpoints(
-            drainage=tuple(groups),
+            drainage=tuple(drainage_groups),
+            imbibition=tuple(imbibition_groups),
             scratch=make_scaling_scratch(size=largest, dtype=np.float64),
         )
 
@@ -322,25 +365,150 @@ def is_table_own(endpoints: CellEndpoints, table: "RelativePermeabilityTable") -
     )
 
 
+def get_table_endpoints(
+    table: "RelativePermeabilityTable", *, three_point: Boolean = False
+) -> CellEndpoints:
+    """
+    Returns a table's own end-points as those of a cell, one shared value each and no value to
+    scale a curve to, for a curve whose cells give none of their own.
+
+    :param table: The relative permeability table.
+    :param three_point: Whether the critical saturations are scaled too.
+    :returns: The end-points.
+    """
+    own = get_table_saturations(table)
+    return CellEndpoints(
+        **{name: np.full(1, value, dtype=np.float64) for name, value in own.items()},
+        capillary_connate_water=np.full(1, own["connate_water"], dtype=np.float64),
+        capillary_connate_gas=np.full(1, own["connate_gas"], dtype=np.float64),
+        **{name: np.full(1, np.nan) for name in VALUE_FIELDS},
+        three_point=three_point,
+    )  # type: ignore[arg-type]
+
+
+def is_scalable(table: "RelativePermeabilityTable | CapillaryPressureTable | None") -> Boolean:
+    """
+    Returns whether a table's curves are read through each cell's end-points: tabulated curves
+    are, drainage ones and those of a hysteresis table alike. A parametric model takes its
+    saturations as its own parameters instead.
+
+    :param table: A relative permeability or capillary pressure table, or `None`.
+    :returns: Whether `endpoints=` scales it.
+    """
+    from bores.blackoil.satfunc.capillary_pressure.hysteresis.base import (
+        HysteresisCapillaryPressureTable,
+    )
+    from bores.blackoil.satfunc.capillary_pressure.tables import (
+        ThreePhaseCapillaryPressureTable,
+    )
+    from bores.blackoil.satfunc.relperm.hysteresis.base import HysteresisRelPermTable
+    from bores.blackoil.satfunc.relperm.tables import ThreePhaseRelPermTable
+
+    if isinstance(table, (ThreePhaseRelPermTable, ThreePhaseCapillaryPressureTable)):
+        return True
+    if isinstance(table, (HysteresisRelPermTable, HysteresisCapillaryPressureTable)):
+        return table.has_tabular_curves()
+    return False
+
+
 def warn_on_unscaled_tables(tables: dict[int, "RelativePermeabilityTable"]) -> None:
     """
     Warns that a region's relative permeability is not scaled to its end-points, naming the
-    regions. Only tabulated curves of the drainage branch are, a parametric model takes the
-    saturations as its own parameters, and the imbibition branch of a hysteresis table is not yet.
-    """
-    from bores.blackoil.satfunc.relperm.tables import ThreePhaseRelPermTable
+    regions. Tabulated curves are, a hysteresis table's included, but a parametric model takes
+    the saturations as its own parameters.
 
-    unscaled = sorted(
-        region for region, table in tables.items() if not isinstance(table, ThreePhaseRelPermTable)
-    )
+    :param tables: The relative permeability table each region's cells are evaluated with.
+    """
+    unscaled = sorted(region for region, table in tables.items() if not is_scalable(table))
     if unscaled:
         warnings.warn(
             f"End point scaling does not rescale the relative permeability curves of saturation "
-            f"regions {unscaled}, because they are not tabulated drainage curves. A parametric "
-            "model reads its saturations as parameters, and hysteresis curves are not scaled.",
+            f"regions {unscaled}, because they are parametric models, which read their "
+            "saturations as parameters, or hysteresis tables built on them.",
             UserWarning,
             stacklevel=3,
         )
+
+
+IMBIBITION_SATURATION_FIELDS: tuple[tuple[str, str], ...] = (
+    ("connate_water", "connate_water_saturation"),
+    ("critical_water", "critical_water_saturation"),
+    ("maximum_water", "maximum_water_saturation"),
+    ("connate_gas", "connate_gas_saturation"),
+    ("critical_gas", "critical_gas_saturation"),
+    ("maximum_gas", "maximum_gas_saturation"),
+    ("critical_oil_water", "residual_oil_saturation_water"),
+    ("critical_oil_gas", "residual_oil_saturation_gas"),
+)
+"""Each imbibition saturation end-point, by its `CellEndpoints` and `ImbibitionEndpoints` names."""
+
+IMBIBITION_VALUE_FIELDS: tuple[tuple[str, str], ...] = (
+    ("maximum_water_relperm", "maximum_water_relative_permeability"),
+    ("water_relperm_at_critical_oil", "water_relative_permeability_at_residual_oil"),
+    ("maximum_oil_relperm", "maximum_oil_relative_permeability"),
+    ("oil_relperm_at_critical_water", "oil_relative_permeability_at_critical_water"),
+    ("oil_relperm_at_critical_gas", "oil_relative_permeability_at_critical_gas"),
+    ("maximum_gas_relperm", "maximum_gas_relative_permeability"),
+    ("gas_relperm_at_critical_oil", "gas_relative_permeability_at_residual_oil"),
+    ("maximum_oil_water_capillary_pressure", "maximum_oil_water_capillary_pressure"),
+    ("maximum_gas_oil_capillary_pressure", "maximum_gas_oil_capillary_pressure"),
+)
+"""Each imbibition curve height, by its `CellEndpoints` and `ImbibitionEndpoints` names."""
+
+
+def resolve_imbibition_endpoints(
+    *,
+    rock: "Rock",
+    satfunc: "SatFunc",
+    imbibition_region: IntCellArray,
+) -> CellEndpoints:
+    """
+    Resolves the end-points of every cell's imbibition curves, from the rock's `I*` arrays and,
+    where a cell has none, from the relative permeability table of its `IMBNUM` region, as
+    Eclipse does. An `ISWLPC` or `ISGLPC` a cell does not give is its imbibition connate
+    saturation. A curve height a cell does not give is `NaN`, so that curve keeps its table's.
+
+    :param rock: The rock, whose `imbibition_endpoints` are read.
+    :param satfunc: The saturation functions, by region.
+    :param imbibition_region: `IMBNUM` of every cell.
+    :returns: The imbibition end-points of every cell.
+    """
+    n_cells = len(imbibition_region)
+    given = rock.imbibition_endpoints
+    own = {
+        int(region): get_table_saturations(satfunc.region(region).relative_permeability)
+        for region in np.unique(imbibition_region)
+    }
+    masks = {region: imbibition_region == region for region in own}
+    resolved: dict[str, FloatArray[OneDimension]] = {}
+    for name, field in IMBIBITION_SATURATION_FIELDS:
+        filled = np.empty(n_cells, dtype=np.float64)
+        for region, mask in masks.items():
+            filled[mask] = own[region][name]
+        array = getattr(given, field) if given is not None else None
+        if array is not None:
+            values = np.asarray(array, dtype=np.float64)
+            filled = np.where(np.isnan(values), filled, values)
+        resolved[name] = filled
+    for name, field, connate in (
+        ("capillary_connate_water", "capillary_connate_water_saturation", "connate_water"),
+        ("capillary_connate_gas", "capillary_connate_gas_saturation", "connate_gas"),
+    ):
+        array = getattr(given, field) if given is not None else None
+        if array is None:
+            resolved[name] = resolved[connate]
+        else:
+            values = np.asarray(array, dtype=np.float64)
+            resolved[name] = np.where(np.isnan(values), resolved[connate], values)
+    for name, field in IMBIBITION_VALUE_FIELDS:
+        array = getattr(given, field) if given is not None else None
+        resolved[name] = (
+            np.full(1, np.nan) if array is None else np.ascontiguousarray(array, dtype=np.float64)
+        )
+    return CellEndpoints(
+        **{name: collapse(array) for name, array in resolved.items()},
+        three_point=rock.scale_critical_saturations,
+    )  # type: ignore[arg-type]
 
 
 def build_endpoint_scaling(
@@ -348,17 +516,25 @@ def build_endpoint_scaling(
     rock: "Rock",
     satfunc: "SatFunc",
     saturation_region: IntCellArray,
+    imbibition_region: IntCellArray | None = None,
 ) -> EndpointScaling | None:
     """
     Resolves the end-points of every cell from the rock, filling what it does not give from the
     cell's own saturation function table.
 
-    :param rock: The rock, whose end-point arrays and `endpoint_values` are read.
+    With hysteresis, and `imbibition_region` given, the imbibition curves get their own
+    end-points, from the rock's `I*` arrays and the cell's `IMBNUM` table (see
+    `resolve_imbibition_endpoints`).
+
+    :param rock: The rock, whose end-point arrays, `endpoint_values` and
+        `imbibition_endpoints` are read.
     :param satfunc: The saturation functions, by region.
     :param saturation_region: `SATNUM` of every cell.
+    :param imbibition_region: `IMBNUM` of every cell. Without it the imbibition curves are not
+        scaled, which is all an initialization needs, since it starts on the drainage curves.
     :returns: The end-points, or `None` if scaling is off. Scaling is off when
         `rock.endpoint_scaling` is `False`, and, when it is left to decide (`None`), when no cell
-        differs from its table.
+        differs from its tables.
     """
     if rock.endpoint_scaling is False:
         return None
@@ -416,11 +592,43 @@ def build_endpoint_scaling(
         **{name: collapse(array) for name, array in resolved.items()},
         three_point=rock.scale_critical_saturations,
     )
-    scaling = EndpointScaling(drainage=endpoints, n_cells=n_cells)
-    if rock.endpoint_scaling is None and all(
-        is_table_own(scaling.select(np.flatnonzero(saturation_region == region)), table)
-        for region, table in tables.items()
+    imbibition = (
+        resolve_imbibition_endpoints(
+            rock=rock, satfunc=satfunc, imbibition_region=imbibition_region
+        )
+        if satfunc.hysteresis is not None and imbibition_region is not None
+        else None
+    )
+    scaling = EndpointScaling(drainage=endpoints, n_cells=n_cells, imbibition=imbibition)
+    if (
+        rock.endpoint_scaling is None
+        and all(
+            is_table_own(scaling.select(np.flatnonzero(saturation_region == region)), table)
+            for region, table in tables.items()
+        )
+        and (
+            imbibition is None
+            or imbibition_region is None
+            or all(
+                is_table_own(
+                    pick(endpoints=imbibition, cells=np.flatnonzero(imbibition_region == region)),
+                    satfunc.region(region).relative_permeability,
+                )
+                for region in np.unique(imbibition_region)
+            )
+        )
     ):
         return None
-    warn_on_unscaled_tables(tables)
+    if satfunc.hysteresis is not None and imbibition_region is not None:
+        # The cells of a region are evaluated with its drainage tables paired with the
+        # imbibition tables of their own `IMBNUM`, so it is those pairs that must scale.
+        evaluated: dict[int, RelativePermeabilityTable] = {}
+        pairs = np.unique(np.stack((saturation_region, imbibition_region), axis=1), axis=0)
+        for region, imbibition_number in pairs.tolist():
+            table = satfunc.resolve(region, imbibition_number).relative_permeability
+            if region not in evaluated or is_scalable(evaluated[region]):
+                evaluated[region] = table
+        warn_on_unscaled_tables(evaluated)
+    else:
+        warn_on_unscaled_tables(tables)
     return scaling
