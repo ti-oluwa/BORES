@@ -581,3 +581,29 @@ class TestPerforationLengthInCell:
     def test_the_index_scales_with_the_length_perforated_in_a_cell(self) -> None:
         full = self.well_index_per_cell((0.0, 50.0))[0]
         assert self.well_index_per_cell((10.0, 35.0))[0] == pytest.approx(0.5 * full)
+
+
+class TestEquivalentRadiusAgreesWithPeaceman:
+    """Where a cell is square the equivalent radius is Peaceman's, so both routes give one index."""
+
+    def test_a_square_cell_gives_the_same_well_index_by_either_route(self) -> None:
+        dx = dz = 40.0
+        peaceman = compute_peaceman_well_index(
+            permeability=100.0,
+            interval_thickness=dz,
+            wellbore_radius=0.25,
+            effective_drainage_radius=compute_3D_effective_drainage_radius(
+                interval_thickness=(dx, dx, dz),
+                permeability=(100.0, 100.0, 100.0),
+                well_orientation=Orientation.Z,
+            ),
+            regime_constant=0.0,
+        )
+        equivalent = compute_equivalent_radius_well_index(
+            permeability=100.0,
+            cell_volume=dx * dx * dz,
+            completion_length=dz,
+            wellbore_radius=0.25,
+            skin=0.0,
+        )
+        assert equivalent == pytest.approx(peaceman)

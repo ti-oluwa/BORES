@@ -350,7 +350,7 @@ def compute_equivalent_radius_well_index(
     """
     Returns well index for a cell where `is_locally_cartesian` returned `False`.
 
-    Isotropic equivalent-radius formulation: `r_0 = 0.14 * sqrt(cell_volume
+    Isotropic equivalent-radius formulation: `r_0 = 0.14 * sqrt(2 * cell_volume
     / completion_length)`, the volume-per-unit-length analogue of
     Peaceman's `r_0 = 0.14 * sqrt(dx**2 + dy**2)`, valid without assuming a
     clean local (dx, dy) pair.
@@ -376,7 +376,7 @@ def compute_equivalent_radius_well_index(
     r0 = (
         equivalent_radius
         if equivalent_radius > 0.0
-        else 0.14 * np.sqrt(cell_volume / completion_length)
+        else 0.14 * np.sqrt(2.0 * cell_volume / completion_length)
     )
     kh = (
         permeability_thickness
