@@ -9,7 +9,10 @@ import pytest
 from bores.precision import with_precision
 from bores.types import Number
 from bores.wells.base import WellType
+from bores.wells.hydraulics.base import WellBoreModel
+from bores.wells.hydraulics.tubing_fluids import TubingFluidTable
 from bores.wells.hydraulics.vfp import (
+    VFPTable,
     as_vfp_table,
     bisect_bhp_for_thp,
     compute_surface_rates,
@@ -63,7 +66,7 @@ class TestVfpMatchesCorrelation:
             assert np.quantile(errors, 0.9) < 5e-2
             assert errors.max() < 0.25
 
-    @pytest.mark.parametrize("name", ["homogeneous", "beggs_and_brill"])
+    @pytest.mark.parametrize("name", list(WELLBORES))
     def test_table_built_with_tubing_fluids_reproduces_the_correlation_at_its_grid_points(
         self, name: str
     ) -> None:
@@ -194,3 +197,195 @@ class TestVfpMatchesCorrelation:
         assert ("departs from it between grid points" in caplog.text) is warns
         if warns:
             assert "gas_fraction" in caplog.text
+
+
+Tables = dict[tuple[str, str], tuple[WellBoreModel, VFPTable]]
+
+DISSOLVED = dict(
+    flows=np.linspace(200.0, 4000.0, 8),
+    thps=np.linspace(300.0, 1500.0, 5),
+    water_fractions=np.array([0.0, 0.4]),
+    gas_fractions=np.array([300.0, 900.0]),
+)
+"""Gas-oil ratios the SPE1 oil keeps dissolved down the tubing, so the flow is nearly single-phase."""
+
+FREE_GAS = dict(
+    flows=np.linspace(500.0, 4000.0, 6),
+    thps=np.linspace(200.0, 800.0, 4),
+    water_fractions=np.array([0.0, 0.5]),
+    gas_fractions=np.array([1500.0, 2500.0, 4000.0]),
+)
+"""Gas-oil ratios at low tubing head pressure that leave free gas through the tubing."""
+
+
+@pytest.fixture(scope="module")
+def tubing_fluids() -> TubingFluidTable:
+    from bores.deck import DeckFile
+    from bores.simulation.case import load_case
+    from bores.wells.hydraulics.tubing_fluids import build_tubing_fluid_table
+
+    case = load_case(
+        DeckFile.from_file("data/SPE1CASE1.DATA", encoding="utf-8"), temperature=200.0
+    )
+    return build_tubing_fluid_table(
+        pvt_tables=case.model.fluid.pvt.regions[1].tables,
+        temperature=200.0,
+        gas_liquid_surface_tension=20.0,
+    )
+
+
+@pytest.fixture(scope="module")
+def tables(tubing_fluids: TubingFluidTable) -> Tables:
+    """VFP tables of every correlation, sampled from the same tubing fluids, for both regimes."""
+    built: Tables = {}
+    with with_precision(np.float64):
+        for name, make in WELLBORES.items():
+            wellbore = make(tubing_inner_diameter=0.25, tubing_fluid_table=tubing_fluids)
+            for regime, axes in (("dissolved", DISSOLVED), ("free_gas", FREE_GAS)):
+                built[name, regime] = (
+                    wellbore,
+                    as_vfp_table(
+                        wellbore,
+                        table_number=1,
+                        well_type=WellType.PRODUCER,
+                        reference_depth=DEPTH,
+                        flow_rates=axes["flows"],
+                        thps=axes["thps"],
+                        water_fractions=axes["water_fractions"],
+                        gas_fractions=axes["gas_fractions"],
+                        min_bhp=MIN_BHP,
+                        max_bhp=MAX_BHP,
+                        max_bisection_iterations=200,
+                        bhp_convergence_tolerance=1e-10,
+                    ),
+                )
+    return built
+
+
+class TestVfpMultiphaseWithTubingFluids:
+    """Two-phase VFP tables built from tubing fluids respond to rate, pressure and composition."""
+
+    @staticmethod
+    def bhp(
+        table: VFPTable, flow: Number, thp: Number, water_fraction: Number, gas_fraction: Number
+    ) -> Number:
+        return float(
+            table.query(
+                flow_rate=flow, thp=thp, water_fraction=water_fraction, gas_fraction=gas_fraction
+            )
+        )
+
+    @pytest.mark.parametrize("name", list(WELLBORES))
+    def test_bottom_hole_pressure_follows_rate_pressure_and_composition_while_gas_is_dissolved(
+        self, name: str, tables: Tables
+    ) -> None:
+        _, table = tables[name, "dissolved"]
+
+        def at(
+            flow: Number = 2000.0, thp: Number = 800.0, wc: Number = 0.0, gor: Number = 300.0
+        ) -> Number:
+            return self.bhp(table, flow, thp, wc, gor)
+
+        rates = [at(flow=flow) for flow in (200.0, 1000.0, 2000.0, 4000.0)]
+        # At low rate the slip of the gas holds the liquid back, so the curve may dip a little
+        # before friction takes over and raises it.
+        assert rates[1:] == sorted(rates[1:]), "friction should raise it with rate"
+        assert rates[0] == pytest.approx(rates[1], rel=0.01)
+        assert at(thp=1500.0) > at(thp=300.0) + 1000.0, "it should carry the head pressure"
+        assert at(wc=0.4) > at() + 200.0, "water makes the column heavier"
+        assert at(gor=900.0) < at() - 300.0, "gas makes the column lighter"
+
+    @pytest.mark.parametrize("name", list(WELLBORES))
+    def test_free_gas_flow_gives_a_finite_pressure_above_the_head_and_rising_with_it(
+        self, name: str, tables: Tables
+    ) -> None:
+        _, table = tables[name, "free_gas"]
+        low = self.bhp(table, 2000.0, 300.0, 0.0, 2500.0)
+        high = self.bhp(table, 2000.0, 700.0, 0.0, 2500.0)
+        assert np.isfinite([low, high]).all()
+        assert 300.0 < low < high
+
+    @pytest.mark.parametrize("name", [name for name in WELLBORES if name != "homogeneous"])
+    def test_a_slip_correlation_carries_more_liquid_than_the_no_slip_one(
+        self, name: str, tables: Tables
+    ) -> None:
+        """Slip raises the holdup above the no-slip value, so the column weighs more."""
+        _, homogeneous = tables["homogeneous", "free_gas"]
+        _, table = tables[name, "free_gas"]
+        for flow, gor in itertools.product((1000.0, 3000.0), (1500.0, 2500.0, 4000.0)):
+            assert self.bhp(table, flow, 400.0, 0.0, gor) > self.bhp(
+                homogeneous, flow, 400.0, 0.0, gor
+            )
+
+    @pytest.mark.parametrize("name", list(WELLBORES))
+    def test_the_table_inverts_to_its_own_tubing_head_pressure_in_free_gas_flow(
+        self, name: str, tables: Tables
+    ) -> None:
+        from bores.wells.hydraulics.dispatch import compute_tubing_head_pressure_from_table
+
+        wellbore, table = tables[name, "free_gas"]
+        with with_precision(np.float64):
+            for flow, thp, water_fraction, gas_fraction in itertools.product(
+                FREE_GAS["flows"][[1, 3]],
+                FREE_GAS["thps"][[1, 2]],
+                FREE_GAS["water_fractions"],
+                FREE_GAS["gas_fractions"][[0, 2]],
+            ):
+                surface = compute_surface_rates(
+                    flow_type=table.flow_type,
+                    water_fraction_type=table.water_fraction_type,
+                    gas_fraction_type=table.gas_fraction_type,
+                    flow_rate=flow,
+                    water_fraction=water_fraction,
+                    gas_fraction=gas_fraction,
+                )
+                bhp = self.bhp(table, flow, thp, water_fraction, gas_fraction)
+                recovered = compute_tubing_head_pressure_from_table(
+                    wellbore=wellbore,
+                    reference_depth=DEPTH,
+                    reference_pressure=bhp,
+                    surface_rates=surface,
+                    is_injector=False,
+                    static_density=float("nan"),
+                )
+                assert recovered == pytest.approx(thp, rel=1e-4)
+
+    def test_a_smooth_correlation_is_tracked_between_nodes_with_tubing_fluids(
+        self, tables: Tables
+    ) -> None:
+        wellbore, table = tables["homogeneous", "dissolved"]
+        generator = np.random.default_rng(3)
+        errors = []
+        with with_precision(np.float64):
+            for _ in range(20):
+                flow = generator.uniform(200.0, 4000.0)
+                thp = generator.uniform(300.0, 1500.0)
+                water_fraction = generator.uniform(0.0, 0.4)
+                gas_fraction = generator.uniform(300.0, 900.0)
+                surface = compute_surface_rates(
+                    flow_type=table.flow_type,
+                    water_fraction_type=table.water_fraction_type,
+                    gas_fraction_type=table.gas_fraction_type,
+                    flow_rate=flow,
+                    water_fraction=water_fraction,
+                    gas_fraction=gas_fraction,
+                )
+                truth = bisect_bhp_for_thp(
+                    wellbore=wellbore,
+                    reference_depth=DEPTH,
+                    rates=surface,
+                    surface_rates=surface,
+                    surface_sample=None,
+                    is_injector=False,
+                    target_thp=thp,
+                    min_bhp=MIN_BHP,
+                    max_bhp=MAX_BHP,
+                    max_iterations=200,
+                    convergence_tolerance=1e-12,
+                )
+                errors.append(
+                    abs(self.bhp(table, flow, thp, water_fraction, gas_fraction) - truth) / truth
+                )
+        # The grid is coarse on purpose: two gas-oil ratio nodes span a very nonlinear range.
+        assert np.median(errors) < 2.5e-2
+        assert max(errors) < 8e-2
