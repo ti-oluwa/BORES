@@ -895,6 +895,7 @@ def load_case(
                 interpolation_method=interpolation_method,
                 dtype=dtype,
                 endpoint_scaling=runspec.saturation_options.endpoint_scaling_enabled,
+                scale_critical_saturations=runspec.saturation_options.scale_critical_saturations,
             )
             print("Loaded rock")
         except Exception as exc:

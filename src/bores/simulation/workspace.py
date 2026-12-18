@@ -150,7 +150,6 @@ def build_simulation_workspace(
         rock=rock,
         satfunc=fluid.satfunc,
         saturation_region=saturation_region,
-        three_point=runspec.saturation_options.scale_critical_saturations,
     )
     grouped_endpoints = (
         endpoint_scaling.for_groups(region_groups=region_groups, satfunc=fluid.satfunc)

@@ -1745,3 +1745,55 @@ class TestSharpGasWaterContact:
         _, arrays = self.equilibrate(tables)
         assert arrays.pressure[2] == pytest.approx(3500.0, rel=1e-3)
         assert arrays.pressure[1] < arrays.pressure[2] < arrays.pressure[3]
+
+
+class TestCapillaryInversionOfScaledCurves:
+    """Cells scaled to their own end-points are initialised on their own capillary pressure curve."""
+
+    def invert(self, targets: np.ndarray, scaling: object) -> typing.Any:
+        from bores.blackoil.satfunc.capillary_pressure.tables import (
+            ThreePhaseCapillaryPressureTable,
+        )
+        from bores.initialization import get_saturations_from_capillary_pressure
+        from tests.blackoil.satfunc.capillary_pressure.test_scaled import (
+            make_gas_oil,
+            make_oil_water,
+        )
+
+        table = ThreePhaseCapillaryPressureTable(
+            oil_water_table=make_oil_water("water"), gas_oil_table=make_gas_oil("gas")
+        )
+        depths = np.array([10.0, 20.0, 30.0])
+        water_profile = (np.array([0.0, 100.0]), np.array([1000.0, 1043.0]))
+        water_pressure = np.interp(depths, *water_profile)
+        zeros = np.zeros(3)
+        return get_saturations_from_capillary_pressure(
+            depths=depths,
+            oil_pressure=water_pressure + targets,
+            connate_water_saturation=np.full(3, 0.2),
+            residual_oil_saturation_water=zeros,
+            residual_oil_saturation_gas=zeros,
+            residual_gas_saturation=zeros,
+            capillary_pressure=table,
+            water_profile=water_profile,
+            gas_profile=None,
+            dtype=np.float64,
+            scaling=scaling,  # type: ignore[arg-type]
+        )
+
+    def test_a_curve_scaled_to_twice_the_pressure_gives_the_same_saturations_at_twice_the_target(
+        self,
+    ) -> None:
+        from tests.blackoil.satfunc.capillary_pressure.test_scaled import make_endpoints
+
+        targets = np.array([2.0, 5.0, 8.0])
+        plain = self.invert(targets, None)
+        scaled = self.invert(
+            2.0 * targets, make_endpoints(maximum_oil_water_capillary_pressure=22.0)
+        )
+        np.testing.assert_allclose(scaled.water_saturation, plain.water_saturation, atol=5e-4)
+        np.testing.assert_allclose(
+            scaled.oil_water_capillary_pressure,
+            2.0 * plain.oil_water_capillary_pressure,
+            rtol=1e-3,
+        )

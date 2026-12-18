@@ -339,6 +339,12 @@ class Rock:
     keeps the end-points of a rock built in code working. A deck turns it on with `ENDSCALE`.
     """
 
+    scale_critical_saturations: Boolean = False
+    """
+    Whether the critical saturations are scaled with the end-points, so the curves go through
+    them as well as through the ends (`SCALECRS YES`). Only read when end-point scaling is on.
+    """
+
     compressibility: RockCompressibilityTables | None = None
     """
     Formation compressibility tables - one per `ROCKNUM` region in `unit_system`.
@@ -795,6 +801,7 @@ class Rock:
         interpolation_method: InterpolationMethod = "linear",
         dtype: npt.DTypeLike = None,
         endpoint_scaling: Boolean | None = None,
+        scale_critical_saturations: Boolean = False,
     ) -> Self:
         """
         Builds a `Rock` from a parsed `DeckFile` and an already-loaded `Grid`.
@@ -1027,5 +1034,6 @@ class Rock:
             endpoint_values=endpoint_values,
             imbibition_endpoints=imbibition_endpoints,
             endpoint_scaling=bool(endpoint_scaling),
+            scale_critical_saturations=scale_critical_saturations,
             unit_system=unit_system,
         )

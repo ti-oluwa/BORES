@@ -7,6 +7,7 @@ import numpy as np
 
 from bores.types import (
     Boolean,
+    BooleanArray,
     FloatArray,
     IntArray,
     IntCellArray,
@@ -101,6 +102,23 @@ class CellEndpoints(typing.NamedTuple):
 
     three_point: Boolean
     """Whether the critical saturations are scaled too (`SCALECRS YES`)."""
+
+    def repeat(self, count: int) -> "CellEndpoints":
+        """
+        Returns the end-points with each cell's repeated `count` times in a row, as when every
+        cell is sampled at several depths. An array that holds a single value is passed through.
+
+        :param count: Number of times to repeat each cell.
+        :returns: End-points with `count` times as many values.
+        """
+        return CellEndpoints(
+            *(
+                np.repeat(value, count)
+                if isinstance(value, np.ndarray) and value.size != 1
+                else value
+                for value in self
+            )
+        )  # type: ignore[arg-type]
 
     def select(self, cells: IntArray[OneDimension]) -> "CellEndpoints":
         """
@@ -248,14 +266,17 @@ class EndpointScaling:
     n_cells: Integer
     """Number of cells."""
 
-    def select(self, cells: IntArray[OneDimension] | None) -> CellEndpoints:
+    def select(self, cells: "IntArray[OneDimension] | BooleanArray[OneDimension] | slice | None") -> CellEndpoints:
         """
         Returns the end-points of some cells.
 
-        :param cells: Indices of the cells, or `None` for all of them.
+        :param cells: Indices or a mask of the cells, a slice, or `None` for all of them.
         :returns: The end-points of those cells.
         """
-        return self.drainage if cells is None else self.drainage.select(cells)
+        if cells is None or isinstance(cells, slice):
+            return self.drainage
+        indices = np.flatnonzero(cells) if cells.dtype == np.bool_ else cells
+        return self.drainage.select(indices)
 
     def for_groups(self, *, region_groups: "RegionGroups", satfunc: "SatFunc") -> GroupedEndpoints:
         """
@@ -303,7 +324,6 @@ def build_endpoint_scaling(
     rock: "Rock",
     satfunc: "SatFunc",
     saturation_region: IntCellArray,
-    three_point: Boolean = False,
 ) -> EndpointScaling | None:
     """
     Resolves the end-points of every cell from the rock, filling what it does not give from the
@@ -312,7 +332,6 @@ def build_endpoint_scaling(
     :param rock: The rock, whose end-point arrays and `endpoint_values` are read.
     :param satfunc: The saturation functions, by region.
     :param saturation_region: `SATNUM` of every cell.
-    :param three_point: Whether the critical saturations are scaled too (`SCALECRS`).
     :returns: The end-points, or `None` if scaling is off. Scaling is off when
         `rock.endpoint_scaling` is `False`, and, when it is left to decide (`None`), when no cell
         differs from its table.
@@ -370,7 +389,8 @@ def build_endpoint_scaling(
         )
 
     endpoints = CellEndpoints(
-        **{name: collapse(array) for name, array in resolved.items()}, three_point=three_point
+        **{name: collapse(array) for name, array in resolved.items()},
+        three_point=rock.scale_critical_saturations,
     )
     scaling = EndpointScaling(drainage=endpoints, n_cells=n_cells)
     if rock.endpoint_scaling is None and all(

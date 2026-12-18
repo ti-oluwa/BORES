@@ -19,7 +19,15 @@ import numpy.typing as npt
 from bores.blackoil.pressure import compute_phase_pressures
 from bores.blackoil.pvt.regions import PVT
 from bores.blackoil.pvt.tables import PVTTable
-from bores.blackoil.satfunc.capillary_pressure.tables import CapillaryPressureTable
+from bores.blackoil.satfunc.capillary_pressure.tables import (
+    CapillaryPressureTable,
+    ThreePhaseCapillaryPressureTable,
+)
+from bores.blackoil.satfunc.endpoints import (
+    CellEndpoints,
+    build_endpoint_scaling,
+    make_scaling_scratch,
+)
 from bores.blackoil.satfunc.regions import SatFunc
 from bores.constants import c
 from bores.deck.file import DeckFile
@@ -483,6 +491,17 @@ def invert_capillary_pressure_curves(
     )
 
 
+CAPILLARY_SCALING_FIELDS = (
+    "capillary_connate_water",
+    "maximum_water",
+    "capillary_connate_gas",
+    "maximum_gas",
+    "maximum_oil_water_capillary_pressure",
+    "maximum_gas_oil_capillary_pressure",
+)
+"""The end-points that move or scale a capillary pressure curve."""
+
+
 def index_unique_endpoints(
     *endpoints: NumberArray[OneDimension],
 ) -> tuple[IntArray[OneDimension], tuple[NumberArray[OneDimension], ...]]:
@@ -585,6 +604,7 @@ def get_saturations_from_capillary_pressure(
     gas_profile: tuple[npt.NDArray, npt.NDArray] | None,
     dtype: npt.DTypeLike,
     saturation_samples: Integer | None = None,
+    scaling: CellEndpoints | None = None,
 ) -> CapillarySaturations:
     """
     Recovers `Sw(z)` and `Sg(z)` from the capillary pressure the fluids sit at, which gives a
@@ -613,6 +633,8 @@ def get_saturations_from_capillary_pressure(
     :param saturation_samples: Number of samples on each cell's capillary pressure curve.
         Higher values give a more accurate inversion at a proportionally higher cost.
         Defaults to the `CAPILLARY_INVERSION_SATURATION_SAMPLES` constant.
+    :param scaling: The end-points of these cells, which scale a tabulated curve to each of
+        them as the simulator does. Cells with the same ones share a curve.
     :returns: The saturations, and the capillary pressures the cells sit at.
     """
     if saturation_samples is None:
@@ -631,9 +653,37 @@ def get_saturations_from_capillary_pressure(
     fractions = np.linspace(0.0, 1.0, saturation_samples, dtype=dtype)  # type: ignore[arg-type]
     # Cells with the same endpoint saturations sit on the same curves, so each distinct curve
     # is evaluated once however many cells share it
-    curve_ids, unique_endpoints = index_unique_endpoints(swc, sorw, sorg, sgr)  # type: ignore[arg-type]
+    scales_table = scaling is not None and isinstance(
+        capillary_pressure, ThreePhaseCapillaryPressureTable
+    )
+    # What scales a curve is part of what tells two curves apart. A cell that has no value for
+    # one is keyed by a number no value can be.
+    scaling_keys = (
+        tuple(
+            np.broadcast_to(np.nan_to_num(getattr(scaling, name), nan=-1e300), (n,))
+            for name in CAPILLARY_SCALING_FIELDS
+        )
+        if scaling is not None and scales_table
+        else ()
+    )
+    curve_ids, unique_endpoints = index_unique_endpoints(swc, sorw, sorg, sgr, *scaling_keys)  # type: ignore[arg-type]
+    # One cell of each curve says which end-points scale it
+    representative_cells = np.zeros(unique_endpoints[0].shape[0], dtype=np.float64)
+    representative_cells[curve_ids] = np.arange(n)
+    unique_endpoints = (*unique_endpoints, representative_cells)
     target_pcow: NumberArray[OneDimension] | None = None
     target_pcgo: NumberArray[OneDimension] | None = None
+
+    def scaling_arguments(
+        endpoints: tuple[NumberArray[OneDimension], ...],
+    ) -> dict[str, typing.Any]:
+        if scaling is None or not scales_table:
+            return {}
+        cells = endpoints[-1].astype(np.intp)
+        return dict(
+            endpoints=scaling.select(cells).repeat(saturation_samples),
+            scratch=make_scaling_scratch(size=len(cells) * saturation_samples, dtype=np.float64),
+        )
 
     def endpoint_arguments(
         endpoints: tuple[NumberArray[OneDimension], ...],
@@ -659,6 +709,7 @@ def get_saturations_from_capillary_pressure(
             1.0 - flat_saturation,
             np.zeros_like(flat_saturation),
             **endpoint_arguments(endpoints),
+            **scaling_arguments(endpoints),
         )["oil_water"]
         return typing.cast(
             "tuple[NumberArray[TwoDimensions], NumberArray[TwoDimensions]]",
@@ -677,6 +728,7 @@ def get_saturations_from_capillary_pressure(
             np.clip(1.0 - flat_connate - flat_saturation, 0.0, 1.0),
             flat_saturation,
             **endpoint_arguments(endpoints),
+            **scaling_arguments(endpoints),
         )["gas_oil"]
         return typing.cast(
             "tuple[NumberArray[TwoDimensions], NumberArray[TwoDimensions]]",
@@ -690,7 +742,7 @@ def get_saturations_from_capillary_pressure(
         saturation_grid = connate[:, None] + fractions[None, :] * (1.0 - connate)[:, None]
         flat_water = saturation_grid.ravel()
         flat_zero = np.zeros_like(flat_water)
-        arguments = endpoint_arguments(endpoints)
+        arguments = {**endpoint_arguments(endpoints), **scaling_arguments(endpoints)}
         pcow_grid = capillary_pressure.evaluate(
             flat_water, 1.0 - flat_water, flat_zero, **arguments
         )["oil_water"]
@@ -769,6 +821,14 @@ def get_saturations_from_capillary_pressure(
                 residual_oil_saturation_water=sorw[overlapping],
                 residual_oil_saturation_gas=sorg[overlapping],
                 residual_gas_saturation=sgr[overlapping],
+                **(
+                    dict(
+                        endpoints=scaling.select(overlapping),
+                        scratch=make_scaling_scratch(size=len(overlapping), dtype=np.float64),
+                    )
+                    if scaling is not None and scales_table
+                    else {}
+                ),
             )
             oil_water_capillary_pressure[overlapping] = final["oil_water"]
             gas_oil_capillary_pressure[overlapping] = final["gas_oil"]
@@ -800,6 +860,7 @@ def initialize_center_point_equilibrium(
     depth_step: Number = 1.0,
     dtype: npt.DTypeLike = None,
     saturation_samples: Integer | None = None,
+    scaling: CellEndpoints | None = None,
     active: npt.NDArray[np.bool_] | None = None,
     **kwargs: typing.Any,
 ) -> EquilibriumArrays:
@@ -1171,6 +1232,7 @@ def initialize_center_point_equilibrium(
             gas_profile=gas_profile,
             dtype=dtype,
             saturation_samples=saturation_samples,
+            scaling=scaling,
         )
         water_saturation = capillary_saturations.water_saturation
         gas_saturation = capillary_saturations.gas_saturation
@@ -1582,6 +1644,15 @@ def average_equilibrium_samples(
     return EquilibriumArrays(**averages)
 
 
+def repeat_per_sample(value: typing.Any, n_cells: Integer, count: Integer) -> typing.Any:
+    """Repeats what holds a value for each cell, so that each cell's samples share it."""
+    if isinstance(value, CellEndpoints):
+        return value.repeat(count)
+    if isinstance(value, np.ndarray) and value.shape == (n_cells,):
+        return np.repeat(value, count)
+    return value
+
+
 def initialize_horizontal_subdivision_equilibrium(
     *,
     region: EquilibriumRegion,
@@ -1607,10 +1678,7 @@ def initialize_horizontal_subdivision_equilibrium(
     sub_depth = cell_top[:, None] + fractions[None, :] * (cell_bottom - cell_top)[:, None]
 
     repeated_kwargs = {
-        key: np.repeat(value, n_sub)
-        if isinstance(value, np.ndarray) and value.shape == (n_cells,)
-        else value
-        for key, value in kwargs.items()
+        key: repeat_per_sample(value, n_cells, n_sub) for key, value in kwargs.items()
     }
     sub_arrays = center_point_initializer(
         region=region,
@@ -1671,10 +1739,7 @@ def initialize_tilted_subdivision_equilibrium(
     area_weights = np.clip(area_weights, np.finfo(dtype).tiny, None)
 
     repeated_kwargs = {
-        key: np.repeat(value, n_sub)
-        if isinstance(value, np.ndarray) and value.shape == (n_cells,)
-        else value
-        for key, value in kwargs.items()
+        key: repeat_per_sample(value, n_cells, n_sub) for key, value in kwargs.items()
     }
     sub_arrays = center_point_initializer(
         region=region,
@@ -1806,6 +1871,15 @@ def initialize_equilibrium_arrays(
         saturation_count = int(saturation_region_index.max()) + 1
         region_key = region_key * saturation_count + saturation_region_index
 
+    # What scales each cell's curves, resolved once here as the simulator does
+    endpoint_scaling = (
+        build_endpoint_scaling(
+            rock=reservoir.rock, satfunc=satfunc, saturation_region=saturation_region_index
+        )
+        if satfunc is not None and saturation_region_index is not None
+        else None
+    )
+
     region_keys = np.unique(region_key)
     single_region = len(region_keys) == 1
     # Every cell belongs to exactly one group, so each array is fully written below
@@ -1871,6 +1945,7 @@ def initialize_equilibrium_arrays(
             depth_step=depth_step,
             dtype=dtype,
             saturation_samples=saturation_samples,
+            scaling=endpoint_scaling.select(mask) if endpoint_scaling is not None else None,
             active=active_cells[mask] if active_cells is not None else None,
         )
 
@@ -2122,6 +2197,9 @@ def compute_initial_capillary_pressures(
 
     dtype = np.dtype(dtype) if dtype is not None else get_dtype()
     rock = reservoir.rock
+    endpoint_scaling = build_endpoint_scaling(
+        rock=rock, satfunc=satfunc, saturation_region=saturation_region
+    )
     result: InitialCapillaryPressures | None = None
     for satnum, mask in iterate_regions(saturation_region):
         capillary_pressure = satfunc.region(satnum).capillary_pressure
@@ -2141,6 +2219,20 @@ def compute_initial_capillary_pressures(
             residual_oil_saturation_water=rock.residual_oil_saturation_water[mask],  # type: ignore[arg-type]
             residual_oil_saturation_gas=rock.residual_oil_saturation_gas[mask],  # type: ignore[arg-type]
             residual_gas_saturation=rock.residual_gas_saturation[mask],  # type: ignore[arg-type]
+            **(
+                dict(
+                    endpoints=endpoint_scaling.select(mask),
+                    scratch=make_scaling_scratch(
+                        size=int(np.count_nonzero(mask))
+                        if isinstance(mask, np.ndarray)
+                        else n_cells,
+                        dtype=np.float64,
+                    ),
+                )
+                if endpoint_scaling is not None
+                and isinstance(capillary_pressure, ThreePhaseCapillaryPressureTable)
+                else {}
+            ),
         )
         result.oil_water[mask] = evaluated["oil_water"]
         result.gas_oil[mask] = evaluated["gas_oil"]
