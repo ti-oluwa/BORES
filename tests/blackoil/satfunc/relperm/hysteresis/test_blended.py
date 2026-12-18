@@ -521,3 +521,40 @@ def test_a_land_model_with_no_room_to_trap_traps_everything_it_can_up_to_the_max
     assert model.coefficient == pytest.approx(0.0)
     assert model.get_trapped_saturation(0.3) == pytest.approx(0.3)
     assert model.get_trapped_saturation(0.9) == pytest.approx(0.5)
+
+
+class TestParametricImbibitionKeepsItsOwnEndpoints:
+    """The rock's residual saturations are the drainage curves', and do not replace the imbibition's."""
+
+    def test_the_imbibition_curve_is_the_same_with_or_without_the_rocks_endpoints(self) -> None:
+        import attrs
+
+        drainage = _model("brooks_corey", Wettability.WATER_WET, "stone_II_rule")
+        imbibition = attrs.evolve(
+            drainage,
+            residual_gas_saturation=drainage.residual_gas_saturation + 0.1,
+            residual_oil_saturation_gas=drainage.residual_oil_saturation_gas + 0.05,
+        )
+        table = BlendedKilloughRelPermTable(
+            oil_water_drainage_table=drainage,
+            gas_oil_drainage_table=drainage,
+            oil_water_imbibition_table=imbibition,
+            gas_oil_imbibition_table=imbibition,
+            mixing_rule="stone_II_rule",
+        )
+        sg = np.array([0.15, 0.25, 0.35])
+        sw = np.full_like(sg, 0.3)
+        history = dict(
+            max_gas_saturation=np.full_like(sg, 0.4),
+            gas_imbibition_flag=np.ones_like(sg, dtype=bool),
+            gas_reversal_saturation=np.full_like(sg, 0.4),
+        )
+        rock = dict(
+            irreducible_water_saturation=np.full_like(sg, drainage.irreducible_water_saturation),
+            residual_oil_saturation_water=np.full_like(sg, drainage.residual_oil_saturation_water),
+            residual_oil_saturation_gas=np.full_like(sg, drainage.residual_oil_saturation_gas),
+            residual_gas_saturation=np.full_like(sg, drainage.residual_gas_saturation),
+        )
+        alone = table.evaluate(sw, 1.0 - sw - sg, sg, **history)
+        with_rock = table.evaluate(sw, 1.0 - sw - sg, sg, **history, **rock)
+        assert np.asarray(with_rock["gas"]) == pytest.approx(np.asarray(alone["gas"]), rel=1e-9)

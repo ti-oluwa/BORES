@@ -27,6 +27,7 @@ import numpy as np
 from bores.blackoil.satfunc.relperm.hysteresis.base import (
     BoundingCurves,
     HysteresisRelPermTable,
+    get_imbibition_kwargs,
     query_gas_oil_curves,
     query_oil_water_curves,
 )
@@ -393,15 +394,21 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
             drainage_gas_system, **gas_oil_arguments, **kwargs
         )
 
+        water_kwargs = get_imbibition_kwargs(
+            table=water_table, drainage_table=drainage_water_system, kwargs=kwargs
+        )
+        gas_kwargs = get_imbibition_kwargs(
+            table=gas_table, drainage_table=drainage_gas_system, kwargs=kwargs
+        )
         # The wetting phases have no scanning curve, only a choice of curve.
         if self.wetting_phase_uses_imbibition:
             if water_table is not None and oil_is_non_wetting:
                 krw_d, _, dkrw_d, _ = query_oil_water_curves(
-                    water_table, **curve_arguments, **kwargs
+                    water_table, **curve_arguments, **water_kwargs
                 )
             if gas_table is not None and self.get_gas_oil_wetting_phase() != FluidPhase.GAS:
                 kro_gas_d, _, dkro_gas_d, _ = query_gas_oil_curves(
-                    gas_table, **gas_oil_arguments, **kwargs
+                    gas_table, **gas_oil_arguments, **gas_kwargs
                 )
         krw_i, kro_water_i, dkrw_i, dkro_water_i = krw_d, kro_water_d, dkrw_d, dkro_water_d
         kro_gas_i, krg_i, dkro_gas_i, dkrg_i = kro_gas_d, krg_d, dkro_gas_d, dkrg_d
@@ -428,7 +435,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
                     "water_saturation": translated_water,
                     "oil_saturation": 1.0 - translated_water - sg,
                 },
-                **kwargs,
+                **water_kwargs,
             )
             kro_water_i = kro_water_i * oil_factor
             if with_derivatives:
@@ -459,7 +466,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
                     "gas_saturation": translated_gas,
                     "oil_saturation": 1.0 - sw - translated_gas,
                 },
-                **kwargs,
+                **gas_kwargs,
             )
             krg_i = krg_i * gas_factor
             if with_derivatives:

@@ -309,6 +309,39 @@ def uses_tabular_endpoints(table: RelativePermeabilityTable) -> bool:
     return isinstance(table, (TwoPhaseRelPermTable, ThreePhaseRelPermTable))
 
 
+DRAINAGE_ENDPOINT_KEYWORDS = (
+    "residual_oil_saturation_water",
+    "residual_oil_saturation_gas",
+    "residual_gas_saturation",
+)
+"""Endpoint keywords that the rock's drainage endpoints are passed to a table as."""
+
+
+def get_imbibition_kwargs(
+    *,
+    table: RelativePermeabilityTable | None,
+    drainage_table: RelativePermeabilityTable,
+    kwargs: dict[str, typing.Any],
+) -> dict[str, typing.Any]:
+    """
+    Returns the keywords to query a table with, leaving out the residual saturations of the
+    rock if the table is a parametric imbibition curve.
+
+    The rock's residual saturations are those of the drainage curves. A parametric table takes
+    keywords as overrides of its own endpoints, so handing it those would replace the residual
+    saturations that make its imbibition curve differ from the drainage one. A tabular table
+    ignores them, and the drainage table is the one they are meant for.
+
+    :param table: The table about to be queried.
+    :param drainage_table: The drainage table of the same system.
+    :param kwargs: The keywords the rock's endpoints are passed in.
+    :returns: `kwargs`, or a copy of it without the residual saturations.
+    """
+    if table is None or table is drainage_table or uses_tabular_endpoints(table):
+        return kwargs
+    return {key: value for key, value in kwargs.items() if key not in DRAINAGE_ENDPOINT_KEYWORDS}
+
+
 @attrs.frozen(slots=True)
 class HysteresisRelPermTable(RelativePermeabilityTable):
     """

@@ -13,6 +13,7 @@ import numpy as np
 from bores.blackoil.satfunc.relperm.hysteresis.base import (
     BoundingCurves,
     HysteresisRelPermTable,
+    get_imbibition_kwargs,
     query_gas_oil_curves,
     query_oil_water_curves,
     uses_tabular_endpoints,
@@ -172,7 +173,9 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
                 gas_saturation=sg,
                 water_reversal=typing.cast("NumberArray[OneDimension]", water_reversal),
                 table=water_table,
-                kwargs=kwargs,
+                kwargs=get_imbibition_kwargs(
+                    table=imbibition_table, drainage_table=drainage_water_system, kwargs=kwargs
+                ),
             )
             water_arguments = curve_arguments
             water_scale = None
@@ -235,7 +238,9 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
                 water_saturation=sw,
                 gas_reversal=typing.cast("NumberArray[OneDimension]", gas_reversal),
                 table=gas_table,
-                kwargs=kwargs,
+                kwargs=get_imbibition_kwargs(
+                    table=imbibition_table, drainage_table=drainage_gas_system, kwargs=kwargs
+                ),
             )
             gas_residual = None
             if not uses_tabular_endpoints(gas_table) or self.tabular_land_trapping:
