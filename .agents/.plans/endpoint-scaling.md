@@ -1,7 +1,7 @@
 # Saturation-function endpoint scaling (ENDSCALE)
 
 ## Status
-Phases 1–5 are done (commits `feat(satfunc)`…`feat(initialization)`). Phase 6 (hysteresis) is not: hysteresis/analytical regions are not scaled and a warning says so. Phase 7 (docs) done.
+Phases 1–5 are done (commits `feat(satfunc)`…`feat(initialization)`). Phase 6 (hysteresis) is done for tabulated hysteresis tables (see the Phase 6 decisions below); parametric models and hysteresis tables built on them are still not scaled and warn. Phase 7 (docs) done.
 
 - Today: `Rock.from_deck` reads `SWL/SWCR/SWU/SGL/SGCR/SGU/SOWCR/SOGCR/SWLPC/SGLPC` when `ENDSCALE`
   is on. `workspace.py` passes four of them (`irreducible_water_saturation` = SWCR, sorw, sorg,
@@ -300,3 +300,27 @@ gains `endpoints: CellEndpoints | None`. Explicit override kwargs and `endpoints
   region the groups are views.
 - *Three-point slope at `mid`*: the slope is one-sided there, so the Jacobian has a kink exactly
   as Eclipse's does. Newton tolerates it, and the tests avoid it.
+
+
+## Phase 6 decisions (hysteresis)
+
+- A hysteresis region scales its drainage curves to the drainage end-points (`SWL`...) and its
+  imbibition curves to the imbibition end-points (`ISWL`...`IPCG`, from `Rock.imbibition_endpoints`).
+  An `I*` value a cell does not give is the imbibition (`IMBNUM`) table's own; `ISWLPC`/`ISGLPC`
+  default to the resolved `ISWL`/`ISGL`. A group gets both frames or neither (`GroupedEndpoints.imbibition`).
+- `ENDSCALE` item 2 `IRREVERS` is the directional +/- split (`SWLX-`), meaningful only with `DIRECT`;
+  it has nothing to do with `I*`. `DIRECT` stays refused (`CaseLoadError`), `IRREVERS` without
+  `DIRECT` is ignored with a warning, as Eclipse ignores it.
+- Land (blended Killough): per cell, `S_t_max` = imbibition critical (`ISGCR`/`ISOWCR`), `S_max` =
+  `1 - SWL` (oil) or `1 - SWL - SOGCR` (gas) from the drainage frame; the rescaled span runs gas
+  `ISGCR .. 1 - SWL - ISOGCR`, water `ISWL .. 1 - ISOWCR`, as the unscaled formula with cell values.
+- Killough (Eclipse): critical/maximum saturations and the curve values there are per cell,
+  read off the scaled curves, cached per frame on the table (`remember`).
+- Carlson: the translation is found per cell by inverting the cell's vertical scaling, reading a
+  tabulated rising envelope of the imbibition table, and unmapping its saturation into the cell
+  frame (`unmap_saturation`). Table-own end-points match unscaled to ~1e-5 (envelope sampling), not
+  bit for bit; without end-points the old path runs unchanged.
+- Pc hysteresis: drainage curve read with the drainage frame, imbibition with the imbibition
+  frame. The same table scaled to other end-points counts as a distinct imbibition curve.
+- Known, pre-existing: the blended scheme with tabulated curves raises for gas below its Land
+  trapped saturation (the rescaled axis leaves [0, 1]); unchanged here.
