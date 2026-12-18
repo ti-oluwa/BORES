@@ -2,14 +2,32 @@
 
 import typing
 
+import attrs
 import numpy as np
 
-from bores.types import Boolean, FloatArray, IntArray, Number, OneDimension
+from bores.types import (
+    Boolean,
+    FloatArray,
+    IntArray,
+    IntCellArray,
+    Integer,
+    Number,
+    OneDimension,
+)
+
+if typing.TYPE_CHECKING:
+    from bores.blackoil.satfunc.regions import SatFunc
+    from bores.blackoil.satfunc.relperm.tables import RelativePermeabilityTable
+    from bores.reservoir.regions import RegionGroups
+    from bores.reservoir.rock.model import Rock
 
 __all__ = [
     "CellEndpoints",
+    "EndpointScaling",
+    "GroupedEndpoints",
     "ScalingScratch",
     "TableCurve",
+    "build_endpoint_scaling",
     "make_scaling_scratch",
 ]
 
@@ -150,3 +168,214 @@ def make_scaling_scratch(*, size: int, dtype: np.dtype | type) -> ScalingScratch
         axis_saturation=np.empty(size, dtype=dtype),  # type: ignore[arg-type]
         axis_slope=np.empty(size, dtype=dtype),  # type: ignore[arg-type]
     )
+
+
+IDENTITY_TOLERANCE = 1e-6
+"""How close a cell's end-point is to its table's for the cell to count as using the table's own."""
+
+SATURATION_FIELDS = (
+    "connate_water",
+    "critical_water",
+    "maximum_water",
+    "connate_gas",
+    "critical_gas",
+    "maximum_gas",
+    "critical_oil_water",
+    "critical_oil_gas",
+)
+"""The saturation end-points that a relative permeability table has of its own."""
+
+VALUE_FIELDS = (
+    "maximum_water_relperm",
+    "water_relperm_at_critical_oil",
+    "maximum_oil_relperm",
+    "oil_relperm_at_critical_water",
+    "oil_relperm_at_critical_gas",
+    "maximum_gas_relperm",
+    "gas_relperm_at_critical_oil",
+    "maximum_oil_water_capillary_pressure",
+    "maximum_gas_oil_capillary_pressure",
+)
+"""The end-points that scale the height of a curve. `NaN` where a cell has none."""
+
+
+def get_table_saturations(table: "RelativePermeabilityTable") -> dict[str, Number]:
+    """Returns the saturation end-points of a relative permeability table, by `CellEndpoints` name."""
+    return {
+        "connate_water": table.get_connate_water_saturation(),
+        "critical_water": table.get_critical_water_saturation(),
+        "maximum_water": table.get_maximum_water_saturation(),
+        "connate_gas": table.get_connate_gas_saturation(),
+        "critical_gas": table.get_residual_gas_saturation(),
+        "maximum_gas": table.get_maximum_gas_saturation(),
+        "critical_oil_water": table.get_residual_oil_saturation_water(),
+        "critical_oil_gas": table.get_residual_oil_saturation_gas(),
+    }
+
+
+def collapse(values: FloatArray[OneDimension]) -> FloatArray[OneDimension]:
+    """Returns a one-element array if every value is the same, else the values as they are."""
+    if values.size > 1 and np.all(values == values[0]):
+        return values[:1].copy()
+    return values
+
+
+@attrs.frozen(slots=True)
+class GroupedEndpoints:
+    """The end-points of a simulation's cells, grouped as its saturation function regions are."""
+
+    drainage: tuple[CellEndpoints | None, ...]
+    """
+    The end-points of each group's cells, in the order of the groups. `None` for a group that
+    takes its table's own end-points, which is read as it always has been.
+    """
+
+    scratch: ScalingScratch
+    """Buffers for scaling, large enough for the largest group."""
+
+
+@attrs.frozen(slots=True)
+class EndpointScaling:
+    """
+    The end-points that scale each cell's saturation functions, resolved for the whole grid. A
+    saturation the deck does not give is that of the cell's own table. Built once for a case, and
+    shared by the initialization and the simulator so both see the same curves.
+    """
+
+    drainage: CellEndpoints
+    """End-points of every cell, each array one value per cell or a single shared value."""
+
+    n_cells: Integer
+    """Number of cells."""
+
+    def select(self, cells: IntArray[OneDimension] | None) -> CellEndpoints:
+        """
+        Returns the end-points of some cells.
+
+        :param cells: Indices of the cells, or `None` for all of them.
+        :returns: The end-points of those cells.
+        """
+        return self.drainage if cells is None else self.drainage.select(cells)
+
+    def for_groups(self, *, region_groups: "RegionGroups", satfunc: "SatFunc") -> GroupedEndpoints:
+        """
+        Splits the end-points as the regions are grouped. A group whose cells all have their
+        table's own end-points, and no relative permeability or capillary pressure values, gets
+        `None`.
+
+        :param region_groups: The cells grouped by region.
+        :param satfunc: The saturation functions the groups are evaluated with.
+        :returns: The end-points of each group and the scratch buffers to scale them with.
+        """
+        groups: list[CellEndpoints | None] = []
+        largest = 1
+        for saturation_region, imbibition_region, cells in zip(
+            region_groups.saturation_regions,
+            region_groups.imbibition_regions,
+            region_groups.cell_indices,
+            strict=True,
+        ):
+            largest = max(largest, self.n_cells if cells is None else len(cells))
+            endpoints = self.select(cells)
+            table = satfunc.resolve(saturation_region, imbibition_region).relative_permeability
+            groups.append(None if is_table_own(endpoints, table) else endpoints)
+        return GroupedEndpoints(
+            drainage=tuple(groups),
+            scratch=make_scaling_scratch(size=largest, dtype=np.float64),
+        )
+
+
+def is_table_own(endpoints: CellEndpoints, table: "RelativePermeabilityTable") -> bool:
+    """Returns whether every cell has its table's end-points and no value to scale a curve to."""
+    if any(not np.all(np.isnan(getattr(endpoints, name))) for name in VALUE_FIELDS):
+        return False
+    own = get_table_saturations(table)
+    own["capillary_connate_water"] = own["connate_water"]
+    own["capillary_connate_gas"] = own["connate_gas"]
+    return all(
+        np.all(np.abs(getattr(endpoints, name) - value) <= IDENTITY_TOLERANCE)
+        for name, value in own.items()
+    )
+
+
+def build_endpoint_scaling(
+    *,
+    rock: "Rock",
+    satfunc: "SatFunc",
+    saturation_region: IntCellArray,
+    three_point: Boolean = False,
+) -> EndpointScaling | None:
+    """
+    Resolves the end-points of every cell from the rock, filling what it does not give from the
+    cell's own saturation function table.
+
+    :param rock: The rock, whose end-point arrays and `endpoint_values` are read.
+    :param satfunc: The saturation functions, by region.
+    :param saturation_region: `SATNUM` of every cell.
+    :param three_point: Whether the critical saturations are scaled too (`SCALECRS`).
+    :returns: The end-points, or `None` if scaling is off. Scaling is off when
+        `rock.endpoint_scaling` is `False`, and, when it is left to decide (`None`), when no cell
+        differs from its table.
+    """
+    if rock.endpoint_scaling is False:
+        return None
+    n_cells = len(saturation_region)
+    given: dict[str, FloatArray[OneDimension] | None] = {
+        "connate_water": rock.connate_water_saturation,
+        "critical_water": rock.irreducible_water_saturation,
+        "maximum_water": rock.maximum_water_saturation,
+        "connate_gas": rock.connate_gas_saturation,
+        "critical_gas": rock.residual_gas_saturation,
+        "maximum_gas": rock.maximum_gas_saturation,
+        "critical_oil_water": rock.residual_oil_saturation_water,
+        "critical_oil_gas": rock.residual_oil_saturation_gas,
+        "capillary_connate_water": rock.capillary_connate_water_saturation,
+        "capillary_connate_gas": rock.capillary_connate_gas_saturation,
+    }
+    resolved: dict[str, FloatArray[OneDimension]] = {}
+    tables = {
+        int(region): satfunc.region(region).relative_permeability
+        for region in np.unique(saturation_region)
+    }
+    for name, values in given.items():
+        if values is not None:
+            resolved[name] = np.ascontiguousarray(values, dtype=np.float64)
+            continue
+        # What the deck did not give is the table's own, which for a capillary pressure
+        # curve is where its relative permeability curves start.
+        table_name = {
+            "capillary_connate_water": "connate_water",
+            "capillary_connate_gas": "connate_gas",
+        }.get(name, name)
+        filled = np.empty(n_cells, dtype=np.float64)
+        for region, table in tables.items():
+            filled[saturation_region == region] = get_table_saturations(table)[table_name]
+        resolved[name] = filled
+
+    values = rock.endpoint_values
+    for name, field in (
+        ("maximum_water_relperm", "maximum_water_relative_permeability"),
+        ("water_relperm_at_critical_oil", "water_relative_permeability_at_residual_oil"),
+        ("maximum_oil_relperm", "maximum_oil_relative_permeability"),
+        ("oil_relperm_at_critical_water", "oil_relative_permeability_at_critical_water"),
+        ("oil_relperm_at_critical_gas", "oil_relative_permeability_at_critical_gas"),
+        ("maximum_gas_relperm", "maximum_gas_relative_permeability"),
+        ("gas_relperm_at_critical_oil", "gas_relative_permeability_at_residual_oil"),
+        ("maximum_oil_water_capillary_pressure", "maximum_oil_water_capillary_pressure"),
+        ("maximum_gas_oil_capillary_pressure", "maximum_gas_oil_capillary_pressure"),
+    ):
+        array = getattr(values, field, None) if values is not None else None
+        resolved[name] = (
+            np.full(1, np.nan) if array is None else np.ascontiguousarray(array, dtype=np.float64)
+        )
+
+    endpoints = CellEndpoints(
+        **{name: collapse(array) for name, array in resolved.items()}, three_point=three_point
+    )
+    scaling = EndpointScaling(drainage=endpoints, n_cells=n_cells)
+    if rock.endpoint_scaling is None and all(
+        is_table_own(scaling.select(np.flatnonzero(saturation_region == region)), table)
+        for region, table in tables.items()
+    ):
+        return None
+    return scaling

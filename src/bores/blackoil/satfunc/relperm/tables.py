@@ -18,6 +18,7 @@ from bores.blackoil.satfunc.relperm.mixing_rules import (
     get_mixing_rule_partial_derivatives,
 )
 from bores.blackoil.satfunc.relperm.scaled import (
+    gas_oil_table_points,
     query_scaled_gas_oil_system,
     query_scaled_oil_water_system,
 )
@@ -2178,7 +2179,21 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
         return self.oil_water_table.get_residual_oil_saturation_water()
 
     def get_residual_gas_saturation(self) -> Number:
-        return self.gas_oil_table.get_residual_gas_saturation()
+        """
+        Returns the critical gas saturation of the gas-oil table. A table indexed by oil
+        saturation shows it in its own frame, `1 - swc - So`, so it takes the connate water
+        saturation of the oil-water table.
+        """
+        gas_oil_table = self.gas_oil_table
+        if (
+            isinstance(gas_oil_table, TwoPhaseRelPermTable)
+            and FluidPhase.GAS in {gas_oil_table.wetting_phase, gas_oil_table.non_wetting_phase}
+            and gas_oil_table.get_reference_axis_phase() != FluidPhase.GAS
+        ):
+            return gas_oil_table_points(
+                gas_oil_table, self.oil_water_table.get_connate_water_saturation()
+            )[0]
+        return gas_oil_table.get_residual_gas_saturation()
 
     def get_residual_oil_saturation_gas(self) -> Number:
         """
