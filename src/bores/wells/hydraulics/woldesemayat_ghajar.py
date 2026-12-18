@@ -25,6 +25,7 @@ from bores.utils import scale
 from bores.wells.hydraulics.base import (
     UNIT_SYSTEM_TAGS,
     UNIT_SYSTEMS_BY_TAG,
+    BranchTree,
     ConnectionFluids,
     PressureDrop,
     SurfaceSample,
@@ -36,7 +37,8 @@ from bores.wells.hydraulics.base import (
     compute_superficial_velocity,
     get_hydrostatic_divisor,
     get_unit_system_constant,
-    plan_connection_walk,
+    make_single_bore_tree,
+    plan_tree_walk,
     pool_liquid_phase,
     require_static_column_density,
     require_two_phase_surface_properties,
@@ -581,6 +583,7 @@ def walk_perforation_pressures(
     connection_fluids: ConnectionFluids,
     is_injector: Boolean,
     hydrostatic_divisor: Number,
+    branches: BranchTree,
     pressures: NumberArray[OneDimension],
 ) -> None:
     """
@@ -609,10 +612,11 @@ def walk_perforation_pressures(
     :param is_injector: Whether this well is an injector.
     :param hydrostatic_divisor: The model's unit system's gravitational factor times its
         hydrostatic area factor, which turns the weight of a static column into a pressure.
+    :param branches: How the branches of the wellbore join, with no laterals for a single bore.
     :param pressures: Output array, one entry per connection.
     :raises ValueError: If a connection with no flow beneath it has saturations that sum to zero.
     """
-    walk = plan_connection_walk(
+    walk = plan_tree_walk(
         reference_depth=reference_depth,
         reference_measured_depth=reference_measured_depth,
         representative_depths=representative_depths,
@@ -620,12 +624,17 @@ def walk_perforation_pressures(
         connection_oil_rates=connection_oil_rates,
         connection_water_rates=connection_water_rates,
         connection_gas_rates=connection_gas_rates,
+        branches=branches,
+    )
+    count = pressures.shape[0]
+    nodes = (
+        pressures if walk.node_count == count else np.empty(walk.node_count, dtype=pressures.dtype)
     )
     friction_sign = -1.0 if is_injector else 1.0
     for step in range(walk.connection_indices.shape[0]):
         idx = walk.connection_indices[step]
         previous = walk.previous_indices[step]
-        previous_pressure = reference_pressure if previous < 0 else pressures[previous]
+        previous_pressure = reference_pressure if previous < 0 else nodes[previous]
         geometric_sign = walk.geometric_signs[step]
         remaining_rates = PhaseValues(
             oil=walk.carried_oil_rates[step],
@@ -655,7 +664,7 @@ def walk_perforation_pressures(
             hydrostatic = (
                 mixture_density * model.gravitational_acceleration * walk.vertical_distances[step]
             ) / hydrostatic_divisor
-            pressures[idx] = previous_pressure + geometric_sign * hydrostatic
+            nodes[walk.end_nodes[step]] = previous_pressure + geometric_sign * hydrostatic
         else:
             (
                 liquid_rate,
@@ -691,13 +700,15 @@ def walk_perforation_pressures(
                 pressure=connection_fluids.pressures[idx],  # type: ignore[arg-type]
                 apply_acceleration=not is_injector,
             )
-            pressures[idx] = previous_pressure + combine_segment_drop(
+            nodes[walk.end_nodes[step]] = previous_pressure + combine_segment_drop(
                 drop=drop,
                 geometric_sign=geometric_sign,
                 friction_direction=friction_sign
                 * walk.flow_directions[step]
                 * walk.walk_signs[step],
             )
+    if walk.node_count != count:
+        pressures[:] = nodes[:count]
 
 
 def compute_perforation_pressures(
@@ -713,6 +724,7 @@ def compute_perforation_pressures(
     inclinations_from_vertical: NumberArray[OneDimension],
     connection_fluids: ConnectionFluids,
     is_injector: bool,
+    branches: BranchTree | None = None,
     out: NumberArray[OneDimension] | None = None,
     dtype: npt.DTypeLike = None,
 ) -> NumberArray[OneDimension]:
@@ -733,6 +745,8 @@ def compute_perforation_pressures(
     :param inclinations_from_vertical: One inclination per connection, in radians.
     :param connection_fluids: Reservoir conditions at each connection.
     :param is_injector: Whether this well is an injector.
+    :param branches: How the branches of the wellbore join. A single bore, with no laterals, if
+        not given.
     :param out: Optional preallocated output array, one entry per connection.
     :param dtype: Optional output array data type. Ignored if `out` is given. The data type of
         `representative_depths` if not given.
@@ -778,6 +792,7 @@ def compute_perforation_pressures(
         connection_gas_rates=connection_gas_rates,
         representative_depths=representative_depths,
         representative_measured_depths=representative_measured_depths,
+        branches=make_single_bore_tree(dtype=pressures.dtype) if branches is None else branches,
         inclinations_from_vertical=inclinations_from_vertical,
         connection_fluids=connection_fluids,
         is_injector=is_injector,
@@ -1018,6 +1033,7 @@ def walk_perforation_pressures_from_table(
     connection_fluids: ConnectionFluids,
     tubing_fluid_table: TubingFluidTable,
     is_injector: Boolean,
+    branches: BranchTree,
     pressures: NumberArray[OneDimension],
 ) -> None:
     """
@@ -1043,6 +1059,7 @@ def walk_perforation_pressures_from_table(
     :param connection_fluids: Reservoir conditions at each connection.
     :param tubing_fluid_table: The well's fluid properties against pressure.
     :param is_injector: Whether this well is an injector.
+    :param branches: How the branches of the wellbore join, with no laterals for a single bore.
     :param pressures: Output array, one entry per connection.
     :raises ValueError: If a connection with no flow beneath it has saturations that sum to zero.
     """
@@ -1058,7 +1075,7 @@ def walk_perforation_pressures_from_table(
         stb_to_volume_factor=tubing_fluid_table.stb_to_volume_factor,
         is_injector=is_injector,
     )
-    walk = plan_connection_walk(
+    walk = plan_tree_walk(
         reference_depth=reference_depth,
         reference_measured_depth=reference_measured_depth,
         representative_depths=representative_depths,
@@ -1066,12 +1083,17 @@ def walk_perforation_pressures_from_table(
         connection_oil_rates=surface_oil_rates,
         connection_water_rates=surface_water_rates,
         connection_gas_rates=surface_gas_rates,
+        branches=branches,
+    )
+    count = pressures.shape[0]
+    nodes = (
+        pressures if walk.node_count == count else np.empty(walk.node_count, dtype=pressures.dtype)
     )
     target_length = np.sum(walk.segment_lengths) / tubing_fluid_table.segment_count
     for step in range(walk.connection_indices.shape[0]):
         idx = walk.connection_indices[step]
         previous = walk.previous_indices[step]
-        previous_pressure = reference_pressure if previous < 0 else pressures[previous]
+        previous_pressure = reference_pressure if previous < 0 else nodes[previous]
         geometric_sign = walk.geometric_signs[step]
         remaining_rates = PhaseValues(
             oil=walk.carried_oil_rates[step],
@@ -1091,7 +1113,7 @@ def walk_perforation_pressures_from_table(
                     gas=connection_fluids.gas_densities[idx],  # type: ignore[arg-type]
                 ),
             )
-            pressures[idx] = (
+            nodes[walk.end_nodes[step]] = (
                 previous_pressure
                 + geometric_sign
                 * mixture_density
@@ -1105,7 +1127,7 @@ def walk_perforation_pressures_from_table(
                 sub_segment_count = max(
                     1, int(np.ceil(walk.segment_lengths[step] / target_length))
                 )
-            pressures[idx] = march_segment_from_table(
+            nodes[walk.end_nodes[step]] = march_segment_from_table(
                 model=model,
                 pressure=previous_pressure,  # type: ignore[arg-type]
                 length=walk.segment_lengths[step],
@@ -1118,3 +1140,5 @@ def walk_perforation_pressures_from_table(
                 is_injector=is_injector,
                 sub_segment_count=sub_segment_count,
             )
+    if walk.node_count != count:
+        pressures[:] = nodes[:count]

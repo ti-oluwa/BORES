@@ -188,6 +188,7 @@ def evaluate_hydraulic_walk(
         connection_gas_rates=gas_rates,
         representative_depths=workspace.representative_depths,
         representative_measured_depths=workspace.representative_measured_depths,
+        branches=workspace.branches,
         inclinations_from_vertical=workspace.inclinations_from_vertical,
         connection_fluids=workspace.connection_fluids,
         is_injector=setup.is_injector,
@@ -229,6 +230,7 @@ def evaluate_table_walk(
         connection_gas_rates=gas_rates,
         representative_depths=workspace.representative_depths,
         representative_measured_depths=workspace.representative_measured_depths,
+        branches=workspace.branches,
         inclinations_from_vertical=workspace.inclinations_from_vertical,
         connection_fluids=workspace.connection_fluids,
         tubing_fluid_table=setup.tubing_fluid_table,
@@ -262,12 +264,15 @@ def evaluate_hydrostatic_walk(
     """
     walk(
         reference_depth=setup.reference_depth,
+        reference_measured_depth=workspace.reference_measured_depth,
         reference_pressure=reference_pressure,
         representative_depths=workspace.representative_depths,
+        representative_measured_depths=workspace.representative_measured_depths,
         connection_fluids=workspace.connection_fluids,
         connection_oil_rates=oil_rates,
         connection_water_rates=water_rates,
         connection_gas_rates=gas_rates,
+        branches=workspace.branches,
         pressure_per_density_and_depth=setup.unit_scale,
         pressures=pressures,
     )
@@ -1973,6 +1978,7 @@ def compute_well_derivatives(
         not exhaustive
         and fixed_point.kind not in ("uniform", "hydrostatic")
         and fixed_point.tubing_fluid_table is None
+        and perforation_workspace.branches.branch_numbers.shape[0] == 0
     )
     if fixed_point.kind == "uniform":
         scratch.dpc_dq[: count * 3 * count] = 0.0

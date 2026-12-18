@@ -66,7 +66,7 @@ class TestLateralCompilation:
     """A lateral's connections and junction are compiled with the branch they belong to."""
 
     @staticmethod
-    def compile_well() -> CompiledWellSystem:
+    def compile_well(*, junction: float = 255.0) -> CompiledWellSystem:
         from bores.grids.factories.cartesian import make_cartesian_grid
         from bores.types import Orientation
         from bores.wells.compile import compile_well_system
@@ -99,8 +99,8 @@ class TestLateralCompilation:
         lateral = WellLateral(
             branch=2,
             parent_branch=1,
-            junction_measured_depth=255.0,
-            trajectory=path((255.0, 295.0, 50.0, 10.0), (455.0, 295.0, 250.0, 10.0)),
+            junction_measured_depth=junction,
+            trajectory=path((junction, 295.0, 50.0, 10.0), (455.0, 295.0, 250.0, 10.0)),
         )
         well = attrs.evolve(
             well,
@@ -116,6 +116,13 @@ class TestLateralCompilation:
             grid,
             permeabilities={orientation: np.full(25, 100.0) for orientation in Orientation},
         )
+
+    def test_a_lateral_that_leaves_above_the_reference_depth_is_refused(self) -> None:
+        from bores.errors import NotSupportedError
+
+        # The reference depth is at measured depth 10, and this lateral leaves the main bore at 5.
+        with pytest.raises(NotSupportedError, match="above the well's reference depth"):
+            self.compile_well(junction=5.0)
 
     def test_each_connection_keeps_the_branch_of_its_perforation(self) -> None:
         compiled = self.compile_well()
@@ -139,3 +146,48 @@ class TestLateralCompilation:
         assert compiled.branch_parents.tolist() == [1]
         assert compiled.junction_measured_depths.tolist() == [255.0]
         assert compiled.junction_depths.tolist() == [10.0]
+
+
+class TestLateralWorkspace:
+    """A well's workspace carries the tree of its branches, for the flowing connections."""
+
+    def test_the_workspace_has_the_laterals_and_each_connections_branch(self) -> None:
+        from bores.wells.hydraulics.base import compile_connection_fluids
+        from bores.wells.resolution.engine import build_well_perforation_workspace
+        from tests.wells.hydraulics.test_hydrostatic import hydrostatic_samples
+
+        compiled = TestLateralCompilation.compile_well()
+        rows = compiled.get_flowing_connection_rows(well_row=0)
+        workspace = build_well_perforation_workspace(
+            compiled_system=compiled,
+            well_row=0,
+            active_open=rows,
+            connection_fluids=compile_connection_fluids(
+                connection_samples=[hydrostatic_samples()[1]] * len(rows), dtype=np.float64
+            ),
+        )
+        assert workspace.branches.branch_numbers.tolist() == [2]
+        assert workspace.branches.branch_parents.tolist() == [1]
+        assert workspace.branches.junction_measured_depths.tolist() == [255.0]
+        assert (
+            workspace.branches.branch_indices.tolist()
+            == compiled.perforations.branch_indices[rows].tolist()
+        )
+        assert set(workspace.branches.branch_indices.tolist()) == {1, 2}
+
+    def test_a_well_with_no_laterals_has_an_empty_tree(self) -> None:
+        from bores.wells.hydraulics.base import compile_connection_fluids
+        from bores.wells.workspace import build_perforation_workspace
+        from tests.wells.hydraulics.test_hydrostatic import hydrostatic_samples
+
+        workspace = build_perforation_workspace(
+            well_indices=np.ones(2),
+            representative_depths=np.array([100.0, 200.0]),
+            representative_measured_depths=np.array([100.0, 200.0]),
+            inclinations_from_vertical=np.zeros(2),
+            connection_fluids=compile_connection_fluids(
+                connection_samples=hydrostatic_samples()[:2], dtype=np.float64
+            ),
+            reference_measured_depth=100.0,
+        )
+        assert workspace.branches.branch_numbers.shape == (0,)

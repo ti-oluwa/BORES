@@ -13,6 +13,7 @@ from bores.errors import ValidationError
 from bores.precision import get_dtype
 from bores.types import (
     Boolean,
+    IntArray,
     Integer,
     Number,
     NumberArray,
@@ -32,6 +33,7 @@ if typing.TYPE_CHECKING:
 __all__ = [
     "UNIT_SYSTEMS_BY_TAG",
     "UNIT_SYSTEM_TAGS",
+    "BranchTree",
     "ConnectionDerivatives",
     "ConnectionFluids",
     "ConnectionWalk",
@@ -58,7 +60,9 @@ __all__ = [
     "get_gravitational_acceleration",
     "get_hydrostatic_divisor",
     "get_unit_system_constant",
+    "make_single_bore_tree",
     "plan_connection_walk",
+    "plan_tree_walk",
     "pool_liquid_phase",
     "require_static_column_density",
     "require_two_phase_surface_properties",
@@ -684,6 +688,47 @@ def validate_tubing_fluid_options(
         )
 
 
+class BranchTree(typing.NamedTuple):
+    """
+    How the branches of one well join, for a walk of its wellbore.
+
+    A well with only a main bore has no laterals, and its walk is a single chain. The arrays of
+    the laterals are then empty and `branch_indices` is never read.
+    """
+
+    branch_indices: IntArray[OneDimension]
+    """The branch each connection is on, `1` for the main bore."""
+
+    branch_numbers: IntArray[OneDimension]
+    """The deck branch number of each lateral, `2` or more."""
+
+    branch_parents: IntArray[OneDimension]
+    """The branch each lateral leaves."""
+
+    junction_measured_depths: NumberArray[OneDimension]
+    """Measured depth on its parent branch at which each lateral leaves it."""
+
+    junction_depths: NumberArray[OneDimension]
+    """True vertical depth at which each lateral leaves its parent branch."""
+
+
+def make_single_bore_tree(*, dtype: npt.DTypeLike = None) -> BranchTree:
+    """
+    Returns the branch tree of a well with only a main bore.
+
+    :param dtype: Floating-point dtype of the depth arrays.
+    :returns: A tree with no laterals.
+    """
+    resolved_dtype = get_dtype() if dtype is None else dtype
+    return BranchTree(
+        branch_indices=np.empty(0, dtype=np.int64),
+        branch_numbers=np.empty(0, dtype=np.int64),
+        branch_parents=np.empty(0, dtype=np.int64),
+        junction_measured_depths=np.empty(0, dtype=resolved_dtype),
+        junction_depths=np.empty(0, dtype=resolved_dtype),
+    )
+
+
 class ConnectionWalk(typing.NamedTuple):
     """
     The segments of the walk outward from a well's reference depth to every connection, one entry
@@ -691,10 +736,23 @@ class ConnectionWalk(typing.NamedTuple):
     """
 
     connection_indices: NumberArray[OneDimension]
-    """Index of the connection each segment ends at."""
+    """
+    Index of the connection whose fluids and inclination each segment uses. It is the connection
+    the segment ends at, or for the half of a segment that a junction splits, the connection at the
+    far end of the whole segment.
+    """
 
     previous_indices: NumberArray[OneDimension]
-    """Index of the connection each segment starts at, or `-1` if it starts at the reference depth."""
+    """
+    Node each segment starts at, or `-1` if it starts at the reference depth. The nodes are the
+    connections, numbered as they are, and then the junctions of a well with laterals.
+    """
+
+    end_nodes: NumberArray[OneDimension]
+    """
+    Node each segment ends at, whose pressure it finds. For a well with no laterals this is
+    `connection_indices`.
+    """
 
     vertical_distances: NumberArray[OneDimension]
     """Vertical extent of each segment."""
@@ -738,6 +796,9 @@ class ConnectionWalk(typing.NamedTuple):
     along the flow, so this sets which way it changes the pressure the walk finds, where the
     depth sign `geometric_signs` sets it for the weight of the column.
     """
+
+    node_count: Integer
+    """Number of nodes: the connections, and then one junction for each lateral."""
 
     branch_split: Integer
     """
@@ -985,6 +1046,7 @@ def plan_connection_walk(
     return ConnectionWalk(
         connection_indices=connection_indices,
         previous_indices=previous_indices,
+        end_nodes=connection_indices,
         vertical_distances=vertical_distances,  # type: ignore[arg-type]
         segment_lengths=segment_lengths,  # type: ignore[arg-type]
         geometric_signs=geometric_signs,  # type: ignore[arg-type]
@@ -993,7 +1055,266 @@ def plan_connection_walk(
         carried_gas_rates=carried_gas_rates,  # type: ignore[arg-type]
         flow_directions=flow_directions,  # type: ignore[arg-type]
         walk_signs=walk_signs,  # type: ignore[arg-type]
+        node_count=count,
         branch_split=below_count,
+    )
+
+
+@numba.njit(cache=True)
+def plan_tree_walk(
+    reference_depth: Number,
+    reference_measured_depth: Number,
+    representative_depths: NumberArray[OneDimension],
+    representative_measured_depths: NumberArray[OneDimension],
+    connection_oil_rates: NumberArray[OneDimension],
+    connection_water_rates: NumberArray[OneDimension],
+    connection_gas_rates: NumberArray[OneDimension],
+    branches: BranchTree,
+) -> ConnectionWalk:
+    """
+    Plans the walk outward from a well's reference point through every branch of its wellbore.
+
+    A well with no laterals gets exactly the plan of `plan_connection_walk`. With laterals, each
+    junction becomes a node of its own, numbered after the connections, which splits the segment
+    of the branch it lies on into two. Every node is placed in order of measured depth, a
+    junction before a connection at the same depth, which also puts a branch's parent segment
+    before it, so one pass in that order visits every segment after the one it starts from.
+
+    The tree below the reference is walked first, from the reference outward against the flow.
+    A segment carries the rate of every connection beyond its far end, whichever branch it is on,
+    which is the sum of the subtree there. The main-bore connections between the reference and
+    the surface follow, as in `plan_connection_walk`, each carrying everything below the
+    reference and the connections nearer it. Both halves of a segment a junction splits use the
+    fluids of the connection at its far end.
+
+    The junctions of the laterals must lie at or beyond the reference measured depth along the
+    main bore, so that every lateral's flow passes the reference. Compiling a well checks this.
+
+    :param reference_depth: True vertical depth the bottom-hole pressure refers to.
+    :param reference_measured_depth: Measured depth along the main bore of `reference_depth`.
+    :param representative_depths: One true vertical depth per connection.
+    :param representative_measured_depths: One measured depth along its own branch per
+        connection.
+    :param connection_oil_rates: Oil rate of each connection, at reservoir conditions.
+    :param connection_water_rates: Water rate of each connection, at reservoir conditions.
+    :param connection_gas_rates: Gas rate of each connection, at reservoir conditions.
+    :param branches: How the branches join.
+    :returns: The planned walk.
+    """
+    laterals = branches.branch_numbers.shape[0]
+    if laterals == 0:
+        return plan_connection_walk(
+            reference_depth=reference_depth,
+            reference_measured_depth=reference_measured_depth,
+            representative_depths=representative_depths,
+            representative_measured_depths=representative_measured_depths,
+            connection_oil_rates=connection_oil_rates,
+            connection_water_rates=connection_water_rates,
+            connection_gas_rates=connection_gas_rates,
+        )
+
+    depth_type = representative_depths.dtype.type
+    rate_type = connection_oil_rates.dtype.type
+    reference_depth = depth_type(reference_depth)
+    reference_measured_depth = depth_type(reference_measured_depth)
+    count = representative_depths.shape[0]
+    nodes = count + laterals
+
+    # Each node is a connection or a junction, with the slot of the branch it lies on: 0 for the
+    # main bore, and `1 + j` for lateral `j`.
+    node_slots = np.zeros(nodes, dtype=np.int64)
+    node_measured_depths = np.empty(nodes, dtype=representative_depths.dtype)
+    node_depths = np.empty(nodes, dtype=representative_depths.dtype)
+    oil_sums = np.zeros(nodes, dtype=connection_oil_rates.dtype)
+    water_sums = np.zeros(nodes, dtype=connection_water_rates.dtype)
+    gas_sums = np.zeros(nodes, dtype=connection_gas_rates.dtype)
+    for i in range(count):
+        branch = branches.branch_indices[i]
+        for j in range(laterals):
+            if branches.branch_numbers[j] == branch:
+                node_slots[i] = j + 1
+                break
+        node_measured_depths[i] = representative_measured_depths[i]
+        node_depths[i] = representative_depths[i]
+        oil_sums[i] = connection_oil_rates[i]
+        water_sums[i] = connection_water_rates[i]
+        gas_sums[i] = connection_gas_rates[i]
+    for j in range(laterals):
+        node = count + j
+        for k in range(laterals):
+            if branches.branch_numbers[k] == branches.branch_parents[j]:
+                node_slots[node] = k + 1
+                break
+        node_measured_depths[node] = branches.junction_measured_depths[j]
+        node_depths[node] = branches.junction_depths[j]
+
+    # Junctions are listed first, so that on a tie in measured depth a junction comes before a
+    # connection and the stable sort keeps the rest in their own order.
+    listed = np.empty(nodes, dtype=np.int64)
+    for j in range(laterals):
+        listed[j] = count + j
+    for i in range(count):
+        listed[laterals + i] = i
+    order = listed[np.argsort(node_measured_depths[listed], kind="mergesort")]
+
+    # Link every node below the reference to the one before it on its branch, or to its junction,
+    # or to the reference. A node's own parent always comes before it in `order`.
+    parents = np.full(nodes, -2, dtype=np.int64)
+    last_nodes = np.full(laterals + 1, -2, dtype=np.int64)
+    last_connections = np.full(laterals + 1, -2, dtype=np.int64)
+    fallback_fluids = np.full(nodes, -2, dtype=np.int64)
+    tree_nodes = np.empty(nodes, dtype=np.int64)
+    tree_count = 0
+    above_count = 0
+    for k in range(nodes):
+        node = order[k]
+        slot = node_slots[node]
+        if slot == 0 and node_measured_depths[node] < reference_measured_depth:
+            above_count += 1
+            continue
+        if last_nodes[slot] != -2:
+            parents[node] = last_nodes[slot]
+        elif slot == 0:
+            parents[node] = -1
+        else:
+            parents[node] = count + slot - 1
+        last_nodes[slot] = node
+        if node < count:
+            last_connections[slot] = node
+        else:
+            fallback_fluids[node] = last_connections[slot]
+        tree_nodes[tree_count] = node
+        tree_count += 1
+
+    # The fluids of a junction are those of the next connection on its branch, or the last one if
+    # there is none beyond it.
+    junction_fluids = np.zeros(nodes, dtype=np.int64)
+    next_connections = np.full(laterals + 1, -2, dtype=np.int64)
+    for k in range(nodes - 1, -1, -1):
+        node = order[k]
+        slot = node_slots[node]
+        if node < count:
+            next_connections[slot] = node
+        elif next_connections[slot] != -2:
+            junction_fluids[node] = next_connections[slot]
+        elif fallback_fluids[node] != -2:
+            junction_fluids[node] = fallback_fluids[node]
+
+    # What each segment carries is the sum over the subtree beyond its far end. Children come
+    # after their parent in `tree_nodes`, so going backwards adds each one into its parent.
+    total_oil = rate_type(0.0)
+    total_water = rate_type(0.0)
+    total_gas = rate_type(0.0)
+    for step in range(tree_count - 1, -1, -1):
+        node = tree_nodes[step]
+        parent = parents[node]
+        if parent >= 0:
+            oil_sums[parent] += oil_sums[node]
+            water_sums[parent] += water_sums[node]
+            gas_sums[parent] += gas_sums[node]
+        else:
+            total_oil += oil_sums[node]
+            total_water += water_sums[node]
+            total_gas += gas_sums[node]
+
+    steps = tree_count + above_count
+    connection_indices = np.empty(steps, dtype=np.int64)
+    previous_indices = np.empty(steps, dtype=np.int64)
+    end_nodes = np.empty(steps, dtype=np.int64)
+    vertical_distances = np.empty(steps, dtype=representative_depths.dtype)
+    segment_lengths = np.empty(steps, dtype=representative_depths.dtype)
+    geometric_signs = np.empty(steps, dtype=representative_depths.dtype)
+    carried_oil_rates = np.empty(steps, dtype=connection_oil_rates.dtype)
+    carried_water_rates = np.empty(steps, dtype=connection_water_rates.dtype)
+    carried_gas_rates = np.empty(steps, dtype=connection_gas_rates.dtype)
+    flow_directions = np.empty(steps, dtype=representative_depths.dtype)
+    walk_signs = np.empty(steps, dtype=representative_depths.dtype)
+
+    for step in range(tree_count):
+        node = tree_nodes[step]
+        parent = parents[node]
+        if parent == -1:
+            start_depth = reference_depth
+            start_measured_depth = reference_measured_depth
+        else:
+            start_depth = node_depths[parent]
+            start_measured_depth = node_measured_depths[parent]
+        vertical_distance = abs(node_depths[node] - start_depth)
+        connection_indices[step] = node if node < count else junction_fluids[node]
+        previous_indices[step] = parent
+        end_nodes[step] = node
+        vertical_distances[step] = vertical_distance
+        segment_lengths[step] = max(
+            abs(node_measured_depths[node] - start_measured_depth), vertical_distance
+        )
+        geometric_signs[step] = 1.0 if node_depths[node] >= start_depth else -1.0
+        walk_signs[step] = 1.0
+        (
+            carried_oil_rates[step],
+            carried_water_rates[step],
+            carried_gas_rates[step],
+            flow_directions[step],
+        ) = get_flow_magnitudes(
+            oil_rate=oil_sums[node],  # type: ignore[arg-type]
+            water_rate=water_sums[node],  # type: ignore[arg-type]
+            gas_rate=gas_sums[node],  # type: ignore[arg-type]
+        )
+
+    step = tree_count
+    previous_node = -1
+    start_depth = reference_depth
+    start_measured_depth = reference_measured_depth
+    oil_carried = total_oil
+    water_carried = total_water
+    gas_carried = total_gas
+    for k in range(nodes - 1, -1, -1):
+        node = order[k]
+        if node >= count or node_slots[node] != 0:
+            continue
+        if node_measured_depths[node] >= reference_measured_depth:
+            continue
+        vertical_distance = abs(node_depths[node] - start_depth)
+        connection_indices[step] = node
+        previous_indices[step] = previous_node
+        end_nodes[step] = node
+        vertical_distances[step] = vertical_distance
+        segment_lengths[step] = max(
+            abs(node_measured_depths[node] - start_measured_depth), vertical_distance
+        )
+        geometric_signs[step] = 1.0 if node_depths[node] >= start_depth else -1.0
+        walk_signs[step] = -1.0
+        (
+            carried_oil_rates[step],
+            carried_water_rates[step],
+            carried_gas_rates[step],
+            flow_directions[step],
+        ) = get_flow_magnitudes(
+            oil_rate=oil_carried,  # type: ignore[arg-type]
+            water_rate=water_carried,  # type: ignore[arg-type]
+            gas_rate=gas_carried,  # type: ignore[arg-type]
+        )
+        oil_carried += connection_oil_rates[node]
+        water_carried += connection_water_rates[node]
+        gas_carried += connection_gas_rates[node]
+        previous_node = node
+        start_depth = node_depths[node]
+        start_measured_depth = node_measured_depths[node]
+        step += 1
+
+    return ConnectionWalk(
+        connection_indices=connection_indices,
+        previous_indices=previous_indices,
+        end_nodes=end_nodes,
+        vertical_distances=vertical_distances,  # type: ignore[arg-type]
+        segment_lengths=segment_lengths,  # type: ignore[arg-type]
+        geometric_signs=geometric_signs,  # type: ignore[arg-type]
+        carried_oil_rates=carried_oil_rates,  # type: ignore[arg-type]
+        carried_water_rates=carried_water_rates,  # type: ignore[arg-type]
+        carried_gas_rates=carried_gas_rates,  # type: ignore[arg-type]
+        flow_directions=flow_directions,  # type: ignore[arg-type]
+        walk_signs=walk_signs,  # type: ignore[arg-type]
+        node_count=nodes,
+        branch_split=tree_count,
     )
 
 

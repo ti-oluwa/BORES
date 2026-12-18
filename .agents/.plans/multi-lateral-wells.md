@@ -13,7 +13,17 @@
 - Decisions made: branch-level model only (no per-segment nodes); junctions shallower than the
   reference MD keep raising `NotSupportedError`; deck laterals need no x/y, since `COMPDAT` owns
   their cells.
-- Next: phase 4, with the node numbering below.
+- Phase 4 as built: `BranchTree` (per-connection `branch_indices` plus the lateral arrays) travels in
+  `PerforationWorkspace.branches`; `plan_tree_walk` (numba) plans the walk, delegating to
+  `plan_connection_walk` when there are no laterals, so a single bore is unchanged. Nodes are the
+  connections and then one junction per lateral; `ConnectionWalk` gained `end_nodes` and
+  `node_count`, and every correlation's two walk kernels read fluids at `connection_indices`, the
+  previous pressure at `previous_indices` and write at `end_nodes`. The hydrostatic walk moved
+  onto the same plan (it used to sort by true vertical depth and treat everything deeper as flow
+  beneath). `compile_well_system` refuses a lateral whose main-bore junction is above the
+  reference (`NotSupportedError`). Trees use the dense derivatives (the by-segment fast path is
+  skipped when a well has laterals).
+- Next: phase 5 (by-segment derivatives for trees), then phase 6 (deck laterals).
 
 ## Phase 4 design, simplified
 - Number junctions as extra nodes after the connections: nodes `0..n-1` are connections and

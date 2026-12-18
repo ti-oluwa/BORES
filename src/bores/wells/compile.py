@@ -7,7 +7,7 @@ import typing
 import numpy as np
 import numpy.typing as npt
 
-from bores.errors import ValidationError
+from bores.errors import NotSupportedError, ValidationError
 from bores.grids.base import Grid
 from bores.precision import get_dtype
 from bores.types import (
@@ -28,6 +28,7 @@ from bores.types import (
 from bores.utils import none_if_nan
 from bores.wells.base import (
     CompletionStatus,
+    Well,
     Wells,
     WellStatus,
     WellType,
@@ -2374,6 +2375,32 @@ def compile_group_controls(
     )
 
 
+def check_laterals_leave_below_reference(*, well: Well) -> None:
+    """
+    Checks that every lateral of a well leaves the main bore at or beyond the well's reference
+    depth along the wellbore, so that its flow passes the reference.
+
+    :param well: The well.
+    :raises NotSupportedError: If a lateral's junction with the main bore, found by following
+        its parents, is nearer the surface than the reference depth.
+    """
+    if not well.laterals or well.trajectory is None:
+        return
+    reference_measured_depth = well.trajectory.get_measured_depth_at(well.reference_depth)
+    laterals = {lateral.branch: lateral for lateral in well.laterals}
+    for lateral in well.laterals:
+        root = lateral
+        while root.parent_branch != 1:
+            root = laterals[root.parent_branch]
+        if root.junction_measured_depth < reference_measured_depth:
+            raise NotSupportedError(
+                f"Branch {lateral.branch} of well {well.name!r} leaves the main bore at measured "
+                f"depth {root.junction_measured_depth}, above the well's reference depth, at "
+                f"measured depth {reference_measured_depth}. Laterals must leave the main bore "
+                "at or below the reference depth."
+            )
+
+
 def compile_well_system(
     wells: Wells,
     controls: WellControls,
@@ -2447,6 +2474,8 @@ def compile_well_system(
     )
 
     roster = [wells[name] for name in names]
+    for well in roster:
+        check_laterals_leave_below_reference(well=well)
     return CompiledWellSystem(
         names=tuple(names),
         well_kinds=well_controls.well_kinds,

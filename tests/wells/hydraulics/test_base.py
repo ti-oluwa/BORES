@@ -5,7 +5,7 @@ import typing
 import numpy as np
 import pytest
 
-from bores.types import Number, UnitSystem
+from bores.types import Number, NumberArray, OneDimension, UnitSystem
 
 WELLBORE_FACTORIES = [
     ("homogeneous", "homogeneous_wellbore"),
@@ -273,3 +273,200 @@ class TestFrictionDirectionAlongTheWalk:
         )
         assert down > up
         assert 0.5 * (down + up) == pytest.approx(flat)
+
+
+class TestTreeWalkPlan:
+    """The walk through a well with laterals carries the rates beyond each segment."""
+
+    @staticmethod
+    def plan(
+        *,
+        depths: list[float],
+        measured: list[float],
+        branches: list[int],
+        rates: list[float],
+        laterals: list[tuple[int, int, float, float]] = (),
+        reference: tuple[float, float] = (100.0, 100.0),
+    ):
+        from bores.wells.hydraulics.base import BranchTree, plan_tree_walk
+
+        return plan_tree_walk(
+            reference_depth=reference[0],
+            reference_measured_depth=reference[1],
+            representative_depths=np.array(depths),
+            representative_measured_depths=np.array(measured),
+            connection_oil_rates=np.array(rates),
+            connection_water_rates=np.zeros(len(rates)),
+            connection_gas_rates=np.zeros(len(rates)),
+            branches=BranchTree(
+                branch_indices=np.array(branches, dtype=np.int64),
+                branch_numbers=np.array([lateral[0] for lateral in laterals], dtype=np.int64),
+                branch_parents=np.array([lateral[1] for lateral in laterals], dtype=np.int64),
+                junction_measured_depths=np.array([lateral[2] for lateral in laterals]),
+                junction_depths=np.array([lateral[3] for lateral in laterals]),
+            ),
+        )
+
+    def y_well(self, **overrides: object):
+        # Connections 0 and 1 are on the main bore, 2 and 3 on a lateral that leaves it between
+        # them at 150 ft, and the lateral runs flat. The junction is node 4.
+        arguments = dict(
+            depths=[100.0, 200.0, 150.0, 150.0],
+            measured=[100.0, 200.0, 250.0, 350.0],
+            branches=[1, 1, 2, 2],
+            rates=[1.0, 2.0, 4.0, 8.0],
+            laterals=[(2, 1, 150.0, 150.0)],
+        )
+        return self.plan(**(arguments | overrides))
+
+    def test_each_segment_carries_everything_beyond_its_far_end(self) -> None:
+        walk = self.y_well()
+        assert walk.end_nodes.tolist() == [0, 4, 1, 2, 3]
+        assert walk.previous_indices.tolist() == [-1, 0, 4, 4, 2]
+        assert walk.carried_oil_rates.tolist() == [15.0, 14.0, 2.0, 12.0, 8.0]
+        assert walk.node_count == 5
+
+    def test_a_split_segment_uses_the_fluids_of_the_connection_at_its_far_end(self) -> None:
+        assert self.y_well().connection_indices.tolist() == [0, 1, 1, 2, 3]
+
+    def test_lengths_and_vertical_extents_follow_each_branchs_own_measured_depth(self) -> None:
+        walk = self.y_well()
+        assert walk.segment_lengths.tolist() == [0.0, 50.0, 50.0, 100.0, 100.0]
+        assert walk.vertical_distances.tolist() == [0.0, 50.0, 50.0, 0.0, 0.0]
+        assert walk.walk_signs.tolist() == [1.0] * 5
+
+    def test_rate_is_conserved_at_the_junction(self) -> None:
+        walk = self.y_well()
+        carried = dict(zip(walk.end_nodes.tolist(), walk.carried_oil_rates.tolist(), strict=True))
+        assert carried[4] == carried[1] + carried[2]
+
+    def test_a_connection_above_the_reference_carries_all_of_the_flow_below_it(self) -> None:
+        walk = self.y_well(
+            depths=[100.0, 200.0, 150.0, 150.0, 50.0],
+            measured=[100.0, 200.0, 250.0, 350.0, 50.0],
+            branches=[1, 1, 2, 2, 1],
+            rates=[1.0, 2.0, 4.0, 8.0, 16.0],
+        )
+        assert walk.end_nodes.tolist()[-1] == 4
+        assert walk.carried_oil_rates.tolist()[-1] == 15.0
+        assert walk.walk_signs.tolist()[-1] == -1.0
+        assert walk.geometric_signs.tolist()[-1] == -1.0
+        assert walk.previous_indices.tolist()[-1] == -1
+        assert walk.branch_split == 5
+
+    def test_a_lateral_that_leaves_another_lateral_is_walked_through_its_junction(self) -> None:
+        walk = self.plan(
+            depths=[100.0, 200.0, 150.0, 150.0, 200.0],
+            measured=[100.0, 200.0, 250.0, 350.0, 400.0],
+            branches=[1, 1, 2, 2, 3],
+            rates=[1.0, 2.0, 4.0, 8.0, 16.0],
+            laterals=[(2, 1, 150.0, 150.0), (3, 2, 300.0, 150.0)],
+        )
+        carried = dict(zip(walk.end_nodes.tolist(), walk.carried_oil_rates.tolist(), strict=True))
+        assert carried[0] == 31.0
+        assert carried[5] == 30.0  # the first junction: the main bore beyond it, and the lateral
+        assert carried[6] == 24.0  # the second junction: the rest of its lateral, and the new one
+        assert carried[6] == carried[3] + carried[4]
+        assert carried[5] == carried[1] + carried[2]
+
+    def test_a_lateral_that_flows_the_other_way_turns_only_its_own_segments(self) -> None:
+        walk = self.y_well(rates=[1.0, 2.0, -40.0, -8.0])
+        directions = dict(zip(walk.end_nodes.tolist(), walk.flow_directions.tolist(), strict=True))
+        assert directions[2] == directions[3] == -1.0
+        assert directions[1] == 1.0
+
+    def test_a_well_with_no_laterals_gets_the_plan_of_a_single_bore(self) -> None:
+        from bores.wells.hydraulics.base import plan_connection_walk
+
+        arguments = dict(
+            reference_depth=100.0,
+            reference_measured_depth=1000.0,
+            representative_depths=np.array([100.0, 300.0, 250.0, 50.0]),
+            representative_measured_depths=np.array([1000.0, 1500.0, 1300.0, 800.0]),
+            connection_oil_rates=np.array([1.0, 2.0, 3.0, 4.0]),
+            connection_water_rates=np.zeros(4),
+            connection_gas_rates=np.zeros(4),
+        )
+        walk = self.plan(
+            depths=list(arguments["representative_depths"]),
+            measured=list(arguments["representative_measured_depths"]),
+            branches=[1] * 4,
+            rates=[1.0, 2.0, 3.0, 4.0],
+            reference=(100.0, 1000.0),
+        )
+        single = plan_connection_walk(**arguments)
+        for name in walk._fields:
+            assert np.array_equal(getattr(walk, name), getattr(single, name)), name
+
+
+class TestPressuresWithLaterals:
+    """Every correlation walks a lateral from its junction, through the segments it shares."""
+
+    MODULES: typing.ClassVar[list[str]] = [
+        "homogeneous",
+        "beggs_and_brill",
+        "hagedorn_brown",
+        "gray",
+        "woldesemayat_ghajar",
+    ]
+
+    def pressures(
+        self, *, name: str, lateral_rates: tuple[Number, Number], with_lateral: bool = True
+    ) -> NumberArray[OneDimension]:
+        import importlib
+        import math
+
+        from bores.wells.hydraulics.base import BranchTree, compile_connection_fluids
+        from tests.wells.hydraulics.test_hydrostatic import hydrostatic_samples
+
+        # A flat well along x. The main bore has connections at measured depths 1100 and 1300 and
+        # the reference at 1000; a lateral leaves it at 1200 and has connections at 1250 and 1350.
+        module = importlib.import_module(f"bores.wells.hydraulics.{name}")
+        count = 4 if with_lateral else 2
+        branches = (
+            BranchTree(
+                branch_indices=np.array([1, 1, 2, 2], dtype=np.int64),
+                branch_numbers=np.array([2], dtype=np.int64),
+                branch_parents=np.array([1], dtype=np.int64),
+                junction_measured_depths=np.array([1200.0]),
+                junction_depths=np.array([1000.0]),
+            )
+            if with_lateral
+            else None
+        )
+        return module.compute_perforation_pressures(
+            model=getattr(module, f"{name}_wellbore")(tubing_inner_diameter=0.25).options,
+            reference_depth=1000.0,
+            reference_measured_depth=1000.0,
+            reference_pressure=2000.0,
+            connection_oil_rates=np.array([1500.0, 1500.0, *lateral_rates][:count]),
+            connection_water_rates=np.zeros(count),
+            connection_gas_rates=np.zeros(count),
+            representative_depths=np.full(count, 1000.0),
+            representative_measured_depths=np.array([1100.0, 1300.0, 1250.0, 1350.0][:count]),
+            inclinations_from_vertical=np.full(count, math.pi / 2),
+            connection_fluids=compile_connection_fluids(
+                connection_samples=[hydrostatic_samples()[1]] * count, dtype=np.float64
+            ),
+            is_injector=False,
+            branches=branches,
+        )
+
+    @pytest.mark.parametrize("name", MODULES)
+    def test_a_lateral_with_no_flow_leaves_the_main_bore_pressures_unchanged(
+        self, name: str
+    ) -> None:
+        with_lateral = self.pressures(name=name, lateral_rates=(0.0, 0.0))
+        main_only = self.pressures(name=name, lateral_rates=(0.0, 0.0), with_lateral=False)
+        assert with_lateral[:2] == pytest.approx(main_only, rel=1e-9)
+        assert with_lateral[2] == pytest.approx(with_lateral[3])
+        assert with_lateral[0] < with_lateral[2] < with_lateral[1]
+
+    @pytest.mark.parametrize("name", MODULES)
+    def test_flow_from_a_lateral_adds_friction_to_the_segments_it_shares_with_the_main_bore(
+        self, name: str
+    ) -> None:
+        without = self.pressures(name=name, lateral_rates=(0.0, 0.0))
+        flowing = self.pressures(name=name, lateral_rates=(1000.0, 1000.0))
+        assert flowing[0] > without[0]
+        assert flowing[3] > flowing[2]

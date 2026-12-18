@@ -29,7 +29,12 @@ from bores.wells.compile import (
     ProducerControlModeTag,
     WellKind,
 )
-from bores.wells.hydraulics.base import ConnectionFluids, SurfaceSample, WellBoreModel
+from bores.wells.hydraulics.base import (
+    BranchTree,
+    ConnectionFluids,
+    SurfaceSample,
+    WellBoreModel,
+)
 from bores.wells.hydraulics.vfp import VFPTables
 from bores.wells.resolution.limits import apply_limits
 from bores.wells.resolution.solvers import (
@@ -137,6 +142,19 @@ def build_well_perforation_workspace(
     :returns: The well's perforation workspace.
     """
     perforations = compiled_system.perforations
+    first = compiled_system.branch_offsets[well_row]
+    last = compiled_system.branch_offsets[well_row + 1]
+    branches = (
+        None
+        if first == last
+        else BranchTree(
+            branch_indices=perforations.branch_indices[active_open],  # type: ignore[arg-type]
+            branch_numbers=compiled_system.branch_numbers[first:last],  # type: ignore[arg-type]
+            branch_parents=compiled_system.branch_parents[first:last],  # type: ignore[arg-type]
+            junction_measured_depths=compiled_system.junction_measured_depths[first:last],  # type: ignore[arg-type]
+            junction_depths=compiled_system.junction_depths[first:last],  # type: ignore[arg-type]
+        )
+    )
     return build_perforation_workspace(
         well_indices=typing.cast(
             "NumberArray[OneDimension]", perforations.well_indices[active_open]
@@ -153,6 +171,7 @@ def build_well_perforation_workspace(
         ),
         connection_fluids=connection_fluids,
         reference_measured_depth=compiled_system.reference_measured_depths[well_row],
+        branches=branches,
         connection_conductivities=typing.cast(
             "NumberArray[OneDimension]",
             perforations.connection_conductivities[active_open],

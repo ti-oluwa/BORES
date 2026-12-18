@@ -35,6 +35,7 @@ from bores.wells.compile import (
     WellKind,
 )
 from bores.wells.hydraulics.base import (
+    BranchTree,
     ConnectionFluids,
     SurfaceSample,
     WellBoreModel,
@@ -277,6 +278,24 @@ class CompiledWellInputs(typing.NamedTuple):
 
     connection_conductivities: NumberArray[OneDimension]
     """Per connection, the part of its well index that skin and non-Darcy flow do not change."""
+
+    branch_indices: IntArray[OneDimension]
+    """Per connection, the branch it is on, `1` for the main bore."""
+
+    branch_offsets: IntArray[OneDimension]
+    """Per well, where its laterals start in the per-lateral arrays. One extra entry."""
+
+    branch_numbers: IntArray[OneDimension]
+    """Per lateral, its deck branch number."""
+
+    branch_parents: IntArray[OneDimension]
+    """Per lateral, the branch it leaves."""
+
+    junction_measured_depths: NumberArray[OneDimension]
+    """Per lateral, the measured depth on its parent at which it leaves."""
+
+    junction_depths: NumberArray[OneDimension]
+    """Per lateral, the true vertical depth at which it leaves its parent."""
 
     reference_depths: NumberArray[OneDimension]
     """Per well, its bottom-hole pressure datum."""
@@ -974,6 +993,8 @@ def resolve_well(
         start=fluid_start,
         stop=fluid_start + (stop - start),
     )
+    lateral_start = inputs.branch_offsets[row]
+    lateral_stop = inputs.branch_offsets[row + 1]
     static_well_indices = inputs.well_indices[start:stop]
     working_well_indices = outputs.well_index_scratch[start:stop]
     working_well_indices[:] = static_well_indices
@@ -989,6 +1010,13 @@ def resolve_well(
         representative_depths=inputs.representative_depths[start:stop],  # type: ignore[arg-type]
         representative_measured_depths=inputs.representative_measured_depths[start:stop],  # type: ignore[arg-type]
         reference_measured_depth=inputs.reference_measured_depths[row],  # type: ignore[arg-type]
+        branches=BranchTree(
+            branch_indices=inputs.branch_indices[start:stop],  # type: ignore[arg-type]
+            branch_numbers=inputs.branch_numbers[lateral_start:lateral_stop],  # type: ignore[arg-type]
+            branch_parents=inputs.branch_parents[lateral_start:lateral_stop],  # type: ignore[arg-type]
+            junction_measured_depths=inputs.junction_measured_depths[lateral_start:lateral_stop],  # type: ignore[arg-type]
+            junction_depths=inputs.junction_depths[lateral_start:lateral_stop],  # type: ignore[arg-type]
+        ),
         inclinations_from_vertical=inputs.inclinations_from_vertical[start:stop],  # type: ignore[arg-type]
         connection_pressures=outputs.connection_pressures[start:stop],  # type: ignore[arg-type]
         connection_oil_rates=outputs.connection_oil_rates[start:stop],  # type: ignore[arg-type]
@@ -1619,6 +1647,17 @@ def resolve_wells(
         connection_conductivities=typing.cast(
             "NumberArray[OneDimension]",
             np.asarray(perforations.connection_conductivities, dtype=dtype),
+        ),
+        branch_indices=perforations.branch_indices,
+        branch_offsets=compiled_system.branch_offsets,
+        branch_numbers=compiled_system.branch_numbers,
+        branch_parents=compiled_system.branch_parents,
+        junction_measured_depths=typing.cast(
+            "NumberArray[OneDimension]",
+            np.asarray(compiled_system.junction_measured_depths, dtype=dtype),
+        ),
+        junction_depths=typing.cast(
+            "NumberArray[OneDimension]", np.asarray(compiled_system.junction_depths, dtype=dtype)
         ),
         reference_depths=compiled_system.reference_depths,
         reference_measured_depths=compiled_system.reference_measured_depths,

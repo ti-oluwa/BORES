@@ -24,7 +24,7 @@ from bores.utils import none_if_nan
 from bores.wells.base import Wells
 from bores.wells.compile import UNSET_INT, CompiledWellSystem
 from bores.wells.decompile import decompile_limit, decompile_perforations, decompile_well_control
-from bores.wells.hydraulics.base import ConnectionFluids
+from bores.wells.hydraulics.base import BranchTree, ConnectionFluids, make_single_bore_tree
 from bores.wells.state import (
     PerforationState,
     WellState,
@@ -111,6 +111,9 @@ class PerforationWorkspace(typing.NamedTuple):
     inclinations_from_vertical: NumberArray[OneDimension]
     """Inclination of each connection from vertical, for hydrostatic pressure correction."""
 
+    branches: BranchTree
+    """How the branches of this well's wellbore join. No laterals for a well with a single bore."""
+
     connection_pressures: NumberArray[OneDimension]
     """Buffer for the flowing pressure at each connection, at this well's current BHP. Overwritten on every call."""
 
@@ -159,6 +162,7 @@ def build_perforation_workspace(
     inclinations_from_vertical: NumberArray[OneDimension],
     connection_fluids: ConnectionFluids,
     reference_measured_depth: Number,
+    branches: BranchTree | None = None,
     connection_conductivities: NumberArray[OneDimension] | None = None,
     d_factor: Number = math.nan,
     allows_crossflow: Boolean = True,
@@ -177,6 +181,8 @@ def build_perforation_workspace(
     :param connection_fluids: Matching reservoir conditions, same order as `well_indices`.
     :param reference_measured_depth: Measured depth along the wellbore of this well's reference
         depth.
+    :param branches: How the branches of the wellbore join, in the order of the connections. A
+        single bore, with no laterals, if not given.
     :param connection_conductivities: Matching Peaceman numerators, same
         order as `well_indices`, `NaN` at an overridden connection. All
         `NaN` (the default) if this well has no non-Darcy correction to apply.
@@ -208,6 +214,23 @@ def build_perforation_workspace(
         if connection_conductivities is None
         else np.asarray(connection_conductivities, dtype=resolved_dtype)
     )
+    resolved_branches = (
+        make_single_bore_tree(dtype=resolved_dtype)
+        if branches is None
+        else BranchTree(
+            branch_indices=branches.branch_indices,
+            branch_numbers=branches.branch_numbers,
+            branch_parents=branches.branch_parents,
+            junction_measured_depths=typing.cast(
+                "NumberArray[OneDimension]",
+                np.asarray(branches.junction_measured_depths, dtype=resolved_dtype),
+            ),
+            junction_depths=typing.cast(
+                "NumberArray[OneDimension]",
+                np.asarray(branches.junction_depths, dtype=resolved_dtype),
+            ),  # type: ignore[arg-type]
+        )
+    )
     return PerforationWorkspace(
         well_indices=static_well_indices.copy(),
         static_well_indices=static_well_indices,
@@ -226,6 +249,7 @@ def build_perforation_workspace(
             np.asarray(representative_measured_depths, dtype=resolved_dtype),
         ),
         reference_measured_depth=reference_measured_depth,
+        branches=resolved_branches,
         inclinations_from_vertical=typing.cast(
             "NumberArray[OneDimension]",
             np.asarray(inclinations_from_vertical, dtype=resolved_dtype),

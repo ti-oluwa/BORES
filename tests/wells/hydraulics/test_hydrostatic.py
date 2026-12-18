@@ -134,3 +134,72 @@ class TestHydrostaticConnectionPressures:
                 ),
                 unit_system=UnitSystem.FIELD,
             )
+
+
+class TestHydrostaticPressuresWithLaterals:
+    """Hydrostatic pressures in a wellbore with a lateral, walked along its branches."""
+
+    # Connections 0 and 1 are on the main bore at 100 and 200 ft, and 2 and 3 on a lateral that
+    # leaves it at 150 ft (measured depth 150) and runs on to 250 ft and 350 ft of measured depth.
+    MAIN_DEPTHS = (100.0, 200.0)
+    LATERAL_MEASURED = (250.0, 350.0)
+
+    def pressures(
+        self,
+        *,
+        lateral_depths: tuple[Number, Number],
+        rates: tuple[Number, Number, Number, Number],
+        with_lateral: bool = True,
+    ) -> FloatArray[OneDimension]:
+        from bores.wells.hydraulics.base import BranchTree
+        from bores.wells.hydraulics.hydrostatic import compute_perforation_pressures
+
+        count = 4 if with_lateral else 2
+        depths = (*self.MAIN_DEPTHS, *lateral_depths)[:count]
+        measured = (*self.MAIN_DEPTHS, *self.LATERAL_MEASURED)[:count]
+        branches = (
+            BranchTree(
+                branch_indices=np.array([1, 1, 2, 2], dtype=np.int64),
+                branch_numbers=np.array([2], dtype=np.int64),
+                branch_parents=np.array([1], dtype=np.int64),
+                junction_measured_depths=np.array([150.0]),
+                junction_depths=np.array([150.0]),
+            )
+            if with_lateral
+            else None
+        )
+        return compute_perforation_pressures(
+            reference_depth=100.0,
+            reference_measured_depth=100.0,
+            reference_pressure=1000.0,
+            representative_depths=np.array(depths),
+            representative_measured_depths=np.array(measured),
+            connection_oil_rates=np.array(rates[:count]),
+            connection_water_rates=np.zeros(count),
+            connection_gas_rates=np.zeros(count),
+            connection_fluids=compile_connection_fluids(
+                connection_samples=[hydrostatic_samples()[1]] * count,
+                dtype=np.float64,
+            ),
+            unit_system=UnitSystem.FIELD,
+            branches=branches,
+        )
+
+    def test_a_lateral_starts_from_the_pressure_at_its_junction(self) -> None:
+        pressures = self.pressures(lateral_depths=(150.0, 150.0), rates=(1.0, 2.0, 4.0, 8.0))
+        junction = 1000.0 + 50.0 * 50.0 * PSI_PER_LB_FT2
+        assert pressures[1] == pytest.approx(junction + 50.0 * 50.0 * PSI_PER_LB_FT2)
+        assert pressures[2] == pytest.approx(junction)
+        assert pressures[3] == pytest.approx(junction)
+
+    def test_a_lateral_that_runs_deeper_adds_the_weight_of_its_own_fluid(self) -> None:
+        pressures = self.pressures(lateral_depths=(150.0, 250.0), rates=(1.0, 2.0, 4.0, 8.0))
+        junction = 1000.0 + 50.0 * 50.0 * PSI_PER_LB_FT2
+        assert pressures[3] == pytest.approx(junction + 50.0 * 100.0 * PSI_PER_LB_FT2)
+
+    def test_a_lateral_with_no_flow_leaves_the_main_bore_pressures_unchanged(self) -> None:
+        with_lateral = self.pressures(lateral_depths=(150.0, 250.0), rates=(1.0, 2.0, 0.0, 0.0))
+        main_only = self.pressures(
+            lateral_depths=(150.0, 250.0), rates=(1.0, 2.0, 0.0, 0.0), with_lateral=False
+        )
+        assert with_lateral[:2] == pytest.approx(main_only)

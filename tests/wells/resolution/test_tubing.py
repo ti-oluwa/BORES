@@ -1115,7 +1115,7 @@ class TestRateTargetsAndGeometry:
     ) -> None:
         import importlib
 
-        from bores.wells.hydraulics.base import get_hydrostatic_divisor
+        from bores.wells.hydraulics.base import get_hydrostatic_divisor, make_single_bore_tree
 
         case = scenario(
             unit_system=unit_system,
@@ -1142,6 +1142,7 @@ class TestRateTargetsAndGeometry:
             case.fluids,
             is_injector,
             get_hydrostatic_divisor(unit_system),
+            make_single_bore_tree(),
         )
         compiled, interpreted = np.zeros(6), np.zeros(6)
         target.walk_perforation_pressures(*arguments, compiled)

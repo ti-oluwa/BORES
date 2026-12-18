@@ -7,13 +7,16 @@ import numpy as np
 import numpy.typing as npt
 
 from bores.errors import ValidationError
-from bores.types import Integer, Number, NumberArray, OneDimension, UnitSystem
+from bores.types import Number, NumberArray, OneDimension, UnitSystem
 from bores.wells.hydraulics.base import (
+    BranchTree,
     ConnectionFluids,
     PhaseValues,
     compute_hydrostatic_pressure,
     compute_static_mixture_density,
     get_gravitational_acceleration,
+    make_single_bore_tree,
+    plan_tree_walk,
 )
 
 __all__ = [
@@ -24,58 +27,44 @@ __all__ = [
 
 
 @numba.njit(cache=True)
-def get_segment_density(
-    first_beneath: Integer,
-    static_density: NumberArray[OneDimension],
-    mass_rate_beneath: NumberArray[OneDimension],
-    volume_rate_beneath: NumberArray[OneDimension],
-    static_rate_beneath: NumberArray[OneDimension],
-) -> Number:
-    """
-    Computes the density of the fluid carried past connection `first_beneath` and every one
-    deeper, with the connections ordered by depth.
-
-    :param first_beneath: Index of the shallowest connection the segment carries the flow of.
-    :param static_density: Saturation-weighted reservoir fluid density of each connection.
-    :param mass_rate_beneath: Mass rate of this connection and every deeper one.
-    :param volume_rate_beneath: Volume rate of this connection and every deeper one.
-    :param static_rate_beneath: Sum of the static densities of this connection and every deeper
-        one.
-    :returns: The segment's density.
-    """
-    count = static_density.shape[0]
-    if first_beneath >= count:
-        return static_density[count - 1]
-    if volume_rate_beneath[first_beneath] > 0.0:
-        return mass_rate_beneath[first_beneath] / volume_rate_beneath[first_beneath]
-    return static_rate_beneath[first_beneath] / (count - first_beneath)
-
-
-@numba.njit(cache=True)
 def walk_hydrostatic_pressures(
     reference_depth: Number,
+    reference_measured_depth: Number,
     reference_pressure: Number,
     representative_depths: NumberArray[OneDimension],
+    representative_measured_depths: NumberArray[OneDimension],
     connection_fluids: ConnectionFluids,
     connection_oil_rates: NumberArray[OneDimension],
     connection_water_rates: NumberArray[OneDimension],
     connection_gas_rates: NumberArray[OneDimension],
+    branches: BranchTree,
     pressure_per_density_and_depth: Number,
     pressures: NumberArray[OneDimension],
 ) -> None:
     """
     Writes the flowing pressure at each connection into `pressures`, from the weight of the fluid
-    between connections, working outward from `reference_depth`, with no friction.
+    between connections, working outward from `reference_depth` along the wellbore, with no
+    friction.
+
+    The wellbore is walked as `plan_tree_walk` plans it, so the connections are taken in order
+    of measured depth along their branch, and a lateral's fluid joins the main bore at its
+    junction. The fluid in a segment is the commingled mixture of every connection the segment
+    carries the flow of. If none of them flows, it is their saturation-weighted reservoir fluid
+    instead, or that of the connection the segment ends at if it carries none.
 
     The scalar inputs are taken in the data type of `pressures`.
 
     :param reference_depth: The well's BHP/THP reporting datum.
+    :param reference_measured_depth: Measured depth along the main bore of `reference_depth`.
     :param reference_pressure: Pressure at `reference_depth`.
     :param representative_depths: One vertical depth per connection.
+    :param representative_measured_depths: One measured depth along its own branch per
+        connection.
     :param connection_fluids: Reservoir conditions at each connection.
     :param connection_oil_rates: Each connection's own oil rate, at reservoir conditions.
     :param connection_water_rates: Each connection's own water rate, at reservoir conditions.
     :param connection_gas_rates: Each connection's own gas rate, at reservoir conditions.
+    :param branches: How the branches of the wellbore join, with no laterals for a single bore.
     :param pressure_per_density_and_depth: Pressure of a column of density one and length one,
         in the unit system of the depths and densities.
     :param pressures: Output array, one entry per connection.
@@ -84,27 +73,38 @@ def walk_hydrostatic_pressures(
     count = representative_depths.shape[0]
     if count == 0:
         return
+    walk = plan_tree_walk(
+        reference_depth=reference_depth,
+        reference_measured_depth=reference_measured_depth,
+        representative_depths=representative_depths,
+        representative_measured_depths=representative_measured_depths,
+        connection_oil_rates=connection_oil_rates,
+        connection_water_rates=connection_water_rates,
+        connection_gas_rates=connection_gas_rates,
+        branches=branches,
+    )
     zero = pressures.dtype.type(0.0)
     scale = pressures.dtype.type(pressure_per_density_and_depth)
-    order = np.argsort(representative_depths, kind="mergesort")
 
-    depths = np.empty(count, dtype=representative_depths.dtype)
+    # Sums over the connections each node carries the flow of, itself included. A junction starts
+    # at zero and collects its subtree below.
+    nodes = walk.node_count
+    mass_sums = np.zeros(nodes, dtype=pressures.dtype)
+    volume_sums = np.zeros(nodes, dtype=pressures.dtype)
+    static_sums = np.zeros(nodes, dtype=pressures.dtype)
+    counts = np.zeros(nodes, dtype=np.int64)
     static_density = np.empty(count, dtype=pressures.dtype)
-    mass_rate = np.empty(count, dtype=pressures.dtype)
-    volumetric_rate = np.empty(count, dtype=pressures.dtype)
-    for k in range(count):
-        idx = order[k]
-        depths[k] = representative_depths[idx]
+    for idx in range(count):
         oil_rate = abs(connection_oil_rates[idx])
         water_rate = abs(connection_water_rates[idx])
         gas_rate = abs(connection_gas_rates[idx])
-        mass_rate[k] = (
+        mass_sums[idx] = (
             oil_rate * connection_fluids.oil_densities[idx]
             + water_rate * connection_fluids.water_densities[idx]
             + gas_rate * connection_fluids.gas_densities[idx]
         )
-        volumetric_rate[k] = oil_rate + water_rate + gas_rate
-        static_density[k] = compute_static_mixture_density(
+        volume_sums[idx] = oil_rate + water_rate + gas_rate
+        static_density[idx] = compute_static_mixture_density(
             saturations=PhaseValues(
                 oil=connection_fluids.oil_saturations[idx],  # type: ignore[arg-type]
                 water=connection_fluids.water_saturations[idx],  # type: ignore[arg-type]
@@ -116,54 +116,65 @@ def walk_hydrostatic_pressures(
                 gas=connection_fluids.gas_densities[idx],  # type: ignore[arg-type]
             ),
         )
+        static_sums[idx] = static_density[idx]
+        counts[idx] = 1
 
-    mass_rate_beneath = np.empty(count, dtype=pressures.dtype)
-    volume_rate_beneath = np.empty(count, dtype=pressures.dtype)
-    static_rate_beneath = np.empty(count, dtype=pressures.dtype)
-    mass_sum, volume_sum, static_sum = zero, zero, zero
-    for k in range(count - 1, -1, -1):
-        mass_sum = mass_sum + mass_rate[k]
-        volume_sum = volume_sum + volumetric_rate[k]
-        static_sum = static_sum + static_density[k]
-        mass_rate_beneath[k] = mass_sum
-        volume_rate_beneath[k] = volume_sum
-        static_rate_beneath[k] = static_sum
+    # A parent comes before its children among the steps below the reference, so adding each
+    # step's sums into its parent's from the last step to the first completes every subtree.
+    below = walk.branch_split
+    total_mass, total_volume, total_static = zero, zero, zero
+    total_count = 0
+    for step in range(below - 1, -1, -1):
+        node = walk.end_nodes[step]
+        parent = walk.previous_indices[step]
+        if parent >= 0:
+            mass_sums[parent] += mass_sums[node]
+            volume_sums[parent] += volume_sums[node]
+            static_sums[parent] += static_sums[node]
+            counts[parent] += counts[node]
+        else:
+            total_mass += mass_sums[node]
+            total_volume += volume_sums[node]
+            total_static += static_sums[node]
+            total_count += counts[node]
 
-    first_below = np.searchsorted(depths, representative_depths.dtype.type(reference_depth))
-
-    pressure = pressures.dtype.type(reference_pressure)
-    previous_depth = representative_depths.dtype.type(reference_depth)
-    for k in range(first_below, count):
-        pressure = pressure + (
-            get_segment_density(
-                first_beneath=k,
-                static_density=static_density,  # type: ignore[arg-type]
-                mass_rate_beneath=mass_rate_beneath,  # type: ignore[arg-type]
-                volume_rate_beneath=volume_rate_beneath,  # type: ignore[arg-type]
-                static_rate_beneath=static_rate_beneath,  # type: ignore[arg-type]
-            )
-            * (depths[k] - previous_depth)
-            * scale
+    node_pressures = pressures if nodes == count else np.empty(nodes, dtype=pressures.dtype)
+    for step in range(below):
+        node = walk.end_nodes[step]
+        parent = walk.previous_indices[step]
+        if volume_sums[node] > 0.0:
+            density = mass_sums[node] / volume_sums[node]
+        else:
+            density = static_sums[node] / counts[node]
+        start = reference_pressure if parent < 0 else node_pressures[parent]
+        node_pressures[node] = start + (
+            walk.geometric_signs[step] * density * walk.vertical_distances[step] * scale
         )
-        pressures[order[k]] = pressure
-        previous_depth = depths[k]
 
-    pressure = pressures.dtype.type(reference_pressure)
-    previous_depth = representative_depths.dtype.type(reference_depth)
-    for k in range(first_below - 1, -1, -1):
-        pressure = pressure - (
-            get_segment_density(
-                first_beneath=k + 1,
-                static_density=static_density,  # type: ignore[arg-type]
-                mass_rate_beneath=mass_rate_beneath,  # type: ignore[arg-type]
-                volume_rate_beneath=volume_rate_beneath,  # type: ignore[arg-type]
-                static_rate_beneath=static_rate_beneath,  # type: ignore[arg-type]
-            )
-            * (previous_depth - depths[k])
-            * scale
+    # The connections nearer the surface than the reference carry what is below it, and those
+    # between it and them, so the sums grow as the walk goes up.
+    running_mass, running_volume, running_static = total_mass, total_volume, total_static
+    running_count = total_count
+    for step in range(below, walk.end_nodes.shape[0]):
+        node = walk.end_nodes[step]
+        parent = walk.previous_indices[step]
+        if running_volume > 0.0:
+            density = running_mass / running_volume
+        elif running_count > 0:
+            density = running_static / running_count
+        else:
+            density = static_density[node]
+        start = reference_pressure if parent < 0 else node_pressures[parent]
+        node_pressures[node] = start + (
+            walk.geometric_signs[step] * density * walk.vertical_distances[step] * scale
         )
-        pressures[order[k]] = pressure
-        previous_depth = depths[k]
+        running_mass += mass_sums[node]
+        running_volume += volume_sums[node]
+        running_static += static_sums[node]
+        running_count += 1
+
+    if nodes != count:
+        pressures[:] = node_pressures[:count]
 
 
 def get_pressure_per_density_and_depth(unit_system: UnitSystem) -> Number:
@@ -191,6 +202,9 @@ def compute_perforation_pressures(
     connection_gas_rates: NumberArray[OneDimension],
     connection_fluids: ConnectionFluids,
     unit_system: UnitSystem,
+    representative_measured_depths: NumberArray[OneDimension] | None = None,
+    reference_measured_depth: Number | None = None,
+    branches: BranchTree | None = None,
     out: NumberArray[OneDimension] | None = None,
     dtype: npt.DTypeLike = None,
 ) -> NumberArray[OneDimension]:
@@ -213,6 +227,12 @@ def compute_perforation_pressures(
     :param connection_gas_rates: Each connection's own gas rate, at reservoir conditions.
     :param connection_fluids: Reservoir conditions at each connection.
     :param unit_system: The unit system the depths, densities and pressure are in.
+    :param representative_measured_depths: One measured depth along the wellbore per connection.
+        The depths themselves, for a vertical bore, if not given.
+    :param reference_measured_depth: Measured depth along the wellbore of `reference_depth`.
+        `reference_depth` itself if not given.
+    :param branches: How the branches of the wellbore join. A single bore, with no laterals, if
+        not given.
     :param out: Optional preallocated output array, one entry per connection.
     :param dtype: Optional output array data type. Ignored if `out` is given. The data type of
         `representative_depths` if not given.
@@ -242,12 +262,19 @@ def compute_perforation_pressures(
     pressures = typing.cast("NumberArray[OneDimension]", pressures)
     walk_hydrostatic_pressures(
         reference_depth=reference_depth,
+        reference_measured_depth=reference_depth
+        if reference_measured_depth is None
+        else reference_measured_depth,
         reference_pressure=reference_pressure,
         representative_depths=representative_depths,
+        representative_measured_depths=representative_depths
+        if representative_measured_depths is None
+        else representative_measured_depths,
         connection_fluids=connection_fluids,
         connection_oil_rates=connection_oil_rates,
         connection_water_rates=connection_water_rates,
         connection_gas_rates=connection_gas_rates,
+        branches=make_single_bore_tree(dtype=pressures.dtype) if branches is None else branches,
         pressure_per_density_and_depth=get_pressure_per_density_and_depth(unit_system),
         pressures=pressures,
     )
