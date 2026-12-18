@@ -9,6 +9,11 @@ import numpy.typing as npt
 from scipy.interpolate import PchipInterpolator
 from typing_extensions import Self
 
+from bores.blackoil.satfunc.capillary_pressure.scaled import (
+    query_scaled_gas_oil_capillary_pressure,
+    query_scaled_oil_water_capillary_pressure,
+)
+from bores.blackoil.satfunc.endpoints import CellEndpoints, ScalingScratch
 from bores.blackoil.satfunc.utils import (
     build_pchip_interpolant,
     validate_strictly_increasing,
@@ -966,6 +971,8 @@ def query_oil_water_capillary_pressure(
     table: TwoPhaseCapillaryPressureTable,
     water_saturation: NumberOrArray[NDimension],
     derivative: bool = False,
+    endpoints: CellEndpoints | None = None,
+    scratch: ScalingScratch | None = None,
 ) -> NumberOrArray[NDimension]:
     """
     Queries an oil-water table at the current water saturation, with the oil saturation of
@@ -977,8 +984,18 @@ def query_oil_water_capillary_pressure(
     :param table: Oil-water capillary pressure table.
     :param water_saturation: Water saturation.
     :param derivative: Return `dPcow/dSw` instead of `Pcow`.
+    :param endpoints: End-points of the cells, to scale the curve to. Needs `scratch`.
+    :param scratch: Buffers for scaling.
     :return: Oil-water capillary pressure or its derivative with respect to `Sw`.
     """
+    if endpoints is not None:
+        return query_scaled_oil_water_capillary_pressure(
+            table,
+            water_saturation,
+            endpoints=endpoints,
+            scratch=typing.cast(ScalingScratch, scratch),
+            derivative=derivative,
+        )
     oil_saturation: NumberOrArray[NDimension] = np.clip(1.0 - water_saturation, 0.0, 1.0)  # type: ignore[assignment]
     wetting_saturation: NumberOrArray[NDimension]
     non_wetting_saturation: NumberOrArray[NDimension]
@@ -1005,6 +1022,8 @@ def query_gas_oil_capillary_pressure(
     gas_saturation: NumberOrArray[NDimension],
     connate_water_saturation: Number,
     derivative: bool = False,
+    endpoints: CellEndpoints | None = None,
+    scratch: ScalingScratch | None = None,
 ) -> NumberOrArray[NDimension]:
     """
     Queries a gas-oil table at the current gas saturation, with the oil saturation of the
@@ -1017,8 +1036,19 @@ def query_gas_oil_capillary_pressure(
     :param gas_saturation: Gas saturation.
     :param connate_water_saturation: Connate water saturation of the system.
     :param derivative: Return `dPcgo/dSg` instead of `Pcgo`.
+    :param endpoints: End-points of the cells, to scale the curve to. Needs `scratch`.
+    :param scratch: Buffers for scaling.
     :return: Gas-oil capillary pressure or its derivative with respect to `Sg`.
     """
+    if endpoints is not None:
+        return query_scaled_gas_oil_capillary_pressure(
+            table,
+            gas_saturation,
+            connate_water_saturation,
+            endpoints=endpoints,
+            scratch=typing.cast(ScalingScratch, scratch),
+            derivative=derivative,
+        )
     oil_saturation: NumberOrArray[NDimension] = np.clip(  # type: ignore[assignment]
         1.0 - connate_water_saturation - gas_saturation, 0.0, 1.0
     )

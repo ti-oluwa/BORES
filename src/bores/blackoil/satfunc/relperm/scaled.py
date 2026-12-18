@@ -1,0 +1,294 @@
+"""Reads relative permeability tables through the end-points of each cell."""
+
+import typing
+
+import numpy as np
+
+from bores.blackoil.satfunc import scaling
+from bores.blackoil.satfunc.endpoints import CellEndpoints, ScalingScratch, TableCurve
+from bores.types import FloatArray, FluidPhase, Number, OneDimension
+
+if typing.TYPE_CHECKING:
+    from bores.blackoil.satfunc.relperm.tables import TwoPhaseRelPermTable
+
+__all__ = ["query_scaled_gas_oil_system", "query_scaled_oil_water_system"]
+
+
+def read_table(
+    table: "TwoPhaseRelPermTable",
+    phase: FluidPhase,
+    axis_saturation: FloatArray[OneDimension],
+    *,
+    derivative: bool,
+) -> FloatArray[OneDimension]:
+    """
+    Reads the relative permeability of `phase` from a table, at saturations of the table's axis.
+
+    :param table: Two-phase table.
+    :param phase: The phase to read.
+    :param axis_saturation: Saturation of the phase the table is indexed by.
+    :param derivative: Return the slope along the axis instead of the value.
+    :returns: A new array.
+    """
+    is_wetting = table.wetting_phase == phase
+    if derivative:
+        read = (
+            table.get_wetting_phase_relative_permeability_derivative
+            if is_wetting
+            else table.get_non_wetting_phase_relative_permeability_derivative
+        )
+    else:
+        read = (
+            table.get_wetting_phase_relative_permeability
+            if is_wetting
+            else table.get_non_wetting_phase_relative_permeability
+        )
+    # Only the saturation of the phase the table is indexed by is read, so give it for both.
+    return np.array(
+        read(axis_saturation, non_wetting_saturation=axis_saturation), dtype=np.float64
+    )
+
+
+def read_table_at(
+    table: "TwoPhaseRelPermTable", phase: FluidPhase, own_saturation: Number, curve: TableCurve
+) -> Number:
+    """Reads the relative permeability of `phase` where its own saturation is `own_saturation`."""
+    axis = own_saturation if curve.axis_is_own else curve.complement - own_saturation
+    return float(read_table(table, phase, np.array([axis]), derivative=False)[0])
+
+
+def make_table_curve(
+    table: "TwoPhaseRelPermTable",
+    phase: FluidPhase,
+    *,
+    low: Number,
+    middle: Number,
+    high: Number,
+    complement: Number,
+) -> TableCurve:
+    """Completes a curve's saturations with the table's values at its middle and end points."""
+    curve = TableCurve(
+        low=low,
+        middle=middle,
+        high=high,
+        middle_value=np.nan,
+        maximum=np.nan,
+        axis_is_own=table.get_reference_axis_phase() == phase,
+        complement=complement,
+    )
+    return curve._replace(
+        middle_value=read_table_at(table, phase, middle, curve),
+        maximum=read_table_at(table, phase, high, curve),
+    )
+
+
+def scale_phase(
+    *,
+    table: "TwoPhaseRelPermTable",
+    phase: FluidPhase,
+    curve_id: int,
+    saturation: FloatArray[OneDimension],
+    curve: TableCurve,
+    endpoints: CellEndpoints,
+    scratch: ScalingScratch,
+    derivative: bool,
+) -> FloatArray[OneDimension]:
+    """
+    Returns the relative permeability of a phase in each cell, or its slope with respect to the
+    saturation `saturation` is.
+    """
+    size = saturation.shape[0]
+    axis, slope = scratch.axis_saturation[:size], scratch.axis_slope[:size]
+    scaling.map_to_table_axis(
+        curve_id,
+        saturation,
+        endpoints,
+        curve.low,
+        curve.middle,
+        curve.high,
+        curve.complement,
+        curve.axis_is_own,
+        scaling.RANGE_EPSILON,
+        axis,
+        slope,
+    )
+    values = read_table(table, phase, axis, derivative=False)
+    slopes = read_table(table, phase, axis, derivative=True) if derivative else values
+    scaling.scale_relperm(
+        curve_id,
+        values,
+        slopes,
+        slope,
+        axis,
+        derivative,
+        endpoints,
+        curve.maximum,
+        curve.middle_value,
+        curve.middle,
+        curve.complement,
+        curve.axis_is_own,
+    )
+    return slopes if derivative else values
+
+
+def as_flat(values: typing.Any) -> tuple[FloatArray[OneDimension], tuple[int, ...]]:
+    """Returns the values as a flat float64 array, and the shape to give the result."""
+    array = np.asarray(values, dtype=np.float64)
+    return np.ascontiguousarray(array.reshape(-1)), array.shape
+
+
+def query_scaled_oil_water_system(
+    table: "TwoPhaseRelPermTable",
+    water_saturation: typing.Any,
+    *,
+    endpoints: CellEndpoints,
+    scratch: ScalingScratch,
+    derivative: bool = False,
+) -> tuple[typing.Any, typing.Any]:
+    """
+    Queries an oil-water table for cells with their own end-points: each phase at its own
+    saturation mapped onto the table's range, then scaled to the cell's values.
+
+    :param table: Oil-water table.
+    :param water_saturation: Water saturation of the cells.
+    :param endpoints: End-points of those cells, one value for each or one shared.
+    :param scratch: Buffers at least as large as the number of cells.
+    :param derivative: Return the slopes with respect to water saturation.
+    :returns: `(water, oil)` relative permeabilities or their slopes.
+    """
+    sw, shape = as_flat(water_saturation)
+    swcr = table.get_critical_water_saturation()
+    sowcr = table.get_residual_oil_saturation_water()
+    water = make_table_curve(
+        table,
+        FluidPhase.WATER,
+        low=swcr,
+        middle=1.0 - sowcr,
+        high=table.get_maximum_water_saturation(),
+        complement=1.0,
+    )
+    oil = make_table_curve(
+        table,
+        FluidPhase.OIL,
+        low=sowcr,
+        middle=1.0 - swcr,
+        high=1.0 - table.get_connate_water_saturation(),
+        complement=1.0,
+    )
+    krw = scale_phase(
+        table=table,
+        phase=FluidPhase.WATER,
+        curve_id=scaling.WATER,
+        saturation=sw,
+        curve=water,
+        endpoints=endpoints,
+        scratch=scratch,
+        derivative=derivative,
+    )
+    kro = scale_phase(
+        table=table,
+        phase=FluidPhase.OIL,
+        curve_id=scaling.OIL_WATER,
+        saturation=sw,
+        curve=oil,
+        endpoints=endpoints,
+        scratch=scratch,
+        derivative=derivative,
+    )
+    return krw.reshape(shape), kro.reshape(shape)
+
+
+def gas_oil_table_points(
+    table: "TwoPhaseRelPermTable", connate_water: Number
+) -> tuple[Number, Number, Number, Number]:
+    """
+    Returns where a gas-oil table's gas curve starts and ends and where its oil curve stops and
+    starts, as gas saturations and oil saturations at the table's connate water.
+
+    :returns: `(critical_gas, maximum_gas, connate_gas, critical_oil)`.
+    """
+    reference = table.reference_saturation
+    gas_axis = table.get_reference_axis_phase() == FluidPhase.GAS
+    gas = table.get_gas_relative_permeability()
+    oil = table.get_oil_relative_permeability()
+
+    def gas_saturation(axis: Number) -> Number:
+        return axis if gas_axis else 1.0 - connate_water - axis
+
+    maximum_gas = gas_saturation(reference[-1] if gas_axis else reference[0])
+    connate_gas = max(0.0, gas_saturation(reference[0] if gas_axis else reference[-1]))
+    if gas_axis:
+        start = table.get_reference_saturation_where_relperm_starts(gas)
+        critical_gas = connate_gas if start is None else start
+        stop = table.get_reference_saturation_where_relperm_stops(oil)
+        critical_oil = max(0.0, 1.0 - connate_water - (reference[-1] if stop is None else stop))
+    else:
+        stop = table.get_reference_saturation_where_relperm_stops(gas)
+        critical_gas = connate_gas if stop is None else max(0.0, gas_saturation(stop))
+        start = table.get_reference_saturation_where_relperm_starts(oil)
+        critical_oil = float(reference[0]) if start is None else start
+    return float(critical_gas), float(maximum_gas), float(connate_gas), float(critical_oil)
+
+
+def query_scaled_gas_oil_system(
+    table: "TwoPhaseRelPermTable",
+    gas_saturation: typing.Any,
+    connate_water_saturation: Number,
+    *,
+    endpoints: CellEndpoints,
+    scratch: ScalingScratch,
+    derivative: bool = False,
+) -> tuple[typing.Any, typing.Any]:
+    """
+    Queries a gas-oil table for cells with their own end-points, as `query_scaled_oil_water_system`
+    does for the oil-water table. The oil saturation of a cell is `1 - SWL - Sg` with the cell's
+    own connate water, which the table sees at its `connate_water_saturation`.
+
+    :param table: Gas-oil table.
+    :param gas_saturation: Gas saturation of the cells.
+    :param connate_water_saturation: The connate water the table is read at.
+    :param endpoints: End-points of those cells, one value for each or one shared.
+    :param scratch: Buffers at least as large as the number of cells.
+    :param derivative: Return the slopes with respect to gas saturation.
+    :returns: `(gas, oil)` relative permeabilities or their slopes.
+    """
+    sg, shape = as_flat(gas_saturation)
+    swc = connate_water_saturation
+    critical_gas, maximum_gas, connate_gas, critical_oil = gas_oil_table_points(table, swc)
+    gas = make_table_curve(
+        table,
+        FluidPhase.GAS,
+        low=critical_gas,
+        middle=1.0 - critical_oil - swc,
+        high=maximum_gas,
+        complement=1.0 - swc,
+    )
+    oil = make_table_curve(
+        table,
+        FluidPhase.OIL,
+        low=critical_oil,
+        middle=1.0 - critical_gas - swc,
+        high=1.0 - swc - connate_gas,
+        complement=1.0 - swc,
+    )
+    krg = scale_phase(
+        table=table,
+        phase=FluidPhase.GAS,
+        curve_id=scaling.GAS,
+        saturation=sg,
+        curve=gas,
+        endpoints=endpoints,
+        scratch=scratch,
+        derivative=derivative,
+    )
+    kro = scale_phase(
+        table=table,
+        phase=FluidPhase.OIL,
+        curve_id=scaling.OIL_GAS,
+        saturation=sg,
+        curve=oil,
+        endpoints=endpoints,
+        scratch=scratch,
+        derivative=derivative,
+    )
+    return krg.reshape(shape), kro.reshape(shape)

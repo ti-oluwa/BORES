@@ -11,10 +11,15 @@ from numba.extending import overload
 from scipy.interpolate import PchipInterpolator
 from typing_extensions import Self
 
+from bores.blackoil.satfunc.endpoints import CellEndpoints, ScalingScratch
 from bores.blackoil.satfunc.relperm.mixing_rules import (
     MixingRule,
     get_mixing_rule,
     get_mixing_rule_partial_derivatives,
+)
+from bores.blackoil.satfunc.relperm.scaled import (
+    query_scaled_gas_oil_system,
+    query_scaled_oil_water_system,
 )
 from bores.blackoil.satfunc.utils import build_pchip_interpolant, validate_strictly_increasing
 from bores.constants import c
@@ -1904,16 +1909,29 @@ def query_oil_water_system(
     table: TwoPhaseRelPermTable,
     water_saturation: NumberOrArray[NDimension],
     derivative: bool = False,
+    endpoints: CellEndpoints | None = None,
+    scratch: ScalingScratch | None = None,
 ) -> tuple[NumberOrArray[NDimension], NumberOrArray[NDimension]]:
     """
     Queries an oil-water table at the current water saturation, with the oil saturation
     of the two-phase system `So = 1 - Sw`.
+
+    With `endpoints` the cells are scaled to their own end-points, see
+    `bores.blackoil.satfunc.relperm.scaled`. `scratch` is then needed too.
 
     With `derivative=True`, the result is the derivative with respect to `Sw`, with the
     sign handled for a table whose reference axis is oil.
 
     :return: Two-tuple of `(water_kr, oil_kr)` values or `Sw` derivatives.
     """
+    if endpoints is not None:
+        return query_scaled_oil_water_system(
+            table,
+            water_saturation,
+            endpoints=endpoints,
+            scratch=typing.cast(ScalingScratch, scratch),
+            derivative=derivative,
+        )
     oil_saturation = np.clip(1.0 - water_saturation, 0.0, 1.0)
     if table.wetting_phase == FluidPhase.WATER:
         krw, kro = query_two_phase_pair(table, water_saturation, oil_saturation, derivative)
@@ -1931,16 +1949,29 @@ def query_gas_oil_system(
     gas_saturation: NumberOrArray[NDimension],
     connate_water_saturation: Number,
     derivative: bool = False,
+    endpoints: CellEndpoints | None = None,
+    scratch: ScalingScratch | None = None,
 ) -> tuple[NumberOrArray[NDimension], NumberOrArray[NDimension]]:
     """
     Queries a gas-oil table at the current gas saturation, with the oil saturation of the
     two-phase system at connate water, `So = 1 - swc - Sg`.
+
+    With `endpoints` the cells are scaled to their own end-points, and `swc` of each is theirs.
 
     With `derivative=True`, the result is the derivative with respect to `Sg`, with the
     sign handled for a table whose reference axis is oil.
 
     :return: Two-tuple of `(gas_kr, oil_kr)` values or `Sg` derivatives.
     """
+    if endpoints is not None:
+        return query_scaled_gas_oil_system(
+            table,
+            gas_saturation,
+            connate_water_saturation,
+            endpoints=endpoints,
+            scratch=typing.cast(ScalingScratch, scratch),
+            derivative=derivative,
+        )
     oil_saturation = np.clip(1.0 - connate_water_saturation - gas_saturation, 0.0, 1.0)
     if table.wetting_phase == FluidPhase.OIL:
         kro, krg = query_two_phase_pair(table, oil_saturation, gas_saturation, derivative)

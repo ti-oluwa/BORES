@@ -1,0 +1,190 @@
+"""Tests for `bores.blackoil.satfunc.capillary_pressure.scaled`: tables read through end-points."""
+
+import numpy as np
+import pytest
+
+from bores.blackoil.satfunc.capillary_pressure.tables import (
+    TwoPhaseCapillaryPressureTable,
+    query_gas_oil_capillary_pressure,
+    query_oil_water_capillary_pressure,
+)
+from bores.blackoil.satfunc.endpoints import CellEndpoints, make_scaling_scratch
+from bores.types import Number
+
+SWC = 0.2
+SCRATCH = make_scaling_scratch(size=64, dtype=np.float64)
+WATER = np.linspace(0.2, 0.95, 16)
+GAS = np.linspace(0.0, 0.75, 16)
+OIL_WATER_PRESSURE = 12.0 * (1.0 - (WATER - 0.2) / 0.75) ** 2 - 1.0
+GAS_OIL_PRESSURE = 6.0 * (GAS / 0.75) ** 1.5
+
+
+def make_oil_water(axis: str) -> TwoPhaseCapillaryPressureTable:
+    if axis == "water":
+        return TwoPhaseCapillaryPressureTable(
+            wetting_phase="water",
+            non_wetting_phase="oil",
+            reference_saturation=WATER,
+            capillary_pressure=OIL_WATER_PRESSURE,
+            reference_phase="wetting",
+            dtype=np.float64,
+        )
+    return TwoPhaseCapillaryPressureTable(
+        wetting_phase="water",
+        non_wetting_phase="oil",
+        reference_saturation=(1.0 - WATER)[::-1],
+        capillary_pressure=OIL_WATER_PRESSURE[::-1],
+        reference_phase="non_wetting",
+        dtype=np.float64,
+    )
+
+
+def make_gas_oil(axis: str) -> TwoPhaseCapillaryPressureTable:
+    if axis == "gas":
+        return TwoPhaseCapillaryPressureTable(
+            wetting_phase="oil",
+            non_wetting_phase="gas",
+            reference_saturation=GAS,
+            capillary_pressure=GAS_OIL_PRESSURE,
+            reference_phase="non_wetting",
+            dtype=np.float64,
+        )
+    return TwoPhaseCapillaryPressureTable(
+        wetting_phase="oil",
+        non_wetting_phase="gas",
+        reference_saturation=(1.0 - SWC - GAS)[::-1],
+        capillary_pressure=GAS_OIL_PRESSURE[::-1],
+        reference_phase="wetting",
+        dtype=np.float64,
+    )
+
+
+def make_endpoints(**overrides: Number) -> CellEndpoints:
+    """End-points of the tables above, except where `overrides` say otherwise."""
+    values = dict(
+        connate_water=0.2,
+        critical_water=0.25,
+        maximum_water=0.95,
+        connate_gas=0.0,
+        critical_gas=0.05,
+        maximum_gas=0.75,
+        critical_oil_water=0.2,
+        critical_oil_gas=0.1,
+        capillary_connate_water=0.2,
+        capillary_connate_gas=0.0,
+        maximum_water_relperm=np.nan,
+        water_relperm_at_critical_oil=np.nan,
+        maximum_oil_relperm=np.nan,
+        oil_relperm_at_critical_water=np.nan,
+        oil_relperm_at_critical_gas=np.nan,
+        maximum_gas_relperm=np.nan,
+        gas_relperm_at_critical_oil=np.nan,
+        maximum_oil_water_capillary_pressure=np.nan,
+        maximum_gas_oil_capillary_pressure=np.nan,
+    )
+    values.update(overrides)
+    return CellEndpoints(
+        **{name: np.array([value], dtype=np.float64) for name, value in values.items()},
+        three_point=False,
+    )
+
+
+class TestTablesAsTheirOwnEndpoints:
+    """A cell whose end-points are the table's reads the table as it is."""
+
+    @pytest.mark.parametrize("axis", ["water", "oil"])
+    @pytest.mark.parametrize("derivative", [False, True])
+    def test_oil_water_curve_is_unchanged(self, axis: str, derivative: bool) -> None:
+        table = make_oil_water(axis)
+        points = np.linspace(0.22, 0.93, 21)
+        expected = query_oil_water_capillary_pressure(table, points, derivative)
+        result = query_oil_water_capillary_pressure(
+            table, points, derivative, endpoints=make_endpoints(), scratch=SCRATCH
+        )
+        np.testing.assert_allclose(result, expected, atol=1e-9)
+
+    @pytest.mark.parametrize("axis", ["gas", "oil"])
+    @pytest.mark.parametrize("derivative", [False, True])
+    def test_gas_oil_curve_is_unchanged(self, axis: str, derivative: bool) -> None:
+        table = make_gas_oil(axis)
+        points = np.linspace(0.02, 0.73, 21)
+        expected = query_gas_oil_capillary_pressure(table, points, SWC, derivative)
+        result = query_gas_oil_capillary_pressure(
+            table, points, SWC, derivative, endpoints=make_endpoints(), scratch=SCRATCH
+        )
+        np.testing.assert_allclose(result, expected, atol=1e-9)
+
+
+class TestScaledCapillaryPressure:
+    """The curve starts and ends at the cell's saturations and reaches the cell's maximum."""
+
+    @pytest.mark.parametrize("axis", ["water", "oil"])
+    def test_oil_water_curve_is_shifted_to_the_cells_range_and_scaled_to_its_maximum(
+        self, axis: str
+    ) -> None:
+        table = make_oil_water(axis)
+        endpoints = make_endpoints(
+            capillary_connate_water=0.3,
+            maximum_water=0.9,
+            maximum_oil_water_capillary_pressure=22.0,
+        )
+        # The table's largest pressure is 11 at its first row, so the factor is 2.
+        start, end = query_oil_water_capillary_pressure(
+            table, np.array([0.3, 0.9]), endpoints=endpoints, scratch=SCRATCH
+        )
+        assert start == pytest.approx(22.0, abs=1e-6)
+        assert end == pytest.approx(2.0 * OIL_WATER_PRESSURE[-1], abs=1e-6)
+
+    @pytest.mark.parametrize("axis", ["gas", "oil"])
+    def test_gas_oil_curve_is_shifted_to_the_cells_range_and_scaled_to_its_maximum(
+        self, axis: str
+    ) -> None:
+        table = make_gas_oil(axis)
+        endpoints = make_endpoints(
+            capillary_connate_gas=0.1, maximum_gas=0.6, maximum_gas_oil_capillary_pressure=3.0
+        )
+        start, end = query_gas_oil_capillary_pressure(
+            table, np.array([0.1, 0.6]), SWC, endpoints=endpoints, scratch=SCRATCH
+        )
+        assert start == pytest.approx(0.0, abs=1e-6)
+        assert end == pytest.approx(3.0, abs=1e-6)
+
+    @pytest.mark.parametrize("axis", ["water", "oil"])
+    def test_oil_water_slope_is_that_of_the_scaled_values(self, axis: str) -> None:
+        table = make_oil_water(axis)
+        endpoints = make_endpoints(
+            capillary_connate_water=0.25,
+            maximum_water=0.9,
+            maximum_oil_water_capillary_pressure=7.0,
+        )
+        points = np.linspace(0.3, 0.85, 15)
+        step = 1e-6
+        slope = query_oil_water_capillary_pressure(
+            table, points, derivative=True, endpoints=endpoints, scratch=SCRATCH
+        )
+        up = query_oil_water_capillary_pressure(
+            table, points + step, endpoints=endpoints, scratch=SCRATCH
+        )
+        down = query_oil_water_capillary_pressure(
+            table, points - step, endpoints=endpoints, scratch=SCRATCH
+        )
+        np.testing.assert_allclose(slope, (up - down) / (2.0 * step), atol=2e-4)
+
+    @pytest.mark.parametrize("axis", ["gas", "oil"])
+    def test_gas_oil_slope_is_that_of_the_scaled_values(self, axis: str) -> None:
+        table = make_gas_oil(axis)
+        endpoints = make_endpoints(
+            capillary_connate_gas=0.05, maximum_gas=0.7, maximum_gas_oil_capillary_pressure=4.0
+        )
+        points = np.linspace(0.1, 0.65, 15)
+        step = 1e-6
+        slope = query_gas_oil_capillary_pressure(
+            table, points, SWC, derivative=True, endpoints=endpoints, scratch=SCRATCH
+        )
+        up = query_gas_oil_capillary_pressure(
+            table, points + step, SWC, endpoints=endpoints, scratch=SCRATCH
+        )
+        down = query_gas_oil_capillary_pressure(
+            table, points - step, SWC, endpoints=endpoints, scratch=SCRATCH
+        )
+        np.testing.assert_allclose(slope, (up - down) / (2.0 * step), atol=2e-4)

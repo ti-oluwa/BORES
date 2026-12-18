@@ -7,10 +7,9 @@ import numpy as np
 from bores.types import Boolean, FloatArray, IntArray, Number, OneDimension
 
 __all__ = [
-    "CapillaryTableEndpoints",
     "CellEndpoints",
-    "RelPermTableEndpoints",
     "ScalingScratch",
+    "TableCurve",
     "make_scaling_scratch",
 ]
 
@@ -101,78 +100,29 @@ class CellEndpoints(typing.NamedTuple):
         )  # type: ignore[arg-type]
 
 
-class RelPermTableEndpoints(typing.NamedTuple):
-    """The end-points of a relative permeability table, which its cells are scaled from."""
+class TableCurve(typing.NamedTuple):
+    """Where a curve of a table starts, bends and ends, in the saturation of the curve's own phase."""
 
-    connate_water: Number
-    """`SWL`: connate water saturation."""
+    low: Number
+    """Where the curve starts: the critical saturation, or where a capillary pressure curve starts."""
 
-    critical_water: Number
-    """`SWCR`: critical water saturation."""
+    middle: Number
+    """The saturation of the middle point, one critical saturation short of the other end. `NaN` if none."""
 
-    maximum_water: Number
-    """`SWU`: largest water saturation."""
+    high: Number
+    """Where the curve ends."""
 
-    connate_gas: Number
-    """`SGL`: smallest gas saturation."""
+    middle_value: Number
+    """The value at the middle point. `NaN` if none."""
 
-    critical_gas: Number
-    """`SGCR`: critical gas saturation."""
+    maximum: Number
+    """The value at the end of the curve, or the largest absolute pressure of a capillary pressure curve."""
 
-    maximum_gas: Number
-    """`SGU`: largest gas saturation."""
+    axis_is_own: Boolean
+    """Whether the table is indexed by the curve's own phase, or by the one it adds up to."""
 
-    critical_oil_water: Number
-    """`SOWCR`: critical oil saturation in the oil-water system."""
-
-    critical_oil_gas: Number
-    """`SOGCR`: critical oil saturation in the gas-oil system."""
-
-    maximum_water_relperm: Number
-    """Water relative permeability at `SWU`."""
-
-    water_relperm_at_critical_oil: Number
-    """Water relative permeability at `1 - SOWCR`."""
-
-    maximum_oil_water_relperm: Number
-    """Oil relative permeability in the oil-water system at connate water."""
-
-    oil_relperm_at_critical_water: Number
-    """Oil relative permeability in the oil-water system at `SWCR`."""
-
-    maximum_gas_relperm: Number
-    """Gas relative permeability at `SGU`."""
-
-    gas_relperm_at_critical_oil: Number
-    """Gas relative permeability at `1 - SOGCR - SWL`."""
-
-    maximum_oil_gas_relperm: Number
-    """Oil relative permeability in the gas-oil system at `SGL`."""
-
-    oil_relperm_at_critical_gas: Number
-    """Oil relative permeability in the gas-oil system at `SGCR`."""
-
-
-class CapillaryTableEndpoints(typing.NamedTuple):
-    """The end-points of a capillary pressure table, which its cells are scaled from."""
-
-    connate_water: Number
-    """`SWL`: where the oil-water curve starts."""
-
-    maximum_water: Number
-    """`SWU`: where the oil-water curve ends."""
-
-    connate_gas: Number
-    """`SGL`: where the gas-oil curve starts."""
-
-    maximum_gas: Number
-    """`SGU`: where the gas-oil curve ends."""
-
-    maximum_oil_water_capillary_pressure: Number
-    """Largest absolute oil-water capillary pressure on the table."""
-
-    maximum_gas_oil_capillary_pressure: Number
-    """Largest absolute gas-oil capillary pressure on the table."""
+    complement: Number
+    """What the saturation the table is indexed by adds up to with the curve's own phase."""
 
 
 class ScalingScratch(typing.NamedTuple):

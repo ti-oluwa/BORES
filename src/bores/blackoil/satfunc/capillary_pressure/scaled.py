@@ -1,0 +1,162 @@
+"""Reads capillary pressure tables through the end-points of each cell."""
+
+import typing
+
+import numpy as np
+
+from bores.blackoil.satfunc import scaling
+from bores.blackoil.satfunc.endpoints import CellEndpoints, ScalingScratch
+from bores.types import FloatArray, FluidPhase, Number, OneDimension
+
+if typing.TYPE_CHECKING:
+    from bores.blackoil.satfunc.capillary_pressure.tables import TwoPhaseCapillaryPressureTable
+
+__all__ = ["query_scaled_gas_oil_capillary_pressure", "query_scaled_oil_water_capillary_pressure"]
+
+
+def scale_curve(
+    *,
+    table: "TwoPhaseCapillaryPressureTable",
+    curve_id: int,
+    saturation: typing.Any,
+    low: Number,
+    high: Number,
+    axis_is_own: bool,
+    complement: Number,
+    endpoints: CellEndpoints,
+    scratch: ScalingScratch,
+    derivative: bool,
+) -> typing.Any:
+    """
+    Returns the capillary pressure of the cells, or its slope with respect to `saturation`.
+
+    :param table: The table.
+    :param curve_id: `OIL_WATER_PC` or `GAS_OIL_PC`.
+    :param saturation: Water saturation for the oil-water curve, gas saturation for the other.
+    :param low: Where the table's curve starts, in the saturation of the phase it is a function of.
+    :param high: Where the table's curve ends.
+    :param axis_is_own: Whether the table is indexed by that phase.
+    :param complement: What the table's axis saturation adds up to with it.
+    :param endpoints: End-points of the cells, one value for each or one shared.
+    :param scratch: Buffers at least as large as the number of cells.
+    :param derivative: Return the slope instead of the value.
+    """
+    array = np.asarray(saturation, dtype=np.float64)
+    flat: FloatArray[OneDimension] = np.ascontiguousarray(array.reshape(-1))
+    size = flat.shape[0]
+    axis, slope = scratch.axis_saturation[:size], scratch.axis_slope[:size]
+    scaling.map_to_table_axis(
+        curve_id,
+        flat,
+        endpoints,
+        low,
+        np.nan,
+        high,
+        complement,
+        axis_is_own,
+        scaling.RANGE_EPSILON,
+        axis,
+        slope,
+    )
+    # Only the saturation of the phase the table is indexed by is read, so give it for both.
+    values = np.array(
+        table.get_capillary_pressure(wetting_saturation=axis, non_wetting_saturation=axis),
+        dtype=np.float64,
+    )
+    slopes = (
+        np.array(
+            table.get_capillary_pressure_derivative(
+                wetting_saturation=axis, non_wetting_saturation=axis
+            ),
+            dtype=np.float64,
+        )
+        if derivative
+        else values
+    )
+    scaling.scale_capillary_pressure(
+        curve_id,
+        values,
+        slopes,
+        slope,
+        derivative,
+        endpoints,
+        float(np.max(np.abs(table.capillary_pressure))),
+    )
+    return (slopes if derivative else values).reshape(array.shape)
+
+
+def query_scaled_oil_water_capillary_pressure(
+    table: "TwoPhaseCapillaryPressureTable",
+    water_saturation: typing.Any,
+    *,
+    endpoints: CellEndpoints,
+    scratch: ScalingScratch,
+    derivative: bool = False,
+) -> typing.Any:
+    """
+    Queries an oil-water table for cells with their own end-points: the water saturation is mapped
+    from the cell's `SWLPC` to `SWU` onto the table's range, and the pressure scaled to `PCW`.
+
+    :param table: Oil-water capillary pressure table.
+    :param water_saturation: Water saturation of the cells.
+    :param endpoints: End-points of those cells.
+    :param scratch: Buffers at least as large as the number of cells.
+    :param derivative: Return the slope with respect to water saturation.
+    :returns: Capillary pressure, or its slope.
+    """
+    reference = table.reference_saturation
+    axis_is_own = table.get_reference_axis_phase() == FluidPhase.WATER
+    return scale_curve(
+        table=table,
+        curve_id=scaling.OIL_WATER_PC,
+        saturation=water_saturation,
+        low=table.get_connate_water_saturation(),
+        high=float(reference[-1] if axis_is_own else 1.0 - reference[0]),
+        axis_is_own=axis_is_own,
+        complement=1.0,
+        endpoints=endpoints,
+        scratch=scratch,
+        derivative=derivative,
+    )
+
+
+def query_scaled_gas_oil_capillary_pressure(
+    table: "TwoPhaseCapillaryPressureTable",
+    gas_saturation: typing.Any,
+    connate_water_saturation: Number,
+    *,
+    endpoints: CellEndpoints,
+    scratch: ScalingScratch,
+    derivative: bool = False,
+) -> typing.Any:
+    """
+    Queries a gas-oil table for cells with their own end-points: the gas saturation is mapped from
+    the cell's `SGLPC` to `SGU` onto the table's range, and the pressure scaled to `PCG`.
+
+    :param table: Gas-oil capillary pressure table.
+    :param gas_saturation: Gas saturation of the cells.
+    :param connate_water_saturation: The connate water the table is read at.
+    :param endpoints: End-points of those cells.
+    :param scratch: Buffers at least as large as the number of cells.
+    :param derivative: Return the slope with respect to gas saturation.
+    :returns: Capillary pressure, or its slope.
+    """
+    reference = table.reference_saturation
+    swc = connate_water_saturation
+    axis_is_own = table.get_reference_axis_phase() == FluidPhase.GAS
+    if axis_is_own:
+        low, high = float(reference[0]), float(reference[-1])
+    else:
+        low, high = max(0.0, float(1.0 - swc - reference[-1])), float(1.0 - swc - reference[0])
+    return scale_curve(
+        table=table,
+        curve_id=scaling.GAS_OIL_PC,
+        saturation=gas_saturation,
+        low=low,
+        high=high,
+        axis_is_own=axis_is_own,
+        complement=1.0 - swc,
+        endpoints=endpoints,
+        scratch=scratch,
+        derivative=derivative,
+    )

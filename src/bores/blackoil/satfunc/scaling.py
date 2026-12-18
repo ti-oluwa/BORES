@@ -23,12 +23,16 @@ __all__ = [
     "OIL_GAS",
     "OIL_WATER",
     "OIL_WATER_PC",
+    "RANGE_EPSILON",
     "WATER",
     "map_saturation",
     "map_to_table_axis",
     "scale_capillary_pressure",
     "scale_relperm",
 ]
+
+RANGE_EPSILON = 1e-9
+"""The width of a saturation range at or below which a curve is taken to have none."""
 
 WATER = 0
 """The water relative permeability, a function of water saturation."""
