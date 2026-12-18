@@ -24,6 +24,7 @@ from bores.blackoil.satfunc.relperm.models.derivatives import (
 )
 from bores.blackoil.satfunc.relperm.models.kernels import (
     CellRelPerm,
+    RelPermMaximum,
     blend_cells,
     clip_unit,
     finalize_mixed_wet_cell,
@@ -34,6 +35,7 @@ from bores.blackoil.satfunc.relperm.models.kernels import (
     prepare_relperm_inputs,
     rule_derivatives,
     rule_value,
+    to_kernel_maximum,
     to_kernel_minimum,
 )
 from bores.blackoil.satfunc.relperm.models.validation import (
@@ -46,7 +48,7 @@ from bores.blackoil.satfunc.relperm.tables import (
     resolve_min_relperm,
     show_invalid_saturation,
 )
-from bores.blackoil.satfunc.utils import element_at, get_floating_dtype
+from bores.blackoil.satfunc.utils import element_at, get_floating_dtype, value_at
 from bores.constants import c
 from bores.errors import ValidationError
 from bores.types import (
@@ -921,9 +923,9 @@ def compute_let_values_loop(
     oil_water: tuple[Number, Number, Number],
     gas_oil: tuple[Number, Number, Number],
     gas: tuple[Number, Number, Number],
-    maximum_water_relperm: Number,
-    maximum_oil_relperm: Number,
-    maximum_gas_relperm: Number,
+    maximum_water_relperm: RelPermMaximum,
+    maximum_oil_relperm: RelPermMaximum,
+    maximum_gas_relperm: RelPermMaximum,
     wettability: Wettability,
     mixed_wet_water_fraction: Number,
     rule_id: Integer,
@@ -957,9 +959,9 @@ def compute_let_values_loop(
             oil_water=oil_water,
             gas_oil=gas_oil,
             gas=gas,
-            maximum_water_relperm=maximum_water_relperm,
-            maximum_oil_relperm=maximum_oil_relperm,
-            maximum_gas_relperm=maximum_gas_relperm,
+            maximum_water_relperm=value_at(value=maximum_water_relperm, index=i),
+            maximum_oil_relperm=value_at(value=maximum_oil_relperm, index=i),
+            maximum_gas_relperm=value_at(value=maximum_gas_relperm, index=i),
             wettability=wettability,
             mixed_wet_water_fraction=mixed_wet_water_fraction,
             rule_id=rule_id,
@@ -988,9 +990,9 @@ def compute_let_derivatives_loop(
     oil_water: tuple[Number, Number, Number],
     gas_oil: tuple[Number, Number, Number],
     gas: tuple[Number, Number, Number],
-    maximum_water_relperm: Number,
-    maximum_oil_relperm: Number,
-    maximum_gas_relperm: Number,
+    maximum_water_relperm: RelPermMaximum,
+    maximum_oil_relperm: RelPermMaximum,
+    maximum_gas_relperm: RelPermMaximum,
     wettability: Wettability,
     mixed_wet_water_fraction: Number,
     rule_id: Integer,
@@ -1030,9 +1032,9 @@ def compute_let_derivatives_loop(
             oil_water=oil_water,
             gas_oil=gas_oil,
             gas=gas,
-            maximum_water_relperm=maximum_water_relperm,
-            maximum_oil_relperm=maximum_oil_relperm,
-            maximum_gas_relperm=maximum_gas_relperm,
+            maximum_water_relperm=value_at(value=maximum_water_relperm, index=i),
+            maximum_oil_relperm=value_at(value=maximum_oil_relperm, index=i),
+            maximum_gas_relperm=value_at(value=maximum_gas_relperm, index=i),
             wettability=wettability,
             mixed_wet_water_fraction=mixed_wet_water_fraction,
             rule_id=rule_id,
@@ -1069,9 +1071,9 @@ def compute_let_relative_permeabilities_compiled(
     rule_id: Integer,
     saturation_epsilon: Number,
     minimum_mobile_pore_space: Number,
-    maximum_water_relperm: Number = 1.0,
-    maximum_oil_relperm: Number = 1.0,
-    maximum_gas_relperm: Number = 1.0,
+    maximum_water_relperm: RelPermMaximum = 1.0,
+    maximum_oil_relperm: RelPermMaximum = 1.0,
+    maximum_gas_relperm: RelPermMaximum = 1.0,
     wettability: Wettability = Wettability.WATER_WET,
     mixed_wet_water_fraction: Number = 0.5,
     minimum_water_relperm: Number | None = None,
@@ -1129,9 +1131,9 @@ def compute_let_relative_permeabilities_compiled(
         oil_water=oil_water,
         gas_oil=gas_oil,
         gas=gas,
-        maximum_water_relperm=maximum_water_relperm,
-        maximum_oil_relperm=maximum_oil_relperm,
-        maximum_gas_relperm=maximum_gas_relperm,
+        maximum_water_relperm=to_kernel_maximum(maximum=maximum_water_relperm),
+        maximum_oil_relperm=to_kernel_maximum(maximum=maximum_oil_relperm),
+        maximum_gas_relperm=to_kernel_maximum(maximum=maximum_gas_relperm),
         wettability=wettability,
         mixed_wet_water_fraction=mixed_wet_water_fraction,
         rule_id=rule_id,
@@ -1170,9 +1172,9 @@ def compute_let_relative_permeability_derivatives_compiled(
     rule_id: Integer,
     saturation_epsilon: Number,
     minimum_mobile_pore_space: Number,
-    maximum_water_relperm: Number = 1.0,
-    maximum_oil_relperm: Number = 1.0,
-    maximum_gas_relperm: Number = 1.0,
+    maximum_water_relperm: RelPermMaximum = 1.0,
+    maximum_oil_relperm: RelPermMaximum = 1.0,
+    maximum_gas_relperm: RelPermMaximum = 1.0,
     wettability: Wettability = Wettability.WATER_WET,
     mixed_wet_water_fraction: Number = 0.5,
     minimum_water_relperm: Number | None = None,
@@ -1237,9 +1239,9 @@ def compute_let_relative_permeability_derivatives_compiled(
         oil_water=oil_water,
         gas_oil=gas_oil,
         gas=gas,
-        maximum_water_relperm=maximum_water_relperm,
-        maximum_oil_relperm=maximum_oil_relperm,
-        maximum_gas_relperm=maximum_gas_relperm,
+        maximum_water_relperm=to_kernel_maximum(maximum=maximum_water_relperm),
+        maximum_oil_relperm=to_kernel_maximum(maximum=maximum_oil_relperm),
+        maximum_gas_relperm=to_kernel_maximum(maximum=maximum_gas_relperm),
         wettability=wettability,
         mixed_wet_water_fraction=mixed_wet_water_fraction,
         rule_id=rule_id,
@@ -1461,9 +1463,9 @@ def compute_let_values_and_derivatives_loop(
     oil_water: tuple[Number, Number, Number],
     gas_oil: tuple[Number, Number, Number],
     gas: tuple[Number, Number, Number],
-    maximum_water_relperm: Number,
-    maximum_oil_relperm: Number,
-    maximum_gas_relperm: Number,
+    maximum_water_relperm: RelPermMaximum,
+    maximum_oil_relperm: RelPermMaximum,
+    maximum_gas_relperm: RelPermMaximum,
     wettability: Wettability,
     mixed_wet_water_fraction: Number,
     rule_id: Integer,
@@ -1506,9 +1508,9 @@ def compute_let_values_and_derivatives_loop(
             oil_water=oil_water,
             gas_oil=gas_oil,
             gas=gas,
-            maximum_water_relperm=maximum_water_relperm,
-            maximum_oil_relperm=maximum_oil_relperm,
-            maximum_gas_relperm=maximum_gas_relperm,
+            maximum_water_relperm=value_at(value=maximum_water_relperm, index=i),
+            maximum_oil_relperm=value_at(value=maximum_oil_relperm, index=i),
+            maximum_gas_relperm=value_at(value=maximum_gas_relperm, index=i),
             wettability=wettability,
             mixed_wet_water_fraction=mixed_wet_water_fraction,
             rule_id=rule_id,
@@ -1548,9 +1550,9 @@ def compute_let_relative_permeabilities_and_derivatives_compiled(
     rule_id: Integer,
     saturation_epsilon: Number,
     minimum_mobile_pore_space: Number,
-    maximum_water_relperm: Number = 1.0,
-    maximum_oil_relperm: Number = 1.0,
-    maximum_gas_relperm: Number = 1.0,
+    maximum_water_relperm: RelPermMaximum = 1.0,
+    maximum_oil_relperm: RelPermMaximum = 1.0,
+    maximum_gas_relperm: RelPermMaximum = 1.0,
     wettability: Wettability = Wettability.WATER_WET,
     mixed_wet_water_fraction: Number = 0.5,
     minimum_water_relperm: Number | None = None,
@@ -1617,9 +1619,9 @@ def compute_let_relative_permeabilities_and_derivatives_compiled(
         oil_water=oil_water,
         gas_oil=gas_oil,
         gas=gas,
-        maximum_water_relperm=maximum_water_relperm,
-        maximum_oil_relperm=maximum_oil_relperm,
-        maximum_gas_relperm=maximum_gas_relperm,
+        maximum_water_relperm=to_kernel_maximum(maximum=maximum_water_relperm),
+        maximum_oil_relperm=to_kernel_maximum(maximum=maximum_oil_relperm),
+        maximum_gas_relperm=to_kernel_maximum(maximum=maximum_gas_relperm),
         wettability=wettability,
         mixed_wet_water_fraction=mixed_wet_water_fraction,
         rule_id=rule_id,
@@ -1709,9 +1711,9 @@ def compute_let_relative_permeabilities(
     gas_L: Number,
     gas_E: Number,
     gas_T: Number,
-    maximum_water_relperm: Number = 1.0,
-    maximum_oil_relperm: Number = 1.0,
-    maximum_gas_relperm: Number = 1.0,
+    maximum_water_relperm: RelPermMaximum = 1.0,
+    maximum_oil_relperm: RelPermMaximum = 1.0,
+    maximum_gas_relperm: RelPermMaximum = 1.0,
     wettability: Wettability = Wettability.WATER_WET,
     mixed_wet_water_fraction: Number = 0.5,
     mixing_rule: MixingRule = baker_linear_rule,
@@ -2244,9 +2246,9 @@ def compute_let_water_wet_system(
     oil_water: LETParameters,
     gas_oil: LETParameters,
     gas: LETParameters,
-    maximum_water_relperm: Number,
-    maximum_oil_relperm: Number,
-    maximum_gas_relperm: Number,
+    maximum_water_relperm: RelPermMaximum,
+    maximum_oil_relperm: RelPermMaximum,
+    maximum_gas_relperm: RelPermMaximum,
     mixing_rule: MixingRule,
     minimum_mobile_pore_space: Number,
     finite_difference_epsilon: Number,
@@ -2372,9 +2374,9 @@ def compute_let_oil_wet_system(
     water: LETParameters,
     oil_water: LETParameters,
     gas: LETParameters,
-    maximum_water_relperm: Number,
-    maximum_oil_relperm: Number,
-    maximum_gas_relperm: Number,
+    maximum_water_relperm: RelPermMaximum,
+    maximum_oil_relperm: RelPermMaximum,
+    maximum_gas_relperm: RelPermMaximum,
     mixing_rule: MixingRule,
     minimum_mobile_pore_space: Number,
     finite_difference_epsilon: Number,
@@ -2505,9 +2507,9 @@ def compute_let_relative_permeability_derivatives(
     minimum_mobile_pore_space: Number,
     finite_difference_epsilon: Number,
     saturation_epsilon: Number,
-    maximum_water_relperm: Number = 1.0,
-    maximum_oil_relperm: Number = 1.0,
-    maximum_gas_relperm: Number = 1.0,
+    maximum_water_relperm: RelPermMaximum = 1.0,
+    maximum_oil_relperm: RelPermMaximum = 1.0,
+    maximum_gas_relperm: RelPermMaximum = 1.0,
     wettability: Wettability = Wettability.WATER_WET,
     mixed_wet_water_fraction: Number = 0.5,
     mixing_rule: MixingRule = baker_linear_rule,
@@ -2889,6 +2891,36 @@ class LETThreePhaseRelPermTable(RelativePermeabilityTable):
             )
         return swc, sorw, sorg, sgr  # type: ignore[return-value]
 
+    def resolve_endpoint_relperms(
+        self,
+        maximum_water_relperm: RelPermMaximum | None = None,
+        maximum_oil_relperm: RelPermMaximum | None = None,
+        maximum_gas_relperm: RelPermMaximum | None = None,
+    ) -> tuple[RelPermMaximum, RelPermMaximum, RelPermMaximum]:
+        """
+        Returns the maximum relative permeabilities for an evaluation: each argument if given,
+        otherwise the value set on the model.
+
+        :param maximum_water_relperm: Water relative permeability at its maximum, or `None` for
+            the model's.
+        :param maximum_oil_relperm: Oil relative permeability at connate water, or `None` for the
+            model's.
+        :param maximum_gas_relperm: Gas relative permeability at its maximum, or `None` for the
+            model's.
+        :returns: The water, oil and gas maxima.
+        """
+        return (
+            maximum_water_relperm
+            if maximum_water_relperm is not None
+            else self.get_water_relperm_endpoint(),
+            maximum_oil_relperm
+            if maximum_oil_relperm is not None
+            else self.get_oil_relperm_endpoint(),
+            maximum_gas_relperm
+            if maximum_gas_relperm is not None
+            else self.get_gas_relperm_endpoint(),
+        )
+
     def evaluate_with_derivatives(
         self,
         water_saturation: NumberOrArray[NDimension],
@@ -2898,6 +2930,9 @@ class LETThreePhaseRelPermTable(RelativePermeabilityTable):
         residual_oil_saturation_water: NumberOrArray[NDimension] | None = None,
         residual_oil_saturation_gas: NumberOrArray[NDimension] | None = None,
         residual_gas_saturation: NumberOrArray[NDimension] | None = None,
+        maximum_water_relperm: RelPermMaximum | None = None,
+        maximum_oil_relperm: RelPermMaximum | None = None,
+        maximum_gas_relperm: RelPermMaximum | None = None,
         **kwargs: typing.Any,
     ) -> tuple[RelativePermeabilities, RelativePermeabilityDerivatives]:
         """
@@ -2919,10 +2954,19 @@ class LETThreePhaseRelPermTable(RelativePermeabilityTable):
             to use the model's value.
         :param residual_gas_saturation: Residual gas saturation, or `None` to use the model's
             value.
+        :param maximum_water_relperm: Water relative permeability at its maximum, one value or one per
+            cell, or `None` to use the model's value.
+        :param maximum_oil_relperm: Same for oil.
+        :param maximum_gas_relperm: Same for gas.
         :param kwargs: Other key word arguments, which this model does not use.
         :return: Tuple of the `RelativePermeabilities` and `RelativePermeabilityDerivatives`
             dictionaries.
         """
+        krw_max, kro_max, krg_max = self.resolve_endpoint_relperms(
+            maximum_water_relperm=maximum_water_relperm,
+            maximum_oil_relperm=maximum_oil_relperm,
+            maximum_gas_relperm=maximum_gas_relperm,
+        )
         swc, sorw, sorg, sgr = self.resolve_endpoint_saturations(
             irreducible_water_saturation=irreducible_water_saturation,
             residual_oil_saturation_water=residual_oil_saturation_water,
@@ -2940,6 +2984,9 @@ class LETThreePhaseRelPermTable(RelativePermeabilityTable):
                     residual_oil_saturation_water=sorw,
                     residual_oil_saturation_gas=sorg,
                     residual_gas_saturation=sgr,
+                    maximum_water_relperm=krw_max,
+                    maximum_oil_relperm=kro_max,
+                    maximum_gas_relperm=krg_max,
                 ),
                 self.derivatives(
                     water_saturation,
@@ -2949,6 +2996,9 @@ class LETThreePhaseRelPermTable(RelativePermeabilityTable):
                     residual_oil_saturation_water=sorw,
                     residual_oil_saturation_gas=sorg,
                     residual_gas_saturation=sgr,
+                    maximum_water_relperm=krw_max,
+                    maximum_oil_relperm=kro_max,
+                    maximum_gas_relperm=krg_max,
                 ),
             )
         return compute_let_relative_permeabilities_and_derivatives_compiled(
@@ -2966,9 +3016,9 @@ class LETThreePhaseRelPermTable(RelativePermeabilityTable):
             rule_id=rule_id,
             saturation_epsilon=c.SATURATION_EPSILON,
             minimum_mobile_pore_space=c.MINIMUM_MOBILE_PORE_SPACE,
-            maximum_water_relperm=self.get_water_relperm_endpoint(),
-            maximum_oil_relperm=self.get_oil_relperm_endpoint(),
-            maximum_gas_relperm=self.get_gas_relperm_endpoint(),
+            maximum_water_relperm=krw_max,
+            maximum_oil_relperm=kro_max,
+            maximum_gas_relperm=krg_max,
             wettability=self.wettability,
             mixed_wet_water_fraction=self.mixed_wet_water_fraction,
             minimum_water_relperm=resolve_min_relperm(self.minimum_water_relperm),
@@ -2985,6 +3035,9 @@ class LETThreePhaseRelPermTable(RelativePermeabilityTable):
         residual_oil_saturation_water: NumberOrArray[NDimension] | None = None,
         residual_oil_saturation_gas: NumberOrArray[NDimension] | None = None,
         residual_gas_saturation: NumberOrArray[NDimension] | None = None,
+        maximum_water_relperm: RelPermMaximum | None = None,
+        maximum_oil_relperm: RelPermMaximum | None = None,
+        maximum_gas_relperm: RelPermMaximum | None = None,
         **kwargs: typing.Any,
     ) -> RelativePermeabilities:
         """
@@ -3000,8 +3053,17 @@ class LETThreePhaseRelPermTable(RelativePermeabilityTable):
         :param residual_oil_saturation_water: Optional override for sorw.
         :param residual_oil_saturation_gas: Optional override for sorg.
         :param residual_gas_saturation: Optional override for sgr.
+        :param maximum_water_relperm: Water relative permeability at its maximum, one value or one per
+            cell, or `None` to use the model's value.
+        :param maximum_oil_relperm: Same for oil.
+        :param maximum_gas_relperm: Same for gas.
         :return: `RelativePermeabilities` dictionary.
         """
+        krw_max, kro_max, krg_max = self.resolve_endpoint_relperms(
+            maximum_water_relperm=maximum_water_relperm,
+            maximum_oil_relperm=maximum_oil_relperm,
+            maximum_gas_relperm=maximum_gas_relperm,
+        )
         swc, sorw, sorg, sgr = self.resolve_endpoint_saturations(
             irreducible_water_saturation=irreducible_water_saturation,
             residual_oil_saturation_water=residual_oil_saturation_water,
@@ -3029,9 +3091,9 @@ class LETThreePhaseRelPermTable(RelativePermeabilityTable):
             gas_L=self.gas.L,
             gas_E=self.gas.E,
             gas_T=self.gas.T,
-            maximum_water_relperm=self.get_water_relperm_endpoint(),
-            maximum_oil_relperm=self.get_oil_relperm_endpoint(),
-            maximum_gas_relperm=self.get_gas_relperm_endpoint(),
+            maximum_water_relperm=krw_max,
+            maximum_oil_relperm=kro_max,
+            maximum_gas_relperm=krg_max,
             wettability=self.wettability,
             mixed_wet_water_fraction=self.mixed_wet_water_fraction,
             mixing_rule=typing.cast(MixingRule, self.mixing_rule),
@@ -3052,6 +3114,9 @@ class LETThreePhaseRelPermTable(RelativePermeabilityTable):
         residual_oil_saturation_water: NumberOrArray[NDimension] | None = None,
         residual_oil_saturation_gas: NumberOrArray[NDimension] | None = None,
         residual_gas_saturation: NumberOrArray[NDimension] | None = None,
+        maximum_water_relperm: RelPermMaximum | None = None,
+        maximum_oil_relperm: RelPermMaximum | None = None,
+        maximum_gas_relperm: RelPermMaximum | None = None,
         **kwargs: typing.Any,
     ) -> RelativePermeabilityDerivatives:
         """
@@ -3095,8 +3160,17 @@ class LETThreePhaseRelPermTable(RelativePermeabilityTable):
             provided.
         :param residual_gas_saturation: Optional override for the residual gas
             saturation. Uses the model default when not provided.
+        :param maximum_water_relperm: Water relative permeability at its maximum, one value or one per
+            cell, or `None` to use the model's value.
+        :param maximum_oil_relperm: Same for oil.
+        :param maximum_gas_relperm: Same for gas.
         :return: `RelativePermeabilityDerivatives` dictionary.
         """
+        krw_max, kro_max, krg_max = self.resolve_endpoint_relperms(
+            maximum_water_relperm=maximum_water_relperm,
+            maximum_oil_relperm=maximum_oil_relperm,
+            maximum_gas_relperm=maximum_gas_relperm,
+        )
         swc, sorw, sorg, sgr = self.resolve_endpoint_saturations(
             irreducible_water_saturation=irreducible_water_saturation,
             residual_oil_saturation_water=residual_oil_saturation_water,
@@ -3119,9 +3193,9 @@ class LETThreePhaseRelPermTable(RelativePermeabilityTable):
             minimum_mobile_pore_space=c.MINIMUM_MOBILE_PORE_SPACE,
             finite_difference_epsilon=c.FINITE_DIFFERENCE_EPSILON,
             saturation_epsilon=c.SATURATION_EPSILON,
-            maximum_water_relperm=self.get_water_relperm_endpoint(),
-            maximum_oil_relperm=self.get_oil_relperm_endpoint(),
-            maximum_gas_relperm=self.get_gas_relperm_endpoint(),
+            maximum_water_relperm=krw_max,
+            maximum_oil_relperm=kro_max,
+            maximum_gas_relperm=krg_max,
             wettability=self.wettability,
             mixed_wet_water_fraction=self.mixed_wet_water_fraction,
             mixing_rule=typing.cast(MixingRule, self.mixing_rule),  # type: ignore[arg-type]

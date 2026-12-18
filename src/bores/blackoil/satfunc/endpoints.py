@@ -292,18 +292,24 @@ class GroupedEndpoints:
 
 
 def get_relperm_overrides(
-    *, endpoints: CellEndpoints, size: Integer
+    *, endpoints: CellEndpoints, size: Integer, table: "RelativePermeabilityTable"
 ) -> dict[str, NumberArray[OneDimension]]:
     """
     Returns the end-points a parametric relative permeability model is evaluated with, as the
     keywords it takes. Its curve is its parameters, so no axis map is applied.
 
+    A cell that gives a maximum relative permeability (`KRW`, `KRO`, `KRG`) takes it, and one
+    that does not keeps the model's own. A keyword no cell gives is left out, so the model
+    reads its own number.
+
     :param endpoints: The end-points of the cells.
     :param size: Number of cells, which every array is broadcast to without copying.
-    :returns: `swc` (the critical water saturation), `sorw`, `sorg` and `sgr`, per cell.
+    :param table: The parametric model, which gives the maxima a cell does not.
+    :returns: `swc` (the critical water saturation), `sorw`, `sorg` and `sgr`, per cell, and
+        the maxima that some cell gives.
     """
     shape = (int(size),)
-    return typing.cast(
+    overrides = typing.cast(
         "dict[str, NumberArray[OneDimension]]",
         {
             "irreducible_water_saturation": np.broadcast_to(endpoints.critical_water, shape),
@@ -312,6 +318,20 @@ def get_relperm_overrides(
             "residual_gas_saturation": np.broadcast_to(endpoints.critical_gas, shape),
         },
     )
+    for keyword, given, own in (
+        (
+            "maximum_water_relperm",
+            endpoints.maximum_water_relperm,
+            table.get_water_relperm_endpoint,
+        ),
+        ("maximum_oil_relperm", endpoints.maximum_oil_relperm, table.get_oil_relperm_endpoint),
+        ("maximum_gas_relperm", endpoints.maximum_gas_relperm, table.get_gas_relperm_endpoint),
+    ):
+        missing = np.isnan(given)
+        if missing.all():
+            continue
+        overrides[keyword] = np.broadcast_to(np.where(missing, np.float64(own()), given), shape)
+    return overrides
 
 
 def get_capillary_overrides(
@@ -423,7 +443,7 @@ class EndpointScaling:
 
             drainage_groups.append(drainage if scaled else None)
             relperm_overrides.append(
-                get_relperm_overrides(endpoints=drainage, size=size)
+                get_relperm_overrides(endpoints=drainage, size=size, table=table)
                 if scaled and not is_scalable(table)
                 else None
             )

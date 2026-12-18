@@ -31,6 +31,7 @@ __all__ = [
     "NO_MINIMUM",
     "CellRelPerm",
     "FlatRelPermInputs",
+    "RelPermMaximum",
     "blend_cells",
     "clip_unit",
     "finalize_mixed_wet_cell",
@@ -42,11 +43,29 @@ __all__ = [
     "prepare_relperm_inputs",
     "rule_derivatives",
     "rule_value",
+    "to_kernel_maximum",
     "to_kernel_minimum",
 ]
 
 NO_MINIMUM = -1.0
 """Value that stands for "no minimum relative permeability" inside a compiled kernel."""
+
+
+RelPermMaximum = Number | NumberArray[OneDimension]
+"""A maximum relative permeability: one number for every cell, or one value per cell."""
+
+
+def to_kernel_maximum(*, maximum: RelPermMaximum) -> RelPermMaximum:
+    """
+    Brings a maximum relative permeability to the form the compiled loops take: a number stays
+    a number, and anything array-like becomes a contiguous flat float64 array.
+
+    :param maximum: A number, or the maximum of each cell.
+    :returns: The number, or a flat array of the maxima.
+    """
+    if np.ndim(maximum) == 0:
+        return float(maximum)  # type: ignore[arg-type]
+    return np.ascontiguousarray(np.asarray(maximum, dtype=np.float64).reshape(-1))
 
 
 def to_kernel_minimum(minimum: Number | None) -> Number:

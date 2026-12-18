@@ -449,3 +449,80 @@ class TestBrooksCoreyDerivativeAboveTheMobileRange:
         assert derivatives["dkrw_dsw"][0] > 0.0
         assert derivatives["dkrw_dsw"][1:] == pytest.approx(0.0, abs=1e-12)
         assert relperm[1] == pytest.approx(relperm[2])
+
+
+class TestPerCellRelpermMaxima:
+    """A cell's own KRW, KRO and KRG replace the model's maxima, cell by cell."""
+
+    N_CELLS = 40
+
+    @pytest.fixture(scope="class")
+    def maxima(self) -> dict[str, FloatArray[OneDimension]]:
+        rng = np.random.default_rng(5)
+        return {
+            "maximum_water_relperm": rng.uniform(0.2, 1.0, self.N_CELLS),
+            "maximum_oil_relperm": rng.uniform(0.5, 1.0, self.N_CELLS),
+            "maximum_gas_relperm": rng.uniform(0.2, 1.0, self.N_CELLS),
+        }
+
+    @pytest.fixture(scope="class")
+    def cells(
+        self,
+    ) -> tuple[FloatArray[OneDimension], FloatArray[OneDimension], FloatArray[OneDimension]]:
+        p = np.random.default_rng(8).dirichlet([2.0, 2.0, 1.0], size=self.N_CELLS)
+        return p[:, 0].copy(), p[:, 1].copy(), p[:, 2].copy()
+
+    @pytest.mark.parametrize("model", ["brooks_corey", "let"])
+    @pytest.mark.parametrize("wettability", list(Wettability))
+    @pytest.mark.parametrize("rule", RULES, ids=lambda r: getattr(r, "name", str(r)))
+    def test_matches_a_model_with_that_cells_scalar_maxima(
+        self,
+        model: str,
+        wettability: Wettability,
+        rule: Callable[..., typing.Any],
+        maxima: dict[str, FloatArray[OneDimension]],
+        cells: tuple[FloatArray[OneDimension], FloatArray[OneDimension], FloatArray[OneDimension]],
+    ) -> None:
+        sw, so, sg = cells
+        table = make_table(model, wettability=wettability, mixing_rule=rule)
+        relperm, derivatives = table.evaluate_with_derivatives(
+            water_saturation=sw, oil_saturation=so, gas_saturation=sg, **maxima
+        )
+        for i in range(self.N_CELLS):
+            reference = make_table(
+                model,
+                wettability=wettability,
+                mixing_rule=rule,
+                **{name: float(values[i]) for name, values in maxima.items()},
+            )
+            expected, expected_derivatives = reference.evaluate_with_derivatives(
+                water_saturation=sw[i : i + 1],
+                oil_saturation=so[i : i + 1],
+                gas_saturation=sg[i : i + 1],
+            )
+            for phase in ("water", "oil", "gas"):
+                assert relperm[phase][i] == pytest.approx(expected[phase][0], rel=1e-12, abs=1e-14)
+            for name, value in expected_derivatives.items():
+                assert derivatives[name][i] == pytest.approx(value[0], rel=1e-10, abs=1e-12)
+
+    @pytest.mark.parametrize("model", ["brooks_corey", "let"])
+    def test_custom_mixing_rule_reads_the_maxima_per_cell_too(
+        self,
+        model: str,
+        maxima: dict[str, FloatArray[OneDimension]],
+        cells: tuple[FloatArray[OneDimension], FloatArray[OneDimension], FloatArray[OneDimension]],
+    ) -> None:
+        sw, so, sg = cells
+
+        def custom_rule(*args: typing.Any, **kwargs: typing.Any) -> typing.Any:
+            return baker_linear_rule(*args, **kwargs)
+
+        assert get_builtin_rule_id(custom_rule) is None
+        custom = make_table(model, mixing_rule=custom_rule).evaluate(
+            water_saturation=sw, oil_saturation=so, gas_saturation=sg, **maxima
+        )
+        builtin = make_table(model, mixing_rule=baker_linear_rule).evaluate(
+            water_saturation=sw, oil_saturation=so, gas_saturation=sg, **maxima
+        )
+        for phase in ("water", "oil", "gas"):
+            np.testing.assert_allclose(custom[phase], builtin[phase], rtol=1e-12)

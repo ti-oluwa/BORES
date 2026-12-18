@@ -211,3 +211,63 @@ class TestParametricOverrides:
             gas_saturation=models["sg"][:1],
         )
         assert result["krw"] == pytest.approx(krw["water"][0], rel=1e-6)
+
+
+class TestParametricMaxima:
+    """A cell's KRW and KRG replace a parametric model's maxima; one the deck leaves out keeps
+    the model's."""
+
+    def test_cells_take_their_own_maxima_and_the_rest_keep_the_models(self) -> None:
+        from bores.blackoil.caches.satfunc import compute_satfunc_cache
+        from bores.blackoil.satfunc.relperm.models.brooks_corey import BrooksCoreyRelPermTable
+
+        relperm = BrooksCoreyRelPermTable(
+            water_exponent=2.0,
+            oil_exponent=2.0,
+            gas_exponent=2.0,
+            irreducible_water_saturation=0.2,
+            residual_oil_saturation_water=0.2,
+            residual_oil_saturation_gas=0.1,
+            residual_gas_saturation=0.05,
+            maximum_water_relperm=0.9,
+            maximum_oil_relperm=0.8,
+        )
+        satfunc = SatFunc(
+            tables={1: SatFuncTables(relperm, None), 2: SatFuncTables(relperm, None)}
+        )
+        regions = REGIONS
+        rock = make_rock(
+            "SWL\n 0.2 /\nSWCR\n 0.2 /\nSOWCR\n 0.2 /\nSOGCR\n 0.1 /\nSGCR\n 0.05 /\n"
+            "KRW\n 0.4 0.5 0.6 0.7 /\nKRG\n 0.3 /\n"
+        )
+        scaling = build_endpoint_scaling(rock=rock, satfunc=satfunc, saturation_region=regions)
+        assert scaling is not None
+        groups = group_cells_by_region(saturation_region=regions)
+        cache = compute_satfunc_cache(
+            water_saturation=np.full(4, 0.6),
+            oil_saturation=np.full(4, 0.25),
+            gas_saturation=np.full(4, 0.15),
+            saturation_region=regions,
+            satfunc=satfunc,
+            region_groups=groups,
+            endpoints=scaling.for_groups(region_groups=groups, satfunc=satfunc),
+            dtype=np.float64,
+        )
+        for i, krw_max in enumerate([0.4, 0.5, 0.6, 0.7]):
+            expected = BrooksCoreyRelPermTable(
+                water_exponent=2.0,
+                oil_exponent=2.0,
+                gas_exponent=2.0,
+                irreducible_water_saturation=0.2,
+                residual_oil_saturation_water=0.2,
+                residual_oil_saturation_gas=0.1,
+                residual_gas_saturation=0.05,
+                maximum_water_relperm=krw_max,
+                maximum_oil_relperm=0.8,
+                maximum_gas_relperm=0.3,
+            ).evaluate(water_saturation=0.6, oil_saturation=0.25, gas_saturation=0.15)
+            assert cache.water_relative_permeability[i] == pytest.approx(
+                expected["water"], rel=1e-6
+            )
+            assert cache.gas_relative_permeability[i] == pytest.approx(expected["gas"], rel=1e-6)
+            assert cache.oil_relative_permeability[i] == pytest.approx(expected["oil"], rel=1e-6)
