@@ -10,7 +10,7 @@ import numba
 import numpy as np
 from typing_extensions import Self
 
-from bores.blackoil.satfunc.utils import element_at
+from bores.blackoil.satfunc.utils import element_at, value_at
 from bores.constants import c
 from bores.types import (
     Boolean,
@@ -31,6 +31,7 @@ __all__ = [
     "compute_land_trapping_coefficient",
     "compute_land_trapping_coefficient_scalar",
     "rescale_scanning_saturation",
+    "trap_scanning_saturation",
 ]
 
 
@@ -272,6 +273,97 @@ def rescale_scanning_saturation(
 
         current = element_at(array=saturation, index=i)
         if span > saturation_epsilon and table_span > saturation_epsilon:
+            scale = table_span / span
+            out_saturation[i] = table_start + (current - start) * scale
+            out_scale[i] = scale
+        else:
+            out_saturation[i] = current
+            out_scale[i] = 1.0
+
+
+@numba.njit(cache=True, error_model="numpy")
+def trap_scanning_saturation(
+    size: Integer,
+    saturation: NumberArray[OneDimension],
+    reversal_saturation: NumberArray[OneDimension],
+    other_saturation: NumberArray[OneDimension],
+    from_remaining_oil: Boolean,
+    on_wetting_axis: Boolean,
+    maximum_trapped_saturation: Number | NumberArray[OneDimension],
+    maximum_saturation: Number | NumberArray[OneDimension],
+    curve_start: Number | NumberArray[OneDimension],
+    curve_end: Number | NumberArray[OneDimension],
+    land_epsilon: Number,
+    span_epsilon: Number,
+    out_trapped_saturation: NumberArray[OneDimension],
+    out_saturation: NumberArray[OneDimension],
+    out_scale: NumberArray[OneDimension],
+) -> None:
+    """
+    Traps the non-wetting phase of each cell by Land's relation, with the cell's own end-points,
+    and stretches its saturation onto the span of its imbibition curve, in one pass.
+
+    It is `compute_land_residual_from_reversal` followed by `rescale_scanning_saturation`, for
+    cells whose end-points are their own, so every end-point may be one value per cell. Land's
+    coefficient is worked out for each cell from the most it can trap and the largest saturation
+    it reaches, as `compute_land_trapping_coefficient` does from the tables. A cell that can trap
+    nothing is not stretched, and its trapped saturation is the most it can trap.
+
+    :param size: Number of cells.
+    :param saturation: Saturation the imbibition curve is to be read at, in the cell.
+    :param reversal_saturation: Saturation at the drainage to imbibition reversal.
+    :param other_saturation: The saturation that, with the reversal, leaves the oil when
+        `from_remaining_oil` is set.
+    :param from_remaining_oil: Whether the non-wetting phase is the oil left at the reversal,
+        `1 - reversal - other`, rather than the reversal saturation itself.
+    :param on_wetting_axis: Whether `saturation` is the wetting phase's, see
+        `rescale_scanning_saturation`.
+    :param maximum_trapped_saturation: The most each cell traps: its imbibition curve's critical
+        saturation of the non-wetting phase.
+    :param maximum_saturation: The largest non-wetting saturation of each cell's drainage curve.
+    :param curve_start: Where each cell's imbibition curve starts, in the saturation of `saturation`.
+    :param curve_end: Where it ends.
+    :param land_epsilon: Guard of Land's relation against division by zero.
+    :param span_epsilon: Smallest span that is stretched.
+    :param out_trapped_saturation: Receives each cell's trapped non-wetting saturation.
+    :param out_saturation: Receives the saturation to read the imbibition curve at, in the cell.
+    :param out_scale: Receives the slope of the stretch.
+    """
+    for i in range(size):
+        reversal = element_at(array=reversal_saturation, index=i)
+        current = element_at(array=saturation, index=i)
+        most_trapped = value_at(value=maximum_trapped_saturation, index=i)
+        if most_trapped <= 0.0:
+            out_trapped_saturation[i] = most_trapped
+            out_saturation[i] = current
+            out_scale[i] = 1.0
+            continue
+
+        if from_remaining_oil:
+            initial = max(0.0, 1.0 - reversal - element_at(array=other_saturation, index=i))
+        else:
+            initial = reversal
+        trapped = compute_land_residual_saturation_scalar(
+            initial_non_wetting_saturation=initial,
+            maximum_residual_saturation=most_trapped,
+            land_trapping_coefficient=compute_land_trapping_coefficient_scalar(
+                maximum_residual_saturation=most_trapped,
+                maximum_non_wetting_saturation=value_at(value=maximum_saturation, index=i),
+                saturation_epsilon=land_epsilon,
+            ),
+            saturation_epsilon=land_epsilon,
+        )
+        out_trapped_saturation[i] = trapped
+        if on_wetting_axis:
+            start = reversal
+            span = 1.0 - trapped - reversal
+        else:
+            start = trapped
+            span = reversal - trapped
+
+        table_start = value_at(value=curve_start, index=i)
+        table_span = value_at(value=curve_end, index=i) - table_start
+        if span > span_epsilon and table_span > span_epsilon:
             scale = table_span / span
             out_saturation[i] = table_start + (current - start) * scale
             out_scale[i] = scale

@@ -1,6 +1,7 @@
 import typing
 
 import numba
+import numba.extending
 import numpy as np
 import numpy.typing as npt
 from scipy.interpolate import PchipInterpolator
@@ -473,6 +474,45 @@ def element_at(array: NumberArray[OneDimension], index: Integer) -> Number:
     same code.
     """
     return array[0] if array.size == 1 else array[index]  # type: ignore[return-value]
+
+
+def value_at(value: Number | NumberArray[OneDimension], index: Integer) -> Number:
+    """
+    Returns a cell's value of a quantity that is either one number for every cell, or an
+    array read with `element_at`.
+
+    A kernel that takes a table's end-point as a number, or each cell's as an array, reads
+    both through this, so the number stays a number when nothing is scaled and the kernel
+    compiles to exactly what it did before.
+
+    :param value: A number, or an array with one value per cell or a single value.
+    :param index: The cell.
+    :returns: The cell's value.
+    """
+    if isinstance(value, np.ndarray):
+        return value[0] if value.size == 1 else value[index]  # type: ignore[return-value]
+    return value
+
+
+@numba.extending.overload(value_at, inline="always")
+def overload_value_at(
+    value: typing.Any, index: typing.Any
+) -> typing.Callable[[typing.Any, typing.Any], typing.Any]:
+    """
+    Compiles `value_at` for a number or an array. Numba hands the overload the argument types,
+    and the implementations their values, and needs both to be declared alike.
+    """
+    if isinstance(value, numba.types.Array):
+
+        def read_array(value: typing.Any, index: typing.Any) -> typing.Any:
+            return value[0] if value.size == 1 else value[index]
+
+        return read_array
+
+    def read_number(value: typing.Any, index: typing.Any) -> typing.Any:
+        return value
+
+    return read_number
 
 
 def prepare_kernel_inputs(

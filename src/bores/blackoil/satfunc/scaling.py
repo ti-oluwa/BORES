@@ -29,6 +29,7 @@ __all__ = [
     "map_to_table_axis",
     "scale_capillary_pressure",
     "scale_relperm",
+    "unmap_saturation",
 ]
 
 RANGE_EPSILON = 1e-9
@@ -202,15 +203,15 @@ def map_to_table_axis(
         else:
             own = saturation[i]
         mapped, slope = map_saturation(
-            own,
-            low,
-            middle,
-            high,
-            table_low,
-            table_middle,
-            table_high,
-            endpoints.three_point,
-            epsilon,
+            saturation=own,
+            low=low,
+            middle=middle,
+            high=high,
+            table_low=table_low,
+            table_middle=table_middle,
+            table_high=table_high,
+            three_point=endpoints.three_point,
+            epsilon=epsilon,
         )
         out_axis[i] = mapped if axis_is_own else complement - mapped
         out_slope[i] = axis_sign * query_sign * slope
@@ -321,3 +322,45 @@ def scale_capillary_pressure(
             capillary_pressure[i] = capillary_pressure[i] * factor
         if with_derivative:
             derivative[i] = derivative[i] * axis_slope[i] * factor
+
+
+@numba.njit(cache=True, inline="always", error_model="numpy")
+def unmap_saturation(
+    table_saturation: Number,
+    low: Number,
+    middle: Number,
+    high: Number,
+    table_low: Number,
+    table_middle: Number,
+    table_high: Number,
+    three_point: Boolean,
+    epsilon: Number,
+) -> Number:
+    """
+    Maps a saturation of a table back onto the range of a cell, undoing `map_saturation`.
+
+    A cell range of no width maps the whole table onto its one point, and a table range of no
+    width maps onto where the cell's range starts.
+
+    :param table_saturation: The saturation in the table.
+    :param low: Where the curve starts in the cell.
+    :param middle: The middle point in the cell, or `NaN`.
+    :param high: Where the curve ends in the cell.
+    :param table_low: Where the curve starts in the table.
+    :param table_middle: The middle point in the table, or `NaN`.
+    :param table_high: Where the curve ends in the table.
+    :param three_point: Whether the map goes through the middle point.
+    :param epsilon: The width at or below which a range counts as having none.
+    :returns: The saturation in the cell.
+    """
+    if high - low <= epsilon:
+        return low if table_saturation <= table_low else high
+    if table_high - table_low <= epsilon:
+        return low
+    if three_point and low < middle < high and table_low < table_middle < table_high:
+        if table_saturation >= table_middle:
+            return middle + (table_saturation - table_middle) * (high - middle) / (
+                table_high - table_middle
+            )
+        return low + (table_saturation - table_low) * (middle - low) / (table_middle - table_low)
+    return low + (table_saturation - table_low) * (high - low) / (table_high - table_low)

@@ -9,6 +9,7 @@ from bores.blackoil.satfunc.relperm.models.kernels import rule_derivatives, rule
 from bores.blackoil.satfunc.utils import (
     compute_killough_scanning_weight,
     element_at,
+    value_at,
 )
 from bores.types import (
     Boolean,
@@ -186,10 +187,10 @@ def scan_relative_permeabilities_block(
     slopes: CurveSet,
     with_derivatives: Boolean,
     rule_id: Integer,
-    kr_max: Number,
-    irreducible_water_saturation: Number,
-    residual_oil_saturation_water: Number,
-    residual_oil_saturation_gas: Number,
+    kr_max: Number | NumberArray[OneDimension],
+    irreducible_water_saturation: Number | NumberArray[OneDimension],
+    residual_oil_saturation_water: Number | NumberArray[OneDimension],
+    residual_oil_saturation_gas: Number | NumberArray[OneDimension],
     minimum_mobile_pore_space: Number,
     out: ScanOutputs,
 ) -> None:
@@ -205,6 +206,9 @@ def scan_relative_permeabilities_block(
     and `out.dkro_dsw` / `out.dkro_dsg` their scanned slopes.
 
     A system whose history is not in use stays on its primary drainage curves.
+
+    The end-points the mixing rule takes (`kr_max` and the three saturations) are the table's, as
+    numbers, or each cell's, as arrays read with `value_at`.
     """
     for i in range(start, stop):
         sw = element_at(array=water_saturation, index=i)
@@ -324,19 +328,23 @@ def scan_relative_permeabilities_block(
                 out.dkro_dsg[i] = dkro_gas
             continue
 
+        cell_kr_max = value_at(value=kr_max, index=i)
+        cell_connate_water = value_at(value=irreducible_water_saturation, index=i)
+        cell_residual_oil_water = value_at(value=residual_oil_saturation_water, index=i)
+        cell_residual_oil_gas = value_at(value=residual_oil_saturation_gas, index=i)
         out.kro[i] = rule_value(
             rule_id=rule_id,
             kro_w=kro_water,
             kro_g=kro_gas,
             krw=krw,
             krg=krg,
-            kr_max=kr_max,
+            kr_max=cell_kr_max,
             water_saturation=sw,
             oil_saturation=so,
             gas_saturation=sg,
-            irreducible_water_saturation=irreducible_water_saturation,
-            residual_oil_saturation_water=residual_oil_saturation_water,
-            residual_oil_saturation_gas=residual_oil_saturation_gas,
+            irreducible_water_saturation=cell_connate_water,
+            residual_oil_saturation_water=cell_residual_oil_water,
+            residual_oil_saturation_gas=cell_residual_oil_gas,
             minimum_mobile_pore_space=minimum_mobile_pore_space,
         )
         if with_derivatives:
@@ -354,13 +362,13 @@ def scan_relative_permeabilities_block(
                 kro_g=kro_gas,
                 krw=krw,
                 krg=krg,
-                kr_max=kr_max,
+                kr_max=cell_kr_max,
                 water_saturation=sw,
                 oil_saturation=so,
                 gas_saturation=sg,
-                irreducible_water_saturation=irreducible_water_saturation,
-                residual_oil_saturation_water=residual_oil_saturation_water,
-                residual_oil_saturation_gas=residual_oil_saturation_gas,
+                irreducible_water_saturation=cell_connate_water,
+                residual_oil_saturation_water=cell_residual_oil_water,
+                residual_oil_saturation_gas=cell_residual_oil_gas,
                 minimum_mobile_pore_space=minimum_mobile_pore_space,
             )
             out.dkro_dsw[i] = d_kro_water * dkro_water + d_krw * dkrw + d_sw
@@ -386,10 +394,10 @@ def scan_relative_permeabilities(
     slopes: CurveSet,
     with_derivatives: Boolean,
     rule_id: Integer,
-    kr_max: Number,
-    irreducible_water_saturation: Number,
-    residual_oil_saturation_water: Number,
-    residual_oil_saturation_gas: Number,
+    kr_max: Number | NumberArray[OneDimension],
+    irreducible_water_saturation: Number | NumberArray[OneDimension],
+    residual_oil_saturation_water: Number | NumberArray[OneDimension],
+    residual_oil_saturation_gas: Number | NumberArray[OneDimension],
     minimum_mobile_pore_space: Number,
     out: ScanOutputs,
 ) -> None:
@@ -439,10 +447,10 @@ def scan_relative_permeabilities_parallel(
     slopes: CurveSet,
     with_derivatives: Boolean,
     rule_id: Integer,
-    kr_max: Number,
-    irreducible_water_saturation: Number,
-    residual_oil_saturation_water: Number,
-    residual_oil_saturation_gas: Number,
+    kr_max: Number | NumberArray[OneDimension],
+    irreducible_water_saturation: Number | NumberArray[OneDimension],
+    residual_oil_saturation_water: Number | NumberArray[OneDimension],
+    residual_oil_saturation_gas: Number | NumberArray[OneDimension],
     minimum_mobile_pore_space: Number,
     out: ScanOutputs,
 ) -> None:
