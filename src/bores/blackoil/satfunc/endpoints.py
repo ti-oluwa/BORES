@@ -238,6 +238,21 @@ def get_table_saturations(table: "RelativePermeabilityTable") -> dict[str, Numbe
     }
 
 
+def gather_by_region(
+    *, regions: IntCellArray, values: dict[int, Number]
+) -> FloatArray[OneDimension]:
+    """
+    Returns each cell's value, given the value of every region, in one gather.
+
+    :param regions: Region number of every cell. Every one of them must be a key of `values`.
+    :param values: The value of each region.
+    :returns: The value of every cell.
+    """
+    lookup = np.full(int(max(values)) + 1, np.nan, dtype=np.float64)
+    lookup[list(values)] = list(values.values())
+    return lookup[regions]
+
+
 def collapse(values: FloatArray[OneDimension]) -> FloatArray[OneDimension]:
     """Returns a one-element array if every value is the same, else the values as they are."""
     if values.size > 1 and np.all(values == values[0]):
@@ -479,12 +494,12 @@ def resolve_imbibition_endpoints(
         int(region): get_table_saturations(satfunc.region(region).relative_permeability)
         for region in np.unique(imbibition_region)
     }
-    masks = {region: imbibition_region == region for region in own}
     resolved: dict[str, FloatArray[OneDimension]] = {}
     for name, field in IMBIBITION_SATURATION_FIELDS:
-        filled = np.empty(n_cells, dtype=np.float64)
-        for region, mask in masks.items():
-            filled[mask] = own[region][name]
+        filled = gather_by_region(
+            regions=imbibition_region,
+            values={region: saturations[name] for region, saturations in own.items()},
+        )
         array = getattr(given, field) if given is not None else None
         if array is not None:
             values = np.asarray(array, dtype=np.float64)
@@ -556,6 +571,7 @@ def build_endpoint_scaling(
         int(region): satfunc.region(region).relative_permeability
         for region in np.unique(saturation_region)
     }
+    own = {region: get_table_saturations(table) for region, table in tables.items()}
     for name, values in given.items():
         if values is not None:
             resolved[name] = np.ascontiguousarray(values, dtype=np.float64)
@@ -566,10 +582,10 @@ def build_endpoint_scaling(
             "capillary_connate_water": "connate_water",
             "capillary_connate_gas": "connate_gas",
         }.get(name, name)
-        filled = np.empty(n_cells, dtype=np.float64)
-        for region, table in tables.items():
-            filled[saturation_region == region] = get_table_saturations(table)[table_name]
-        resolved[name] = filled
+        resolved[name] = gather_by_region(
+            regions=saturation_region,
+            values={region: saturations[table_name] for region, saturations in own.items()},
+        )
 
     values = rock.endpoint_values
     for name, field in (
