@@ -29,6 +29,7 @@ from bores.wells.hydraulics.base import (
     PressureDrop,
     SurfaceSample,
     WellBoreModel,
+    combine_segment_drop,
     compute_acceleration_drop,
     compute_friction_factor,
     compute_static_mixture_density,
@@ -682,10 +683,12 @@ def walk_perforation_pressures(
                 gas_liquid_surface_tension=connection_fluids.gas_liquid_surface_tensions[idx],  # type: ignore[arg-type]
                 local_pressure=math.nan if is_injector else connection_fluids.pressures[idx],  # type: ignore[arg-type]
             )
-            pressures[idx] = (
-                previous_pressure
-                + geometric_sign * (drop.hydrostatic + drop.acceleration)
-                + friction_sign * walk.flow_directions[step] * geometric_sign * drop.friction
+            pressures[idx] = previous_pressure + combine_segment_drop(
+                drop=drop,
+                geometric_sign=geometric_sign,
+                friction_direction=friction_sign
+                * walk.flow_directions[step]
+                * walk.walk_signs[step],
             )
 
 
@@ -867,6 +870,7 @@ def march_segment_from_table(
     inclination_from_vertical: Number,
     geometric_sign: Number,
     flow_direction: Number,
+    walk_sign: Number,
     surface_rates: PhaseValues,
     tubing_fluid_table: TubingFluidTable,
     is_injector: Boolean,
@@ -889,6 +893,7 @@ def march_segment_from_table(
     :param tubing_fluid_table: The well's fluid properties against pressure.
     :param flow_direction: `1` if the stretch carries flow the way the well flows, `-1` if
         connections that flow against the well have turned it around.
+    :param walk_sign: `1` if the march goes against the well's flow, `-1` if it goes with it.
     :param is_injector: Whether this well is an injector.
     :param sub_segment_count: Number of sub-segments to march in.
     :returns: Pressure at the far end.
@@ -929,10 +934,10 @@ def march_segment_from_table(
                 gas_liquid_surface_tension=flow.gas_liquid_surface_tension,
                 local_pressure=math.nan if is_injector else local_pressure,
             )
-            next_end_pressure = (
-                pressure
-                + geometric_sign * (drop.hydrostatic + drop.acceleration)
-                + friction_sign * flow_direction * geometric_sign * drop.friction
+            next_end_pressure = pressure + combine_segment_drop(
+                drop=drop,
+                geometric_sign=geometric_sign,
+                friction_direction=friction_sign * flow_direction * walk_sign,
             )
             end_pressure = next_end_pressure
         previous_change = end_pressure - pressure
@@ -979,6 +984,7 @@ def compute_tubing_head_pressure_from_table(
         inclination_from_vertical=0.0,
         geometric_sign=-1.0,
         flow_direction=1.0,
+        walk_sign=-1.0,
         surface_rates=surface_rates,
         tubing_fluid_table=tubing_fluid_table,
         is_injector=is_injector,
@@ -1095,6 +1101,7 @@ def walk_perforation_pressures_from_table(
                 inclination_from_vertical=inclinations_from_vertical[idx],  # type: ignore[arg-type]
                 geometric_sign=geometric_sign,
                 flow_direction=walk.flow_directions[step],
+                walk_sign=walk.walk_signs[step],
                 surface_rates=remaining_rates,
                 tubing_fluid_table=tubing_fluid_table,
                 is_injector=is_injector,

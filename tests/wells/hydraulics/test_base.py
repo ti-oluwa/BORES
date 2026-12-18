@@ -2,9 +2,10 @@
 
 import typing
 
+import numpy as np
 import pytest
 
-from bores.types import UnitSystem
+from bores.types import Number, UnitSystem
 
 WELLBORE_FACTORIES = [
     ("homogeneous", "homogeneous_wellbore"),
@@ -202,3 +203,73 @@ class TestAccelerationInEveryCorrelation:
         ratio = density * 32.0 * 30.0 * model.hydrostatic_scale / 600.0
         assert updated.acceleration == pytest.approx(40.0 * ratio / (1.0 - ratio))
         assert (updated.hydrostatic, updated.friction) == (30.0, 10.0)
+
+
+class TestFrictionDirectionAlongTheWalk:
+    """Friction raises the pressure away from the reference, whatever way the bore slopes."""
+
+    LENGTH = 200.0
+    REFERENCE_MEASURED_DEPTH = 1000.0
+
+    MODULES: typing.ClassVar[dict[str, str]] = {
+        "homogeneous": "homogeneous",
+        "beggs_and_brill": "beggs_and_brill",
+        "hagedorn_brown": "hagedorn_brown",
+        "gray": "gray",
+        "woldesemayat_ghajar": "woldesemayat_ghajar",
+    }
+
+    def far_pressure(
+        self, *, name: str, depth: Number, inclination_degrees: Number, is_injector: bool
+    ) -> Number:
+        import importlib
+        import math
+
+        from bores.wells.hydraulics.base import compile_connection_fluids
+
+        module = importlib.import_module(f"bores.wells.hydraulics.{self.MODULES[name]}")
+        from tests.wells.hydraulics.test_hydrostatic import connection_rates, hydrostatic_samples
+
+        rate = 3000.0 * (-1.0 if is_injector else 1.0)
+        rates = connection_rates(oil=(rate,), water=(0.0,), gas=(0.0,))
+        pressures = module.compute_perforation_pressures(
+            model=getattr(module, f"{name}_wellbore")(tubing_inner_diameter=0.25).options,
+            reference_depth=1000.0,
+            reference_measured_depth=self.REFERENCE_MEASURED_DEPTH,
+            reference_pressure=2000.0,
+            connection_oil_rates=rates.oil,
+            connection_water_rates=rates.water,
+            connection_gas_rates=rates.gas,
+            representative_depths=np.array([depth]),
+            representative_measured_depths=np.array([self.REFERENCE_MEASURED_DEPTH + self.LENGTH]),
+            inclinations_from_vertical=np.array([math.radians(inclination_degrees)]),
+            connection_fluids=compile_connection_fluids(
+                connection_samples=hydrostatic_samples()[:1], dtype=np.float64
+            ),
+            is_injector=is_injector,
+        )
+        return float(pressures[0])
+
+    @pytest.mark.parametrize("name", list(MODULES))
+    def test_a_producer_loses_pressure_to_friction_towards_the_reference(self, name: str) -> None:
+        flat = self.far_pressure(
+            name=name, depth=1000.0, inclination_degrees=90.0, is_injector=False
+        )
+        assert flat > 2000.0
+
+    @pytest.mark.parametrize("is_injector", [False, True])
+    @pytest.mark.parametrize("name", list(MODULES))
+    def test_friction_is_the_same_whether_the_bore_runs_down_or_up_from_the_reference(
+        self, name: str, is_injector: bool
+    ) -> None:
+        flat = self.far_pressure(
+            name=name, depth=1000.0, inclination_degrees=90.0, is_injector=is_injector
+        )
+        down = self.far_pressure(
+            name=name, depth=1100.0, inclination_degrees=60.0, is_injector=is_injector
+        )
+        up = self.far_pressure(
+            name=name, depth=900.0, inclination_degrees=60.0, is_injector=is_injector
+        )
+        assert down > up
+        assert 0.5 * (down + up) == pytest.approx(flat)

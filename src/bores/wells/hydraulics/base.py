@@ -39,6 +39,7 @@ __all__ = [
     "SurfaceSample",
     "WellBoreModel",
     "WellBoreModelOptions",
+    "combine_segment_drop",
     "compile_connection_derivatives",
     "compile_connection_fluids",
     "compute_acceleration_drop",
@@ -729,6 +730,15 @@ class ConnectionWalk(typing.NamedTuple):
     against the well have turned the net flow of the segment around.
     """
 
+    walk_signs: NumberArray[OneDimension]
+    """
+    `1` where the walk through a segment goes against the well's own flow, which is the first
+    branch (from the reference out to the far connections), and `-1` where it goes with it, the
+    second branch (from the reference up to the surface). Friction always lowers the pressure
+    along the flow, so this sets which way it changes the pressure the walk finds, where the
+    depth sign `geometric_signs` sets it for the weight of the column.
+    """
+
     branch_split: Integer
     """
     Number of segments in the first branch of the walk, the connections at or beyond the
@@ -793,6 +803,31 @@ def get_hydrostatic_divisor(unit_system: UnitSystem) -> Number:
     return get_unit_system_constant(
         prefix="GRAVITATIONAL_FACTOR", unit_system=unit_system
     ) * get_unit_system_constant(prefix="HYDROSTATIC_AREA_FACTOR", unit_system=unit_system)
+
+
+@numba.njit(cache=True, inline="always")
+def combine_segment_drop(
+    drop: PressureDrop, geometric_sign: Number, friction_direction: Number
+) -> Number:
+    """
+    Returns the change in pressure along a segment of the walk, from its pressure drop.
+
+    The weight of the column changes the pressure by `geometric_sign` times its drop, and friction
+    by `friction_direction` times its own. The acceleration drop is the share of the drop already
+    there that the gas speeding up adds, so it scales the sum.
+
+    :param drop: The segment's pressure drop.
+    :param geometric_sign: `1` if the far end of the segment is deeper than the near end, `-1` if
+        it is shallower.
+    :param friction_direction: `1` where the walk goes against the flow of a producer, `-1`
+        where it goes with it, turned around for an injector or where the net flow has reversed.
+    :returns: The change in pressure from the near end to the far end of the segment.
+    """
+    change = geometric_sign * drop.hydrostatic + friction_direction * drop.friction
+    aligned = drop.hydrostatic + drop.friction
+    if drop.acceleration == 0.0 or aligned <= 0.0:
+        return change
+    return change * (1.0 + drop.acceleration / aligned)
 
 
 @numba.njit(cache=True)
@@ -873,6 +908,9 @@ def plan_connection_walk(
     carried_water_rates = np.empty(count, dtype=connection_water_rates.dtype)
     carried_gas_rates = np.empty(count, dtype=connection_gas_rates.dtype)
     flow_directions = np.empty(count, dtype=representative_depths.dtype)
+    walk_signs = np.empty(count, dtype=representative_depths.dtype)
+    walk_signs[:below_count] = 1.0
+    walk_signs[below_count:] = -1.0
 
     below_start = count - below_count
     oil_beneath = connection_oil_rates.dtype.type(0.0)
@@ -954,6 +992,7 @@ def plan_connection_walk(
         carried_water_rates=carried_water_rates,  # type: ignore[arg-type]
         carried_gas_rates=carried_gas_rates,  # type: ignore[arg-type]
         flow_directions=flow_directions,  # type: ignore[arg-type]
+        walk_signs=walk_signs,  # type: ignore[arg-type]
         branch_split=below_count,
     )
 
