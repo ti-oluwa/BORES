@@ -5,7 +5,11 @@ import typing
 import numpy as np
 import pytest
 
-from bores.blackoil.satfunc.endpoints import CellEndpoints, make_scaling_scratch
+from bores.blackoil.satfunc.endpoints import (
+    CellEndpoints,
+    get_table_endpoints,
+    make_scaling_scratch,
+)
 from bores.blackoil.satfunc.relperm.scaled import gas_oil_table_points
 from bores.blackoil.satfunc.relperm.tables import (
     ThreePhaseRelPermTable,
@@ -13,7 +17,7 @@ from bores.blackoil.satfunc.relperm.tables import (
     query_gas_oil_system,
     query_oil_water_system,
 )
-from bores.types import Number
+from bores.types import Number, NumberArray, OneDimension
 
 SWC = 0.2
 WATER_SATURATIONS = np.linspace(0.2, 1.0, 17)
@@ -410,3 +414,156 @@ class TestThreePhaseTableScaling:
         )
         kro = table.evaluate(**arguments, endpoints=endpoints, scratch=SCRATCH)["oil"]
         assert kro[0] == pytest.approx(0.5, abs=1e-6)
+
+
+def make_gas_water(axis: str) -> TwoPhaseRelPermTable:
+    krw = 0.8 * np.clip((WATER_SATURATIONS - 0.25) / 0.7, 0.0, 1.0) ** 2
+    krg = 0.9 * np.clip((0.75 - WATER_SATURATIONS) / 0.55, 0.0, 1.0) ** 1.5
+    if axis == "water":
+        return TwoPhaseRelPermTable(
+            wetting_phase="water",
+            non_wetting_phase="gas",
+            reference_saturation=WATER_SATURATIONS,
+            wetting_phase_relative_permeability=krw,
+            non_wetting_phase_relative_permeability=krg,
+            reference_phase="wetting",
+            dtype=np.float64,
+        )
+    return TwoPhaseRelPermTable(
+        wetting_phase="water",
+        non_wetting_phase="gas",
+        reference_saturation=(1.0 - WATER_SATURATIONS)[::-1],
+        wetting_phase_relative_permeability=krw[::-1],
+        non_wetting_phase_relative_permeability=krg[::-1],
+        reference_phase="non_wetting",
+        dtype=np.float64,
+    )
+
+
+def own_endpoints(table: TwoPhaseRelPermTable, *, three_point: bool = False) -> CellEndpoints:
+    """The end-points a cell takes from its two-phase table, with no vertical value."""
+    return get_table_endpoints(table=table, three_point=three_point)
+
+
+CASES = [
+    ("oil_water", "water"),
+    ("oil_water", "oil"),
+    ("gas_oil", "gas"),
+    ("gas_oil", "oil"),
+    ("gas_water", "water"),
+    ("gas_water", "gas"),
+]
+
+
+def make_system_table(system: str, axis: str) -> TwoPhaseRelPermTable:
+    if system == "gas_oil" and axis == "oil":
+        # A deck with no water indexes its gas-oil table by `So = 1 - Sg`
+        gas = make_gas_oil("gas")
+        return TwoPhaseRelPermTable(
+            wetting_phase="oil",
+            non_wetting_phase="gas",
+            reference_saturation=(1.0 - GAS_SATURATIONS)[::-1],
+            wetting_phase_relative_permeability=gas.wetting_phase_relative_permeability[::-1],
+            non_wetting_phase_relative_permeability=gas.non_wetting_phase_relative_permeability[
+                ::-1
+            ],
+            reference_phase="wetting",
+            dtype=np.float64,
+        )
+    return {"oil_water": make_oil_water, "gas_oil": make_gas_oil, "gas_water": make_gas_water}[
+        system
+    ](axis)
+
+
+def system_path(
+    system: str, points: NumberArray[OneDimension]
+) -> tuple[dict[str, NumberArray[OneDimension]], tuple[float, float, float]]:
+    """The three saturations along the system, and how each moves with `points`."""
+    nothing = 0.0 * points
+    if system == "oil_water":
+        return dict(
+            water_saturation=points, oil_saturation=1.0 - points, gas_saturation=nothing
+        ), (1.0, -1.0, 0.0)
+    if system == "gas_oil":
+        return dict(
+            water_saturation=nothing, oil_saturation=1.0 - points, gas_saturation=points
+        ), (0.0, -1.0, 1.0)
+    return dict(water_saturation=points, oil_saturation=nothing, gas_saturation=1.0 - points), (
+        1.0,
+        0.0,
+        -1.0,
+    )
+
+
+class TestTwoPhaseTableScaling:
+    """A deck with two phases scales its two-phase table as the matching half of a three-phase one."""
+
+    @pytest.mark.parametrize(("system", "axis"), CASES)
+    def test_the_tables_own_end_points_change_nothing(self, system: str, axis: str) -> None:
+        table = make_system_table(system, axis)
+        saturations, _ = system_path(system, np.linspace(0.32, 0.68, 9))
+        scaling = dict(endpoints=own_endpoints(table), scratch=SCRATCH)
+        for name, values in table.evaluate(**saturations).items():
+            np.testing.assert_allclose(
+                table.evaluate(**saturations, **scaling)[name], values, atol=1e-4, err_msg=name
+            )
+        for name, values in table.derivatives(**saturations).items():
+            np.testing.assert_allclose(
+                table.derivatives(**saturations, **scaling)[name], values, atol=1e-3, err_msg=name
+            )
+
+    @pytest.mark.parametrize(("system", "axis"), CASES)
+    @pytest.mark.parametrize("three_point", [False, True])
+    def test_slopes_along_the_system_are_those_of_the_scaled_values(
+        self, system: str, axis: str, three_point: bool
+    ) -> None:
+        table = make_system_table(system, axis)
+        endpoints = own_endpoints(table, three_point=three_point)._replace(
+            critical_water=np.array([0.29]),
+            critical_gas=np.array([0.07]),
+            critical_oil_water=np.array([0.17]),
+            maximum_water_relperm=np.array([0.55]),
+            maximum_oil_relperm=np.array([0.85]),
+            maximum_gas_relperm=np.array([0.7]),
+            water_relperm_at_critical_oil=np.array([0.2 if three_point else np.nan]),
+        )
+        points = np.array([0.34, 0.43, 0.52, 0.61, 0.66])
+        step = 1e-6
+        scaling = dict(endpoints=endpoints, scratch=SCRATCH)
+        saturations, rates = system_path(system, points)
+        slopes = table.derivatives(**saturations, **scaling)
+        shifted_up, _ = system_path(system, points + step)
+        shifted_down, _ = system_path(system, points - step)
+        up = table.evaluate(**shifted_up, **scaling)
+        down = table.evaluate(**shifted_down, **scaling)
+        for phase, key in (("water", "w"), ("oil", "o"), ("gas", "g")):
+            total = sum(
+                rate * slopes[f"dkr{key}_ds{wrt}"]
+                for rate, wrt in zip(rates, ("w", "o", "g"), strict=True)
+            )
+            numerical = (np.asarray(up[phase]) - np.asarray(down[phase])) / (2 * step)
+            np.testing.assert_allclose(total, numerical, atol=2e-5, err_msg=phase)
+
+    def test_gas_water_curves_reach_the_cells_maxima_at_the_cells_upper_saturations(self) -> None:
+        table = make_gas_water("water")
+        endpoints = own_endpoints(table)._replace(
+            maximum_water=np.array([0.95]),
+            maximum_gas=np.array([0.7]),
+            maximum_water_relperm=np.array([0.5]),
+            maximum_gas_relperm=np.array([0.6]),
+        )
+        scaling = dict(endpoints=endpoints, scratch=SCRATCH)
+        at_water_maximum = table.evaluate(
+            water_saturation=np.array([0.95]),
+            oil_saturation=np.zeros(1),
+            gas_saturation=np.array([0.05]),
+            **scaling,
+        )
+        at_gas_maximum = table.evaluate(
+            water_saturation=np.array([0.3]),
+            oil_saturation=np.zeros(1),
+            gas_saturation=np.array([0.7]),
+            **scaling,
+        )
+        assert at_water_maximum["water"][0] == pytest.approx(0.5)
+        assert at_gas_maximum["gas"][0] == pytest.approx(0.6)

@@ -562,11 +562,20 @@ def is_scalable(table: "RelativePermeabilityTable | CapillaryPressureTable | Non
     )
     from bores.blackoil.satfunc.capillary_pressure.tables import (
         ThreePhaseCapillaryPressureTable,
+        TwoPhaseCapillaryPressureTable,
     )
     from bores.blackoil.satfunc.relperm.hysteresis.base import HysteresisRelPermTable
-    from bores.blackoil.satfunc.relperm.tables import ThreePhaseRelPermTable
+    from bores.blackoil.satfunc.relperm.tables import ThreePhaseRelPermTable, TwoPhaseRelPermTable
 
-    if isinstance(table, (ThreePhaseRelPermTable, ThreePhaseCapillaryPressureTable)):
+    if isinstance(
+        table,
+        (
+            ThreePhaseRelPermTable,
+            ThreePhaseCapillaryPressureTable,
+            TwoPhaseRelPermTable,
+            TwoPhaseCapillaryPressureTable,
+        ),
+    ):
         return True
     if isinstance(table, (HysteresisRelPermTable, HysteresisCapillaryPressureTable)):
         return table.has_tabular_curves()

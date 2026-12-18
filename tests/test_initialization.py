@@ -1803,3 +1803,59 @@ class TestCapillaryInversionOfScaledCurves:
             2.0 * plain.oil_water_capillary_pressure,
             rtol=1e-3,
         )
+
+
+class TestScaledGasWaterCapillaryInversion:
+    """A gas-water cell is initialised on the capillary pressure curve it is scaled to."""
+
+    DEPTHS = np.array([7940.0, 7960.0, 7975.0, 7990.0, 7997.0])
+
+    def equilibrate(self, tables: PVTTables, *, maximum_pressure: float | None) -> typing.Any:
+        from bores.initialization import initialize_gas_water_center_point_equilibrium
+        from bores.reservoir.equilibrium import EquilibriumRegion
+        from tests.blackoil.satfunc.capillary_pressure.test_scaled import (
+            make_endpoints,
+            make_gas_water,
+        )
+
+        scaling = (
+            None
+            if maximum_pressure is None
+            else make_endpoints(
+                capillary_connate_water=0.2,
+                maximum_water=1.0,
+                maximum_oil_water_capillary_pressure=maximum_pressure,
+            )
+        )
+        return initialize_gas_water_center_point_equilibrium(
+            region=EquilibriumRegion(
+                datum_depth=8000.0,
+                datum_pressure=3500.0,
+                woc_depth=8000.0,
+                unit_system=UnitSystem.FIELD,
+            ),
+            depths=self.DEPTHS,
+            connate_water_saturation=np.full(self.DEPTHS.size, 0.2),
+            gas_table=tables.gas,
+            water_table=tables.water,
+            temperature=np.full(self.DEPTHS.size, 200.0),
+            unit_system=UnitSystem.FIELD,
+            capillary_pressure=make_gas_water("water"),
+            depth_step=1.0,
+            dtype=np.float64,
+            saturation_samples=64,
+            scaling=scaling,
+        )
+
+    def test_the_tables_own_pressure_scale_changes_nothing(self, tables: PVTTables) -> None:
+        plain = self.equilibrate(tables, maximum_pressure=None)
+        own = self.equilibrate(tables, maximum_pressure=4.0)
+        np.testing.assert_allclose(own.water_saturation, plain.water_saturation, atol=1e-6)
+
+    def test_a_larger_maximum_pressure_holds_more_water_at_the_same_height(
+        self, tables: PVTTables
+    ) -> None:
+        plain = self.equilibrate(tables, maximum_pressure=None)
+        scaled = self.equilibrate(tables, maximum_pressure=8.0)
+        assert np.all(scaled.water_saturation >= plain.water_saturation - 1e-9)
+        assert np.any(scaled.water_saturation > plain.water_saturation + 1e-3)

@@ -11,7 +11,11 @@ from bores.types import Boolean, FluidPhase, Integer, Number
 if typing.TYPE_CHECKING:
     from bores.blackoil.satfunc.capillary_pressure.tables import TwoPhaseCapillaryPressureTable
 
-__all__ = ["query_scaled_gas_oil_capillary_pressure", "query_scaled_oil_water_capillary_pressure"]
+__all__ = [
+    "query_scaled_gas_oil_capillary_pressure",
+    "query_scaled_gas_water_capillary_pressure",
+    "query_scaled_oil_water_capillary_pressure",
+]
 
 
 def scale_curve(
@@ -156,6 +160,43 @@ def query_scaled_gas_oil_capillary_pressure(
         high=high,
         axis_is_own=axis_is_own,
         complement=1.0 - swc,
+        endpoints=endpoints,
+        scratch=scratch,
+        derivative=derivative,
+    )
+
+
+def query_scaled_gas_water_capillary_pressure(
+    table: "TwoPhaseCapillaryPressureTable",
+    water_saturation: typing.Any,
+    *,
+    endpoints: CellEndpoints,
+    scratch: ScalingScratch,
+    derivative: Boolean = False,
+) -> typing.Any:
+    """
+    Queries a gas-water table for cells with their own end-points. The gas-water pressure is a
+    function of water saturation, as the oil-water one is: the saturation is mapped from the
+    cell's `SWLPC` to `SWU` onto the table's range, and the pressure scaled to `PCW`, which is
+    the maximum water capillary pressure of a gas-water system too.
+
+    :param table: Gas-water capillary pressure table.
+    :param water_saturation: Water saturation of the cells.
+    :param endpoints: End-points of those cells.
+    :param scratch: Buffers at least as large as the number of cells.
+    :param derivative: Return the slope with respect to water saturation.
+    :returns: Capillary pressure, or its slope.
+    """
+    reference = table.reference_saturation
+    axis_is_own = table.get_reference_axis_phase() == FluidPhase.WATER
+    return scale_curve(
+        table=table,
+        curve_id=scaling.GAS_WATER_PC,
+        saturation=water_saturation,
+        low=table.get_connate_water_saturation(),
+        high=float(reference[-1] if axis_is_own else 1.0 - reference[0]),
+        axis_is_own=axis_is_own,
+        complement=1.0,
         endpoints=endpoints,
         scratch=scratch,
         derivative=derivative,

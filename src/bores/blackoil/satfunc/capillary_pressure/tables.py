@@ -11,6 +11,7 @@ from typing_extensions import Self
 
 from bores.blackoil.satfunc.capillary_pressure.scaled import (
     query_scaled_gas_oil_capillary_pressure,
+    query_scaled_gas_water_capillary_pressure,
     query_scaled_oil_water_capillary_pressure,
 )
 from bores.blackoil.satfunc.endpoints import CellEndpoints, ScalingScratch
@@ -498,11 +499,13 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
         water_saturation: NumberOrArray[NDimension],
         oil_saturation: NumberOrArray[NDimension],
         gas_saturation: NumberOrArray[NDimension],
+        endpoints: CellEndpoints | None = None,
+        scratch: ScalingScratch | None = None,
         **kwargs: typing.Any,
     ) -> CapillaryPressures:
         """
         Computes capillary pressures for the three-phase system from this
-        two-phase table alone, so it can be used standalone anywhere a full
+        two-phase table alone, of each cell's own scaled curve with `endpoints`, so it can be used standalone anywhere a full
         `CapillaryPressureTable` is expected.
 
         The saturation for the phase pair this table doesn't cover always
@@ -536,6 +539,16 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
         sw, so, sg = np.broadcast_arrays(sw, so, sg)
         zeros = np.zeros(sw.shape, dtype=dtype)
         phases = {self.wetting_phase, self.non_wetting_phase}
+
+        if endpoints is not None:
+            return self.evaluate_scaled(
+                water_saturation=sw,
+                gas_saturation=sg,
+                zeros=zeros,
+                is_scalar=is_scalar,
+                endpoints=endpoints,
+                scratch=typing.cast(ScalingScratch, scratch),
+            )
 
         if phases == {FluidPhase.WATER, FluidPhase.OIL}:
             if self.wetting_phase == FluidPhase.WATER:
@@ -605,11 +618,13 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
         water_saturation: NumberOrArray[NDimension],
         oil_saturation: NumberOrArray[NDimension],
         gas_saturation: NumberOrArray[NDimension],
+        endpoints: CellEndpoints | None = None,
+        scratch: ScalingScratch | None = None,
         **kwargs: typing.Any,
     ) -> CapillaryPressureDerivatives:
         """
         Computes the four three-phase capillary-pressure derivatives from
-        this two-phase table alone, so it can be used standalone anywhere a
+        this two-phase table alone, of each cell's own scaled curve with `endpoints`, so it can be used standalone anywhere a
         full `CapillaryPressureTable` is expected.
 
         Only the single derivative along this table's own
@@ -640,6 +655,16 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
         sw, so, sg = np.broadcast_arrays(sw, so, sg)
         zeros = np.zeros(sw.shape, dtype=dtype)
         phases = {self.wetting_phase, self.non_wetting_phase}
+
+        if endpoints is not None:
+            return self.derivatives_scaled(
+                water_saturation=sw,
+                gas_saturation=sg,
+                zeros=zeros,
+                is_scalar=is_scalar,
+                endpoints=endpoints,
+                scratch=typing.cast(ScalingScratch, scratch),
+            )
 
         if phases == {FluidPhase.WATER, FluidPhase.OIL}:
             if self.wetting_phase == FluidPhase.WATER:
@@ -744,6 +769,123 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
             f"{self.non_wetting_phase!r}. Expected OIL+WATER, OIL+GAS or WATER+GAS with "
             f"water as the wetting phase."
         )
+
+    def query_scaled(
+        self,
+        *,
+        water_saturation: NumberOrArray[OneDimension],
+        gas_saturation: NumberOrArray[OneDimension],
+        endpoints: CellEndpoints,
+        scratch: ScalingScratch,
+        derivative: Boolean,
+    ) -> tuple[NumberOrArray[OneDimension], str]:
+        """
+        Reads the table for cells with their own end-points: the pressure, or its slope with
+        respect to the saturation the system is read over (gas saturation for a gas-oil table,
+        else water saturation), and the name of the system: `oil_water`, `gas_oil` or
+        `gas_water`.
+        """
+        phases = {self.wetting_phase, self.non_wetting_phase}
+        if phases == {FluidPhase.WATER, FluidPhase.OIL}:
+            return query_oil_water_capillary_pressure(
+                table=self,
+                water_saturation=water_saturation,
+                derivative=derivative,
+                endpoints=endpoints,
+                scratch=scratch,
+            ), "oil_water"
+        if phases == {FluidPhase.OIL, FluidPhase.GAS}:
+            return query_gas_oil_capillary_pressure(
+                table=self,
+                gas_saturation=gas_saturation,
+                connate_water_saturation=0.0,
+                derivative=derivative,
+                endpoints=endpoints,
+                scratch=scratch,
+            ), "gas_oil"
+        if phases == {FluidPhase.WATER, FluidPhase.GAS}:
+            return query_scaled_gas_water_capillary_pressure(
+                table=self,
+                water_saturation=water_saturation,
+                endpoints=endpoints,
+                scratch=scratch,
+                derivative=derivative,
+            ), "gas_water"
+        raise ValidationError(
+            f"Cannot dispatch three-phase saturations to a two-phase capillary pressure table "
+            f"with phases {self.wetting_phase!r} / {self.non_wetting_phase!r}."
+        )
+
+    def evaluate_scaled(
+        self,
+        *,
+        water_saturation: NumberArray[OneDimension],
+        gas_saturation: NumberArray[OneDimension],
+        zeros: NumberArray[OneDimension],
+        is_scalar: Boolean,
+        endpoints: CellEndpoints,
+        scratch: ScalingScratch,
+    ) -> CapillaryPressures:
+        """Returns the capillary pressures of cells with their own end-points."""
+        dtype = self.dtype
+        pressure, system = self.query_scaled(
+            water_saturation=water_saturation,
+            gas_saturation=gas_saturation,
+            endpoints=endpoints,
+            scratch=scratch,
+            derivative=False,
+        )
+        pressure = np.asarray(pressure, dtype=dtype)
+        values = {
+            "oil_water": pressure if system == "oil_water" else zeros,
+            "gas_oil": pressure if system == "gas_oil" else zeros.copy(),
+            "gas_water": pressure if system == "gas_water" else zeros.copy(),
+        }
+        if is_scalar:
+            values = {key: dtype.type(row.item()) for key, row in values.items()}  # type: ignore
+        return CapillaryPressures(**values)  # type: ignore[typeddict-item]
+
+    def derivatives_scaled(
+        self,
+        *,
+        water_saturation: NumberArray[OneDimension],
+        gas_saturation: NumberArray[OneDimension],
+        zeros: NumberArray[OneDimension],
+        is_scalar: Boolean,
+        endpoints: CellEndpoints,
+        scratch: ScalingScratch,
+    ) -> CapillaryPressureDerivatives:
+        """
+        Returns the slopes of cells with their own end-points, where the unscaled table puts
+        them: against the saturation it is indexed by, negated when that is the oil saturation
+        of an oil-water or gas-oil system, and `dPcgw/dSg = -dPcgw/dSw`.
+        """
+        dtype = self.dtype
+        slope, system = self.query_scaled(
+            water_saturation=water_saturation,
+            gas_saturation=gas_saturation,
+            endpoints=endpoints,
+            scratch=scratch,
+            derivative=True,
+        )
+        slope = np.asarray(slope, dtype=dtype)
+        axis = self.get_reference_axis_phase()
+        results = dict(
+            dpcow_dsw=zeros, dpcow_dso=zeros, dpcgo_dso=zeros, dpcgo_dsg=zeros, dpcgw_dsg=zeros
+        )
+        if system == "oil_water":
+            results["dpcow_dsw" if axis == FluidPhase.WATER else "dpcow_dso"] = (
+                slope if axis == FluidPhase.WATER else -slope
+            )
+        elif system == "gas_oil":
+            results["dpcgo_dsg" if axis == FluidPhase.GAS else "dpcgo_dso"] = (
+                slope if axis == FluidPhase.GAS else -slope
+            )
+        else:
+            results["dpcgw_dsg"] = -slope
+        if is_scalar:
+            results = {key: dtype.type(np.asarray(row).item()) for key, row in results.items()}  # type: ignore
+        return CapillaryPressureDerivatives(**results)  # type: ignore[typeddict-item]
 
     def convert(
         self,

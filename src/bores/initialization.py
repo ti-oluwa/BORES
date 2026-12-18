@@ -22,6 +22,7 @@ from bores.blackoil.pvt.tables import PVTTable
 from bores.blackoil.satfunc.capillary_pressure.tables import (
     CapillaryPressureTable,
     ThreePhaseCapillaryPressureTable,
+    TwoPhaseCapillaryPressureTable,
 )
 from bores.blackoil.satfunc.endpoints import (
     CellEndpoints,
@@ -709,7 +710,7 @@ def get_saturations_from_capillary_pressure(
     # Cells with the same endpoint saturations sit on the same curves, so each distinct curve
     # is evaluated once however many cells share it
     scales_table = scaling is not None and isinstance(
-        capillary_pressure, ThreePhaseCapillaryPressureTable
+        capillary_pressure, (ThreePhaseCapillaryPressureTable, TwoPhaseCapillaryPressureTable)
     )
     # What scales a curve is part of what tells two curves apart. A cell that has no value for
     # one is keyed by a number no value can be.
@@ -1412,6 +1413,7 @@ def initialize_gas_water_center_point_equilibrium(
     dtype: npt.DTypeLike = None,  # type: ignore[assignment]
     saturation_samples: Integer | None = None,
     active: npt.NDArray[np.bool_] | None = None,
+    scaling: CellEndpoints | None = None,
     **kwargs: typing.Any,
 ) -> EquilibriumArrays:
     """
@@ -1536,12 +1538,30 @@ def initialize_gas_water_center_point_equilibrium(
             else np.zeros(n, dtype=dtype)
         )
         no_residual_oil = np.zeros(n, dtype=dtype)
+        scales_table = scaling is not None and isinstance(
+            capillary_pressure, TwoPhaseCapillaryPressureTable
+        )
+        # What scales a curve is part of what tells two curves apart, as in the three-phase
+        # initializer: a cell with no value for one is keyed by a number no value can be.
+        scaling_keys = (
+            tuple(
+                np.broadcast_to(np.nan_to_num(getattr(scaling, name), nan=-1e300), (n,))
+                for name in CAPILLARY_SCALING_FIELDS
+            )
+            if scaling is not None and scales_table
+            else ()
+        )
         curve_ids, unique_endpoints = index_unique_endpoints(
             swc,  # type: ignore[arg-type]
             no_residual_oil,
             no_residual_oil,
             sgr,  # type: ignore[arg-type]
+            *scaling_keys,  # type: ignore[arg-type]
         )
+        # One cell of each curve says which end-points scale it
+        representative_cells = np.zeros(unique_endpoints[0].shape[0], dtype=np.float64)
+        representative_cells[curve_ids] = np.arange(n)
+        unique_endpoints = (*unique_endpoints, representative_cells)
         fractions = np.linspace(0.0, 1.0, saturation_samples, dtype=dtype)  # type: ignore[arg-type]
 
         def build_curves(
@@ -1550,6 +1570,15 @@ def initialize_gas_water_center_point_equilibrium(
             connate = endpoints[0]
             saturation_grid = connate[:, None] + fractions[None, :] * (1.0 - connate)[:, None]
             flat_water = saturation_grid.ravel()
+            scaling_arguments: dict[str, typing.Any] = {}
+            if scaling is not None and scales_table:
+                cells = endpoints[-1].astype(np.intp)
+                scaling_arguments = dict(
+                    endpoints=scaling.select(cells).repeat(saturation_samples),
+                    scratch=make_scaling_scratch(
+                        size=len(cells) * saturation_samples, dtype=np.float64
+                    ),
+                )
             pcgw_grid = capillary_pressure.evaluate(
                 flat_water,
                 np.zeros_like(flat_water),
@@ -1558,6 +1587,7 @@ def initialize_gas_water_center_point_equilibrium(
                 residual_oil_saturation_water=np.repeat(endpoints[1], saturation_samples),  # type: ignore[arg-type]
                 residual_oil_saturation_gas=np.repeat(endpoints[2], saturation_samples),  # type: ignore[arg-type]
                 residual_gas_saturation=np.repeat(endpoints[3], saturation_samples),  # type: ignore[arg-type]
+                **scaling_arguments,
             )["gas_water"]
             return typing.cast(
                 "tuple[NumberArray[TwoDimensions], NumberArray[TwoDimensions]]",
@@ -2283,7 +2313,10 @@ def compute_initial_capillary_pressures(
                     ),
                 )
                 if endpoint_scaling is not None
-                and isinstance(capillary_pressure, ThreePhaseCapillaryPressureTable)
+                and isinstance(
+                    capillary_pressure,
+                    (ThreePhaseCapillaryPressureTable, TwoPhaseCapillaryPressureTable),
+                )
                 else {}
             ),
         )

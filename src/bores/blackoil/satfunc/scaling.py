@@ -17,6 +17,9 @@ from bores.types import Boolean, Integer, Number, NumberArray, OneDimension
 __all__ = [
     "GAS",
     "GAS_OIL_PC",
+    "GAS_WATER_GAS",
+    "GAS_WATER_PC",
+    "GAS_WATER_WATER",
     "OIL_GAS",
     "OIL_WATER",
     "OIL_WATER_PC",
@@ -49,6 +52,15 @@ OIL_WATER_PC = 4
 
 GAS_OIL_PC = 5
 """The gas-oil capillary pressure, a function of gas saturation."""
+
+GAS_WATER_WATER = 6
+"""The water relative permeability of a gas-water system, a function of water saturation."""
+
+GAS_WATER_GAS = 7
+"""The gas relative permeability of a gas-water system, a function of gas saturation `1 - Sw`."""
+
+GAS_WATER_PC = 8
+"""The gas-water capillary pressure, a function of water saturation."""
 
 
 @numba.njit(cache=True, inline="always", error_model="numpy")
@@ -136,11 +148,25 @@ def get_curve_points(
             1.0 - connate_water - element_at(array=endpoints.connate_gas, index=index),
             connate_water,
         )
-    if curve == OIL_WATER_PC:
+    if curve == OIL_WATER_PC or curve == GAS_WATER_PC:
         return (
             element_at(array=endpoints.capillary_connate_water, index=index),
             np.nan,
             element_at(array=endpoints.maximum_water, index=index),
+            connate_water,
+        )
+    if curve == GAS_WATER_WATER:
+        return (
+            element_at(array=endpoints.critical_water, index=index),
+            1.0 - element_at(array=endpoints.critical_gas, index=index),
+            element_at(array=endpoints.maximum_water, index=index),
+            connate_water,
+        )
+    if curve == GAS_WATER_GAS:
+        return (
+            element_at(array=endpoints.critical_gas, index=index),
+            1.0 - element_at(array=endpoints.critical_water, index=index),
+            element_at(array=endpoints.maximum_gas, index=index),
             connate_water,
         )
     return (
@@ -174,9 +200,9 @@ def map_to_table_axis(
     the mapped saturation is subtracted from `complement`, which is `1` in the oil-water system
     and `1 - SWL` of the table in the gas-oil system.
 
-    :param curve: Which curve, one of `WATER`, `OIL_WATER`, `GAS`, `OIL_GAS`, `OIL_WATER_PC` and
-        `GAS_OIL_PC`.
-    :param saturation: Water saturation for the oil-water curves, gas saturation for the others.
+    :param curve: Which curve, one of the curve ids of this module.
+    :param saturation: Water saturation for the oil-water and gas-water curves, gas saturation
+        for the others.
     :param endpoints: The end-points of the cells.
     :param table_low: Where the curve starts in the table.
     :param table_middle: The middle point of the curve in the table, or `NaN` for a capillary
@@ -188,14 +214,14 @@ def map_to_table_axis(
     :param out_axis: Output, the saturation to read the table at.
     :param out_slope: Output, the derivative of `out_axis` with respect to `saturation`.
     """
-    flips_phase = curve == OIL_WATER or curve == OIL_GAS
+    flips_phase = curve == OIL_WATER or curve == OIL_GAS or curve == GAS_WATER_GAS
     axis_sign = 1.0 if axis_is_own else -1.0
     query_sign = -1.0 if flips_phase else 1.0
     for i in range(saturation.shape[0]):
         low, middle, high, connate_water = get_curve_points(
             curve=curve, endpoints=endpoints, index=i
         )
-        if curve == OIL_WATER:
+        if curve == OIL_WATER or curve == GAS_WATER_GAS:
             own = 1.0 - saturation[i]
         elif curve == OIL_GAS:
             own = 1.0 - connate_water - saturation[i]
@@ -240,7 +266,8 @@ def scale_relperm(
     are each scaled to reach their ends. Where nothing is given, the relative permeability is
     left as it is, and so is the slope but for the slope of the saturation map.
 
-    :param curve: Which curve, one of `WATER`, `OIL_WATER`, `GAS` and `OIL_GAS`.
+    :param curve: Which relative permeability curve. In a gas-water system `KRWR` is the water
+        value at `1 - SGCR` and `KRGR` the gas value at `1 - SWCR`.
     :param relperm: The table's value for each cell, scaled in place.
     :param derivative: The table's slope with respect to its axis. Scaled in place, to the slope
         with respect to the saturation the curve was queried at. Not read if `with_derivative`
@@ -256,13 +283,13 @@ def scale_relperm(
     :param axis_is_own: Whether the table is indexed by the curve's own phase.
     """
     for i in range(relperm.shape[0]):
-        if curve == WATER:
+        if curve == WATER or curve == GAS_WATER_WATER:
             maximum = element_at(array=endpoints.maximum_water_relperm, index=i)
             middle = element_at(array=endpoints.water_relperm_at_critical_oil, index=i)
         elif curve == OIL_WATER:
             maximum = element_at(array=endpoints.maximum_oil_relperm, index=i)
             middle = element_at(array=endpoints.oil_relperm_at_critical_water, index=i)
-        elif curve == GAS:
+        elif curve == GAS or curve == GAS_WATER_GAS:
             maximum = element_at(array=endpoints.maximum_gas_relperm, index=i)
             middle = element_at(array=endpoints.gas_relperm_at_critical_oil, index=i)
         else:
@@ -303,7 +330,7 @@ def scale_capillary_pressure(
     """
     Scales the capillary pressure that the table gave, and its slope, to the cell's maximum.
 
-    :param curve: `OIL_WATER_PC` or `GAS_OIL_PC`.
+    :param curve: `OIL_WATER_PC`, `GAS_OIL_PC` or `GAS_WATER_PC`, the last taking `PCW` too.
     :param capillary_pressure: The table's value for each cell, scaled in place.
     :param derivative: The table's slope with respect to its axis. Scaled in place, to the slope
         with respect to the saturation the curve was queried at. Not read if `with_derivative`
@@ -314,7 +341,7 @@ def scale_capillary_pressure(
     :param table_maximum: The largest absolute value on the table.
     """
     for i in range(capillary_pressure.shape[0]):
-        if curve == OIL_WATER_PC:
+        if curve == OIL_WATER_PC or curve == GAS_WATER_PC:
             maximum = element_at(array=endpoints.maximum_oil_water_capillary_pressure, index=i)
         else:
             maximum = element_at(array=endpoints.maximum_gas_oil_capillary_pressure, index=i)

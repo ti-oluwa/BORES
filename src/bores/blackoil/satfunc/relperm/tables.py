@@ -20,6 +20,7 @@ from bores.blackoil.satfunc.relperm.mixing_rules import (
 from bores.blackoil.satfunc.relperm.scaled import (
     gas_oil_table_points,
     query_scaled_gas_oil_system,
+    query_scaled_gas_water_system,
     query_scaled_oil_water_system,
 )
 from bores.blackoil.satfunc.utils import build_pchip_interpolant, validate_strictly_increasing
@@ -1152,6 +1153,16 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         first row. `0.0` if the table has no gas, or is not indexed by gas.
         """
         if self.get_reference_axis_phase() != FluidPhase.GAS:
+            if {self.wetting_phase, self.non_wetting_phase} in (
+                {FluidPhase.WATER, FluidPhase.GAS},
+                {FluidPhase.OIL, FluidPhase.GAS},
+            ):
+                # A gas table indexed by the other phase (taken as `1 - Sg`, so with no connate
+                # water): the gas flows up to where its curve stops
+                stop = self.get_reference_saturation_where_relperm_stops(
+                    self.get_gas_relative_permeability()
+                )
+                return 0.0 if stop is None else max(0.0, 1.0 - stop)
             return 0.0
         start = self.get_reference_saturation_where_relperm_starts(
             self.get_gas_relative_permeability()
@@ -1185,10 +1196,15 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         water_saturation: NumberOrArray[NDimension],
         oil_saturation: NumberOrArray[NDimension],
         gas_saturation: NumberOrArray[NDimension],
+        endpoints: CellEndpoints | None = None,
+        scratch: ScalingScratch | None = None,
         **kwargs: typing.Any,
     ) -> RelativePermeabilities:
         """
         Computes relative permeabilities for all three phases from a two-phase table.
+
+        With `endpoints` each cell's curves are scaled to its own end-points, see
+        `bores.blackoil.satfunc.relperm.scaled`, and `scratch` holds the buffers.
 
         The absent phase always returns zero (in `self.dtype`). The reference saturation
         dispatched to the underlying PCHIP interpolant is chosen by inspecting which
@@ -1219,6 +1235,16 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         sw, so, sg = np.broadcast_arrays(sw, so, sg)
         zeros = np.zeros(sw.shape, dtype=dtype)
         phases = {self.wetting_phase, self.non_wetting_phase}
+
+        if endpoints is not None:
+            return self.evaluate_scaled(
+                water_saturation=sw,
+                gas_saturation=sg,
+                zeros=zeros,
+                is_scalar=is_scalar,
+                endpoints=endpoints,
+                scratch=typing.cast(ScalingScratch, scratch),
+            )
 
         if phases == {FluidPhase.OIL, FluidPhase.WATER}:
             if self.wetting_phase == FluidPhase.WATER:
@@ -1280,11 +1306,13 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         water_saturation: NumberOrArray[NDimension],
         oil_saturation: NumberOrArray[NDimension],
         gas_saturation: NumberOrArray[NDimension],
+        endpoints: CellEndpoints | None = None,
+        scratch: ScalingScratch | None = None,
         **kwargs: typing.Any,
     ) -> RelativePermeabilityDerivatives:
         """
         Computes the nine partial derivatives of three-phase relative permeabilities
-        for a two-phase table.
+        for a two-phase table, of each cell's own scaled curves with `endpoints`.
 
         The absent phase contributes zero (in `self.dtype`) to every derivative.
         The two active phases contribute only along their natural saturation axis;
@@ -1317,6 +1345,16 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
             and np.isscalar(gas_saturation)
         )
         phases = {self.wetting_phase, self.non_wetting_phase}
+
+        if endpoints is not None:
+            return self.derivatives_scaled(
+                water_saturation=sw,
+                gas_saturation=sg,
+                zeros=zeros,
+                is_scalar=is_scalar,
+                endpoints=endpoints,
+                scratch=typing.cast(ScalingScratch, scratch),
+            )
 
         if phases == {FluidPhase.OIL, FluidPhase.WATER}:
             if self.wetting_phase == FluidPhase.WATER:
@@ -1467,6 +1505,152 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
             f"Cannot dispatch three-phase derivatives to a two-phase table with phases "
             f"{self.wetting_phase!r} / {self.non_wetting_phase!r}. "
             f"Expected OIL+WATER, OIL+GAS or WATER+GAS with water as the wetting phase."
+        )
+
+    def get_scaled_curves(
+        self,
+        *,
+        water_saturation: NumberArray[OneDimension],
+        gas_saturation: NumberArray[OneDimension],
+        endpoints: CellEndpoints,
+        scratch: ScalingScratch,
+        derivative: Boolean,
+    ) -> tuple[NumberOrArray[NDimension], NumberOrArray[NDimension], FluidPhase, FluidPhase]:
+        """
+        Reads the table's two phases for cells with their own end-points.
+
+        :returns: The two phases' values, or their slopes with respect to the saturation the
+            system is read over (water saturation, or gas saturation for a gas-oil table), and
+            the two phases, in the order of the values.
+        """
+        phases = {self.wetting_phase, self.non_wetting_phase}
+        if phases == {FluidPhase.OIL, FluidPhase.WATER}:
+            first, second = query_oil_water_system(
+                table=self,
+                water_saturation=water_saturation,
+                derivative=derivative,
+                endpoints=endpoints,
+                scratch=scratch,
+            )
+            return first, second, FluidPhase.WATER, FluidPhase.OIL
+
+        if phases == {FluidPhase.OIL, FluidPhase.GAS}:
+            first, second = query_gas_oil_system(
+                table=self,
+                gas_saturation=gas_saturation,
+                connate_water_saturation=0.0,
+                derivative=derivative,
+                endpoints=endpoints,
+                scratch=scratch,
+            )
+            return first, second, FluidPhase.GAS, FluidPhase.OIL
+
+        if phases == {FluidPhase.WATER, FluidPhase.GAS}:
+            first, second = query_scaled_gas_water_system(
+                table=self,
+                water_saturation=water_saturation,
+                endpoints=endpoints,
+                scratch=scratch,
+                derivative=derivative,
+            )
+            return first, second, FluidPhase.WATER, FluidPhase.GAS
+        raise ValidationError(
+            f"Cannot dispatch three-phase saturations to a two-phase table with phases "
+            f"{self.wetting_phase!r} / {self.non_wetting_phase!r}."
+        )
+
+    def evaluate_scaled(
+        self,
+        *,
+        water_saturation: NumberArray[OneDimension],
+        gas_saturation: NumberArray[OneDimension],
+        zeros: NumberArray[OneDimension],
+        is_scalar: Boolean,
+        endpoints: CellEndpoints,
+        scratch: ScalingScratch,
+    ) -> RelativePermeabilities:
+        """Returns the three relative permeabilities of cells with their own end-points."""
+        dtype = self.dtype
+        first, second, first_phase, second_phase = self.get_scaled_curves(
+            water_saturation=water_saturation,
+            gas_saturation=gas_saturation,
+            endpoints=endpoints,
+            scratch=scratch,
+            derivative=False,
+        )
+        values = {FluidPhase.WATER: zeros, FluidPhase.OIL: zeros, FluidPhase.GAS: zeros}
+        values[first_phase] = np.asarray(first, dtype=dtype)
+        values[second_phase] = np.asarray(second, dtype=dtype)
+        if is_scalar:
+            return RelativePermeabilities(
+                water=dtype.type(values[FluidPhase.WATER].item()),  # type: ignore
+                oil=dtype.type(values[FluidPhase.OIL].item()),  # type: ignore
+                gas=dtype.type(values[FluidPhase.GAS].item()),  # type: ignore
+            )
+        return RelativePermeabilities(
+            water=values[FluidPhase.WATER],  # type: ignore[typeddict-item]
+            oil=values[FluidPhase.OIL],  # type: ignore[typeddict-item]
+            gas=values[FluidPhase.GAS],  # type: ignore[typeddict-item]
+        )
+
+    def derivatives_scaled(
+        self,
+        *,
+        water_saturation: NumberArray[OneDimension],
+        gas_saturation: NumberArray[OneDimension],
+        zeros: NumberArray[OneDimension],
+        is_scalar: Boolean,
+        endpoints: CellEndpoints,
+        scratch: ScalingScratch,
+    ) -> RelativePermeabilityDerivatives:
+        """
+        Returns the nine slopes of cells with their own end-points. Each phase's slope along the
+        system's saturation is put where the unscaled table puts it: against the saturation the
+        table is indexed by, negated when that is the oil saturation of an oil-water or gas-oil
+        system, or the gas saturation of a gas-water one.
+        """
+        dtype = self.dtype
+        first, second, first_phase, second_phase = self.get_scaled_curves(
+            water_saturation=water_saturation,
+            gas_saturation=gas_saturation,
+            endpoints=endpoints,
+            scratch=scratch,
+            derivative=True,
+        )
+        axis = self.get_reference_axis_phase()
+        # The system is read over water (oil-water, gas-water) or gas (gas-oil) saturation
+        read_over = (
+            FluidPhase.GAS
+            if FluidPhase.OIL in (first_phase, second_phase)
+            and (FluidPhase.GAS in (first_phase, second_phase))
+            else FluidPhase.WATER
+        )
+        sign = 1.0 if axis == read_over else -1.0
+        slots = {
+            (phase, wrt): zeros
+            for phase in (FluidPhase.WATER, FluidPhase.OIL, FluidPhase.GAS)
+            for wrt in (FluidPhase.WATER, FluidPhase.OIL, FluidPhase.GAS)
+        }
+        for phase, value in ((first_phase, first), (second_phase, second)):
+            slots[phase, axis] = np.asarray(sign * np.asarray(value), dtype=dtype)
+
+        results = tuple(
+            slots[phase, wrt]
+            for wrt in (FluidPhase.WATER, FluidPhase.OIL, FluidPhase.GAS)
+            for phase in (FluidPhase.WATER, FluidPhase.OIL, FluidPhase.GAS)
+        )
+        if is_scalar:
+            results = tuple(dtype.type(row.item()) for row in results)  # type: ignore
+        return RelativePermeabilityDerivatives(
+            dkrw_dsw=results[0],
+            dkro_dsw=results[1],
+            dkrg_dsw=results[2],
+            dkrw_dso=results[3],
+            dkro_dso=results[4],
+            dkrg_dso=results[5],
+            dkrw_dsg=results[6],
+            dkro_dsg=results[7],
+            dkrg_dsg=results[8],
         )
 
     @classmethod

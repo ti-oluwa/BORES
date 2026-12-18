@@ -11,7 +11,11 @@ from bores.types import Boolean, FluidPhase, Number, NumberArray, OneDimension
 if typing.TYPE_CHECKING:
     from bores.blackoil.satfunc.relperm.tables import TwoPhaseRelPermTable
 
-__all__ = ["query_scaled_gas_oil_system", "query_scaled_oil_water_system"]
+__all__ = [
+    "query_scaled_gas_oil_system",
+    "query_scaled_gas_water_system",
+    "query_scaled_oil_water_system",
+]
 
 
 def read_table(
@@ -295,3 +299,67 @@ def query_scaled_gas_oil_system(
         derivative=derivative,
     )
     return krg.reshape(shape), kro.reshape(shape)
+
+
+def query_scaled_gas_water_system(
+    table: "TwoPhaseRelPermTable",
+    water_saturation: typing.Any,
+    *,
+    endpoints: CellEndpoints,
+    scratch: ScalingScratch,
+    derivative: Boolean = False,
+) -> tuple[typing.Any, typing.Any]:
+    """
+    Queries a gas-water table for cells with their own end-points, as `query_scaled_oil_water_system`
+    does for the oil-water one: the water curve is a function of water saturation between `SWCR`
+    and `SWU`, the gas curve of gas saturation `1 - Sw` between `SGCR` and `SGU`. `KRWR` is the
+    water value at `1 - SGCR` and `KRGR` the gas value at `1 - SWCR`. A CO2 storage deck, whose
+    brine is the water phase, is read the same way.
+
+    :param table: Gas-water table.
+    :param water_saturation: Water saturation of the cells.
+    :param endpoints: End-points of those cells, one value for each or one shared.
+    :param scratch: Buffers at least as large as the number of cells.
+    :param derivative: Return the slopes with respect to water saturation.
+    :returns: `(water, gas)` relative permeabilities or their slopes.
+    """
+    sw, shape = as_flat(water_saturation)
+    swcr = table.get_critical_water_saturation()
+    sgcr = table.get_residual_gas_saturation()
+    water = make_table_curve(
+        table=table,
+        phase=FluidPhase.WATER,
+        low=swcr,
+        middle=1.0 - sgcr,
+        high=table.get_maximum_water_saturation(),
+        complement=1.0,
+    )
+    gas = make_table_curve(
+        table=table,
+        phase=FluidPhase.GAS,
+        low=sgcr,
+        middle=1.0 - swcr,
+        high=table.get_maximum_gas_saturation(),
+        complement=1.0,
+    )
+    krw = scale_phase(
+        table=table,
+        phase=FluidPhase.WATER,
+        curve_id=scaling.GAS_WATER_WATER,
+        saturation=sw,
+        curve=water,
+        endpoints=endpoints,
+        scratch=scratch,
+        derivative=derivative,
+    )
+    krg = scale_phase(
+        table=table,
+        phase=FluidPhase.GAS,
+        curve_id=scaling.GAS_WATER_GAS,
+        saturation=sw,
+        curve=gas,
+        endpoints=endpoints,
+        scratch=scratch,
+        derivative=derivative,
+    )
+    return krw.reshape(shape), krg.reshape(shape)
