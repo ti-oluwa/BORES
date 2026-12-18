@@ -71,6 +71,7 @@ def make_perforation(
     pressure_equivalent_radius: Number | None = None,
     connection_factor_multiplier: Number | None = None,
     direction: Orientation | None = None,
+    branch: int = 1,
 ) -> Perforation:
     """
     Builds one perforation from vertical-depth or measured-depth bounds.
@@ -89,6 +90,7 @@ def make_perforation(
     :param pressure_equivalent_radius: `Perforation.pressure_equivalent_radius`.
     :param connection_factor_multiplier: Optional multiplier on the computed factor.
     :param direction: Optional principal-axis direction for TVD-based perforations.
+    :param branch: The branch of the well the perforation is on, `1` for the main bore.
     :returns: Constructed `Perforation`.
     """
     if wellbore_radius is None:
@@ -108,6 +110,7 @@ def make_perforation(
         pressure_equivalent_radius=pressure_equivalent_radius,
         connection_factor_multiplier=connection_factor_multiplier,
         direction=direction,
+        branch=branch,
     )
 
 

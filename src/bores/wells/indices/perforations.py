@@ -650,7 +650,6 @@ def resolve_md_perforations_indices(
             f"{well.name!r}'s `unit_system` ({well.unit_system.value})."
         )
 
-    trajectory = well.trajectory
     x, y = well.surface_location
     radius = (
         search_radius
@@ -661,6 +660,7 @@ def resolve_md_perforations_indices(
     results: list[PerforationIndex] = []
     for perforation in well.open_perforations if perforations is None else perforations:
         assert perforation.top_md is not None and perforation.bottom_md is not None
+        trajectory = well.get_trajectory(perforation.branch)
         top_md = perforation.top_md
         true_bottom_md = perforation.bottom_md
         bottom_md = max(true_bottom_md, top_md + 1e-9)

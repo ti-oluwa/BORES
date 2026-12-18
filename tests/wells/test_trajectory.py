@@ -5,8 +5,10 @@ import math
 import pytest
 
 from bores.errors import ValidationError
-from bores.types import Number
-from bores.wells.trajectory import TrajectoryStation, WellTrajectory
+from bores.types import Number, UnitSystem
+from bores.wells.base import Well, WellType
+from bores.wells.factories import make_perforation
+from bores.wells.trajectory import TrajectoryStation, WellLateral, WellTrajectory
 
 
 def station(measured_depth: Number, x: Number, y: Number, z: Number) -> TrajectoryStation:
@@ -167,3 +169,104 @@ class TestStationsBetween:
     def test_a_range_outside_the_path_is_rejected(self, vertical: WellTrajectory) -> None:
         with pytest.raises(ValidationError, match="outside"):
             vertical.stations_between(900.0, 1100.0)
+
+
+def lateral(
+    branch: int = 2, parent: int = 1, junction: Number = 800.0, length: Number = 400.0
+) -> WellLateral:
+    return WellLateral(
+        branch=branch,
+        parent_branch=parent,
+        junction_measured_depth=junction,
+        trajectory=WellTrajectory(
+            stations=[
+                station(junction, 0.0, 0.0, junction),
+                station(junction + length, 400.0, 0.0, junction),
+            ]
+        ),
+    )
+
+
+def lateral_well(laterals: list[WellLateral], branches: tuple[int, ...] = (1, 2)) -> Well:
+    return Well(
+        name="W",
+        well_type=WellType.PRODUCER,
+        surface_location=(0.0, 0.0),
+        reference_depth=1000.0,
+        perforations=[
+            make_perforation(
+                top_md=900.0 + 10.0 * branch,
+                bottom_md=905.0 + 10.0 * branch,
+                wellbore_radius=0.25,
+                branch=branch,
+            )
+            for branch in branches
+        ],
+        trajectory=WellTrajectory(
+            stations=[station(0.0, 0.0, 0.0, 0.0), station(1000.0, 0.0, 0.0, 1000.0)]
+        ),
+        laterals=laterals,
+    )
+
+
+class TestWellLaterals:
+    """A lateral is a branch with its own trajectory, which perforations name by branch number."""
+
+    def test_a_perforation_is_checked_against_the_trajectory_of_its_branch(self) -> None:
+        well = lateral_well([lateral()])
+        assert well.get_trajectory(2).bottom_measured_depth == 1200.0
+        # The main-bore perforation is at 910 to 915 ft and the lateral runs flat at 800 ft.
+        assert well.max_perforation_depth == pytest.approx(915.0)
+        assert well.min_perforation_depth == pytest.approx(800.0)
+
+    def test_a_perforation_beyond_its_branchs_trajectory_is_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="outside branch 2"):
+            lateral_well([lateral(length=100.0)])
+
+    def test_a_perforation_on_a_branch_the_well_lacks_is_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="does not have"):
+            lateral_well([], branches=(1, 2))
+
+    def test_a_branch_number_cannot_repeat(self) -> None:
+        with pytest.raises(ValidationError, match="two laterals"):
+            lateral_well([lateral(), lateral()])
+
+    def test_a_lateral_must_leave_a_branch_that_exists(self) -> None:
+        with pytest.raises(ValidationError, match="does not exist"):
+            lateral_well([lateral(branch=2, parent=3)])
+
+    def test_laterals_cannot_leave_one_another_in_a_loop(self) -> None:
+        with pytest.raises(ValidationError, match="loop"):
+            lateral_well([lateral(branch=2, parent=3), lateral(branch=3, parent=2)], branches=(1,))
+
+    def test_a_junction_must_lie_on_its_parent(self) -> None:
+        with pytest.raises(ValidationError, match="outside its trajectory"):
+            lateral_well([lateral(junction=1500.0, length=100.0)], branches=(1,))
+
+    def test_a_lateral_needs_a_main_bore_trajectory(self) -> None:
+        with pytest.raises(ValidationError, match="no `trajectory`"):
+            Well(
+                name="W",
+                well_type=WellType.PRODUCER,
+                surface_location=(0.0, 0.0),
+                reference_depth=1000.0,
+                perforations=[make_perforation(top_depth=900.0, bottom_depth=910.0)],
+                laterals=[lateral()],
+            )
+
+    @pytest.mark.parametrize(
+        ("changes", "message"),
+        [({"branch": 1}, "2 or more"), ({"branch": 2, "parent": 2}, "leave itself")],
+    )
+    def test_a_lateral_numbers_itself_after_the_main_bore_and_leaves_another_branch(
+        self, changes: dict[str, int], message: str
+    ) -> None:
+        with pytest.raises(ValidationError, match=message):
+            lateral(**changes)
+
+    def test_converting_units_scales_every_branch(self) -> None:
+        metres = lateral_well([lateral()]).convert(UnitSystem.METRIC)
+        factor = metres.get_trajectory(1).bottom_measured_depth / 1000.0
+        assert metres.laterals[0].junction_measured_depth == pytest.approx(800.0 * factor)
+        assert metres.get_trajectory(2).bottom_measured_depth == pytest.approx(1200.0 * factor)
+        assert metres.perforations[1].branch == 2

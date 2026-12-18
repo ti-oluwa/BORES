@@ -59,7 +59,7 @@ from bores.wells.state import (
     WellState,
     WellStates,
 )
-from bores.wells.trajectory import TrajectoryStation, WellTrajectory
+from bores.wells.trajectory import TrajectoryStation, WellLateral, WellTrajectory
 
 __all__ = [
     "FIELD_GROUP",
@@ -96,6 +96,7 @@ __all__ = [
     "WellGroup",
     "WellGroups",
     "WellIndex",
+    "WellLateral",
     "WellState",
     "WellStates",
     "WellStatus",

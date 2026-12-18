@@ -21,7 +21,7 @@ from bores.types import (
 )
 from bores.units import get_conversion_factors, resolve_unit_conversion_table
 from bores.utils import scale
-from bores.wells.trajectory import WellTrajectory
+from bores.wells.trajectory import WellLateral, WellTrajectory
 
 __all__ = [
     "CompletionStatus",
@@ -166,12 +166,19 @@ class Perforation:
 
     top_md: Number | None = None
     """
-    Measured depth. Must fall within the owning `Well`'s trajectory
-    range. Only valid on a well with a `trajectory`.
+    Measured depth. Must fall within the trajectory of this perforation's `branch` on the
+    owning `Well`. Only valid on a well with a `trajectory`.
     """
 
     bottom_md: Number | None = None
     """Equals `top_md` for a point perforation. Validated `>= top_md`, when given."""
+
+    branch: int = 1
+    """
+    The branch of the owning `Well` this perforation is on, numbered as a deck numbers branches:
+    `1` is the main bore and a lateral is `2` or more. Its measured depths are along that
+    branch. Only a `Well` with a matching `WellLateral` accepts a branch other than `1`.
+    """
 
     skin: Number = 0.0
     """
@@ -286,6 +293,13 @@ class Perforation:
                 "`top_md`/`bottom_md` are given, since that always resolves through the "
                 "isotropic equivalent-radius well index instead of Peaceman's formula."
             )
+        if self.branch < 1:
+            raise ValidationError(f"`branch` must be 1 or more; got {self.branch}.")
+        if self.branch > 1 and not has_md:
+            raise ValidationError(
+                "A perforation on a lateral needs `top_md`/`bottom_md`, since its branch is "
+                "described by measured depth."
+            )
         if self.wellbore_radius <= 0:
             raise ValidationError("`wellbore_radius` must be positive.")
         if self.connection_factor_override is not None and (self.connection_factor_override <= 0):
@@ -396,6 +410,11 @@ class Well:
     must have `top_md`/`bottom_md` set instead.
     """
 
+    laterals: tuple[WellLateral, ...] = attrs.field(default=(), converter=tuple)
+    """
+    The branches that leave the main bore or one another, each with its own `trajectory`. Needs a
+    main-bore `trajectory`. A perforation is on the branch given by its `branch`.
+    """
     preferred_phase: FluidPhase | None = None
     """
     Deck `WELSPECS` item 6. `None` allowed for manual construction where
@@ -458,27 +477,32 @@ class Well:
         if self.drainage_radius is not None and self.drainage_radius <= 0:
             raise ValidationError(f"Well {self.name!r}: `drainage_radius` must be positive.")
 
+        if self.laterals and self.trajectory is None:
+            raise ValidationError(
+                f"Well {self.name!r} has `laterals` but no `trajectory` for its main bore."
+            )
         if self.trajectory is not None:
             if not all(perforation.top_md is not None for perforation in self.perforations):
                 raise ValidationError(
                     f"Well {self.name!r} has a `trajectory`; every entry in `perforations` "
                     "must have `top_md`/`bottom_md` set."
                 )
-
+            self.validate_branches()
             for perforation in self.perforations:
                 assert perforation.top_md is not None and perforation.bottom_md is not None
+                branch_trajectory = self.get_trajectory(perforation.branch)
                 if not (
-                    self.trajectory.top_measured_depth
+                    branch_trajectory.top_measured_depth
                     <= perforation.top_md
                     <= perforation.bottom_md
-                    <= self.trajectory.bottom_measured_depth
+                    <= branch_trajectory.bottom_measured_depth
                 ):
                     raise ValidationError(
                         f"Perforation measured-depth range "
                         f"[{perforation.top_md}, {perforation.bottom_md}] falls "
-                        f"outside well {self.name!r}'s trajectory range "
-                        f"[{self.trajectory.top_measured_depth}, "
-                        f"{self.trajectory.bottom_measured_depth}]."
+                        f"outside branch {perforation.branch} of well {self.name!r}, whose "
+                        f"trajectory range is [{branch_trajectory.top_measured_depth}, "
+                        f"{branch_trajectory.bottom_measured_depth}]."
                     )
         else:
             if not all(perforation.top_depth is not None for perforation in self.perforations):
@@ -487,6 +511,77 @@ class Well:
                     "must have `top_depth`/`bottom_depth` set. Set `trajectory` to use "
                     "`top_md`/`bottom_md` instead."
                 )
+
+    def validate_branches(self) -> None:
+        """
+        Checks that the branches form a tree and that every perforation is on one of them.
+
+        :raises ValidationError: If a branch number repeats, a lateral leaves a branch that does
+            not exist or leaves itself through a loop, a junction lies outside its parent's
+            trajectory, or a perforation is on a branch that does not exist.
+        """
+        parents: dict[int, int] = {}
+        for lateral in self.laterals:
+            if lateral.branch in parents:
+                raise ValidationError(
+                    f"Well {self.name!r} has two laterals numbered branch {lateral.branch}."
+                )
+            parents[lateral.branch] = lateral.parent_branch
+
+        for branch, parent in parents.items():
+            if parent != 1 and parent not in parents:
+                raise ValidationError(
+                    f"Branch {branch} of well {self.name!r} leaves branch {parent}, which "
+                    "does not exist."
+                )
+            seen = {branch}
+            while parent != 1:
+                if parent in seen:
+                    raise ValidationError(
+                        f"The branches of well {self.name!r} form a loop through branch {parent}."
+                    )
+                seen.add(parent)
+                parent = parents[parent]
+
+        for lateral in self.laterals:
+            parent_trajectory = self.get_trajectory(lateral.parent_branch)
+            if not (
+                parent_trajectory.top_measured_depth
+                <= lateral.junction_measured_depth
+                <= parent_trajectory.bottom_measured_depth
+            ):
+                raise ValidationError(
+                    f"Branch {lateral.branch} of well {self.name!r} leaves branch "
+                    f"{lateral.parent_branch} at measured depth "
+                    f"{lateral.junction_measured_depth}, outside its trajectory range "
+                    f"[{parent_trajectory.top_measured_depth}, "
+                    f"{parent_trajectory.bottom_measured_depth}]."
+                )
+
+        known = {1, *parents}
+        for perforation in self.perforations:
+            if perforation.branch not in known:
+                raise ValidationError(
+                    f"A perforation of well {self.name!r} is on branch {perforation.branch}, "
+                    f"which the well does not have; it has branches {sorted(known)}."
+                )
+
+    def get_trajectory(self, branch: int = 1) -> WellTrajectory:
+        """
+        Returns the trajectory of a branch.
+
+        :param branch: The branch number, `1` for the main bore.
+        :returns: That branch's trajectory.
+        :raises ValidationError: If the well has no trajectory for that branch.
+        """
+        if branch == 1:
+            if self.trajectory is None:
+                raise ValidationError(f"Well {self.name!r} has no `trajectory`.")
+            return self.trajectory
+        for lateral in self.laterals:
+            if lateral.branch == branch:
+                return lateral.trajectory
+        raise ValidationError(f"Well {self.name!r} has no branch {branch}.")
 
     @property
     def is_injector(self) -> bool:
@@ -536,7 +631,7 @@ class Well:
         """Returns shallowest true vertical depth across all perforations (open or shut)."""
         if self.trajectory is not None:
             return min(
-                self.trajectory.position_at(perforation.top_md)[2]  # type: ignore[union-attr]
+                self.get_trajectory(perforation.branch).position_at(perforation.top_md)[2]  # type: ignore[arg-type]
                 for perforation in self.perforations
             )
         return min(perforation.top_depth for perforation in self.perforations)  # type: ignore[union-attr]
@@ -546,7 +641,7 @@ class Well:
         """Returns deepest true vertical depth across all perforations (open or shut)."""
         if self.trajectory is not None:
             return max(
-                self.trajectory.position_at(perforation.bottom_md)[2]  # type: ignore[union-attr]
+                self.get_trajectory(perforation.branch).position_at(perforation.bottom_md)[2]  # type: ignore[arg-type]
                 for perforation in self.perforations
             )
         return max(perforation.bottom_depth for perforation in self.perforations)  # type: ignore[union-attr]
@@ -572,20 +667,15 @@ class Well:
         factors = get_conversion_factors(self.unit_system, target, table=table)
         length_factor = factors["length"]
         connection_factor = factors["permeability"] * length_factor
-        trajectory: WellTrajectory | None = None
-        if self.trajectory is not None:
-            trajectory = WellTrajectory(
-                stations=tuple(
-                    attrs.evolve(
-                        station,
-                        x=scale(station.x, length_factor),
-                        y=scale(station.y, length_factor),
-                        z=scale(station.z, length_factor),
-                        measured_depth=scale(station.measured_depth, length_factor),
-                    )
-                    for station in self.trajectory.stations
-                )
+        trajectory = self.trajectory.scaled(length_factor) if self.trajectory is not None else None
+        laterals = tuple(
+            attrs.evolve(
+                lateral,
+                junction_measured_depth=scale(lateral.junction_measured_depth, length_factor),
+                trajectory=lateral.trajectory.scaled(length_factor),
             )
+            for lateral in self.laterals
+        )
         perforations = tuple(
             convert_perforation(
                 perforation, length_factor=length_factor, connection_factor=connection_factor
@@ -601,6 +691,7 @@ class Well:
             reference_depth=scale(self.reference_depth, length_factor),
             perforations=perforations,
             trajectory=trajectory,
+            laterals=laterals,
             d_factor=scale(self.d_factor, 1.0 / factors["gas_surface_rate"]),
             drainage_radius=scale(self.drainage_radius, length_factor),
             unit_system=target,

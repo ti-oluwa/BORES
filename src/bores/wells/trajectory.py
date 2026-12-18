@@ -14,7 +14,7 @@ import attrs
 from bores.errors import ValidationError
 from bores.types import Number
 
-__all__ = ["TrajectoryStation", "WellTrajectory"]
+__all__ = ["TrajectoryStation", "WellLateral", "WellTrajectory"]
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -194,3 +194,65 @@ class WellTrajectory:
         """
         _, _, tangent_z = self.tangent_at(measured_depth)
         return math.acos(max(-1.0, min(1.0, tangent_z)))
+
+    def scaled(self, length_factor: Number) -> "WellTrajectory":
+        """
+        Returns this trajectory with every position and measured depth multiplied by a factor.
+
+        :param length_factor: Factor from the current length unit to the target one.
+        :returns: The scaled trajectory.
+        """
+        return WellTrajectory(
+            stations=tuple(
+                TrajectoryStation(
+                    measured_depth=station.measured_depth * length_factor,
+                    x=station.x * length_factor,
+                    y=station.y * length_factor,
+                    z=station.z * length_factor,
+                )
+                for station in self.stations
+            )
+        )
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class WellLateral:
+    """
+    A branch of a multi-segment well that leaves the bore of another branch at a junction.
+
+    Branches are numbered as a deck numbers them: the main bore is branch `1` and a lateral is
+    `2` or more. A lateral's measured depths continue from the junction, as the tubing length
+    does in a deck, so they overlap the measured depths of the branch it leaves.
+    """
+
+    branch: int
+    """This lateral's branch number, `2` or more."""
+
+    parent_branch: int
+    """The branch whose bore this lateral leaves, `1` for the main bore."""
+
+    junction_measured_depth: Number
+    """Measured depth on the parent branch where this lateral leaves it."""
+
+    trajectory: WellTrajectory
+    """
+    The lateral's own path. It starts at the junction, so its first station has the junction's
+    measured depth, and the junction's position must be that of the parent's bore there.
+    """
+
+    def __attrs_post_init__(self) -> None:
+        if self.branch < 2:
+            raise ValidationError(
+                f"A lateral's `branch` must be 2 or more, as branch 1 is the main bore; got "
+                f"{self.branch}."
+            )
+        if self.parent_branch == self.branch:
+            raise ValidationError(f"Branch {self.branch} cannot leave itself.")
+        if not math.isclose(
+            self.trajectory.top_measured_depth, self.junction_measured_depth, rel_tol=1e-9
+        ):
+            raise ValidationError(
+                f"Branch {self.branch}'s trajectory must start at its junction, at measured "
+                f"depth {self.junction_measured_depth}; it starts at "
+                f"{self.trajectory.top_measured_depth}."
+            )

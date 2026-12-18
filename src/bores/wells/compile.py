@@ -337,6 +337,13 @@ class CompiledPerforations(typing.NamedTuple):
     keeps no other reference to the rich perforations it was built from.
     """
 
+    branch_indices: IntArray[OneDimension]
+    """
+    Shape `(n_rows,)`. The branch of its well each connection is on, numbered as a deck numbers
+    them: `1` for the main bore and `2` or more for a lateral. The well's own
+    `CompiledWellSystem.branch_numbers` say where each lateral leaves.
+    """
+
     well_indices: NumberArray[OneDimension]
     """Shape `(n_rows,)`. Each connection's connection factor."""
 
@@ -1498,6 +1505,24 @@ class CompiledWellSystem(typing.NamedTuple):
     d_factors: NumberArray[OneDimension]
     """Shape `(n_wells,)`. Non-Darcy flow coefficient. `NaN` where unset."""
 
+    branch_offsets: IntArray[OneDimension]
+    """
+    Shape `(n_wells + 1,)`. Where each well's laterals start and stop in the arrays below. A
+    well with only a main bore has none.
+    """
+
+    branch_numbers: IntArray[OneDimension]
+    """Shape `(n_laterals,)`. The deck branch number of each lateral, `2` or more."""
+
+    branch_parents: IntArray[OneDimension]
+    """Shape `(n_laterals,)`. The branch each lateral leaves, `1` for the main bore."""
+
+    junction_measured_depths: NumberArray[OneDimension]
+    """Shape `(n_laterals,)`. Measured depth on its parent branch where each lateral leaves."""
+
+    junction_depths: NumberArray[OneDimension]
+    """Shape `(n_laterals,)`. True vertical depth of each lateral's junction."""
+
     crossflow_flags: IntArray[OneDimension]
     """
     Shape `(n_wells,)`. `1` for a well whose `Well.allows_crossflow` is `True`, `0` otherwise.
@@ -2074,6 +2099,7 @@ def compile_perforations(
             ),
         ),
         perforation_indices=to_int_array(ordinals, dtype=np.int64),
+        branch_indices=int_column(connection.perforation.branch for connection in connections),
         well_indices=number_column(
             connection.well_index if connection.well_index is not None else np.nan
             for connection in connections
@@ -2442,6 +2468,31 @@ def compile_well_system(
         ),
         d_factors=to_number_array(
             (well.d_factor if well.d_factor is not None else np.nan for well in roster),
+            dtype=dtype,
+        ),
+        branch_offsets=to_int_array(
+            np.concatenate(([0], np.cumsum([len(well.laterals) for well in roster]))),
+            dtype=np.int64,
+        ),
+        branch_numbers=to_int_array(
+            (lateral.branch for well in roster for lateral in well.laterals), dtype=np.int64
+        ),
+        branch_parents=to_int_array(
+            (lateral.parent_branch for well in roster for lateral in well.laterals),
+            dtype=np.int64,
+        ),
+        junction_measured_depths=to_number_array(
+            (lateral.junction_measured_depth for well in roster for lateral in well.laterals),
+            dtype=dtype,
+        ),
+        junction_depths=to_number_array(
+            (
+                well.get_trajectory(lateral.parent_branch).position_at(
+                    lateral.junction_measured_depth
+                )[2]
+                for well in roster
+                for lateral in well.laterals
+            ),
             dtype=dtype,
         ),
         crossflow_flags=to_int_array(1 if well.allows_crossflow else 0 for well in roster),
