@@ -8,7 +8,10 @@ import typing
 import numpy as np
 import numpy.typing as npt
 
+from bores.blackoil.satfunc.capillary_pressure.tables import ThreePhaseCapillaryPressureTable
+from bores.blackoil.satfunc.endpoints import GroupedEndpoints
 from bores.blackoil.satfunc.regions import SatFunc
+from bores.blackoil.satfunc.relperm.tables import ThreePhaseRelPermTable
 from bores.precision import get_dtype
 from bores.reservoir.regions import RegionGroups, group_cells_by_region
 from bores.types import BooleanCellArray, CellArray, IntCellArray
@@ -140,6 +143,7 @@ def compute_satfunc_cache(
     gas_reversal_saturation: CellArray | None = None,
     region_groups: RegionGroups | None = None,
     imbibition_region: IntCellArray | None = None,
+    endpoints: GroupedEndpoints | None = None,
     out: SatFuncCache | None = None,
     dtype: npt.DTypeLike = None,
 ) -> SatFuncCache:
@@ -206,6 +210,9 @@ def compute_satfunc_cache(
     :param imbibition_region: Shape `(n_cells,)` 1-based IMBNUM per cell. Only read when
         `region_groups` is not given and `satfunc` has hysteresis, to group the cells by
         `(SATNUM, IMBNUM)`. Groups that are passed in carry their own imbibition regions.
+    :param endpoints: The end-points that scale each region group's curves, from
+        `EndpointScaling.for_groups` with the same `region_groups`. A group with `None` is read
+        as its tables are. `None` scales nothing.
     :param out: Previous `SatFuncCache` to overwrite in place, or
         `None` to allocate a new one.
     :return: The populated `SatFuncCache`. `out` itself if given,
@@ -290,9 +297,20 @@ def compute_satfunc_cache(
         if gas_reversal_saturation is not None:
             state_kwargs["gas_reversal_saturation"] = gas_reversal_saturation[mask]
 
+        # Only tabular curves are scaled this way. A parametric model is scaled through the
+        # end-point arrays of `state_kwargs`, and a hysteresis table is not scaled yet.
+        scaling_kwargs = {}
+        group_endpoints = endpoints.drainage[group] if endpoints is not None else None
+        if group_endpoints is not None and endpoints is not None:
+            scaling_kwargs = {"endpoints": group_endpoints, "scratch": endpoints.scratch}
+
         relperm_table = tables.relative_permeability
         relperm, relperm_derivatives = relperm_table.evaluate_with_derivatives(
-            water_saturation=sw, oil_saturation=so, gas_saturation=sg, **state_kwargs
+            water_saturation=sw,
+            oil_saturation=so,
+            gas_saturation=sg,
+            **state_kwargs,
+            **(scaling_kwargs if isinstance(relperm_table, ThreePhaseRelPermTable) else {}),
         )
         cache.water_relative_permeability[mask] = relperm["water"]
         cache.oil_relative_permeability[mask] = relperm["oil"]
@@ -312,7 +330,15 @@ def compute_satfunc_cache(
         if capillary_pressure_table is not None:
             capillary_pressure, capillary_pressure_derivatives = (
                 capillary_pressure_table.evaluate_with_derivatives(
-                    water_saturation=sw, oil_saturation=so, gas_saturation=sg, **state_kwargs
+                    water_saturation=sw,
+                    oil_saturation=so,
+                    gas_saturation=sg,
+                    **state_kwargs,
+                    **(
+                        scaling_kwargs
+                        if isinstance(capillary_pressure_table, ThreePhaseCapillaryPressureTable)
+                        else {}
+                    ),
                 )
             )
             cache.oil_water_capillary_pressure[mask] = capillary_pressure["oil_water"]

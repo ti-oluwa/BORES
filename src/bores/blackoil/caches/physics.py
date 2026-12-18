@@ -12,6 +12,7 @@ from bores.blackoil.caches.mobility import MobilityCache, compute_mobility_cache
 from bores.blackoil.caches.pvt import PVTCache, compute_pvt_cache
 from bores.blackoil.caches.satfunc import SatFuncCache, compute_satfunc_cache
 from bores.blackoil.fluids.model import BlackOil
+from bores.blackoil.satfunc.endpoints import GroupedEndpoints
 from bores.reservoir.regions import RegionGroups
 from bores.reservoir.state import Hysteresis
 from bores.reservoir.workspace import HysteresisWorkspace
@@ -56,6 +57,7 @@ def compute_physics_cache(
     hysteresis: Hysteresis | HysteresisWorkspace | None = None,
     region_groups: RegionGroups | None = None,
     imbibition_region: IntCellArray | None = None,
+    endpoints: GroupedEndpoints | None = None,
     freeze_saturation_pressure: Boolean = False,
     frozen_bubble_point_pressure: CellArray | None = None,
     frozen_dew_point_pressure: CellArray | None = None,
@@ -109,6 +111,8 @@ def compute_physics_cache(
     :param region_groups: Cells grouped by saturation region, built once for the run with
         `Regions.group_saturation_cells` and forwarded to `compute_satfunc_cache`. Built on
         every call from `saturation_region` when not given.
+    :param endpoints: End-points that scale each group's saturation functions, grouped as
+        `region_groups` is. Forwarded to `compute_satfunc_cache`.
     :param imbibition_region: Per-cell `IMBNUM`, read only when `region_groups` is not given and
         `satfunc` has hysteresis. Forwarded to `compute_satfunc_cache`.
     :param out: Previous `PhysicsCache` to overwrite in place, or `None` to
@@ -172,6 +176,7 @@ def compute_physics_cache(
         ),
         region_groups=region_groups,
         imbibition_region=imbibition_region,
+        endpoints=endpoints,
         out=out.satfunc if out is not None else None,
         dtype=dtype,
     )

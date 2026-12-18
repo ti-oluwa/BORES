@@ -12,11 +12,12 @@ from bores.blackoil.caches.transmissibility import (
     compute_transmissibility_cache,
 )
 from bores.blackoil.fluids.model import BlackOil
+from bores.blackoil.satfunc.endpoints import build_endpoint_scaling
 from bores.precision import get_dtype
 from bores.reservoir.boundary.compile import CompiledBoundaryConditions
 from bores.reservoir.boundary.workspace import AquiferWorkspace, build_aquifer_workspace
 from bores.reservoir.model import Reservoir
-from bores.reservoir.regions import Regions
+from bores.reservoir.regions import Regions, group_cells_by_region
 from bores.reservoir.state import Hysteresis, ReservoirState
 from bores.reservoir.workspace import (
     HysteresisWorkspace,
@@ -137,6 +138,26 @@ def build_simulation_workspace(
             dtype=dtype,
         )
 
+    # The curves of every cell are scaled to its own end-points, or read as they are when none
+    # differs from its table. The groups hold the cells of each region, so a step does no search.
+    region_groups = group_cells_by_region(
+        saturation_region=saturation_region,
+        imbibition_region=(
+            regions.imbibition_region if fluid.satfunc.hysteresis is not None else None
+        ),
+    )
+    endpoint_scaling = build_endpoint_scaling(
+        rock=rock,
+        satfunc=fluid.satfunc,
+        saturation_region=saturation_region,
+        three_point=runspec.saturation_options.scale_critical_saturations,
+    )
+    grouped_endpoints = (
+        endpoint_scaling.for_groups(region_groups=region_groups, satfunc=fluid.satfunc)
+        if endpoint_scaling is not None
+        else None
+    )
+
     has_oil = runspec.phases.oil if runspec.phases is not None else fluid.pvt.has_oil
     reference_phase = FluidPhase.OIL if has_oil else FluidPhase.WATER
     capillary_effects_enabled = runspec.physics_options.capillary_effects_enabled
@@ -152,6 +173,8 @@ def build_simulation_workspace(
         saturation_region=saturation_region,
         fluid=fluid,
         hysteresis=hysteresis,
+        region_groups=region_groups,
+        endpoints=grouped_endpoints,
         salinity=salinity,
         irreducible_water_saturation=rock.irreducible_water_saturation,
         residual_gas_saturation=rock.residual_gas_saturation,

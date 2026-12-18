@@ -198,3 +198,54 @@ def test_a_region_without_capillary_pressure_leaves_its_phase_pressures_finite()
     )
     assert np.isfinite(cache.gas_formation_volume_factor).all()
     assert np.isfinite(cache.gas_viscosity).all()
+
+
+class TestScaledSaturationFunctions:
+    """Cells scaled to their own end-points get curves of their own, others are read as they are."""
+
+    def make(self) -> tuple[SatFunc, np.ndarray]:
+        from bores.blackoil.satfunc.relperm.tables import ThreePhaseRelPermTable
+        from tests.blackoil.satfunc.relperm.test_scaled import make_gas_oil, make_oil_water
+
+        table = ThreePhaseRelPermTable(
+            oil_water_table=make_oil_water("water"),
+            gas_oil_table=make_gas_oil("gas"),
+            mixing_rule="min_rule",
+        )
+        return SatFunc(tables={1: SatFuncTables(table), 2: SatFuncTables(table)}), np.array(
+            [1, 1, 2, 2], dtype=np.int32
+        )
+
+    def test_a_group_scales_to_its_maximum_and_the_other_is_unchanged(self) -> None:
+        import attrs
+
+        from bores.blackoil.satfunc.endpoints import build_endpoint_scaling
+        from tests.blackoil.satfunc.test_endpoints import make_rock
+
+        satfunc, regions = self.make()
+        rock = make_rock("KRW\n 0.4 0.4 0.8 0.8 /\n")
+        # Only the first region has end-points of its own: the second keeps its table's.
+        rock = attrs.evolve(
+            rock,
+            endpoint_values=attrs.evolve(
+                rock.endpoint_values,
+                maximum_water_relative_permeability=np.array([0.4, 0.4, np.nan, np.nan]),
+            ),
+        )
+        scaling = build_endpoint_scaling(rock=rock, satfunc=satfunc, saturation_region=regions)
+        assert scaling is not None
+        groups = group_cells_by_region(saturation_region=regions)
+        grouped = scaling.for_groups(region_groups=groups, satfunc=satfunc)
+        sw = np.full(4, 0.95)
+        so = np.full(4, 0.05)
+        sg = np.zeros(4)
+        plain = compute_satfunc_cache(sw, so, sg, regions, satfunc, region_groups=groups)
+        scaled = compute_satfunc_cache(
+            sw, so, sg, regions, satfunc, region_groups=groups, endpoints=grouped
+        )
+        np.testing.assert_allclose(scaled.water_relative_permeability[:2], 0.4, atol=1e-6)
+        np.testing.assert_allclose(
+            scaled.water_relative_permeability[2:],
+            plain.water_relative_permeability[2:],
+            atol=1e-6,
+        )
