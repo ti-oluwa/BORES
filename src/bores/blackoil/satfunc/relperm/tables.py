@@ -39,6 +39,9 @@ from bores.validation import ValidationReport, validator
 
 __all__ = ["RelPermEndpoints", "ThreePhaseRelPermTable", "TwoPhaseRelPermTable"]
 
+RELPERM_ZERO_TOLERANCE = 1e-12
+"""Largest relative permeability that counts as zero when finding a table's critical saturations."""
+
 
 def show_invalid_saturation(val: NumberOrArray[NDimension], *, max_display: int = 20) -> str:
     if is_scalar_like(val) and (val < 0 or val > 1):
@@ -959,6 +962,46 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
             self.wetting_phase if self.reference_phase == "wetting" else self.non_wetting_phase,
         )
 
+    def get_oil_relative_permeability(self) -> NumberArray[OneDimension]:
+        """Returns the oil relative permeability column, or an empty array if there is no oil."""
+        if self.wetting_phase == FluidPhase.OIL:
+            return self.wetting_phase_relative_permeability
+        if self.non_wetting_phase == FluidPhase.OIL:
+            return self.non_wetting_phase_relative_permeability
+        return self.wetting_phase_relative_permeability[:0]
+
+    def get_gas_relative_permeability(self) -> NumberArray[OneDimension]:
+        """Returns the gas relative permeability column, or an empty array if there is no gas."""
+        if self.wetting_phase == FluidPhase.GAS:
+            return self.wetting_phase_relative_permeability
+        if self.non_wetting_phase == FluidPhase.GAS:
+            return self.non_wetting_phase_relative_permeability
+        return self.wetting_phase_relative_permeability[:0]
+
+    def get_reference_saturation_where_relperm_stops(
+        self, relative_permeability: NumberArray[OneDimension]
+    ) -> Number | None:
+        """
+        Returns the reference-axis saturation at which a relative permeability that falls to zero
+        along the axis first reaches it, or `None` if it never does.
+        """
+        zero = relative_permeability <= RELPERM_ZERO_TOLERANCE
+        if not zero.any():
+            return None
+        return float(self.reference_saturation[int(np.argmax(zero))])
+
+    def get_reference_saturation_where_relperm_starts(
+        self, relative_permeability: NumberArray[OneDimension]
+    ) -> Number | None:
+        """
+        Returns the reference-axis saturation of the last point at which a relative permeability
+        that rises from zero along the axis is still zero, or `None` if it never is.
+        """
+        zero = relative_permeability <= RELPERM_ZERO_TOLERANCE
+        if not zero.any():
+            return None
+        return float(self.reference_saturation[len(zero) - 1 - int(np.argmax(zero[::-1]))])
+
     def get_connate_water_saturation(self) -> Number:
         """
         Returns connate/critical water saturation (swco), read off this table's own
@@ -979,47 +1022,59 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
 
     def get_residual_oil_saturation_water(self) -> Number:
         """
-        Returns residual oil saturation after water flood (sorw), derived from this
-        table's own saturation axis - only meaningful for an oil-water
-        table (`0.0` otherwise). If the axis is Sw, sorw is `1 -
-        Sw_max`; if the axis is So directly, sorw is the axis minimum.
+        Returns residual oil saturation after water flood (sorw) of an oil-water table (`0.0`
+        otherwise): the oil saturation at which the oil relative permeability reaches zero. A
+        table that runs on to `Sw = 1` has no oil beyond `1 - sorw`, so the end of its axis says
+        nothing about it. The end of the axis is used only if the oil relative permeability never
+        reaches zero.
         """
         phases = {self.wetting_phase, self.non_wetting_phase}
         if phases != {FluidPhase.OIL, FluidPhase.WATER}:
             return 0.0
+        oil = self.get_oil_relative_permeability()
         if self.get_reference_axis_phase() == FluidPhase.WATER:
-            return max(0.0, 1.0 - float(self.reference_saturation[-1]))
-        return float(self.reference_saturation[0])
+            stop = self.get_reference_saturation_where_relperm_stops(oil)
+            if stop is None:
+                stop = float(self.reference_saturation[-1])
+            return max(0.0, 1.0 - stop)
+        start = self.get_reference_saturation_where_relperm_starts(oil)
+        return float(self.reference_saturation[0]) if start is None else start
 
     def get_residual_gas_saturation(self) -> Number:
         """
-        Returns residual/critical gas saturation (sgr), read directly off this
-        table's own saturation axis (its minimum, by construction) when
-        that axis represents gas. `0.0` if this table doesn't have gas as
-        one of its two phases, or gas isn't the axis phase.
+        Returns residual/critical gas saturation (sgr) of a table indexed by gas saturation: the
+        largest gas saturation at which the gas relative permeability is still zero. That is
+        where the gas starts to flow, which a table that starts at `Sg = 0` does not show at its
+        first row. `0.0` if the table has no gas, or is not indexed by gas.
         """
         if self.get_reference_axis_phase() != FluidPhase.GAS:
             return 0.0
-        return float(self.reference_saturation[0])
+        start = self.get_reference_saturation_where_relperm_starts(
+            self.get_gas_relative_permeability()
+        )
+        return float(self.reference_saturation[0]) if start is None else start
 
     def get_residual_oil_saturation_gas(self) -> Number:
         """
-        Returns residual oil saturation after gas flood (sorg), derived from this
-        table's own saturation axis - only meaningful for a gas-oil table
-        (`0.0` otherwise).
+        Returns residual oil saturation after gas flood (sorg) of a gas-oil table (`0.0`
+        otherwise): the oil saturation at which the oil relative permeability reaches zero.
 
-        Standalone two-phase interpretation: this table alone has no
-        connate-water information, so this implicitly assumes `swco = 0`
-        (`sorg = 1 - Sg_max`). `ThreePhaseRelPermTable.get_residual_oil_saturation_gas`
-        overrides this with the more accurate `1 - swco - Sg_max`, combining
-        this table with its sibling oil-water table's own connate water.
+        Standalone two-phase interpretation: this table alone has no connate-water information,
+        so this implicitly assumes `swco = 0`. `ThreePhaseRelPermTable.get_residual_oil_saturation_gas`
+        overrides this with the more accurate `1 - swco - Sg`, combining this table with its
+        sibling oil-water table's own connate water.
         """
         phases = {self.wetting_phase, self.non_wetting_phase}
         if phases != {FluidPhase.OIL, FluidPhase.GAS}:
             return 0.0
+        oil = self.get_oil_relative_permeability()
         if self.get_reference_axis_phase() == FluidPhase.GAS:
-            return max(0.0, 1.0 - float(self.reference_saturation[-1]))
-        return float(self.reference_saturation[0])
+            stop = self.get_reference_saturation_where_relperm_stops(oil)
+            if stop is None:
+                stop = float(self.reference_saturation[-1])
+            return max(0.0, 1.0 - stop)
+        start = self.get_reference_saturation_where_relperm_starts(oil)
+        return float(self.reference_saturation[0]) if start is None else start
 
     def evaluate(
         self,
@@ -1652,9 +1707,9 @@ def resolve_residual_oil_saturation_gas(
     the connate water saturation.
 
     A gas-oil table has no water information of its own. When it is indexed by gas
-    saturation, its largest gas saturation is `Sg_max = 1 - swc - sorg`, so reading `sorg`
-    from the table alone (`1 - Sg_max`) would overstate it by `swc`. Here `swc` is supplied.
-    A table indexed by oil saturation reports `sorg` directly as the axis minimum.
+    saturation, the oil is immobile from `Sg = 1 - swc - sorg`, so reading `sorg` from the
+    table alone (`1 - Sg`) would overstate it by `swc`. Here `swc` is supplied. A table indexed
+    by oil saturation reports `sorg` directly.
 
     :param gas_oil_table: Gas-oil table (two-phase tabular, or a parametric model).
     :param connate_water_saturation: Connate water saturation of the system.
@@ -1669,8 +1724,11 @@ def resolve_residual_oil_saturation_gas(
     if gas_oil_table.get_reference_axis_phase() != FluidPhase.GAS:
         return gas_oil_table.get_residual_oil_saturation_gas()
 
-    sg_max = gas_oil_table.reference_saturation[-1]
-    return max(0.0, 1.0 - connate_water_saturation - sg_max)
+    stop = gas_oil_table.get_reference_saturation_where_relperm_stops(
+        gas_oil_table.get_oil_relative_permeability()
+    )
+    sg_zero = float(gas_oil_table.reference_saturation[-1]) if stop is None else stop
+    return max(0.0, 1.0 - connate_water_saturation - sg_zero)
 
 
 def query_two_phase_pair(

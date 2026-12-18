@@ -1,6 +1,7 @@
 """Tests for `bores.blackoil.satfunc.relperm.tables`."""
 
 import numpy as np
+import pytest
 
 from bores.blackoil.satfunc.relperm.tables import TwoPhaseRelPermTable
 from bores.types import FluidPhase
@@ -90,3 +91,48 @@ class TestTabularCurveBehaviour:
             expected,
             rtol=1e-5,
         )
+
+
+class TestCriticalSaturationsOfTabulatedCurves:
+    """Critical saturations are where the relative permeabilities stop or start, not the axis ends."""
+
+    @staticmethod
+    def water_oil_table() -> TwoPhaseRelPermTable:
+        # A `SWOF`-shaped table: connate water 0.2, oil immobile above Sw = 0.75, run on to 1.
+        sw = np.linspace(0.2, 1.0, 17)
+        return TwoPhaseRelPermTable(
+            wetting_phase="water",
+            non_wetting_phase="oil",
+            reference_saturation=sw,
+            wetting_phase_relative_permeability=0.8 * np.clip((sw - 0.2) / 0.55, 0.0, 1.0) ** 2,
+            non_wetting_phase_relative_permeability=np.clip((0.75 - sw) / 0.55, 0.0, 1.0) ** 2,
+            reference_phase="wetting",
+        )
+
+    @staticmethod
+    def gas_oil_table() -> TwoPhaseRelPermTable:
+        # A `SGOF`-shaped table: gas flows above Sg = 0.05, oil stops flowing at Sg = 0.7.
+        sg = np.linspace(0.0, 0.8, 17)
+        return TwoPhaseRelPermTable(
+            wetting_phase="oil",
+            non_wetting_phase="gas",
+            reference_saturation=sg,
+            wetting_phase_relative_permeability=np.clip((0.7 - sg) / 0.7, 0.0, 1.0) ** 2,
+            non_wetting_phase_relative_permeability=np.clip((sg - 0.05) / 0.75, 0.0, 1.0) ** 2,
+            reference_phase="non_wetting",
+        )
+
+    def test_residual_oil_to_water_is_where_oil_stops_flowing(self) -> None:
+        table = self.water_oil_table()
+        assert table.get_connate_water_saturation() == pytest.approx(0.2)
+        assert table.get_residual_oil_saturation_water() == pytest.approx(0.25)
+
+    def test_critical_gas_is_where_gas_starts_flowing(self) -> None:
+        assert self.gas_oil_table().get_residual_gas_saturation() == pytest.approx(0.05)
+
+    def test_residual_oil_to_gas_is_where_oil_stops_flowing_less_the_connate_water(self) -> None:
+        from bores.blackoil.satfunc.relperm.tables import resolve_residual_oil_saturation_gas
+
+        table = self.gas_oil_table()
+        assert table.get_residual_oil_saturation_gas() == pytest.approx(0.3)
+        assert resolve_residual_oil_saturation_gas(table, 0.2) == pytest.approx(0.1)
