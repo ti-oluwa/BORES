@@ -8,10 +8,14 @@ import typing
 import numpy as np
 import numpy.typing as npt
 
-from bores.blackoil.satfunc.capillary_pressure.tables import ThreePhaseCapillaryPressureTable
-from bores.blackoil.satfunc.endpoints import GroupedEndpoints
+from bores.blackoil.satfunc.capillary_pressure.hysteresis.base import (
+    HysteresisCapillaryPressureTable,
+)
+from bores.blackoil.satfunc.capillary_pressure.tables import CapillaryPressureTable
+from bores.blackoil.satfunc.endpoints import GroupedEndpoints, is_scalable
 from bores.blackoil.satfunc.regions import SatFunc
-from bores.blackoil.satfunc.relperm.tables import ThreePhaseRelPermTable
+from bores.blackoil.satfunc.relperm.hysteresis.base import HysteresisRelPermTable
+from bores.blackoil.satfunc.relperm.tables import RelativePermeabilityTable
 from bores.precision import get_dtype
 from bores.reservoir.regions import RegionGroups, group_cells_by_region
 from bores.types import BooleanCellArray, CellArray, IntCellArray
@@ -123,6 +127,29 @@ def make_new_cache(n_cells: int, dtype: npt.DTypeLike) -> SatFuncCache:
     )
 
 
+def get_scaling_kwargs(
+    *,
+    table: RelativePermeabilityTable | CapillaryPressureTable,
+    scaling_kwargs: dict[str, typing.Any],
+    hysteresis_kwargs: dict[str, typing.Any],
+) -> dict[str, typing.Any]:
+    """
+    Returns the keywords that scale a table to its cells' end-points: none for a table that is
+    not scaled that way, the drainage end-points for a drainage table, and the imbibition ones
+    too for a hysteresis table.
+
+    :param table: The relative permeability or capillary pressure table about to be evaluated.
+    :param scaling_kwargs: The drainage end-points and the scratch buffers, or nothing.
+    :param hysteresis_kwargs: The same with the imbibition end-points, or nothing.
+    :returns: The keywords to evaluate `table` with.
+    """
+    if not scaling_kwargs or not is_scalable(table):
+        return {}
+    if isinstance(table, (HysteresisRelPermTable, HysteresisCapillaryPressureTable)):
+        return hysteresis_kwargs
+    return scaling_kwargs
+
+
 def compute_satfunc_cache(
     water_saturation: CellArray,
     oil_saturation: CellArray,
@@ -212,7 +239,8 @@ def compute_satfunc_cache(
         `(SATNUM, IMBNUM)`. Groups that are passed in carry their own imbibition regions.
     :param endpoints: The end-points that scale each region group's curves, from
         `EndpointScaling.for_groups` with the same `region_groups`. A group with `None` is read
-        as its tables are. `None` scales nothing.
+        as its tables are. `None` scales nothing. A hysteresis group's imbibition curves are
+        scaled to its imbibition end-points.
     :param out: Previous `SatFuncCache` to overwrite in place, or
         `None` to allocate a new one.
     :return: The populated `SatFuncCache`. `out` itself if given,
@@ -297,12 +325,18 @@ def compute_satfunc_cache(
         if gas_reversal_saturation is not None:
             state_kwargs["gas_reversal_saturation"] = gas_reversal_saturation[mask]
 
-        # Only tabular curves are scaled this way. A parametric model is scaled through the
-        # end-point arrays of `state_kwargs`, and a hysteresis table is not scaled yet.
-        scaling_kwargs = {}
+        # Only tabular curves are scaled this way, a hysteresis table's included, whose
+        # imbibition curves take their own end-points. A parametric model is scaled through the
+        # end-point arrays of `state_kwargs`.
+        scaling_kwargs: dict[str, typing.Any] = {}
+        hysteresis_kwargs: dict[str, typing.Any] = {}
         group_endpoints = endpoints.drainage[group] if endpoints is not None else None
         if group_endpoints is not None and endpoints is not None:
             scaling_kwargs = {"endpoints": group_endpoints, "scratch": endpoints.scratch}
+            hysteresis_kwargs = {
+                **scaling_kwargs,
+                "imbibition_endpoints": endpoints.imbibition[group],
+            }
 
         relperm_table = tables.relative_permeability
         relperm, relperm_derivatives = relperm_table.evaluate_with_derivatives(
@@ -310,7 +344,11 @@ def compute_satfunc_cache(
             oil_saturation=so,
             gas_saturation=sg,
             **state_kwargs,
-            **(scaling_kwargs if isinstance(relperm_table, ThreePhaseRelPermTable) else {}),
+            **get_scaling_kwargs(
+                table=relperm_table,
+                scaling_kwargs=scaling_kwargs,
+                hysteresis_kwargs=hysteresis_kwargs,
+            ),
         )
         cache.water_relative_permeability[mask] = relperm["water"]
         cache.oil_relative_permeability[mask] = relperm["oil"]
@@ -334,10 +372,10 @@ def compute_satfunc_cache(
                     oil_saturation=so,
                     gas_saturation=sg,
                     **state_kwargs,
-                    **(
-                        scaling_kwargs
-                        if isinstance(capillary_pressure_table, ThreePhaseCapillaryPressureTable)
-                        else {}
+                    **get_scaling_kwargs(
+                        table=capillary_pressure_table,
+                        scaling_kwargs=scaling_kwargs,
+                        hysteresis_kwargs=hysteresis_kwargs,
                     ),
                 )
             )

@@ -449,8 +449,9 @@ Fields:
 
 - `directional`: `"NODIR"` (default), one set of end-point arrays for all directions, or
   `"DIRECT"`, a set per direction.
-- `reversibility`: `"REVERS"` (default), the scaling of an imbibition curve is reversible, or
-  `"IRREVERS"`.
+- `reversibility`: `"REVERS"` (default), directional end-points are the same for flow either way
+  along an axis, or `"IRREVERS"`, flow in the negative direction has its own (`SWLX-`, ...). Only
+  read with `"DIRECT"`.
 - `num_endpoint_depth_tables` (`NTENDP`): number of end-point versus depth tables (default 1).
 - `num_endpoint_depth_nodes` (`NSENDP`): number of nodes in each of those tables (default 20).
 - `combination_mode`: end-point scaling combination mode (default 0).

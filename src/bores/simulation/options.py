@@ -94,7 +94,12 @@ class SaturationOptions:
     """Whether end point scaling depends on the flow direction (`ENDSCALE` with `DIRECT`)."""
 
     irreversible_endpoint_scaling: Boolean = False
-    """Whether end point scaling is irreversible, so one set applies to flow in each direction (`ENDSCALE` with `IRREVERS`)."""
+    """
+    Whether directional end point scaling is irreversible, so flow in the positive and the
+    negative direction of an axis each have their own end-points (`SWLX`, `SWLX-`, ...)
+    (`ENDSCALE` with `IRREVERS`). It only applies with `DIRECT`. It has nothing to do with the
+    imbibition end-points (`ISWL`, ...), which hysteresis reads in either case.
+    """
 
     scale_critical_saturations: Boolean = False
     """Whether the critical saturations are scaled consistently with the other end points (`SCALECRS YES`)."""

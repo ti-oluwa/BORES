@@ -1,6 +1,7 @@
 """A black-oil simulation case: a model, its initial state, and everything needed to run it."""
 
 import typing
+import warnings
 
 import attrs
 import numpy as np
@@ -875,14 +876,24 @@ def load_case(
         satfunc = satfunc.convert(deck_unit_system)
 
     saturation_options = runspec.saturation_options
-    if saturation_options.endpoint_scaling_enabled is not False and (
-        saturation_options.directional_endpoint_scaling
-        or saturation_options.irreversible_endpoint_scaling
-    ):
-        raise CaseLoadError(
-            f"The deck {title!r} asks for directional (`DIRECT`) or irreversible (`IRREVERS`) end "
-            "point scaling with `ENDSCALE`, which is not supported. Use `ENDSCALE` alone."
-        )
+    if saturation_options.endpoint_scaling_enabled is not False:
+        # `DIRECT` gives each face direction its own end-points (`SWLX`, ...), so relative
+        # permeability would have to be read per face, not per cell. `IRREVERS` splits those
+        # again by the sign of the flow (`SWLX-`), and means nothing without `DIRECT`.
+        if saturation_options.directional_endpoint_scaling:
+            raise CaseLoadError(
+                f"The deck {title!r} asks for directional end point scaling (`ENDSCALE` with "
+                "`DIRECT`), which needs the relative permeability of each face direction and is "
+                "not supported. Use `NODIR`."
+            )
+        if saturation_options.irreversible_endpoint_scaling:
+            warnings.warn(
+                f"The deck {title!r} asks for irreversible end point scaling (`ENDSCALE` with "
+                "`IRREVERS`) without `DIRECT`. It only splits directional end-points by the sign "
+                "of the flow, so it is ignored, as Eclipse ignores it.",
+                UserWarning,
+                stacklevel=2,
+            )
 
     if rock is None:
         try:

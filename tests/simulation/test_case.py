@@ -108,20 +108,30 @@ class TestWellScheduleSummary:
         assert [item.name for item in load_summary_schedule(deck)] == ["summary@10.0"]
 
 
+def write_endscale_deck(*, record: str, tmp_path: Path) -> DeckFile:
+    """Writes SPE1 with an `ENDSCALE` of the given record and returns it."""
+    text = SPE1_DECK.read_text(encoding="utf-8")
+    marker = "\nPROPS\n"
+    assert marker in text
+    path = tmp_path / "scaled.DATA"
+    path.write_text(
+        text.replace(marker, f"\nENDSCALE\n {record} /\n{marker}", 1), encoding="utf-8"
+    )
+    return DeckFile(path, encoding="utf-8")
+
+
 @pytest.mark.integration
 class TestUnsupportedEndpointScaling:
-    """Directional and irreversible end point scaling are refused instead of silently ignored."""
+    """Directional end point scaling is refused instead of silently ignored."""
 
-    @pytest.mark.parametrize("record", ["DIRECT REVERS", "NODIR IRREVERS"])
-    def test_endscale_with_direct_or_irrevers_is_rejected(
-        self, record: str, tmp_path: Path
-    ) -> None:
-        text = SPE1_DECK.read_text(encoding="utf-8")
-        marker = "\nPROPS\n"
-        assert marker in text
-        path = tmp_path / "scaled.DATA"
-        path.write_text(
-            text.replace(marker, f"\nENDSCALE\n {record} /\n{marker}", 1), encoding="utf-8"
-        )
+    @pytest.mark.parametrize("record", ["DIRECT REVERS", "DIRECT IRREVERS"])
+    def test_endscale_with_direct_is_rejected(self, record: str, tmp_path: Path) -> None:
+        deck = write_endscale_deck(record=record, tmp_path=tmp_path)
         with pytest.raises(CaseLoadError, match="not supported"):
-            SimulationCase.from_deck(DeckFile(path, encoding="utf-8"), temperature=200.0)
+            SimulationCase.from_deck(deck, temperature=200.0)
+
+    def test_irrevers_without_direct_is_ignored_with_a_warning(self, tmp_path: Path) -> None:
+        deck = write_endscale_deck(record="NODIR IRREVERS", tmp_path=tmp_path)
+        with pytest.warns(UserWarning, match="IRREVERS"):
+            case = SimulationCase.from_deck(deck, temperature=200.0)
+        assert case.initial_state.water_saturation.size > 0

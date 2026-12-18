@@ -140,16 +140,15 @@ def build_simulation_workspace(
 
     # The curves of every cell are scaled to its own end-points, or read as they are when none
     # differs from its table. The groups hold the cells of each region, so a step does no search.
+    imbibition_region = regions.imbibition_region if fluid.satfunc.hysteresis is not None else None
     region_groups = group_cells_by_region(
-        saturation_region=saturation_region,
-        imbibition_region=(
-            regions.imbibition_region if fluid.satfunc.hysteresis is not None else None
-        ),
+        saturation_region=saturation_region, imbibition_region=imbibition_region
     )
     endpoint_scaling = build_endpoint_scaling(
         rock=rock,
         satfunc=fluid.satfunc,
         saturation_region=saturation_region,
+        imbibition_region=imbibition_region,
     )
     grouped_endpoints = (
         endpoint_scaling.for_groups(region_groups=region_groups, satfunc=fluid.satfunc)
