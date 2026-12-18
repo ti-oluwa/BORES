@@ -94,6 +94,15 @@ __all__ = [
     "ISWL",
     "ISWLPC",
     "ISWU",
+    "KRG",
+    "KRGR",
+    "KRO",
+    "KRORG",
+    "KRORW",
+    "KRW",
+    "KRWR",
+    "PCG",
+    "PCW",
     "PVCDO",
     "PVCO",
     "PVDG",
@@ -850,6 +859,41 @@ IPCW = endpoint_array("IPCW")
 
 SGLPC = endpoint_array("SGLPC")
 """`SGLPC` - connate gas saturation that scales only the drainage capillary pressure curve, per cell. `NaN` where never set."""
+
+KRW = endpoint_array("KRW")
+"""`KRW` - maximum water relative permeability of the drainage curves, per cell. `NaN` where never set."""
+
+
+KRWR = endpoint_array("KRWR")
+"""`KRWR` - water relative permeability at the critical oil-in-water saturation, per cell. `NaN` where never set."""
+
+
+KRO = endpoint_array("KRO")
+"""`KRO` - maximum oil relative permeability of the drainage curves, per cell. `NaN` where never set."""
+
+
+KRORW = endpoint_array("KRORW")
+"""`KRORW` - oil relative permeability at the critical water saturation, per cell. `NaN` where never set."""
+
+
+KRORG = endpoint_array("KRORG")
+"""`KRORG` - oil relative permeability at the critical oil-in-gas saturation, per cell. `NaN` where never set."""
+
+
+KRG = endpoint_array("KRG")
+"""`KRG` - maximum gas relative permeability of the drainage curve, per cell. `NaN` where never set."""
+
+
+KRGR = endpoint_array("KRGR")
+"""`KRGR` - gas relative permeability at the critical oil-in-gas saturation, per cell. `NaN` where never set."""
+
+
+PCW = endpoint_array("PCW")
+"""`PCW` - maximum oil-water capillary pressure of the drainage curve, per cell. `NaN` where never set."""
+
+
+PCG = endpoint_array("PCG")
+"""`PCG` - maximum gas-oil capillary pressure of the drainage curve, per cell. `NaN` where never set."""
 
 SWLPC = endpoint_array("SWLPC")
 """`SWLPC` - connate water saturation that scales only the drainage capillary pressure curve, per cell. `NaN` where never set."""

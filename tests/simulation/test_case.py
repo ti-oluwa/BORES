@@ -106,3 +106,22 @@ class TestWellScheduleSummary:
 
         assert load_well_schedule(deck).items == ()
         assert [item.name for item in load_summary_schedule(deck)] == ["summary@10.0"]
+
+
+@pytest.mark.integration
+class TestUnsupportedEndpointScaling:
+    """Directional and irreversible end point scaling are refused instead of silently ignored."""
+
+    @pytest.mark.parametrize("record", ["DIRECT REVERS", "NODIR IRREVERS"])
+    def test_endscale_with_direct_or_irrevers_is_rejected(
+        self, record: str, tmp_path: Path
+    ) -> None:
+        text = SPE1_DECK.read_text(encoding="utf-8")
+        marker = "\nPROPS\n"
+        assert marker in text
+        path = tmp_path / "scaled.DATA"
+        path.write_text(
+            text.replace(marker, f"\nENDSCALE\n {record} /\n{marker}", 1), encoding="utf-8"
+        )
+        with pytest.raises(CaseLoadError, match="not supported"):
+            SimulationCase.from_deck(DeckFile(path, encoding="utf-8"), temperature=200.0)

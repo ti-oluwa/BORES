@@ -17,6 +17,8 @@ from bores.validation import ValidationReport, validator
 
 if typing.TYPE_CHECKING:
     from bores.blackoil.satfunc.regions import SatFunc
+    from bores.reservoir.rock.endpoints import EndpointValues
+    from bores.reservoir.rock.imbibition import ImbibitionEndpoints
 from bores.reservoir.rock.compressibility import (
     RockCompressibility,
     RockCompressibilityTables,
@@ -55,6 +57,15 @@ ENDPOINT_SCALING_KEYWORDS = (
     "SOGCR",
     "SWLPC",
     "SGLPC",
+    "KRW",
+    "KRWR",
+    "KRO",
+    "KRORW",
+    "KRORG",
+    "KRG",
+    "KRGR",
+    "PCW",
+    "PCG",
 )
 """The per-cell end point arrays a deck can give, which only apply when end point scaling is on."""
 
@@ -310,6 +321,22 @@ class Rock:
     """
     Shape (n_cells,) - the connate gas saturation used only to scale the capillary pressure
     curves (fraction, `SGLPC`). `None` when the deck gave none.
+    """
+
+    endpoint_values: "EndpointValues | None" = None
+    """
+    The per-cell relative permeability and capillary pressure values of the drainage curves
+    (`KRW`, `PCW`, ...), which scale the height of the curves. `None` when the deck gave none.
+    """
+
+    imbibition_endpoints: "ImbibitionEndpoints | None" = None
+    """The per-cell end-points of the imbibition curves (`ISWL`, `IKRW`, ...). `None` when the deck gave none."""
+
+    endpoint_scaling: Boolean | None = None
+    """
+    Whether the saturation functions are scaled cell by cell with the end-points of this rock.
+    `None` turns it on only where an end-point differs from the saturation function's own, which
+    keeps the end-points of a rock built in code working. A deck turns it on with `ENDSCALE`.
     """
 
     compressibility: RockCompressibilityTables | None = None
@@ -609,6 +636,12 @@ class Rock:
             residual_oil_saturation_water=self.residual_oil_saturation_water,
             residual_oil_saturation_gas=self.residual_oil_saturation_gas,
             residual_gas_saturation=self.residual_gas_saturation,
+            endpoint_values=self.endpoint_values.convert(target, table=table)
+            if self.endpoint_values is not None
+            else None,
+            imbibition_endpoints=self.imbibition_endpoints.convert(target, table=table)
+            if self.imbibition_endpoints is not None
+            else None,
             unit_system=target,
         )
 
@@ -953,6 +986,17 @@ class Rock:
             ("SGLPC",), zeros if connate_gas_saturation is None else connate_gas_saturation
         )
 
+        endpoint_values = None
+        imbibition_endpoints = None
+        if endpoint_scaling:
+            from bores.reservoir.rock.endpoints import EndpointValues
+            from bores.reservoir.rock.imbibition import ImbibitionEndpoints
+
+            endpoint_values = EndpointValues.from_deck(deck_file, n_cells=n_cells, dtype=dtype)
+            imbibition_endpoints = ImbibitionEndpoints.from_deck(
+                deck_file, n_cells=n_cells, dtype=dtype
+            )
+
         net_to_gross = optional("NTG", 1.0)
         return cls(
             porosity=cls.load_porosity(
@@ -980,5 +1024,8 @@ class Rock:
             maximum_water_saturation=maximum_water_saturation,
             capillary_connate_water_saturation=capillary_connate_water_saturation,
             capillary_connate_gas_saturation=capillary_connate_gas_saturation,
+            endpoint_values=endpoint_values,
+            imbibition_endpoints=imbibition_endpoints,
+            endpoint_scaling=bool(endpoint_scaling),
             unit_system=unit_system,
         )

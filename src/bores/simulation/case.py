@@ -874,6 +874,16 @@ def load_case(
     else:
         satfunc = satfunc.convert(deck_unit_system)
 
+    saturation_options = runspec.saturation_options
+    if saturation_options.endpoint_scaling_enabled is not False and (
+        saturation_options.directional_endpoint_scaling
+        or saturation_options.irreversible_endpoint_scaling
+    ):
+        raise CaseLoadError(
+            f"The deck {title!r} asks for directional (`DIRECT`) or irreversible (`IRREVERS`) end "
+            "point scaling with `ENDSCALE`, which is not supported. Use `ENDSCALE` alone."
+        )
+
     if rock is None:
         try:
             print("Loading rock")
