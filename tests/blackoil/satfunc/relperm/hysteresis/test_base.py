@@ -83,7 +83,11 @@ def evaluate(
             scratch=make_scaling_scratch(size=water.size, dtype=np.float64),
         )
     values, slopes = table.evaluate_with_derivatives(
-        water, 1.0 - water - gas, gas, **history, **scaling
+        water_saturation=water,
+        oil_saturation=1.0 - water - gas,
+        gas_saturation=gas,
+        **history,
+        **scaling,
     )
     assert slopes is not None
     return values, slopes

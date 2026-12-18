@@ -76,7 +76,9 @@ def make_endpoints(
     **overrides: Number,
 ) -> CellEndpoints:
     """End-points that are the tables' own, except where `overrides` say otherwise."""
-    critical_gas, maximum_gas, connate_gas, critical_oil = gas_oil_table_points(gas_oil, SWC)
+    critical_gas, maximum_gas, connate_gas, critical_oil = gas_oil_table_points(
+        table=gas_oil, connate_water=SWC
+    )
     values = dict(
         connate_water=oil_water.get_connate_water_saturation(),
         critical_water=oil_water.get_critical_water_saturation(),
@@ -123,9 +125,15 @@ class TestTablesAsTheirOwnEndpoints:
     def test_oil_water_system_is_unchanged(self, axis: str, derivative: bool) -> None:
         table = make_oil_water(axis)
         endpoints = make_endpoints(table, make_gas_oil("gas"), three_point=True)
-        expected = query_oil_water_system(table, WATER_POINTS, derivative)
+        expected = query_oil_water_system(
+            table=table, water_saturation=WATER_POINTS, derivative=derivative
+        )
         result = query_oil_water_system(
-            table, WATER_POINTS, derivative, endpoints=endpoints, scratch=SCRATCH
+            table=table,
+            water_saturation=WATER_POINTS,
+            derivative=derivative,
+            endpoints=endpoints,
+            scratch=SCRATCH,
         )
         np.testing.assert_allclose(result[0], expected[0], atol=1e-5)
         np.testing.assert_allclose(result[1], expected[1], atol=1e-5)
@@ -135,9 +143,19 @@ class TestTablesAsTheirOwnEndpoints:
     def test_gas_oil_system_is_unchanged(self, axis: str, derivative: bool) -> None:
         table = make_gas_oil(axis)
         endpoints = make_endpoints(make_oil_water("water"), table, three_point=True)
-        expected = query_gas_oil_system(table, GAS_POINTS, SWC, derivative)
+        expected = query_gas_oil_system(
+            table=table,
+            gas_saturation=GAS_POINTS,
+            connate_water_saturation=SWC,
+            derivative=derivative,
+        )
         result = query_gas_oil_system(
-            table, GAS_POINTS, SWC, derivative, endpoints=endpoints, scratch=SCRATCH
+            table=table,
+            gas_saturation=GAS_POINTS,
+            connate_water_saturation=SWC,
+            derivative=derivative,
+            endpoints=endpoints,
+            scratch=SCRATCH,
         )
         np.testing.assert_allclose(result[0], expected[0], atol=1e-5)
         np.testing.assert_allclose(result[1], expected[1], atol=1e-5)
@@ -159,7 +177,10 @@ class TestScaledOilWaterCurves:
             maximum_water_relperm=0.6,
         )
         krw, _ = query_oil_water_system(
-            table, np.array([0.3, 0.35, 0.9, 0.95]), endpoints=endpoints, scratch=SCRATCH
+            table=table,
+            water_saturation=np.array([0.3, 0.35, 0.9, 0.95]),
+            endpoints=endpoints,
+            scratch=SCRATCH,
         )
         np.testing.assert_allclose(krw, [0.0, 0.0, 0.6, 0.6], atol=1e-5)
 
@@ -177,7 +198,10 @@ class TestScaledOilWaterCurves:
         )
         # Residual oil 0.15 puts the last mobile oil at Sw = 0.85, and connate water 0.3 the first.
         _, kro = query_oil_water_system(
-            table, np.array([0.2, 0.3, 0.85, 0.9]), endpoints=endpoints, scratch=SCRATCH
+            table=table,
+            water_saturation=np.array([0.2, 0.3, 0.85, 0.9]),
+            endpoints=endpoints,
+            scratch=SCRATCH,
         )
         np.testing.assert_allclose(kro, [0.7, 0.7, 0.0, 0.0], atol=1e-5)
 
@@ -192,7 +216,10 @@ class TestScaledOilWaterCurves:
         )
         # Residual oil 0.25 puts the critical oil point at Sw = 0.75.
         krw, _ = query_oil_water_system(
-            table, np.array([0.75, 0.95]), endpoints=endpoints, scratch=SCRATCH
+            table=table,
+            water_saturation=np.array([0.75, 0.95]),
+            endpoints=endpoints,
+            scratch=SCRATCH,
         )
         np.testing.assert_allclose(krw, [0.4, 0.9], atol=1e-5)
 
@@ -216,10 +243,18 @@ class TestScaledOilWaterCurves:
         points = np.linspace(0.33, 0.8, 19)
         step = 1e-6
         slopes = query_oil_water_system(
-            table, points, derivative=True, endpoints=endpoints, scratch=SCRATCH
+            table=table,
+            water_saturation=points,
+            derivative=True,
+            endpoints=endpoints,
+            scratch=SCRATCH,
         )
-        up = query_oil_water_system(table, points + step, endpoints=endpoints, scratch=SCRATCH)
-        down = query_oil_water_system(table, points - step, endpoints=endpoints, scratch=SCRATCH)
+        up = query_oil_water_system(
+            table=table, water_saturation=points + step, endpoints=endpoints, scratch=SCRATCH
+        )
+        down = query_oil_water_system(
+            table=table, water_saturation=points - step, endpoints=endpoints, scratch=SCRATCH
+        )
         for slope, high, low in zip(slopes, up, down, strict=True):
             np.testing.assert_allclose(slope, (high - low) / (2.0 * step), atol=2e-4)
 
@@ -238,7 +273,11 @@ class TestScaledGasOilCurves:
             maximum_gas_relperm=0.5,
         )
         krg, _ = query_gas_oil_system(
-            table, np.array([0.05, 0.1, 0.7, 0.75]), SWC, endpoints=endpoints, scratch=SCRATCH
+            table=table,
+            gas_saturation=np.array([0.05, 0.1, 0.7, 0.75]),
+            connate_water_saturation=SWC,
+            endpoints=endpoints,
+            scratch=SCRATCH,
         )
         np.testing.assert_allclose(krg, [0.0, 0.0, 0.5, 0.5], atol=1e-5)
 
@@ -254,7 +293,11 @@ class TestScaledGasOilCurves:
         )
         # With connate water 0.3 and residual oil 0.1 the oil stops at Sg = 0.6.
         _, kro = query_gas_oil_system(
-            table, np.array([0.0, 0.6, 0.65]), SWC, endpoints=endpoints, scratch=SCRATCH
+            table=table,
+            gas_saturation=np.array([0.0, 0.6, 0.65]),
+            connate_water_saturation=SWC,
+            endpoints=endpoints,
+            scratch=SCRATCH,
         )
         np.testing.assert_allclose(kro, [0.8, 0.0, 0.0], atol=1e-5)
 
@@ -277,11 +320,26 @@ class TestScaledGasOilCurves:
         points = np.linspace(0.1, 0.6, 19)
         step = 1e-6
         slopes = query_gas_oil_system(
-            table, points, SWC, derivative=True, endpoints=endpoints, scratch=SCRATCH
+            table=table,
+            gas_saturation=points,
+            connate_water_saturation=SWC,
+            derivative=True,
+            endpoints=endpoints,
+            scratch=SCRATCH,
         )
-        up = query_gas_oil_system(table, points + step, SWC, endpoints=endpoints, scratch=SCRATCH)
+        up = query_gas_oil_system(
+            table=table,
+            gas_saturation=points + step,
+            connate_water_saturation=SWC,
+            endpoints=endpoints,
+            scratch=SCRATCH,
+        )
         down = query_gas_oil_system(
-            table, points - step, SWC, endpoints=endpoints, scratch=SCRATCH
+            table=table,
+            gas_saturation=points - step,
+            connate_water_saturation=SWC,
+            endpoints=endpoints,
+            scratch=SCRATCH,
         )
         for slope, high, low in zip(slopes, up, down, strict=True):
             np.testing.assert_allclose(slope, (high - low) / (2.0 * step), atol=2e-4)
@@ -294,7 +352,9 @@ class TestScaledShape:
         table = make_oil_water("water")
         endpoints = make_endpoints(table, make_gas_oil("gas"), maximum_water_relperm=0.6)
         grid = np.full((2, 3, 4), 0.5)
-        krw, kro = query_oil_water_system(table, grid, endpoints=endpoints, scratch=SCRATCH)
+        krw, kro = query_oil_water_system(
+            table=table, water_saturation=grid, endpoints=endpoints, scratch=SCRATCH
+        )
         assert krw.shape == kro.shape == grid.shape
 
 

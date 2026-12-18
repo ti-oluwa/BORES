@@ -98,9 +98,15 @@ class TestTablesAsTheirOwnEndpoints:
     def test_oil_water_curve_is_unchanged(self, axis: str, derivative: bool) -> None:
         table = make_oil_water(axis)
         points = np.linspace(0.22, 0.93, 21)
-        expected = query_oil_water_capillary_pressure(table, points, derivative)
+        expected = query_oil_water_capillary_pressure(
+            table=table, water_saturation=points, derivative=derivative
+        )
         result = query_oil_water_capillary_pressure(
-            table, points, derivative, endpoints=make_endpoints(), scratch=SCRATCH
+            table=table,
+            water_saturation=points,
+            derivative=derivative,
+            endpoints=make_endpoints(),
+            scratch=SCRATCH,
         )
         np.testing.assert_allclose(result, expected, atol=1e-9)
 
@@ -109,9 +115,16 @@ class TestTablesAsTheirOwnEndpoints:
     def test_gas_oil_curve_is_unchanged(self, axis: str, derivative: bool) -> None:
         table = make_gas_oil(axis)
         points = np.linspace(0.02, 0.73, 21)
-        expected = query_gas_oil_capillary_pressure(table, points, SWC, derivative)
+        expected = query_gas_oil_capillary_pressure(
+            table=table, gas_saturation=points, connate_water_saturation=SWC, derivative=derivative
+        )
         result = query_gas_oil_capillary_pressure(
-            table, points, SWC, derivative, endpoints=make_endpoints(), scratch=SCRATCH
+            table=table,
+            gas_saturation=points,
+            connate_water_saturation=SWC,
+            derivative=derivative,
+            endpoints=make_endpoints(),
+            scratch=SCRATCH,
         )
         np.testing.assert_allclose(result, expected, atol=1e-9)
 
@@ -131,7 +144,10 @@ class TestScaledCapillaryPressure:
         )
         # The table's largest pressure is 11 at its first row, so the factor is 2.
         start, end = query_oil_water_capillary_pressure(
-            table, np.array([0.3, 0.9]), endpoints=endpoints, scratch=SCRATCH
+            table=table,
+            water_saturation=np.array([0.3, 0.9]),
+            endpoints=endpoints,
+            scratch=SCRATCH,
         )
         assert start == pytest.approx(22.0, abs=1e-6)
         assert end == pytest.approx(2.0 * OIL_WATER_PRESSURE[-1], abs=1e-6)
@@ -145,7 +161,11 @@ class TestScaledCapillaryPressure:
             capillary_connate_gas=0.1, maximum_gas=0.6, maximum_gas_oil_capillary_pressure=3.0
         )
         start, end = query_gas_oil_capillary_pressure(
-            table, np.array([0.1, 0.6]), SWC, endpoints=endpoints, scratch=SCRATCH
+            table=table,
+            gas_saturation=np.array([0.1, 0.6]),
+            connate_water_saturation=SWC,
+            endpoints=endpoints,
+            scratch=SCRATCH,
         )
         assert start == pytest.approx(0.0, abs=1e-6)
         assert end == pytest.approx(3.0, abs=1e-6)
@@ -161,13 +181,17 @@ class TestScaledCapillaryPressure:
         points = np.linspace(0.3, 0.85, 15)
         step = 1e-6
         slope = query_oil_water_capillary_pressure(
-            table, points, derivative=True, endpoints=endpoints, scratch=SCRATCH
+            table=table,
+            water_saturation=points,
+            derivative=True,
+            endpoints=endpoints,
+            scratch=SCRATCH,
         )
         up = query_oil_water_capillary_pressure(
-            table, points + step, endpoints=endpoints, scratch=SCRATCH
+            table=table, water_saturation=points + step, endpoints=endpoints, scratch=SCRATCH
         )
         down = query_oil_water_capillary_pressure(
-            table, points - step, endpoints=endpoints, scratch=SCRATCH
+            table=table, water_saturation=points - step, endpoints=endpoints, scratch=SCRATCH
         )
         np.testing.assert_allclose(slope, (up - down) / (2.0 * step), atol=2e-4)
 
@@ -180,13 +204,26 @@ class TestScaledCapillaryPressure:
         points = np.linspace(0.1, 0.65, 15)
         step = 1e-6
         slope = query_gas_oil_capillary_pressure(
-            table, points, SWC, derivative=True, endpoints=endpoints, scratch=SCRATCH
+            table=table,
+            gas_saturation=points,
+            connate_water_saturation=SWC,
+            derivative=True,
+            endpoints=endpoints,
+            scratch=SCRATCH,
         )
         up = query_gas_oil_capillary_pressure(
-            table, points + step, SWC, endpoints=endpoints, scratch=SCRATCH
+            table=table,
+            gas_saturation=points + step,
+            connate_water_saturation=SWC,
+            endpoints=endpoints,
+            scratch=SCRATCH,
         )
         down = query_gas_oil_capillary_pressure(
-            table, points - step, SWC, endpoints=endpoints, scratch=SCRATCH
+            table=table,
+            gas_saturation=points - step,
+            connate_water_saturation=SWC,
+            endpoints=endpoints,
+            scratch=SCRATCH,
         )
         np.testing.assert_allclose(slope, (up - down) / (2.0 * step), atol=2e-4)
 

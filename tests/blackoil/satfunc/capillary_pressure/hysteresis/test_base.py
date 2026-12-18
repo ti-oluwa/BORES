@@ -82,7 +82,11 @@ def oil_water(
         )
     gas = np.zeros(SATURATION.size)
     values, slopes = table.evaluate_with_derivatives(
-        SATURATION, 1.0 - SATURATION, gas, **history(), **scaling
+        water_saturation=SATURATION,
+        oil_saturation=1.0 - SATURATION,
+        gas_saturation=gas,
+        **history(),
+        **scaling,
     )
     assert slopes is not None
     return np.asarray(values["oil_water"]), np.asarray(slopes["dpcow_dsw"])

@@ -239,9 +239,22 @@ class TestScaledSaturationFunctions:
         sw = np.full(4, 0.95)
         so = np.full(4, 0.05)
         sg = np.zeros(4)
-        plain = compute_satfunc_cache(sw, so, sg, regions, satfunc, region_groups=groups)
+        plain = compute_satfunc_cache(
+            water_saturation=sw,
+            oil_saturation=so,
+            gas_saturation=sg,
+            saturation_region=regions,
+            satfunc=satfunc,
+            region_groups=groups,
+        )
         scaled = compute_satfunc_cache(
-            sw, so, sg, regions, satfunc, region_groups=groups, endpoints=grouped
+            water_saturation=sw,
+            oil_saturation=so,
+            gas_saturation=sg,
+            saturation_region=regions,
+            satfunc=satfunc,
+            region_groups=groups,
+            endpoints=grouped,
         )
         np.testing.assert_allclose(scaled.water_relative_permeability[:2], 0.4, atol=1e-6)
         np.testing.assert_allclose(

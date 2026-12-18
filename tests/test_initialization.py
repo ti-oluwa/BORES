@@ -153,13 +153,15 @@ def tables() -> PVTTables:
             build_oil_data=False,
             salinities=SALINITIES,
         )
-        return PVTTables.from_dataset(dataset, interpolation_method="linear")
+        return PVTTables.from_dataset(dataset=dataset, interpolation_method="linear")
 
 
 def saturated_rsw(
     tables: PVTTables, pressure: FloatArray[OneDimension]
 ) -> FloatArray[OneDimension]:
-    return tables.gas.solubility_in_water(pressure, TEMPERATURE, salinity=SALINITY)
+    return tables.gas.solubility_in_water(
+        pressure=pressure, temperature=TEMPERATURE, salinity=SALINITY
+    )
 
 
 def run(
@@ -188,8 +190,8 @@ def initialize(
 ) -> ReservoirState | None:
     deck_file, case = spe1_water_gas_state
     return initialize_reservoir_state(
-        case.model.reservoir,
-        case.model.fluid.pvt,
+        reservoir=case.model.reservoir,
+        pvt=case.model.fluid.pvt,
         deck_file=deck_file,
         satfunc=None,
         temperature=200.0,
@@ -237,7 +239,7 @@ def explicit(water: Number | None, gas: Number | None, oil: Number | None) -> st
 def load_oil_saturation_input(solution: str) -> ReservoirState | None:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return load_case(deck_with(solution), temperature=200.0).initial_state
+        return load_case(deck_file=deck_with(solution), temperature=200.0).initial_state
 
 
 @pytest.fixture(scope="module")
@@ -530,7 +532,7 @@ class TestEquilibrium:
             reservoir, pvt = case.model.reservoir, case.model.fluid.pvt
             with pytest.warns(UserWarning):
                 state = initialize_reservoir_state(
-                    reservoir, pvt, deck_file=deck_file, satfunc=None, temperature=200.0,
+                    reservoir=reservoir, pvt=pvt, deck_file=deck_file, satfunc=None, temperature=200.0,
                     solution_gor=np.full(reservoir.n_cells, 600.0, dtype=np.float32),
                 )  # fmt: skip
             expected = np.ravel(
@@ -549,7 +551,11 @@ class TestEquilibrium:
             with warnings.catch_warnings():
                 warnings.simplefilter("error")
                 initialize_reservoir_state(
-                    reservoir, pvt, deck_file=deck_file, satfunc=None, temperature=200.0
+                    reservoir=reservoir,
+                    pvt=pvt,
+                    deck_file=deck_file,
+                    satfunc=None,
+                    temperature=200.0,
                 )
 
         @pytest.mark.integration
@@ -560,7 +566,7 @@ class TestEquilibrium:
             reservoir, pvt = case.model.reservoir, case.model.fluid.pvt
             with pytest.warns(UserWarning, match="below its bubble point without free gas"):
                 initialize_reservoir_state(
-                    reservoir, pvt, deck_file=deck_file, satfunc=None, temperature=200.0,
+                    reservoir=reservoir, pvt=pvt, deck_file=deck_file, satfunc=None, temperature=200.0,
                     pressure=np.full(reservoir.n_cells, 1000.0, dtype=np.float32),
                 )  # fmt: skip
 
@@ -572,7 +578,7 @@ class TestEquilibrium:
             reservoir, pvt = case.model.reservoir, case.model.fluid.pvt
             with pytest.warns(UserWarning, match="free gas in oil that is above its bubble point"):
                 initialize_reservoir_state(
-                    reservoir, pvt, deck_file=deck_file, satfunc=None, temperature=200.0,
+                    reservoir=reservoir, pvt=pvt, deck_file=deck_file, satfunc=None, temperature=200.0,
                     gas_saturation=np.full(reservoir.n_cells, 0.2, dtype=np.float32),
                 )  # fmt: skip
 
@@ -627,7 +633,7 @@ class TestEquilibrium:
             water[0] = bad
             with pytest.raises(ValidationError):
                 initialize_reservoir_state(
-                    reservoir, pvt, deck_file=deck_file, satfunc=None, temperature=200.0,
+                    reservoir=reservoir, pvt=pvt, deck_file=deck_file, satfunc=None, temperature=200.0,
                     water_saturation=water,
                 )  # fmt: skip
 
@@ -646,11 +652,11 @@ class TestEquilibrium:
         @pytest.mark.parametrize("endpoint", [8000.0, 11000.0])
         def test_matches_the_analytic_solution_in_both_directions(self, endpoint: Number) -> None:
             depths, pressures = integrate_hydrostatic_pressure(
-                self.density,
-                9000.0,
-                4800.0,
-                endpoint,
-                self.gradient_factor,
+                density_fn=self.density,
+                reference_depth=9000.0,
+                reference_pressure=4800.0,
+                endpoint_depth=endpoint,
+                gradient_factor=self.gradient_factor,
                 step=1.0,
                 dtype=np.float64,
             )
@@ -662,20 +668,20 @@ class TestEquilibrium:
 
         def test_visits_the_same_depths_as_the_step_by_step_march(self) -> None:
             reference = initialization._rk4_march(
-                self.density,
-                9000.0,
-                4800.0,
-                8333.3,
-                self.gradient_factor,
+                density_fn=self.density,
+                reference_depth=9000.0,
+                reference_pressure=4800.0,
+                endpoint_depth=8333.3,
+                gradient_factor=self.gradient_factor,
                 step=1.0,
                 dtype=np.float64,
             )
             result = integrate_hydrostatic_pressure(
-                self.density,
-                9000.0,
-                4800.0,
-                8333.3,
-                self.gradient_factor,
+                density_fn=self.density,
+                reference_depth=9000.0,
+                reference_pressure=4800.0,
+                endpoint_depth=8333.3,
+                gradient_factor=self.gradient_factor,
                 step=1.0,
                 dtype=np.float64,
             )
@@ -684,19 +690,19 @@ class TestEquilibrium:
 
         def test_depth_bound_density_gives_exactly_the_same_profile(self) -> None:
             def bind_depths(depth: FloatArray[OneDimension]) -> Callable[..., typing.Any]:
-                return lambda pressure: self.density(pressure, depth)
+                return lambda pressure: self.density(pressure=pressure, depth=depth)
 
             plain = integrate_hydrostatic_pressure(
-                self.density,
-                9000.0,
-                4800.0,
-                8333.3,
-                self.gradient_factor,
+                density_fn=self.density,
+                reference_depth=9000.0,
+                reference_pressure=4800.0,
+                endpoint_depth=8333.3,
+                gradient_factor=self.gradient_factor,
                 step=1.0,
                 dtype=np.float64,
             )
             bound = integrate_hydrostatic_pressure(
-                self.density, 9000.0, 4800.0, 8333.3, self.gradient_factor, step=1.0, dtype=np.float64,
+                density_fn=self.density, reference_depth=9000.0, reference_pressure=4800.0, endpoint_depth=8333.3, gradient_factor=self.gradient_factor, step=1.0, dtype=np.float64,
                 bind_depths=bind_depths,
             )  # fmt: skip
             np.testing.assert_array_equal(bound[0], plain[0])
@@ -705,27 +711,27 @@ class TestEquilibrium:
         def test_warns_when_the_column_is_taller_than_any_reservoir(self) -> None:
             with pytest.warns(UserWarning, match="hydrostatic column"):
                 integrate_hydrostatic_pressure(
-                    self.density, 9000.0, 4800.0, 9000.0 + 2.0 * c.MAX_PLAUSIBLE_COLUMN_SPAN,
-                    self.gradient_factor, step=50.0, dtype=np.float64,
+                    density_fn=self.density, reference_depth=9000.0, reference_pressure=4800.0, endpoint_depth=9000.0 + 2.0 * c.MAX_PLAUSIBLE_COLUMN_SPAN,
+                    gradient_factor=self.gradient_factor, step=50.0, dtype=np.float64,
                 )  # fmt: skip
 
         def test_falls_back_to_the_step_by_step_march_when_the_solve_does_not_settle(self) -> None:
             reference = initialization._rk4_march(
-                self.density,
-                9000.0,
-                4800.0,
-                8000.0,
-                self.gradient_factor,
+                density_fn=self.density,
+                reference_depth=9000.0,
+                reference_pressure=4800.0,
+                endpoint_depth=8000.0,
+                gradient_factor=self.gradient_factor,
                 step=1.0,
                 dtype=np.float64,
             )
             with ConstantsContext(Constants({"HYDROSTATIC_COLLOCATION_MAX_ITERATIONS": 1})):
                 result = integrate_hydrostatic_pressure(
-                    self.density,
-                    9000.0,
-                    4800.0,
-                    8000.0,
-                    self.gradient_factor,
+                    density_fn=self.density,
+                    reference_depth=9000.0,
+                    reference_pressure=4800.0,
+                    endpoint_depth=8000.0,
+                    gradient_factor=self.gradient_factor,
                     step=1.0,
                     dtype=np.float64,
                 )
@@ -753,7 +759,7 @@ class TestEquilibrium:
             deck_file, case = spe1_capillary
             reservoir, pvt = case.model.reservoir, case.model.fluid.pvt
             state = initialize_reservoir_state(
-                reservoir, pvt, deck_file=deck_file, satfunc=None, temperature=200.0
+                reservoir=reservoir, pvt=pvt, deck_file=deck_file, satfunc=None, temperature=200.0
             )
             gas_cap = reservoir.depth < 8350
             assert np.all(state.gas_saturation[gas_cap] > 0.8)
@@ -1366,8 +1372,8 @@ class TestWaterGasState:
         deck_file = DeckFile(str(path), encoding="utf-8", unit_system=UnitSystem.FIELD)
         case = SimulationCase.from_deck(deck_file, temperature=200.0)
         state = initialize_reservoir_state(
-            case.model.reservoir,
-            case.model.fluid.pvt,
+            reservoir=case.model.reservoir,
+            pvt=case.model.fluid.pvt,
             deck_file=deck_file,
             satfunc=None,
             temperature=200.0,
@@ -1512,7 +1518,7 @@ class TestOilSaturationInput:
     def test_soil_alone_is_ignored_with_a_warning_when_equilibration_is_available(self) -> None:
         text = SPE1.read_text().replace("\nEQUIL", f"\nSOIL\n {CELLS}*0.5 /\n\nEQUIL", 1)
         with pytest.warns(UserWarning, match="oil saturation was given without"):
-            state = load_case(DeckFile(text), temperature=200.0).initial_state
+            state = load_case(deck_file=DeckFile(text), temperature=200.0).initial_state
         assert not np.allclose(state.oil_saturation, 0.5)
 
 
@@ -1680,8 +1686,8 @@ class TestExplicitStateWithoutUnusedRatios:
         _, case = spe1_water_gas_state
         count = case.model.reservoir.rock.porosity.size
         return initialize_reservoir_state(
-            case.model.reservoir,
-            case.model.fluid.pvt,
+            reservoir=case.model.reservoir,
+            pvt=case.model.fluid.pvt,
             deck_file=None,
             satfunc=None,
             temperature=200.0,
