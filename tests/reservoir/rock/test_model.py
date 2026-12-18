@@ -168,3 +168,36 @@ class TestEndpointsFromDeck:
         rock = rock_from("EQUALS\n SWL 0.04 1 1 1 1 1 1 /\n SWCR 0.12 1 1 1 1 1 1 /\n/\n")
         np.testing.assert_allclose(rock.connate_water_saturation, [0.04, 0.0])
         np.testing.assert_allclose(rock.irreducible_water_saturation, [0.12, 0.0])
+
+
+class TestSaturationEndpointDefaults:
+    """An endpoint the deck leaves out is the saturation function's own."""
+
+    @staticmethod
+    def satfunc_with_table() -> object:
+        from types import SimpleNamespace
+
+        from bores.blackoil.satfunc.relperm.tables import TwoPhaseRelPermTable
+
+        # Connate water 0.2, krw zero up to Swcr = 0.3, and the axis ends at Sw = 0.95.
+        sw = np.linspace(0.2, 0.95, 16)
+        table = TwoPhaseRelPermTable(
+            wetting_phase="water",
+            non_wetting_phase="oil",
+            reference_saturation=sw,
+            wetting_phase_relative_permeability=0.8 * np.clip((sw - 0.3) / 0.45, 0.0, 1.0) ** 2,
+            non_wetting_phase_relative_permeability=np.clip((0.75 - sw) / 0.55, 0.0, 1.0) ** 2,
+            reference_phase="wetting",
+        )
+        return SimpleNamespace(region=lambda number: SimpleNamespace(relative_permeability=table))
+
+    def test_critical_and_maximum_water_come_from_the_table_not_from_connate_water(self) -> None:
+        endpoints = Rock.get_saturation_endpoints(
+            satfunc=self.satfunc_with_table(),  # type: ignore[arg-type]
+            saturation_region=np.array([1, 1]),
+            n_cells=2,
+            dtype=np.float64,
+        )
+        np.testing.assert_allclose(endpoints["connate_water_saturation"], 0.2)
+        np.testing.assert_allclose(endpoints["irreducible_water_saturation"], 0.3)
+        np.testing.assert_allclose(endpoints["maximum_water_saturation"], 0.95)

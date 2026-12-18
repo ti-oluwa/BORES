@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from bores.blackoil.satfunc.relperm.tables import TwoPhaseRelPermTable
+from bores.blackoil.satfunc.relperm.tables import ThreePhaseRelPermTable, TwoPhaseRelPermTable
 from bores.types import FluidPhase
 
 
@@ -136,3 +136,75 @@ class TestCriticalSaturationsOfTabulatedCurves:
         table = self.gas_oil_table()
         assert table.get_residual_oil_saturation_gas() == pytest.approx(0.3)
         assert resolve_residual_oil_saturation_gas(table, 0.2) == pytest.approx(0.1)
+
+
+class TestSaturationAxisEndpoints:
+    """The critical and maximum saturations of a table are read off its curves and its axis."""
+
+    @staticmethod
+    def water_oil_table(*, oil_axis: bool = False) -> TwoPhaseRelPermTable:
+        # Connate water 0.2, krw is zero up to Swcr = 0.3, and the axis runs on to Sw = 0.95.
+        sw = np.linspace(0.2, 0.95, 16)
+        krw = 0.8 * np.clip((sw - 0.3) / 0.45, 0.0, 1.0) ** 2
+        kro = np.clip((0.75 - sw) / 0.55, 0.0, 1.0) ** 2
+        if not oil_axis:
+            return TwoPhaseRelPermTable(
+                wetting_phase="water",
+                non_wetting_phase="oil",
+                reference_saturation=sw,
+                wetting_phase_relative_permeability=krw,
+                non_wetting_phase_relative_permeability=kro,
+                reference_phase="wetting",
+            )
+        return TwoPhaseRelPermTable(
+            wetting_phase="oil",
+            non_wetting_phase="water",
+            reference_saturation=(1.0 - sw)[::-1],
+            wetting_phase_relative_permeability=kro[::-1],
+            non_wetting_phase_relative_permeability=krw[::-1],
+            reference_phase="wetting",
+        )
+
+    @pytest.mark.parametrize("oil_axis", [False, True])
+    def test_critical_and_maximum_water_do_not_depend_on_the_axis_phase(
+        self, oil_axis: bool
+    ) -> None:
+        table = self.water_oil_table(oil_axis=oil_axis)
+        assert table.get_connate_water_saturation() == pytest.approx(0.2)
+        assert table.get_critical_water_saturation() == pytest.approx(0.3)
+        assert table.get_maximum_water_saturation() == pytest.approx(0.95)
+
+    def test_gas_axis_ends_are_the_smallest_and_largest_gas_saturation(self) -> None:
+        sg = np.linspace(0.02, 0.75, 12)
+        table = TwoPhaseRelPermTable(
+            wetting_phase="oil",
+            non_wetting_phase="gas",
+            reference_saturation=sg,
+            wetting_phase_relative_permeability=np.clip((0.7 - sg) / 0.7, 0.0, 1.0),
+            non_wetting_phase_relative_permeability=np.clip((sg - 0.1) / 0.65, 0.0, 1.0),
+            reference_phase="non_wetting",
+        )
+        assert table.get_connate_gas_saturation() == pytest.approx(0.02)
+        assert table.get_maximum_gas_saturation() == pytest.approx(0.75)
+
+    def test_a_three_phase_table_takes_the_ends_of_its_sub_tables(self) -> None:
+        sg = np.linspace(0.0, 0.8, 17)
+        gas_oil = TwoPhaseRelPermTable(
+            wetting_phase="oil",
+            non_wetting_phase="gas",
+            reference_saturation=(0.8 - sg)[::-1],
+            wetting_phase_relative_permeability=np.clip((0.7 - sg) / 0.7, 0.0, 1.0)[::-1] ** 2,
+            non_wetting_phase_relative_permeability=np.clip((sg - 0.05) / 0.75, 0.0, 1.0)[::-1]
+            ** 2,
+            reference_phase="wetting",
+        )
+        table = ThreePhaseRelPermTable(
+            oil_water_table=self.water_oil_table(), gas_oil_table=gas_oil, mixing_rule="min_rule"
+        )
+        endpoints = table.get_saturation_endpoints()
+        assert endpoints.critical_water == pytest.approx(0.3)
+        assert endpoints.maximum_water == pytest.approx(0.95)
+        # The gas-oil table is indexed by oil saturation, which runs from 0 to 0.8, so connate
+        # water of 0.2 leaves gas between 0 and 1 - 0.2 - 0.
+        assert endpoints.connate_gas == pytest.approx(0.0)
+        assert endpoints.maximum_gas == pytest.approx(0.8)

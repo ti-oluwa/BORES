@@ -29,6 +29,8 @@ from bores.blackoil.satfunc.relperm.tables import (
     get_mixing_rule_partial_derivatives,
     query_gas_oil_system,
     query_oil_water_system,
+    resolve_connate_gas_saturation,
+    resolve_maximum_gas_saturation,
     resolve_residual_oil_saturation_gas,
 )
 from bores.blackoil.satfunc.utils import (
@@ -503,6 +505,28 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
     def get_residual_gas_saturation(self) -> Number:
         """Returns residual (critical) gas saturation that the primary drainage table declares."""
         return self.gas_oil_drainage_table.get_residual_gas_saturation()
+
+    def get_critical_water_saturation(self) -> Number:
+        """Returns the critical water saturation that the primary drainage table declares."""
+        return self.oil_water_drainage_table.get_critical_water_saturation()
+
+    def get_maximum_water_saturation(self) -> Number:
+        """Returns the largest water saturation of the primary drainage table."""
+        return self.oil_water_drainage_table.get_maximum_water_saturation()
+
+    def get_connate_gas_saturation(self) -> Number:
+        """Returns the smallest gas saturation of the primary drainage table."""
+        return resolve_connate_gas_saturation(
+            gas_oil_table=self.gas_oil_drainage_table,
+            connate_water_saturation=self.get_connate_water_saturation(),
+        )
+
+    def get_maximum_gas_saturation(self) -> Number:
+        """Returns the largest gas saturation of the primary drainage table."""
+        return resolve_maximum_gas_saturation(
+            gas_oil_table=self.gas_oil_drainage_table,
+            connate_water_saturation=self.get_connate_water_saturation(),
+        )
 
     def compute(
         self,

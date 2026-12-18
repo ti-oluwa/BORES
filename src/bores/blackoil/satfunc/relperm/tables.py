@@ -259,6 +259,18 @@ class SaturationEndpoints:
     residual_gas: Number
     """Residual/critical gas saturation (sgr) below which gas is immobile."""
 
+    critical_water: Number
+    """Critical water saturation (swcr): the largest water saturation at which water is immobile."""
+
+    maximum_water: Number
+    """Largest water saturation the curves are defined for (swu)."""
+
+    connate_gas: Number
+    """Smallest gas saturation the curves are defined for (sgl)."""
+
+    maximum_gas: Number
+    """Largest gas saturation the curves are defined for (sgu)."""
+
 
 class RelativePermeabilityTable:
     """
@@ -346,18 +358,43 @@ class RelativePermeabilityTable:
         """
         return 0.0
 
+    def get_critical_water_saturation(self) -> Number:
+        """
+        Returns the critical water saturation (swcr), the largest water saturation at which
+        water is immobile. Defaults to the connate water saturation.
+        """
+        return self.get_connate_water_saturation()
+
+    def get_maximum_water_saturation(self) -> Number:
+        """Returns the largest water saturation the curves are defined for. Defaults to `1.0`."""
+        return 1.0
+
+    def get_connate_gas_saturation(self) -> Number:
+        """Returns the smallest gas saturation the curves are defined for. Defaults to `0.0`."""
+        return 0.0
+
+    def get_maximum_gas_saturation(self) -> Number:
+        """
+        Returns the largest gas saturation the curves are defined for. Defaults to what connate
+        water leaves.
+        """
+        return max(0.0, 1.0 - self.get_connate_water_saturation())
+
     def get_saturation_endpoints(self) -> SaturationEndpoints:
         """
-        Computes all four saturation endpoints in a single call.
+        Computes all the saturation endpoints in a single call.
 
-        :return: `SaturationEndpoints` with connate water and the three
-            residual/critical saturations.
+        :return: `SaturationEndpoints` with the connate, critical and maximum saturations.
         """
         return SaturationEndpoints(
             connate_water=self.get_connate_water_saturation(),
             residual_oil_water=self.get_residual_oil_saturation_water(),
             residual_oil_gas=self.get_residual_oil_saturation_gas(),
             residual_gas=self.get_residual_gas_saturation(),
+            critical_water=self.get_critical_water_saturation(),
+            maximum_water=self.get_maximum_water_saturation(),
+            connate_gas=self.get_connate_gas_saturation(),
+            maximum_gas=self.get_maximum_gas_saturation(),
         )
 
     def evaluate(
@@ -1001,6 +1038,61 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         if not zero.any():
             return None
         return float(self.reference_saturation[len(zero) - 1 - int(np.argmax(zero[::-1]))])
+
+    def get_water_relative_permeability_column(self) -> NumberArray[OneDimension]:
+        """Returns the water relative permeability column, or an empty array if there is no water."""
+        if self.wetting_phase == FluidPhase.WATER:
+            return self.wetting_phase_relative_permeability
+        if self.non_wetting_phase == FluidPhase.WATER:
+            return self.non_wetting_phase_relative_permeability
+        return self.wetting_phase_relative_permeability[:0]
+
+    def get_critical_water_saturation(self) -> Number:
+        """
+        Returns the critical water saturation (swcr) of a table with water: the largest water
+        saturation at which the water relative permeability is still zero. The connate water
+        saturation if the water relative permeability is never zero, or if there is no water.
+        """
+        if FluidPhase.WATER not in {self.wetting_phase, self.non_wetting_phase}:
+            return 0.0
+        water = self.get_water_relative_permeability_column()
+        if self.get_reference_axis_phase() == FluidPhase.WATER:
+            start = self.get_reference_saturation_where_relperm_starts(water)
+            return self.get_connate_water_saturation() if start is None else start
+        stop = self.get_reference_saturation_where_relperm_stops(water)
+        return self.get_connate_water_saturation() if stop is None else max(0.0, 1.0 - stop)
+
+    def get_maximum_water_saturation(self) -> Number:
+        """Returns the largest water saturation on the table's axis, `1.0` if it has no water."""
+        if FluidPhase.WATER not in {self.wetting_phase, self.non_wetting_phase}:
+            return 1.0
+        if self.get_reference_axis_phase() == FluidPhase.WATER:
+            return float(self.reference_saturation[-1])
+        return float(1.0 - self.reference_saturation[0])
+
+    def get_connate_gas_saturation(self) -> Number:
+        """
+        Returns the smallest gas saturation on the table's axis, `0.0` if it has no gas. A table
+        that is not indexed by gas has no water information of its own, so it takes connate
+        water as zero, see `resolve_connate_gas_saturation`.
+        """
+        if FluidPhase.GAS not in {self.wetting_phase, self.non_wetting_phase}:
+            return 0.0
+        if self.get_reference_axis_phase() == FluidPhase.GAS:
+            return float(self.reference_saturation[0])
+        return max(0.0, float(1.0 - self.reference_saturation[-1]))
+
+    def get_maximum_gas_saturation(self) -> Number:
+        """
+        Returns the largest gas saturation on the table's axis, `0.0` if it has no gas. A table
+        that is not indexed by gas takes connate water as zero, see
+        `resolve_maximum_gas_saturation`.
+        """
+        if FluidPhase.GAS not in {self.wetting_phase, self.non_wetting_phase}:
+            return 0.0
+        if self.get_reference_axis_phase() == FluidPhase.GAS:
+            return float(self.reference_saturation[-1])
+        return max(0.0, float(1.0 - self.reference_saturation[0]))
 
     def get_connate_water_saturation(self) -> Number:
         """
@@ -1731,6 +1823,48 @@ def resolve_residual_oil_saturation_gas(
     return max(0.0, 1.0 - connate_water_saturation - sg_zero)
 
 
+def resolve_connate_gas_saturation(
+    gas_oil_table: RelativePermeabilityTable, connate_water_saturation: Number
+) -> Number:
+    """
+    Returns the smallest gas saturation of a gas-oil table, accounting for the connate water
+    saturation when the table is indexed by oil saturation, whose smallest gas saturation is
+    `1 - swc - So_max`.
+
+    :param gas_oil_table: Gas-oil table (two-phase tabular, or a parametric model).
+    :param connate_water_saturation: Connate water saturation of the system.
+    :return: The smallest gas saturation.
+    """
+    if (
+        not isinstance(gas_oil_table, TwoPhaseRelPermTable)
+        or FluidPhase.GAS not in {gas_oil_table.wetting_phase, gas_oil_table.non_wetting_phase}
+        or gas_oil_table.get_reference_axis_phase() == FluidPhase.GAS
+    ):
+        return gas_oil_table.get_connate_gas_saturation()
+    return max(0.0, 1.0 - connate_water_saturation - float(gas_oil_table.reference_saturation[-1]))
+
+
+def resolve_maximum_gas_saturation(
+    gas_oil_table: RelativePermeabilityTable, connate_water_saturation: Number
+) -> Number:
+    """
+    Returns the largest gas saturation of a gas-oil table, accounting for the connate water
+    saturation when the table is indexed by oil saturation, whose largest gas saturation is
+    `1 - swc - So_min`.
+
+    :param gas_oil_table: Gas-oil table (two-phase tabular, or a parametric model).
+    :param connate_water_saturation: Connate water saturation of the system.
+    :return: The largest gas saturation.
+    """
+    if (
+        not isinstance(gas_oil_table, TwoPhaseRelPermTable)
+        or FluidPhase.GAS not in {gas_oil_table.wetting_phase, gas_oil_table.non_wetting_phase}
+        or gas_oil_table.get_reference_axis_phase() == FluidPhase.GAS
+    ):
+        return gas_oil_table.get_maximum_gas_saturation()
+    return max(0.0, 1.0 - connate_water_saturation - float(gas_oil_table.reference_saturation[0]))
+
+
 def query_two_phase_pair(
     table: TwoPhaseRelPermTable,
     wetting_saturation: NumberOrArray[NDimension],
@@ -2022,6 +2156,22 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
         `resolve_residual_oil_saturation_gas`.
         """
         return resolve_residual_oil_saturation_gas(
+            self.gas_oil_table, self.oil_water_table.get_connate_water_saturation()
+        )
+
+    def get_critical_water_saturation(self) -> Number:
+        return self.oil_water_table.get_critical_water_saturation()
+
+    def get_maximum_water_saturation(self) -> Number:
+        return self.oil_water_table.get_maximum_water_saturation()
+
+    def get_connate_gas_saturation(self) -> Number:
+        return resolve_connate_gas_saturation(
+            self.gas_oil_table, self.oil_water_table.get_connate_water_saturation()
+        )
+
+    def get_maximum_gas_saturation(self) -> Number:
+        return resolve_maximum_gas_saturation(
             self.gas_oil_table, self.oil_water_table.get_connate_water_saturation()
         )
 

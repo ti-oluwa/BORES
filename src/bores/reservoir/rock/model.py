@@ -634,9 +634,10 @@ class Rock:
         endpoints only through the relative-permeability model/tables, as
         many hand-built decks do).
 
-        `irreducible_water_saturation` (`SWCR`) has no separate source
-        and defaults to `connate_water_saturation`, matching what the rest
-        of this codebase already assumes when the two coincide.
+        `irreducible_water_saturation` (`SWCR`) is the critical water saturation of the table,
+        where its water relative permeability starts. `maximum_water_saturation` (`SWU`),
+        `connate_gas_saturation` (`SGL`) and `maximum_gas_saturation` (`SGU`) are the ends of the
+        table's own axes.
 
         :returns: Dictionary keyed by `Rock` field name, each shape `(n_cells,)`.
         """
@@ -644,6 +645,10 @@ class Rock:
         residual_oil_saturation_water = np.zeros(n_cells, dtype=dtype)
         residual_oil_saturation_gas = np.zeros(n_cells, dtype=dtype)
         residual_gas_saturation = np.zeros(n_cells, dtype=dtype)
+        critical_water_saturation = np.zeros(n_cells, dtype=dtype)
+        maximum_water_saturation = np.ones(n_cells, dtype=dtype)
+        connate_gas_saturation = np.zeros(n_cells, dtype=dtype)
+        maximum_gas_saturation = np.ones(n_cells, dtype=dtype)
 
         for satnum in np.unique(saturation_region):
             mask = saturation_region == satnum
@@ -652,13 +657,20 @@ class Rock:
             residual_oil_saturation_water[mask] = endpoints.residual_oil_water
             residual_oil_saturation_gas[mask] = endpoints.residual_oil_gas
             residual_gas_saturation[mask] = endpoints.residual_gas
+            critical_water_saturation[mask] = endpoints.critical_water
+            maximum_water_saturation[mask] = endpoints.maximum_water
+            connate_gas_saturation[mask] = endpoints.connate_gas
+            maximum_gas_saturation[mask] = endpoints.maximum_gas
 
         return {
             "connate_water_saturation": connate_water_saturation,
-            "irreducible_water_saturation": connate_water_saturation.copy(),
+            "irreducible_water_saturation": critical_water_saturation,
             "residual_oil_saturation_water": residual_oil_saturation_water,
             "residual_oil_saturation_gas": residual_oil_saturation_gas,
             "residual_gas_saturation": residual_gas_saturation,
+            "maximum_water_saturation": maximum_water_saturation,
+            "connate_gas_saturation": connate_gas_saturation,
+            "maximum_gas_saturation": maximum_gas_saturation,
         }
 
     @staticmethod
@@ -890,11 +902,8 @@ class Rock:
         connate_water_saturation = get_saturation_endpoint(
             ("SWL", "SWCON"), "connate_water_saturation", table_derived_endpoints
         )
-        has_connate_water_array = endpoint_scaling and (
-            deck_file.has("SWL") or deck_file.has("SWCON")
-        )
-        if has_connate_water_array or table_derived_endpoints is None:
-            # An absent `SWCR` defaults to the connate saturation.
+        if table_derived_endpoints is None:
+            # With no saturation functions to ask, an absent `SWCR` is the connate saturation.
             default_irreducible = connate_water_saturation.copy()
         else:
             default_irreducible = table_derived_endpoints["irreducible_water_saturation"]
@@ -906,23 +915,37 @@ class Rock:
             else fill_unset(critical_water_saturation, default_irreducible)
         )
 
-        # An end point the deck leaves unset in a cell takes the value the saturation functions
-        # would give it: no connate gas, the largest water saturation of 1 and the largest gas
-        # saturation of what connate water leaves, and capillary end points equal to the ordinary
-        # ones.
+        # An end point the deck leaves unset in a cell takes the value of the saturation functions:
+        # the ends of the table's own axes, and with no tables no connate gas, the largest water
+        # saturation of 1 and the largest gas saturation of what connate water leaves. Capillary
+        # end points equal the ordinary ones.
         def load_optional_endpoint(
             keywords: tuple[str, ...], fallback: CellArray
         ) -> CellArray | None:
             data = load_endpoint_array(*keywords)
             return None if data is None else fill_unset(data, fallback)
 
-        zeros = np.zeros(n_cells, dtype=dtype)
-        connate_gas_saturation = load_optional_endpoint(("SGL",), zeros)
+        def table_endpoint(name: str, fallback: CellArray) -> CellArray:
+            if table_derived_endpoints is None:
+                return fallback
+            return table_derived_endpoints[name]
+
+        connate_gas_saturation = load_optional_endpoint(
+            ("SGL",), table_endpoint("connate_gas_saturation", np.zeros(n_cells, dtype=dtype))
+        )
         maximum_gas_saturation = load_optional_endpoint(
             ("SGU",),
-            typing.cast("CellArray", (1.0 - connate_water_saturation).astype(dtype, copy=False)),
+            table_endpoint(
+                "maximum_gas_saturation",
+                typing.cast(
+                    "CellArray", (1.0 - connate_water_saturation).astype(dtype, copy=False)
+                ),
+            ),
         )
-        maximum_water_saturation = load_optional_endpoint(("SWU",), np.ones(n_cells, dtype=dtype))
+        maximum_water_saturation = load_optional_endpoint(
+            ("SWU",), table_endpoint("maximum_water_saturation", np.ones(n_cells, dtype=dtype))
+        )
+        zeros = np.zeros(n_cells, dtype=dtype)
         capillary_connate_water_saturation = load_optional_endpoint(
             ("SWLPC",), connate_water_saturation
         )
