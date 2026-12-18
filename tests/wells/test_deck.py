@@ -1107,7 +1107,7 @@ class TestConnectionOverrides:
                 effective_drainage_radius=15.0,
                 skin_factor=0.5,
                 net_to_gross=1.0,
-                regime_constant=-3 / 4,
+                regime_constant=0.0,
             )
             index, _ = terms(vertical(pressure_equivalent_radius=15.0))
             assert index == pytest.approx(expected)
@@ -1125,7 +1125,7 @@ class TestConnectionOverrides:
                 effective_drainage_radius=15.0,
                 skin_factor=0.5,
                 net_to_gross=1.0,
-                regime_constant=-3 / 4,
+                regime_constant=0.0,
             )
             index, conductivity = terms(
                 vertical(permeability_thickness=2000.0, pressure_equivalent_radius=15.0)

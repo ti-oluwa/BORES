@@ -852,10 +852,13 @@ DEFAULT_CONSTANTS: dict[str, typing.Any | Constant | ConstantFactory] = {
         unit="dimensionless",
     ),
     "WELL_INDEX_REGIME_CONSTANT": Constant(
-        value=-3 / 4,
+        value=0.0,
         description=(
-            "The constant added to ln(re/rw) + skin in the Peaceman well index to select the flow "
-            "regime: 0 for steady state, -3/4 for pseudo steady state, 1/2 for transient."
+            "The constant added to ln(r0/rw) + skin in the Peaceman well index. Peaceman's r0 is the "
+            "radius at which the flowing pressure equals the grid block pressure, so with it the "
+            "constant is 0, as in Eclipse and OPM. -3/4 belongs to a drainage radius re and the "
+            "average pressure of a pseudo steady state well, and 1/2 to a transient one, and "
+            "either added to Peaceman's r0 counts the radius twice."
         ),
         unit="dimensionless",
     ),

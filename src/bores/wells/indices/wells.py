@@ -207,7 +207,7 @@ def compute_peaceman_well_index(
     effective_drainage_radius: Number,
     skin_factor: Number = 0.0,
     net_to_gross: Number = 1.0,
-    regime_constant: Number = -3 / 4,
+    regime_constant: Number = 0.0,
 ) -> Number:
     """
     Computes the well index for a given well using the Peaceman equation.
@@ -220,7 +220,9 @@ def compute_peaceman_well_index(
     :param effective_drainage_radius: Effective drainage radius (ft).
     :param skin_factor: Skin factor for the well (dimensionless).
     :param net_to_gross: Net-to-gross ratio of the reservoir interval.
-    :param regime_constant: 0 for steady, -3/4 for pseudo steady, 1/2 for transient.
+    :param regime_constant: 0 with Peaceman's radius, which is the steady state one. -3/4 is for a
+        drainage radius and the average pressure of a pseudo steady state well, and 1/2 for a
+        transient one.
     :return: The well index (mD*ft).
     """
     return (permeability * interval_thickness * net_to_gross) / (

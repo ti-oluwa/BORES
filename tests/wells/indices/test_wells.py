@@ -383,12 +383,12 @@ class TestWellIndexConventions:
             )
 
     class TestRegimeConstant:
-        def test_the_constant_is_registered_as_pseudo_steady_state(self) -> None:
-            assert c.WELL_INDEX_REGIME_CONSTANT == -0.75
+        def test_the_constant_is_steady_state_because_peacemans_radius_already_is(self) -> None:
+            assert c.WELL_INDEX_REGIME_CONSTANT == 0.0
 
         def test_none_uses_the_constant_and_matches_an_explicit_value(self) -> None:
             default, _ = terms()
-            explicit, _ = terms(regime_constant=-0.75)
+            explicit, _ = terms(regime_constant=0.0)
             assert default == explicit
 
         def test_a_given_value_changes_the_index_by_the_formula(self) -> None:
@@ -397,7 +397,7 @@ class TestWellIndexConventions:
                 conductivity / (np.log(EQUIVALENT_RADIUS / RADIUS) + SKIN)
             )
             transient, _ = terms(regime_constant=0.5)
-            assert transient < zero < terms()[0]
+            assert transient < zero == terms()[0] < terms(regime_constant=-0.75)[0]
 
         def test_the_default_follows_the_runtime_constants(self) -> None:
             with ConstantsContext(Constants({"WELL_INDEX_REGIME_CONSTANT": 0.0})):
