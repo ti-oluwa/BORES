@@ -156,10 +156,6 @@ def compute_satfunc_cache(
     gas_saturation: CellArray,
     saturation_region: IntCellArray,
     satfunc: SatFunc,
-    irreducible_water_saturation: CellArray | None = None,
-    residual_oil_saturation_water: CellArray | None = None,
-    residual_oil_saturation_gas: CellArray | None = None,
-    residual_gas_saturation: CellArray | None = None,
     max_water_saturation: CellArray | None = None,
     max_gas_saturation: CellArray | None = None,
     min_water_saturation: CellArray | None = None,
@@ -198,17 +194,6 @@ def compute_satfunc_cache(
         through `Regions`).
     :param satfunc: `SatFunc` to
         evaluate against usually `BlackOil.satfunc`.
-    :param irreducible_water_saturation: Shape `(n_cells,)` current `swc` -
-        dynamic, per-cell hysteresis state from reservoir state, not
-        anything this cache computes. `None` (default) omits the keyword
-        entirely, so each table falls back to its own value. Forwarded
-        as-is to every `evaluate`/`derivatives` call.
-    :param residual_oil_saturation_water: Shape `(n_cells,)` current `sorw`.
-        Same fallback behaviour as `irreducible_water_saturation`.
-    :param residual_oil_saturation_gas: Shape `(n_cells,)` current `sorg`.
-        Same fallback behaviour.
-    :param residual_gas_saturation: Shape `(n_cells,)` current `sgr`. Same
-        fallback behaviour.
     :param max_water_saturation: Shape `(n_cells,)` historical maximum
         water saturation reached in each cell, for Killough/Land scanning-curve
         hysteresis. Comes from `ReservoirState.hysteresis`, not
@@ -300,14 +285,6 @@ def compute_satfunc_cache(
         # Only included when the caller actually supplied that array, so a
         # table's own fallback applies otherwise.
         state_kwargs = {}
-        if irreducible_water_saturation is not None:
-            state_kwargs["irreducible_water_saturation"] = irreducible_water_saturation[mask]
-        if residual_oil_saturation_water is not None:
-            state_kwargs["residual_oil_saturation_water"] = residual_oil_saturation_water[mask]
-        if residual_oil_saturation_gas is not None:
-            state_kwargs["residual_oil_saturation_gas"] = residual_oil_saturation_gas[mask]
-        if residual_gas_saturation is not None:
-            state_kwargs["residual_gas_saturation"] = residual_gas_saturation[mask]
         if max_water_saturation is not None:
             state_kwargs["max_water_saturation"] = max_water_saturation[mask]
         if max_gas_saturation is not None:
@@ -344,6 +321,7 @@ def compute_satfunc_cache(
             oil_saturation=so,
             gas_saturation=sg,
             **state_kwargs,
+            **(endpoints.relperm_overrides[group] or {} if endpoints is not None else {}),
             **get_scaling_kwargs(
                 table=relperm_table,
                 scaling_kwargs=scaling_kwargs,
@@ -372,6 +350,9 @@ def compute_satfunc_cache(
                     oil_saturation=so,
                     gas_saturation=sg,
                     **state_kwargs,
+                    **(
+                        endpoints.capillary_overrides[group] or {} if endpoints is not None else {}
+                    ),
                     **get_scaling_kwargs(
                         table=capillary_pressure_table,
                         scaling_kwargs=scaling_kwargs,

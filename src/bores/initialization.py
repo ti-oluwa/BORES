@@ -25,7 +25,9 @@ from bores.blackoil.satfunc.capillary_pressure.tables import (
 )
 from bores.blackoil.satfunc.endpoints import (
     CellEndpoints,
+    EndpointScaling,
     build_endpoint_scaling,
+    get_capillary_overrides,
     make_scaling_scratch,
 )
 from bores.blackoil.satfunc.regions import SatFunc
@@ -38,10 +40,12 @@ from bores.precision import get_dtype
 from bores.reservoir.equilibrium import DepthTable, Equilibrium, EquilibriumRegion
 from bores.reservoir.mass import compute_masses
 from bores.reservoir.model import Reservoir
+from bores.reservoir.rock import Rock
 from bores.reservoir.state import Hysteresis, ReservoirState
 from bores.reservoir.temperature import Temperature, TemperatureGradient, TemperatureTable
 from bores.types import (
     Boolean,
+    BooleanArray,
     BooleanCellArray,
     CellArray,
     FluidPhase,
@@ -589,6 +593,57 @@ def invert_curves_per_cell(
         typing.cast("NumberArray[OneDimension]", saturation),
         typing.cast("NumberArray[OneDimension]", capillary_pressure),
     )
+
+
+def get_capillary_endpoint_arrays(
+    *,
+    rock: Rock,
+    scaling: EndpointScaling | None,
+    cells: "BooleanArray[OneDimension] | slice",
+) -> dict[str, CellArray]:
+    """
+    Returns the saturation end-points a capillary pressure curve of some cells is evaluated
+    with, as the equilibrium functions take them. They are the ones the simulator evaluates
+    the curve with: the connate ones (`SWLPC`, `SGLPC`) when end-points scale it, and the rock's
+    own arrays when scaling is off.
+
+    :param rock: The rock.
+    :param scaling: The resolved end-points of the grid, or `None` if scaling is off.
+    :param cells: The cells, as a mask or a slice.
+    :returns: `connate_water_saturation`, `residual_oil_saturation_water`,
+        `residual_oil_saturation_gas` and `residual_gas_saturation`, one value per cell.
+    """
+    if scaling is None:
+        return {
+            "connate_water_saturation": rock.connate_water_saturation[cells],
+            "residual_oil_saturation_water": rock.residual_oil_saturation_water[cells],
+            "residual_oil_saturation_gas": rock.residual_oil_saturation_gas[cells],
+            "residual_gas_saturation": rock.residual_gas_saturation[cells],
+        }
+    overrides = get_capillary_overrides(
+        endpoints=scaling.select(cells), size=rock.connate_water_saturation[cells].shape[0]
+    )
+    return {
+        "connate_water_saturation": overrides["irreducible_water_saturation"],  # type: ignore[dict-item]
+        "residual_oil_saturation_water": overrides["residual_oil_saturation_water"],  # type: ignore[dict-item]
+        "residual_oil_saturation_gas": overrides["residual_oil_saturation_gas"],  # type: ignore[dict-item]
+        "residual_gas_saturation": overrides["residual_gas_saturation"],  # type: ignore[dict-item]
+    }
+
+
+def get_capillary_overrides_of_cells(
+    *,
+    rock: Rock,
+    scaling: EndpointScaling | None,
+    cells: "BooleanArray[OneDimension] | slice",
+) -> dict[str, CellArray]:
+    """
+    Returns the end-points of some cells under the keywords a capillary pressure model is
+    evaluated with. See `get_capillary_endpoint_arrays`.
+    """
+    arrays = get_capillary_endpoint_arrays(rock=rock, scaling=scaling, cells=cells)
+    arrays["irreducible_water_saturation"] = arrays.pop("connate_water_saturation")
+    return arrays
 
 
 def get_saturations_from_capillary_pressure(
@@ -1860,10 +1915,6 @@ def initialize_equilibrium_arrays(
 
     depth = reservoir.depth
     active_cells = get_active_cells(grid=reservoir.grid, n_cells=n_cells)
-    connate_water_saturation = reservoir.rock.connate_water_saturation
-    residual_oil_saturation_water = reservoir.rock.residual_oil_saturation_water
-    residual_oil_saturation_gas = reservoir.rock.residual_oil_saturation_gas
-    residual_gas_saturation = reservoir.rock.residual_gas_saturation
 
     # An equilibration region may span several PVT regions and, when capillary pressure sets the
     # saturations, several saturation-function regions. Each cell takes the fluid properties and
@@ -1936,7 +1987,9 @@ def initialize_equilibrium_arrays(
         )
         initialization_kwargs: dict[str, typing.Any] = dict(
             region=equilibrium_region,
-            connate_water_saturation=connate_water_saturation[mask],
+            **get_capillary_endpoint_arrays(
+                rock=reservoir.rock, scaling=endpoint_scaling, cells=mask
+            ),
             oil_table=pvt_region.tables.oil,
             gas_table=pvt_region.tables.gas,
             water_table=pvt_region.tables.water,
@@ -1945,9 +1998,6 @@ def initialize_equilibrium_arrays(
             temperature=temperature[mask],
             unit_system=reservoir.unit_system,
             capillary_pressure=capillary_pressure,
-            residual_oil_saturation_water=residual_oil_saturation_water[mask],
-            residual_oil_saturation_gas=residual_oil_saturation_gas[mask],
-            residual_gas_saturation=residual_gas_saturation[mask],
             depth_step=depth_step,
             dtype=dtype,
             saturation_samples=saturation_samples,
@@ -2218,13 +2268,10 @@ def compute_initial_capillary_pressures(
                 gas_water=typing.cast(CellArray, np.zeros(n_cells, dtype=dtype)),
             )
         evaluated = capillary_pressure.evaluate(
-            water_saturation[mask],  # type: ignore[arg-type]
-            oil_saturation[mask],  # type: ignore[arg-type]
-            gas_saturation[mask],  # type: ignore[arg-type]
-            irreducible_water_saturation=rock.connate_water_saturation[mask],  # type: ignore[arg-type]
-            residual_oil_saturation_water=rock.residual_oil_saturation_water[mask],  # type: ignore[arg-type]
-            residual_oil_saturation_gas=rock.residual_oil_saturation_gas[mask],  # type: ignore[arg-type]
-            residual_gas_saturation=rock.residual_gas_saturation[mask],  # type: ignore[arg-type]
+            water_saturation=water_saturation[mask],  # type: ignore[arg-type]
+            oil_saturation=oil_saturation[mask],  # type: ignore[arg-type]
+            gas_saturation=gas_saturation[mask],  # type: ignore[arg-type]
+            **get_capillary_overrides_of_cells(rock=rock, scaling=endpoint_scaling, cells=mask),
             **(
                 dict(
                     endpoints=endpoint_scaling.select(mask),

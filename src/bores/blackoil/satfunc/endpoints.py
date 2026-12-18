@@ -10,11 +10,11 @@ import numpy.typing as npt
 from bores.types import (
     Boolean,
     BooleanArray,
-    FloatArray,
     IntArray,
     IntCellArray,
     Integer,
     Number,
+    NumberArray,
     OneDimension,
 )
 
@@ -50,61 +50,61 @@ class CellEndpoints(typing.NamedTuple):
     relative permeability or capillary pressure value is `NaN` where nothing scales it.
     """
 
-    connate_water: FloatArray[OneDimension]
+    connate_water: NumberArray[OneDimension]
     """`SWL`: where the water saturation of the oil-water system starts, and the connate water of the gas-oil system."""
 
-    critical_water: FloatArray[OneDimension]
+    critical_water: NumberArray[OneDimension]
     """`SWCR`: the water saturation below which water does not flow."""
 
-    maximum_water: FloatArray[OneDimension]
+    maximum_water: NumberArray[OneDimension]
     """`SWU`: the largest water saturation."""
 
-    connate_gas: FloatArray[OneDimension]
+    connate_gas: NumberArray[OneDimension]
     """`SGL`: the smallest gas saturation."""
 
-    critical_gas: FloatArray[OneDimension]
+    critical_gas: NumberArray[OneDimension]
     """`SGCR`: the gas saturation below which gas does not flow."""
 
-    maximum_gas: FloatArray[OneDimension]
+    maximum_gas: NumberArray[OneDimension]
     """`SGU`: the largest gas saturation."""
 
-    critical_oil_water: FloatArray[OneDimension]
+    critical_oil_water: NumberArray[OneDimension]
     """`SOWCR`: the oil saturation below which oil does not flow in the oil-water system."""
 
-    critical_oil_gas: FloatArray[OneDimension]
+    critical_oil_gas: NumberArray[OneDimension]
     """`SOGCR`: the oil saturation below which oil does not flow in the gas-oil system."""
 
-    capillary_connate_water: FloatArray[OneDimension]
+    capillary_connate_water: NumberArray[OneDimension]
     """`SWLPC`: where the oil-water capillary pressure curve starts, the connate water if the deck gives none."""
 
-    capillary_connate_gas: FloatArray[OneDimension]
+    capillary_connate_gas: NumberArray[OneDimension]
     """`SGLPC`: where the gas-oil capillary pressure curve starts, the connate gas if the deck gives none."""
 
-    maximum_water_relperm: FloatArray[OneDimension]
+    maximum_water_relperm: NumberArray[OneDimension]
     """`KRW`: the water relative permeability at `SWU`."""
 
-    water_relperm_at_critical_oil: FloatArray[OneDimension]
+    water_relperm_at_critical_oil: NumberArray[OneDimension]
     """`KRWR`: the water relative permeability at the critical oil-in-water saturation."""
 
-    maximum_oil_relperm: FloatArray[OneDimension]
+    maximum_oil_relperm: NumberArray[OneDimension]
     """`KRO`: the oil relative permeability at connate water and no gas."""
 
-    oil_relperm_at_critical_water: FloatArray[OneDimension]
+    oil_relperm_at_critical_water: NumberArray[OneDimension]
     """`KRORW`: the oil relative permeability at the critical water saturation."""
 
-    oil_relperm_at_critical_gas: FloatArray[OneDimension]
+    oil_relperm_at_critical_gas: NumberArray[OneDimension]
     """`KRORG`: the oil relative permeability at the critical gas saturation."""
 
-    maximum_gas_relperm: FloatArray[OneDimension]
+    maximum_gas_relperm: NumberArray[OneDimension]
     """`KRG`: the gas relative permeability at `SGU`."""
 
-    gas_relperm_at_critical_oil: FloatArray[OneDimension]
+    gas_relperm_at_critical_oil: NumberArray[OneDimension]
     """`KRGR`: the gas relative permeability at the critical oil-in-gas saturation."""
 
-    maximum_oil_water_capillary_pressure: FloatArray[OneDimension]
+    maximum_oil_water_capillary_pressure: NumberArray[OneDimension]
     """`PCW`: the oil-water capillary pressure at its largest."""
 
-    maximum_gas_oil_capillary_pressure: FloatArray[OneDimension]
+    maximum_gas_oil_capillary_pressure: NumberArray[OneDimension]
     """`PCG`: the gas-oil capillary pressure at its largest."""
 
     three_point: Boolean
@@ -174,10 +174,10 @@ class ScalingScratch(typing.NamedTuple):
     cells, so that scaling allocates nothing of its own.
     """
 
-    axis_saturation: FloatArray[OneDimension]
+    axis_saturation: NumberArray[OneDimension]
     """The saturation to read the table at, for each cell."""
 
-    axis_slope: FloatArray[OneDimension]
+    axis_slope: NumberArray[OneDimension]
     """The derivative of that saturation with respect to the saturation the curve is queried at."""
 
 
@@ -240,7 +240,7 @@ def get_table_saturations(table: "RelativePermeabilityTable") -> dict[str, Numbe
 
 def gather_by_region(
     *, regions: IntCellArray, values: dict[int, Number]
-) -> FloatArray[OneDimension]:
+) -> NumberArray[OneDimension]:
     """
     Returns each cell's value, given the value of every region, in one gather.
 
@@ -250,13 +250,13 @@ def gather_by_region(
     """
     lookup = np.full(int(max(values)) + 1, np.nan, dtype=np.float64)
     lookup[list(values)] = list(values.values())
-    return lookup[regions]
+    return lookup[regions]  # type: ignore[return-value]
 
 
-def collapse(values: FloatArray[OneDimension]) -> FloatArray[OneDimension]:
+def collapse(values: NumberArray[OneDimension]) -> NumberArray[OneDimension]:
     """Returns a one-element array if every value is the same, else the values as they are."""
     if values.size > 1 and np.all(values == values[0]):
-        return values[:1].copy()
+        return values[:1].copy()  # type: ignore[return-value]
     return values
 
 
@@ -277,8 +277,66 @@ class GroupedEndpoints:
     hysteresis has both or neither, so its scanning curves are worked out in one frame.
     """
 
+    relperm_overrides: tuple[dict[str, NumberArray[OneDimension]] | None, ...]
+    """
+    For each group whose relative permeability is a parametric model, the end-points it is
+    evaluated with, as the keywords it takes. `None` for a group that is scaled as a table, or
+    that takes its model's own parameters.
+    """
+
+    capillary_overrides: tuple[dict[str, NumberArray[OneDimension]] | None, ...]
+    """The same for the capillary pressure of each group, whose water end-point is `SWLPC`."""
+
     scratch: ScalingScratch
     """Buffers for scaling, large enough for the largest group."""
+
+
+def get_relperm_overrides(
+    *, endpoints: CellEndpoints, size: Integer
+) -> dict[str, NumberArray[OneDimension]]:
+    """
+    Returns the end-points a parametric relative permeability model is evaluated with, as the
+    keywords it takes. Its curve is its parameters, so no axis map is applied.
+
+    :param endpoints: The end-points of the cells.
+    :param size: Number of cells, which every array is broadcast to without copying.
+    :returns: `swc` (the critical water saturation), `sorw`, `sorg` and `sgr`, per cell.
+    """
+    shape = (int(size),)
+    return typing.cast(
+        "dict[str, NumberArray[OneDimension]]",
+        {
+            "irreducible_water_saturation": np.broadcast_to(endpoints.critical_water, shape),
+            "residual_oil_saturation_water": np.broadcast_to(endpoints.critical_oil_water, shape),
+            "residual_oil_saturation_gas": np.broadcast_to(endpoints.critical_oil_gas, shape),
+            "residual_gas_saturation": np.broadcast_to(endpoints.critical_gas, shape),
+        },
+    )
+
+
+def get_capillary_overrides(
+    *, endpoints: CellEndpoints, size: Integer
+) -> dict[str, NumberArray[OneDimension]]:
+    """
+    Returns the end-points a parametric capillary pressure model is evaluated with. Its water
+    and gas end-points are the connate ones (`SWLPC` and `SGLPC`), never the critical ones.
+
+    :param endpoints: The end-points of the cells.
+    :param size: Number of cells, which every array is broadcast to without copying.
+    :returns: The same keywords as `get_relperm_overrides`, per cell.
+    """
+    shape = (int(size),)
+    return typing.cast(
+        "dict[str, NumberArray[OneDimension]]",
+        {
+            "irreducible_water_saturation": np.broadcast_to(
+                endpoints.capillary_connate_water, shape
+            ),
+            "residual_oil_saturation_water": np.broadcast_to(endpoints.critical_oil_water, shape),
+            "residual_oil_saturation_gas": np.broadcast_to(endpoints.critical_oil_gas, shape),
+            "residual_gas_saturation": np.broadcast_to(endpoints.capillary_connate_gas, shape),
+        },
+    )
 
 
 def pick(
@@ -295,7 +353,7 @@ def pick(
     if cells is None or isinstance(cells, slice):
         return endpoints
     indices = np.flatnonzero(cells) if cells.dtype == np.bool_ else cells
-    return endpoints.select(indices)
+    return endpoints.select(indices)  # type: ignore[arg-type]
 
 
 @attrs.frozen(slots=True)
@@ -341,6 +399,8 @@ class EndpointScaling:
         :returns: The end-points of each group and the scratch buffers to scale them with.
         """
         drainage_groups: list[CellEndpoints | None] = []
+        relperm_overrides: list[dict[str, NumberArray[OneDimension]] | None] = []
+        capillary_overrides: list[dict[str, NumberArray[OneDimension]] | None] = []
         imbibition_groups: list[CellEndpoints | None] = []
         largest = 1
         for saturation_region, imbibition_region, cells in zip(
@@ -349,20 +409,37 @@ class EndpointScaling:
             region_groups.cell_indices,
             strict=True,
         ):
-            largest = max(largest, self.n_cells if cells is None else len(cells))
+            size = self.n_cells if cells is None else len(cells)
+            largest = max(largest, size)
             drainage = self.select(cells)
-            table = satfunc.resolve(saturation_region, imbibition_region).relative_permeability
+            resolved = satfunc.resolve(saturation_region, imbibition_region)
+            table = resolved.relative_permeability
             scaled = not is_table_own(endpoints=drainage, table=table)
             imbibition = None
             if self.imbibition is not None and satfunc.hysteresis is not None:
                 imbibition = pick(endpoints=self.imbibition, cells=cells)
                 imbibition_table = satfunc.region(imbibition_region).relative_permeability
                 scaled = scaled or not is_table_own(endpoints=imbibition, table=imbibition_table)
+
             drainage_groups.append(drainage if scaled else None)
+            relperm_overrides.append(
+                get_relperm_overrides(endpoints=drainage, size=size)
+                if scaled and not is_scalable(table)
+                else None
+            )
+            capillary_overrides.append(
+                get_capillary_overrides(endpoints=drainage, size=size)
+                if scaled
+                and resolved.capillary_pressure is not None
+                and not is_scalable(resolved.capillary_pressure)
+                else None
+            )
             imbibition_groups.append(imbibition if scaled else None)
         return GroupedEndpoints(
             drainage=tuple(drainage_groups),
             imbibition=tuple(imbibition_groups),
+            relperm_overrides=tuple(relperm_overrides),
+            capillary_overrides=tuple(capillary_overrides),
             scratch=make_scaling_scratch(size=largest, dtype=np.float64),
         )
 
@@ -371,6 +448,7 @@ def is_table_own(endpoints: CellEndpoints, table: "RelativePermeabilityTable") -
     """Returns whether every cell has its table's end-points and no value to scale a curve to."""
     if any(not np.all(np.isnan(getattr(endpoints, name))) for name in VALUE_FIELDS):
         return False
+
     own = get_table_saturations(table)
     own["capillary_connate_water"] = own["connate_water"]
     own["capillary_connate_gas"] = own["connate_gas"]
@@ -429,17 +507,22 @@ def is_scalable(table: "RelativePermeabilityTable | CapillaryPressureTable | Non
 def warn_on_unscaled_tables(tables: dict[int, "RelativePermeabilityTable"]) -> None:
     """
     Warns that a region's relative permeability is not scaled to its end-points, naming the
-    regions. Tabulated curves are, a hysteresis table's included, but a parametric model takes
-    the saturations as its own parameters.
+    regions. Tabulated curves are, a hysteresis table's included, and a parametric model takes the
+    end-points as its parameters. Only a hysteresis table built on parametric curves is left.
 
     :param tables: The relative permeability table each region's cells are evaluated with.
     """
-    unscaled = sorted(region for region, table in tables.items() if not is_scalable(table))
+    from bores.blackoil.satfunc.relperm.hysteresis.base import HysteresisRelPermTable
+
+    unscaled = sorted(
+        region
+        for region, table in tables.items()
+        if isinstance(table, HysteresisRelPermTable) and not is_scalable(table)
+    )
     if unscaled:
         warnings.warn(
             f"End point scaling does not rescale the relative permeability curves of saturation "
-            f"regions {unscaled}, because they are parametric models, which read their "
-            "saturations as parameters, or hysteresis tables built on them.",
+            f"regions {unscaled}, because they are hysteresis tables built on parametric models.",
             UserWarning,
             stacklevel=3,
         )
@@ -488,13 +571,12 @@ def resolve_imbibition_endpoints(
     :param imbibition_region: `IMBNUM` of every cell.
     :returns: The imbibition end-points of every cell.
     """
-    n_cells = len(imbibition_region)
     given = rock.imbibition_endpoints
     own = {
         int(region): get_table_saturations(satfunc.region(region).relative_permeability)
         for region in np.unique(imbibition_region)
     }
-    resolved: dict[str, FloatArray[OneDimension]] = {}
+    resolved: dict[str, NumberArray[OneDimension]] = {}
     for name, field in IMBIBITION_SATURATION_FIELDS:
         filled = gather_by_region(
             regions=imbibition_region,
@@ -504,7 +586,8 @@ def resolve_imbibition_endpoints(
         if array is not None:
             values = np.asarray(array, dtype=np.float64)
             filled = np.where(np.isnan(values), filled, values)
-        resolved[name] = filled
+        resolved[name] = filled  # type: ignore[assignment]
+
     for name, field, connate in (
         ("capillary_connate_water", "capillary_connate_water_saturation", "connate_water"),
         ("capillary_connate_gas", "capillary_connate_gas_saturation", "connate_gas"),
@@ -514,10 +597,11 @@ def resolve_imbibition_endpoints(
             resolved[name] = resolved[connate]
         else:
             values = np.asarray(array, dtype=np.float64)
-            resolved[name] = np.where(np.isnan(values), resolved[connate], values)
+            resolved[name] = np.where(np.isnan(values), resolved[connate], values)  # type: ignore[assignment]
+
     for name, field in IMBIBITION_VALUE_FIELDS:
         array = getattr(given, field) if given is not None else None
-        resolved[name] = (
+        resolved[name] = (  # type: ignore[assignment]
             np.full(1, np.nan) if array is None else np.ascontiguousarray(array, dtype=np.float64)
         )
     return CellEndpoints(
@@ -553,8 +637,9 @@ def build_endpoint_scaling(
     """
     if rock.endpoint_scaling is False:
         return None
+
     n_cells = len(saturation_region)
-    given: dict[str, FloatArray[OneDimension] | None] = {
+    given = {
         "connate_water": rock.connate_water_saturation,
         "critical_water": rock.irreducible_water_saturation,
         "maximum_water": rock.maximum_water_saturation,
@@ -566,7 +651,7 @@ def build_endpoint_scaling(
         "capillary_connate_water": rock.capillary_connate_water_saturation,
         "capillary_connate_gas": rock.capillary_connate_gas_saturation,
     }
-    resolved: dict[str, FloatArray[OneDimension]] = {}
+    resolved: dict[str, NumberArray[OneDimension]] = {}
     tables = {
         int(region): satfunc.region(region).relative_permeability
         for region in np.unique(saturation_region)
@@ -574,14 +659,15 @@ def build_endpoint_scaling(
     own = {region: get_table_saturations(table) for region, table in tables.items()}
     for name, values in given.items():
         if values is not None:
-            resolved[name] = np.ascontiguousarray(values, dtype=np.float64)
+            resolved[name] = np.ascontiguousarray(values, dtype=np.float64)  # type: ignore[assignment]
             continue
-        # What the deck did not give is the table's own, which for a capillary pressure
-        # curve is where its relative permeability curves start.
-        table_name = {
-            "capillary_connate_water": "connate_water",
-            "capillary_connate_gas": "connate_gas",
-        }.get(name, name)
+
+        # What the deck did not give is the table's own. A capillary pressure curve's
+        # connate saturation (`SWLPC`, `SGLPC`) defaults to the cell's own `SWL` or `SGL`.
+        if name in ("capillary_connate_water", "capillary_connate_gas"):
+            resolved[name] = resolved[name.removeprefix("capillary_")]
+            continue
+        table_name = name
         resolved[name] = gather_by_region(
             regions=saturation_region,
             values={region: saturations[table_name] for region, saturations in own.items()},
@@ -600,7 +686,7 @@ def build_endpoint_scaling(
         ("maximum_gas_oil_capillary_pressure", "maximum_gas_oil_capillary_pressure"),
     ):
         array = getattr(values, field, None) if values is not None else None
-        resolved[name] = (
+        resolved[name] = (  # type: ignore[assignment]
             np.full(1, np.nan) if array is None else np.ascontiguousarray(array, dtype=np.float64)
         )
 
@@ -639,6 +725,7 @@ def build_endpoint_scaling(
         )
     ):
         return None
+
     if satfunc.hysteresis is not None and imbibition_region is not None:
         # The cells of a region are evaluated with its drainage tables paired with the
         # imbibition tables of their own `IMBNUM`, so it is those pairs that must scale.

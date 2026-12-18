@@ -121,24 +121,93 @@ class TestGroupedEndpoints:
         assert grouped.scratch.axis_saturation.shape[0] >= 2
 
 
-class TestUnscaledTables:
-    """Scaling that cannot reach a region's curves says so instead of being skipped silently."""
+class TestParametricOverrides:
+    """A parametric model is evaluated with each cell's end-points, the water one of its
+    relative permeability being SWCR and the water one of its capillary pressure SWLPC."""
 
-    def test_a_region_that_is_not_a_tabulated_three_phase_table_is_named(self) -> None:
-        from bores.blackoil.satfunc.relperm.tables import TwoPhaseRelPermTable
+    SWL, SWCR = 0.15, 0.25
 
-        satfunc = make_satfunc()
-        parametric = SatFuncTables(
-            TwoPhaseRelPermTable(
-                wetting_phase="water",
-                non_wetting_phase="oil",
-                reference_saturation=[0.2, 0.5, 0.8],
-                wetting_phase_relative_permeability=[0.0, 0.3, 1.0],
-                non_wetting_phase_relative_permeability=[1.0, 0.4, 0.0],
-                reference_phase="wetting",
-            )
+    def evaluate(self, *, scaled: bool) -> tuple[dict[str, float], dict[str, float]]:
+        from bores.blackoil.caches.satfunc import compute_satfunc_cache
+        from bores.blackoil.satfunc.capillary_pressure.models.brooks_corey import (
+            BrooksCoreyCapillaryPressureTable,
         )
-        mixed = SatFunc(tables={1: satfunc.region(1), 2: parametric})
-        rock = make_rock("KRW\n 0.5 0.5 0.9 0.9 /\n")
-        with pytest.warns(UserWarning, match=r"regions \[2\]"):
-            build_endpoint_scaling(rock=rock, satfunc=mixed, saturation_region=REGIONS)
+        from bores.blackoil.satfunc.relperm.models.brooks_corey import BrooksCoreyRelPermTable
+
+        own = dict(
+            residual_oil_saturation_water=0.2,
+            residual_oil_saturation_gas=0.1,
+            residual_gas_saturation=0.05,
+        )
+        relperm = BrooksCoreyRelPermTable(
+            water_exponent=2.0,
+            oil_exponent=2.0,
+            gas_exponent=2.0,
+            irreducible_water_saturation=0.2,
+            **own,
+        )
+        capillary = BrooksCoreyCapillaryPressureTable(
+            irreducible_water_saturation=0.2,
+            oil_water_entry_pressure_water_wet=5.0,
+            oil_water_pore_size_distribution_index_water_wet=2.0,
+            **own,
+        )
+        satfunc = SatFunc(tables={1: SatFuncTables(relperm, capillary)})
+        sw = np.full(4, 0.5)
+        so, sg = np.full(4, 0.45), np.full(4, 0.05)
+        regions = np.ones(4, dtype=np.int32)
+        if scaled:
+            rock = make_rock(
+                "SWL\n 0.15 0.15 0.15 0.15 /\nSWCR\n 0.25 0.25 0.25 0.25 /\n"
+                "SOWCR\n 0.2 0.2 0.2 0.2 /\n",
+            )
+            scaling = build_endpoint_scaling(rock=rock, satfunc=satfunc, saturation_region=regions)
+            assert scaling is not None
+            groups = group_cells_by_region(saturation_region=regions)
+            endpoints = scaling.for_groups(region_groups=groups, satfunc=satfunc)
+        else:
+            groups, endpoints = group_cells_by_region(saturation_region=regions), None
+        cache = compute_satfunc_cache(
+            water_saturation=sw,
+            oil_saturation=so,
+            gas_saturation=sg,
+            saturation_region=regions,
+            satfunc=satfunc,
+            region_groups=groups,
+            endpoints=endpoints,
+            dtype=np.float64,
+        )
+        return (
+            dict(
+                krw=cache.water_relative_permeability[0],
+                pcow=cache.oil_water_capillary_pressure[0],
+            ),
+            dict(relperm=relperm, capillary=capillary, sw=sw, so=so, sg=sg),
+        )
+
+    def test_relative_permeability_reads_swcr_and_capillary_pressure_reads_swl(self) -> None:
+        result, models = self.evaluate(scaled=True)
+        arguments = dict(
+            water_saturation=models["sw"][:1],
+            oil_saturation=models["so"][:1],
+            gas_saturation=models["sg"][:1],
+            residual_oil_saturation_water=0.2,
+            residual_oil_saturation_gas=0.1,
+            residual_gas_saturation=0.05,
+        )
+        krw = models["relperm"].evaluate(irreducible_water_saturation=self.SWCR, **arguments)
+        pcow = models["capillary"].evaluate(irreducible_water_saturation=self.SWL, **arguments)
+        assert result["krw"] == pytest.approx(krw["water"][0], rel=1e-6)
+        assert result["pcow"] == pytest.approx(pcow["oil_water"][0], rel=1e-6)
+        # The two water end-points differ, so swapping them would show
+        swapped = models["capillary"].evaluate(irreducible_water_saturation=self.SWCR, **arguments)
+        assert result["pcow"] != pytest.approx(swapped["oil_water"][0], rel=1e-6)
+
+    def test_scaling_off_leaves_the_model_its_own_parameters(self) -> None:
+        result, models = self.evaluate(scaled=False)
+        krw = models["relperm"].evaluate(
+            water_saturation=models["sw"][:1],
+            oil_saturation=models["so"][:1],
+            gas_saturation=models["sg"][:1],
+        )
+        assert result["krw"] == pytest.approx(krw["water"][0], rel=1e-6)

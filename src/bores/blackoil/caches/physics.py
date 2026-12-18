@@ -49,10 +49,6 @@ def compute_physics_cache(
     saturation_region: IntCellArray,
     fluid: BlackOil,
     salinity: CellArray | None = None,
-    irreducible_water_saturation: CellArray | None = None,
-    residual_oil_saturation_water: CellArray | None = None,
-    residual_oil_saturation_gas: CellArray | None = None,
-    residual_gas_saturation: CellArray | None = None,
     vaporized_oil_ratio: CellArray | None = None,
     hysteresis: Hysteresis | HysteresisWorkspace | None = None,
     region_groups: RegionGroups | None = None,
@@ -94,14 +90,6 @@ def compute_physics_cache(
     :param fluid: `BlackOil` supplying both `pvt` and `satfunc` region tables.
     :param salinity: Optional shape `(n_cells,)` water salinity (ppm NaCl).
         Forwarded to `compute_pvt_cache`.
-    :param irreducible_water_saturation: Optional shape `(n_cells,)` current
-        `swc`. Forwarded to `compute_satfunc_cache`.
-    :param residual_oil_saturation_water: Optional shape `(n_cells,)`
-        current `sorw`. Forwarded to `compute_satfunc_cache`.
-    :param residual_oil_saturation_gas: Optional shape `(n_cells,)` current
-        `sorg`. Forwarded to `compute_satfunc_cache`.
-    :param residual_gas_saturation: Optional shape `(n_cells,)` current
-        `sgr`. Forwarded to `compute_satfunc_cache`.
     :param hysteresis: Optional current `ReservoirState.hysteresis`. If
         given, its six tracked fields are unpacked and forwarded to
         `compute_satfunc_cache`, enabling Killough/Land scanning-curve
@@ -156,10 +144,6 @@ def compute_physics_cache(
         gas_saturation=gas_saturation,
         saturation_region=saturation_region,
         satfunc=fluid.satfunc,
-        irreducible_water_saturation=irreducible_water_saturation,
-        residual_oil_saturation_water=residual_oil_saturation_water,
-        residual_oil_saturation_gas=residual_oil_saturation_gas,
-        residual_gas_saturation=residual_gas_saturation,
         max_water_saturation=hysteresis.max_water_saturation if hysteresis is not None else None,
         max_gas_saturation=hysteresis.max_gas_saturation if hysteresis is not None else None,
         min_water_saturation=hysteresis.min_water_saturation if hysteresis is not None else None,
