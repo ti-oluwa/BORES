@@ -5,9 +5,6 @@ A curve is scaled in two steps. Its saturation is first mapped from the cell's r
 range of the table, piecewise linearly through the end-points, and the table is read at the
 mapped saturation. The value that comes back is then scaled to the cell's maximum, or to the
 values the cell gives at its critical saturations.
-
-Nothing here allocates. The mapped saturations and the slope of the map are written to buffers
-that the caller owns, and the values and derivatives are scaled in place.
 """
 
 import numba
@@ -15,7 +12,7 @@ import numpy as np
 
 from bores.blackoil.satfunc.endpoints import CellEndpoints
 from bores.blackoil.satfunc.utils import element_at
-from bores.types import Boolean, FloatArray, Integer, Number, OneDimension
+from bores.types import Boolean, Integer, Number, NumberArray, OneDimension
 
 __all__ = [
     "GAS",
@@ -157,7 +154,7 @@ def get_curve_points(
 @numba.njit(cache=True, error_model="numpy")
 def map_to_table_axis(
     curve: Integer,
-    saturation: FloatArray[OneDimension],
+    saturation: NumberArray[OneDimension],
     endpoints: CellEndpoints,
     table_low: Number,
     table_middle: Number,
@@ -165,8 +162,8 @@ def map_to_table_axis(
     complement: Number,
     axis_is_own: Boolean,
     epsilon: Number,
-    out_axis: FloatArray[OneDimension],
-    out_slope: FloatArray[OneDimension],
+    out_axis: NumberArray[OneDimension],
+    out_slope: NumberArray[OneDimension],
 ) -> None:
     """
     Finds where to read the table for a curve, and how fast that moves with the saturation.
@@ -204,6 +201,7 @@ def map_to_table_axis(
             own = 1.0 - connate_water - saturation[i]
         else:
             own = saturation[i]
+
         mapped, slope = map_saturation(
             saturation=own,
             low=low,
@@ -222,10 +220,10 @@ def map_to_table_axis(
 @numba.njit(cache=True, error_model="numpy")
 def scale_relperm(
     curve: Integer,
-    relperm: FloatArray[OneDimension],
-    derivative: FloatArray[OneDimension],
-    axis_slope: FloatArray[OneDimension],
-    axis_saturation: FloatArray[OneDimension],
+    relperm: NumberArray[OneDimension],
+    derivative: NumberArray[OneDimension],
+    axis_slope: NumberArray[OneDimension],
+    axis_saturation: NumberArray[OneDimension],
     with_derivative: Boolean,
     endpoints: CellEndpoints,
     table_maximum: Number,
@@ -283,9 +281,11 @@ def scale_relperm(
                     span = table_maximum - table_middle_value
                     factor = (end_value - middle) / span if span != 0.0 else 1.0
                     relperm[i] = middle + (relperm[i] - table_middle_value) * factor
+
             elif table_maximum > 0.0:
                 factor = end_value / table_maximum
                 relperm[i] = relperm[i] * factor
+
         if with_derivative:
             derivative[i] = derivative[i] * axis_slope[i] * factor
 
@@ -293,9 +293,9 @@ def scale_relperm(
 @numba.njit(cache=True, error_model="numpy")
 def scale_capillary_pressure(
     curve: Integer,
-    capillary_pressure: FloatArray[OneDimension],
-    derivative: FloatArray[OneDimension],
-    axis_slope: FloatArray[OneDimension],
+    capillary_pressure: NumberArray[OneDimension],
+    derivative: NumberArray[OneDimension],
+    axis_slope: NumberArray[OneDimension],
     with_derivative: Boolean,
     endpoints: CellEndpoints,
     table_maximum: Number,
@@ -318,10 +318,12 @@ def scale_capillary_pressure(
             maximum = element_at(array=endpoints.maximum_oil_water_capillary_pressure, index=i)
         else:
             maximum = element_at(array=endpoints.maximum_gas_oil_capillary_pressure, index=i)
+
         factor = 1.0
         if not np.isnan(maximum) and table_maximum > 0.0:
             factor = maximum / table_maximum
             capillary_pressure[i] = capillary_pressure[i] * factor
+
         if with_derivative:
             derivative[i] = derivative[i] * axis_slope[i] * factor
 
@@ -357,8 +359,10 @@ def unmap_saturation(
     """
     if high - low <= epsilon:
         return low if table_saturation <= table_low else high
+
     if table_high - table_low <= epsilon:
         return low
+
     if three_point and low < middle < high and table_low < table_middle < table_high:
         if table_saturation >= table_middle:
             return middle + (table_saturation - table_middle) * (high - middle) / (

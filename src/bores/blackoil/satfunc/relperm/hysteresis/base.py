@@ -210,6 +210,7 @@ def query_gas_oil_curves(
     """
     if endpoints is not None:
         kwargs = {**kwargs, "endpoints": endpoints, "scratch": scratch}
+
     if isinstance(table, TwoPhaseRelPermTable):
         krg, kro = query_gas_oil_system(
             table=table,
@@ -594,6 +595,7 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
         cached = self.derived.get(index)
         if cached is not None and cached[0] is drainage and cached[1] is imbibition:
             return cached[2]
+
         value = build()
         if len(self.derived) >= DERIVED_CACHE_SIZE:
             self.derived.pop(next(iter(self.derived)))
@@ -629,11 +631,13 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
                 "Only tabulated curves are scaled to each cell's end-points. A parametric model "
                 "takes them as its parameters."
             )
+
         three_point = (endpoints or imbibition_endpoints).three_point  # type: ignore[union-attr]
         if endpoints is None:
             endpoints = get_table_endpoints(table=self, three_point=three_point)
         if imbibition_endpoints is None:
             imbibition_endpoints = self.get_imbibition_table_endpoints(three_point=three_point)
+
         frame = ScaledFrame(
             drainage=endpoints,
             imbibition=imbibition_endpoints,
@@ -662,6 +666,7 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
         endpoints = get_table_endpoints(table=oil_water, three_point=three_point)
         if gas_oil is oil_water:
             return endpoints
+
         connate_water = oil_water.get_connate_water_saturation()
         connate_gas = resolve_connate_gas_saturation(
             gas_oil_table=gas_oil, connate_water_saturation=connate_water

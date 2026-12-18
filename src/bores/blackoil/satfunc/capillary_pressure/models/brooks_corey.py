@@ -64,6 +64,7 @@ def compute_oil_wet_pressure(
     """
     if effective_water_saturation <= saturation_epsilon:
         return 0.0, 0.0
+
     effective_oil_saturation = 1.0 - effective_water_saturation
     exponent = -1.0 / pore_size_distribution_index
     if effective_oil_saturation <= saturation_epsilon:

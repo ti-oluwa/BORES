@@ -1011,7 +1011,9 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
             return self.wetting_phase_relative_permeability
         if self.non_wetting_phase == FluidPhase.OIL:
             return self.non_wetting_phase_relative_permeability
-        return self.wetting_phase_relative_permeability[:0]
+        return typing.cast(
+            "NumberArray[OneDimension]", self.wetting_phase_relative_permeability[:0]
+        )
 
     def get_gas_relative_permeability(self) -> NumberArray[OneDimension]:
         """Returns the gas relative permeability column, or an empty array if there is no gas."""
@@ -1019,7 +1021,9 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
             return self.wetting_phase_relative_permeability
         if self.non_wetting_phase == FluidPhase.GAS:
             return self.non_wetting_phase_relative_permeability
-        return self.wetting_phase_relative_permeability[:0]
+        return typing.cast(
+            "NumberArray[OneDimension]", self.wetting_phase_relative_permeability[:0]
+        )
 
     def get_reference_saturation_where_relperm_stops(
         self, relative_permeability: NumberArray[OneDimension]
@@ -1031,7 +1035,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         zero = relative_permeability <= RELPERM_ZERO_TOLERANCE
         if not zero.any():
             return None
-        return float(self.reference_saturation[int(np.argmax(zero))])
+        return self.reference_saturation[int(np.argmax(zero))]
 
     def get_reference_saturation_where_relperm_starts(
         self, relative_permeability: NumberArray[OneDimension]
@@ -1043,7 +1047,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         zero = relative_permeability <= RELPERM_ZERO_TOLERANCE
         if not zero.any():
             return None
-        return float(self.reference_saturation[len(zero) - 1 - int(np.argmax(zero[::-1]))])
+        return self.reference_saturation[len(zero) - 1 - int(np.argmax(zero[::-1]))]
 
     def get_water_relative_permeability_column(self) -> NumberArray[OneDimension]:
         """Returns the water relative permeability column, or an empty array if there is no water."""
@@ -1051,7 +1055,9 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
             return self.wetting_phase_relative_permeability
         if self.non_wetting_phase == FluidPhase.WATER:
             return self.non_wetting_phase_relative_permeability
-        return self.wetting_phase_relative_permeability[:0]
+        return typing.cast(
+            "NumberArray[OneDimension]", self.wetting_phase_relative_permeability[:0]
+        )
 
     def get_critical_water_saturation(self) -> Number:
         """
@@ -1073,8 +1079,8 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         if FluidPhase.WATER not in {self.wetting_phase, self.non_wetting_phase}:
             return 1.0
         if self.get_reference_axis_phase() == FluidPhase.WATER:
-            return float(self.reference_saturation[-1])
-        return float(1.0 - self.reference_saturation[0])
+            return self.reference_saturation[-1]
+        return 1.0 - self.reference_saturation[0]
 
     def get_connate_gas_saturation(self) -> Number:
         """
@@ -1085,8 +1091,8 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         if FluidPhase.GAS not in {self.wetting_phase, self.non_wetting_phase}:
             return 0.0
         if self.get_reference_axis_phase() == FluidPhase.GAS:
-            return float(self.reference_saturation[0])
-        return max(0.0, float(1.0 - self.reference_saturation[-1]))
+            return self.reference_saturation[0]
+        return max(0.0, 1.0 - self.reference_saturation[-1])
 
     def get_maximum_gas_saturation(self) -> Number:
         """
@@ -1097,8 +1103,8 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         if FluidPhase.GAS not in {self.wetting_phase, self.non_wetting_phase}:
             return 0.0
         if self.get_reference_axis_phase() == FluidPhase.GAS:
-            return float(self.reference_saturation[-1])
-        return max(0.0, float(1.0 - self.reference_saturation[0]))
+            return self.reference_saturation[-1]
+        return max(0.0, 1.0 - self.reference_saturation[0])
 
     def get_connate_water_saturation(self) -> Number:
         """
@@ -1115,8 +1121,8 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         if FluidPhase.WATER not in {self.wetting_phase, self.non_wetting_phase}:
             return 0.0
         if self.get_reference_axis_phase() == FluidPhase.WATER:
-            return float(self.reference_saturation[0])
-        return float(1.0 - self.reference_saturation[-1])
+            return self.reference_saturation[0]
+        return 1.0 - self.reference_saturation[-1]
 
     def get_residual_oil_saturation_water(self) -> Number:
         """
@@ -1133,10 +1139,10 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         if self.get_reference_axis_phase() == FluidPhase.WATER:
             stop = self.get_reference_saturation_where_relperm_stops(oil)
             if stop is None:
-                stop = float(self.reference_saturation[-1])
+                stop = self.reference_saturation[-1]
             return max(0.0, 1.0 - stop)
         start = self.get_reference_saturation_where_relperm_starts(oil)
-        return float(self.reference_saturation[0]) if start is None else start
+        return self.reference_saturation[0] if start is None else start
 
     def get_residual_gas_saturation(self) -> Number:
         """
@@ -1150,7 +1156,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         start = self.get_reference_saturation_where_relperm_starts(
             self.get_gas_relative_permeability()
         )
-        return float(self.reference_saturation[0]) if start is None else start
+        return self.reference_saturation[0] if start is None else start
 
     def get_residual_oil_saturation_gas(self) -> Number:
         """
@@ -1169,10 +1175,10 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         if self.get_reference_axis_phase() == FluidPhase.GAS:
             stop = self.get_reference_saturation_where_relperm_stops(oil)
             if stop is None:
-                stop = float(self.reference_saturation[-1])
+                stop = self.reference_saturation[-1]
             return max(0.0, 1.0 - stop)
         start = self.get_reference_saturation_where_relperm_starts(oil)
-        return float(self.reference_saturation[0]) if start is None else start
+        return self.reference_saturation[0] if start is None else start
 
     def evaluate(
         self,
@@ -1766,7 +1772,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         """
         saturation = self.reference_saturation
         report.require(
-            condition=bool(saturation.min() >= 0.0 and saturation.max() <= 1.0),
+            condition=saturation.min() >= 0.0 and saturation.max() <= 1.0,
             source=self,
             message="`reference_saturation` must lie in [0, 1].",
         )
@@ -1825,7 +1831,7 @@ def resolve_residual_oil_saturation_gas(
     stop = gas_oil_table.get_reference_saturation_where_relperm_stops(
         gas_oil_table.get_oil_relative_permeability()
     )
-    sg_zero = float(gas_oil_table.reference_saturation[-1]) if stop is None else stop
+    sg_zero = gas_oil_table.reference_saturation[-1] if stop is None else stop
     return max(0.0, 1.0 - connate_water_saturation - sg_zero)
 
 
@@ -1847,7 +1853,7 @@ def resolve_connate_gas_saturation(
         or gas_oil_table.get_reference_axis_phase() == FluidPhase.GAS
     ):
         return gas_oil_table.get_connate_gas_saturation()
-    return max(0.0, 1.0 - connate_water_saturation - float(gas_oil_table.reference_saturation[-1]))
+    return max(0.0, 1.0 - connate_water_saturation - gas_oil_table.reference_saturation[-1])
 
 
 def resolve_maximum_gas_saturation(
@@ -1875,7 +1881,7 @@ def query_two_phase_pair(
     table: TwoPhaseRelPermTable,
     wetting_saturation: NumberOrArray[NDimension],
     non_wetting_saturation: NumberOrArray[NDimension],
-    derivative: bool = False,
+    derivative: Boolean = False,
 ) -> tuple[NumberOrArray[NDimension], NumberOrArray[NDimension]]:
     """
     Queries a two-phase table for its wetting and non-wetting phase relative permeability
@@ -1909,7 +1915,7 @@ def query_two_phase_pair(
 def query_oil_water_system(
     table: TwoPhaseRelPermTable,
     water_saturation: NumberOrArray[NDimension],
-    derivative: bool = False,
+    derivative: Boolean = False,
     endpoints: CellEndpoints | None = None,
     scratch: ScalingScratch | None = None,
 ) -> tuple[NumberOrArray[NDimension], NumberOrArray[NDimension]]:
@@ -1949,7 +1955,7 @@ def query_gas_oil_system(
     table: TwoPhaseRelPermTable,
     gas_saturation: NumberOrArray[NDimension],
     connate_water_saturation: Number,
-    derivative: bool = False,
+    derivative: Boolean = False,
     endpoints: CellEndpoints | None = None,
     scratch: ScalingScratch | None = None,
 ) -> tuple[NumberOrArray[NDimension], NumberOrArray[NDimension]]:

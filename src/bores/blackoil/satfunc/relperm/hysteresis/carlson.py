@@ -453,8 +453,9 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
             with_derivatives=False,
         )
         _, drainage_krg, _, _ = query_gas_oil_curves(
-            table=self.gas_oil_drainage_table, **arguments
-        )  # type: ignore[arg-type]
+            table=self.gas_oil_drainage_table,
+            **arguments,  # type: ignore[arg-type]
+        )
         _, imbibition_krg, _, _ = query_gas_oil_curves(table=imbibition_table, **arguments)  # type: ignore[arg-type]
         shift, scale = tabulate_translation(
             axis=axis,
@@ -485,8 +486,9 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
             with_derivatives=False,
         )
         _, drainage_kro, _, _ = query_oil_water_curves(
-            table=self.oil_water_drainage_table, **arguments
-        )  # type: ignore[arg-type]
+            table=self.oil_water_drainage_table,
+            **arguments,  # type: ignore[arg-type]
+        )
         _, imbibition_kro, _, _ = query_oil_water_curves(table=imbibition_table, **arguments)  # type: ignore[arg-type]
         shift, scale = tabulate_translation(
             axis=axis,
@@ -539,9 +541,10 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
                     complement=1.0,
                 )
                 phase = FluidPhase.OIL
+
             own = np.linspace(0.0, 1.0 - connate_water, SHIFT_CURVE_POINTS)
             axis = own if curve.axis_is_own else curve.complement - own
-            rising = np.maximum.accumulate(read_table(table, phase, axis, derivative=False))
+            rising = np.maximum.accumulate(read_table(table, phase, axis, derivative=False))  # type: ignore[arg-type]
             levels, first = np.unique(rising, return_index=True)
             return ImbibitionEnvelope(
                 curve=curve,
@@ -591,11 +594,11 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
         envelope = self.get_imbibition_envelope(gas=gas)
         reversal = typing.cast(
             "NumberArray[OneDimension]",
-            np.ascontiguousarray(np.broadcast_to(reversal_saturation, (size,))),
+            np.ascontiguousarray(np.broadcast_to(reversal_saturation, (size,))),  # type: ignore[arg-type]
         )
         if gas:
             # Gas is read at the cells' connate water, as its drainage curve was tabulated.
-            connate_water = np.broadcast_to(frame.drainage.connate_water, (size,))
+            connate_water = np.broadcast_to(frame.drainage.connate_water, (size,))  # type: ignore[arg-type]
             reversal_relperm = query_gas_oil_curves(
                 table=self.gas_oil_drainage_table,
                 water_saturation=typing.cast("NumberArray[OneDimension]", connate_water),
@@ -618,6 +621,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
                 endpoints=frame.drainage,
                 scratch=frame.scratch,
             ).non_wetting_relperm
+
         translated = np.empty_like(saturation)
         factor = np.empty_like(saturation)
         curve = envelope.curve
@@ -808,6 +812,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
                 out_saturation=translated_water,
                 out_vertical_scale=oil_factor,
             )
+
         if use_oil_hysteresis:
             assert water_table is not None
             _, kro_water_i, _, dkro_water_i = query_oil_water_curves(
@@ -848,6 +853,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
                 out_saturation=translated_gas,
                 out_vertical_scale=gas_factor,
             )
+
         if use_gas_hysteresis:
             assert gas_table is not None
             _, krg_i, _, dkrg_i = query_gas_oil_curves(

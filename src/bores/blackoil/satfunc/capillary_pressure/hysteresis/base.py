@@ -254,11 +254,13 @@ def evaluate_three_phase_table(
         **kwargs,
     )
     if endpoints is not None:
-        arguments.update(endpoints=endpoints, scratch=scratch)
+        arguments.update(endpoints=endpoints, scratch=scratch)  # type: ignore[arg-type]
+
     if with_derivatives:
         result = table.evaluate_with_derivatives(**arguments)
     else:
         result = (table.evaluate(**arguments), None)
+
     memo[key] = result
     return result
 

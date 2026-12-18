@@ -6,7 +6,7 @@ import numpy as np
 
 from bores.blackoil.satfunc import scaling
 from bores.blackoil.satfunc.endpoints import CellEndpoints, ScalingScratch, TableCurve
-from bores.types import FloatArray, FluidPhase, Number, OneDimension
+from bores.types import Boolean, FluidPhase, Number, NumberArray, OneDimension
 
 if typing.TYPE_CHECKING:
     from bores.blackoil.satfunc.relperm.tables import TwoPhaseRelPermTable
@@ -17,10 +17,10 @@ __all__ = ["query_scaled_gas_oil_system", "query_scaled_oil_water_system"]
 def read_table(
     table: "TwoPhaseRelPermTable",
     phase: FluidPhase,
-    axis_saturation: FloatArray[OneDimension],
+    axis_saturation: NumberArray[OneDimension],
     *,
-    derivative: bool,
-) -> FloatArray[OneDimension]:
+    derivative: Boolean,
+) -> NumberArray[OneDimension]:
     """
     Reads the relative permeability of `phase` from a table, at saturations of the table's axis.
 
@@ -44,8 +44,9 @@ def read_table(
             else table.get_non_wetting_phase_relative_permeability
         )
     # Only the saturation of the phase the table is indexed by is read, so give it for both.
-    return np.array(
-        read(axis_saturation, non_wetting_saturation=axis_saturation), dtype=np.float64
+    return typing.cast(
+        "NumberArray[OneDimension]",
+        np.array(read(axis_saturation, non_wetting_saturation=axis_saturation), dtype=np.float64),
     )
 
 
@@ -54,7 +55,7 @@ def read_table_at(
 ) -> Number:
     """Reads the relative permeability of `phase` where its own saturation is `own_saturation`."""
     axis = own_saturation if curve.axis_is_own else curve.complement - own_saturation
-    return float(read_table(table, phase, np.array([axis]), derivative=False)[0])
+    return read_table(table, phase, np.array([axis]), derivative=False)[0]  # type: ignore[return-value]
 
 
 def make_table_curve(
@@ -87,12 +88,12 @@ def scale_phase(
     table: "TwoPhaseRelPermTable",
     phase: FluidPhase,
     curve_id: int,
-    saturation: FloatArray[OneDimension],
+    saturation: NumberArray[OneDimension],
     curve: TableCurve,
     endpoints: CellEndpoints,
     scratch: ScalingScratch,
-    derivative: bool,
-) -> FloatArray[OneDimension]:
+    derivative: Boolean,
+) -> NumberArray[OneDimension]:
     """
     Returns the relative permeability of a phase in each cell, or its slope with respect to the
     saturation `saturation` is.
@@ -109,17 +110,17 @@ def scale_phase(
         complement=curve.complement,
         axis_is_own=curve.axis_is_own,
         epsilon=scaling.RANGE_EPSILON,
-        out_axis=axis,
-        out_slope=slope,
+        out_axis=axis,  # type: ignore[arg-type]
+        out_slope=slope,  # type: ignore[arg-type]
     )
-    values = read_table(table, phase, axis, derivative=False)
-    slopes = read_table(table, phase, axis, derivative=True) if derivative else values
+    values = read_table(table, phase, axis, derivative=False)  # type: ignore[arg-type]
+    slopes = read_table(table, phase, axis, derivative=True) if derivative else values  # type: ignore[arg-type]
     scaling.scale_relperm(
         curve=curve_id,
         relperm=values,
         derivative=slopes,
-        axis_slope=slope,
-        axis_saturation=axis,
+        axis_slope=slope,  # type: ignore[arg-type]
+        axis_saturation=axis,  # type: ignore[arg-type]
         with_derivative=derivative,
         endpoints=endpoints,
         table_maximum=curve.maximum,
@@ -131,10 +132,10 @@ def scale_phase(
     return slopes if derivative else values
 
 
-def as_flat(values: typing.Any) -> tuple[FloatArray[OneDimension], tuple[int, ...]]:
+def as_flat(values: typing.Any) -> tuple[NumberArray[OneDimension], tuple[int, ...]]:
     """Returns the values as a flat float64 array, and the shape to give the result."""
     array = np.asarray(values, dtype=np.float64)
-    return np.ascontiguousarray(array.reshape(-1)), array.shape
+    return np.ascontiguousarray(array.reshape(-1)), array.shape  # type: ignore[return-value]
 
 
 def query_scaled_oil_water_system(
@@ -143,7 +144,7 @@ def query_scaled_oil_water_system(
     *,
     endpoints: CellEndpoints,
     scratch: ScalingScratch,
-    derivative: bool = False,
+    derivative: Boolean = False,
 ) -> tuple[typing.Any, typing.Any]:
     """
     Queries an oil-water table for cells with their own end-points: each phase at its own
@@ -237,7 +238,7 @@ def query_scaled_gas_oil_system(
     *,
     endpoints: CellEndpoints,
     scratch: ScalingScratch,
-    derivative: bool = False,
+    derivative: Boolean = False,
 ) -> tuple[typing.Any, typing.Any]:
     """
     Queries a gas-oil table for cells with their own end-points, as `query_scaled_oil_water_system`

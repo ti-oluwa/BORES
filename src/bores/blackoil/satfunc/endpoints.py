@@ -119,13 +119,13 @@ class CellEndpoints(typing.NamedTuple):
         :returns: End-points with `count` times as many values.
         """
         return CellEndpoints(
-            *(
+            *(  # type: ignore[arg-type]
                 np.repeat(value, count)
                 if isinstance(value, np.ndarray) and value.size != 1
                 else value
                 for value in self
             )
-        )  # type: ignore[arg-type]
+        )
 
     def select(self, cells: IntArray[OneDimension]) -> "CellEndpoints":
         """
@@ -136,11 +136,11 @@ class CellEndpoints(typing.NamedTuple):
             value is passed through, not copied.
         """
         return CellEndpoints(
-            *(
+            *(  # type: ignore[arg-type]
                 value[cells] if isinstance(value, np.ndarray) and value.size != 1 else value
                 for value in self
             )
-        )  # type: ignore[arg-type]
+        )
 
 
 class TableCurve(typing.NamedTuple):
@@ -706,7 +706,8 @@ def build_endpoint_scaling(
         rock.endpoint_scaling is None
         and all(
             is_table_own(
-                endpoints=scaling.select(np.flatnonzero(saturation_region == region)), table=table
+                endpoints=scaling.select(np.flatnonzero(saturation_region == region)),  # type: ignore[arg-type]
+                table=table,
             )
             for region, table in tables.items()
         )
@@ -716,7 +717,8 @@ def build_endpoint_scaling(
             or all(
                 is_table_own(
                     endpoints=pick(
-                        endpoints=imbibition, cells=np.flatnonzero(imbibition_region == region)
+                        endpoints=imbibition,
+                        cells=np.flatnonzero(imbibition_region == region),  # type: ignore[arg-type]
                     ),
                     table=satfunc.region(region).relative_permeability,
                 )

@@ -180,7 +180,7 @@ def make_cell_endpoints(
         drainage_critical_saturation=drainage_critical,  # type: ignore[arg-type]
         imbibition_critical_saturation=imbibition_critical,  # type: ignore[arg-type]
         maximum_saturation=maximum,  # type: ignore[arg-type]
-        land_trapping_coefficient=coefficient,
+        land_trapping_coefficient=coefficient,  # type: ignore[arg-type]
         imbibition_non_wetting_relperm_at_critical_saturation=as_array(
             at_critical.non_wetting_relperm
         ),  # type: ignore[arg-type]
@@ -242,6 +242,7 @@ def stretch_saturation_axis(
         if non_wetting_is_complement:
             current = 1.0 - current
             reversal = 1.0 - reversal
+
         excess = reversal - drainage_critical
         if excess > SATURATION_EPSILON:
             trapped_excess = compute_land_residual_saturation_scalar(
@@ -255,6 +256,7 @@ def stretch_saturation_axis(
             trapped = drainage_critical + trapped_excess
         else:
             trapped = reversal
+
         span = reversal - trapped
         out_trapped_saturation[i] = trapped
         if (
@@ -342,6 +344,7 @@ def scan_killough_curves(
             out_wetting_relperm_slope[i] = drainage_wetting_relperm_slope[i]
         if is_scanning[i] < 0.5:
             continue
+
         stretch = axis_scale[i]
         imbibition_critical = value_at(value=endpoints.imbibition_critical_saturation, index=i)
         non_wetting_at_critical = value_at(
@@ -384,6 +387,7 @@ def scan_killough_curves(
                 )
             else:
                 trapped_fraction = 1.0
+
             trapped_relperm = (
                 trapped_drainage_wetting_relperm[i]
                 + (
@@ -552,6 +556,7 @@ class KilloughRelPermTable(HysteresisRelPermTable):
         imbibition = self.gas_oil_imbibition_table
         if imbibition is None:
             return None
+
         drainage = self.gas_oil_drainage_table
         connate_water = self.get_connate_water_saturation()
         drainage_critical = drainage.get_residual_gas_saturation()
@@ -977,6 +982,7 @@ class KilloughRelPermTable(HysteresisRelPermTable):
                 gas_oil_endpoints = self.get_scaled_gas_oil_endpoints(frame)
             if scan_oil:
                 oil_water_endpoints = self.get_scaled_oil_water_endpoints(frame)
+
         inputs = inputs._replace(use_water_hysteresis=False, use_gas_hysteresis=False)
         drainage_scaling = (
             {} if frame is None else {"endpoints": frame.drainage, "scratch": frame.scratch}

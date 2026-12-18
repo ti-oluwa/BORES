@@ -240,6 +240,7 @@ def scan_relative_permeabilities_block(
                     scanning_exponent=scanning_exponent,
                     numerical_epsilon=numerical_epsilon,
                 )
+
         gas_weight = 0.0
         gas_weight_derivative = 0.0
         if use_gas_hysteresis:
@@ -258,6 +259,7 @@ def scan_relative_permeabilities_block(
                     )
                 else:
                     gas_range_end = element_at(array=history.max_gas_saturation, index=i)
+
                 gas_weight, gas_weight_derivative = compute_killough_scanning_weight(
                     saturation=sg,
                     reversal_saturation=gas_reversal,

@@ -6,7 +6,7 @@ import numpy as np
 
 from bores.blackoil.satfunc import scaling
 from bores.blackoil.satfunc.endpoints import CellEndpoints, ScalingScratch
-from bores.types import FloatArray, FluidPhase, Number, OneDimension
+from bores.types import Boolean, FluidPhase, Integer, Number
 
 if typing.TYPE_CHECKING:
     from bores.blackoil.satfunc.capillary_pressure.tables import TwoPhaseCapillaryPressureTable
@@ -17,15 +17,15 @@ __all__ = ["query_scaled_gas_oil_capillary_pressure", "query_scaled_oil_water_ca
 def scale_curve(
     *,
     table: "TwoPhaseCapillaryPressureTable",
-    curve_id: int,
+    curve_id: Integer,
     saturation: typing.Any,
     low: Number,
     high: Number,
-    axis_is_own: bool,
+    axis_is_own: Boolean,
     complement: Number,
     endpoints: CellEndpoints,
     scratch: ScalingScratch,
-    derivative: bool,
+    derivative: Boolean,
 ) -> typing.Any:
     """
     Returns the capillary pressure of the cells, or its slope with respect to `saturation`.
@@ -42,12 +42,12 @@ def scale_curve(
     :param derivative: Return the slope instead of the value.
     """
     array = np.asarray(saturation, dtype=np.float64)
-    flat: FloatArray[OneDimension] = np.ascontiguousarray(array.reshape(-1))
+    flat = np.ascontiguousarray(array.reshape(-1))
     size = flat.shape[0]
     axis, slope = scratch.axis_saturation[:size], scratch.axis_slope[:size]
     scaling.map_to_table_axis(
         curve=curve_id,
-        saturation=flat,
+        saturation=flat,  # type: ignore[arg-type]
         endpoints=endpoints,
         table_low=low,
         table_middle=np.nan,
@@ -55,8 +55,8 @@ def scale_curve(
         complement=complement,
         axis_is_own=axis_is_own,
         epsilon=scaling.RANGE_EPSILON,
-        out_axis=axis,
-        out_slope=slope,
+        out_axis=axis,  # type: ignore[arg-type]
+        out_slope=slope,  # type: ignore[arg-type]
     )
     # Only the saturation of the phase the table is indexed by is read, so give it for both.
     values = np.array(
@@ -75,9 +75,9 @@ def scale_curve(
     )
     scaling.scale_capillary_pressure(
         curve=curve_id,
-        capillary_pressure=values,
-        derivative=slopes,
-        axis_slope=slope,
+        capillary_pressure=values,  # type: ignore[arg-type]
+        derivative=slopes,  # type: ignore[arg-type]
+        axis_slope=slope,  # type: ignore[arg-type]
         with_derivative=derivative,
         endpoints=endpoints,
         table_maximum=float(np.max(np.abs(table.capillary_pressure))),
@@ -91,7 +91,7 @@ def query_scaled_oil_water_capillary_pressure(
     *,
     endpoints: CellEndpoints,
     scratch: ScalingScratch,
-    derivative: bool = False,
+    derivative: Boolean = False,
 ) -> typing.Any:
     """
     Queries an oil-water table for cells with their own end-points: the water saturation is mapped
@@ -127,7 +127,7 @@ def query_scaled_gas_oil_capillary_pressure(
     *,
     endpoints: CellEndpoints,
     scratch: ScalingScratch,
-    derivative: bool = False,
+    derivative: Boolean = False,
 ) -> typing.Any:
     """
     Queries a gas-oil table for cells with their own end-points: the gas saturation is mapped from
@@ -145,9 +145,9 @@ def query_scaled_gas_oil_capillary_pressure(
     swc = connate_water_saturation
     axis_is_own = table.get_reference_axis_phase() == FluidPhase.GAS
     if axis_is_own:
-        low, high = float(reference[0]), float(reference[-1])
+        low, high = reference[0], reference[-1]
     else:
-        low, high = max(0.0, float(1.0 - swc - reference[-1])), float(1.0 - swc - reference[0])
+        low, high = max(0.0, 1.0 - swc - reference[-1]), 1.0 - swc - reference[0]
     return scale_curve(
         table=table,
         curve_id=scaling.GAS_OIL_PC,
