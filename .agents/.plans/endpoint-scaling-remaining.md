@@ -573,6 +573,8 @@ record 1.
 
 ## B5. One-sided contact mixing in initialization
 
+**Status: did not reproduce.** `TestOneSidedContact` (12 cases: GOC only and WOC only, center-point and 5/10 subdivisions, with and without Pc) passes against the current code, so no fix was made. The tests stay as the guard.
+
 Original finding text is not on disk. Defined from Eclipse: a region with only one contact
 inside or near the grid (GOC only, or WOC only), and cells that straddle that one contact, must
 (a) take the transition zone of that contact even when it lies just outside the grid,

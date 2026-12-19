@@ -1331,6 +1331,144 @@ class TestEquilibrium:
             )
             assert np.all(result.vaporized_oil_gas_ratio[:3] <= np.asarray(saturated) * (1 + 1e-9))
 
+    @pytest.mark.integration
+    class TestOneSidedContact:
+        """A region with only a gas-oil or only a water-oil contact."""
+
+        SWC = 0.1
+
+        def equilibrate(
+            self,
+            spe1: tuple[DeckFile, SimulationCase],
+            *,
+            woc_depth: Number | None,
+            goc_depth: Number | None,
+            depths: list[Number],
+            with_capillary_pressure: bool = True,
+            subdivisions: int = 0,
+        ) -> EquilibriumArrays:
+            from bores.reservoir.equilibrium import EquilibriumRegion
+
+            _, case = spe1
+            tables = case.model.fluid.pvt.region(1).tables
+            n = len(depths)
+            zeros = np.zeros(n)
+            region = EquilibriumRegion(
+                datum_depth=8400.0,
+                datum_pressure=4800.0,
+                woc_depth=woc_depth,
+                goc_depth=goc_depth,
+                accuracy_flag=subdivisions,
+                unit_system=UnitSystem.FIELD,
+            )
+            arguments = dict(
+                region=region,
+                connate_water_saturation=np.full(n, self.SWC),
+                oil_table=tables.oil,
+                gas_table=tables.gas,
+                water_table=tables.water,
+                rsvd_table=None,
+                rvvd_table=None,
+                temperature=np.full(n, 200.0),
+                unit_system=UnitSystem.FIELD,
+                capillary_pressure=LinearCapillaryPressure() if with_capillary_pressure else None,
+                residual_oil_saturation_water=zeros,
+                residual_oil_saturation_gas=zeros,
+                residual_gas_saturation=zeros,
+                dtype=np.float64,
+            )
+            if subdivisions:
+                top = np.asarray(depths, dtype=float) - 5.0
+                return initialization.initialize_horizontal_subdivision_equilibrium(
+                    cell_top=top,
+                    cell_bottom=top + 10.0,
+                    n_subdivisions=subdivisions,
+                    **arguments,
+                )
+            return initialization.initialize_center_point_equilibrium(
+                depths=np.asarray(depths, dtype=float), **arguments
+            )
+
+        @pytest.mark.parametrize("subdivisions", [0, 5])
+        def test_a_water_contact_just_below_the_grid_still_gives_its_transition_zone(
+            self, spe1: tuple[DeckFile, SimulationCase], subdivisions: int
+        ) -> None:
+            depths = [8380.0, 8390.0, 8400.0, 8410.0]
+            result = self.equilibrate(
+                spe1, woc_depth=8415.0, goc_depth=None, depths=depths, subdivisions=subdivisions
+            )
+            water = np.asarray(result.water_saturation)
+            assert np.all(np.diff(water) >= -1e-9)
+            assert water[-1] > self.SWC
+            assert water[-1] < 1.0
+
+        @pytest.mark.parametrize("subdivisions", [0, 5])
+        @pytest.mark.parametrize("with_capillary_pressure", [True, False])
+        def test_a_gas_contact_alone_leaves_the_oil_zone_at_connate_water(
+            self,
+            spe1: tuple[DeckFile, SimulationCase],
+            subdivisions: int,
+            with_capillary_pressure: bool,
+        ) -> None:
+            depths = [8200.0, 8300.0, 8360.0, 8400.0]
+            result = self.equilibrate(
+                spe1,
+                woc_depth=None,
+                goc_depth=8350.0,
+                depths=depths,
+                with_capillary_pressure=with_capillary_pressure,
+                subdivisions=subdivisions,
+            )
+            np.testing.assert_allclose(result.water_saturation[2:], self.SWC, atol=1e-6)
+            np.testing.assert_allclose(result.gas_saturation[2:], 0.0, atol=1e-6)
+            assert np.all(np.isfinite(result.water_saturation))
+
+        def test_deep_gas_cap_cells_hold_only_gas_and_connate_water(
+            self, spe1: tuple[DeckFile, SimulationCase]
+        ) -> None:
+            result = self.equilibrate(
+                spe1, woc_depth=None, goc_depth=8350.0, depths=[7000.0, 8400.0]
+            )
+            assert float(result.gas_saturation[0]) == pytest.approx(1.0 - self.SWC, abs=1e-6)
+            assert float(result.water_saturation[0]) == pytest.approx(self.SWC, abs=1e-6)
+
+        @pytest.mark.parametrize("goc_depth,woc_depth", [(8350.0, None), (None, 8415.0)])
+        @pytest.mark.parametrize("subdivisions", [0, 5])
+        def test_no_cell_has_more_than_all_of_its_pore_space_filled(
+            self,
+            spe1: tuple[DeckFile, SimulationCase],
+            goc_depth: Number | None,
+            woc_depth: Number | None,
+            subdivisions: int,
+        ) -> None:
+            result = self.equilibrate(
+                spe1,
+                woc_depth=woc_depth,
+                goc_depth=goc_depth,
+                depths=[8300.0, 8340.0, 8360.0, 8400.0, 8410.0],
+                subdivisions=subdivisions,
+            )
+            total = np.asarray(result.water_saturation) + np.asarray(result.gas_saturation)
+            assert np.all(total <= 1.0 + 1e-9)
+
+        def test_a_cell_straddling_the_gas_contact_averages_its_samples_by_phase(
+            self, spe1: tuple[DeckFile, SimulationCase]
+        ) -> None:
+            result = self.equilibrate(
+                spe1,
+                woc_depth=None,
+                goc_depth=8350.0,
+                depths=[8350.0, 8400.0],
+                with_capillary_pressure=False,
+                subdivisions=10,
+            )
+            # Half the straddling cell's samples are gas cap, so it holds about half a cap of gas
+            assert 0.3 < float(result.gas_saturation[0]) < 0.6
+            assert float(result.solution_gor[0]) == pytest.approx(
+                float(result.solution_gor[1]), rel=1e-6
+            )
+            assert float(result.pressure[0]) < float(result.pressure[1])
+
     class TestOilSaturatedAtTheContactWithoutRsvd:
         """Without `RSVD` the oil is saturated at the gas-oil contact, and keeps that `Rs` below it."""
 
