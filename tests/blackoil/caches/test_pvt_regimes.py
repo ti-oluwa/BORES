@@ -86,6 +86,8 @@ class TestImposedOilRegime:
             assert np.isfinite(getattr(cache, field)[0]), field
         # The branch lies above the bubble point, which is above the pressure
         assert cache.bubble_point_pressure[0] > PRESSURE
+        # The branch is extrapolated past the curve, so it still has a slope there
+        assert cache.dbo_dp[0] != 0.0
 
     def test_without_the_regime_the_same_cell_is_read_off_the_curve(
         self, pvt: SingleRegionPVT
@@ -156,7 +158,7 @@ class TestDerivativesAgainstFiniteDifferences:
         pressure: float,
         solution_gor: float,
     ) -> float:
-        step = 1e-3 * (pressure if along == "pressure" else solution_gor)
+        step = 1e-5 * (pressure if along == "pressure" else solution_gor)
 
         def value(shift: float) -> float:
             cache = cache_for(
@@ -181,15 +183,6 @@ class TestDerivativesAgainstFiniteDifferences:
     def test_undersaturated_pressure_derivatives_are_partials_at_constant_rs(
         self, pvt: SingleRegionPVT, value_field: str, derivative_field: str, rs_fraction: float
     ) -> None:
-        if (
-            value_field == "oil_viscosity"
-            and rs_fraction > 1.0
-            and not pvt[1].tables.oil.has("undersaturated_viscosity")
-        ):
-            pytest.skip(
-                "Vazquez-Beggs viscosity is flat in pressure below the bubble point while its "
-                "derivative is not; the state is transient and the mismatch is accepted."
-            )
         solution_gor = rs_fraction * RS_SAT
         cache = cache_for(
             pvt, pressure=PRESSURE, solution_gor=solution_gor, oil_is_saturated=False
@@ -202,7 +195,9 @@ class TestDerivativesAgainstFiniteDifferences:
             pressure=PRESSURE,
             solution_gor=solution_gor,
         )
-        assert getattr(cache, derivative_field)[0] == pytest.approx(expected, rel=2e-3, abs=1e-12)
+        assert getattr(cache, derivative_field)[0] == pytest.approx(
+            expected, rel=1e-5, abs=1e-9 * abs(expected)
+        )
 
     @pytest.mark.parametrize(
         ("value_field", "derivative_field"),
@@ -228,7 +223,9 @@ class TestDerivativesAgainstFiniteDifferences:
             pressure=PRESSURE,
             solution_gor=solution_gor,
         )
-        assert getattr(cache, derivative_field)[0] == pytest.approx(expected, rel=2e-3, abs=1e-12)
+        assert getattr(cache, derivative_field)[0] == pytest.approx(
+            expected, rel=1e-5, abs=1e-9 * abs(expected)
+        )
 
     @pytest.mark.parametrize(
         ("value_field", "derivative_field"),
@@ -251,7 +248,9 @@ class TestDerivativesAgainstFiniteDifferences:
             pressure=PRESSURE,
             solution_gor=RS_SAT,
         )
-        assert getattr(cache, derivative_field)[0] == pytest.approx(expected, rel=2e-3, abs=1e-12)
+        assert getattr(cache, derivative_field)[0] == pytest.approx(
+            expected, rel=1e-5, abs=1e-9 * abs(expected)
+        )
 
 
 def gas_cache(
@@ -352,4 +351,24 @@ class TestRegimesWithFrozenSaturationPressures:
                 freeze_saturation_pressure=True,
                 frozen_bubble_point_pressure=np.array([PRESSURE]),
                 oil_is_saturated=np.array([True]),
+            )
+
+
+class TestImposedGasRegimeWithoutRv:
+    """Undersaturated gas needs its `Rv`; without it the regime cannot be honoured."""
+
+    def test_an_undersaturated_gas_cell_without_rv_is_an_error(self) -> None:
+        pvt = SingleRegionPVT(
+            oil=build_oil_table(dtype=np.dtype(np.float64)),
+            gas=build_gas_table(dtype=np.dtype(np.float64)),
+        )
+        with pytest.raises(ValueError, match="vaporized_oil_ratio"):
+            compute_pvt_cache(
+                np.array([PRESSURE]),
+                np.array([TEMPERATURE]),
+                np.array([0.5 * RS_SAT]),
+                np.ones(1, dtype=int),
+                pvt,  # type: ignore[arg-type]
+                dtype=np.float64,
+                gas_is_saturated=np.array([False]),
             )

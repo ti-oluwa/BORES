@@ -655,7 +655,9 @@ def compute_pvt_cache(
                 water_fvf_drsw = water.db_drsw(p_water, t)
                 if water_fvf_drsw is not None:
                     cache.dbw_drsw[mask] = water_fvf_drsw
-                water_density_drsw = water.dρ_drsw(p_water, t, s, dissolved_gas)  # type: ignore[arg-type]
+                water_density_drsw = water.dρ_drsw(  # type: ignore[arg-type]
+                    p_water, t, salinity=s, dissolved_gas_ratio=dissolved_gas
+                )
                 if water_density_drsw is not None:
                     cache.dρw_drsw[mask] = water_density_drsw
                 if water_regime is not None:
@@ -700,6 +702,13 @@ def compute_pvt_cache(
                 )
 
             gas_regime = gas_is_saturated[mask] if gas_is_saturated is not None else None
+            if (
+                gas_regime is not None
+                and rv_state is None
+                and not np.all(gas_regime)
+                and gas.has("undersaturated_formation_volume_factor")
+            ):
+                raise ValueError("`vaporized_oil_ratio` is required for undersaturated gas.")
             cache.gas_formation_volume_factor[mask] = gas.formation_volume_factor(  # type: ignore[arg-type]
                 p_gas, t, vaporized_oil_ratio=rv_state, saturated=gas_regime
             )

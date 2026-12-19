@@ -103,7 +103,8 @@ def build_oil_table(
         for k, rs in enumerate(RS_AXIS):
             for j, t in enumerate(TEMPERATURES):
                 pb = bubble_point(rs, t)
-                excess = np.maximum(PRESSURES - pb, 0.0)
+                # Signed, so the branch extrapolates below the bubble point as a PVTO branch does
+                excess = PRESSURES - pb
                 fvf[:, j, k] = _oil_fvf_at_saturation(pb, t) * np.exp(-1.5e-5 * excess)
                 viscosity[:, j, k] = _oil_viscosity_at_saturation(pb, t) * (1.0 + 4e-5 * excess)
         data["undersaturated_formation_volume_factor_table"] = fvf

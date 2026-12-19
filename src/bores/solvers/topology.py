@@ -35,6 +35,7 @@ from bores.types import (
     BooleanCellArray,
     FloatArray,
     IntArray,
+    Integer,
     Number,
     OneDimension,
     TwoDimensions,
@@ -57,7 +58,7 @@ logger = logging.getLogger(__name__)
 INDEX_DTYPE = np.int32
 """Dtype of every index array. Switching to 64 bits is only needed past 2**31 blocks."""
 
-_MAX_INDEX = np.iinfo(INDEX_DTYPE).max
+MAX_INDEX = np.iinfo(INDEX_DTYPE).max
 
 INACTIVE_ROW = -1
 """Value of `ActiveCells.cell_to_row` for a cell that has no row."""
@@ -83,7 +84,7 @@ class ActiveCells(typing.NamedTuple):
     """Shape `(n_cells,)` int32 - the row of each cell, `INACTIVE_ROW` for a cell without one."""
 
     @property
-    def n_rows(self) -> int:
+    def n_rows(self) -> Integer:
         """Number of rows, i.e. cells that are solved for."""
         return len(self.row_to_cell)
 
@@ -120,8 +121,7 @@ class Connections(typing.NamedTuple):
     back to the grid.
     """
 
-    @property
-    def count(self) -> int:
+    def get_count(self) -> Integer:
         """Number of connections."""
         return len(self.transmissibility)
 
@@ -140,7 +140,7 @@ class BlockPattern(typing.NamedTuple):
     """Shape `(n_rows,)` int32 - the block of each row's diagonal."""
 
     @property
-    def n_blocks(self) -> int:
+    def n_blocks(self) -> Integer:
         """Number of blocks."""
         return len(self.indices)
 
@@ -283,14 +283,16 @@ def _empty_connections() -> Connections:
     )
 
 
-def _ordered_pair_keys(*, rows: IntArray[TwoDimensions], n_rows: int) -> IntArray[OneDimension]:
+def _ordered_pair_keys(
+    *, rows: IntArray[TwoDimensions], n_rows: Integer
+) -> IntArray[OneDimension]:
     """One int64 key `row * n_rows + column` per ordered pair, both directions of every connection."""
     owner = rows[:, 0].astype(np.int64)
     neighbour = rows[:, 1].astype(np.int64)
     return np.concatenate([owner * n_rows + neighbour, neighbour * n_rows + owner])
 
 
-def build_block_pattern(*, n_rows: int, connections: Connections) -> BlockPattern:
+def build_block_pattern(*, n_rows: Integer, connections: Connections) -> BlockPattern:
     """
     Builds the block CSR pattern: a diagonal block per row and a block per ordered pair of
     connected rows. Several connections between the same two rows share one block.
@@ -304,7 +306,7 @@ def build_block_pattern(*, n_rows: int, connections: Connections) -> BlockPatter
     keys = np.unique(
         np.concatenate([diagonal, _ordered_pair_keys(rows=connections.rows, n_rows=n_rows)])
     )
-    if len(keys) > _MAX_INDEX:
+    if len(keys) > MAX_INDEX:
         raise ValueError(f"The Jacobian has {len(keys)} blocks, more than 32-bit indices hold.")
 
     pattern_rows = keys // n_rows
@@ -318,7 +320,7 @@ def build_block_pattern(*, n_rows: int, connections: Connections) -> BlockPatter
 
 
 def build_row_connections(
-    *, n_rows: int, connections: Connections, pattern: BlockPattern
+    *, n_rows: Integer, connections: Connections, pattern: BlockPattern
 ) -> RowConnections:
     """
     Lists, per row, the connections it touches with their sign and Jacobian block.

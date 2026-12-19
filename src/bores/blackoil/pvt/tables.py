@@ -1428,7 +1428,7 @@ class PVTTable(StoreSerializable):
             saturation=np.atleast_1d(saturation_pressure),
         )
         result = np.zeros_like(pressure_array, dtype=dtype)
-        saturated = select_saturated_states(
+        saturated = select_saturated_states(  # type: ignore[assignment]
             pressure=pressure_array,
             saturation_pressure=saturation_array,
             saturated=saturated,
@@ -1494,7 +1494,7 @@ class PVTTable(StoreSerializable):
             dew_point=np.atleast_1d(dew_point_pressure),
         )
         result = np.zeros_like(pressure_array, dtype=dtype)
-        saturated = select_saturated_states(
+        saturated = select_saturated_states(  # type: ignore[assignment]
             pressure=pressure_array,
             saturation_pressure=dew_point_array,
             saturated=saturated,
@@ -2343,8 +2343,14 @@ class PVTTable(StoreSerializable):
             ratio = np.maximum(p_undersaturated / pb_undersaturated, 1.0)
             unclipped_viscosity = viscosity_at_bubble_point * ratio**x_clipped
             dμ_dp = unclipped_viscosity * (x_clipped / p_undersaturated + np.log(ratio) * dx_dp)
+            # Below the bubble point `viscosity` holds the value flat (the ratio is clipped at 1),
+            # so the slope is zero there too. That only happens when the regime is imposed on a
+            # cell whose `Rs` has grown past the curve.
             result[undersaturated] = np.where(
-                unclipped_viscosity < viscosity_at_bubble_point * 100.0, dμ_dp, 0.0
+                (unclipped_viscosity < viscosity_at_bubble_point * 100.0)
+                & (p_undersaturated > pb_undersaturated),
+                dμ_dp,
+                0.0,
             )
 
         return typing.cast(
