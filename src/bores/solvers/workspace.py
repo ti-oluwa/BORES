@@ -17,9 +17,16 @@ import warnings
 import numba
 import numpy as np
 
+from bores.blackoil.caches.pvt import PVTCache
+from bores.blackoil.caches.satfunc import SatFuncCache
+from bores.blackoil.fluids.model import BlackOil
 from bores.blackoil.pvt.data import get_stb_to_volume_factor
+from bores.blackoil.satfunc.scaling.endpoints import GroupedEndpoints
 from bores.constants import c
 from bores.errors import ValidationError
+from bores.reservoir.model import Reservoir
+from bores.reservoir.regions import RegionGroups, group_cells_by_region
+from bores.reservoir.workspace import HysteresisWorkspace, ReservoirWorkspace
 from bores.simulation.case import SimulationCase
 from bores.simulation.workspace import SimulationWorkspace
 from bores.solvers.formulation import (
@@ -44,10 +51,14 @@ from bores.solvers.variables import pack_variables
 from bores.types import (
     Boolean,
     BooleanArray,
+    CellArray,
     FloatArray,
+    FluidPhase,
     IntArray,
+    IntCellArray,
     Integer,
     Number,
+    NumberArray,
     OneDimension,
     ThreeDimensions,
     TwoDimensions,
@@ -57,6 +68,7 @@ from bores.utils import get_darcy_flow_constant, get_hydrostatic_gradient_factor
 __all__ = [
     "CellProperties",
     "LinearSystem",
+    "PropertyInputs",
     "RegimeBuffers",
     "SolverWorkspace",
     "StaticTerms",
@@ -68,6 +80,8 @@ __all__ = [
 
 SATURATION_EPSILON = 1e-6
 """Relative distance from the saturated value below which a cell counts as undersaturated."""
+
+CacheT = typing.TypeVar("CacheT", bound=tuple)
 
 FLOAT = np.float64
 TAG_DTYPE = np.int8
@@ -140,7 +154,18 @@ class VariableState(typing.NamedTuple):
 
 
 class CellProperties(typing.NamedTuple):
-    """Per-row properties and their derivatives with respect to the unknowns. Filled by the residual."""
+    """
+    Per-row properties and their derivatives with respect to the unknowns `x`, filled by
+    `solvers.properties.build_cell_properties`. Phase arrays are in oil, water, gas order and
+    hold zeros for a phase the system does not have. Every `*_derivatives` array has the shape of
+    its value array plus a trailing axis of `n_variables`.
+    """
+
+    saturations: FloatArray[TwoDimensions]
+    """Shape `(n_rows, 3)`. Phase saturations in oil, water, gas order."""
+
+    saturation_derivatives: FloatArray[ThreeDimensions]
+    """Shape `(n_rows, 3, n_variables)`."""
 
     phase_pressures: FloatArray[TwoDimensions]
     """Shape `(n_rows, 3)`. Pressure of the oil, water and gas phases."""
@@ -148,23 +173,88 @@ class CellProperties(typing.NamedTuple):
     phase_pressure_derivatives: FloatArray[ThreeDimensions]
     """Shape `(n_rows, 3, n_variables)`."""
 
+    relative_permeabilities: FloatArray[TwoDimensions]
+    """Shape `(n_rows, 3)`. Phase relative permeabilities."""
+
+    relative_permeability_derivatives: FloatArray[ThreeDimensions]
+    """Shape `(n_rows, 3, n_variables)`."""
+
+    volume_factors: FloatArray[TwoDimensions]
+    """Shape `(n_rows, 3)`. Phase formation volume factors at the phase's own pressure."""
+
+    volume_factor_derivatives: FloatArray[ThreeDimensions]
+    """Shape `(n_rows, 3, n_variables)`."""
+
+    viscosities: FloatArray[TwoDimensions]
+    """Shape `(n_rows, 3)`. Phase viscosities."""
+
+    viscosity_derivatives: FloatArray[ThreeDimensions]
+    """Shape `(n_rows, 3, n_variables)`."""
+
     densities: FloatArray[TwoDimensions]
-    """Shape `(n_rows, 3)`. Phase densities."""
+    """Shape `(n_rows, 3)`. Phase densities, `sum_c partial_densities` over the phase's components."""
 
     density_derivatives: FloatArray[ThreeDimensions]
     """Shape `(n_rows, 3, n_variables)`."""
 
+    ratios: FloatArray[TwoDimensions]
+    """Shape `(n_rows, 3)`. The dissolved or vaporized ratio carried by each phase: `Rs` in oil, `Rsw` in water, `Rv` in gas."""
+
+    ratio_derivatives: FloatArray[ThreeDimensions]
+    """Shape `(n_rows, 3, n_variables)`."""
+
+    partial_densities: FloatArray[TwoDimensions]
+    """Shape `(n_rows, n_pairs)`. Mass of each (component, phase) pair per volume of the phase, `xi_ca`, in `PhaseSystem.pairs` order."""
+
+    partial_density_derivatives: FloatArray[ThreeDimensions]
+    """Shape `(n_rows, n_pairs, n_variables)`."""
+
     mobilities: FloatArray[TwoDimensions]
-    """Shape `(n_rows, n_pairs)`. One mobility `xi * kr / mu` per (component, phase) pair."""
+    """Shape `(n_rows, n_pairs)`. `xi_ca * kr_a / mu_a` of each pair."""
 
     mobility_derivatives: FloatArray[ThreeDimensions]
     """Shape `(n_rows, n_pairs, n_variables)`."""
 
     mass: FloatArray[TwoDimensions]
-    """Shape `(n_rows, n_components)`. The accumulation of each component."""
+    """Shape `(n_rows, n_components)`. The accumulation `M_c = PV * sum_a xi_ca S_a` of each component."""
 
     mass_derivatives: FloatArray[ThreeDimensions]
     """Shape `(n_rows, n_components, n_variables)`."""
+
+
+class PropertyInputs(typing.NamedTuple):
+    """What evaluating the saturation function and PVT caches needs besides the unknowns."""
+
+    reservoir: ReservoirWorkspace
+    """The full-grid state `unpack_variables` writes and the caches read."""
+
+    reservoir_model: Reservoir
+    """Supplies the pore volume multiplier and its derivative."""
+
+    fluid: BlackOil
+    temperature: CellArray
+    salinity: CellArray | None
+    hysteresis: HysteresisWorkspace | None
+    pvt_region: IntCellArray
+    saturation_region: IntCellArray
+    region_groups: RegionGroups
+    pvt_region_groups: RegionGroups
+    endpoints: GroupedEndpoints | None
+    leverett_rock: tuple[dict[str, NumberArray[OneDimension]] | None, ...] | None
+    frozen_bubble_point_pressure: CellArray | None
+    frozen_dew_point_pressure: CellArray | None
+    freeze_saturation_pressure: Boolean
+    capillary_effects_enabled: Boolean
+    reference_phase: FluidPhase
+
+    reference_pore_volumes: CellArray
+    """Full-grid pore volumes at the rock's reference pressure."""
+
+    pore_volumes: CellArray
+    """Full-grid buffer for `PV(p)`, refreshed by `evaluate_properties`."""
+
+    pore_volume_derivatives: CellArray
+    """Full-grid buffer for `dPV/dp`, refreshed by `evaluate_properties`."""
 
 
 class LinearSystem(typing.NamedTuple):
@@ -198,6 +288,13 @@ class SolverWorkspace(typing.NamedTuple):
     state: VariableState
     properties: CellProperties
     system: LinearSystem
+    inputs: PropertyInputs
+
+    satfunc_cache: SatFuncCache
+    """Full-grid saturation functions, refreshed in place by `evaluate_properties`."""
+
+    pvt_cache: PVTCache
+    """Full-grid PVT properties, refreshed in place by `evaluate_properties`."""
 
     regime_buffers: RegimeBuffers
     """Full-grid oil, gas and water `is_saturated` flags, for `compute_pvt_cache`."""
@@ -335,16 +432,16 @@ def build_solver_workspace(
     state = simulation_workspace.reservoir
 
     def gather(array: FloatArray[OneDimension]) -> FloatArray[OneDimension]:
-        return np.ascontiguousarray(np.asarray(array, dtype=FLOAT)[row_to_cell])
+        return np.ascontiguousarray(np.asarray(array, dtype=FLOAT)[row_to_cell])  # type: ignore[return-value]
 
     static = StaticTerms(
-        reference_pore_volumes=reference_pore_volumes,
-        inverse_reference_pore_volumes=1.0 / reference_pore_volumes,
+        reference_pore_volumes=reference_pore_volumes,  # type: ignore[arg-type]
+        inverse_reference_pore_volumes=1.0 / reference_pore_volumes,  # type: ignore[arg-type]
         surface_densities=get_surface_densities(case=case, row_to_cell=row_to_cell),
         reference_densities=get_reference_densities(
             phase_system=phase_system,
             pvt_cache=pvt_cache,
-            reference_pore_volumes=reference_pore_volumes,
+            reference_pore_volumes=reference_pore_volumes,  # type: ignore[arg-type]
             row_to_cell=row_to_cell,
         ),
         darcy_constant=darcy_constant,
@@ -355,14 +452,14 @@ def build_solver_workspace(
     tag = np.zeros(n_rows, dtype=TAG_DTYPE)
     options = runspec.phase_options
     assign_initial_tags(
-        gas_saturation=gather(state.gas_saturation),
-        oil_saturation=gather(state.oil_saturation),
-        solution_gor=gather(state.solution_gor),
-        vaporized_oil_ratio=gather(state.vaporized_oil_gas_ratio),
-        gas_solubility_in_water=gather(state.gas_solubility_in_water),
-        saturated_solution_gor=gather(pvt_cache.saturated_solution_gas_oil_ratio),
-        saturated_vaporized_oil_ratio=gather(pvt_cache.saturated_vaporized_oil_gas_ratio),
-        saturated_gas_solubility_in_water=gather(pvt_cache.water_gas_solubility_ratio),
+        gas_saturation=gather(state.gas_saturation),  # type: ignore[arg-type]
+        oil_saturation=gather(state.oil_saturation),  # type: ignore[arg-type]
+        solution_gor=gather(state.solution_gor),  # type: ignore[arg-type]
+        vaporized_oil_ratio=gather(state.vaporized_oil_gas_ratio),  # type: ignore[arg-type]
+        gas_solubility_in_water=gather(state.gas_solubility_in_water),  # type: ignore[arg-type]
+        saturated_solution_gor=gather(pvt_cache.saturated_solution_gas_oil_ratio),  # type: ignore[arg-type]
+        saturated_vaporized_oil_ratio=gather(pvt_cache.saturated_vaporized_oil_gas_ratio),  # type: ignore[arg-type]
+        saturated_gas_solubility_in_water=gather(pvt_cache.water_gas_solubility_ratio),  # type: ignore[arg-type]
         has_oil_and_gas=phases.oil and phases.gas,
         allow_undersaturated_oil=VariableTag.UNDERSATURATED_OIL in phase_system.allowed_tags,
         allow_undersaturated_gas=VariableTag.UNDERSATURATED_GAS in phase_system.allowed_tags,
@@ -382,17 +479,17 @@ def build_solver_workspace(
 
     x = np.empty((n_rows, n_variables), dtype=FLOAT)
     pack_variables(
-        pressure=np.asarray(state.pressure, dtype=FLOAT),
-        water_saturation=np.asarray(state.water_saturation, dtype=FLOAT),
-        gas_saturation=np.asarray(state.gas_saturation, dtype=FLOAT),
-        solution_gor=np.asarray(state.solution_gor, dtype=FLOAT),
-        vaporized_oil_ratio=np.asarray(state.vaporized_oil_gas_ratio, dtype=FLOAT),
-        gas_solubility_in_water=np.asarray(state.gas_solubility_in_water, dtype=FLOAT),
+        pressure=np.asarray(state.pressure, dtype=FLOAT),  # type: ignore[arg-type]
+        water_saturation=np.asarray(state.water_saturation, dtype=FLOAT),  # type: ignore[arg-type]
+        gas_saturation=np.asarray(state.gas_saturation, dtype=FLOAT),  # type: ignore[arg-type]
+        solution_gor=np.asarray(state.solution_gor, dtype=FLOAT),  # type: ignore[arg-type]
+        vaporized_oil_ratio=np.asarray(state.vaporized_oil_gas_ratio, dtype=FLOAT),  # type: ignore[arg-type]
+        gas_solubility_in_water=np.asarray(state.gas_solubility_in_water, dtype=FLOAT),  # type: ignore[arg-type]
         tag=tag,
         row_to_cell=row_to_cell,
         water_column=phase_system.water_column,
         switch_column=phase_system.switch_column,
-        out_x=x,
+        out_x=x,  # type: ignore[arg-type]
     )
     warn_if_threading_layer_is_workqueue()
 
@@ -410,29 +507,73 @@ def build_solver_workspace(
     )
 
     variable_state = VariableState(
-        x=x,
+        x=x,  # type: ignore[arg-type]
         tag=tag,
         switch_count=np.zeros(n_rows, dtype=TAG_DTYPE),
-        step_start_x=x.copy(),
+        step_start_x=x.copy(),  # type: ignore[arg-type]
         step_start_tag=tag.copy(),
-        step_start_mass=np.empty((n_rows, n_components), dtype=FLOAT),
-        step_start_solution_gor=gather(state.solution_gor),
-        step_start_vaporized_oil_ratio=gather(state.vaporized_oil_gas_ratio),
+        step_start_mass=np.empty((n_rows, n_components), dtype=FLOAT),  # type: ignore[arg-type]
+        step_start_solution_gor=gather(state.solution_gor),  # type: ignore[arg-type]
+        step_start_vaporized_oil_ratio=gather(state.vaporized_oil_gas_ratio),  # type: ignore[arg-type]
     )
     properties = CellProperties(
-        phase_pressures=np.empty((n_rows, 3), dtype=FLOAT),
-        phase_pressure_derivatives=np.empty((n_rows, 3, n_variables), dtype=FLOAT),
-        densities=np.empty((n_rows, 3), dtype=FLOAT),
-        density_derivatives=np.empty((n_rows, 3, n_variables), dtype=FLOAT),
-        mobilities=np.empty((n_rows, n_pairs), dtype=FLOAT),
-        mobility_derivatives=np.empty((n_rows, n_pairs, n_variables), dtype=FLOAT),
-        mass=np.empty((n_rows, n_components), dtype=FLOAT),
-        mass_derivatives=np.empty((n_rows, n_components, n_variables), dtype=FLOAT),
+        saturations=np.zeros((n_rows, 3), dtype=FLOAT),  # type: ignore[arg-type]
+        saturation_derivatives=np.zeros((n_rows, 3, n_variables), dtype=FLOAT),  # type: ignore[arg-type]
+        phase_pressures=np.zeros((n_rows, 3), dtype=FLOAT),  # type: ignore[arg-type]
+        phase_pressure_derivatives=np.zeros((n_rows, 3, n_variables), dtype=FLOAT),  # type: ignore[arg-type]
+        relative_permeabilities=np.zeros((n_rows, 3), dtype=FLOAT),  # type: ignore[arg-type]
+        relative_permeability_derivatives=np.zeros((n_rows, 3, n_variables), dtype=FLOAT),  # type: ignore[arg-type]
+        volume_factors=np.zeros((n_rows, 3), dtype=FLOAT),  # type: ignore[arg-type]
+        volume_factor_derivatives=np.zeros((n_rows, 3, n_variables), dtype=FLOAT),  # type: ignore[arg-type]
+        viscosities=np.zeros((n_rows, 3), dtype=FLOAT),  # type: ignore[arg-type]
+        viscosity_derivatives=np.zeros((n_rows, 3, n_variables), dtype=FLOAT),  # type: ignore[arg-type]
+        densities=np.zeros((n_rows, 3), dtype=FLOAT),  # type: ignore[arg-type]
+        density_derivatives=np.zeros((n_rows, 3, n_variables), dtype=FLOAT),  # type: ignore[arg-type]
+        ratios=np.zeros((n_rows, 3), dtype=FLOAT),  # type: ignore[arg-type]
+        ratio_derivatives=np.zeros((n_rows, 3, n_variables), dtype=FLOAT),  # type: ignore[arg-type]
+        partial_densities=np.zeros((n_rows, n_pairs), dtype=FLOAT),  # type: ignore[arg-type]
+        partial_density_derivatives=np.zeros((n_rows, n_pairs, n_variables), dtype=FLOAT),  # type: ignore[arg-type]
+        mobilities=np.zeros((n_rows, n_pairs), dtype=FLOAT),  # type: ignore[arg-type]
+        mobility_derivatives=np.zeros((n_rows, n_pairs, n_variables), dtype=FLOAT),  # type: ignore[arg-type]
+        mass=np.zeros((n_rows, n_components), dtype=FLOAT),  # type: ignore[arg-type]
+        mass_derivatives=np.zeros((n_rows, n_components, n_variables), dtype=FLOAT),  # type: ignore[arg-type]
     )
     system = LinearSystem(
-        block_values=np.zeros((pattern.indices.shape[0], n_variables, n_variables), dtype=FLOAT),
-        residual=np.empty((n_rows, n_components), dtype=FLOAT),
-        update=np.empty((n_rows, n_variables), dtype=FLOAT),
+        block_values=np.zeros((pattern.indices.shape[0], n_variables, n_variables), dtype=FLOAT),  # type: ignore[arg-type]
+        residual=np.empty((n_rows, n_components), dtype=FLOAT),  # type: ignore[arg-type]
+        update=np.empty((n_rows, n_variables), dtype=FLOAT),  # type: ignore[arg-type]
+    )
+    reservoir_state = simulation_workspace.reservoir
+    for array in (reservoir_state.pressure, reservoir_state.water_saturation):
+        if array.dtype != FLOAT:
+            raise ValidationError(
+                "The implicit solver needs a float64 simulation workspace; build it with "
+                "`dtype=np.float64`."
+            )
+    n_cells = grid.n_cells
+    inputs = PropertyInputs(
+        reservoir=reservoir_state,
+        reservoir_model=reservoir,
+        fluid=case.model.fluid,
+        temperature=np.asarray(case.initial_state.temperature, dtype=FLOAT),  # type: ignore[arg-type]
+        salinity=simulation_workspace.salinity,
+        hysteresis=simulation_workspace.hysteresis,
+        pvt_region=typing.cast("IntCellArray", simulation_workspace.pvt_region),
+        saturation_region=typing.cast("IntCellArray", simulation_workspace.saturation_region),
+        region_groups=typing.cast("RegionGroups", simulation_workspace.region_groups),
+        pvt_region_groups=group_cells_by_region(
+            saturation_region=typing.cast("IntCellArray", simulation_workspace.pvt_region)
+        ),
+        endpoints=simulation_workspace.endpoints,
+        leverett_rock=simulation_workspace.leverett_rock,
+        frozen_bubble_point_pressure=simulation_workspace.frozen_bubble_point_pressure,
+        frozen_dew_point_pressure=simulation_workspace.frozen_dew_point_pressure,
+        freeze_saturation_pressure=physics_options.freeze_saturation_pressure,
+        capillary_effects_enabled=physics_options.capillary_effects_enabled,
+        reference_phase=phase_system.reference_phase,
+        reference_pore_volumes=np.asarray(reservoir.pore_volumes, dtype=FLOAT),  # type: ignore[arg-type]
+        pore_volumes=np.zeros(n_cells, dtype=FLOAT),
+        pore_volume_derivatives=np.zeros(n_cells, dtype=FLOAT),
     )
     return SolverWorkspace(
         phase_system=phase_system,
@@ -442,8 +583,16 @@ def build_solver_workspace(
         state=variable_state,
         properties=properties,
         system=system,
+        inputs=inputs,
+        satfunc_cache=copy_cache(simulation_workspace.physics.satfunc),
+        pvt_cache=copy_cache(simulation_workspace.physics.pvt),
         regime_buffers=regime_buffers,
     )
+
+
+def copy_cache(cache: CacheT) -> CacheT:
+    """Copies a cache NamedTuple, so that the solver refreshes its own and never the simulation's."""
+    return type(cache)(*(array.copy() for array in cache))  # type: ignore[call-overload]
 
 
 def get_surface_densities(

@@ -12,6 +12,7 @@ from bores.blackoil.caches.transmissibility import (
     compute_transmissibility_cache,
 )
 from bores.blackoil.fluids.model import BlackOil
+from bores.blackoil.satfunc.scaling.endpoints import GroupedEndpoints
 from bores.blackoil.satfunc.scaling.factories import (
     build_endpoint_scaling,
     get_leverett_rock_arguments_by_group,
@@ -20,14 +21,23 @@ from bores.precision import get_dtype
 from bores.reservoir.boundary.compile import CompiledBoundaryConditions
 from bores.reservoir.boundary.workspace import AquiferWorkspace, build_aquifer_workspace
 from bores.reservoir.model import Reservoir
-from bores.reservoir.regions import Regions, group_cells_by_region
+from bores.reservoir.regions import RegionGroups, Regions, group_cells_by_region
 from bores.reservoir.state import Hysteresis, ReservoirState
 from bores.reservoir.workspace import (
     HysteresisWorkspace,
     ReservoirWorkspace,
 )
 from bores.simulation.spec import RunSpec
-from bores.types import CellArray, FluidPhase, IntArray, Integer, Number, OneDimension
+from bores.types import (
+    CellArray,
+    FluidPhase,
+    IntArray,
+    IntCellArray,
+    Integer,
+    Number,
+    NumberArray,
+    OneDimension,
+)
 from bores.wells.workspace import WellsWorkspace, build_wells_workspace
 
 __all__ = ["SimulationWorkspace", "build_simulation_workspace"]
@@ -79,6 +89,21 @@ class SimulationWorkspace(typing.NamedTuple):
     taken from the initial state (`NaN` for cells with no dew point). `None` when the
     saturation pressure follows the cell's `Rv`.
     """
+
+    pvt_region: IntCellArray | None = None
+    """`PVTNUM` of every cell (all ones when the case has none)."""
+
+    saturation_region: IntCellArray | None = None
+    """`SATNUM` of every cell (all ones when the case has none)."""
+
+    region_groups: RegionGroups | None = None
+    """Cells grouped by saturation (and imbibition) region, built once for the run."""
+
+    endpoints: GroupedEndpoints | None = None
+    """End-points that scale each group's saturation functions, `None` when nothing is scaled."""
+
+    leverett_rock: tuple[dict[str, NumberArray[OneDimension]] | None, ...] | None = None
+    """Each group's porosity and permeability for the capillary pressures that use them."""
 
 
 def build_simulation_workspace(
@@ -229,4 +254,9 @@ def build_simulation_workspace(
         salinity=salinity,
         frozen_bubble_point_pressure=frozen_bubble_point_pressure,
         frozen_dew_point_pressure=frozen_dew_point_pressure,
+        pvt_region=pvt_region,
+        saturation_region=saturation_region,
+        region_groups=region_groups,
+        endpoints=grouped_endpoints,
+        leverett_rock=leverett_rock,
     )

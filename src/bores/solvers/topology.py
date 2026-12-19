@@ -211,7 +211,7 @@ def build_active_cell_map(*, active_mask: BooleanCellArray) -> ActiveCells:
     row_to_cell = np.flatnonzero(active_mask).astype(INDEX_DTYPE)
     cell_to_row = np.full(len(active_mask), INACTIVE_ROW, dtype=INDEX_DTYPE)
     cell_to_row[row_to_cell] = np.arange(len(row_to_cell), dtype=INDEX_DTYPE)
-    return ActiveCells(row_to_cell=row_to_cell, cell_to_row=cell_to_row)
+    return ActiveCells(row_to_cell=row_to_cell, cell_to_row=cell_to_row)  # type: ignore[arg-type]
 
 
 def build_connections(
@@ -255,17 +255,17 @@ def build_connections(
     face_ids = np.asarray(grid.interior_face_indices)
     if len(face_ids) > 0:
         face_cells = grid.face_cell_indices[face_ids]
-        owners.append(face_cells[:, 0])
-        neighbours.append(face_cells[:, 1])
-        flow_transmissibility.append(darcy_constant * np.asarray(transmissibilities.interior))
+        owners.append(face_cells[:, 0])  # type: ignore[arg-type]
+        neighbours.append(face_cells[:, 1])  # type: ignore[arg-type]
+        flow_transmissibility.append(darcy_constant * np.asarray(transmissibilities.interior))  # type: ignore[arg-type]
         kinds.append(np.full(len(face_ids), ConnectionKind.FACE, dtype=np.int8))
-        sources.append(face_ids)
+        sources.append(face_ids)  # type: ignore[arg-type]
 
     if transmissibilities.nnc is not None and grid.nnc_cell_indices is not None:
         nnc_cells = np.asarray(grid.nnc_cell_indices)
-        owners.append(nnc_cells[:, 0])
-        neighbours.append(nnc_cells[:, 1])
-        flow_transmissibility.append(np.asarray(transmissibilities.nnc))
+        owners.append(nnc_cells[:, 0])  # type: ignore[arg-type]
+        neighbours.append(nnc_cells[:, 1])  # type: ignore[arg-type]
+        flow_transmissibility.append(np.asarray(transmissibilities.nnc))  # type: ignore[arg-type]
         kinds.append(np.full(len(nnc_cells), ConnectionKind.NNC, dtype=np.int8))
         sources.append(np.arange(len(nnc_cells)))
 
@@ -290,12 +290,14 @@ def build_connections(
         )
 
     return Connections(
-        rows=np.stack([owner_rows[keep], neighbour_rows[keep]], axis=1),
-        transmissibility=transmissibility[keep],
-        depth_difference=gravity_constant
-        * (depths[owner_cells[keep]] - depths[neighbour_cells[keep]]).astype(np.float64),
-        kind=np.concatenate(kinds)[keep],
-        source=np.concatenate(sources)[keep].astype(INDEX_DTYPE),
+        rows=np.stack([owner_rows[keep], neighbour_rows[keep]], axis=1),  # type: ignore[arg-type]
+        transmissibility=transmissibility[keep],  # type: ignore[arg-type]
+        depth_difference=(  # type: ignore[arg-type]
+            gravity_constant
+            * (depths[owner_cells[keep]] - depths[neighbour_cells[keep]]).astype(np.float64)
+        ),
+        kind=np.concatenate(kinds)[keep],  # type: ignore[arg-type]
+        source=np.concatenate(sources)[keep].astype(INDEX_DTYPE),  # type: ignore[arg-type]
     )
 
 
@@ -315,7 +317,7 @@ def _ordered_pair_keys(
     """One int64 key `row * n_rows + column` per ordered pair, both directions of every connection."""
     owner = rows[:, 0].astype(np.int64)
     neighbour = rows[:, 1].astype(np.int64)
-    return np.concatenate([owner * n_rows + neighbour, neighbour * n_rows + owner])
+    return np.concatenate([owner * n_rows + neighbour, neighbour * n_rows + owner])  # type: ignore[return-value]
 
 
 def build_block_pattern(*, n_rows: Integer, connections: Connections) -> BlockPattern:
@@ -340,8 +342,8 @@ def build_block_pattern(*, n_rows: Integer, connections: Connections) -> BlockPa
     np.cumsum(np.bincount(pattern_rows, minlength=n_rows), out=indptr[1:])
     return BlockPattern(
         indptr=indptr,
-        indices=(keys % n_rows).astype(INDEX_DTYPE),
-        diagonal_slot=np.searchsorted(keys, diagonal).astype(INDEX_DTYPE),
+        indices=(keys % n_rows).astype(INDEX_DTYPE),  # type: ignore[arg-type]
+        diagonal_slot=np.searchsorted(keys, diagonal).astype(INDEX_DTYPE),  # type: ignore[arg-type]
     )
 
 
@@ -380,7 +382,7 @@ def build_row_connections(
     pair_keys = entry_row.astype(np.int64) * n_rows + entry_other
     return RowConnections(
         indptr=indptr,
-        connection=entry_connection[order].astype(INDEX_DTYPE),
-        sign=entry_sign[order],
-        slot=np.searchsorted(keys, pair_keys[order]).astype(INDEX_DTYPE),
+        connection=entry_connection[order].astype(INDEX_DTYPE),  # type: ignore[arg-type]
+        sign=entry_sign[order],  # type: ignore[arg-type]
+        slot=np.searchsorted(keys, pair_keys[order]).astype(INDEX_DTYPE),  # type: ignore[arg-type]
     )
