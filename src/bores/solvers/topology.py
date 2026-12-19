@@ -301,6 +301,7 @@ def build_connections(
     transmissibility = np.concatenate(flow_transmissibility).astype(np.float64, copy=False)
     if not np.all(np.isfinite(transmissibility)) or np.any(transmissibility < 0):
         raise ValidationError("Connection transmissibilities must be finite and not negative.")
+
     owner_rows = active.cell_to_row[owner_cells]
     neighbour_rows = active.cell_to_row[neighbour_cells]
 
@@ -353,19 +354,21 @@ def build_boundary_faces(
             transmissibility=np.empty(0, dtype=np.float64),
             depth_difference=np.empty(0, dtype=np.float64),
         )
+
     face_cells = grid.face_cell_indices[face_ids]
     cells = np.maximum(face_cells[:, 0], face_cells[:, 1])
     transmissibility = darcy_constant * np.asarray(transmissibilities.boundary, dtype=np.float64)
     if not np.all(np.isfinite(transmissibility)) or np.any(transmissibility < 0):
         raise ValidationError("Boundary transmissibilities must be finite and not negative.")
+
     rows = active.cell_to_row[cells]
     keep = (rows != INACTIVE_ROW) & (transmissibility > 0)
     face_depths = np.asarray(grid.face_centroids)[face_ids, 2].astype(np.float64)
     cell_depths = np.asarray(grid.cell_center_depths)[cells].astype(np.float64)
     return BoundaryFaces(
-        position=np.flatnonzero(keep).astype(INDEX_DTYPE),
-        row=rows[keep].astype(INDEX_DTYPE),
-        transmissibility=transmissibility[keep],
+        position=np.flatnonzero(keep).astype(INDEX_DTYPE),  # type: ignore[arg-type]
+        row=rows[keep].astype(INDEX_DTYPE),  # type: ignore[arg-type]
+        transmissibility=transmissibility[keep],  # type: ignore[arg-type]
         depth_difference=gravity_constant * (cell_depths[keep] - face_depths[keep]),
     )
 

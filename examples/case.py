@@ -14,6 +14,8 @@ wellbore = homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=df.unit_s
 case = SimulationCase.from_deck(df, tubing_performance=wellbore, temperature=200.0)
 case.validate()
 
+print(list(case.run())[-1])
+
 grid = case.model.reservoir.grid
 print(f"Cells: {grid.n_cells}, Faces: {grid.n_faces}, Bounding box: {grid.bounding_box}")
 print(f"Mean initial pressure: {case.initial_state.pressure.mean():.1f}")

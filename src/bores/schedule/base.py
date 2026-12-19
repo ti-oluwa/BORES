@@ -11,7 +11,7 @@ from typing_extensions import Self
 from bores.errors import ActionError, EventError, StopSimulation, ValidationError
 from bores.serde.base import Serializable
 from bores.timestep.targets import PeriodicTarget, SupportsTimeTargets, TimeTargets
-from bores.types import Boolean, Number, UnitSystem
+from bores.types import Boolean, Integer, Number, UnitSystem
 from bores.validation import ValidationReport, validator
 
 __all__ = [
@@ -90,10 +90,10 @@ class ScheduleContext:
     of a run, so an event at the very start (time zero) can still fire.
     """
 
-    time_step: int | None = None
+    time_step: Integer | None = None
     """The current time-step index, if the caller is tracking one."""
 
-    previous_time_step: int | None = None
+    previous_time_step: Integer | None = None
     """The time-step index the schedule was last advanced at."""
 
     step_size: Number | None = None
@@ -321,8 +321,8 @@ class Schedule(typing.Generic[ModelT]):
         time: Number,
         previous_time: Number | None = None,
         unit_system: UnitSystem = UnitSystem.FIELD,
-        time_step: int | None = None,
-        previous_time_step: int | None = None,
+        time_step: Integer | None = None,
+        previous_time_step: Integer | None = None,
         step_size: Number | None = None,
         start_date: datetime.datetime | None = None,
         extra: typing.Mapping[str, object] | None = None,

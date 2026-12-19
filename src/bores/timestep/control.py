@@ -17,7 +17,7 @@ from bores.timestep.targets import (
     TimeTargetSource,
     build_time_targets,
 )
-from bores.types import Boolean, Number, UnitConversionTable, UnitSystem
+from bores.types import Boolean, Integer, Number, UnitConversionTable, UnitSystem
 from bores.units import get_conversion_factors
 from bores.utils import scale
 from bores.validation import ValidationReport, validator
@@ -84,10 +84,10 @@ def Time(
 class StepMetricsDict(TypedDict):
     """Dictionary representation of step metrics."""
 
-    step: int
+    step: Integer
     step_size: Number
     cfl: Number | None
-    newton_iterations: int | None
+    newton_iterations: Integer | None
     success: bool
 
 
@@ -104,7 +104,7 @@ class TimerState(TypedDict):
     ramp_up_factor: Number | None
     backoff_factor: Number
     aggressive_backoff_factor: Number
-    maximum_steps: int | None
+    maximum_steps: Integer | None
     maximum_absolute_oil_mbe: Number | None
     maximum_absolute_water_mbe: Number | None
     maximum_absolute_gas_mbe: Number | None
@@ -114,22 +114,22 @@ class TimerState(TypedDict):
     maximum_relative_gas_mbe: Number | None
     maximum_total_relative_mbe: Number | None
     use_mbe_for_step_size: bool
-    maximum_rejections: int
+    maximum_rejections: Integer
     maximum_growth_per_step: Number
     step_size_smoothing: Number
-    growth_cooldown_steps: int
-    failure_memory_window: int
-    metrics_history_size: int
+    growth_cooldown_steps: Integer
+    failure_memory_window: Integer
+    metrics_history_size: Integer
     target_utilization: Number
     target_stretch: Number
     enforce_constant_step_size: bool
     elapsed_time: Number
-    step: int
+    step: Integer
     step_size: Number
     next_step_size: Number
     last_step_failed: bool
-    rejection_count: int
-    steps_since_last_failure: int
+    rejection_count: Integer
+    steps_since_last_failure: Integer
     recent_metrics: list[StepMetricsDict]
     failed_step_sizes: list[Number]
     last_successful_step_size: Number
@@ -169,13 +169,13 @@ TIMER_SETTING_NAMES: tuple[str, ...] = (
 class StepMetrics:
     """Metrics for a single time step."""
 
-    step: int
+    step: Integer
     """The 1-indexed step count this metric belongs to."""
     step_size: Number
     """The step size attempted, in the owning `Timer`'s `unit_system` native time unit."""
     cfl: Number | None = None
     """Maximum CFL number encountered during the step, if tracked."""
-    newton_iterations: int | None = None
+    newton_iterations: Integer | None = None
     """Number of Newton iterations taken by the transport solver, if tracked."""
     success: bool = True
     """Whether the step was accepted."""
@@ -264,11 +264,11 @@ class Timer:
     """
     aggressive_backoff_factor: Number = 0.25
     """Factor by which to aggressively reduce time step size on failed steps."""
-    maximum_steps: int | None = None
+    maximum_steps: Integer | None = None
     """Maximum number of time steps to run for."""
 
     # Adaptive parameters
-    growth_cooldown_steps: int = 5
+    growth_cooldown_steps: Integer = 5
     """Number of clean steps required after a rejection before growth beyond 10% per step is allowed."""
     maximum_growth_per_step: Number = 1.3
     """Maximum multiplicative growth allowed per step (e.g., 1.3 = 30% max growth)."""
@@ -299,9 +299,9 @@ class Timer:
     says so once. Set to `True` to keep every step exactly constant and let events fire at the first
     step boundary after their time. The final step still ends exactly at `simulation_time`.
     """
-    metrics_history_size: int = 10
+    metrics_history_size: Integer = 10
     """Number of recent steps to track for performance analysis."""
-    failure_memory_window: int = 5
+    failure_memory_window: Integer = 5
     """Number of recent failures to remember for adaptive behavior."""
 
     # MBE-based step control
@@ -338,15 +338,15 @@ class Timer:
     The step size the solver can currently sustain, in `unit_system`'s native time unit. The size
     actually proposed for the next step is this, shortened if needed to land on a time target.
     """
-    step: int = attrs.field(init=False, default=0)
+    step: Integer = attrs.field(init=False, default=0)
     """Number of accepted time steps completed so far."""
     last_step_failed: bool = attrs.field(init=False, default=False)
     """Whether the most recent step attempt was rejected."""
-    maximum_rejections: int = 10
+    maximum_rejections: Integer = 10
     """Maximum number of consecutive time step rejections allowed."""
-    rejection_count: int = attrs.field(init=False, default=0)
+    rejection_count: Integer = attrs.field(init=False, default=0)
     """Count of consecutive time step rejections."""
-    steps_since_last_failure: int = attrs.field(init=False, default=0)
+    steps_since_last_failure: Integer = attrs.field(init=False, default=0)
     """Number of successful steps since the last failure."""
     use_constant_step_size: bool = attrs.field(init=False, default=False)
     """Whether to use a constant time step size (init == max == min)."""
@@ -383,10 +383,10 @@ class Timer:
             self.initial_step_size == self.maximum_step_size
             and self.initial_step_size == self.minimum_step_size
         )
-        self.recent_metrics = deque(maxlen=self.metrics_history_size)
-        self.failed_step_sizes = deque(maxlen=self.failure_memory_window)
-        self._cfl_window = deque(maxlen=self.metrics_history_size)
-        self._newton_window = deque(maxlen=self.metrics_history_size)
+        self.recent_metrics = deque(maxlen=int(self.metrics_history_size))
+        self.failed_step_sizes = deque(maxlen=int(self.failure_memory_window))
+        self._cfl_window = deque(maxlen=int(self.metrics_history_size))
+        self._newton_window = deque(maxlen=int(self.metrics_history_size))
 
     def retune(self, settings: typing.Mapping[str, Number], /) -> None:
         """
@@ -503,7 +503,7 @@ class Timer:
         """Returns the next time step count (1-indexed)."""
         return self.step + 1
 
-    def done(self) -> bool:
+    def done(self) -> Boolean:
         """Returns `True` once the simulation has reached its end criteria."""
         if self.elapsed_time >= self.simulation_time - self.time_tolerance:
             return True
@@ -516,7 +516,7 @@ class Timer:
         return 0.0 if remaining <= self.time_tolerance else remaining
 
     @property
-    def is_last_step(self) -> bool:
+    def is_last_step(self) -> Boolean:
         """Returns `True` if the latest accepted step completed the simulation."""
         return self.done()
 
@@ -672,7 +672,7 @@ class Timer:
         *,
         maximum_cfl_encountered: Number | None = None,
         cfl_threshold: Number | None = None,
-        newton_iterations: int | None = None,
+        newton_iterations: Integer | None = None,
         maximum_saturation_change: Number | None = None,
         maximum_allowed_saturation_change: Number | None = None,
         maximum_pressure_change: Number | None = None,
@@ -827,7 +827,7 @@ class Timer:
         *,
         maximum_cfl_encountered: Number | None = None,
         cfl_threshold: Number | None = None,
-        newton_iterations: int | None = None,
+        newton_iterations: Integer | None = None,
         maximum_saturation_change: Number | None = None,
         maximum_allowed_saturation_change: Number | None = None,
         maximum_pressure_change: Number | None = None,
@@ -1107,7 +1107,7 @@ class Timer:
         *,
         maximum_cfl_encountered: Number | None = None,
         cfl_threshold: Number | None = None,
-        newton_iterations: int | None = None,
+        newton_iterations: Integer | None = None,
         maximum_saturation_change: Number | None = None,
         maximum_allowed_saturation_change: Number | None = None,
         maximum_pressure_change: Number | None = None,
@@ -1200,7 +1200,7 @@ class Timer:
         if maximum_cfl_encountered is not None and maximum_cfl_encountered > 0.0:
             self._cfl_window.append(maximum_cfl_encountered)
         if newton_iterations is not None and newton_iterations > 0:
-            self._newton_window.append(newton_iterations)
+            self._newton_window.append(int(newton_iterations))
 
         self.last_step_failed = False
         self.rejection_count = 0
@@ -1360,14 +1360,16 @@ class Timer:
                 attrs.evolve(metrics, step_size=scale(metrics.step_size, time_factor))
                 for metrics in self.recent_metrics
             ),
-            maxlen=self.metrics_history_size,
+            maxlen=int(self.metrics_history_size),
         )
         converted.failed_step_sizes = deque(
             (scale(failed_size, time_factor) for failed_size in self.failed_step_sizes),
-            maxlen=self.failure_memory_window,
+            maxlen=int(self.failure_memory_window),
         )
-        converted._cfl_window = deque(self._cfl_window, maxlen=self.metrics_history_size)
-        converted._newton_window = deque(self._newton_window, maxlen=self.metrics_history_size)
+        converted._cfl_window = deque(self._cfl_window, maxlen=int(self.metrics_history_size))
+        converted._newton_window = deque(
+            self._newton_window, maxlen=int(self.metrics_history_size)
+        )
         return converted
 
     def dump_state(self) -> TimerState:
@@ -1454,11 +1456,11 @@ class Timer:
 
         recent_metrics = deque(
             [StepMetrics(**metrics) for metrics in state.get("recent_metrics", [])],
-            maxlen=timer.metrics_history_size,
+            maxlen=int(timer.metrics_history_size),
         )
         timer.recent_metrics = recent_metrics
         timer.failed_step_sizes = deque(
-            state.get("failed_step_sizes", []), maxlen=timer.failure_memory_window
+            state.get("failed_step_sizes", []), maxlen=int(timer.failure_memory_window)
         )
 
         for metrics in recent_metrics:
@@ -1466,7 +1468,7 @@ class Timer:
                 if metrics.cfl is not None and metrics.cfl > 0.0:
                     timer._cfl_window.append(metrics.cfl)
                 if metrics.newton_iterations is not None and metrics.newton_iterations > 0:
-                    timer._newton_window.append(metrics.newton_iterations)
+                    timer._newton_window.append(int(metrics.newton_iterations))
 
         logger.debug(
             "Timer state loaded: step %d, elapsed %.4f, step_size %.6e",
