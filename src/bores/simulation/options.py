@@ -534,6 +534,16 @@ class NewtonOptions:
     """
     linear_preconditioner: PreconditionerStr | None = "cpr"
     """Preconditioner of the iterative linear solvers, ignored by `"direct"`."""
+    linear_scaling: (
+        typing.Literal["row", "column", "diagonal"]
+        | tuple[typing.Literal["row", "column", "diagonal"], ...]
+        | None
+    ) = None
+    """
+    Scaling applied to the Jacobian and right-hand side of each Newton iteration before the linear
+    solve, in the order given (`"row"`, `"column"`, `"diagonal"`). The solution is unscaled
+    afterwards. `None` solves the system as assembled.
+    """
     linear_tolerance: Number = attrs.field(default=1e-8, validator=attrs.validators.gt(0.0))
     """Relative residual an iterative linear solve must reach."""
     maximum_linear_iterations: Integer = attrs.field(default=200, validator=attrs.validators.ge(1))

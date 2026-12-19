@@ -76,3 +76,30 @@ class TestIterativeSolve:
             assembled.system.update, direct, rtol=1e-6, atol=1e-8 * np.abs(direct).max()
         )
         assert result.residual_norm < 1e-8
+
+
+class TestScaledSolve:
+    @pytest.mark.parametrize("scaling", ["row", "column", ("row", "column"), ("column", "row")])
+    @pytest.mark.parametrize(
+        ("solver", "preconditioner"), [("direct", None), ("gmres", "cpr"), ("bicgstab", "ilu")]
+    )
+    def test_the_update_is_the_one_of_the_system_as_assembled(
+        self, assembled: SolverWorkspace, scaling, solver: str, preconditioner
+    ) -> None:
+        solve_linear(workspace=assembled, newton_options=NewtonOptions())
+        expected = assembled.system.update.copy()
+        assembled.system.update[:] = 0.0
+        result = solve_linear(
+            workspace=assembled,
+            newton_options=NewtonOptions(
+                linear_solver=solver,
+                linear_preconditioner=preconditioner,
+                linear_scaling=scaling,
+                linear_tolerance=1e-12,
+                fallback_to_direct=False,
+            ),
+        )
+        np.testing.assert_allclose(
+            assembled.system.update, expected, rtol=1e-6, atol=1e-8 * np.abs(expected).max()
+        )
+        assert result.residual_norm < 1e-8

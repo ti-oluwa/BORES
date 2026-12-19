@@ -17,7 +17,11 @@ import scipy.sparse as sparse
 
 from bores.errors import SimulationError, SolverError
 from bores.simulation.options import NewtonOptions
-from bores.solvers.linear.registry import make_cpr_preconditioner, solve_linear_system
+from bores.solvers.linear.registry import (
+    make_cpr_preconditioner,
+    scale_linear_system,
+    solve_linear_system,
+)
 from bores.solvers.wells import get_cross_entries
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import Integer, Number
@@ -68,7 +72,7 @@ def build_coupling_matrix(*, workspace: SolverWorkspace) -> sparse.csr_array | N
     terms = workspace.wells
     if terms is None:
         return None
-    
+
     rows, columns, values = get_cross_entries(terms=terms)
     if values.size == 0:
         return None
@@ -106,13 +110,18 @@ def solve_linear(
             make_cpr_preconditioner, n_variables_per_cell=system.update.shape[1]
         )
 
+    system_matrix, system_rhs, column_scale = matrix, rhs, None
+    if newton_options.linear_scaling is not None:
+        system_matrix, system_rhs, column_scale = scale_linear_system(
+            matrix, rhs, methods=newton_options.linear_scaling
+        )
     try:
         solution, _ = solve_linear_system(
-            matrix,
-            rhs,
+            system_matrix,
+            system_rhs,
             maximum_iterations=int(newton_options.maximum_linear_iterations),
             rtol=float(newton_options.linear_tolerance),
-            atol=float(newton_options.linear_tolerance * np.linalg.norm(rhs)),
+            atol=float(newton_options.linear_tolerance * np.linalg.norm(system_rhs)),
             solver=newton_options.linear_solver,
             preconditioner=preconditioner,
             fallback_to_direct=bool(newton_options.fallback_to_direct),
@@ -120,6 +129,8 @@ def solve_linear(
     except SolverError as exc:
         raise SimulationError(f"The iterative linear solve failed: {exc}") from exc
 
+    if column_scale is not None:
+        solution = solution * column_scale
     if not np.all(np.isfinite(solution)):
         raise SimulationError("The linear solve returned a value that is not finite.")
 
