@@ -151,7 +151,7 @@ jobs:
       - name: Install dependencies
         run: >
           uv sync --locked --no-default-groups --group test
-          --extra hdf5 --extra zarr --extra yaml --extra dataframes --extra meshio
+          --extra hdf5 --extra zarr --extra yaml --extra dataframes --extra meshio --extra coolprop
 
       # The slow tests run on the weekly schedule, on request, and on pushes to main, and only
       # on Ubuntu with the newest Python: the other jobs exist to catch platform and version
