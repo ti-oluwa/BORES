@@ -1,6 +1,7 @@
 """Tests for `bores.wells.workspace`."""
 
 import numpy as np
+import pytest
 
 
 class TestPerWellVectors:
@@ -11,3 +12,117 @@ class TestPerWellVectors:
 
         workspace = build_wells_workspace(n_wells=1, n_connections=1)
         assert workspace.cumulative_gas_volumes.dtype == np.float64
+
+
+class TestWellsSnapshot:
+    """A snapshot puts the wells back as they were, in place, so a rejected step can be retried."""
+
+    @staticmethod
+    def build() -> tuple:
+        from tests.wells.resolution.groups.test_allocation import build_group_system
+
+        workspace, _, _, _, system = build_group_system(
+            wells_per_group=2, groups=1, return_system=True
+        )
+        return workspace, system[0]
+
+    def test_restoring_after_everything_changed_gives_back_every_value(self) -> None:
+        from bores.wells.workspace import (
+            SNAPSHOT_WORKSPACE_FIELDS,
+            make_wells_snapshot,
+            restore_wells_workspace,
+            snapshot_wells_workspace,
+        )
+
+        workspace, compiled = self.build()
+        snapshot = make_wells_snapshot(workspace, compiled_system=compiled)
+        snapshot_wells_workspace(workspace, compiled_system=compiled, out=snapshot)
+        before = {name: getattr(workspace, name).copy() for name in SNAPSHOT_WORKSPACE_FIELDS}
+        targets = compiled.group_controls.target_rates.copy()
+
+        for name in SNAPSHOT_WORKSPACE_FIELDS:
+            getattr(workspace, name)[...] = 7
+        compiled.group_controls.target_rates[:] = 0.5 * targets
+        restore_wells_workspace(workspace, compiled_system=compiled, snapshot=snapshot)
+
+        for name in SNAPSHOT_WORKSPACE_FIELDS:
+            np.testing.assert_array_equal(getattr(workspace, name), before[name], err_msg=name)
+        np.testing.assert_array_equal(compiled.group_controls.target_rates, targets)
+
+    def test_the_arrays_keep_their_identity(self) -> None:
+        from bores.wells.workspace import (
+            SNAPSHOT_WORKSPACE_FIELDS,
+            make_wells_snapshot,
+            restore_wells_workspace,
+            snapshot_wells_workspace,
+        )
+
+        workspace, compiled = self.build()
+        snapshot = make_wells_snapshot(workspace, compiled_system=compiled)
+        identities = {name: id(getattr(workspace, name)) for name in SNAPSHOT_WORKSPACE_FIELDS} | {
+            "targets": id(compiled.group_controls.target_rates),
+            "snapshot": id(snapshot.bhps),
+        }
+
+        returned = snapshot_wells_workspace(workspace, compiled_system=compiled, out=snapshot)
+        restore_wells_workspace(workspace, compiled_system=compiled, snapshot=snapshot)
+
+        assert returned is snapshot
+        assert id(snapshot.bhps) == identities.pop("snapshot")
+        assert id(compiled.group_controls.target_rates) == identities.pop("targets")
+        for name, identity in identities.items():
+            assert id(getattr(workspace, name)) == identity, name
+
+
+class TestCrossflowContinuity:
+    """A producer with crossflow keeps its rate continuous as a connection's drawdown changes sign."""
+
+    CONNECTION_PRESSURE = 2000.0
+
+    def rates(self, *, drawdowns: tuple[float, float]) -> tuple[np.ndarray, tuple]:
+        from bores.wells.workspace import accumulate_rates
+
+        n = 2
+        out_oil, out_water, out_gas = (np.zeros(n) for _ in range(3))
+        totals = accumulate_rates(
+            connection_pressures=np.full(n, self.CONNECTION_PRESSURE),
+            well_indices=np.full(n, 10.0),
+            reservoir_pressures=self.CONNECTION_PRESSURE + np.array(drawdowns),
+            oil_mobilities=np.full(n, 0.2),
+            water_mobilities=np.full(n, 0.1),
+            gas_mobilities=np.full(n, 0.5),
+            oil_formation_volume_factors=np.full(n, 1.2),
+            water_formation_volume_factors=np.full(n, 1.0),
+            gas_formation_volume_factors=np.full(n, 0.01),
+            dissolved_gas_ratios=np.full(n, 300.0),
+            vaporized_oil_ratios=np.full(n, 1e-5),
+            stb_to_volume_factor=5.615,
+            relevant_oil=True,
+            relevant_water=True,
+            relevant_gas=True,
+            is_injector=False,
+            radial_flow_constant=0.0063,
+            allows_crossflow=True,
+            out_connection_oil_rates=out_oil,
+            out_connection_water_rates=out_water,
+            out_connection_gas_rates=out_gas,
+        )
+        return out_oil, totals
+
+    @pytest.mark.parametrize("sign", [1.0, -1.0])
+    def test_the_rate_changes_in_proportion_to_the_drawdown_across_zero(self, sign: float) -> None:
+        # Connection 1 still produces, so a reversed connection 0 has fluid to take
+        _, at_zero = self.rates(drawdowns=(0.0, 100.0))
+        slopes = []
+        for drawdown in (1e-8, 1e-4):
+            _, shifted = self.rates(drawdowns=(sign * drawdown, 100.0))
+            slopes.append((shifted[0] - at_zero[0]) / drawdown)
+        # A jump would make the smaller step's slope 1e4 times the larger step's
+        assert slopes[0] == pytest.approx(slopes[1], rel=1e-3)
+
+    def test_with_nothing_flowing_forward_a_reversed_connection_gets_no_flow(self) -> None:
+        """Documented: this is a jump, and the test is here so that a change of it is noticed."""
+        reversed_only, _ = self.rates(drawdowns=(-100.0, -100.0))
+        one_forward_barely, _ = self.rates(drawdowns=(-100.0, 1e-8))
+        assert reversed_only[0] == 0.0
+        assert one_forward_barely[0] != 0.0

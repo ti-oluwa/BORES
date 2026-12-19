@@ -192,3 +192,32 @@ class TestAquiferPhasePressure:
             return float(cache.flux_values[face])
 
         assert influx(pressures=phase_pressures) < influx(pressures=None)
+
+
+class TestPhasePressuresDefault:
+    """Leaving `phase_pressures` out is the same as giving every phase the cell pressure."""
+
+    def test_the_default_is_bitwise_the_pressure_of_every_phase(self) -> None:
+        compiled = compile_side(
+            ProductivityIndexBoundary(
+                pressure_boundary=BOUNDARY_PRESSURE, productivity_index=PRODUCTIVITY_INDEX
+            )
+        )
+        pressure = np.array([2437.5, 2611.25])
+        workspace = build_aquifer_workspace(compiled.aquifers, dtype=np.float64)
+
+        def flux(*, phase_pressures: np.ndarray | None) -> tuple[np.ndarray, np.ndarray]:
+            cache = compute_boundary_cache(
+                compiled=compiled,
+                aquifer_workspace=workspace,
+                pressure=pressure,
+                time=1.0,
+                dtype=np.float64,
+                phase_pressures=phase_pressures,
+            )
+            return cache.flux_values, cache.flux_derivatives
+
+        default = flux(phase_pressures=None)
+        every_phase = flux(phase_pressures=np.column_stack([pressure, pressure, pressure]))
+        np.testing.assert_array_equal(default[0], every_phase[0])
+        np.testing.assert_array_equal(default[1], every_phase[1])

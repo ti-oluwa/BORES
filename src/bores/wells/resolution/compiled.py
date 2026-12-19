@@ -198,6 +198,9 @@ class CompiledSettings(typing.NamedTuple):
     stb_to_volume_factor: Number
     """Volume of one stock-tank barrel in the volume unit of reservoir rates."""
 
+    enforce_economic_limits: bool
+    """Whether `WECON` limits are checked. When not, `economic_shutins` is left as it is."""
+
 
 class CompiledSurfaceSamples(typing.NamedTuple):
     """The fluid properties at surface conditions of every well, one array per property."""
@@ -1285,13 +1288,15 @@ def resolve_well(
             gas=result.surface_gas_rate,
         )
 
-    economic_row = check_economic_violation(
-        limits=limits,
-        limits_start=limits_start,
-        limits_end=limits_end,
-        rates=surface_rates,
-        skip_unenforced=True,
-    )
+    economic_row = UNSET_INT
+    if settings.enforce_economic_limits:
+        economic_row = check_economic_violation(
+            limits=limits,
+            limits_start=limits_start,
+            limits_end=limits_end,
+            rates=surface_rates,
+            skip_unenforced=True,
+        )
     shut_in = economic_row != UNSET_INT
     if shut_in:
         governing_row = economic_row
@@ -1345,7 +1350,8 @@ def resolve_well(
     outputs.surface_water_rates[row] = reported_surface_water
     outputs.surface_gas_rates[row] = reported_surface_gas
     outputs.active_limit_rows[row] = governing_row
-    outputs.economic_shutins[row] = 1 if shut_in else 0
+    if settings.enforce_economic_limits:
+        outputs.economic_shutins[row] = 1 if shut_in else 0
     if shut_in:
         workspace.connection_oil_rates[:] = 0.0
         workspace.connection_water_rates[:] = 0.0
@@ -1722,6 +1728,7 @@ def resolve_wells(
             Number, np.asarray(spec.injector_bhp_bracket_multiplier, dtype=dtype)[()]
         ),
         stb_to_volume_factor=get_stb_to_volume_factor(compiled_system.unit_system),
+        enforce_economic_limits=spec.enforce_economic_limits,
     )
     # Wells cost very different amounts: measured per well, one under BHP control takes about
     # a quarter of what one under oil rate control takes, which takes about two thirds of what one

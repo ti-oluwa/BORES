@@ -616,7 +616,8 @@ def resolve_well_control(
     workspace.surface_water_rates[well_row] = reported_surface_rates.water
     workspace.surface_gas_rates[well_row] = reported_surface_rates.gas
     workspace.active_limit_rows[well_row] = active_limit_row
-    workspace.economic_shutins[well_row] = 1 if economic_shutin else 0
+    if spec.enforce_economic_limits:
+        workspace.economic_shutins[well_row] = 1 if economic_shutin else 0
     workspace.connection_pressures[active_open] = connection_pressures
     if economic_shutin:
         workspace.connection_oil_rates[active_open] = 0.0

@@ -465,12 +465,16 @@ def apply_limits(
     # candidate bound. Beacause a well can be perfectly on target for BHP/rate/THP
     # and still be economically unviable, so this isn't conditional on
     # another limit having been the one to settle `governing_bhp`.
-    violated_row = check_economic_violation(
-        limits=limits,
-        limits_start=limits_start,
-        limits_end=limits_end,
-        rates=governing_surface_phase_rates,
-        skip_unenforced=True,
+    violated_row = (
+        check_economic_violation(
+            limits=limits,
+            limits_start=limits_start,
+            limits_end=limits_end,
+            rates=governing_surface_phase_rates,
+            skip_unenforced=True,
+        )
+        if spec.enforce_economic_limits
+        else UNSET_INT
     )
     if violated_row != UNSET_INT:
         zero = PhaseValues(oil=0.0, water=0.0, gas=0.0)

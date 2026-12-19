@@ -35,6 +35,7 @@ __all__ = [
     "ConnectionRates",
     "DerivativeScratch",
     "PerforationWorkspace",
+    "WellsSnapshot",
     "WellsWorkspace",
     "accumulate_rates",
     "accumulate_well_volumes",
@@ -45,7 +46,10 @@ __all__ = [
     "compute_perforation_drawdown",
     "get_connection_rates",
     "load_wells_states",
+    "make_wells_snapshot",
     "restore_connection_rates",
+    "restore_wells_workspace",
+    "snapshot_wells_workspace",
     "sum_connection_rates",
 ]
 
@@ -1229,3 +1233,97 @@ def load_wells_states(
         )
 
     return WellStates(states=states, unit_system=unit_system)
+
+
+class WellsSnapshot(typing.NamedTuple):
+    """
+    What a Newton iteration changes of the wells, saved so a rejected timestep can put it back.
+
+    The derivative arrays and the scratch buffers are recomputed on every resolution, so they are
+    not saved. `group_target_rate_cuts` is a copy of `compiled_system.group_controls.target_rates`,
+    which a `GECON` rate cutback cuts in place.
+    """
+
+    bhps: NumberArray[OneDimension]
+    oil_rates: NumberArray[OneDimension]
+    water_rates: NumberArray[OneDimension]
+    gas_rates: NumberArray[OneDimension]
+    surface_oil_rates: NumberArray[OneDimension]
+    surface_water_rates: NumberArray[OneDimension]
+    surface_gas_rates: NumberArray[OneDimension]
+    thps: NumberArray[OneDimension]
+    active_limit_rows: IntArray[OneDimension]
+    economic_shutins: IntArray[OneDimension]
+    connection_pressures: NumberArray[OneDimension]
+    connection_oil_rates: NumberArray[OneDimension]
+    connection_water_rates: NumberArray[OneDimension]
+    connection_gas_rates: NumberArray[OneDimension]
+    group_control_modes: IntArray[OneDimension]
+    group_target_rates: NumberArray[OneDimension]
+    group_target_rate_cuts: NumberArray[OneDimension]
+
+
+SNAPSHOT_WORKSPACE_FIELDS = tuple(
+    name for name in WellsSnapshot._fields if name != "group_target_rate_cuts"
+)
+"""The fields a snapshot copies from the workspace, by the workspace's own names."""
+
+
+def get_group_target_rates(*, compiled_system: CompiledWellSystem) -> NumberArray[OneDimension]:
+    """Returns the group controls' own target rates, or an empty array without group controls."""
+    group_controls = compiled_system.group_controls
+    if group_controls is None:
+        return typing.cast("NumberArray[OneDimension]", np.empty(0))
+    return group_controls.target_rates
+
+
+def make_wells_snapshot(
+    workspace: WellsWorkspace, *, compiled_system: CompiledWellSystem
+) -> WellsSnapshot:
+    """
+    Allocates a `WellsSnapshot` of the right shapes, once per run, holding the current state.
+
+    :param workspace: The run's wells workspace.
+    :param compiled_system: Supplies the group controls' target rates.
+    :returns: A snapshot to pass to `snapshot_wells_workspace` as `out` and later to
+        `restore_wells_workspace`.
+    """
+    return WellsSnapshot(
+        **{name: getattr(workspace, name).copy() for name in SNAPSHOT_WORKSPACE_FIELDS},
+        group_target_rate_cuts=get_group_target_rates(compiled_system=compiled_system).copy(),
+    )
+
+
+def snapshot_wells_workspace(
+    workspace: WellsWorkspace, *, compiled_system: CompiledWellSystem, out: WellsSnapshot
+) -> WellsSnapshot:
+    """
+    Copies what a Newton iteration changes of the wells into `out`, without allocating.
+
+    :param workspace: The run's wells workspace.
+    :param compiled_system: Supplies the group controls' target rates.
+    :param out: A snapshot from `make_wells_snapshot`, overwritten.
+    :returns: `out`.
+    """
+    for name in SNAPSHOT_WORKSPACE_FIELDS:
+        np.copyto(getattr(out, name), getattr(workspace, name))
+    np.copyto(out.group_target_rate_cuts, get_group_target_rates(compiled_system=compiled_system))
+    return out
+
+
+def restore_wells_workspace(
+    workspace: WellsWorkspace, *, compiled_system: CompiledWellSystem, snapshot: WellsSnapshot
+) -> None:
+    """
+    Puts a snapshot back into the workspace and the group controls, in place and without
+    allocating, so every array keeps its identity.
+
+    :param workspace: The run's wells workspace, overwritten.
+    :param compiled_system: Its group controls' target rates are overwritten.
+    :param snapshot: What `snapshot_wells_workspace` saved.
+    """
+    for name in SNAPSHOT_WORKSPACE_FIELDS:
+        np.copyto(getattr(workspace, name), getattr(snapshot, name))
+    np.copyto(
+        get_group_target_rates(compiled_system=compiled_system), snapshot.group_target_rate_cuts
+    )

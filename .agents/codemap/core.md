@@ -52,7 +52,7 @@ Pattern: `thing.validate(report=report)` composes into parents (see `BlackOilMod
 ## utils.py (532L)
 `array()` (dtype-enforcing np.array), numba helpers (`clip`, `clip_scalar`, `apply_mask`, `get_mask`, overloaded `min_/max_/atleast_1d`, `any_positive`),
 `safe_json_dumps/loads` (orjson + ndarray encoding), `scale/scale_non_empty/scale_and_offset` (dtype-preserving multiplies used by `convert`),
-`get_hydrostatic_gradient_factor(unit_system)`, `get_current_date/get_current_time` (elapsed ↔ calendar), `iterate_regions(region_index)`, `none_if_nan`, `close_iterator`.
+`get_hydrostatic_gradient_factor(unit_system)`, `get_darcy_flow_constant(unit_system)` (radial constant / 2π), `get_current_date/get_current_time` (elapsed ↔ calendar), `iterate_regions(region_index)`, `none_if_nan`, `close_iterator`.
 
 ## datastructures.py (340L)
 `GridDimensions(nx,ny,nz)` NamedTuple (flat_index/ijk_index with Fortran i-fastest convention), `MapAxes` (GRDECL MAPAXES with rotation_matrix),

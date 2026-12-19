@@ -3,8 +3,10 @@
 import math
 import typing
 
+import attrs
+
 from bores.errors import ValidationError
-from bores.types import Integer
+from bores.types import Boolean, Integer
 from bores.wells.compile import UNSET_INT, CompiledWellSystem
 from bores.wells.hydraulics.base import (
     ConnectionDerivatives,
@@ -39,6 +41,7 @@ def resolve_wells(
     get_connection_fluids: typing.Callable[[Integer], ConnectionFluids],
     get_surface_sample: typing.Callable[[Integer], SurfaceSample | None] | None = None,
     get_connection_derivatives: typing.Callable[[Integer], ConnectionDerivatives] | None = None,
+    enforce_economic_limits: Boolean | None = None,
 ) -> dict[str, GroupEconomicLimitOutcome]:
     """
     Resolves every well in `compiled_system` for one timestep, in the
@@ -76,9 +79,19 @@ def resolve_wells(
     :param get_connection_derivatives: Given a well row, how its connections' fluid properties
         change with their cells' unknowns. Omit to skip computing the well derivatives, which
         need a workspace built with `well_offsets`.
+    :param enforce_economic_limits: Overrides `spec.enforce_economic_limits` when given; `None`
+        uses the spec. Whether `WECON` and `GECON` limits are checked and acted on.
+        A solver turns it off inside its Newton iterations, where an unconverged pressure must
+        not shut a well or cut a group's target for good, and checks once on the converged state.
+        With it off the group limits are skipped and `economic_shutins` is left as it is.
     :returns: Each group's own `enforce_group_economic_limits` outcome,
         keyed by group name. Empty if `compiled_system.group_controls` is `None`.
     """
+    if (
+        enforce_economic_limits is not None
+        and enforce_economic_limits != spec.enforce_economic_limits
+    ):
+        spec = attrs.evolve(spec, enforce_economic_limits=bool(enforce_economic_limits))
     group_controls = compiled_system.group_controls
     workspace.group_control_modes[:] = UNSET_INT
     workspace.group_target_rates[:] = math.nan
@@ -135,7 +148,7 @@ def resolve_wells(
             has_limits = (
                 group_limits.group_offsets[group_row] != group_limits.group_offsets[group_row + 1]
             )
-            if not has_limits:
+            if not has_limits or not spec.enforce_economic_limits:
                 continue
             outcomes[group_name] = enforce_group_economic_limits(
                 group_name=group_name,

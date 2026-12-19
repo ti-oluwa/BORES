@@ -88,6 +88,13 @@ class WellControlSpec:
     max_bisection_iterations: Integer = attrs.field(
         factory=lambda: c.CONTROL_MAX_BISECTION_ITERATIONS
     )
+    enforce_economic_limits: bool = attrs.field(default=True)
+    """
+    Whether a well's `WECON` limits and its group's `GECON` limits are checked and acted on. Turn
+    off while a solver is still iterating, so that unconverged pressures neither shut a well nor
+    cut a group's target, and check once on the converged state. With it off, an
+    `economic_shutins` flag already set is left as it is.
+    """
     use_compiled_resolution: bool = attrs.field(default=True)
     """
     Whether `resolve_wells` resolves the wells it can in one compiled pass over all of them,
