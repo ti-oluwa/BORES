@@ -258,3 +258,28 @@ class TestTimeEvent:
     ) -> None:
         context = ScheduleContext(time=time, previous_time=previous_time)
         assert TimeEvent(at=10.0)([], context) is fires
+
+
+class TestMinimumIntervalToleratesFloatNoise:
+    """Times meant to be a whole interval apart differ by it only to within rounding."""
+
+    def test_an_interval_missed_by_a_rounding_error_has_still_passed(self) -> None:
+        last_time = 7.687
+        time = last_time + 30.0
+        assert time - last_time < 30.0
+        limited = ScheduleItem(
+            event=TimeEvent(at=0.0), action=append("x"), name="a", max_firings=math.inf,
+            min_interval=30.0,
+        )  # fmt: skip
+        firings = Firings()
+        firings.record(name="a", time=last_time)
+        assert limited.may_fire(firings=firings, time=time)
+
+    def test_an_interval_not_yet_passed_still_holds_the_item_back(self) -> None:
+        limited = ScheduleItem(
+            event=TimeEvent(at=0.0), action=append("x"), name="a", max_firings=math.inf,
+            min_interval=30.0,
+        )  # fmt: skip
+        firings = Firings()
+        firings.record(name="a", time=1.0)
+        assert not limited.may_fire(firings=firings, time=30.9)

@@ -29,14 +29,21 @@ __all__ = [
 class PeriodicTarget:
     """A target that recurs at a fixed interval, without listing every occurrence."""
 
-    every: Number = attrs.field(validator=attrs.validators.gt(0))
-    """Time between two occurrences. Must be positive."""
+    every: Number = attrs.field(validator=[attrs.validators.gt(0), attrs.validators.lt(math.inf)])
+    """Time between two occurrences. Must be positive and finite."""
 
     start: Number = 0.0
     """Time of the first occurrence."""
 
     end: Number | None = None
     """Time after which no more occurrences are wanted. `None` keeps them going for the whole run."""
+
+    def __attrs_post_init__(self) -> None:
+        if self.end is not None and self.end < self.start:
+            raise ValidationError(
+                f"`end` ({self.end}) of a periodic target must not be before its `start` "
+                f"({self.start})."
+            )
 
     def next_after(self, time: Number, *, tolerance: Number) -> Number | None:
         """

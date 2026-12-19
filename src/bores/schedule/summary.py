@@ -432,7 +432,16 @@ class RecordSummary(Action[ModelT]):
     """
 
     quantities: tuple[Summary[ModelT], ...] = attrs.field(converter=tuple)
-    """Every vector to evaluate and record when this action fires."""
+    """Every vector to evaluate and record when this action fires. Each key may appear once."""
+
+    def __attrs_post_init__(self) -> None:
+        keys = [quantity.key for quantity in self.quantities]
+        repeated = sorted({key for key in keys if keys.count(key) > 1})
+        if repeated:
+            raise ValidationError(
+                f"{type(self).__name__} would record {repeated} more than once at the same time. "
+                "Give each summary vector once."
+            )
 
     def __call__(self, model: ModelT, context: ScheduleContext) -> ModelT:
         """
@@ -460,8 +469,9 @@ class RecordSummary(Action[ModelT]):
                 unit_system=context.unit_system,
             )
 
-        for quantity in self.quantities:
-            value = quantity(model, context)
+        # Every vector is read before any is recorded, so one that fails records nothing
+        values = [quantity(model, context) for quantity in self.quantities]
+        for quantity, value in zip(self.quantities, values, strict=True):
             report.record(
                 key=quantity.key,
                 time=context.time,
@@ -641,7 +651,9 @@ def select_summary_keys(
 
     chosen: list[str] = []
     for pattern in [keys] if isinstance(keys, str) else list(keys):
-        if any(character in pattern for character in "*?["):
+        if pattern in report.key_indices:
+            matches = [pattern]
+        elif any(character in pattern for character in "*?["):
             matches = [key for key in available if fnmatch.fnmatchcase(key, pattern)]
         else:
             matches = [pattern] if pattern in report.key_indices else []

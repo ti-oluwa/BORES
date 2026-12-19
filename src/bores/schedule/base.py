@@ -28,6 +28,9 @@ __all__ = [
 ModelT = typing.TypeVar("ModelT")
 ModelTcon = typing.TypeVar("ModelTcon", contravariant=True)
 
+MINIMUM_INTERVAL_TOLERANCE = 1e-9
+"""Relative slack, in units of the interval, when checking that `min_interval` has passed."""
+
 PASSTHROUGH_EXCEPTIONS: tuple[type[BaseException], ...] = (StopSimulation,)
 """Exceptions `Schedule.apply` re-raises as they are, never wrapping them in `EventError`/`ActionError`."""
 
@@ -204,8 +207,14 @@ class ScheduleItem(typing.Generic[ModelT]):
         """
         if firings.count(self.name) >= typing.cast(Number, self.max_firings):
             return False
+        
         last_time = firings.last_time(self.name)
-        return last_time is None or (time - last_time) >= self.min_interval
+        if last_time is None:
+            return True
+        # Times that are meant to be a whole interval apart differ by that much only to within
+        # rounding, and landing a hair short must not cost a whole step.
+        tolerance = MINIMUM_INTERVAL_TOLERANCE * max(1.0, abs(self.min_interval))
+        return (time - last_time) >= self.min_interval - tolerance
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}({self.name!r}, when={self.event!r}, do={self.action!r})"
@@ -369,7 +378,7 @@ class Schedule(typing.Generic[ModelT]):
     ) -> TimeTargets:
         """
         Returns every time a time stepper must land on exactly for this schedule's events to fire at
-        the moment they say. An event that has a `time_targets` method contributes its
+        the moment they say. An event that has a `get_time_targets` method contributes its
         times. One that does not, such as a threshold or a time-step count, can only be checked
         after each step and contributes nothing. Items that limit how often they fire still
         contribute all their times, which only costs a few extra steps.

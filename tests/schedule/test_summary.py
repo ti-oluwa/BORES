@@ -18,6 +18,7 @@ from bores.schedule.summary import (
     get_workspace,
     record_at,
     record_every,
+    select_summary_keys,
 )
 from bores.types import Number, UnitSystem
 from tests.factories import START_DATE, as_columns, is_categorical, make_summary_report
@@ -385,6 +386,41 @@ class TestGetWorkspace:
     def test_a_missing_or_wrong_workspace_is_an_error(self, extra: dict[str, object]) -> None:
         with pytest.raises(SummaryError, match="workspace"):
             get_workspace(context=ScheduleContext(time=1.0, extra=extra))
+
+
+class TestRecordSummaryIsAllOrNothing:
+    def context(self, report: object) -> ScheduleContext:
+        return ScheduleContext(time=10.0, time_step=4, extra={"summary_report": report})
+
+    def test_a_vector_listed_twice_is_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="more than once"):
+            RecordSummary(quantities=[Constant("FOPR", 1.0), Constant("FOPR", 2.0)])
+
+    def test_a_vector_that_fails_leaves_nothing_recorded(self) -> None:
+        class Failing:
+            key = "BAD"
+
+            def __call__(self, model: object, context: ScheduleContext) -> Number:
+                raise RuntimeError("cannot read")
+
+        report = SummaryReport()
+        action = RecordSummary(quantities=[Constant("FOPR", 1.0), Failing()])
+        with pytest.raises(RuntimeError):
+            action(None, self.context(report))
+        assert len(report) == 0
+
+
+class TestSelectSummaryKeys:
+    def test_a_key_with_pattern_characters_is_found_by_its_own_name(self) -> None:
+        report = SummaryReport()
+        report.record(key="WBHP:PROD[1]", time=1.0, value=1.0)
+        assert select_summary_keys(report, "WBHP:PROD[1]") == ["WBHP:PROD[1]"]
+
+    def test_a_pattern_still_matches_several_keys(self) -> None:
+        report = SummaryReport()
+        for key in ("WBHP:A", "WBHP:B", "FOPR"):
+            report.record(key=key, time=1.0, value=1.0)
+        assert select_summary_keys(report, "WBHP:*") == ["WBHP:A", "WBHP:B"]
 
 
 class TestBuildSummaryItems:

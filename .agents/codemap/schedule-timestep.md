@@ -3,9 +3,10 @@
 ## schedule/ (generic, model-agnostic; `ModelT` is normally `CompiledBlackOilModel`)
 - `base.py`: `Event` Protocol (callable `(model, context) -> bool`), `Action` Protocol (`(model, context) -> model`), `ScheduleItem(event, action, name, max_firings, min_interval)`, **`Schedule(items)`** (`apply`, `advance(model, context)` fires due items, `get_time_targets`, `validate`, `get/get_all`), `ScheduleContext(time, previous_time, time_step, previous_time_step, step_size, start_date, unit_system, extra, firings)` (`extra` carries `"workspace"`, `"timer"`, …), `Firings` (per-run counters; Serializable).
 - `events.py`: `TimeEvent, TimeWindowEvent, TimeStepEvent, DateEvent, IntervalEvent, ThresholdEvent (+ComparisonOperator, level_triggered), AllOf, AnyOf`. Time-based ones expose `get_time_targets` so the Timer lands exactly on them.
+- Event times are validated when built (finite; windows end after they start; combinations need events). `ScheduleItem.min_interval` tolerates float noise. `DateEvent` needs a date and start date that agree on having a time zone.
 - `actions.py`: `EndRun(reason)`, `NoOp(label)`, `RunSequence(actions)`.
 - `utils.py`: `at(time, action)`, `item`, `schedule`, `all_of`, `any_of` factories.
-- `summary.py` (868L): `Summary` Protocol (`key`, `get_value(model, context)`), `SummaryRecord`, **`SummaryReport(StoreSerializable)`** (records list + key index; `series(key)`, `last`, `at`, `between`, `as_dataframe`), `RecordSummary(quantities)` action, `build_summary_schedule`, `record_every/record_at`.
+- `summary.py` (868L): `Summary` Protocol (`key`, `get_value(model, context)`), `SummaryRecord`, **`SummaryReport(StoreSerializable)`** (records list + key index; `series(key)`, `last`, `at`, `between`, `as_dataframe`), `RecordSummary(quantities)` action, `build_summary_schedule`, `record_every/record_at`; `RecordSummary` rejects a repeated key and reads every vector before recording any. All of these are exported from `bores.schedule`.
 - Well-specific events/actions live in `wells/schedule.py`; reservoir summary vectors in `reservoir/summary.py`, well/field in `wells/summary.py`, timing in `timestep/summary.py`.
 
 ## timestep/

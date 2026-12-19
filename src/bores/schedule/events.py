@@ -28,6 +28,21 @@ __all__ = [
 ]
 
 
+def validate_finite(instance: object, attribute: "attrs.Attribute[Number]", value: Number) -> None:
+    """
+    Attrs validator that rejects a time that is `NaN` or infinite.
+
+    :param instance: The object being built.
+    :param attribute: The field being checked.
+    :param value: The time to check.
+    :raises ValidationError: If `value` is not finite.
+    """
+    if not math.isfinite(value):
+        raise ValidationError(
+            f"{type(instance).__name__}.{attribute.name} must be finite, but got {value!r}."
+        )
+
+
 class ComparisonOperator(str, enum.Enum):
     """Deck-agnostic comparison, for `ThresholdEvent` and anything like it."""
 
@@ -52,7 +67,7 @@ COMPARISON_FUNCTIONS: dict[ComparisonOperator, typing.Callable[[Number, Number],
 class TimeEvent(Event[ModelT]):
     """Fires once, the first time the schedule is advanced past `at`."""
 
-    at: Number
+    at: Number = attrs.field(validator=validate_finite)
     """Elapsed time this event fires at, in the schedule's unit system."""
 
     def get_time_targets(
@@ -88,11 +103,18 @@ class TimeWindowEvent(Event[ModelT]):
     through `AllOf` it makes that condition live only between two moments.
     """
 
-    start: Number
+    start: Number = attrs.field(validator=validate_finite)
     """Elapsed time the window opens at, in the schedule's unit system."""
 
     end: Number | None = None
     """Elapsed time the window closes at. `None` keeps it open for the rest of the run."""
+
+    def __attrs_post_init__(self) -> None:
+        if self.end is not None and not self.end > self.start:
+            raise ValidationError(
+                f"{type(self).__name__} must end after it starts, but `start={self.start}` and "
+                f"`end={self.end}`."
+            )
 
     def get_time_targets(
         self, *, start_date: datetime | None = None, unit_system: UnitSystem = UnitSystem.FIELD
@@ -122,7 +144,7 @@ class TimeWindowEvent(Event[ModelT]):
 class TimeStepEvent(Event[ModelT]):
     """Fires once, the first time the schedule is advanced past step `at`."""
 
-    at: int
+    at: int = attrs.field(validator=attrs.validators.ge(0))
     """The time-step index this event fires at."""
 
     def __call__(self, model: ModelT, context: ScheduleContext) -> Boolean:
@@ -150,6 +172,20 @@ class DateEvent(Event[ModelT]):
     )
     """The date this event fires at, given in ISO 8601 format or as a `datetime.datetime`."""
 
+    def check_time_zones_agree(self, *, start_date: datetime) -> None:
+        """
+        Checks that this event's date and the simulation's start date are both naive or both
+        aware of a time zone, since the two cannot be compared otherwise.
+
+        :param start_date: The simulation's start date.
+        :raises ValidationError: If only one of the two has a time zone.
+        """
+        if (self.at.tzinfo is None) != (start_date.tzinfo is None):
+            raise ValidationError(
+                f"{type(self).__name__} date {self.at.isoformat()} and the start date "
+                f"{start_date.isoformat()} must both have a time zone or both have none."
+            )
+
     def get_time_targets(
         self, *, start_date: datetime | None = None, unit_system: UnitSystem = UnitSystem.FIELD
     ) -> TimeTargets:
@@ -163,6 +199,7 @@ class DateEvent(Event[ModelT]):
         """
         if start_date is None:
             raise ValidationError(f"{type(self).__name__} needs `start_date` to find its time.")
+        self.check_time_zones_agree(start_date=start_date)
         elapsed = get_current_time(
             start_date=start_date, current_date=self.at, unit_system=unit_system
         )
@@ -180,6 +217,7 @@ class DateEvent(Event[ModelT]):
         """
         if context.start_date is None:
             raise ValidationError(f"{type(self).__name__} needs `context.start_date` to be set.")
+        self.check_time_zones_agree(start_date=context.start_date)
 
         current_date = get_current_date(
             start_date=context.start_date,
@@ -205,7 +243,9 @@ class IntervalEvent(Event[ModelT]):
     every: Number = attrs.field(validator=attrs.validators.gt(0))
     """How often this event fires. Must be positive."""
 
-    start: Number = 0.0
+    start: Number = attrs.field(
+        default=0.0, validator=attrs.validators.and_(validate_finite, attrs.validators.ge(0))
+    )
     """The first time this event is eligible to fire."""
 
     def get_time_targets(
@@ -302,7 +342,9 @@ class ThresholdEvent(Event[ModelT]):
 class AllOf(Event[ModelT]):
     """Fires only when every one of `events` fires."""
 
-    events: tuple[Event[ModelT], ...] = attrs.field(converter=tuple)
+    events: tuple[Event[ModelT], ...] = attrs.field(
+        converter=tuple, validator=attrs.validators.min_len(1)
+    )
     """Every event that must fire for this one to fire."""
 
     @property
@@ -346,7 +388,9 @@ class AllOf(Event[ModelT]):
 class AnyOf(Event[ModelT]):
     """Fires when any one of `events` fires."""
 
-    events: tuple[Event[ModelT], ...] = attrs.field(converter=tuple)
+    events: tuple[Event[ModelT], ...] = attrs.field(
+        converter=tuple, validator=attrs.validators.min_len(1)
+    )
     """Every event checked; any one firing is enough."""
 
     @property

@@ -226,3 +226,14 @@ class TestBuildTimeTargets:
 
     def test_no_sources_give_no_targets(self) -> None:
         assert not build_time_targets()
+
+
+class TestPeriodicTargetRejectsImpossibleRecurrences:
+    @pytest.mark.parametrize("every", [0.0, -1.0, float("nan"), float("inf")])
+    def test_the_interval_must_be_positive_and_finite(self, every: float) -> None:
+        with pytest.raises((ValidationError, ValueError)):
+            PeriodicTarget(every=every)
+
+    def test_the_end_cannot_come_before_the_start(self) -> None:
+        with pytest.raises(ValidationError, match="not be before"):
+            PeriodicTarget(every=1.0, start=10.0, end=5.0)
