@@ -71,6 +71,11 @@ from bores.wells.deck import (
 from bores.wells.model import TubingPerformance, WellSystem
 from bores.wells.schedule import check_vfp_references
 
+if typing.TYPE_CHECKING:
+    from bores.blackoil.state import BlackOilModelState
+    from bores.simulation.options import NewtonOptions
+    from bores.simulation.run import RunSummary
+
 __all__ = ["SimulationCase", "load_case", "load_summary_schedule"]
 
 
@@ -204,6 +209,24 @@ class SimulationCase:
         if self._workspace is None:
             object.__setattr__(self, "_workspace", self.build_workspace(dtype=self.dtype))
         return typing.cast(SimulationWorkspace, self._workspace)
+
+    def run(
+        self, *, newton_options: "NewtonOptions | None" = None
+    ) -> "typing.Generator[BlackOilModelState, None, RunSummary]":
+        """
+        Runs the case to the end of its timer with the fully implicit solver, yielding states.
+
+        Takes the arguments of `bores.simulation.run.run`. The case's timer is advanced, so a case
+        is run once.
+
+        :param newton_options: Overrides `runspec.newton_options`.
+        :returns: A generator of states, whose return value is the `RunSummary`.
+        :raises SimulationError: If a step cannot be solved at the smallest step the timer allows.
+        """
+        # Imported here because the run loop imports this module.
+        from bores.simulation.run import run
+
+        return run(self, newton_options=newton_options)
 
     def build_workspace(self, *, dtype: npt.DTypeLike = None) -> SimulationWorkspace:
         dtype = np.dtype(dtype) if dtype is not None else self.dtype

@@ -7,10 +7,12 @@ import numpy as np
 import pytest
 
 from bores.blackoil.state import BlackOilModelState
+from bores.errors import SimulationError
 from bores.schedule.actions import EndRun
 from bores.schedule.base import Schedule
 from bores.schedule.utils import at
 from bores.simulation.case import SimulationCase
+from bores.simulation.options import NewtonOptions
 from bores.simulation.run import RunSummary, run
 from tests.solvers.factories import make_tiny_case
 
@@ -72,3 +74,26 @@ class TestRunStops:
         _, summary = drain(stopping)
         assert summary.stopped_by_schedule
         assert summary.time == pytest.approx(3.0)
+
+
+@pytest.mark.integration
+class TestCaseRunMethod:
+    def test_it_runs_the_case_like_the_run_function(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        generator = case.run()
+        states = []
+        while True:
+            try:
+                states.append(next(generator))
+            except StopIteration as stop:
+                summary = stop.value
+                break
+        assert states[-1].time == pytest.approx(case.runspec.timer.simulation_time)
+        assert summary.steps == len(states) - 1
+
+    def test_the_newton_options_reach_the_solve(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        options = NewtonOptions(maximum_newton_iterations=1)
+        with pytest.raises(SimulationError):
+            for _ in case.run(newton_options=options):
+                pass
