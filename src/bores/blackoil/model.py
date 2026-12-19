@@ -4,6 +4,7 @@ import numpy as np
 from typing_extensions import Self
 
 from bores.blackoil.fluids.model import BlackOil
+from bores.blackoil.satfunc.endpoints import check_capillary_keywords_have_curves
 from bores.errors import ValidationError
 from bores.reservoir.boundary.conditions import BoundaryConditions
 from bores.reservoir.model import Reservoir
@@ -121,6 +122,15 @@ class BlackOilModel:
             self.wells.validate(report=report)
         if self.boundary_conditions is not None:
             self.boundary_conditions.validate(report=report)
+
+        check_capillary_keywords_have_curves(
+            rock=self.reservoir.rock,
+            satfunc=self.fluid.satfunc,
+            saturation_region=self.reservoir.regions.saturation_region
+            if self.reservoir.regions is not None
+            else None,
+            report=report,
+        )
 
         for name, component in (
             ("reservoir", self.reservoir),

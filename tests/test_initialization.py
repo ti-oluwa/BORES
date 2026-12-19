@@ -1870,7 +1870,7 @@ class TestSwatinitHonoured:
     def run(self, tmp_path_factory: pytest.TempPathFactory) -> dict[str, typing.Any]:
         import attrs
 
-        from bores.initialization import initialize_reservoir
+        from bores.initialization import initialize_state_and_rock
         from bores.reservoir.equilibrium import Equilibrium
 
         path = make_capillary_deck(tmp_path_factory.mktemp("deck") / "swatinit.DATA")
@@ -1881,7 +1881,7 @@ class TestSwatinitHonoured:
         satfunc = case.model.fluid.satfunc
         pvt = case.model.fluid.pvt
         equilibrium = Equilibrium.from_deck(deck_file)
-        plain_state, plain_rock = initialize_reservoir(
+        plain_state, plain_rock = initialize_state_and_rock(
             reservoir=reservoir,
             pvt=pvt,
             deck_file=deck_file,
@@ -1897,7 +1897,7 @@ class TestSwatinitHonoured:
         rock = attrs.evolve(reservoir.rock, initial_water_saturation=wanted)
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            state, new_rock = initialize_reservoir(
+            state, new_rock = initialize_state_and_rock(
                 reservoir=Reservoir(grid=reservoir.grid, rock=rock, regions=reservoir.regions),
                 pvt=pvt,
                 deck_file=deck_file,
@@ -2004,7 +2004,7 @@ class TestSwatinitBelowConnate:
         self, capillary_case: SimulationCase
     ) -> None:
         from bores.initialization import (
-            apply_initial_water_saturation_to_rock,
+            rock_with_scaled_capillary_pressure,
             scale_capillary_pressure_to_initial_water,
         )
 
@@ -2024,7 +2024,56 @@ class TestSwatinitBelowConnate:
             saturation_region=np.ones(n_cells, dtype=np.int32),
             dtype=np.float64,
         )
-        scaled = apply_initial_water_saturation_to_rock(rock=rock, result=result)
+        scaled = rock_with_scaled_capillary_pressure(rock=rock, result=result)
         start = scaled.capillary_connate_water_saturation
         np.testing.assert_allclose(start[::2], below[::2])
         np.testing.assert_allclose(start[1::2], rock.connate_water_saturation[1::2])
+
+
+class TestLeverettJInversionWithEachCellsRock:
+    """Cells of a Leverett J-function region are initialised on the curve of their own rock."""
+
+    def table(self, *, porosity: float, permeability: float) -> typing.Any:
+        from bores.blackoil.satfunc.capillary_pressure.models.leverett_j import (
+            LeverettJCapillaryPressureTable,
+        )
+
+        return LeverettJCapillaryPressureTable(
+            irreducible_water_saturation=0.2,
+            residual_oil_saturation_water=0.2,
+            residual_oil_saturation_gas=0.1,
+            residual_gas_saturation=0.05,
+            porosity=porosity,
+            permeability=permeability,
+        )
+
+    def invert(self, table: typing.Any, rock: dict[str, np.ndarray] | None) -> typing.Any:
+        from bores.initialization import get_saturations_from_capillary_pressure
+
+        depths = np.array([10.0, 10.0])
+        water_profile = (np.array([0.0, 100.0]), np.array([1000.0, 1043.0]))
+        return get_saturations_from_capillary_pressure(
+            depths=depths,
+            oil_pressure=np.interp(depths, *water_profile) + 3.0,
+            connate_water_saturation=np.full(2, 0.2),
+            residual_oil_saturation_water=np.full(2, 0.2),
+            residual_oil_saturation_gas=np.full(2, 0.1),
+            residual_gas_saturation=np.full(2, 0.05),
+            capillary_pressure=table,
+            water_profile=water_profile,
+            gas_profile=None,
+            dtype=np.float64,
+            rock_overrides=rock,
+        )
+
+    def test_each_cell_matches_the_scalar_table_of_its_rock(self) -> None:
+        rock = {"porosity": np.array([0.1, 0.3]), "permeability": np.array([100.0, 400.0])}
+        per_cell = self.invert(self.table(porosity=0.2, permeability=100.0), rock)
+        for cell, (porosity, permeability) in enumerate([(0.1, 100.0), (0.3, 400.0)]):
+            scalar = self.invert(self.table(porosity=porosity, permeability=permeability), None)
+            assert per_cell.water_saturation[cell] == pytest.approx(
+                scalar.water_saturation[cell], abs=1e-6
+            )
+        assert per_cell.water_saturation[0] != pytest.approx(
+            per_cell.water_saturation[1], abs=1e-3
+        )

@@ -139,3 +139,30 @@ class TestImbibitionKeywords:
         assert _deck_imbibition_endpoint_keywords("ISGCR\n 0.1 0.2 /\n").get("SATOPTS") == [
             "HYSTER"
         ]
+
+
+class TestImbibitionValidation:
+    def messages(self, **arrays: np.ndarray) -> list[str]:
+        from bores.reservoir.rock.imbibition import ImbibitionEndpoints
+        from bores.validation import ValidationReport
+
+        report = ValidationReport()
+        ImbibitionEndpoints(**arrays).validate(report=report)
+        return [str(issue) for issue in report.issues]
+
+    def test_consistent_end_points_have_no_finding(self) -> None:
+        assert not self.messages(
+            connate_water_saturation=np.array([0.1, 0.2]),
+            critical_water_saturation=np.array([0.2, 0.3]),
+            maximum_water_saturation=np.array([0.9, 0.9]),
+        )
+
+    def test_a_connate_saturation_above_the_critical_one_is_warned_about(self) -> None:
+        found = self.messages(
+            connate_water_saturation=np.array([0.3, 0.2]),
+            critical_water_saturation=np.array([0.2, 0.3]),
+        )
+        assert any(
+            "`connate_water_saturation` is above `critical_water_saturation` in 1 cell" in m
+            for m in found
+        )

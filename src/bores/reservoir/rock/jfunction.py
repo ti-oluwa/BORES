@@ -11,6 +11,7 @@ from bores.deck.file import DeckFile
 from bores.errors import ValidationError
 from bores.types import CellArray, Number, UnitSystem
 from bores.units import get_conversion_factors
+from bores.validation import ValidationReport, validator
 
 __all__ = ["JFunctionScaling"]
 
@@ -26,7 +27,7 @@ class JFunctionScaling:
     `U` the unit constant (`0.318316` bar, `4.61678` psi for exponents of one half).
 
     The height of each cell's curve is the table's largest `J` times
-    `sigma * U * phi**beta / K**alpha`, see `get_height_factor`.
+    `sigma * U * phi**beta / K**alpha`, see `get_capillary_pressure_scale`.
     """
 
     curves: JFunctionCurves = "both"
@@ -55,6 +56,46 @@ class JFunctionScaling:
             if needed and (tension is None or tension <= 0.0):
                 raise ValidationError(
                     f"`JFUNC` needs a positive {name} surface tension for `{self.curves}` curves."
+                )
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Checks the exponents and surface tensions for values that make no physical sense, and for
+        surface tensions the chosen curves never use.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        for name, value in (("alpha", self.alpha), ("beta", self.beta)):
+            if not report.require(
+                condition=bool(np.isfinite(value) and value >= 0.0),
+                source=self,
+                message=f"`JFUNC` exponent `{name}` must be finite and not negative; got {value}.",
+            ):
+                continue
+            if value > 2.0:
+                report.warn(
+                    source=self,
+                    message=f"`JFUNC` exponent `{name}` is {value}, far from the usual 0.5.",
+                )
+        for name, used, tension in (
+            ("oil-water", self.scales_water, self.oil_water_surface_tension),
+            ("gas-oil", self.scales_gas, self.gas_oil_surface_tension),
+        ):
+            if tension is None:
+                continue
+            if not used:
+                report.warn(
+                    source=self,
+                    message=f"`JFUNC` gives a {name} surface tension, but its `{self.curves}` "
+                    "curves never use it.",
+                )
+            elif not np.isfinite(tension) or tension <= 0.0 or tension > 100.0:
+                report.warn(
+                    source=self,
+                    message=f"The {name} surface tension of `JFUNC`, {tension} dyne/cm, is "
+                    "outside the range of real fluids (0 to 100).",
                 )
 
     @property
@@ -87,7 +128,7 @@ class JFunctionScaling:
             direction=str(record.get("direction") or "XY").lower(),  # type: ignore[arg-type]
         )
 
-    def get_height_factor(
+    def get_capillary_pressure_scale(
         self,
         *,
         surface_tension: Number,

@@ -260,3 +260,59 @@ class TestSwatinitLoads:
     def test_a_saturation_outside_zero_to_one_is_rejected(self) -> None:
         with pytest.raises(ValidationError, match="initial_water_saturation"):
             rock("SWATINIT\n 1.5 0.4 /\n" + ARRAYS)
+
+
+def messages(rock_: Rock) -> list[str]:
+    from bores.validation import ValidationReport
+
+    report = ValidationReport()
+    rock_.validate(report=report)
+    return [str(issue) for issue in report.issues]
+
+
+class TestEndpointValidation:
+    """`Rock.validate` reaches the scaling models it holds."""
+
+    def test_a_consistent_rock_has_no_finding_about_its_end_points(self) -> None:
+        assert not [m for m in messages(rock_from(ARRAYS)) if "end point" in m or "above" in m]
+
+    def test_a_critical_saturation_above_the_maximum_is_warned_about(self) -> None:
+        found = messages(rock_from("SWCR\n 0.5 0.1 /\nSWU\n 0.4 0.9 /\n"))
+        assert any(
+            "`irreducible_water_saturation` is above `maximum_water_saturation` in 1 cell" in m
+            for m in found
+        )
+
+    def test_a_relative_permeability_above_its_maximum_is_warned_about_with_its_source(
+        self,
+    ) -> None:
+        found = messages(rock_from("KRO\n 0.5 0.9 /\nKRORW\n 0.8 0.6 /\n"))
+        assert any(
+            m.startswith(
+                "[warning] end point values > EndpointValues: `oil_relative_permeability_at_critical_water` is above"
+            )
+            and "1 cell" in m
+            for m in found
+        )
+
+    def test_a_jfunction_exponent_that_is_negative_is_an_error(self) -> None:
+        from bores.errors import ValidationError
+
+        deck = rock_from("JFUNC\n WATER 30 1* -0.5 /\n")
+        with pytest.raises(ValidationError, match="exponent `alpha`"):
+            deck.validate()
+
+    def test_a_surface_tension_the_curves_never_use_is_warned_about(self) -> None:
+        found = messages(rock_from("JFUNC\n WATER 30 20 /\n"))
+        assert any(
+            "gas-oil surface tension, but its `water` curves never use it" in m for m in found
+        )
+
+    def test_a_swatinit_that_gives_no_value_is_warned_about(self) -> None:
+        import attrs
+
+        empty = attrs.evolve(rock_from(ARRAYS), initial_water_saturation=np.full(2, np.nan))
+        assert any("`SWATINIT` gives no value in any cell" in m for m in messages(empty))
+
+    def test_a_swatinit_that_gives_values_is_not(self) -> None:
+        assert not any("SWATINIT" in m for m in messages(rock_from("SWATINIT\n 0.3 0.4 /\n")))

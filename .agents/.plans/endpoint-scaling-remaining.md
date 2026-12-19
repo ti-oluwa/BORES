@@ -323,20 +323,20 @@ cell with `SWU - SWLPC <= RANGE_EPSILON` steps (existing `map_saturation` behavi
    `reservoir.rock.initial_water_saturation`, calls the function after
    `initialize_equilibrium_arrays`, and uses the adjusted saturations. To hand the new `PCW`
    and `SWL` to the simulator, add a public
-   `initialize_reservoir(...) -> tuple[ReservoirState, Rock]` (same keywords) that wraps
+   `initialize_state_and_rock(...) -> tuple[ReservoirState, Rock]` (same keywords) that wraps
    `initialize_reservoir_state` and also returns the rock with `endpoint_values` updated
    (`attrs.evolve(rock, endpoint_values=..., connate_water_saturation=..., capillary_connate_water_saturation=...)`,
    merging with existing `PCW` where unchanged, and `endpoint_scaling=True` when anything
    changed). `initialize_reservoir_state` called directly with a SWATINIT rock warns that the
-   `PCW` it found is only kept by `initialize_reservoir`. `load_case` (`simulation/case.py` ~963)
-   calls `initialize_reservoir` and rebuilds `Reservoir(grid=grid, rock=rock, regions=regions)` with the
+   `PCW` it found is only kept by `initialize_state_and_rock`. `load_case` (`simulation/case.py` ~963)
+   calls `initialize_state_and_rock` and rebuilds `Reservoir(grid=grid, rock=rock, regions=regions)` with the
    returned rock before building the case, so `build_simulation_workspace` ->
    `build_endpoint_scaling` sees the new `PCW` (no second code path).
 6. Codemap: `initialization.md`, `reservoir.md`, `deck.md`, `blackoil/satfunc.md`.
 
 **Tests** (`make test-core`, `make test-reservoir`, `make test-simulation`).
 - `tests/test_initialization.py::TestSwatinitHonoured`: one column, tabulated Pc, SWATINIT
-  set in the transition zone and above it; after `initialize_reservoir`, Sw equals SWATINIT
+  set in the transition zone and above it; after `initialize_state_and_rock`, Sw equals SWATINIT
   (`atol=1e-10`) in honoured cells and the cache Pcow (built from the returned rock) equals
   `Po - Pw` there (`rtol=1e-8`).
 - `TestSwatinitNotHonoured`: parametrize over below-FWL, flat-Pc, no-Pc-table, parametric-Pc;

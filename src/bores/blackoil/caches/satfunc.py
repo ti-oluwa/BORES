@@ -18,7 +18,7 @@ from bores.blackoil.satfunc.relperm.hysteresis.base import HysteresisRelPermTabl
 from bores.blackoil.satfunc.relperm.tables import RelativePermeabilityTable
 from bores.precision import get_dtype
 from bores.reservoir.regions import RegionGroups, group_cells_by_region
-from bores.types import BooleanCellArray, CellArray, IntCellArray
+from bores.types import BooleanCellArray, CellArray, IntCellArray, NumberArray, OneDimension
 
 __all__ = ["SatFuncCache", "compute_satfunc_cache"]
 
@@ -167,6 +167,7 @@ def compute_satfunc_cache(
     region_groups: RegionGroups | None = None,
     imbibition_region: IntCellArray | None = None,
     endpoints: GroupedEndpoints | None = None,
+    leverett_rock: tuple[dict[str, NumberArray[OneDimension]] | None, ...] | None = None,
     out: SatFuncCache | None = None,
     dtype: npt.DTypeLike = None,
 ) -> SatFuncCache:
@@ -226,6 +227,8 @@ def compute_satfunc_cache(
         `EndpointScaling.for_groups` with the same `region_groups`. A group with `None` is read
         as its tables are. `None` scales nothing. A hysteresis group's imbibition curves are
         scaled to its imbibition end-points.
+    :param leverett_rock: The porosity and permeability of each region group's cells, for a
+        group whose capillary pressure depends on them (see `get_leverett_rock_arguments_by_group`).
     :param out: Previous `SatFuncCache` to overwrite in place, or
         `None` to allocate a new one.
     :return: The populated `SatFuncCache`. `out` itself if given,
@@ -360,6 +363,7 @@ def compute_satfunc_cache(
                     **(
                         endpoints.capillary_overrides[group] or {} if endpoints is not None else {}
                     ),
+                    **(leverett_rock[group] or {} if leverett_rock is not None else {}),
                     **get_scaling_kwargs(
                         table=capillary_pressure_table,
                         scaling_kwargs=scaling_kwargs,

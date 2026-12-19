@@ -632,6 +632,59 @@ class Rock:
                 "saturations leave no room for mobile oil.",
             )
 
+        for lower_name, lower, upper_name, upper in (
+            (
+                "irreducible_water_saturation",
+                self.irreducible_water_saturation,
+                "maximum_water_saturation",
+                self.maximum_water_saturation,
+            ),
+            (
+                "connate_water_saturation",
+                self.connate_water_saturation,
+                "maximum_water_saturation",
+                self.maximum_water_saturation,
+            ),
+            (
+                "connate_gas_saturation",
+                self.connate_gas_saturation,
+                "residual_gas_saturation",
+                self.residual_gas_saturation,
+            ),
+            (
+                "residual_gas_saturation",
+                self.residual_gas_saturation,
+                "maximum_gas_saturation",
+                self.maximum_gas_saturation,
+            ),
+        ):
+            if lower is None or upper is None:
+                continue
+            above = int(np.count_nonzero(lower > upper))
+            if above:
+                report.warn(
+                    source=self,
+                    message=f"`{lower_name}` is above `{upper_name}` in {above} cell(s).",
+                )
+
+        initial_water = self.initial_water_saturation
+        if initial_water is not None:
+            if np.isinf(initial_water).any():
+                report.error(
+                    source=self, message="`initial_water_saturation` contains infinite values."
+                )
+            elif initial_water.size and np.isnan(initial_water).all():
+                report.warn(source=self, message="`SWATINIT` gives no value in any cell.")
+
+        for label, part in (
+            ("end point values", self.endpoint_values),
+            ("imbibition end points", self.imbibition_endpoints),
+            ("J-function", self.j_function),
+        ):
+            if part is not None:
+                with report.scope(label=label):
+                    part.validate(report=report)
+
     def convert(
         self,
         target: UnitSystem,

@@ -413,3 +413,44 @@ class TestJFunctionUnitsAgree:
         to_metric = get_conversion_factors(UnitSystem.FIELD, UnitSystem.METRIC)["pressure"]
         for in_metric, in_field in zip(metric, field, strict=True):
             np.testing.assert_allclose(in_metric, in_field * to_metric, rtol=1e-6)
+
+
+class TestRockAgainstSatfunc:
+    """`JFUNC` and `SWATINIT` are reported where a region has no curve for them to scale."""
+
+    def report(self, deck: str, satfunc: SatFunc) -> list[str]:
+        from bores.blackoil.satfunc.endpoints import check_capillary_keywords_have_curves
+        from bores.validation import ValidationReport
+
+        rock = Rock.from_deck(
+            DeckFile(HEADER + deck),
+            grid=Grid(),  # type: ignore[arg-type]
+            satfunc=make_capillary_satfunc(),
+            saturation_region=REGIONS,
+        )
+        report = ValidationReport()
+        check_capillary_keywords_have_curves(
+            rock=rock, satfunc=satfunc, saturation_region=REGIONS, report=report
+        )
+        return [str(issue) for issue in report.warnings]
+
+    def test_tabulated_curves_give_nothing_to_report(self) -> None:
+        found = self.report(
+            "JFUNC\n BOTH 30 20 /\nSWATINIT\n 0.3 0.3 0.3 0.3 /\n", make_capillary_satfunc()
+        )
+        assert found == []
+
+    def test_a_region_without_a_capillary_pressure_curve_is_reported_for_each_keyword(
+        self,
+    ) -> None:
+        found = self.report("JFUNC\n BOTH 30 20 /\nSWATINIT\n 0.3 0.3 0.3 0.3 /\n", make_satfunc())
+        for region in (1, 2):
+            assert any(f"saturation region {region}" in m and "oil-water" in m for m in found)
+            assert any(f"saturation region {region}" in m and "gas-oil" in m for m in found)
+            assert any(
+                f"saturation region {region}" in m and "`SWATINIT` is given in 2" in m
+                for m in found
+            )
+
+    def test_a_deck_with_neither_keyword_reports_nothing(self) -> None:
+        assert self.report("", make_satfunc()) == []

@@ -10,6 +10,7 @@ from bores.reservoir.rock.model import load_cell_array
 from bores.types import CellArray, UnitSystem
 from bores.units import UnitConversionTable, get_conversion_factors, resolve_unit_conversion_table
 from bores.utils import scale
+from bores.validation import ValidationReport, validator
 
 __all__ = ["IMBIBITION_ENDPOINT_KEYWORDS", "ImbibitionEndpoints"]
 
@@ -126,6 +127,48 @@ class ImbibitionEndpoints:
             array = getattr(self, field)
             if array is not None and np.nanmin(array, initial=0.0) < 0.0:
                 raise ValidationError(f"`{keyword}` must not be negative in any cell.")
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Checks the imbibition end-points for infinities, keywords that give no value anywhere,
+        and saturations that are out of order.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        for keyword, field in (
+            *SATURATION_FIELDS,
+            *RELATIVE_PERMEABILITY_FIELDS,
+            *PRESSURE_FIELDS,
+        ):
+            array = getattr(self, field)
+            if array is None:
+                continue
+            if np.isinf(array).any():
+                report.error(source=self, message=f"`{keyword}` contains infinite values.")
+            elif array.size and np.isnan(array).all():
+                report.warn(source=self, message=f"`{keyword}` gives no value in any cell.")
+        for lower, upper in (
+            ("connate_water_saturation", "critical_water_saturation"),
+            ("critical_water_saturation", "maximum_water_saturation"),
+            ("connate_gas_saturation", "critical_gas_saturation"),
+            ("critical_gas_saturation", "maximum_gas_saturation"),
+            ("water_relative_permeability_at_residual_oil", "maximum_water_relative_permeability"),
+            ("oil_relative_permeability_at_critical_water", "maximum_oil_relative_permeability"),
+            ("oil_relative_permeability_at_critical_gas", "maximum_oil_relative_permeability"),
+            ("gas_relative_permeability_at_residual_oil", "maximum_gas_relative_permeability"),
+        ):
+            low, high = getattr(self, lower), getattr(self, upper)
+            if low is None or high is None:
+                continue
+            with np.errstate(invalid="ignore"):
+                above = int(np.count_nonzero(low > high))
+            if above:
+                report.warn(
+                    source=self,
+                    message=f"`{lower}` is above `{upper}` in {above} cell(s).",
+                )
 
     def convert(
         self,

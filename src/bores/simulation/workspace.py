@@ -12,7 +12,10 @@ from bores.blackoil.caches.transmissibility import (
     compute_transmissibility_cache,
 )
 from bores.blackoil.fluids.model import BlackOil
-from bores.blackoil.satfunc.endpoints import build_endpoint_scaling
+from bores.blackoil.satfunc.endpoints import (
+    build_endpoint_scaling,
+    get_leverett_rock_arguments_by_group,
+)
 from bores.precision import get_dtype
 from bores.reservoir.boundary.compile import CompiledBoundaryConditions
 from bores.reservoir.boundary.workspace import AquiferWorkspace, build_aquifer_workspace
@@ -156,6 +159,10 @@ def build_simulation_workspace(
         else None
     )
 
+    leverett_rock = get_leverett_rock_arguments_by_group(
+        rock=rock, satfunc=fluid.satfunc, region_groups=region_groups
+    )
+
     has_oil = runspec.phases.oil if runspec.phases is not None else fluid.pvt.has_oil
     reference_phase = FluidPhase.OIL if has_oil else FluidPhase.WATER
     capillary_effects_enabled = runspec.physics_options.capillary_effects_enabled
@@ -173,6 +180,7 @@ def build_simulation_workspace(
         hysteresis=hysteresis,
         region_groups=region_groups,
         endpoints=grouped_endpoints,
+        leverett_rock=leverett_rock,
         salinity=salinity,
         freeze_saturation_pressure=runspec.physics_options.freeze_saturation_pressure,
         frozen_bubble_point_pressure=frozen_bubble_point_pressure,

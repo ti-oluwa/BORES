@@ -29,9 +29,11 @@ from bores.blackoil.satfunc.endpoints import (
     CellEndpoints,
     EndpointScaling,
     build_endpoint_scaling,
+    capillary_pressure_uses_rock,
     get_capillary_overrides,
+    get_leverett_rock_arguments,
+    get_maximum_water_capillary_pressure,
     get_table_endpoints,
-    get_water_table_maximum,
     make_scaling_scratch,
 )
 from bores.blackoil.satfunc.regions import SatFunc
@@ -75,8 +77,8 @@ __all__ = [
     "get_active_cells",
     "initial_state_needs_equilibration",
     "initialize_equilibrium_arrays",
-    "initialize_reservoir",
     "initialize_reservoir_state",
+    "initialize_state_and_rock",
     "initialize_water_gas_state",
     "invert_capillary_pressure_curves",
     "warn_on_inconsistent_phase_state",
@@ -680,6 +682,7 @@ def get_saturations_from_capillary_pressure(
     dtype: npt.DTypeLike,
     saturation_samples: Integer | None = None,
     scaling: CellEndpoints | None = None,
+    rock_overrides: dict[str, CellArray] | None = None,
 ) -> CapillarySaturations:
     """
     Recovers `Sw(z)` and `Sg(z)` from the capillary pressure the fluids sit at, which gives a
@@ -710,6 +713,8 @@ def get_saturations_from_capillary_pressure(
         Defaults to the `CAPILLARY_INVERSION_SATURATION_SAMPLES` constant.
     :param scaling: The end-points of these cells, which scale a tabulated curve to each of
         them as the simulator does. Cells with the same ones share a curve.
+    :param rock_overrides: The porosity and permeability of these cells, for a capillary pressure
+        that depends on them (a Leverett J-function). Cells with the same ones share a curve.
     :returns: The saturations, and the capillary pressures the cells sit at.
     """
     if saturation_samples is None:
@@ -741,7 +746,19 @@ def get_saturations_from_capillary_pressure(
         if scaling is not None and scales_table
         else ()
     )
-    curve_ids, unique_endpoints = index_unique_endpoints(swc, sorw, sorg, sgr, *scaling_keys)  # type: ignore[arg-type]
+    rock_keys = (
+        (rock_overrides["porosity"], rock_overrides["permeability"])
+        if rock_overrides is not None and capillary_pressure_uses_rock(capillary_pressure)
+        else ()
+    )
+    curve_ids, unique_endpoints = index_unique_endpoints(
+        swc,  # type: ignore[arg-type]
+        sorw,  # type: ignore[arg-type]
+        sorg,  # type: ignore[arg-type]
+        sgr,  # type: ignore[arg-type]
+        *rock_keys,  # type: ignore[arg-type]
+        *scaling_keys,  # type: ignore[arg-type]
+    )
     # One cell of each curve says which end-points scale it
     representative_cells = np.zeros(unique_endpoints[0].shape[0], dtype=np.float64)
     representative_cells[curve_ids] = np.arange(n)
@@ -764,6 +781,7 @@ def get_saturations_from_capillary_pressure(
     def endpoint_arguments(
         endpoints: tuple[NumberArray[OneDimension], ...],
     ) -> dict[str, NumberArray[OneDimension]]:
+        assert saturation_samples is not None
         return typing.cast(
             "dict[str, NumberArray[OneDimension]]",
             dict(
@@ -771,6 +789,14 @@ def get_saturations_from_capillary_pressure(
                 residual_oil_saturation_water=np.repeat(endpoints[1], saturation_samples),  # type: ignore[arg-type]
                 residual_oil_saturation_gas=np.repeat(endpoints[2], saturation_samples),  # type: ignore[arg-type]
                 residual_gas_saturation=np.repeat(endpoints[3], saturation_samples),  # type: ignore[arg-type]
+                **(
+                    dict(
+                        porosity=np.repeat(endpoints[4], saturation_samples),
+                        permeability=np.repeat(endpoints[5], saturation_samples),
+                    )
+                    if rock_keys
+                    else {}
+                ),
             ),
         )
 
@@ -940,6 +966,7 @@ def initialize_center_point_equilibrium(
     dtype: npt.DTypeLike = None,
     saturation_samples: Integer | None = None,
     scaling: CellEndpoints | None = None,
+    rock_overrides: dict[str, CellArray] | None = None,
     active: npt.NDArray[np.bool_] | None = None,
     **kwargs: typing.Any,
 ) -> EquilibriumArrays:
@@ -1313,6 +1340,7 @@ def initialize_center_point_equilibrium(
             dtype=dtype,
             saturation_samples=saturation_samples,
             scaling=scaling,
+            rock_overrides=rock_overrides,
         )
         water_saturation = capillary_saturations.water_saturation
         gas_saturation = capillary_saturations.gas_saturation
@@ -2066,6 +2094,12 @@ def initialize_equilibrium_arrays(
             active=active_cells[mask] if active_cells is not None else None,
         )
 
+        if not gas_water_model and capillary_pressure_uses_rock(capillary_pressure):
+            initialization_kwargs["rock_overrides"] = get_leverett_rock_arguments(
+                rock=reservoir.rock,
+                cells=mask,  # type: ignore[arg-type]
+            )
+
         center_point_initializer: CenterPointInitializer = initialize_center_point_equilibrium
         if gas_water_model:
             center_point_initializer = initialize_gas_water_center_point_equilibrium
@@ -2333,6 +2367,11 @@ def compute_initial_capillary_pressures(
             oil_saturation=oil_saturation[mask],  # type: ignore[arg-type]
             gas_saturation=gas_saturation[mask],  # type: ignore[arg-type]
             **get_capillary_overrides_of_cells(rock=rock, scaling=endpoint_scaling, cells=mask),
+            **(
+                get_leverett_rock_arguments(rock=rock, cells=mask)  # type: ignore[arg-type]
+                if capillary_pressure_uses_rock(capillary_pressure)
+                else {}
+            ),
             **(
                 dict(
                     endpoints=endpoint_scaling.select(mask),
@@ -2736,7 +2775,7 @@ class InitialWaterScaling(typing.NamedTuple):
     """Which cells hold their `SWATINIT`."""
 
 
-def apply_initial_water_saturation_to_rock(*, rock: Rock, result: InitialWaterScaling) -> Rock:
+def rock_with_scaled_capillary_pressure(*, rock: Rock, result: InitialWaterScaling) -> Rock:
     """
     Returns the rock with the capillary pressure end-points `scale_capillary_pressure_to_initial_water`
     found, so that the simulator reads the same curves equilibrium was held on. Endpoint scaling
@@ -2847,7 +2886,7 @@ def scale_capillary_pressure_to_initial_water(
     without_table = flat_curve = 0
     for satnum, selector in iterate_regions(saturation_region):
         region = satfunc.region(satnum)
-        water_table = get_water_table_maximum(region.capillary_pressure)
+        water_table = get_maximum_water_capillary_pressure(region.capillary_pressure)
         cells = np.flatnonzero(wanted if isinstance(selector, slice) else wanted & selector)
         if cells.size == 0:
             continue
@@ -2921,7 +2960,7 @@ def scale_capillary_pressure_to_initial_water(
     )
 
 
-def initialize_reservoir(
+def initialize_state_and_rock(
     reservoir: Reservoir,
     pvt: PVT,
     *,
@@ -3340,7 +3379,7 @@ def initialize_reservoir(
                 gas_saturation_array = honoured.gas_saturation
             reservoir = Reservoir(
                 grid=reservoir.grid,
-                rock=apply_initial_water_saturation_to_rock(rock=reservoir.rock, result=honoured),
+                rock=rock_with_scaled_capillary_pressure(rock=reservoir.rock, result=honoured),
                 regions=reservoir.regions,
                 faults=reservoir.faults,
                 unit_system=reservoir.unit_system,
@@ -3606,7 +3645,7 @@ def initialize_reservoir(
 Params = typing.ParamSpec("Params")
 
 
-def return_state_only(
+def drop_rock_from_result(
     function: typing.Callable[Params, tuple[ReservoirState, Rock]],
 ) -> typing.Callable[Params, ReservoirState]:
     """Makes a function that returns the state and the rock return only the state."""
@@ -3618,4 +3657,4 @@ def return_state_only(
     return wrapper
 
 
-initialize_reservoir_state = return_state_only(initialize_reservoir)
+initialize_reservoir_state = drop_rock_from_result(initialize_state_and_rock)

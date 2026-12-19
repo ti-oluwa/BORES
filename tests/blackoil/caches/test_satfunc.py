@@ -262,3 +262,93 @@ class TestScaledSaturationFunctions:
             plain.water_relative_permeability[2:],
             atol=1e-6,
         )
+
+
+class TestLeverettJPerCellRock:
+    """A Leverett J-function curve is evaluated with each cell's own porosity and permeability."""
+
+    def table(self, *, porosity: float, permeability: float):
+        from bores.blackoil.satfunc.capillary_pressure.models.leverett_j import (
+            LeverettJCapillaryPressureTable,
+        )
+
+        return LeverettJCapillaryPressureTable(
+            irreducible_water_saturation=0.2,
+            residual_oil_saturation_water=0.2,
+            residual_oil_saturation_gas=0.1,
+            residual_gas_saturation=0.05,
+            porosity=porosity,
+            permeability=permeability,
+        )
+
+    def satfunc(self, **rock: float) -> SatFunc:
+        return SatFunc(
+            tables={
+                1: SatFuncTables(
+                    relative_permeability=_relperm_table("baker_linear_rule"),
+                    capillary_pressure=self.table(**rock),
+                )
+            }
+        )
+
+    def test_two_cells_get_the_pressure_of_two_scalar_rocks(self) -> None:
+        from bores.blackoil.satfunc.endpoints import get_leverett_rock_arguments_by_group
+
+        regions = np.ones(2, dtype=np.int32)
+        sw = np.array([0.4, 0.4])
+        so = np.array([0.5, 0.5])
+        sg = np.array([0.1, 0.1])
+        groups = group_cells_by_region(saturation_region=regions)
+        rock = type("RockLike", (), {})()
+        rock.porosity = np.array([0.1, 0.3])
+        rock.absolute_permeability = type(
+            "Permeability",
+            (),
+            dict(x=np.array([50.0, 400.0]), y=np.array([150.0, 400.0])),
+        )()
+        satfunc = self.satfunc(porosity=0.2, permeability=100.0)
+        per_cell = compute_satfunc_cache(
+            water_saturation=sw,
+            oil_saturation=so,
+            gas_saturation=sg,
+            saturation_region=regions,
+            satfunc=satfunc,
+            region_groups=groups,
+            leverett_rock=get_leverett_rock_arguments_by_group(
+                rock=rock,  # type: ignore[arg-type]
+                satfunc=satfunc,
+                region_groups=groups,
+            ),
+            dtype=np.float64,
+        )
+        for cell, (porosity, permeability) in enumerate([(0.1, 100.0), (0.3, 400.0)]):
+            scalar = compute_satfunc_cache(
+                water_saturation=sw,
+                oil_saturation=so,
+                gas_saturation=sg,
+                saturation_region=regions,
+                satfunc=self.satfunc(porosity=porosity, permeability=permeability),
+                region_groups=groups,
+                dtype=np.float64,
+            )
+            np.testing.assert_allclose(
+                per_cell.oil_water_capillary_pressure[cell],
+                scalar.oil_water_capillary_pressure[cell],
+                rtol=1e-12,
+            )
+        assert per_cell.oil_water_capillary_pressure[0] != pytest.approx(
+            per_cell.oil_water_capillary_pressure[1]
+        )
+
+    def test_a_table_that_does_not_depend_on_the_rock_gets_nothing(self) -> None:
+        from bores.blackoil.satfunc.endpoints import get_leverett_rock_arguments_by_group
+
+        groups = group_cells_by_region(saturation_region=np.array([1, 1], dtype=np.int32))
+        assert (
+            get_leverett_rock_arguments_by_group(
+                rock=None,  # type: ignore[arg-type]
+                satfunc=_satfunc(),
+                region_groups=groups,
+            )
+            is None
+        )

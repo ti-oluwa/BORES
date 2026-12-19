@@ -16,7 +16,14 @@ from bores.blackoil.satfunc.endpoints import GroupedEndpoints
 from bores.reservoir.regions import RegionGroups
 from bores.reservoir.state import Hysteresis
 from bores.reservoir.workspace import HysteresisWorkspace
-from bores.types import Boolean, CellArray, FluidPhase, IntCellArray
+from bores.types import (
+    Boolean,
+    CellArray,
+    FluidPhase,
+    IntCellArray,
+    NumberArray,
+    OneDimension,
+)
 
 __all__ = ["PhysicsCache", "compute_physics_cache"]
 
@@ -54,6 +61,7 @@ def compute_physics_cache(
     region_groups: RegionGroups | None = None,
     imbibition_region: IntCellArray | None = None,
     endpoints: GroupedEndpoints | None = None,
+    leverett_rock: tuple[dict[str, NumberArray[OneDimension]] | None, ...] | None = None,
     freeze_saturation_pressure: Boolean = False,
     frozen_bubble_point_pressure: CellArray | None = None,
     frozen_dew_point_pressure: CellArray | None = None,
@@ -99,6 +107,8 @@ def compute_physics_cache(
     :param region_groups: Cells grouped by saturation region, built once for the run with
         `Regions.group_saturation_cells` and forwarded to `compute_satfunc_cache`. Built on
         every call from `saturation_region` when not given.
+    :param leverett_rock: Each group's porosity and permeability where its capillary pressure
+        depends on them, forwarded to `compute_satfunc_cache`.
     :param endpoints: End-points that scale each group's saturation functions, grouped as
         `region_groups` is. Forwarded to `compute_satfunc_cache`.
     :param imbibition_region: Per-cell `IMBNUM`, read only when `region_groups` is not given and
@@ -161,6 +171,7 @@ def compute_physics_cache(
         region_groups=region_groups,
         imbibition_region=imbibition_region,
         endpoints=endpoints,
+        leverett_rock=leverett_rock,
         out=out.satfunc if out is not None else None,
         dtype=dtype,
     )

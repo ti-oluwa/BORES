@@ -25,6 +25,7 @@ if typing.TYPE_CHECKING:
     from bores.blackoil.satfunc.relperm.tables import RelativePermeabilityTable
     from bores.reservoir.regions import RegionGroups
     from bores.reservoir.rock.model import Rock
+    from bores.validation import ValidationReport
 
 __all__ = [
     "CellEndpoints",
@@ -33,10 +34,14 @@ __all__ = [
     "ScalingScratch",
     "TableCurve",
     "build_endpoint_scaling",
-    "get_gas_oil_table_maximum",
-    "get_j_function_heights",
+    "capillary_pressure_uses_rock",
+    "check_capillary_keywords_have_curves",
+    "get_jfunction_capillary_maxima",
+    "get_leverett_rock_arguments",
+    "get_leverett_rock_arguments_by_group",
+    "get_maximum_gas_oil_capillary_pressure",
+    "get_maximum_water_capillary_pressure",
     "get_table_endpoints",
-    "get_water_table_maximum",
     "is_scalable",
     "make_scaling_scratch",
     "pick",
@@ -695,7 +700,7 @@ def resolve_imbibition_endpoints(
     )  # type: ignore[arg-type]
 
 
-def get_water_table_maximum(
+def get_maximum_water_capillary_pressure(
     capillary_pressure: "CapillaryPressureTable | None",
 ) -> tuple[Number, str] | None:
     """
@@ -723,7 +728,7 @@ def get_water_table_maximum(
     return np.max(np.abs(table.capillary_pressure)), key
 
 
-def get_gas_oil_table_maximum(
+def get_maximum_gas_oil_capillary_pressure(
     capillary_pressure: "CapillaryPressureTable | None",
 ) -> tuple[Number, str] | None:
     """
@@ -748,7 +753,7 @@ def get_gas_oil_table_maximum(
     return np.max(np.abs(table.capillary_pressure)), "gas_oil"
 
 
-def get_j_function_heights(
+def get_jfunction_capillary_maxima(
     *, rock: "Rock", satfunc: "SatFunc", saturation_region: IntCellArray
 ) -> dict[str, NumberArray[OneDimension]]:
     """
@@ -771,13 +776,13 @@ def get_j_function_heights(
             "maximum_oil_water_capillary_pressure",
             j_function.scales_water,
             j_function.oil_water_surface_tension,
-            get_water_table_maximum,
+            get_maximum_water_capillary_pressure,
         ),
         (
             "maximum_gas_oil_capillary_pressure",
             j_function.scales_gas,
             j_function.gas_oil_surface_tension,
-            get_gas_oil_table_maximum,
+            get_maximum_gas_oil_capillary_pressure,
         ),
     ):
         if not applies:
@@ -786,7 +791,7 @@ def get_j_function_heights(
         for region in regions.tolist():
             found = find(satfunc.region(region).capillary_pressure)
             maxima[region] = np.nan if found is None else found[0]
-        factor = j_function.get_height_factor(
+        factor = j_function.get_capillary_pressure_scale(
             surface_tension=tension,  # type: ignore[arg-type]
             porosity=rock.porosity,
             permeability_x=permeability.x,
@@ -794,8 +799,143 @@ def get_j_function_heights(
             permeability_z=permeability.z,
             unit_system=rock.unit_system,
         )
-        heights[field] = gather_by_region(regions=saturation_region, values=maxima) * factor
+        heights[field] = gather_by_region(regions=saturation_region, values=maxima) * factor  # type: ignore[assignment]
     return heights
+
+
+def capillary_pressure_uses_rock(capillary_pressure: "CapillaryPressureTable | None") -> Boolean:
+    """Returns whether a capillary pressure table computes its curve from the cell's rock."""
+    from bores.blackoil.satfunc.capillary_pressure.models.leverett_j import (
+        LeverettJCapillaryPressureTable,
+    )
+
+    return isinstance(capillary_pressure, LeverettJCapillaryPressureTable)
+
+
+def get_leverett_rock_arguments(
+    *, rock: "Rock", cells: "IntArray[OneDimension] | BooleanArray[OneDimension] | slice | None"
+) -> dict[str, NumberArray[OneDimension]]:
+    """
+    Returns each cell's porosity and permeability under the keywords a Leverett J-function
+    capillary pressure table is evaluated with. Its permeability is the mean of the horizontal
+    ones, `(PERMX + PERMY) / 2`, as `JFUNC` reads by default.
+
+    :param rock: The rock.
+    :param cells: Indices or a mask of the cells, a slice, or `None` for all of them.
+    :returns: `porosity` and `permeability`, one value per cell.
+    """
+    permeability = rock.absolute_permeability
+    horizontal = 0.5 * (permeability.x + permeability.y)
+    index = slice(None) if cells is None else cells
+    return typing.cast(
+        "dict[str, NumberArray[OneDimension]]",
+        {"porosity": rock.porosity[index], "permeability": horizontal[index]},
+    )
+
+
+def get_leverett_rock_arguments_by_group(
+    *, rock: "Rock", satfunc: "SatFunc", region_groups: "RegionGroups"
+) -> tuple[dict[str, NumberArray[OneDimension]] | None, ...] | None:
+    """
+    Returns, for each region group, the porosity and permeability of its cells where its
+    capillary pressure depends on them (a Leverett J-function), and `None` elsewhere.
+
+    :param rock: The rock.
+    :param satfunc: The saturation functions, by region.
+    :param region_groups: The cells grouped by region.
+    :returns: One entry per group, or `None` when no group's capillary pressure depends on the
+        rock, so that there is nothing to pass on.
+    """
+    groups = tuple(
+        get_leverett_rock_arguments(rock=rock, cells=cells)  # type: ignore[arg-type]
+        if capillary_pressure_uses_rock(satfunc.resolve(saturation, imbibition).capillary_pressure)
+        else None
+        for saturation, imbibition, cells in zip(
+            region_groups.saturation_regions,
+            region_groups.imbibition_regions,
+            region_groups.cell_indices,
+            strict=True,
+        )
+    )
+    return groups if any(group is not None for group in groups) else None
+
+
+def check_capillary_keywords_have_curves(
+    *,
+    rock: "Rock",
+    satfunc: "SatFunc",
+    saturation_region: IntCellArray | None,
+    report: "ValidationReport",
+) -> None:
+    """
+    Reports what the rock's `JFUNC` and `SWATINIT` cannot do with the capillary pressure tables
+    of the regions they apply to: they scale a tabulated curve, so a region with none (or with a
+    Leverett J-function model, which already depends on the rock) is left as it is.
+
+    :param rock: The rock, whose `j_function` and `initial_water_saturation` are read.
+    :param satfunc: The saturation functions, by region.
+    :param saturation_region: `SATNUM` of every cell, `None` for one region.
+    :param report: Report to add findings to.
+    """
+    from bores.blackoil.satfunc.capillary_pressure.models.leverett_j import (
+        LeverettJCapillaryPressureTable,
+    )
+
+    j_function = rock.j_function
+    initial_water = rock.initial_water_saturation
+    if j_function is None and initial_water is None:
+        return
+    wants_initial = initial_water is not None and bool(np.isfinite(initial_water).any())
+    if j_function is None and not wants_initial:
+        return
+
+    n_cells = len(rock.porosity)
+    regions = np.ones(n_cells, dtype=np.int32) if saturation_region is None else saturation_region
+    for region in np.unique(regions).tolist():
+        if region not in satfunc.tables:
+            continue
+
+        pressure = satfunc.region(region).capillary_pressure
+        label = f"saturation region {region}"
+        if j_function is not None:
+            if isinstance(pressure, LeverettJCapillaryPressureTable):
+                report.warn(
+                    source="Rock",
+                    message=f"In {label}, `JFUNC` is in the deck, but this region's capillary pressure is a "
+                    "Leverett J-function model that already depends on porosity and "
+                    "permeability, so `JFUNC` has no effect here.",
+                )
+                continue
+
+            for curve, applies, found in (
+                (
+                    "oil-water",
+                    j_function.scales_water,
+                    get_maximum_water_capillary_pressure(pressure),
+                ),
+                (
+                    "gas-oil",
+                    j_function.scales_gas,
+                    get_maximum_gas_oil_capillary_pressure(pressure),
+                ),
+            ):
+                if applies and found is None:
+                    report.warn(
+                        source="Rock",
+                        message=f"In {label}, `JFUNC` scales the {curve} curve, but this region has no "
+                        f"tabulated {curve} capillary pressure curve, so it has no effect here.",
+                    )
+
+        if wants_initial and get_maximum_water_capillary_pressure(pressure) is None:
+            held = initial_water[regions == region]  # type: ignore[index]
+            count = int(np.count_nonzero(np.isfinite(held)))
+            if count:
+                report.warn(
+                    source="Rock",
+                    message=f"In {label}, `SWATINIT` is given in {count} cell(s), but this region has no "
+                    "tabulated water capillary pressure curve to scale, so they keep the "
+                    "saturation equilibrium gives them.",
+                )
 
 
 def build_endpoint_scaling(
@@ -880,7 +1020,7 @@ def build_endpoint_scaling(
 
     if rock.j_function is not None:
         replaced = 0
-        for name, height in get_j_function_heights(
+        for name, height in get_jfunction_capillary_maxima(
             rock=rock, satfunc=satfunc, saturation_region=saturation_region
         ).items():
             given_height = resolved[name]
