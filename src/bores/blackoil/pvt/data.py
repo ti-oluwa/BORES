@@ -345,8 +345,9 @@ class PVTData(StoreSerializable):
             if value is not None and isinstance(value, np.ndarray) and value.dtype != dtype:
                 object.__setattr__(self, field.name, value.astype(dtype, copy=False))
 
-        if self.dtype != dtype:
-            object.__setattr__(self, "dtype", dtype)
+        # Always store the `np.dtype`, since `np.float32 == np.dtype("float32")` but only the
+        # latter has `.type`.
+        object.__setattr__(self, "dtype", dtype)
 
     def convert(
         self,

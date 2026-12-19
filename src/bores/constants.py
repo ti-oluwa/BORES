@@ -1290,6 +1290,13 @@ DEFAULT_CONSTANTS: dict[str, typing.Any | Constant | ConstantFactory] = {
         ),
         unit="dimensionless",
     ),
+    "ANALYTIC_PVT_MAX_PRESSURE": Constant(
+        value=20000.0,
+        description=(
+            "Highest pressure the tables built from the analytic `PVTW` and `PVCDO` records cover, whatever their reference pressure."
+        ),
+        unit="psi",
+    ),
     "PVCO_PRESSURE_SPAN_FACTOR": Constant(
         value=3.0,
         description=(

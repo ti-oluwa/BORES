@@ -207,7 +207,7 @@ class ScheduleItem(typing.Generic[ModelT]):
         """
         if firings.count(self.name) >= typing.cast(Number, self.max_firings):
             return False
-        
+
         last_time = firings.last_time(self.name)
         if last_time is None:
             return True

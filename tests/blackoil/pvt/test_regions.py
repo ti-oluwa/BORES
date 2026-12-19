@@ -38,6 +38,8 @@ PVTG = """PVTG
 """
 PVTW = "PVTW\n 4000 1.03 3e-6 0.3 2e-6 /\n"
 DENSITY = "DENSITY\n 53 64 0.05 /\n"
+DENSITY_TWO_REGIONS = "DENSITY\n 53 64 0.05 /\n 53 64 0.05 /\n"
+PVTW_TWO_REGIONS = "PVTW\n 4000 1.03 3e-6 0.3 2e-6 /\n 4000 1.03 3e-6 0.3 2e-6 /\n"
 
 
 def make_deck(
@@ -180,6 +182,21 @@ class TestWater:
         )
         assert water.viscosity(at(pressure), T) == pytest.approx(expected_mu, rel=1e-4)
 
+    @pytest.mark.parametrize("pressure", [1000.0, 3000.0, 9000.0])
+    def test_a_reference_at_atmospheric_pressure_still_covers_the_reservoir(
+        self, pressure: Number
+    ) -> None:
+        pvdo = "PVDO\n 500 1.30 1.2\n 2000 1.25 1.3\n 5000 1.20 1.5 /\n"
+        deck = make_deck(pvdo + "PVTW\n 14.7 1.0 3e-6 0.5 0 /\n" + DENSITY, phases="OIL\nWATER")
+        water = (
+            PVT.from_deck(deck, temperature=TEMPERATURE, dtype=np.float64).region(1).tables.water
+        )
+        assert water is not None
+        x = 3e-6 * (pressure - 14.7)
+        assert water.formation_volume_factor(at(pressure), T) == pytest.approx(
+            1.0 / (1.0 + x + 0.5 * x * x), rel=1e-4
+        )
+
     def test_the_density_is_the_stock_tank_density_over_the_formation_volume_factor(
         self, pvt: PVT
     ) -> None:
@@ -227,6 +244,20 @@ class TestDeadOil:
             0.8 * (1.0 + x + 0.5 * x * x) / (1.0 + y + 0.5 * y * y), rel=2e-3
         )
 
+    @pytest.mark.parametrize("pressure", [3000.0, 9000.0])
+    def test_a_pvcdo_reference_at_atmospheric_pressure_still_covers_the_reservoir(
+        self, pressure: Number
+    ) -> None:
+        deck = make_deck(
+            "PVCDO\n 14.7 1.35 1e-5 0.8 3e-6 /\n" + PVTW + DENSITY, phases="OIL\nWATER"
+        )
+        oil = PVT.from_deck(deck, temperature=TEMPERATURE, dtype=np.float64).region(1).tables.oil
+        assert oil is not None
+        x = 1e-5 * (pressure - 14.7)
+        assert oil.formation_volume_factor(at(pressure), T) == pytest.approx(
+            1.35 / (1.0 + x + 0.5 * x * x), rel=1e-4
+        )
+
 
 class TestRegions:
     """A region is found by its number."""
@@ -249,6 +280,22 @@ class TestRegions:
         assert len(pvt) == 1
         assert 1 in pvt
         assert 2 not in pvt
+
+    @pytest.mark.parametrize(
+        ("water", "density", "missing"),
+        [
+            ("PVTW\n 4000 1.03 3e-6 0.3 2e-6 /\n", DENSITY_TWO_REGIONS, "water"),
+            (PVTW_TWO_REGIONS, DENSITY, "DENSITY"),
+        ],
+        ids=["water", "density"],
+    )
+    def test_a_table_given_for_fewer_regions_than_the_deck_has_is_reported(
+        self, water: str, density: str, missing: str
+    ) -> None:
+        pvdo = "PVDO\n" + 2 * " 500 1.30 1.2\n 2000 1.25 1.3\n 5000 1.20 1.5 /\n"
+        deck = make_deck(pvdo + water + density, phases="OIL\nWATER")
+        with pytest.raises(ValidationError, match=missing):
+            PVT.from_deck(deck, temperature=TEMPERATURE, dtype=np.float64)
 
     def test_a_pvt_with_an_oil_table_has_oil(self, pvt: PVT) -> None:
         assert pvt.has_oil

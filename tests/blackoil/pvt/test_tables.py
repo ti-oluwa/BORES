@@ -409,3 +409,62 @@ class TestGas:
         assert oil.db_drv(3000.0, TEMPERATURE, 2e-5) is None
         assert oil.dμ_drv(3000.0, TEMPERATURE, 2e-5) is None
         assert oil.dρ_drv(3000.0, TEMPERATURE, 2e-5) is None
+
+
+class TestLinearTablesAreFlatOutsideTheirPressureKnots:
+    """A linear 2-D table holds its value outside the pressure knots, and so its slope is zero."""
+
+    @pytest.fixture(autouse=True)
+    def double_precision(self) -> Iterator[None]:
+        with with_precision(np.float64), warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            yield
+
+    @pytest.mark.parametrize("pressure", [200.0, 9000.0])
+    @pytest.mark.parametrize("quantity", ["formation_volume_factor", "viscosity"])
+    def test_the_pressure_slope_is_zero_where_the_value_is_held(
+        self, quantity: str, pressure: Number
+    ) -> None:
+        oil = resample(synthetic.build_oil_table(False), "linear")
+        state = {"solution_gor": 300.0, "bubble_point_pressure": 20000.0}
+        derivative = {"formation_volume_factor": oil.db_dp, "viscosity": oil.dμ_dp}[quantity]
+        value = getattr(oil, quantity)
+        expected = central_difference(lambda p: value(p, 200.0, **state), pressure)
+        assert float(derivative(pressure, 200.0, **state)) == pytest.approx(expected, abs=1e-12)
+        assert float(derivative(pressure, 200.0, **state)) == pytest.approx(0.0, abs=1e-12)
+
+    def test_the_bubble_point_slope_is_zero_beyond_the_last_rs_node(self) -> None:
+        oil = resample(synthetic.build_oil_table(False), "linear")
+        beyond = np.array([RS_AXIS[-1] + 100.0])
+        assert float(oil.dpb_drs(beyond, np.array([200.0]))) == pytest.approx(0.0, abs=1e-12)
+
+
+class TestBubblePointSlopeBroadcasts:
+    @pytest.mark.parametrize("method", ["linear", "cubic"])
+    def test_a_scalar_temperature_pairs_with_every_solution_gor(
+        self, five_temperatures: None, method: str
+    ) -> None:
+        oil = resample(synthetic.build_oil_table(False), method)
+        solution_gor = np.array([250.0, 600.0])
+        scalar = oil.dpb_drs(solution_gor, 200.0)
+        paired = oil.dpb_drs(solution_gor, np.full(2, 200.0))
+        np.testing.assert_allclose(scalar, paired)
+
+
+class TestDtypeSpelling:
+    """A table built from data of any dtype spelling answers scalar and one-element queries."""
+
+    @pytest.mark.parametrize("dtype", [None, np.float32, np.float64, "float64"])
+    def test_a_single_point_query_works_whatever_the_dtype_spelling(self, dtype: object) -> None:
+        data = PVTData(
+            phase=FluidPhase.GAS,
+            pressures=np.array([1000.0, 2000.0]),
+            temperatures=np.array([100.0, 200.0]),
+            density_table=np.full((2, 2), 5.0),
+            dtype=dtype,
+            unit_system=UnitSystem.FIELD,
+        )
+        table = PVTTable(data, validate=False)
+        assert isinstance(table.dtype, np.dtype)
+        assert float(table.density(1500.0, 150.0)) == pytest.approx(5.0)
+        assert float(table.density(np.array([1500.0]), np.array([150.0]))) == pytest.approx(5.0)

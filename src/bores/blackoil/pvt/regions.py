@@ -847,12 +847,46 @@ def build_oil_data_from_pvdo(
     )
 
 
+def build_analytic_pressure_axis(
+    *,
+    reference_pressure: Number,
+    unit_system: UnitSystem,
+    n_points: int,
+    lower_fraction: Number,
+    upper_multiple: Number,
+    dtype: npt.DTypeLike = None,
+) -> FloatArray[OneDimension]:
+    """
+    Builds the pressure grid of a table evaluated from an analytic `PVTW` or `PVCDO` record.
+
+    The grid runs from `lower_fraction` of the reference pressure up to the larger of
+    `upper_multiple` times it and `c.ANALYTIC_PVT_MAX_PRESSURE`, so it covers the pressures a
+    reservoir reaches however low the record's reference pressure is.
+
+    :param reference_pressure: Reference pressure of the record.
+    :param unit_system: Unit system of the record.
+    :param n_points: Number of grid points.
+    :param lower_fraction: Lowest pressure as a fraction of the reference pressure.
+    :param upper_multiple: Highest pressure as a multiple of the reference pressure, when that
+        is higher than the fixed ceiling.
+    :param dtype: Data type of the grid. Double precision if not given.
+    :returns: Strictly increasing pressures.
+    """
+    ceiling = (
+        c.ANALYTIC_PVT_MAX_PRESSURE
+        * get_conversion_factors(UnitSystem.FIELD, unit_system)["pressure"]
+    )
+    lowest = max(0.0, lower_fraction * reference_pressure)
+    highest = max(upper_multiple * reference_pressure, ceiling)
+    return np.linspace(lowest, highest, n_points, dtype=dtype or np.float64)  # type: ignore[return-value]
+
+
 def build_oil_data_from_pvcdo(
     pvcdo_record: dict[str, Number],
     density_record: dict[str, Number] | None,
     temperature: TemperatureSpec,
     unit_system: UnitSystem,
-    n_pressure_points: int = 40,
+    n_pressure_points: int = 100,
     interpolation_method: InterpolationMethod = "linear",
     depth_range: tuple[Number, Number] | None = None,
     dtype: npt.DTypeLike = None,
@@ -892,8 +926,12 @@ def build_oil_data_from_pvcdo(
     if reference_viscosity <= 0:
         raise ValidationError("`PVCDO` viscosity must be positive.")
 
-    pressures = np.linspace(
-        max(0.0, reference_pressure / 5.0), reference_pressure * 5.0, n_pressure_points
+    pressures = build_analytic_pressure_axis(
+        reference_pressure=reference_pressure,
+        unit_system=unit_system,
+        n_points=n_pressure_points,
+        lower_fraction=0.2,
+        upper_multiple=5.0,
     )
     delta_p = pressures - reference_pressure
     x = oil_compressibility * delta_p
@@ -1332,7 +1370,7 @@ def build_water_data_from_pvtw(
     temperature: TemperatureSpec,
     unit_system: UnitSystem,
     salinity: Number = 0.0,
-    n_pressure_points: int = 50,
+    n_pressure_points: int = 100,
     interpolation_method: InterpolationMethod = "linear",
     depth_range: tuple[Number, Number] | None = None,
     dtype: npt.DTypeLike = None,
@@ -1390,9 +1428,14 @@ def build_water_data_from_pvtw(
     if reference_water_viscosity <= 0:
         raise ValidationError("`PVTW` viscosity must be positive.")
 
-    min_pressure = max(0.0, reference_pressure / 10.0)
-    max_pressure = reference_pressure * 10.0
-    pressures = np.linspace(min_pressure, max_pressure, n_pressure_points, dtype=dtype)
+    pressures = build_analytic_pressure_axis(
+        reference_pressure=reference_pressure,
+        unit_system=unit_system,
+        n_points=n_pressure_points,
+        lower_fraction=0.1,
+        upper_multiple=10.0,
+        dtype=dtype,
+    )
     n_p = len(pressures)
 
     delta_p = pressures - reference_pressure
@@ -1606,6 +1649,43 @@ def load_co2_storage_pvt_regions(
     return regions
 
 
+def first_present(*record_lists: list | None) -> list | None:
+    """
+    Picks the first of several keyword record lists that the deck has.
+
+    :param record_lists: Records of keywords that give the same phase, in order of priority.
+    :returns: The first list that is not `None`, or `None` if there is none.
+    """
+    return next((records for records in record_lists if records is not None), None)
+
+
+def check_every_region_has_its_records(
+    *, n_regions: Integer, records_by_name: dict[str, list | None]
+) -> None:
+    """
+    Checks that every table the deck gives has a record for each PVT region.
+
+    A phase or density table that is given for fewer regions than the deck has would otherwise
+    leave the later regions without it, which turns the phase off there without a word.
+
+    :param n_regions: Number of PVT regions the deck has.
+    :param records_by_name: The records of each table the deck gives, by what it describes. `None`
+        for a table the deck does not give.
+    :raises ValidationError: If a table gives fewer records than there are regions.
+    """
+    short = [
+        f"{name} gives {len(records)}"
+        for name, records in records_by_name.items()
+        if records is not None and len(records) < n_regions
+    ]
+    if short:
+        raise ValidationError(
+            f"The deck has {n_regions} PVT regions, but a record is missing for some of them: "
+            + "; ".join(short)
+            + ". Give a record for every region."
+        )
+
+
 def load_pvt_regions(
     deck_file: DeckFile,
     temperature: Temperature,
@@ -1724,6 +1804,15 @@ def load_pvt_regions(
             pvtw_records,
         ]
         if records is not None
+    )
+    check_every_region_has_its_records(
+        n_regions=n_regions,
+        records_by_name={
+            "oil": first_present(pvto_records, pvco_records, pvdo_records, pvcdo_records),
+            "gas": first_present(pvtg_records, pvdg_records),
+            "water": pvtw_records,
+            "DENSITY/GRAVITY": density_records,
+        },
     )
     unit_system = deck_file.unit_system
     table_kwargs: dict[str, typing.Any] = dict(

@@ -69,7 +69,8 @@ def build_bilinear_2d_derivative_interpolator(
     hand back a derivative object for a degree-1 spline. This computes it
     directly instead: within a pressure cell, `∂z/∂P` is the linear-in-y
     blend of the two bracketing columns' slopes, `(z[i+1,j] - z[i,j]) /
-    (P[i+1] - P[i])`.
+    (P[i+1] - P[i])`. Outside the pressure knots the value interpolant is held at its end
+    value, so the derivative there is zero.
     """
     # Per-column slopes between consecutive pressure knots: shape (n_p-1, n_t)
     column_slopes = np.diff(table, axis=0) / np.diff(pressures)[:, np.newaxis]
@@ -90,8 +91,7 @@ def build_bilinear_2d_derivative_interpolator(
     ) -> NumberArray[OneDimension]:
         p = p.astype(dtype, copy=False).ravel()  # type: ignore
         t = t.astype(dtype, copy=False).ravel()  # type: ignore
-        # Clip to the last cell at/above the top knot (flat extrapolation,
-        # matching the value interpolant's own boundary behavior).
+        # Pick the cell of each pressure. Outside the knots the value is held flat (below).
         cell_idx = np.clip(
             np.searchsorted(pressures, p, side="right") - 1,
             0,
@@ -101,6 +101,10 @@ def build_bilinear_2d_derivative_interpolator(
         for idx in np.unique(cell_idx):
             mask = cell_idx == idx
             result[mask] = cell_interps[idx](t[mask])
+
+        # The bilinear value is held at its end value outside the pressure knots, so its slope
+        # there is zero, not that of the end cell.
+        result[(p < pressures[0]) | (p > pressures[-1])] = 0.0
         return result
 
     return interpolator
@@ -720,7 +724,8 @@ class PVTTable(StoreSerializable):
 
     **Extrapolation**
 
-    Outside table bounds the interpolators extrapolate monotonically. Set
+    Outside table bounds, `"linear"` 2-D tables hold their end value (so their pressure slope there
+    is zero) and 3-D tables extrapolate linearly, and `"cubic"` tables continue the end cubic. Set
     `warn_on_extrapolation=True` to log warnings.
     """
 
@@ -817,7 +822,7 @@ class PVTTable(StoreSerializable):
 
         if dtype is None:
             if data.dtype is not None:
-                self.dtype = data.dtype
+                self.dtype = np.dtype(data.dtype)
             else:
                 self.dtype = get_dtype()
                 data.ensure_dtype(self.dtype, force=True)
@@ -3073,8 +3078,9 @@ class PVTTable(StoreSerializable):
             return None
 
         dtype = self.dtype
-        solution_gor_array = np.atleast_1d(solution_gor)
-        temperature_array = np.atleast_1d(temperature)
+        solution_gor_array, temperature_array = np.broadcast_arrays(
+            np.atleast_1d(solution_gor), np.atleast_1d(temperature)
+        )
         result = (
             interp.ev(solution_gor_array, temperature_array)
             if hasattr(interp, "ev")
