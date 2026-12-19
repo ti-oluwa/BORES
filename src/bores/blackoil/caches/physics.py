@@ -18,6 +18,7 @@ from bores.reservoir.state import Hysteresis
 from bores.reservoir.workspace import HysteresisWorkspace
 from bores.types import (
     Boolean,
+    BooleanCellArray,
     CellArray,
     FluidPhase,
     IntCellArray,
@@ -68,6 +69,9 @@ def compute_physics_cache(
     gas_solubility_in_water: CellArray | None = None,
     reference_phase: FluidPhase | None = None,
     capillary_effects_enabled: Boolean = True,
+    oil_is_saturated: BooleanCellArray | None = None,
+    gas_is_saturated: BooleanCellArray | None = None,
+    water_is_saturated: BooleanCellArray | None = None,
     out: PhysicsCache | None = None,
     dtype: npt.DTypeLike = None,
 ) -> PhysicsCache:
@@ -134,6 +138,9 @@ def compute_physics_cache(
     :param capillary_effects_enabled: Whether capillary pressure separates the phase pressures,
         which then set the pressure each phase's properties are evaluated at. If `False`, every
         phase is evaluated at `pressure`.
+    :param oil_is_saturated: Imposed oil regime, `True` for saturated. See `compute_pvt_cache`.
+    :param gas_is_saturated: Imposed gas regime. See `compute_pvt_cache`.
+    :param water_is_saturated: Imposed water regime. See `compute_pvt_cache`.
     :return: The populated `PhysicsCache`. `out` itself if given, otherwise
         a newly allocated one. Always returned, never `None`.
     :raises ValueError: If `pressure`/`water_saturation` disagree on cell
@@ -194,6 +201,9 @@ def compute_physics_cache(
         gas_oil_capillary_pressure=satfunc_cache.gas_oil_capillary_pressure,
         gas_water_capillary_pressure=satfunc_cache.gas_water_capillary_pressure,
         capillary_effects_enabled=capillary_effects_enabled,
+        oil_is_saturated=oil_is_saturated,
+        gas_is_saturated=gas_is_saturated,
+        water_is_saturated=water_is_saturated,
     )
     mobility_cache = compute_mobility_cache(
         pvt_cache=pvt_cache,

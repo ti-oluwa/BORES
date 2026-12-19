@@ -679,6 +679,33 @@ def broadcast_query_arrays(
         ) from None
 
 
+def select_saturated_states(
+    *,
+    pressure: NumberArray[OneDimension],
+    saturation_pressure: NumberArray[OneDimension],
+    saturated: BooleanArray[NDimension] | None,
+) -> BooleanArray[OneDimension]:
+    """
+    Decides which states are saturated.
+
+    By default a state is saturated when its pressure is at or below its saturation pressure
+    (bubble point for oil, dew point for gas). A caller that tracks the regime itself, such as a
+    Newton solver whose iterate may carry `Rs` above `Rs_sat(P)` before its variables are
+    switched, imposes it instead.
+
+    :param pressure: Pressure of each state, already broadcast with the other query arrays.
+    :param saturation_pressure: Saturation pressure of each state.
+    :param saturated: Imposed regime, `True` for saturated, broadcastable to `pressure`. `None`
+        decides from the pressures.
+    :returns: Boolean mask with the shape of `pressure`.
+    """
+    if saturated is None:
+        return typing.cast("BooleanArray[OneDimension]", pressure <= saturation_pressure)
+    return typing.cast(
+        "BooleanArray[OneDimension]", np.broadcast_to(np.atleast_1d(saturated), pressure.shape)
+    )
+
+
 class PVTTable(StoreSerializable):
     """
     Phase-aware PVT property lookup with pre-built interpolators.
@@ -1371,6 +1398,7 @@ class PVTTable(StoreSerializable):
         saturation_pressure: TableResult[NDimension] | None,
         *,
         derivative: bool = False,
+        saturated: BooleanArray[NDimension] | None = None,
     ) -> TableResult[NDimension] | None:
         """
         Evaluates a live-phase property across its saturated and undersaturated regimes.
@@ -1400,7 +1428,11 @@ class PVTTable(StoreSerializable):
             saturation=np.atleast_1d(saturation_pressure),
         )
         result = np.zeros_like(pressure_array, dtype=dtype)
-        saturated = pressure_array <= saturation_array
+        saturated = select_saturated_states(
+            pressure=pressure_array,
+            saturation_pressure=saturation_array,
+            saturated=saturated,
+        )
         undersaturated = ~saturated
 
         if np.any(saturated):
@@ -1433,6 +1465,7 @@ class PVTTable(StoreSerializable):
         vaporized_oil_ratio: TableQuery[NDimension],
         *,
         derivative: bool = False,
+        saturated: BooleanArray[NDimension] | None = None,
     ) -> TableResult[NDimension] | None:
         """
         Returns the density (or `∂ρ/∂P` at fixed Rv) of wet gas with its own Rv.
@@ -1461,7 +1494,11 @@ class PVTTable(StoreSerializable):
             dew_point=np.atleast_1d(dew_point_pressure),
         )
         result = np.zeros_like(pressure_array, dtype=dtype)
-        saturated = pressure_array <= dew_point_array
+        saturated = select_saturated_states(
+            pressure=pressure_array,
+            saturation_pressure=dew_point_array,
+            saturated=saturated,
+        )
         undersaturated = ~saturated
 
         if np.any(saturated):
@@ -1700,6 +1737,8 @@ class PVTTable(StoreSerializable):
         bubble_point_pressure: TableQuery[NDimension] | None = None,
         vaporized_oil_ratio: TableQuery[NDimension] | None = None,
         dissolved_gas_ratio: TableQuery[NDimension] | None = None,
+        *,
+        saturated: BooleanArray[NDimension] | None = None,
     ) -> TableResult[NDimension] | None:
         """
         Gets formation volume factor `B`.
@@ -1757,6 +1796,7 @@ class PVTTable(StoreSerializable):
                     temperature,
                     vaporized_oil_ratio,
                     self.dew_point_pressure(temperature, vaporized_oil_ratio=vaporized_oil_ratio),
+                    saturated=saturated,
                 )
             return self.query("formation_volume_factor", pressure, temperature)
 
@@ -1782,6 +1822,7 @@ class PVTTable(StoreSerializable):
                     temperature,
                     solution_gor_state,
                     bubble_point_array,  # type: ignore[arg-type]
+                    saturated=saturated,
                 )
 
         dtype = self.dtype
@@ -1793,7 +1834,11 @@ class PVTTable(StoreSerializable):
         )
 
         result = np.zeros_like(pressure_array, dtype=dtype)
-        saturated = pressure_array <= bubble_point_array
+        saturated = select_saturated_states(
+            pressure=pressure_array,
+            saturation_pressure=bubble_point_array,
+            saturated=saturated,
+        )
         undersaturated = ~saturated
 
         if np.any(saturated):
@@ -1848,6 +1893,8 @@ class PVTTable(StoreSerializable):
         bubble_point_pressure: TableQuery[NDimension] | None = None,
         vaporized_oil_ratio: TableQuery[NDimension] | None = None,
         dissolved_gas_ratio: TableQuery[NDimension] | None = None,
+        *,
+        saturated: BooleanArray[NDimension] | None = None,
     ) -> TableResult[NDimension] | None:
         """
         Returns `∂B/∂P`. Units depend on `unit_system`.
@@ -1923,6 +1970,7 @@ class PVTTable(StoreSerializable):
                         temperature, vaporized_oil_ratio=vaporized_oil_ratio
                     ),
                     derivative=True,
+                    saturated=saturated,
                 )
             return self.query("formation_volume_factor", pressure, temperature, derivative=True)
 
@@ -1951,6 +1999,7 @@ class PVTTable(StoreSerializable):
                     state=solution_gor_state,
                     saturation_pressure=bubble_point_array,  # type: ignore[arg-type]
                     derivative=True,
+                    saturated=saturated,
                 )
 
         dtype = self.dtype
@@ -1962,7 +2011,11 @@ class PVTTable(StoreSerializable):
         )
 
         result = np.zeros_like(pressure_array, dtype=dtype)
-        saturated = pressure_array <= bubble_point_array
+        saturated = select_saturated_states(
+            pressure=pressure_array,
+            saturation_pressure=bubble_point_array,
+            saturated=saturated,
+        )
         undersaturated = ~saturated
 
         if np.any(saturated):
@@ -1983,6 +2036,7 @@ class PVTTable(StoreSerializable):
                     p_undersaturated,
                     t_undersaturated,
                     bubble_point_pressure=pb_undersaturated,
+                    saturated=np.zeros(p_undersaturated.shape, dtype=np.bool_),
                 )
             )
             c_at_bubble_point = np.asarray(
@@ -2027,6 +2081,8 @@ class PVTTable(StoreSerializable):
         solution_gor: TableQuery[NDimension] | None = None,
         bubble_point_pressure: TableQuery[NDimension] | None = None,
         vaporized_oil_ratio: TableQuery[NDimension] | None = None,
+        *,
+        saturated: BooleanArray[NDimension] | None = None,
     ) -> TableResult[NDimension] | None:
         """
         Gets fluid viscosity `μ`. Units depend on `unit_system` (cP in FIELD/METRIC/LAB, Pa·s in SI).
@@ -2071,6 +2127,7 @@ class PVTTable(StoreSerializable):
                     saturation_pressure=self.dew_point_pressure(
                         temperature, vaporized_oil_ratio=vaporized_oil_ratio
                     ),
+                    saturated=saturated,
                 )
             return self.query("viscosity", pressure, temperature)
 
@@ -2096,6 +2153,7 @@ class PVTTable(StoreSerializable):
                     temperature,
                     state=solution_gor_state,
                     saturation_pressure=bubble_point_array,  # type: ignore[arg-type]
+                    saturated=saturated,
                 )
 
         dtype = self.dtype
@@ -2107,7 +2165,11 @@ class PVTTable(StoreSerializable):
         )
 
         result = np.zeros_like(pressure_array, dtype=dtype)
-        saturated = pressure_array <= bubble_point_array
+        saturated = select_saturated_states(
+            pressure=pressure_array,
+            saturation_pressure=bubble_point_array,
+            saturated=saturated,
+        )
         undersaturated = ~saturated
 
         if np.any(saturated):
@@ -2149,6 +2211,8 @@ class PVTTable(StoreSerializable):
         solution_gor: TableQuery[NDimension] | None = None,
         bubble_point_pressure: TableQuery[NDimension] | None = None,
         vaporized_oil_ratio: TableQuery[NDimension] | None = None,
+        *,
+        saturated: BooleanArray[NDimension] | None = None,
     ) -> TableResult[NDimension] | None:
         """
         Returns `∂μ/∂P` (viscosity-unit / pressure-unit, unit_system-dependent - cP/psi in FIELD).
@@ -2204,6 +2268,7 @@ class PVTTable(StoreSerializable):
                         temperature, vaporized_oil_ratio=vaporized_oil_ratio
                     ),
                     derivative=True,
+                    saturated=saturated,
                 )
             return self.query("viscosity", pressure, temperature, derivative=True)
 
@@ -2232,6 +2297,7 @@ class PVTTable(StoreSerializable):
                     state=solution_gor_state,
                     saturation_pressure=bubble_point_array,  # type: ignore[arg-type]
                     derivative=True,
+                    saturated=saturated,
                 )
 
         dtype = self.dtype
@@ -2243,7 +2309,11 @@ class PVTTable(StoreSerializable):
         )
 
         result = np.zeros_like(pressure_array, dtype=dtype)
-        saturated = pressure_array <= bubble_point_array
+        saturated = select_saturated_states(
+            pressure=pressure_array,
+            saturation_pressure=bubble_point_array,
+            saturated=saturated,
+        )
         undersaturated = ~saturated
 
         if np.any(saturated):
@@ -2295,6 +2365,8 @@ class PVTTable(StoreSerializable):
         bubble_point_pressure: TableQuery[NDimension] | None = None,
         vaporized_oil_ratio: TableQuery[NDimension] | None = None,
         dissolved_gas_ratio: TableQuery[NDimension] | None = None,
+        *,
+        saturated: BooleanArray[NDimension] | None = None,
     ) -> TableResult[NDimension] | None:
         """
         Gets fluid density `ρ`. Units depend on `unit_system` (lbm/ft³ in FIELD, kg/m³ in METRIC/SI, g/cm³ in LAB).
@@ -2353,7 +2425,9 @@ class PVTTable(StoreSerializable):
             if vaporized_oil_ratio is not None and self.has(
                 "undersaturated_formation_volume_factor"
             ):
-                return self.wet_gas_density(pressure, temperature, vaporized_oil_ratio)
+                return self.wet_gas_density(
+                    pressure, temperature, vaporized_oil_ratio, saturated=saturated
+                )
             return self.query("density", pressure, temperature)
 
         # Mirror `formation_volume_factor`'s own saturated/undersaturated
@@ -2380,7 +2454,11 @@ class PVTTable(StoreSerializable):
         )
 
         result = np.zeros_like(pressure_array, dtype=dtype)
-        saturated = pressure_array <= bubble_point_array
+        saturated = select_saturated_states(
+            pressure=pressure_array,
+            saturation_pressure=bubble_point_array,
+            saturated=saturated,
+        )
         undersaturated = ~saturated
 
         if np.any(saturated):
@@ -2414,6 +2492,7 @@ class PVTTable(StoreSerializable):
                     t_undersaturated,
                     solution_gor=np.asarray(solution_gor_undersaturated),
                     bubble_point_pressure=pb_undersaturated,
+                    saturated=np.zeros(p_undersaturated.shape, dtype=np.bool_),
                 )
                 result[undersaturated] = (
                     self._stock_tank_oil_density
@@ -2440,6 +2519,8 @@ class PVTTable(StoreSerializable):
         bubble_point_pressure: TableQuery[NDimension] | None = None,
         vaporized_oil_ratio: TableQuery[NDimension] | None = None,
         dissolved_gas_ratio: TableQuery[NDimension] | None = None,
+        *,
+        saturated: BooleanArray[NDimension] | None = None,
     ) -> TableResult[NDimension] | None:
         """
         Returns `∂ρ/∂P` (density-unit / pressure-unit, unit_system-dependent - lbm/ft³/psi in FIELD).
@@ -2490,7 +2571,11 @@ class PVTTable(StoreSerializable):
                 "undersaturated_formation_volume_factor"
             ):
                 return self.wet_gas_density(
-                    pressure, temperature, vaporized_oil_ratio, derivative=True
+                    pressure,
+                    temperature,
+                    vaporized_oil_ratio,
+                    derivative=True,
+                    saturated=saturated,
                 )
             return self.query("density", pressure, temperature, derivative=True)
 
@@ -2516,7 +2601,11 @@ class PVTTable(StoreSerializable):
         )
 
         result = np.zeros_like(pressure_array, dtype=dtype)
-        saturated = pressure_array <= bubble_point_array
+        saturated = select_saturated_states(
+            pressure=pressure_array,
+            saturation_pressure=bubble_point_array,
+            saturated=saturated,
+        )
         undersaturated = ~saturated
 
         if np.any(saturated):
@@ -2536,23 +2625,28 @@ class PVTTable(StoreSerializable):
                 if solution_gor is not None
                 else None
             )
+            # These cells are undersaturated by decision, so the lookups must not decide again
+            still_undersaturated = np.zeros(p_undersaturated.shape, dtype=np.bool_)
             rho_undersaturated = self.density(
                 p_undersaturated,
                 t_undersaturated,
                 solution_gor=solution_gor_undersaturated,
                 bubble_point_pressure=pb_undersaturated,
+                saturated=still_undersaturated,
             )
             bo_undersaturated = self.formation_volume_factor(
                 p_undersaturated,
                 t_undersaturated,
                 solution_gor=solution_gor_undersaturated,
                 bubble_point_pressure=pb_undersaturated,
+                saturated=still_undersaturated,
             )
             dbo_dp_undersaturated = self.db_dp(
                 p_undersaturated,
                 t_undersaturated,
                 solution_gor=solution_gor_undersaturated,
                 bubble_point_pressure=pb_undersaturated,
+                saturated=still_undersaturated,
             )
             result[undersaturated] = (
                 -np.asarray(rho_undersaturated)
@@ -2577,6 +2671,8 @@ class PVTTable(StoreSerializable):
         vaporized_oil_ratio: TableQuery[NDimension] | None = None,
         solution_gor: TableQuery[NDimension] | None = None,
         bubble_point_pressure: TableQuery[NDimension] | None = None,
+        *,
+        saturated: BooleanArray[NDimension] | None = None,
     ) -> TableResult[NDimension] | None:
         """
         Gets fluid compressibility `c`. Units depend on `unit_system` (1/psi in FIELD,
@@ -2613,10 +2709,16 @@ class PVTTable(StoreSerializable):
             and self.has("undersaturated_formation_volume_factor")
         ):
             gas_fvf = self.formation_volume_factor(
-                pressure, temperature, vaporized_oil_ratio=vaporized_oil_ratio
+                pressure,
+                temperature,
+                vaporized_oil_ratio=vaporized_oil_ratio,
+                saturated=saturated,
             )
             dgas_fvf_dp = self.db_dp(
-                pressure, temperature, vaporized_oil_ratio=vaporized_oil_ratio
+                pressure,
+                temperature,
+                vaporized_oil_ratio=vaporized_oil_ratio,
+                saturated=saturated,
             )
             compressibility = -np.asarray(dgas_fvf_dp) / np.asarray(gas_fvf)
             return typing.cast(
@@ -2643,7 +2745,11 @@ class PVTTable(StoreSerializable):
                     bubble_point=np.atleast_1d(bubble_point_array),
                 )
                 result = np.zeros_like(pressure_array, dtype=self.dtype)
-                saturated = pressure_array <= bubble_point_array
+                saturated = select_saturated_states(
+                    pressure=pressure_array,
+                    saturation_pressure=bubble_point_array,
+                    saturated=saturated,
+                )
                 undersaturated = ~saturated
                 if np.any(saturated):
                     result[saturated] = self.query(  # type: ignore[index]
@@ -2662,6 +2768,7 @@ class PVTTable(StoreSerializable):
                     undersaturated_arguments = dict(
                         solution_gor=solution_gor_undersaturated,
                         bubble_point_pressure=bubble_point_array[undersaturated],
+                        saturated=np.zeros(np.count_nonzero(undersaturated), dtype=np.bool_),
                     )
                     oil_fvf = self.formation_volume_factor(
                         pressure_array[undersaturated],
@@ -2801,6 +2908,8 @@ class PVTTable(StoreSerializable):
         pressure: TableQuery[NDimension],
         state: TableQuery[NDimension],
         state_floor: Number,
+        *,
+        saturated: BooleanArray[NDimension] | None = None,
     ) -> TableResult[NDimension] | None:
         """
         Returns derivative of an undersaturated live-phase property with respect to the cell's own
@@ -2823,6 +2932,11 @@ class PVTTable(StoreSerializable):
         :param state: The cell's `Rs` or `Rv`.
         :param state_floor: The smallest state magnitude the step is scaled by, so a state near
             zero still gets a step that is meaningful on the table's state axis.
+        :param saturated: Imposed regime, `True` for saturated cells. Without it a cell is
+            undersaturated when `pressure` is above the saturation pressure of its state, and the
+            stepped states may not cross it. With it the regime is not decided here: every cell
+            that is not saturated gets the derivative along its own branch, even when its state is
+            past the saturation curve, and the caller's `value` must evaluate on that branch too.
         :returns: The derivative, `NaN` for saturated cells (their state is not independent),
             or `None` when the table does not supply the value or the saturation pressure.
         """
@@ -2854,9 +2968,13 @@ class PVTTable(StoreSerializable):
         ):
             return None
 
-        undersaturated = pressure_array > saturation_pressure_at_state
-        central_stays_undersaturated = pressure_array > saturation_pressure_at_upper
         can_step_back = state_array > lower
+        if saturated is not None:
+            undersaturated = ~np.broadcast_to(np.atleast_1d(saturated), pressure_array.shape)
+            central_stays_undersaturated = np.ones_like(undersaturated)
+        else:
+            undersaturated = pressure_array > saturation_pressure_at_state
+            central_stays_undersaturated = pressure_array > saturation_pressure_at_upper
         central = (value_at_upper - value_at_lower) / (upper - lower)
         backward = (value_at_state - value_at_lower) / np.where(
             can_step_back, state_array - lower, 1.0
@@ -2889,6 +3007,8 @@ class PVTTable(StoreSerializable):
         pressure: TableQuery[NDimension],
         temperature: TableQuery[NDimension],
         solution_gor: TableQuery[NDimension],
+        *,
+        saturated: BooleanArray[NDimension] | None = None,
     ) -> TableResult[NDimension] | None:
         """
         Returns oil formation volume factor derivative `∂Bo/∂Rs` at constant `P` and `T`, for
@@ -2902,14 +3022,19 @@ class PVTTable(StoreSerializable):
         """
         if self._phase != FluidPhase.OIL or not self.has("formation_volume_factor"):
             return None
+        # With an imposed regime the stepped states stay on the branch they started on
+        on_branch = None if saturated is None else np.False_
         return self._undersaturated_state_derivative(
-            value=lambda rs: self.formation_volume_factor(pressure, temperature, solution_gor=rs),
+            value=lambda rs: self.formation_volume_factor(
+                pressure, temperature, solution_gor=rs, saturated=on_branch
+            ),
             saturation_pressure=lambda rs: self.bubble_point_pressure(
                 temperature=temperature, solution_gor=rs
             ),
             pressure=pressure,
             state=solution_gor,
             state_floor=self._state_floor(self._data.solution_gas_to_oil_ratios, 1.0),
+            saturated=saturated,
         )
 
     def dμ_drs(
@@ -2917,6 +3042,8 @@ class PVTTable(StoreSerializable):
         pressure: TableQuery[NDimension],
         temperature: TableQuery[NDimension],
         solution_gor: TableQuery[NDimension],
+        *,
+        saturated: BooleanArray[NDimension] | None = None,
     ) -> TableResult[NDimension] | None:
         """
         Returns oil viscosity derivative `∂μo/∂Rs` at constant `P` and `T`, for undersaturated oil
@@ -2930,14 +3057,19 @@ class PVTTable(StoreSerializable):
         """
         if self._phase != FluidPhase.OIL or not self.has("viscosity"):
             return None
+        # With an imposed regime the stepped states stay on the branch they started on
+        on_branch = None if saturated is None else np.False_
         return self._undersaturated_state_derivative(
-            value=lambda rs: self.viscosity(pressure, temperature, solution_gor=rs),
+            value=lambda rs: self.viscosity(
+                pressure, temperature, solution_gor=rs, saturated=on_branch
+            ),
             saturation_pressure=lambda rs: self.bubble_point_pressure(
                 temperature=temperature, solution_gor=rs
             ),
             pressure=pressure,
             state=solution_gor,
             state_floor=self._state_floor(self._data.solution_gas_to_oil_ratios, 1.0),
+            saturated=saturated,
         )
 
     def dρ_drs(
@@ -2945,6 +3077,8 @@ class PVTTable(StoreSerializable):
         pressure: TableQuery[NDimension],
         temperature: TableQuery[NDimension],
         solution_gor: TableQuery[NDimension],
+        *,
+        saturated: BooleanArray[NDimension] | None = None,
     ) -> TableResult[NDimension] | None:
         """
         Returns oil density derivative `∂ρo/∂Rs` at constant `P` and `T`, for undersaturated oil whose
@@ -2958,14 +3092,19 @@ class PVTTable(StoreSerializable):
         """
         if self._phase != FluidPhase.OIL or not self.has("density"):
             return None
+        # With an imposed regime the stepped states stay on the branch they started on
+        on_branch = None if saturated is None else np.False_
         return self._undersaturated_state_derivative(
-            value=lambda rs: self.density(pressure, temperature, solution_gor=rs),
+            value=lambda rs: self.density(
+                pressure, temperature, solution_gor=rs, saturated=on_branch
+            ),
             saturation_pressure=lambda rs: self.bubble_point_pressure(
                 temperature=temperature, solution_gor=rs
             ),
             pressure=pressure,
             state=solution_gor,
             state_floor=self._state_floor(self._data.solution_gas_to_oil_ratios, 1.0),
+            saturated=saturated,
         )
 
     def db_drv(
@@ -2973,6 +3112,8 @@ class PVTTable(StoreSerializable):
         pressure: TableQuery[NDimension],
         temperature: TableQuery[NDimension],
         vaporized_oil_ratio: TableQuery[NDimension],
+        *,
+        saturated: BooleanArray[NDimension] | None = None,
     ) -> TableResult[NDimension] | None:
         """
         Returns gas formation volume factor derivative `∂Bg/∂Rv` at constant `P` and `T`, for
@@ -2987,9 +3128,11 @@ class PVTTable(StoreSerializable):
         """
         if self._phase != FluidPhase.GAS or not self.has("formation_volume_factor"):
             return None
+        # With an imposed regime the stepped states stay on the branch they started on
+        on_branch = None if saturated is None else np.False_
         return self._undersaturated_state_derivative(
             value=lambda rv: self.formation_volume_factor(
-                pressure, temperature, vaporized_oil_ratio=rv
+                pressure, temperature, vaporized_oil_ratio=rv, saturated=on_branch
             ),
             saturation_pressure=lambda rv: self.dew_point_pressure(
                 temperature, vaporized_oil_ratio=rv
@@ -2997,6 +3140,7 @@ class PVTTable(StoreSerializable):
             pressure=pressure,
             state=vaporized_oil_ratio,
             state_floor=self._state_floor(self._data.vaporized_oil_ratios, 1e-6),
+            saturated=saturated,
         )
 
     def dμ_drv(
@@ -3004,6 +3148,8 @@ class PVTTable(StoreSerializable):
         pressure: TableQuery[NDimension],
         temperature: TableQuery[NDimension],
         vaporized_oil_ratio: TableQuery[NDimension],
+        *,
+        saturated: BooleanArray[NDimension] | None = None,
     ) -> TableResult[NDimension] | None:
         """
         Returns gas viscosity derivative `∂μg/∂Rv` at constant `P` and `T`, for undersaturated (wet) gas
@@ -3017,14 +3163,19 @@ class PVTTable(StoreSerializable):
         """
         if self._phase != FluidPhase.GAS or not self.has("viscosity"):
             return None
+        # With an imposed regime the stepped states stay on the branch they started on
+        on_branch = None if saturated is None else np.False_
         return self._undersaturated_state_derivative(
-            value=lambda rv: self.viscosity(pressure, temperature, vaporized_oil_ratio=rv),
+            value=lambda rv: self.viscosity(
+                pressure, temperature, vaporized_oil_ratio=rv, saturated=on_branch
+            ),
             saturation_pressure=lambda rv: self.dew_point_pressure(
                 temperature, vaporized_oil_ratio=rv
             ),
             pressure=pressure,
             state=vaporized_oil_ratio,
             state_floor=self._state_floor(self._data.vaporized_oil_ratios, 1e-6),
+            saturated=saturated,
         )
 
     def dρ_drv(
@@ -3032,6 +3183,8 @@ class PVTTable(StoreSerializable):
         pressure: TableQuery[NDimension],
         temperature: TableQuery[NDimension],
         vaporized_oil_ratio: TableQuery[NDimension],
+        *,
+        saturated: BooleanArray[NDimension] | None = None,
     ) -> TableResult[NDimension] | None:
         """
         Returns gas density derivative `∂ρg/∂Rv` at constant `P` and `T`, for undersaturated (wet) gas
@@ -3045,14 +3198,19 @@ class PVTTable(StoreSerializable):
         """
         if self._phase != FluidPhase.GAS or not self.has("density"):
             return None
+        # With an imposed regime the stepped states stay on the branch they started on
+        on_branch = None if saturated is None else np.False_
         return self._undersaturated_state_derivative(
-            value=lambda rv: self.density(pressure, temperature, vaporized_oil_ratio=rv),
+            value=lambda rv: self.density(
+                pressure, temperature, vaporized_oil_ratio=rv, saturated=on_branch
+            ),
             saturation_pressure=lambda rv: self.dew_point_pressure(
                 temperature, vaporized_oil_ratio=rv
             ),
             pressure=pressure,
             state=vaporized_oil_ratio,
             state_floor=self._state_floor(self._data.vaporized_oil_ratios, 1e-6),
+            saturated=saturated,
         )
 
     def dpb_drs(
@@ -3101,6 +3259,8 @@ class PVTTable(StoreSerializable):
         temperature: TableQuery[NDimension],
         solution_gor: TableQuery[NDimension] | None = None,
         bubble_point_pressure: TableQuery[NDimension] | None = None,
+        *,
+        saturated: BooleanArray[NDimension] | None = None,
     ) -> TableResult[NDimension] | None:
         """
         Gets solution gas-to-oil ratio `Rs`. Units: SCF/STB (FIELD), Sm³/Sm³ (METRIC/SI), scc/scc (LAB).
@@ -3136,7 +3296,11 @@ class PVTTable(StoreSerializable):
         )
 
         result = np.zeros_like(pressure_array, dtype=dtype)
-        saturated = pressure_array <= bubble_point_array
+        saturated = select_saturated_states(
+            pressure=pressure_array,
+            saturation_pressure=bubble_point_array,
+            saturated=saturated,
+        )
         undersaturated = ~saturated
 
         if np.any(saturated):
@@ -3166,6 +3330,8 @@ class PVTTable(StoreSerializable):
         temperature: TableQuery[NDimension],
         solution_gor: TableQuery[NDimension] | None = None,
         bubble_point_pressure: TableQuery[NDimension] | None = None,
+        *,
+        saturated: BooleanArray[NDimension] | None = None,
     ) -> TableResult[NDimension] | None:
         """
         Returns `∂Rs/∂P` (GOR-unit / pressure-unit, unit_system-dependent - SCF/STB/psi in FIELD).
@@ -3196,7 +3362,12 @@ class PVTTable(StoreSerializable):
                     bubble_point=np.atleast_1d(bubble_point_pressure),
                     slope=np.atleast_1d(slope),
                 )
-                result = np.where(pressure_array <= bubble_point_array, slope_array, 0.0)
+                is_saturated = select_saturated_states(
+                    pressure=pressure_array,
+                    saturation_pressure=bubble_point_array,
+                    saturated=saturated,
+                )
+                result = np.where(is_saturated, slope_array, 0.0)
                 return typing.cast(
                     "TableResult[NDimension]",
                     self.dtype.type(result.item())  # type: ignore[attr-defined]
@@ -3325,6 +3496,8 @@ class PVTTable(StoreSerializable):
         temperature: TableQuery[NDimension],
         vaporized_oil_ratio: TableQuery[NDimension] | None = None,
         dew_point_pressure: TableQuery[NDimension] | None = None,
+        *,
+        saturated: BooleanArray[NDimension] | None = None,
     ) -> TableResult[NDimension] | None:
         """
         Returns `∂Rv/∂P` (vaporized-oil-ratio-unit / pressure-unit, `unit_system`-dependent - STB/scf/psi in FIELD).
@@ -3361,7 +3534,12 @@ class PVTTable(StoreSerializable):
             dew_point=np.atleast_1d(dew_point_pressure),
             slope=np.atleast_1d(slope),
         )
-        result = np.where(pressure_array <= dew_point_array, slope_array, 0.0)
+        is_saturated = select_saturated_states(
+            pressure=pressure_array,  # type: ignore[arg-type]
+            saturation_pressure=dew_point_array,  # type: ignore[arg-type]
+            saturated=saturated,
+        )
+        result = np.where(is_saturated, slope_array, 0.0)
         return typing.cast(
             "TableResult[NDimension]",
             self.dtype.type(result.item())  # type: ignore[attr-defined]

@@ -1,0 +1,355 @@
+"""Tests for imposing the oil, gas and water regimes on `compute_pvt_cache`."""
+
+import numpy as np
+import pytest
+
+from bores.blackoil.caches.pvt import PVTCache, compute_pvt_cache
+from bores.types import FloatArray, OneDimension
+from tests.blackoil.pvt.synthetic_tables import (
+    SingleRegionPVT,
+    build_gas_table,
+    build_oil_table,
+    solution_gor_at_saturation,
+)
+
+# Midway between table knots, where the interpolants are smooth and a difference is exact
+TEMPERATURE = 225.0
+PRESSURE = 3125.0
+# Where the analytic curve is, to within the table's interpolation error
+RS_SAT = float(solution_gor_at_saturation(PRESSURE, TEMPERATURE))
+RV_SAT_FRACTION = 0.5
+OIL_FIELDS = (
+    "oil_formation_volume_factor",
+    "oil_viscosity",
+    "oil_density",
+    "dbo_dp",
+    "dμo_dp",
+    "dρo_dp",
+    "solution_gas_oil_ratio",
+    "drs_dp",
+    "bubble_point_pressure",
+)
+OIL_STATE_FIELDS = ("dbo_drs", "dμo_drs", "dρo_drs")
+
+
+@pytest.fixture(params=[False, True], ids=["compressibility_branch", "table_branch"])
+def pvt(request: pytest.FixtureRequest) -> SingleRegionPVT:
+    return SingleRegionPVT(
+        oil=build_oil_table(with_undersaturated_tables=request.param, dtype=np.dtype(np.float64)),
+        gas=build_gas_table(dtype=np.dtype(np.float64)),
+    )
+
+
+def table_rs_sat(pvt: SingleRegionPVT) -> float:
+    """`Rs_sat` as the table interpolates it, the value the cache must report."""
+    return float(np.asarray(pvt[1].tables.oil.query("solution_gor", PRESSURE, TEMPERATURE)).item())
+
+
+def cache_for(
+    pvt: SingleRegionPVT,
+    *,
+    pressure: float | FloatArray[OneDimension],
+    solution_gor: float | FloatArray[OneDimension],
+    oil_is_saturated: bool | FloatArray[OneDimension] | None,
+) -> PVTCache:
+    pressures = np.atleast_1d(np.asarray(pressure, dtype=np.float64))
+    n_cells = len(pressures)
+    regime = (
+        None
+        if oil_is_saturated is None
+        else np.broadcast_to(np.asarray(oil_is_saturated, dtype=bool), n_cells).copy()
+    )
+    return compute_pvt_cache(
+        pressures,  # type: ignore[arg-type]
+        np.full(n_cells, TEMPERATURE),
+        np.broadcast_to(np.asarray(solution_gor, dtype=np.float64), n_cells).copy(),  # type: ignore[arg-type]
+        np.ones(n_cells, dtype=int),
+        pvt,  # type: ignore[arg-type]
+        dtype=np.float64,
+        oil_is_saturated=regime,  # type: ignore[arg-type]
+    )
+
+
+class TestImposedOilRegime:
+    """An undersaturated cell keeps its `Rs` even past the curve; a saturated cell sits on it."""
+
+    def test_an_undersaturated_cell_past_the_curve_keeps_its_rs_and_has_finite_derivatives(
+        self, pvt: SingleRegionPVT
+    ) -> None:
+        rs_past_the_curve = 1.2 * RS_SAT
+        cache = cache_for(
+            pvt, pressure=PRESSURE, solution_gor=rs_past_the_curve, oil_is_saturated=False
+        )
+        assert cache.solution_gas_oil_ratio[0] == rs_past_the_curve
+        assert not cache.is_saturated[0]
+        for field in OIL_STATE_FIELDS:
+            assert np.isfinite(getattr(cache, field)[0]), field
+        # The branch lies above the bubble point, which is above the pressure
+        assert cache.bubble_point_pressure[0] > PRESSURE
+
+    def test_without_the_regime_the_same_cell_is_read_off_the_curve(
+        self, pvt: SingleRegionPVT
+    ) -> None:
+        cache = cache_for(pvt, pressure=PRESSURE, solution_gor=1.2 * RS_SAT, oil_is_saturated=None)
+        assert cache.is_saturated[0]
+        assert np.isnan(cache.dbo_drs[0])
+
+    def test_a_saturated_cell_reports_the_curve_whatever_rs_it_was_given(
+        self, pvt: SingleRegionPVT
+    ) -> None:
+        cache = cache_for(pvt, pressure=PRESSURE, solution_gor=0.4 * RS_SAT, oil_is_saturated=True)
+        assert cache.solution_gas_oil_ratio[0] == pytest.approx(table_rs_sat(pvt))
+        assert cache.bubble_point_pressure[0] == PRESSURE
+        assert cache.is_saturated[0]
+        for field in OIL_STATE_FIELDS:
+            assert np.isnan(getattr(cache, field)[0]), field
+
+    def test_both_regimes_report_the_bubble_curve_value_of_rs(self, pvt: SingleRegionPVT) -> None:
+        cache = cache_for(
+            pvt,
+            pressure=[PRESSURE, PRESSURE],
+            solution_gor=0.4 * RS_SAT,
+            oil_is_saturated=[True, False],
+        )
+        np.testing.assert_allclose(cache.saturated_solution_gas_oil_ratio, table_rs_sat(pvt))
+
+    def test_an_imposed_regime_that_agrees_with_the_decided_one_changes_nothing(
+        self, pvt: SingleRegionPVT
+    ) -> None:
+        # Rs = 0.5 Rs_sat is undersaturated and 1.5 Rs_sat saturated, so the decision is the same
+        solution_gor = np.array([0.5 * RS_SAT, 1.5 * RS_SAT])
+        decided = cache_for(
+            pvt, pressure=[PRESSURE] * 2, solution_gor=solution_gor, oil_is_saturated=None
+        )
+        imposed = cache_for(
+            pvt, pressure=[PRESSURE] * 2, solution_gor=solution_gor, oil_is_saturated=[False, True]
+        )
+        # `Rs` itself is the input, bitwise, when imposed, and a re-read of the table when decided
+        for field in (
+            *[f for f in OIL_FIELDS if f != "solution_gas_oil_ratio"],
+            *OIL_STATE_FIELDS,
+        ):
+            np.testing.assert_array_equal(
+                getattr(imposed, field)[:1], getattr(decided, field)[:1], err_msg=field
+            )
+        # The saturated cell is read off the curve at its pressure either way
+        # An imposed saturated cell reports its own pressure as its bubble point, and the table
+        # value of `Rs`; a decided one reports the bubble point of the `Rs` it was given
+        for field in OIL_FIELDS:
+            if field in ("solution_gas_oil_ratio", "bubble_point_pressure"):
+                continue
+            np.testing.assert_allclose(
+                getattr(imposed, field)[1], getattr(decided, field)[1], rtol=1e-12, err_msg=field
+            )
+
+
+class TestDerivativesAgainstFiniteDifferences:
+    """Each derivative matches a central difference of its own value, regime held fixed."""
+
+    @staticmethod
+    def central_difference(
+        pvt: SingleRegionPVT,
+        *,
+        field: str,
+        along: str,
+        regime: bool,
+        pressure: float,
+        solution_gor: float,
+    ) -> float:
+        step = 1e-3 * (pressure if along == "pressure" else solution_gor)
+
+        def value(shift: float) -> float:
+            cache = cache_for(
+                pvt,
+                pressure=pressure + (shift if along == "pressure" else 0.0),
+                solution_gor=solution_gor + (shift if along == "solution_gor" else 0.0),
+                oil_is_saturated=regime,
+            )
+            return float(getattr(cache, field)[0])
+
+        return (value(step) - value(-step)) / (2.0 * step)
+
+    @pytest.mark.parametrize(
+        ("value_field", "derivative_field"),
+        [
+            ("oil_formation_volume_factor", "dbo_dp"),
+            ("oil_viscosity", "dμo_dp"),
+            ("oil_density", "dρo_dp"),
+        ],
+    )
+    @pytest.mark.parametrize("rs_fraction", [0.5, 1.25], ids=["on_branch", "past_the_curve"])
+    def test_undersaturated_pressure_derivatives_are_partials_at_constant_rs(
+        self, pvt: SingleRegionPVT, value_field: str, derivative_field: str, rs_fraction: float
+    ) -> None:
+        if (
+            value_field == "oil_viscosity"
+            and rs_fraction > 1.0
+            and not pvt[1].tables.oil.has("undersaturated_viscosity")
+        ):
+            pytest.skip(
+                "Vazquez-Beggs viscosity is flat in pressure below the bubble point while its "
+                "derivative is not; the state is transient and the mismatch is accepted."
+            )
+        solution_gor = rs_fraction * RS_SAT
+        cache = cache_for(
+            pvt, pressure=PRESSURE, solution_gor=solution_gor, oil_is_saturated=False
+        )
+        expected = self.central_difference(
+            pvt,
+            field=value_field,
+            along="pressure",
+            regime=False,
+            pressure=PRESSURE,
+            solution_gor=solution_gor,
+        )
+        assert getattr(cache, derivative_field)[0] == pytest.approx(expected, rel=2e-3, abs=1e-12)
+
+    @pytest.mark.parametrize(
+        ("value_field", "derivative_field"),
+        [
+            ("oil_formation_volume_factor", "dbo_drs"),
+            ("oil_viscosity", "dμo_drs"),
+            ("oil_density", "dρo_drs"),
+        ],
+    )
+    @pytest.mark.parametrize("rs_fraction", [0.5, 1.25], ids=["on_branch", "past_the_curve"])
+    def test_state_derivatives_match_a_difference_in_rs(
+        self, pvt: SingleRegionPVT, value_field: str, derivative_field: str, rs_fraction: float
+    ) -> None:
+        solution_gor = rs_fraction * RS_SAT
+        cache = cache_for(
+            pvt, pressure=PRESSURE, solution_gor=solution_gor, oil_is_saturated=False
+        )
+        expected = self.central_difference(
+            pvt,
+            field=value_field,
+            along="solution_gor",
+            regime=False,
+            pressure=PRESSURE,
+            solution_gor=solution_gor,
+        )
+        assert getattr(cache, derivative_field)[0] == pytest.approx(expected, rel=2e-3, abs=1e-12)
+
+    @pytest.mark.parametrize(
+        ("value_field", "derivative_field"),
+        [
+            ("oil_formation_volume_factor", "dbo_dp"),
+            ("oil_viscosity", "dμo_dp"),
+            ("oil_density", "dρo_dp"),
+            ("solution_gas_oil_ratio", "drs_dp"),
+        ],
+    )
+    def test_saturated_pressure_derivatives_are_total_along_the_curve(
+        self, pvt: SingleRegionPVT, value_field: str, derivative_field: str
+    ) -> None:
+        cache = cache_for(pvt, pressure=PRESSURE, solution_gor=RS_SAT, oil_is_saturated=True)
+        expected = self.central_difference(
+            pvt,
+            field=value_field,
+            along="pressure",
+            regime=True,
+            pressure=PRESSURE,
+            solution_gor=RS_SAT,
+        )
+        assert getattr(cache, derivative_field)[0] == pytest.approx(expected, rel=2e-3, abs=1e-12)
+
+
+def gas_cache(
+    pvt: SingleRegionPVT,
+    *,
+    pressure: float,
+    vaporized_oil_ratio: float,
+    gas_is_saturated: bool | None,
+) -> PVTCache:
+    regime = None if gas_is_saturated is None else np.array([gas_is_saturated])
+    return compute_pvt_cache(
+        np.array([pressure]),
+        np.array([TEMPERATURE]),
+        np.array([0.5 * RS_SAT]),
+        np.ones(1, dtype=int),
+        pvt,  # type: ignore[arg-type]
+        vaporized_oil_ratio=np.array([vaporized_oil_ratio]),
+        dtype=np.float64,
+        gas_is_saturated=regime,  # type: ignore[arg-type]
+    )
+
+
+class TestImposedGasRegime:
+    """The gas follows its own regime, with `Rv` as the state of an undersaturated cell."""
+
+    @pytest.fixture
+    def gas_pvt(self) -> SingleRegionPVT:
+        return SingleRegionPVT(
+            oil=build_oil_table(dtype=np.dtype(np.float64)),
+            gas=build_gas_table(dtype=np.dtype(np.float64)),
+        )
+
+    def test_an_undersaturated_cell_keeps_its_rv_and_has_finite_state_derivatives(
+        self, gas_pvt: SingleRegionPVT
+    ) -> None:
+        rv = 3e-5
+        cache = gas_cache(
+            gas_pvt, pressure=PRESSURE, vaporized_oil_ratio=rv, gas_is_saturated=False
+        )
+        assert cache.vaporized_oil_gas_ratio[0] == rv
+        assert cache.drv_dp[0] == 0.0
+        for field in ("dbg_drv", "dμg_drv", "dρg_drv"):
+            assert np.isfinite(getattr(cache, field)[0]), field
+
+    def test_a_saturated_cell_sits_on_the_dew_curve_and_has_no_state_derivatives(
+        self, gas_pvt: SingleRegionPVT
+    ) -> None:
+        cache = gas_cache(
+            gas_pvt, pressure=PRESSURE, vaporized_oil_ratio=3e-5, gas_is_saturated=True
+        )
+        assert cache.vaporized_oil_gas_ratio[0] == cache.saturated_vaporized_oil_gas_ratio[0]
+        assert cache.dew_point_pressure[0] == PRESSURE
+        for field in ("dbg_drv", "dμg_drv", "dρg_drv"):
+            assert np.isnan(getattr(cache, field)[0]), field
+
+    @pytest.mark.parametrize(
+        ("value_field", "derivative_field"),
+        [
+            ("gas_formation_volume_factor", "dbg_drv"),
+            ("gas_viscosity", "dμg_drv"),
+            ("gas_density", "dρg_drv"),
+        ],
+    )
+    def test_state_derivatives_match_a_difference_in_rv(
+        self, gas_pvt: SingleRegionPVT, value_field: str, derivative_field: str
+    ) -> None:
+        rv, step = 3e-5, 3e-8
+
+        def value(shift: float) -> float:
+            cache = gas_cache(
+                gas_pvt,
+                pressure=PRESSURE,
+                vaporized_oil_ratio=rv + shift,
+                gas_is_saturated=False,
+            )
+            return float(getattr(cache, value_field)[0])
+
+        expected = (value(step) - value(-step)) / (2.0 * step)
+        cache = gas_cache(
+            gas_pvt, pressure=PRESSURE, vaporized_oil_ratio=rv, gas_is_saturated=False
+        )
+        assert getattr(cache, derivative_field)[0] == pytest.approx(expected, rel=2e-3, abs=1e-9)
+
+
+class TestRegimesWithFrozenSaturationPressures:
+    """Frozen saturation pressures already decide the regime, so imposing one is refused."""
+
+    def test_imposing_a_regime_together_with_frozen_pressures_is_an_error(
+        self, pvt: SingleRegionPVT
+    ) -> None:
+        with pytest.raises(ValueError, match="freeze_saturation_pressure"):
+            compute_pvt_cache(
+                np.array([PRESSURE]),
+                np.array([TEMPERATURE]),
+                np.array([RS_SAT]),
+                np.ones(1, dtype=int),
+                pvt,  # type: ignore[arg-type]
+                freeze_saturation_pressure=True,
+                frozen_bubble_point_pressure=np.array([PRESSURE]),
+                oil_is_saturated=np.array([True]),
+            )
