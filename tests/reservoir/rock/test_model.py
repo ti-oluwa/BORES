@@ -316,3 +316,27 @@ class TestEndpointValidation:
 
     def test_a_swatinit_that_gives_values_is_not(self) -> None:
         assert not any("SWATINIT" in m for m in messages(rock_from("SWATINIT\n 0.3 0.4 /\n")))
+
+
+class TestPoreVolumeByPvtRegion:
+    """With `ROCK` records for several PVT regions, each cell compacts by its own region's record."""
+
+    DECK = (
+        "FIELD\nSPECGRID\n 2 1 1 1 F /\nPROPS\nPVTNUM\n 1 2 /\nROCK\n 4000 3e-6 /\n 4000 3e-5 /\n"
+    )
+
+    def test_two_pvt_regions_with_different_compressibility_give_different_multipliers(
+        self,
+    ) -> None:
+        from bores.reservoir.regions import Regions
+        from bores.reservoir.rock.compressibility import RockCompressibilityTables
+
+        deck_file = DeckFile(self.DECK)
+        regions = Regions.from_deck(deck_file, n_cells=2, use_default=False)
+        tables = RockCompressibilityTables.from_deck(deck_file)
+        pressure = np.array([3000.0, 3000.0])
+        multipliers = tables.evaluate(
+            quantity="pore_volume_multiplier", pressure=pressure, rock_region=regions.rock_region
+        )
+        assert multipliers[0] == pytest.approx(1.0 - 3e-6 * 1000.0, rel=1e-3)
+        assert multipliers[1] == pytest.approx(1.0 - 3e-5 * 1000.0, rel=1e-3)

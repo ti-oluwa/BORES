@@ -20,6 +20,24 @@ from bores.validation import ValidationReport, validator
 __all__ = ["RegionGroups", "Regions", "group_cells_by_region"]
 
 
+def get_rock_region_keyword(deck_file: DeckFile) -> str:
+    """
+    Names the region array that picks a cell's `ROCK` or `ROCKTAB` table.
+
+    `ROCKTAB` tables are always picked by `ROCKNUM`. The `ROCK` records are picked by the array
+    `ROCKOPTS` names, `PVTNUM` if the deck has no `ROCKOPTS`, as in Eclipse. A deck that lacks the
+    array it names falls back to `ROCKNUM`.
+
+    :param deck_file: Parsed deck.
+    :returns: `"ROCKNUM"`, `"PVTNUM"` or `"SATNUM"`.
+    """
+    if deck_file.has("ROCKTAB"):
+        return "ROCKNUM"
+    options = deck_file.get("ROCKOPTS")
+    name = options["rock_region_array"] if options else "PVTNUM"
+    return name if deck_file.has(name) else "ROCKNUM"
+
+
 def load_region_array(
     deck_file: DeckFile,
     keyword: str,
@@ -231,7 +249,8 @@ class Regions:
     rock_region: IntCellArray | None = None
     """
     Shape (n_cells,) - rock compaction region index (1-based).
-    Selects ROCK/ROCKTAB table. Read from ROCKNUM.
+    Selects ROCK/ROCKTAB table. Read from ROCKNUM when the deck has `ROCKTAB`, otherwise from the
+    array `ROCKOPTS` names, `PVTNUM` by default.
     """
 
     fluid_in_place_region: IntCellArray | None = None
@@ -316,7 +335,7 @@ class Regions:
             ),
             rock_region=load_region_array(
                 deck_file,
-                "ROCKNUM",
+                get_rock_region_keyword(deck_file),
                 n_cells=n_cells,
                 default_region=default_region,
                 active=active,

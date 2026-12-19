@@ -111,6 +111,7 @@ __all__ = [
     "PVTO",
     "PVTW",
     "ROCK",
+    "ROCKOPTS",
     "ROCKTAB",
     "SALINITY",
     "SCALECRS",
@@ -499,6 +500,41 @@ Columns:
 - `reference_pressure`: reference pressure at which the pore volume equals the
     geometrically calculated value (psi / bar).
 - `compressibility`: rock compressibility (1/psi / 1/bar).
+"""
+
+ROCKOPTS = RecordKeyword(
+    "ROCKOPTS",
+    fields=[
+        Field(
+            "stress_option",
+            str,
+            required=False,
+            default="PRESSURE",
+            options=("PRESSURE", "STRESS"),
+        ),
+        Field(
+            "store_option", str, required=False, default="NOSTORE", options=("NOSTORE", "STORE")
+        ),
+        Field(
+            "rock_region_array",
+            str,
+            required=False,
+            default="PVTNUM",
+            options=("PVTNUM", "SATNUM", "ROCKNUM"),
+        ),
+        Field("equilibration_option", str, required=False, default="NOEQLNUM"),
+    ],
+)
+"""
+`ROCKOPTS stress store region_array equilibration /` - how the `ROCK` records are used.
+
+Fields:
+
+- `stress_option`: `PRESSURE` (default) or `STRESS`. Only `PRESSURE` is supported.
+- `store_option`: `NOSTORE` (default) or `STORE`. Only `NOSTORE` is supported.
+- `rock_region_array`: the region array that picks a cell's `ROCK` record, `PVTNUM` (default),
+  `SATNUM` or `ROCKNUM`. `ROCKTAB` tables are always picked by `ROCKNUM`.
+- `equilibration_option`: ignored.
 """
 
 ROCKTAB = TableKeyword(

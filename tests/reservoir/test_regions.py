@@ -56,3 +56,33 @@ class TestRegionsFromDeck:
         only_grid = DeckFile("METRIC\nSPECGRID\n 2 2 1 1 F /\n")
         regions = Regions.from_deck(only_grid, n_cells=4, use_default=True, active=ACTIVE)
         assert regions.equilibrium_region.tolist() == [1, 1, 1, 1]
+
+
+class TestRockTableRegion:
+    """The array that picks a cell's `ROCK` record is `PVTNUM` unless `ROCKOPTS` or `ROCKTAB` say."""
+
+    ARRAYS = "PVTNUM\n 1 1 2 2 /\nSATNUM\n 1 2 1 2 /\nROCKNUM\n 2 2 2 1 /\n"
+    TABLE = "ROCKTAB\n 1000 1.0 1.0\n 4000 1.1 1.2 /\n"
+
+    @pytest.mark.parametrize(
+        ("options", "expected"),
+        [
+            ("", [1, 1, 2, 2]),
+            ("ROCKOPTS\n PRESSURE NOSTORE PVTNUM /\n", [1, 1, 2, 2]),
+            ("ROCKOPTS\n PRESSURE NOSTORE SATNUM /\n", [1, 2, 1, 2]),
+            ("ROCKOPTS\n PRESSURE NOSTORE ROCKNUM /\n", [2, 2, 2, 1]),
+            (TABLE, [2, 2, 2, 1]),
+        ],
+        ids=["default", "pvtnum", "satnum", "rocknum", "rocktab"],
+    )
+    def test_the_rock_region_is_the_array_that_picks_the_record(
+        self, options: str, expected: list[int]
+    ) -> None:
+        text = "METRIC\nSPECGRID\n 2 2 1 1 F /\nPROPS\n" + self.ARRAYS + options
+        regions = Regions.from_deck(DeckFile(text), n_cells=4, use_default=False)
+        assert regions.rock_region.tolist() == expected
+
+    def test_a_deck_without_the_array_falls_back_to_rocknum(self) -> None:
+        text = "METRIC\nSPECGRID\n 2 2 1 1 F /\nPROPS\nROCKNUM\n 2 2 2 1 /\n"
+        regions = Regions.from_deck(DeckFile(text), n_cells=4, use_default=False)
+        assert regions.rock_region.tolist() == [2, 2, 2, 1]

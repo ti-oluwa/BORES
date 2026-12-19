@@ -537,6 +537,8 @@ fixed point at ~1039).
 
 ## B4. Default ROCK region by PVTNUM, and ROCKOPTS
 
+**Status: done.** `Regions.rock_region` is resolved once in `from_deck` (`get_rock_region_keyword`); no new field, so callers are unchanged.
+
 Original finding text is not on disk; defined from Eclipse.
 
 **Eclipse.** `ROCK` has one record per PVT region (`TABDIMS` NTPVT) and is indexed by `PVTNUM`

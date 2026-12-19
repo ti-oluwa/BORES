@@ -858,7 +858,9 @@ class RockCompressibilityTables(StoreSerializable):
         if table is None:
             available = sorted(self.tables.keys())
             raise KeyError(
-                f"Rock compressibility region {rocknum} not found. Available regions: {available}."
+                f"Rock compressibility region {rocknum} not found. Available regions: {available}. "
+                "Each region number the `ROCK` records are picked by (`PVTNUM`, or the array "
+                "`ROCKOPTS` names) needs a `ROCK` record."
             )
         return table
 
