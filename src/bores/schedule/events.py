@@ -4,6 +4,7 @@ import enum
 import math
 import operator
 import typing
+import warnings
 from datetime import datetime
 
 import attrs
@@ -41,6 +42,27 @@ def validate_finite(instance: object, attribute: "attrs.Attribute[Number]", valu
         raise ValidationError(
             f"{type(instance).__name__}.{attribute.name} must be finite, but got {value!r}."
         )
+
+
+def warn_if_fired_without_a_previous_moment(*, event: object, what: str) -> None:
+    """
+    Warns that an event is firing past its moment because the schedule has no earlier moment to
+    compare with.
+
+    Without a previous time or step, an event cannot tell a first advance from one whose caller
+    did not say where the last advance was, so it fires at every such call once its moment has
+    passed. That is right for the first advance of a run and a mistake for any other.
+
+    :param event: The event that is firing.
+    :param what: What it fires at, for the message.
+    """
+    warnings.warn(
+        f"{type(event).__name__} fires at every advance past {what} when the schedule is "
+        "advanced with no previous time or step. Pass `previous_time` (and "
+        "`previous_time_step`) to `Schedule.advance` on every advance after the first.",
+        UserWarning,
+        stacklevel=3,
+    )
 
 
 class ComparisonOperator(str, enum.Enum):
@@ -91,7 +113,10 @@ class TimeEvent(Event[ModelT]):
         :returns: Whether `at` was just crossed.
         """
         previous_time = context.previous_time
-        return (previous_time is None or previous_time < self.at) and self.at <= context.time
+        fires = (previous_time is None or previous_time < self.at) and self.at <= context.time
+        if fires and previous_time is None and self.at < context.time:
+            warn_if_fired_without_a_previous_moment(event=self, what=f"time {self.at}")
+        return fires
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -160,7 +185,10 @@ class TimeStepEvent(Event[ModelT]):
         if context.time_step is None:
             raise ValidationError(f"{type(self).__name__} needs `context.time_step` to be set.")
         previous_step = context.previous_time_step
-        return (previous_step is None or previous_step < self.at) and self.at <= context.time_step
+        fires = (previous_step is None or previous_step < self.at) and self.at <= context.time_step
+        if fires and previous_step is None and self.at < context.time_step:
+            warn_if_fired_without_a_previous_moment(event=self, what=f"step {self.at}")
+        return fires
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -233,7 +261,10 @@ class DateEvent(Event[ModelT]):
             if context.previous_time is not None
             else None
         )
-        return (previous_date is None or previous_date < self.at) and self.at <= current_date
+        fires = (previous_date is None or previous_date < self.at) and self.at <= current_date
+        if fires and previous_date is None and self.at < current_date:
+            warn_if_fired_without_a_previous_moment(event=self, what=f"date {self.at.isoformat()}")
+        return fires
 
 
 @attrs.frozen(kw_only=True, slots=True)

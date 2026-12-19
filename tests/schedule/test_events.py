@@ -2,6 +2,7 @@
 
 import datetime
 import math
+import warnings
 
 import pytest
 
@@ -70,3 +71,40 @@ class TestDateEventTimeZones:
         start = datetime.datetime(2020, 1, 1, tzinfo=datetime.timezone.utc)
         targets = DateEvent(at=self.AWARE).get_time_targets(start_date=start)
         assert targets.times == (9.0,)
+
+
+class TestEventsWarnWhenTheyHaveNoPreviousMoment:
+    """An event past its moment with nothing to compare against is most likely a missing argument."""
+
+    START = datetime.datetime(2020, 1, 1)
+
+    def test_a_time_event_past_its_time_warns(self) -> None:
+        with pytest.warns(UserWarning, match="previous_time"):
+            assert TimeEvent(at=5.0)(None, ScheduleContext(time=6.0))
+
+    def test_a_time_step_event_past_its_step_warns(self) -> None:
+        with pytest.warns(UserWarning, match="previous_time"):
+            assert TimeStepEvent(at=2)(None, ScheduleContext(time=6.0, time_step=4))
+
+    def test_a_date_event_past_its_date_warns(self) -> None:
+        event = DateEvent(at=datetime.datetime(2020, 1, 3))
+        context = ScheduleContext(time=6.0, start_date=self.START)
+        with pytest.warns(UserWarning, match="previous_time"):
+            assert event(None, context)
+
+    @pytest.mark.parametrize(
+        ("event", "context"),
+        [
+            (TimeEvent(at=0.0), ScheduleContext(time=0.0)),
+            (TimeEvent(at=5.0), ScheduleContext(time=6.0, previous_time=4.0)),
+            (TimeStepEvent(at=0), ScheduleContext(time=0.0, time_step=0)),
+            (TimeStepEvent(at=3), ScheduleContext(time=6.0, time_step=4, previous_time_step=2)),
+        ],
+        ids=["time-at-start", "time-with-previous", "step-at-start", "step-with-previous"],
+    )
+    def test_a_first_advance_on_its_moment_or_one_with_a_previous_one_does_not_warn(
+        self, event: TimeEvent | TimeStepEvent, context: ScheduleContext
+    ) -> None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            event(None, context)
