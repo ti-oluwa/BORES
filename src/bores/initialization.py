@@ -958,6 +958,8 @@ def initialize_center_point_equilibrium(
     rvvd_table: DepthTable | None,
     temperature: CellArray,
     unit_system: UnitSystem,
+    pbvd_table: DepthTable | None = None,
+    pdvd_table: DepthTable | None = None,
     capillary_pressure: CapillaryPressureTable | None = None,
     residual_oil_saturation_water: CellArray | None = None,
     residual_oil_saturation_gas: CellArray | None = None,
@@ -979,6 +981,10 @@ def initialize_center_point_equilibrium(
         and can be unreliable, cannot stretch it. Cells outside that range still get a finite
         value, from the nearest end of the integrated profile. When `None`, or when no cell is
         active, every cell sets the range.
+    :param pbvd_table: Bubble-point pressure against depth. Gives the oil's dissolved gas at each
+        depth, `Rs_sat(Pb(depth), T)`, where `rsvd_table` is `None`.
+    :param pdvd_table: Dew-point pressure against depth. Gives the gas's vaporized oil at each
+        depth, `Rv_sat(Pdew(depth), T)`, where `rvvd_table` is `None`.
     :param saturation_samples: Forwarded to `get_saturations_from_capillary_pressure`
         when `capillary_pressure` is supplied; ignored for sharp-contact initialization.
         Defaults to the `CAPILLARY_INVERSION_SATURATION_SAMPLES` constant.
@@ -988,9 +994,11 @@ def initialize_center_point_equilibrium(
     The datum pressure is the pressure of the phase at the datum depth: oil in the oil zone, gas
     in the gas cap, and water in the aquifer.
 
-    For a wet-gas (`PVTG`-based) gas table the gas cap's `Rv(depth)` comes from `rvvd_table` when
-    one is supplied, and otherwise the gas is assumed saturated (`Rv = Rv_sat(P, T)`,
-    `Pdew = P`), the same default `EQUIL` applies to a defaulted `RVVD`.
+    For a wet-gas (`PVTG`-based) gas table the gas cap's `Rv(depth)` comes from `rvvd_table` or
+    `pdvd_table` when one is supplied. Otherwise the gas holds what it vaporizes at the gas-oil
+    contact, capped at saturation where the pressure is lower, as Eclipse does for an `EQUIL`
+    item 8 of zero or less. Without a gas-oil contact the gas is assumed saturated (`Rv = Rv_sat(P, T)`,
+    `Pdew = P`).
     """
     if saturation_samples is None:
         saturation_samples = c.CAPILLARY_INVERSION_SATURATION_SAMPLES
@@ -1019,11 +1027,41 @@ def initialize_center_point_equilibrium(
     # Without an `RSVD` table the oil holds the gas it dissolves at the gas-oil contact, which is
     # the same everywhere below the contact. It is found below, once the pressure there is known.
     contact_solution_gor: list[Number] = []
+    has_solution_gor_table = rsvd_table is not None or pbvd_table is not None
+    has_vaporized_ratio_table = rvvd_table is not None or pdvd_table is not None
+
+    # Without an `RVVD` or `PDVD` table the gas holds the oil it vaporizes at the gas-oil contact,
+    # found once the pressure there is known.
+    contact_vaporized_ratio: list[Number] = []
+
+    def get_vaporized_oil_ratio_at(depth: ColumnValues) -> ColumnValues | None:
+        """`Rv` at the given depths from `RVVD`, `PDVD` or the contact, or `None` without any."""
+        if rvvd_table is not None:
+            return rvvd_table.at_depth(depth)  # type: ignore[arg-type, return-value]
+        if pdvd_table is not None and gas_table is not None:
+            dew_point = pdvd_table.at_depth(depth)
+            return gas_table.vaporized_oil_gas_ratio(  # type: ignore[return-value, union-attr]
+                pressure=dew_point,  # type: ignore[arg-type]
+                temperature=get_temperature_at(depth),
+            )
+        if contact_vaporized_ratio:
+            return typing.cast(
+                "ColumnValues", np.full(np.shape(depth), contact_vaporized_ratio[0])
+            )
+        return None
 
     def get_solution_gor_at(depth: ColumnValues) -> ColumnValues | None:
         """`Rs` at the given depths, or `None` if the oil is saturated wherever it sits."""
         if rsvd_table is not None:
             return rsvd_table.at_depth(depth)  # type: ignore[arg-type, return-value]
+
+        if pbvd_table is not None:
+            bubble_point = pbvd_table.at_depth(depth)
+            return oil_table.solution_gas_to_oil_ratio(  # type: ignore[return-value]
+                pressure=bubble_point,  # type: ignore[arg-type]
+                temperature=get_temperature_at(depth),
+                bubble_point_pressure=bubble_point,  # type: ignore[arg-type]
+            )
         if contact_solution_gor:
             return typing.cast("ColumnValues", np.full(np.shape(depth), contact_solution_gor[0]))
         return None
@@ -1066,11 +1104,7 @@ def initialize_center_point_equilibrium(
         assert gas_table is not None
         temperature_at_depth = get_temperature_at(depth)
         # Wet gas: the gas's own `Rv(depth)` when `RVVD` is given, otherwise saturated gas
-        vaporized_oil_ratio_at_depth = (
-            rvvd_table.at_depth(depth)  # type: ignore[arg-type]
-            if rvvd_table is not None
-            else None
-        )
+        vaporized_oil_ratio_at_depth = get_vaporized_oil_ratio_at(depth)
 
         def gas_density_at(pressure: ColumnValues) -> ColumnValues:
             density = gas_table.density(  # type: ignore[union-attr]
@@ -1142,7 +1176,7 @@ def initialize_center_point_equilibrium(
         oil_reference_depth = oil_zone_high
         oil_reference_pressure = datum_to_woc_pressures[0] + region.pcow_at_woc
 
-    if rsvd_table is None:
+    if not has_solution_gor_table:
         # The pressure at the contact sets the gas the oil holds, which sets its density and so
         # the pressure at the contact. Start from saturated oil and iterate to the fixed point.
         contact_depth = goc_depth if goc_depth is not None else oil_reference_depth
@@ -1252,6 +1286,15 @@ def initialize_center_point_equilibrium(
         gas_pressure_at_goc = (
             np.interp(goc_depth, oil_depths_up, oil_pressures_up) + region.pcgo_at_goc
         )
+        if is_wet_gas and not has_vaporized_ratio_table:
+            # The gas holds what it vaporizes at the contact, wherever it sits above it
+            saturated_contact_ratio = gas_table.vaporized_oil_gas_ratio(
+                pressure=np.array([gas_pressure_at_goc]),
+                temperature=get_temperature_at(np.array([goc_depth], dtype=np.float64)),  # type: ignore[arg-type]
+            )
+            if saturated_contact_ratio is not None:
+                contact_vaporized_ratio[:] = [np.ravel(saturated_contact_ratio)[0]]  # type: ignore[assignment]
+
         gas_depths_full, gas_pressures_full = _march_full_range(
             density_fn=compute_gas_density,
             bind_depths=bind_gas_density,
@@ -1405,8 +1448,8 @@ def initialize_center_point_equilibrium(
     # every cell is given the gas properties of its depth and pressure.
     vaporized_oil_gas_ratio = np.zeros(n, dtype=dtype)
     gas_dew_point_pressure = np.zeros(n, dtype=dtype)
-    if rvvd_table is not None:
-        vaporized_oil_gas_ratio = rvvd_table.at_depth(depths).astype(  # type: ignore[arg-type, union-attr]
+    if has_vaporized_ratio_table or contact_vaporized_ratio:
+        vaporized_oil_gas_ratio = get_vaporized_oil_ratio_at(depths).astype(  # type: ignore[union-attr]
             dtype
         )
         if gas_table is not None:
@@ -2064,6 +2107,16 @@ def initialize_equilibrium_arrays(
             if equilibrium_region.uses_rvvd and equilibrium.rvvd_tables
             else None
         )
+        pbvd_table = (
+            equilibrium.pbvd_tables.get(equilibrium_region.rsvd_table)
+            if equilibrium_region.uses_rsvd and equilibrium.pbvd_tables
+            else None
+        )
+        pdvd_table = (
+            equilibrium.pdvd_tables.get(equilibrium_region.rvvd_table)
+            if equilibrium_region.uses_rvvd and equilibrium.pdvd_tables
+            else None
+        )
 
         gas_water_model = (
             phases.is_gas_water
@@ -2084,6 +2137,8 @@ def initialize_equilibrium_arrays(
             water_table=pvt_region.tables.water,
             rsvd_table=rsvd_table,
             rvvd_table=rvvd_table,
+            pbvd_table=pbvd_table,
+            pdvd_table=pdvd_table,
             temperature=temperature[mask],
             unit_system=reservoir.unit_system,
             capillary_pressure=capillary_pressure,

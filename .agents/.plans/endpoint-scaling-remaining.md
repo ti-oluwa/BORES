@@ -488,6 +488,8 @@ has its outlet on the parent branch; that outlet's node is the junction. `COMPSE
 
 ## B3. EQUIL items 7 and 8
 
+**Status: done.** Items 7/8 are switches, `PBVD`/`PDVD` are parsed and used, and a wet gas without `RVVD`/`PDVD` keeps its contact Rv. Without a GOC the gas is still taken as saturated.
+
 The original finding text is not on disk (`.agents/` and git history hold only the item names).
 The check is defined here from Eclipse semantics.
 

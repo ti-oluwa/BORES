@@ -67,6 +67,8 @@ __all__ = [
     "AQUFETP",
     "AQUFLUX",
     "EQUIL",
+    "PBVD",
+    "PDVD",
     "PRESSURE",
     "RESTART",
     "RS",
@@ -151,12 +153,11 @@ Fields:
 - `goc_depth`: gas-oil contact depth.
 - `pcgo_at_goc`: gas-oil capillary pressure at the GOC (usually
   `0`).
-- `rsvd_table`: `RSVD`-table number for depth-dependent solution
-  GOR below the bubble point (`0` = use the `PVTO` bubble-point Rs
-  instead, i.e. assume saturated oil).
-- `rvvd_table`: `RVVD`-table number for depth-dependent
-  vaporized-oil ratio above the dew point (`0` = use the `PVTG`
-  dew-point Rv instead, i.e. assume saturated gas).
+- `rsvd_table`: item 7, a switch. Positive: the region takes its own `RSVD` table (the one
+  with the same number as the region). `0` or less: the oil holds the gas it dissolves at the
+  gas-oil contact.
+- `rvvd_table`: item 8, a switch like item 7 for the region's `RVVD` table. `0` or less: the gas
+  holds the oil it vaporizes at the gas-oil contact.
 - `accuracy_flag`: initialization accuracy/option switch (e.g.
   selecting compositional-vs-black-oil equilibration nuances); `0` is
   the simulator default behaviour.
@@ -284,6 +285,47 @@ Columns:
 
 - `depth`: true vertical depth (ft in FIELD, m in METRIC).
 - `vaporized_ogr`: vaporized oil-gas ratio at that depth (stb/scf in FIELD).
+"""
+
+PBVD = TableKeyword(
+    "PBVD",
+    columns=[
+        Field("depth", np.float64),
+        Field("bubble_point_pressure", np.float64),
+    ],
+)
+"""
+`PBVD` - bubble-point pressure versus depth table.
+
+The alternative to `RSVD` for giving the dissolved gas of the oil in a region: the oil at a depth
+holds the gas it dissolves at the bubble-point pressure the table gives there. One table per
+equilibration region, taken when the region's `EQUIL` item 7 is positive and it has no `RSVD`
+table.
+
+Columns:
+
+- `depth`: true vertical depth (ft in FIELD, m in METRIC).
+- `bubble_point_pressure`: bubble-point pressure at that depth (psi in FIELD, bar in METRIC).
+"""
+
+PDVD = TableKeyword(
+    "PDVD",
+    columns=[
+        Field("depth", np.float64),
+        Field("dew_point_pressure", np.float64),
+    ],
+)
+"""
+`PDVD` - dew-point pressure versus depth table.
+
+The alternative to `RVVD` for gas: the gas at a depth holds the oil it vaporizes at the dew-point
+pressure the table gives there. One table per equilibration region, taken when the region's
+`EQUIL` item 8 is positive and it has no `RVVD` table.
+
+Columns:
+
+- `depth`: true vertical depth (ft in FIELD, m in METRIC).
+- `dew_point_pressure`: dew-point pressure at that depth (psi in FIELD, bar in METRIC).
 """
 
 

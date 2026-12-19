@@ -1231,6 +1231,106 @@ class TestEquilibrium:
                 )
 
     @pytest.mark.integration
+    class TestPbvdSetsTheDissolvedGas:
+        """A `PBVD` table gives the oil the gas it dissolves at the bubble point of that depth."""
+
+        @pytest.fixture(scope="class")
+        def case(self, tmp_path_factory: pytest.TempPathFactory) -> SimulationCase:
+            text = SPE1_DECK.read_text()
+            text, count = re.subn(
+                r"^RSVD\s*\n(?:--.*\n)*8300 1.270\n8450 1.270 /",
+                "PBVD\n8300 4014.7\n8450 4014.7 /",
+                text,
+                flags=re.M,
+            )
+            assert count == 1
+            path = tmp_path_factory.mktemp("pbvd") / "pbvd.DATA"
+            path.write_text(text)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                return load(path)[1]
+
+        def test_oil_holds_the_gas_it_dissolves_at_the_tabulated_bubble_point(
+            self, case: SimulationCase
+        ) -> None:
+            state = case.initial_state
+            oil = case.model.fluid.pvt.region(1).tables.oil
+            expected = oil.solution_gas_to_oil_ratio(
+                pressure=np.array([4014.7]),
+                temperature=np.array([200.0]),
+                bubble_point_pressure=np.array([4014.7]),
+            )
+            oil_zone = np.asarray(state.pressure) > 4014.7
+            assert oil_zone.any()
+            np.testing.assert_allclose(
+                np.asarray(state.solution_gor)[oil_zone], float(np.ravel(expected)[0]), rtol=1e-6
+            )
+            np.testing.assert_allclose(
+                np.asarray(state.oil_bubble_point_pressure)[oil_zone], 4014.7, rtol=1e-4
+            )
+
+    class TestWetGasHoldsTheOilItVaporizesAtTheContact:
+        """Without `RVVD` or `PDVD` the gas keeps the `Rv` it has at the gas-oil contact."""
+
+        @pytest.fixture(scope="class")
+        def arrays(self) -> tuple[EquilibriumArrays, typing.Any, Number]:
+            from bores.reservoir.equilibrium import EquilibriumRegion
+            from tests.blackoil.pvt.test_regions import DENSITY, PVTG, PVTO, PVTW, make_deck
+
+            deck = make_deck(PVTO + PVTG + PVTW + DENSITY)
+            tables = PVT.from_deck(deck, temperature=200.0, dtype=np.float64).region(1).tables
+            region = EquilibriumRegion(
+                datum_depth=8400.0,
+                datum_pressure=2000.0,
+                woc_depth=8600.0,
+                goc_depth=8300.0,
+                unit_system=UnitSystem.FIELD,
+            )
+            depths = np.array([8100.0, 8200.0, 8290.0, 8400.0, 8590.0])
+            result = initialization.initialize_center_point_equilibrium(
+                region=region,
+                depths=depths,
+                connate_water_saturation=np.full(5, 0.2),
+                oil_table=tables.oil,
+                gas_table=tables.gas,
+                water_table=tables.water,
+                rsvd_table=None,
+                rvvd_table=None,
+                temperature=np.full(5, 200.0),
+                unit_system=UnitSystem.FIELD,
+                dtype=np.float64,
+            )
+            return result, tables.gas, 200.0
+
+        def test_gas_below_the_contact_keeps_the_saturated_rv_of_the_contact(
+            self, arrays: tuple[EquilibriumArrays, typing.Any, Number]
+        ) -> None:
+            result, gas, temperature = arrays
+            # The contact is at 8300, 10 ft below the cell at 8290, so its pressure follows the
+            # gradient of the gas above it
+            gradient = float(result.pressure[2] - result.pressure[1]) / 90.0
+            pressure_at_contact = float(result.pressure[2]) + 10.0 * gradient
+            expected = gas.vaporized_oil_gas_ratio(
+                pressure=np.array([pressure_at_contact]), temperature=np.array([temperature])
+            )
+            np.testing.assert_allclose(
+                result.vaporized_oil_gas_ratio[3:], float(np.ravel(expected)[0]), rtol=2e-3
+            )
+            # Saturated gas at the higher pressure down there would hold more
+            deeper = gas.vaporized_oil_gas_ratio(
+                pressure=np.asarray(result.pressure[3:]), temperature=np.full(2, temperature)
+            )
+            assert float(np.asarray(deeper)[-1]) > 1.02 * float(result.vaporized_oil_gas_ratio[-1])
+
+        def test_gas_above_the_contact_is_never_richer_than_saturated_gas_at_its_pressure(
+            self, arrays: tuple[EquilibriumArrays, typing.Any, Number]
+        ) -> None:
+            result, gas, temperature = arrays
+            saturated = gas.vaporized_oil_gas_ratio(
+                pressure=result.pressure[:3], temperature=np.full(3, temperature)
+            )
+            assert np.all(result.vaporized_oil_gas_ratio[:3] <= np.asarray(saturated) * (1 + 1e-9))
+
     class TestOilSaturatedAtTheContactWithoutRsvd:
         """Without `RSVD` the oil is saturated at the gas-oil contact, and keeps that `Rs` below it."""
 
