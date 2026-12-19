@@ -22,6 +22,7 @@ from bores.reservoir.model import Reservoir
 from bores.types import (
     Boolean,
     BooleanArray,
+    FluidPhase,
     IntArray,
     Integer,
     Number,
@@ -54,6 +55,19 @@ CARTER_TRACY_AQUIFER_KIND: Integer = AquiferKind.CARTER_TRACY.value
 FETKOVICH_AQUIFER_KIND: Integer = AquiferKind.FETKOVICH.value
 
 
+PHASE_TAGS: dict[FluidPhase, int] = {FluidPhase.OIL: 0, FluidPhase.WATER: 1, FluidPhase.GAS: 2}
+"""
+Tag of each phase: its column in a `(n_cells, 3)` phase pressure array, and the value of
+`wells.compile.FluidPhaseTag`. Kept here so the boundary package does not import the wells.
+"""
+
+AQUIFER_PHASE = FluidPhase.WATER
+"""An analytic aquifer carries water."""
+
+NO_PHASE_TAG = -1
+"""Tag of a face that carries no flux or inflow."""
+
+
 class CompiledProductivityIndices(typing.NamedTuple):
     """Every `ProductivityIndexBoundary` region's faces, flattened row-per-face."""
 
@@ -71,6 +85,9 @@ class CompiledProductivityIndices(typing.NamedTuple):
 
     productivity_index: NumberArray[OneDimension]
     """Shape `(n_regions,)`. Each region's own uniform productivity index."""
+
+    phases: IntArray[OneDimension]
+    """Shape `(n_regions,)`, int8. Each region's phase tag (`PHASE_TAGS`)."""
 
 
 class CompiledAquifers(typing.NamedTuple):
@@ -194,6 +211,19 @@ class CompiledBoundaryConditions(typing.NamedTuple):
     static_is_dirichlet: BooleanArray[OneDimension]
     """Shape `(n_boundary_faces,)`. `True` only at a `ConstantPressureBoundary` face."""
 
+    static_flux_phases: IntArray[OneDimension]
+    """
+    Shape `(n_boundary_faces,)`, int8. Phase tag (`PHASE_TAGS`) of a `ConstantFluxBoundary` face's
+    flux; `-1` elsewhere. A productivity index face's tag is in `productivity_indices.phases`
+    and an aquifer's phase is `AQUIFER_PHASE`.
+    """
+
+    static_inflow_phases: IntArray[OneDimension]
+    """
+    Shape `(n_boundary_faces,)`, int8. Phase tag of the fluid entering through a
+    `ConstantPressureBoundary` face; `-1` elsewhere.
+    """
+
     productivity_indices: CompiledProductivityIndices
     """Every `ProductivityIndexBoundary` region, empty if there are none."""
 
@@ -293,8 +323,10 @@ def compile_boundary_conditions(
     static_pressure_values = np.zeros(n_boundary_faces, dtype=resolved_dtype)
     static_flux_values = np.zeros(n_boundary_faces, dtype=resolved_dtype)
     static_is_dirichlet = np.zeros(n_boundary_faces, dtype=np.bool_)
+    static_flux_phases = np.full(n_boundary_faces, NO_PHASE_TAG, dtype=np.int8)
+    static_inflow_phases = np.full(n_boundary_faces, NO_PHASE_TAG, dtype=np.int8)
 
-    pi_regions: list[tuple[str, IntArray[OneDimension], Number, Number]] = []
+    pi_regions: list[tuple[str, IntArray[OneDimension], Number, Number, FluidPhase]] = []
     aquifer_regions: list[
         tuple[
             str,
@@ -320,13 +352,17 @@ def compile_boundary_conditions(
         static_pressure_values[face_positions] = 0.0
         static_flux_values[face_positions] = 0.0
         static_is_dirichlet[face_positions] = False
+        static_flux_phases[face_positions] = NO_PHASE_TAG
+        static_inflow_phases[face_positions] = NO_PHASE_TAG
         face_pi_row[face_positions] = -1
         face_aquifer_row[face_positions] = -1
 
         if isinstance(condition, ConstantPressureBoundary):
             static_pressure_values[face_positions] = condition.pressure
             static_is_dirichlet[face_positions] = True
+            static_inflow_phases[face_positions] = PHASE_TAGS[condition.inflow_phase]
         elif isinstance(condition, ConstantFluxBoundary):
+            static_flux_phases[face_positions] = PHASE_TAGS[condition.phase]
             static_flux_values[face_positions] = compute_constant_flux_values(
                 condition=condition,
                 region_name=region.name,
@@ -350,6 +386,7 @@ def compile_boundary_conditions(
                 face_positions,
                 pi_condition.pressure_boundary,
                 pi_condition.productivity_index,
+                pi_condition.phase,
             ))
             face_pi_row[face_positions] = row
         else:
@@ -364,10 +401,15 @@ def compile_boundary_conditions(
     pi_row_of_face: list[Integer] = []
     pi_pressure_boundary: list[Number] = []
     pi_productivity_index: list[Number] = []
+    pi_phases: list[int] = []
     pi_names: list[str] = []
-    for original_row, (name, face_positions, pressure_boundary, productivity_index) in enumerate(
-        pi_regions
-    ):
+    for original_row, (
+        name,
+        face_positions,
+        pressure_boundary,
+        productivity_index,
+        phase,
+    ) in enumerate(pi_regions):
         # A region overridden by a later region on some of its faces keeps only the
         # faces it still owns.
         kept_positions = typing.cast(
@@ -382,6 +424,7 @@ def compile_boundary_conditions(
         pi_row_of_face.extend([new_row] * kept_positions.shape[0])
         pi_pressure_boundary.append(pressure_boundary)
         pi_productivity_index.append(productivity_index)
+        pi_phases.append(PHASE_TAGS[phase])
         pi_names.append(name)
 
     productivity_indices = CompiledProductivityIndices(
@@ -400,6 +443,7 @@ def compile_boundary_conditions(
         productivity_index=typing.cast(
             "NumberArray[OneDimension]", np.asarray(pi_productivity_index, dtype=resolved_dtype)
         ),
+        phases=typing.cast("IntArray[OneDimension]", np.asarray(pi_phases, dtype=np.int8)),
     )
 
     # Aquifer table
@@ -548,6 +592,8 @@ def compile_boundary_conditions(
         static_pressure_values=typing.cast("NumberArray[OneDimension]", static_pressure_values),
         static_flux_values=typing.cast("NumberArray[OneDimension]", static_flux_values),
         static_is_dirichlet=static_is_dirichlet,
+        static_flux_phases=typing.cast("IntArray[OneDimension]", static_flux_phases),
+        static_inflow_phases=typing.cast("IntArray[OneDimension]", static_inflow_phases),
         productivity_indices=productivity_indices,
         productivity_index_names=tuple(pi_names),
         aquifers=aquifers,

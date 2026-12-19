@@ -550,6 +550,48 @@ class Rock:
             ).astype(dtype, copy=False),
         )
 
+    def get_transmissibility_multiplier_derivative(
+        self,
+        *,
+        pressure: CellArray,
+        rock_region: IntCellArray | None = None,
+        dtype: npt.DTypeLike = None,
+    ) -> CellArray:
+        """
+        Returns derivative of `get_transmissibility_multiplier` with respect to pressure, per unit
+        of pressure in `unit_system`. Zeros when the rock has no compressibility data.
+
+        :param pressure: Shape `(n_cells,)` pressures in `unit_system`.
+        :param rock_region: Shape `(n_cells,)` 1-based `ROCKNUM` values, region 1 when `None`.
+        :param dtype: Output dtype. `bores.precision.get_dtype()` if not given.
+        :returns: Shape `(n_cells,)` derivatives.
+        """
+        dtype = np.dtype(dtype if dtype is not None else get_dtype())
+        if self.compressibility is None:
+            return typing.cast(CellArray, np.zeros(np.shape(pressure), dtype=dtype))
+        return typing.cast(
+            CellArray,
+            self.compressibility.evaluate(
+                quantity="transmissibility_multiplier_dp",
+                pressure=pressure,
+                rock_region=rock_region,
+            ).astype(dtype, copy=False),
+        )
+
+    @property
+    def has_pressure_dependent_transmissibility(self) -> bool:
+        """
+        Whether any region's table makes transmissibility change with pressure (a `ROCKTAB`
+        transmissibility column that is not all ones), so a solver can skip the multiplier and
+        its derivative when it does not.
+        """
+        if self.compressibility is None:
+            return False
+        return any(
+            not np.all(table.transmissibility_multipliers == 1.0)
+            for table in self.compressibility.tables.values()
+        )
+
     @validator
     def validate(self, report: ValidationReport) -> None:
         """

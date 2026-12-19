@@ -267,6 +267,46 @@ class Reservoir:
         )
         return typing.cast(CellArray, self.pore_volumes * multiplier)
 
+    def compute_pore_volumes_and_derivative(
+        self,
+        *,
+        pressure: CellArray,
+        reference_pore_volumes: CellArray,
+        out: CellArray,
+        out_derivative: CellArray,
+    ) -> tuple[CellArray, CellArray]:
+        """
+        Computes the pore volume `PV = PVref * m(p)` and `dPV/dp = PVref * m'(p)` of each cell,
+        into buffers the caller allocated once.
+
+        `pressure` is the reference-phase (oil) pressure, the Eclipse convention for rock
+        compaction. The caller passes `reference_pore_volumes` (this reservoir's `pore_volumes`,
+        cached once) so the property is not recomputed on every call.
+
+        :param pressure: Shape `(n_cells,)` cell pressures in `unit_system`.
+        :param reference_pore_volumes: Shape `(n_cells,)` pore volumes at the rock's reference
+            pressure.
+        :param out: Shape `(n_cells,)` buffer that receives the pore volumes.
+        :param out_derivative: Shape `(n_cells,)` buffer that receives their pressure derivative.
+        :returns: `(out, out_derivative)`.
+        """
+        rock_region = self.regions.rock_region if self.regions is not None else None
+        np.multiply(
+            reference_pore_volumes,
+            self.rock.get_pore_volume_multiplier(
+                pressure=pressure, rock_region=rock_region, dtype=out.dtype
+            ),
+            out=out,
+        )
+        np.multiply(
+            reference_pore_volumes,
+            self.rock.get_pore_volume_multiplier_derivative(
+                pressure=pressure, rock_region=rock_region, dtype=out.dtype
+            ),
+            out=out_derivative,
+        )
+        return out, out_derivative
+
     @property
     def hydrocarbon_pore_volumes(self) -> CellArray:
         """

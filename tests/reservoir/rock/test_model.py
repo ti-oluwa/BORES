@@ -340,3 +340,80 @@ class TestPoreVolumeByPvtRegion:
         )
         assert multipliers[0] == pytest.approx(1.0 - 3e-6 * 1000.0, rel=1e-3)
         assert multipliers[1] == pytest.approx(1.0 - 3e-5 * 1000.0, rel=1e-3)
+
+
+class TestPressureDependentMultipliers:
+    """Pore volume and transmissibility multipliers come with their pressure derivatives."""
+
+    ROCKTAB = "PROPS\nROCKTAB\n 100 0.90 0.80\n 200 1.00 1.00\n 300 1.20 1.50\n 400 1.30 1.60 /\n"
+    FLAT_TRANSMISSIBILITY = (
+        "PROPS\nROCKTAB\n 100 0.90 1.0\n 200 1.00 1.0\n 300 1.20 1.0\n 400 1.30 1.0 /\n"
+    )
+    PRESSURES = np.array([130.0, 270.0])
+
+    @pytest.mark.parametrize(
+        ("multiplier", "derivative"),
+        [
+            ("get_pore_volume_multiplier", "get_pore_volume_multiplier_derivative"),
+            ("get_transmissibility_multiplier", "get_transmissibility_multiplier_derivative"),
+        ],
+    )
+    def test_the_derivative_matches_a_finite_difference_of_the_multiplier(
+        self, multiplier: str, derivative: str
+    ) -> None:
+        compacting = rock(self.ROCKTAB)
+        # Inside one linear segment of the table, and wide enough for the table's float32
+        step = 5.0
+        numerical = (
+            getattr(compacting, multiplier)(pressure=self.PRESSURES + step)
+            - getattr(compacting, multiplier)(pressure=self.PRESSURES - step)
+        ) / (2.0 * step)
+        np.testing.assert_allclose(
+            getattr(compacting, derivative)(pressure=self.PRESSURES), numerical, rtol=1e-4
+        )
+
+    def test_a_rock_without_compressibility_data_has_zero_derivative(self) -> None:
+        incompressible = rock("")
+        np.testing.assert_array_equal(
+            incompressible.get_transmissibility_multiplier_derivative(pressure=self.PRESSURES), 0.0
+        )
+
+    @pytest.mark.parametrize(
+        ("body", "expected"),
+        [("", False), (FLAT_TRANSMISSIBILITY, False), (ROCKTAB, True)],
+        ids=["no_data", "pore_volume_only", "transmissibility_column"],
+    )
+    def test_it_reports_whether_transmissibility_depends_on_pressure(
+        self, body: str, expected: bool
+    ) -> None:
+        assert rock(body).has_pressure_dependent_transmissibility is expected
+
+
+class TestPoreVolumeAndDerivativeBuffers:
+    """`Reservoir.compute_pore_volumes_and_derivative` fills the caller's buffers in place."""
+
+    def test_buffers_hold_the_compacted_volume_and_its_slope_and_are_returned(self) -> None:
+        from types import SimpleNamespace
+
+        from bores.reservoir.model import Reservoir
+
+        compacting = rock(TestPressureDependentMultipliers.ROCKTAB)
+        reservoir = SimpleNamespace(rock=compacting, regions=None)
+        reference = np.array([1000.0, 2000.0], dtype=np.float32)
+        pressure = np.array([130.0, 270.0], dtype=np.float32)
+        out = np.empty(2, dtype=np.float32)
+        out_derivative = np.empty(2, dtype=np.float32)
+
+        volumes, slopes = Reservoir.compute_pore_volumes_and_derivative(
+            reservoir,  # type: ignore[arg-type]
+            pressure=pressure,
+            reference_pore_volumes=reference,
+            out=out,
+            out_derivative=out_derivative,
+        )
+
+        assert volumes is out and slopes is out_derivative
+        multiplier = compacting.get_pore_volume_multiplier(pressure=pressure)
+        slope = compacting.get_pore_volume_multiplier_derivative(pressure=pressure)
+        np.testing.assert_array_equal(out, reference * multiplier)
+        np.testing.assert_array_equal(out_derivative, reference * slope)

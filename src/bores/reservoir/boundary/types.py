@@ -8,7 +8,7 @@ from bores.reservoir.boundary.base import (
     BoundaryConditionType,
     FluxBasis,
 )
-from bores.types import Number, UnitConversionTable, UnitSystem
+from bores.types import FluidPhase, Number, UnitConversionTable, UnitSystem
 from bores.units import get_conversion_factors
 from bores.utils import scale
 
@@ -46,6 +46,8 @@ class ConstantFluxBoundary(BoundaryCondition):
     :param flux: The flow rate, measured against what `basis` says. Default is 0 (no-flow).
     :param basis: Whether `flux` is the rate of the whole region, of each face, or per unit of
         face area. See `FluxBasis`.
+    :param phase: The phase the flux carries. A reservoir volume of this phase, so the solver
+        adds it to the phase's own balance. Default water, the aquifer and flank-injection case.
     :param unit_system: Unit system for `flux`. Default `FIELD`.
     """
 
@@ -56,6 +58,9 @@ class ConstantFluxBoundary(BoundaryCondition):
 
     basis: FluxBasis = FluxBasis.TOTAL
     """What `flux` is measured against: the whole region, each face, or each unit of face area."""
+
+    phase: FluidPhase = FluidPhase.WATER
+    """The phase the flux carries."""
 
     unit_system: UnitSystem = UnitSystem.FIELD
     """Unit system for `flux`."""
@@ -118,7 +123,12 @@ class ConstantPressureBoundary(BoundaryCondition):
     - `LAB` - atm
     - `SI` - Pa
 
+    **Flow across the face.** Fluid leaving the reservoir is upwinded from the cell, each phase
+    with its own mobility. Fluid entering is the single phase `inflow_phase` at the face
+    pressure, evaluated with the cell's PVT (a boundary has no saturations of its own).
+
     :param pressure: Prescribed pressure at all faces in the region.
+    :param inflow_phase: The phase that enters the reservoir through these faces. Default water.
     :param unit_system: Unit system for `pressure`.
     """
 
@@ -126,6 +136,9 @@ class ConstantPressureBoundary(BoundaryCondition):
 
     pressure: Number
     """Prescribed boundary pressure in `unit_system` units."""
+
+    inflow_phase: FluidPhase = FluidPhase.WATER
+    """The phase that enters the reservoir through these faces."""
 
     unit_system: UnitSystem = UnitSystem.FIELD
     """Unit system for `pressure`."""
@@ -189,6 +202,11 @@ class ProductivityIndexBoundary(BoundaryCondition):
     - `pressure_boundary` - pressure in `unit_system`.
     - `productivity_index` - volume/(time·pressure) in `unit_system`
       (ft³/day/psi, m³/day/bar, etc.).
+
+    **Phase**
+
+    The flux is a volume of `phase`, and `pressure_boundary` is the pressure of that phase, so it
+    is compared with the pressure of that phase in the cell when phase pressures are given.
     """
 
     condition_type: typing.ClassVar[BoundaryConditionType] = BoundaryConditionType.FLUX
@@ -198,6 +216,9 @@ class ProductivityIndexBoundary(BoundaryCondition):
 
     productivity_index: Number = 1.0
     """Uniform productivity index (volume/time/pressure in `unit_system`)."""
+
+    phase: FluidPhase = FluidPhase.WATER
+    """The phase the flux carries, and whose pressure it is driven by."""
 
     unit_system: UnitSystem = UnitSystem.FIELD
     """Unit system for `pressure_boundary` and `productivity_index`."""

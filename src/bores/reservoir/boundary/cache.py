@@ -1,4 +1,18 @@
-"""Per-iteration boundary condition evaluation and per-timestep commit."""
+"""
+Per-iteration boundary condition evaluation and per-timestep commit.
+
+**Sign and units.** Every boundary flux is a reservoir volume per time (ft³/day in FIELD units)
+and is positive *into* the reservoir, whatever the condition: a `ProductivityIndexBoundary` gives
+`PI * (p_boundary - p_cell)`, an aquifer gives its influx. A solver's source term is positive out of
+the reservoir, so it negates these. `flux_derivatives` is `d flux / d p_owner`, the derivative with
+respect to the pressure of the cell that owns the face, so it is `-PI` at a productivity index
+face.
+
+**Phase pressures.** A flux carries one phase. By default the faces compare their boundary
+pressure with the cell pressure given; when `phase_pressures` (shape `(n_cells, 3)`, columns
+oil, water, gas) is given, a productivity index face reads the pressure of its own phase and an
+aquifer reads the water pressure, which differs from the oil pressure by the capillary pressure.
+"""
 
 import typing
 
@@ -10,14 +24,31 @@ from bores.precision import get_dtype
 from bores.reservoir.boundary.aquifers import carter_tracy, fetkovich
 from bores.reservoir.boundary.compile import (
     CARTER_TRACY_AQUIFER_KIND,
+    PHASE_TAGS,
     CompiledAquifers,
     CompiledBoundaryConditions,
     CompiledProductivityIndices,
 )
 from bores.reservoir.boundary.workspace import AquiferWorkspace
-from bores.types import BooleanArray, CellArray, Integer, Number, NumberArray, OneDimension
+from bores.types import (
+    BooleanArray,
+    CellArray,
+    FloatArray,
+    FluidPhase,
+    Integer,
+    Number,
+    NumberArray,
+    OneDimension,
+    TwoDimensions,
+)
 
 __all__ = ["BoundaryCache", "commit_boundary_conditions", "compute_boundary_cache"]
+
+WATER_COLUMN = PHASE_TAGS[FluidPhase.WATER]
+"""Column of `phase_pressures` an aquifer reads."""
+
+NO_PHASE_PRESSURES: FloatArray[TwoDimensions] = np.empty((0, 3))  # type: ignore[assignment]
+"""Stands in for `phase_pressures` when every face reads the cell pressure."""
 
 
 class BoundaryCache(typing.NamedTuple):
@@ -53,6 +84,8 @@ class BoundaryCache(typing.NamedTuple):
 def apply_productivity_index_values(
     productivity_indices: CompiledProductivityIndices,
     pressure: CellArray,
+    phase_pressures: FloatArray[TwoDimensions],
+    use_phase_pressures: bool,
     out_flux_values: NumberArray[OneDimension],
     out_flux_derivatives: NumberArray[OneDimension],
 ) -> None:
@@ -62,6 +95,10 @@ def apply_productivity_index_values(
 
     :param productivity_indices: Every PI region's faces and parameters, whole.
     :param pressure: Current (trial or accepted) cell pressures.
+    :param phase_pressures: Shape `(n_cells, 3)` pressure of each phase, read when
+        `use_phase_pressures`.
+    :param use_phase_pressures: Compare each face's boundary pressure with the pressure of its own
+        phase instead of `pressure`.
     :param out_flux_values: The full-length flux array, written into at
         `productivity_indices.face_positions`.
     :param out_flux_derivatives: The full-length flux derivative array, written the same way.
@@ -75,8 +112,12 @@ def apply_productivity_index_values(
     n_faces = owner_cells.shape[0]
     for i in numba.prange(n_faces):
         row = row_of_face[i]
+        if use_phase_pressures:
+            cell_pressure = phase_pressures[owner_cells[i], productivity_indices.phases[row]]
+        else:
+            cell_pressure = pressure[owner_cells[i]]
         out_flux_values[face_positions[i]] = productivity_index[row] * (
-            pressure_boundary[row] - pressure[owner_cells[i]]
+            pressure_boundary[row] - cell_pressure
         )
         out_flux_derivatives[face_positions[i]] = -productivity_index[row]
 
@@ -167,20 +208,31 @@ def evaluate_aquifer_step(
 
 @numba.njit(cache=True)
 def compute_aquifer_boundary_pressure(
-    aquifers: CompiledAquifers, pressure: CellArray, row: Integer
+    aquifers: CompiledAquifers,
+    pressure: CellArray,
+    phase_pressures: FloatArray[TwoDimensions],
+    use_phase_pressures: bool,
+    row: Integer,
 ) -> Number:
     """
-    Returns cOmputes an aquifer's boundary pressure: its owner cells' pressures averaged with each face's
+    Computes an aquifer's boundary pressure: its owner cells' pressures averaged with each face's
     share of the aquifer's influx as the weight.
 
     :param aquifers: Every aquifer's static parameters, whole.
     :param pressure: Current (trial or accepted) cell pressures.
+    :param phase_pressures: Shape `(n_cells, 3)`; its water column is read when
+        `use_phase_pressures`.
+    :param use_phase_pressures: Average the water pressure instead of `pressure`.
     :param row: The aquifer's row.
     :returns: The boundary pressure.
     """
     total = 0.0
     for i in range(aquifers.region_offsets[row], aquifers.region_offsets[row + 1]):
-        total += aquifers.face_weights[i] * pressure[aquifers.owner_cells[i]]
+        if use_phase_pressures:
+            cell_pressure = phase_pressures[aquifers.owner_cells[i], WATER_COLUMN]
+        else:
+            cell_pressure = pressure[aquifers.owner_cells[i]]
+        total += aquifers.face_weights[i] * cell_pressure
     return total
 
 
@@ -189,6 +241,8 @@ def apply_aquifer_rates(
     aquifers: CompiledAquifers,
     workspace: AquiferWorkspace,
     pressure: CellArray,
+    phase_pressures: FloatArray[TwoDimensions],
+    use_phase_pressures: bool,
     time: Number,
     out_flux_values: NumberArray[OneDimension],
     out_flux_derivatives: NumberArray[OneDimension],
@@ -202,6 +256,8 @@ def apply_aquifer_rates(
     :param aquifers: Every aquifer's static parameters, whole.
     :param workspace: This run's `AquiferWorkspace`. Read only.
     :param pressure: Current (trial or accepted) cell pressures.
+    :param phase_pressures: Shape `(n_cells, 3)` pressure of each phase.
+    :param use_phase_pressures: Read the water pressure of `phase_pressures`.
     :param time: The time being solved for, the end of the step in progress.
     :param out_flux_values: The full-length flux array, written into at each aquifer's own
         `face_positions` with that face's share of the aquifer's rate.
@@ -215,7 +271,9 @@ def apply_aquifer_rates(
 
     n_aquifers = region_offsets.shape[0] - 1
     for row in numba.prange(n_aquifers):
-        boundary_pressure = compute_aquifer_boundary_pressure(aquifers, pressure, row)
+        boundary_pressure = compute_aquifer_boundary_pressure(
+            aquifers, pressure, phase_pressures, use_phase_pressures, row
+        )
         elapsed_time = time - workspace.previous_time[row]
         rate = 0.0
         rate_derivative = 0.0
@@ -240,6 +298,8 @@ def advance_aquifer_workspace(
     aquifers: CompiledAquifers,
     workspace: AquiferWorkspace,
     pressure: CellArray,
+    phase_pressures: FloatArray[TwoDimensions],
+    use_phase_pressures: bool,
     time: Number,
 ) -> None:
     """
@@ -249,13 +309,17 @@ def advance_aquifer_workspace(
     :param aquifers: Every aquifer's static parameters, whole.
     :param workspace: Updated in place.
     :param pressure: The accepted cell pressures for `time`.
+    :param phase_pressures: Shape `(n_cells, 3)` accepted pressure of each phase.
+    :param use_phase_pressures: Read the water pressure of `phase_pressures`.
     :param time: Time being committed to.
     """
     n_aquifers = aquifers.region_offsets.shape[0] - 1
     for row in numba.prange(n_aquifers):
         if time - workspace.previous_time[row] <= 0.0:
             continue
-        boundary_pressure = compute_aquifer_boundary_pressure(aquifers, pressure, row)
+        boundary_pressure = compute_aquifer_boundary_pressure(
+            aquifers, pressure, phase_pressures, use_phase_pressures, row
+        )
         new_cumulative_influx, new_aquifer_pressure, new_dimensionless_time, _ = (
             evaluate_aquifer_step(aquifers, workspace, row, boundary_pressure, time)
         )
@@ -273,6 +337,7 @@ def compute_boundary_cache(
     time: Number,
     dtype: npt.DTypeLike = None,
     out: BoundaryCache | None = None,
+    phase_pressures: FloatArray[TwoDimensions] | None = None,
 ) -> BoundaryCache:
     """
     Builds one iteration's `BoundaryCache`.
@@ -284,6 +349,9 @@ def compute_boundary_cache(
         is its influx since the last committed time divided by the length of that step.
     :param dtype: Output array dtype. `bores.precision.get_dtype()` if not given.
     :param out: Reuse an existing `BoundaryCache`'s buffers instead of allocating new ones.
+    :param phase_pressures: Shape `(n_cells, 3)` pressure of each phase, columns oil, water, gas.
+        When given, a productivity index face reads the pressure of its own phase and an aquifer
+        the water pressure. `None` reads `pressure` for all of them.
     :returns: This iteration's `BoundaryCache`.
     """
     resolved_dtype = np.dtype(dtype if dtype is not None else get_dtype())
@@ -302,9 +370,13 @@ def compute_boundary_cache(
         flux_derivatives = np.zeros(compiled.n_boundary_faces, dtype=resolved_dtype)
         rate_derivatives = np.zeros(n_aquifers, dtype=resolved_dtype)
 
+    use_phase_pressures = phase_pressures is not None
+    phase_pressure_array = NO_PHASE_PRESSURES if phase_pressures is None else phase_pressures
     apply_productivity_index_values(
         productivity_indices=compiled.productivity_indices,
         pressure=pressure,
+        phase_pressures=phase_pressure_array,
+        use_phase_pressures=use_phase_pressures,
         out_flux_values=typing.cast("NumberArray[OneDimension]", flux_values),
         out_flux_derivatives=typing.cast("NumberArray[OneDimension]", flux_derivatives),
     )
@@ -312,6 +384,8 @@ def compute_boundary_cache(
         aquifers=compiled.aquifers,
         workspace=aquifer_workspace,
         pressure=pressure,
+        phase_pressures=phase_pressure_array,
+        use_phase_pressures=use_phase_pressures,
         time=time,
         out_flux_values=typing.cast("NumberArray[OneDimension]", flux_values),
         out_flux_derivatives=typing.cast("NumberArray[OneDimension]", flux_derivatives),
@@ -331,6 +405,7 @@ def commit_boundary_conditions(
     aquifer_workspace: AquiferWorkspace,
     pressure: CellArray,
     time: Number,
+    phase_pressures: FloatArray[TwoDimensions] | None = None,
 ) -> None:
     """
     Advances `aquifer_workspace` to `time`, in place, from `pressure`.
@@ -346,10 +421,14 @@ def commit_boundary_conditions(
     :param aquifer_workspace: Updated in place.
     :param pressure: The accepted cell pressures for `time`.
     :param time: Time being committed to.
+    :param phase_pressures: The accepted pressure of each phase, if `compute_boundary_cache`
+        was given them, so that the commit sees the same aquifer pressure.
     """
     advance_aquifer_workspace(
         aquifers=compiled.aquifers,
         workspace=aquifer_workspace,
         pressure=pressure,
+        phase_pressures=NO_PHASE_PRESSURES if phase_pressures is None else phase_pressures,
+        use_phase_pressures=phase_pressures is not None,
         time=time,
     )

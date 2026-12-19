@@ -449,6 +449,30 @@ def get_hydrostatic_gradient_factor(unit_system: UnitSystem) -> float:
     raise ValueError(f"Unsupported unit system: {unit_system!r}")
 
 
+def get_darcy_flow_constant(unit_system: UnitSystem) -> float:
+    """
+    Returns the constant that turns `T_geom * dp / mu` into a reservoir rate in `unit_system`,
+    where `T_geom` is the geometric transmissibility `k * A / L` (mD * length) and `dp / mu` is
+    pressure over viscosity.
+
+    It is the radial flow constant without its `2 pi`: 6.3283e-3 (ft^3/day) per
+    (mD * ft / cP / psi) in FIELD units. A deck NNC transmissibility is already in
+    reservoir-rate units, so it needs no constant; a face does.
+
+    :param unit_system: Unit system of the result.
+    :returns: The constant.
+    """
+    if unit_system == UnitSystem.FIELD:
+        return c.RADIAL_FLOW_CONSTANT_FIELD / (2.0 * np.pi)
+    elif unit_system == UnitSystem.METRIC:
+        return c.RADIAL_FLOW_CONSTANT_METRIC / (2.0 * np.pi)
+    elif unit_system == UnitSystem.LAB:
+        return c.RADIAL_FLOW_CONSTANT_LAB / (2.0 * np.pi)
+    elif unit_system == UnitSystem.SI:
+        return c.RADIAL_FLOW_CONSTANT_SI / (2.0 * np.pi)
+    raise ValueError(f"Unsupported unit system: {unit_system!r}")
+
+
 TIME_UNIT_PER_UNIT_SYSTEM: dict[UnitSystem, typing.Literal["days", "hours", "seconds"]] = {
     UnitSystem.FIELD: "days",
     UnitSystem.METRIC: "days",
