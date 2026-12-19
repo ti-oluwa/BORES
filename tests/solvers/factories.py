@@ -29,7 +29,7 @@ from tests.factories import (
 
 def without_drsdt(text: str) -> str:
     """
-    A deck without its `DRSDT` record, which the solver refuses until it applies the limit.
+    A deck without its `DRSDT` record, which the solver warns about until it applies the limit.
     SPE1 sets it to zero, so that its dissolved gas ratio cannot rise.
     """
     return re.sub(r"^DRSDT\s*\n\s*0\s*/\s*$", "", text, flags=re.M)

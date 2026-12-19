@@ -77,6 +77,9 @@ def update_variables(
         ratio_scale=state.ratio_scale,
         critical_water_saturation=workspace.static.critical_water_saturation,
         critical_gas_saturation=workspace.static.critical_gas_saturation,
+        switch_count=state.switch_count,
+        maximum_switches=newton_options.maximum_switches_per_step,
+        switch_tolerance=newton_options.switch_tolerance,
         out_applied=state.applied_update,
     )
     applied = state.applied_update

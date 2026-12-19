@@ -175,6 +175,8 @@ UPDATE_DEFAULTS = dict(
     maximum_saturation_change=0.2,
     maximum_ratio_change_relative=1.0,
     minimum_pressure=14.7,
+    maximum_switches=3,
+    switch_tolerance=1e-6,
 )
 
 
@@ -186,6 +188,7 @@ def update_one_row(
     ratio_scale: float = 0.0,
     critical_water: float = np.nan,
     critical_gas: float = np.nan,
+    switches: int = 0,
     water_column: int = 1,
     switch_column: int = 2,
     **overrides: float,
@@ -203,10 +206,52 @@ def update_one_row(
         ratio_scale=np.array([ratio_scale]),
         critical_water_saturation=np.array([critical_water]),
         critical_gas_saturation=np.array([critical_gas]),
+        switch_count=np.array([switches], dtype=np.int8),
         out_applied=applied,
         **{**UPDATE_DEFAULTS, **overrides},
     )
     return x_array[0], applied[0]
+
+
+class TestChopAtTheRegimeEdge:
+    """A row about to change regime takes only the part of its update that reaches the edge."""
+
+    def test_free_gas_going_negative_takes_the_part_that_reaches_zero(self) -> None:
+        # Sg 0.05 falls by 0.1 (half of the step lands at the edge): the pressure and water
+        # changes are cut by the same fraction, and the gas ends just below zero
+        x, applied = update_one_row(x=[1000.0, 0.3, 0.05], dx=[40.0, 0.04, -0.1])
+        fraction = (0.05 + 2e-6) / 0.1
+        assert applied == pytest.approx([40.0 * fraction, 0.04 * fraction, -(0.05 + 2e-6)])
+        assert x[2] == pytest.approx(-2e-6)
+
+    def test_a_ratio_passing_its_saturated_value_takes_the_part_that_reaches_it(self) -> None:
+        x, applied = update_one_row(
+            x=[1000.0, 0.3, 90.0],
+            dx=[60.0, 0.0, 40.0],
+            tag=UNDERSATURATED_WATER,
+            ratio_scale=100.0,
+            maximum_ratio_change_relative=1.0,
+        )
+        fraction = (100.0 * (1.0 + 2e-6) - 90.0) / 40.0
+        assert applied[0] == pytest.approx(60.0 * fraction)
+        assert x[2] == pytest.approx(100.0 * (1.0 + 2e-6))
+
+    @pytest.mark.parametrize(
+        ("tag", "x", "dx", "ratio_scale"),
+        [
+            (SATURATED, [1000.0, 0.3, 0.05], [40.0, 0.04, -0.03], 0.0),
+            (UNDERSATURATED_WATER, [1000.0, 0.3, 50.0], [40.0, 0.0, 30.0], 100.0),
+        ],
+    )
+    def test_an_update_that_stays_in_its_regime_is_untouched(
+        self, tag: int, x: list[float], dx: list[float], ratio_scale: float
+    ) -> None:
+        _, applied = update_one_row(x=x, dx=dx, tag=tag, ratio_scale=ratio_scale)
+        assert applied == pytest.approx(dx)
+
+    def test_a_row_that_used_its_switches_is_not_chopped(self) -> None:
+        _, applied = update_one_row(x=[1000.0, 0.3, 0.05], dx=[40.0, 0.04, -0.1], switches=3)
+        assert applied[0] == pytest.approx(40.0)
 
 
 class TestUpdateChopping:
@@ -256,6 +301,7 @@ class TestUpdateChopping:
             dx=[0.0, 0.0, change],
             tag=UNDERSATURATED_OIL,
             ratio_scale=ratio_scale,
+            switches=3,  # a row that may not switch is not chopped at its regime edge
         )
         assert applied[2] == pytest.approx(expected)
 

@@ -76,6 +76,7 @@ def pack_variables(
         x[row, 0] = pressure[cell]
         if water_column >= 0:
             x[row, water_column] = water_saturation[cell]
+
         if switch_column >= 0:
             if tag[row] == UNDERSATURATED_OIL:
                 x[row, switch_column] = solution_gor[cell]
@@ -156,8 +157,10 @@ def unpack_variables(
         elif tag[row] == UNDERSATURATED_WATER:
             sg = 0.0
             dissolved[cell] = unknown
+
         if not has_oil:
             sw = 1.0 - sg
+
         water[cell] = sw
         gas[cell] = sg
         if has_oil:
@@ -180,6 +183,9 @@ def apply_newton_update(
     ratio_scale: FloatArray[OneDimension],
     critical_water_saturation: FloatArray[OneDimension],
     critical_gas_saturation: FloatArray[OneDimension],
+    switch_count: IntArray[OneDimension],
+    maximum_switches: Integer,
+    switch_tolerance: Number,
     out_applied: FloatArray[TwoDimensions],
 ) -> None:
     """
@@ -195,7 +201,14 @@ def apply_newton_update(
       its value and `ratio_scale`, so that a ratio of zero can still grow;
     - a saturation that starts above its critical value and would cross it stops 1e-6 above it
       (the Appleyard rule), where the critical value is not `NaN`;
-    - water saturation stays in `[0, 1]`.
+    - water saturation stays in `[0, 1]`;
+    - a row whose regime variable would cross the edge of its regime (a free gas saturation below
+      zero, or a dissolved ratio above its saturated value) takes only the part of its whole
+      update that reaches the edge, plus a margin of two `switch_tolerance` so that the switch
+      sees the crossing. Without this, the other unknowns of the row take the full step of a
+      linearization that no longer holds once the regime has changed, and the pressure of a cell
+      that is about to change regime swings by tens of bars. A row that has used its switches is
+      not chopped.
 
     A gas saturation that goes negative, or leaves no room for oil, is for
     `apply_variable_switching` to settle.
@@ -213,6 +226,9 @@ def apply_newton_update(
     :param ratio_scale: Shape `(n_rows,)` the saturated value of the row's ratio, to scale its chop.
     :param critical_water_saturation: Shape `(n_rows,)` `NaN` where the rule is off.
     :param critical_gas_saturation: Shape `(n_rows,)` `NaN` where the rule is off.
+    :param switch_count: Shape `(n_rows,)` switches each row has made this step.
+    :param maximum_switches: Switches after which a row is no longer chopped at its regime edge.
+    :param switch_tolerance: How far a row must pass the edge of its regime to switch.
     :param out_applied: Shape `(n_rows, n_variables)`, written with the change actually applied.
     """
     applied = out_applied
@@ -221,17 +237,35 @@ def apply_newton_update(
         row_tag = tag[row]
         has_gas_saturation = switch_column >= 0 and row_tag == SATURATED
 
-        change_pressure = relaxation * update[row, 0]
+        step = relaxation
+        if switch_column >= 0 and switch_count[row] < maximum_switches:
+            fraction = 1.0
+            margin = 2.0 * switch_tolerance
+            start = x[row, switch_column]
+            raw = relaxation * update[row, switch_column]
+            if has_gas_saturation:
+                if raw < 0.0 and start + raw < 0.0 and start > -margin:
+                    fraction = (start + margin) / -raw
+            elif row_tag != SATURATED:
+                edge = ratio_scale[row] * (1.0 + margin)
+                if raw > 0.0 and ratio_scale[row] > 0.0 and start + raw > edge > start:
+                    fraction = (edge - start) / raw
+            if 0.0 < fraction < 1.0:
+                step = relaxation * fraction
+
+        change_pressure = step * update[row, 0]
         limit = maximum_pressure_change_relative * x[row, 0]
         change_pressure = min(max(change_pressure, -limit), limit)
         change_pressure = max(change_pressure, minimum_pressure - x[row, 0])
 
         change_water = 0.0
         if water_column >= 0:
-            change_water = relaxation * update[row, water_column]
+            change_water = step * update[row, water_column]
+
         change_gas = 0.0
         if has_gas_saturation:
-            change_gas = relaxation * update[row, switch_column]
+            change_gas = step * update[row, switch_column]
+
         largest = max(abs(change_water), abs(change_gas))
         if largest > maximum_saturation_change:
             factor = maximum_saturation_change / largest
@@ -244,6 +278,7 @@ def apply_newton_update(
             if start > critical + appleyard_margin and start + change_water < critical:
                 change_water = critical + appleyard_margin - start
             change_water = min(max(change_water, -start), 1.0 - start)
+
         if has_gas_saturation:
             critical = critical_gas_saturation[row]
             start = x[row, switch_column]
@@ -252,7 +287,7 @@ def apply_newton_update(
 
         change_ratio = 0.0
         if switch_column >= 0 and not has_gas_saturation:
-            change_ratio = relaxation * update[row, switch_column]
+            change_ratio = step * update[row, switch_column]
             limit = maximum_ratio_change_relative * max(
                 abs(x[row, switch_column]), ratio_scale[row]
             )
@@ -263,6 +298,7 @@ def apply_newton_update(
             applied[row, water_column] = change_water
         if switch_column >= 0:
             applied[row, switch_column] = change_gas if has_gas_saturation else change_ratio
+
         for column in range(x.shape[1]):
             x[row, column] += applied[row, column]
 
@@ -334,6 +370,7 @@ def apply_variable_switching(
     """
     if switch_column < 0:
         return
+
     tags = tag
     counts = switch_count
     for row in numba.prange(x.shape[0]):

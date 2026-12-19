@@ -171,9 +171,12 @@ class TestRefusals:
         "option",
         ["maximum_solution_gor_increase_rate", "maximum_vaporized_oil_gas_ratio_increase_rate"],
     )
-    def test_a_limit_on_the_growth_rate_of_a_ratio(self, option: str) -> None:
-        with pytest.raises(ValidationError, match=option):
-            build(CASES["live_oil"][0], **{option: 1.0})
+    def test_a_limit_on_the_growth_rate_of_a_ratio_is_warned_about_and_ignored(
+        self, option: str
+    ) -> None:
+        with pytest.warns(UserWarning, match=option):
+            system = build(CASES["live_oil"][0], **{option: 1.0})
+        assert system is not None
 
     def test_oil_and_gas_without_water(self) -> None:
         with pytest.raises(ValidationError, match="without water"):

@@ -17,6 +17,7 @@ water, miscibility, oil and gas without water) instead of solving it wrongly.
 
 import enum
 import typing
+import warnings
 
 import numba
 import numpy as np
@@ -153,8 +154,12 @@ def build_phase_system(*, phases: Phases, physics_options: PhysicsOptions) -> Ph
         "maximum_vaporized_oil_gas_ratio_increase_rate",
     ):
         if getattr(physics_options, name) is not None:
-            raise ValidationError(
-                f"`{name}` (DRSDT/DRVDT) is not applied by the implicit solver yet; unset it."
+            warnings.warn(
+                f"`{name}` (DRSDT/DRVDT) is not applied by the implicit solver yet, so gas may "
+                "dissolve (or oil vaporize) at any rate. Results differ from a simulator that "
+                "applies the limit.",
+                UserWarning,
+                stacklevel=2,
             )
 
     components = tuple(phase for phase in FULL_ORDER if getattr(phases, phase.value))
