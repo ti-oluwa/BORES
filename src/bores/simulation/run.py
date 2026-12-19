@@ -14,6 +14,7 @@ import attrs
 import numpy as np
 
 from bores.blackoil.state import BlackOilModelState
+from bores.constants import ConstantsContext
 from bores.errors import StopSimulation
 from bores.reservoir.workspace import load_reservoir_state
 from bores.schedule.base import Firings
@@ -59,16 +60,34 @@ def run(
     """
     Runs `case` to the end of its timer, yielding states.
 
+    The run's constants (`case.runspec.constants`) are in force while it runs, and the arrays of
+    the states it yields have the case's precision (`case.dtype`). The solve itself is in double
+    precision.
+
     :param case: The case. Its timer is advanced, so a case is run once.
     :param newton_options: Overrides `case.runspec.newton_options`.
     :returns: A generator of states, whose return value is the `RunSummary`.
     :raises SimulationError: If a step cannot be solved at the smallest step the timer allows.
     """
+    with ConstantsContext(case.runspec.constants):
+        summary = yield from _run(case, newton_options=newton_options)
+    return summary  # noqa: B901
+
+
+def _run(
+    case: SimulationCase, *, newton_options: NewtonOptions | None
+) -> typing.Generator[BlackOilModelState, None, RunSummary]:
+    """The run loop of `run`, inside the run's constants."""
     runspec = case.runspec
     timer = runspec.timer
     assert timer is not None
     options = newton_options or runspec.newton_options
     case.sync_timer()
+    logger.info(
+        f"Array numerical precision: {np.dtype(case.dtype).name!r} for the states it yields, "
+        "'float64' for the solve"
+    )
+    # The implicit solver computes in double precision whatever the case's precision is
     simulation_workspace = case.build_workspace(dtype=np.float64)
     workspace = build_solver_workspace(case=case, simulation_workspace=simulation_workspace)
     summary = RunSummary()
@@ -89,6 +108,7 @@ def run(
                 if reservoir.regions is not None
                 else None,
                 unit_system=case.model.unit_system,
+                dtype=case.dtype,
             ),
             wells=None,
             time=at,

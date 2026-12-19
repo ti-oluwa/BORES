@@ -97,3 +97,34 @@ class TestCaseRunMethod:
         with pytest.raises(SimulationError):
             for _ in case.run(newton_options=options):
                 pass
+
+
+@pytest.mark.integration
+class TestRunEnvironment:
+    def test_the_runs_constants_are_in_force_during_the_solve(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import bores.simulation.run as run_module
+        from bores.constants import get_constants
+
+        case, _, _ = make_fresh_case(name="three_phase")
+        seen = []
+        original = run_module.solve_timestep
+
+        def spy(**kwargs):
+            seen.append(get_constants())
+            return original(**kwargs)
+
+        monkeypatch.setattr(run_module, "solve_timestep", spy)
+        before = get_constants()
+        drain(case)
+        assert seen
+        assert all(constants is case.runspec.constants for constants in seen)
+        assert get_constants() is before
+
+    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    def test_the_yielded_states_have_the_precision_of_the_case(self, dtype: type) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        object.__setattr__(case, "dtype", dtype)
+        states, _ = drain(case)
+        assert {state.reservoir.pressure.dtype for state in states} == {np.dtype(dtype)}
