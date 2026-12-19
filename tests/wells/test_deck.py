@@ -1464,3 +1464,146 @@ class TestWellSegments:
                 first="10 50",
                 second="50 90",
             )
+
+
+class TestDeckLaterals:
+    """`WELSEGS` branches other than the main bore become the well's laterals."""
+
+    WELLS = (
+        "WELSPECS\n 'P' 'G' 1 1 1* OIL /\n/\n"
+        "COMPDAT\n 'P' 1 1 1 1 OPEN /\n 'P' 1 1 2 2 OPEN /\n 'P' 2 1 1 1 OPEN /\n"
+        " 'P' 3 1 1 1 OPEN /\n/\n"
+    )
+    COMPSEGS = (
+        "COMPSEGS\n 'P' /\n 1 1 1 1 110 150 /\n 1 1 2 1 150 200 /\n"
+        " 2 1 1 2 150 190 /\n 3 1 1 3 190 220 /\n/\n"
+    )
+    # Main bore down to 200, a lateral off the first main segment, and one off that lateral
+    INCREMENTAL = (
+        "WELSEGS\n 'P' 8000 100 1* INC /\n 2 3 1 1 50 20 0.5 /\n 4 4 2 2 40 10 0.5 /\n"
+        " 5 5 3 4 30 5 0.5 /\n/\n"
+    )
+
+    def apply(self, welsegs: str, compsegs: str | None = None) -> Well:
+        text = DECK + self.WELLS + welsegs + (compsegs or self.COMPSEGS)
+        deck = DeckFile(text)
+        wells = load_wells_from_records(
+            Grid.from_deck(deck), deck.get(k.WELSPECS), deck.get(k.COMPDAT)
+        )
+        return apply_well_segments(
+            wells,
+            welsegs_records=deck.get(k.WELSEGS),
+            compsegs_records=deck.get(k.COMPSEGS),
+            compdat_records=deck.get(k.COMPDAT),
+        )["P"]
+
+    @staticmethod
+    def stations(trajectory: typing.Any) -> list[tuple[Number, Number]]:
+        return [(station.measured_depth, station.z) for station in trajectory.stations]
+
+    def test_the_branches_and_where_they_leave_are_as_the_deck_has_them(self) -> None:
+        well = self.apply(self.INCREMENTAL)
+        assert [(lat.branch, lat.parent_branch) for lat in well.laterals] == [(2, 1), (3, 2)]
+        assert [lat.junction_measured_depth for lat in well.laterals] == [150.0, 190.0]
+        assert self.stations(well.trajectory) == [
+            (100.0, 8000.0),
+            (150.0, 8020.0),
+            (200.0, 8040.0),
+        ]
+
+    def test_a_lateral_starts_at_its_junction_and_continues_the_tubing_length(self) -> None:
+        well = self.apply(self.INCREMENTAL)
+        assert self.stations(well.laterals[0].trajectory) == [(150.0, 8020.0), (190.0, 8030.0)]
+        assert self.stations(well.laterals[1].trajectory) == [(190.0, 8030.0), (220.0, 8035.0)]
+
+    def test_each_perforation_is_on_the_branch_the_deck_names(self) -> None:
+        well = self.apply(self.INCREMENTAL)
+        assert [p.branch for p in well.perforations] == [1, 1, 2, 3]
+        assert [(p.top_md, p.bottom_md) for p in well.perforations][2:] == [
+            (150.0, 190.0),
+            (190.0, 220.0),
+        ]
+
+    def test_absolute_lengths_give_the_same_branches(self) -> None:
+        absolute = (
+            "WELSEGS\n 'P' 8000 100 1* ABS /\n 2 3 1 1 200 8040 0.5 /\n 4 4 2 2 190 8030 0.5 /\n"
+            " 5 5 3 4 220 8035 0.5 /\n/\n"
+        )
+        incremental = self.apply(self.INCREMENTAL)
+        well = self.apply(absolute)
+        assert [
+            (lat.branch, lat.parent_branch, lat.junction_measured_depth) for lat in well.laterals
+        ] == [
+            (lat.branch, lat.parent_branch, lat.junction_measured_depth)
+            for lat in incremental.laterals
+        ]
+        assert [self.stations(lat.trajectory) for lat in well.laterals] == [
+            self.stations(lat.trajectory) for lat in incremental.laterals
+        ]
+
+    def test_records_in_any_order_give_the_same_well(self) -> None:
+        reordered = (
+            "WELSEGS\n 'P' 8000 100 1* INC /\n 5 5 3 4 30 5 0.5 /\n 4 4 2 2 40 10 0.5 /\n"
+            " 2 3 1 1 50 20 0.5 /\n/\n"
+        )
+        assert self.apply(reordered).laterals == self.apply(self.INCREMENTAL).laterals
+
+    def test_a_perforation_beyond_the_end_of_its_branch_is_rejected(self) -> None:
+        compsegs = self.COMPSEGS.replace("3 1 1 3 190 220", "3 1 1 2 190 220")
+        with pytest.raises(ValidationError, match="outside branch 2"):
+            self.apply(self.INCREMENTAL, compsegs)
+
+    def test_a_branch_the_deck_never_defines_is_rejected(self) -> None:
+        compsegs = self.COMPSEGS.replace("3 1 1 3 190 220", "3 1 1 7 190 220")
+        with pytest.raises(ValidationError, match="branch 7"):
+            self.apply(self.INCREMENTAL, compsegs)
+
+    def test_a_missing_outlet_is_rejected(self) -> None:
+        welsegs = self.INCREMENTAL.replace(" 4 4 2 2 40", " 4 4 2 9 40")
+        with pytest.raises(ValidationError, match="never defined"):
+            self.apply(welsegs)
+
+    def test_segments_that_lead_into_each_other_are_rejected(self) -> None:
+        welsegs = (
+            "WELSEGS\n 'P' 8000 100 1* INC /\n 2 3 1 1 50 20 0.5 /\n 4 4 2 5 40 10 0.5 /\n"
+            " 5 5 3 4 30 5 0.5 /\n/\n"
+        )
+        with pytest.raises(ValidationError, match="cycle"):
+            self.apply(welsegs)
+
+
+class TestDeckLateralsCompile:
+    """A well read from a deck with laterals compiles to the branches the deck describes."""
+
+    def test_the_compiled_well_has_the_decks_branches_and_junctions(self) -> None:
+        from bores.types import Orientation
+        from bores.wells.compile import compile_well_system
+        from bores.wells.factories import make_producer, make_well_controls, make_wells
+
+        well = TestDeckLaterals().apply(TestDeckLaterals.INCREMENTAL)
+        _, control = make_producer(
+            "P",
+            surface_location=(50.0, 50.0),
+            trajectory=well.trajectory,
+            perforations=[well.perforations[0]],
+            target_bhp=1000.0,
+            reference_depth=8000.0,
+        )
+        deck_grid = grid()
+        compiled = compile_well_system(
+            make_wells(well),
+            make_well_controls(P=control),
+            deck_grid,
+            permeabilities={orientation: np.full(18, 100.0) for orientation in Orientation},
+        )
+        assert compiled.branch_numbers.tolist() == [2, 3]
+        assert compiled.branch_parents.tolist() == [1, 2]
+        assert compiled.junction_measured_depths.tolist() == [150.0, 190.0]
+        assert compiled.junction_depths.tolist() == [8020.0, 8030.0]
+        assert compiled.perforations.branch_indices.tolist() == [1, 1, 2, 3]
+
+
+class TestDeckWellReferenceDepth:
+    def test_a_multi_segment_well_is_referenced_at_its_top_segment(self) -> None:
+        well = TestDeckLaterals().apply(TestDeckLaterals.INCREMENTAL)
+        assert well.reference_depth == 8000.0

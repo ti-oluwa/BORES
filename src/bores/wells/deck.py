@@ -76,7 +76,7 @@ from bores.wells.schedule import (
     WaterCutThreshold,
     match_connection_target,
 )
-from bores.wells.trajectory import TrajectoryStation, WellTrajectory
+from bores.wells.trajectory import TrajectoryStation, WellLateral, WellTrajectory
 
 # NOTE: Future Self, All imports from `wells.deck` in other modules
 # (mostly in the `wells.*`) should be inline. Top-level imports will cause
@@ -593,6 +593,35 @@ def load_well_segments(
     )
 
 
+def get_trajectory_stations(
+    *,
+    segments: typing.Iterable[int],
+    node_md: typing.Mapping[int, Number],
+    node_tvd: typing.Mapping[int, Number],
+    start: tuple[Number, Number] | None = None,
+) -> tuple[TrajectoryStation, ...]:
+    """
+    Returns the stations at the nodes of some segments, in order of measured depth, with no
+    horizontal position (`WELSEGS` gives none). A node at or above the previous measured depth
+    is dropped.
+
+    :param segments: The segments whose nodes are stations.
+    :param node_md: Measured depth of each segment's node.
+    :param node_tvd: True vertical depth of each segment's node.
+    :param start: A `(measured depth, true vertical depth)` station to add, such as a junction.
+    :returns: The stations.
+    """
+    points = {(node_md[segment], node_tvd[segment]) for segment in segments}
+    if start is not None:
+        points.add(start)
+    ordered = sorted(points)
+    kept = [ordered[0]]
+    for md, tvd in ordered[1:]:
+        if md > kept[-1][0]:
+            kept.append((md, tvd))
+    return tuple(TrajectoryStation(measured_depth=md, x=0.0, y=0.0, z=tvd) for md, tvd in kept)
+
+
 def apply_well_segments(
     wells: Wells,
     *,
@@ -604,8 +633,9 @@ def apply_well_segments(
     Layers measured depth onto a well's already-built `COMPDAT`
     perforations, from a `WELSEGS`/`COMPSEGS` pair.
 
-    Only the main bore (`branch == 1`) is supported. A lateral branch
-    raises an error rather than being dropped. `COMPDAT` still owns
+    Every branch is read: the main bore (`branch == 1`) and its laterals, which share the
+    tubing-length frame of the bore they leave, each lateral's first segment leaving the node
+    of its outlet segment. `COMPDAT` still owns
     which grid cells a well connects to, `WELSEGS`/`COMPSEGS` only add
     each connection's own measured depth on top of that, matching how
     A deck always requires `COMPDAT` alongside a multi-segment
@@ -635,9 +665,8 @@ def apply_well_segments(
         set `wells` was built from, in the same order.
     :returns: `wells`, with every well named in `welsegs_records` updated;
         a well not named there is returned unchanged.
-    :raises NotSupportedError: If a `COMPSEGS` record targets a branch
-        other than `1`.
-    :raises ValidationError: If a `WELSEGS` segment's outlet is never defined, or a
+    :raises ValidationError: If a `WELSEGS` segment's outlet is never defined or the segments
+        form a cycle, a `COMPSEGS` record names a branch `WELSEGS` does not define, or a
         `COMPSEGS` record has no explicit `start_length`/`end_length`, names a connection with no matching
         `COMPDAT` perforation, or leaves some of a well's perforations
         without a measured depth.
@@ -685,7 +714,10 @@ def apply_well_segments(
         mode = header.get("length_depth_mode") or "INC"
         node_md = {1: tubing_length_to_first_segment}
         node_tvd = {1: reference_depth}
-        pending = [detail for detail in header["details"] if detail["branch"] == 1]
+        # Every branch shares one tubing-length frame, so a lateral's lengths continue from the
+        # node it leaves, and each segment remembers its branch.
+        branch_of = {1: 1}
+        pending = list(header["details"])
         while pending:
             waiting = []
             for detail in pending:
@@ -698,6 +730,7 @@ def apply_well_segments(
                 for step, segment in enumerate(
                     range(detail["first_segment"], detail["last_segment"] + 1), start=1
                 ):
+                    branch_of[segment] = detail["branch"]
                     if mode == "ABS":
                         fraction = step / count
                         node_md[segment] = node_md[outlet] + fraction * (
@@ -715,30 +748,34 @@ def apply_well_segments(
                     f"`WELSEGS` on well {well_name!r} has segment(s) "
                     f"{[detail['first_segment'] for detail in waiting]} whose outlet "
                     f"segment(s) {sorted({detail['outlet_segment'] for detail in waiting})} "
-                    "are never defined on the main bore."
+                    "are never defined, or the segments lead into each other in a cycle."
                 )
             pending = waiting
 
         if len(node_md) <= 1:
             continue  # no main-bore segment resolved; nothing to attach
 
-        points = sorted(set(zip(node_md.values(), node_tvd.values(), strict=True)))
-        md_points = [points[0][0]]
-        tvd_points = [points[0][1]]
-        for md, tvd in points[1:]:
-            if md > md_points[-1]:
-                md_points.append(md)
-                tvd_points.append(tvd)
+        # Where each lateral leaves: the node its first segment starts from, on the branch that
+        # node belongs to.
+        first_segments: dict[int, int] = {}
+        outlets: dict[int, int] = {}
+        for detail in header["details"]:
+            branch = detail["branch"]
+            if branch != 1 and (
+                branch not in first_segments or detail["first_segment"] < first_segments[branch]
+            ):
+                first_segments[branch] = detail["first_segment"]
+                outlets[branch] = detail["outlet_segment"]
+        parent_of = {branch: branch_of[outlet] for branch, outlet in outlets.items()}
 
         new_perforations = list(well.perforations)
         matched_indices: set[int] = set()
         for occurrence in occurrences:
             for completion in occurrence["details"]:
-                if completion["branch"] != 1:
-                    raise NotSupportedError(
+                if completion["branch"] != 1 and completion["branch"] not in first_segments:
+                    raise ValidationError(
                         f"`COMPSEGS` on well {well_name!r} targets branch "
-                        f"{completion['branch']!r}; only the main bore (branch 1) is "
-                        "supported by `apply_well_segments` today."
+                        f"{completion['branch']!r}, which `WELSEGS` never defines."
                     )
 
                 start_length = completion.get("start_length")
@@ -770,6 +807,7 @@ def apply_well_segments(
                 bottom_md = end_length
                 new_perforations[match_index] = attrs.evolve(
                     new_perforations[match_index],
+                    branch=completion["branch"],
                     top_md=min(top_md, bottom_md),
                     bottom_md=max(top_md, bottom_md),
                     # A completion direction only means something for a TVD-based
@@ -796,15 +834,46 @@ def apply_well_segments(
                 "multi-segment well needs its own `COMPSEGS` entry."
             )
 
-        stations = tuple(
-            TrajectoryStation(measured_depth=md, x=0.0, y=0.0, z=tvd)
-            for md, tvd in zip(md_points, tvd_points, strict=True)
+        # A lateral is kept when a perforation is on it or on a lateral that leaves it
+        used = {new_perforations[index].branch for index in matched_indices} - {1}
+        for branch in tuple(used):
+            while parent_of[branch] != 1:
+                branch = parent_of[branch]
+                used.add(branch)
+        laterals = tuple(
+            WellLateral(
+                branch=branch,
+                parent_branch=parent_of[branch],
+                junction_measured_depth=node_md[outlets[branch]],
+                trajectory=WellTrajectory(
+                    stations=get_trajectory_stations(
+                        segments=(
+                            segment for segment, owner in branch_of.items() if owner == branch
+                        ),
+                        node_md=node_md,
+                        node_tvd=node_tvd,
+                        start=(node_md[outlets[branch]], node_tvd[outlets[branch]]),
+                    )
+                ),
+            )
+            for branch in sorted(used)
         )
-        updated_wells[well_name] = attrs.evolve(
+        well = attrs.evolve(
             well,
+            # The pressure of a multi-segment well is that of its top segment's node
+            reference_depth=reference_depth,
             perforations=tuple(new_perforations),
-            trajectory=WellTrajectory(stations=stations),
+            trajectory=WellTrajectory(
+                stations=get_trajectory_stations(
+                    segments=(segment for segment, owner in branch_of.items() if owner == 1),
+                    node_md=node_md,
+                    node_tvd=node_tvd,
+                )
+            ),
+            laterals=laterals,
         )
+        well.validate_branches()
+        updated_wells[well_name] = well
 
     return Wells(wells=updated_wells, unit_system=wells.unit_system)
 
