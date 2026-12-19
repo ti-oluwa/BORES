@@ -306,3 +306,58 @@ class TestDtypes:
             assert array.dtype == np.int32
         assert rows.indptr.dtype == rows.connection.dtype == rows.slot.dtype == np.int32
         assert rows.sign.dtype == np.int8
+
+
+class TestActiveMask:
+    """Cell status, `MINPV` and a positive pore volume each take a cell out of the solver."""
+
+    @staticmethod
+    def mask(
+        *, statuses: list[int] | None, pore_volumes: list[float], minimum: float | None
+    ) -> list[bool]:
+        from types import SimpleNamespace
+
+        from bores.reservoir.model import Reservoir
+        from bores.solvers.topology import build_active_mask
+
+        volumes = np.array(pore_volumes)
+        reservoir = SimpleNamespace(
+            pore_volumes=volumes, grid=SimpleNamespace(n_cells=len(volumes))
+        )
+        reservoir.compute_flow_mask = lambda minimum_pore_volume: Reservoir.compute_flow_mask(
+            reservoir,  # type: ignore[arg-type]
+            minimum_pore_volume,
+        )
+        grid = SimpleNamespace(
+            n_cells=len(volumes),
+            cell_statuses=None if statuses is None else np.array(statuses),
+        )
+        return build_active_mask(
+            grid=grid,  # type: ignore[arg-type]
+            reservoir=reservoir,  # type: ignore[arg-type]
+            minimum_pore_volume=minimum,
+        ).tolist()
+
+    def test_an_inactive_cell_gets_no_row(self) -> None:
+        assert self.mask(statuses=[1, 0, 1], pore_volumes=[5.0, 5.0, 5.0], minimum=None) == [
+            True,
+            False,
+            True,
+        ]
+
+    def test_a_cell_below_the_minimum_pore_volume_gets_no_row(self) -> None:
+        assert self.mask(statuses=None, pore_volumes=[5.0, 0.5, 5.0], minimum=1.0) == [
+            True,
+            False,
+            True,
+        ]
+
+    def test_a_cell_without_pore_volume_gets_no_row_even_with_no_minimum(self) -> None:
+        assert self.mask(statuses=None, pore_volumes=[5.0, 0.0, 5.0], minimum=None) == [
+            True,
+            False,
+            True,
+        ]
+
+    def test_without_statuses_every_cell_with_pore_volume_is_active(self) -> None:
+        assert self.mask(statuses=None, pore_volumes=[1.0, 2.0], minimum=None) == [True, True]

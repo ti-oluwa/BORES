@@ -8,3 +8,12 @@ Plan: `.agents/plans/implicit-solver.md` (source of truth; Opus orchestrates, So
   `build_block_pattern(n_rows=, connections=)` -> `BlockPattern(indptr, indices, diagonal_slot)` (BSR, sorted columns, duplicate pairs share a block);
   `build_row_connections(n_rows=, connections=, pattern=)` -> `RowConnections(indptr, connection, sign, slot)` (each connection twice, `+1` owner / `-1` neighbour).
   Index arrays are int32, values float64. Not yet built: boundary-face rows and perforation rows (need Phase 1.2 B1/W1).
+
+`build_active_mask(grid=, reservoir=, minimum_pore_volume=)` -> bool `(n_cells,)`: cell status ACTIVE, `MINPV`, positive pore volume; feed it to `build_active_cell_map`.
+
+- `formulation.py` (Phase 1.4): `Formulation` (FULLY_IMPLICIT, IMPES reserved), `VariableTag` (int8: SATURATED=0 `X=Sg`, UNDERSATURATED_OIL=1 `X=Rs`, UNDERSATURATED_GAS=2 `X=Rv`, UNDERSATURATED_WATER=3 `X=Rsw`), `PhaseSystem` + `build_phase_system(phases=, physics_options=)` (components, compact columns `p`, `Sw`, `X`, (component, phase) pairs ww gw oo go gg og, allowed tags; refuses VAPWAT, miscibility, oil-gas without water; warns when `Rsw` is explicit in three-phase), numba `regime_flags_from_tag` (tag -> the `is_saturated` flags `compute_pvt_cache` takes).
+- `variables.py`: numba `pack_variables` / `unpack_variables` between the full-grid state and `x` rows (parallel, keyword-only, outputs bound to locals).
+- `workspace.py`: `SolverWorkspace` = `phase_system`, `formulation`, `topology`, `static`, `state`, `properties`, `system`, `regime_buffers`; `build_solver_workspace(case=, simulation_workspace=, formulation=)` (float64, initial tags via numba `assign_initial_tags`). Residual-filled arrays (`properties`, `system`) are allocated uninitialised until Phase 2.
+- Tests: `tests/solvers/factories.py::make_tiny_case(name=)` (cached; `dead_oil_water`, `three_phase`), `helpers.py::finite_difference_jacobian` / `assert_jacobian_close`.
+
+`Connections.get_count()` is a method (was a property `count`).

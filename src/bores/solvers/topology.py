@@ -29,7 +29,8 @@ import typing
 import numpy as np
 
 from bores.errors import ValidationError
-from bores.grids.base import Grid
+from bores.grids.base import CellStatus, Grid
+from bores.reservoir.model import Reservoir
 from bores.reservoir.transmissibility import ConnectionTransmissibilities
 from bores.types import (
     BooleanCellArray,
@@ -48,6 +49,7 @@ __all__ = [
     "Connections",
     "RowConnections",
     "build_active_cell_map",
+    "build_active_mask",
     "build_block_pattern",
     "build_connections",
     "build_row_connections",
@@ -172,6 +174,30 @@ class RowConnections(typing.NamedTuple):
     variables is written. The derivative with respect to the row's own variables goes to
     `BlockPattern.diagonal_slot`.
     """
+
+
+def build_active_mask(
+    *, grid: Grid, reservoir: Reservoir, minimum_pore_volume: Number | None
+) -> BooleanCellArray:
+    """
+    Decides which cells get a row in the solver: the one place that does.
+
+    A cell is active when the grid marks it active (every cell is when the grid has no statuses),
+    its pore volume reaches `minimum_pore_volume` (`MINPV`), and its pore volume is positive.
+
+    :param grid: Supplies the cell statuses.
+    :param reservoir: Supplies the pore volumes and the `MINPV` comparison.
+    :param minimum_pore_volume: Smallest pore volume a cell may have, `None` for no limit.
+    :returns: Shape `(n_cells,)`, `True` for the cells that take part in the flow. Pass it to
+        `build_active_cell_map`.
+    """
+    if grid.cell_statuses is None:
+        active = np.ones(grid.n_cells, dtype=np.bool_)
+    else:
+        active = grid.cell_statuses == CellStatus.ACTIVE
+    active &= reservoir.compute_flow_mask(minimum_pore_volume)
+    active &= reservoir.pore_volumes > 0.0
+    return typing.cast("BooleanCellArray", active)
 
 
 def build_active_cell_map(*, active_mask: BooleanCellArray) -> ActiveCells:

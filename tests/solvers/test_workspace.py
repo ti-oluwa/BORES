@@ -1,0 +1,175 @@
+"""Tests for `bores.solvers.workspace`."""
+
+from typing import NamedTuple
+
+import numpy as np
+import pytest
+
+from bores.simulation.case import SimulationCase
+from bores.solvers.formulation import Formulation, VariableTag
+from bores.solvers.workspace import (
+    SolverWorkspace,
+    assign_initial_tags,
+    build_solver_workspace,
+)
+from tests.solvers.factories import make_tiny_case
+
+
+class Built(NamedTuple):
+    case: SimulationCase
+    workspace: SolverWorkspace
+
+
+def build(name: str) -> Built:
+    case, _, workspace = make_tiny_case(name=name)
+    return Built(case, workspace)
+
+
+@pytest.fixture(scope="module")
+def spe1() -> Built:
+    return build("three_phase")
+
+
+@pytest.fixture(scope="module")
+def dead_oil() -> Built:
+    return build("dead_oil_water")
+
+
+@pytest.mark.integration
+class TestWorkspaceShapes:
+    """Every array has its documented shape and type, and is laid out for the kernels."""
+
+    @pytest.mark.parametrize("fixture", ["spe1", "dead_oil"])
+    def test_arrays_have_the_documented_shapes_and_types(
+        self, fixture: str, request: pytest.FixtureRequest
+    ) -> None:
+        workspace = request.getfixturevalue(fixture).workspace
+        n = workspace.topology.active.n_rows
+        nv = workspace.phase_system.n_variables
+        nc = workspace.phase_system.n_components
+        nb = workspace.topology.pattern.indices.shape[0]
+        expected = [
+            (workspace.state.x, ((n, nv), np.float64)),
+            (workspace.state.tag, ((n,), np.int8)),
+            (workspace.state.switch_count, ((n,), np.int8)),
+            (workspace.state.step_start_mass, ((n, nc), np.float64)),
+            (workspace.properties.phase_pressures, ((n, 3), np.float64)),
+            (workspace.properties.mass_derivatives, ((n, nc, nv), np.float64)),
+            (workspace.system.block_values, ((nb, nv, nv), np.float64)),
+            (workspace.system.residual, ((n, nc), np.float64)),
+            (workspace.system.update, ((n, nv), np.float64)),
+            (workspace.static.reference_pore_volumes, ((n,), np.float64)),
+            (workspace.static.surface_densities, ((n, 3), np.float64)),
+        ]
+        for array, (shape, dtype) in expected:
+            assert array.shape == shape
+            assert array.dtype == dtype
+            assert array.flags.c_contiguous
+
+    def test_the_formulation_that_does_not_exist_is_refused(self, spe1: Built) -> None:
+        with pytest.raises(NotImplementedError):
+            build_solver_workspace(
+                case=spe1.case,
+                simulation_workspace=None,
+                formulation=Formulation.IMPES,  # type: ignore[arg-type]
+            )
+
+
+@pytest.mark.integration
+class TestStaticTerms:
+    """What the run keeps fixed."""
+
+    def test_the_inverse_pore_volumes_invert_the_pore_volumes(self, spe1: Built) -> None:
+        static = spe1.workspace.static
+        np.testing.assert_allclose(
+            static.inverse_reference_pore_volumes * static.reference_pore_volumes, 1.0, rtol=1e-15
+        )
+
+    def test_the_surface_densities_are_those_of_the_regions_tables(self, spe1: Built) -> None:
+        pvt_static = spe1.case.model.fluid.pvt.region(1).static
+        densities = spe1.workspace.static.surface_densities
+        assert np.all(densities[:, 0] == pvt_static.stock_tank_oil_density)
+        assert np.all(densities[:, 2] == pvt_static.stock_tank_gas_density)
+
+
+@pytest.mark.integration
+class TestInitialTags:
+    """The tags follow the initial state."""
+
+    def test_spe1_oil_is_undersaturated_everywhere(self, spe1: Built) -> None:
+        assert np.all(spe1.workspace.state.tag == VariableTag.UNDERSATURATED_OIL)
+
+    def test_dead_oil_has_nothing_to_switch(self, dead_oil: Built) -> None:
+        assert np.all(dead_oil.workspace.state.tag == VariableTag.SATURATED)
+
+    def test_the_regime_flags_follow_the_tags(self, spe1: Built) -> None:
+        buffers = spe1.workspace.regime_buffers
+        assert not buffers.oil_is_saturated.any()
+        assert buffers.gas_is_saturated.all() and buffers.water_is_saturated.all()
+
+
+class TestAssignInitialTags:
+    """The rules, on states a deck cannot easily make."""
+
+    @staticmethod
+    def assign(
+        *,
+        gas: list[float],
+        oil: list[float],
+        rs: list[float],
+        rv: list[float] | None = None,
+        rsw: list[float] | None = None,
+        has_oil_and_gas: bool = True,
+        allow_gas: bool = True,
+        allow_water: bool = False,
+    ) -> list[int]:
+        n = len(gas)
+        one = np.ones(n)
+        tag = np.zeros(n, dtype=np.int8)
+        assign_initial_tags(
+            gas_saturation=np.array(gas),
+            oil_saturation=np.array(oil),
+            solution_gor=np.array(rs),
+            vaporized_oil_ratio=np.array(rv if rv is not None else [0.0] * n),
+            gas_solubility_in_water=np.array(rsw if rsw is not None else [0.0] * n),
+            saturated_solution_gor=100.0 * one,
+            saturated_vaporized_oil_ratio=1e-4 * one,
+            saturated_gas_solubility_in_water=10.0 * one,
+            has_oil_and_gas=has_oil_and_gas,
+            allow_undersaturated_oil=True,
+            allow_undersaturated_gas=allow_gas,
+            allow_undersaturated_water=allow_water,
+            oil_presence_saturation=1e-3,
+            gas_presence_saturation=1e-3,
+            out_tag=tag,
+        )
+        return tag.tolist()
+
+    def test_a_gas_cap_is_saturated_and_oil_below_it_is_undersaturated(self) -> None:
+        tags = self.assign(gas=[0.6, 0.0], oil=[0.2, 0.7], rs=[100.0, 60.0], allow_gas=False)
+        assert tags == [VariableTag.SATURATED, VariableTag.UNDERSATURATED_OIL]
+
+    def test_a_water_zone_cell_is_saturated_with_nothing_to_track(self) -> None:
+        assert self.assign(gas=[0.0], oil=[0.0], rs=[0.0]) == [VariableTag.SATURATED]
+
+    def test_a_gas_cell_without_oil_that_can_take_more_is_undersaturated_gas(self) -> None:
+        tags = self.assign(gas=[0.8], oil=[0.0], rs=[0.0], rv=[2e-5])
+        assert tags == [VariableTag.UNDERSATURATED_GAS]
+
+    def test_oil_at_its_bubble_point_is_saturated(self) -> None:
+        assert self.assign(gas=[0.0], oil=[0.7], rs=[100.0]) == [VariableTag.SATURATED]
+
+    def test_gas_water_below_the_solubility_limit_is_undersaturated_water(self) -> None:
+        tags = self.assign(
+            gas=[0.0, 0.0, 0.3],
+            oil=[0.0] * 3,
+            rs=[0.0] * 3,
+            rsw=[4.0, 10.0, 4.0],
+            has_oil_and_gas=False,
+            allow_water=True,
+        )
+        assert tags == [
+            VariableTag.UNDERSATURATED_WATER,
+            VariableTag.SATURATED,
+            VariableTag.SATURATED,
+        ]
