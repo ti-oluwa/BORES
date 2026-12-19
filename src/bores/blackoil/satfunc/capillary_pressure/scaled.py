@@ -4,8 +4,8 @@ import typing
 
 import numpy as np
 
-from bores.blackoil.satfunc import scaling
-from bores.blackoil.satfunc.endpoints import CellEndpoints, TableAxisBuffers
+from bores.blackoil.satfunc.scaling import kernels
+from bores.blackoil.satfunc.scaling.endpoints import CellEndpoints, TableAxisBuffers
 from bores.types import Boolean, FluidPhase, Integer, Number
 
 if typing.TYPE_CHECKING:
@@ -49,7 +49,7 @@ def scale_curve(
     flat = np.ascontiguousarray(array.reshape(-1))
     size = flat.shape[0]
     axis, slope = axis_buffers.axis_saturation[:size], axis_buffers.axis_slope[:size]
-    scaling.map_to_table_axis(
+    kernels.map_to_table_axis(
         curve=curve_id,
         saturation=flat,  # type: ignore[arg-type]
         endpoints=endpoints,
@@ -58,7 +58,7 @@ def scale_curve(
         table_high=high,
         complement=complement,
         axis_is_own=axis_is_own,
-        epsilon=scaling.RANGE_EPSILON,
+        epsilon=kernels.RANGE_EPSILON,
         out_axis=axis,  # type: ignore[arg-type]
         out_slope=slope,  # type: ignore[arg-type]
     )
@@ -77,7 +77,7 @@ def scale_curve(
         if derivative
         else values
     )
-    scaling.scale_capillary_pressure(
+    kernels.scale_capillary_pressure(
         curve=curve_id,
         capillary_pressure=values,  # type: ignore[arg-type]
         derivative=slopes,  # type: ignore[arg-type]
@@ -112,7 +112,7 @@ def query_scaled_oil_water_capillary_pressure(
     axis_is_own = table.get_reference_axis_phase() == FluidPhase.WATER
     return scale_curve(
         table=table,
-        curve_id=scaling.OIL_WATER_PC,
+        curve_id=kernels.OIL_WATER_PC,
         saturation=water_saturation,
         low=table.get_connate_water_saturation(),
         high=float(reference[-1] if axis_is_own else 1.0 - reference[0]),
@@ -154,7 +154,7 @@ def query_scaled_gas_oil_capillary_pressure(
         low, high = max(0.0, 1.0 - swc - reference[-1]), 1.0 - swc - reference[0]
     return scale_curve(
         table=table,
-        curve_id=scaling.GAS_OIL_PC,
+        curve_id=kernels.GAS_OIL_PC,
         saturation=gas_saturation,
         low=low,
         high=high,
@@ -191,7 +191,7 @@ def query_scaled_gas_water_capillary_pressure(
     axis_is_own = table.get_reference_axis_phase() == FluidPhase.WATER
     return scale_curve(
         table=table,
-        curve_id=scaling.GAS_WATER_PC,
+        curve_id=kernels.GAS_WATER_PC,
         saturation=water_saturation,
         low=table.get_connate_water_saturation(),
         high=float(reference[-1] if axis_is_own else 1.0 - reference[0]),

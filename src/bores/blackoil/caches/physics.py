@@ -12,7 +12,7 @@ from bores.blackoil.caches.mobility import MobilityCache, compute_mobility_cache
 from bores.blackoil.caches.pvt import PVTCache, compute_pvt_cache
 from bores.blackoil.caches.satfunc import SatFuncCache, compute_satfunc_cache
 from bores.blackoil.fluids.model import BlackOil
-from bores.blackoil.satfunc.endpoints import GroupedEndpoints
+from bores.blackoil.satfunc.scaling.endpoints import GroupedEndpoints
 from bores.reservoir.regions import RegionGroups
 from bores.reservoir.state import Hysteresis
 from bores.reservoir.workspace import HysteresisWorkspace

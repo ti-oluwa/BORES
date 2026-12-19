@@ -11,7 +11,6 @@ from numba.extending import overload
 from scipy.interpolate import PchipInterpolator
 from typing_extensions import Self
 
-from bores.blackoil.satfunc.endpoints import CellEndpoints, TableAxisBuffers
 from bores.blackoil.satfunc.relperm.mixing_rules import (
     MixingRule,
     get_mixing_rule,
@@ -23,6 +22,7 @@ from bores.blackoil.satfunc.relperm.scaled import (
     query_scaled_gas_water_system,
     query_scaled_oil_water_system,
 )
+from bores.blackoil.satfunc.scaling.endpoints import CellEndpoints, TableAxisBuffers
 from bores.blackoil.satfunc.utils import build_pchip_interpolant, validate_strictly_increasing
 from bores.constants import c
 from bores.deck.file import DeckFile

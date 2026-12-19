@@ -24,8 +24,6 @@ import attrs
 import numba
 import numpy as np
 
-from bores.blackoil.satfunc import scaling
-from bores.blackoil.satfunc.endpoints import CellEndpoints, TableAxisBuffers, TableCurve
 from bores.blackoil.satfunc.relperm.hysteresis.base import (
     BoundingCurves,
     HysteresisRelPermTable,
@@ -44,6 +42,8 @@ from bores.blackoil.satfunc.relperm.tables import (
     ThreePhaseRelPermTable,
     TwoPhaseRelPermTable,
 )
+from bores.blackoil.satfunc.scaling import kernels
+from bores.blackoil.satfunc.scaling.endpoints import CellEndpoints, TableAxisBuffers, TableCurve
 from bores.blackoil.satfunc.utils import element_at
 from bores.errors import ValidationError
 from bores.types import (
@@ -201,7 +201,7 @@ def translate_scaled_scanning_saturation(
     reversal and lifted onto the drainage value by the factor returned.
 
     :param size: Number of cells.
-    :param curve: `scaling.GAS`, or `scaling.OIL_WATER` for oil scanning over water.
+    :param curve: `kernels.GAS`, or `kernels.OIL_WATER` for oil scanning over water.
     :param saturation: Each cell's gas, or water, saturation.
     :param reversal_saturation: Each cell's peak gas, or minimum water, saturation.
     :param reversal_relperm: The non-wetting phase's drainage relative permeability at the
@@ -228,7 +228,7 @@ def translate_scaled_scanning_saturation(
             current = 1.0 - current
         target = reversal_relperm[i]
 
-        if curve == scaling.GAS:
+        if curve == kernels.GAS:
             maximum = element_at(array=endpoints.maximum_gas_relperm, index=i)
             middle = element_at(array=endpoints.gas_relperm_at_critical_oil, index=i)
         else:
@@ -273,10 +273,10 @@ def translate_scaled_scanning_saturation(
             value=table_value, levels=levels, points=level_saturation
         )
 
-        low, cell_middle, high, _ = scaling.get_curve_points(
+        low, cell_middle, high, _ = kernels.get_curve_points(
             curve=curve, endpoints=endpoints, index=i
         )
-        reached = scaling.unmap_saturation(
+        reached = kernels.unmap_saturation(
             table_saturation=table_saturation,
             low=low,
             middle=cell_middle,
@@ -627,7 +627,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
         curve = envelope.curve
         translate_scaled_scanning_saturation(
             size=size,
-            curve=scaling.GAS if gas else scaling.OIL_WATER,
+            curve=kernels.GAS if gas else kernels.OIL_WATER,
             saturation=saturation,
             reversal_saturation=reversal_saturation,
             reversal_relperm=typing.cast(
@@ -643,7 +643,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
             table_maximum=curve.maximum,
             levels=envelope.levels,
             level_saturation=envelope.saturation,
-            epsilon=scaling.RANGE_EPSILON,
+            epsilon=kernels.RANGE_EPSILON,
             out_saturation=translated,
             out_vertical_scale=factor,
         )

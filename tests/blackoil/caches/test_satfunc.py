@@ -219,8 +219,8 @@ class TestScaledSaturationFunctions:
     def test_a_group_scales_to_its_maximum_and_the_other_is_unchanged(self) -> None:
         import attrs
 
-        from bores.blackoil.satfunc.endpoints import build_endpoint_scaling
-        from tests.blackoil.satfunc.test_endpoints import make_rock
+        from bores.blackoil.satfunc.scaling.factories import build_endpoint_scaling
+        from tests.blackoil.satfunc.scaling.test_factories import make_rock
 
         satfunc, regions = self.make()
         rock = make_rock("KRW\n 0.4 0.4 0.8 0.8 /\n")
@@ -292,7 +292,7 @@ class TestLeverettJPerCellRock:
         )
 
     def test_two_cells_get_the_pressure_of_two_scalar_rocks(self) -> None:
-        from bores.blackoil.satfunc.endpoints import get_leverett_rock_arguments_by_group
+        from bores.blackoil.satfunc.scaling.factories import get_leverett_rock_arguments_by_group
 
         regions = np.ones(2, dtype=np.int32)
         sw = np.array([0.4, 0.4])
@@ -341,7 +341,7 @@ class TestLeverettJPerCellRock:
         )
 
     def test_a_table_that_does_not_depend_on_the_rock_gets_nothing(self) -> None:
-        from bores.blackoil.satfunc.endpoints import get_leverett_rock_arguments_by_group
+        from bores.blackoil.satfunc.scaling.factories import get_leverett_rock_arguments_by_group
 
         groups = group_cells_by_region(saturation_region=np.array([1, 1], dtype=np.int32))
         assert (

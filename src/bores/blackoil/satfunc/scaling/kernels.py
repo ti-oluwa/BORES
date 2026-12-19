@@ -10,7 +10,7 @@ values the cell gives at its critical saturations.
 import numba
 import numpy as np
 
-from bores.blackoil.satfunc.endpoints import CellEndpoints
+from bores.blackoil.satfunc.scaling.endpoints import CellEndpoints
 from bores.blackoil.satfunc.utils import element_at
 from bores.types import Boolean, Integer, Number, NumberArray, OneDimension
 

@@ -25,18 +25,20 @@ from bores.blackoil.satfunc.capillary_pressure.tables import (
     ThreePhaseCapillaryPressureTable,
     TwoPhaseCapillaryPressureTable,
 )
-from bores.blackoil.satfunc.endpoints import (
+from bores.blackoil.satfunc.regions import SatFunc
+from bores.blackoil.satfunc.scaling.endpoints import (
     CellEndpoints,
+    get_capillary_overrides,
+    make_table_axis_buffers,
+)
+from bores.blackoil.satfunc.scaling.factories import (
     EndpointScaling,
     build_endpoint_scaling,
     capillary_pressure_uses_rock,
-    get_capillary_overrides,
     get_leverett_rock_arguments,
     get_maximum_water_capillary_pressure,
     get_table_endpoints,
-    make_table_axis_buffers,
 )
-from bores.blackoil.satfunc.regions import SatFunc
 from bores.constants import c
 from bores.deck.file import DeckFile
 from bores.deck.phases import DeckPhases, declares_phases, read_deck_phases
@@ -2102,7 +2104,7 @@ def initialize_equilibrium_arrays(
             ).capillary_pressure
 
         rsvd_table = (
-            equilibrium.rsvd_tables.get(equilibrium_region.rsvd_table) 
+            equilibrium.rsvd_tables.get(equilibrium_region.rsvd_table)
             if equilibrium_region.uses_rsvd and equilibrium.rsvd_tables
             else None
         )
@@ -2802,7 +2804,7 @@ def warn_on_inconsistent_phase_state(
     for description, (offending, shortfall) in findings.items():
         if active is not None:
             offending = offending & active
-            
+
         count = int(offending.sum())
         if count:
             warnings.warn(

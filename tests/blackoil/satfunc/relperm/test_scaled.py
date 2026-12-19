@@ -5,11 +5,6 @@ import typing
 import numpy as np
 import pytest
 
-from bores.blackoil.satfunc.endpoints import (
-    CellEndpoints,
-    get_table_endpoints,
-    make_table_axis_buffers,
-)
 from bores.blackoil.satfunc.relperm.scaled import gas_oil_table_points
 from bores.blackoil.satfunc.relperm.tables import (
     ThreePhaseRelPermTable,
@@ -17,6 +12,8 @@ from bores.blackoil.satfunc.relperm.tables import (
     query_gas_oil_system,
     query_oil_water_system,
 )
+from bores.blackoil.satfunc.scaling.endpoints import CellEndpoints, make_table_axis_buffers
+from bores.blackoil.satfunc.scaling.factories import get_table_endpoints
 from bores.types import Number, NumberArray, OneDimension
 
 SWC = 0.2

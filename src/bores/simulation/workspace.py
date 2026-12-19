@@ -12,7 +12,7 @@ from bores.blackoil.caches.transmissibility import (
     compute_transmissibility_cache,
 )
 from bores.blackoil.fluids.model import BlackOil
-from bores.blackoil.satfunc.endpoints import (
+from bores.blackoil.satfunc.scaling.factories import (
     build_endpoint_scaling,
     get_leverett_rock_arguments_by_group,
 )

@@ -1,12 +1,12 @@
-"""Tests for `bores.blackoil.satfunc.endpoints`: resolving the end-points of every cell."""
+"""Tests for `bores.blackoil.satfunc.scaling.factories`: resolving the end-points of every cell."""
 
 import attrs
 import numpy as np
 import pytest
 
-from bores.blackoil.satfunc.endpoints import build_endpoint_scaling
 from bores.blackoil.satfunc.regions import SatFunc
 from bores.blackoil.satfunc.relperm.tables import ThreePhaseRelPermTable
+from bores.blackoil.satfunc.scaling.factories import build_endpoint_scaling
 from bores.blackoil.satfunc.tables import SatFuncTables
 from bores.deck import DeckFile
 from bores.reservoir.regions import group_cells_by_region
@@ -419,7 +419,7 @@ class TestRockAgainstSatfunc:
     """`JFUNC` and `SWATINIT` are reported where a region has no curve for them to scale."""
 
     def report(self, deck: str, satfunc: SatFunc) -> list[str]:
-        from bores.blackoil.satfunc.endpoints import check_capillary_keywords_have_curves
+        from bores.blackoil.satfunc.scaling.factories import check_capillary_keywords_have_curves
         from bores.validation import ValidationReport
 
         rock = Rock.from_deck(

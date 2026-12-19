@@ -10,7 +10,6 @@ import typing
 import attrs
 import numpy as np
 
-from bores.blackoil.satfunc.endpoints import CellEndpoints, TableAxisBuffers
 from bores.blackoil.satfunc.relperm.hysteresis.base import (
     BoundingCurves,
     HysteresisRelPermTable,
@@ -28,6 +27,7 @@ from bores.blackoil.satfunc.relperm.hysteresis.land import (
 from bores.blackoil.satfunc.relperm.tables import (
     resolve_residual_oil_saturation_gas,
 )
+from bores.blackoil.satfunc.scaling.endpoints import CellEndpoints, TableAxisBuffers
 from bores.constants import c
 from bores.types import (
     Boolean,

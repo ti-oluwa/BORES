@@ -13,7 +13,7 @@ from bores.blackoil.satfunc.capillary_pressure.tables import (
     query_gas_oil_capillary_pressure,
     query_oil_water_capillary_pressure,
 )
-from bores.blackoil.satfunc.endpoints import (
+from bores.blackoil.satfunc.scaling.endpoints import (
     CellEndpoints,
     TableAxisBuffers,
     make_table_axis_buffers,

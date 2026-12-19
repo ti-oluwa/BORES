@@ -19,7 +19,7 @@ from bores.blackoil.satfunc.capillary_pressure.hysteresis.base import (
     query_gas_oil_curve,
     query_oil_water_curve,
 )
-from bores.blackoil.satfunc.endpoints import CellEndpoints, TableAxisBuffers
+from bores.blackoil.satfunc.scaling.endpoints import CellEndpoints, TableAxisBuffers
 from bores.blackoil.satfunc.utils import flatten_kernel_input, scan_curve_kernel
 from bores.types import (
     Boolean,

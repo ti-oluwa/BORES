@@ -8,15 +8,12 @@ the two scaled curves.
 import numpy as np
 import pytest
 
-from bores.blackoil.satfunc.endpoints import (
-    CellEndpoints,
-    get_table_endpoints,
-    make_table_axis_buffers,
-)
 from bores.blackoil.satfunc.hysteresis import HysteresisOptions, as_hysteresis_relperm_table
 from bores.blackoil.satfunc.relperm.hysteresis.base import HysteresisRelPermTable
 from bores.blackoil.satfunc.relperm.hysteresis.land import trap_scanning_saturation
 from bores.blackoil.satfunc.relperm.tables import ThreePhaseRelPermTable
+from bores.blackoil.satfunc.scaling.endpoints import CellEndpoints, make_table_axis_buffers
+from bores.blackoil.satfunc.scaling.factories import get_table_endpoints
 from bores.types import (
     BooleanArray,
     FloatArray,

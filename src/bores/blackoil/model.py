@@ -4,7 +4,7 @@ import numpy as np
 from typing_extensions import Self
 
 from bores.blackoil.fluids.model import BlackOil
-from bores.blackoil.satfunc.endpoints import check_capillary_keywords_have_curves
+from bores.blackoil.satfunc.scaling.factories import check_capillary_keywords_have_curves
 from bores.errors import ValidationError
 from bores.reservoir.boundary.conditions import BoundaryConditions
 from bores.reservoir.model import Reservoir

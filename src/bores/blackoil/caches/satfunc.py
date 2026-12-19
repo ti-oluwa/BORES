@@ -12,10 +12,11 @@ from bores.blackoil.satfunc.capillary_pressure.hysteresis.base import (
     HysteresisCapillaryPressureTable,
 )
 from bores.blackoil.satfunc.capillary_pressure.tables import CapillaryPressureTable
-from bores.blackoil.satfunc.endpoints import GroupedEndpoints, is_scalable
 from bores.blackoil.satfunc.regions import SatFunc
 from bores.blackoil.satfunc.relperm.hysteresis.base import HysteresisRelPermTable
 from bores.blackoil.satfunc.relperm.tables import RelativePermeabilityTable
+from bores.blackoil.satfunc.scaling.endpoints import GroupedEndpoints
+from bores.blackoil.satfunc.scaling.factories import is_scalable
 from bores.precision import get_dtype
 from bores.reservoir.regions import RegionGroups, group_cells_by_region
 from bores.types import BooleanCellArray, CellArray, IntCellArray, NumberArray, OneDimension

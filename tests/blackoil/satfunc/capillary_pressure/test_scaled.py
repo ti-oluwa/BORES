@@ -9,7 +9,7 @@ from bores.blackoil.satfunc.capillary_pressure.tables import (
     query_gas_oil_capillary_pressure,
     query_oil_water_capillary_pressure,
 )
-from bores.blackoil.satfunc.endpoints import CellEndpoints, make_table_axis_buffers
+from bores.blackoil.satfunc.scaling.endpoints import CellEndpoints, make_table_axis_buffers
 from bores.types import Number, NumberArray, OneDimension
 
 SWC = 0.2

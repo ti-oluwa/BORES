@@ -6,12 +6,6 @@ import typing
 import attrs
 import numpy as np
 
-from bores.blackoil.satfunc.endpoints import (
-    CellEndpoints,
-    TableAxisBuffers,
-    get_table_endpoints,
-    make_table_axis_buffers,
-)
 from bores.blackoil.satfunc.relperm.hysteresis.kernels import (
     CurveSet,
     HistoryArrays,
@@ -40,6 +34,12 @@ from bores.blackoil.satfunc.relperm.tables import (
     resolve_maximum_gas_saturation,
     resolve_residual_oil_saturation_gas,
 )
+from bores.blackoil.satfunc.scaling.endpoints import (
+    CellEndpoints,
+    TableAxisBuffers,
+    make_table_axis_buffers,
+)
+from bores.blackoil.satfunc.scaling.factories import get_table_endpoints
 from bores.blackoil.satfunc.utils import (
     PARALLEL_SIZE_THRESHOLD,
     flatten_kernel_input,

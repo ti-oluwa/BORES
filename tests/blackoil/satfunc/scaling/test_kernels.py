@@ -1,10 +1,10 @@
-"""Tests for `bores.blackoil.satfunc.scaling`: the kernels that scale curves to a cell's end-points."""
+"""Tests for `bores.blackoil.satfunc.scaling.kernels`: the kernels that scale curves to a cell's end-points."""
 
 import numpy as np
 import pytest
 
-from bores.blackoil.satfunc import scaling
-from bores.blackoil.satfunc.endpoints import (
+from bores.blackoil.satfunc.scaling import kernels
+from bores.blackoil.satfunc.scaling.endpoints import (
     CellEndpoints,
     TableAxisBuffers,
     make_table_axis_buffers,
@@ -49,7 +49,7 @@ class TestSaturationMap:
 
     def test_two_point_map_matches_a_hand_calculation(self) -> None:
         # Cell range 0.3 to 0.9 onto table range 0.2 to 1.0: 0.6 maps to 0.2 + 0.3 * 0.8 / 0.6.
-        mapped, slope = scaling.map_saturation(
+        mapped, slope = kernels.map_saturation(
             saturation=0.6,
             low=0.3,
             middle=np.nan,
@@ -71,7 +71,7 @@ class TestSaturationMap:
         self, saturation: Number, mapped: Number, slope: Number
     ) -> None:
         # Cell 0.2, 0.5, 0.9 onto table 0.1, 0.3, 1.0. At the middle point the slope is the upper one.
-        result = scaling.map_saturation(
+        result = kernels.map_saturation(
             saturation=saturation,
             low=0.2,
             middle=0.5,
@@ -86,7 +86,7 @@ class TestSaturationMap:
         assert result[1] == pytest.approx(slope)
 
     def test_three_point_map_is_continuous_at_the_middle_point(self) -> None:
-        below = scaling.map_saturation(
+        below = kernels.map_saturation(
             saturation=0.5 - 1e-9,
             low=0.2,
             middle=0.5,
@@ -97,7 +97,7 @@ class TestSaturationMap:
             three_point=True,
             epsilon=EPSILON,
         )
-        above = scaling.map_saturation(
+        above = kernels.map_saturation(
             saturation=0.5 + 1e-9,
             low=0.2,
             middle=0.5,
@@ -114,7 +114,7 @@ class TestSaturationMap:
     def test_a_middle_point_outside_the_range_leaves_the_cell_two_point(
         self, middle: Number
     ) -> None:
-        three = scaling.map_saturation(
+        three = kernels.map_saturation(
             saturation=0.6,
             low=0.2,
             middle=middle,
@@ -125,7 +125,7 @@ class TestSaturationMap:
             three_point=True,
             epsilon=EPSILON,
         )
-        two = scaling.map_saturation(
+        two = kernels.map_saturation(
             saturation=0.6,
             low=0.2,
             middle=np.nan,
@@ -140,7 +140,7 @@ class TestSaturationMap:
 
     @pytest.mark.parametrize(("saturation", "mapped"), [(0.3, 0.2), (0.5, 1.0)])
     def test_a_range_of_no_width_is_a_step(self, saturation: Number, mapped: Number) -> None:
-        result = scaling.map_saturation(
+        result = kernels.map_saturation(
             saturation=saturation,
             low=0.4,
             middle=np.nan,
@@ -156,7 +156,7 @@ class TestSaturationMap:
     def test_the_map_is_increasing(self) -> None:
         saturations = np.linspace(0.0, 1.0, 41)
         mapped = [
-            scaling.map_saturation(
+            kernels.map_saturation(
                 saturation=s,
                 low=0.2,
                 middle=0.5,
@@ -186,7 +186,7 @@ class TestAxisMap:
         complement: Number,
     ) -> TableAxisBuffers:
         axis_buffers = make_table_axis_buffers(size=saturation.size, dtype=np.float64)
-        scaling.map_to_table_axis(
+        kernels.map_to_table_axis(
             curve,
             saturation,
             endpoints,
@@ -202,7 +202,7 @@ class TestAxisMap:
     def test_the_water_curve_reads_the_table_at_the_hand_calculated_saturation(self) -> None:
         endpoints = make_endpoints(critical_water=0.3, maximum_water=0.9)
         axis_buffers = self.axis(
-            scaling.WATER,
+            kernels.WATER,
             np.array([0.6]),
             endpoints,
             table=(0.2, np.nan, 1.0),
@@ -216,12 +216,12 @@ class TestAxisMap:
     @pytest.mark.parametrize(
         ("curve", "table", "complement"),
         [
-            (scaling.WATER, (0.22, 0.75, 0.97), 1.0),
-            (scaling.OIL_WATER, (0.18, 0.78, 0.82), 1.0),
-            (scaling.GAS, (0.04, 0.66, 0.78), 0.85),
-            (scaling.OIL_GAS, (0.08, 0.76, 0.83), 0.85),
-            (scaling.OIL_WATER_PC, (0.18, np.nan, 0.97), 1.0),
-            (scaling.GAS_OIL_PC, (0.01, np.nan, 0.79), 0.85),
+            (kernels.WATER, (0.22, 0.75, 0.97), 1.0),
+            (kernels.OIL_WATER, (0.18, 0.78, 0.82), 1.0),
+            (kernels.GAS, (0.04, 0.66, 0.78), 0.85),
+            (kernels.OIL_GAS, (0.08, 0.76, 0.83), 0.85),
+            (kernels.OIL_WATER_PC, (0.18, np.nan, 0.97), 1.0),
+            (kernels.GAS_OIL_PC, (0.01, np.nan, 0.79), 0.85),
         ],
     )
     @pytest.mark.parametrize("three_point", [False, True])
@@ -251,7 +251,7 @@ class TestAxisMap:
         saturation = np.array([0.3, 0.5, 0.7])
         # The oil-water oil curve on a water-indexed table: the table is read at the water saturation.
         axis_buffers = self.axis(
-            scaling.OIL_WATER,
+            kernels.OIL_WATER,
             saturation,
             endpoints,
             table=(0.2, np.nan, 0.8),
@@ -270,8 +270,8 @@ class TestVerticalScaling:
         endpoints = make_endpoints(**values)
         value = np.array([relperm])
         derivative = np.array([2.0])
-        scaling.scale_relperm(
-            curve=scaling.WATER,
+        kernels.scale_relperm(
+            curve=kernels.WATER,
             relperm=value,
             derivative=derivative,
             axis_slope=np.array([1.5]),
@@ -317,8 +317,8 @@ class TestVerticalScaling:
     def test_capillary_pressure_is_scaled_to_the_cells_maximum(self) -> None:
         endpoints = make_endpoints(maximum_oil_water_capillary_pressure=30.0)
         pressure, derivative = np.array([5.0]), np.array([-2.0])
-        scaling.scale_capillary_pressure(
-            curve=scaling.OIL_WATER_PC,
+        kernels.scale_capillary_pressure(
+            curve=kernels.OIL_WATER_PC,
             capillary_pressure=pressure,
             derivative=derivative,
             axis_slope=np.array([0.5]),

@@ -4,8 +4,8 @@ import typing
 
 import numpy as np
 
-from bores.blackoil.satfunc import scaling
-from bores.blackoil.satfunc.endpoints import CellEndpoints, TableAxisBuffers, TableCurve
+from bores.blackoil.satfunc.scaling import kernels
+from bores.blackoil.satfunc.scaling.endpoints import CellEndpoints, TableAxisBuffers, TableCurve
 from bores.types import Boolean, FluidPhase, Number, NumberArray, OneDimension
 
 if typing.TYPE_CHECKING:
@@ -104,7 +104,7 @@ def scale_phase(
     """
     size = saturation.shape[0]
     axis, slope = axis_buffers.axis_saturation[:size], axis_buffers.axis_slope[:size]
-    scaling.map_to_table_axis(
+    kernels.map_to_table_axis(
         curve=curve_id,
         saturation=saturation,
         endpoints=endpoints,
@@ -113,13 +113,13 @@ def scale_phase(
         table_high=curve.high,
         complement=curve.complement,
         axis_is_own=curve.axis_is_own,
-        epsilon=scaling.RANGE_EPSILON,
+        epsilon=kernels.RANGE_EPSILON,
         out_axis=axis,  # type: ignore[arg-type]
         out_slope=slope,  # type: ignore[arg-type]
     )
     values = read_table(table, phase, axis, derivative=False)  # type: ignore[arg-type]
     slopes = read_table(table, phase, axis, derivative=True) if derivative else values  # type: ignore[arg-type]
-    scaling.scale_relperm(
+    kernels.scale_relperm(
         curve=curve_id,
         relperm=values,
         derivative=slopes,
@@ -183,7 +183,7 @@ def query_scaled_oil_water_system(
     krw = scale_phase(
         table=table,
         phase=FluidPhase.WATER,
-        curve_id=scaling.WATER,
+        curve_id=kernels.WATER,
         saturation=sw,
         curve=water,
         endpoints=endpoints,
@@ -193,7 +193,7 @@ def query_scaled_oil_water_system(
     kro = scale_phase(
         table=table,
         phase=FluidPhase.OIL,
-        curve_id=scaling.OIL_WATER,
+        curve_id=kernels.OIL_WATER,
         saturation=sw,
         curve=oil,
         endpoints=endpoints,
@@ -281,7 +281,7 @@ def query_scaled_gas_oil_system(
     krg = scale_phase(
         table=table,
         phase=FluidPhase.GAS,
-        curve_id=scaling.GAS,
+        curve_id=kernels.GAS,
         saturation=sg,
         curve=gas,
         endpoints=endpoints,
@@ -291,7 +291,7 @@ def query_scaled_gas_oil_system(
     kro = scale_phase(
         table=table,
         phase=FluidPhase.OIL,
-        curve_id=scaling.OIL_GAS,
+        curve_id=kernels.OIL_GAS,
         saturation=sg,
         curve=oil,
         endpoints=endpoints,
@@ -345,7 +345,7 @@ def query_scaled_gas_water_system(
     krw = scale_phase(
         table=table,
         phase=FluidPhase.WATER,
-        curve_id=scaling.GAS_WATER_WATER,
+        curve_id=kernels.GAS_WATER_WATER,
         saturation=sw,
         curve=water,
         endpoints=endpoints,
@@ -355,7 +355,7 @@ def query_scaled_gas_water_system(
     krg = scale_phase(
         table=table,
         phase=FluidPhase.GAS,
-        curve_id=scaling.GAS_WATER_GAS,
+        curve_id=kernels.GAS_WATER_GAS,
         saturation=sw,
         curve=gas,
         endpoints=endpoints,

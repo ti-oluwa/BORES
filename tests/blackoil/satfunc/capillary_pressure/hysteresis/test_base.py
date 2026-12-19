@@ -13,7 +13,7 @@ from bores.blackoil.satfunc.capillary_pressure.hysteresis import (
     KilloughCapillaryPressureTable,
 )
 from bores.blackoil.satfunc.capillary_pressure.tables import TwoPhaseCapillaryPressureTable
-from bores.blackoil.satfunc.endpoints import CellEndpoints, make_table_axis_buffers
+from bores.blackoil.satfunc.scaling.endpoints import CellEndpoints, make_table_axis_buffers
 from bores.types import BooleanArray, FloatArray, OneDimension
 from tests.blackoil.satfunc.capillary_pressure.test_scaled import (
     OIL_WATER_PRESSURE,

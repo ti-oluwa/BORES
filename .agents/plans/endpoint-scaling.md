@@ -108,7 +108,7 @@ gains `endpoints: CellEndpoints | None`. Explicit override kwargs and `endpoints
   warns once per SATNUM where any of them differs from the default.
 
 ## 2. Architecture
-- **New `blackoil/satfunc/endpoints.py`** (data and builder, no numba):
+- **New `blackoil/satfunc/scaling/endpoints.py` and `scaling/factories.py`** (data and builder, no numba):
   - `CellEndpoints(typing.NamedTuple)`: 21 `FloatArray[OneDimension]` fields, one per keyword
     (`connate_water`, `critical_water`, `maximum_water`, `connate_gas`, `critical_gas`,
     `maximum_gas`, `critical_oil_water`, `critical_oil_gas`, `capillary_connate_water`,
@@ -138,7 +138,7 @@ gains `endpoints: CellEndpoints | None`. Explicit override kwargs and `endpoints
   - `build_endpoint_scaling(*, rock: Rock, satfunc: SatFunc, saturation_region: IntCellArray, imbibition_region: IntCellArray | None = None, three_point: Boolean = False, dtype: npt.DTypeLike = None) -> EndpointScaling | None`.
     It returns `None` when `rock.endpoint_scaling` is False. It fills NaN from each cell's SATNUM
     (or IMBNUM) table, collapses uniform arrays to length 1, and runs the edge-case checks above.
-- **New `blackoil/satfunc/scaling.py`** (numba kernels shared by relperm, Pc and hysteresis). Curve
+- **New `blackoil/satfunc/scaling/kernels.py`** (numba kernels shared by relperm, Pc and hysteresis). Curve
   ids are module ints (`WATER = 0, OIL_WATER = 1, GAS = 2, OIL_GAS = 3, GAS_WATER_WATER = 4,
   GAS_WATER_GAS = 5, OIL_WATER_PC = 6, GAS_OIL_PC = 7, GAS_WATER_PC = 8`). An inline
   `curve_points(curve, endpoints, index)` gives `(lo, mid, hi)`, so breakpoints such as
