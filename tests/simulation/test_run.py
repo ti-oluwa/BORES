@@ -175,3 +175,53 @@ class TestSinglePrecisionCase:
         single, double = runs["float32"][2], runs["float64"][2]
         assert single.steps == double.steps
         assert abs(single.newton_iterations - double.newton_iterations) <= single.steps
+
+
+@pytest.mark.integration
+class TestPhaseSystemsRun:
+    """Each phase system takes its first steps: finite, bounded and moving forward in time."""
+
+    STEPS = 10
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "dead_oil_water",
+            "three_phase",
+            "gas_water",
+            "wet_gas",
+            pytest.param(
+                "dissolved_gas_in_water",
+                marks=pytest.mark.xfail(
+                    reason=(
+                        "CO2 into brine with BHP-controlled wells needs steps under 0.01 day, "
+                        "below the timer's minimum: Newton needs Appleyard chopping first"
+                    ),
+                    run=False,
+                ),
+            ),
+        ],
+    )
+    def test_the_first_steps_stay_finite_and_physical(self, name: str) -> None:
+        case, _, _ = make_fresh_case(name=name)
+        generator = case.run()
+        states = [next(generator) for _ in range(self.STEPS + 1)]
+        generator.close()
+        times = [state.time for state in states]
+        assert times == sorted(set(times))
+        for state in states:
+            reservoir = state.reservoir
+            assert np.isfinite(reservoir.pressure).all()
+            for saturation in (
+                reservoir.water_saturation,
+                reservoir.oil_saturation,
+                reservoir.gas_saturation,
+            ):
+                assert np.isfinite(saturation).all()
+                assert saturation.min() >= -1e-6
+                assert saturation.max() <= 1.0 + 1e-6
+            total = (
+                reservoir.water_saturation + reservoir.oil_saturation + reservoir.gas_saturation
+            )
+            np.testing.assert_allclose(total, 1.0, atol=1e-6)
+        assert not np.array_equal(states[0].reservoir.pressure, states[-1].reservoir.pressure)
