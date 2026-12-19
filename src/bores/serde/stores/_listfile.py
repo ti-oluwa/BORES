@@ -16,6 +16,7 @@ from bores.serde.stores.base import (
     resolve_indices,
     validate_path,
 )
+from bores.serde.stores.utils import from_storable, to_storable
 
 __all__ = ["ListFileStore"]
 
@@ -128,7 +129,7 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
             "_index": index,
             "_group_name": _get_group_name(index),
             "_meta": meta(item) if meta is not None else {},
-            "data": item.dump(),
+            "data": to_storable(item.dump()),
         }
 
     def _items(self) -> list[EntryRecord]:
@@ -188,7 +189,7 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
             records = [record for record in records if predicate(_entry_meta(record))]
 
         for record in records:
-            loaded = typ.load(record["data"])
+            loaded = typ.load(from_storable(record["data"]))
             yield validator(loaded) if validator is not None else loaded
 
     def flush(self) -> None:

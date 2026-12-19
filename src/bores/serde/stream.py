@@ -23,6 +23,9 @@ __all__ = ["DataStream", "StreamProgress"]
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_MAX_BATCH_MEMORY_MB = 512.0
+"""Default memory a batch may hold before it is flushed, whatever `batch_size` says."""
+
 
 class StreamProgress(typing.TypedDict):
     """Progress statistics for a data stream."""
@@ -144,7 +147,8 @@ class DataStream(typing.Generic[SerializableT]):
         save: typing.Callable[[SerializableT], bool] | bool = True,
         checkpoint_store: DataStore[SerializableT, typing.Any] | None = None,
         checkpoint_interval: int | None = None,
-        max_batch_memory_usage: float | None = None,
+        max_batch_memory_usage: float | None = DEFAULT_MAX_BATCH_MEMORY_MB,
+        raise_on_checkpoint_error: bool = False,
         background_io: bool = False,
         max_queue_size: int = 100,
         io_thread_name: str = "stream-io-worker",
@@ -186,7 +190,10 @@ class DataStream(typing.Generic[SerializableT]):
             `store.can_append` must be True.
         :param max_batch_memory_usage: Maximum batch memory in MB before forcing flush.
             Estimated by sampling first item's memory footprint. Batch flushes when either
-            `batch_size` or `max_batch_memory_usage` threshold is reached. Example: 50.0 MB
+            `batch_size` or `max_batch_memory_usage` threshold is reached. Defaults to 512 MB so a
+            large `batch_size` cannot hold gigabytes of states; pass `None` to remove the limit.
+        :param raise_on_checkpoint_error: Raise `StreamError` when a checkpoint cannot be saved,
+            instead of logging the error and carrying on without that checkpoint (default: False).
         :param background_io: Enable asynchronous I/O for non-blocking disk writes (default: False).
             When enabled, disk writes happen in a background thread, allowing the source to keep
             producing items. Provides 2-3x speedup when I/O is slower than item production.
@@ -209,6 +216,7 @@ class DataStream(typing.Generic[SerializableT]):
         self.checkpoint_store = checkpoint_store
         self.checkpoint_interval = checkpoint_interval
         self.max_batch_memory_usage = max_batch_memory_usage
+        self.raise_on_checkpoint_error = raise_on_checkpoint_error
 
         self.background_io = background_io
         self.max_queue_size = max_queue_size
@@ -228,7 +236,7 @@ class DataStream(typing.Generic[SerializableT]):
                 logger.warning(
                     "`save` provided but no store configured. Predicate will be ignored."
                 )
-            if self.max_batch_memory_usage is not None:
+            if self.max_batch_memory_usage not in (None, DEFAULT_MAX_BATCH_MEMORY_MB):
                 logger.warning(
                     "`max_batch_memory_usage` provided but no store configured. Memory-based flushing "
                     "will not occur without persistence."
@@ -1035,6 +1043,10 @@ class DataStream(typing.Generic[SerializableT]):
                 f"Checkpoint saved (checkpoint index={entry.idx}, yield_count={self._yield_count})"
             )
         except Exception as exc:
+            if self.raise_on_checkpoint_error:
+                raise StreamError(
+                    f"Failed to save checkpoint at yield_count={self._yield_count}: {exc}"
+                ) from exc
             logger.error(
                 f"Failed to save checkpoint at yield_count={self._yield_count}: {exc}",
                 exc_info=True,

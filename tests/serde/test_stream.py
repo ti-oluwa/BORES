@@ -185,6 +185,40 @@ class TestCheckpoints:
         assert saved_steps(checkpoints) == [1, 3, 5]
 
 
+class TestFailedCheckpoints:
+    """A checkpoint that cannot be saved is logged by default and raised on request."""
+
+    @staticmethod
+    def _stream(tmp_path: Path, *, raise_on_checkpoint_error: bool) -> DataStream:
+        return DataStream(
+            Sample,
+            source=produce(4),
+            checkpoint_store=FailingStore(tmp_path / "checkpoints.h5"),
+            checkpoint_interval=1,
+            raise_on_checkpoint_error=raise_on_checkpoint_error,
+        )
+
+    def test_the_default_keeps_going(self, tmp_path: Path) -> None:
+        with self._stream(tmp_path, raise_on_checkpoint_error=False) as stream:
+            assert len(list(stream)) == 4
+
+    def test_raising_stops_the_stream(self, tmp_path: Path) -> None:
+        with pytest.raises(StreamError, match="checkpoint"):
+            with self._stream(tmp_path, raise_on_checkpoint_error=True) as stream:
+                list(stream)
+
+
+class TestDefaultBatchMemory:
+    """A large batch size cannot hold unbounded memory unless the limit is lifted."""
+
+    def test_a_limit_is_set_by_default(self) -> None:
+        assert DataStream(Sample, source=produce(1)).max_batch_memory_usage == 512.0
+
+    def test_the_limit_can_be_lifted(self) -> None:
+        stream = DataStream(Sample, source=produce(1), max_batch_memory_usage=None)
+        assert stream.max_batch_memory_usage is None
+
+
 class TestBackgroundWriter:
     """`background_io=True` writes on a worker thread that is always stopped."""
 

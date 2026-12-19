@@ -32,10 +32,11 @@ from bores.serde.stores.base import (
 from bores.serde.stores.utils import (
     LAYOUT_VERSION,
     denormalize_from_storage,
+    from_storable,
     normalize_loaded_value,
     sequence_to_ndarray,
+    to_storable,
     wire_encode_arrays,
-    wire_encode_sequence_arrays,
 )
 from bores.serde.utils import NDARRAY_SENTINEL, native_ndarrays
 
@@ -144,11 +145,31 @@ def _split_path(flat_key: str) -> list[str]:
 _VTYPE_JSON = "json"  # list-of-mappings or arbitrary list/dict -> orjson
 _VTYPE_NONE = "none"  # Python None
 _VTYPE_BOOL = "bool"  # Python bool
+_VTYPE_LIST = "list"  # an array that was a Python list, so it comes back as one
+_VTYPE_SEQUENCE = "sequence"  # a sequence whose elements are stored as children `0`, `1`, ...
 _VTYPE_NDARRAY = "ndarray"  # wire format of a small or compactly encoded array -> orjson
 
 _INTERNAL = {"_vtypes", "_meta", "_index", "_group_name", "_layout"}
 _LEGACY_INTERNAL = {*_INTERNAL, "count", "version"}
 """Attributes that layout 1 entries kept apart from the data. Those entries sit directly in the entry group."""
+
+
+def _dumps_json(value: typing.Any) -> str:
+    """JSON text for a value that has no array or attribute form, with what JSON lacks tagged."""
+    return orjson.dumps(
+        to_storable(wire_encode_arrays(value)), option=orjson.OPT_SERIALIZE_NUMPY
+    ).decode()
+
+
+def _holds_array(value: typing.Any) -> bool:
+    """Whether a native array sits anywhere inside this mapping or sequence."""
+    if isinstance(value, np.ndarray):
+        return True
+    if isinstance(value, Mapping):
+        return any(_holds_array(item) for item in value.values())
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
+        return any(_holds_array(item) for item in value)
+    return False
 
 
 def _flatten(
@@ -195,6 +216,10 @@ def _flatten(
                 out_scalars[flat_key] = orjson.dumps(dict(value)).decode()
                 out_vtypes[flat_key] = _VTYPE_NDARRAY
                 continue
+            if not all(isinstance(name, str) for name in value):
+                out_scalars[flat_key] = _dumps_json(value)
+                out_vtypes[flat_key] = _VTYPE_JSON
+                continue
             _flatten(value, path, out_arrays, out_scalars, out_vtypes)
             continue
 
@@ -214,26 +239,47 @@ def _flatten(
             out_vtypes[flat_key] = _VTYPE_BOOL
             continue
 
-        if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
+        if isinstance(value, bytes):
+            out_scalars[flat_key] = _dumps_json(value)
+            out_vtypes[flat_key] = _VTYPE_JSON
+            continue
+
+        if isinstance(value, Sequence) and not isinstance(value, str):
             if not value:
                 # Empty sequence -> zero-length dataset
                 out_arrays[flat_key] = np.empty((0,), dtype=np.int8)
+                out_vtypes[flat_key] = _VTYPE_LIST
                 continue
 
-            if isinstance(value[0], Mapping):
-                # List of mappings -> serialise as JSON scalar; not worth
-                # the complexity of flattening further since these are always
-                # small (well perforations, schedule entries, etc.)
-                out_scalars[flat_key] = orjson.dumps(
-                    wire_encode_arrays([dict(item) for item in value]),
-                    option=orjson.OPT_SERIALIZE_NUMPY,
-                ).decode()
+            if _holds_array(value):
+                # An array in a list stays a native, compressed array: each element is stored
+                # as a child of the list's own path
+                out_vtypes[flat_key] = _VTYPE_SEQUENCE
+                _flatten(
+                    {str(position): element for position, element in enumerate(value)},
+                    path,
+                    out_arrays,
+                    out_scalars,
+                    out_vtypes,
+                )
+                continue
+
+            if any(isinstance(element, Mapping) for element in value):
+                # Lists of small mappings (well perforations, schedule entries, ...) are one
+                # JSON value rather than a nest of tiny attributes
+                out_scalars[flat_key] = _dumps_json([dict(item) for item in value])
                 out_vtypes[flat_key] = _VTYPE_JSON
                 continue
 
-            # Homogeneous sequence of scalars/arrays -> convert to ndarray
-            array = _sequence_to_ndarray(value, path=flat_key)
+            # Homogeneous sequence of scalars -> ndarray; anything else is JSON
+            try:
+                array = _sequence_to_ndarray(value, path=flat_key)
+            except TypeError:
+                out_scalars[flat_key] = _dumps_json(value)
+                out_vtypes[flat_key] = _VTYPE_JSON
+                continue
             out_arrays[flat_key] = array
+            out_vtypes[flat_key] = _VTYPE_LIST
             continue
 
         if isinstance(value, bool):
@@ -280,6 +326,8 @@ def _unflatten(
     for flat_key, array in arrays.items():
         parts = _split_path(flat_key)
         value = normalize_loaded_value(array)
+        if isinstance(value, np.ndarray) and vtypes.get(flat_key) == _VTYPE_LIST:
+            value = value.tolist()
         _set_nested(result, parts, value)
 
     for flat_key, raw in scalars.items():
@@ -288,7 +336,9 @@ def _unflatten(
 
         if vtype == _VTYPE_NONE:
             value = None
-        elif vtype in (_VTYPE_JSON, _VTYPE_NDARRAY):
+        elif vtype == _VTYPE_JSON:
+            value = denormalize_from_storage(from_storable(orjson.loads(raw)))
+        elif vtype == _VTYPE_NDARRAY:
             value = orjson.loads(raw)
         elif vtype == _VTYPE_BOOL:
             value = bool(raw)
@@ -296,6 +346,19 @@ def _unflatten(
             value = denormalize_from_storage(raw)
 
         _set_nested(result, parts, value)
+
+    # Children `0`, `1`, ... of a sequence go back into a list, innermost sequence first
+    sequence_paths = sorted(
+        (_split_path(flat_key) for flat_key, vtype in vtypes.items() if vtype == _VTYPE_SEQUENCE),
+        key=len,
+        reverse=True,
+    )
+    for parts in sequence_paths:
+        holder = result
+        for part in parts[:-1]:
+            holder = holder[part]
+        children = holder[parts[-1]]
+        holder[parts[-1]] = [children[str(position)] for position in range(len(children))]
     return result
 
 
@@ -574,7 +637,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             return item.dump()
         with native_ndarrays(min_size=self.native_array_min_size):
             dumped = item.dump()
-        return wire_encode_sequence_arrays(dumped)
+        return dumped
 
     def _write_entry(
         self,

@@ -367,3 +367,91 @@ class TestArrays:
         array = make_array(np.random.default_rng(8))
         store.dump([Field(values=array)])
         assert next(store.load(Field)).values.tobytes() == array.tobytes()
+
+
+@attrs.define
+class AwkwardValues(Serializable):
+    """Values that JSON, HDF5 attributes or Zarr attributes each lose or refuse."""
+
+    ratio: float
+    nonfinite: list[float]
+    optionals: list[float | None]
+    by_number: dict[int, str]
+    blob: bytes
+    inners: list[Inner]
+    extras: dict[str, typing.Any]
+
+
+def make_awkward_values() -> AwkwardValues:
+    return AwkwardValues(
+        ratio=float("nan"),
+        nonfinite=[1.0, float("inf"), float("-inf"), float("nan")],
+        optionals=[0.5, None, 2.5],
+        by_number={1: "one", 2: "two"},
+        blob=b"\x00\xffbytes",
+        inners=[Inner(coefficient=float("nan"), profile=np.arange(3.0))],
+        extras={"k": [1, 2], "n": None},
+    )
+
+
+class TestValuesRoundTrip:
+    """What a store cannot hold natively is tagged, so it comes back exactly."""
+
+    def test_non_finite_floats_survive(self, store: DataStore) -> None:
+        store.dump([make_awkward_values()])
+        loaded = next(store.load(AwkwardValues))
+        assert np.isnan(loaded.ratio)
+        assert loaded.nonfinite[:3] == [1.0, float("inf"), float("-inf")]
+        assert np.isnan(loaded.nonfinite[3])
+        assert np.isnan(loaded.inners[0].coefficient)
+
+    def test_optionals_and_integer_keys_survive(self, store: DataStore) -> None:
+        store.dump([make_awkward_values()])
+        loaded = next(store.load(AwkwardValues))
+        assert loaded.optionals == [0.5, None, 2.5]
+        assert loaded.by_number == {1: "one", 2: "two"}
+
+    def test_bytes_survive(self, store: DataStore) -> None:
+        store.dump([make_awkward_values()])
+        assert next(store.load(AwkwardValues)).blob == b"\x00\xffbytes"
+
+    def test_a_list_in_an_untyped_container_stays_a_list(self, store: DataStore) -> None:
+        store.dump([make_awkward_values()])
+        loaded = next(store.load(AwkwardValues))
+        assert loaded.extras == {"k": [1, 2], "n": None}
+        assert isinstance(loaded.extras["k"], list)
+
+
+@attrs.define
+class ManyArrays(Serializable):
+    """A list of large arrays, which must stay compressed datasets in the array stores."""
+
+    layers: list[FloatArray[ThreeDimensions]]
+
+
+class TestArraysInListsKeepTheirCompression:
+    """An array inside a list is as native, and as compressed, as one in a field."""
+
+    def test_the_arrays_round_trip(self, array_store: DataStore) -> None:
+        layers = [np.random.default_rng(i).random(LARGE_GRID) for i in range(3)]
+        array_store.dump([ManyArrays(layers=layers)])
+        loaded = next(array_store.load(ManyArrays))
+        for actual, expected in zip(loaded.layers, layers, strict=True):
+            np.testing.assert_array_equal(actual, expected)
+
+    def test_an_array_with_few_distinct_values_in_a_list_is_smaller_than_its_data(
+        self, tmp_path: Path
+    ) -> None:
+        from tests.serde.stores.conftest import build_store
+
+        layers = [np.round(np.random.default_rng(i).random(LARGE_GRID), 1) for i in range(4)]
+        sizes = {}
+        for kind in ("hdf5", "zarr"):
+            directory = tmp_path / kind
+            directory.mkdir()
+            store = build_store(kind=kind, directory=directory, native_array_min_size=1)
+            store.dump([ManyArrays(layers=layers)])
+            total = sum(path.stat().st_size for path in directory.rglob("*") if path.is_file())
+            sizes[kind] = total
+        raw = sum(layer.nbytes for layer in layers)
+        assert all(size < raw * 0.6 for size in sizes.values()), sizes

@@ -1,5 +1,7 @@
 """Shared helpers for array-backed store backends (`hdf5.py`, `zarr.py`)."""
 
+import base64
+import math
 import typing
 from collections.abc import Mapping, Sequence
 
@@ -12,10 +14,12 @@ __all__ = [
     "LAYOUT_VERSION",
     "NONE_SENTINEL",
     "denormalize_from_storage",
+    "from_storable",
     "is_none_sentinel",
     "normalize_for_storage",
     "normalize_loaded_value",
     "sequence_to_ndarray",
+    "to_storable",
     "wire_encode_arrays",
     "wire_encode_sequence_arrays",
 ]
@@ -160,3 +164,69 @@ def wire_encode_sequence_arrays(data: Mapping[str, typing.Any]) -> dict[str, typ
         else:
             result[key] = value
     return result
+
+
+_NONFINITE_TAG = "__nonfinite__"
+_BYTES_TAG = "__bytes__"
+_MAPPING_TAG = "__mapping__"
+
+
+def to_storable(value: typing.Any) -> typing.Any:
+    """
+    Returns `value` with everything JSON cannot hold tagged, so a JSON round trip is exact.
+
+    Non-finite floats (JSON writes them as `null`), `bytes`, and mappings whose keys are not all
+    strings are replaced by single-key tagged mappings, numpy scalars become Python scalars, and
+    tuples become lists. Numpy arrays pass through untouched, so a backend can still store them
+    natively (and compressed) instead of as text. Plain values are returned as they are, so data
+    that needs no tags is not changed. `from_storable` undoes it.
+
+    :param value: A value made of mappings, sequences, scalars and arrays.
+    :returns: The same value with the tags applied.
+    """
+    if isinstance(value, np.generic):
+        value = value.item()
+    if value is None or isinstance(value, (str, bool, int, np.ndarray)):
+        return value
+    if isinstance(value, float):
+        if math.isfinite(value):
+            return value
+        return {_NONFINITE_TAG: "nan" if math.isnan(value) else ("inf" if value > 0 else "-inf")}
+    if isinstance(value, bytes):
+        return {_BYTES_TAG: base64.b64encode(value).decode("ascii")}
+    if isinstance(value, Mapping):
+        if all(isinstance(key, str) for key in value):
+            return {key: to_storable(item) for key, item in value.items()}
+        return {
+            _MAPPING_TAG: [[to_storable(key), to_storable(item)] for key, item in value.items()]
+        }
+    if isinstance(value, Sequence):
+        return [to_storable(item) for item in value]
+    return value
+
+
+def from_storable(value: typing.Any) -> typing.Any:
+    """
+    Undoes `to_storable`: tagged mappings become the floats, bytes and mappings they stand for.
+
+    :param value: A value read back from JSON or YAML.
+    :returns: The original value, with sequence keys turned back into tuples.
+    """
+    if isinstance(value, list):
+        return [from_storable(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    if len(value) == 1:
+        (tag, payload), *_ = value.items()
+        if tag == _NONFINITE_TAG:
+            return float(payload)
+        if tag == _BYTES_TAG:
+            return base64.b64decode(payload)
+        if tag == _MAPPING_TAG:
+            return {_hashable(from_storable(key)): from_storable(item) for key, item in payload}
+    return {key: from_storable(item) for key, item in value.items()}
+
+
+def _hashable(key: typing.Any) -> typing.Any:
+    """A mapping key read back from a list, as the tuple it was."""
+    return tuple(_hashable(item) for item in key) if isinstance(key, list) else key
