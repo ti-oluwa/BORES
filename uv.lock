@@ -395,8 +395,7 @@ yaml = [
     { name = "pyyaml" },
 ]
 zarr = [
-    { name = "numcodecs", version = "0.13.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "numcodecs", version = "0.16.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "numcodecs" },
     { name = "zarr" },
 ]
 
@@ -432,7 +431,7 @@ requires-dist = [
     { name = "mkl-service", marker = "python_full_version < '3.11' and platform_machine == 'x86_64' and sys_platform != 'darwin'", specifier = ">=2.4.2" },
     { name = "mkl-service", marker = "python_full_version >= '3.11' and platform_machine == 'x86_64' and sys_platform != 'darwin'", specifier = ">=2.4.2", index = "https://urob.github.io/numpy-mkl" },
     { name = "numba", specifier = ">=0.63.0" },
-    { name = "numcodecs", marker = "extra == 'zarr'", specifier = ">=0.12.1" },
+    { name = "numcodecs", marker = "extra == 'zarr'", specifier = ">=0.12.1,<0.16" },
     { name = "numpy", marker = "python_full_version < '3.11' or platform_machine != 'x86_64' or sys_platform == 'darwin'", specifier = ">=2.0.0" },
     { name = "numpy", marker = "python_full_version >= '3.11' and platform_machine == 'x86_64' and sys_platform != 'darwin'", specifier = ">=2.0.0", index = "https://urob.github.io/numpy-mkl" },
     { name = "orjson", specifier = ">=3.11.5" },
@@ -2496,8 +2495,10 @@ wheels = [
     { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.15/mkl_service-2.9.0-cp313-cp313-win_amd64.whl", hash = "sha256:caa1d1a9dd92de10adbe894752728efb9372822c8826cfed49bcc53ebf077d81" },
     { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.15/mkl_service-2.9.0-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:87ecf6423a1e0e679ecd60a16d2548936de81c0a894c85eaaeab774218ed6ca3" },
     { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.15/mkl_service-2.9.0-cp314-cp314-win_amd64.whl", hash = "sha256:5deed85bfb7c4636ff8c75f2c8b5ed01475eb780048556374dcdcf9884490e86" },
-    { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.16/mkl_service-2.9.0-cp315-cp315-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:c7c4ef97937f0a3ed7803bbd3d6147b743be415a7a76fe7ed35866240a454fb8" },
-    { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.16/mkl_service-2.9.0-cp315-cp315-win_amd64.whl", hash = "sha256:2c40a226fdf5fb9fa330271be62360114857d6b96cfa08920457dd1d7a617bad" },
+    { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.20/mkl_service-2.9.0-cp315-cp315-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:6fb9adab2d2bf5b1504216a8d655ed0a8b0fafcb7e1618ed16fd573c20928339" },
+    { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.20/mkl_service-2.9.0-cp315-cp315-win_amd64.whl", hash = "sha256:4a486c034577910fdfa3bd6b1f9e07962430afe2cdfb90696f4402b585086598" },
+    { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.20/mkl_service-2.9.0-cp315-cp315t-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:ad89e0920b957ca6a43cf3e1f034d2dfa537b8bb500f2001318815af536b425a" },
+    { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.20/mkl_service-2.9.0-cp315-cp315t-win_amd64.whl", hash = "sha256:410aa0a5f5a0968b93bdb2a5cae683ccb60a0be32c8007be3869155a54323aae" },
 ]
 
 [[package]]
@@ -2971,12 +2972,11 @@ wheels = [
 name = "numcodecs"
 version = "0.13.1"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "python_full_version < '3.11' and platform_machine == 'x86_64' and sys_platform != 'darwin'",
-    "(python_full_version < '3.11' and platform_machine != 'x86_64') or (python_full_version < '3.11' and sys_platform == 'darwin')",
-]
 dependencies = [
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.4.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and platform_machine != 'x86_64') or (python_full_version >= '3.11' and sys_platform == 'darwin')" },
+    { name = "numpy", version = "2.4.4", source = { registry = "https://urob.github.io/numpy-mkl" }, marker = "python_full_version == '3.11.*' and platform_machine == 'x86_64' and sys_platform != 'darwin'" },
+    { name = "numpy", version = "2.5.4", source = { registry = "https://urob.github.io/numpy-mkl" }, marker = "python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform != 'darwin'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/85/56/8895a76abe4ec94ebd01eeb6d74f587bc4cddd46569670e1402852a5da13/numcodecs-0.13.1.tar.gz", hash = "sha256:a3cf37881df0898f3a9c0d4477df88133fe85185bffe57ba31bcc2fa207709bc", size = 5955215, upload-time = "2024-10-09T16:28:00.188Z" }
 wheels = [
@@ -2996,60 +2996,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/f9/ea/d925bf85f92dfe4635356018da9fe4bfecb07b1c72f62b01c1bc47f936b1/numcodecs-0.13.1-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:3f593c7506b0ab248961a3b13cb148cc6e8355662ff124ac591822310bc55ecf", size = 1169925, upload-time = "2024-10-09T16:27:49.512Z" },
     { url = "https://files.pythonhosted.org/packages/0f/d6/643a3839d571d8e439a2c77dc4b0b8cab18d96ac808e4a81dbe88e959ab6/numcodecs-0.13.1-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:80d3071465f03522e776a31045ddf2cfee7f52df468b977ed3afdd7fe5869701", size = 8814257, upload-time = "2024-10-09T16:27:52.059Z" },
     { url = "https://files.pythonhosted.org/packages/a6/c5/f3e56bc9b4e438a287fff738993d6d11abef368c0328a612ac2842ba9fca/numcodecs-0.13.1-cp313-cp313-win_amd64.whl", hash = "sha256:90d3065ae74c9342048ae0046006f99dcb1388b7288da5a19b3bddf9c30c3176", size = 821887, upload-time = "2024-10-09T16:27:55.039Z" },
-]
-
-[[package]]
-name = "numcodecs"
-version = "0.16.5"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'win32'",
-    "python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'emscripten'",
-    "python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
-    "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'win32'",
-    "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform == 'emscripten'",
-    "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
-    "python_full_version == '3.11.*' and platform_machine == 'x86_64' and sys_platform == 'win32'",
-    "python_full_version == '3.11.*' and platform_machine == 'x86_64' and sys_platform == 'emscripten'",
-    "python_full_version == '3.11.*' and platform_machine == 'x86_64' and sys_platform != 'darwin' and sys_platform != 'emscripten' and sys_platform != 'win32'",
-    "python_full_version >= '3.14' and platform_machine != 'x86_64' and sys_platform == 'win32'",
-    "python_full_version >= '3.14' and platform_machine != 'x86_64' and sys_platform == 'emscripten'",
-    "(python_full_version >= '3.14' and platform_machine != 'x86_64' and sys_platform != 'emscripten' and sys_platform != 'win32') or (python_full_version >= '3.14' and sys_platform == 'darwin')",
-    "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine != 'x86_64' and sys_platform == 'win32'",
-    "python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine != 'x86_64' and sys_platform == 'emscripten'",
-    "(python_full_version >= '3.12' and python_full_version < '3.14' and platform_machine != 'x86_64' and sys_platform != 'emscripten' and sys_platform != 'win32') or (python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'darwin')",
-    "python_full_version == '3.11.*' and platform_machine != 'x86_64' and sys_platform == 'win32'",
-    "python_full_version == '3.11.*' and platform_machine != 'x86_64' and sys_platform == 'emscripten'",
-    "(python_full_version == '3.11.*' and platform_machine != 'x86_64' and sys_platform != 'emscripten' and sys_platform != 'win32') or (python_full_version == '3.11.*' and sys_platform == 'darwin')",
-]
-dependencies = [
-    { name = "numpy", version = "2.4.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and platform_machine != 'x86_64') or (python_full_version >= '3.11' and sys_platform == 'darwin')" },
-    { name = "numpy", version = "2.4.4", source = { registry = "https://urob.github.io/numpy-mkl" }, marker = "python_full_version == '3.11.*' and platform_machine == 'x86_64' and sys_platform != 'darwin'" },
-    { name = "numpy", version = "2.5.4", source = { registry = "https://urob.github.io/numpy-mkl" }, marker = "python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform != 'darwin'" },
-    { name = "typing-extensions", marker = "python_full_version >= '3.11'" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/44/bd/8a391e7c356366224734efd24da929cc4796fff468bfb179fe1af6548535/numcodecs-0.16.5.tar.gz", hash = "sha256:0d0fb60852f84c0bd9543cc4d2ab9eefd37fc8efcc410acd4777e62a1d300318", size = 6276387, upload-time = "2025-11-21T02:49:48.986Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/af/85/1ac101a40ead81eaa1c7dc49a8827a30e2e436211b43ebdc63c590eb1347/numcodecs-0.16.5-cp311-cp311-macosx_10_13_x86_64.whl", hash = "sha256:78382dcea50622f2ef1e6e7a71dbe7f861d8fe376b27b7c297c26907304fef1e", size = 1621795, upload-time = "2025-11-21T02:49:17.418Z" },
-    { url = "https://files.pythonhosted.org/packages/0e/cc/0d97ef55dda48cb0f93d7b92d761208e7a99bd2eea6b0e859426e6a99a21/numcodecs-0.16.5-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:e2d04a19cb57a3c519b4127ac377cca6471aee1990d7c18f5b1e3a4fe1306689", size = 1153030, upload-time = "2025-11-21T02:49:19.089Z" },
-    { url = "https://files.pythonhosted.org/packages/5e/41/e120ee1b390730ac5987cde2afd82e2b8442cec315ab40b94b0373e93e73/numcodecs-0.16.5-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:c043af648eb280cd61785c99c22ff5c3c3460f906eb51a8511327c4f5111b283", size = 8510503, upload-time = "2025-11-21T02:49:20.324Z" },
-    { url = "https://files.pythonhosted.org/packages/54/4b/195ac84cc8f6077b4f0f421e8daee21b7f1bd88cb7716414234379fe68ec/numcodecs-0.16.5-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:c398919ef2eb0e56b8e97456f622640bfd3deed06de3acc976989cbcb22628a3", size = 9123428, upload-time = "2025-11-21T02:49:22.328Z" },
-    { url = "https://files.pythonhosted.org/packages/0f/5b/af02c417954f46e5c7bd5163ac251f535877d909fce54861c99ae197f6f6/numcodecs-0.16.5-cp311-cp311-win_amd64.whl", hash = "sha256:3820860ed302d4d84a1c66e70981ff959d5eb712555be4e7d8ced49888594773", size = 801542, upload-time = "2025-11-21T02:49:24.265Z" },
-    { url = "https://files.pythonhosted.org/packages/75/cc/55420f3641a67f78392dc0bc5d02cb9eb0a9dcebf2848d1ac77253ca61fa/numcodecs-0.16.5-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:24e675dc8d1550cd976a99479b87d872cb142632c75cc402fea04c08c4898523", size = 1656287, upload-time = "2025-11-21T02:49:25.755Z" },
-    { url = "https://files.pythonhosted.org/packages/f5/6c/86644987505dcb90ba6d627d6989c27bafb0699f9fd00187e06d05ea8594/numcodecs-0.16.5-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:94ddfa4341d1a3ab99989d13b01b5134abb687d3dab2ead54b450aefe4ad5bd6", size = 1148899, upload-time = "2025-11-21T02:49:26.87Z" },
-    { url = "https://files.pythonhosted.org/packages/97/1e/98aaddf272552d9fef1f0296a9939d1487914a239e98678f6b20f8b0a5c8/numcodecs-0.16.5-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:b554ab9ecf69de7ca2b6b5e8bc696bd9747559cb4dd5127bd08d7a28bec59c3a", size = 8534814, upload-time = "2025-11-21T02:49:28.547Z" },
-    { url = "https://files.pythonhosted.org/packages/fb/53/78c98ef5c8b2b784453487f3e4d6c017b20747c58b470393e230c78d18e8/numcodecs-0.16.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:ad1a379a45bd3491deab8ae6548313946744f868c21d5340116977ea3be5b1d6", size = 9173471, upload-time = "2025-11-21T02:49:30.444Z" },
-    { url = "https://files.pythonhosted.org/packages/1c/20/2fdec87fc7f8cec950d2b0bea603c12dc9f05b4966dc5924ba5a36a61bf6/numcodecs-0.16.5-cp312-cp312-win_amd64.whl", hash = "sha256:845a9857886ffe4a3172ba1c537ae5bcc01e65068c31cf1fce1a844bd1da050f", size = 801412, upload-time = "2025-11-21T02:49:32.123Z" },
-    { url = "https://files.pythonhosted.org/packages/38/38/071ced5a5fd1c85ba0e14ba721b66b053823e5176298c2f707e50bed11d9/numcodecs-0.16.5-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:25be3a516ab677dad890760d357cfe081a371d9c0a2e9a204562318ac5969de3", size = 1654359, upload-time = "2025-11-21T02:49:33.673Z" },
-    { url = "https://files.pythonhosted.org/packages/d1/c0/5f84ba7525577c1b9909fc2d06ef11314825fc4ad4378f61d0e4c9883b4a/numcodecs-0.16.5-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:0107e839ef75b854e969cb577e140b1aadb9847893937636582d23a2a4c6ce50", size = 1144237, upload-time = "2025-11-21T02:49:35.294Z" },
-    { url = "https://files.pythonhosted.org/packages/0b/00/787ea5f237b8ea7bc67140c99155f9c00b5baf11c49afc5f3bfefa298f95/numcodecs-0.16.5-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:015a7c859ecc2a06e2a548f64008c0ec3aaecabc26456c2c62f4278d8fc20597", size = 8483064, upload-time = "2025-11-21T02:49:36.454Z" },
-    { url = "https://files.pythonhosted.org/packages/c4/e6/d359fdd37498e74d26a167f7a51e54542e642ea47181eb4e643a69a066c3/numcodecs-0.16.5-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:84230b4b9dad2392f2a84242bd6e3e659ac137b5a1ce3571d6965fca673e0903", size = 9126063, upload-time = "2025-11-21T02:49:38.018Z" },
-    { url = "https://files.pythonhosted.org/packages/27/72/6663cc0382ddbb866136c255c837bcb96cc7ce5e83562efec55e1b995941/numcodecs-0.16.5-cp313-cp313-win_amd64.whl", hash = "sha256:5088145502ad1ebf677ec47d00eb6f0fd600658217db3e0c070c321c85d6cf3d", size = 799275, upload-time = "2025-11-21T02:49:39.558Z" },
-    { url = "https://files.pythonhosted.org/packages/3c/9e/38e7ca8184c958b51f45d56a4aeceb1134ecde2d8bd157efadc98502cc42/numcodecs-0.16.5-cp314-cp314-macosx_10_13_x86_64.whl", hash = "sha256:b05647b8b769e6bc8016e9fd4843c823ce5c9f2337c089fb5c9c4da05e5275de", size = 1654721, upload-time = "2025-11-21T02:49:40.602Z" },
-    { url = "https://files.pythonhosted.org/packages/a1/37/260fa42e7b2b08e6e00ad632f8dd620961a60a459426c26cea390f8c68d0/numcodecs-0.16.5-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:3832bd1b5af8bb3e413076b7d93318c8e7d7b68935006b9fa36ca057d1725a8f", size = 1146887, upload-time = "2025-11-21T02:49:41.721Z" },
-    { url = "https://files.pythonhosted.org/packages/4e/15/e2e1151b5a8b14a15dfd4bb4abccce7fff7580f39bc34092780088835f3a/numcodecs-0.16.5-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:49f7b7d24f103187f53135bed28bb9f0ed6b2e14c604664726487bb6d7c882e1", size = 8476987, upload-time = "2025-11-21T02:49:43.363Z" },
-    { url = "https://files.pythonhosted.org/packages/6d/30/16a57fc4d9fb0ba06c600408bd6634f2f1753c54a7a351c99c5e09b51ee2/numcodecs-0.16.5-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:aec9736d81b70f337d89c4070ee3ffeff113f386fd789492fa152d26a15043e4", size = 9102377, upload-time = "2025-11-21T02:49:45.508Z" },
-    { url = "https://files.pythonhosted.org/packages/31/a5/a0425af36c20d55a3ea884db4b4efca25a43bea9214ba69ca7932dd997b4/numcodecs-0.16.5-cp314-cp314-win_amd64.whl", hash = "sha256:b16a14303800e9fb88abc39463ab4706c037647ac17e49e297faa5f7d7dbbf1d", size = 819022, upload-time = "2025-11-21T02:49:47.39Z" },
 ]
 
 [[package]]
@@ -3255,8 +3201,10 @@ wheels = [
     { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.17/numpy-2.5.4-cp313-cp313-win_amd64.whl", hash = "sha256:9551b951358e4ae688c0351ac7da8033607aad7bcc4c42371e0d25c2e6e89882" },
     { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.17/numpy-2.5.4-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:f4de74396283b6e80dd1f14655883c8d36f9470feb1aea7b68aafb8ab9d537ec" },
     { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.17/numpy-2.5.4-cp314-cp314-win_amd64.whl", hash = "sha256:07209fecaaa59e48c5727c884a14646904b1cbf74652e041c76ff5fa217bf594" },
-    { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.17/numpy-2.5.4-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:477df10823f497e9d80c63a3938c35ba26d38673d9aa74075968bea647923543" },
-    { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.17/numpy-2.5.4-cp315-cp315-win_amd64.whl", hash = "sha256:800618a5edddfd83118c9966b7a75ef7fd5b329cda74d04dd38234ec1e29ee87" },
+    { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.21/numpy-2.5.4-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:9720dcf6bebe4f0ce9c2251e0013e0358f6c6647ffbf552b05208f8ef723a9bd" },
+    { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.21/numpy-2.5.4-cp315-cp315-win_amd64.whl", hash = "sha256:b25da6829c569cecdca0c138519f22b084130f12f5b625db5a29cee7e29945e7" },
+    { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.21/numpy-2.5.4-cp315-cp315t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:5f1b4f191b0ee03bd22b0933d871daca51619592ea76f15a2127b8aa6ca8b76b" },
+    { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.23/numpy-2.5.4-cp315-cp315t-win_amd64.whl", hash = "sha256:27ca7728bdc1c9730dd415e6cbcb45d13340ea4803573080933005f028053ad6" },
 ]
 
 [[package]]
@@ -4975,8 +4923,10 @@ wheels = [
     { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.13/scipy-1.18.1-cp313-cp313-win_amd64.whl", hash = "sha256:a8b0addab1b6f9cf935f6f56ff660297d378cf8f90cb596c8d45d0e4d8ccd1ab" },
     { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.12/scipy-1.18.1-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:b19c841c32c60f1d245b70b5fb3927dc55ad312b74bd30488f70bdaabfb87347" },
     { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.13/scipy-1.18.1-cp314-cp314-win_amd64.whl", hash = "sha256:eb56350ef172277c464498abc1e35c87bc90f2abab8c0cc33257eea34429da4c" },
-    { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.18/scipy-1.18.1-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:4c429cfd251891fa82e5606ac0496ef3e076f4790266e342b91bbccc2cad732c" },
-    { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.18/scipy-1.18.1-cp315-cp315-win_amd64.whl", hash = "sha256:e94c2344efce331f94aa5b040812658805b689b0b213c984beca4da16836618e" },
+    { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.22/scipy-1.18.1-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:87e2bb302760a75c6697d1a398e5ac978d0b7a43c37b59bf6ea6da797d4d5c45" },
+    { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.22/scipy-1.18.1-cp315-cp315-win_amd64.whl", hash = "sha256:04532429dd2e5b58f5ecfa2ac2d8a941836fed154e0cbc4da09142df60175be7" },
+    { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.24/scipy-1.18.1-cp315-cp315t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:734f5d2f5220550b1fcfa894582c88ec6264d4d548612f25666086cfbaa5d3fa" },
+    { url = "https://github.com/urob/numpy-mkl/releases/download/0.3.24/scipy-1.18.1-cp315-cp315t-win_amd64.whl", hash = "sha256:f5916025d9e9b9985187fba6dc8059ad704b9f7967e33e5fefaa19fc302bd938" },
 ]
 
 [[package]]
@@ -6027,8 +5977,7 @@ source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "asciitree" },
     { name = "fasteners", marker = "sys_platform != 'emscripten'" },
-    { name = "numcodecs", version = "0.13.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "numcodecs", version = "0.16.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "numcodecs" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.4.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and platform_machine != 'x86_64') or (python_full_version >= '3.11' and sys_platform == 'darwin')" },
     { name = "numpy", version = "2.4.4", source = { registry = "https://urob.github.io/numpy-mkl" }, marker = "python_full_version == '3.11.*' and platform_machine == 'x86_64' and sys_platform != 'darwin'" },
