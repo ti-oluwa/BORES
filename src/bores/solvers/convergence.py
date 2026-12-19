@@ -99,7 +99,7 @@ def measure_residual(
     out_mass_balance: FloatArray[OneDimension],
     out_worst_row: IntArray[OneDimension],
     out_fraction_over: FloatArray[OneDimension],
-) -> tuple[float, bool]:
+) -> tuple[Number, Boolean]:
     """
     Fills the per-component measures and returns the residual's two-norm and whether it is finite.
 
@@ -117,6 +117,8 @@ def measure_residual(
     total_pore_volume = 0.0
     for row in range(n_rows):
         total_pore_volume += pore_volumes[row]
+    if not total_pore_volume > 0.0:
+        raise ValueError("The pore volumes must have a positive sum.")
     squares = 0.0
     finite = True
     for component in range(n_components):

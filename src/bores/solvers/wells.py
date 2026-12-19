@@ -31,6 +31,7 @@ import numba
 import numpy as np
 
 from bores.types import (
+    Boolean,
     FloatArray,
     IntArray,
     Integer,
@@ -118,7 +119,7 @@ def build_well_terms(
     """
     n_cells = cell_center_depths.shape[0]
     cell_fluids = ConnectionFluids(**{
-        name: np.zeros(n_cells, dtype=np.float64) for name in ConnectionFluids._fields
+        name: np.ones(n_cells, dtype=np.float64) for name in ConnectionFluids._fields
     })
     cell_derivatives = ConnectionDerivatives(**{
         name: np.zeros((n_cells, *shape), dtype=np.float64)
@@ -225,14 +226,14 @@ def couple_wells(*, workspace: "SolverWorkspace", enforce_economic_limits: bool 
     )
 
 
-@numba.njit(cache=True, parallel=True, error_model="numpy", boundscheck=False)
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
 def gather_cell_conditions(
     *,
     properties: "CellProperties",
     row_to_cell: IntArray[OneDimension],
-    has_oil: bool,
-    has_water: bool,
-    has_gas: bool,
+    has_oil: Boolean,
+    has_water: Boolean,
+    has_gas: Boolean,
     water_column: Integer,
     switch_column: Integer,
     pressures: FloatArray[OneDimension],
@@ -241,7 +242,8 @@ def gather_cell_conditions(
     out_derivatives: ConnectionDerivatives,
 ) -> None:
     """
-    Writes the conditions of every row's cell, and their derivatives against `(p, Sw, X)`.
+    Writes the conditions of every row's cell, and their derivatives against `(p, Sw, X)`. The loop
+    is serial, because it writes through tuples of arrays, which a parallel loop does not keep.
 
     A mobility is `kr / mu`. An absent phase has zero saturation, density and mobility, and unit
     viscosity and volume factor, so that nothing divides by zero downstream.
@@ -295,7 +297,7 @@ def gather_cell_conditions(
     out_dv = out_derivatives.dμ_dx
     out_dsigma = out_derivatives.dσ_dx
 
-    for row in numba.prange(row_to_cell.shape[0]):
+    for row in range(row_to_cell.shape[0]):
         cell = row_to_cell[row]
         out_pressures[cell] = pressures[row]
         out_tensions[cell] = surface_tension
@@ -475,7 +477,7 @@ def scatter_well_rates(
                     rate = water_rates[start + i]
                 else:
                     rate = gas_rates[start + i]
-                if not np.isfinite(rate) or rate == 0.0:
+                if not np.isfinite(rate):
                     continue
                 outflow = direction * rate
                 for pair in range(n_pairs):

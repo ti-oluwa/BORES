@@ -9,8 +9,8 @@ There are two kinds of face.
 the half-transmissibility `T` of the face and the `ROCKTAB` multiplier `m` of the cell:
 
     out of the cell (Phi_a >= 0):  F[c] = T * m * Lambda[c, a][cell] * Phi_a
-    into the cell   (Phi_a <  0):  F[c] = T * m * lambda_total[cell] * xi[c, a][cell] * Phi_a,
-                                   for the face's inflow phase only; other phases do not enter
+    into the cell   (Phi_a <  0):  F[a] = T * m * lambda_total[cell] * xi[a, a][cell] * Phi_a,
+                                   for the face's inflow phase `a` and its own component only
 
 The fluid outside the face is not modelled, so the inflow phase (water unless the condition says
 otherwise) enters with the total mobility of the cell and its composition at the cell's own
@@ -18,9 +18,9 @@ pressure and ratios. That is an approximation, and the only one a prescribed pre
 
 **Flux, productivity index and aquifer faces.** The boundary cache gives a reservoir volume rate
 `q` into the reservoir at the face and its derivative with respect to the pressure of the face's
-phase in the cell. The mass of component `c` it brings is `q * xi[c, a]`, with `xi` the cell's
-partial density of `c` in the face's phase `a`, so that gas dissolved in the oil of a flux, or oil
-vaporized in its gas, comes along.
+phase in the cell. Fluid that enters (`q > 0`) is the pure component of the face's phase `a`, with
+mass `q * xi[a, a]`. Fluid that leaves (`q < 0`) carries what the cell's phase holds, `q * xi[c, a]`
+for every component `c`, so gas dissolved in the oil, or oil vaporized in the gas, goes with it.
 
 An aquifer face also depends on the pressure of every other cell of its aquifer, because the
 aquifer's pressure is the face-weighted mean of its cells. That is a rank-one coupling between rows;
@@ -261,6 +261,8 @@ def assemble_boundary_faces(
             for pair in range(n_pairs):
                 if pairs[pair, 1] != phase:
                     continue
+                if rate > 0.0 and pairs[pair, 0] != phase:
+                    continue
                 equation = component_row[pairs[pair, 0]]
                 scale = inverse_reference_densities[equation]
                 xi = partial_densities[row, pair]
@@ -302,6 +304,8 @@ def assemble_boundary_faces(
 
             for pair in range(n_pairs):
                 if pairs[pair, 1] != phase:
+                    continue
+                if not leaving and pairs[pair, 0] != phase:
                     continue
                 equation = component_row[pairs[pair, 0]]
                 scale = inverse_reference_densities[equation]

@@ -1,0 +1,67 @@
+"""Tests for `bores.solvers.newton`."""
+
+import numpy as np
+import pytest
+
+from bores.simulation.options import NewtonOptions
+from bores.solvers.assembly import begin_step
+from bores.solvers.newton import NewtonFailure, _rings, run_newton
+from tests.solvers.factories import make_case_with_bhp_wells, make_case_with_wells
+
+
+class TestConvergence:
+    def test_a_small_step_converges_within_the_tolerance(self) -> None:
+        _, workspace = make_case_with_wells(name="three_phase")
+        options = NewtonOptions()
+        begin_step(workspace=workspace)
+        result = run_newton(
+            workspace=workspace, time_step_size=0.5, time=0.5, newton_options=options
+        )
+        assert result.converged
+        assert result.reason is None
+        assert result.iterations <= 5
+        assert result.report.cnv.max() <= options.newton_tolerance
+        assert result.report.mass_balance.max() <= options.newton_tolerance
+
+    def test_a_step_with_bottom_hole_pressure_wells_converges(self) -> None:
+        _, workspace = make_case_with_bhp_wells(
+            name="three_phase", producer_bhp=2500.0, injector_bhp=6500.0
+        )
+        begin_step(workspace=workspace)
+        result = run_newton(
+            workspace=workspace, time_step_size=2.0, time=2.0, newton_options=NewtonOptions()
+        )
+        assert result.converged
+
+    def test_the_update_moves_the_state(self) -> None:
+        _, workspace = make_case_with_wells(name="three_phase")
+        begin_step(workspace=workspace)
+        run_newton(
+            workspace=workspace, time_step_size=0.5, time=0.5, newton_options=NewtonOptions()
+        )
+        assert not np.array_equal(workspace.state.x, workspace.state.step_start_x)
+
+
+class TestFailure:
+    def test_too_few_iterations_for_a_large_step_is_reported(self) -> None:
+        _, workspace = make_case_with_wells(name="three_phase")
+        begin_step(workspace=workspace)
+        result = run_newton(
+            workspace=workspace,
+            time_step_size=30.0,
+            time=30.0,
+            newton_options=NewtonOptions(maximum_newton_iterations=2),
+        )
+        assert not result.converged
+        assert result.reason is NewtonFailure.MAX_ITERATIONS
+        assert result.iterations == 2
+
+
+class TestOscillationDetector:
+    def test_a_residual_that_returns_to_where_it_was_rings(self) -> None:
+        assert _rings([1.0, 0.2], 1.0)
+
+    @pytest.mark.parametrize("history", [[1.0, 0.5], [1.0, 0.1], []])
+    def test_a_falling_residual_does_not_ring(self, history: list[float]) -> None:
+        latest = history[-1] * 0.5 if history else 1.0
+        assert not _rings(history, latest)

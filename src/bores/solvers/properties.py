@@ -53,6 +53,10 @@ UNDERSATURATED_WATER = 3
 OIL, WATER, GAS = 0, 1, 2
 
 
+ROUNDOFF_SATURATION = 1e-6
+"""How far outside `[0, 1]` a saturation may be and still count as round-off."""
+
+
 def evaluate_properties(*, workspace: SolverWorkspace, clip_saturations: Boolean = False) -> None:
     """
     Refreshes the caches and every `CellProperties` array for the iterate `workspace.state.x`.
@@ -84,8 +88,13 @@ def evaluate_properties(*, workspace: SolverWorkspace, clip_saturations: Boolean
         out_vaporized_oil_ratio=state.vaporized_oil_gas_ratio,
         out_gas_solubility_in_water=state.gas_solubility_in_water,
     )
-    if clip_saturations:
-        for saturation in (state.water_saturation, state.oil_saturation, state.gas_saturation):
+    for saturation in (state.water_saturation, state.oil_saturation, state.gas_saturation):
+        # A saturation a round-off outside `[0, 1]` (the oil of a cell with none left, found as
+        # `1 - Sw - Sg`) is brought in. One further out is left, for the saturation curves to refuse.
+        if clip_saturations or (
+            saturation.min() >= -ROUNDOFF_SATURATION
+            and saturation.max() <= 1.0 + ROUNDOFF_SATURATION
+        ):
             np.clip(saturation, 0.0, 1.0, out=saturation)
     oil_is_saturated, gas_is_saturated, water_is_saturated = workspace.regime_buffers
     regime_flags_from_tag(

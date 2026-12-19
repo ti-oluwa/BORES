@@ -1,0 +1,163 @@
+"""
+The Newton loop of one time step.
+
+Each iteration assembles the residual and Jacobian at the current iterate (properties, interior
+flow, boundaries, wells), measures convergence, and if it has not converged solves the linear
+system and applies the update with the limits of `NewtonOptions`. The caller starts the step with
+`begin_step` and keeps its own snapshot of `x` and the tags to go back to when the step fails.
+
+An iterate is accepted when `CNV` and `MB` are within `newton_tolerance` for every component and
+the last update switched no row. A residual that grows or rings back and forth lowers the
+relaxation of the update, and one that stops improving for `newton_stagnation_patience`
+iterations fails the step.
+"""
+
+import enum
+import logging
+import typing
+
+from bores.errors import SimulationError
+from bores.simulation.options import NewtonOptions
+from bores.solvers.assembly import assemble_system
+from bores.solvers.convergence import ConvergenceReport, compute_convergence
+from bores.solvers.linear import solve_direct
+from bores.solvers.update import update_variables
+from bores.solvers.workspace import SolverWorkspace
+from bores.types import Integer, Number
+
+__all__ = ["NewtonFailure", "NewtonResult", "run_newton"]
+
+logger = logging.getLogger(__name__)
+
+RELAXATION_STEP = 0.1
+"""How much a detected oscillation lowers the relaxation of the update."""
+
+MINIMUM_RELAXATION = 0.5
+"""The relaxation never goes below this."""
+
+
+class NewtonFailure(enum.IntEnum):
+    """Why a Newton loop did not converge."""
+
+    MAX_ITERATIONS = 0
+    NOT_FINITE = 1
+    LINEAR_SOLVE = 2
+    STAGNATED = 3
+
+
+class NewtonResult(typing.NamedTuple):
+    """What a Newton loop did."""
+
+    converged: bool
+    iterations: Integer
+    """Linear solves made."""
+
+    reason: NewtonFailure | None
+    """Why it failed, `None` if it converged."""
+
+    report: ConvergenceReport
+    """The measures at the last iterate."""
+
+    maximum_pressure_change: Number
+    """Largest pressure change of any iteration of the loop."""
+
+    maximum_saturation_change: Number
+    """Largest saturation change of any iteration of the loop."""
+
+    switches: Integer
+    """Rows that switched variable over the loop."""
+
+
+def run_newton(
+    *,
+    workspace: SolverWorkspace,
+    time_step_size: Number,
+    time: Number,
+    newton_options: NewtonOptions,
+) -> NewtonResult:
+    """
+    Iterates Newton's method on the current step.
+
+    :param workspace: The solver workspace, with `begin_step` called for this step.
+    :param time_step_size: The step size.
+    :param time: The time at the end of the step, which an aquifer reads.
+    :param newton_options: Tolerance, iteration limit, update limits and stagnation settings.
+    :returns: How the loop ended. `workspace.state` holds the last iterate, converged or not.
+    """
+    tolerance = newton_options.newton_tolerance
+    relaxation = 1.0
+    previous: list[float] = []
+    stagnant = 0
+    iterations = 0
+    switches = 0
+    maximum_pressure_change = 0.0
+    maximum_saturation_change = 0.0
+    switched_last = 0
+    report: ConvergenceReport | None = None
+    pore_volumes = workspace.static.reference_pore_volumes
+
+    def finish(converged: bool, reason: NewtonFailure | None) -> NewtonResult:
+        return NewtonResult(
+            converged=converged,
+            iterations=iterations,
+            reason=reason,
+            report=typing.cast("ConvergenceReport", report),
+            maximum_pressure_change=maximum_pressure_change,
+            maximum_saturation_change=maximum_saturation_change,
+            switches=switches,
+        )
+
+    for iteration in range(newton_options.maximum_newton_iterations + 1):
+        assemble_system(workspace=workspace, time_step_size=time_step_size, time=time)
+        report = compute_convergence(
+            residual=workspace.system.residual,
+            pore_volumes=pore_volumes,
+            time_step_size=time_step_size,
+            cnv_tolerance=tolerance,
+        )
+        if not report.finite:
+            return finish(False, NewtonFailure.NOT_FINITE)
+        worst = float(report.cnv.max())
+        if worst <= tolerance and report.mass_balance.max() <= tolerance and switched_last == 0:
+            return finish(True, None)
+        if iteration == newton_options.maximum_newton_iterations:
+            return finish(False, NewtonFailure.MAX_ITERATIONS)
+
+        if previous:
+            if worst > previous[-1] * (
+                1.0 - newton_options.newton_stagnation_improvement_threshold
+            ):
+                stagnant += 1
+            else:
+                stagnant = 0
+            if worst > previous[-1] or _rings(previous, worst):
+                relaxation = max(relaxation - RELAXATION_STEP, MINIMUM_RELAXATION)
+        if stagnant >= newton_options.newton_stagnation_patience:
+            return finish(False, NewtonFailure.STAGNATED)
+        previous.append(worst)
+
+        try:
+            solve_direct(workspace=workspace)
+        except SimulationError as exc:
+            logger.warning(f"Linear solve failed: {exc}")
+            return finish(False, NewtonFailure.LINEAR_SOLVE)
+        iterations += 1
+        update = update_variables(
+            workspace=workspace, relaxation=relaxation, newton_options=newton_options
+        )
+        switched_last = update.switches
+        switches += update.switches
+        maximum_pressure_change = max(maximum_pressure_change, update.maximum_pressure_change)
+        maximum_saturation_change = max(
+            maximum_saturation_change, update.maximum_saturation_change
+        )
+
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def _rings(history: list[float], latest: float) -> bool:
+    """Whether the residual went up and down again: the last value is near the one before last."""
+    if len(history) < 2:
+        return False
+    tolerance = 0.1 * latest
+    return abs(latest - history[-2]) < tolerance and abs(latest - history[-1]) > tolerance
