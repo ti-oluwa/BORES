@@ -467,7 +467,6 @@ def resolve_connection_terms(
         # Perforation (TVD, axis-aligned).
         length_x = grid.cell_length_x[cell_index]
         length_y = grid.cell_length_y[cell_index]
-        length_z = grid.cell_length_z[cell_index]
         direction = resolve_well_index_direction(perforation, grid, cell_index)
         if direction is Orientation.X:
             length_along_well = length_x
@@ -486,7 +485,7 @@ def resolve_connection_terms(
                 effective_drainage_radius = perforation.pressure_equivalent_radius
             else:
                 effective_drainage_radius = compute_3D_effective_drainage_radius(
-                    interval_thickness=(length_x, length_y, length_z),
+                    interval_thickness=(length_x, length_y, grid.cell_thickness[cell_index]),
                     permeability=(kx, ky, kz),
                     well_orientation=direction,
                 )

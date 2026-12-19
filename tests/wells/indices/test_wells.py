@@ -179,6 +179,32 @@ class TestVerticalCompletionLength:
         assert connection_factor(make_dipping_cell(dip=dip)) == pytest.approx(flat, rel=1e-6)
 
 
+class TestHorizontalDrainageRadius:
+    """A horizontal well's drainage radius follows the cell thickness, not its bounding box."""
+
+    def test_a_slightly_dipping_cell_gives_the_connection_factor_of_a_flat_one(self) -> None:
+        def connection_factor(grid: Grid) -> Number:
+            perforation = Perforation(
+                top_depth=1000.0,
+                bottom_depth=1010.0,
+                wellbore_radius=RADIUS,
+                direction=Orientation.X,
+            )
+            return resolve_connection_terms(
+                perforation=perforation,
+                grid=grid,
+                cell_index=0,
+                partial_penetration_fraction=1.0,
+                wellbore_radius=RADIUS,
+                kx=PERMEABILITY,
+                ky=PERMEABILITY,
+                kz=10.0,
+            )[0]
+
+        flat = connection_factor(make_dipping_cell(dip=0.0))
+        assert connection_factor(make_dipping_cell(dip=0.2)) == pytest.approx(flat, rel=1e-9)
+
+
 class TestCellsWithoutFaces:
     """Wells in cells that have no faces."""
 

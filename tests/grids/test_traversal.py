@@ -3,6 +3,7 @@
 import math
 import warnings
 
+import attrs
 import numpy as np
 import pytest
 
@@ -150,6 +151,15 @@ def test_a_segment_leaving_the_grid_stops_at_the_boundary() -> None:
     cells, _, exit_ = walk_segment_cells(grid, start, (start[0] + 100.0, start[1], start[2]), 2)
     assert cells.tolist() == [2]
     assert exit_[0] == pytest.approx(5.0 / 100.0)
+
+
+def test_a_segment_stops_at_the_face_of_an_inactive_cell_below() -> None:
+    full = make_cartesian_grid(nx=1, ny=1, nz=3, dx=10.0, dy=10.0, dz=10.0)
+    grid = attrs.evolve(full, cell_statuses=np.array([1, 0, 1], dtype=np.int8))
+    start = tuple(grid.cell_centroids[0])
+    cells, _, exit_ = walk_segment_cells(grid, start, (start[0], start[1], start[2] + 25.0), 0)
+    assert cells.tolist() == [0]
+    assert exit_[0] == pytest.approx(5.0 / 25.0)
 
 
 def test_a_segment_with_no_length_visits_nothing() -> None:

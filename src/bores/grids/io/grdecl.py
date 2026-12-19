@@ -191,28 +191,34 @@ def build_grid_orientation(deck_file: DeckFile) -> GridOrientation | None:
     )
 
 
-def warn_orientation_not_applied(orientation: GridOrientation) -> None:
+def check_declared_orientation(orientation: GridOrientation, *, grid: Grid) -> None:
     """
-    Warns that a non-default `GDORIENT` is recorded on the grid but does not change its geometry.
+    Warns when the declared `GDORIENT` disagrees with the grid the geometry describes.
+
+    `COORD`, `ZCORN` and `MAPAXES` fix the geometry completely, and the index directions only
+    say how `i`, `j` and `k` run through it, so only two declarations can contradict it: a
+    handedness different from the one the geometry has, and vertical coordinates that are
+    elevations rather than depths.
 
     :param orientation: The declared orientation.
+    :param grid: The grid built from the deck. Its metadata records whether its frame is mirrored.
     """
-    items = orientation.non_default_items
-    if not items:
-        return
-
-    declared = ", ".join(f"{name}={value}" for name, value in items.items())
-    message = (
-        f"`GDORIENT` declares a non-default grid orientation ({declared}). It is kept on "
-        "`grid.orientation` and written back by `dump_grdecl`, but the grid geometry is used as "
-        "written."
-    )
-    if orientation.depth_direction is DepthDirection.UP:
-        message += (
-            " Vertical coordinates are treated as depths that increase downward, so a deck whose "
-            "vertical coordinates are elevations will have its gravity head reversed."
+    mirrored = bool((grid.metadata or {}).get("mirrored_frame", False))
+    # With depth increasing downward, x east and y north is left-handed
+    geometric = Handedness.RIGHT if mirrored else Handedness.LEFT
+    if orientation.handedness is not geometric:
+        warnings.warn(
+            f"`GDORIENT` declares handedness={orientation.handedness.value} but `COORD`/`ZCORN` "
+            f"describe a {geometric.value}-handed grid. The geometry is used as written.",
+            stacklevel=3,
         )
-    warnings.warn(message, stacklevel=3)
+    if orientation.depth_direction is DepthDirection.UP:
+        warnings.warn(
+            "`GDORIENT` declares vertical coordinates that increase upward. They are treated as "
+            "depths that increase downward, so a deck whose vertical coordinates are elevations "
+            "will have its gravity head reversed.",
+            stacklevel=3,
+        )
 
 
 def get_deck_nnc_volume_factor(unit_system: UnitSystem) -> float:
@@ -399,9 +405,10 @@ def cartesian_corner_point_arrays(
     """
     Builds `COORD` and `ZCORN` for a block grid with vertical pillars.
 
-    Corner depths are averaged over the cells meeting at each node so neighbouring cells
-    share corners (a watertight grid), which reduces to flat-topped cells when the top
-    surface and thicknesses are uniform.
+    Each cell keeps its deck top and thickness exactly, as Eclipse and OPM do, so its volume is
+    `DX * DY * DZ` and its depth is `TOPS + DZ / 2`. Neighbouring cells at different depths are
+    connected through the overlap of their side faces by `make_corner_point_grid`. A layer offset
+    by more than its thickness connects to the cells it overlaps, not to its logical neighbour.
 
     :param dx: Shape `(nx,)` cell widths along x.
     :param dy: Shape `(ny,)` cell widths along y.
@@ -412,23 +419,12 @@ def cartesian_corner_point_arrays(
     nz, ny, nx = cell_tops.shape
     x_edges = np.concatenate([[0.0], np.cumsum(dx)])
     y_edges = np.concatenate([[0.0], np.cumsum(dy)])
-
-    def node_average(field: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
-        total = np.zeros((nz, ny + 1, nx + 1))
-        count = np.zeros((nz, ny + 1, nx + 1))
-        for dj in (0, 1):
-            for di in (0, 1):
-                total[:, dj : dj + ny, di : di + nx] += field
-                count[:, dj : dj + ny, di : di + nx] += 1.0
-        return total / count
-
-    top_nodes = node_average(cell_tops)
-    bottom_nodes = node_average(cell_tops + cell_thicknesses)
+    cell_bottoms = cell_tops + cell_thicknesses
     zcorn = np.empty((2 * nz, 2 * ny, 2 * nx))
     for dj in (0, 1):
         for di in (0, 1):
-            zcorn[0::2, dj::2, di::2] = top_nodes[:, dj : dj + ny, di : di + nx]
-            zcorn[1::2, dj::2, di::2] = bottom_nodes[:, dj : dj + ny, di : di + nx]
+            zcorn[0::2, dj::2, di::2] = cell_tops
+            zcorn[1::2, dj::2, di::2] = cell_bottoms
 
     coord = np.zeros((ny + 1, nx + 1, 6))
     coord[:, :, 0] = coord[:, :, 3] = x_edges[None, :]
@@ -436,6 +432,36 @@ def cartesian_corner_point_arrays(
     coord[:, :, 2] = zcorn.min()
     coord[:, :, 5] = zcorn.max()
     return coord, zcorn
+
+
+def count_laterally_disconnected_pairs(
+    cell_tops: npt.NDArray[np.float64],
+    cell_thicknesses: npt.NDArray[np.float64],
+    actnum: npt.NDArray[np.int32] | None,
+) -> int:
+    """
+    Counts pairs of active cells that are neighbours along i or j in the same layer but share
+    no depth range, because the step in `TOPS` between them is larger than their thickness.
+
+    :param cell_tops: Shape `(nz, ny, nx)` depth of each cell's top.
+    :param cell_thicknesses: Shape `(nz, ny, nx)` thickness of each cell.
+    :param actnum: Shape `(nz, ny, nx)` activation flags, or `None` for all active.
+    :returns: Number of such pairs.
+    """
+    cell_bottoms = cell_tops + cell_thicknesses
+    active = np.ones(cell_tops.shape, dtype=bool) if actnum is None else actnum > 0
+    count = 0
+    for axis in (1, 2):
+        ahead = [slice(None)] * 3
+        behind = [slice(None)] * 3
+        ahead[axis] = slice(1, None)
+        behind[axis] = slice(None, -1)
+        ahead_index, behind_index = tuple(ahead), tuple(behind)
+        both_active = active[ahead_index] & active[behind_index]
+        highest_top = np.maximum(cell_tops[ahead_index], cell_tops[behind_index])
+        lowest_bottom = np.minimum(cell_bottoms[ahead_index], cell_bottoms[behind_index])
+        count += int(np.count_nonzero(both_active & (highest_top >= lowest_bottom)))
+    return count
 
 
 def load_grdecl(
@@ -602,9 +628,6 @@ def assemble_grid(
     unit_system = detect_unit_system(deck_file)
     map_axes = build_map_axes(deck_file)
     orientation = build_grid_orientation(deck_file)
-    if orientation is not None:
-        warn_orientation_not_applied(orientation)
-
     pinch_rec = deck_file.get("PINCH")
     pinch = pinch_rec["thickness"] if pinch_rec is not None else None
     if pinch is None and deck_file.has("PINCHOUT"):
@@ -623,7 +646,7 @@ def assemble_grid(
 
     assemble = assemble_corner_point_grid if is_corner_point else assemble_cartesian_grid
     try:
-        return assemble(
+        grid = assemble(
             deck_file, nx, ny, nz, unit_system, meta, on_inverted_cells=on_inverted_cells
         )
     except GridImportError:
@@ -632,6 +655,9 @@ def assemble_grid(
         raise GridImportError(
             f"Failed to construct grid from parsed GRDECL arrays: {exc}"
         ) from exc
+    if orientation is not None:
+        check_declared_orientation(orientation, grid=grid)
+    return grid
 
 
 def grid_geometry_requirements(
@@ -833,6 +859,14 @@ def assemble_cartesian_grid(
             **multipliers,  # type: ignore
         )
 
+    n_disconnected = count_laterally_disconnected_pairs(cell_tops, dz_cells, actnum)
+    if n_disconnected:
+        warnings.warn(
+            f"{n_disconnected} laterally adjacent active cell pair(s) do not overlap in depth "
+            "(a TOPS step larger than DZ); they are connected by overlap, not as logical "
+            "neighbours.",
+            stacklevel=3,
+        )
     coord, zcorn = cartesian_corner_point_arrays(dx_1d, dy_1d, cell_tops, dz_cells)
     meta["source_format"] = "grdecl_corner_point"
     meta["dimensions"] = (nx, ny, nz)

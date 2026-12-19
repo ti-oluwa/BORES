@@ -895,7 +895,7 @@ class Grid:
 
         self._validate_inputs()
         self._canonicalize_boundary_faces()
-        self._remove_faces_of_inactive_cells()
+        self._detach_inactive_cells()
         self._classify_faces()
         self._populate_defaults()
         self._validate_consistency()
@@ -1187,13 +1187,15 @@ class Grid:
         object.__setattr__(self, "face_cell_indices", face_cell_indices)
         object.__setattr__(self, "face_vertex_indices", face_vertex_indices)
 
-    def _remove_faces_of_inactive_cells(self) -> None:
+    def _detach_inactive_cells(self) -> None:
         """
-        Drops every face that touches an inactive cell, so inactive cells have no connections.
+        Disconnects inactive cells: a face between an active and an inactive cell becomes a
+        boundary face of the active cell, and faces with no active cell are dropped.
 
         Cell volumes, centroids and bounding boxes are taken from the full face set first when
         they were not supplied, so an inactive cell keeps its geometry (with zero volume).
         Face indices after the dropped ones shift down and `fault_face_indices` is renumbered.
+        A fault face that is detached no longer joins two cells, so it leaves its fault.
         """
         if self.cell_statuses is None:
             return
@@ -1202,9 +1204,9 @@ class Grid:
             return
         owners = self.face_cell_indices[:, 0]
         neighbours = self.face_cell_indices[:, 1]
-        touches_inactive = ((owners >= 0) & inactive[np.maximum(owners, 0)]) | (
-            (neighbours >= 0) & inactive[np.maximum(neighbours, 0)]
-        )
+        owner_inactive = (owners >= 0) & inactive[np.maximum(owners, 0)]
+        neighbour_inactive = (neighbours >= 0) & inactive[np.maximum(neighbours, 0)]
+        touches_inactive = owner_inactive | neighbour_inactive
         if not touches_inactive.any():
             return
 
@@ -1223,25 +1225,32 @@ class Grid:
         assert self.cell_volumes is not None
         object.__setattr__(self, "cell_volumes", np.where(inactive, 0.0, self.cell_volumes))
 
-        keep = ~touches_inactive
+        owner_active = (owners >= 0) & ~owner_inactive
+        neighbour_active = (neighbours >= 0) & ~neighbour_inactive
+        detached = touches_inactive & (owner_active | neighbour_active)
+        keep = ~touches_inactive | detached
         new_face_index = np.cumsum(keep) - 1
+
+        face_cell_indices = self.face_cell_indices.copy()
+        face_cell_indices[owner_inactive, 0] = -1
+        face_cell_indices[neighbour_inactive, 1] = -1
         lengths = np.diff(self.face_vertex_offsets)
-        kept_vertex_entries = np.repeat(keep, lengths)
-        kept_lengths = lengths[keep]
-        object.__setattr__(self, "face_cell_indices", self.face_cell_indices[keep])
+        object.__setattr__(self, "face_cell_indices", face_cell_indices[keep])
         object.__setattr__(
-            self, "face_vertex_indices", self.face_vertex_indices[kept_vertex_entries]
+            self, "face_vertex_indices", self.face_vertex_indices[np.repeat(keep, lengths)]
         )
         object.__setattr__(
             self,
             "face_vertex_offsets",
-            np.concatenate([[0], np.cumsum(kept_lengths)]).astype(self.face_vertex_offsets.dtype),
+            np.concatenate([[0], np.cumsum(lengths[keep])]).astype(self.face_vertex_offsets.dtype),
         )
         if self.face_connection_types is not None:
-            object.__setattr__(self, "face_connection_types", self.face_connection_types[keep])
+            connection_types = self.face_connection_types.copy()
+            connection_types[detached] = int(ConnectionType.BOUNDARY_FACE)
+            object.__setattr__(self, "face_connection_types", connection_types[keep])
         if self.fault_face_indices:
             renumbered = {
-                name: new_face_index[faces[keep[faces]]].astype(faces.dtype)
+                name: new_face_index[faces[keep[faces] & ~detached[faces]]].astype(faces.dtype)
                 for name, faces in self.fault_face_indices.items()
             }
             object.__setattr__(
@@ -1249,6 +1258,8 @@ class Grid:
                 "fault_face_indices",
                 {name: faces for name, faces in renumbered.items() if len(faces)} or None,
             )
+        # A detached face whose remaining cell was its neighbour needs that cell as its owner
+        self._canonicalize_boundary_faces()
 
     def _classify_faces(self) -> None:
         owner_cells = self.face_cell_indices[:, 0]

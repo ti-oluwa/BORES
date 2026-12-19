@@ -840,6 +840,62 @@ class TestHexahedronVolumes:
             make_corner_point_grid(coord=coord, zcorn=zcorn, metadata={"dimensions": (1, 1, 1)})
 
 
+class TestReflectedIndexFrame:
+    """A deck whose `j` runs towards -y or whose `k` runs upward is a reflected frame, not broken."""
+
+    @staticmethod
+    def build_reflected(*, towards: str, fault: bool) -> Grid:
+        y_sign = -1.0 if towards == "j-south" else 1.0
+        coord = np.zeros((3, 3, 6))
+        for j in range(3):
+            for i in range(3):
+                coord[j, i] = [
+                    100.0 * i,
+                    y_sign * 100.0 * j,
+                    0.0,
+                    100.0 * i,
+                    y_sign * 100.0 * j,
+                    100.0,
+                ]
+        zcorn = np.empty((4, 4, 4))
+        for k in range(2):
+            zcorn[2 * k] = 1000.0 + 10.0 * k
+            zcorn[2 * k + 1] = 1010.0 + 10.0 * k
+        if fault:
+            zcorn[:, :, 2:] += 5.0
+        if towards == "k-up":
+            zcorn = zcorn[::-1].copy()
+        return make_corner_point_grid(coord=coord, zcorn=zcorn)
+
+    @pytest.mark.parametrize("towards", ["j-south", "k-up"])
+    @pytest.mark.parametrize("fault", [False, True], ids=["no-fault", "fault"])
+    def test_it_builds_with_outward_normals(self, towards: str, fault: bool) -> None:
+        grid = self.build_reflected(towards=towards, fault=fault)
+        np.testing.assert_allclose(grid.cell_volumes, 100.0 * 100.0 * 10.0)
+        np.testing.assert_allclose(grid.cell_thickness, 10.0)
+        owners = grid.face_cell_indices[:, 0]
+        neighbours = grid.face_cell_indices[:, 1]
+        boundary = neighbours < 0
+        outward = grid.face_centroids[boundary] - grid.cell_centroids[owners[boundary]]
+        assert np.all(np.einsum("ij,ij->i", grid.face_unit_normals[boundary], outward) > 0.0)
+        interior = ~boundary
+        across = grid.cell_centroids[neighbours[interior]] - grid.cell_centroids[owners[interior]]
+        assert np.all(np.einsum("ij,ij->i", grid.face_unit_normals[interior], across) > 0.0)
+
+    def test_mirroring_axes_over_a_reflected_index_frame_are_not_flipped_twice(self) -> None:
+        coord = np.zeros((3, 3, 6))
+        for j in range(3):
+            for i in range(3):
+                coord[j, i] = [100.0 * i, -100.0 * j, 0.0, 100.0 * i, -100.0 * j, 100.0]
+        zcorn = np.empty((4, 4, 4))
+        for k in range(2):
+            zcorn[2 * k] = 1000.0 + 10.0 * k
+            zcorn[2 * k + 1] = 1010.0 + 10.0 * k
+        axes = make_axes(0.0, y_points_south=True)
+        grid = make_corner_point_grid(coord=coord, zcorn=zcorn, map_axes=axes)
+        np.testing.assert_allclose(grid.cell_volumes, 100.0 * 100.0 * 10.0)
+
+
 class TestPillarExtrapolation:
     """Depths beyond a tilted pillar extrapolate along the pillar."""
 

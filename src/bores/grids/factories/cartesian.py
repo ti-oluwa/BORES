@@ -150,11 +150,13 @@ def make_cartesian_grid(
     face_vertex_indices, face_vertex_offsets, face_cell_indices = build_face_arrays(
         nx=nx, ny=ny, nz=nz
     )
-    if (
+    mirrored = (
         resolved_map_axes is not None
         and apply_map_axes
         and np.linalg.det(resolved_map_axes.rotation_matrix) < 0
-    ):
+    )
+    metadata = {**(metadata or {}), "mirrored_frame": mirrored}
+    if mirrored:
         # A reflection reverses handedness, so every face must be wound the other way round for
         # its normal to point outward. Every face of a Cartesian grid has four vertices.
         face_vertex_indices = np.ascontiguousarray(

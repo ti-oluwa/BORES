@@ -157,12 +157,22 @@ class TestGridOrientation:
     def test_absent_keyword_gives_no_orientation(self) -> None:
         assert load().orientation is None
 
-    def test_default_record_is_recorded_without_a_warning(self) -> None:
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
+    def test_default_record_is_recorded(self) -> None:
+        with pytest.warns(UserWarning, match="handedness=right"):
             grid = load_grdecl(build("GDORIENT\n INC INC INC DOWN RIGHT /"))
         assert grid.orientation == GridOrientation()
         assert grid.orientation.is_default
+
+    def test_left_handed_declaration_matching_the_geometry_does_not_warn(self) -> None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            grid = load_grdecl(build("GDORIENT\n INC INC INC DOWN LEFT /"))
+        assert grid.orientation.handedness is Handedness.LEFT
+
+    def test_index_directions_alone_do_not_warn(self) -> None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            load_grdecl(build("GDORIENT\n DEC DEC INC DOWN LEFT /"))
 
     def test_bare_record_takes_defaults(self) -> None:
         assert load("GDORIENT\n /").orientation == GridOrientation()
@@ -183,13 +193,13 @@ class TestGridOrientation:
             "handedness": "left",
         }
 
-    def test_non_default_orientation_warns_that_it_is_not_applied(self) -> None:
-        with pytest.warns(UserWarning, match=r"GDORIENT.*i_direction=decreasing.*used as written"):
+    def test_handedness_that_contradicts_the_geometry_warns(self) -> None:
+        with pytest.warns(UserWarning, match=r"GDORIENT.*handedness=right.*left-handed"):
             load_grdecl(build("GDORIENT\n DEC INC INC DOWN RIGHT /"))
 
     def test_upward_depth_warning_mentions_gravity(self) -> None:
         with pytest.warns(UserWarning, match="gravity"):
-            load_grdecl(build("GDORIENT\n INC INC INC UP RIGHT /"))
+            load_grdecl(build("GDORIENT\n INC INC INC UP LEFT /"))
 
     def test_geometry_is_not_changed_by_orientation(self) -> None:
         plain = load()
@@ -233,19 +243,84 @@ class TestAssembleGrid:
     def test_dipping_tops_and_varying_dz_are_kept_and_connected(self, tmp_path: Path) -> None:
         tops = [2000 + 5 * i + 3 * j for j in range(NY) for i in range(NX)]
         dz = [1 + 0.2 * i + 0.1 * k for k in range(NZ) for j in range(NY) for i in range(NX)]
-        grid = load_grdecl(
-            write_deck(tmp_path, cartesian_deck(dz=dz, tops=tops)), unit_system=UnitSystem.FIELD
+        with pytest.warns(UserWarning, match="do not overlap"):
+            grid = load_grdecl(
+                write_deck(tmp_path, cartesian_deck(dz=dz, tops=tops)),
+                unit_system=UnitSystem.FIELD,
+            )
+        assert grid.cell_volumes.sum() == pytest.approx(sum(dz) * 10 * 12, rel=1e-12)
+        thickness = np.array(dz, dtype=float).reshape(NZ, NY, NX)
+        layer_tops = np.array(tops, dtype=float).reshape(1, NY, NX) + (
+            np.cumsum(thickness, axis=0) - thickness
         )
-        expected_interior = (NX - 1) * NY * NZ + NX * (NY - 1) * NZ + NX * NY * (NZ - 1)
-        assert len(grid.interior_face_indices) == expected_interior
-        assert grid.cell_volumes.sum() == pytest.approx(sum(dz) * 10 * 12, rel=0.02)
-        assert grid.cell_center_depths.min() >= min(tops) and grid.cell_center_depths.max() <= max(
-            tops
-        ) + sum(dz)
-        assert (
-            grid.cell_thickness.min() >= min(dz) - 1e-9
-            and grid.cell_thickness.max() <= max(dz) + 1e-9
+        np.testing.assert_allclose(
+            grid.cell_center_depths, (layer_tops + thickness / 2).ravel(), rtol=1e-12
         )
+
+
+class TestBlockCentredGeometry:
+    """Each cell of a `DX`/`DY`/`DZ`/`TOPS` deck keeps its own volume, depth and thickness."""
+
+    @staticmethod
+    def load(tmp_path: Path, **deck_arguments: list[int] | list[Number]) -> Grid:
+        deck = cartesian_deck(**deck_arguments)  # type: ignore[arg-type]
+        return load_grdecl(write_deck(tmp_path, deck), unit_system=UnitSystem.FIELD)
+
+    @pytest.mark.filterwarnings("ignore:.*do not overlap")
+    @pytest.mark.parametrize(
+        "case",
+        ["varying-dz-by-column", "dipping-tops", "inactive-cell-with-large-dz"],
+    )
+    def test_each_cell_keeps_its_deck_volume_depth_and_thickness(
+        self, tmp_path: Path, case: str
+    ) -> None:
+        tops = [2000] * (NX * NY)
+        dz = [2.0] * N
+        actnum = None
+        if case == "varying-dz-by-column":
+            dz = [2.0 + (cell % NX) for cell in range(N)]
+        elif case == "dipping-tops":
+            tops = [2000 + 0.5 * (cell % NX) for cell in range(NX * NY)]
+        else:
+            dz[4] = 50.0
+            actnum = [1] * N
+            actnum[4] = 0
+        grid = self.load(tmp_path, dz=dz, tops=tops, actnum=actnum)  # type: ignore[arg-type]
+        active = grid.cell_statuses == 1
+        layer = np.repeat(np.arange(NZ), NX * NY)
+        # Layers stack, so the layer tops follow from the thicknesses above them
+        expected_top = np.array(tops, dtype=float)[np.arange(N) % (NX * NY)]
+        for k in range(1, NZ):
+            expected_top[layer == k] = expected_top[layer == k - 1] + np.array(dz)[layer == k - 1]
+        np.testing.assert_allclose(grid.cell_volumes[active], (10 * 12 * np.array(dz))[active])
+        np.testing.assert_allclose(
+            grid.cell_center_depths[active], (expected_top + np.array(dz) / 2)[active]
+        )
+        np.testing.assert_allclose(grid.cell_thickness[active], np.array(dz)[active])
+
+    def test_laterally_offset_cells_connect_through_their_overlap(self, tmp_path: Path) -> None:
+        deck = (
+            "SPECGRID\n2 1 1 1 F /\nGRIDUNIT\nFEET /\n"
+            + keyword("DX", [10, 10])
+            + keyword("DY", [12, 12])
+            + keyword("DZ", [10, 10])
+            + keyword("TOPS", [1000, 1005])
+        )
+        grid = load_grdecl(write_deck(tmp_path, deck), unit_system=UnitSystem.FIELD)
+        assert len(grid.interior_face_indices) == 1
+        face = grid.interior_face_indices[0]
+        assert grid.face_areas[face] == pytest.approx(12 * 5)
+
+    def test_cells_that_do_not_overlap_in_depth_are_reported(self, tmp_path: Path) -> None:
+        deck = (
+            "SPECGRID\n2 1 1 1 F /\nGRIDUNIT\nFEET /\n"
+            + keyword("DX", [10, 10])
+            + keyword("DY", [12, 12])
+            + keyword("DZ", [2, 2])
+            + keyword("TOPS", [1000, 1010])
+        )
+        with pytest.warns(UserWarning, match="do not overlap"):
+            load_grdecl(write_deck(tmp_path, deck), unit_system=UnitSystem.FIELD)
 
     def test_actnum_in_a_cartesian_deck_is_applied(self, tmp_path: Path) -> None:
         actnum = [1] * N

@@ -21,18 +21,31 @@ BORES is a Python framework for 2D/3D block grid black-oil reservoir simulation 
 
 ## Work in progress
 
-BORES is under active development and going through a fairly major migration right now, from a purely Cartesian grid model to a fully free-form one (corner-point, unstructured, NNCs, the whole deal), so a good chunk of the framework is being rebuilt as part of that. The API on `main` does not match the published docs or the latest PyPI release at the moment, and the quick example below is closer to what's actually usable today than the old high-level model-builder API used to be.
+BORES is going through a major migration, from a purely Cartesian grid model to a fully free-form one (corner-point, unstructured, NNCs). Much of the framework is being rebuilt as part of that. The API on `main` does not match the published docs or the latest PyPI release, so the quick example below is closer to what is usable today.
 
-Rough status, best of my knowledge as of right now:
+**Working**
 
-- **Working**: Eclipse/GRDECL-style deck parsing (grid, PVT, saturation functions, regions, boundary conditions, operators like `BOX`/`EQUALS`/`ADD`/`MULTIPLY`/`COPY`), grid construction and viewing (Cartesian, corner-point, and polyhedral), PVT (correlations and table-based), relative permeability and capillary pressure models, reservoir initialization/equilibration, boundary conditions (Carter-Tracy and Fetkovich analytic aquifers, flux aquifers, attached to the grid through `AQUANCON`), well models with BHP/rate control and a schedule/event API for time-varying well and group behavior, multiple linear solvers with preconditioner support, and storage backends with serialization.
-- **Working, one call from deck to a ready-to-run model**: `SimulationCase.from_deck` compiles the model, resolves the initial reservoir state, and reads the schedule, all from one deck. The run's workspace (reservoir, wells, boundary conditions) builds lazily off that on first access via `case.workspace`.
-- **Working, with limits**: per-cell end point scaling (`ENDSCALE` with `SWL`, `SWCR`, `SWU`, `SGL`, `SGCR`, `SGU`, `SOWCR`, `SOGCR`, `KR*`, `PC*`, `SCALECRS`) of tabulated curves, two-phase tables (gas-water included) and tabulated hysteresis curves (imbibition curves to `ISWL`...`IPCG`), and of parametric models (Brooks-Corey, LET, a blended Killough on them), the same way in the initial equilibrium and the simulator. `JFUNC` sets each cell's `PCW`/`PCG` from its porosity and permeability, a Leverett J-function capillary pressure model uses each cell's own, and `SWATINIT` is honoured by scaling each cell's oil-water capillary pressure curve (`PCW`, and `SWLPC` where it is below the connate water) when equilibrium uses a tabulated one. Not yet: plain Killough and Carlson hysteresis on parametric curves, `PPCWMAX`, `DIRECT` (refused with an error; `IRREVERS` alone is ignored with a warning).
-- **In progress**: wrapping up the well module, specifically wellbore hydraulics (five correlations now: homogeneous, Beggs and Brill, Hagedorn and Brown, Gray, and Woldesemayat and Ghajar) and VFP table support. This is the last piece of wells left, so it's close.
-- **Not started yet**: the main solver kernel(s).
-- **Planned order of work**: finish wells (hydraulics and VFP), consolidate everything onto a single units module and retire the overlapping bits still living in `constants`, then the main solver kernel(s), then testing and finalizing.
+- Deck parsing: grid, PVT, saturation functions, regions, equilibrium, wells, schedule, `SUMMARY`, `TUNING`, and the `BOX`/`EQUALS`/`ADD`/`MULTIPLY`/`COPY` operators.
+- Grids: Cartesian, corner-point and polyhedral construction, faults, NNCs, transmissibility multipliers, `MAPAXES` (mirrored axes included), GRDECL, VTU, meshio and Gmsh input and output.
+- PVT (correlations and tables), relative permeability and capillary pressure models, rock compressibility by region.
+- Initialization and equilibration, including `PBVD`/`PDVD`, `RSVD`/`RVVD` and wet gas.
+- Boundary conditions: Carter-Tracy and Fetkovich aquifers, flux aquifers, attached through `AQUANCON`.
+- Wells: BHP and rate control, multi-lateral wells (deck `WELSEGS`/`COMPSEGS`), well index conventions, and a schedule and event API for time-varying well and group behaviour.
+- Adaptive time stepping, summary vectors, linear solvers with preconditioners, and storage backends with serialization.
+- `SimulationCase.from_deck`: one call from a deck to a compiled model, initial state and schedule. The run workspace (reservoir, wells, boundary conditions) builds lazily on first access through `case.workspace`.
 
-On the solver side, the plan is to get a fully implicit kernel working first, and possibly circle back to add an IMPES scheme later once that's stable. Neither is wired up on `main` yet, so don't expect `bores.monitor(...)`-style simulation runs to work right now, everything up to and including building a compiled, ready-to-run case does though.
+**Working, with limits**
+
+- End point scaling (`ENDSCALE` with `SWL`, `SWCR`, `SWU`, `SGL`, `SGCR`, `SGU`, `SOWCR`, `SOGCR`, `KR*`, `PC*`, `SCALECRS`) applies to tabulated curves, two-phase tables (gas-water included), tabulated hysteresis curves, and parametric models (Brooks-Corey, LET, a blended Killough), the same way in the initial equilibrium and the simulator.
+- `JFUNC` sets each cell's `PCW`/`PCG` from its porosity and permeability, and `SWATINIT` scales each cell's oil-water capillary pressure curve when equilibrium uses a tabulated one.
+- Not yet: plain Killough and Carlson hysteresis on parametric curves, `PPCWMAX`, and `DIRECT` (refused with an error; `IRREVERS` alone is ignored with a warning).
+
+**Not started**
+
+- The main solver kernel(s): a fully implicit kernel first, with IMPES possibly later. Neither is wired up on `main`, so `bores.monitor(...)`-style runs do not work yet. Everything up to a compiled, ready-to-run case does.
+- Coupling the well module (done) to the solver kernel, once it exists.
+
+**Planned order of work**: the solver kernel(s) and the well coupling, then testing and finalizing.
 
 ## Installation
 
@@ -80,33 +93,49 @@ See `examples/` for a fuller version of this, including grid visualization with 
 
 ## Features
 
-What's sort of working right now (not fully tested yet):
+Not all of this is fully tested yet.
 
-- Eclipse/GRDECL-style deck parsing, including grid, PVT, saturation function, region, well, `SUMMARY` and `TUNING` keywords, plus `BOX`/`EQUALS`/`ADD`/`MULTIPLY`/`COPY`/`MAXVALUE`/`MINVALUE` operators
-- Cartesian and corner-point (free-form) grid construction, with faults, NNCs, and transmissibility multipliers
-- Three-phase (oil, water, gas) black-oil PVT, both correlation-based (Standing, Vazquez-Beggs, Hall-Yarborough, and more) and table-based
-- Relative permeability models (Brooks-Corey, LET, tabular) with three-phase mixing rules
-- Capillary pressure models (Brooks-Corey, Leverett J-function, Van Genuchten, tabular)
-- Reservoir initialization and equilibration (including capillary transition zones, wet-gas EQUIL support)
-- Boundary conditions, including Carter-Tracy and Fetkovich analytic aquifers and flux-specified aquifers, attached to grid faces through `AQUANCON`, fully compiled into the solver's data structures
-- Well models with BHP/rate control, and a schedule/event API for time-varying well and group behavior
-- Adaptive time stepping (`Timer`): step sizes follow CFL, saturation, pressure, material-balance and Newton signals, land exactly on report and event times, recover from rejected steps, and can be built from a deck's `TSTEP`/`DATES` and `TUNING` (including later `TUNING` changes as scheduled actions)
-- Summary vectors (`FOPR`, `WBHP`, `FOIP`, `RPR`, `BPR`, ...) recorded to a `SummaryReport` on the schedule, requested straight from the deck's `SUMMARY` section and exportable to pandas or polars data frames
-- `SimulationCase`, loading a full compiled model, initial state, and schedule from a deck in one call, with a run workspace (reservoir, wells, boundary conditions) built lazily off that
-- Multiple linear solvers (BiCGSTAB, GMRES, CG, direct, etc.) with preconditioner support (from SciPy) (ILU, AMG, CPR)
-- HDF5, Zarr, JSON, and YAML storage backends with serialization
+**Model input**
 
-In progress:
+- Eclipse/GRDECL-style deck parsing, with `SimulationCase.from_deck` to load a compiled model, initial state and schedule in one call.
 
-- Wellbore hydraulics (homogeneous, Beggs and Brill, Hagedorn and Brown, Gray, and Woldesemayat and Ghajar correlations) and VFP table support, the last piece of the well module being wrapped up
+**Grids**
 
-Planned, not started yet:
+- Cartesian, corner-point (free-form) and polyhedral grids, with faults, NNCs and transmissibility multipliers.
+- Import and export for GRDECL, VTU, meshio formats and Gmsh.
 
-- Consolidating unit handling onto the `units` module and retiring the overlapping bits currently in `constants`
-- A fully implicit solver kernel, with an IMPES scheme possibly following once that's stable
-- Todd-Longstaff miscible flooding with pressure-dependent miscibility (Solvent support)
-- Custom visualization API for model state, simulation or analyses results (1D time series, 2D maps, 3D volume/section rendering)
-- Post-simulation analysis (recovery factors, sweep efficiency, front tracking)
+**Fluids and rock**
+
+- Three-phase black-oil PVT, correlation-based (Standing, Vazquez-Beggs, Hall-Yarborough, and more) or table-based.
+- Relative permeability (Brooks-Corey, LET, tabular) with three-phase mixing rules, including hysteresis.
+- Capillary pressure (Brooks-Corey, Leverett J-function, Van Genuchten, tabular), end point scaling, `JFUNC` and `SWATINIT`.
+- Rock compressibility by region (`ROCK`, `ROCKOPTS`, `ROCKTAB`).
+
+**Initial state and boundaries**
+
+- Initialization and equilibration, including capillary transition zones, wet gas, and dissolved-gas and vaporized-oil depth tables.
+- Carter-Tracy and Fetkovich analytic aquifers and flux-specified aquifers, attached to grid faces through `AQUANCON`.
+
+**Wells and schedule**
+
+- Wells with BHP and rate control, multi-lateral wells, wellbore hydraulics (homogeneous, Beggs and Brill, Hagedorn and Brown, Gray, Woldesemayat and Ghajar) and VFP tables.
+- A schedule and event API (time, time step, date, interval and threshold events, with `AllOf`/`AnyOf`) for time-varying well and group behaviour.
+- Adaptive time stepping (`Timer`): step sizes follow CFL, saturation, pressure, material-balance and Newton signals, land exactly on report and event times, recover from rejected steps, and can be built from `TSTEP`/`DATES` and `TUNING`.
+- Summary vectors (`FOPR`, `WBHP`, `FOIP`, `RPR`, ...) recorded to a `SummaryReport` from the deck's `SUMMARY` section, exportable to pandas or polars.
+
+**Solvers and storage**
+
+- A `units` module for unit systems and conversions, with unit-system contexts.
+- Linear solvers (BiCGSTAB, GMRES, CG, direct, and more) with ILU, AMG and CPR preconditioners.
+- HDF5, Zarr, JSON and YAML storage backends with serialization.
+
+**Planned**
+
+- Coupling the well module to the solver kernel.
+- A fully implicit solver kernel, with IMPES possibly following.
+- Todd-Longstaff miscible flooding (solvent support). The correlations and model option exist; the solver side does not.
+- A visualization API for model state and results (1D time series, 2D maps, 3D rendering).
+- Post-simulation analysis (recovery factors, sweep efficiency, front tracking).
 
 ## Development
 

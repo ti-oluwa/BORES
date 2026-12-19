@@ -31,6 +31,7 @@ from bores.grids.factories.corner_point import (
 from bores.grids.factories.polyhedral import make_polyhedral_grid
 from bores.grids.factories.voronoi import make_voronoi_grid
 from bores.grids.io.grdecl import load_grdecl
+from bores.grids.utils import classify_boundary_faces
 from bores.types import (
     FloatArray,
     IntArray,
@@ -491,6 +492,49 @@ class TestThicknessNextToInactiveCells:
             present = cells >= 0
             projected += np.bincount(cells[present], weights=weights[present], minlength=12)
         np.testing.assert_allclose(grid.cell_thickness, grid.cell_volumes / (0.5 * projected))
+
+
+class TestFacesNextToInactiveCells:
+    """A face between an active and an inactive cell is a boundary face of the active cell."""
+
+    @staticmethod
+    def with_inactive(*, nx: int, ny: int, nz: int, inactive: list[int]) -> Grid:
+        full = make_cartesian_grid(nx=nx, ny=ny, nz=nz, dx=10.0, dy=10.0, dz=5.0)
+        statuses = np.ones(full.n_cells, dtype=np.int8)
+        statuses[inactive] = 0
+        return attrs.evolve(full, cell_statuses=statuses)
+
+    @pytest.mark.parametrize("inactive", [0, 1], ids=["inactive-owner", "inactive-neighbour"])
+    def test_the_shared_face_survives_as_a_boundary_face_of_the_active_cell(
+        self, inactive: int
+    ) -> None:
+        grid = self.with_inactive(nx=1, ny=1, nz=2, inactive=[inactive])
+        active = 1 - inactive
+        shared = [
+            face
+            for face in grid.boundary_face_indices
+            if grid.face_centroids[face, 2] == pytest.approx(5.0)
+        ]
+        assert len(shared) == 1
+        face = shared[0]
+        assert grid.face_cell_indices[face].tolist() == [active, -1]
+        outward = grid.face_centroids[face] - grid.cell_centroids[active]
+        assert grid.face_unit_normals[face] @ outward > 0.0
+
+    def test_every_active_cell_stays_closed(self) -> None:
+        grid = self.with_inactive(nx=3, ny=3, nz=3, inactive=[13])
+        closure = np.zeros((grid.n_cells, 3))
+        weighted = grid.face_areas[:, None] * grid.face_unit_normals
+        for column, sign in ((0, 1.0), (1, -1.0)):
+            cells = grid.face_cell_indices[:, column]
+            present = cells >= 0
+            np.add.at(closure, cells[present], sign * weighted[present])
+        assert np.abs(closure[grid.cell_statuses == 1]).max() < 1e-9
+
+    def test_the_faces_around_a_hole_are_classified_by_their_direction(self) -> None:
+        grid = self.with_inactive(nx=3, ny=3, nz=3, inactive=[13])
+        sides = classify_boundary_faces(grid)
+        assert {side: len(faces) for side, faces in sides.items()} == dict.fromkeys(sides, 10)
 
 
 class TestFaultFaces:

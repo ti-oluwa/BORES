@@ -275,6 +275,7 @@ def make_corner_point_grid(
         cell_centroids,
         cell_min_xyz,
         cell_max_xyz,
+        mirrored,
     ) = compute_corner_point_geometry(
         coord=coord_array,  # type: ignore[arg-type]
         zcorn=zcorn_array,  # type: ignore[arg-type]
@@ -353,7 +354,7 @@ def make_corner_point_grid(
         cell_max_xyz=cell_max_xyz,
         unit_system=unit_system,
         dimensions=GridDimensions(nx, ny, nz),
-        metadata=metadata,
+        metadata={**(metadata or {}), "mirrored_frame": mirrored},
         cell_statuses=cell_statuses,  # type: ignore[arg-type]
         face_connection_types=face_connection_types,  # type: ignore[arg-type]
         nnc_cell_indices=nnc_pairs,  # type: ignore[arg-type]
@@ -2122,6 +2123,7 @@ def compute_corner_point_geometry(
     NumberArray[TwoDimensions],
     NumberArray[TwoDimensions],
     NumberArray[TwoDimensions],
+    bool,
 ]:
     """
     Computes 3-D corner coordinates and builds face arrays for a corner-point grid.
@@ -2134,13 +2136,16 @@ def compute_corner_point_geometry(
     :param pinch_tolerance: Average thickness threshold for pinch detection.
     :param mirrored: Whether `coord` is a mirror image of a right-handed `(x, y, depth)`
         frame, as when a `MAPAXES` with a south-pointing Y axis has been applied. Cell
-        volumes and face winding are reported as they would be for the unmirrored grid.
+        volumes and face winding are reported as they would be for the unmirrored grid. It is
+        flipped when most active cells come out inverted, which is what a reflected index frame
+        (`j` running towards -y, or `k` running upwards) looks like.
     :param on_inverted_cells: Whether inverted active cells raise, are deactivated, or are
         kept with the magnitude of their volume.
     :returns: 10-tuple `(vertex_coordinates, face_vertex_indices,
         face_vertex_offsets, face_cell_indices, face_connection_types, cell_statuses,
-        cell_volumes, cell_centroids, cell_min_xyz, cell_max_xyz)`. The last two are the
-        bounding box of each cell's own corners. Cells are
+        cell_volumes, cell_centroids, cell_min_xyz, cell_max_xyz, mirrored)`. The last two
+        arrays are the bounding box of each cell's own corners, and `mirrored` is the frame
+        the volumes and winding were computed for. Cells are
         numbered by their full-grid flat index `i + j * nx + k * nx * ny`. Inactive cells
         keep their index, have status `INACTIVE`, zero volume and no faces.
     :raises InvalidGridError: If no active cells are found, or if active cells are inverted
@@ -2172,14 +2177,23 @@ def compute_corner_point_geometry(
 
     vtk_to_corner = [0, 1, 3, 2, 4, 5, 7, 6]
 
+    trial_volumes = compute_oriented_cell_volumes(
+        corner_global=corner_global,
+        vtk_to_corner=vtk_to_corner,
+        vertex_coordinates=vertex_coordinates,
+        corner_coordinates=corner_coordinates,
+        mirrored=mirrored,
+    )[0]
+    counted = active_mask & (trial_volumes != 0.0)
+    n_negative = np.count_nonzero(counted & (trial_volumes < 0.0))
+    # One cell cannot tell a reflected frame from an inverted cell, so it is left to the policy
+    if n_negative > np.count_nonzero(counted & (trial_volumes > 0.0)) and counted.sum() > 1:
+        # The index frame is reflected (for example `j` towards -y, or `k` upward), and a
+        # reflection reverses winding, so the cells that look inverted are the right way up.
+        mirrored = not mirrored
+        trial_volumes = -trial_volumes
+
     if on_inverted_cells is InvertedCellPolicy.DEACTIVATE:
-        trial_volumes = compute_oriented_cell_volumes(
-            corner_global=corner_global,
-            vtk_to_corner=vtk_to_corner,
-            vertex_coordinates=vertex_coordinates,
-            corner_coordinates=corner_coordinates,
-            mirrored=mirrored,
-        )[0]
         trial_inverted = active_mask & (trial_volumes < 0.0)
         if trial_inverted.any():
             warnings.warn(
@@ -2297,6 +2311,7 @@ def compute_corner_point_geometry(
         cell_volumes,
         cell_centroids,
         *compute_corner_bounds(corner_coordinates=corner_coordinates),
+        mirrored,
     )
 
 

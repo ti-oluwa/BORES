@@ -1,7 +1,7 @@
 # Saturation-function endpoint scaling (ENDSCALE)
 
 ## Status
-Done: phases 1–7, and the follow-up in `endpoint-scaling-remaining.md` A1–A6 (per-cell KRW/KRO/KRG on parametric models, blended Killough on parametric curves, two-phase and gas-water tables, `SWATINIT`, `JFUNC` and per-cell Leverett-J). Still open: plain Killough and Carlson on parametric curves (warned), parametric hysteresis capillary pressure, `PPCWMAX`, `DIRECT` (refused). The "Today" notes below describe the code before phase 1.
+Done: phases 1–7, and the follow-up (per-cell KRW/KRO/KRG on parametric models, blended Killough on parametric curves, two-phase and gas-water tables, `SWATINIT`, `JFUNC` and per-cell Leverett-J). Still open: plain Killough and Carlson on parametric curves (warned), parametric hysteresis capillary pressure, `PPCWMAX`, `DIRECT` (refused). The "Today" notes below describe the code before phase 1.
 
 - Today: `Rock.from_deck` reads `SWL/SWCR/SWU/SGL/SGCR/SGU/SOWCR/SOGCR/SWLPC/SGLPC` when `ENDSCALE`
   is on. `workspace.py` passes four of them (`irreducible_water_saturation` = SWCR, sorw, sorg,
