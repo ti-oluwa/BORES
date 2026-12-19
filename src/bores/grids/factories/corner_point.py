@@ -1253,6 +1253,80 @@ def polygon_to_pillar_points(
 
 
 @numba.njit(cache=True)
+def append_distinct_ring_point(
+    points: NumberArray[TwoDimensions],
+    n_points: Integer,
+    x: Number,
+    y: Number,
+    z: Number,
+) -> Integer:
+    """
+    Appends a point to a ring of face points unless it coincides with the ring's last point.
+
+    :param points: Shape `(>= n_points + 1, 3)` ring buffer.
+    :param n_points: Points in the ring so far.
+    :param x: X coordinate of the candidate point.
+    :param y: Y coordinate of the candidate point.
+    :param z: Depth of the candidate point.
+    :returns: Number of points in the ring after the call.
+    """
+    if n_points > 0:
+        dx = x - points[n_points - 1, 0]
+        dy = y - points[n_points - 1, 1]
+        dz = z - points[n_points - 1, 2]
+        if np.sqrt(dx * dx + dy * dy + dz * dz) <= 1e-9:
+            return n_points
+    points[n_points, 0] = x
+    points[n_points, 1] = y
+    points[n_points, 2] = z
+    return n_points + 1
+
+
+@numba.njit(cache=True)
+def close_distinct_ring(points: NumberArray[TwoDimensions], n_points: Integer) -> Integer:
+    """
+    Drops the last point of a ring of face points when it coincides with the first.
+
+    :param points: Shape `(>= n_points, 3)` ring buffer.
+    :param n_points: Points in the ring.
+    :returns: Number of points in the ring after the call.
+    """
+    if n_points > 1:
+        dx = points[0, 0] - points[n_points - 1, 0]
+        dy = points[0, 1] - points[n_points - 1, 1]
+        dz = points[0, 2] - points[n_points - 1, 2]
+        if np.sqrt(dx * dx + dy * dy + dz * dz) <= 1e-9:
+            return n_points - 1
+    return n_points
+
+
+@numba.njit(cache=True)
+def compute_ring_normal_length(points: NumberArray[TwoDimensions], n_points: Integer) -> Number:
+    """
+    Returns the length of the Newell normal of a ring of face points, zero for a flat-line ring.
+
+    :param points: Shape `(>= n_points, 3)` ring buffer.
+    :param n_points: Points in the ring.
+    :returns: Length of the (twice-area) normal vector.
+    """
+    normal_x = 0.0
+    normal_y = 0.0
+    normal_z = 0.0
+    for index in range(n_points):
+        following = (index + 1) % n_points
+        ax = points[index, 0]
+        ay = points[index, 1]
+        az = points[index, 2]
+        bx = points[following, 0]
+        by = points[following, 1]
+        bz = points[following, 2]
+        normal_x += ay * bz - az * by
+        normal_y += az * bx - ax * bz
+        normal_z += ax * by - ay * bx
+    return np.sqrt(normal_x * normal_x + normal_y * normal_y + normal_z * normal_z)
+
+
+@numba.njit(cache=True)
 def append_face(
     points: NumberArray[TwoDimensions],
     n_points: Integer,
@@ -1712,6 +1786,52 @@ def connect_unmatched_faces_kernel(
 
     used_tops = np.zeros(n_cells, dtype=np.bool_)
     footprint = np.empty((4, 3), dtype=np.float64)
+    # A collapsed lateral face that no neighbour overlaps (on the grid's edge, say, where a layer
+    # pinches out) is still a side of its cell, so it becomes a boundary face.
+    for entry in range(n_unmatched):
+        local = unmatched_locals[entry]
+        if unmatched_faces[entry] != -2 or local < 2 or local > 5:
+            continue
+        cell = unmatched_cells[entry]
+        if cover_of_slot[cell * 6 + local] >= 0:
+            continue
+        n_points = 0
+        for ring_position in (0, 1, 3, 2):
+            corner = lateral_face_corners[local, ring_position]
+            n_points = append_distinct_ring_point(
+                points=footprint,
+                n_points=n_points,
+                x=corner_coordinates[cell, corner, 0],
+                y=corner_coordinates[cell, corner, 1],
+                z=corner_coordinates[cell, corner, 2],
+            )
+        n_points = close_distinct_ring(points=footprint, n_points=n_points)
+        if n_points < 3:
+            continue
+        if compute_ring_normal_length(points=footprint, n_points=n_points) <= 0.0:
+            continue
+        n_new_faces, n_new_points = append_face(  # type: ignore
+            points=footprint,
+            n_points=n_points,
+            owner=cell,
+            neighbour=-1,
+            cell_centers=cell_centers,
+            new_points=new_points,  # type: ignore[arg-type]
+            new_point_offsets=new_point_offsets,
+            new_owners=new_owners,
+            new_neighbours=new_neighbours,
+            n_faces=n_new_faces,
+            n_stored_points=n_new_points,
+        )
+        if n_new_faces < 0:
+            return _kernel_failure(
+                1,
+                new_points,  # type: ignore[arg-type]
+                new_point_offsets,
+                new_owners,
+                new_neighbours,
+                replaced,
+            )
     for entry in range(n_unmatched):
         if unmatched_locals[entry] != BOTTOM_FACE_LOCAL:
             continue
@@ -1730,51 +1850,29 @@ def connect_unmatched_faces_kernel(
 
         n_points = 0
         for corner in (0, 1, 3, 2):
-            mx = 0.5 * (
-                corner_coordinates[cell_a, 4 + corner, 0] + corner_coordinates[cell_b, corner, 0]
+            n_points = append_distinct_ring_point(
+                points=footprint,
+                n_points=n_points,
+                x=0.5
+                * (
+                    corner_coordinates[cell_a, 4 + corner, 0]
+                    + corner_coordinates[cell_b, corner, 0]
+                ),
+                y=0.5
+                * (
+                    corner_coordinates[cell_a, 4 + corner, 1]
+                    + corner_coordinates[cell_b, corner, 1]
+                ),
+                z=0.5
+                * (
+                    corner_coordinates[cell_a, 4 + corner, 2]
+                    + corner_coordinates[cell_b, corner, 2]
+                ),
             )
-            my = 0.5 * (
-                corner_coordinates[cell_a, 4 + corner, 1] + corner_coordinates[cell_b, corner, 1]
-            )
-            mz = 0.5 * (
-                corner_coordinates[cell_a, 4 + corner, 2] + corner_coordinates[cell_b, corner, 2]
-            )
-            keep = n_points == 0
-            if not keep:
-                dx = mx - footprint[n_points - 1, 0]
-                dy = my - footprint[n_points - 1, 1]
-                dz = mz - footprint[n_points - 1, 2]
-                keep = np.sqrt(dx * dx + dy * dy + dz * dz) > 1e-9
-            if keep:
-                footprint[n_points, 0] = mx
-                footprint[n_points, 1] = my
-                footprint[n_points, 2] = mz
-                n_points += 1
-
-        if n_points > 1:
-            dx = footprint[0, 0] - footprint[n_points - 1, 0]
-            dy = footprint[0, 1] - footprint[n_points - 1, 1]
-            dz = footprint[0, 2] - footprint[n_points - 1, 2]
-            if np.sqrt(dx * dx + dy * dy + dz * dz) <= 1e-9:
-                n_points -= 1
+        n_points = close_distinct_ring(points=footprint, n_points=n_points)
         if n_points < 3:
             continue
-
-        normal_x = 0.0
-        normal_y = 0.0
-        normal_z = 0.0
-        for index in range(n_points):
-            following = (index + 1) % n_points
-            ax = footprint[index, 0]
-            ay = footprint[index, 1]
-            az = footprint[index, 2]
-            bx = footprint[following, 0]
-            by = footprint[following, 1]
-            bz = footprint[following, 2]
-            normal_x += ay * bz - az * by
-            normal_y += az * bx - ax * bz
-            normal_z += ax * by - ay * bx
-        if np.sqrt(normal_x * normal_x + normal_y * normal_y + normal_z * normal_z) <= 0.0:
+        if compute_ring_normal_length(points=footprint, n_points=n_points) <= 0.0:
             continue
 
         n_new_faces, n_new_points = append_face(  # type: ignore
@@ -1854,7 +1952,7 @@ def connect_unmatched_faces(
     n_unmatched_estimate = int(np.count_nonzero(registry.neighbour_cells == -1)) + len(
         registry.degenerate_cells
     )
-    cell_centers = corner_coordinates.mean(axis=1)
+    cell_centers = compute_corner_centers(corner_coordinates=corner_coordinates)
     max_new_faces = 2 * n_unmatched_estimate + 64
     max_new_points = 6 * max_new_faces
     polygon_capacity = INITIAL_POLYGON_CAPACITY
@@ -2066,7 +2164,7 @@ def compute_corner_point_geometry(
     flat_corners = corner_coordinates.reshape(-1, 3)
     unique_indices, inverse = merge_coincident_points(
         points=flat_corners,
-        tolerance=vertex_tolerance,
+        tolerance=vertex_tolerance,  # type: ignore[arg-type]
     )
     vertex_coordinates = typing.cast(VertexCoordinates, flat_corners[unique_indices])
     n_cells = len(all_cells)
@@ -2198,8 +2296,7 @@ def compute_corner_point_geometry(
         cell_statuses,
         cell_volumes,
         cell_centroids,
-        corner_coordinates.min(axis=1),
-        corner_coordinates.max(axis=1),
+        *compute_corner_bounds(corner_coordinates=corner_coordinates),
     )
 
 
@@ -2464,10 +2561,63 @@ def compute_oriented_cell_volumes(
     )
     if mirrored:
         cell_volumes = -cell_volumes
-    box_volume = np.prod(corner_coordinates.max(axis=1) - corner_coordinates.min(axis=1), axis=1)
+    lowest, highest = compute_corner_bounds(corner_coordinates=corner_coordinates)
+    box_volume = np.prod(highest - lowest, axis=1)
     round_off = (cell_volumes < 0.0) & (cell_volumes >= -1e-9 * box_volume)
     cell_volumes = typing.cast("NumberArray[OneDimension]", np.where(round_off, 0.0, cell_volumes))
     return cell_volumes, cell_centroids
+
+
+@numba.njit(parallel=True, cache=True)
+def compute_corner_bounds(
+    corner_coordinates: NumberArray[ThreeDimensions],
+) -> tuple[NumberArray[TwoDimensions], NumberArray[TwoDimensions]]:
+    """
+    Returns the lowest and highest coordinate of every cell's corners along each axis.
+
+    One pass over the corners, where `min` and `max` over the middle axis in numpy each take
+    a pass of their own and are far slower on a `(n_cells, 8, 3)` array.
+
+    :param corner_coordinates: Shape `(n_cells, 8, 3)` corner coordinates of every cell.
+    :returns: `(lowest, highest)`, each of shape `(n_cells, 3)`.
+    """
+    n_cells = corner_coordinates.shape[0]
+    lowest = np.empty((n_cells, 3), dtype=corner_coordinates.dtype)
+    highest = np.empty((n_cells, 3), dtype=corner_coordinates.dtype)
+    for cell in numba.prange(n_cells):  # type: ignore[attr-defined]
+        for axis in range(3):
+            low = corner_coordinates[cell, 0, axis]
+            high = low
+            for corner in range(1, 8):
+                value = corner_coordinates[cell, corner, axis]
+                if value < low:
+                    low = value
+                if value > high:
+                    high = value
+            lowest[cell, axis] = low
+            highest[cell, axis] = high
+    return lowest, highest  # type: ignore[return-value]
+
+
+@numba.njit(parallel=True, cache=True)
+def compute_corner_centers(
+    corner_coordinates: NumberArray[ThreeDimensions],
+) -> NumberArray[TwoDimensions]:
+    """
+    Returns the mean of each cell's eight corners.
+
+    :param corner_coordinates: Shape `(n_cells, 8, 3)` corner coordinates of every cell.
+    :returns: Shape `(n_cells, 3)` mean corner of every cell.
+    """
+    n_cells = corner_coordinates.shape[0]
+    centers = np.empty((n_cells, 3), dtype=corner_coordinates.dtype)
+    for cell in numba.prange(n_cells):  # type: ignore[attr-defined]
+        for axis in range(3):
+            total = 0.0
+            for corner in range(8):
+                total += corner_coordinates[cell, corner, axis]
+            centers[cell, axis] = total / 8.0
+    return centers  # type: ignore[return-value]
 
 
 @numba.njit(parallel=True, cache=True)

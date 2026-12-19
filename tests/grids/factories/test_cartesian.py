@@ -1,5 +1,10 @@
 """Tests for `bores.grids.factories.cartesian`."""
 
+import numpy as np
+import pytest
+
+from bores.datastructures import MapAxes
+from bores.errors import ValidationError
 from bores.grids.factories.base import FaultRecord
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.grids.utils import classify_boundary_cells
@@ -42,3 +47,55 @@ class TestMakeCartesianGrid:
         assert _fault_cells("X-", 3) == [(1, 2)]
         assert _fault_cells("X-", 1) == []
         assert _fault_cells("X", 5) == []
+
+
+def make_axes(*, y_axis_point: tuple[float, float]) -> MapAxes:
+    return MapAxes(
+        origin=np.array([1000.0, 5000.0]),
+        map_x_axis_point=np.array([1100.0, 5000.0]),
+        map_y_axis_point=np.array(y_axis_point),
+    )
+
+
+class TestMapAxes:
+    """A `MAPAXES` places the grid in map space, mirrored or not."""
+
+    @pytest.mark.parametrize(
+        "y_axis_point", [(1000.0, 4900.0), (1000.0, 5100.0)], ids=["mirrored", "right-handed"]
+    )
+    def test_the_cells_keep_their_volume(self, y_axis_point: tuple[float, float]) -> None:
+        grid = make_cartesian_grid(
+            nx=2,
+            ny=2,
+            nz=1,
+            dx=10.0,
+            dy=10.0,
+            dz=5.0,
+            map_axes=make_axes(y_axis_point=y_axis_point),
+        )
+        np.testing.assert_allclose(grid.cell_volumes, 10.0 * 10.0 * 5.0)
+
+    @pytest.mark.parametrize(
+        "y_axis_point", [(1000.0, 4900.0), (1000.0, 5100.0)], ids=["mirrored", "right-handed"]
+    )
+    def test_every_boundary_face_points_out_of_its_cell(
+        self, y_axis_point: tuple[float, float]
+    ) -> None:
+        grid = make_cartesian_grid(
+            nx=2,
+            ny=2,
+            nz=2,
+            dx=10.0,
+            dy=10.0,
+            dz=5.0,
+            map_axes=make_axes(y_axis_point=y_axis_point),
+        )
+        owner = grid.face_cell_indices[:, 0]
+        boundary = grid.face_cell_indices[:, 1] < 0
+        outward = grid.face_centroids[boundary] - grid.cell_centroids[owner[boundary]]
+        assert np.all(np.einsum("ij,ij->i", grid.face_unit_normals[boundary], outward) > 0.0)
+
+    def test_axes_that_are_not_perpendicular_are_rejected(self) -> None:
+        slanted = make_axes(y_axis_point=(1050.0, 5087.0))
+        with pytest.raises(ValidationError, match="perpendicular"):
+            make_cartesian_grid(nx=2, ny=2, nz=1, dx=10.0, dy=10.0, dz=5.0, map_axes=slanted)

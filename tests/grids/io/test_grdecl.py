@@ -224,6 +224,12 @@ class TestAssembleGrid:
         assert grid.metadata["source_format"] == "grdecl_cartesian"
         assert grid.cell_volumes.sum() == pytest.approx(NX * 10 * NY * 12 * NZ * 2)
 
+    def test_uniform_deck_with_south_pointing_map_axes_loads(self, tmp_path: Path) -> None:
+        deck = cartesian_deck(extra="MAPAXES\n0 -100 0 0 100 0 /\n")
+        grid = load_grdecl(write_deck(tmp_path, deck), unit_system=UnitSystem.FIELD)
+        assert grid.metadata["source_format"] == "grdecl_cartesian"
+        np.testing.assert_allclose(grid.cell_volumes, 10 * 12 * 2)
+
     def test_dipping_tops_and_varying_dz_are_kept_and_connected(self, tmp_path: Path) -> None:
         tops = [2000 + 5 * i + 3 * j for j in range(NY) for i in range(NX)]
         dz = [1 + 0.2 * i + 0.1 * k for k in range(NZ) for j in range(NY) for i in range(NX)]

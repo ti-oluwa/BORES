@@ -1405,19 +1405,28 @@ class Grid:
         Returns mean vertical thickness of each cell: volume divided by horizontally projected area.
 
         For a cell with sloping or dipping top and bottom surfaces this is the true vertical
-        thickness, unlike the bounding-box height, which also includes the dip.
+        thickness, unlike the bounding-box height, which also includes the dip. A closed cell
+        projects the same area onto the horizontal from its upper faces as from its lower ones.
+        The larger of the two is used, so a cell whose face on one side was removed, such as one
+        next to an inactive cell, keeps the thickness it has with that face present.
         """
         assert self.cell_volumes is not None
         n_cells = self.cell_volumes.shape[0]
-        vertical_projection = self.face_areas * np.abs(self.face_unit_normals[:, 2])
-        projected_area = np.zeros(n_cells, dtype=np.float64)
-        for column in (0, 1):
+        vertical_component = self.face_areas * self.face_unit_normals[:, 2]
+        upward_area = np.zeros(n_cells, dtype=np.float64)
+        downward_area = np.zeros(n_cells, dtype=np.float64)
+        # A face points out of its first cell along its normal, and out of its second against it
+        for column, direction in ((0, 1.0), (1, -1.0)):
             cells = self.face_cell_indices[:, column]
             present = cells >= 0
-            projected_area += np.bincount(
-                cells[present], weights=vertical_projection[present], minlength=n_cells
+            outward = direction * vertical_component[present]
+            upward_area += np.bincount(
+                cells[present], weights=np.maximum(-outward, 0.0), minlength=n_cells
             )
-        projected_area *= 0.5
+            downward_area += np.bincount(
+                cells[present], weights=np.maximum(outward, 0.0), minlength=n_cells
+            )
+        projected_area = np.maximum(upward_area, downward_area)
         thickness = np.zeros(n_cells, dtype=np.float64)
         np.divide(self.cell_volumes, projected_area, out=thickness, where=projected_area > 0.0)
         return thickness

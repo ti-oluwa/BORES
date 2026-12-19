@@ -474,7 +474,8 @@ def resolve_connection_terms(
         elif direction is Orientation.Y:
             length_along_well = length_y
         else:
-            length_along_well = length_z
+            # The bounding-box height of a dipping cell includes the dip across it
+            length_along_well = grid.cell_thickness[cell_index]
         completion_length = partial_penetration_fraction * length_along_well
         effective_permeability = compute_effective_permeability_for_well(
             permeability=(kx, ky, kz), orientation=direction

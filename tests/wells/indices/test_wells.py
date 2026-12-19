@@ -10,6 +10,7 @@ from bores.constants import Constants, ConstantsContext, c
 from bores.deck import DeckFile
 from bores.grids.base import Grid
 from bores.grids.factories.cartesian import make_cartesian_grid
+from bores.grids.factories.corner_point import make_corner_point_grid
 from bores.grids.io.grdecl import load_grdecl
 from bores.simulation.deck import load_run_spec
 from bores.simulation.options import PhysicsOptions
@@ -132,6 +133,50 @@ def terms(**kwargs: Number) -> tuple[Number, Number]:
         kz=10.0,
         **kwargs,
     )
+
+
+def make_dipping_cell(*, dip: Number) -> Grid:
+    """One 100 x 100 x 5 cell whose top and bottom fall by `dip` from its west side to its east."""
+    coord = np.zeros((2, 2, 6))
+    for j in range(2):
+        for i in range(2):
+            coord[j, i] = [100.0 * i, 100.0 * j, 0.0, 100.0 * i, 100.0 * j, 2000.0]
+    zcorn = np.zeros((2, 2, 2))
+    zcorn[0, :, 0] = 1000.0
+    zcorn[0, :, 1] = 1000.0 + dip
+    zcorn[1] = zcorn[0] + 5.0
+    return make_corner_point_grid(
+        coord=coord, zcorn=zcorn, metadata={"dimensions": (1, 1, 1)}, unit_system=UnitSystem.FIELD
+    )
+
+
+class TestVerticalCompletionLength:
+    """A vertical perforation is as long as the cell is thick, however the cell dips."""
+
+    @pytest.mark.parametrize("dip", [3.5, 10.0])
+    def test_a_dipping_cell_gives_the_connection_factor_of_a_flat_cell_of_the_same_thickness(
+        self, dip: Number
+    ) -> None:
+        def connection_factor(grid: Grid) -> Number:
+            perforation = Perforation(
+                top_depth=1000.0,
+                bottom_depth=1010.0,
+                wellbore_radius=RADIUS,
+                direction=Orientation.Z,
+            )
+            return resolve_connection_terms(
+                perforation=perforation,
+                grid=grid,
+                cell_index=0,
+                partial_penetration_fraction=1.0,
+                wellbore_radius=RADIUS,
+                kx=PERMEABILITY,
+                ky=PERMEABILITY,
+                kz=10.0,
+            )[0]
+
+        flat = connection_factor(make_dipping_cell(dip=0.0))
+        assert connection_factor(make_dipping_cell(dip=dip)) == pytest.approx(flat, rel=1e-6)
 
 
 class TestCellsWithoutFaces:

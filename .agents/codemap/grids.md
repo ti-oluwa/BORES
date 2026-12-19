@@ -10,7 +10,7 @@ Cells are defined by faces; faces by vertex loops. TPFA works on `face_cell_indi
 - **Non-neighbour connections / faults**: `nnc_cell_indices`, `nnc_transmissibilities`, `fault_face_indices{name: faces}`, `fault_transmissibility_multipliers{name: m}`,
   and six directional MULT arrays `positive/negative_{x,y,z}_transmissibility_multipliers` (per cell; from MULTX/MULTX-… keywords).
 - **Derived (computed in init, numba)**: `cell_face_indices/offsets`, `cell_neighbor_indices/offsets` (CSR), `boundary_face_indices`, `interior_face_indices`,
-  `face_centroids/areas/unit_normals`, `cell_min_xyz/max_xyz`, `bounding_box`, `cell_length_x/y/z`, `cell_thickness`, `cell_center_depths`, `cell_center_elevations`.
+  `face_centroids/areas/unit_normals`, `cell_min_xyz/max_xyz`, `bounding_box`, `cell_length_x/y/z`, `cell_thickness` (volume over the larger of the upward and downward projected areas, so a removed face on one side does not halve the divisor), `cell_center_depths`, `cell_center_elevations`.
 - Query API: `n_cells/n_faces/n_vertices/n_boundary_faces/n_interior_faces/n_nnc/n_connections/n_faults`, `flat_index(i,j,k)/ijk_index`, vectorised `*_indices` versions,
   `get_cell_face_indices`, `get_cells_face_indices -> RaggedRows`, `find_nearest_cell(s)`, `find_cell_at_position`, `find_cells_in_radius`, `get_cell_top_bottom_faces`,
   fault helpers, `compute_pore_volume(porosity, net_to_gross)`, `validate()/validate_geometry()`, **`Grid.from_deck(deck_file, unit_system=…, on_inverted_cells=…)`**, `convert(unit_system)`.
@@ -29,10 +29,10 @@ Point-in-cell tests from a cell's own face polygons (solid-angle fraction, trian
 | file | function | notes |
 |---|---|---|
 | `base.py` | `build_csr_face_arrays(_from_entries)`, `deduplicate_faces` (numba), `FaultRecord`, `validate_map_axes`, `map_xy_to_map_space` | shared face dedupe |
-| `cartesian.py` | `make_cartesian_grid(nx,ny,nz,dx,dy,dz,origin,…, faults…)` | structured hexahedra; `resolve_spacing`, `build_vertex_coordinates`, `build_face_arrays`, `resolve_fault_face_indices` |
-| `corner_point.py` (2737L) | `make_corner_point_grid(coord, zcorn, actnum, vertex_tolerance, pinch…, on_inverted_cells)` | COORD/ZCORN pillar grid → polyhedra; `InvertedCellPolicy` (RAISE/…); pinch-out handling; **unmatched face connection** via 2-D polygon clipping (`connect_unmatched_faces`) so fault juxtapositions get exact partial faces; `FaceRegistry`, `NewFaces`; `rederive_corner_point_arrays(grid)`; MAPAXES helpers |
+| `cartesian.py` | `make_cartesian_grid(nx,ny,nz,dx,dy,dz,origin,…, faults…)` | structured hexahedra; validates `map_axes` and winds faces the other way for mirrored (Y-south) axes; `resolve_spacing`, `build_vertex_coordinates`, `build_face_arrays`, `resolve_fault_face_indices` |
+| `corner_point.py` (2737L) | `make_corner_point_grid(coord, zcorn, actnum, vertex_tolerance, pinch…, on_inverted_cells)` | COORD/ZCORN pillar grid → polyhedra; `InvertedCellPolicy` (RAISE/…); pinch-out handling; **unmatched face connection** via 2-D polygon clipping (`connect_unmatched_faces`) so fault juxtapositions get exact partial faces, and collapsed side faces nothing overlaps (a layer pinching out at the grid edge) become boundary faces; numba `compute_corner_bounds` / `compute_corner_centers` replace numpy reductions over the corner array; `FaceRegistry`, `NewFaces`; `rederive_corner_point_arrays(grid)`; MAPAXES helpers |
 | `voronoi.py` | `make_voronoi_grid(seeds, bounding_box, z_top, layer_thickness…)` | 2-D extruded (PEBI) or native 3-D via scipy Voronoi + mirror seeds |
-| `polyhedral.py` | `make_polyhedral_grid(vertex_coordinates, cell_blocks, …)` | mixed-element meshes (used by meshio/gmsh readers) |
+| `polyhedral.py` | `make_polyhedral_grid(vertex_coordinates, cell_blocks, …)` | mixed-element meshes (used by meshio/gmsh readers); face entries are built per block by one fancy index, not per cell |
 
 ## io/
 - `grdecl.py` (1396L): the **deck ↔ grid bridge**. `load_grdecl`, `assemble_grid` / `assemble_cartesian_grid` / `assemble_corner_point_grid` (from `DeckFile`; uses TOPS/DX/DY/DZ(+V), COORD/ZCORN/ACTNUM, SPECGRID, MAPAXES, GDORIENT, FAULTS, MULTFLT, NNC, MULT*, PINCH), `dump_grdecl`/`build_grdecl_text`.

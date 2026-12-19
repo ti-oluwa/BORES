@@ -470,6 +470,29 @@ class TestInactiveCells:
         assert_inactive_cells_are_isolated(via_evolve, np.array([4]))
 
 
+class TestThicknessNextToInactiveCells:
+    """A cell next to an inactive one keeps the thickness it would have with it active."""
+
+    @pytest.mark.parametrize("inactive", [0, 1, 2], ids=["top", "middle", "bottom"])
+    def test_active_cells_of_a_column_keep_their_own_thickness(self, inactive: int) -> None:
+        full = make_cartesian_grid(nx=1, ny=1, nz=3, dx=10.0, dy=10.0, dz=5.0)
+        statuses = np.ones(3, dtype=np.int8)
+        statuses[inactive] = 0
+        grid = attrs.evolve(full, cell_statuses=statuses)
+        expected = np.where(statuses == 1, 5.0, 0.0)
+        np.testing.assert_allclose(grid.cell_thickness, expected)
+
+    def test_closed_cells_keep_the_thickness_the_two_face_sums_gave(self) -> None:
+        grid = make_cartesian_grid(nx=3, ny=2, nz=2, dx=10.0, dy=20.0, dz=[4.0, 6.0])
+        projected = np.zeros(grid.n_cells)
+        weights = grid.face_areas * np.abs(grid.face_unit_normals[:, 2])
+        for column in (0, 1):
+            cells = grid.face_cell_indices[:, column]
+            present = cells >= 0
+            projected += np.bincount(cells[present], weights=weights[present], minlength=12)
+        np.testing.assert_allclose(grid.cell_thickness, grid.cell_volumes / (0.5 * projected))
+
+
 class TestFaultFaces:
     """Removing faces renumbers named faults."""
 

@@ -18,6 +18,8 @@ from bores.grids.factories.corner_point import (
     InvertedCellPolicy,
     clip_convex_polygon,
     compute_cell_corner_coordinates,
+    compute_corner_bounds,
+    compute_corner_centers,
     compute_hex_volumes_and_centroids,
     compute_polygon_signed_area,
     connect_unmatched_faces_kernel,
@@ -490,6 +492,61 @@ class TestFaceRegistry:
         assert any(
             "Fault 'F'" in r.getMessage() and "no effect on flow" in r.getMessage()
             for r in caplog.records
+        )
+
+
+class TestWedgeCellAtTheGridEdge:
+    """A layer that pinches out towards the edge of the grid leaves triangular side faces."""
+
+    @staticmethod
+    def build_wedge(*, pillar: tuple[int, int]) -> Grid:
+        coord = np.zeros((2, 2, 6))
+        for j in range(2):
+            for i in range(2):
+                coord[j, i] = [100.0 * i, 100.0 * j, 0.0, 100.0 * i, 100.0 * j, 2000.0]
+        zcorn = np.zeros((2, 2, 2))
+        zcorn[0] = 1000.0
+        zcorn[1] = 1010.0
+        zcorn[1, pillar[0], pillar[1]] = 1000.0
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return make_corner_point_grid(
+                coord=coord,
+                zcorn=zcorn,
+                metadata={"dimensions": (1, 1, 1)},
+                unit_system=UnitSystem.FIELD,
+            )
+
+    @pytest.mark.parametrize("pillar", [(0, 0), (0, 1), (1, 0), (1, 1)])
+    def test_the_cell_is_closed(self, pillar: tuple[int, int]) -> None:
+        grid = self.build_wedge(pillar=pillar)
+        assert grid.n_faces == 6
+        outward = grid.face_areas[:, None] * grid.face_unit_normals
+        assert np.abs(outward.sum(axis=0)).max() < 1e-9 * grid.face_areas.sum()
+
+    def test_the_two_triangular_sides_keep_their_area(self) -> None:
+        grid = self.build_wedge(pillar=(0, 0))
+        triangles = np.isclose(grid.face_areas, 0.5 * 100.0 * 10.0)
+        assert triangles.sum() == 2
+
+
+class TestCornerBounds:
+    """Per-cell corner bounds and centres match the numpy reductions they replace."""
+
+    @pytest.mark.parametrize("kind", ["regular", "faulted", "random"])
+    def test_bounds_and_centres_match_numpy(self, kind: str) -> None:
+        if kind == "random":
+            corners = np.random.default_rng(5).random((200, 8, 3)) * 1000.0
+        else:
+            coord, zcorn = build_arrays(fault_offset=15.0 if kind == "faulted" else 0.0)
+            nz, ny, nx = zcorn.shape[0] // 2, zcorn.shape[1] // 2, zcorn.shape[2] // 2
+            cells = np.argwhere(np.ones((nz, ny, nx), dtype=bool)).astype(np.int32)
+            corners = compute_cell_corner_coordinates(cells=cells, coord=coord, zcorn=zcorn)
+        lowest, highest = compute_corner_bounds(corner_coordinates=corners)
+        np.testing.assert_array_equal(lowest, corners.min(axis=1))
+        np.testing.assert_array_equal(highest, corners.max(axis=1))
+        np.testing.assert_allclose(
+            compute_corner_centers(corner_coordinates=corners), corners.mean(axis=1), rtol=1e-14
         )
 
 

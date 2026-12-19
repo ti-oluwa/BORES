@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from bores.grids.base import Grid
+from bores.grids.factories.base import ELEMENTS_FACES, build_csr_face_arrays
 from bores.grids.factories.polyhedral import make_polyhedral_grid
 from bores.grids.factories.voronoi import make_voronoi_grid
 from bores.types import IntArray, Number, OneDimension
@@ -91,3 +92,69 @@ class TestMakePolyhedralGrid:
             layer_thickness=thickness,
         )
         assert grid.cell_volumes.sum() == pytest.approx(1e6 * thickness.sum(), rel=1e-10)
+
+
+def build_with_per_cell_face_lists(
+    points: np.ndarray, blocks: list[dict[str, object]]
+) -> tuple[np.ndarray, ...]:
+    """The face arrays built one cell at a time, as `make_polyhedral_grid` once did."""
+    per_cell_faces = [
+        [
+            [int(cell[vertex]) for vertex in face]
+            for face in ELEMENTS_FACES[str(block["cell_type"])]
+        ]
+        for block in blocks
+        for cell in np.asarray(block["connectivity"])
+    ]
+    return build_csr_face_arrays(points, per_cell_faces)
+
+
+HEXAHEDRA = [[0, 1, 4, 3, 6, 7, 10, 9], [1, 2, 5, 4, 7, 8, 11, 10]]
+POINTS = np.array([[x, y, z] for z in (0, 1) for y in (0, 1) for x in (0, 1, 2)], dtype=float)
+MIXED_POINTS = np.array(
+    [
+        [0, 0, 0],
+        [1, 0, 0],
+        [0, 1, 0],
+        [0, 0, 1],
+        [1, 1, 0],
+        [1, 0, 1],
+        [0, 1, 1],
+        [0.5, 0.5, 2],
+    ],
+    dtype=float,
+)
+
+
+class TestFaceEntriesMatchPerCellFaceLists:
+    """The vectorised face entries number and order faces as per-cell lists do."""
+
+    @pytest.mark.parametrize(
+        ("points", "blocks"),
+        [
+            (POINTS, [{"cell_type": "hexahedron", "connectivity": HEXAHEDRA}]),
+            (
+                POINTS,
+                [
+                    {"cell_type": "hexahedron", "connectivity": HEXAHEDRA[:1]},
+                    {"cell_type": "hexahedron", "connectivity": HEXAHEDRA[1:]},
+                ],
+            ),
+            (
+                MIXED_POINTS,
+                [
+                    {"cell_type": "tetra", "connectivity": [[0, 1, 2, 3]]},
+                    {"cell_type": "wedge", "connectivity": [[1, 4, 2, 5, 7, 6]]},
+                ],
+            ),
+        ],
+        ids=["one-hexahedron-block", "two-hexahedron-blocks", "tetra-and-wedge"],
+    )
+    def test_every_face_array_is_the_same(
+        self, points: np.ndarray, blocks: list[dict[str, object]]
+    ) -> None:
+        grid = make_polyhedral_grid(vertex_coordinates=points, cell_blocks=blocks)
+        _, vertices, offsets, cells = build_with_per_cell_face_lists(points, blocks)
+        np.testing.assert_array_equal(grid.face_vertex_indices, vertices)
+        np.testing.assert_array_equal(grid.face_vertex_offsets, offsets)
+        np.testing.assert_array_equal(grid.face_cell_indices, cells)

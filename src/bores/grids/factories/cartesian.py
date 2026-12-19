@@ -12,6 +12,7 @@ from bores.grids.factories.base import (
     FaultRecord,
     VertexCoordinates,
     map_xy_to_map_space,
+    validate_map_axes,
 )
 from bores.types import (
     FloatArray,
@@ -76,7 +77,10 @@ def make_cartesian_grid(
         `None`. Unlike the corner-point factory, this rotates the *entire*
         `(nx+1)*(ny+1)*(nz+1)` vertex array, not just an origin - a
         non-axis-aligned rotation means the cells are no longer axis-
-        aligned boxes in map space, so there's no cheaper equivalent here.
+        aligned boxes in map space, so there's no cheaper equivalent here. Axes that point
+        the way a deck usually has them (Y towards the south) mirror the grid, and the faces are
+        wound the other way to keep their normals outward. Axes that are not perpendicular raise
+        `ValidationError`, since they would shear the cells.
         `Grid`'s own geometry computation (face areas, normals, volumes)
         doesn't assume axis alignment, so this is still safe; only GRDECL
         re-export (`dump_grdecl`) needs to know to undo it - see
@@ -130,6 +134,7 @@ def make_cartesian_grid(
         resolved_map_axes = resolved_map_axes.convert(unit_system)
 
     if resolved_map_axes is not None and apply_map_axes:
+        validate_map_axes(resolved_map_axes)
         vertex_coordinates = vertex_coordinates.copy()
         vertex_coordinates[:, :2] = map_xy_to_map_space(
             xy=vertex_coordinates[:, :2],  # type: ignore[arg-type]
@@ -145,6 +150,16 @@ def make_cartesian_grid(
     face_vertex_indices, face_vertex_offsets, face_cell_indices = build_face_arrays(
         nx=nx, ny=ny, nz=nz
     )
+    if (
+        resolved_map_axes is not None
+        and apply_map_axes
+        and np.linalg.det(resolved_map_axes.rotation_matrix) < 0
+    ):
+        # A reflection reverses handedness, so every face must be wound the other way round for
+        # its normal to point outward. Every face of a Cartesian grid has four vertices.
+        face_vertex_indices = np.ascontiguousarray(
+            face_vertex_indices.reshape(-1, 4)[:, ::-1]
+        ).ravel()
 
     n_x_faces = (nx + 1) * ny * nz
     n_y_faces = nx * (ny + 1) * nz

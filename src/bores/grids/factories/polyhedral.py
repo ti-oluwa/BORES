@@ -8,9 +8,8 @@ from bores.grids.factories.base import (
     ELEMENTS_FACES,
     VTK_CELL_TYPE_NAMES,
     ElementFaces,
-    FaceVertexIndices,
     VertexCoordinates,
-    build_csr_face_arrays,
+    build_csr_face_arrays_from_entries,
 )
 from bores.types import (
     IntArray,
@@ -106,7 +105,10 @@ def make_polyhedral_grid(
     if custom_cell_faces:
         elements_faces.update(custom_cell_faces)
 
-    all_per_cell_faces: list[list[FaceVertexIndices]] = []
+    entry_cells_by_block: list[IntArray[OneDimension]] = []
+    entry_sizes_by_block: list[IntArray[OneDimension]] = []
+    entry_vertices_by_block: list[IntArray[OneDimension]] = []
+    cells_so_far = 0
 
     for block_idx, block in enumerate(cell_blocks):
         element_name = resolve_cell_type_name(block, elements_faces, block_idx)
@@ -126,19 +128,33 @@ def make_polyhedral_grid(
                 f"face table requires at least {expected_n_verts}."
             )
 
-        for global_vertex_indices in connectivity:
-            cell_faces: list[FaceVertexIndices] = [
-                [global_vertex_indices[local_vertex] for local_vertex in element_face]
-                for element_face in element_faces
-            ]
-            all_per_cell_faces.append(cell_faces)
+        # Every cell of a block has the same faces, so one fancy index lists the faces of all
+        # of them: each cell contributes its table's faces in order, each face its vertices.
+        face_table = np.concatenate([np.asarray(face, dtype=np.int64) for face in element_faces])
+        n_block_cells = connectivity.shape[0]
+        entry_vertices_by_block.append(connectivity[:, face_table].astype(np.int64).ravel())
+        entry_sizes_by_block.append(
+            np.tile(np.fromiter(map(len, element_faces), dtype=np.int64), n_block_cells)  # type: ignore[arg-type]
+        )
+        entry_cells_by_block.append(
+            np.repeat(  # type: ignore[arg-type]
+                np.arange(cells_so_far, cells_so_far + n_block_cells, dtype=np.int64),
+                len(element_faces),
+            )
+        )
+        cells_so_far += n_block_cells
 
-    if not all_per_cell_faces:
+    if cells_so_far == 0:
         raise ValidationError("No cells found across all provided cell blocks.")
 
-    points, face_vertex_indices, face_vertex_offsets, face_cell_indices = build_csr_face_arrays(
-        points,  # type: ignore[arg-type]
-        all_per_cell_faces,
+    entry_sizes = np.concatenate(entry_sizes_by_block)
+    points, face_vertex_indices, face_vertex_offsets, face_cell_indices = (
+        build_csr_face_arrays_from_entries(
+            vertex_coordinates=points,  # type: ignore[arg-type]
+            entry_cells=np.concatenate(entry_cells_by_block),  # type: ignore[arg-type]
+            entry_offsets=np.concatenate([[0], np.cumsum(entry_sizes)]),  # type: ignore[arg-type]
+            entry_vertices=np.concatenate(entry_vertices_by_block),  # type: ignore[arg-type]
+        )
     )
     return Grid(
         vertex_coordinates=points,
