@@ -71,4 +71,4 @@ def solve_direct(*, workspace: SolverWorkspace) -> LinearSolveResult:
     system.update[:] = solution.reshape(system.update.shape)
     norm = np.linalg.norm(rhs)
     residual = np.linalg.norm(matrix @ solution - rhs)
-    return LinearSolveResult(residual_norm=residual / norm if norm > 0.0 else 0.0, iterations=0)
+    return LinearSolveResult(residual_norm=residual / norm if norm > 0.0 else 0.0, iterations=0)  # type: ignore[arg-type]

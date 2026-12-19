@@ -1993,7 +1993,9 @@ def compute_well_derivatives(
     controls = compiled_system.controls
     is_injector = controls.well_kinds[well_row] == WellKind.INJECTOR
     relevant_phases = phase_mask(controls.injected_phases[well_row]) if is_injector else ALL_PHASES
-    reference_depth = compiled_system.reference_depths[well_row]
+    # Double precision like the rest of the walk's inputs, so that a compiled system built in single
+    # precision does not compile and cache a second specialization of every walk
+    reference_depth = np.float64(compiled_system.reference_depths[well_row])
 
     perforation_workspace = build_well_perforation_workspace(
         compiled_system=compiled_system,

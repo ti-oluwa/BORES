@@ -138,12 +138,17 @@ def run(
             summary.rejections += 1
             reason = result.reason.name if result.reason is not None else "step limit"
             logger.info(f"Step of {step_size:g} rejected ({reason}); cutting it.")
-            step_size = timer.reject_step(
-                step_size,
-                newton_iterations=result.iterations,
-                maximum_pressure_change=result.maximum_pressure_change,
-                maximum_allowed_pressure_change=limit,
-                aggressive=result.reason is NewtonFailure.NOT_FINITE,
+            # The timer sizes the retry from its own history, which can exceed the step that
+            # failed, so the retry is never longer than the usual cut of that step.
+            step_size = min(
+                timer.reject_step(
+                    step_size,
+                    newton_iterations=result.iterations,
+                    maximum_pressure_change=result.maximum_pressure_change,
+                    maximum_allowed_pressure_change=limit,
+                    aggressive=result.reason is NewtonFailure.NOT_FINITE,
+                ),
+                step_size * timer.backoff_factor,
             )
         timer.accept_step(
             step_size,
