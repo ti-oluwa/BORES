@@ -214,7 +214,7 @@ Missing or to change:
   `maximum_line_search_cuts`, `saturation_jacobian_assembly_method`,
   `maximum_newton_saturation_change`, `newton_stagnation_patience`); `SolverOptions`
   (pressure/transport solver and preconditioner names, a sequential heritage); `StepLimitOptions`;
-  `PhysicsOptions` (`capillary_effects_enabled`, `capillary_strength_factor`, `gravity_enabled`,
+  `PhysicsOptions` (`capillary_effects_enabled`, `gravity_enabled`,
   `freeze_saturation_pressure`, DRSDT/DRVDT limits, `minimum_pore_volume`); `PhaseOptions`
   (`phase_appearance_tolerance`, presence saturations); `Timer` (`propose_step_size`, `accept_step`,
   `reject_step`, `is_acceptable`, `check_mbe_violations`; CFL-oriented but CFL is optional);
@@ -275,7 +275,7 @@ For cell `i`, component `c ∈ {o, w, g}` (oil, water, gas order, as in `wells`)
   - Upwind `u_α = a if ΔΦ_α,k ≥ 0 else b`, deterministic tie-break toward the owner.
   - `T_k = c_D · T_geom,k · m_k(p)` for faces, and `T_nnc,k · m_k(p)` for NNCs.
 - Phase pressures: oil reference `p_w = p − Pcow`, `p_g = p + Pcgo`. Gas-water (water reference)
-  `p_g = p + Pcgw`. All are scaled by `capillary_strength_factor` and zero when capillary effects are
+  `p_g = p + Pcgw`. All are zero when capillary effects are
   off.
 - Absent phases and components are not stored. Each run picks a compact component index map
   `component_row[3]` and a list of active (component, phase) pairs, `PAIRS` (up to six:

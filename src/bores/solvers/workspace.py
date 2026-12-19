@@ -115,6 +115,10 @@ class StaticTerms(typing.NamedTuple):
     residual supplies the component molar densities.
     """
 
+    inverse_reference_densities: FloatArray[OneDimension]
+    """Shape `(n_components,)`. Each equation is multiplied by this, so that the three residuals
+    are volumes and comparable."""
+
     darcy_constant: Number
     """Turns a geometric transmissibility into a flow transmissibility."""
 
@@ -220,6 +224,12 @@ class CellProperties(typing.NamedTuple):
 
     mass_derivatives: FloatArray[ThreeDimensions]
     """Shape `(n_rows, n_components, n_variables)`."""
+
+    transmissibility_multipliers: FloatArray[OneDimension]
+    """Shape `(n_rows,)`. The `ROCKTAB` multiplier of each cell's pressure, ones without one."""
+
+    transmissibility_multiplier_derivatives: FloatArray[OneDimension]
+    """Shape `(n_rows,)`. Its derivative with respect to the reference pressure."""
 
 
 class PropertyInputs(typing.NamedTuple):
@@ -405,7 +415,9 @@ def build_solver_workspace(
     )
     active = build_active_cell_map(active_mask=active_mask)
     darcy_constant = get_darcy_flow_constant(unit_system)
-    gravity_constant = get_hydrostatic_gradient_factor(unit_system)
+    gravity_constant = (
+        get_hydrostatic_gradient_factor(unit_system) if physics_options.gravity_enabled else 0.0
+    )
     connections = build_connections(
         grid=grid,
         transmissibilities=reservoir.transmissibilities,
@@ -434,16 +446,18 @@ def build_solver_workspace(
     def gather(array: FloatArray[OneDimension]) -> FloatArray[OneDimension]:
         return np.ascontiguousarray(np.asarray(array, dtype=FLOAT)[row_to_cell])  # type: ignore[return-value]
 
+    reference_densities = get_reference_densities(
+        phase_system=phase_system,
+        pvt_cache=pvt_cache,
+        reference_pore_volumes=reference_pore_volumes,  # type: ignore[arg-type]
+        row_to_cell=row_to_cell,
+    )
     static = StaticTerms(
         reference_pore_volumes=reference_pore_volumes,  # type: ignore[arg-type]
         inverse_reference_pore_volumes=1.0 / reference_pore_volumes,  # type: ignore[arg-type]
         surface_densities=get_surface_densities(case=case, row_to_cell=row_to_cell),
-        reference_densities=get_reference_densities(
-            phase_system=phase_system,
-            pvt_cache=pvt_cache,
-            reference_pore_volumes=reference_pore_volumes,  # type: ignore[arg-type]
-            row_to_cell=row_to_cell,
-        ),
+        reference_densities=reference_densities,
+        inverse_reference_densities=1.0 / reference_densities,  # type: ignore[arg-type]
         darcy_constant=darcy_constant,
         gravity_constant=gravity_constant,
         stb_to_volume_factor=get_stb_to_volume_factor(unit_system),
@@ -537,6 +551,8 @@ def build_solver_workspace(
         mobility_derivatives=np.zeros((n_rows, n_pairs, n_variables), dtype=FLOAT),  # type: ignore[arg-type]
         mass=np.zeros((n_rows, n_components), dtype=FLOAT),  # type: ignore[arg-type]
         mass_derivatives=np.zeros((n_rows, n_components, n_variables), dtype=FLOAT),  # type: ignore[arg-type]
+        transmissibility_multipliers=np.ones(n_rows, dtype=FLOAT),  # type: ignore[arg-type]
+        transmissibility_multiplier_derivatives=np.zeros(n_rows, dtype=FLOAT),  # type: ignore[arg-type]
     )
     system = LinearSystem(
         block_values=np.zeros((pattern.indices.shape[0], n_variables, n_variables), dtype=FLOAT),  # type: ignore[arg-type]

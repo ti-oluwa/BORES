@@ -141,6 +141,7 @@ def evaluate_properties(*, workspace: SolverWorkspace) -> None:
         out=inputs.pore_volumes,
         out_derivative=inputs.pore_volume_derivatives,
     )
+    refresh_transmissibility_multipliers(workspace=workspace)
     build_cell_properties(
         x=workspace.state.x,
         tag=workspace.state.tag,
@@ -160,6 +161,33 @@ def evaluate_properties(*, workspace: SolverWorkspace) -> None:
         satfunc=satfunc,
         pvt=pvt,
         out=workspace.properties,
+    )
+
+
+def refresh_transmissibility_multipliers(*, workspace: SolverWorkspace) -> None:
+    """
+    Evaluates the `ROCKTAB` transmissibility multiplier and its derivative at each row's
+    pressure. A rock without the table keeps the ones and zeros it was allocated with.
+
+    :param workspace: The solver workspace, whose `properties` receive the multipliers.
+    """
+    inputs = workspace.inputs
+    rock = inputs.reservoir_model.rock
+    if not rock.has_pressure_dependent_transmissibility:
+        return
+    state = inputs.reservoir
+    regions = inputs.reservoir_model.regions
+    rock_region = regions.rock_region if regions is not None else None
+    row_to_cell = workspace.topology.active.row_to_cell
+    multipliers = rock.get_transmissibility_multiplier(
+        pressure=state.pressure, rock_region=rock_region, dtype=np.float64
+    )
+    derivatives = rock.get_transmissibility_multiplier_derivative(
+        pressure=state.pressure, rock_region=rock_region, dtype=np.float64
+    )
+    np.take(multipliers, row_to_cell, out=workspace.properties.transmissibility_multipliers)
+    np.take(
+        derivatives, row_to_cell, out=workspace.properties.transmissibility_multiplier_derivatives
     )
 
 
