@@ -1,20 +1,29 @@
 name: CI
 
 on:
+  # Only code, dependency and CI changes can break the build, so only they start a run.
+  # Documentation, markdown and agent notes never do.
   push:
     branches: [main]
-    paths-ignore:
-      - "docs/**"
-      - "**.md"
-      - "mkdocs.yml"
-      - ".agents/**"
+    paths:
+      - "src/**"
+      - "tests/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "Makefile"
+      - ".github/workflows/ci.yml"
   pull_request:
     branches: [main]
-    paths-ignore:
-      - "docs/**"
-      - "**.md"
-      - "mkdocs.yml"
-      - ".agents/**"
+    # `synchronize` is every push to the PR branch; drafts are skipped below, so a PR
+    # costs nothing until it is marked ready for review
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - "src/**"
+      - "tests/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "Makefile"
+      - ".github/workflows/ci.yml"
   schedule:
     # Weekly, so the slow tests and newly released dependencies are checked even when idle
     - cron: "0 5 * * 1"
@@ -44,6 +53,8 @@ jobs:
   lint:
     name: Lint and format
     runs-on: ubuntu-24.04
+    # A draft pull request is still being written; wait until it is ready
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     timeout-minutes: 10
     steps:
       - name: Check out the code
