@@ -116,3 +116,27 @@ class TestFailedWrite:
         assert [path.name for path in file_store.filepath.parent.iterdir()] == [
             file_store.filepath.name
         ]
+
+
+class TestCloseAfterAFailedWrite:
+    """A session whose final write failed still holds its entries, so closing again can save them."""
+
+    def test_closing_again_after_a_failed_write_saves_the_entries(
+        self, file_store: ListFileStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        real_write = type(file_store)._write_items
+        calls = {"count": 0}
+
+        def fail_once(self: ListFileStore, items: list[typing.Any]) -> None:
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise OSError("disk full")
+            real_write(self, items)
+
+        monkeypatch.setattr(type(file_store), "_write_items", fail_once)
+        file_store.open(mode="w")
+        file_store.append(make_sample(step=3))
+        with pytest.raises(StorageError):
+            file_store.close()
+        file_store.close()
+        assert [sample.step for sample in file_store.load(Sample)] == [3]

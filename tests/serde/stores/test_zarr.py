@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 import zarr
 
+from bores.errors import StorageError
 from bores.serde import Serializable
 from bores.serde.stores.zarr import ZarrStore
 from bores.types import FloatArray, OneDimension, TwoDimensions
@@ -155,3 +156,24 @@ class TestEntriesWrittenBeforeLayout2:
         loaded = next(ZarrStore(path).load(Legacy))
         assert loaded.step == 4
         np.testing.assert_array_equal(loaded.values, values)
+
+
+class TestMissingChunks:
+    """An array with a chunk gone from the store is an error, not zeros."""
+
+    def test_a_missing_chunk_is_an_error(self, store: ZarrStore, tmp_path: Path) -> None:
+        store.dump([make_sample(step=0, shape=LARGE_GRID)])
+        chunk_files = [
+            path
+            for path in (tmp_path / "data.zarr").rglob("*")
+            if path.is_file() and path.parent.name == "pressure" and not path.name.startswith(".")
+        ]
+        assert chunk_files
+        chunk_files[0].unlink()
+        with pytest.raises(StorageError, match="missing"):
+            list(store.load(Sample))
+
+    def test_a_complete_store_still_loads(self, store: ZarrStore) -> None:
+        sample = make_sample(step=0, shape=LARGE_GRID)
+        store.dump([sample])
+        assert_samples_equal(actual=next(store.load(Sample)), expected=sample)

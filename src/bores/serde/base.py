@@ -486,6 +486,11 @@ def find_container_element_handler(
         isinstance(origin, type) and issubclass(origin, Collection)
     ):
         element_type = args[0]
+        if origin is tuple and not (
+            (len(args) == 2 and args[1] is Ellipsis) or all(arg == element_type for arg in args)
+        ):
+            # `tuple[A, B]` holds a different type at each position, so no one element handler fits
+            return None
         handler = active.get(element_type)
         if handler is None:
             type_handler = find_type_handler(element_type, active)

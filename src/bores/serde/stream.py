@@ -247,6 +247,12 @@ class DataStream(typing.Generic[SerializableT]):
                 "`checkpoint_store` must be provided when `checkpoint_interval` is set."
             )
 
+        if checkpoint_store is not None and checkpoint_store is store:
+            raise StreamError(
+                "`checkpoint_store` must be a different store from `store`: checkpoints would "
+                "be mixed into the saved data and break background writes."
+            )
+
         if checkpoint_store is not None and not checkpoint_store.can_append:
             raise StreamError(
                 f"`checkpoint_store` {checkpoint_store!r} does not support appending."

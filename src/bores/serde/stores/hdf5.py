@@ -398,7 +398,13 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
         for key in group:
             item = group[key]
             if isinstance(item, h5py.Dataset):
-                data[key] = normalize_loaded_value(item[()])
+                # h5py reads strings as bytes, which only decode as ASCII downstream
+                values = (
+                    item.asstr()[()]
+                    if h5py.check_string_dtype(item.dtype) is not None
+                    else item[()]
+                )
+                data[key] = normalize_loaded_value(values)
             elif isinstance(item, h5py.Group):
                 data[key] = self._read_group(group=item, layout=layout)
 
@@ -472,6 +478,9 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
 
             if self._handle is not None:
                 self._pending_count = index + 1  # Written to disk on `close()`
+                # An HDF5 file whose handle is killed unflushed cannot be opened at all, which
+                # would lose every entry written so far, so each entry is flushed as it lands
+                f.flush()
             else:
                 f.attrs["count"] = index + 1
 

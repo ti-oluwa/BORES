@@ -350,6 +350,17 @@ class TestConfiguration:
             DataStream(Sample, source=produce(2), save=lambda item: True)
         assert any("`save` provided" in record.message for record in caplog.records)
 
+    def test_the_checkpoint_store_cannot_be_the_data_store(self, tmp_path: Path) -> None:
+        shared = HDF5Store(tmp_path / "shared.h5")
+        with pytest.raises(StreamError, match="different store"):
+            DataStream(
+                Sample,
+                source=produce(2),
+                store=shared,
+                checkpoint_store=shared,
+                checkpoint_interval=1,
+            )
+
 
 @attrs.define
 class Holder(Serializable):

@@ -20,7 +20,7 @@ __all__ = ["YAMLStore"]
 logger = logging.getLogger(__name__)
 
 
-def _ndarray_representer(dumper: yaml.Dumper | yaml.SafeDumper, data: npt.NDArray):
+def _ndarray_representer(dumper: yaml.SafeDumper, data: npt.NDArray):
     if data.ndim > 2 or data.size > 50:
         return dumper.represent_mapping(
             "!ndarray",
@@ -40,7 +40,7 @@ def _ndarray_representer(dumper: yaml.Dumper | yaml.SafeDumper, data: npt.NDArra
     )
 
 
-def _np_scalar_representer(dumper: yaml.Dumper | yaml.SafeDumper, data: np.generic):
+def _np_scalar_representer(dumper: yaml.SafeDumper, data: np.generic):
     return dumper.represent_mapping(
         "!np_scalar",
         {"dtype": str(data.dtype), "value": data.item()},
@@ -56,7 +56,7 @@ def _ndarray_from_base64(
 
 
 def _ndarray_constructor(
-    loader: yaml.Loader | yaml.FullLoader | yaml.UnsafeLoader,
+    loader: yaml.SafeLoader,
     node: yaml.Node,
 ):
     try:
@@ -82,7 +82,7 @@ def _ndarray_constructor(
 
 
 def _np_scalar_constructor(
-    loader: yaml.Loader | yaml.FullLoader | yaml.UnsafeLoader,
+    loader: yaml.SafeLoader,
     node: yaml.Node,
 ):
     node = typing.cast(yaml.MappingNode, node)
@@ -91,30 +91,19 @@ def _np_scalar_constructor(
     return dtype.type(mapping["value"])
 
 
-yaml.add_constructor("!np_scalar", _np_scalar_constructor)
-yaml.add_constructor("!ndarray", _ndarray_constructor)
+class StoreLoader(yaml.SafeLoader):
+    """Loads what `StoreDumper` writes, and nothing that runs code: no Python tags are accepted."""
 
-yaml.SafeDumper.add_representer(np.ndarray, _ndarray_representer)
-yaml.add_representer(np.ndarray, _ndarray_representer)
 
-yaml.SafeDumper.add_representer(np.generic, _np_scalar_representer)
-yaml.add_representer(np.generic, _np_scalar_representer)
-for _scalar_type in [
-    np.float16,
-    np.float32,
-    np.float64,
-    getattr(np, "float128", None),  # not available on every platform (e.g. Windows, macOS arm64)
-    np.int8,
-    np.int16,
-    np.int32,
-    np.int64,
-    np.uint8,
-    np.uint16,
-    np.uint32,
-    np.uint64,
-]:
-    if _scalar_type is not None:
-        yaml.SafeDumper.add_representer(_scalar_type, _np_scalar_representer)
+class StoreDumper(yaml.SafeDumper):
+    """Writes numpy arrays and scalars as tagged mappings. Private, so the global YAML state is untouched."""
+
+
+StoreLoader.add_constructor("!np_scalar", _np_scalar_constructor)
+StoreLoader.add_constructor("!ndarray", _ndarray_constructor)
+
+StoreDumper.add_representer(np.ndarray, _ndarray_representer)
+StoreDumper.add_multi_representer(np.generic, _np_scalar_representer)
 
 
 class YAMLStore(ListFileStore[SerializableT]):
@@ -151,7 +140,7 @@ class YAMLStore(ListFileStore[SerializableT]):
         if not self.filepath.exists():
             return []
         with open(self.filepath, encoding="utf-8") as file:
-            items = yaml.load(file, Loader=yaml.FullLoader) or []
+            items = yaml.load(file, Loader=StoreLoader) or []
         if not isinstance(items, list):
             raise StorageError(
                 f"Expected a list of entries in {self.filepath}, got {type(items).__name__}"
@@ -160,4 +149,4 @@ class YAMLStore(ListFileStore[SerializableT]):
 
     def _write_items(self, items: list[EntryRecord]) -> None:
         with atomic_write(self.filepath, mode="w", encoding="utf-8") as file:
-            yaml.safe_dump(items, file, sort_keys=False)
+            yaml.dump(items, file, Dumper=StoreDumper, sort_keys=False)

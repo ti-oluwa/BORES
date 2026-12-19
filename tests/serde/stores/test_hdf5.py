@@ -2,6 +2,10 @@
 
 import base64
 import os
+import signal
+import subprocess
+import sys
+import textwrap
 import typing
 from pathlib import Path
 
@@ -207,3 +211,44 @@ class TestEntriesWrittenBeforeLayout2:
         np.testing.assert_array_equal(loaded.values, values)
         assert [part.coefficient for part in loaded.parts] == [0.0, 1.0]
         np.testing.assert_array_equal(loaded.parts[1].profile, profile)
+
+
+class TestKilledProcess:
+    """Entries appended through an open handle survive the process being killed."""
+
+    def test_entries_written_before_the_process_is_killed_survive(self, tmp_path: Path) -> None:
+        path = tmp_path / "data.h5"
+        script = textwrap.dedent(
+            f"""
+            import sys, numpy as np
+            from bores.serde.stores.hdf5 import HDF5Store
+            from tests.serde.factories import Sample, make_sample
+            store = HDF5Store({str(path)!r})
+            store.open()
+            for step in range(100):
+                store.append(make_sample(step=step, shape=(4, 4, 2)))
+                print(step, flush=True)
+            """
+        )
+        process = subprocess.Popen(
+            [sys.executable, "-c", script],
+            stdout=subprocess.PIPE,
+            text=True,
+            env={**os.environ, "PYTHONPATH": str(Path(__file__).parents[3])},
+        )
+        assert process.stdout is not None
+        written = [int(process.stdout.readline()) for _ in range(5)]
+        process.send_signal(signal.SIGKILL)
+        process.wait()
+        recovered = list(HDF5Store(path).load(Sample))
+        assert len(recovered) >= len(written)
+
+
+class TestNonAsciiStrings:
+    """Strings that are not ASCII survive a round trip."""
+
+    def test_a_list_of_non_ascii_strings_round_trips(self, store: HDF5Store) -> None:
+        sample = make_sample(step=0)
+        sample.tags[:] = ["héllo", "世界"]
+        store.dump([sample])
+        assert next(store.load(Sample)).tags == ["héllo", "世界"]

@@ -299,6 +299,26 @@ def _unflatten(
     return result
 
 
+def _read_complete_array(array: zarr.Array, *, name: str) -> np.ndarray:
+    """
+    Reads a Zarr array, refusing one with chunks missing from the store.
+
+    A chunk that is gone (a partial copy, a crash, a deleted file) would otherwise read back as
+    the fill value, and the entry would load with silent zeros in it.
+
+    :param array: The array to read.
+    :param name: Its name, for the error message.
+    :returns: The array's data.
+    :raises StorageError: If any chunk is missing.
+    """
+    if array.nchunks_initialized != array.nchunks:
+        raise StorageError(
+            f"Array '{name}' is missing {array.nchunks - array.nchunks_initialized} of "
+            f"{array.nchunks} chunks; the store is incomplete or damaged."
+        )
+    return array[:]
+
+
 class ZarrStore(DataStore[SerializableT, zarr.Group]):
     """
     Zarr-based storage.
@@ -515,6 +535,8 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
                 dtype=str if is_string_array else data.dtype,
                 chunks="auto" if chunks is True else chunks,
                 compressor=compressor,
+                # No fill value, so a chunk that was never written cannot pass for zeros
+                fill_value=None,
                 overwrite=True,
             )
         return group.create_dataset(
@@ -525,6 +547,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             object_codec=VLenUTF8() if is_string_array else None,
             chunks=chunks,
             compressor=compressor,
+            fill_value=None,
             overwrite=True,
         )
 
@@ -607,7 +630,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
 
         # Collect flat arrays
         arrays = {
-            key: source[key][:]  # type: ignore[index]
+            key: _read_complete_array(source[key], name=key)  # type: ignore[index]
             for key in source.array_keys()  # type: ignore[attr-defined]
         }
 

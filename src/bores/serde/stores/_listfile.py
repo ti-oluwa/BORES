@@ -99,18 +99,21 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
 
         Idempotent. Safe to call when no handle is open.
 
-        :raises StorageError: If the file cannot be written. The previous file is kept.
+        :raises StorageError: If the file cannot be written. The previous file is kept, and the
+            entries stay open so that `close` can be called again.
         """
         if self._handle is None:
             return
-        items, self._handle = self._handle, None
+        items = self._handle
         try:
             self._write_items(items)
-            logger.debug(
-                f"{self.__class__.__name__} closed (wrote {len(items)} entries): {self.filepath}"
-            )
         except Exception as exc:
+            # The entries stay in memory, so the caller can fix the problem and close again
             raise StorageError(f"Failed to close/write {self.__class__.__name__}: {exc}") from exc
+        self._handle = None
+        logger.debug(
+            f"{self.__class__.__name__} closed (wrote {len(items)} entries): {self.filepath}"
+        )
 
     @staticmethod
     def _build_record(

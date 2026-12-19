@@ -46,16 +46,20 @@ def make_serializable_type_registrar(
         if not issubclass(cls, base_cls):
             raise ValidationError(f"Class {cls!r} is not a subclass of {base_cls!r}")
 
-        key = getattr(cls, key_attr, None)
+        # Read the class's own key: `getattr` would hand a subclass its parent's key and let it
+        # replace the parent in the registry.
+        key = cls.__dict__.get(key_attr)
         if not key:
             key = key_factory(cls) if key_factory else cls.__name__.lower()
             setattr(cls, key_attr, key)
 
-        if not override and key in registry and not issubclass(cls, registry[key]):
-            raise ValidationError(
-                f"Class {cls!r} is already registered under key '{key}'. Rename the class or set a unique '{key_attr}'."
-            )
         with lock:
+            taken_by = registry.get(key)
+            if not override and taken_by is not None and taken_by is not cls:
+                raise ValidationError(
+                    f"Class {cls!r} is already registered under key '{key}' by {taken_by!r}. "
+                    f"Rename the class or set a unique '{key_attr}'."
+                )
             registry[key] = cls
 
         return cls  # type: ignore[return-value]
