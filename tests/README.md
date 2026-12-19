@@ -46,7 +46,7 @@ test lives, so a new test file needs no marker:
 
 | Marker | Applied to |
 | --- | --- |
-| `grids`, `reservoir`, `blackoil`, `wells`, `deck`, `simulation`, `schedule`, `timestep`, `serde`, `correlations` | every test under the directory of that name |
+| `grids`, `reservoir`, `blackoil`, `wells`, `deck`, `simulation`, `schedule`, `timestep`, `serde`, `correlations`, `solvers` | every test under the directory of that name |
 | `core` | tests directly under `tests/` (constants, units, utils, types, initialization, ...) |
 | `integration` | every test under `tests/integration/` |
 | `unit` | every test that is not `integration` |
@@ -66,7 +66,7 @@ make test-all                      # slow included
 make test-only-slow                # just the slow ones
 make test-unit | test-integration
 make test-core | test-grids | test-reservoir | test-blackoil | test-wells | test-deck \
-     | test-simulation | test-schedule | test-timestep | test-serde | test-correlations
+     | test-simulation | test-schedule | test-timestep | test-serde | test-correlations | test-solvers
 make test-wells ARGS="-x -k summary"
 make check                         # ruff check and format --check
 ```

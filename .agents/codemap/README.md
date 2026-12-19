@@ -70,6 +70,7 @@ residual/delta/accumulation/flux/mobility/transmissibility/jacobian arrays.
 | [simulation.md](simulation.md) | `simulation/` (case, options, spec, workspace, linear_solvers) |
 | [schedule-timestep.md](schedule-timestep.md) | `schedule/`, `timestep/` |
 | [serde.md](serde.md) | `serde/` |
+| [solvers.md](solvers.md) | `solvers/` (the implicit solver kernel, built in stages per `.agents/plans/implicit-solver.md`) |
 | [legacy.md](legacy.md) | `simulation.old/`, `solvers.old/` |
 | [tests-docs-scripts.md](tests-docs-scripts.md) | `tests/`, `docs/`, `scripts/`, `examples/`, `data/` |
 

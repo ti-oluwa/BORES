@@ -115,6 +115,7 @@ markers = [
     "timestep: tests of `bores.timestep`.",
     "serde: tests of `bores.serde`.",
     "correlations: tests of `bores.correlations`.",
+    "solvers: tests of `bores.solvers`.",
     "integration: exercises several packages together, such as loading a case from a deck.",
     "slow: takes more than a few seconds. Skipped unless `--run-slow` is passed.",
 ]

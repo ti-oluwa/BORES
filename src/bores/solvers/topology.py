@@ -1,0 +1,358 @@
+"""
+Run-long topology of the flow problem: which cells are solved for, how they connect, and where
+each connection writes into the Jacobian.
+
+Everything here is computed once, before the first time step, with vectorised NumPy. The Newton
+loop never rebuilds it: it only reads these arrays, so the layout of the Jacobian never changes.
+
+**Rows.** Cells that take part in the flow (`active_mask`) get a row in the order of their cell
+index. Cells that do not take part get no row at all and every connection that touches one is
+dropped, so inactive cells cost neither memory nor work.
+
+**Connections.** A connection joins two rows. Interior faces and non-neighbour connections (NNCs)
+are put in one list. Both are expressed as a flow transmissibility `T` that multiplies mobility and
+potential difference directly. Interior faces carry a geometric transmissibility and are scaled by
+the Darcy constant here, whereas NNC transmissibilities already include it. A pair of rows may be
+joined by several connections (a face and an NNC, or two partial faces); each keeps its own flux,
+but they share one Jacobian block.
+
+**Jacobian pattern.** Block compressed sparse row (BSR): one block per row (the diagonal) and one
+block per ordered pair of connected rows, columns sorted within a row. `RowConnections` lists, for
+every row, the connections it touches with the sign it sees them with (`+1` owner, `-1`
+neighbour) and the block its derivative goes to, so a row-centric assembly writes only into its
+own row and is free of races when rows run in parallel.
+"""
+
+import logging
+import typing
+
+import numpy as np
+
+from bores.errors import ValidationError
+from bores.grids.base import Grid
+from bores.reservoir.transmissibility import ConnectionTransmissibilities
+from bores.types import (
+    BooleanCellArray,
+    FloatArray,
+    IntArray,
+    Number,
+    OneDimension,
+    TwoDimensions,
+)
+
+__all__ = [
+    "ActiveCells",
+    "BlockPattern",
+    "ConnectionKind",
+    "Connections",
+    "RowConnections",
+    "build_active_cell_map",
+    "build_block_pattern",
+    "build_connections",
+    "build_row_connections",
+]
+
+logger = logging.getLogger(__name__)
+
+INDEX_DTYPE = np.int32
+"""Dtype of every index array. Switching to 64 bits is only needed past 2**31 blocks."""
+
+_MAX_INDEX = np.iinfo(INDEX_DTYPE).max
+
+INACTIVE_ROW = -1
+"""Value of `ActiveCells.cell_to_row` for a cell that has no row."""
+
+
+class ConnectionKind:
+    """Where a connection came from, stored per connection in `Connections.kind`."""
+
+    FACE = 0
+    """An interior face of the grid."""
+
+    NNC = 1
+    """A non-neighbour connection."""
+
+
+class ActiveCells(typing.NamedTuple):
+    """The cells that are solved for, and the map between cell indices and row indices."""
+
+    row_to_cell: IntArray[OneDimension]
+    """Shape `(n_rows,)` int32 - the cell index of each row, increasing."""
+
+    cell_to_row: IntArray[OneDimension]
+    """Shape `(n_cells,)` int32 - the row of each cell, `INACTIVE_ROW` for a cell without one."""
+
+    @property
+    def n_rows(self) -> int:
+        """Number of rows, i.e. cells that are solved for."""
+        return len(self.row_to_cell)
+
+
+class Connections(typing.NamedTuple):
+    """Every connection between two rows, interior faces first, then NNCs."""
+
+    rows: IntArray[TwoDimensions]
+    """
+    Shape `(n_connections, 2)` int32 - the owner row and the neighbour row. The flux of a
+    connection is positive from the owner to the neighbour.
+    """
+
+    transmissibility: FloatArray[OneDimension]
+    """
+    Shape `(n_connections,)` - flow transmissibility, multiplying mobility and potential
+    difference directly. Always positive.
+    """
+
+    depth_difference: FloatArray[OneDimension]
+    """
+    Shape `(n_connections,)` - `gamma * (depth_owner - depth_neighbour)`, with depth positive
+    downward and `gamma` converting `density * depth` to pressure. The potential difference of a
+    phase across the connection is `(p_owner - p_neighbour) - density * depth_difference`.
+    """
+
+    kind: IntArray[OneDimension]
+    """Shape `(n_connections,)` int8 - a `ConnectionKind` value per connection."""
+
+    source: IntArray[OneDimension]
+    """
+    Shape `(n_connections,)` int32 - the index of the connection in its source: the grid face
+    index for a face, the position in `Grid.nnc_cell_indices` for an NNC. Used to map results
+    back to the grid.
+    """
+
+    @property
+    def count(self) -> int:
+        """Number of connections."""
+        return len(self.transmissibility)
+
+
+class BlockPattern(typing.NamedTuple):
+    """Sparsity pattern of the block Jacobian, in block CSR form."""
+
+    indptr: IntArray[OneDimension]
+    """Shape `(n_rows + 1,)` int32 - start of each row in `indices`."""
+
+    indices: IntArray[OneDimension]
+    """Shape `(n_blocks,)` int32 - the column (row index of the other cell) of each block, sorted
+    within a row. Each row holds its own diagonal block."""
+
+    diagonal_slot: IntArray[OneDimension]
+    """Shape `(n_rows,)` int32 - the block of each row's diagonal."""
+
+    @property
+    def n_blocks(self) -> int:
+        """Number of blocks."""
+        return len(self.indices)
+
+
+class RowConnections(typing.NamedTuple):
+    """
+    For every row, the connections it touches and where their derivatives are written.
+
+    Within a row the entries keep the connection order (faces, then NNCs), so a row sums its fluxes
+    in a fixed order and the two rows of a connection see bitwise opposite fluxes.
+    """
+
+    indptr: IntArray[OneDimension]
+    """Shape `(n_rows + 1,)` int32 - start of each row in the other arrays."""
+
+    connection: IntArray[OneDimension]
+    """Shape `(2 * n_connections,)` int32 - index into `Connections` of each entry."""
+
+    sign: IntArray[OneDimension]
+    """
+    Shape `(2 * n_connections,)` int8 - `+1` if the row is the owner of the connection (the flux
+    leaves it), `-1` if it is the neighbour.
+    """
+
+    slot: IntArray[OneDimension]
+    """
+    Shape `(2 * n_connections,)` int32 - the block of the pattern at (this row, the other row of the
+    connection), where the derivative of this row's residual with respect to the other row's
+    variables is written. The derivative with respect to the row's own variables goes to
+    `BlockPattern.diagonal_slot`.
+    """
+
+
+def build_active_cell_map(*, active_mask: BooleanCellArray) -> ActiveCells:
+    """
+    Gives a row to every cell that takes part in the flow.
+
+    :param active_mask: Shape `(n_cells,)`, `True` for the cells that are solved for. Combine the
+        grid's cell statuses with the minimum pore volume mask before calling.
+    :returns: The row to cell and cell to row maps.
+    """
+    row_to_cell = np.flatnonzero(active_mask).astype(INDEX_DTYPE)
+    cell_to_row = np.full(len(active_mask), INACTIVE_ROW, dtype=INDEX_DTYPE)
+    cell_to_row[row_to_cell] = np.arange(len(row_to_cell), dtype=INDEX_DTYPE)
+    return ActiveCells(row_to_cell=row_to_cell, cell_to_row=cell_to_row)
+
+
+def build_connections(
+    *,
+    grid: Grid,
+    transmissibilities: ConnectionTransmissibilities,
+    active: ActiveCells,
+    darcy_constant: Number,
+    gravity_constant: Number,
+) -> Connections:
+    """
+    Joins interior faces and NNCs into one list of connections between rows.
+
+    Connections that touch a cell without a row, and connections whose transmissibility is
+    exactly zero, are dropped (the number is logged). The
+    remaining ones keep the order faces first, then NNCs, each in grid order, and each keeps the
+    orientation (owner and neighbour) it has on the grid, so the two rows of a connection compute
+    the same flux and conservation holds to round-off.
+
+    Arrays are float64 and int32 whatever the inputs are, so the kernels that read them compile
+    once.
+
+    :param grid: The grid.
+    :param transmissibilities: Geometric face and flow NNC transmissibilities of the grid.
+    :param active: Which cells have rows.
+    :param darcy_constant: Converts a geometric face transmissibility (permeability times area
+        over length) to a flow transmissibility. NNC values already include it.
+    :param gravity_constant: `gamma`, converting `density * depth` to pressure in the grid's
+        unit system.
+    :returns: The connections, with the depth term of each.
+    :raises ValidationError: If a transmissibility is negative or not finite. That is an error
+        upstream, not a connection to drop quietly.
+    """
+    depths = grid.cell_center_depths
+    owners: list[IntArray[OneDimension]] = []
+    neighbours: list[IntArray[OneDimension]] = []
+    flow_transmissibility: list[FloatArray[OneDimension]] = []
+    kinds: list[IntArray[OneDimension]] = []
+    sources: list[IntArray[OneDimension]] = []
+
+    face_ids = np.asarray(grid.interior_face_indices)
+    if len(face_ids) > 0:
+        face_cells = grid.face_cell_indices[face_ids]
+        owners.append(face_cells[:, 0])
+        neighbours.append(face_cells[:, 1])
+        flow_transmissibility.append(darcy_constant * np.asarray(transmissibilities.interior))
+        kinds.append(np.full(len(face_ids), ConnectionKind.FACE, dtype=np.int8))
+        sources.append(face_ids)
+
+    if transmissibilities.nnc is not None and grid.nnc_cell_indices is not None:
+        nnc_cells = np.asarray(grid.nnc_cell_indices)
+        owners.append(nnc_cells[:, 0])
+        neighbours.append(nnc_cells[:, 1])
+        flow_transmissibility.append(np.asarray(transmissibilities.nnc))
+        kinds.append(np.full(len(nnc_cells), ConnectionKind.NNC, dtype=np.int8))
+        sources.append(np.arange(len(nnc_cells)))
+
+    if not owners:
+        return _empty_connections()
+
+    owner_cells = np.concatenate(owners)
+    neighbour_cells = np.concatenate(neighbours)
+    transmissibility = np.concatenate(flow_transmissibility).astype(np.float64, copy=False)
+    if not np.all(np.isfinite(transmissibility)) or np.any(transmissibility < 0):
+        raise ValidationError("Connection transmissibilities must be finite and not negative.")
+    owner_rows = active.cell_to_row[owner_cells]
+    neighbour_rows = active.cell_to_row[neighbour_cells]
+
+    has_rows = (owner_rows != INACTIVE_ROW) & (neighbour_rows != INACTIVE_ROW)
+    keep = has_rows & (transmissibility > 0)
+    dropped = len(keep) - np.count_nonzero(keep)
+    if dropped:
+        logger.info(
+            f"{dropped} of {len(keep)} connections dropped: they touch an inactive cell or "
+            "have no transmissibility."
+        )
+
+    return Connections(
+        rows=np.stack([owner_rows[keep], neighbour_rows[keep]], axis=1),
+        transmissibility=transmissibility[keep],
+        depth_difference=gravity_constant
+        * (depths[owner_cells[keep]] - depths[neighbour_cells[keep]]).astype(np.float64),
+        kind=np.concatenate(kinds)[keep],
+        source=np.concatenate(sources)[keep].astype(INDEX_DTYPE),
+    )
+
+
+def _empty_connections() -> Connections:
+    return Connections(
+        rows=np.empty((0, 2), dtype=INDEX_DTYPE),
+        transmissibility=np.empty(0),
+        depth_difference=np.empty(0),
+        kind=np.empty(0, dtype=np.int8),
+        source=np.empty(0, dtype=INDEX_DTYPE),
+    )
+
+
+def _ordered_pair_keys(*, rows: IntArray[TwoDimensions], n_rows: int) -> IntArray[OneDimension]:
+    """One int64 key `row * n_rows + column` per ordered pair, both directions of every connection."""
+    owner = rows[:, 0].astype(np.int64)
+    neighbour = rows[:, 1].astype(np.int64)
+    return np.concatenate([owner * n_rows + neighbour, neighbour * n_rows + owner])
+
+
+def build_block_pattern(*, n_rows: int, connections: Connections) -> BlockPattern:
+    """
+    Builds the block CSR pattern: a diagonal block per row and a block per ordered pair of
+    connected rows. Several connections between the same two rows share one block.
+
+    :param n_rows: Number of rows.
+    :param connections: The connections.
+    :returns: The pattern, columns sorted within each row.
+    :raises ValueError: If the number of blocks does not fit in 32 bits.
+    """
+    diagonal = np.arange(n_rows, dtype=np.int64) * (n_rows + 1)
+    keys = np.unique(
+        np.concatenate([diagonal, _ordered_pair_keys(rows=connections.rows, n_rows=n_rows)])
+    )
+    if len(keys) > _MAX_INDEX:
+        raise ValueError(f"The Jacobian has {len(keys)} blocks, more than 32-bit indices hold.")
+
+    pattern_rows = keys // n_rows
+    indptr = np.zeros(n_rows + 1, dtype=INDEX_DTYPE)
+    np.cumsum(np.bincount(pattern_rows, minlength=n_rows), out=indptr[1:])
+    return BlockPattern(
+        indptr=indptr,
+        indices=(keys % n_rows).astype(INDEX_DTYPE),
+        diagonal_slot=np.searchsorted(keys, diagonal).astype(INDEX_DTYPE),
+    )
+
+
+def build_row_connections(
+    *, n_rows: int, connections: Connections, pattern: BlockPattern
+) -> RowConnections:
+    """
+    Lists, per row, the connections it touches with their sign and Jacobian block.
+
+    :param n_rows: Number of rows.
+    :param connections: The connections.
+    :param pattern: The pattern built from the same connections.
+    :returns: The row-major lists. Within a row, entries keep the connection order.
+    """
+    n_connections = connections.count
+    owner = connections.rows[:, 0]
+    neighbour = connections.rows[:, 1]
+
+    entry_row = np.concatenate([owner, neighbour])
+    entry_other = np.concatenate([neighbour, owner])
+    entry_connection = np.concatenate([np.arange(n_connections), np.arange(n_connections)])
+    entry_sign = np.concatenate([
+        np.ones(n_connections, dtype=np.int8),
+        -np.ones(n_connections, dtype=np.int8),
+    ])
+
+    order = np.argsort(entry_row, kind="stable")
+    indptr = np.zeros(n_rows + 1, dtype=INDEX_DTYPE)
+    np.cumsum(np.bincount(entry_row, minlength=n_rows), out=indptr[1:])
+
+    # Blocks are sorted by (row, column), so the block of a pair is found by its key
+    keys = (
+        np.repeat(np.arange(n_rows, dtype=np.int64), np.diff(pattern.indptr)) * n_rows
+        + pattern.indices
+    )
+    pair_keys = entry_row.astype(np.int64) * n_rows + entry_other
+    return RowConnections(
+        indptr=indptr,
+        connection=entry_connection[order].astype(INDEX_DTYPE),
+        sign=entry_sign[order],
+        slot=np.searchsorted(keys, pair_keys[order]).astype(INDEX_DTYPE),
+    )
