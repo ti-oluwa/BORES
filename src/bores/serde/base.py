@@ -56,9 +56,8 @@ def is_serializable_type(typ: typing.Any) -> bool:
 
 
 def is_optional_type(typ: typing.Any) -> bool:
-    if not is_generic_alias(typ):
-        return False
-    if typing.get_origin(typ) is not typing.Union:
+    # `X | None` (PEP 604) is a `types.UnionType`, which has no `__origin__`
+    if typing.get_origin(typ) not in (typing.Union, types.UnionType):
         return False
     return type(None) in typing.get_args(typ)
 
@@ -254,6 +253,11 @@ converter = cattrs.Converter()
 
 
 def fallback_unstructure(value: typing.Any) -> typing.Any:
+    """Passes a value through, except enums and dtypes, which no store can hold as objects."""
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, np.dtype):
+        return value.str if value.kind == "V" else value.name
     return value
 
 
@@ -521,15 +525,24 @@ def find_optional_element_handler(
         return None
 
     args = [arg for arg in typing.get_args(typ) if arg is not type(None)]
-    if len(args) != 1:
-        return None
+    handlers = []
+    for inner in args:
+        handler = active.get(inner)
+        if handler is None:
+            type_handler = find_type_handler(inner, active)
+            handler = active.get(type_handler) if type_handler is not None else None
+        handlers.append(handler)
 
-    inner = args[0]
-    handler = active.get(inner)
-    if handler is None:
-        type_handler = find_type_handler(inner, active)
-        handler = active.get(type_handler) if type_handler is not None else None
-    return handler
+    if len(args) == 1:
+        return handlers[0]
+
+    # `Array[1D] | Array[2D] | None`: the members are all arrays, and an array's wire format
+    # carries its own dtype and shape, so one handler decodes any of them
+    if all(item is not None for item in handlers) and all(
+        typing.get_origin(inner) is np.ndarray for inner in args
+    ):
+        return handlers[0]
+    return None
 
 
 def build_serializer(
@@ -614,9 +627,13 @@ def build_deserializer(
             discovered = discover_type_deserializers(fields)
         active = {**discovered, **explicit}
 
+        # Fields the class computes itself (`init=False`) are dumped but cannot be passed back
+        derived = (
+            {item.name for item in attrs.fields(cls) if not item.init} if attrs.has(cls) else set()
+        )
         init_kwargs: dict[str, typing.Any] = {}
         for field, typ in fields.items():
-            if field in exclude_set or field not in data:
+            if field in exclude_set or field in derived or field not in data:
                 continue
             value = data[field]
 
