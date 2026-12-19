@@ -565,6 +565,7 @@ def is_cell_pinched(
         if not found:
             same_vertices = False
             break
+
     if same_vertices:
         for bottom in range(4, 8):
             found = False
@@ -575,6 +576,7 @@ def is_cell_pinched(
             if not found:
                 same_vertices = False
                 break
+
     if same_vertices:
         return True
     if pinch_tolerance <= 0.0:
@@ -653,6 +655,7 @@ def clip_half_plane(
                 polygon[current, 1] - polygon[previous, 1]
             )
             count += 1
+
         if current_distance >= 0.0:
             output[count, 0] = polygon[current, 0]
             output[count, 1] = polygon[current, 1]
@@ -709,6 +712,7 @@ def subtract_convex_polygon_pieces(
         outside = clip_half_plane(polygon=remaining, a=a, b=b, keep_inside=False)
         if outside.shape[0] >= 3:
             pieces.append(outside)
+
         remaining = clip_half_plane(polygon=remaining, a=a, b=b, keep_inside=True)
         if remaining.shape[0] < 3:
             break
@@ -942,6 +946,7 @@ def register_cell_faces(
                     local_indices[n_faces] = local
                     n_faces += 1
                     break
+
                 if (
                     keys[existing, 0] == key[0]
                     and keys[existing, 1] == key[1]
@@ -1093,10 +1098,12 @@ def clip_half_plane_into(
                 polygon[current, 1] - polygon[previous, 1]
             )
             count += 1
+
         if current_distance >= 0.0:
             output[count, 0] = polygon[current, 0]
             output[count, 1] = polygon[current, 1]
             count += 1
+
         previous = current
         previous_distance = current_distance
     return count
@@ -1124,9 +1131,11 @@ def clip_convex_polygon_into(
     """
     if n_subject + 2 > work.shape[1]:
         return 0, -1
+
     for row in range(n_subject):
         work[0, row, 0] = subject[row, 0]
         work[0, row, 1] = subject[row, 1]
+
     current = 0
     n_vertices = n_subject
     for index in range(n_clip):
@@ -1140,6 +1149,7 @@ def clip_convex_polygon_into(
         )
         if n_vertices < 0:
             return current, -1
+
         current = 1 - current
         if n_vertices == 0:
             break
@@ -1181,9 +1191,11 @@ def subtract_overlap_from_pieces(
         n_vertices = n_pieces[piece]
         if n_vertices + 2 > work.shape[1]:
             return -1
+
         for row in range(n_vertices):
             work[0, row, 0] = pieces[piece, row, 0]
             work[0, row, 1] = pieces[piece, row, 1]
+
         current = 0
         for index in range(n_overlap):
             a = overlap[index]
@@ -1191,6 +1203,7 @@ def subtract_overlap_from_pieces(
             # The part of the remaining polygon outside this clip edge is a finished piece.
             if n_out >= max_pieces:
                 return -1
+
             n_outside = clip_half_plane_into(
                 polygon=work[current],
                 n_vertices=n_vertices,
@@ -1206,6 +1219,7 @@ def subtract_overlap_from_pieces(
             ):
                 next_n_pieces[n_out] = n_outside
                 n_out += 1
+
             n_vertices = clip_half_plane_into(
                 polygon=work[current],
                 n_vertices=n_vertices,
@@ -1216,6 +1230,7 @@ def subtract_overlap_from_pieces(
             )
             if n_vertices < 0:
                 return -1
+
             current = 1 - current
             if n_vertices < 3:
                 break
@@ -1277,6 +1292,7 @@ def append_distinct_ring_point(
         dz = z - points[n_points - 1, 2]
         if np.sqrt(dx * dx + dy * dy + dz * dz) <= 1e-9:
             return n_points
+
     points[n_points, 0] = x
     points[n_points, 1] = y
     points[n_points, 2] = z
@@ -1482,6 +1498,7 @@ def connect_unmatched_faces_kernel(
             unmatched_faces[n_unmatched] = face
             lookup[cell * 6 + local] = face
             n_unmatched += 1
+
     for index in range(n_degenerate):
         cell = degenerate_cells[index]
         local = degenerate_locals[index]
@@ -1586,6 +1603,7 @@ def connect_unmatched_faces_kernel(
                 cell_b = (i_a + step_i) + (j_a + step_j) * nx + k_b * layer_size
                 if lookup[cell_b * 6 + minus_local] == -1:
                     continue
+
                 build_lateral_polygon(
                     corner_coordinates=corner_coordinates,
                     cell=cell_b,
@@ -1596,6 +1614,7 @@ def connect_unmatched_faces_kernel(
                 area_b = abs(compute_polygon_signed_area(polygon_b))
                 if area_b <= 0.0:
                     continue
+
                 b_z_min = min(polygon_b[0, 1], polygon_b[1, 1], polygon_b[2, 1], polygon_b[3, 1])
                 b_z_max = max(polygon_b[0, 1], polygon_b[1, 1], polygon_b[2, 1], polygon_b[3, 1])
                 if a_z_max <= b_z_min or b_z_max <= a_z_min:
@@ -1617,6 +1636,7 @@ def connect_unmatched_faces_kernel(
                         new_neighbours,
                         replaced,
                     )
+
                 overlap = polygon_work[work_index, :n_overlap_vertices]
                 if n_overlap_vertices < 3 or abs(compute_polygon_signed_area(overlap)) <= (  # type: ignore[arg-type]
                     minimum_relative_overlap_area * min(area_a, area_b)
@@ -1653,6 +1673,7 @@ def connect_unmatched_faces_kernel(
                         new_neighbours[:0],
                         replaced,
                     )
+
                 if n_overlap_points + overlap.shape[0] > max_new_points:
                     return (  # type: ignore[return-value]
                         1,
@@ -1669,6 +1690,7 @@ def connect_unmatched_faces_kernel(
                 for row in range(overlap.shape[0]):
                     overlap_points[n_overlap_points + row, 0] = overlap[row, 0]
                     overlap_points[n_overlap_points + row, 1] = overlap[row, 1]
+
                 n_overlap_points += overlap.shape[0]
                 overlap_offsets[n_overlaps + 1] = n_overlap_points
 
@@ -1682,11 +1704,13 @@ def connect_unmatched_faces_kernel(
                         cover_slots[cover] = slot
                         for q in range(4):
                             cover_pillars[cover, q] = face_pillars[q]
+
                     entry_overlaps[n_entries] = n_overlaps
                     if cover_head[cover] < 0:
                         cover_head[cover] = n_entries
                     else:
                         entry_next[cover_tail[cover]] = n_entries
+
                     cover_tail[cover] = n_entries
                     n_entries += 1
                 n_overlaps += 1
@@ -1711,6 +1735,7 @@ def connect_unmatched_faces_kernel(
         for row in range(4):
             pieces[0, row, 0] = polygon_c[row, 0]
             pieces[0, row, 1] = polygon_c[row, 1]
+
         n_piece_vertices[0] = 4
         n_pieces = 1
         entry = cover_head[cover]
@@ -1738,12 +1763,15 @@ def connect_unmatched_faces_kernel(
                     new_neighbours,
                     replaced,
                 )
+
             for piece in range(n_next):
                 n_vertices = next_piece_vertices[piece]
                 n_piece_vertices[piece] = n_vertices
+
                 for row in range(n_vertices):
                     pieces[piece, row, 0] = next_pieces[piece, row, 0]
                     pieces[piece, row, 1] = next_pieces[piece, row, 1]
+
             n_pieces = n_next
             entry = entry_next[entry]
 
@@ -1781,6 +1809,7 @@ def connect_unmatched_faces_kernel(
                         new_neighbours,
                         replaced,
                     )
+
         face = lookup[slot]
         if face >= 0:
             replaced[face] = True
@@ -1793,9 +1822,11 @@ def connect_unmatched_faces_kernel(
         local = unmatched_locals[entry]
         if unmatched_faces[entry] != -2 or local < 2 or local > 5:
             continue
+
         cell = unmatched_cells[entry]
         if cover_of_slot[cell * 6 + local] >= 0:
             continue
+
         n_points = 0
         for ring_position in (0, 1, 3, 2):
             corner = lateral_face_corners[local, ring_position]
@@ -1806,11 +1837,13 @@ def connect_unmatched_faces_kernel(
                 y=corner_coordinates[cell, corner, 1],
                 z=corner_coordinates[cell, corner, 2],
             )
+
         n_points = close_distinct_ring(points=footprint, n_points=n_points)
         if n_points < 3:
             continue
         if compute_ring_normal_length(points=footprint, n_points=n_points) <= 0.0:
             continue
+
         n_new_faces, n_new_points = append_face(  # type: ignore
             points=footprint,
             n_points=n_points,
@@ -1833,14 +1866,17 @@ def connect_unmatched_faces_kernel(
                 new_neighbours,
                 replaced,
             )
+
     for entry in range(n_unmatched):
         if unmatched_locals[entry] != BOTTOM_FACE_LOCAL:
             continue
+
         cell_a = unmatched_cells[entry]
         face_a = unmatched_faces[entry]
         cell_b = cell_a + layer_size
         while cell_b < nz * layer_size and active_mask[cell_b] and pinched[cell_b]:
             cell_b += layer_size
+
         if (
             cell_b >= nz * layer_size
             or not active_mask[cell_b]
@@ -1870,6 +1906,7 @@ def connect_unmatched_faces_kernel(
                     + corner_coordinates[cell_b, corner, 2]
                 ),
             )
+
         n_points = close_distinct_ring(points=footprint, n_points=n_points)
         if n_points < 3:
             continue
@@ -1900,9 +1937,11 @@ def connect_unmatched_faces_kernel(
                 new_neighbours[:0],
                 replaced,
             )
+
         used_tops[cell_b] = True
         if face_a >= 0:
             replaced[face_a] = True
+
         face_b = lookup[cell_b * 6 + TOP_FACE_LOCAL]
         if face_b >= 0:
             replaced[face_b] = True
@@ -1999,6 +2038,7 @@ def connect_unmatched_faces(
                 neighbour_cells=neighbours,
                 replaced=replaced,
             )
+
         if status == 2:
             if polygon_capacity >= MAX_POLYGON_CAPACITY:
                 raise InvalidGridError(
@@ -2038,6 +2078,7 @@ def find_distinct_points(
     capacity = 16
     while capacity < 2 * n_points:
         capacity *= 2
+
     mask = capacity - 1
     table = np.full(capacity, -1, dtype=np.int64)
     first_index = np.empty(n_points, dtype=np.int64)
@@ -2065,6 +2106,7 @@ def find_distinct_points(
                 group_of_point[point] = n_groups
                 n_groups += 1
                 break
+
             if lattice[group, 0] == q0 and lattice[group, 1] == q1 and lattice[group, 2] == q2:
                 group_of_point[point] = group
                 break
@@ -2397,6 +2439,7 @@ def resolve_fault_face_indices(
         i_range = np.arange(record.i1 - 1, record.i2, dtype=np.int64)
         if k_range.size == 0 or j_range.size == 0 or i_range.size == 0:
             continue
+
         kk, jj, ii = (
             axis.ravel() for axis in np.meshgrid(k_range, j_range, i_range, indexing="ij")
         )
@@ -2417,6 +2460,7 @@ def resolve_fault_face_indices(
             connected = cell_a_active & neighbour_active
             if not connected.any():
                 continue
+
             cells_b = (ii + di) + (jj + dj) * nx + neighbour_k * layer_size
             faces = face_of_pairs(cells_a[connected], cells_b[connected])  # type: ignore[arg-type]
             found_faces.append(faces[faces >= 0])  # type: ignore[arg-type]
@@ -2609,6 +2653,7 @@ def compute_corner_bounds(
                     low = value
                 if value > high:
                     high = value
+
             lowest[cell, axis] = low
             highest[cell, axis] = high
     return lowest, highest  # type: ignore[return-value]
@@ -2707,6 +2752,7 @@ def compute_hex_volumes_and_centroids(
                             jacobian[axis, 1] += d_eta * corners[node, axis]
                             jacobian[axis, 2] += d_zeta * corners[node, axis]
                             position[axis] += shape * corners[node, axis]
+
                     determinant = (
                         jacobian[0, 0]
                         * (jacobian[1, 1] * jacobian[2, 2] - jacobian[1, 2] * jacobian[2, 1])
@@ -2729,9 +2775,11 @@ def compute_hex_volumes_and_centroids(
             for axis in range(3):
                 lowest = corners[0, axis]
                 highest = corners[0, axis]
+
                 for node in range(1, 8):
                     lowest = min(lowest, corners[node, axis])
                     highest = max(highest, corners[node, axis])
+
                 slack = 1e-9 * (highest - lowest)
                 candidate = weighted[axis] / total_volume
                 if not (lowest - slack <= candidate <= highest + slack):
@@ -2788,6 +2836,7 @@ def rederive_corner_point_arrays(
         for nz_try in range(1, n_cells + 1):
             if n_cells % nz_try != 0:
                 continue
+
             nxy = n_cells // nz_try
             for nx_try in range(1, int(nxy**0.5) + 1):
                 if nxy % nx_try == 0:
@@ -2823,6 +2872,7 @@ def rederive_corner_point_arrays(
             int(ny),  # type: ignore[arg-type]
             int(nz),  # type: ignore[arg-type]
         )
+
     if grid.cell_statuses is not None and bool(
         (grid.cell_statuses == int(CellStatus.INACTIVE)).any()
     ):

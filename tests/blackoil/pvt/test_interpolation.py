@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from scipy.interpolate import PchipInterpolator
 
-from bores.blackoil.pvt.pchip import (
+from bores.blackoil.pvt.interpolation import (
     build_pchip_2d_derivative_interpolator,
     build_pchip_2d_interpolator,
     build_pchip_3d_derivative_interpolator,

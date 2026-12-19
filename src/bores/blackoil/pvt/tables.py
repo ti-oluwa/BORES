@@ -15,13 +15,13 @@ from scipy.interpolate import (  # type: ignore[import-untyped]
 from typing_extensions import Self
 
 from bores.blackoil.pvt.data import PVTData, PVTDataSet, get_stb_to_volume_factor
-from bores.blackoil.pvt.live_oil import invert_interpolators
-from bores.blackoil.pvt.pchip import (
+from bores.blackoil.pvt.interpolation import (
     build_pchip_2d_derivative_interpolator,
     build_pchip_2d_interpolator,
     build_pchip_3d_derivative_interpolator,
     build_pchip_3d_interpolator,
 )
+from bores.blackoil.pvt.live_oil import invert_interpolators
 from bores.blackoil.pvt.static import StaticPVT
 from bores.constants import c
 from bores.deck.file import DeckFile
