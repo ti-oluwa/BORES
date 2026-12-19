@@ -42,29 +42,39 @@ STOP_IO = object()  # Signal for stopping I/O thread
 
 
 _SIZE_ESTIMATE_DEPTH = 6
-"""How many levels of nesting `_array_bytes` follows."""
+"""How many levels of nesting `_payload_bytes` follows."""
 
 _SIZE_ESTIMATE_MAX_SEQUENCE = 10_000
 """Sequences longer than this are assumed to hold 8 byte scalars rather than being walked."""
 
 
-def _array_bytes(value: typing.Any, *, depth: int) -> int:
-    """Total `nbytes` of the numpy arrays reachable from `value`."""
+def _payload_bytes(value: typing.Any, *, depth: int) -> int:
+    """
+    Estimated bytes of the data reachable from `value`: numpy arrays by `nbytes`, text and
+    bytes by length, numbers as 8 bytes, plus 8 bytes per container slot and mapping key.
+    """
     if isinstance(value, np.ndarray):
         return value.nbytes
-    if depth <= 0 or isinstance(value, (str, bytes, int, float, bool)) or value is None:
+    if isinstance(value, (str, bytes, bytearray)):
+        return len(value)
+    if value is None or depth <= 0:
         return 0
+    if isinstance(value, (int, float, bool, np.generic)):
+        return 8
     if attrs.has(type(value)):
         return sum(
-            _array_bytes(getattr(value, field.name, None), depth=depth - 1)
+            _payload_bytes(getattr(value, field.name, None), depth=depth - 1)
             for field in attrs.fields(type(value))
         )
     if isinstance(value, typing.Mapping):
-        return sum(_array_bytes(item, depth=depth - 1) for item in value.values())
+        return sum(
+            8 + _payload_bytes(key, depth=depth - 1) + _payload_bytes(item, depth=depth - 1)
+            for key, item in value.items()
+        )
     if isinstance(value, (list, tuple, set, frozenset)):
         if len(value) > _SIZE_ESTIMATE_MAX_SEQUENCE:
             return len(value) * 8
-        return sum(_array_bytes(item, depth=depth - 1) for item in value)
+        return sum(8 + _payload_bytes(item, depth=depth - 1) for item in value)
     return 0
 
 
@@ -73,14 +83,14 @@ class DataStream(typing.Generic[SerializableT]):
     Memory-efficient stream for iterating any `Serializable` item
     with optional persistence in a `DataStore`.
 
-    Wraps a generator/iterator of `SerializableT` items and optionally persists them to
+    Wraps a generator/iterator of `Serializable` items and optionally persists them to
     a `DataStore` as they're yielded, immediately freeing memory. Supports batching for
     I/O efficiency and async I/O for non-blocking disk writes. Generic over any
     `Serializable`/`StoreSerializable` type e.g, reservoir items, well items, or any
     other item your `DataStore` backends know how to (de)serialise.
 
     **Why stream items?**
-    - Low memory overhead (items persisted immediately/eventually after yield)
+    - Lower memory overhead (items persisted immediately/eventually after yield)
     - Batch persistence for I/O efficiency
     - Optional async I/O (2-3x speedup when I/O slower than production of items)
     - Optional validation before save
@@ -116,7 +126,7 @@ class DataStream(typing.Generic[SerializableT]):
 
     ```python
     store = HDF5Store("run01.h5")
-    with DataStream(ReservoirState, source=run(), store=store, background_io=True) as stream:
+    with DataStream(ReservoirState, source=run(...), store=store, background_io=True) as stream:
         for item in stream.until(some_condition):
             analyse(item)  # background thread writes while we analyse
 
@@ -749,19 +759,19 @@ class DataStream(typing.Generic[SerializableT]):
         you only want the side effects (saving to store, creating checkpoints) without
         processing individual items.
 
-        The stream's internal mechanisms (__iter__, batching, flushing, checkpointing)
+        The stream's internal mechanisms (iteration, batching, flushing, checkpointing)
         still occur normally, only the yielding to caller is skipped.
 
         Example:
         ```python
         # Just save all items to disk without processing them
-        stream = DataStream(ItemType, source=produce(), store=store)
+        stream = DataStream(ItemType, source=produce(...), store=store)
         stream.drain()  # Items saved, nothing returned
 
         # Create checkpoints without holding items in memory
         stream = DataStream(
             ItemType,
-            source=produce(),
+            source=produce(...),
             checkpoint_interval=100,
             checkpoint_store=HDF5Store("./checkpoints.h5"),
         )
@@ -964,7 +974,8 @@ class DataStream(typing.Generic[SerializableT]):
 
     def _estimate_item_size(self, item: SerializableT) -> float:
         """
-        Estimates the memory the arrays of a single item hold, in MB.
+        Estimates the memory the data of a single item holds, in MB: arrays, text, bytes,
+        numbers and the containers around them.
 
         Walks the item's own fields (attrs fields, mappings and sequences), never its properties,
         so measuring cannot trigger a computation.
@@ -972,7 +983,7 @@ class DataStream(typing.Generic[SerializableT]):
         :param item: Item to measure
         :return: Estimated size in MB
         """
-        return _array_bytes(item, depth=_SIZE_ESTIMATE_DEPTH) / 1024 / 1024
+        return _payload_bytes(item, depth=_SIZE_ESTIMATE_DEPTH) / 1024 / 1024
 
     def should_save(self, item: SerializableT) -> bool:
         """

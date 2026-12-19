@@ -418,6 +418,38 @@ class Holder(Serializable):
         raise AssertionError("properties must not be evaluated when measuring")
 
 
+@attrs.define
+class Report(Serializable):
+    """An item with no arrays at all: text, bytes and a list of records."""
+
+    text: str
+    blob: bytes
+    rows: list[dict[str, float]]
+
+
+class TestBatchMemoryWithoutArrays:
+    """Items made of text, bytes and records count towards the batch limit too."""
+
+    def test_text_bytes_and_records_are_counted(self, tmp_path: Path) -> None:
+        def reports() -> typing.Iterator[Report]:
+            for _ in range(3):
+                yield Report(text="x" * 1_000_000, blob=b"y" * 500_000, rows=[{"v": 1.0}] * 10)
+
+        stream = DataStream(
+            Report,
+            source=reports(),
+            store=HDF5Store(tmp_path / "reports.h5"),
+            batch_size=100,
+            max_batch_memory_usage=500.0,
+        )
+        iterator = iter(stream)
+        next(iterator)
+        next(iterator)
+        assert stream.progress()["memory_usage"] >= 1.4  # about 1.5 MB of text and bytes
+        iterator.close()
+        stream.close()
+
+
 class TestBatchMemory:
     """`max_batch_memory_usage` bounds the memory the unwritten batch can hold."""
 
@@ -475,6 +507,8 @@ class TestBatchMemory:
         iterator = iter(stream)
         next(iterator)
         next(iterator)
-        assert stream.progress()["memory_usage"] == pytest.approx(2 * 1024 * 8 / 1024 / 1024)
+        # Two arrays, one list slot, and one mapping key (a slot and the one-character name)
+        expected_bytes = 2 * 1024 * 8 + 8 + (8 + 1)
+        assert stream.progress()["memory_usage"] == pytest.approx(expected_bytes / 1024 / 1024)
         iterator.close()
         stream.close()
