@@ -5,7 +5,7 @@ import typing
 import numpy as np
 
 from bores.blackoil.satfunc import scaling
-from bores.blackoil.satfunc.endpoints import CellEndpoints, ScalingScratch
+from bores.blackoil.satfunc.endpoints import CellEndpoints, TableAxisBuffers
 from bores.types import Boolean, FluidPhase, Integer, Number
 
 if typing.TYPE_CHECKING:
@@ -28,7 +28,7 @@ def scale_curve(
     axis_is_own: Boolean,
     complement: Number,
     endpoints: CellEndpoints,
-    scratch: ScalingScratch,
+    axis_buffers: TableAxisBuffers,
     derivative: Boolean,
 ) -> typing.Any:
     """
@@ -42,13 +42,13 @@ def scale_curve(
     :param axis_is_own: Whether the table is indexed by that phase.
     :param complement: What the table's axis saturation adds up to with it.
     :param endpoints: End-points of the cells, one value for each or one shared.
-    :param scratch: Buffers at least as large as the number of cells.
+    :param axis_buffers: Buffers at least as large as the number of cells.
     :param derivative: Return the slope instead of the value.
     """
     array = np.asarray(saturation, dtype=np.float64)
     flat = np.ascontiguousarray(array.reshape(-1))
     size = flat.shape[0]
-    axis, slope = scratch.axis_saturation[:size], scratch.axis_slope[:size]
+    axis, slope = axis_buffers.axis_saturation[:size], axis_buffers.axis_slope[:size]
     scaling.map_to_table_axis(
         curve=curve_id,
         saturation=flat,  # type: ignore[arg-type]
@@ -94,7 +94,7 @@ def query_scaled_oil_water_capillary_pressure(
     water_saturation: typing.Any,
     *,
     endpoints: CellEndpoints,
-    scratch: ScalingScratch,
+    axis_buffers: TableAxisBuffers,
     derivative: Boolean = False,
 ) -> typing.Any:
     """
@@ -104,7 +104,7 @@ def query_scaled_oil_water_capillary_pressure(
     :param table: Oil-water capillary pressure table.
     :param water_saturation: Water saturation of the cells.
     :param endpoints: End-points of those cells.
-    :param scratch: Buffers at least as large as the number of cells.
+    :param axis_buffers: Buffers at least as large as the number of cells.
     :param derivative: Return the slope with respect to water saturation.
     :returns: Capillary pressure, or its slope.
     """
@@ -119,7 +119,7 @@ def query_scaled_oil_water_capillary_pressure(
         axis_is_own=axis_is_own,
         complement=1.0,
         endpoints=endpoints,
-        scratch=scratch,
+        axis_buffers=axis_buffers,
         derivative=derivative,
     )
 
@@ -130,7 +130,7 @@ def query_scaled_gas_oil_capillary_pressure(
     connate_water_saturation: Number,
     *,
     endpoints: CellEndpoints,
-    scratch: ScalingScratch,
+    axis_buffers: TableAxisBuffers,
     derivative: Boolean = False,
 ) -> typing.Any:
     """
@@ -141,7 +141,7 @@ def query_scaled_gas_oil_capillary_pressure(
     :param gas_saturation: Gas saturation of the cells.
     :param connate_water_saturation: The connate water the table is read at.
     :param endpoints: End-points of those cells.
-    :param scratch: Buffers at least as large as the number of cells.
+    :param axis_buffers: Buffers at least as large as the number of cells.
     :param derivative: Return the slope with respect to gas saturation.
     :returns: Capillary pressure, or its slope.
     """
@@ -161,7 +161,7 @@ def query_scaled_gas_oil_capillary_pressure(
         axis_is_own=axis_is_own,
         complement=1.0 - swc,
         endpoints=endpoints,
-        scratch=scratch,
+        axis_buffers=axis_buffers,
         derivative=derivative,
     )
 
@@ -171,7 +171,7 @@ def query_scaled_gas_water_capillary_pressure(
     water_saturation: typing.Any,
     *,
     endpoints: CellEndpoints,
-    scratch: ScalingScratch,
+    axis_buffers: TableAxisBuffers,
     derivative: Boolean = False,
 ) -> typing.Any:
     """
@@ -183,7 +183,7 @@ def query_scaled_gas_water_capillary_pressure(
     :param table: Gas-water capillary pressure table.
     :param water_saturation: Water saturation of the cells.
     :param endpoints: End-points of those cells.
-    :param scratch: Buffers at least as large as the number of cells.
+    :param axis_buffers: Buffers at least as large as the number of cells.
     :param derivative: Return the slope with respect to water saturation.
     :returns: Capillary pressure, or its slope.
     """
@@ -198,6 +198,6 @@ def query_scaled_gas_water_capillary_pressure(
         axis_is_own=axis_is_own,
         complement=1.0,
         endpoints=endpoints,
-        scratch=scratch,
+        axis_buffers=axis_buffers,
         derivative=derivative,
     )

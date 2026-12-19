@@ -25,7 +25,7 @@ import numba
 import numpy as np
 
 from bores.blackoil.satfunc import scaling
-from bores.blackoil.satfunc.endpoints import CellEndpoints, ScalingScratch, TableCurve
+from bores.blackoil.satfunc.endpoints import CellEndpoints, TableAxisBuffers, TableCurve
 from bores.blackoil.satfunc.relperm.hysteresis.base import (
     BoundingCurves,
     HysteresisRelPermTable,
@@ -609,7 +609,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
                 connate_water_saturation=self.get_connate_water_saturation(),
                 with_derivatives=False,
                 endpoints=frame.drainage,
-                scratch=frame.scratch,
+                axis_buffers=frame.axis_buffers,
             ).non_wetting_relperm
         else:
             reversal_relperm = query_oil_water_curves(
@@ -619,7 +619,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
                 gas_saturation=typing.cast("NumberArray[OneDimension]", np.zeros(size)),
                 with_derivatives=False,
                 endpoints=frame.drainage,
-                scratch=frame.scratch,
+                axis_buffers=frame.axis_buffers,
             ).non_wetting_relperm
 
         translated = np.empty_like(saturation)
@@ -666,7 +666,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
         min_gas_saturation: NumberOrArray[NDimension] | None = None,
         endpoints: CellEndpoints | None = None,
         imbibition_endpoints: CellEndpoints | None = None,
-        scratch: ScalingScratch | None = None,
+        axis_buffers: TableAxisBuffers | None = None,
         **kwargs: typing.Any,
     ) -> tuple[RelativePermeabilities, RelativePermeabilityDerivatives | None]:
         """
@@ -696,7 +696,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
             curves.
         :param imbibition_endpoints: Each cell's imbibition end-points. Those of the imbibition
             table when not given and `endpoints` is.
-        :param scratch: Scaling buffers, at least as large as the number of cells.
+        :param axis_buffers: Scaling buffers, at least as large as the number of cells.
         :param kwargs: Extra arguments forwarded to the backing tables.
         :return: The relative permeabilities and, when requested, their derivatives
             (otherwise `None`).
@@ -739,7 +739,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
             size=size,
             endpoints=endpoints,
             imbibition_endpoints=imbibition_endpoints,
-            scratch=scratch,
+            axis_buffers=axis_buffers,
         )
         drainage_water_system = self.oil_water_drainage_table
         drainage_gas_system = self.gas_oil_drainage_table
@@ -756,8 +756,11 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
         drainage_scaling: dict[str, typing.Any] = {}
         imbibition_scaling: dict[str, typing.Any] = {}
         if frame is not None:
-            drainage_scaling = {"endpoints": frame.drainage, "scratch": frame.scratch}
-            imbibition_scaling = {"endpoints": frame.imbibition, "scratch": frame.scratch}
+            drainage_scaling = {"endpoints": frame.drainage, "axis_buffers": frame.axis_buffers}
+            imbibition_scaling = {
+                "endpoints": frame.imbibition,
+                "axis_buffers": frame.axis_buffers,
+            }
         krw_d, kro_water_d, dkrw_d, dkro_water_d = query_oil_water_curves(
             table=drainage_water_system, **curve_arguments, **drainage_scaling, **kwargs
         )

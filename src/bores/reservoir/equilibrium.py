@@ -137,7 +137,7 @@ def load_depth_tables(
     value_multiplier: Number = 1.0,
     dtype: typing.Any = None,
     quantity: typing.Literal["gas_oil_ratio", "oil_gas_ratio", "pressure"] | None = None,
-) -> dict[int, DepthTable] | None:
+) -> dict[Integer, DepthTable] | None:
     """
     Parses an `RSVD`/`RVVD`-shaped keyword into `{table_number: DepthTable}`.
 
@@ -159,7 +159,7 @@ def load_depth_tables(
 
     dtype = np.dtype(dtype) if dtype is not None else get_dtype()
     unit_system = deck_file.unit_system
-    tables: dict[int, DepthTable] = {}
+    tables: dict[Integer, DepthTable] = {}
     for table_idx, rows in enumerate(all_tables):
         if not rows:
             continue
@@ -387,12 +387,12 @@ class Equilibrium:
 
     def __init__(
         self,
-        regions: dict[int, EquilibriumRegion],
+        regions: dict[Integer, EquilibriumRegion],
         *,
-        rsvd_tables: dict[int, DepthTable] | None = None,
-        rvvd_tables: dict[int, DepthTable] | None = None,
-        pbvd_tables: dict[int, DepthTable] | None = None,
-        pdvd_tables: dict[int, DepthTable] | None = None,
+        rsvd_tables: dict[Integer, DepthTable] | None = None,
+        rvvd_tables: dict[Integer, DepthTable] | None = None,
+        pbvd_tables: dict[Integer, DepthTable] | None = None,
+        pdvd_tables: dict[Integer, DepthTable] | None = None,
         unit_system: UnitSystem | None = None,
     ) -> None:
         """
@@ -485,7 +485,7 @@ class Equilibrium:
         """Returns the number of equilibration regions."""
         return len(self.regions)
 
-    def region(self, eqlnum: int) -> EquilibriumRegion:
+    def region(self, eqlnum: Integer) -> EquilibriumRegion:
         """
         Returns the `EquilibriumRegion` for a given 1-based `EQLNUM` index.
 
@@ -500,7 +500,7 @@ class Equilibrium:
             )
         return region
 
-    def __iter__(self) -> typing.Iterator[int]:
+    def __iter__(self) -> typing.Iterator[Integer]:
         return iter(self.regions)
 
     def __len__(self) -> int:
@@ -651,7 +651,7 @@ def load_equilibrium_region(
         raise ValidationError(f"`EQUIL` record {eqlnum}: {exc}") from exc
 
 
-def load_equilibrium_regions(deck_file: DeckFile) -> dict[int, EquilibriumRegion]:
+def load_equilibrium_regions(deck_file: DeckFile) -> dict[Integer, EquilibriumRegion]:
     """
     Parses every `EQUIL` record in the deck file into `EquilibriumRegion`
     objects, keyed by 1-based `EQLNUM` index.

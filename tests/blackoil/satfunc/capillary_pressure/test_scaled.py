@@ -9,11 +9,11 @@ from bores.blackoil.satfunc.capillary_pressure.tables import (
     query_gas_oil_capillary_pressure,
     query_oil_water_capillary_pressure,
 )
-from bores.blackoil.satfunc.endpoints import CellEndpoints, make_scaling_scratch
+from bores.blackoil.satfunc.endpoints import CellEndpoints, make_table_axis_buffers
 from bores.types import Number, NumberArray, OneDimension
 
 SWC = 0.2
-SCRATCH = make_scaling_scratch(size=64, dtype=np.float64)
+SCRATCH = make_table_axis_buffers(size=64, dtype=np.float64)
 WATER = np.linspace(0.2, 0.95, 16)
 GAS = np.linspace(0.0, 0.75, 16)
 OIL_WATER_PRESSURE = 12.0 * (1.0 - (WATER - 0.2) / 0.75) ** 2 - 1.0
@@ -106,7 +106,7 @@ class TestTablesAsTheirOwnEndpoints:
             water_saturation=points,
             derivative=derivative,
             endpoints=make_endpoints(),
-            scratch=SCRATCH,
+            axis_buffers=SCRATCH,
         )
         np.testing.assert_allclose(result, expected, atol=1e-9)
 
@@ -124,7 +124,7 @@ class TestTablesAsTheirOwnEndpoints:
             connate_water_saturation=SWC,
             derivative=derivative,
             endpoints=make_endpoints(),
-            scratch=SCRATCH,
+            axis_buffers=SCRATCH,
         )
         np.testing.assert_allclose(result, expected, atol=1e-9)
 
@@ -147,7 +147,7 @@ class TestScaledCapillaryPressure:
             table=table,
             water_saturation=np.array([0.3, 0.9]),
             endpoints=endpoints,
-            scratch=SCRATCH,
+            axis_buffers=SCRATCH,
         )
         assert start == pytest.approx(22.0, abs=1e-6)
         assert end == pytest.approx(2.0 * OIL_WATER_PRESSURE[-1], abs=1e-6)
@@ -165,7 +165,7 @@ class TestScaledCapillaryPressure:
             gas_saturation=np.array([0.1, 0.6]),
             connate_water_saturation=SWC,
             endpoints=endpoints,
-            scratch=SCRATCH,
+            axis_buffers=SCRATCH,
         )
         assert start == pytest.approx(0.0, abs=1e-6)
         assert end == pytest.approx(3.0, abs=1e-6)
@@ -185,13 +185,13 @@ class TestScaledCapillaryPressure:
             water_saturation=points,
             derivative=True,
             endpoints=endpoints,
-            scratch=SCRATCH,
+            axis_buffers=SCRATCH,
         )
         up = query_oil_water_capillary_pressure(
-            table=table, water_saturation=points + step, endpoints=endpoints, scratch=SCRATCH
+            table=table, water_saturation=points + step, endpoints=endpoints, axis_buffers=SCRATCH
         )
         down = query_oil_water_capillary_pressure(
-            table=table, water_saturation=points - step, endpoints=endpoints, scratch=SCRATCH
+            table=table, water_saturation=points - step, endpoints=endpoints, axis_buffers=SCRATCH
         )
         np.testing.assert_allclose(slope, (up - down) / (2.0 * step), atol=2e-4)
 
@@ -209,21 +209,21 @@ class TestScaledCapillaryPressure:
             connate_water_saturation=SWC,
             derivative=True,
             endpoints=endpoints,
-            scratch=SCRATCH,
+            axis_buffers=SCRATCH,
         )
         up = query_gas_oil_capillary_pressure(
             table=table,
             gas_saturation=points + step,
             connate_water_saturation=SWC,
             endpoints=endpoints,
-            scratch=SCRATCH,
+            axis_buffers=SCRATCH,
         )
         down = query_gas_oil_capillary_pressure(
             table=table,
             gas_saturation=points - step,
             connate_water_saturation=SWC,
             endpoints=endpoints,
-            scratch=SCRATCH,
+            axis_buffers=SCRATCH,
         )
         np.testing.assert_allclose(slope, (up - down) / (2.0 * step), atol=2e-4)
 
@@ -243,7 +243,7 @@ class TestThreePhaseTableScaling:
             oil_saturation=np.array([0.8, 0.3]),
             gas_saturation=np.array([0.75, 0.3]),
             endpoints=endpoints,
-            scratch=SCRATCH,
+            axis_buffers=SCRATCH,
         )
         pressures = table.evaluate(**arguments)
         assert pressures["oil_water"][0] == pytest.approx(22.0, abs=1e-6)
@@ -301,7 +301,7 @@ class TestGasWaterScaling:
             oil_saturation=np.zeros(1),
             gas_saturation=np.array([0.35]),
             endpoints=endpoints,
-            scratch=SCRATCH,
+            axis_buffers=SCRATCH,
         )
         # Sw = 0.65 is halfway through the cell's [0.3, 1.0], so halfway through the table's
         # [0.2, 1.0] (Sw = 0.6, Sg = 0.4, Pc = 2), and the table's largest pressure (4) becomes 8
@@ -316,12 +316,12 @@ class TestGasWaterScaling:
         arguments = dict(water_saturation=sw, oil_saturation=0.0 * sw, gas_saturation=1.0 - sw)
         own = make_endpoints(capillary_connate_water=0.2, maximum_water=1.0)
         np.testing.assert_allclose(
-            table.evaluate(**arguments, endpoints=own, scratch=SCRATCH)["gas_water"],
+            table.evaluate(**arguments, endpoints=own, axis_buffers=SCRATCH)["gas_water"],
             table.evaluate(**arguments)["gas_water"],
             atol=1e-9,
         )
         np.testing.assert_allclose(
-            table.derivatives(**arguments, endpoints=own, scratch=SCRATCH)["dpcgw_dsg"],
+            table.derivatives(**arguments, endpoints=own, axis_buffers=SCRATCH)["dpcgw_dsg"],
             table.derivatives(**arguments)["dpcgw_dsg"],
             atol=1e-9,
         )
@@ -345,7 +345,7 @@ class TestGasWaterScaling:
                 oil_saturation=0.0 * gas,
                 gas_saturation=gas,
                 endpoints=endpoints,
-                scratch=SCRATCH,
+                axis_buffers=SCRATCH,
             )["gas_water"]
 
         slope = table.derivatives(
@@ -353,7 +353,7 @@ class TestGasWaterScaling:
             oil_saturation=0.0 * sg,
             gas_saturation=sg,
             endpoints=endpoints,
-            scratch=SCRATCH,
+            axis_buffers=SCRATCH,
         )["dpcgw_dsg"]
         numerical = (pressure(sg + step) - pressure(sg - step)) / (2 * step)
         np.testing.assert_allclose(slope, numerical, atol=1e-5)

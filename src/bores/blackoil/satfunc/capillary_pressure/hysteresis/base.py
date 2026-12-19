@@ -15,8 +15,8 @@ from bores.blackoil.satfunc.capillary_pressure.tables import (
 )
 from bores.blackoil.satfunc.endpoints import (
     CellEndpoints,
-    ScalingScratch,
-    make_scaling_scratch,
+    TableAxisBuffers,
+    make_table_axis_buffers,
 )
 from bores.errors import ValidationError
 from bores.types import (
@@ -74,7 +74,7 @@ def query_oil_water_curve(
     with_derivatives: Boolean,
     memo: EvaluationMemo,
     endpoints: CellEndpoints | None = None,
-    scratch: ScalingScratch | None = None,
+    axis_buffers: TableAxisBuffers | None = None,
     **kwargs: typing.Any,
 ) -> CapillaryCurve:
     """
@@ -92,13 +92,16 @@ def query_oil_water_curve(
     :param memo: Evaluations of three-phase tables already made in this call.
     :param endpoints: End-points to read a tabulated table through, one value per cell or one
         shared, or `None` to read it as it is.
-    :param scratch: Scaling buffers, needed with `endpoints`.
+    :param axis_buffers: Scaling buffers, needed with `endpoints`.
     :param kwargs: Extra arguments forwarded to a three-phase table.
     :return: Tuple of `Pcow` and `dPcow/dSw`.
     """
     if isinstance(table, TwoPhaseCapillaryPressureTable):
         value = query_oil_water_capillary_pressure(
-            table=table, water_saturation=water_saturation, endpoints=endpoints, scratch=scratch
+            table=table,
+            water_saturation=water_saturation,
+            endpoints=endpoints,
+            axis_buffers=axis_buffers,
         )
         if not with_derivatives:
             return CapillaryCurve(pressure=value, pressure_slope=None)
@@ -109,7 +112,7 @@ def query_oil_water_curve(
                 water_saturation=water_saturation,
                 derivative=True,
                 endpoints=endpoints,
-                scratch=scratch,
+                axis_buffers=axis_buffers,
             ),
         )
 
@@ -121,7 +124,7 @@ def query_oil_water_curve(
         with_derivatives=with_derivatives,
         memo=memo,
         endpoints=endpoints,
-        scratch=scratch,
+        axis_buffers=axis_buffers,
         **kwargs,
     )
     return CapillaryCurve(
@@ -144,7 +147,7 @@ def query_gas_oil_curve(
     with_derivatives: Boolean,
     memo: EvaluationMemo,
     endpoints: CellEndpoints | None = None,
-    scratch: ScalingScratch | None = None,
+    axis_buffers: TableAxisBuffers | None = None,
     **kwargs: typing.Any,
 ) -> CapillaryCurve:
     """
@@ -165,7 +168,7 @@ def query_gas_oil_curve(
     :param memo: Evaluations of three-phase tables already made in this call.
     :param endpoints: End-points to read a tabulated table through, one value per cell or one
         shared, or `None` to read it as it is.
-    :param scratch: Scaling buffers, needed with `endpoints`.
+    :param axis_buffers: Scaling buffers, needed with `endpoints`.
     :param kwargs: Extra arguments forwarded to a three-phase table.
     :return: Tuple of `Pcgo` and `dPcgo/dSg`.
     """
@@ -175,7 +178,7 @@ def query_gas_oil_curve(
             gas_saturation=gas_saturation,
             connate_water_saturation=connate_water_saturation,
             endpoints=endpoints,
-            scratch=scratch,
+            axis_buffers=axis_buffers,
         )
         if not with_derivatives:
             return CapillaryCurve(pressure=value, pressure_slope=None)
@@ -187,7 +190,7 @@ def query_gas_oil_curve(
                 connate_water_saturation=connate_water_saturation,
                 derivative=True,
                 endpoints=endpoints,
-                scratch=scratch,
+                axis_buffers=axis_buffers,
             ),
         )
 
@@ -199,7 +202,7 @@ def query_gas_oil_curve(
         with_derivatives=with_derivatives,
         memo=memo,
         endpoints=endpoints,
-        scratch=scratch,
+        axis_buffers=axis_buffers,
         **kwargs,
     )
     return CapillaryCurve(
@@ -221,7 +224,7 @@ def evaluate_three_phase_table(
     with_derivatives: Boolean,
     memo: EvaluationMemo,
     endpoints: CellEndpoints | None = None,
-    scratch: ScalingScratch | None = None,
+    axis_buffers: TableAxisBuffers | None = None,
     **kwargs: typing.Any,
 ) -> ThreePhaseEvaluation:
     """
@@ -238,7 +241,7 @@ def evaluate_three_phase_table(
     :param with_derivatives: Whether to compute the derivatives.
     :param memo: Evaluations already made in this call.
     :param endpoints: End-points to read the table through, or `None` to read it as it is.
-    :param scratch: Scaling buffers, needed with `endpoints`.
+    :param axis_buffers: Scaling buffers, needed with `endpoints`.
     :param kwargs: Extra arguments forwarded to the table.
     :returns: The pressures and, when asked for, their derivatives.
     """
@@ -254,7 +257,7 @@ def evaluate_three_phase_table(
         **kwargs,
     )
     if endpoints is not None:
-        arguments.update(endpoints=endpoints, scratch=scratch)  # type: ignore[arg-type]
+        arguments.update(endpoints=endpoints, axis_buffers=axis_buffers)  # type: ignore[arg-type]
 
     if with_derivatives:
         result = table.evaluate_with_derivatives(**arguments)
@@ -428,14 +431,14 @@ class HysteresisCapillaryPressureTable(CapillaryPressureTable):
             imbibition_table is not drainage_table or imbibition_endpoints is not endpoints
         )
 
-    def resolve_scratch(
+    def resolve_axis_buffers(
         self,
         *,
         size: Integer,
         endpoints: CellEndpoints | None,
         imbibition_endpoints: CellEndpoints | None,
-        scratch: ScalingScratch | None,
-    ) -> ScalingScratch | None:
+        axis_buffers: TableAxisBuffers | None,
+    ) -> TableAxisBuffers | None:
         """
         Returns the buffers to scale the cells' curves with, allocating them when end-points are
         given without them.
@@ -443,21 +446,22 @@ class HysteresisCapillaryPressureTable(CapillaryPressureTable):
         :param size: Number of cells.
         :param endpoints: End-points of the drainage curves, or `None`.
         :param imbibition_endpoints: End-points of the imbibition curves, or `None`.
-        :param scratch: The buffers given, if any.
+        :param axis_buffers: The buffers given, if any.
         :returns: The buffers, or `None` when nothing is scaled.
         :raises ValidationError: If end-points are given for a parametric curve, which takes them
             as its parameters.
         """
         if endpoints is None and imbibition_endpoints is None:
-            return scratch
+            return axis_buffers
         if not self.has_tabular_curves():
             raise ValidationError(
                 "Only tabulated curves are scaled to each cell's end-points. A parametric model "
                 "takes them as its parameters."
             )
-        if scratch is None:
-            return make_scaling_scratch(size=int(size), dtype=np.float64)
-        return scratch
+
+        if axis_buffers is None:
+            return make_table_axis_buffers(size=int(size), dtype=np.float64)
+        return axis_buffers
 
     def has_tabular_curves(self) -> Boolean:
         """

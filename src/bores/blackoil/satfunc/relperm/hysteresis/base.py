@@ -8,9 +8,9 @@ import numpy as np
 
 from bores.blackoil.satfunc.endpoints import (
     CellEndpoints,
-    ScalingScratch,
+    TableAxisBuffers,
     get_table_endpoints,
-    make_scaling_scratch,
+    make_table_axis_buffers,
 )
 from bores.blackoil.satfunc.relperm.hysteresis.kernels import (
     CurveSet,
@@ -98,7 +98,7 @@ def query_oil_water_curves(
     gas_saturation: NumberArray[OneDimension],
     with_derivatives: Boolean,
     endpoints: CellEndpoints | None = None,
-    scratch: ScalingScratch | None = None,
+    axis_buffers: TableAxisBuffers | None = None,
     **kwargs: typing.Any,
 ) -> TwoPhaseRelPerms:
     """
@@ -115,15 +115,18 @@ def query_oil_water_curves(
     :param with_derivatives: Whether to compute the slopes. They are `None` otherwise.
     :param endpoints: End-points to read a tabulated table through, one value per cell or one
         shared, or `None` to read it as it is.
-    :param scratch: Scaling buffers, needed with `endpoints`.
+    :param axis_buffers: Scaling buffers, needed with `endpoints`.
     :param kwargs: Extra arguments forwarded to a three-phase table.
     :return: `krw`, `kro`, `dkrw/dSw` and `dkro/dSw`, wetting phase first.
     """
     if endpoints is not None:
-        kwargs = {**kwargs, "endpoints": endpoints, "scratch": scratch}
+        kwargs = {**kwargs, "endpoints": endpoints, "axis_buffers": axis_buffers}
     if isinstance(table, TwoPhaseRelPermTable):
         krw, kro = query_oil_water_system(
-            table=table, water_saturation=water_saturation, endpoints=endpoints, scratch=scratch
+            table=table,
+            water_saturation=water_saturation,
+            endpoints=endpoints,
+            axis_buffers=axis_buffers,
         )
         if not with_derivatives:
             return TwoPhaseRelPerms(
@@ -138,7 +141,7 @@ def query_oil_water_curves(
             water_saturation=water_saturation,
             derivative=True,
             endpoints=endpoints,
-            scratch=scratch,
+            axis_buffers=axis_buffers,
         )
         return TwoPhaseRelPerms(
             wetting_relperm=krw,
@@ -186,7 +189,7 @@ def query_gas_oil_curves(
     connate_water_saturation: Number,
     with_derivatives: Boolean,
     endpoints: CellEndpoints | None = None,
-    scratch: ScalingScratch | None = None,
+    axis_buffers: TableAxisBuffers | None = None,
     **kwargs: typing.Any,
 ) -> TwoPhaseRelPerms:
     """
@@ -205,12 +208,12 @@ def query_gas_oil_curves(
     :param with_derivatives: Whether to compute the slopes. They are `None` otherwise.
     :param endpoints: End-points to read a tabulated table through, one value per cell or one
         shared, or `None` to read it as it is.
-    :param scratch: Scaling buffers, needed with `endpoints`.
+    :param axis_buffers: Scaling buffers, needed with `endpoints`.
     :param kwargs: Extra arguments forwarded to a three-phase table.
     :return: `kro`, `krg`, `dkro/dSg` and `dkrg/dSg`, wetting phase first.
     """
     if endpoints is not None:
-        kwargs = {**kwargs, "endpoints": endpoints, "scratch": scratch}
+        kwargs = {**kwargs, "endpoints": endpoints, "axis_buffers": axis_buffers}
 
     if isinstance(table, TwoPhaseRelPermTable):
         krg, kro = query_gas_oil_system(
@@ -218,7 +221,7 @@ def query_gas_oil_curves(
             gas_saturation=gas_saturation,
             connate_water_saturation=connate_water_saturation,
             endpoints=endpoints,
-            scratch=scratch,
+            axis_buffers=axis_buffers,
         )
         if not with_derivatives:
             return TwoPhaseRelPerms(
@@ -234,7 +237,7 @@ def query_gas_oil_curves(
             connate_water_saturation=connate_water_saturation,
             derivative=True,
             endpoints=endpoints,
-            scratch=scratch,
+            axis_buffers=axis_buffers,
         )
         return TwoPhaseRelPerms(
             wetting_relperm=kro,
@@ -384,7 +387,7 @@ class ScaledFrame(typing.NamedTuple):
     imbibition: CellEndpoints
     """End-points of the imbibition curves, one value per cell or one shared."""
 
-    scratch: ScalingScratch
+    axis_buffers: TableAxisBuffers
     """Buffers for scaling, at least as large as the number of cells."""
 
     @property
@@ -658,7 +661,7 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
         size: Integer,
         endpoints: CellEndpoints | None,
         imbibition_endpoints: CellEndpoints | None,
-        scratch: ScalingScratch | None,
+        axis_buffers: TableAxisBuffers | None,
     ) -> ScaledFrame | None:
         """
         Returns the frame the cells' curves are scaled to, or `None` for the tables' own.
@@ -669,7 +672,7 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
         :param size: Number of cells.
         :param endpoints: End-points of the drainage curves, or `None` for the tables' own.
         :param imbibition_endpoints: End-points of the imbibition curves.
-        :param scratch: Scaling buffers, allocated when not given.
+        :param axis_buffers: Scaling buffers, allocated when not given.
         :returns: The frame.
         :raises ValidationError: If the end-points are given for a table with a parametric
             curve, which takes its end-points as parameters.
@@ -691,13 +694,13 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
         frame = ScaledFrame(
             drainage=endpoints,
             imbibition=imbibition_endpoints,
-            scratch=scratch
-            if scratch is not None
-            else make_scaling_scratch(size=int(size), dtype=np.float64),
+            axis_buffers=axis_buffers
+            if axis_buffers is not None
+            else make_table_axis_buffers(size=int(size), dtype=np.float64),
         )
-        if frame.scratch.axis_saturation.shape[0] < size:
+        if frame.axis_buffers.axis_saturation.shape[0] < size:
             raise ValidationError(
-                f"The scaling buffers hold {frame.scratch.axis_saturation.shape[0]} cells, "
+                f"The scaling buffers hold {frame.axis_buffers.axis_saturation.shape[0]} cells, "
                 f"but {size} are evaluated."
             )
         return frame

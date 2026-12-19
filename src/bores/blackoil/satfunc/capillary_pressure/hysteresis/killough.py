@@ -19,7 +19,7 @@ from bores.blackoil.satfunc.capillary_pressure.hysteresis.base import (
     query_gas_oil_curve,
     query_oil_water_curve,
 )
-from bores.blackoil.satfunc.endpoints import CellEndpoints, ScalingScratch
+from bores.blackoil.satfunc.endpoints import CellEndpoints, TableAxisBuffers
 from bores.blackoil.satfunc.utils import flatten_kernel_input, scan_curve_kernel
 from bores.types import (
     Boolean,
@@ -157,7 +157,7 @@ class KilloughCapillaryPressureTable(HysteresisCapillaryPressureTable):
         min_gas_saturation: NumberOrArray[NDimension] | None = None,
         endpoints: CellEndpoints | None = None,
         imbibition_endpoints: CellEndpoints | None = None,
-        scratch: ScalingScratch | None = None,
+        axis_buffers: TableAxisBuffers | None = None,
         **kwargs: typing.Any,
     ) -> tuple[CapillaryPressures, CapillaryPressureDerivatives | None]:
         """
@@ -187,7 +187,7 @@ class KilloughCapillaryPressureTable(HysteresisCapillaryPressureTable):
         :param imbibition_endpoints: Each cell's imbibition end-points, which the imbibition
             curves are scaled to, or `None` for the tables' own. The scanning curves run
             between the two scaled curves.
-        :param scratch: Scaling buffers, at least as large as the number of cells.
+        :param axis_buffers: Scaling buffers, at least as large as the number of cells.
         :param kwargs: Extra arguments forwarded to the backing tables.
         :return: The capillary pressures and, when requested, their derivatives (otherwise
             `None`).
@@ -239,14 +239,14 @@ class KilloughCapillaryPressureTable(HysteresisCapillaryPressureTable):
 
         connate_water_saturation = self.get_connate_water_saturation()
         memo: EvaluationMemo = {}
-        scratch = self.resolve_scratch(
+        axis_buffers = self.resolve_axis_buffers(
             size=size,
             endpoints=endpoints,
             imbibition_endpoints=imbibition_endpoints,
-            scratch=scratch,
+            axis_buffers=axis_buffers,
         )
-        drainage_scaling = {"endpoints": endpoints, "scratch": scratch}
-        imbibition_scaling = {"endpoints": imbibition_endpoints, "scratch": scratch}
+        drainage_scaling = {"endpoints": endpoints, "axis_buffers": axis_buffers}
+        imbibition_scaling = {"endpoints": imbibition_endpoints, "axis_buffers": axis_buffers}
         arguments = dict(
             water_saturation=sw,
             oil_saturation=so,

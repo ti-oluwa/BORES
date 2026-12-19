@@ -105,8 +105,10 @@ def map_saturation(
         if saturation >= middle:
             slope = (table_high - table_middle) / (high - middle)
             return table_middle + (saturation - middle) * slope, slope
+
         slope = (table_middle - table_low) / (middle - low)
         return table_low + (saturation - low) * slope, slope
+
     slope = (table_high - table_low) / (high - low)
     return table_low + (saturation - low) * slope, slope
 

@@ -34,7 +34,7 @@ from bores.blackoil.satfunc.endpoints import (
     get_leverett_rock_arguments,
     get_maximum_water_capillary_pressure,
     get_table_endpoints,
-    make_scaling_scratch,
+    make_table_axis_buffers,
 )
 from bores.blackoil.satfunc.regions import SatFunc
 from bores.constants import c
@@ -775,7 +775,9 @@ def get_saturations_from_capillary_pressure(
         assert saturation_samples is not None
         return dict(
             endpoints=scaling.select(cells).repeat(saturation_samples),
-            scratch=make_scaling_scratch(size=len(cells) * saturation_samples, dtype=np.float64),
+            axis_buffers=make_table_axis_buffers(
+                size=len(cells) * saturation_samples, dtype=np.float64
+            ),
         )
 
     def endpoint_arguments(
@@ -928,7 +930,9 @@ def get_saturations_from_capillary_pressure(
                 **(  # type: ignore[arg-type]
                     dict(
                         endpoints=scaling.select(overlapping),  # type: ignore[arg-type]
-                        scratch=make_scaling_scratch(size=len(overlapping), dtype=np.float64),
+                        axis_buffers=make_table_axis_buffers(
+                            size=len(overlapping), dtype=np.float64
+                        ),
                     )
                     if scaling is not None and scales_table
                     else {}
@@ -1674,7 +1678,7 @@ def initialize_gas_water_center_point_equilibrium(
                 cells = endpoints[-1].astype(np.intp)
                 scaling_arguments = dict(
                     endpoints=scaling.select(cells).repeat(saturation_samples),
-                    scratch=make_scaling_scratch(
+                    axis_buffers=make_table_axis_buffers(
                         size=len(cells) * saturation_samples,
                         dtype=np.float64,  # type: ignore[operator]
                     ),
@@ -2098,7 +2102,7 @@ def initialize_equilibrium_arrays(
             ).capillary_pressure
 
         rsvd_table = (
-            equilibrium.rsvd_tables.get(equilibrium_region.rsvd_table)
+            equilibrium.rsvd_tables.get(equilibrium_region.rsvd_table) 
             if equilibrium_region.uses_rsvd and equilibrium.rsvd_tables
             else None
         )
@@ -2430,7 +2434,7 @@ def compute_initial_capillary_pressures(
             **(
                 dict(
                     endpoints=endpoint_scaling.select(mask),
-                    scratch=make_scaling_scratch(
+                    axis_buffers=make_table_axis_buffers(
                         size=int(np.count_nonzero(mask))
                         if isinstance(mask, np.ndarray)
                         else n_cells,
@@ -2798,6 +2802,7 @@ def warn_on_inconsistent_phase_state(
     for description, (offending, shortfall) in findings.items():
         if active is not None:
             offending = offending & active
+            
         count = int(offending.sum())
         if count:
             warnings.warn(
@@ -2972,7 +2977,7 @@ def scale_capillary_pressure_to_initial_water(
                 oil_saturation=np.zeros_like(swatinit) if gas_water else 1.0 - swatinit,
                 gas_saturation=1.0 - swatinit if gas_water else np.zeros_like(swatinit),
                 endpoints=unscaled,
-                scratch=make_scaling_scratch(size=cells.size, dtype=np.float64),
+                axis_buffers=make_table_axis_buffers(size=cells.size, dtype=np.float64),
             )[pressure_key],
             dtype=np.float64,
         )

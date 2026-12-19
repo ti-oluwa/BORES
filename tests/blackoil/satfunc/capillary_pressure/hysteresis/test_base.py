@@ -13,7 +13,7 @@ from bores.blackoil.satfunc.capillary_pressure.hysteresis import (
     KilloughCapillaryPressureTable,
 )
 from bores.blackoil.satfunc.capillary_pressure.tables import TwoPhaseCapillaryPressureTable
-from bores.blackoil.satfunc.endpoints import CellEndpoints, make_scaling_scratch
+from bores.blackoil.satfunc.endpoints import CellEndpoints, make_table_axis_buffers
 from bores.types import BooleanArray, FloatArray, OneDimension
 from tests.blackoil.satfunc.capillary_pressure.test_scaled import (
     OIL_WATER_PRESSURE,
@@ -78,7 +78,7 @@ def oil_water(
         scaling = dict(
             endpoints=drainage,
             imbibition_endpoints=imbibition,
-            scratch=make_scaling_scratch(size=SATURATION.size, dtype=np.float64),
+            axis_buffers=make_table_axis_buffers(size=SATURATION.size, dtype=np.float64),
         )
     gas = np.zeros(SATURATION.size)
     values, slopes = table.evaluate_with_derivatives(

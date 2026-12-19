@@ -31,7 +31,7 @@ __all__ = [
     "CellEndpoints",
     "EndpointScaling",
     "GroupedEndpoints",
-    "ScalingScratch",
+    "TableAxisBuffers",
     "TableCurve",
     "build_endpoint_scaling",
     "capillary_pressure_uses_rock",
@@ -43,7 +43,7 @@ __all__ = [
     "get_maximum_water_capillary_pressure",
     "get_table_endpoints",
     "is_scalable",
-    "make_scaling_scratch",
+    "make_table_axis_buffers",
     "pick",
     "resolve_imbibition_endpoints",
 ]
@@ -177,7 +177,7 @@ class TableCurve(typing.NamedTuple):
     """What the saturation the table is indexed by adds up to with the curve's own phase."""
 
 
-class ScalingScratch(typing.NamedTuple):
+class TableAxisBuffers(typing.NamedTuple):
     """
     Buffers that scaling reuses for every curve and every call, sized to the largest group of
     cells, so that scaling allocates nothing of its own.
@@ -190,15 +190,15 @@ class ScalingScratch(typing.NamedTuple):
     """The derivative of that saturation with respect to the saturation the curve is queried at."""
 
 
-def make_scaling_scratch(*, size: Integer, dtype: npt.DTypeLike) -> ScalingScratch:
+def make_table_axis_buffers(*, size: Integer, dtype: npt.DTypeLike) -> TableAxisBuffers:
     """
-    Returns scratch buffers for scaling up to `size` cells at once.
+    Returns axis buffers for scaling up to `size` cells at once.
 
     :param size: The largest number of cells scaled in one call.
     :param dtype: Floating-point type of the buffers.
     :returns: The buffers.
     """
-    return ScalingScratch(
+    return TableAxisBuffers(
         axis_saturation=np.empty(size, dtype=dtype),  # type: ignore[arg-type]
         axis_slope=np.empty(size, dtype=dtype),  # type: ignore[arg-type]
     )
@@ -303,7 +303,7 @@ class GroupedEndpoints:
     take. `None` for any other group.
     """
 
-    scratch: ScalingScratch
+    axis_buffers: TableAxisBuffers
     """Buffers for scaling, large enough for the largest group."""
 
 
@@ -458,7 +458,7 @@ class EndpointScaling:
 
         :param region_groups: The cells grouped by region.
         :param satfunc: The saturation functions the groups are evaluated with.
-        :returns: The end-points of each group and the scratch buffers to scale them with.
+        :returns: The end-points of each group and the axis buffers to scale them with.
         """
         drainage_groups: list[CellEndpoints | None] = []
         relperm_overrides: list[dict[str, NumberArray[OneDimension]] | None] = []
@@ -518,7 +518,7 @@ class EndpointScaling:
             relperm_overrides=tuple(relperm_overrides),
             capillary_overrides=tuple(capillary_overrides),
             imbibition_overrides=tuple(imbibition_overrides),
-            scratch=make_scaling_scratch(size=largest, dtype=np.float64),
+            axis_buffers=make_table_axis_buffers(size=largest, dtype=np.float64),
         )
 
 

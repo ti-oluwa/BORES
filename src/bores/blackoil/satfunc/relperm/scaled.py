@@ -5,7 +5,7 @@ import typing
 import numpy as np
 
 from bores.blackoil.satfunc import scaling
-from bores.blackoil.satfunc.endpoints import CellEndpoints, ScalingScratch, TableCurve
+from bores.blackoil.satfunc.endpoints import CellEndpoints, TableAxisBuffers, TableCurve
 from bores.types import Boolean, FluidPhase, Number, NumberArray, OneDimension
 
 if typing.TYPE_CHECKING:
@@ -95,7 +95,7 @@ def scale_phase(
     saturation: NumberArray[OneDimension],
     curve: TableCurve,
     endpoints: CellEndpoints,
-    scratch: ScalingScratch,
+    axis_buffers: TableAxisBuffers,
     derivative: Boolean,
 ) -> NumberArray[OneDimension]:
     """
@@ -103,7 +103,7 @@ def scale_phase(
     saturation `saturation` is.
     """
     size = saturation.shape[0]
-    axis, slope = scratch.axis_saturation[:size], scratch.axis_slope[:size]
+    axis, slope = axis_buffers.axis_saturation[:size], axis_buffers.axis_slope[:size]
     scaling.map_to_table_axis(
         curve=curve_id,
         saturation=saturation,
@@ -147,7 +147,7 @@ def query_scaled_oil_water_system(
     water_saturation: typing.Any,
     *,
     endpoints: CellEndpoints,
-    scratch: ScalingScratch,
+    axis_buffers: TableAxisBuffers,
     derivative: Boolean = False,
 ) -> tuple[typing.Any, typing.Any]:
     """
@@ -157,7 +157,7 @@ def query_scaled_oil_water_system(
     :param table: Oil-water table.
     :param water_saturation: Water saturation of the cells.
     :param endpoints: End-points of those cells, one value for each or one shared.
-    :param scratch: Buffers at least as large as the number of cells.
+    :param axis_buffers: Buffers at least as large as the number of cells.
     :param derivative: Return the slopes with respect to water saturation.
     :returns: `(water, oil)` relative permeabilities or their slopes.
     """
@@ -187,7 +187,7 @@ def query_scaled_oil_water_system(
         saturation=sw,
         curve=water,
         endpoints=endpoints,
-        scratch=scratch,
+        axis_buffers=axis_buffers,
         derivative=derivative,
     )
     kro = scale_phase(
@@ -197,7 +197,7 @@ def query_scaled_oil_water_system(
         saturation=sw,
         curve=oil,
         endpoints=endpoints,
-        scratch=scratch,
+        axis_buffers=axis_buffers,
         derivative=derivative,
     )
     return krw.reshape(shape), kro.reshape(shape)
@@ -241,7 +241,7 @@ def query_scaled_gas_oil_system(
     connate_water_saturation: Number,
     *,
     endpoints: CellEndpoints,
-    scratch: ScalingScratch,
+    axis_buffers: TableAxisBuffers,
     derivative: Boolean = False,
 ) -> tuple[typing.Any, typing.Any]:
     """
@@ -253,7 +253,7 @@ def query_scaled_gas_oil_system(
     :param gas_saturation: Gas saturation of the cells.
     :param connate_water_saturation: The connate water the table is read at.
     :param endpoints: End-points of those cells, one value for each or one shared.
-    :param scratch: Buffers at least as large as the number of cells.
+    :param axis_buffers: Buffers at least as large as the number of cells.
     :param derivative: Return the slopes with respect to gas saturation.
     :returns: `(gas, oil)` relative permeabilities or their slopes.
     """
@@ -285,7 +285,7 @@ def query_scaled_gas_oil_system(
         saturation=sg,
         curve=gas,
         endpoints=endpoints,
-        scratch=scratch,
+        axis_buffers=axis_buffers,
         derivative=derivative,
     )
     kro = scale_phase(
@@ -295,7 +295,7 @@ def query_scaled_gas_oil_system(
         saturation=sg,
         curve=oil,
         endpoints=endpoints,
-        scratch=scratch,
+        axis_buffers=axis_buffers,
         derivative=derivative,
     )
     return krg.reshape(shape), kro.reshape(shape)
@@ -306,7 +306,7 @@ def query_scaled_gas_water_system(
     water_saturation: typing.Any,
     *,
     endpoints: CellEndpoints,
-    scratch: ScalingScratch,
+    axis_buffers: TableAxisBuffers,
     derivative: Boolean = False,
 ) -> tuple[typing.Any, typing.Any]:
     """
@@ -319,7 +319,7 @@ def query_scaled_gas_water_system(
     :param table: Gas-water table.
     :param water_saturation: Water saturation of the cells.
     :param endpoints: End-points of those cells, one value for each or one shared.
-    :param scratch: Buffers at least as large as the number of cells.
+    :param axis_buffers: Buffers at least as large as the number of cells.
     :param derivative: Return the slopes with respect to water saturation.
     :returns: `(water, gas)` relative permeabilities or their slopes.
     """
@@ -349,7 +349,7 @@ def query_scaled_gas_water_system(
         saturation=sw,
         curve=water,
         endpoints=endpoints,
-        scratch=scratch,
+        axis_buffers=axis_buffers,
         derivative=derivative,
     )
     krg = scale_phase(
@@ -359,7 +359,7 @@ def query_scaled_gas_water_system(
         saturation=sw,
         curve=gas,
         endpoints=endpoints,
-        scratch=scratch,
+        axis_buffers=axis_buffers,
         derivative=derivative,
     )
     return krw.reshape(shape), krg.reshape(shape)

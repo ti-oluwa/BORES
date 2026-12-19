@@ -116,9 +116,9 @@ class TestGroupedEndpoints:
         grouped, _ = self.groups("KRW\n 0.5 0.5 0.9 0.9 /\n")
         assert all(group is not None for group in grouped.drainage)
 
-    def test_the_scratch_holds_the_largest_group(self) -> None:
+    def test_the_axis_buffers_hold_the_largest_group(self) -> None:
         grouped, _ = self.groups("KRW\n 0.5 0.5 0.9 0.9 /\n")
-        assert grouped.scratch.axis_saturation.shape[0] >= 2
+        assert grouped.axis_buffers.axis_saturation.shape[0] >= 2
 
 
 class TestParametricOverrides:

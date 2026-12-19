@@ -11,7 +11,7 @@ import pytest
 from bores.blackoil.satfunc.endpoints import (
     CellEndpoints,
     get_table_endpoints,
-    make_scaling_scratch,
+    make_table_axis_buffers,
 )
 from bores.blackoil.satfunc.hysteresis import HysteresisOptions, as_hysteresis_relperm_table
 from bores.blackoil.satfunc.relperm.hysteresis.base import HysteresisRelPermTable
@@ -80,7 +80,7 @@ def evaluate(
         scaling = dict(
             endpoints=drainage,
             imbibition_endpoints=imbibition,
-            scratch=make_scaling_scratch(size=water.size, dtype=np.float64),
+            axis_buffers=make_table_axis_buffers(size=water.size, dtype=np.float64),
         )
     values, slopes = table.evaluate_with_derivatives(
         water_saturation=water,
@@ -240,7 +240,7 @@ class TestScaledImbibitionCriticalGas:
             1.0 - water - gas,
             gas,
             endpoints=cell_drainage,
-            scratch=make_scaling_scratch(size=2, dtype=np.float64),
+            axis_buffers=make_table_axis_buffers(size=2, dtype=np.float64),
         )["gas"]
         assert on_drainage[1] != pytest.approx(
             drainage.evaluate(water, 1.0 - water - gas, gas)["gas"][1]
@@ -306,7 +306,7 @@ class TestScaledDerivatives:
                 **history,
                 endpoints=cell_drainage,
                 imbibition_endpoints=cell_imbibition,
-                scratch=make_scaling_scratch(size=sw.size, dtype=np.float64),
+                axis_buffers=make_table_axis_buffers(size=sw.size, dtype=np.float64),
             )
 
         _, slopes = evaluate(

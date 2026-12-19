@@ -128,13 +128,13 @@ gains `endpoints: CellEndpoints | None`. Explicit override kwargs and `endpoints
     has `for_groups(region_groups) -> GroupedEndpoints`.
   - `GroupedEndpoints(typing.NamedTuple)` (workspace-level) has `region_groups`,
     `drainage: tuple[CellEndpoints | None, ...]`, `imbibition: tuple[CellEndpoints | None, ...]`,
-    and `scratch: ScalingScratch`. **A group whose endpoints are all length 1, equal to its
+    and `axis_buffers: TableAxisBuffers`. **A group whose endpoints are all length 1, equal to its
     table's, and carry no kr/Pc values gets `None`.** It then takes today's code path and the
     result is bit-identical.
-  - `ScalingScratch(axis_saturation, slope)`: two `FloatArray[OneDimension]` sized to the
+  - `TableAxisBuffers(axis_saturation, slope)`: two `FloatArray[OneDimension]` sized to the
     largest group, allocated once and sliced `[:size]`. Each curve is mapped, looked up,
     differentiated and has its slope multiplied in place before the next curve reuses the
-    scratch, so there are no per-call temporaries beyond what the PCHIP lookup allocates today.
+    axis_buffers, so there are no per-call temporaries beyond what the PCHIP lookup allocates today.
   - `build_endpoint_scaling(*, rock: Rock, satfunc: SatFunc, saturation_region: IntCellArray, imbibition_region: IntCellArray | None = None, three_point: Boolean = False, dtype: npt.DTypeLike = None) -> EndpointScaling | None`.
     It returns `None` when `rock.endpoint_scaling` is False. It fills NaN from each cell's SATNUM
     (or IMBNUM) table, collapses uniform arrays to length 1, and runs the edge-case checks above.
@@ -154,11 +154,11 @@ gains `endpoints: CellEndpoints | None`. Explicit override kwargs and `endpoints
 - **Choke points.** Every tabular lookup already goes through `query_oil_water_system`,
   `query_gas_oil_system` (relperm), `query_oil_water_capillary_pressure` and
   `query_gas_oil_capillary_pressure` (Pc), including the hysteresis `query_*_curves`. Each gains
-  `endpoints: CellEndpoints | None = None, scratch: ScalingScratch | None = None`. With `None`,
+  `endpoints: CellEndpoints | None = None, axis_buffers: TableAxisBuffers | None = None`. With `None`,
   the current body runs untouched. With endpoints, each phase is queried at its own mapped axis
   value through the existing `get_(non_)wetting_phase_relative_permeability[_derivative]`, and
   the gas-oil system uses the per-cell `SWL` in place of the table's connate water. Table
-  `evaluate`/`derivatives`/`evaluate_with_derivatives` accept `endpoints=` and `scratch=` kwargs.
+  `evaluate`/`derivatives`/`evaluate_with_derivatives` accept `endpoints=` and `axis_buffers=` kwargs.
   The mixing rule receives the per-cell `SWL`, `SOWCR`, `SOGCR` and `kr_max = KRO` (or the
   table's), all arrays, which the rules already accept.
 - **One object, shared.** `load_case` builds `EndpointScaling` once, right after `Rock` and

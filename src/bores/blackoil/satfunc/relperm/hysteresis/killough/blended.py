@@ -10,7 +10,7 @@ import typing
 import attrs
 import numpy as np
 
-from bores.blackoil.satfunc.endpoints import CellEndpoints, ScalingScratch
+from bores.blackoil.satfunc.endpoints import CellEndpoints, TableAxisBuffers
 from bores.blackoil.satfunc.relperm.hysteresis.base import (
     BoundingCurves,
     HysteresisRelPermTable,
@@ -112,7 +112,7 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
         min_gas_saturation: NumberOrArray[NDimension] | None = None,
         endpoints: CellEndpoints | None = None,
         imbibition_endpoints: CellEndpoints | None = None,
-        scratch: ScalingScratch | None = None,
+        axis_buffers: TableAxisBuffers | None = None,
         imbibition_overrides: dict[str, NumberArray[OneDimension]] | None = None,
         **kwargs: typing.Any,
     ) -> tuple[RelativePermeabilities, RelativePermeabilityDerivatives | None]:
@@ -143,7 +143,7 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
         :param endpoints: Each cell's drainage end-points, or `None` for the tables' own.
         :param imbibition_endpoints: Each cell's imbibition end-points. Those of the imbibition
             table when not given and `endpoints` is.
-        :param scratch: Scaling buffers, at least as large as the number of cells.
+        :param axis_buffers: Scaling buffers, at least as large as the number of cells.
         :param imbibition_overrides: Each cell's imbibition end-points as the keywords a
             parametric imbibition curve takes, and Land's relation uses.
         :param kwargs: Extra arguments forwarded to the backing tables, such as residual
@@ -172,10 +172,12 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
             size=size,
             endpoints=endpoints,
             imbibition_endpoints=imbibition_endpoints,
-            scratch=scratch,
+            axis_buffers=axis_buffers,
         )
         drainage_scaling = (
-            {} if frame is None else {"endpoints": frame.drainage, "scratch": frame.scratch}
+            {}
+            if frame is None
+            else {"endpoints": frame.drainage, "axis_buffers": frame.axis_buffers}
         )
 
         # Bounding curves
@@ -473,7 +475,7 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
             table=water_table,
             **arguments,
             endpoints=imbibition,
-            scratch=frame.scratch,
+            axis_buffers=frame.axis_buffers,
             **get_imbibition_kwargs(
                 table=imbibition_table,
                 drainage_table=self.oil_water_drainage_table,
@@ -565,7 +567,7 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
             table=gas_table,
             **arguments,
             endpoints=imbibition,
-            scratch=frame.scratch,
+            axis_buffers=frame.axis_buffers,
             **get_imbibition_kwargs(
                 table=imbibition_table,
                 drainage_table=self.gas_oil_drainage_table,

@@ -4,7 +4,11 @@ import numpy as np
 import pytest
 
 from bores.blackoil.satfunc import scaling
-from bores.blackoil.satfunc.endpoints import CellEndpoints, ScalingScratch, make_scaling_scratch
+from bores.blackoil.satfunc.endpoints import (
+    CellEndpoints,
+    TableAxisBuffers,
+    make_table_axis_buffers,
+)
 from bores.types import FloatArray, Number, OneDimension
 
 EPSILON = 1e-12
@@ -180,8 +184,8 @@ class TestAxisMap:
         table: tuple[Number, Number, Number],
         axis_is_own: bool,
         complement: Number,
-    ) -> ScalingScratch:
-        scratch = make_scaling_scratch(size=saturation.size, dtype=np.float64)
+    ) -> TableAxisBuffers:
+        axis_buffers = make_table_axis_buffers(size=saturation.size, dtype=np.float64)
         scaling.map_to_table_axis(
             curve,
             saturation,
@@ -190,14 +194,14 @@ class TestAxisMap:
             complement,
             axis_is_own,
             EPSILON,
-            scratch.axis_saturation,
-            scratch.axis_slope,
+            axis_buffers.axis_saturation,
+            axis_buffers.axis_slope,
         )
-        return scratch
+        return axis_buffers
 
     def test_the_water_curve_reads_the_table_at_the_hand_calculated_saturation(self) -> None:
         endpoints = make_endpoints(critical_water=0.3, maximum_water=0.9)
-        scratch = self.axis(
+        axis_buffers = self.axis(
             scaling.WATER,
             np.array([0.6]),
             endpoints,
@@ -205,8 +209,8 @@ class TestAxisMap:
             axis_is_own=True,
             complement=1.0,
         )
-        assert scratch.axis_saturation[0] == pytest.approx(0.6)
-        assert scratch.axis_slope[0] == pytest.approx(0.8 / 0.6)
+        assert axis_buffers.axis_saturation[0] == pytest.approx(0.6)
+        assert axis_buffers.axis_slope[0] == pytest.approx(0.8 / 0.6)
 
     @pytest.mark.parametrize("axis_is_own", [True, False])
     @pytest.mark.parametrize(
@@ -246,7 +250,7 @@ class TestAxisMap:
         endpoints = make_endpoints()
         saturation = np.array([0.3, 0.5, 0.7])
         # The oil-water oil curve on a water-indexed table: the table is read at the water saturation.
-        scratch = self.axis(
+        axis_buffers = self.axis(
             scaling.OIL_WATER,
             saturation,
             endpoints,
@@ -255,8 +259,8 @@ class TestAxisMap:
             complement=1.0,
         )
         expected = 1.0 - saturation if axis_is_own else saturation
-        np.testing.assert_allclose(scratch.axis_saturation, expected)
-        np.testing.assert_allclose(scratch.axis_slope, -1.0 if axis_is_own else 1.0)
+        np.testing.assert_allclose(axis_buffers.axis_saturation, expected)
+        np.testing.assert_allclose(axis_buffers.axis_slope, -1.0 if axis_is_own else 1.0)
 
 
 class TestVerticalScaling:

@@ -8,7 +8,7 @@ import pytest
 from bores.blackoil.satfunc.endpoints import (
     CellEndpoints,
     get_table_endpoints,
-    make_scaling_scratch,
+    make_table_axis_buffers,
 )
 from bores.blackoil.satfunc.relperm.scaled import gas_oil_table_points
 from bores.blackoil.satfunc.relperm.tables import (
@@ -116,7 +116,7 @@ def make_endpoints(
     )
 
 
-SCRATCH = make_scaling_scratch(size=64, dtype=np.float64)
+SCRATCH = make_table_axis_buffers(size=64, dtype=np.float64)
 WATER_POINTS = np.linspace(0.21, 0.97, 23)
 GAS_POINTS = np.linspace(0.01, 0.78, 23)
 
@@ -137,7 +137,7 @@ class TestTablesAsTheirOwnEndpoints:
             water_saturation=WATER_POINTS,
             derivative=derivative,
             endpoints=endpoints,
-            scratch=SCRATCH,
+            axis_buffers=SCRATCH,
         )
         np.testing.assert_allclose(result[0], expected[0], atol=1e-5)
         np.testing.assert_allclose(result[1], expected[1], atol=1e-5)
@@ -159,7 +159,7 @@ class TestTablesAsTheirOwnEndpoints:
             connate_water_saturation=SWC,
             derivative=derivative,
             endpoints=endpoints,
-            scratch=SCRATCH,
+            axis_buffers=SCRATCH,
         )
         np.testing.assert_allclose(result[0], expected[0], atol=1e-5)
         np.testing.assert_allclose(result[1], expected[1], atol=1e-5)
@@ -184,7 +184,7 @@ class TestScaledOilWaterCurves:
             table=table,
             water_saturation=np.array([0.3, 0.35, 0.9, 0.95]),
             endpoints=endpoints,
-            scratch=SCRATCH,
+            axis_buffers=SCRATCH,
         )
         np.testing.assert_allclose(krw, [0.0, 0.0, 0.6, 0.6], atol=1e-5)
 
@@ -205,7 +205,7 @@ class TestScaledOilWaterCurves:
             table=table,
             water_saturation=np.array([0.2, 0.3, 0.85, 0.9]),
             endpoints=endpoints,
-            scratch=SCRATCH,
+            axis_buffers=SCRATCH,
         )
         np.testing.assert_allclose(kro, [0.7, 0.7, 0.0, 0.0], atol=1e-5)
 
@@ -223,7 +223,7 @@ class TestScaledOilWaterCurves:
             table=table,
             water_saturation=np.array([0.75, 0.95]),
             endpoints=endpoints,
-            scratch=SCRATCH,
+            axis_buffers=SCRATCH,
         )
         np.testing.assert_allclose(krw, [0.4, 0.9], atol=1e-5)
 
@@ -251,13 +251,13 @@ class TestScaledOilWaterCurves:
             water_saturation=points,
             derivative=True,
             endpoints=endpoints,
-            scratch=SCRATCH,
+            axis_buffers=SCRATCH,
         )
         up = query_oil_water_system(
-            table=table, water_saturation=points + step, endpoints=endpoints, scratch=SCRATCH
+            table=table, water_saturation=points + step, endpoints=endpoints, axis_buffers=SCRATCH
         )
         down = query_oil_water_system(
-            table=table, water_saturation=points - step, endpoints=endpoints, scratch=SCRATCH
+            table=table, water_saturation=points - step, endpoints=endpoints, axis_buffers=SCRATCH
         )
         for slope, high, low in zip(slopes, up, down, strict=True):
             np.testing.assert_allclose(slope, (high - low) / (2.0 * step), atol=2e-4)
@@ -281,7 +281,7 @@ class TestScaledGasOilCurves:
             gas_saturation=np.array([0.05, 0.1, 0.7, 0.75]),
             connate_water_saturation=SWC,
             endpoints=endpoints,
-            scratch=SCRATCH,
+            axis_buffers=SCRATCH,
         )
         np.testing.assert_allclose(krg, [0.0, 0.0, 0.5, 0.5], atol=1e-5)
 
@@ -301,7 +301,7 @@ class TestScaledGasOilCurves:
             gas_saturation=np.array([0.0, 0.6, 0.65]),
             connate_water_saturation=SWC,
             endpoints=endpoints,
-            scratch=SCRATCH,
+            axis_buffers=SCRATCH,
         )
         np.testing.assert_allclose(kro, [0.8, 0.0, 0.0], atol=1e-5)
 
@@ -329,21 +329,21 @@ class TestScaledGasOilCurves:
             connate_water_saturation=SWC,
             derivative=True,
             endpoints=endpoints,
-            scratch=SCRATCH,
+            axis_buffers=SCRATCH,
         )
         up = query_gas_oil_system(
             table=table,
             gas_saturation=points + step,
             connate_water_saturation=SWC,
             endpoints=endpoints,
-            scratch=SCRATCH,
+            axis_buffers=SCRATCH,
         )
         down = query_gas_oil_system(
             table=table,
             gas_saturation=points - step,
             connate_water_saturation=SWC,
             endpoints=endpoints,
-            scratch=SCRATCH,
+            axis_buffers=SCRATCH,
         )
         for slope, high, low in zip(slopes, up, down, strict=True):
             np.testing.assert_allclose(slope, (high - low) / (2.0 * step), atol=2e-4)
@@ -357,7 +357,7 @@ class TestScaledShape:
         endpoints = make_endpoints(table, make_gas_oil("gas"), maximum_water_relperm=0.6)
         grid = np.full((2, 3, 4), 0.5)
         krw, kro = query_oil_water_system(
-            table=table, water_saturation=grid, endpoints=endpoints, scratch=SCRATCH
+            table=table, water_saturation=grid, endpoints=endpoints, axis_buffers=SCRATCH
         )
         assert krw.shape == kro.shape == grid.shape
 
@@ -392,12 +392,12 @@ class TestThreePhaseTableScaling:
         )
         plain, scaled = (
             table.evaluate(**arguments),
-            table.evaluate(**arguments, endpoints=endpoints, scratch=SCRATCH),
+            table.evaluate(**arguments, endpoints=endpoints, axis_buffers=SCRATCH),
         )
         for phase in ("water", "oil", "gas"):
             np.testing.assert_allclose(scaled[phase], plain[phase], atol=1e-9)
         plain_slopes = table.derivatives(**arguments)
-        scaled_slopes = table.derivatives(**arguments, endpoints=endpoints, scratch=SCRATCH)
+        scaled_slopes = table.derivatives(**arguments, endpoints=endpoints, axis_buffers=SCRATCH)
         for name, value in plain_slopes.items():
             np.testing.assert_allclose(scaled_slopes[name], value, atol=1e-7, err_msg=name)
 
@@ -412,7 +412,7 @@ class TestThreePhaseTableScaling:
             oil_saturation=np.array([0.8]),
             gas_saturation=np.array([0.0]),
         )
-        kro = table.evaluate(**arguments, endpoints=endpoints, scratch=SCRATCH)["oil"]
+        kro = table.evaluate(**arguments, endpoints=endpoints, axis_buffers=SCRATCH)["oil"]
         assert kro[0] == pytest.approx(0.5, abs=1e-6)
 
 
@@ -502,7 +502,7 @@ class TestTwoPhaseTableScaling:
     def test_the_tables_own_end_points_change_nothing(self, system: str, axis: str) -> None:
         table = make_system_table(system, axis)
         saturations, _ = system_path(system, np.linspace(0.32, 0.68, 9))
-        scaling = dict(endpoints=own_endpoints(table), scratch=SCRATCH)
+        scaling = dict(endpoints=own_endpoints(table), axis_buffers=SCRATCH)
         for name, values in table.evaluate(**saturations).items():
             np.testing.assert_allclose(
                 table.evaluate(**saturations, **scaling)[name], values, atol=1e-4, err_msg=name
@@ -529,7 +529,7 @@ class TestTwoPhaseTableScaling:
         )
         points = np.array([0.34, 0.43, 0.52, 0.61, 0.66])
         step = 1e-6
-        scaling = dict(endpoints=endpoints, scratch=SCRATCH)
+        scaling = dict(endpoints=endpoints, axis_buffers=SCRATCH)
         saturations, rates = system_path(system, points)
         slopes = table.derivatives(**saturations, **scaling)
         shifted_up, _ = system_path(system, points + step)
@@ -552,7 +552,7 @@ class TestTwoPhaseTableScaling:
             maximum_water_relperm=np.array([0.5]),
             maximum_gas_relperm=np.array([0.6]),
         )
-        scaling = dict(endpoints=endpoints, scratch=SCRATCH)
+        scaling = dict(endpoints=endpoints, axis_buffers=SCRATCH)
         at_water_maximum = table.evaluate(
             water_saturation=np.array([0.95]),
             oil_saturation=np.zeros(1),

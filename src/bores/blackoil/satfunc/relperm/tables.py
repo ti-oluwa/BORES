@@ -11,7 +11,7 @@ from numba.extending import overload
 from scipy.interpolate import PchipInterpolator
 from typing_extensions import Self
 
-from bores.blackoil.satfunc.endpoints import CellEndpoints, ScalingScratch
+from bores.blackoil.satfunc.endpoints import CellEndpoints, TableAxisBuffers
 from bores.blackoil.satfunc.relperm.mixing_rules import (
     MixingRule,
     get_mixing_rule,
@@ -1197,14 +1197,14 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         oil_saturation: NumberOrArray[NDimension],
         gas_saturation: NumberOrArray[NDimension],
         endpoints: CellEndpoints | None = None,
-        scratch: ScalingScratch | None = None,
+        axis_buffers: TableAxisBuffers | None = None,
         **kwargs: typing.Any,
     ) -> RelativePermeabilities:
         """
         Computes relative permeabilities for all three phases from a two-phase table.
 
         With `endpoints` each cell's curves are scaled to its own end-points, see
-        `bores.blackoil.satfunc.relperm.scaled`, and `scratch` holds the buffers.
+        `bores.blackoil.satfunc.relperm.scaled`, and `axis_buffers` holds the buffers.
 
         The absent phase always returns zero (in `self.dtype`). The reference saturation
         dispatched to the underlying PCHIP interpolant is chosen by inspecting which
@@ -1243,7 +1243,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                 zeros=zeros,  # type: ignore[arg-type]
                 is_scalar=is_scalar,
                 endpoints=endpoints,
-                scratch=typing.cast(ScalingScratch, scratch),
+                axis_buffers=typing.cast(TableAxisBuffers, axis_buffers),
             )
 
         if phases == {FluidPhase.OIL, FluidPhase.WATER}:
@@ -1307,7 +1307,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         oil_saturation: NumberOrArray[NDimension],
         gas_saturation: NumberOrArray[NDimension],
         endpoints: CellEndpoints | None = None,
-        scratch: ScalingScratch | None = None,
+        axis_buffers: TableAxisBuffers | None = None,
         **kwargs: typing.Any,
     ) -> RelativePermeabilityDerivatives:
         """
@@ -1353,7 +1353,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                 zeros=zeros,  # type: ignore[arg-type]
                 is_scalar=is_scalar,
                 endpoints=endpoints,
-                scratch=typing.cast(ScalingScratch, scratch),
+                axis_buffers=typing.cast(TableAxisBuffers, axis_buffers),
             )
 
         if phases == {FluidPhase.OIL, FluidPhase.WATER}:
@@ -1513,7 +1513,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         water_saturation: NumberArray[OneDimension],
         gas_saturation: NumberArray[OneDimension],
         endpoints: CellEndpoints,
-        scratch: ScalingScratch,
+        axis_buffers: TableAxisBuffers,
         derivative: Boolean,
     ) -> tuple[NumberOrArray[NDimension], NumberOrArray[NDimension], FluidPhase, FluidPhase]:
         """
@@ -1530,7 +1530,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                 water_saturation=water_saturation,
                 derivative=derivative,
                 endpoints=endpoints,
-                scratch=scratch,
+                axis_buffers=axis_buffers,
             )
             return first, second, FluidPhase.WATER, FluidPhase.OIL  # type: ignore[return-value]
 
@@ -1541,7 +1541,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                 connate_water_saturation=0.0,
                 derivative=derivative,
                 endpoints=endpoints,
-                scratch=scratch,
+                axis_buffers=axis_buffers,
             )
             return first, second, FluidPhase.GAS, FluidPhase.OIL  # type: ignore[return-value]
 
@@ -1550,7 +1550,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                 table=self,
                 water_saturation=water_saturation,
                 endpoints=endpoints,
-                scratch=scratch,
+                axis_buffers=axis_buffers,
                 derivative=derivative,
             )
             return first, second, FluidPhase.WATER, FluidPhase.GAS  # type: ignore[return-value]
@@ -1567,7 +1567,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         zeros: NumberArray[OneDimension],
         is_scalar: Boolean,
         endpoints: CellEndpoints,
-        scratch: ScalingScratch,
+        axis_buffers: TableAxisBuffers,
     ) -> RelativePermeabilities:
         """Returns the three relative permeabilities of cells with their own end-points."""
         dtype = self.dtype
@@ -1575,7 +1575,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
             water_saturation=water_saturation,
             gas_saturation=gas_saturation,
             endpoints=endpoints,
-            scratch=scratch,
+            axis_buffers=axis_buffers,
             derivative=False,
         )
         values = {FluidPhase.WATER: zeros, FluidPhase.OIL: zeros, FluidPhase.GAS: zeros}
@@ -1601,7 +1601,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         zeros: NumberArray[OneDimension],
         is_scalar: Boolean,
         endpoints: CellEndpoints,
-        scratch: ScalingScratch,
+        axis_buffers: TableAxisBuffers,
     ) -> RelativePermeabilityDerivatives:
         """
         Returns the nine slopes of cells with their own end-points. Each phase's slope along the
@@ -1614,7 +1614,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
             water_saturation=water_saturation,
             gas_saturation=gas_saturation,
             endpoints=endpoints,
-            scratch=scratch,
+            axis_buffers=axis_buffers,
             derivative=True,
         )
         axis = self.get_reference_axis_phase()
@@ -2101,14 +2101,14 @@ def query_oil_water_system(
     water_saturation: NumberOrArray[NDimension],
     derivative: Boolean = False,
     endpoints: CellEndpoints | None = None,
-    scratch: ScalingScratch | None = None,
+    axis_buffers: TableAxisBuffers | None = None,
 ) -> tuple[NumberOrArray[NDimension], NumberOrArray[NDimension]]:
     """
     Queries an oil-water table at the current water saturation, with the oil saturation
     of the two-phase system `So = 1 - Sw`.
 
     With `endpoints` the cells are scaled to their own end-points, see
-    `bores.blackoil.satfunc.relperm.scaled`. `scratch` is then needed too.
+    `bores.blackoil.satfunc.relperm.scaled`. `axis_buffers` is then needed too.
 
     With `derivative=True`, the result is the derivative with respect to `Sw`, with the
     sign handled for a table whose reference axis is oil.
@@ -2120,7 +2120,7 @@ def query_oil_water_system(
             table,
             water_saturation,
             endpoints=endpoints,
-            scratch=typing.cast(ScalingScratch, scratch),
+            axis_buffers=typing.cast(TableAxisBuffers, axis_buffers),
             derivative=derivative,
         )
     oil_saturation = np.clip(1.0 - water_saturation, 0.0, 1.0)
@@ -2141,7 +2141,7 @@ def query_gas_oil_system(
     connate_water_saturation: Number,
     derivative: Boolean = False,
     endpoints: CellEndpoints | None = None,
-    scratch: ScalingScratch | None = None,
+    axis_buffers: TableAxisBuffers | None = None,
 ) -> tuple[NumberOrArray[NDimension], NumberOrArray[NDimension]]:
     """
     Queries a gas-oil table at the current gas saturation, with the oil saturation of the
@@ -2160,7 +2160,7 @@ def query_gas_oil_system(
             gas_saturation,
             connate_water_saturation,
             endpoints=endpoints,
-            scratch=typing.cast(ScalingScratch, scratch),
+            axis_buffers=typing.cast(TableAxisBuffers, axis_buffers),
             derivative=derivative,
         )
     oil_saturation = np.clip(1.0 - connate_water_saturation - gas_saturation, 0.0, 1.0)
@@ -2497,7 +2497,7 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
         oil_saturation: NumberOrArray[NDimension],
         gas_saturation: NumberOrArray[NDimension],
         endpoints: CellEndpoints | None = None,
-        scratch: ScalingScratch | None = None,
+        axis_buffers: TableAxisBuffers | None = None,
         **kwargs: typing.Any,
     ) -> RelativePermeabilities:
         """
@@ -2546,14 +2546,14 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
 
         connate_water_saturation = self.get_connate_water_saturation()
         krw, kro_w = query_oil_water_system(
-            self.oil_water_table, sw, endpoints=endpoints, scratch=scratch
+            self.oil_water_table, sw, endpoints=endpoints, axis_buffers=axis_buffers
         )
         krg, kro_g = query_gas_oil_system(
             self.gas_oil_table,
             sg,
             connate_water_saturation,
             endpoints=endpoints,
-            scratch=scratch,
+            axis_buffers=axis_buffers,
         )
 
         if self.mixing_rule is not None:
@@ -2591,7 +2591,7 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
         oil_saturation: NumberOrArray[NDimension],
         gas_saturation: NumberOrArray[NDimension],
         endpoints: CellEndpoints | None = None,
-        scratch: ScalingScratch | None = None,
+        axis_buffers: TableAxisBuffers | None = None,
         **kwargs: typing.Any,
     ) -> RelativePermeabilityDerivatives:
         """
@@ -2659,7 +2659,7 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
 
         # krw and kro_w depend on Sw only. krg and kro_g depend on Sg only.
         dkrw_dsw, dkro_w_dsw = query_oil_water_system(
-            oil_water_table, sw, derivative=True, endpoints=endpoints, scratch=scratch
+            oil_water_table, sw, derivative=True, endpoints=endpoints, axis_buffers=axis_buffers
         )
         dkrw_dso, dkrw_dsg = zeros.copy(), zeros.copy()
         dkro_w_dso, dkro_w_dsg = zeros.copy(), zeros.copy()
@@ -2669,21 +2669,21 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
             connate_water_saturation,
             derivative=True,
             endpoints=endpoints,
-            scratch=scratch,
+            axis_buffers=axis_buffers,
         )
         dkrg_dsw, dkrg_dso = zeros.copy(), zeros.copy()
         dkro_g_dsw, dkro_g_dso = zeros.copy(), zeros.copy()
 
         # Forward two-phase kr values for mixing rule
         krw, kro_w = query_oil_water_system(
-            oil_water_table, sw, endpoints=endpoints, scratch=scratch
+            oil_water_table, sw, endpoints=endpoints, axis_buffers=axis_buffers
         )
         krg, kro_g = query_gas_oil_system(
             gas_oil_table,
             sg,
             connate_water_saturation,
             endpoints=endpoints,
-            scratch=scratch,
+            axis_buffers=axis_buffers,
         )
 
         # Mixing rule partial derivatives

@@ -40,7 +40,7 @@ import attrs
 import numba
 import numpy as np
 
-from bores.blackoil.satfunc.endpoints import CellEndpoints, ScalingScratch
+from bores.blackoil.satfunc.endpoints import CellEndpoints, TableAxisBuffers
 from bores.blackoil.satfunc.relperm.hysteresis.base import (
     BoundingCurves,
     HysteresisRelPermTable,
@@ -478,7 +478,7 @@ class KilloughRelPermTable(HysteresisRelPermTable):
         water_saturation: NumberArray[OneDimension],
         with_derivatives: Boolean,
         endpoints: CellEndpoints | None = None,
-        scratch: ScalingScratch | None = None,
+        axis_buffers: TableAxisBuffers | None = None,
     ) -> TwoPhaseRelPerms:
         """
         Returns relative permeabilities of the gas-oil system at the given gas saturations.
@@ -488,7 +488,7 @@ class KilloughRelPermTable(HysteresisRelPermTable):
         :param water_saturation: Water saturation of every cell.
         :param with_derivatives: Whether to also read the slopes.
         :param endpoints: End-points to scale the table to, or `None` for its own.
-        :param scratch: Scaling buffers, needed with `endpoints`.
+        :param axis_buffers: Scaling buffers, needed with `endpoints`.
         :returns: The oil and gas relative permeabilities, with slopes with respect to gas.
         """
         return query_gas_oil_curves(
@@ -504,7 +504,7 @@ class KilloughRelPermTable(HysteresisRelPermTable):
             connate_water_saturation=self.get_connate_water_saturation(),
             with_derivatives=with_derivatives,
             endpoints=endpoints,
-            scratch=scratch,
+            axis_buffers=axis_buffers,
         )
 
     def get_oil_water_relperms_at(
@@ -515,7 +515,7 @@ class KilloughRelPermTable(HysteresisRelPermTable):
         gas_saturation: NumberArray[OneDimension],
         with_derivatives: Boolean,
         endpoints: CellEndpoints | None = None,
-        scratch: ScalingScratch | None = None,
+        axis_buffers: TableAxisBuffers | None = None,
     ) -> TwoPhaseRelPerms:
         """
         Returns relative permeabilities of the oil-water system at the given oil saturations, where oil
@@ -526,7 +526,7 @@ class KilloughRelPermTable(HysteresisRelPermTable):
         :param gas_saturation: Gas saturation of every cell.
         :param with_derivatives: Whether to also read the slopes.
         :param endpoints: End-points to scale the table to, or `None` for its own.
-        :param scratch: Scaling buffers, needed with `endpoints`.
+        :param axis_buffers: Scaling buffers, needed with `endpoints`.
         :returns: The water and oil relative permeabilities, with slopes with respect to the oil
             saturation, not to water.
         """
@@ -541,7 +541,7 @@ class KilloughRelPermTable(HysteresisRelPermTable):
             gas_saturation=gas_saturation,
             with_derivatives=with_derivatives,
             endpoints=endpoints,
-            scratch=scratch,
+            axis_buffers=axis_buffers,
         )
         if relperms.wetting_relperm_slope is None or relperms.non_wetting_relperm_slope is None:
             return relperms
@@ -692,7 +692,7 @@ class KilloughRelPermTable(HysteresisRelPermTable):
                     water_saturation=connate_water,
                     with_derivatives=False,
                     endpoints=endpoints,
-                    scratch=frame.scratch,
+                    axis_buffers=frame.axis_buffers,
                 )
 
             imbibition_table = typing.cast(
@@ -742,7 +742,7 @@ class KilloughRelPermTable(HysteresisRelPermTable):
                     gas_saturation=no_gas,
                     with_derivatives=False,
                     endpoints=endpoints,
-                    scratch=frame.scratch,
+                    axis_buffers=frame.axis_buffers,
                 )
 
             imbibition_table = typing.cast(
@@ -907,7 +907,7 @@ class KilloughRelPermTable(HysteresisRelPermTable):
         min_gas_saturation: NumberOrArray[NDimension] | None = None,
         endpoints: CellEndpoints | None = None,
         imbibition_endpoints: CellEndpoints | None = None,
-        scratch: ScalingScratch | None = None,
+        axis_buffers: TableAxisBuffers | None = None,
         **kwargs: typing.Any,
     ) -> tuple[RelativePermeabilities, RelativePermeabilityDerivatives | None]:
         """
@@ -937,7 +937,7 @@ class KilloughRelPermTable(HysteresisRelPermTable):
         :param endpoints: Each cell's drainage end-points, or `None` for the tables' own.
         :param imbibition_endpoints: Each cell's imbibition end-points. Those of the imbibition
             table when not given and `endpoints` is.
-        :param scratch: Scaling buffers, at least as large as the number of cells.
+        :param axis_buffers: Scaling buffers, at least as large as the number of cells.
         :param kwargs: Extra arguments forwarded to the backing tables.
         :return: The relative permeabilities and, when requested, their derivatives
             (otherwise `None`).
@@ -960,9 +960,9 @@ class KilloughRelPermTable(HysteresisRelPermTable):
             size=size,
             endpoints=endpoints,
             imbibition_endpoints=imbibition_endpoints,
-            scratch=scratch,
+            axis_buffers=axis_buffers,
         )
-        scratch = None if frame is None else frame.scratch
+        axis_buffers = None if frame is None else frame.axis_buffers
         gas_oil_endpoints = self.gas_oil_endpoints
         oil_water_endpoints = self.oil_water_endpoints
         scan_gas = inputs.use_gas_hysteresis and inputs.gas_is_non_wetting
@@ -985,7 +985,9 @@ class KilloughRelPermTable(HysteresisRelPermTable):
 
         inputs = inputs._replace(use_water_hysteresis=False, use_gas_hysteresis=False)
         drainage_scaling = (
-            {} if frame is None else {"endpoints": frame.drainage, "scratch": frame.scratch}
+            {}
+            if frame is None
+            else {"endpoints": frame.drainage, "axis_buffers": frame.axis_buffers}
         )
 
         curve_arguments = dict(
@@ -1033,7 +1035,7 @@ class KilloughRelPermTable(HysteresisRelPermTable):
                         gas_saturation=sg,
                         with_derivatives=with_slopes,
                         endpoints=scaling,
-                        scratch=scratch,
+                        axis_buffers=axis_buffers,
                     )
                 ),
                 drainage_table=self.oil_water_drainage_table,
@@ -1078,7 +1080,7 @@ class KilloughRelPermTable(HysteresisRelPermTable):
                         water_saturation=sw,
                         with_derivatives=with_slopes,
                         endpoints=scaling,
-                        scratch=scratch,
+                        axis_buffers=axis_buffers,
                     )
                 ),
                 drainage_table=self.gas_oil_drainage_table,

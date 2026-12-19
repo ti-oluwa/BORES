@@ -139,7 +139,7 @@ def get_scaling_kwargs(
     too for a hysteresis table.
 
     :param table: The relative permeability or capillary pressure table about to be evaluated.
-    :param scaling_kwargs: The drainage end-points and the scratch buffers, or nothing.
+    :param scaling_kwargs: The drainage end-points and the axis buffers, or nothing.
     :param hysteresis_kwargs: The same with the imbibition end-points, or nothing.
     :returns: The keywords to evaluate `table` with.
     """
@@ -312,7 +312,7 @@ def compute_satfunc_cache(
         hysteresis_kwargs: dict[str, typing.Any] = {}
         group_endpoints = endpoints.drainage[group] if endpoints is not None else None
         if group_endpoints is not None and endpoints is not None:
-            scaling_kwargs = {"endpoints": group_endpoints, "scratch": endpoints.scratch}
+            scaling_kwargs = {"endpoints": group_endpoints, "axis_buffers": endpoints.axis_buffers}
             hysteresis_kwargs = {
                 **scaling_kwargs,
                 "imbibition_endpoints": endpoints.imbibition[group],
