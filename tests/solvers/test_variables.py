@@ -167,3 +167,277 @@ class TestVariableRoundTrip:
             numba.set_num_threads(previous)
         np.testing.assert_array_equal(x, reference)
         np.testing.assert_array_equal(pack(system, tags, out), reference)
+
+
+UPDATE_DEFAULTS = dict(
+    relaxation=1.0,
+    maximum_pressure_change_relative=0.3,
+    maximum_saturation_change=0.2,
+    maximum_ratio_change_relative=1.0,
+    minimum_pressure=14.7,
+)
+
+
+def update_one_row(
+    *,
+    x: list[float],
+    dx: list[float],
+    tag: int = SATURATED,
+    ratio_scale: float = 0.0,
+    critical_water: float = np.nan,
+    critical_gas: float = np.nan,
+    water_column: int = 1,
+    switch_column: int = 2,
+    **overrides: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    from bores.solvers.variables import apply_newton_update
+
+    x_array = np.array([x], dtype=np.float64)
+    applied = np.zeros_like(x_array)
+    apply_newton_update(
+        x=x_array,
+        update=np.array([dx], dtype=np.float64),
+        tag=np.array([tag], dtype=np.int8),
+        water_column=water_column,
+        switch_column=switch_column,
+        ratio_scale=np.array([ratio_scale]),
+        critical_water_saturation=np.array([critical_water]),
+        critical_gas_saturation=np.array([critical_gas]),
+        out_applied=applied,
+        **{**UPDATE_DEFAULTS, **overrides},
+    )
+    return x_array[0], applied[0]
+
+
+class TestUpdateChopping:
+    """Each limit holds, keeps the direction of what it limits, and leaves the rest alone."""
+
+    @pytest.mark.parametrize(
+        ("change", "expected"), [(600.0, 300.0), (-2000.0, -300.0), (50.0, 50.0)]
+    )
+    def test_the_pressure_change_is_at_most_a_fraction_of_the_pressure(
+        self, change: float, expected: float
+    ) -> None:
+        x, applied = update_one_row(x=[1000.0, 0.3, 0.1], dx=[change, 0.0, 0.0])
+        assert applied[0] == pytest.approx(expected)
+        assert x[0] == pytest.approx(1000.0 + expected)
+
+    def test_the_pressure_stays_above_the_minimum(self) -> None:
+        x, _ = update_one_row(
+            x=[20.0, 0.3, 0.1], dx=[-100.0, 0.0, 0.0], maximum_pressure_change_relative=1.0
+        )
+        assert x[0] == pytest.approx(14.7)
+
+    def test_water_and_gas_saturation_changes_are_scaled_together(self) -> None:
+        _, applied = update_one_row(x=[1000.0, 0.3, 0.1], dx=[0.0, 0.4, -0.1])
+        assert applied[1:] == pytest.approx([0.2, -0.05])
+
+    def test_saturation_changes_under_the_limit_are_untouched(self) -> None:
+        _, applied = update_one_row(x=[1000.0, 0.3, 0.1], dx=[0.0, 0.05, -0.1])
+        assert applied[1:] == pytest.approx([0.05, -0.1])
+
+    def test_the_relaxation_scales_the_whole_update(self) -> None:
+        _, applied = update_one_row(x=[1000.0, 0.3, 0.1], dx=[100.0, 0.1, 0.1], relaxation=0.5)
+        assert applied == pytest.approx([50.0, 0.05, 0.05])
+
+    @pytest.mark.parametrize(
+        ("value", "ratio_scale", "change", "expected"),
+        [
+            (100.0, 400.0, 1000.0, 400.0),
+            (100.0, 400.0, -1000.0, -400.0),
+            (0.0, 400.0, 1000.0, 400.0),
+        ],
+    )
+    def test_a_ratio_changes_by_at_most_a_fraction_of_the_larger_of_it_and_its_saturated_value(
+        self, value: float, ratio_scale: float, change: float, expected: float
+    ) -> None:
+        _, applied = update_one_row(
+            x=[1000.0, 0.3, value],
+            dx=[0.0, 0.0, change],
+            tag=UNDERSATURATED_OIL,
+            ratio_scale=ratio_scale,
+        )
+        assert applied[2] == pytest.approx(expected)
+
+    def test_a_saturation_crossing_its_critical_value_stops_just_above_it(self) -> None:
+        x, _ = update_one_row(x=[1000.0, 0.3, 0.1], dx=[0.0, -0.25, 0.0], critical_water=0.2)
+        assert x[1] == pytest.approx(0.2 + 1e-6)
+
+    @pytest.mark.parametrize(
+        ("start", "critical"), [(0.15, 0.2), (0.3, np.nan)], ids=["already below", "rule off"]
+    )
+    def test_the_critical_value_rule_leaves_other_saturations_alone(
+        self, start: float, critical: float
+    ) -> None:
+        x, _ = update_one_row(x=[1000.0, start, 0.1], dx=[0.0, -0.1, 0.0], critical_water=critical)
+        assert x[1] == pytest.approx(start - 0.1)
+
+    def test_water_saturation_stays_between_zero_and_one(self) -> None:
+        low, _ = update_one_row(
+            x=[1000.0, 0.1, 0.0], dx=[0.0, -0.2, 0.0], maximum_saturation_change=1.0
+        )
+        high, _ = update_one_row(
+            x=[1000.0, 0.9, 0.0], dx=[0.0, 0.2, 0.0], maximum_saturation_change=1.0
+        )
+        assert low[1] == 0.0
+        assert high[1] == 1.0
+
+
+SWITCH_DEFAULTS = dict(
+    allow_undersaturated_oil=True,
+    allow_undersaturated_gas=True,
+    allow_undersaturated_water=False,
+    switch_tolerance=1e-6,
+    maximum_switches=3,
+    oil_presence_saturation=1e-3,
+    stb_to_volume_factor=5.614583,
+)
+RS_SAT, RV_SAT, RSW_SAT = 500.0, 1e-4, 10.0
+BO, BG, BW = 1.2, 0.01, 1.0
+
+
+def switch_one_row(
+    *,
+    x: list[float],
+    tag: int,
+    water_column: int = 1,
+    switch_column: int = 2,
+    switches: int = 0,
+    **overrides: object,
+) -> tuple[np.ndarray, int, int]:
+    from bores.solvers.variables import apply_variable_switching
+
+    x_array = np.array([x], dtype=np.float64)
+    tags = np.array([tag], dtype=np.int8)
+    counts = np.array([switches], dtype=np.int8)
+    apply_variable_switching(
+        x=x_array,
+        tag=tags,
+        switch_count=counts,
+        row_to_cell=np.array([0], dtype=np.int32),
+        water_column=water_column,
+        switch_column=switch_column,
+        saturated_solution_gas_oil_ratio=np.array([RS_SAT]),
+        saturated_vaporized_oil_gas_ratio=np.array([RV_SAT]),
+        saturated_gas_solubility_in_water=np.array([RSW_SAT]),
+        oil_formation_volume_factor=np.array([BO]),
+        water_formation_volume_factor=np.array([BW]),
+        gas_formation_volume_factor=np.array([BG]),
+        **{**SWITCH_DEFAULTS, **overrides},  # type: ignore[arg-type]
+    )
+    return x_array[0], int(tags[0]), int(counts[0])
+
+
+class TestVariableSwitching:
+    """Every transition, the mass it keeps, and the guards against flipping."""
+
+    def test_gas_that_vanishes_leaves_the_oil_at_its_bubble_point(self) -> None:
+        x, tag, count = switch_one_row(x=[3000.0, 0.2, -1e-3], tag=SATURATED)
+        assert (tag, count) == (UNDERSATURATED_OIL, 1)
+        assert x[2] == RS_SAT
+
+    def test_gas_that_vanishes_from_a_water_zone_cell_is_clamped_to_zero(self) -> None:
+        x, tag, count = switch_one_row(x=[3000.0, 0.9999, -1e-3], tag=SATURATED)
+        assert (tag, count) == (SATURATED, 0)
+        assert x[2] == 0.0
+
+    def test_without_undersaturated_oil_negative_gas_is_clamped(self) -> None:
+        x, tag, _ = switch_one_row(
+            x=[3000.0, 0.2, -1e-3], tag=SATURATED, allow_undersaturated_oil=False
+        )
+        assert (tag, x[2]) == (SATURATED, 0.0)
+
+    def test_gas_within_the_tolerance_of_zero_keeps_its_tag(self) -> None:
+        x, tag, count = switch_one_row(x=[3000.0, 0.2, -1e-9], tag=SATURATED)
+        assert (tag, count, x[2]) == (SATURATED, 0, -1e-9)
+
+    def test_oil_that_vanishes_leaves_the_gas_at_its_dew_point(self) -> None:
+        x, tag, count = switch_one_row(x=[3000.0, 0.2, 0.8 + 1e-3], tag=SATURATED)
+        assert (tag, count) == (UNDERSATURATED_GAS, 1)
+        assert x[2] == RV_SAT
+
+    def test_dissolved_gas_past_the_bubble_point_becomes_the_free_gas_that_holds_its_mass(
+        self,
+    ) -> None:
+        excess = 10.0
+        x, tag, count = switch_one_row(x=[3000.0, 0.2, RS_SAT + excess], tag=UNDERSATURATED_OIL)
+        free_gas = x[2]
+        oil = 1.0 - 0.2
+        assert (tag, count) == (SATURATED, 1)
+        # Mass of the gas in the oil's excess equals that of the free gas, per unit of rho_gas_sc.
+        assert free_gas / BG == pytest.approx(excess * oil / (5.614583 * BO), rel=1e-12)
+
+    def test_vaporized_oil_past_the_dew_point_becomes_the_oil_that_holds_its_mass(self) -> None:
+        excess = 2e-5
+        x, tag, count = switch_one_row(x=[3000.0, 0.2, RV_SAT + excess], tag=UNDERSATURATED_GAS)
+        gas = 1.0 - 0.2
+        oil = 1.0 - 0.2 - x[2]
+        assert (tag, count) == (SATURATED, 1)
+        assert oil / BO == pytest.approx(excess * 5.614583 * gas / BG, rel=1e-12)
+
+    def test_dissolved_gas_past_the_solubility_limit_becomes_free_gas_in_gas_water(self) -> None:
+        excess = 0.5
+        x, tag, count = switch_one_row(
+            x=[3000.0, RSW_SAT + excess],
+            tag=UNDERSATURATED_WATER,
+            water_column=-1,
+            switch_column=1,
+            allow_undersaturated_water=True,
+        )
+        assert (tag, count) == (SATURATED, 1)
+        assert x[1] / BG == pytest.approx(excess / (5.614583 * BW), rel=1e-12)
+
+    def test_free_gas_that_vanishes_in_gas_water_leaves_the_water_at_its_limit(self) -> None:
+        x, tag, _ = switch_one_row(
+            x=[3000.0, -1e-3],
+            tag=SATURATED,
+            water_column=-1,
+            switch_column=1,
+            allow_undersaturated_water=True,
+        )
+        assert (tag, x[1]) == (UNDERSATURATED_WATER, RSW_SAT)
+
+    @pytest.mark.parametrize(
+        ("tag", "x"),
+        [
+            (UNDERSATURATED_OIL, [3000.0, 0.2, RS_SAT * (1 + 5e-7)]),
+            (UNDERSATURATED_GAS, [3000.0, 0.2, RV_SAT * (1 + 5e-7)]),
+        ],
+    )
+    def test_a_ratio_within_the_tolerance_of_its_curve_does_not_switch(
+        self, tag: int, x: list[float]
+    ) -> None:
+        _, new_tag, count = switch_one_row(x=x, tag=tag)
+        assert (new_tag, count) == (tag, 0)
+
+    @pytest.mark.parametrize(
+        ("tag", "x"),
+        [
+            (SATURATED, [3000.0, 0.2, -1e-3]),
+            (UNDERSATURATED_OIL, [3000.0, 0.2, RS_SAT + 10.0]),
+            (UNDERSATURATED_GAS, [3000.0, 0.2, RV_SAT + 1e-5]),
+        ],
+    )
+    def test_a_cell_that_has_used_its_switches_is_held(self, tag: int, x: list[float]) -> None:
+        _, new_tag, count = switch_one_row(x=x, tag=tag, switches=3)
+        assert (new_tag, count) == (tag, 3)
+
+    @pytest.mark.parametrize(
+        ("tag", "x"),
+        [
+            (SATURATED, [3000.0, 0.2, -1e-3]),
+            (UNDERSATURATED_OIL, [3000.0, 0.2, RS_SAT + 10.0]),
+            (UNDERSATURATED_GAS, [3000.0, 0.2, RV_SAT + 1e-5]),
+        ],
+    )
+    def test_a_second_pass_over_the_result_switches_nothing(
+        self, tag: int, x: list[float]
+    ) -> None:
+        once, new_tag, _ = switch_one_row(x=x, tag=tag)
+        _, final_tag, count = switch_one_row(x=list(once), tag=new_tag, switches=1)
+        assert (final_tag, count) == (new_tag, 1)
+
+    @pytest.mark.parametrize("tag", [UNDERSATURATED_OIL, UNDERSATURATED_GAS])
+    def test_a_negative_ratio_is_set_to_zero(self, tag: int) -> None:
+        x, new_tag, _ = switch_one_row(x=[3000.0, 0.2, -1.0], tag=tag)
+        assert (new_tag, x[2]) == (tag, 0.0)

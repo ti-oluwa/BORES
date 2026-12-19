@@ -119,6 +119,15 @@ class StaticTerms(typing.NamedTuple):
     """Shape `(n_components,)`. Each equation is multiplied by this, so that the three residuals
     are volumes and comparable."""
 
+    critical_water_saturation: FloatArray[OneDimension]
+    """Shape `(n_rows,)`. Critical or connate water saturation for the Appleyard rule, `NaN` = off."""
+
+    critical_gas_saturation: FloatArray[OneDimension]
+    """Shape `(n_rows,)`. Critical gas saturation for the Appleyard rule, `NaN` = off."""
+
+    oil_presence_saturation: Number
+    """Smallest oil saturation that counts as oil being present."""
+
     darcy_constant: Number
     """Turns a geometric transmissibility into a flow transmissibility."""
 
@@ -149,6 +158,12 @@ class VariableState(typing.NamedTuple):
 
     step_start_mass: FloatArray[TwoDimensions]
     """Shape `(n_rows, n_components)`. The accumulation at the start of the step."""
+
+    applied_update: FloatArray[TwoDimensions]
+    """Shape `(n_rows, n_variables)`. The change the last `update_variables` applied to `x`."""
+
+    ratio_scale: FloatArray[OneDimension]
+    """Shape `(n_rows,)`. Scratch: the saturated value of each row's ratio, scaling its chop."""
 
     step_start_solution_gor: FloatArray[OneDimension]
     """Shape `(n_rows,)`. `Rs` at the start of the step, for the limit on its increase."""
@@ -458,6 +473,13 @@ def build_solver_workspace(
         surface_densities=get_surface_densities(case=case, row_to_cell=row_to_cell),
         reference_densities=reference_densities,
         inverse_reference_densities=1.0 / reference_densities,  # type: ignore[arg-type]
+        critical_water_saturation=np.full(n_rows, np.nan, dtype=FLOAT),  # type: ignore[arg-type]
+        critical_gas_saturation=np.full(n_rows, np.nan, dtype=FLOAT),  # type: ignore[arg-type]
+        oil_presence_saturation=(
+            c.OIL_PRESENCE_SATURATION
+            if runspec.phase_options.oil_presence_saturation is None
+            else runspec.phase_options.oil_presence_saturation
+        ),
         darcy_constant=darcy_constant,
         gravity_constant=gravity_constant,
         stb_to_volume_factor=get_stb_to_volume_factor(unit_system),
@@ -524,6 +546,8 @@ def build_solver_workspace(
         x=x,  # type: ignore[arg-type]
         tag=tag,
         switch_count=np.zeros(n_rows, dtype=TAG_DTYPE),
+        applied_update=np.zeros_like(x),
+        ratio_scale=np.zeros(n_rows, dtype=FLOAT),
         step_start_x=x.copy(),  # type: ignore[arg-type]
         step_start_tag=tag.copy(),
         step_start_mass=np.empty((n_rows, n_components), dtype=FLOAT),  # type: ignore[arg-type]

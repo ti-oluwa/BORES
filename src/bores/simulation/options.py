@@ -504,6 +504,32 @@ class NewtonOptions:
     Maximum per-cell saturation change per Newton iteration. Damps the Newton
     update to prevent upwind direction flipping that causes limit-cycle oscillation.
     """
+    maximum_pressure_change_relative: Number = attrs.field(
+        default=0.3,
+        validator=attrs.validators.and_(
+            attrs.validators.gt(0.0),
+            attrs.validators.le(1.0),
+        ),
+    )
+    """Largest pressure change of a cell in one Newton iteration, as a fraction of its pressure."""
+    maximum_ratio_change_relative: Number = attrs.field(
+        default=1.0,
+        validator=attrs.validators.gt(0.0),
+    )
+    """
+    Largest change of a dissolved or vaporized ratio that is an unknown, in one Newton iteration,
+    as a fraction of the larger of its value and its saturated value.
+    """
+    switch_tolerance: Number = attrs.field(
+        default=1e-6,
+        validator=attrs.validators.gt(0.0),
+    )
+    """How far a cell must pass the edge of its regime before its primary variable switches."""
+    maximum_switches_per_step: Integer = attrs.field(
+        default=3,
+        validator=attrs.validators.ge(1),
+    )
+    """Switches of one cell in one time step, after which its variable is held."""
     newton_stagnation_patience: Integer = attrs.field(
         default=4,
         validator=attrs.validators.ge(1),

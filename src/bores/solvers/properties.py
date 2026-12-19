@@ -53,12 +53,15 @@ UNDERSATURATED_WATER = 3
 OIL, WATER, GAS = 0, 1, 2
 
 
-def evaluate_properties(*, workspace: SolverWorkspace) -> None:
+def evaluate_properties(*, workspace: SolverWorkspace, clip_saturations: Boolean = False) -> None:
     """
     Refreshes the caches and every `CellProperties` array for the iterate `workspace.state.x`.
 
     :param workspace: The solver workspace. Its full-grid state, caches and properties are
         overwritten in place. The hysteresis history is only read.
+    :param clip_saturations: Clip the full-grid saturations to `[0, 1]` after unpacking. For an
+        iterate that has not been switched yet, whose saturations may lie outside, when only
+        the saturation curves and volume factors at its pressure are wanted.
     """
     inputs = workspace.inputs
     state = inputs.reservoir
@@ -81,6 +84,9 @@ def evaluate_properties(*, workspace: SolverWorkspace) -> None:
         out_vaporized_oil_ratio=state.vaporized_oil_gas_ratio,
         out_gas_solubility_in_water=state.gas_solubility_in_water,
     )
+    if clip_saturations:
+        for saturation in (state.water_saturation, state.oil_saturation, state.gas_saturation):
+            np.clip(saturation, 0.0, 1.0, out=saturation)
     oil_is_saturated, gas_is_saturated, water_is_saturated = workspace.regime_buffers
     regime_flags_from_tag(
         tag=workspace.state.tag,

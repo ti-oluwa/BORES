@@ -19,11 +19,17 @@ from bores.types import (
     FloatArray,
     IntArray,
     Integer,
+    Number,
     OneDimension,
     TwoDimensions,
 )
 
-__all__ = ["pack_variables", "unpack_variables"]
+__all__ = [
+    "apply_newton_update",
+    "apply_variable_switching",
+    "pack_variables",
+    "unpack_variables",
+]
 
 SATURATED = 0
 UNDERSATURATED_OIL = 1
@@ -156,3 +162,260 @@ def unpack_variables(
         gas[cell] = sg
         if has_oil:
             oil[cell] = 1.0 - sw - sg
+
+
+@numba.njit(cache=True, parallel=True, error_model="numpy", boundscheck=False)
+def apply_newton_update(
+    *,
+    x: FloatArray[TwoDimensions],
+    update: FloatArray[TwoDimensions],
+    tag: IntArray[OneDimension],
+    relaxation: Number,
+    water_column: Integer,
+    switch_column: Integer,
+    maximum_pressure_change_relative: Number,
+    maximum_saturation_change: Number,
+    maximum_ratio_change_relative: Number,
+    minimum_pressure: Number,
+    ratio_scale: FloatArray[OneDimension],
+    critical_water_saturation: FloatArray[OneDimension],
+    critical_gas_saturation: FloatArray[OneDimension],
+    out_applied: FloatArray[TwoDimensions],
+) -> None:
+    """
+    Adds a relaxed and limited Newton update to `x`.
+
+    Each limit scales or clips the update of its own variables and keeps its sign:
+
+    - the pressure change is at most `maximum_pressure_change_relative` of the pressure, and the
+      pressure stays above `minimum_pressure`;
+    - the water and gas saturation changes of a row are scaled by one common factor so that the
+      larger is at most `maximum_saturation_change`, which keeps their direction;
+    - a ratio that is an unknown changes by at most `maximum_ratio_change_relative` of the larger of
+      its value and `ratio_scale`, so that a ratio of zero can still grow;
+    - a saturation that starts above its critical value and would cross it stops 1e-6 above it
+      (the Appleyard rule), where the critical value is not `NaN`;
+    - water saturation stays in `[0, 1]`.
+
+    A gas saturation that goes negative, or leaves no room for oil, is for
+    `apply_variable_switching` to settle.
+
+    :param x: Shape `(n_rows, n_variables)`, updated in place.
+    :param update: Shape `(n_rows, n_variables)` the Newton step `dx`.
+    :param tag: Shape `(n_rows,)` `VariableTag` of each row.
+    :param relaxation: Factor multiplying the whole update, in `(0, 1]`.
+    :param water_column: Column of `Sw`, -1 if there is none.
+    :param switch_column: Column of the third unknown, -1 if there is none.
+    :param maximum_pressure_change_relative: Largest pressure change as a fraction of pressure.
+    :param maximum_saturation_change: Largest saturation change per iteration.
+    :param maximum_ratio_change_relative: Largest ratio change as a fraction of its scale.
+    :param minimum_pressure: Smallest pressure allowed.
+    :param ratio_scale: Shape `(n_rows,)` the saturated value of the row's ratio, to scale its chop.
+    :param critical_water_saturation: Shape `(n_rows,)` `NaN` where the rule is off.
+    :param critical_gas_saturation: Shape `(n_rows,)` `NaN` where the rule is off.
+    :param out_applied: Shape `(n_rows, n_variables)`, written with the change actually applied.
+    """
+    applied = out_applied
+    appleyard_margin = 1e-6
+    for row in numba.prange(x.shape[0]):
+        row_tag = tag[row]
+        has_gas_saturation = switch_column >= 0 and row_tag == SATURATED
+
+        change_pressure = relaxation * update[row, 0]
+        limit = maximum_pressure_change_relative * x[row, 0]
+        change_pressure = min(max(change_pressure, -limit), limit)
+        change_pressure = max(change_pressure, minimum_pressure - x[row, 0])
+
+        change_water = 0.0
+        if water_column >= 0:
+            change_water = relaxation * update[row, water_column]
+        change_gas = 0.0
+        if has_gas_saturation:
+            change_gas = relaxation * update[row, switch_column]
+        largest = max(abs(change_water), abs(change_gas))
+        if largest > maximum_saturation_change:
+            factor = maximum_saturation_change / largest
+            change_water *= factor
+            change_gas *= factor
+
+        if water_column >= 0:
+            critical = critical_water_saturation[row]
+            start = x[row, water_column]
+            if start > critical + appleyard_margin and start + change_water < critical:
+                change_water = critical + appleyard_margin - start
+            change_water = min(max(change_water, -start), 1.0 - start)
+        if has_gas_saturation:
+            critical = critical_gas_saturation[row]
+            start = x[row, switch_column]
+            if start > critical + appleyard_margin and start + change_gas < critical:
+                change_gas = critical + appleyard_margin - start
+
+        change_ratio = 0.0
+        if switch_column >= 0 and not has_gas_saturation:
+            change_ratio = relaxation * update[row, switch_column]
+            limit = maximum_ratio_change_relative * max(
+                abs(x[row, switch_column]), ratio_scale[row]
+            )
+            change_ratio = min(max(change_ratio, -limit), limit)
+
+        applied[row, 0] = change_pressure
+        if water_column >= 0:
+            applied[row, water_column] = change_water
+        if switch_column >= 0:
+            applied[row, switch_column] = change_gas if has_gas_saturation else change_ratio
+        for column in range(x.shape[1]):
+            x[row, column] += applied[row, column]
+
+
+@numba.njit(cache=True, parallel=True, error_model="numpy", boundscheck=False)
+def apply_variable_switching(
+    *,
+    x: FloatArray[TwoDimensions],
+    tag: IntArray[OneDimension],
+    switch_count: IntArray[OneDimension],
+    row_to_cell: IntArray[OneDimension],
+    water_column: Integer,
+    switch_column: Integer,
+    allow_undersaturated_oil: Boolean,
+    allow_undersaturated_gas: Boolean,
+    allow_undersaturated_water: Boolean,
+    switch_tolerance: Number,
+    maximum_switches: Integer,
+    oil_presence_saturation: Number,
+    stb_to_volume_factor: Number,
+    saturated_solution_gas_oil_ratio: CellArray,
+    saturated_vaporized_oil_gas_ratio: CellArray,
+    saturated_gas_solubility_in_water: CellArray,
+    oil_formation_volume_factor: CellArray,
+    water_formation_volume_factor: CellArray,
+    gas_formation_volume_factor: CellArray,
+) -> None:
+    """
+    Changes the tag of each row whose state has left its regime, and sets the new unknown.
+
+    The cache arrays are the saturation curves and volume factors at the pressure of `x`. Leaving
+    a regime needs a violation by `switch_tolerance`, and the new unknown is set strictly inside
+    the new regime, so that one iterate cannot send a row back and forth across one threshold.
+    Gas that appears from solution (and oil that drops out of vapour) keeps its mass: the excess
+    dissolved gas `(R - R_sat)` becomes the free gas saturation that holds the same mass. A row
+    that has switched `maximum_switches` times is locked: it is clamped but no longer switched.
+
+    - `SATURATED`, `Sg < -eps`: to `UNDERSATURATED_OIL` at `Rs_sat` when there is oil to dissolve
+      into, else `Sg = 0`. In a gas-water system to `UNDERSATURATED_WATER` at `Rsw_sat`.
+    - `SATURATED`, `So < -eps` with vaporizing oil and gas present: to `UNDERSATURATED_GAS` at `Rv_sat`.
+    - `UNDERSATURATED_OIL`, `Rs > Rs_sat (1 + eps)`: to `SATURATED`, `Sg = (Rs - Rs_sat) So Bg / (f Bo)`.
+    - `UNDERSATURATED_GAS`, `Rv > Rv_sat (1 + eps)`: to `SATURATED`, with the oil
+      `So = (Rv - Rv_sat) f Sg Bo / Bg` that dropped out.
+    - `UNDERSATURATED_WATER`, `Rsw > Rsw_sat (1 + eps)`: to `SATURATED`, `Sg = (Rsw - Rsw_sat) Bg / (f Bw)`.
+    - A negative ratio is set to zero.
+
+    :param x: Shape `(n_rows, n_variables)`, updated in place.
+    :param tag: Shape `(n_rows,)` `VariableTag`, updated in place.
+    :param switch_count: Shape `(n_rows,)` int8, incremented per switch.
+    :param row_to_cell: Shape `(n_rows,)` cell of each row.
+    :param water_column: Column of `Sw`, -1 if there is none.
+    :param switch_column: Column of the third unknown, -1 if there is none.
+    :param allow_undersaturated_oil: Whether `UNDERSATURATED_OIL` exists in this system.
+    :param allow_undersaturated_gas: Whether `UNDERSATURATED_GAS` exists.
+    :param allow_undersaturated_water: Whether `UNDERSATURATED_WATER` exists.
+    :param switch_tolerance: `eps`.
+    :param maximum_switches: The lock.
+    :param oil_presence_saturation: Smallest oil saturation that counts as oil being present.
+    :param stb_to_volume_factor: `f`.
+    :param saturated_solution_gas_oil_ratio: Shape `(n_cells,)` `Rs_sat(p)`.
+    :param saturated_vaporized_oil_gas_ratio: Shape `(n_cells,)` `Rv_sat(p)`.
+    :param saturated_gas_solubility_in_water: Shape `(n_cells,)` `Rsw_sat(p)`.
+    :param oil_formation_volume_factor: Shape `(n_cells,)` `Bo`.
+    :param water_formation_volume_factor: Shape `(n_cells,)` `Bw`.
+    :param gas_formation_volume_factor: Shape `(n_cells,)` `Bg`.
+    """
+    if switch_column < 0:
+        return
+    tags = tag
+    counts = switch_count
+    for row in numba.prange(x.shape[0]):
+        cell = row_to_cell[row]
+        row_tag = tags[row]
+        unknown = x[row, switch_column]
+        unlocked = counts[row] < maximum_switches
+        has_oil = water_column >= 0
+        water = x[row, water_column] if has_oil else 0.0
+
+        if row_tag == SATURATED:
+            if unknown < -switch_tolerance:
+                oil = 1.0 - water
+                if (
+                    has_oil
+                    and allow_undersaturated_oil
+                    and unlocked
+                    and oil > oil_presence_saturation
+                ):
+                    tags[row] = UNDERSATURATED_OIL
+                    x[row, switch_column] = saturated_solution_gas_oil_ratio[cell]
+                    counts[row] += 1
+                elif (not has_oil) and allow_undersaturated_water and unlocked:
+                    tags[row] = UNDERSATURATED_WATER
+                    x[row, switch_column] = saturated_gas_solubility_in_water[cell]
+                    counts[row] += 1
+                else:
+                    x[row, switch_column] = 0.0
+            elif has_oil and 1.0 - water - unknown < -switch_tolerance:
+                if allow_undersaturated_gas and unlocked and unknown > oil_presence_saturation:
+                    tags[row] = UNDERSATURATED_GAS
+                    x[row, switch_column] = saturated_vaporized_oil_gas_ratio[cell]
+                    counts[row] += 1
+                else:
+                    x[row, switch_column] = 1.0 - water
+        elif row_tag == UNDERSATURATED_OIL:
+            curve = saturated_solution_gas_oil_ratio[cell]
+            if unknown > curve * (1.0 + switch_tolerance):
+                if unlocked:
+                    oil = 1.0 - water
+                    gas = (
+                        (unknown - curve)
+                        * oil
+                        * gas_formation_volume_factor[cell]
+                        / (stb_to_volume_factor * oil_formation_volume_factor[cell])
+                    )
+                    tags[row] = SATURATED
+                    x[row, switch_column] = min(max(gas, 0.0), oil)
+                    counts[row] += 1
+                else:
+                    x[row, switch_column] = curve
+            elif unknown < 0.0:
+                x[row, switch_column] = 0.0
+        elif row_tag == UNDERSATURATED_GAS:
+            curve = saturated_vaporized_oil_gas_ratio[cell]
+            if unknown > curve * (1.0 + switch_tolerance):
+                if unlocked:
+                    gas = 1.0 - water
+                    oil = (
+                        (unknown - curve)
+                        * stb_to_volume_factor
+                        * gas
+                        * oil_formation_volume_factor[cell]
+                        / gas_formation_volume_factor[cell]
+                    )
+                    tags[row] = SATURATED
+                    x[row, switch_column] = gas - min(max(oil, 0.0), gas)
+                    counts[row] += 1
+                else:
+                    x[row, switch_column] = curve
+            elif unknown < 0.0:
+                x[row, switch_column] = 0.0
+        elif row_tag == UNDERSATURATED_WATER:
+            curve = saturated_gas_solubility_in_water[cell]
+            if unknown > curve * (1.0 + switch_tolerance):
+                if unlocked:
+                    gas = (
+                        (unknown - curve)
+                        * gas_formation_volume_factor[cell]
+                        / (stb_to_volume_factor * water_formation_volume_factor[cell])
+                    )
+                    tags[row] = SATURATED
+                    x[row, switch_column] = min(max(gas, 0.0), 1.0)
+                    counts[row] += 1
+                else:
+                    x[row, switch_column] = curve
+            elif unknown < 0.0:
+                x[row, switch_column] = 0.0
