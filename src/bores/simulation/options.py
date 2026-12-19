@@ -5,6 +5,7 @@ import warnings
 from collections.abc import Iterable
 
 import attrs
+import numpy as np
 
 from bores.constants import c
 from bores.deck.file import DeckFile
@@ -471,7 +472,13 @@ class NewtonOptions:
         ),
     )
     """Maximum Newton-Raphson non-linear iterations for implicit solvers."""
-    newton_tolerance: Number = attrs.field(default=1e-5, validator=attrs.validators.le(1e-2))
+    newton_tolerance: Number = attrs.field(
+        default=1e-5,
+        validator=attrs.validators.and_(
+            attrs.validators.ge(100.0 * np.finfo(np.float64).eps),  # type: ignore[arg-type]
+            attrs.validators.le(1e-2),  # type: ignore[arg-type]
+        ),
+    )
     """Relative residual tolerance for Newton convergence in implicit solvers."""
     maximum_line_search_cuts: Integer = attrs.field(
         default=4,

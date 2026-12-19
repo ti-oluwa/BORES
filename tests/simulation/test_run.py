@@ -128,3 +128,50 @@ class TestRunEnvironment:
         object.__setattr__(case, "dtype", dtype)
         states, _ = drain(case)
         assert {state.reservoir.pressure.dtype for state in states} == {np.dtype(dtype)}
+
+
+@pytest.mark.integration
+class TestSinglePrecisionCase:
+    """A case in single precision is solved in double and agrees with the double precision case."""
+
+    @pytest.fixture(scope="class")
+    def runs(self) -> dict[str, tuple]:
+        from bores.precision import with_precision
+
+        outcome = {}
+        for dtype in (np.float32, np.float64):
+            with with_precision(dtype):
+                case, _, _ = make_fresh_case(name="three_phase")
+            assert np.dtype(case.dtype) == np.dtype(dtype)
+            outcome[np.dtype(dtype).name] = (case, *drain(case))
+        return outcome
+
+    def test_the_solver_buffers_are_double_precision(self) -> None:
+        from bores.precision import with_precision
+        from bores.solvers.workspace import build_solver_workspace
+
+        with with_precision(np.float32):
+            case, _, _ = make_fresh_case(name="three_phase")
+        workspace = build_solver_workspace(case=case)
+        assert workspace.state.x.dtype == np.float64
+        assert workspace.system.residual.dtype == np.float64
+        assert workspace.system.block_values.dtype == np.float64
+        assert workspace.static.reference_pore_volumes.dtype == np.float64
+
+    def test_the_yielded_states_are_in_the_precision_of_each_case(self, runs) -> None:
+        for name, (_, states, _) in runs.items():
+            assert {state.reservoir.pressure.dtype for state in states} == {np.dtype(name)}
+
+    def test_pressures_and_saturations_agree_between_precisions(self, runs) -> None:
+        (_, single, _), (_, double, _) = runs["float32"][0:3], runs["float64"][0:3]
+        assert len(single) == len(double)
+        for low, high in zip(single, double, strict=True):
+            np.testing.assert_allclose(low.reservoir.pressure, high.reservoir.pressure, rtol=1e-5)
+            np.testing.assert_allclose(
+                low.reservoir.water_saturation, high.reservoir.water_saturation, atol=1e-5
+            )
+
+    def test_the_newton_work_is_the_same_within_one_iteration_per_step(self, runs) -> None:
+        single, double = runs["float32"][2], runs["float64"][2]
+        assert single.steps == double.steps
+        assert abs(single.newton_iterations - double.newton_iterations) <= single.steps

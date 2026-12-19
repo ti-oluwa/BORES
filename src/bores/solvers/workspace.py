@@ -383,6 +383,7 @@ def assign_initial_tags(
                 out_tag[row] = VariableTag.SATURATED
             elif allow_undersaturated_oil and has_mobile_oil and below_bubble:
                 out_tag[row] = VariableTag.UNDERSATURATED_OIL
+
         elif allow_undersaturated_water and not has_gas:
             if gas_solubility_in_water[row] < saturated_gas_solubility_in_water[row] * (
                 1.0 - SATURATION_EPSILON
@@ -409,7 +410,7 @@ def warn_if_threading_layer_is_workqueue() -> None:
 def build_solver_workspace(
     *,
     case: SimulationCase,
-    simulation_workspace: SimulationWorkspace,
+    simulation_workspace: SimulationWorkspace | None = None,
     formulation: Formulation = Formulation.FULLY_IMPLICIT,
 ) -> SolverWorkspace:
     """
@@ -417,12 +418,16 @@ def build_solver_workspace(
 
     :param case: The case, supplying the reservoir, phases and options.
     :param simulation_workspace: The run's workspace, whose state and PVT cache give the initial
-        unknowns and the saturated ratios the tags are decided against.
+        unknowns and the saturated ratios the tags are decided against. It must be in double
+        precision. If not given, it is built from the case in double precision whatever the
+        precision of the case, so a case in single precision is solved in double.
     :param formulation: How the equations are discretized in time. Only `FULLY_IMPLICIT` exists.
     :returns: The solver workspace, with `x` and `tag` set from the initial state.
     :raises NotImplementedError: For any formulation but `FULLY_IMPLICIT`.
     :raises ValidationError: If the case has options the solver does not support.
     """
+    if simulation_workspace is None:
+        simulation_workspace = case.build_workspace(dtype=np.float64)
     if formulation is not Formulation.FULLY_IMPLICIT:
         raise NotImplementedError(f"The {formulation.value!r} formulation is not implemented.")
 
@@ -437,7 +442,9 @@ def build_solver_workspace(
 
     unit_system = reservoir.unit_system
     active_mask = build_active_mask(
-        grid=grid, reservoir=reservoir, minimum_pore_volume=physics_options.minimum_pore_volume
+        grid=grid,
+        reservoir=reservoir,
+        minimum_pore_volume=physics_options.minimum_pore_volume,
     )
     active = build_active_cell_map(active_mask=active_mask)
     darcy_constant = get_darcy_flow_constant(unit_system)
@@ -453,7 +460,9 @@ def build_solver_workspace(
     )
     pattern = build_block_pattern(n_rows=active.n_rows, connections=connections)
     row_connections = build_row_connections(
-        n_rows=active.n_rows, connections=connections, pattern=pattern
+        n_rows=active.n_rows,
+        connections=connections,
+        pattern=pattern,
     )
     boundary_faces = build_boundary_faces(
         grid=grid,
@@ -568,7 +577,7 @@ def build_solver_workspace(
         x=x,  # type: ignore[arg-type]
         tag=tag,
         switch_count=np.zeros(n_rows, dtype=TAG_DTYPE),
-        applied_update=np.zeros_like(x),
+        applied_update=np.zeros_like(x),  # type: ignore[arg-type]
         ratio_scale=np.zeros(n_rows, dtype=FLOAT),
         step_start_x=x.copy(),  # type: ignore[arg-type]
         step_start_tag=tag.copy(),
@@ -612,6 +621,7 @@ def build_solver_workspace(
                 "The implicit solver needs a float64 simulation workspace; build it with "
                 "`dtype=np.float64`."
             )
+
     n_cells = grid.n_cells
     inputs = PropertyInputs(
         reservoir=reservoir_state,
@@ -648,6 +658,7 @@ def build_solver_workspace(
             aquifer_workspace=simulation_workspace.aquifers,
             cell_pressures=np.asarray(state.pressure, dtype=FLOAT),  # type: ignore[arg-type]
         )
+
     wells = None
     compiled_wells = case.model.wells
     if compiled_wells is not None and simulation_workspace.wells.bhps.shape[0] == len(

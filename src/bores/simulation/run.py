@@ -87,7 +87,8 @@ def _run(
         f"Array numerical precision: {np.dtype(case.dtype).name!r} for the states it yields, "
         "'float64' for the solve"
     )
-    # The implicit solver computes in double precision whatever the case's precision is
+    # The solve is in double precision whatever the case's precision: the workspace is built from
+    # the case's arrays once, upcast, and nothing is rounded back between steps.
     simulation_workspace = case.build_workspace(dtype=np.float64)
     workspace = build_solver_workspace(case=case, simulation_workspace=simulation_workspace)
     summary = RunSummary()
