@@ -1,5 +1,5 @@
 """
-The run loop of the fully implicit solver.
+The main run loop of the fully implicit solver.
 
 `run` is a generator: it yields the initial state, then a state after every `output_frequency`
 accepted steps and after the last one, and returns a `RunSummary`. It owns the clock and the
@@ -66,6 +66,7 @@ def run(
     """
     runspec = case.runspec
     timer = runspec.timer
+    assert timer is not None
     options = newton_options or runspec.newton_options
     case.sync_timer()
     simulation_workspace = case.build_workspace(dtype=np.float64)
@@ -114,9 +115,11 @@ def run(
             )
         except StopSimulation:
             return True
+
         previous_time = at
         refresh_well_layout(
-            workspace=workspace, cell_center_depths=case.model.reservoir.grid.cell_center_depths
+            workspace=workspace,
+            cell_center_depths=case.model.reservoir.grid.cell_center_depths,  # type: ignore[attr-defined]
         )
         return False
 
@@ -135,6 +138,7 @@ def run(
             )
             if result.converged:
                 break
+
             summary.rejections += 1
             reason = result.reason.name if result.reason is not None else "step limit"
             logger.info(f"Step of {step_size:g} rejected ({reason}); cutting it.")
@@ -150,6 +154,7 @@ def run(
                 ),
                 step_size * timer.backoff_factor,
             )
+
         timer.accept_step(
             step_size,
             newton_iterations=result.iterations,

@@ -18,8 +18,8 @@
 ## workspace.py — `SimulationWorkspace` (NamedTuple)
 `reservoir: ReservoirWorkspace, physics: PhysicsCache, transmissibilities: TransmissibilityCache, wells: WellsWorkspace, hysteresis, aquifers: AquiferWorkspace|None, salinity, frozen_bubble_point_pressure, frozen_dew_point_pressure`. `build_simulation_workspace(case parts…)` allocates once; mutated in place each step. Schedule actions and summary vectors read it via `ScheduleContext.extra["workspace"]` (`schedule.summary.get_workspace`).
 
-## linear_solvers.py (1679L)
-SciPy-based. `solve_linear_system(A_csr, b, maximum_iterations, rtol, atol, solver="bicgstab"|iterable, preconditioner="ilu", fallback_to_direct)` — tries solvers in order, accepting only if converged, finite and true residual within `RESIDUAL_VERIFICATION_FACTOR`; `scale_linear_system` (row/column equilibration, numba). Registries: `@solver_function` / `get_solver_function/list_solver_functions` (bicgstab, gmres, lgmres, minres, qmr, cg, spsolve wrappers…), `@preconditioner_factory` / `CachedPreconditionerFactory` (recompute policy). Preconditioners: `make_amg_preconditioner` (pyamg), diagonal/Jacobi, **block Jacobi** (numba dense block inverses), ILU (`spilu`), polynomial (Neumann), **CPR** (`make_cpr_preconditioner`, cell-major permutation). `PreconditionerError`, `SolverError`.
+## linear solvers
+Moved to `solvers/linear/registry.py` (see `solvers.md`).
 
 ## Tests: `tests/simulation/` (case satfunc options, gas-water model).
 

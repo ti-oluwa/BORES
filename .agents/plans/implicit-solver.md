@@ -386,7 +386,7 @@ level so that IMPES and sequential implicit can reuse them. FIM-specific control
 - `solvers/linear/cpr.py`: numba pressure-weight and reduced-matrix kernels into a fixed CSR
   pattern, pyamg setup and reuse, the two-stage apply.
 - `solvers/linear/solve.py`: `solve_newton_system(...)` (Krylov choice, fallbacks, direct
-  threshold), reusing the registries in `simulation/linear_solvers.py`.
+  threshold), reusing the registries in `solvers/linear/registry.py`.
 - `solvers/implicit/newton.py`: the Newton loop, relaxation, line search, oscillation and stagnation
   detection, `NewtonResult`.
 - `solvers/implicit/step.py`: `solve_timestep`, which snapshots, runs Newton, then on acceptance
@@ -740,7 +740,7 @@ can start alongside Stage 2 (it needs only the pattern). Phase 3.2 needs 2.x and
     iterations)
   - fallbacks: CPR → block ILU0 → direct `splu(materialize())` if `n·nv ≤ direct_threshold`
   - direct solve straight away when the system is below `direct_threshold`
-  - reuses `simulation/linear_solvers.py` registries for named solvers, and its residual verification
+  - reuses `solvers/linear/registry.py` registries for named solvers, and its residual verification
 - Tests:
   - BSR matvec against scipy `bsr_array`.
   - ILU(0) against a dense reference ILU(0) on random diagonally dominant block matrices.
@@ -947,7 +947,7 @@ Each phase lands as its own commit series with its tests, and its codemap update
   alternative, BHP unknowns in the global matrix, adds rows but needs a CPR variant and duplicates
   control logic.
 - Q3 Package. Recommend `src/bores/solvers/` (FIM under `solvers/implicit/`), with new linear
-  kernels in `solvers/linear/` and `simulation/linear_solvers.py` kept as the generic registry.
+  kernels in `solvers/linear/` and `solvers/linear/registry.py` kept as the generic registry.
 - Q4 Rsw in three-phase models. Recommend saturated-or-frozen (explicit) until there is demand,
   matching OPM, which supports dissolved gas in water only with gas-water. Full support needs a
   fourth unknown and a partition rule.

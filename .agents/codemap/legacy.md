@@ -2,7 +2,7 @@
 
 Previous Cartesian-grid, `ModelAnalyst`-era implementation, kept as the reference to port from for the **solver kernel (not started)**. Only `scripts/keyword_map.py` mentions them (as excluded paths). Don't extend them; when porting, move the concept into the new packages and delete the old file.
 ## solvers.old/
-- `base.py` (1376L): `Solution` result of a solve substep, `CachedPreconditionerFactory` (new copy lives in `simulation/linear_solvers.py`).
+- `base.py` (1376L): `Solution` result of a solve substep, `CachedPreconditionerFactory` (new copy lives in `solvers/linear/registry.py`).
 - `implicit/pressure.py` (1781L) `ImplicitPressureSolution`; `implicit/transport.py` (3293L) implicit saturation Newton solve (`ImplicitSaturationSolution`, `NewtonConvergenceInfo`); `implicit/linesearch.py` cubic (Moré–Thuente-style) line search.
 - `explicit/transport.py` (2190L), `explicit/miscible.py` (1576L): explicit saturation + Todd-Longstaff miscible (CFL meta, flux meta, volume meta); `rates.py` (601L, rate computations; not inspected).
 - Original scheme: IMPES-ish pressure (implicit) + saturation transport (explicit or implicit Newton), now to be replaced by a **fully implicit** kernel.
