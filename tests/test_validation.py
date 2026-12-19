@@ -261,7 +261,6 @@ def test_option_classes_flag_what_they_can_see() -> None:
         EquilibrationOptions,
         MessageLimits,
         OutputOptions,
-        PhysicsOptions,
         SaturationOptions,
         StepLimitOptions,
     )
@@ -269,9 +268,8 @@ def test_option_classes_flag_what_they_can_see() -> None:
     report = ValidationReport()
     SaturationOptions(unrecognized=frozenset({"FOO"})).validate(report)
     EquilibrationOptions(irreversible_threshold_pressures=True).validate(report)
-    PhysicsOptions(capillary_effects_enabled=False, capillary_strength_factor=2.0).validate(report)
     StepLimitOptions(cfl_threshold=1.5).validate(report)
-    assert report.passed and len(report.warnings) == 4
+    assert report.passed and len(report.warnings) == 3
 
     for bad in (StepLimitOptions(cfl_threshold=0.0),):
         with pytest.raises(ValidationError, match="cfl_threshold"):

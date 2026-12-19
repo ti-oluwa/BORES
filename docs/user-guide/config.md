@@ -170,7 +170,6 @@ See [Time Step Control](simulation/timestep-control.md) for guidance on adjustin
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `capillary_strength_factor` | `float` | `1.0` | Scale factor for capillary effects (0 to 1) |
 | `disable_capillary_effects` | `bool` | `False` | Completely disable capillary pressure |
 | `disable_structural_dip` | `bool` | `False` | Disable gravity/structural dip effects |
 | `miscibility_model` | `str` | `"immiscible"` | Miscibility model: `"immiscible"` or `"todd_longstaff"` |
@@ -381,25 +380,6 @@ This is appropriate for natural depletion and waterflooding where oil compositio
 
 ---
 
-## Capillary Strength Factor
-
-The `capillary_strength_factor` scales capillary pressure effects without changing the capillary pressure model itself. It ranges from 0.0 (no capillary effects) to 1.0 (full capillary effects).
-
-```python
-# Reduce capillary effects by 50% for numerical stability
-config = bores.Config(
-    timer=timer,
-    rock_fluid_tables=rock_fluid_tables,
-    wells=wells,
-    capillary_strength_factor=0.5,
-)
-```
-
-Capillary gradients can become numerically dominant in fine meshes or at sharp saturation fronts, causing oscillations or overshoot. Reducing the capillary strength factor damps these effects without removing them entirely. This is a common technique for improving convergence in difficult models while preserving the qualitative influence of capillary pressure on fluid distribution.
-
-Setting `disable_capillary_effects=True` is equivalent to `capillary_strength_factor=0.0` but is more explicit in intent.
-
----
 
 ## Example Configurations
 

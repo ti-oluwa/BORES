@@ -44,6 +44,10 @@ DATA_DIR = pathlib.Path(__file__).resolve().parent.parent / "data"
 """Directory holding the bundled decks and grids (`SPE1CASE1.DATA`, `Norne.grdecl`, ...)."""
 
 SPE1_DECK = DATA_DIR / "SPE1CASE1.DATA"
+SPE3_DECK = DATA_DIR / "SPE3CASE1.DATA"
+"""Third SPE project, gas cycling of a retrograde condensate: `VAPOIL` and `DISGAS` (from opm-data)."""
+CO2STORE_GAS_WATER_DECK = DATA_DIR / "CO2STORE_GW.DATA"
+"""CO2 storage in brine, gas and water with `DISGASW` and `VAPWAT` (from opm-tests)."""
 """The SPE1 case 1 deck, used as the reference three-phase black-oil model."""
 
 

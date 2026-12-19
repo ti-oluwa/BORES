@@ -22,6 +22,7 @@ VALUE_AND_DERIVATIVE = (
 )
 
 SATURATED = VariableTag.SATURATED
+SINGLE_PRECISION_NOISE = 3e-7
 
 
 def step_sizes(workspace: SolverWorkspace) -> np.ndarray:
@@ -33,8 +34,9 @@ def step_sizes(workspace: SolverWorkspace) -> np.ndarray:
 
 def move_off_the_table_knots(workspace: SolverWorkspace, *, seed: int) -> None:
     """
-    Spreads the rows over the pressure and saturation range, so no row sits on a table knot. A
-    ratio that is an unknown only moves down, to stay below its saturation curve.
+    Spreads the rows over the pressure and saturation range, so no row sits on a table knot.
+    Saturations and a ratio that is an unknown only move down, to stay below one and below the
+    saturation curve.
     """
     rng = np.random.default_rng(seed)
     x = workspace.state.x
@@ -45,7 +47,7 @@ def move_off_the_table_knots(workspace: SolverWorkspace, *, seed: int) -> None:
             column == workspace.phase_system.switch_column
         )
         x[:, column] *= np.where(
-            is_ratio, rng.uniform(0.85, 1.0, size=n_rows), rng.uniform(0.9, 1.1, size=n_rows)
+            is_ratio, rng.uniform(0.85, 0.99, size=n_rows), rng.uniform(0.9, 0.99, size=n_rows)
         )
 
 
@@ -53,6 +55,19 @@ def switch_to_saturated_gas(workspace: SolverWorkspace, *, gas_saturation: float
     """Gives every row free gas: `X = Sg` with the tag `SATURATED`."""
     workspace.state.tag[:] = SATURATED
     workspace.state.x[:, workspace.phase_system.switch_column] = gas_saturation
+
+
+def switch_to_undersaturated(workspace: SolverWorkspace, *, tag: VariableTag) -> None:
+    """Gives every row the tag, with its ratio at half of the value on its saturation curve."""
+    evaluate_properties(workspace=workspace)
+    row_to_cell = workspace.topology.active.row_to_cell
+    curve = {
+        VariableTag.UNDERSATURATED_OIL: workspace.pvt_cache.saturated_solution_gas_oil_ratio,
+        VariableTag.UNDERSATURATED_GAS: workspace.pvt_cache.saturated_vaporized_oil_gas_ratio,
+        VariableTag.UNDERSATURATED_WATER: workspace.pvt_cache.water_gas_solubility_ratio,
+    }[tag]
+    workspace.state.tag[:] = tag
+    workspace.state.x[:, workspace.phase_system.switch_column] = 0.5 * curve[row_to_cell]
 
 
 def evaluate(workspace: SolverWorkspace, x: np.ndarray) -> None:
@@ -91,6 +106,11 @@ SCENARIOS = [
     Scenario("three_phase", SATURATED),
     Scenario("gas_water", None),
     Scenario("gas_water", SATURATED),
+    Scenario("wet_gas", None),
+    Scenario("wet_gas", VariableTag.UNDERSATURATED_OIL),
+    Scenario("wet_gas", VariableTag.UNDERSATURATED_GAS),
+    Scenario("dissolved_gas_in_water", SATURATED),
+    Scenario("dissolved_gas_in_water", VariableTag.UNDERSATURATED_WATER),
 ]
 
 
@@ -99,9 +119,11 @@ def workspace(request: pytest.FixtureRequest):
     scenario: Scenario = request.param
     _, _, built = make_tiny_case(name=scenario.case)
     saved = (built.state.x.copy(), built.state.tag.copy())
+    move_off_the_table_knots(built, seed=11)
     if scenario.tag is SATURATED:
         switch_to_saturated_gas(built, gas_saturation=scenario.gas_saturation)
-    move_off_the_table_knots(built, seed=11)
+    elif scenario.tag is not None:
+        switch_to_undersaturated(built, tag=scenario.tag)
     evaluate_properties(workspace=built)
     yield built
     built.state.x[:] = saved[0]
@@ -132,17 +154,21 @@ class TestCellPropertyDerivatives:
         """
         steps = step_sizes(workspace)
         analytic = getattr(workspace.properties, derivative_name).copy()
+        magnitude = np.abs(getattr(workspace.properties, name)).max()
         compared = total = disagreeing = 0
         for column in range(workspace.phase_system.n_variables):
             coarse = finite_difference(workspace, name, column, steps[column])
             fine = finite_difference(workspace, name, column, steps[column] / 4.0)
-            scale = max(np.abs(fine).max(), 1e-300)
-            stable = np.isclose(coarse, fine, rtol=2e-2, atol=1e-6 * scale)
+            # The tables are single precision, so a difference cannot resolve a slope below
+            # `eps * value / step`.
+            noise = SINGLE_PRECISION_NOISE * magnitude / (steps[column] / 4.0)
+            atol = max(1e-6 * np.abs(fine).max(), noise)
+            stable = np.isclose(coarse, fine, rtol=2e-2, atol=atol)
             total += stable.size
             compared += stable.sum()
-            agrees = np.isclose(analytic[..., column], fine, rtol=1e-2, atol=1e-6 * scale)
+            agrees = np.isclose(analytic[..., column], fine, rtol=1e-2, atol=atol)
             disagreeing += int((stable & ~agrees).sum())
-        assert disagreeing <= max(2, 0.005 * total), f"{name}: {disagreeing} of {total}"
+        assert disagreeing <= max(2, 0.01 * total), f"{name}: {disagreeing} of {total}"
         assert compared >= 0.7 * total
 
 

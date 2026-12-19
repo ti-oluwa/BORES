@@ -1,6 +1,7 @@
 """Small cases for the solver tests, built once and shared."""
 
 import functools
+import re
 import tempfile
 import warnings
 from pathlib import Path
@@ -12,12 +13,31 @@ from bores.simulation.case import SimulationCase
 from bores.simulation.workspace import SimulationWorkspace, build_simulation_workspace
 from bores.solvers.workspace import SolverWorkspace, build_solver_workspace
 from bores.types import UnitSystem
-from tests.factories import DEAD_OIL_WATER_DECK, SPE1_DECK, build_gas_water_text
+from tests.factories import (
+    CO2STORE_GAS_WATER_DECK,
+    DEAD_OIL_WATER_DECK,
+    SPE1_DECK,
+    SPE3_DECK,
+    build_gas_water_text,
+)
+
+
+def build_dissolved_gas_in_water_text() -> str:
+    """
+    The OPM CO2 storage deck without vaporized water, which the solver does not support, and with
+    a gas-water contact at mid-depth, which the equilibration needs and the deck leaves at zero.
+    """
+    text = CO2STORE_GAS_WATER_DECK.read_text()
+    text = re.sub(r"^VAPWAT\s*$", "", text, flags=re.M)
+    return text.replace(" 0 200 0 0 0 0 0 0 0 /", " 0 200 50 0 0 0 0 0 0 /")
+
 
 DECKS = {
     "dead_oil_water": lambda: DEAD_OIL_WATER_DECK,
     "three_phase": SPE1_DECK.read_text,
     "gas_water": build_gas_water_text,
+    "wet_gas": SPE3_DECK.read_text,
+    "dissolved_gas_in_water": build_dissolved_gas_in_water_text,
 }
 
 

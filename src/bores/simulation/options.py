@@ -701,19 +701,6 @@ class PhysicsOptions:
 
     capillary_effects_enabled: Boolean = True
     """Whether to include capillary pressure effects in the simulation."""
-    capillary_strength_factor: Number = attrs.field(
-        default=1.0,
-        validator=attrs.validators.ge(0),  # type: ignore[arg-type]
-    )
-    """
-    Factor to scale capillary flow for numerical stability. Reduce to dampen capillary effects.
-    Increase to enhance capillary effects.
-
-    Capillary gradients can become numerically dominant in fine meshes or sharp saturation fronts.
-    Damping avoids overshoot/undershoot by reducing their contribution without removing them.
-
-    Set to 0 to disable capillary effects entirely (not recommended).
-    """
     gravity_enabled: Boolean = True
     """Whether to disable structural dip effects in reservoir simulation."""
     miscibility: MiscibilityModel = "immiscible"
@@ -857,20 +844,6 @@ class PhysicsOptions:
         return attrs.evolve(
             self, minimum_pore_volume=scale(self.minimum_pore_volume, volume_factor)
         )
-
-    @validator
-    def validate(self, report: ValidationReport) -> None:
-        """
-        Warns about physics settings that have no effect together.
-
-        :param report: Report to add findings to. If not given, raises on any error.
-        :raises ValidationError: If no report is given and any error is found.
-        """
-        if not self.capillary_effects_enabled and self.capillary_strength_factor != 1:
-            report.warn(
-                source=self,
-                message="`capillary_strength_factor` has no effect while capillary effects are off.",
-            )
 
 
 @attrs.frozen(kw_only=True, slots=True)

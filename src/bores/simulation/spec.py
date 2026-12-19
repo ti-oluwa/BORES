@@ -123,7 +123,6 @@ class RunSpec:
             self.solver_options,
             self.newton_options,
             self.step_limit_options,
-            self.physics_options,
             self.phase_options,
             self.output_options,
         ):
