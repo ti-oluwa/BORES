@@ -51,6 +51,7 @@ __all__ = [
     "build_active_cell_map",
     "build_active_mask",
     "build_block_pattern",
+    "build_boundary_faces",
     "build_connections",
     "build_row_connections",
 ]
@@ -126,6 +127,29 @@ class Connections(typing.NamedTuple):
     def get_count(self) -> Integer:
         """Number of connections."""
         return len(self.transmissibility)
+
+
+class BoundaryFaces(typing.NamedTuple):
+    """The boundary faces whose cell has a row, in the order of `Grid.boundary_face_indices`."""
+
+    position: IntArray[OneDimension]
+    """
+    Shape `(n_faces,)` int32 - the face's position in `Grid.boundary_face_indices`, which is also
+    its index in the arrays of a boundary cache.
+    """
+
+    row: IntArray[OneDimension]
+    """Shape `(n_faces,)` int32 - the row of the cell the face belongs to."""
+
+    transmissibility: FloatArray[OneDimension]
+    """Shape `(n_faces,)` - flow half-transmissibility from the cell centre to the face."""
+
+    depth_difference: FloatArray[OneDimension]
+    """Shape `(n_faces,)` - `gamma * (depth_cell - depth_face)`."""
+
+    def get_count(self) -> Integer:
+        """Number of faces."""
+        return len(self.position)
 
 
 class BlockPattern(typing.NamedTuple):
@@ -298,6 +322,51 @@ def build_connections(
         ),
         kind=np.concatenate(kinds)[keep],  # type: ignore[arg-type]
         source=np.concatenate(sources)[keep].astype(INDEX_DTYPE),  # type: ignore[arg-type]
+    )
+
+
+def build_boundary_faces(
+    *,
+    grid: Grid,
+    transmissibilities: ConnectionTransmissibilities,
+    active: ActiveCells,
+    darcy_constant: Number,
+    gravity_constant: Number,
+) -> BoundaryFaces:
+    """
+    Lists the boundary faces whose cell has a row, with their half-transmissibility and depth.
+
+    :param grid: The grid.
+    :param transmissibilities: Geometric transmissibilities of the grid.
+    :param active: Which cells have rows.
+    :param darcy_constant: Converts a geometric half-transmissibility to a flow one.
+    :param gravity_constant: `gamma`, converting `density * depth` to pressure.
+    :returns: The boundary faces. A face whose cell has no row, or whose half-transmissibility is
+        zero, is left out.
+    :raises ValidationError: If a half-transmissibility is negative or not finite.
+    """
+    face_ids = np.asarray(grid.boundary_face_indices)
+    if len(face_ids) == 0:
+        return BoundaryFaces(
+            position=np.empty(0, dtype=INDEX_DTYPE),
+            row=np.empty(0, dtype=INDEX_DTYPE),
+            transmissibility=np.empty(0, dtype=np.float64),
+            depth_difference=np.empty(0, dtype=np.float64),
+        )
+    face_cells = grid.face_cell_indices[face_ids]
+    cells = np.maximum(face_cells[:, 0], face_cells[:, 1])
+    transmissibility = darcy_constant * np.asarray(transmissibilities.boundary, dtype=np.float64)
+    if not np.all(np.isfinite(transmissibility)) or np.any(transmissibility < 0):
+        raise ValidationError("Boundary transmissibilities must be finite and not negative.")
+    rows = active.cell_to_row[cells]
+    keep = (rows != INACTIVE_ROW) & (transmissibility > 0)
+    face_depths = np.asarray(grid.face_centroids)[face_ids, 2].astype(np.float64)
+    cell_depths = np.asarray(grid.cell_center_depths)[cells].astype(np.float64)
+    return BoundaryFaces(
+        position=np.flatnonzero(keep).astype(INDEX_DTYPE),
+        row=rows[keep].astype(INDEX_DTYPE),
+        transmissibility=transmissibility[keep],
+        depth_difference=gravity_constant * (cell_depths[keep] - face_depths[keep]),
     )
 
 

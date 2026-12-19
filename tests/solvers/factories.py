@@ -6,9 +6,13 @@ import tempfile
 import warnings
 from pathlib import Path
 
+import attrs
 import numpy as np
 
 from bores.deck import DeckFile
+from bores.reservoir.boundary.base import BoundaryCondition
+from bores.reservoir.boundary.compile import compile_boundary_conditions
+from bores.reservoir.boundary.factories import make_boundary_conditions
 from bores.simulation.case import SimulationCase
 from bores.simulation.workspace import SimulationWorkspace, build_simulation_workspace
 from bores.solvers.workspace import SolverWorkspace, build_solver_workspace
@@ -81,3 +85,40 @@ def make_tiny_case(*, name: str) -> tuple[SimulationCase, SimulationWorkspace, S
             case=case, simulation_workspace=simulation_workspace
         )
     return case, simulation_workspace, solver_workspace
+
+
+def make_bounded_case(
+    *, name: str, sides: dict[str, BoundaryCondition]
+) -> tuple[SimulationCase, SolverWorkspace]:
+    """
+    Builds the tiny case `name` with boundary conditions on some sides of its grid. Not cached,
+    because the boundary conditions differ per call.
+
+    :param name: A name `make_tiny_case` knows.
+    :param sides: The condition on each side, by side name (`"west"` and so on).
+    :returns: The case and its solver workspace.
+    """
+    case, _, _ = make_tiny_case(name=name)
+    reservoir = case.model.reservoir
+    compiled = compile_boundary_conditions(
+        boundary_conditions=make_boundary_conditions(reservoir.grid, sides=sides),
+        reservoir=reservoir,
+        dtype=np.float64,
+    )
+    bounded = attrs.evolve(case, model=case.model._replace(boundary_conditions=compiled))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        simulation_workspace = build_simulation_workspace(
+            reservoir=reservoir,
+            regions=reservoir.regions,
+            fluid=bounded.model.fluid,
+            initial_state=bounded.initial_state,
+            n_wells=0,
+            n_connections=0,
+            runspec=bounded.runspec,
+            boundary_conditions=compiled,
+            dtype=np.float64,
+        )
+        return bounded, build_solver_workspace(
+            case=bounded, simulation_workspace=simulation_workspace
+        )

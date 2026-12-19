@@ -1,0 +1,341 @@
+"""
+Boundary conditions and aquifers in the residual and the block Jacobian.
+
+A boundary face belongs to one cell, so what crosses it is a source or a sink of that cell's row.
+There are two kinds of face.
+
+**Dirichlet** (`ConstantPressureBoundary`). Each phase `a` crosses the face with the potential
+`Phi_a = p_a,cell - p_face - rho_a * depth_difference`, from the cell centre to the face, through
+the half-transmissibility `T` of the face and the `ROCKTAB` multiplier `m` of the cell:
+
+    out of the cell (Phi_a >= 0):  F[c] = T * m * Lambda[c, a][cell] * Phi_a
+    into the cell   (Phi_a <  0):  F[c] = T * m * lambda_total[cell] * xi[c, a][cell] * Phi_a,
+                                   for the face's inflow phase only; other phases do not enter
+
+The fluid outside the face is not modelled, so the inflow phase (water unless the condition says
+otherwise) enters with the total mobility of the cell and its composition at the cell's own
+pressure and ratios. That is an approximation, and the only one a prescribed pressure needs.
+
+**Flux, productivity index and aquifer faces.** The boundary cache gives a reservoir volume rate
+`q` into the reservoir at the face and its derivative with respect to the pressure of the face's
+phase in the cell. The mass of component `c` it brings is `q * xi[c, a]`, with `xi` the cell's
+partial density of `c` in the face's phase `a`, so that gas dissolved in the oil of a flux, or oil
+vaporized in its gas, comes along.
+
+An aquifer face also depends on the pressure of every other cell of its aquifer, because the
+aquifer's pressure is the face-weighted mean of its cells. That is a rank-one coupling between rows;
+only its diagonal part `w_i^2 * dq/dp_aquifer` is written here. The rest is
+`BoundaryCache.aquifer_rate_derivatives` with the compiled face weights, for the linear operator.
+
+The loop over faces is serial: two faces of one cell write the same block.
+"""
+
+import typing
+
+import numba
+import numpy as np
+
+from bores.reservoir.boundary.cache import BoundaryCache, compute_boundary_cache
+from bores.reservoir.boundary.compile import (
+    AQUIFER_PHASE,
+    NO_PHASE_TAG,
+    PHASE_TAGS,
+    CompiledBoundaryConditions,
+)
+from bores.reservoir.boundary.workspace import AquiferWorkspace
+from bores.types import (
+    Boolean,
+    BooleanArray,
+    FloatArray,
+    IntArray,
+    Number,
+    OneDimension,
+    ThreeDimensions,
+    TwoDimensions,
+)
+
+if typing.TYPE_CHECKING:
+    from bores.solvers.workspace import CellProperties, SolverWorkspace
+
+__all__ = ["BoundaryTerms", "assemble_boundary", "assemble_boundary_faces", "build_boundary_terms"]
+
+OIL, WATER, GAS = 0, 1, 2
+
+
+class BoundaryTerms(typing.NamedTuple):
+    """The boundary conditions of a run and the buffers their evaluation fills."""
+
+    compiled: CompiledBoundaryConditions
+    aquifer_workspace: AquiferWorkspace
+    cache: BoundaryCache
+    """This iteration's per-face values, refreshed in place."""
+
+    flux_phase: IntArray[OneDimension]
+    """
+    Shape `(n_boundary_faces,)` int8 - the phase each flux, productivity index or aquifer face
+    carries (`PHASE_TAGS`), `-1` at other faces.
+    """
+
+    inflow_phase: IntArray[OneDimension]
+    """Shape `(n_boundary_faces,)` int8 - the phase entering at a Dirichlet face, `-1` elsewhere."""
+
+    cell_pressures: FloatArray[OneDimension]
+    """Shape `(n_cells,)` - oil-column pressure of each cell, scattered from the rows."""
+
+    cell_phase_pressures: FloatArray[TwoDimensions]
+    """Shape `(n_cells, 3)` - phase pressures of each cell, scattered from the rows."""
+
+
+def build_boundary_terms(
+    *,
+    compiled: CompiledBoundaryConditions,
+    aquifer_workspace: AquiferWorkspace,
+    cell_pressures: FloatArray[OneDimension],
+) -> BoundaryTerms:
+    """
+    Allocates the boundary buffers of a run.
+
+    :param compiled: The compiled boundary conditions.
+    :param aquifer_workspace: The run's aquifer state.
+    :param cell_pressures: Shape `(n_cells,)` initial pressure of every cell. Cells without a row
+        keep it, which is what an aquifer that has such a cell reads.
+    :returns: The boundary terms.
+    """
+    n_faces = compiled.n_boundary_faces
+    flux_phase = compiled.static_flux_phases.astype(np.int8, copy=True)
+    productivity = compiled.productivity_indices
+    flux_phase[productivity.face_positions] = productivity.phases[productivity.row_of_face]
+    flux_phase[compiled.aquifers.face_positions] = PHASE_TAGS[AQUIFER_PHASE]
+    cache = BoundaryCache(
+        pressure_values=compiled.static_pressure_values.astype(np.float64, copy=True),
+        flux_values=compiled.static_flux_values.astype(np.float64, copy=True),
+        is_dirichlet=compiled.static_is_dirichlet.copy(),
+        flux_derivatives=np.zeros(n_faces, dtype=np.float64),
+        aquifer_rate_derivatives=np.zeros(compiled.aquifers.kinds.shape[0], dtype=np.float64),
+    )
+    pressures = np.asarray(cell_pressures, dtype=np.float64).copy()
+    return BoundaryTerms(
+        compiled=compiled,
+        aquifer_workspace=aquifer_workspace,
+        cache=cache,
+        flux_phase=flux_phase,
+        inflow_phase=compiled.static_inflow_phases.astype(np.int8, copy=True),
+        cell_pressures=pressures,
+        cell_phase_pressures=np.repeat(pressures[:, np.newaxis], 3, axis=1),
+    )
+
+
+def assemble_boundary(*, workspace: "SolverWorkspace", time: Number) -> None:
+    """
+    Adds the boundary terms to the residual and the diagonal blocks.
+
+    Call it after `assemble_rows`, which overwrites them. It does nothing without boundary
+    conditions.
+
+    :param workspace: The solver workspace, with its properties evaluated at the iterate.
+    :param time: The end of the step, which an aquifer needs for its influx over the step.
+    """
+    boundary = workspace.boundary
+    if boundary is None:
+        return
+    topology = workspace.topology
+    faces = topology.boundary_faces
+    if faces.get_count() == 0:
+        return
+    system = workspace.phase_system
+    properties = workspace.properties
+    row_to_cell = topology.active.row_to_cell
+    boundary.cell_phase_pressures[row_to_cell] = properties.phase_pressures
+    boundary.cell_pressures[row_to_cell] = properties.phase_pressures[:, OIL]
+    compute_boundary_cache(
+        compiled=boundary.compiled,
+        aquifer_workspace=boundary.aquifer_workspace,
+        pressure=boundary.cell_pressures,
+        time=time,
+        out=boundary.cache,
+        phase_pressures=boundary.cell_phase_pressures,
+    )
+    assemble_boundary_faces(
+        pairs=system.pairs,
+        component_row=system.component_row,
+        has_oil=system.component_row[OIL] >= 0,
+        has_water=system.component_row[WATER] >= 0,
+        has_gas=system.component_row[GAS] >= 0,
+        inverse_reference_densities=workspace.static.inverse_reference_densities,
+        face_position=faces.position,
+        face_row=faces.row,
+        face_transmissibility=faces.transmissibility,
+        face_depth_difference=faces.depth_difference,
+        is_dirichlet=boundary.cache.is_dirichlet,
+        pressure_values=boundary.cache.pressure_values,
+        flux_values=boundary.cache.flux_values,
+        flux_derivatives=boundary.cache.flux_derivatives,
+        flux_phase=boundary.flux_phase,
+        inflow_phase=boundary.inflow_phase,
+        diagonal_slot=topology.pattern.diagonal_slot,
+        properties=properties,
+        out_residual=workspace.system.residual,
+        out_blocks=workspace.system.block_values,
+    )
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def assemble_boundary_faces(
+    *,
+    pairs: IntArray[TwoDimensions],
+    component_row: IntArray[OneDimension],
+    has_oil: Boolean,
+    has_water: Boolean,
+    has_gas: Boolean,
+    inverse_reference_densities: FloatArray[OneDimension],
+    face_position: IntArray[OneDimension],
+    face_row: IntArray[OneDimension],
+    face_transmissibility: FloatArray[OneDimension],
+    face_depth_difference: FloatArray[OneDimension],
+    is_dirichlet: BooleanArray[OneDimension],
+    pressure_values: FloatArray[OneDimension],
+    flux_values: FloatArray[OneDimension],
+    flux_derivatives: FloatArray[OneDimension],
+    flux_phase: IntArray[OneDimension],
+    inflow_phase: IntArray[OneDimension],
+    diagonal_slot: IntArray[OneDimension],
+    properties: "CellProperties",
+    out_residual: FloatArray[TwoDimensions],
+    out_blocks: FloatArray[ThreeDimensions],
+) -> None:
+    """
+    Adds every boundary face's flux to the residual and diagonal block of its row.
+
+    :param pairs: Shape `(n_pairs, 2)` (component, phase) pairs, `PhaseSystem.pairs`.
+    :param component_row: Shape `(3,)` equation of oil, water and gas, -1 if absent.
+    :param has_oil: Whether the system has oil.
+    :param has_water: Whether the system has water.
+    :param has_gas: Whether the system has gas.
+    :param inverse_reference_densities: Shape `(n_components,)` equation scale.
+    :param face_position: Shape `(n_faces,)` index of each face in the boundary cache.
+    :param face_row: Shape `(n_faces,)` row of each face's cell.
+    :param face_transmissibility: Shape `(n_faces,)` flow half-transmissibility.
+    :param face_depth_difference: Shape `(n_faces,)` `gamma * (depth_cell - depth_face)`.
+    :param is_dirichlet: Shape `(n_boundary_faces,)` which faces prescribe a pressure.
+    :param pressure_values: Shape `(n_boundary_faces,)` prescribed pressures.
+    :param flux_values: Shape `(n_boundary_faces,)` reservoir volume rate into the reservoir.
+    :param flux_derivatives: Shape `(n_boundary_faces,)` derivative of that rate with respect
+        to the pressure of the face's phase in its cell.
+    :param flux_phase: Shape `(n_boundary_faces,)` phase of each flux.
+    :param inflow_phase: Shape `(n_boundary_faces,)` phase entering a Dirichlet face.
+    :param diagonal_slot: `BlockPattern.diagonal_slot`.
+    :param properties: The cell properties evaluated at the current iterate.
+    :param out_residual: Shape `(n_rows, n_components)`, added to.
+    :param out_blocks: Shape `(n_blocks, n_variables, n_variables)`, added to.
+    """
+    residual = out_residual
+    blocks = out_blocks
+    n_variables = blocks.shape[1]
+    n_pairs = pairs.shape[0]
+    pressures = properties.phase_pressures
+    pressure_derivatives = properties.phase_pressure_derivatives
+    densities = properties.densities
+    density_derivatives = properties.density_derivatives
+    partial_densities = properties.partial_densities
+    partial_density_derivatives = properties.partial_density_derivatives
+    mobilities = properties.mobilities
+    mobility_derivatives = properties.mobility_derivatives
+    permeabilities = properties.relative_permeabilities
+    permeability_derivatives = properties.relative_permeability_derivatives
+    viscosities = properties.viscosities
+    viscosity_derivatives = properties.viscosity_derivatives
+    multipliers = properties.transmissibility_multipliers
+    multiplier_derivatives = properties.transmissibility_multiplier_derivatives
+
+    for index in range(face_position.shape[0]):
+        position = face_position[index]
+        row = face_row[index]
+        diagonal = diagonal_slot[row]
+
+        if not is_dirichlet[position]:
+            phase = flux_phase[position]
+            if phase == NO_PHASE_TAG:
+                continue
+            rate = flux_values[position]
+            rate_slope = flux_derivatives[position]
+            for pair in range(n_pairs):
+                if pairs[pair, 1] != phase:
+                    continue
+                equation = component_row[pairs[pair, 0]]
+                scale = inverse_reference_densities[equation]
+                xi = partial_densities[row, pair]
+                residual[row, equation] -= scale * rate * xi
+                for j in range(n_variables):
+                    d_rate = rate_slope * pressure_derivatives[row, phase, j]
+                    blocks[diagonal, equation, j] -= scale * (
+                        d_rate * xi + rate * partial_density_derivatives[row, pair, j]
+                    )
+            continue
+
+        weight = face_transmissibility[index] * multipliers[row]
+        slope = face_transmissibility[index] * multiplier_derivatives[row]
+        depth = face_depth_difference[index]
+        for phase in range(3):
+            if phase == OIL and not has_oil:
+                continue
+            if phase == WATER and not has_water:
+                continue
+            if phase == GAS and not has_gas:
+                continue
+            potential = (
+                pressures[row, phase] - pressure_values[position] - (densities[row, phase] * depth)
+            )
+            leaving = potential >= 0.0
+            if not leaving and phase != inflow_phase[position]:
+                continue
+
+            total_mobility = 0.0
+            if not leaving:
+                for other in range(3):
+                    if other == OIL and not has_oil:
+                        continue
+                    if other == WATER and not has_water:
+                        continue
+                    if other == GAS and not has_gas:
+                        continue
+                    total_mobility += permeabilities[row, other] / viscosities[row, other]
+
+            for pair in range(n_pairs):
+                if pairs[pair, 1] != phase:
+                    continue
+                equation = component_row[pairs[pair, 0]]
+                scale = inverse_reference_densities[equation]
+                xi = partial_densities[row, pair]
+                mobility = mobilities[row, pair] if leaving else total_mobility * xi
+                flux = mobility * potential
+                residual[row, equation] += scale * weight * flux
+                for j in range(n_variables):
+                    d_potential = (
+                        pressure_derivatives[row, phase, j]
+                        - density_derivatives[row, phase, j] * depth
+                    )
+                    if leaving:
+                        d_mobility = mobility_derivatives[row, pair, j]
+                    else:
+                        d_total = 0.0
+                        for other in range(3):
+                            if other == OIL and not has_oil:
+                                continue
+                            if other == WATER and not has_water:
+                                continue
+                            if other == GAS and not has_gas:
+                                continue
+                            d_total += (
+                                permeability_derivatives[row, other, j] / viscosities[row, other]
+                                - permeabilities[row, other]
+                                * viscosity_derivatives[row, other, j]
+                                / viscosities[row, other] ** 2
+                            )
+                        d_mobility = (
+                            d_total * xi
+                            + total_mobility * partial_density_derivatives[row, pair, j]
+                        )
+                    derivative = weight * (d_mobility * potential + mobility * d_potential)
+                    if j == 0:
+                        derivative += slope * flux
+                    blocks[diagonal, equation, j] += scale * derivative

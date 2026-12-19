@@ -29,6 +29,7 @@ from bores.reservoir.regions import RegionGroups, group_cells_by_region
 from bores.reservoir.workspace import HysteresisWorkspace, ReservoirWorkspace
 from bores.simulation.case import SimulationCase
 from bores.simulation.workspace import SimulationWorkspace
+from bores.solvers.boundary import BoundaryTerms, build_boundary_terms
 from bores.solvers.formulation import (
     Formulation,
     PhaseSystem,
@@ -39,11 +40,13 @@ from bores.solvers.formulation import (
 from bores.solvers.topology import (
     ActiveCells,
     BlockPattern,
+    BoundaryFaces,
     Connections,
     RowConnections,
     build_active_cell_map,
     build_active_mask,
     build_block_pattern,
+    build_boundary_faces,
     build_connections,
     build_row_connections,
 )
@@ -94,6 +97,7 @@ class Topology(typing.NamedTuple):
     connections: Connections
     pattern: BlockPattern
     row_connections: RowConnections
+    boundary_faces: BoundaryFaces
 
 
 class StaticTerms(typing.NamedTuple):
@@ -324,6 +328,9 @@ class SolverWorkspace(typing.NamedTuple):
     regime_buffers: RegimeBuffers
     """Full-grid oil, gas and water `is_saturated` flags, for `compute_pvt_cache`."""
 
+    boundary: BoundaryTerms | None = None
+    """The compiled boundary conditions and their buffers, `None` for a closed model."""
+
 
 @numba.njit(cache=True)
 def assign_initial_tags(
@@ -444,8 +451,19 @@ def build_solver_workspace(
     row_connections = build_row_connections(
         n_rows=active.n_rows, connections=connections, pattern=pattern
     )
+    boundary_faces = build_boundary_faces(
+        grid=grid,
+        transmissibilities=reservoir.transmissibilities,
+        active=active,
+        darcy_constant=darcy_constant,
+        gravity_constant=gravity_constant,
+    )
     topology = Topology(
-        active=active, connections=connections, pattern=pattern, row_connections=row_connections
+        active=active,
+        connections=connections,
+        pattern=pattern,
+        row_connections=row_connections,
+        boundary_faces=boundary_faces,
     )
 
     n_rows = active.n_rows
@@ -615,6 +633,17 @@ def build_solver_workspace(
         pore_volumes=np.zeros(n_cells, dtype=FLOAT),
         pore_volume_derivatives=np.zeros(n_cells, dtype=FLOAT),
     )
+    boundary = None
+    if case.model.boundary_conditions is not None:
+        if simulation_workspace.aquifers is None:
+            raise ValidationError(
+                "The simulation workspace was built without boundary conditions."
+            )
+        boundary = build_boundary_terms(
+            compiled=case.model.boundary_conditions,
+            aquifer_workspace=simulation_workspace.aquifers,
+            cell_pressures=np.asarray(state.pressure, dtype=FLOAT),  # type: ignore[arg-type]
+        )
     return SolverWorkspace(
         phase_system=phase_system,
         formulation=formulation,
@@ -627,6 +656,7 @@ def build_solver_workspace(
         satfunc_cache=copy_cache(simulation_workspace.physics.satfunc),
         pvt_cache=copy_cache(simulation_workspace.physics.pvt),
         regime_buffers=regime_buffers,
+        boundary=boundary,
     )
 
 

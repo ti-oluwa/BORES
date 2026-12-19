@@ -1,5 +1,6 @@
 """
-The residual and the block Jacobian of the implicit system, wells and boundaries aside.
+The residual and the block Jacobian of the implicit system, wells aside. The boundary terms are
+added by `solvers.boundary` after the rows are filled.
 
 For row `i` and component `c`, with `M` the accumulation and `F` the flux across a connection
 (positive from its owner to its neighbour):
@@ -57,14 +58,18 @@ def begin_step(*, workspace: SolverWorkspace) -> None:
     state.switch_count[:] = 0
 
 
-def assemble_system(*, workspace: SolverWorkspace, time_step_size: Number) -> None:
+def assemble_system(
+    *, workspace: SolverWorkspace, time_step_size: Number, time: Number = 0.0
+) -> None:
     """
     Evaluates the properties at `workspace.state.x` and assembles the residual and Jacobian.
 
     :param workspace: The solver workspace. Its `system.residual` and `system.block_values` are
         overwritten.
     :param time_step_size: The step size `dt`.
+    :param time: The time at the end of the step. Only an aquifer reads it.
     """
+    from bores.solvers.boundary import assemble_boundary
     from bores.solvers.properties import evaluate_properties
 
     evaluate_properties(workspace=workspace)
@@ -92,6 +97,7 @@ def assemble_system(*, workspace: SolverWorkspace, time_step_size: Number) -> No
         out_residual=workspace.system.residual,
         out_blocks=workspace.system.block_values,
     )
+    assemble_boundary(workspace=workspace, time=time)
 
 
 @numba.njit(cache=True, parallel=True, error_model="numpy", boundscheck=False)
