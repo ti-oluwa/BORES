@@ -203,19 +203,19 @@ class TestSaturationEndpointDefaults:
         np.testing.assert_allclose(endpoints["maximum_water_saturation"], 0.95)
 
 
-class TestEndpointValues:
+class TestDrainageEndpoints:
     """`KR*` and `PC*` arrays load with `ENDSCALE` and keep unset cells as `NaN` for the table."""
 
     def test_relative_permeability_and_capillary_pressure_values_load(self) -> None:
         loaded = rock_from("KRW\n 0.6 0.7 /\nKRORG\n 0.9 0.8 /\nPCW\n 10 20 /\n")
-        assert loaded.endpoint_values is not None
+        assert loaded.drainage_endpoints is not None
         np.testing.assert_allclose(
-            loaded.endpoint_values.maximum_water_relative_permeability, [0.6, 0.7]
+            loaded.drainage_endpoints.maximum_water_relative_permeability, [0.6, 0.7]
         )
         np.testing.assert_allclose(
-            loaded.endpoint_values.oil_relative_permeability_at_critical_gas, [0.9, 0.8]
+            loaded.drainage_endpoints.oil_relative_permeability_at_critical_gas, [0.9, 0.8]
         )
-        assert loaded.endpoint_values.maximum_gas_relative_permeability is None
+        assert loaded.drainage_endpoints.maximum_gas_relative_permeability is None
         assert loaded.endpoint_scaling is True
 
     def test_imbibition_end_points_load_with_them(self) -> None:
@@ -227,11 +227,11 @@ class TestEndpointValues:
         from bores.types import UnitSystem
 
         converted = rock_from("KRW\n 0.6 0.7 /\nPCW\n 10 20 /\n").convert(UnitSystem.FIELD)
-        assert converted.endpoint_values is not None
+        assert converted.drainage_endpoints is not None
         np.testing.assert_allclose(
-            converted.endpoint_values.maximum_water_relative_permeability, [0.6, 0.7]
+            converted.drainage_endpoints.maximum_water_relative_permeability, [0.6, 0.7]
         )
-        assert converted.endpoint_values.maximum_oil_water_capillary_pressure[0] > 10.0 * 14.0
+        assert converted.drainage_endpoints.maximum_oil_water_capillary_pressure[0] > 10.0 * 14.0
 
     def test_a_relative_permeability_above_one_is_rejected(self) -> None:
         with pytest.raises(ValidationError, match="KRW"):
@@ -240,7 +240,7 @@ class TestEndpointValues:
     def test_the_arrays_are_ignored_without_endscale(self) -> None:
         with pytest.warns(UserWarning, match="`KRW`"):
             loaded = rock("KRW\n 0.6 0.7 /\n")
-        assert loaded.endpoint_values is None
+        assert loaded.drainage_endpoints is None
         assert loaded.endpoint_scaling is False
 
 
@@ -289,7 +289,7 @@ class TestEndpointValidation:
         found = messages(rock_from("KRO\n 0.5 0.9 /\nKRORW\n 0.8 0.6 /\n"))
         assert any(
             m.startswith(
-                "[warning] end point values > EndpointValues: `oil_relative_permeability_at_critical_water` is above"
+                "[warning] drainage end points > DrainageEndpoints: `oil_relative_permeability_at_critical_water` is above"
             )
             and "1 cell" in m
             for m in found

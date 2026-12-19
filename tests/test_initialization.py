@@ -2154,7 +2154,7 @@ class TestSwatinitHonoured:
         )
 
     def test_a_cell_with_swatinit_starts_at_it(self, run: dict[str, typing.Any]) -> None:
-        honoured = np.asarray(run["rock"].endpoint_values.maximum_oil_water_capillary_pressure)
+        honoured = np.asarray(run["rock"].drainage_endpoints.maximum_oil_water_capillary_pressure)
         honoured = np.isfinite(honoured)
         assert honoured.any()
         np.testing.assert_allclose(
@@ -2193,7 +2193,7 @@ class TestSwatinitHonoured:
             )
 
         honoured = np.isfinite(
-            np.asarray(run["rock"].endpoint_values.maximum_oil_water_capillary_pressure)
+            np.asarray(run["rock"].drainage_endpoints.maximum_oil_water_capillary_pressure)
         )
         held = pressures(run["rock"], run["state"])[honoured]
         asked = pressures(run["plain_rock"], run["plain"])[honoured]

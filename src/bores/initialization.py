@@ -47,7 +47,7 @@ from bores.reservoir.equilibrium import DepthTable, Equilibrium, EquilibriumRegi
 from bores.reservoir.mass import compute_masses
 from bores.reservoir.model import Reservoir
 from bores.reservoir.rock import Rock
-from bores.reservoir.rock.endpoints import EndpointValues
+from bores.reservoir.rock.scaling.drainage import DrainageEndpoints
 from bores.reservoir.state import Hysteresis, ReservoirState
 from bores.reservoir.temperature import Temperature, TemperatureGradient, TemperatureTable
 from bores.types import (
@@ -2853,7 +2853,7 @@ def rock_with_scaled_capillary_pressure(*, rock: Rock, result: InitialWaterScali
         base[given] = found[given]
         return typing.cast("CellArray", base)
 
-    values = rock.endpoint_values or EndpointValues(unit_system=rock.unit_system)
+    values = rock.drainage_endpoints or DrainageEndpoints(unit_system=rock.unit_system)
     values = attrs.evolve(
         values,
         maximum_oil_water_capillary_pressure=merged(
@@ -2862,7 +2862,7 @@ def rock_with_scaled_capillary_pressure(*, rock: Rock, result: InitialWaterScali
     )
     return attrs.evolve(
         rock,
-        endpoint_values=values,
+        drainage_endpoints=values,
         capillary_connate_water_saturation=(
             merged(
                 # A curve starts at the cell's own connate water unless `SWLPC` says otherwise

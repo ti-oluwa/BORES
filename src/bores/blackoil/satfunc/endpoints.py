@@ -953,7 +953,7 @@ def build_endpoint_scaling(
     end-points, from the rock's `I*` arrays and the cell's `IMBNUM` table (see
     `resolve_imbibition_endpoints`).
 
-    :param rock: The rock, whose end-point arrays, `endpoint_values` and
+    :param rock: The rock, whose end-point arrays, `drainage_endpoints` and
         `imbibition_endpoints` are read.
     :param satfunc: The saturation functions, by region.
     :param saturation_region: `SATNUM` of every cell.
@@ -1001,7 +1001,7 @@ def build_endpoint_scaling(
             values={region: saturations[table_name] for region, saturations in own.items()},
         )
 
-    values = rock.endpoint_values
+    values = rock.drainage_endpoints
     for name, field in (
         ("maximum_water_relperm", "maximum_water_relative_permeability"),
         ("water_relperm_at_critical_oil", "water_relative_permeability_at_residual_oil"),

@@ -17,13 +17,13 @@ from bores.validation import ValidationReport, validator
 
 if typing.TYPE_CHECKING:
     from bores.blackoil.satfunc.regions import SatFunc
-    from bores.reservoir.rock.endpoints import EndpointValues
-    from bores.reservoir.rock.imbibition import ImbibitionEndpoints
+    from bores.reservoir.rock.scaling.drainage import DrainageEndpoints
+    from bores.reservoir.rock.scaling.imbibition import ImbibitionEndpoints
 from bores.reservoir.rock.compressibility import (
     RockCompressibility,
     RockCompressibilityTables,
 )
-from bores.reservoir.rock.jfunction import JFunctionScaling
+from bores.reservoir.rock.scaling.jfunction import JFunctionScaling
 from bores.types import (
     Boolean,
     CellArray,
@@ -339,7 +339,7 @@ class Rock:
     `bores.initialization.scale_capillary_pressure_to_initial_water`. `None` when the deck gave none.
     """
 
-    endpoint_values: "EndpointValues | None" = None
+    drainage_endpoints: "DrainageEndpoints | None" = None
     """
     The per-cell relative permeability and capillary pressure values of the drainage curves
     (`KRW`, `PCW`, ...), which scale the height of the curves. `None` when the deck gave none.
@@ -677,7 +677,7 @@ class Rock:
                 report.warn(source=self, message="`SWATINIT` gives no value in any cell.")
 
         for label, part in (
-            ("end point values", self.endpoint_values),
+            ("drainage end points", self.drainage_endpoints),
             ("imbibition end points", self.imbibition_endpoints),
             ("J-function", self.j_function),
         ):
@@ -721,8 +721,8 @@ class Rock:
             residual_oil_saturation_water=self.residual_oil_saturation_water,
             residual_oil_saturation_gas=self.residual_oil_saturation_gas,
             residual_gas_saturation=self.residual_gas_saturation,
-            endpoint_values=self.endpoint_values.convert(target, table=table)
-            if self.endpoint_values is not None
+            drainage_endpoints=self.drainage_endpoints.convert(target, table=table)
+            if self.drainage_endpoints is not None
             else None,
             imbibition_endpoints=self.imbibition_endpoints.convert(target, table=table)
             if self.imbibition_endpoints is not None
@@ -1072,13 +1072,15 @@ class Rock:
             ("SGLPC",), zeros if connate_gas_saturation is None else connate_gas_saturation
         )
 
-        endpoint_values = None
+        drainage_endpoints = None
         imbibition_endpoints = None
         if endpoint_scaling:
-            from bores.reservoir.rock.endpoints import EndpointValues
-            from bores.reservoir.rock.imbibition import ImbibitionEndpoints
+            from bores.reservoir.rock.scaling.drainage import DrainageEndpoints
+            from bores.reservoir.rock.scaling.imbibition import ImbibitionEndpoints
 
-            endpoint_values = EndpointValues.from_deck(deck_file, n_cells=n_cells, dtype=dtype)
+            drainage_endpoints = DrainageEndpoints.from_deck(
+                deck_file, n_cells=n_cells, dtype=dtype
+            )
             imbibition_endpoints = ImbibitionEndpoints.from_deck(
                 deck_file, n_cells=n_cells, dtype=dtype
             )
@@ -1113,7 +1115,7 @@ class Rock:
             capillary_connate_gas_saturation=capillary_connate_gas_saturation,
             j_function=j_function,
             initial_water_saturation=load_cell_array(deck_file, "SWATINIT", n_cells, dtype=dtype),
-            endpoint_values=endpoint_values,
+            drainage_endpoints=drainage_endpoints,
             imbibition_endpoints=imbibition_endpoints,
             endpoint_scaling=bool(endpoint_scaling) or j_function is not None,
             scale_critical_saturations=scale_critical_saturations,

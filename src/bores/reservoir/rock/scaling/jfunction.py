@@ -1,4 +1,4 @@
-"""The deck's `JFUNC`: capillary pressure curves given as dimensionless J-functions."""
+"""`JFUNC`: capillary pressure curves given as dimensionless J-functions."""
 
 import typing
 
@@ -74,17 +74,20 @@ class JFunctionScaling:
                 message=f"`JFUNC` exponent `{name}` must be finite and not negative; got {value}.",
             ):
                 continue
+
             if value > 2.0:
                 report.warn(
                     source=self,
                     message=f"`JFUNC` exponent `{name}` is {value}, far from the usual 0.5.",
                 )
+
         for name, used, tension in (
             ("oil-water", self.scales_water, self.oil_water_surface_tension),
             ("gas-oil", self.scales_gas, self.gas_oil_surface_tension),
         ):
             if tension is None:
                 continue
+
             if not used:
                 report.warn(
                     source=self,
@@ -164,12 +167,12 @@ class JFunctionScaling:
         to_field = get_conversion_factors(unit_system, UnitSystem.FIELD)
         to_unit = get_conversion_factors(UnitSystem.FIELD, unit_system)
         constant = c.DYNE_PER_CENTIMETER_TO_PSI * to_unit["pressure"]
-        permeability_md = np.asarray(permeability, dtype=np.float64) * to_field["permeability"]
-        has_pores = (permeability_md > 0.0) & (porosity > 0.0)
+        permeability_in_md = np.asarray(permeability, dtype=np.float64) * to_field["permeability"]
+        has_pores = (permeability_in_md > 0.0) & (porosity > 0.0)
         factor = np.zeros(porosity.shape, dtype=np.float64)
         np.divide(
             surface_tension * constant * porosity**self.beta,
-            permeability_md**self.alpha,
+            permeability_in_md**self.alpha,
             out=factor,
             where=has_pores,
         )

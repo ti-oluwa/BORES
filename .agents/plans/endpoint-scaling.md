@@ -9,7 +9,7 @@ Done: phases 1–7, and the follow-up (per-cell KRW/KRO/KRG on parametric models
   overrides. `initialization.py` passes SWL as `irreducible_water_saturation`, so an analytical
   Pc at the initial state is evaluated on a different curve than the simulator's when SWCR != SWL.
 - The drainage `KRW/KRWR/KRO/KRORW/KRORG/KRG/KRGR/PCW/PCG` arrays are not parsed. Only the `I*`
-  ones are (`deck/keywords/props.py`), and `ImbibitionEndpoints` (`reservoir/rock/imbibition.py`)
+  ones are (`deck/keywords/props.py`), and `ImbibitionEndpoints` (`reservoir/rock/scaling/imbibition.py`)
   loads them, but nothing uses it.
 - Bug to fix first: `Rock.get_saturation_endpoints` sets the table-derived SWCR to a copy of SWL
   (`model.py` ~658). Its docstring says SWCR comes from the table's critical water, but the
@@ -173,7 +173,7 @@ gains `endpoints: CellEndpoints | None`. Explicit override kwargs and `endpoints
   mismatch is gone because neither side chooses an endpoint any more; the tables do, by curve.
 - **Rock storage.**
   - Keep the resolved saturation fields as they are, since other code uses them.
-  - Add `endpoint_values: EndpointValues | None`, an attrs class with the 7 kr and 2 Pc optional
+  - Add `drainage_endpoints: DrainageEndpoints | None`, an attrs class with the 7 kr and 2 Pc optional
     arrays and a `convert` that scales only Pc.
   - Add `imbibition_endpoints: ImbibitionEndpoints | None`.
   - Add `endpoint_scaling: Boolean | None = None`. `None` means auto: on when any cell differs
@@ -195,8 +195,8 @@ gains `endpoints: CellEndpoints | None`. Explicit override kwargs and `endpoints
 2. **Deck and Rock.**
    - `deck/keywords/props.py`: add `KRW/KRWR/KRO/KRORW/KRORG/KRG/KRGR/PCW/PCG` through
      `endpoint_array`, exported from `deck/__init__.py`.
-   - `rock/`: add `EndpointValues` (new `rock/endpoints.py`), and the Rock fields
-     `endpoint_values`, `imbibition_endpoints` and `endpoint_scaling`. `from_deck` loads them.
+   - `rock/`: add `DrainageEndpoints` (new `rock/scaling/drainage.py`), and the Rock fields
+     `drainage_endpoints`, `imbibition_endpoints` and `endpoint_scaling`. `from_deck` loads them.
    - `simulation/case.py`: `load_case` raises `CaseLoadError` for `directional_endpoint_scaling`
      or `irreversible_endpoint_scaling`, which are not supported.
 3. **Data and kernels.** Add `satfunc/endpoints.py` and `satfunc/scaling.py` as specified. Nothing
@@ -275,7 +275,7 @@ gains `endpoints: CellEndpoints | None`. Explicit override kwargs and `endpoints
   - Land's trapped Sg lands on the scaled ISGCR at a reversal from SGU.
 - `tests/reservoir/rock/test_model.py`:
   - `TestSaturationEndpointDefaults`: SWCR comes from the table's critical water.
-  - `TestEndpointValues`: KRW and the rest load, and PCW converts units.
+  - `TestDrainageEndpoints`: KRW and the rest load, and PCW converts units.
 - `tests/integration/`: an SPE1 copy with `ENDSCALE` and identity arrays loads to the same initial
   state as SPE1, and a scaled copy initializes without warnings.
 
@@ -290,7 +290,7 @@ gains `endpoints: CellEndpoints | None`. Explicit override kwargs and `endpoints
 - *A user-built Rock with custom endpoints and analytical tables*: auto mode keeps them, now
   split by role (SWCR for kr and SWL for Pc). This is a deliberate fix, so document it.
 - *DIRECT/IRREVERS, SWATINIT, JFUNC*: these are out of scope. Reject the first two. SWATINIT
-  later writes a per-cell PCW into `EndpointValues`, and the design already carries it.
+  later writes a per-cell PCW into `DrainageEndpoints`, and the design already carries it.
 - *Wells and other consumers of `get_relperm_endpoints()`* (scalar per table): the injector
   mobility still uses the table's maximum. A follow-up should read `KRW/KRG` per cell. Grep
   `get_relperm_endpoints` before phase 5.

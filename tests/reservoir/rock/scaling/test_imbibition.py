@@ -1,4 +1,4 @@
-"""Tests for `bores.reservoir.rock.imbibition`."""
+"""Tests for `bores.reservoir.rock.scaling.imbibition`."""
 
 import numpy as np
 import pytest
@@ -143,7 +143,7 @@ class TestImbibitionKeywords:
 
 class TestImbibitionValidation:
     def messages(self, **arrays: np.ndarray) -> list[str]:
-        from bores.reservoir.rock.imbibition import ImbibitionEndpoints
+        from bores.reservoir.rock.scaling.imbibition import ImbibitionEndpoints
         from bores.validation import ValidationReport
 
         report = ValidationReport()

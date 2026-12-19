@@ -5,14 +5,17 @@ from bores.reservoir.rock.compressibility import (
     RockCompressibilityTable,
     RockCompressibilityTables,
 )
-from bores.reservoir.rock.endpoints import ENDPOINT_VALUE_KEYWORDS, EndpointValues
-from bores.reservoir.rock.imbibition import IMBIBITION_ENDPOINT_KEYWORDS, ImbibitionEndpoints
 from bores.reservoir.rock.model import Permeability, Rock
+from bores.reservoir.rock.scaling.drainage import DRAINAGE_ENDPOINT_KEYWORDS, DrainageEndpoints
+from bores.reservoir.rock.scaling.imbibition import (
+    IMBIBITION_ENDPOINT_KEYWORDS,
+    ImbibitionEndpoints,
+)
 
 __all__ = [
-    "ENDPOINT_VALUE_KEYWORDS",
+    "DRAINAGE_ENDPOINT_KEYWORDS",
     "IMBIBITION_ENDPOINT_KEYWORDS",
-    "EndpointValues",
+    "DrainageEndpoints",
     "ImbibitionEndpoints",
     "Permeability",
     "Rock",

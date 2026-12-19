@@ -12,112 +12,71 @@ from bores.units import UnitConversionTable, get_conversion_factors, resolve_uni
 from bores.utils import scale
 from bores.validation import ValidationReport, validator
 
-__all__ = ["IMBIBITION_ENDPOINT_KEYWORDS", "ImbibitionEndpoints"]
+__all__ = ["DRAINAGE_ENDPOINT_KEYWORDS", "DrainageEndpoints"]
 
-SATURATION_FIELDS: tuple[tuple[str, str], ...] = (
-    ("ISWL", "connate_water_saturation"),
-    ("ISWCR", "critical_water_saturation"),
-    ("ISWU", "maximum_water_saturation"),
-    ("ISGL", "connate_gas_saturation"),
-    ("ISGCR", "critical_gas_saturation"),
-    ("ISGU", "maximum_gas_saturation"),
-    ("ISOWCR", "residual_oil_saturation_water"),
-    ("ISOGCR", "residual_oil_saturation_gas"),
-    ("ISWLPC", "capillary_connate_water_saturation"),
-    ("ISGLPC", "capillary_connate_gas_saturation"),
-)
 RELATIVE_PERMEABILITY_FIELDS: tuple[tuple[str, str], ...] = (
-    ("IKRW", "maximum_water_relative_permeability"),
-    ("IKRWR", "water_relative_permeability_at_residual_oil"),
-    ("IKRO", "maximum_oil_relative_permeability"),
-    ("IKRORW", "oil_relative_permeability_at_critical_water"),
-    ("IKRORG", "oil_relative_permeability_at_critical_gas"),
-    ("IKRG", "maximum_gas_relative_permeability"),
-    ("IKRGR", "gas_relative_permeability_at_residual_oil"),
+    ("KRW", "maximum_water_relative_permeability"),
+    ("KRWR", "water_relative_permeability_at_residual_oil"),
+    ("KRO", "maximum_oil_relative_permeability"),
+    ("KRORW", "oil_relative_permeability_at_critical_water"),
+    ("KRORG", "oil_relative_permeability_at_critical_gas"),
+    ("KRG", "maximum_gas_relative_permeability"),
+    ("KRGR", "gas_relative_permeability_at_residual_oil"),
 )
 PRESSURE_FIELDS: tuple[tuple[str, str], ...] = (
-    ("IPCW", "maximum_oil_water_capillary_pressure"),
-    ("IPCG", "maximum_gas_oil_capillary_pressure"),
+    ("PCW", "maximum_oil_water_capillary_pressure"),
+    ("PCG", "maximum_gas_oil_capillary_pressure"),
 )
-IMBIBITION_ENDPOINT_KEYWORDS: tuple[str, ...] = tuple(
-    keyword for keyword, _ in (*SATURATION_FIELDS, *RELATIVE_PERMEABILITY_FIELDS, *PRESSURE_FIELDS)
+DRAINAGE_ENDPOINT_KEYWORDS: tuple[str, ...] = tuple(
+    keyword for keyword, _ in (*RELATIVE_PERMEABILITY_FIELDS, *PRESSURE_FIELDS)
 )
-"""Every deck keyword that sets a per-cell imbibition end-point."""
+"""Every deck keyword that sets a per-cell relative permeability or capillary pressure value."""
 
 
 @attrs.frozen(slots=True)
-class ImbibitionEndpoints:
+class DrainageEndpoints:
     """
-    Per-cell end-points of the imbibition curves, from the deck's `I*` keywords.
+    Per-cell relative permeability and capillary pressure values of the drainage curves, from the
+    deck's `KR*` and `PC*` keywords. They scale the height of the curves, where the saturation
+    end-points on `Rock` scale their width.
 
     Each array is `None` when the deck does not give that keyword. Inside a given array a `NaN`
-    cell was not assigned by any record, so that cell takes the end-point of its imbibition
-    table. Saturations and relative permeabilities are dimensionless. The two
-    capillary pressures are in `unit_system`.
+    cell was not assigned by any record, so that cell keeps the value of its table. The
+    relative permeabilities are dimensionless. The two capillary pressures are in `unit_system`.
     """
 
-    connate_water_saturation: CellArray | None = None
-    """`ISWL`: connate water saturation of the imbibition curves."""
-
-    critical_water_saturation: CellArray | None = None
-    """`ISWCR`: critical water saturation of the imbibition curves."""
-
-    maximum_water_saturation: CellArray | None = None
-    """`ISWU`: maximum water saturation of the imbibition curves."""
-
-    connate_gas_saturation: CellArray | None = None
-    """`ISGL`: connate gas saturation of the imbibition curves."""
-
-    critical_gas_saturation: CellArray | None = None
-    """`ISGCR`: critical gas saturation of the imbibition curves."""
-
-    maximum_gas_saturation: CellArray | None = None
-    """`ISGU`: maximum gas saturation of the imbibition curves."""
-
-    residual_oil_saturation_water: CellArray | None = None
-    """`ISOWCR`: critical oil-in-water saturation of the imbibition curves."""
-
-    residual_oil_saturation_gas: CellArray | None = None
-    """`ISOGCR`: critical oil-in-gas saturation of the imbibition curves."""
-
-    capillary_connate_water_saturation: CellArray | None = None
-    """`ISWLPC`: connate water saturation that scales only the imbibition capillary pressure."""
-
-    capillary_connate_gas_saturation: CellArray | None = None
-    """`ISGLPC`: connate gas saturation that scales only the imbibition capillary pressure."""
-
     maximum_water_relative_permeability: CellArray | None = None
-    """`IKRW`: maximum water relative permeability of the imbibition curve."""
+    """`KRW`: maximum water relative permeability."""
 
     water_relative_permeability_at_residual_oil: CellArray | None = None
-    """`IKRWR`: water relative permeability at the critical oil-in-water saturation."""
+    """`KRWR`: water relative permeability at the critical oil-in-water saturation."""
 
     maximum_oil_relative_permeability: CellArray | None = None
-    """`IKRO`: maximum oil relative permeability of the imbibition curves."""
+    """`KRO`: maximum oil relative permeability."""
 
     oil_relative_permeability_at_critical_water: CellArray | None = None
-    """`IKRORW`: oil relative permeability at the critical water saturation."""
+    """`KRORW`: oil relative permeability at the critical water saturation."""
 
     oil_relative_permeability_at_critical_gas: CellArray | None = None
-    """`IKRORG`: oil relative permeability at the critical gas saturation."""
+    """`KRORG`: oil relative permeability at the critical gas saturation."""
 
     maximum_gas_relative_permeability: CellArray | None = None
-    """`IKRG`: maximum gas relative permeability of the imbibition curve."""
+    """`KRG`: maximum gas relative permeability."""
 
     gas_relative_permeability_at_residual_oil: CellArray | None = None
-    """`IKRGR`: gas relative permeability at the critical oil-in-gas saturation."""
+    """`KRGR`: gas relative permeability at the critical oil-in-gas saturation."""
 
     maximum_oil_water_capillary_pressure: CellArray | None = None
-    """`IPCW`: maximum oil-water capillary pressure of the imbibition curve, in `unit_system`."""
+    """`PCW`: maximum oil-water capillary pressure, in `unit_system`."""
 
     maximum_gas_oil_capillary_pressure: CellArray | None = None
-    """`IPCG`: maximum gas-oil capillary pressure of the imbibition curve, in `unit_system`."""
+    """`PCG`: maximum gas-oil capillary pressure, in `unit_system`."""
 
     unit_system: UnitSystem = UnitSystem.FIELD
     """Unit system of the two capillary pressure arrays."""
 
     def __attrs_post_init__(self) -> None:
-        for keyword, field in SATURATION_FIELDS + RELATIVE_PERMEABILITY_FIELDS:
+        for keyword, field in RELATIVE_PERMEABILITY_FIELDS:
             array = getattr(self, field)
             if array is not None and (
                 np.nanmin(array, initial=0.0) < 0.0 or np.nanmax(array, initial=0.0) > 1.0
@@ -131,17 +90,13 @@ class ImbibitionEndpoints:
     @validator
     def validate(self, report: ValidationReport) -> None:
         """
-        Checks the imbibition end-points for infinities, keywords that give no value anywhere,
-        and saturations that are out of order.
+        Checks the per-cell values for infinities, for keywords that give no value anywhere, and
+        for values that sit above the maximum they are a fraction of.
 
         :param report: Report to add findings to. If not given, raises on any error.
         :raises ValidationError: If no report is given and any error is found.
         """
-        for keyword, field in (
-            *SATURATION_FIELDS,
-            *RELATIVE_PERMEABILITY_FIELDS,
-            *PRESSURE_FIELDS,
-        ):
+        for keyword, field in (*RELATIVE_PERMEABILITY_FIELDS, *PRESSURE_FIELDS):
             array = getattr(self, field)
             if array is None:
                 continue
@@ -149,11 +104,8 @@ class ImbibitionEndpoints:
                 report.error(source=self, message=f"`{keyword}` contains infinite values.")
             elif array.size and np.isnan(array).all():
                 report.warn(source=self, message=f"`{keyword}` gives no value in any cell.")
+
         for lower, upper in (
-            ("connate_water_saturation", "critical_water_saturation"),
-            ("critical_water_saturation", "maximum_water_saturation"),
-            ("connate_gas_saturation", "critical_gas_saturation"),
-            ("critical_gas_saturation", "maximum_gas_saturation"),
             ("water_relative_permeability_at_residual_oil", "maximum_water_relative_permeability"),
             ("oil_relative_permeability_at_critical_water", "maximum_oil_relative_permeability"),
             ("oil_relative_permeability_at_critical_gas", "maximum_oil_relative_permeability"),
@@ -167,7 +119,8 @@ class ImbibitionEndpoints:
             if above:
                 report.warn(
                     source=self,
-                    message=f"`{lower}` is above `{upper}` in {above} cell(s).",
+                    message=f"`{lower}` is above `{upper}` in {above} cell(s), so the curve "
+                    "falls from its end point to a lower maximum.",
                 )
 
     def convert(
@@ -178,14 +131,11 @@ class ImbibitionEndpoints:
         table: UnitConversionTable | None = None,
     ) -> Self:
         """
-        Returns the end-points in `target` units.
-
-        Only the capillary pressures change, because saturations and relative permeabilities are
-        dimensionless.
+        Returns the values in `target` units. Only the capillary pressures change.
 
         :param target: Desired `UnitSystem`.
         :param table: Optional custom conversion table; `None` uses the default.
-        :returns: New `ImbibitionEndpoints` in `target` units.
+        :returns: New `DrainageEndpoints` in `target` units.
         """
         if target == self.unit_system:
             return self
@@ -212,26 +162,24 @@ class ImbibitionEndpoints:
         dtype: npt.DTypeLike = None,
     ) -> Self | None:
         """
-        Loads the imbibition end-points from a deck, in the deck's unit system.
+        Loads the values from a deck, in the deck's unit system.
 
         :param deck_file: The deck to read.
         :param n_cells: Number of cells in the grid.
         :param dtype: Floating point type of the arrays, the library default if not given.
-        :returns: The end-points, or `None` when the deck has none of the `I*` end-point
-            keywords.
+        :returns: The values, or `None` when the deck has none of the `KR*` and `PC*` keywords.
         :raises ValidationError: If an array does not have one value per cell, or a value is out
             of range.
         """
         dtype = np.dtype(dtype) if dtype is not None else get_dtype()
         arrays: dict[str, CellArray] = {}
-        for keyword, field in (
-            *SATURATION_FIELDS,
-            *RELATIVE_PERMEABILITY_FIELDS,
-            *PRESSURE_FIELDS,
-        ):
-            array = load_cell_array(deck_file, keyword, n_cells, dtype=dtype)
+        for keyword, field in (*RELATIVE_PERMEABILITY_FIELDS, *PRESSURE_FIELDS):
+            array = load_cell_array(
+                deck_file=deck_file, keyword=keyword, n_cells=n_cells, dtype=dtype
+            )
             if array is not None:
                 arrays[field] = array
+
         if not arrays:
             return None
         return cls(**arrays, unit_system=deck_file.unit_system)

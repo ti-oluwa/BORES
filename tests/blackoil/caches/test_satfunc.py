@@ -227,8 +227,8 @@ class TestScaledSaturationFunctions:
         # Only the first region has end-points of its own: the second keeps its table's.
         rock = attrs.evolve(
             rock,
-            endpoint_values=attrs.evolve(
-                rock.endpoint_values,
+            drainage_endpoints=attrs.evolve(
+                rock.drainage_endpoints,
                 maximum_water_relative_permeability=np.array([0.4, 0.4, np.nan, np.nan]),
             ),
         )
