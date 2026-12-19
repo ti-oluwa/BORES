@@ -43,6 +43,8 @@ class NewtonFailure(enum.IntEnum):
     NOT_FINITE = 1
     LINEAR_SOLVE = 2
     STAGNATED = 3
+    STEP_LIMIT = 4
+    """It converged, but the step moved the pressure further than the step limit allows."""
 
 
 class NewtonResult(typing.NamedTuple):
@@ -117,6 +119,7 @@ def run_newton(
         )
         if not report.finite:
             return finish(False, NewtonFailure.NOT_FINITE)
+
         worst = float(report.cnv.max())
         if worst <= tolerance and report.mass_balance.max() <= tolerance and switched_last == 0:
             return finish(True, None)
@@ -141,6 +144,7 @@ def run_newton(
         except SimulationError as exc:
             logger.warning(f"Linear solve failed: {exc}")
             return finish(False, NewtonFailure.LINEAR_SOLVE)
+
         iterations += 1
         update = update_variables(
             workspace=workspace, relaxation=relaxation, newton_options=newton_options

@@ -133,6 +133,7 @@ def measure_residual(
                 worst = np.nan
                 worst_row = -1
                 break
+
             squares += value * value
             total += value
             measure = time_step_size * abs(value) / pore_volumes[row]
@@ -141,12 +142,14 @@ def measure_residual(
                 worst_row = row
             if measure > cnv_tolerance:
                 over += pore_volumes[row]
+
         if worst_row < 0 and not finite:
             out_cnv[component] = np.nan
             out_mass_balance[component] = np.nan
             out_worst_row[component] = -1
             out_fraction_over[component] = np.nan
             continue
+
         out_cnv[component] = worst
         out_mass_balance[component] = time_step_size * abs(total) / total_pore_volume
         out_worst_row[component] = worst_row

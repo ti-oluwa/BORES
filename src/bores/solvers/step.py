@@ -1,0 +1,89 @@
+"""
+One time step of the fully implicit solver: start, iterate, then commit or go back.
+
+`solve_timestep` records the state the step starts from, runs the Newton loop and, if it
+converged, commits what must move only once per accepted step (the aquifers). If it did not, the
+unknowns and tags go back to where the step started, so that the caller can retry with a smaller
+step. The caller owns the clock and the schedule.
+"""
+
+import numpy as np
+
+from bores.reservoir.boundary.cache import commit_boundary_conditions
+from bores.simulation.options import NewtonOptions
+from bores.solvers.assembly import begin_step
+from bores.solvers.formulation import regime_flags_from_tag
+from bores.solvers.newton import NewtonFailure, NewtonResult, run_newton
+from bores.solvers.workspace import SolverWorkspace
+from bores.types import Number
+
+__all__ = ["restore_step_start", "solve_timestep"]
+
+
+def solve_timestep(
+    *,
+    workspace: SolverWorkspace,
+    time_step_size: Number,
+    time: Number,
+    newton_options: NewtonOptions,
+    maximum_pressure_change: Number | None = None,
+) -> NewtonResult:
+    """
+    Solves one step from `workspace.state` as it is now, to `time`.
+
+    :param workspace: The solver workspace, holding the accepted state of the previous step.
+    :param time_step_size: The step size.
+    :param time: The time at the end of the step.
+    :param newton_options: The Newton settings.
+    :param maximum_pressure_change: The most the pressure of a cell may change in the step, `None`
+        or zero for no limit. A step that converges but moves further is refused.
+    :returns: The Newton result. If it did not converge or was refused, the state is back at the
+        step's start and `reason` says why.
+    """
+    begin_step(workspace=workspace)
+    result = run_newton(
+        workspace=workspace,
+        time_step_size=time_step_size,
+        time=time,
+        newton_options=newton_options,
+    )
+    if result.converged and maximum_pressure_change:
+        change = np.abs(workspace.state.x[:, 0] - workspace.state.step_start_x[:, 0]).max()
+        if change > maximum_pressure_change:
+            result = result._replace(converged=False, reason=NewtonFailure.STEP_LIMIT)
+
+    if not result.converged:
+        restore_step_start(workspace=workspace)
+        return result
+
+    boundary = workspace.boundary
+    if boundary is not None:
+        # `assemble_boundary` of the last iteration left the cell pressures of the converged state
+        commit_boundary_conditions(
+            compiled=boundary.compiled,
+            aquifer_workspace=boundary.aquifer_workspace,
+            pressure=boundary.cell_pressures,
+            time=time,
+            phase_pressures=boundary.cell_phase_pressures,
+        )
+    return result
+
+
+def restore_step_start(*, workspace: SolverWorkspace) -> None:
+    """
+    Puts the unknowns and tags back to what `begin_step` recorded, and the regime flags with them.
+
+    :param workspace: The solver workspace.
+    """
+    state = workspace.state
+    np.copyto(state.x, state.step_start_x)
+    np.copyto(state.tag, state.step_start_tag)
+    state.switch_count[:] = 0
+    flags = workspace.regime_buffers
+    regime_flags_from_tag(
+        tag=state.tag,
+        row_to_cell=workspace.topology.active.row_to_cell,
+        out_oil_is_saturated=flags.oil_is_saturated,
+        out_gas_is_saturated=flags.gas_is_saturated,
+        out_water_is_saturated=flags.water_is_saturated,
+    )

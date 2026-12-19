@@ -1,0 +1,74 @@
+"""Tests for `bores.simulation.run`."""
+
+import typing
+
+import attrs
+import numpy as np
+import pytest
+
+from bores.blackoil.state import BlackOilModelState
+from bores.schedule.actions import EndRun
+from bores.schedule.base import Schedule
+from bores.schedule.utils import at
+from bores.simulation.case import SimulationCase
+from bores.simulation.run import RunSummary, run
+from tests.solvers.factories import make_tiny_case
+
+make_fresh_case = make_tiny_case.__wrapped__
+
+
+def drain(
+    case: SimulationCase,
+) -> tuple[list[BlackOilModelState], RunSummary]:
+    """Runs `case` to the end, returning its states and summary."""
+    generator = run(case)
+    states: list[BlackOilModelState] = []
+    while True:
+        try:
+            states.append(next(generator))
+        except StopIteration as stop:
+            return states, typing.cast("RunSummary", stop.value)
+
+
+@pytest.mark.integration
+class TestSpe1Run:
+    @pytest.fixture(scope="class")
+    def outcome(self) -> tuple[SimulationCase, list[BlackOilModelState], RunSummary]:
+        case, _, _ = make_fresh_case(name="three_phase")
+        states, summary = drain(case)
+        return case, states, summary
+
+    def test_the_initial_state_comes_first_and_the_last_is_at_the_end_time(self, outcome) -> None:
+        case, states, _ = outcome
+        assert states[0].time == 0.0
+        assert states[-1].time == pytest.approx(case.runspec.timer.simulation_time)
+
+    def test_every_step_is_yielded_by_default(self, outcome) -> None:
+        _, states, summary = outcome
+        assert len(states) == summary.steps + 1
+        assert summary.rejections == 0
+
+    def test_the_producer_holds_its_oil_rate_at_the_solution_gas_oil_ratio(self, outcome) -> None:
+        case, _, _ = outcome
+        frame = case.summary.as_dataframe()
+        np.testing.assert_allclose(frame["FOPR"], 20000.0, rtol=1e-4)
+        np.testing.assert_allclose(frame["FGOR"], 1270.0, rtol=1e-3)
+
+    def test_the_reservoir_pressure_rises_under_gas_injection(self, outcome) -> None:
+        _, states, _ = outcome
+        assert states[-1].reservoir.pressure.mean() > states[0].reservoir.pressure.mean()
+
+
+@pytest.mark.integration
+class TestRunStops:
+    def test_an_end_run_action_stops_the_run_early(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        stopping = attrs.evolve(
+            case,
+            schedule=Schedule(
+                items=(*case.schedule.items, at(time=3.0, action=EndRun(reason="test")))
+            ),
+        )
+        _, summary = drain(stopping)
+        assert summary.stopped_by_schedule
+        assert summary.time == pytest.approx(3.0)

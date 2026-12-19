@@ -48,6 +48,7 @@ from bores.wells.coupling import (
     gather_connection_fluids,
     get_well_connection_derivatives,
     get_well_connection_fluids,
+    refresh_flowing_layout,
 )
 from bores.wells.hydraulics.base import ConnectionDerivatives, ConnectionFluids
 from bores.wells.resolution.spec import WellControlSpec
@@ -64,6 +65,7 @@ __all__ = [
     "build_well_terms",
     "couple_wells",
     "gather_cell_conditions",
+    "refresh_well_layout",
     "scatter_well_rates",
 ]
 
@@ -139,6 +141,23 @@ def build_well_terms(
     )
 
 
+def refresh_well_layout(
+    *, workspace: "SolverWorkspace", cell_center_depths: FloatArray[OneDimension]
+) -> None:
+    """
+    Rewrites the flowing connection layout after a schedule event that opened or shut completions.
+
+    :param workspace: The solver workspace. Nothing happens without wells.
+    :param cell_center_depths: Shape `(n_cells,)` depth of each cell centre, positive down.
+    """
+    terms = workspace.wells
+    if terms is None:
+        return
+    refresh_flowing_layout(
+        terms.coupling, compiled_system=terms.compiled, cell_center_depths=cell_center_depths
+    )
+
+
 def couple_wells(*, workspace: "SolverWorkspace", enforce_economic_limits: bool = False) -> None:
     """
     Solves the wells at the current iterate and adds their terms to the residual and diagonal.
@@ -164,7 +183,7 @@ def couple_wells(*, workspace: "SolverWorkspace", enforce_economic_limits: bool 
         has_gas=system.component_row[GAS] >= 0,
         water_column=system.water_column,
         switch_column=system.switch_column,
-        pressures=workspace.state.x[:, 0],
+        pressures=workspace.state.x[:, 0],  # type: ignore[arg-type]
         surface_tension=DEFAULT_GAS_LIQUID_SURFACE_TENSION,
         out_fluids=terms.cell_fluids,
         out_derivatives=terms.cell_derivatives,
@@ -215,9 +234,9 @@ def couple_wells(*, workspace: "SolverWorkspace", enforce_economic_limits: bool 
         perforation_cells=perforations.cell_indices,
         cell_to_row=topology.active.cell_to_row,
         derivative_offsets=wells.derivative_offsets,
-        rate_derivatives=wells.dq_dx_connection,
-        oil_rates=wells.connection_oil_rates,
-        water_rates=wells.connection_water_rates,
+        rate_derivatives=wells.dq_dx_connection,  # type: ignore[arg-type]
+        oil_rates=wells.connection_oil_rates,  # type: ignore[arg-type]
+        water_rates=wells.connection_water_rates,  # type: ignore[arg-type]
         gas_rates=wells.connection_gas_rates,
         diagonal_slot=topology.pattern.diagonal_slot,
         properties=properties,
