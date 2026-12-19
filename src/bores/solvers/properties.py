@@ -170,6 +170,7 @@ def evaluate_properties(*, workspace: SolverWorkspace, clip_saturations: Boolean
         switch_column=system.switch_column,
         capillary_effects_enabled=inputs.capillary_effects_enabled,
         stb_to_volume_factor=workspace.static.stb_to_volume_factor,
+        presence_saturation=workspace.static.oil_presence_saturation,
         surface_densities=workspace.static.surface_densities,
         pore_volumes=inputs.pore_volumes,
         pore_volume_derivatives=inputs.pore_volume_derivatives,
@@ -221,6 +222,7 @@ def build_cell_properties(
     switch_column: Integer,
     capillary_effects_enabled: Boolean,
     stb_to_volume_factor: Number,
+    presence_saturation: Number,
     surface_densities: FloatArray[TwoDimensions],
     pore_volumes: CellArray,
     pore_volume_derivatives: CellArray,
@@ -247,6 +249,8 @@ def build_cell_properties(
     :param switch_column: Column of the third unknown, -1 if there is none.
     :param capillary_effects_enabled: Whether capillary pressure separates the phase pressures.
     :param stb_to_volume_factor: `f` of the partial densities.
+    :param presence_saturation: Saturation below which oil or gas in a three-phase row has its
+        relative permeability scaled down linearly to zero.
     :param surface_densities: Shape `(n_rows, 3)` stock-tank densities, oil, water, gas.
     :param pore_volumes: Shape `(n_cells,)` `PV(p)`.
     :param pore_volume_derivatives: Shape `(n_cells,)` `dPV/dp`.
@@ -299,6 +303,7 @@ def build_cell_properties(
             saturations[row, phase] = 0.0
             for j in range(n_variables):
                 saturation_derivatives[row, phase, j] = 0.0
+
         if water_column >= 0:
             water = x[row, water_column]
             saturations[row, WATER] = water
@@ -338,6 +343,7 @@ def build_cell_properties(
             phase_pressures[row, phase] = pressure
             for j in range(n_variables):
                 phase_pressure_derivatives[row, phase, j] = 1.0 if j == 0 else 0.0
+
         if capillary_effects_enabled:
             if has_oil:
                 if has_water:
@@ -346,6 +352,7 @@ def build_cell_properties(
                     )
                 if has_gas:
                     phase_pressures[row, GAS] = pressure + satfunc.gas_oil_capillary_pressure[cell]
+
                 for j in range(n_variables):
                     d_water = saturation_derivatives[row, WATER, j]
                     d_oil = saturation_derivatives[row, OIL, j]
@@ -420,6 +427,7 @@ def build_cell_properties(
                     if undersaturated
                     else pvt.water_gas_solubility_ratio[cell]
                 )
+
             for j in range(n_variables):
                 d_pressure = phase_pressure_derivatives[row, WATER, j]
                 volume_factor_derivatives[row, WATER, j] = pvt.dbw_dp[cell] * d_pressure
@@ -464,15 +472,25 @@ def build_cell_properties(
                     + satfunc.dkrg_dsg[cell] * saturation_derivatives[row, GAS, j]
                 )
 
-        # A phase the regime does not have cannot flow, whatever the saturation tables give at its
-        # zero saturation (a three-phase model reads a small `kro` at `So = 0` beside a gas
-        # saturation that is a hair under its table's end). Its mobility would otherwise carry
-        # mass out of a cell that holds none, which no update of the cell's unknowns can balance.
-        for absent, phase in ((UNDERSATURATED_GAS, OIL), (UNDERSATURATED_OIL, GAS)):
-            if row_tag == absent and switch_column >= 0 and water_column >= 0:
-                relative_permeabilities[row, phase] = 0.0
-                for j in range(n_variables):
-                    relative_permeability_derivatives[row, phase, j] = 0.0
+        # A phase that is all but absent barely flows. Saturation tables read a mobility at its zero
+        # saturation (a three-phase model gives a small `kro` at `So = 0` beside gas), which would
+        # carry mass out of a cell that holds none, and the jump at the edge of the regime sends
+        # the row back and forth. The mobility goes to zero smoothly below the presence saturation.
+        if water_column >= 0 and switch_column >= 0:
+            for phase in (OIL, GAS):
+                phase_saturation = saturations[row, phase]
+                if phase_saturation < presence_saturation:
+                    weight = max(phase_saturation, 0.0) / presence_saturation
+                    unscaled = relative_permeabilities[row, phase]
+                    for j in range(n_variables):
+                        relative_permeability_derivatives[row, phase, j] *= weight
+                        if phase_saturation > 0.0:
+                            relative_permeability_derivatives[row, phase, j] += (
+                                unscaled
+                                * saturation_derivatives[row, phase, j]
+                                / presence_saturation
+                            )
+                    relative_permeabilities[row, phase] = unscaled * weight
 
         # Partial densities, mobilities and accumulations of the (component, phase) pairs.
         for component in range(n_components):

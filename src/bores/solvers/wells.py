@@ -68,6 +68,7 @@ __all__ = [
     "compute_bhp_response",
     "couple_wells",
     "gather_cell_conditions",
+    "get_cross_entries",
     "refresh_well_layout",
     "scatter_well_rates",
 ]
@@ -107,13 +108,17 @@ class WellTerms(typing.NamedTuple):
     """
 
     cross_rows: IntArray[OneDimension]
+    """
+    Row of the whole matrix (cell row times the number of unknowns plus the equation) of each
+    derivative of a connection's mass rate against the unknowns of another cell of the same well.
+    The block pattern has no place for these. Only the first `cross_count[0]` entries are in use.
+    """
+
     cross_columns: IntArray[OneDimension]
+    """Column of the whole matrix (unknown index) of each cross entry."""
+
     cross_values: FloatArray[OneDimension]
-    """
-    The derivatives of a connection's mass rate against the unknowns of another cell of the same
-    well, as (row, column, value) triplets of the whole matrix. The block pattern has no place for
-    them. Only the first `cross_count[0]` entries mean anything.
-    """
+    """Value of each cross entry."""
 
     cross_count: IntArray[OneDimension]
     """Shape `(1,)`. How many entries of the `cross_*` arrays are in use."""
@@ -144,7 +149,7 @@ def build_well_terms(
     cell_fluids = ConnectionFluids(**{
         name: np.ones(n_cells, dtype=np.float64) for name in ConnectionFluids._fields
     })
-    cell_derivatives = ConnectionDerivatives(**{
+    cell_derivatives = ConnectionDerivatives(**{  # type: ignore[arg-type]
         name: np.zeros((n_cells, *shape), dtype=np.float64)
         for name, shape in DERIVATIVE_SHAPES.items()
     })
@@ -268,7 +273,7 @@ def couple_wells(*, workspace: "SolverWorkspace", enforce_economic_limits: bool 
         bhp_response=terms.bhp_response,
         oil_rates=wells.connection_oil_rates,  # type: ignore[arg-type]
         water_rates=wells.connection_water_rates,  # type: ignore[arg-type]
-        gas_rates=wells.connection_gas_rates,
+        gas_rates=wells.connection_gas_rates,  # type: ignore[arg-type]
         diagonal_slot=topology.pattern.diagonal_slot,
         properties=properties,
         out_residual=workspace.system.residual,
@@ -277,6 +282,19 @@ def couple_wells(*, workspace: "SolverWorkspace", enforce_economic_limits: bool 
         out_cross_columns=terms.cross_columns,
         out_cross_values=terms.cross_values,
     )
+
+
+def get_cross_entries(
+    *, terms: WellTerms
+) -> tuple[IntArray[OneDimension], IntArray[OneDimension], FloatArray[OneDimension]]:
+    """
+    Reads the cross-cell derivatives of the last coupling.
+
+    :param terms: The well terms, after `couple_wells`.
+    :returns: The rows, columns and values of the entries in use, as views.
+    """
+    count = terms.cross_count[0]
+    return terms.cross_rows[:count], terms.cross_columns[:count], terms.cross_values[:count]  # type: ignore[return-value]
 
 
 def compute_bhp_response(*, terms: WellTerms) -> None:
@@ -295,7 +313,9 @@ def compute_bhp_response(*, terms: WellTerms) -> None:
     response[:] = 0.0
     for well_row in range(len(compiled.names)):
         control = get_control_derivatives(
-            compiled_system=compiled, workspace=terms.workspace, well_row=well_row
+            compiled_system=compiled,
+            workspace=terms.workspace,
+            well_row=well_row,
         )
         if control.quantity in ("none", "bhp") or not control.dr_dbhp:
             continue
@@ -399,6 +419,7 @@ def gather_cell_conditions(
                 out_mobilities[phase][cell] = 0.0
                 out_factors[phase][cell] = 1.0
                 continue
+
             viscosity = properties.viscosities[row, phase]
             permeability = properties.relative_permeabilities[row, phase]
             out_densities[phase][cell] = properties.densities[row, phase]
@@ -410,6 +431,7 @@ def gather_cell_conditions(
                 column = 0 if slot == 0 else (water_column if slot == 1 else switch_column)
                 if column < 0:
                     continue
+
                 dviscosity = properties.viscosity_derivatives[row, phase, column]
                 dpermeability = properties.relative_permeability_derivatives[row, phase, column]
                 out_ds[cell, phase, slot] = properties.saturation_derivatives[row, phase, column]
@@ -421,12 +443,14 @@ def gather_cell_conditions(
                 ]
                 out_dd[cell, phase, slot] = properties.density_derivatives[row, phase, column]
                 out_dv[cell, phase, slot] = dviscosity
+
         out_solution_ratio[cell] = properties.ratios[row, OIL] if has_oil else 0.0
         out_vaporized_ratio[cell] = properties.ratios[row, GAS] if has_oil and has_gas else 0.0
         for slot in range(3):
             column = 0 if slot == 0 else (water_column if slot == 1 else switch_column)
             if column < 0:
                 continue
+
             if has_oil:
                 out_dr[cell, 0, slot] = properties.ratio_derivatives[row, OIL, column]
             if has_oil and has_gas:
@@ -467,9 +491,11 @@ def apply_injection_mobility(
     for well in range(well_kinds.shape[0]):
         if well_kinds[well] != injector_kind:
             continue
+
         phase = injected_phases[well]
         if phase < 0 or phase > 2:
             continue
+
         for slot in range(flowing_offsets[well], flowing_offsets[well + 1]):
             mobilities[phase][slot] = (
                 mobilities[0][slot] + mobilities[1][slot] + mobilities[2][slot]
@@ -571,8 +597,10 @@ def scatter_well_rates(
                     rate = water_rates[start + i]
                 else:
                     rate = gas_rates[start + i]
+
                 if not np.isfinite(rate):
                     continue
+
                 outflow = direction * rate
                 for pair in range(n_pairs):
                     if pairs[pair, 1] != phase:
@@ -580,6 +608,7 @@ def scatter_well_rates(
                     component = pairs[pair, 0]
                     if outflow < 0.0 and component != phase:
                         continue
+
                     equation = component_row[component]
                     scale = inverse_reference_densities[equation]
                     xi = properties.partial_densities[row, pair]
@@ -604,6 +633,7 @@ def scatter_well_rates(
                                 out_cross_values[n_cross] = scale * direction * d_total * xi
                                 n_cross += 1
                         out_blocks[diagonal, equation, column] += scale * direction * d_rate * xi
+
                     for column in range(n_variables):
                         out_blocks[diagonal, equation, column] += (
                             scale

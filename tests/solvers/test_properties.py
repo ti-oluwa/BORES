@@ -3,8 +3,17 @@
 import numpy as np
 import pytest
 
+from bores.solvers.formulation import VariableTag
+from bores.solvers.properties import evaluate_properties
 from bores.solvers.workspace import SolverWorkspace
-from tests.solvers.scenarios import SINGLE_PRECISION_NOISE, finite_difference, step_sizes
+from tests.solvers.scenarios import (
+    SCENARIOS,
+    SINGLE_PRECISION_NOISE,
+    finite_difference,
+    prepare_workspace,
+    restore_workspace,
+    step_sizes,
+)
 
 VALUE_AND_DERIVATIVE = (
     ("saturations", "saturation_derivatives"),
@@ -85,3 +94,41 @@ class TestPartialDensities:
                 properties.densities[:, phase],
                 rtol=3e-3,
             )
+
+
+@pytest.mark.integration
+class TestMobilityOfAnAbsentPhase:
+    """A phase that is all but absent must not flow: its relative permeability ramps to zero."""
+
+    @staticmethod
+    def oil_kr(workspace: SolverWorkspace, *, oil_saturation: float) -> tuple[float, float]:
+        """`kro` of row 0 and its derivative against the gas saturation, at the given `So`."""
+        water = workspace.state.x[0, 1]
+        workspace.state.x[0, 2] = 1.0 - water - oil_saturation
+        evaluate_properties(workspace=workspace)
+        return (
+            workspace.properties.relative_permeabilities[0, 0],
+            workspace.properties.relative_permeability_derivatives[0, 0, 2],
+        )
+
+    @pytest.fixture
+    def workspace(self) -> SolverWorkspace:
+        scenario = next(
+            s for s in SCENARIOS if s.case == "three_phase" and s.tag is VariableTag.SATURATED
+        )
+        built, saved = prepare_workspace(scenario)
+        yield built
+        restore_workspace(built, saved)
+
+    def test_no_oil_means_no_oil_mobility(self, workspace: SolverWorkspace) -> None:
+        value, _ = self.oil_kr(workspace, oil_saturation=0.0)
+        assert value == 0.0
+
+    def test_the_derivative_follows_the_ramp(self, workspace: SolverWorkspace) -> None:
+        presence = workspace.static.oil_presence_saturation
+        so = 0.4 * presence
+        step = 1e-3 * presence
+        _, analytic = self.oil_kr(workspace, oil_saturation=so)
+        plus, _ = self.oil_kr(workspace, oil_saturation=so - step)  # Sg up by `step`
+        minus, _ = self.oil_kr(workspace, oil_saturation=so + step)
+        assert analytic == pytest.approx((plus - minus) / (2.0 * step), rel=2e-2)

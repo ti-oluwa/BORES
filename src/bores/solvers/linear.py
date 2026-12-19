@@ -21,8 +21,9 @@ import scipy.sparse.linalg as sparse_linalg
 from bores.errors import SimulationError, SolverError
 from bores.simulation.linear_solvers import make_cpr_preconditioner, solve_linear_system
 from bores.simulation.options import NewtonOptions
+from bores.solvers.wells import get_cross_entries
 from bores.solvers.workspace import SolverWorkspace
-from bores.types import Integer
+from bores.types import Integer, Number
 
 __all__ = [
     "LinearSolveResult",
@@ -36,7 +37,7 @@ __all__ = [
 class LinearSolveResult(typing.NamedTuple):
     """What a solve of `J dx = -R` reports."""
 
-    residual_norm: float
+    residual_norm: Number
     """`|J dx + R|` relative to `|R|`, zero for a zero right-hand side."""
 
     iterations: Integer
@@ -69,14 +70,13 @@ def build_coupling_matrix(*, workspace: SolverWorkspace) -> sparse.csr_array | N
     :returns: The `(n_rows * n_variables)` square matrix, or `None` if there is nothing to add.
     """
     terms = workspace.wells
-    if terms is None or terms.cross_count[0] == 0:
+    if terms is None:
         return None
-    count = terms.cross_count[0]
+    rows, columns, values = get_cross_entries(terms=terms)
+    if values.size == 0:
+        return None
     n = workspace.state.x.size
-    return sparse.coo_array(
-        (terms.cross_values[:count], (terms.cross_rows[:count], terms.cross_columns[:count])),
-        shape=(n, n),
-    ).tocsr()
+    return sparse.coo_array((values, (rows, columns)), shape=(n, n)).tocsr()
 
 
 def solve_direct(*, workspace: SolverWorkspace) -> LinearSolveResult:
@@ -92,14 +92,17 @@ def solve_direct(*, workspace: SolverWorkspace) -> LinearSolveResult:
     coupling = build_coupling_matrix(workspace=workspace)
     if coupling is not None:
         matrix = matrix + coupling
+
     matrix = matrix.tocsc()
     rhs = -system.residual.ravel()
     try:
         solution = sparse_linalg.splu(matrix).solve(rhs)
     except RuntimeError as exc:
         raise SimulationError("The Jacobian is singular.") from exc
+
     if not np.all(np.isfinite(solution)):
         raise SimulationError("The linear solve returned a value that is not finite.")
+
     system.update[:] = solution.reshape(system.update.shape)
     norm = np.linalg.norm(rhs)
     residual = np.linalg.norm(matrix @ solution - rhs)
@@ -130,6 +133,7 @@ def solve_linear(
     coupling = build_coupling_matrix(workspace=workspace)
     if coupling is not None:
         matrix = matrix + coupling
+
     matrix = sparse.csr_array(matrix)
     rhs = -system.residual.ravel()
     preconditioner = newton_options.linear_preconditioner
@@ -137,21 +141,24 @@ def solve_linear(
         preconditioner = functools.partial(  # type: ignore[assignment]
             make_cpr_preconditioner, n_variables_per_cell=system.update.shape[1]
         )
+
     try:
         solution, _ = solve_linear_system(
             matrix,
             rhs,
-            maximum_iterations=newton_options.maximum_linear_iterations,
-            rtol=newton_options.linear_tolerance,
-            atol=newton_options.linear_tolerance * np.linalg.norm(rhs),
+            maximum_iterations=int(newton_options.maximum_linear_iterations),
+            rtol=float(newton_options.linear_tolerance),
+            atol=float(newton_options.linear_tolerance * np.linalg.norm(rhs)),
             solver=newton_options.linear_solver,
             preconditioner=preconditioner,
-            fallback_to_direct=newton_options.fallback_to_direct,
+            fallback_to_direct=bool(newton_options.fallback_to_direct),
         )
     except SolverError as exc:
         raise SimulationError(f"The iterative linear solve failed: {exc}") from exc
+
     if not np.all(np.isfinite(solution)):
         raise SimulationError("The linear solve returned a value that is not finite.")
+
     system.update[:] = solution.reshape(system.update.shape)
     norm = np.linalg.norm(rhs)
     residual = np.linalg.norm(matrix @ solution - rhs)
