@@ -120,8 +120,8 @@ def build_boundary_terms(
         cache=cache,
         flux_phase=flux_phase,
         inflow_phase=compiled.static_inflow_phases.astype(np.int8, copy=True),
-        cell_pressures=pressures,
-        cell_phase_pressures=np.repeat(pressures[:, np.newaxis], 3, axis=1),
+        cell_pressures=pressures,  # type: ignore[arg-type]
+        cell_phase_pressures=np.repeat(pressures[:, np.newaxis], 3, axis=1),  # type: ignore[arg-type]
     )
 
 
@@ -167,9 +167,9 @@ def assemble_boundary(*, workspace: "SolverWorkspace", time: Number) -> None:
         face_transmissibility=faces.transmissibility,
         face_depth_difference=faces.depth_difference,
         is_dirichlet=boundary.cache.is_dirichlet,
-        pressure_values=boundary.cache.pressure_values,
-        flux_values=boundary.cache.flux_values,
-        flux_derivatives=boundary.cache.flux_derivatives,
+        pressure_values=boundary.cache.pressure_values,  # type: ignore[arg-type]
+        flux_values=boundary.cache.flux_values,  # type: ignore[arg-type]
+        flux_derivatives=boundary.cache.flux_derivatives,  # type: ignore[arg-type]
         flux_phase=boundary.flux_phase,
         inflow_phase=boundary.inflow_phase,
         diagonal_slot=topology.pattern.diagonal_slot,

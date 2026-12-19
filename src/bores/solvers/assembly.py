@@ -71,6 +71,7 @@ def assemble_system(
     """
     from bores.solvers.boundary import assemble_boundary
     from bores.solvers.properties import evaluate_properties
+    from bores.solvers.wells import couple_wells
 
     evaluate_properties(workspace=workspace)
     system = workspace.phase_system
@@ -98,6 +99,7 @@ def assemble_system(
         out_blocks=workspace.system.block_values,
     )
     assemble_boundary(workspace=workspace, time=time)
+    couple_wells(workspace=workspace)
 
 
 @numba.njit(cache=True, parallel=True, error_model="numpy", boundscheck=False)

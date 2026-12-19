@@ -17,6 +17,7 @@ from bores.simulation.case import SimulationCase
 from bores.simulation.workspace import SimulationWorkspace, build_simulation_workspace
 from bores.solvers.workspace import SolverWorkspace, build_solver_workspace
 from bores.types import UnitSystem
+from bores.wells.compile import InjectorControlModeTag, ProducerControlModeTag, WellKind
 from tests.factories import (
     CO2STORE_GAS_WATER_DECK,
     DEAD_OIL_WATER_DECK,
@@ -121,4 +122,58 @@ def make_bounded_case(
         )
         return bounded, build_solver_workspace(
             case=bounded, simulation_workspace=simulation_workspace
+        )
+
+
+def make_case_with_wells(*, name: str) -> tuple[SimulationCase, SolverWorkspace]:
+    """
+    Builds the tiny case `name` with its deck's wells in the solver workspace. Not cached,
+    because the wells workspace holds state that a test changes.
+
+    :param name: A name `make_tiny_case` knows.
+    :returns: The case and its solver workspace.
+    """
+    case, _, _ = make_tiny_case(name=name)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return case, build_solver_workspace(
+            case=case, simulation_workspace=case.build_workspace(dtype=np.float64)
+        )
+
+
+def make_case_with_bhp_wells(
+    *, name: str, producer_bhp: float, injector_bhp: float
+) -> tuple[SimulationCase, SolverWorkspace]:
+    """
+    As `make_case_with_wells`, with every well held at a bottom-hole pressure, so that their
+    rates depend on the cells and nothing else.
+
+    :param name: A name `make_tiny_case` knows.
+    :param producer_bhp: Bottom-hole pressure of the producers.
+    :param injector_bhp: Bottom-hole pressure of the injectors.
+    :returns: The case and its solver workspace.
+    """
+    case, _, _ = make_tiny_case(name=name)
+    wells = case.model.wells
+    assert wells is not None
+    controls = wells.controls
+    kinds = controls.well_kinds
+    modes = np.where(
+        kinds == WellKind.PRODUCER, ProducerControlModeTag.BHP, InjectorControlModeTag.BHP
+    )
+    targets = np.where(kinds == WellKind.PRODUCER, producer_bhp, injector_bhp)
+    bounded = attrs.evolve(
+        case,
+        model=case.model._replace(
+            wells=wells._replace(
+                controls=controls._replace(
+                    control_modes=modes.astype(controls.control_modes.dtype), target_bhps=targets
+                )
+            )
+        ),
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return bounded, build_solver_workspace(
+            case=bounded, simulation_workspace=bounded.build_workspace(dtype=np.float64)
         )

@@ -51,6 +51,7 @@ from bores.solvers.topology import (
     build_row_connections,
 )
 from bores.solvers.variables import pack_variables
+from bores.solvers.wells import WellTerms, build_well_terms
 from bores.types import (
     Boolean,
     BooleanArray,
@@ -330,6 +331,9 @@ class SolverWorkspace(typing.NamedTuple):
 
     boundary: BoundaryTerms | None = None
     """The compiled boundary conditions and their buffers, `None` for a closed model."""
+
+    wells: WellTerms | None = None
+    """The compiled wells and their buffers, `None` for a model without wells."""
 
 
 @numba.njit(cache=True)
@@ -644,6 +648,18 @@ def build_solver_workspace(
             aquifer_workspace=simulation_workspace.aquifers,
             cell_pressures=np.asarray(state.pressure, dtype=FLOAT),  # type: ignore[arg-type]
         )
+    wells = None
+    compiled_wells = case.model.wells
+    if compiled_wells is not None and simulation_workspace.wells.bhps.shape[0] == len(
+        compiled_wells.names
+    ):
+        wells = build_well_terms(
+            compiled=compiled_wells,
+            workspace=simulation_workspace.wells,
+            spec=runspec.well_control,
+            cell_center_depths=np.asarray(grid.cell_center_depths, dtype=FLOAT),  # type: ignore[arg-type]
+            hydrostatic_scale=gravity_constant,
+        )
     return SolverWorkspace(
         phase_system=phase_system,
         formulation=formulation,
@@ -657,6 +673,7 @@ def build_solver_workspace(
         pvt_cache=copy_cache(simulation_workspace.physics.pvt),
         regime_buffers=regime_buffers,
         boundary=boundary,
+        wells=wells,
     )
 
 
