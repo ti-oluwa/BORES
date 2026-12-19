@@ -1657,7 +1657,10 @@ def scale_linear_system(
         if method == "row":
             inverse_row_scale = np.empty(n, dtype=J.dtype)
             _scale_rows(
-                indptr=J.indptr, data=J.data, epsilon=epsilon, inverse_row_scale=inverse_row_scale
+                indptr=J.indptr,
+                data=J.data,
+                epsilon=epsilon,  # type: ignore[arg-type]
+                inverse_row_scale=inverse_row_scale,
             )
             R = R * inverse_row_scale
             continue
