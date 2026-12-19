@@ -513,3 +513,31 @@ class StoreSerializable(Serializable):
         :param store: `DataStore` to dump the `Serializable` to.
         """
         store.dump([self], **dump_kwargs)
+
+    @classmethod
+    def from_file(cls, filepath: str | PathLike[str], **load_kwargs: typing.Any) -> Self | None:
+        """
+        Loads an instance from a file, using the backend its extension names.
+
+        :param filepath: Path to the file (`.zarr`, `.h5`, `.json` or `.yaml`).
+        :returns: The loaded instance, or `None` if the file holds none.
+        """
+        from bores.serde.stores.factory import open_store
+
+        return cls.read(open_store(filepath), **load_kwargs)
+
+    def to_file(
+        self,
+        filepath: str | PathLike[str],
+        store_options: typing.Mapping[str, typing.Any] | None = None,
+        **dump_kwargs: typing.Any,
+    ) -> None:
+        """
+        Saves the instance to a file, using the backend its extension names.
+
+        :param filepath: Path to the file (`.zarr`, `.h5`, `.json` or `.yaml`).
+        :param store_options: Keyword arguments for the backend (compression, ...).
+        """
+        from bores.serde.stores.factory import open_store
+
+        self.save(open_store(filepath, **(store_options or {})), **dump_kwargs)

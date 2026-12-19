@@ -249,7 +249,7 @@ print(bores.get_dtype())  # <class 'numpy.float32'> (back to default outside con
 
 ## Serialization and Registration
 
-BORES provides a two-tier serialization system for saving and loading simulation objects. The base tier, `Serializable`, supports dictionary round-tripping via the [cattrs](https://cattrs.readthedocs.io/) library. Any `Serializable` class can be converted to a plain Python dictionary and reconstructed from one. The second tier, `StoreSerializable`, extends this with `to_store(...)`, `from_store(...)`, `to_file(...)`, and `from_file(...)` methods that write to and read from file-backed storage (HDF5, Zarr, YAML, JSON).
+BORES provides a two-tier serialization system for saving and loading simulation objects. The base tier, `Serializable`, supports dictionary round-tripping via the [cattrs](https://cattrs.readthedocs.io/) library. Any `Serializable` class can be converted to a plain Python dictionary and reconstructed from one. The second tier, `StoreSerializable`, extends this with `save(...)`, `read(...)`, `to_file(...)`, and `from_file(...)` methods that write to and read from file-backed storage (HDF5, Zarr, YAML, JSON).
 
 All core BORES classes - `BlackOil`, `Config`, `FluidProperties`, `RockProperties`, well classes, boundary conditions, and relative permeability models - are serializable out of the box. You can save a model to disk, load it back, and get an identical object.
 

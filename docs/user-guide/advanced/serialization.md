@@ -24,7 +24,7 @@ BORES supports four storage backends, each with different trade-offs:
 Zarr is the recommended backend for large simulation state data. It stores arrays in a chunked, compressed format that is fast to write and read, supports appending without rewriting existing data, and handles large datasets efficiently. Apart from saving in local directories, `ZarrStore` should support any `BaseStore` type support by zarr.
 
 ```python
-from bores.stores import ZarrStore
+from bores.serde.stores.zarr import ZarrStore
 from bores.states import ModelState
 
 store = ZarrStore("simulation.zarr")
@@ -43,7 +43,7 @@ with store(mode="r") as s:
 HDF5 is widely supported in the scientific computing ecosystem. Use it when you need to share data with other tools (MATLAB, Paraview, commercial simulators) or when your organization has standardized on HDF5.
 
 ```python
-from bores.stores import HDF5Store
+from bores.serde.stores.hdf5 import HDF5Store
 from bores.states import ModelState
 
 store = HDF5Store("simulation.h5")
@@ -60,7 +60,7 @@ with store(mode="r") as s:
 JSON is human-readable and useful for saving small objects like configurations. It does not handle large numpy arrays efficiently, so avoid using it for state data.
 
 ```python
-from bores.stores import JSONStore
+from bores.serde.stores.json import JSONStore
 
 store = JSONStore("config.json")
 
@@ -76,7 +76,7 @@ with store(mode="r") as s:
 YAML is similar to JSON but more human-friendly. Use it for configuration files that you want to edit by hand.
 
 ```python
-from bores.stores import YAMLStore
+from bores.serde.stores.yaml import YAMLStore
 
 store = YAMLStore("config.yaml")
 
@@ -84,17 +84,17 @@ with store(mode="a"):
     store.dump([config])
 ```
 
-### Creating Stores with `new_store`
+### Creating Stores with `open_store`
 
-The `new_store` factory function creates the appropriate store based on the file extension:
+The `open_store` factory function creates the appropriate store based on the file extension:
 
 ```python
-from bores.stores import new_store
+from bores.serde import open_store
 
-store = new_store("output.zarr")  # ZarrStore
-store = new_store("output.h5")  # HDF5Store
-store = new_store("output.json")  # JSONStore
-store = new_store("output.yaml")  # YAMLStore
+store = open_store("output.zarr")  # ZarrStore
+store = open_store("output.h5")  # HDF5Store
+store = open_store("output.json")  # JSONStore
+store = open_store("output.yaml")  # YAMLStore
 ```
 
 ---
@@ -297,29 +297,25 @@ model.to_file("my_model.h5")
 loaded_model = BlackOil.from_file("my_model.h5")
 ```
 
-The `save` method is an alias for `to_file`, so you can use whichever reads better in your code:
+Pass `store_options={"compression": "lzf"}` to `to_file()` to configure the backend.
+
+### `save` and `read`
+
+When you already have a store object (for example, because you want to reuse a connection or configure specific options), use `save()` and `read()` directly:
 
 ```python
-model.save("my_model.h5")  # Same as model.to_file("my_model.h5")
-```
-
-### `to_store` and `from_store`
-
-When you already have a store object (for example, because you want to reuse a connection or configure specific options), use `to_store()` and `from_store()` directly:
-
-```python
-from bores.stores import ZarrStore
+from bores.serde.stores.zarr import ZarrStore
 
 store = ZarrStore("models.zarr")
 
 # Save to an existing store
-model.to_store(store)
+model.save(store)
 
 # Load from an existing store
-loaded_model = BlackOil.from_store(store)
+loaded_model = BlackOil.read(store)
 ```
 
-The `from_store()` method returns the first item in the store (or `None` if the store is empty). If the store contains multiple items, only the first is returned.
+The `read()` method returns the first item in the store (or `None` if the store is empty). If the store contains multiple items, only the first is returned.
 
 ### Saving and Loading Configurations
 
@@ -446,7 +442,7 @@ The most common workflow is to run a simulation with streaming persistence, then
 
 ```python
 import bores
-from bores.stores import ZarrStore
+from bores.serde.stores.zarr import ZarrStore
 from bores.streams import StateStream
 
 # Session 1: Run and save

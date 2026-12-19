@@ -311,7 +311,7 @@ The core idea is that you iterate through states exactly once during the simulat
 
 ```python
 from bores.streams import StateStream
-from bores.stores import HDF5Store
+from bores.serde.stores.hdf5 import HDF5Store
 
 store = HDF5Store("simulation_run.h5")
 
@@ -595,7 +595,7 @@ The most common workflow is to run a simulation with streaming persistence, then
 
 ```python
 import bores
-from bores.stores import HDF5Store
+from bores.serde.stores.hdf5 import HDF5Store
 from bores.streams import StateStream
 from bores.analyses import ModelAnalyst
 

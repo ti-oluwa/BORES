@@ -884,7 +884,7 @@ A typical post-simulation analysis workflow combines several of these methods:
 import bores
 from bores.analyses import ModelAnalyst
 from bores.states import ModelState
-from bores.stores import ZarrStore
+from bores.serde.stores.zarr import ZarrStore
 from bores.streams import StateStream
 
 # Run and save

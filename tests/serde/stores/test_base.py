@@ -7,7 +7,7 @@ import attrs
 import numpy as np
 import pytest
 
-from bores.errors import DeserializationError, StorageError
+from bores.errors import DeserializationError, StorageError, ValidationError
 from bores.serde import Serializable
 from bores.serde.stores.base import (
     DataStore,
@@ -16,6 +16,7 @@ from bores.serde.stores.base import (
     reraise_storage_error,
     resolve_indices,
 )
+from bores.serde.stores.factory import open_store
 from bores.serde.utils import AnyArray
 from bores.types import FloatArray, OneDimension, ThreeDimensions
 from tests.serde.factories import LARGE_GRID, Inner, Sample, assert_samples_equal, make_sample
@@ -455,3 +456,34 @@ class TestArraysInListsKeepTheirCompression:
             sizes[kind] = total
         raw = sum(layer.nbytes for layer in layers)
         assert all(size < raw * 0.6 for size in sizes.values()), sizes
+
+
+@attrs.define
+class Document(StoreSerializable):
+    """A `StoreSerializable` that is saved to files."""
+
+    title: str
+    values: FloatArray[OneDimension]
+
+
+class TestFiles:
+    """`to_file` and `from_file` pick the backend from the extension."""
+
+    @pytest.mark.parametrize("extension", [".h5", ".zarr", ".json", ".yaml"])
+    def test_a_document_round_trips_through_any_extension(
+        self, tmp_path: Path, extension: str
+    ) -> None:
+        document = Document(title="run", values=np.arange(5.0))
+        document.to_file(tmp_path / f"doc{extension}")
+        loaded = Document.from_file(tmp_path / f"doc{extension}")
+        assert loaded is not None
+        assert loaded.title == "run"
+        np.testing.assert_array_equal(loaded.values, document.values)
+
+    def test_an_unknown_extension_is_rejected(self, tmp_path: Path) -> None:
+        with pytest.raises(ValidationError, match="extension"):
+            open_store(tmp_path / "doc.pkl")
+
+    def test_store_options_reach_the_backend(self, tmp_path: Path) -> None:
+        store = open_store(tmp_path / "doc.h5", compression="lzf")
+        assert store.compression == "lzf"

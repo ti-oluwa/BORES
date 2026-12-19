@@ -4,5 +4,6 @@ from .base import load as load
 from .stores.base import DataStore as DataStore
 from .stores.base import DataValidator as DataValidator
 from .stores.base import StoreSerializable as StoreSerializable
+from .stores.factory import open_store as open_store
 from .stream import DataStream as DataStream
 from .stream import StreamProgress as StreamProgress
