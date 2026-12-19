@@ -520,6 +520,19 @@ class NewtonOptions:
     Largest change of a dissolved or vaporized ratio that is an unknown, in one Newton iteration,
     as a fraction of the larger of its value and its saturated value.
     """
+    linear_solver: SolverStr | Iterable[SolverStr] = "direct"
+    """
+    Solver(s) of the linear system of each Newton iteration (several are tried in order).
+    `"direct"` is a sparse LU: exact, and the reference iterative solvers are checked against.
+    """
+    linear_preconditioner: PreconditionerStr | None = "cpr"
+    """Preconditioner of the iterative linear solvers, ignored by `"direct"`."""
+    linear_tolerance: Number = attrs.field(default=1e-8, validator=attrs.validators.gt(0.0))
+    """Relative residual an iterative linear solve must reach."""
+    maximum_linear_iterations: Integer = attrs.field(default=200, validator=attrs.validators.ge(1))
+    """Iteration limit of each iterative linear solver."""
+    fallback_to_direct: Boolean = True
+    """Whether a Newton iteration whose iterative solvers all fail is solved directly instead."""
     switch_tolerance: Number = attrs.field(
         default=1e-6,
         validator=attrs.validators.gt(0.0),

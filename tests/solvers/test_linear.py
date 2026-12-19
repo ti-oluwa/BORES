@@ -5,7 +5,7 @@ import pytest
 
 from bores.simulation.options import NewtonOptions
 from bores.solvers.assembly import assemble_system, begin_step
-from bores.solvers.linear import build_jacobian_matrix, solve_direct
+from bores.solvers.linear import build_jacobian_matrix, solve_direct, solve_linear
 from bores.solvers.update import update_variables
 from bores.solvers.workspace import SolverWorkspace
 from tests.solvers.scenarios import SCENARIOS, prepare_workspace, restore_workspace
@@ -50,3 +50,36 @@ class TestDirectSolve:
         update_variables(workspace=assembled, relaxation=1.0, newton_options=NewtonOptions())
         assemble_system(workspace=assembled, time_step_size=TIME_STEP)
         assert np.linalg.norm(assembled.system.residual) < 0.5 * before
+
+
+class TestIterativeSolve:
+    @pytest.mark.parametrize(
+        ("solver", "preconditioner"),
+        [("bicgstab", "ilu"), ("gmres", "cpr"), ("bicgstab", "cpr")],
+    )
+    def test_the_update_matches_the_direct_solve(
+        self, assembled: SolverWorkspace, solver: str, preconditioner: str
+    ) -> None:
+        solve_direct(workspace=assembled)
+        direct = assembled.system.update.copy()
+        assembled.system.update[:] = 0.0
+        result = solve_linear(
+            workspace=assembled,
+            newton_options=NewtonOptions(
+                linear_solver=solver,
+                linear_preconditioner=preconditioner,
+                linear_tolerance=1e-12,
+                fallback_to_direct=False,
+            ),
+        )
+        np.testing.assert_allclose(
+            assembled.system.update, direct, rtol=1e-6, atol=1e-8 * np.abs(direct).max()
+        )
+        assert result.residual_norm < 1e-8
+
+    def test_a_direct_option_is_the_direct_solve(self, assembled: SolverWorkspace) -> None:
+        solve_direct(workspace=assembled)
+        direct = assembled.system.update.copy()
+        assembled.system.update[:] = 0.0
+        solve_linear(workspace=assembled, newton_options=NewtonOptions(linear_solver="direct"))
+        np.testing.assert_array_equal(assembled.system.update, direct)

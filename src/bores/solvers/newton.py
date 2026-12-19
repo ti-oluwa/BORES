@@ -20,7 +20,7 @@ from bores.errors import SimulationError
 from bores.simulation.options import NewtonOptions
 from bores.solvers.assembly import assemble_system
 from bores.solvers.convergence import ConvergenceReport, compute_convergence
-from bores.solvers.linear import solve_direct
+from bores.solvers.linear import solve_linear
 from bores.solvers.update import update_variables
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import Integer, Number
@@ -140,7 +140,7 @@ def run_newton(
         previous.append(worst)
 
         try:
-            solve_direct(workspace=workspace)
+            solve_linear(workspace=workspace, newton_options=newton_options)
         except SimulationError as exc:
             logger.warning(f"Linear solve failed: {exc}")
             return finish(False, NewtonFailure.LINEAR_SOLVE)

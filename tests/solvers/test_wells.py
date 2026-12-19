@@ -143,6 +143,8 @@ class TestScatterOnClosedFormProperties:
             cell_to_row=np.zeros(1, dtype=np.int32),
             derivative_offsets=np.array([0, 9], dtype=np.int32),
             rate_derivatives=derivatives,
+            rate_derivatives_by_bhp=np.zeros((1, 3)),
+            bhp_response=np.zeros((1, 3)),
             oil_rates=rates[0:1],
             water_rates=rates[1:2],
             gas_rates=np.zeros(1),
@@ -150,6 +152,9 @@ class TestScatterOnClosedFormProperties:
             properties=properties,
             out_residual=residual,
             out_blocks=blocks,
+            out_cross_rows=np.zeros(4, dtype=np.int64),
+            out_cross_columns=np.zeros(4, dtype=np.int64),
+            out_cross_values=np.zeros(4),
         )
         return residual[0], blocks[0]
 
@@ -179,3 +184,76 @@ class TestScatterOnClosedFormProperties:
                 - self.run(minus, kind=kind, pressure_difference=300.0)[0]
             ) / (2.0 * step)
         np.testing.assert_allclose(analytic, numeric, rtol=1e-6, atol=1e-9 * np.abs(numeric).max())
+
+
+class TestBottomHolePressureResponse:
+    """A rate-controlled well's bottom-hole pressure moves with every cell it perforates."""
+
+    STATE = np.array([[1500.0, 0.45], [1800.0, 0.30]])
+    DQ_DBHP = np.array([[0.02, 0.01, 0.0], [0.03, 0.05, 0.0]])
+    RESPONSE = np.array([[-0.4, 0.1, 0.0], [-0.6, 0.2, 0.0]])
+
+    def run(self, *, kind: int) -> tuple[np.ndarray, np.ndarray, int, np.ndarray, np.ndarray]:
+        properties = build_properties(self.STATE)
+        residual = np.zeros((2, 2))
+        blocks = np.zeros((2, 2, 2))
+        rows, columns, values = (
+            np.zeros(8, dtype=np.int64),
+            np.zeros(8, dtype=np.int64),
+            np.zeros(8),
+        )
+        count = scatter_well_rates(
+            pairs=PAIRS,
+            component_row=COMPONENT_ROW,
+            water_column=1,
+            switch_column=-1,
+            inverse_reference_densities=INVERSE_REFERENCE_DENSITIES,
+            well_kinds=np.array([kind], dtype=np.int8),
+            injector_kind=int(WellKind.INJECTOR),
+            well_offsets=np.array([0, 2], dtype=np.int32),
+            perforation_cells=np.array([0, 1], dtype=np.int32),
+            cell_to_row=np.array([0, 1], dtype=np.int32),
+            derivative_offsets=np.array([0, 36], dtype=np.int32),
+            rate_derivatives=np.zeros(36),
+            rate_derivatives_by_bhp=self.DQ_DBHP,
+            bhp_response=self.RESPONSE,
+            oil_rates=np.array([5.0, 7.0]),
+            water_rates=np.array([2.0, 3.0]),
+            gas_rates=np.zeros(2),
+            diagonal_slot=np.array([0, 1], dtype=np.int32),
+            properties=properties,
+            out_residual=residual,
+            out_blocks=blocks,
+            out_cross_rows=rows,
+            out_cross_columns=columns,
+            out_cross_values=values,
+        )
+        return blocks, residual, count, np.stack([rows, columns]), values
+
+    @pytest.mark.parametrize("kind", [WellKind.PRODUCER, WellKind.INJECTOR])
+    def test_own_cell_gets_the_response_in_its_block_and_the_other_cell_in_a_cross_entry(
+        self, kind: int
+    ) -> None:
+        blocks, _, count, index, values = self.run(kind=kind)
+        properties = build_properties(self.STATE)
+        direction = -1.0 if kind == WellKind.INJECTOR else 1.0
+        # oil component (equation 0) of connection 0, from oil (phase 0) of its own pressure and
+        # from the water saturation of the other cell's response, through the oil partial density
+        scale, xi = INVERSE_REFERENCE_DENSITIES[0], properties.partial_densities[0, 1]
+        own = blocks[0, 0, 0] - self.run_without_response(kind=kind)[0, 0, 0]
+        assert own == pytest.approx(
+            scale * direction * self.DQ_DBHP[0, 0] * self.RESPONSE[0, 0] * xi, rel=1e-12
+        )
+        # the entry of row 0, equation 0, against row 1, pressure: unknown index 1 * 2 + 0
+        found = [values[k] for k in range(count) if index[0, k] == 0 and index[1, k] == 2]
+        assert found == [
+            pytest.approx(scale * direction * self.DQ_DBHP[0, 0] * self.RESPONSE[1, 0] * xi)
+        ]
+
+    def run_without_response(self, *, kind: int) -> np.ndarray:
+        saved = self.RESPONSE.copy()
+        type(self).RESPONSE = np.zeros((2, 3))
+        try:
+            return self.run(kind=kind)[0]
+        finally:
+            type(self).RESPONSE = saved

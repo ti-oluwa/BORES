@@ -162,6 +162,7 @@ def run(
         stopped = advance_schedule(timer.elapsed_time)
         if timer.done() or stopped or summary.steps % runspec.output_options.output_frequency == 0:
             yield current_state(timer.elapsed_time)
+
     summary.stopped_by_schedule = stopped
     summary.wall_time = clock.perf_counter() - started
     return summary  # noqa: B901

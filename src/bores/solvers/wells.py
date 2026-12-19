@@ -17,12 +17,13 @@ so only `xi[a, a]` counts.
 is `Sg`, `Rs`, `Rv` or `Rsw` according to the row. A system without a water saturation or without a
 third unknown leaves that slot zero. `Embedding` maps those three slots to the columns of `x`.
 
-**What is written.** The residual of every connection's row, and into the diagonal block of that
-row the derivative against its own cell's unknowns at fixed bottom-hole pressure. A well's other
-cells, and the change of the bottom-hole pressure that a rate control makes, are not in the blocks.
-The first need entries the block pattern does not have, and both belong to the linear operator
-(Phase 3.1), which adds the wells' terms in its product. A bottom-hole pressure control has no
-second part, so its blocks are exact.
+**What is written.** The residual of every connection's row, and the derivative of its mass rate
+against the unknowns of the cells of the well, at the bottom-hole pressure the well's control
+leaves it: `dq/dx` at fixed bottom-hole pressure plus `dq/dbhp * dbhp/dx`, where `dbhp/dx` is what
+keeps a rate (or tubing head pressure) control met. Against the connection's own cell this goes
+to the diagonal block. Against another cell of the same well it has no place in the block pattern,
+so it is kept as triplets (`WellTerms.cross_*`) that `linear.build_coupling_matrix` adds to the
+matrix. A bottom-hole pressure control has no response, `dbhp/dx = 0`.
 """
 
 import typing
@@ -51,6 +52,7 @@ from bores.wells.coupling import (
     refresh_flowing_layout,
 )
 from bores.wells.hydraulics.base import ConnectionDerivatives, ConnectionFluids
+from bores.wells.resolution.derivatives import get_control_derivatives
 from bores.wells.resolution.spec import WellControlSpec
 from bores.wells.resolution.system import resolve_wells
 from bores.wells.workspace import WellsWorkspace
@@ -63,6 +65,7 @@ __all__ = [
     "WellTerms",
     "apply_injection_mobility",
     "build_well_terms",
+    "compute_bhp_response",
     "couple_wells",
     "gather_cell_conditions",
     "refresh_well_layout",
@@ -97,6 +100,24 @@ class WellTerms(typing.NamedTuple):
     get_tubing_performance: typing.Callable[[Integer], typing.Any]
     """Given a well row, what relates its BHP to its THP, `None` for none."""
 
+    bhp_response: FloatArray[TwoDimensions]
+    """
+    Shape `(n_perforations, 3)`. How each well's bottom-hole pressure changes with the
+    `(p, Sw, X)` of the cell of each of its connections, so that its control stays met.
+    """
+
+    cross_rows: IntArray[OneDimension]
+    cross_columns: IntArray[OneDimension]
+    cross_values: FloatArray[OneDimension]
+    """
+    The derivatives of a connection's mass rate against the unknowns of another cell of the same
+    well, as (row, column, value) triplets of the whole matrix. The block pattern has no place for
+    them. Only the first `cross_count[0]` entries mean anything.
+    """
+
+    cross_count: IntArray[OneDimension]
+    """Shape `(1,)`. How many entries of the `cross_*` arrays are in use."""
+
 
 def build_well_terms(
     *,
@@ -127,6 +148,8 @@ def build_well_terms(
         name: np.zeros((n_cells, *shape), dtype=np.float64)
         for name, shape in DERIVATIVE_SHAPES.items()
     })
+    offsets = compiled.perforations.well_offsets
+    capacity = 18 * int(np.sum(np.diff(offsets) ** 2))
     return WellTerms(
         compiled=compiled,
         workspace=workspace,
@@ -138,6 +161,11 @@ def build_well_terms(
         cell_derivatives=cell_derivatives,
         hydrostatic_scale=hydrostatic_scale,
         get_tubing_performance=get_tubing_performance or (lambda well_row: None),
+        bhp_response=np.zeros((compiled.perforations.cell_indices.shape[0], 3)),
+        cross_rows=np.zeros(capacity, dtype=np.int64),
+        cross_columns=np.zeros(capacity, dtype=np.int64),
+        cross_values=np.zeros(capacity, dtype=np.float64),
+        cross_count=np.zeros(1, dtype=np.int64),
     )
 
 
@@ -222,7 +250,8 @@ def couple_wells(*, workspace: "SolverWorkspace", enforce_economic_limits: bool 
     )
     wells = terms.workspace
     perforations = terms.compiled.perforations
-    scatter_well_rates(
+    compute_bhp_response(terms=terms)
+    terms.cross_count[0] = scatter_well_rates(
         pairs=system.pairs,
         component_row=system.component_row,
         water_column=system.water_column,
@@ -235,6 +264,8 @@ def couple_wells(*, workspace: "SolverWorkspace", enforce_economic_limits: bool 
         cell_to_row=topology.active.cell_to_row,
         derivative_offsets=wells.derivative_offsets,
         rate_derivatives=wells.dq_dx_connection,  # type: ignore[arg-type]
+        rate_derivatives_by_bhp=wells.dq_dbhp_connection,  # type: ignore[arg-type]
+        bhp_response=terms.bhp_response,
         oil_rates=wells.connection_oil_rates,  # type: ignore[arg-type]
         water_rates=wells.connection_water_rates,  # type: ignore[arg-type]
         gas_rates=wells.connection_gas_rates,
@@ -242,7 +273,35 @@ def couple_wells(*, workspace: "SolverWorkspace", enforce_economic_limits: bool 
         properties=properties,
         out_residual=workspace.system.residual,
         out_blocks=workspace.system.block_values,
+        out_cross_rows=terms.cross_rows,
+        out_cross_columns=terms.cross_columns,
+        out_cross_values=terms.cross_values,
     )
+
+
+def compute_bhp_response(*, terms: WellTerms) -> None:
+    """
+    Fills `terms.bhp_response` from the derivatives of each well's control.
+
+    A well held to a control `r(x, bhp) = target` has its bottom-hole pressure move with the cells
+    as `dbhp/dx = -(dr/dx) / (dr/dbhp)`. A well on a bottom-hole pressure control, or one with no
+    control, does not move.
+
+    :param terms: The well terms, whose wells have been resolved with derivatives.
+    """
+    compiled = terms.compiled
+    offsets = compiled.perforations.well_offsets
+    response = terms.bhp_response
+    response[:] = 0.0
+    for well_row in range(len(compiled.names)):
+        control = get_control_derivatives(
+            compiled_system=compiled, workspace=terms.workspace, well_row=well_row
+        )
+        if control.quantity in ("none", "bhp") or not control.dr_dbhp:
+            continue
+        start, stop = offsets[well_row], offsets[well_row + 1]
+        values = -np.asarray(control.dr_dx, dtype=np.float64) / control.dr_dbhp
+        response[start:stop] = np.where(np.isfinite(values), values, 0.0)
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
@@ -438,6 +497,8 @@ def scatter_well_rates(
     cell_to_row: IntArray[OneDimension],
     derivative_offsets: IntArray[OneDimension],
     rate_derivatives: FloatArray[OneDimension],
+    rate_derivatives_by_bhp: FloatArray[TwoDimensions],
+    bhp_response: FloatArray[TwoDimensions],
     oil_rates: FloatArray[OneDimension],
     water_rates: FloatArray[OneDimension],
     gas_rates: FloatArray[OneDimension],
@@ -445,7 +506,10 @@ def scatter_well_rates(
     properties: "CellProperties",
     out_residual: FloatArray[TwoDimensions],
     out_blocks: FloatArray[ThreeDimensions],
-) -> None:
+    out_cross_rows: IntArray[OneDimension],
+    out_cross_columns: IntArray[OneDimension],
+    out_cross_values: FloatArray[OneDimension],
+) -> Integer:
     """
     Adds every connection's mass rate to the residual of its row, and the derivative against
     the row's own unknowns, at fixed bottom-hole pressure, to its diagonal block.
@@ -466,7 +530,12 @@ def scatter_well_rates(
     :param perforation_cells: Shape `(n_perforations,)` cell of each perforation.
     :param cell_to_row: Shape `(n_cells,)` row of each cell, negative for none.
     :param derivative_offsets: `WellsWorkspace.derivative_offsets`.
-    :param rate_derivatives: `WellsWorkspace.dq_dx_connection`.
+    :param rate_derivatives: `WellsWorkspace.dq_dx_connection`, at fixed bottom-hole pressure.
+    :param rate_derivatives_by_bhp: Shape `(n_perforations, 3)` how each connection's oil, water
+        and gas rates change with the well's bottom-hole pressure,
+        `WellsWorkspace.dq_dbhp_connection`.
+    :param bhp_response: Shape `(n_perforations, 3)` how the well's bottom-hole pressure changes
+        with the `(p, Sw, X)` of each connection's cell, so that its control stays met.
     :param oil_rates: `WellsWorkspace.connection_oil_rates`.
     :param water_rates: `WellsWorkspace.connection_water_rates`.
     :param gas_rates: `WellsWorkspace.connection_gas_rates`.
@@ -474,9 +543,15 @@ def scatter_well_rates(
     :param properties: The cell properties at the current iterate.
     :param out_residual: Shape `(n_rows, n_components)`, added to.
     :param out_blocks: Shape `(n_blocks, n_variables, n_variables)`, added to.
+    :param out_cross_rows: Shape `(capacity,)`, written. Equation index (row times the number of
+        variables plus the equation) of each derivative that reaches another cell.
+    :param out_cross_columns: Shape `(capacity,)`, written. The matching unknown index.
+    :param out_cross_values: Shape `(capacity,)`, written. The derivative.
+    :returns: How many cross entries were written.
     """
     n_pairs = pairs.shape[0]
     n_variables = out_blocks.shape[1]
+    n_cross = 0
     for well in range(well_offsets.shape[0] - 1):
         start = well_offsets[well]
         n_connections = well_offsets[well + 1] - start
@@ -515,11 +590,19 @@ def scatter_well_rates(
                             continue
                         d_rate = 0.0
                         for k in range(n_connections):
-                            if perforation_cells[start + k] != cell:
-                                continue
-                            d_rate += rate_derivatives[
-                                block + (3 * i + phase) * size + 3 * k + slot
-                            ]
+                            d_total = (
+                                rate_derivatives[block + (3 * i + phase) * size + 3 * k + slot]
+                                + rate_derivatives_by_bhp[start + i, phase]
+                                * bhp_response[start + k, slot]
+                            )
+                            other_row = cell_to_row[perforation_cells[start + k]]
+                            if perforation_cells[start + k] == cell:
+                                d_rate += d_total
+                            elif other_row >= 0 and d_total != 0.0:
+                                out_cross_rows[n_cross] = row * n_variables + equation
+                                out_cross_columns[n_cross] = other_row * n_variables + column
+                                out_cross_values[n_cross] = scale * direction * d_total * xi
+                                n_cross += 1
                         out_blocks[diagonal, equation, column] += scale * direction * d_rate * xi
                     for column in range(n_variables):
                         out_blocks[diagonal, equation, column] += (
@@ -527,3 +610,4 @@ def scatter_well_rates(
                             * outflow
                             * properties.partial_density_derivatives[row, pair, column]
                         )
+    return n_cross

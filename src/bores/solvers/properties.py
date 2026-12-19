@@ -464,6 +464,16 @@ def build_cell_properties(
                     + satfunc.dkrg_dsg[cell] * saturation_derivatives[row, GAS, j]
                 )
 
+        # A phase the regime does not have cannot flow, whatever the saturation tables give at its
+        # zero saturation (a three-phase model reads a small `kro` at `So = 0` beside a gas
+        # saturation that is a hair under its table's end). Its mobility would otherwise carry
+        # mass out of a cell that holds none, which no update of the cell's unknowns can balance.
+        for absent, phase in ((UNDERSATURATED_GAS, OIL), (UNDERSATURATED_OIL, GAS)):
+            if row_tag == absent and switch_column >= 0 and water_column >= 0:
+                relative_permeabilities[row, phase] = 0.0
+                for j in range(n_variables):
+                    relative_permeability_derivatives[row, phase, j] = 0.0
+
         # Partial densities, mobilities and accumulations of the (component, phase) pairs.
         for component in range(n_components):
             mass[row, component] = 0.0
