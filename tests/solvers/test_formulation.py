@@ -1,7 +1,5 @@
 """Tests for `bores.solvers.formulation`."""
 
-import warnings
-
 import numpy as np
 import pytest
 
@@ -151,20 +149,6 @@ class TestPhaseSystem:
     def test_a_frozen_saturation_pressure_leaves_nothing_to_switch(self, name: str) -> None:
         assert build(CASES[name][0], freeze_saturation_pressure=True).allowed_tags == (SATURATED,)
 
-    def test_dissolved_gas_in_water_of_a_three_phase_model_is_explicit_and_warned_about(
-        self,
-    ) -> None:
-        phases = make_phases(oil=True, water=True, gas=True, disgas=True, disgasw=True)
-        with pytest.warns(UserWarning, match="explicit"):
-            system = build(phases)
-        assert system.has_explicit_water_gas
-        assert UNDERSATURATED_WATER not in system.allowed_tags
-
-    def test_a_model_without_that_option_gives_no_warning(self) -> None:
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            build(CASES["live_oil"][0])
-
 
 class TestRefusals:
     """What the solver cannot yet solve is refused, naming the option."""
@@ -177,6 +161,19 @@ class TestRefusals:
     def test_a_miscibility_model(self) -> None:
         with pytest.raises(ValidationError, match="miscibility"):
             build(CASES["live_oil"][0], miscibility="todd-longstaff")
+
+    def test_dissolved_gas_in_water_beside_oil(self) -> None:
+        phases = make_phases(oil=True, water=True, gas=True, disgas=True, disgasw=True)
+        with pytest.raises(ValidationError, match="DISGASW"):
+            build(phases)
+
+    @pytest.mark.parametrize(
+        "option",
+        ["maximum_solution_gor_increase_rate", "maximum_vaporized_oil_gas_ratio_increase_rate"],
+    )
+    def test_a_limit_on_the_growth_rate_of_a_ratio(self, option: str) -> None:
+        with pytest.raises(ValidationError, match=option):
+            build(CASES["live_oil"][0], **{option: 1.0})
 
     def test_oil_and_gas_without_water(self) -> None:
         with pytest.raises(ValidationError, match="without water"):

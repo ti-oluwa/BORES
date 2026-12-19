@@ -315,6 +315,7 @@ def switch_one_row(
         tag=tags,
         switch_count=counts,
         row_to_cell=np.array([0], dtype=np.int32),
+        has_oil=water_column >= 0,
         water_column=water_column,
         switch_column=switch_column,
         saturated_solution_gas_oil_ratio=np.array([RS_SAT]),
@@ -436,6 +437,17 @@ class TestVariableSwitching:
         once, new_tag, _ = switch_one_row(x=x, tag=tag)
         _, final_tag, count = switch_one_row(x=list(once), tag=new_tag, switches=1)
         assert (final_tag, count) == (new_tag, 1)
+
+    def test_oil_that_has_run_out_leaves_undersaturated_oil_with_no_free_gas(self) -> None:
+        x, tag, count = switch_one_row(x=[3000.0, 1.0 - 1e-4, 100.0], tag=UNDERSATURATED_OIL)
+        assert (tag, count, x[2]) == (SATURATED, 1, 0.0)
+
+    def test_gas_that_has_run_out_leaves_undersaturated_gas_with_the_rest_of_the_pore(
+        self,
+    ) -> None:
+        x, tag, count = switch_one_row(x=[3000.0, 1.0 - 1e-4, 5e-5], tag=UNDERSATURATED_GAS)
+        assert (tag, count) == (SATURATED, 1)
+        assert x[2] == pytest.approx(1e-4)
 
     @pytest.mark.parametrize("tag", [UNDERSATURATED_OIL, UNDERSATURATED_GAS])
     def test_a_negative_ratio_is_set_to_zero(self, tag: int) -> None:

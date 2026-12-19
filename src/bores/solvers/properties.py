@@ -389,14 +389,15 @@ def build_cell_properties(
                         ratio_derivatives[row, OIL, j] = pvt.drs_dp[cell] * d_pressure
                     if undersaturated and j == switch_column:
                         ratio_derivatives[row, OIL, j] = 1.0
-                        volume_factor_derivatives[row, OIL, j] = pvt.dbo_drs[cell]
-                        viscosity_derivatives[row, OIL, j] = pvt.dμo_drs[cell]
-                        density_derivatives[row, OIL, j] = pvt.dρo_drs[cell]
+                        volume_factor_derivatives[row, OIL, j] += pvt.dbo_drs[cell]
+                        viscosity_derivatives[row, OIL, j] += pvt.dμo_drs[cell]
+                        density_derivatives[row, OIL, j] += pvt.dρo_drs[cell]
                 relative_permeability_derivatives[row, OIL, j] = (
                     satfunc.dkro_dsw[cell] * saturation_derivatives[row, WATER, j]
                     + satfunc.dkro_dso[cell] * saturation_derivatives[row, OIL, j]
                     + satfunc.dkro_dsg[cell] * saturation_derivatives[row, GAS, j]
                 )
+
         if has_water:
             undersaturated = row_tag == UNDERSATURATED_WATER
             volume_factors[row, WATER] = pvt.water_formation_volume_factor[cell]
@@ -420,13 +421,14 @@ def build_cell_properties(
                         ratio_derivatives[row, WATER, j] = pvt.drsw_dp[cell] * d_pressure
                     if undersaturated and j == switch_column:
                         ratio_derivatives[row, WATER, j] = 1.0
-                        volume_factor_derivatives[row, WATER, j] = pvt.dbw_drsw[cell]
-                        density_derivatives[row, WATER, j] = pvt.dρw_drsw[cell]
+                        volume_factor_derivatives[row, WATER, j] += pvt.dbw_drsw[cell]
+                        density_derivatives[row, WATER, j] += pvt.dρw_drsw[cell]
                 relative_permeability_derivatives[row, WATER, j] = (
                     satfunc.dkrw_dsw[cell] * saturation_derivatives[row, WATER, j]
                     + satfunc.dkrw_dso[cell] * saturation_derivatives[row, OIL, j]
                     + satfunc.dkrw_dsg[cell] * saturation_derivatives[row, GAS, j]
                 )
+
         if has_gas:
             undersaturated = row_tag == UNDERSATURATED_GAS
             volume_factors[row, GAS] = pvt.gas_formation_volume_factor[cell]
@@ -444,9 +446,9 @@ def build_cell_properties(
                         ratio_derivatives[row, GAS, j] = pvt.drv_dp[cell] * d_pressure
                     if undersaturated and j == switch_column:
                         ratio_derivatives[row, GAS, j] = 1.0
-                        volume_factor_derivatives[row, GAS, j] = pvt.dbg_drv[cell]
-                        viscosity_derivatives[row, GAS, j] = pvt.dμg_drv[cell]
-                        density_derivatives[row, GAS, j] = pvt.dρg_drv[cell]
+                        volume_factor_derivatives[row, GAS, j] += pvt.dbg_drv[cell]
+                        viscosity_derivatives[row, GAS, j] += pvt.dμg_drv[cell]
+                        density_derivatives[row, GAS, j] += pvt.dρg_drv[cell]
                 relative_permeability_derivatives[row, GAS, j] = (
                     satfunc.dkrg_dsw[cell] * saturation_derivatives[row, WATER, j]
                     + satfunc.dkrg_dso[cell] * saturation_derivatives[row, OIL, j]
@@ -458,6 +460,7 @@ def build_cell_properties(
             mass[row, component] = 0.0
             for j in range(n_variables):
                 mass_derivatives[row, component, j] = 0.0
+
         pore_volume = pore_volumes[cell]
         for pair in range(n_pairs):
             component = pairs[pair, 0]
@@ -472,6 +475,7 @@ def build_cell_properties(
             else:
                 scale = surface_densities[row, OIL] * stb_to_volume_factor
                 ratio = ratios[row, phase]
+
             xi = scale * ratio * inverse_b
             partial_densities[row, pair] = xi
             relative_permeability = relative_permeabilities[row, phase]

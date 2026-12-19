@@ -79,10 +79,12 @@ class TestJacobianMatchesFiniteDifference:
         magnitude = np.abs(workspace.system.residual).max()
 
         compared = total = disagreeing = 0
+        divisors = (4.0, 16.0, 64.0)
         for row in sampled:
             for variable in range(n_variables):
                 columns = []
-                for step in (steps[variable] / 4.0, steps[variable] / 16.0):
+                for divisor in divisors:
+                    step = steps[variable] / divisor
                     plus, minus = x0.copy(), x0.copy()
                     plus[row, variable] += step
                     minus[row, variable] -= step
@@ -90,16 +92,19 @@ class TestJacobianMatchesFiniteDifference:
                         (residual_at(workspace, plus) - residual_at(workspace, minus))
                         / (2.0 * step)
                     )
-                coarse, fine = columns
-                noise = SINGLE_PRECISION_NOISE * magnitude / (steps[variable] / 16.0)
-                atol = max(1e-6 * np.abs(fine).max(), noise)
-                stable = np.isclose(coarse, fine, rtol=2e-2, atol=atol)
+                # Single precision tables: a slope below `eps * value / step` is not resolved.
+                noise = SINGLE_PRECISION_NOISE * magnitude / (steps[variable] / divisors[-1])
+                atol = max(1e-6 * np.abs(columns[-1]).max(), noise)
+                # A difference that straddles a table knot changes with the step.
+                stable = np.isclose(columns[0], columns[-1], rtol=1e-2, atol=atol) & np.isclose(
+                    columns[1], columns[-1], rtol=1e-2, atol=atol
+                )
                 column = analytic[:, row * n_variables + variable]
-                relevant = stable & ((np.abs(column) > atol) | (np.abs(fine) > atol))
-                total += int(relevant.size)
-                compared += int(relevant.sum())
-                agrees = np.isclose(column, fine, rtol=2e-2, atol=atol)
-                disagreeing += int((stable & ~agrees).sum())
+                relevant = stable & ((np.abs(column) > atol) | (np.abs(columns[-1]) > atol))
+                total += relevant.size
+                compared += relevant.sum()
+                agrees = np.isclose(column, columns[-1], rtol=1e-2, atol=atol)
+                disagreeing += (stable & ~agrees).sum()
         workspace.state.x[:] = x0
         assert compared > 0
-        assert disagreeing <= max(2, 0.01 * compared), f"{disagreeing} of {compared}"
+        assert disagreeing == 0, f"{disagreeing} of {compared}"

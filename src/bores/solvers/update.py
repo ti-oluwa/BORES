@@ -12,7 +12,7 @@ from bores.solvers.formulation import VariableTag
 from bores.solvers.properties import evaluate_properties
 from bores.solvers.variables import apply_newton_update, apply_variable_switching
 from bores.solvers.workspace import SolverWorkspace
-from bores.types import Number
+from bores.types import Integer, Number
 
 __all__ = ["UpdateResult", "update_variables"]
 
@@ -26,7 +26,7 @@ class UpdateResult(typing.NamedTuple):
     maximum_saturation_change: Number
     """Largest water or gas saturation change applied to a row (before switching)."""
 
-    switches: int
+    switches: Integer
     """Rows whose tag changed."""
 
 
@@ -82,12 +82,12 @@ def update_variables(
     applied = state.applied_update
     saturation_change = 0.0
     if system.water_column >= 0:
-        saturation_change = float(np.abs(applied[:, system.water_column]).max())
+        saturation_change = np.abs(applied[:, system.water_column]).max()
     if system.switch_column >= 0:
         gas_rows = state.tag == VariableTag.SATURATED
         if gas_rows.any():
             saturation_change = max(
-                saturation_change, float(np.abs(applied[gas_rows, system.switch_column]).max())
+                saturation_change, np.abs(applied[gas_rows, system.switch_column]).max()
             )
 
     if system.switch_column >= 0:
@@ -97,6 +97,7 @@ def update_variables(
             tag=state.tag,
             switch_count=state.switch_count,
             row_to_cell=row_to_cell,
+            has_oil=system.component_row[0] >= 0,
             water_column=system.water_column,
             switch_column=system.switch_column,
             allow_undersaturated_oil=VariableTag.UNDERSATURATED_OIL in system.allowed_tags,
@@ -114,7 +115,7 @@ def update_variables(
             gas_formation_volume_factor=pvt.gas_formation_volume_factor,
         )
     return UpdateResult(
-        maximum_pressure_change=float(np.abs(applied[:, 0]).max()),
+        maximum_pressure_change=np.abs(applied[:, 0]).max(),
         maximum_saturation_change=saturation_change,
-        switches=int((state.tag != tag_before).sum()),
+        switches=(state.tag != tag_before).sum(),
     )

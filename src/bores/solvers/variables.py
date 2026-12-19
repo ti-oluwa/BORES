@@ -274,6 +274,7 @@ def apply_variable_switching(
     tag: IntArray[OneDimension],
     switch_count: IntArray[OneDimension],
     row_to_cell: IntArray[OneDimension],
+    has_oil: Boolean,
     water_column: Integer,
     switch_column: Integer,
     allow_undersaturated_oil: Boolean,
@@ -296,8 +297,9 @@ def apply_variable_switching(
     The cache arrays are the saturation curves and volume factors at the pressure of `x`. Leaving
     a regime needs a violation by `switch_tolerance`, and the new unknown is set strictly inside
     the new regime, so that one iterate cannot send a row back and forth across one threshold.
-    Gas that appears from solution (and oil that drops out of vapour) keeps its mass: the excess
-    dissolved gas `(R - R_sat)` becomes the free gas saturation that holds the same mass. A row
+    Gas that appears from solution (and oil that drops out of vapour) keeps its mass, to the extent
+    that the volume factor of the new state is that of the old: the excess dissolved gas
+    `(R - R_sat)` becomes the free gas saturation that holds the same mass. A row
     that has switched `maximum_switches` times is locked: it is clamped but no longer switched.
 
     - `SATURATED`, `Sg < -eps`: to `UNDERSATURATED_OIL` at `Rs_sat` when there is oil to dissolve
@@ -313,6 +315,7 @@ def apply_variable_switching(
     :param tag: Shape `(n_rows,)` `VariableTag`, updated in place.
     :param switch_count: Shape `(n_rows,)` int8, incremented per switch.
     :param row_to_cell: Shape `(n_rows,)` cell of each row.
+    :param has_oil: Whether the system has an oil phase.
     :param water_column: Column of `Sw`, -1 if there is none.
     :param switch_column: Column of the third unknown, -1 if there is none.
     :param allow_undersaturated_oil: Whether `UNDERSATURATED_OIL` exists in this system.
@@ -338,8 +341,7 @@ def apply_variable_switching(
         row_tag = tags[row]
         unknown = x[row, switch_column]
         unlocked = counts[row] < maximum_switches
-        has_oil = water_column >= 0
-        water = x[row, water_column] if has_oil else 0.0
+        water = x[row, water_column] if water_column >= 0 else 0.0
 
         if row_tag == SATURATED:
             if unknown < -switch_tolerance:
@@ -368,7 +370,12 @@ def apply_variable_switching(
                     x[row, switch_column] = 1.0 - water
         elif row_tag == UNDERSATURATED_OIL:
             curve = saturated_solution_gas_oil_ratio[cell]
-            if unknown > curve * (1.0 + switch_tolerance):
+            if 1.0 - water < oil_presence_saturation:
+                # No oil is left to hold the gas, so its row would be singular in `Rs`.
+                tags[row] = SATURATED
+                x[row, switch_column] = 0.0
+                counts[row] += 1
+            elif unknown > curve * (1.0 + switch_tolerance):
                 if unlocked:
                     oil = 1.0 - water
                     gas = (
@@ -386,7 +393,12 @@ def apply_variable_switching(
                 x[row, switch_column] = 0.0
         elif row_tag == UNDERSATURATED_GAS:
             curve = saturated_vaporized_oil_gas_ratio[cell]
-            if unknown > curve * (1.0 + switch_tolerance):
+            if 1.0 - water < oil_presence_saturation:
+                # No gas is left to hold the oil, so its row would be singular in `Rv`.
+                tags[row] = SATURATED
+                x[row, switch_column] = 1.0 - water
+                counts[row] += 1
+            elif unknown > curve * (1.0 + switch_tolerance):
                 if unlocked:
                     gas = 1.0 - water
                     oil = (

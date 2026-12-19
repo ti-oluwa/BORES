@@ -17,7 +17,6 @@ water, miscibility, oil and gas without water) instead of solving it wrongly.
 
 import enum
 import typing
-import warnings
 
 import numba
 import numpy as np
@@ -25,7 +24,6 @@ import numpy as np
 from bores.errors import ValidationError
 from bores.simulation.options import PhysicsOptions
 from bores.types import (
-    Boolean,
     BooleanArray,
     FluidPhase,
     IntArray,
@@ -118,9 +116,6 @@ class PhaseSystem(typing.NamedTuple):
     reference_phase: FluidPhase
     """The phase whose pressure is the primary variable: oil if there is oil, otherwise water."""
 
-    has_explicit_water_gas: Boolean
-    """Whether gas dissolves in water in a system that also has oil, so that `Rsw` is explicit."""
-
 
 def build_phase_system(*, phases: Phases, physics_options: PhysicsOptions) -> PhaseSystem:
     """
@@ -129,8 +124,9 @@ def build_phase_system(*, phases: Phases, physics_options: PhysicsOptions) -> Ph
     :param phases: The phases and dissolution options of the model.
     :param physics_options: Supplies the miscibility model and `freeze_saturation_pressure`.
     :returns: The phase system.
-    :raises ValidationError: For vaporized water, a miscibility model other than `immiscible`, and
-        oil and gas without water, none of which the implicit solver handles yet.
+    :raises ValidationError: For vaporized water, a miscibility model other than `immiscible`,
+        oil and gas without water, gas dissolved in water beside oil, and a limit on the growth rate
+        of `Rs` or `Rv`, none of which the implicit solver handles yet.
     """
     if phases.vaporized_water:
         raise ValidationError(
@@ -146,6 +142,20 @@ def build_phase_system(*, phases: Phases, physics_options: PhysicsOptions) -> Ph
             "An oil-gas model without water is not supported by the implicit solver yet; it is "
             "planned. Add a water phase."
         )
+
+    if phases.is_three_phase and phases.dissolved_gas_in_water:
+        raise ValidationError(
+            "`dissolved_gas_in_water` (DISGASW) together with oil is not supported by the "
+            "implicit solver yet: the dissolved gas in water is not a primary variable there."
+        )
+    for name in (
+        "maximum_solution_gor_increase_rate",
+        "maximum_vaporized_oil_gas_ratio_increase_rate",
+    ):
+        if getattr(physics_options, name) is not None:
+            raise ValidationError(
+                f"`{name}` (DRSDT/DRVDT) is not applied by the implicit solver yet; unset it."
+            )
 
     components = tuple(phase for phase in FULL_ORDER if getattr(phases, phase.value))
     component_row = np.full(3, -1, dtype=np.int8)
@@ -188,15 +198,6 @@ def build_phase_system(*, phases: Phases, physics_options: PhysicsOptions) -> Ph
         if gas_and_water_only and dissolved_gas_in_water:
             allowed.append(VariableTag.UNDERSATURATED_WATER)
 
-    has_explicit_water_gas = phases.is_three_phase and dissolved_gas_in_water
-    if has_explicit_water_gas:
-        warnings.warn(
-            "Gas dissolved in water is explicit in a three-phase model: it is held at its "
-            "saturated value and not solved for.",
-            UserWarning,
-            stacklevel=2,
-        )
-
     return PhaseSystem(
         components=components,
         component_row=component_row,
@@ -207,7 +208,6 @@ def build_phase_system(*, phases: Phases, physics_options: PhysicsOptions) -> Ph
         pairs=np.array(pairs, dtype=np.int8).reshape(-1, 2),
         allowed_tags=tuple(allowed),
         reference_phase=phases.reference_phase,
-        has_explicit_water_gas=has_explicit_water_gas,
     )
 
 

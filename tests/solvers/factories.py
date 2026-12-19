@@ -22,6 +22,14 @@ from tests.factories import (
 )
 
 
+def without_drsdt(text: str) -> str:
+    """
+    A deck without its `DRSDT` record, which the solver refuses until it applies the limit.
+    SPE1 sets it to zero, so that its dissolved gas ratio cannot rise.
+    """
+    return re.sub(r"^DRSDT\s*\n\s*0\s*/\s*$", "", text, flags=re.M)
+
+
 def build_dissolved_gas_in_water_text() -> str:
     """
     The OPM CO2 storage deck without vaporized water, which the solver does not support, and with
@@ -34,8 +42,8 @@ def build_dissolved_gas_in_water_text() -> str:
 
 DECKS = {
     "dead_oil_water": lambda: DEAD_OIL_WATER_DECK,
-    "three_phase": SPE1_DECK.read_text,
-    "gas_water": build_gas_water_text,
+    "three_phase": lambda: without_drsdt(SPE1_DECK.read_text()),
+    "gas_water": lambda: without_drsdt(build_gas_water_text()),
     "wet_gas": SPE3_DECK.read_text,
     "dissolved_gas_in_water": build_dissolved_gas_in_water_text,
 }

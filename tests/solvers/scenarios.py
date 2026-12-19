@@ -77,7 +77,10 @@ def finite_difference(
 
 
 class Scenario:
-    def __init__(self, case: str, tag: VariableTag | None, gas_saturation: float = 0.05) -> None:
+    def __init__(
+        self, case: str, tag: VariableTag | None, gas_saturation: float = 0.05, seed: int = 13
+    ) -> None:
+        self.seed = seed
         self.case = case
         self.tag = tag
         self.gas_saturation = gas_saturation
@@ -109,7 +112,7 @@ def prepare_workspace(scenario: Scenario) -> tuple[SolverWorkspace, tuple[np.nda
     """
     _, _, built = make_tiny_case(name=scenario.case)
     saved = (built.state.x.copy(), built.state.tag.copy())
-    move_off_the_table_knots(built, seed=11)
+    move_off_the_table_knots(built, seed=scenario.seed)
     if scenario.tag is SATURATED:
         switch_to_saturated_gas(built, gas_saturation=scenario.gas_saturation)
     elif scenario.tag is not None:
