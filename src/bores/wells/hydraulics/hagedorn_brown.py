@@ -984,9 +984,11 @@ def walk_perforation_pressures(
         connection_gas_rates=connection_gas_rates,
         branches=branches,
     )
-    count = pressures.shape[0]
+    count = connection_oil_rates.shape[0]
     nodes = (
-        pressures if walk.node_count == count else np.empty(walk.node_count, dtype=pressures.dtype)
+        pressures
+        if pressures.shape[0] == walk.node_count
+        else np.empty(walk.node_count, dtype=pressures.dtype)
     )
     friction_sign = -1.0 if is_injector else 1.0
     for step in range(walk.connection_indices.shape[0]):
@@ -1085,7 +1087,7 @@ def walk_perforation_pressures(
                 * walk.flow_directions[step]
                 * walk.walk_signs[step],
             )
-    if walk.node_count != count:
+    if pressures.shape[0] != walk.node_count:
         pressures[:] = nodes[:count]
 
 
@@ -1505,9 +1507,11 @@ def walk_perforation_pressures_from_table(
         connection_gas_rates=surface_gas_rates,
         branches=branches,
     )
-    count = pressures.shape[0]
+    count = connection_oil_rates.shape[0]
     nodes = (
-        pressures if walk.node_count == count else np.empty(walk.node_count, dtype=pressures.dtype)
+        pressures
+        if pressures.shape[0] == walk.node_count
+        else np.empty(walk.node_count, dtype=pressures.dtype)
     )
     target_length = np.sum(walk.segment_lengths) / tubing_fluid_table.segment_count
     for step in range(walk.connection_indices.shape[0]):
@@ -1560,5 +1564,5 @@ def walk_perforation_pressures_from_table(
                 is_injector=is_injector,
                 sub_segment_count=sub_segment_count,
             )
-    if walk.node_count != count:
+    if pressures.shape[0] != walk.node_count:
         pressures[:] = nodes[:count]

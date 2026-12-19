@@ -342,11 +342,14 @@ class DerivativeScratch(typing.NamedTuple):
 
     segments: NumberArray[OneDimension]
     """
-    Shape `(11 * n,)`. Per-segment working values of the segment-wise differencing, in blocks of
-    `3 * n` for the derivative of each segment's pressure drop with the rate it carries, `3 * n` for
-    their running sums along the walk, `3 * n` for its derivative with its connection's cell
-    unknowns, then `n` each for the position of each connection in the walk and the step taken
-    down and up on its fluid properties.
+    Shape `(15 * n,)` for a well with no laterals, where `n` is its connections. Per-segment working
+    values of the segment-wise differencing, in blocks of `3 * m` for the derivative of each
+    segment's pressure drop with the rate it carries, `3 * m` for their running sums along the
+    walk, `3 * m` for its derivative with its connection's cell unknowns, `m` each for the segment
+    each segment starts from, a mark, and the shift up and down of the rate it carries, then `n`
+    each for the position of each connection in the walk and the step taken on its fluid
+    properties, where `m` is the nodes of the walk, the connections and the junctions. A well with
+    laterals needing more gets temporary buffers.
     """
 
     fluid_direction: NumberArray[OneDimension]
@@ -418,7 +421,7 @@ def build_derivative_scratch(*, max_connections: Integer) -> DerivativeScratch:
         fluids=buffer(19 * count),
         fluid_base=buffer(19),
         fluids_saved=buffer(19 * count),
-        segments=buffer(11 * count),
+        segments=buffer(15 * count),
         fluid_direction=buffer(19),
         dq_dpc=buffer(count * 3),
         dq_dx_direct=buffer(count * 9),

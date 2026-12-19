@@ -1,13 +1,21 @@
 """Tests for `bores.wells.resolution.derivatives`."""
 
+import typing
+
+import attrs
 import numpy as np
 import pytest
 
 from bores.errors import ValidationError
+from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.precision import with_precision
-from bores.types import FloatArray, Number, OneDimension, PhaseValues
+from bores.types import FloatArray, Number, OneDimension, Orientation, PhaseValues
 from bores.wells.base import FluidPhase
-from bores.wells.compile import InjectorControlModeTag, ProducerControlModeTag
+from bores.wells.compile import (
+    InjectorControlModeTag,
+    ProducerControlModeTag,
+    compile_well_system,
+)
 from bores.wells.controls import (
     BHPLimit,
     EconomicLimit,
@@ -15,6 +23,13 @@ from bores.wells.controls import (
     RateLimit,
     RateQuantity,
     WorkoverAction,
+)
+from bores.wells.factories import (
+    make_injector,
+    make_perforation,
+    make_producer,
+    make_well_controls,
+    make_wells,
 )
 from bores.wells.hydraulics.base import (
     SurfaceSample,
@@ -28,6 +43,7 @@ from bores.wells.resolution.derivatives import (
     get_well_derivatives,
 )
 from bores.wells.resolution.spec import ConnectionPressureMode
+from bores.wells.trajectory import TrajectoryStation, WellLateral, WellTrajectory
 from bores.wells.workspace import build_wells_workspace
 from tests.wells.factories import (
     CROSSFLOW,
@@ -452,3 +468,91 @@ class TestWellDerivatives:
                     ).dq_dx.copy()
                 )
             np.testing.assert_allclose(results[0], results[1], rtol=1e-9, atol=1e-12)
+
+
+class TestDifferencingByBranch:
+    """Differencing a well with laterals by segment agrees with differencing every connection."""
+
+    @staticmethod
+    def make_lateral_well(*, kind: str, bhp: Number, tubing: typing.Any) -> Well:
+        grid = make_cartesian_grid(nx=5, ny=5, nz=1, dx=100.0, dy=100.0, dz=20.0)
+
+        def path(*points: tuple[float, float, float, float]) -> WellTrajectory:
+            return WellTrajectory(
+                stations=[
+                    TrajectoryStation(measured_depth=md, x=x, y=y, z=z) for md, x, y, z in points
+                ]
+            )
+
+        options = dict(
+            surface_location=(50.0, 50.0),
+            trajectory=path(
+                (0.0, 50.0, 50.0, 0.0), (10.0, 50.0, 50.0, 10.0), (460.0, 500.0, 50.0, 10.0)
+            ),
+            perforations=[make_perforation(top_md=60.0, bottom_md=250.0)],
+            target_bhp=bhp,
+            reference_depth=10.0,
+        )
+        if kind == "producer":
+            well, control = make_producer("Y1", **options)
+        else:
+            well, control = make_injector("Y1", injected_phase=FluidPhase.WATER, **options)
+        lateral = WellLateral(
+            branch=2,
+            parent_branch=1,
+            junction_measured_depth=255.0,
+            trajectory=path((255.0, 295.0, 50.0, 10.0), (455.0, 295.0, 250.0, 10.0)),
+        )
+        well = attrs.evolve(
+            well,
+            perforations=(
+                *well.perforations,
+                make_perforation(top_md=300.0, bottom_md=440.0, branch=2),
+            ),
+            laterals=(lateral,),
+        )
+        built = Well(kind=kind, bhp=bhp, tubing=tubing, mode=HYDRAULIC)
+        built.system = compile_well_system(
+            make_wells(well),
+            make_well_controls(Y1=control),
+            grid,
+            permeabilities={orientation: np.full(25, 100.0) for orientation in Orientation},
+        )
+        built.n = int(built.system.perforations.well_offsets[-1])
+        built.workspace = build_wells_workspace(
+            n_wells=1,
+            n_connections=built.n,
+            well_offsets=built.system.perforations.well_offsets,
+            dtype=built.dtype,
+        )
+        return built
+
+    @pytest.mark.parametrize("name", sorted(WELLBORES))
+    @pytest.mark.parametrize("kind,bhp", [("producer", 1500.0), ("injector", 4000.0)])
+    def test_matches_differencing_every_connection(
+        self, name: str, kind: str, bhp: Number
+    ) -> None:
+        tubing = WELLBORES[name](tubing_inner_diameter=0.25)
+        probe = self.make_lateral_well(kind=kind, bhp=bhp, tubing=tubing)
+        count = probe.n
+        assert probe.system.branch_numbers.shape[0] == 1
+        rng = np.random.default_rng(7)
+        state = (
+            list(2000.0 + 300.0 * rng.random(count)),
+            list(0.2 + 0.1 * rng.random(count)),
+            list(0.1 * rng.random(count)),
+        )
+        results = []
+        for exhaustive in (False, True):
+            well = self.make_lateral_well(kind=kind, bhp=bhp, tubing=tubing)
+            well.resolve(*state, bhp=bhp, derivatives=True, exhaustive=exhaustive)
+            derivatives = get_well_derivatives(
+                compiled_system=well.system, workspace=well.workspace, well_row=0
+            )
+            results.append((
+                derivatives.dq_dx.copy(),
+                derivatives.dq_dbhp.copy(),
+                derivatives.dqs_dx.copy(),
+            ))
+        for fast, slow in zip(results[0], results[1], strict=True):
+            np.testing.assert_allclose(fast, slow, rtol=1e-6, atol=1e-8 * np.abs(slow).max())

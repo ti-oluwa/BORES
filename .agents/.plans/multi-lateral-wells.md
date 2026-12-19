@@ -24,7 +24,7 @@
   reference (`NotSupportedError`). Trees use the dense derivatives (the by-segment fast path is
   skipped when a well has laterals).
 - Phase 6 done: `apply_well_segments` reads every branch (`get_trajectory_stations`), builds `WellLateral`s, sets `Perforation.branch` and the well's reference depth from `WELSEGS` item 2. Tests: `tests/wells/test_deck.py::TestDeckLaterals`, `TestDeckLateralsCompile`.
-- Deferred: phase 5 (by-segment derivatives for trees). The walks write only connection pressures, so a segment that ends at a junction has no observable drop; it needs every correlation's two walk kernels to write all `node_count` pressures first. Trees use the dense derivatives, which are correct, so this is a speed-up only.
+- Done: phase 5 (by-segment derivatives for trees). Every correlation's walk writes all `node_count` pressures when given a node-sized buffer; `differentiate_pressures_by_segment` shifts the tips of the tree together and gives each segment's drop, so a lateral well takes twelve walks like a single bore. `TestDifferencingByBranch` checks it against exhaustive differencing.
 
 ## Phase 4 design, simplified
 - Number junctions as extra nodes after the connections: nodes `0..n-1` are connections and

@@ -51,7 +51,7 @@ from bores.wells.hydraulics.base import (
     ConnectionFluids,
     SurfaceSample,
     WellBoreModel,
-    plan_connection_walk,
+    plan_tree_walk,
 )
 from bores.wells.hydraulics.beggs_and_brill import (
     walk_perforation_pressures as walk_beggs_and_brill,
@@ -667,25 +667,30 @@ def differentiate_pressures_by_segment(
     """
     Finds how the pressure at every connection changes with every connection rate, with the
     fluid properties at every connection, and with the reference pressure, in a constant number of
-    walks however many connections the well has.
+    walks however many connections the well has, and whether it has laterals or not.
 
-    The pressure at a connection is the pressure of the one before it plus the drop of the segment
-    between them, and a segment's drop depends only on the combined rate it carries and on the
-    fluid properties at the connection it ends at. Two consequences give every derivative from
-    twelve walks:
+    The pressure at a node (a connection, or a junction of a lateral) is the pressure of the node
+    its segment starts from plus the drop of that segment, and a segment's drop depends only on
+    the combined rate it carries and on the fluid properties at the connection whose fluids it
+    reads. Two consequences give every derivative from twelve walks:
 
-    - A connection that every segment carries, the deepest, or the nearest to the reference depth
-      if none is below it, changes the rate every segment carries by the same amount. Stepping its
-      rate once per phase therefore gives how each segment's drop changes with the rate it carries.
-      A connection's rate changes the drop of exactly the segments that carry it, and each
-      connection's pressure adds up the drops of the segments before it, so every entry of the
-      rate sensitivity is a difference of running sums of those.
-    - Each segment's drop depends on its own connection's fluids alone, so the fluids of every
-      connection can be shifted at once, and the change of each segment's drop is its own.
+    - The rate a segment carries is the sum of the rates of the connections beyond it. Shifting
+      the rate of every tip of the tree below the reference (a connection nothing branches on
+      beyond) by a step of its own therefore changes the rate every segment carries by the sum of
+      the steps of the tips beyond that segment, and the change of the segment's drop over that
+      sum is how its drop changes with the rate it carries. The segments between the reference and
+      the surface carry everything below, so they change by the sum of all the steps. A
+      connection's rate changes the drop of exactly the segments on its path to the reference, so
+      the pressure at another connection changes by the drops along the part of their two paths
+      the connections share, up to the lowest segment they have in common.
+    - Each segment's drop depends on the fluids of one connection alone, so the fluids of every
+      connection can be shifted at once, and the change of each segment's drop is its own. A
+      connection's fluids are read by its own segment and by the two halves of a segment a
+      junction splits, which all lie on the path of the connections beyond them.
 
-    This holds for any walk whose segments depend on the pressure only through the previous
-    connection, which excludes a walk that reads its fluids from a table at the local pressure.
-    The reference pressure then changes every pressure by the same amount.
+    This holds for any walk whose segments depend on the pressure only through the node they start
+    from, which excludes a walk that reads its fluids from a table at the local pressure. The
+    reference pressure then changes every pressure by the same amount.
 
     :param evaluate: The adapter for the kind of walk, `evaluate_*_walk`.
     :param walk: The walk function the adapter calls.
@@ -704,9 +709,10 @@ def differentiate_pressures_by_segment(
     :param shifted_oil_rates: Buffer of at least `count` entries.
     :param shifted_water_rates: Buffer of at least `count` entries.
     :param shifted_gas_rates: Buffer of at least `count` entries.
-    :param forward_pressures: Buffer of at least `count` entries.
-    :param backward_pressures: Buffer of at least `count` entries.
-    :param segments: Buffer of `11 * count` entries.
+    :param forward_pressures: Buffer of at least one entry per node, the connections and then the
+        junctions.
+    :param backward_pressures: Buffer of at least one entry per node.
+    :param segments: Buffer of `13 * nodes + 2 * count` entries.
     :param dpc_dq_buffer: Output buffer, filled as shape `(count, 3 * count)`.
     :param dpc_dx_buffer: Output buffer, filled as shape `(count, 3 * count)`.
     :param dpc_dbhp: Output buffer of `count` entries.
@@ -718,18 +724,11 @@ def differentiate_pressures_by_segment(
     shifted_oil = shifted_oil_rates[:count]
     shifted_water = shifted_water_rates[:count]
     shifted_gas = shifted_gas_rates[:count]
-    forward = forward_pressures[:count]
-    backward = backward_pressures[:count]
     dpc_dq = dpc_dq_buffer[: count * size].reshape(count, size)
     dpc_dx = dpc_dx_buffer[: count * size].reshape(count, size)
-    dq_segment = segments[: 3 * count].reshape(3, count)
-    dq_running = segments[3 * count : 6 * count].reshape(3, count)
-    dx_segment = segments[6 * count : 9 * count].reshape(3, count)
-    step_of = segments[9 * count : 10 * count]
-    unknown_step = segments[10 * count : 11 * count]
     dpc_dbhp[:count] = 1.0
 
-    plan = plan_connection_walk(
+    plan = plan_tree_walk(
         reference_depth=setup.reference_depth,
         reference_measured_depth=workspace.reference_measured_depth,
         representative_depths=workspace.representative_depths,
@@ -737,17 +736,44 @@ def differentiate_pressures_by_segment(
         connection_oil_rates=base_oil,  # type: ignore[arg-type]
         connection_water_rates=base_water,  # type: ignore[arg-type]
         connection_gas_rates=base_gas,  # type: ignore[arg-type]
+        branches=workspace.branches,
     )
-    order = plan.connection_indices
+    steps = plan.end_nodes.shape[0]
+    if steps == 0:
+        return
+    end_nodes = plan.end_nodes
     previous = plan.previous_indices
+    fluid_of = plan.connection_indices
     below_count = plan.branch_split
-    for connection in range(count):
-        step_of[connection] = 0.0
+    forward = forward_pressures[: plan.node_count]
+    backward = backward_pressures[: plan.node_count]
 
-    for step in range(count):
-        step_of[order[step]] = step
+    # Every segment is a node of the walk, so each array of segments has one entry per node
+    dq_segment = segments[: 3 * steps].reshape(3, steps)
+    dq_running = segments[3 * steps : 6 * steps].reshape(3, steps)
+    dx_segment = segments[6 * steps : 9 * steps].reshape(3, steps)
+    parent_step = segments[9 * steps : 10 * steps]
+    marks = segments[10 * steps : 11 * steps]
+    shift_up = segments[11 * steps : 12 * steps]
+    shift_down = segments[12 * steps : 13 * steps]
+    step_of = segments[13 * steps : 13 * steps + count]
+    unknown_step = segments[13 * steps + count : 13 * steps + 2 * count]
 
-    probe = order[max(below_count - 1, 0)]
+    # The segment each node ends, and the segment each segment starts from
+    for step in range(steps):
+        marks[end_nodes[step]] = step
+        if end_nodes[step] < count:
+            step_of[end_nodes[step]] = step
+    for step in range(steps):
+        parent_step[step] = -1.0 if previous[step] < 0 else marks[previous[step]]
+
+    # A node with a segment starting from it has something beyond it
+    for step in range(steps):
+        marks[step] = 0.0
+    for step in range(steps):
+        if previous[step] >= 0:
+            marks[previous[step]] = 1.0
+
     scale = 1.0
     for connection in range(count):
         scale = max(
@@ -758,26 +784,42 @@ def differentiate_pressures_by_segment(
         )
 
     for phase in range(3):
-        if phase == 0:
-            value = base_oil[probe]
-        elif phase == 1:
-            value = base_water[probe]
-        else:
-            value = base_gas[probe]
+        # A tip is a connection below the reference that nothing lies beyond. A well with nothing
+        # below the reference is stepped at the connection nearest to it instead.
+        for step in range(steps):
+            shift_up[step] = 0.0
+            shift_down[step] = 0.0
+            node = end_nodes[step]
+            is_tip = (step < below_count and node < count and marks[node] == 0.0) or (
+                below_count == 0 and step == 0
+            )
+            if not is_tip:
+                continue
+            if phase == 0:
+                value = base_oil[node]
+            elif phase == 1:
+                value = base_water[node]
+            else:
+                value = base_gas[node]
+            step_size = get_step(value=value, scale=scale)  # type: ignore[arg-type]
+            shift_up[step] = step_size
+            shift_down[step] = -step_size if abs(value) > 2.0 * step_size else 0.0
 
-        step_size = get_step(value=value, scale=scale)  # type: ignore[arg-type]
-        lower = -step_size if abs(value) > 2.0 * step_size else 0.0
         for pass_index in range(2):
-            shift = step_size if pass_index == 0 else lower
             shifted_oil[:] = base_oil
             shifted_water[:] = base_water
             shifted_gas[:] = base_gas
-            if phase == 0:
-                shifted_oil[probe] = value + shift
-            elif phase == 1:
-                shifted_water[probe] = value + shift
-            else:
-                shifted_gas[probe] = value + shift
+            for step in range(steps):
+                node = end_nodes[step]
+                tip_shift = shift_up[step] if pass_index == 0 else shift_down[step]
+                if shift_up[step] == 0.0 and shift_down[step] == 0.0:
+                    continue
+                if phase == 0:
+                    shifted_oil[node] = base_oil[node] + tip_shift
+                elif phase == 1:
+                    shifted_water[node] = base_water[node] + tip_shift
+                else:
+                    shifted_gas[node] = base_gas[node] + tip_shift
             evaluate(
                 walk=walk,
                 setup=setup,
@@ -789,36 +831,75 @@ def differentiate_pressures_by_segment(
                 pressures=forward if pass_index == 0 else backward,
             )
 
-        for step in range(count):
-            connection = order[step]
-            dq_segment[phase, step] = (
-                get_segment_drop(
-                    pressures=forward,  # type: ignore[arg-type]
-                    connection=connection,
-                    previous=previous[step],
-                    reference_pressure=reference_pressure,
-                )
-                - get_segment_drop(
-                    pressures=backward,  # type: ignore[arg-type]
-                    connection=connection,
-                    previous=previous[step],
-                    reference_pressure=reference_pressure,
-                )
-            ) / (step_size - lower)
-            if step == 0 or step == below_count:
-                dq_running[phase, step] = dq_segment[phase, step]
+        # What each segment carries changes by the steps of the tips beyond it, and what the
+        # segments above the reference carry by all of them
+        total_up = 0.0
+        total_down = 0.0
+        for step in range(below_count - 1, -1, -1):
+            parent = int(parent_step[step])
+            if parent >= 0:
+                shift_up[parent] += shift_up[step]
+                shift_down[parent] += shift_down[step]
             else:
-                dq_running[phase, step] = dq_running[phase, step - 1] + dq_segment[phase, step]
+                total_up += shift_up[step]
+                total_down += shift_down[step]
+        if below_count == 0:
+            total_up = shift_up[0]
+            total_down = shift_down[0]
+        for step in range(below_count, steps):
+            shift_up[step] = total_up
+            shift_down[step] = total_down
 
-    for phase in range(3):
+        for step in range(steps):
+            change = shift_up[step] - shift_down[step]
+            if change == 0.0:
+                dq_segment[phase, step] = 0.0
+            else:
+                dq_segment[phase, step] = (
+                    get_segment_drop(
+                        pressures=forward,  # type: ignore[arg-type]
+                        connection=end_nodes[step],
+                        previous=previous[step],
+                        reference_pressure=reference_pressure,
+                    )
+                    - get_segment_drop(
+                        pressures=backward,  # type: ignore[arg-type]
+                        connection=end_nodes[step],
+                        previous=previous[step],
+                        reference_pressure=reference_pressure,
+                    )
+                ) / change
+            parent = int(parent_step[step])
+            dq_running[phase, step] = dq_segment[phase, step] + (
+                dq_running[phase, parent] if parent >= 0 else 0.0
+            )
+
+    # The pressure at a connection changes with another's rate by the drops along the part of
+    # their paths to the reference that they share, which ends at their lowest common segment.
+    for step in range(steps):
+        marks[step] = 0.0
+    for source in range(count):
+        column = int(step_of[source])
+        source_is_up = column >= below_count
+        if not source_is_up:
+            step = column
+            while step >= 0:
+                marks[step] = 1.0
+                step = int(parent_step[step])
         for connection in range(count):
             row = int(step_of[connection])
             row_is_up = row >= below_count
-            for source in range(count):
-                column = int(step_of[source])
-                source_is_up = column >= below_count
+            shared = -1
+            if not row_is_up and not source_is_up:
+                step = row
+                while step >= 0:
+                    if marks[step] > 0.0:
+                        shared = step
+                        break
+                    step = int(parent_step[step])
+            for phase in range(3):
                 if not row_is_up:
-                    value = 0.0 if source_is_up else dq_running[phase, min(row, column)]
+                    value = 0.0 if shared < 0 else dq_running[phase, shared]
                 elif not source_is_up:
                     value = dq_running[phase, row]
                 elif row > column:
@@ -826,6 +907,11 @@ def differentiate_pressures_by_segment(
                 else:
                     value = 0.0
                 dpc_dq[connection, 3 * source + phase] = value
+        if not source_is_up:
+            step = column
+            while step >= 0:
+                marks[step] = 0.0
+                step = int(parent_step[step])
 
     for connection in range(count):
         for field in range(FLUID_FIELDS):
@@ -898,8 +984,8 @@ def differentiate_pressures_by_segment(
             for field in range(FLUID_FIELDS):
                 fluids[field, connection] = fluids_saved[field, connection]
 
-        for step in range(count):
-            connection = order[step]
+        for step in range(steps):
+            connection = int(fluid_of[step])
             step_size = unknown_step[connection]
             if unknown == 0:
                 value = fluids_saved[PRESSURE_FIELD, connection]
@@ -910,32 +996,31 @@ def differentiate_pressures_by_segment(
 
             lower = -step_size if abs(value) > 2.0 * step_size else 0.0
 
-            dx_segment[unknown, connection] = (
+            dx_segment[unknown, step] = (
                 get_segment_drop(
                     pressures=forward,  # type: ignore[arg-type]
-                    connection=connection,
+                    connection=end_nodes[step],
                     previous=previous[step],
                     reference_pressure=reference_pressure,
                 )
                 - get_segment_drop(
                     pressures=backward,  # type: ignore[arg-type]
-                    connection=connection,
+                    connection=end_nodes[step],
                     previous=previous[step],
                     reference_pressure=reference_pressure,
                 )
             ) / (step_size - lower)
 
+    # A connection's fluids are read by every segment on the path to the reference whose fluids
+    # they are, which is its own segment and the halves of a segment a junction splits
+    dpc_dx[:, :] = 0.0
     for connection in range(count):
-        row = int(step_of[connection])
-        row_is_up = row >= below_count
-        for source in range(count):
-            column = int(step_of[source])
-            source_is_up = column >= below_count
+        step = int(step_of[connection])
+        while step >= 0:
+            source = int(fluid_of[step])
             for unknown in range(3):
-                if row_is_up == source_is_up and column <= row:
-                    dpc_dx[connection, 3 * source + unknown] = dx_segment[unknown, source]
-                else:
-                    dpc_dx[connection, 3 * source + unknown] = 0.0
+                dpc_dx[connection, 3 * source + unknown] += dx_segment[unknown, step]
+            step = int(parent_step[step])
 
 
 @numba.njit(cache=True, parallel=True)
@@ -1965,7 +2050,8 @@ def compute_well_derivatives(
         (workspace.connection_gas_rates, scratch.gas_rates),
         (workspace.connection_pressures, scratch.connection_pressures),
     ):
-        take_into(source, active_open, buffer[:count])
+        take_into(source, active_open, buffer[:count])  # type: ignore[arg-type]
+
     apply_non_darcy_correction_to_well_indices(
         static_well_indices=perforation_workspace.static_well_indices,
         connection_conductivities=perforation_workspace.connection_conductivities,
@@ -1978,8 +2064,10 @@ def compute_well_derivatives(
         not exhaustive
         and fixed_point.kind not in ("uniform", "hydrostatic")
         and fixed_point.tubing_fluid_table is None
-        and perforation_workspace.branches.branch_numbers.shape[0] == 0
     )
+    # The walk finds the pressure at the junctions of the laterals as well as at the connections
+    nodes = count + perforation_workspace.branches.branch_numbers.shape[0]
+    segments_needed = 13 * nodes + 2 * count
     if fixed_point.kind == "uniform":
         scratch.dpc_dq[: count * 3 * count] = 0.0
         scratch.dpc_dx[: count * 3 * count] = 0.0
@@ -2002,9 +2090,21 @@ def compute_well_derivatives(
             shifted_oil_rates=scratch.shifted_oil_rates,
             shifted_water_rates=scratch.shifted_water_rates,
             shifted_gas_rates=scratch.shifted_gas_rates,
-            forward_pressures=scratch.forward_pressures,
-            backward_pressures=scratch.backward_pressures,
-            segments=scratch.segments,
+            forward_pressures=(
+                scratch.forward_pressures
+                if scratch.forward_pressures.shape[0] >= nodes
+                else np.empty(nodes, dtype=np.float64)
+            ),
+            backward_pressures=(
+                scratch.backward_pressures
+                if scratch.backward_pressures.shape[0] >= nodes
+                else np.empty(nodes, dtype=np.float64)
+            ),
+            segments=(
+                scratch.segments
+                if scratch.segments.shape[0] >= segments_needed
+                else np.empty(segments_needed, dtype=np.float64)
+            ),
             dpc_dq_buffer=scratch.dpc_dq,
             dpc_dx_buffer=scratch.dpc_dx,
             dpc_dbhp=scratch.dpc_dbhp,

@@ -138,7 +138,9 @@ def walk_hydrostatic_pressures(
             total_static += static_sums[node]
             total_count += counts[node]
 
-    node_pressures = pressures if nodes == count else np.empty(nodes, dtype=pressures.dtype)
+    node_pressures = (
+        pressures if pressures.shape[0] == nodes else np.empty(nodes, dtype=pressures.dtype)
+    )
     for step in range(below):
         node = walk.end_nodes[step]
         parent = walk.previous_indices[step]
@@ -173,7 +175,7 @@ def walk_hydrostatic_pressures(
         running_static += static_sums[node]
         running_count += 1
 
-    if nodes != count:
+    if pressures.shape[0] != nodes:
         pressures[:] = node_pressures[:count]
 
 
