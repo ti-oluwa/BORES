@@ -1,0 +1,163 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+      - "mkdocs.yml"
+      - ".agents/**"
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+      - "mkdocs.yml"
+      - ".agents/**"
+  schedule:
+    # Weekly, so the slow tests and newly released dependencies are checked even when idle
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      run_slow:
+        description: "Include the slow tests"
+        type: boolean
+        default: false
+
+# A newer push to the same branch or PR makes the older run pointless
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  UV_VERSION: "0.11.24"
+  RUFF_VERSION: "0.15.10"
+  # Plain output and no progress bars keep the logs short
+  UV_NO_PROGRESS: "1"
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  lint:
+    name: Lint and format
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v5
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-suffix: lint
+
+      # Ruff alone is enough here; the project's dependencies are not installed for linting.
+      - name: Lint
+        run: uvx ruff@${{ env.RUFF_VERSION }} check src tests --output-format github
+
+      - name: Check formatting
+        run: uvx ruff@${{ env.RUFF_VERSION }} format --check src tests
+
+  test:
+    name: Tests (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    needs: lint
+    timeout-minutes: 60
+    # Every `run` step below is bash, so the same script works on all three systems
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        exclude:
+          # Windows and macOS (Apple silicon) check the oldest and newest Python only; the
+          # versions between are covered on Ubuntu, and these runners cost several times more.
+          - os: windows-2025
+            python-version: "3.11"
+          - os: windows-2025
+            python-version: "3.12"
+          - os: macos-15
+            python-version: "3.11"
+          - os: macos-15
+            python-version: "3.12"
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v5
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+          cache-suffix: test-${{ matrix.os }}-${{ matrix.python-version }}
+
+      # Locked versions, test tools only, and the optional backends the tests exercise
+      - name: Install dependencies
+        run: >
+          uv sync --locked --no-default-groups --group test
+          --extra hdf5 --extra zarr --extra yaml --extra dataframes --extra meshio
+
+      # The slow tests run on the weekly schedule, on request, and on pushes to main, and only
+      # on Ubuntu with the newest Python: the other jobs exist to catch platform and version
+      # differences, not to repeat the slow checks.
+      - name: Choose the tests to run
+        id: scope
+        run: |
+          if [[ "${{ runner.os }}" == "Linux" && "${{ matrix.python-version }}" == "3.13" ]] && [[ "${{ github.event_name }}" == "schedule" \
+                || "${{ inputs.run_slow }}" == "true" || "${{ github.event_name }}" == "push" ]]; then
+            echo "args=--run-slow" >> "$GITHUB_OUTPUT"
+          else
+            echo "args=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run the tests
+        run: uv run --no-sync pytest tests ${{ steps.scope.outputs.args }} -p no:cacheprovider --durations=15
+
+  build:
+    name: Build the package
+    runs-on: ubuntu-24.04
+    needs: lint
+    timeout-minutes: 15
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v5
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-suffix: build
+
+      - name: Build the wheel and the source distribution
+        run: uv build
+
+      - name: Check that the wheel installs and imports in a clean environment
+        run: |
+          uv venv --python 3.12 "$RUNNER_TEMP/smoke"
+          uv pip install --python "$RUNNER_TEMP/smoke/bin/python" dist/*.whl
+          "$RUNNER_TEMP/smoke/bin/python" -c "import bores; print('bores imports')"
+
+  # One check for branch protection to require, however the matrix above changes
+  ci-passed:
+    name: CI passed
+    runs-on: ubuntu-24.04
+    if: always()
+    needs: [lint, test, build]
+    timeout-minutes: 2
+    steps:
+      - name: Fail if any job failed or was cancelled
+        run: |
+          if [[ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" == "true" ]]; then
+            echo "A required job did not pass."
+            exit 1
+          fi

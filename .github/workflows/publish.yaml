@@ -13,6 +13,13 @@ on:
         type: boolean
         default: false
 
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   # Build and validate package
   build:
@@ -21,12 +28,12 @@ jobs:
     
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v4
+        uses: astral-sh/setup-uv@v6
         with:
-          version: "latest"
+          version: "0.11.24"
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -36,7 +43,7 @@ jobs:
       - name: Verify version consistency
         run: |
           # Extract version from pyproject.toml and git tag
-          PROJECT_VERSION=$(uv run python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          PROJECT_VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
           if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
             TAG_VERSION=${GITHUB_REF_NAME#v}
             if [[ "$PROJECT_VERSION" != "$TAG_VERSION" ]]; then
@@ -57,8 +64,8 @@ jobs:
           test -f dist/*.tar.gz || (echo "No source distribution found" && exit 1)
           
           # Check package contents
-          uv run python -m zipfile -l dist/*.whl
-          uv run python -m tarfile -l dist/*.tar.gz
+          python3 -m zipfile -l dist/*.whl
+          python3 -m tarfile -l dist/*.tar.gz
 
           echo "✅ Build artifacts created successfully"
 
@@ -66,8 +73,8 @@ jobs:
         run: |
           # Install the wheel in a clean environment
           uv venv test-env
-          uv pip install dist/*.whl
-          uv run python -c "
+          uv pip install --python test-env/bin/python dist/*.whl
+          test-env/bin/python -c "
           import bores
           
           bores.use_64bit_precision()
@@ -102,7 +109,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -110,9 +117,9 @@ jobs:
           python-version: "3.11"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v4
+        uses: astral-sh/setup-uv@v6
         with:
-          version: "latest"
+          version: "0.11.24"
 
       - name: Install jq for version parsing
         run: uv pip install jq --system
@@ -120,7 +127,7 @@ jobs:
       - name: Get project version
         id: get-version
         run: |
-          VERSION=$(uv run python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Check if version already exists on TestPyPI
@@ -185,7 +192,7 @@ jobs:
         run: |
           pip install --index-url https://test.pypi.org/simple/ \
                       --extra-index-url https://pypi.org/simple/ \
-                      bores --prefer-binary
+                      bores-framework --prefer-binary
 
       - name: Test installation and functionality
         run: |
@@ -217,7 +224,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -225,9 +232,9 @@ jobs:
           python-version: "3.11"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v4
+        uses: astral-sh/setup-uv@v6
         with:
-          version: "latest"
+          version: "0.11.24"
 
       - name: Install jq for version parsing
         run: uv pip install jq --system
@@ -235,7 +242,7 @@ jobs:
       - name: Get project version
         id: get-version
         run: |
-          VERSION=$(uv run python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Check if version already exists on PyPI

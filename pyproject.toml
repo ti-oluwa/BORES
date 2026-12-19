@@ -120,6 +120,8 @@ markers = [
 ]
 
 [tool.ruff]
+# Legacy packages kept for reference until the rewrite replaces them
+extend-exclude = ["src/bores/*.old"]
 target-version = "py310"
 line-length = 99
 preview = true
@@ -170,4 +172,5 @@ dev = [
     "ty>=0.0.1a26",
     "watchdog>=6.0.0",
 ]
+test = ["pytest>=8.0.0"]
 docs = ["zensical>=0.0.31"]

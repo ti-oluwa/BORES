@@ -412,6 +412,9 @@ dev = [
 docs = [
     { name = "zensical" },
 ]
+test = [
+    { name = "pytest" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -468,6 +471,7 @@ dev = [
     { name = "watchdog", specifier = ">=6.0.0" },
 ]
 docs = [{ name = "zensical", specifier = ">=0.0.31" }]
+test = [{ name = "pytest", specifier = ">=8.0.0" }]
 
 [[package]]
 name = "cachetools"
