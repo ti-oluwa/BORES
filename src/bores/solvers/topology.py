@@ -330,7 +330,7 @@ def build_row_connections(
     :param pattern: The pattern built from the same connections.
     :returns: The row-major lists. Within a row, entries keep the connection order.
     """
-    n_connections = connections.count
+    n_connections = connections.get_count()
     owner = connections.rows[:, 0]
     neighbour = connections.rows[:, 1]
 

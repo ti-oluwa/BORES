@@ -150,7 +150,49 @@ def _gas_density_at_saturation(
     )
 
 
-def build_gas_table(dtype: np.dtype | None = None, z_slope: float = 4e-5) -> PVTTable:
+SALINITIES = np.array([0.0, 35000.0, 70000.0])
+WATER_STOCK_TANK_DENSITY = 62.4
+
+
+def gas_solubility_in_water(pressure: Number) -> Number:
+    """`Rsw_sat(P)` of the synthetic gas table: smooth, positive and linear in pressure."""
+    return 5.0 + 4e-3 * pressure
+
+
+def build_water_table(dtype: np.dtype | None = None) -> PVTTable:
+    """
+    A water table whose water swells with dissolved gas: `Bw = Bw_gf + Rsw·DV/f` with
+    `DV = 0.02 + 1e-6·P`. The viscosity does not depend on the dissolved gas, as in the model.
+    """
+    pressure_grid, _ = np.meshgrid(PRESSURES, TEMPERATURES, indexing="ij")
+    gas_free = 1.02 * np.exp(-3e-6 * (pressure_grid - 14.7))
+    over_salinity = (len(PRESSURES), len(TEMPERATURES), len(SALINITIES))
+    data = PVTData(
+        phase=FluidPhase.WATER,
+        pressures=PRESSURES,
+        temperatures=TEMPERATURES,
+        salinities=SALINITIES,
+        viscosity_table=np.full(over_salinity, 0.5),
+        formation_volume_factor_table=np.repeat(gas_free[..., None], len(SALINITIES), axis=2),
+        density_table=np.repeat(
+            (WATER_STOCK_TANK_DENSITY / gas_free)[..., None], len(SALINITIES), axis=2
+        ),
+        compressibility_table=np.full(over_salinity, 3e-6),
+        gas_free_water_fvf_table=gas_free,
+        dissolved_gas_volume_table=0.02 + 1e-6 * pressure_grid,
+        dtype=dtype,
+    )
+    static = StaticPVT(
+        stock_tank_oil_density=53.0,
+        stock_tank_gas_density=0.0494,
+        stock_tank_water_density=WATER_STOCK_TANK_DENSITY,
+    )
+    return PVTTable(data=data, pvt=static, validate=False)
+
+
+def build_gas_table(
+    dtype: np.dtype | None = None, z_slope: float = 4e-5, with_solubility_in_water: bool = False
+) -> PVTTable:
     """A wet-gas table whose undersaturated `Bg` and `μg` come from 3-D `(P, T, Rv)` tables."""
     pressure_grid, temperature_grid = np.meshgrid(PRESSURES, TEMPERATURES, indexing="ij")
     fvf = np.zeros((len(PRESSURES), len(TEMPERATURES), len(RV_AXIS)))
@@ -180,14 +222,24 @@ def build_gas_table(dtype: np.dtype | None = None, z_slope: float = 4e-5) -> PVT
         "undersaturated_viscosity_table": viscosity,
         "dtype": dtype,
     }
+    if with_solubility_in_water:
+        data["salinities"] = SALINITIES
+        data["solubility_in_water_table"] = np.repeat(
+            gas_solubility_in_water(pressure_grid)[..., None], len(SALINITIES), axis=2
+        )
     return PVTTable(data=PVTData(**data), pvt=_static_pvt(), validate=False)
 
 
 class SingleRegionPVT:
     """Stands in for `PVT`: every region has the same tables (`compute_pvt_cache` only indexes it)."""
 
-    def __init__(self, oil: PVTTable | None = None, gas: PVTTable | None = None) -> None:
-        self._region = types.SimpleNamespace(tables=PVTTables(oil=oil, gas=gas))
+    def __init__(
+        self,
+        oil: PVTTable | None = None,
+        gas: PVTTable | None = None,
+        water: PVTTable | None = None,
+    ) -> None:
+        self._region = types.SimpleNamespace(tables=PVTTables(oil=oil, gas=gas, water=water))
 
     def region(self, pvtnum: int) -> SimpleNamespace:
         return self._region

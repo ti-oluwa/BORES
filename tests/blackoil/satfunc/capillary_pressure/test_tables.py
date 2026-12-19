@@ -1,9 +1,11 @@
 """Tests for `bores.blackoil.satfunc.capillary_pressure.tables`."""
 
 import numpy as np
+import pytest
 
 from bores.blackoil.satfunc.capillary_pressure.tables import TwoPhaseCapillaryPressureTable
-from bores.types import FluidPhase, UnitSystem
+from bores.types import FluidPhase, NumberArray, OneDimension, UnitSystem
+from tests.blackoil.satfunc.capillary_pressure.test_scaled import make_gas_water
 
 
 class TestTwoPhaseCapillaryPressureTable:
@@ -69,3 +71,24 @@ class TestTabularCurveBehaviour:
             atol=1e-4,
         )
         np.testing.assert_allclose(metric.reference_saturation, self.SATURATIONS)
+
+
+class TestGasWaterCapillaryDerivative:
+    """`dpcgw_dsg` is the total derivative of `Pcgw` along `Sw = 1 - Sg`, whichever axis the table has."""
+
+    @pytest.mark.parametrize("axis", ["gas", "water"])
+    def test_it_matches_a_finite_difference_over_gas_saturation(self, axis: str) -> None:
+        table = make_gas_water(axis)
+        sg = np.array([0.13, 0.27, 0.41, 0.55])
+        step = 1e-6
+
+        def pressure(gas: NumberArray[OneDimension]) -> NumberArray[OneDimension]:
+            return table.evaluate(
+                water_saturation=1.0 - gas, oil_saturation=0.0 * gas, gas_saturation=gas
+            )["gas_water"]
+
+        slope = table.derivatives(
+            water_saturation=1.0 - sg, oil_saturation=0.0 * sg, gas_saturation=sg
+        )["dpcgw_dsg"]
+        numerical = (pressure(sg + step) - pressure(sg - step)) / (2.0 * step)
+        np.testing.assert_allclose(slope, numerical, rtol=1e-6)

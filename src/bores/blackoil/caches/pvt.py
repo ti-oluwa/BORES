@@ -21,6 +21,7 @@ import numpy.typing as npt
 from bores.blackoil.pressure import compute_phase_pressures
 from bores.blackoil.pvt.regions import PVT
 from bores.precision import get_dtype
+from bores.reservoir.regions import RegionGroups
 from bores.types import (
     Boolean,
     BooleanCellArray,
@@ -294,6 +295,7 @@ def compute_pvt_cache(
     oil_is_saturated: BooleanCellArray | None = None,
     gas_is_saturated: BooleanCellArray | None = None,
     water_is_saturated: BooleanCellArray | None = None,
+    pvt_region_groups: RegionGroups | None = None,
 ) -> PVTCache:
     """
     Builds (or refresh, in place) a `PVTCache` from the current cell state.
@@ -387,6 +389,9 @@ def compute_pvt_cache(
     :param water_is_saturated: The same for the water and `gas_solubility_in_water`. A saturated
         water cell dissolves `Rsw_sat(P_w)` from the gas table, so a gas table is needed in its
         region, and `gas_solubility_in_water` only for the undersaturated ones.
+    :param pvt_region_groups: The cells grouped by `pvt_region` (as `group_cells_by_region` builds
+        it with `saturation_region=pvt_region`), built once per run. Without it the regions are
+        searched for on every call.
     :return: The populated `PVTCache` - `out` itself if given, otherwise a
         newly allocated one. Always returned, never `None`.
     :raises ValueError: If `out` is given but sized for a different cell
@@ -431,8 +436,17 @@ def compute_pvt_cache(
         reference_phase = FluidPhase.OIL if pvt.has_oil else FluidPhase.WATER
 
     cache.pvt_region[:] = pvt_region
-    for region in np.unique(pvt_region):
-        mask = pvt_region == region
+    if pvt_region_groups is None:
+        groups = [(region, pvt_region == region) for region in np.unique(pvt_region)]
+    else:
+        # A single group holds every cell, and `slice(None)` then reads and writes whole arrays
+        groups = [
+            (region, slice(None) if cells is None else cells)
+            for region, cells in zip(
+                pvt_region_groups.saturation_regions, pvt_region_groups.cell_indices, strict=True
+            )
+        ]
+    for region, mask in groups:
         tables = pvt[int(region)].tables
 
         p = pressure[mask]

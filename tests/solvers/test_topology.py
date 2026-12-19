@@ -128,7 +128,7 @@ class TestConnections:
         mask = np.array([True, False, True])
         active, connections, _, _ = build_everything(grid, mask)
         assert active.n_rows == 2
-        assert connections.count == 0
+        assert connections.get_count() == 0
 
     def test_a_connection_without_transmissibility_is_dropped(self) -> None:
         grid = make_cartesian_grid(nx=3, ny=1, nz=1, dx=10.0, dy=10.0, dz=5.0)
@@ -143,7 +143,7 @@ class TestConnections:
             darcy_constant=DARCY,
             gravity_constant=GAMMA,
         )
-        assert connections.count == 1
+        assert connections.get_count() == 1
 
     def test_source_indices_point_back_to_the_grid(self) -> None:
         grid = cartesian_with_nnc()
@@ -162,7 +162,7 @@ class TestBlockPattern:
         owner, neighbour = connections.rows[:, 0], connections.rows[:, 1]
         reference = sparse.coo_matrix(
             (
-                np.ones(2 * connections.count + n),
+                np.ones(2 * connections.get_count() + n),
                 (
                     np.concatenate([owner, neighbour, np.arange(n)]),
                     np.concatenate([neighbour, owner, np.arange(n)]),
@@ -200,7 +200,7 @@ class TestRowConnections:
 
     def test_every_connection_appears_twice_with_opposite_signs(self, grid: Grid) -> None:
         _, connections, _, rows = build_everything(grid)
-        for connection in range(connections.count):
+        for connection in range(connections.get_count()):
             entries = np.flatnonzero(rows.connection == connection)
             assert len(entries) == 2
             assert sorted(rows.sign[entries].tolist()) == [-1, 1]
@@ -256,7 +256,7 @@ class TestEmptyProblem:
             gravity_constant=GAMMA,
         )
         pattern = build_block_pattern(n_rows=2, connections=connections)
-        assert connections.count == 0
+        assert connections.get_count() == 0
         assert pattern.indices.tolist() == [0, 1]
 
 

@@ -1,14 +1,19 @@
 """Tests for imposing the oil, gas and water regimes on `compute_pvt_cache`."""
 
+import types
+
 import numpy as np
 import pytest
 
 from bores.blackoil.caches.pvt import PVTCache, compute_pvt_cache
-from bores.types import FloatArray, OneDimension
+from bores.reservoir.regions import group_cells_by_region
+from bores.types import FloatArray, IntCellArray, OneDimension
 from tests.blackoil.pvt.synthetic_tables import (
     SingleRegionPVT,
     build_gas_table,
     build_oil_table,
+    build_water_table,
+    gas_solubility_in_water,
     solution_gor_at_saturation,
 )
 
@@ -371,4 +376,151 @@ class TestImposedGasRegimeWithoutRv:
                 pvt,  # type: ignore[arg-type]
                 dtype=np.float64,
                 gas_is_saturated=np.array([False]),
+            )
+
+
+SALINITY = 35000.0
+
+
+def water_cache(
+    *,
+    pressure: float,
+    water_is_saturated: bool,
+    dissolved_gas: float | None = None,
+    with_gas_solubility: bool = True,
+) -> PVTCache:
+    pvt = SingleRegionPVT(
+        oil=build_oil_table(dtype=np.dtype(np.float64)),
+        gas=build_gas_table(
+            dtype=np.dtype(np.float64), with_solubility_in_water=with_gas_solubility
+        ),
+        water=build_water_table(dtype=np.dtype(np.float64)),
+    )
+    return compute_pvt_cache(
+        np.array([pressure]),
+        np.array([TEMPERATURE]),
+        np.array([0.5 * RS_SAT]),
+        np.ones(1, dtype=int),
+        pvt,  # type: ignore[arg-type]
+        salinity=np.array([SALINITY]),
+        gas_solubility_in_water=None if dissolved_gas is None else np.array([dissolved_gas]),
+        dtype=np.float64,
+        water_is_saturated=np.array([water_is_saturated]),
+    )
+
+
+class TestImposedWaterRegime:
+    """Saturated water holds `Rsw_sat(P)`; undersaturated water holds the `Rsw` it was given."""
+
+    def test_a_saturated_cell_reads_the_water_at_its_solubility_limit(self) -> None:
+        limit = gas_solubility_in_water(PRESSURE)
+        saturated = water_cache(pressure=PRESSURE, water_is_saturated=True, dissolved_gas=1.0)
+        at_the_limit = water_cache(
+            pressure=PRESSURE, water_is_saturated=False, dissolved_gas=limit
+        )
+        assert saturated.water_formation_volume_factor[0] == pytest.approx(
+            at_the_limit.water_formation_volume_factor[0], rel=1e-9
+        )
+        assert saturated.water_density[0] == pytest.approx(at_the_limit.water_density[0], rel=1e-9)
+
+    def test_a_saturated_cell_has_no_rsw_derivatives_and_an_undersaturated_one_has(self) -> None:
+        saturated = water_cache(pressure=PRESSURE, water_is_saturated=True)
+        undersaturated = water_cache(
+            pressure=PRESSURE, water_is_saturated=False, dissolved_gas=2.0
+        )
+        assert np.isnan(saturated.dbw_drsw[0]) and np.isnan(saturated.dρw_drsw[0])
+        assert np.isfinite(undersaturated.dbw_drsw[0])
+        assert np.isfinite(undersaturated.dρw_drsw[0])
+
+    @pytest.mark.parametrize(
+        ("value_field", "derivative_field", "state_field"),
+        [
+            ("water_formation_volume_factor", "dbw_dp", "dbw_drsw"),
+            ("water_density", "dρw_dp", "dρw_drsw"),
+        ],
+    )
+    def test_pressure_derivatives_are_total_when_saturated_and_partial_when_not(
+        self, value_field: str, derivative_field: str, state_field: str
+    ) -> None:
+        step = 1e-5 * PRESSURE
+        # Both cells hold the solubility limit at `PRESSURE`, so they differ only in how the
+        # gas they hold moves with pressure: with the limit, or not at all
+        limit = gas_solubility_in_water(PRESSURE)
+
+        def value(shift: float, *, saturated: bool) -> float:
+            cache = water_cache(
+                pressure=PRESSURE + shift,
+                water_is_saturated=saturated,
+                dissolved_gas=limit,
+            )
+            return float(getattr(cache, value_field)[0])
+
+        total = (value(step, saturated=True) - value(-step, saturated=True)) / (2.0 * step)
+        partial = (value(step, saturated=False) - value(-step, saturated=False)) / (2.0 * step)
+        saturated = water_cache(pressure=PRESSURE, water_is_saturated=True, dissolved_gas=limit)
+        undersaturated = water_cache(
+            pressure=PRESSURE, water_is_saturated=False, dissolved_gas=limit
+        )
+        assert getattr(saturated, derivative_field)[0] == pytest.approx(total, rel=1e-5)
+        assert getattr(undersaturated, derivative_field)[0] == pytest.approx(partial, rel=1e-5)
+        # They differ by the swelling of the extra dissolved gas, `∂/∂Rsw · dRsw_sat/dP`
+        assert total - partial == pytest.approx(
+            getattr(undersaturated, state_field)[0] * 4e-3, rel=1e-4
+        )
+
+    def test_undersaturated_water_without_dissolved_gas_given_is_an_error(self) -> None:
+        with pytest.raises(ValueError, match="gas_solubility_in_water"):
+            water_cache(pressure=PRESSURE, water_is_saturated=False)
+
+    @pytest.mark.parametrize("saturated", [True, False])
+    def test_viscosity_ignores_the_dissolved_gas(self, saturated: bool) -> None:
+        dry = water_cache(pressure=PRESSURE, water_is_saturated=saturated, dissolved_gas=0.5)
+        wet = water_cache(pressure=PRESSURE, water_is_saturated=saturated, dissolved_gas=9.0)
+        assert wet.water_viscosity[0] == dry.water_viscosity[0]
+        assert wet.dμw_dp[0] == dry.dμw_dp[0]
+
+
+class TwoRegionPVT:
+    """Region 1 reads compressibility branches, region 2 reads branch tables."""
+
+    def __init__(self) -> None:
+        self.regions = {
+            1: SingleRegionPVT(oil=build_oil_table(dtype=np.dtype(np.float64))).region(1),
+            2: SingleRegionPVT(
+                oil=build_oil_table(with_undersaturated_tables=True, dtype=np.dtype(np.float64))
+            ).region(2),
+        }
+
+    def region(self, pvtnum: int) -> types.SimpleNamespace:
+        return self.regions[pvtnum]
+
+    def __getitem__(self, key: int) -> types.SimpleNamespace:
+        return self.region(key)
+
+
+class TestPVTRegionGroups:
+    """Grouping the cells once gives the caches the unfiltered search gives, bitwise."""
+
+    PRESSURES = np.array([2500.0, 3125.0, 3700.0, 2900.0, 4100.0, 3300.0])
+    REGIONS = np.array([2, 1, 1, 2, 1, 2])
+
+    @pytest.mark.parametrize("regions", [REGIONS, np.ones(6, dtype=int)], ids=["two", "one"])
+    def test_every_field_equals_the_search_by_region(self, regions: IntCellArray) -> None:
+        pvt = TwoRegionPVT()
+        arguments = {
+            "pressure": self.PRESSURES,
+            "temperature": np.full(6, TEMPERATURE),
+            "solution_gas_oil_ratio": np.full(6, 0.6 * RS_SAT),
+            "pvt_region": regions,
+            "pvt": pvt,
+            "dtype": np.float64,
+        }
+        searched = compute_pvt_cache(**arguments)  # type: ignore[arg-type]
+        grouped = compute_pvt_cache(
+            **arguments,  # type: ignore[arg-type]
+            pvt_region_groups=group_cells_by_region(saturation_region=regions),
+        )
+        for field in PVTCache._fields:
+            np.testing.assert_array_equal(
+                getattr(grouped, field), getattr(searched, field), err_msg=field
             )

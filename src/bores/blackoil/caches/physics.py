@@ -72,6 +72,7 @@ def compute_physics_cache(
     oil_is_saturated: BooleanCellArray | None = None,
     gas_is_saturated: BooleanCellArray | None = None,
     water_is_saturated: BooleanCellArray | None = None,
+    pvt_region_groups: RegionGroups | None = None,
     out: PhysicsCache | None = None,
     dtype: npt.DTypeLike = None,
 ) -> PhysicsCache:
@@ -141,6 +142,7 @@ def compute_physics_cache(
     :param oil_is_saturated: Imposed oil regime, `True` for saturated. See `compute_pvt_cache`.
     :param gas_is_saturated: Imposed gas regime. See `compute_pvt_cache`.
     :param water_is_saturated: Imposed water regime. See `compute_pvt_cache`.
+    :param pvt_region_groups: Cells grouped by PVT region, built once. See `compute_pvt_cache`.
     :return: The populated `PhysicsCache`. `out` itself if given, otherwise
         a newly allocated one. Always returned, never `None`.
     :raises ValueError: If `pressure`/`water_saturation` disagree on cell
@@ -204,6 +206,7 @@ def compute_physics_cache(
         oil_is_saturated=oil_is_saturated,
         gas_is_saturated=gas_is_saturated,
         water_is_saturated=water_is_saturated,
+        pvt_region_groups=pvt_region_groups,
     )
     mobility_cache = compute_mobility_cache(
         pvt_cache=pvt_cache,

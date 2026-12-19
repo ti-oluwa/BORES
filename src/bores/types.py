@@ -686,8 +686,8 @@ class CapillaryPressureDerivatives(TypedDict):
 
     dpcgw_dsg: NumberOrArray[AnyDimension]
     """
-    Derivative of the gas-water capillary pressure with respect to gas saturation, for a model with
-    no oil. Zero otherwise.
+    Total derivative of the gas-water capillary pressure with respect to gas saturation along
+    `Sw = 1 - Sg`, for a model with no oil, so `dPcgw/dSw = -dpcgw_dsg`. Zero otherwise.
     """
 
 
