@@ -168,8 +168,8 @@ class DataStream(typing.Generic[SerializableT]):
             items, i.e. `store.can_append` must be True.
         :param batch_size: Number of items to accumulate before flushing to disk (default: 50)
         :param validator: Optional callable applied to each item before it is
-            persisted (to `store`, `checkpoint_store`, and on `replay(...)`
-            unless overridden there). Receives the item and must return a
+            persisted (to `store` and `checkpoint_store`). It is not applied when
+            items are loaded again; pass `validator=` to `replay(...)` for that. Receives the item and must return a
             (possibly transformed) item of the same type; raise to abort the
             write. `None` (default) skips validation entirely.
         :param meta: Optional callable that receives an item and returns a plain
@@ -804,7 +804,9 @@ class DataStream(typing.Generic[SerializableT]):
             anything (e.g. `predicate=lambda e: e.meta.get("step") == 500` for
             an item type that records a `"step"` key).
         :param validator: Optional post-load callable applied to each deserialised
-            item before it is yielded. Defaults to `self.validator` when not given.
+            item before it is yielded. Not applied by default: the stream's own `validator`
+            guards what is written, and running it on data already written would transform
+            it twice.
         :return: Iterator over `item_type` instances matching the filter criteria,
             in insertion order.
         :raises StreamError: If no store was provided at construction time.
@@ -821,7 +823,7 @@ class DataStream(typing.Generic[SerializableT]):
                 self.item_type,
                 indices=indices,
                 predicate=predicate,
-                validator=validator or self.validator,
+                validator=validator,
             )
             for item in items:
                 self._yield_count += 1

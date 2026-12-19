@@ -14,3 +14,5 @@ Value fidelity: `stores/utils.py` `to_storable`/`from_storable` tag what JSON ca
 Files: `stores/factory.py` `open_store(path, **options)` picks the backend from `.zarr`/`.h5`/`.json`/`.yaml` (exported as `bores.serde.open_store`); `StoreSerializable` has `read(store)`/`save(store)` and `from_file(path)`/`to_file(path, store_options=...)`.
 
 Core fixes found by the domain round trips (`tests/serde/test_domain_round_trips.py`): the fallback unstructure hook turns enums into their values and dtypes into names; fields with `init=False` are dumped but skipped on load; `X | None` (PEP 604) counts as optional, and a union of array types (`Array[1D] | Array[2D] | None`) uses the array handler.
+
+`DataStream` applies `validator` only when writing (`store`, `checkpoint_store`); `replay(validator=...)` is the separate load-time hook.

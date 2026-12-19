@@ -111,6 +111,16 @@ class TestSaving:
         assert [item.step for item in stream] == [0, 1, 2, 3]
         assert stream.last().step == 3  # type: ignore[union-attr]
 
+    def test_replaying_does_not_run_the_save_validator_again(self, store: HDF5Store) -> None:
+        def stamp(item: Sample) -> Sample:
+            item.label += "!"
+            return item
+
+        stream = DataStream(Sample, source=produce(2), store=store, validator=stamp)
+        stream.drain()
+        stream.close()
+        assert [item.label for item in stream] == [f"state-{n}!" for n in range(2)]
+
 
 class TestLeavingTheLoopEarly:
     """The item the consumer stopped on is saved too."""
