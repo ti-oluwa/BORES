@@ -27,12 +27,14 @@ import typing
 import attrs
 import numpy as np
 
+from bores.simulation.metrics import render_metrics
 from bores.types import Integer, Number
 
 if typing.TYPE_CHECKING:
     import pandas as pd
 
     from bores.simulation.case import SimulationCase
+    from bores.simulation.metrics import Metric
     from bores.simulation.options import NewtonOptions
     from bores.simulation.run import RunSummary, RunUpdate
 
@@ -77,6 +79,12 @@ class RunInfo:
 
     newton_tolerance: Number = 0.0
     """The tolerance the convergence measures are held to, `0` if not given."""
+
+    workspace_bytes: Integer = 0
+    """Bytes of the arrays the solver holds for the run."""
+
+    metrics: tuple[Metric, ...] = ()
+    """The metrics recorded at every accepted step, for their units and formats."""
 
 
 @attrs.frozen
@@ -160,6 +168,9 @@ class StepReport:
     wells: tuple[WellReport, ...] = ()
     """The wells' bottom-hole pressures, empty without wells."""
 
+    metrics: typing.Mapping[str, Number] = attrs.field(factory=dict)
+    """The value of each metric due at this step (see `bores.simulation.metrics`)."""
+
 
 @attrs.frozen
 class RejectionReport:
@@ -225,6 +236,7 @@ def observe(
     observers: typing.Sequence[RunObserver] = (),
     newton_options: NewtonOptions | None = None,
     every: Integer = 1,
+    metrics: typing.Sequence[Metric] = (),
 ) -> typing.Generator[RunSummary, None, None]: ...
 @typing.overload
 def observe(
@@ -236,6 +248,7 @@ def observe(
     observers: typing.Sequence[RunObserver] = (),
     newton_options: NewtonOptions | None = None,
     every: Integer = 1,
+    metrics: typing.Sequence[Metric] = (),
 ) -> typing.Generator[RunUpdate, None, None]: ...
 @typing.overload
 def observe(
@@ -247,6 +260,7 @@ def observe(
     observers: typing.Sequence[RunObserver] = (),
     newton_options: NewtonOptions | None = None,
     every: Integer = 1,
+    metrics: typing.Sequence[Metric] = (),
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
 
 
@@ -259,6 +273,7 @@ def observe(
     observers: typing.Sequence[RunObserver] = (),
     newton_options: NewtonOptions | None = None,
     every: Integer = 1,
+    metrics: typing.Sequence[Metric] = (),
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]:
     """
     Runs `case` with a display, the replacement of the old `bores.monitor`.
@@ -274,6 +289,7 @@ def observe(
     :param observers: Further observers.
     :param newton_options: Overrides `case.runspec.newton_options`.
     :param every: Refresh the panel or write a log line every this many accepted steps.
+    :param metrics: Metrics recorded at every accepted step and shown by the display.
     :returns: A generator of `RunUpdate` or `RunSummary`, by `yield_states`.
     """
     shown: list[RunObserver] = []
@@ -292,6 +308,7 @@ def observe(
         yield_states=yield_states,
         newton_options=newton_options,
         observers=shown,
+        metrics=metrics,
     )
 
 
@@ -383,6 +400,8 @@ class HistoryObserver(RunObserver):
             ):
                 row[f"cnv_{name}"] = cnv
                 row[f"mass_balance_{name}"] = balance
+            for name, value in report.metrics.items():
+                row[name] = value
             rows.append(row)
         return pd.DataFrame(rows)
 
@@ -447,8 +466,10 @@ class LogObserver(RunObserver):
         self.every = max(1, int(every))
         self.logger = logger_ or logger
         self.level = level
+        self.metrics: tuple[Metric, ...] = ()
 
     def on_run_start(self, info: RunInfo) -> None:
+        self.metrics = info.metrics
         self.logger.log(
             self.level,
             f"Run starts: {info.n_active_cells} cells, components {', '.join(info.components)}, "
@@ -463,7 +484,8 @@ class LogObserver(RunObserver):
             f"step {report.step} day {report.time:g} dt {report.step_size:g} "
             f"newton {report.newton_iterations} cuts {report.cuts} "
             f"p {report.average_pressure:.1f} ({report.minimum_pressure:.1f}"
-            f"-{report.maximum_pressure:.1f}) {report.wall_time * 1e3:.0f} ms",
+            f"-{report.maximum_pressure:.1f}) {report.wall_time * 1e3:.0f} ms"
+            + (f" {render_metrics(self.metrics, report.metrics)}" if report.metrics else ""),
         )
 
     def on_step_rejected(self, report: RejectionReport) -> None:
@@ -533,6 +555,7 @@ class ProgressObserver(RunObserver):
             newton=report.newton_iterations,
             cuts=self.cuts,
             p=f"{report.average_pressure:.0f}",
+            **{name: f"{value:.4g}" for name, value in report.metrics.items()},
             refresh=False,
         )
 
@@ -693,6 +716,14 @@ class LivePanelObserver(RunObserver):
         )
 
         parts: list[typing.Any] = [progress, "", solver, "", convergence, "", reservoir]
+        if report.metrics:
+            custom = Table.grid(padding=(0, 2))
+            custom.add_column(style="cyan")
+            custom.add_column()
+            for one in info.metrics:
+                if one.name in report.metrics:
+                    custom.add_row(one.name, one.render(report.metrics[one.name]))
+            parts += ["", custom]
         if self.show_wells and report.wells:
             wells = Table(title="Wells", title_justify="left", box=None, pad_edge=False)
             wells.add_column("well", style="bold")

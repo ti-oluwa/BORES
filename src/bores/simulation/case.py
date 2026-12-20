@@ -72,6 +72,7 @@ from bores.wells.model import TubingPerformance, WellSystem
 from bores.wells.schedule import check_vfp_references
 
 if typing.TYPE_CHECKING:
+    from bores.simulation.metrics import Metric
     from bores.simulation.observers import RunObserver
     from bores.simulation.options import NewtonOptions
     from bores.simulation.run import RunSummary, RunUpdate
@@ -224,6 +225,7 @@ class SimulationCase:
         yield_states: "typing.Literal[False]" = False,
         newton_options: "NewtonOptions | None" = None,
         observers: "typing.Sequence[RunObserver]" = (),
+        metrics: "typing.Sequence[Metric]" = (),
     ) -> "typing.Generator[RunSummary, None, None]": ...
     @typing.overload
     def run(
@@ -232,6 +234,7 @@ class SimulationCase:
         yield_states: "typing.Literal[True]",
         newton_options: "NewtonOptions | None" = None,
         observers: "typing.Sequence[RunObserver]" = (),
+        metrics: "typing.Sequence[Metric]" = (),
     ) -> "typing.Generator[RunUpdate, None, None]": ...
     @typing.overload
     def run(
@@ -240,6 +243,7 @@ class SimulationCase:
         yield_states: bool,
         newton_options: "NewtonOptions | None" = None,
         observers: "typing.Sequence[RunObserver]" = (),
+        metrics: "typing.Sequence[Metric]" = (),
     ) -> "typing.Generator[RunUpdate | RunSummary, None, None]": ...
 
     def run(
@@ -248,6 +252,7 @@ class SimulationCase:
         yield_states: bool = False,
         newton_options: "NewtonOptions | None" = None,
         observers: "typing.Sequence[RunObserver]" = (),
+        metrics: "typing.Sequence[Metric]" = (),
     ) -> "typing.Generator[RunUpdate | RunSummary, None, None]":
         """
         Runs the case to the end of its timer with the fully implicit solver, yielding progress.
@@ -260,6 +265,7 @@ class SimulationCase:
             every `output_frequency` accepted steps and at report times.
         :param newton_options: Overrides `runspec.newton_options`.
         :param observers: Observers of the run, see `bores.simulation.observers`.
+        :param metrics: Metrics recorded at every accepted step, see `bores.simulation.metrics`.
         :returns: A generator of `RunUpdate` or `RunSummary`, by `yield_states`. The summary is one
             live object, final after the last item.
         :raises SimulationError: If a step cannot be solved at the smallest step the timer allows.
@@ -272,6 +278,7 @@ class SimulationCase:
             yield_states=yield_states,
             newton_options=newton_options,
             observers=observers,
+            metrics=metrics,
         )
 
     def build_workspace(self, *, dtype: npt.DTypeLike = None) -> SimulationWorkspace:

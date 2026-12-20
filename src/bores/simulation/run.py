@@ -25,6 +25,7 @@ from bores.reservoir.workspace import load_reservoir_state
 from bores.schedule.base import Firings
 from bores.schedule.summary import SummaryReport
 from bores.simulation.case import SimulationCase
+from bores.simulation.metrics import Metric, MetricContext, MetricRecorder, count_bytes
 from bores.simulation.observers import (
     RejectionReport,
     RunInfo,
@@ -155,6 +156,7 @@ def run(
     yield_states: typing.Literal[False] = False,
     newton_options: NewtonOptions | None = None,
     observers: typing.Sequence[RunObserver] = (),
+    metrics: typing.Sequence[Metric] = (),
 ) -> typing.Generator[RunSummary, None, None]: ...
 @typing.overload
 def run(
@@ -163,6 +165,7 @@ def run(
     yield_states: typing.Literal[True],
     newton_options: NewtonOptions | None = None,
     observers: typing.Sequence[RunObserver] = (),
+    metrics: typing.Sequence[Metric] = (),
 ) -> typing.Generator[RunUpdate, None, None]: ...
 @typing.overload
 def run(
@@ -171,6 +174,7 @@ def run(
     yield_states: bool,
     newton_options: NewtonOptions | None = None,
     observers: typing.Sequence[RunObserver] = (),
+    metrics: typing.Sequence[Metric] = (),
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
 
 
@@ -180,6 +184,7 @@ def run(
     yield_states: bool = False,
     newton_options: NewtonOptions | None = None,
     observers: typing.Sequence[RunObserver] = (),
+    metrics: typing.Sequence[Metric] = (),
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]:
     """
     Runs `case` to the end of its timer, yielding its progress.
@@ -196,6 +201,8 @@ def run(
     :param newton_options: Overrides `case.runspec.newton_options`.
     :param observers: Observers of the run (`bores.simulation.observers`), told of the start, of
         every accepted and cut step and of the end. One that raises is dropped from the run.
+    :param metrics: Metrics (`bores.simulation.metrics`) evaluated at every accepted step and
+        handed to the observers in `StepReport.metrics`. One that raises is recorded as `NaN`.
     :returns: A generator of `RunUpdate` or of `RunSummary`, by `yield_states`.
     :raises SimulationError: If a step cannot be solved at the smallest step the timer allows.
     """
@@ -213,6 +220,7 @@ def run(
                 yield_states=yield_states,
                 newton_options=newton_options,
                 observers=live,
+                metrics=tuple(metrics),
             )
     except BaseException as error:
         failure = error
@@ -234,6 +242,7 @@ def _run(
     yield_states: bool,
     newton_options: NewtonOptions | None,
     observers: list[RunObserver],
+    metrics: tuple[Metric, ...] = (),
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]:
     """The run loop of `run`, inside the run's constants. It fills `summary`."""
     runspec = case.runspec
@@ -318,18 +327,18 @@ def _run(
         )
         return False
 
-    notify(
-        observers,
-        "on_run_start",
-        RunInfo(
-            simulation_time=timer.simulation_time * days_per_unit,
-            n_cells=case.model.reservoir.n_cells,
-            n_active_cells=workspace.topology.active.row_to_cell.shape[0],
-            components=tuple(phase.name.lower() for phase in workspace.phase_system.components),
-            precision=np.dtype(case.dtype).name,
-            newton_tolerance=options.newton_tolerance,
-        ),
+    recorder = MetricRecorder(metrics)
+    run_info = RunInfo(
+        simulation_time=timer.simulation_time * days_per_unit,
+        n_cells=case.model.reservoir.n_cells,
+        n_active_cells=workspace.topology.active.row_to_cell.shape[0],
+        components=tuple(phase.name.lower() for phase in workspace.phase_system.components),
+        precision=np.dtype(case.dtype).name,
+        newton_tolerance=options.newton_tolerance,
+        workspace_bytes=count_bytes(workspace),
+        metrics=metrics,
     )
+    notify(observers, "on_run_start", run_info)
     if yield_states:
         yield RunUpdate(state=build_state(0.0), summary=summary)
     else:
@@ -416,15 +425,20 @@ def _run(
             notify(
                 observers,
                 "on_step_accepted",
-                build_step_report(
-                    workspace=workspace,
-                    result=result,
-                    step=summary.steps,
-                    time=timer.elapsed_time,
-                    step_size=step_size,
-                    cuts=cuts,
-                    wall_time=clock.perf_counter() - step_started,
-                    days_per_unit=days_per_unit,
+                attach_metrics(
+                    build_step_report(
+                        workspace=workspace,
+                        result=result,
+                        step=summary.steps,
+                        time=timer.elapsed_time,
+                        step_size=step_size,
+                        cuts=cuts,
+                        wall_time=clock.perf_counter() - step_started,
+                        days_per_unit=days_per_unit,
+                    ),
+                    recorder=recorder,
+                    info=run_info,
+                    build_state=lambda: build_state(timer.elapsed_time),
                 ),
             )
 
@@ -463,6 +477,26 @@ def get_worst_cell_of(*, workspace: SolverWorkspace, report: ConvergenceReport) 
     if row < 0:
         return None
     return int(workspace.topology.active.row_to_cell[row])
+
+
+def attach_metrics(
+    report: StepReport,
+    *,
+    recorder: MetricRecorder,
+    info: RunInfo,
+    build_state: typing.Callable[[], typing.Any],
+) -> StepReport:
+    """
+    The report with the metrics due at its step.
+
+    :param report: The accepted step.
+    :param recorder: Evaluates the run's metrics.
+    :param info: What the run is about.
+    :param build_state: Builds the state at the end of the step, for a metric that needs it.
+    :returns: `report` itself if no metric is due.
+    """
+    values = recorder.evaluate(MetricContext(report=report, info=info, state=build_state))
+    return attrs.evolve(report, metrics=values) if values else report
 
 
 def build_step_report(

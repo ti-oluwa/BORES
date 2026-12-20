@@ -1,0 +1,114 @@
+"""Tests for `bores.simulation.metrics`: user metrics recorded at every accepted step."""
+
+import logging
+
+import numpy as np
+import pytest
+
+from bores.errors import ValidationError
+from bores.simulation.metrics import (
+    Metric,
+    MetricRecorder,
+    count_bytes,
+    metric,
+    peak_rss,
+    process_rss,
+    render_metrics,
+)
+from bores.simulation.observers import HistoryObserver, LogObserver
+from tests.simulation.test_run import make_fresh_case
+
+
+@metric(name="double_pressure", unit="psi")
+def double_pressure(context) -> float:
+    return 2.0 * context.report.average_pressure
+
+
+def run_with_metrics(metrics: list[Metric], *observers) -> HistoryObserver:
+    history = HistoryObserver()
+    case, _, _ = make_fresh_case(name="three_phase")
+    list(case.run(observers=[history, *observers], metrics=metrics))
+    return history
+
+
+@pytest.mark.integration
+class TestMetricsOfARun:
+    def test_a_user_metric_is_a_column_of_the_steps_table(self) -> None:
+        history = run_with_metrics([double_pressure])
+        table = history.steps_table()
+        np.testing.assert_allclose(
+            table["double_pressure"], 2.0 * table["average_pressure"], rtol=1e-12
+        )
+
+    def test_a_metric_with_every_is_recorded_on_those_steps_only(self) -> None:
+        third = Metric(name="third", compute=lambda context: 1.0, every=3)
+        table = run_with_metrics([third]).steps_table()
+        recorded = table["third"].notna()
+        assert recorded.sum() >= 1
+        assert list(table.loc[recorded, "step"] % 3) == [0] * int(recorded.sum())
+
+    def test_a_metric_that_raises_does_not_stop_the_run(self) -> None:
+        def broken(context) -> float:
+            raise RuntimeError("no value")
+
+        with pytest.warns(UserWarning, match="broken"):
+            history = run_with_metrics([Metric(name="broken", compute=broken), double_pressure])
+        table = history.steps_table()
+        assert len(table) == history.summary.steps
+        assert table["broken"].isna().all() or table["broken"].count() <= 3
+        assert table["double_pressure"].notna().all()
+
+    def test_the_log_line_carries_name_value_and_unit(self, caplog) -> None:
+        with caplog.at_level(logging.INFO):
+            run_with_metrics([double_pressure], LogObserver())
+        assert any("double_pressure=" in line and " psi" in line for line in caplog.messages)
+
+    def test_the_memory_metrics_are_positive_and_the_peak_is_not_below_the_current(self) -> None:
+        table = run_with_metrics([process_rss, peak_rss]).steps_table()
+        if "process_rss" not in table:
+            pytest.skip("memory cannot be read here")
+        assert (table["process_rss"] > 0).all()
+        assert (table["peak_rss"] >= table["process_rss"] * 0.99).all()
+
+    def test_the_run_info_has_the_bytes_of_the_solver_workspace(self) -> None:
+        history = run_with_metrics([])
+        assert history.info is not None and history.info.workspace_bytes > 0
+
+
+class TestMetricRecorder:
+    def test_a_metric_that_fails_three_times_in_a_row_is_dropped(self) -> None:
+        calls = []
+
+        def broken(context) -> float:
+            calls.append(1)
+            raise RuntimeError("no")
+
+        recorder = MetricRecorder([Metric(name="broken", compute=broken)])
+        context = type("C", (), {"report": type("R", (), {"step": 1})()})()
+        with pytest.warns(UserWarning):
+            results = [recorder.evaluate(context) for _ in range(5)]  # type: ignore[arg-type]
+        assert len(calls) == 3
+        assert np.isnan(results[0]["broken"]) and results[4] == {}
+
+    def test_repeated_names_are_refused(self) -> None:
+        one = Metric(name="same", compute=lambda context: 1.0)
+        with pytest.raises(ValidationError, match="same"):
+            MetricRecorder([one, one])
+
+    def test_a_value_is_rendered_with_its_format_and_unit(self) -> None:
+        one = Metric(name="mem", compute=lambda context: 1.0, unit="MiB", format="{:,.0f}")
+        assert render_metrics([one], {"mem": 12345.6}) == "mem=12,346 MiB"
+
+
+class TestCountBytes:
+    def test_it_sums_arrays_once_through_containers_and_views(self) -> None:
+        import attrs
+
+        @attrs.define
+        class Holder:
+            first: np.ndarray
+            others: tuple
+
+        base = np.zeros(10)
+        holder = Holder(first=base, others=(np.zeros(5, dtype=np.float32), base[:4], {"k": base}))
+        assert count_bytes(holder) == 80 + 20
