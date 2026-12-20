@@ -830,7 +830,7 @@ def get_critical_saturation(
     """
     critical = np.asarray(end_points, dtype=FLOAT)[row_to_cell].copy()
     critical[critical <= 0.0] = np.nan
-    return critical
+    return typing.cast("FloatArray[OneDimension]", critical)
 
 
 def get_surface_densities(
