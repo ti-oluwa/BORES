@@ -108,6 +108,18 @@ def with_group_oil_target(text: str, *, group: str, oil_rate: float) -> str:
     )
 
 
+def as_depletion(text: str) -> str:
+    """
+    A deck whose injector is shut and whose timer runs sixty ten-day steps, so that the producer
+    depletes the reservoir by solution gas drive.
+
+    :param text: A deck with a gas injector `INJ` and a `TSTEP` record, such as SPE1.
+    :returns: The deck text.
+    """
+    text = re.sub(r"('INJ'\s+'GAS'\s+)'OPEN'", r"\1'SHUT'", text, count=1)
+    return re.sub(r"TSTEP\n(--.*\n)*\s*[^\n]*/", "TSTEP\n 60*10 /", text, count=1)
+
+
 def with_economic_limit(text: str, *, minimum_oil_rate: float) -> str:
     """
     A deck whose producer `PROD` is shut by a `WECON` oil rate floor.
@@ -130,6 +142,7 @@ DECKS = {
     "three_phase_group_target": lambda: with_group_oil_target(
         without_drsdt(SPE1_DECK.read_text(encoding="utf-8")), group="G1", oil_rate=5000.0
     ),
+    "three_phase_depletion": lambda: as_depletion(without_drsdt(SPE1_DECK.read_text())),
     "three_phase_economic_limit": lambda: with_economic_limit(
         without_drsdt(SPE1_DECK.read_text()), minimum_oil_rate=1e9
     ),
