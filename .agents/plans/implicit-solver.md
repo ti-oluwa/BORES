@@ -981,18 +981,21 @@ component masses against `reservoir.mass`, the linear solver chosen by system si
 Jacobian tests, and the validations Buckley-Leverett, solution gas drive, five-spot symmetry,
 thread determinism and a non-neighbour connection.
 
+Also done since: SPE1 against OPM Flow (`data/reference/spe1_opm_flow.csv`, `tests/validation/test_spe1_reference.py`),
+a faulted corner-point grid end to end (cells across a fault are joined by the face area they
+share, so no NNCs are generated from geometry and none are needed), the material balance ledger
+(`RunSummary.ledger`: in place, injected, produced, boundary inflow, error), a computed gas-liquid
+surface tension (Baker and Swerdloff, a numba kernel), and Eisenstat-Walker forcing for iterative
+linear solves (`NewtonOptions.eisenstat_walker`).
+
 Not done, and why:
 - CO2 into brine (the one xfail): the injector cell flips between dissolving and free gas and
   Newton stalls above a step of about 1e-3 day. A backtracking line search and a lagged injector
   mobility derivative did not help. See `.agents/codemap/solvers.md`.
-- SPE1 against OPM Flow: there is no reference summary in the repository to compare with.
-- Corner-point faults do not produce non-neighbour connections from the geometry (only from an
-  explicit NNC list), so a faulted grid is not covered end to end.
 - GMRES with CPR stalls below a relative tolerance of 1e-5 on large systems; BiCGSTAB with CPR
   does not. The block ILU(0) kernel, the BSR matvec and float32 preconditioner factors are not
   built, as the benchmark shows the solve is fast enough with BiCGSTAB.
-- Rsw in the wells' reported surface gas, and a computed gas-liquid surface tension (25 dyn/cm is
-  fixed): both belong with the deferred DISGASW work.
-- A fuller material-balance ledger (well and boundary in and out): the per-step closure error is
-  reported, the split is not.
-- Eisenstat-Walker forcing, upwind freezing, CPR for wells and QUIESC.
+- Rsw in the wells' reported surface gas: it touches `ConnectionFluids`, the perforation
+  workspace and the well derivatives, and belongs with the deferred DISGASW work. The solver's
+  own component balance already counts gas dissolved in water.
+- Upwind freezing, CPR for wells and QUIESC.
