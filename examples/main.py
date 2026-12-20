@@ -1,8 +1,10 @@
 import pyvista as pv
 
+import bores
 from bores.deck import DeckFile
 from bores.grids.utils import make_pyvista_grid
 from bores.simulation.case import SimulationCase
+from bores.simulation.observers import HistoryObserver
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 
 df = DeckFile("/home/tioluwa/Projects/opm-data/norne/NORNE_ATW2013.DATA", encoding="latin-1")
@@ -34,6 +36,13 @@ print(f"Wells: {wells.names if wells else []}")
 
 print(f"{len(case.schedule)} scheduled item(s)")
 
+# Run the case with a progress bar, keeping the history of the run and the last state
+history = HistoryObserver()
+updates = bores.observe(case, display="bar", history=history)
+*_, last = updates
+print(history.describe())
+print(history.summary_table())
+
 # Plot the grid
 grid = case.model.reservoir.grid
 print(f"cells: {grid.n_cells}")
@@ -42,7 +51,7 @@ print(f"bbox: {grid.bounding_box}")
 
 pv_grid = make_pyvista_grid(
     grid,
-    cell_data={"oil saturation": case.initial_state.oil_saturation},
+    cell_data={"oil saturation": last.state.reservoir.oil_saturation},
     use_hexahedra=True,
     hollow=True,
 )

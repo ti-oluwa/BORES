@@ -86,6 +86,23 @@ def with_hysteresis(text: str) -> str:
     return out.replace("\nPVTW", "\nEHYSTR\n 0.1 0 1.0 0.1 BOTH RETR DRAIN WATER /\n\nPVTW", 1)
 
 
+def with_group_oil_target(text: str, *, group: str, oil_rate: float) -> str:
+    """
+    A deck whose group `group` is held to an oil rate by a `GCONPROD` record, under the wells'
+    own targets.
+
+    :param text: A deck with a `WCONINJE` record, such as SPE1.
+    :param group: The group the producers belong to.
+    :param oil_rate: The group's oil rate target.
+    :returns: The deck text.
+    """
+    return text.replace(
+        "\nWCONINJE",
+        f"\nGCONPROD\n '{group}' 'ORAT' {oil_rate} 3* 'NONE' 'YES' /\n/\n\nWCONINJE",
+        1,
+    )
+
+
 def with_economic_limit(text: str, *, minimum_oil_rate: float) -> str:
     """
     A deck whose producer `PROD` is shut by a `WECON` oil rate floor.

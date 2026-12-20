@@ -1,5 +1,7 @@
+import bores
 from bores.deck import DeckFile
 from bores.simulation.case import SimulationCase
+from bores.simulation.observers import HistoryObserver
 from bores.types import UnitSystem
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 
@@ -14,7 +16,13 @@ wellbore = homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=df.unit_s
 case = SimulationCase.from_deck(df, tubing_performance=wellbore, temperature=200.0)
 case.validate()
 
-print(list(case.run(yield_states=False))[-1])
+# Run with a live panel and keep the history of the run. `yield_states=False` builds no model
+# states, as only the summary and the history are wanted.
+history = HistoryObserver()
+summary = list(bores.observe(case, yield_states=False, display="panel", history=history))[-1]
+print(history.describe())
+print(summary.report.as_dataframe().tail() if summary.report else "No summary report")
+print(history.wells_table().tail())
 
 grid = case.model.reservoir.grid
 print(f"Cells: {grid.n_cells}, Faces: {grid.n_faces}, Bounding box: {grid.bounding_box}")
