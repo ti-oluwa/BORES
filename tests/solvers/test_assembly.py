@@ -5,9 +5,14 @@ import tracemalloc
 import numpy as np
 import pytest
 
-from bores.solvers.assembly import assemble_rows, assemble_system, begin_step
+from bores.solvers.assembly import (
+    assemble_rows,
+    assemble_system,
+    begin_step,
+    update_upwind_directions,
+)
 from bores.solvers.workspace import SolverWorkspace
-from tests.solvers.factories import make_case_with_wells
+from tests.solvers.factories import make_case_with_wells, make_tiny_case
 from tests.solvers.scenarios import SINGLE_PRECISION_NOISE, step_sizes
 
 TIME_STEP = 2.0
@@ -144,6 +149,7 @@ class TestAssemblyAllocatesNothing:
                 row_slot=topology.row_connections.slot,
                 pattern_indptr=topology.pattern.indptr,
                 diagonal_slot=topology.pattern.diagonal_slot,
+                frozen_upwind=workspace.upwind.frozen,
                 properties=workspace.properties,
                 out_residual=workspace.system.residual,
                 out_blocks=workspace.system.block_values,
@@ -162,3 +168,49 @@ class TestAssemblyAllocatesNothing:
             tracemalloc.stop()
         # One Jacobian block array is `blocks.nbytes`; a kernel that built one would show it
         assert peak < 0.5 * workspace.system.block_values.nbytes
+
+
+class TestUpwindFreezing:
+    """A direction that keeps changing between iterates is held for the rest of the step."""
+
+    @staticmethod
+    def iterate(potentials: list[float], *, limit: int = 2) -> np.ndarray:
+        """The held direction after iterates whose potential across one connection are given."""
+        rows = np.array([[0, 1]])
+        depth = np.zeros(1)
+        densities = np.zeros((2, 3))
+        last, flips, frozen = (np.zeros((1, 3), dtype=np.int8) for _ in range(3))
+        for potential in potentials:
+            pressures = np.zeros((2, 3))
+            pressures[0, :] = potential
+            update_upwind_directions(
+                connection_rows=rows,
+                depth_difference=depth,
+                phase_pressures=pressures,
+                densities=densities,
+                flip_limit=limit,
+                out_last=last,
+                out_flips=flips,
+                out_frozen=frozen,
+            )
+        return frozen[0]
+
+    def test_a_direction_that_changes_twice_is_still_free(self) -> None:
+        assert np.all(self.iterate([1.0, -1.0, 1.0]) == 0)
+
+    def test_the_third_change_holds_the_direction_it_changed_to(self) -> None:
+        assert np.all(self.iterate([1.0, -1.0, 1.0, -1.0]) == -1)
+
+    def test_a_held_direction_ignores_later_iterates(self) -> None:
+        assert np.all(self.iterate([1.0, -1.0, 1.0, -1.0, 1.0, 1.0]) == -1)
+
+    def test_a_steady_direction_is_never_held(self) -> None:
+        assert np.all(self.iterate([1.0] * 6) == 0)
+
+    def test_a_new_step_frees_every_connection(self) -> None:
+        workspace = make_tiny_case(name="three_phase")[2]
+        workspace.upwind.frozen[:] = 1
+        workspace.upwind.flips[:] = 3
+        begin_step(workspace=workspace)
+        assert not workspace.upwind.frozen.any()
+        assert not workspace.upwind.flips.any()

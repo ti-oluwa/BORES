@@ -319,6 +319,7 @@ class TestSteadyState:
                 row_slot=row_connections.slot,
                 pattern_indptr=pattern.indptr,
                 diagonal_slot=pattern.diagonal_slot,
+                frozen_upwind=np.zeros((connections.rows.shape[0], 3), dtype=np.int8),
                 properties=properties,
                 out_residual=residual,
                 out_blocks=blocks,

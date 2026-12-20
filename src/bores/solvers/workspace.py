@@ -382,6 +382,21 @@ class RegimeBuffers(typing.NamedTuple):
     """Whether each cell's water holds all the gas it can dissolve."""
 
 
+class UpwindState(typing.NamedTuple):
+    """What a step remembers of the upwind direction of each connection and phase."""
+
+    last: IntArray[TwoDimensions]
+    """Shape `(n_connections, 3)`, int8. The direction of the last iterate: +1 the owner was upwind,
+    -1 the neighbour, 0 not yet seen."""
+
+    flips: IntArray[TwoDimensions]
+    """Shape `(n_connections, 3)`, int8. How many times the direction changed in this step."""
+
+    frozen: IntArray[TwoDimensions]
+    """Shape `(n_connections, 3)`, int8. The direction held for the rest of the step (+1 owner,
+    -1 neighbour), 0 while it is free."""
+
+
 class SolverWorkspace(typing.NamedTuple):
     """Everything the implicit solver keeps for a run."""
 
@@ -423,6 +438,9 @@ class SolverWorkspace(typing.NamedTuple):
 
     wells: WellTerms | None = None
     """The compiled wells and their buffers, `None` for a model without wells."""
+
+    upwind: UpwindState | None = None
+    """The upwind directions of the step, `None` if the model has no connections."""
 
 
 @numba.njit(cache=True)
@@ -795,6 +813,7 @@ def build_solver_workspace(
                 else None
             ),
         )
+    n_connections = topology.connections.rows.shape[0]
     return SolverWorkspace(
         phase_system=phase_system,
         formulation=formulation,
@@ -809,6 +828,11 @@ def build_solver_workspace(
         regime_buffers=regime_buffers,
         boundary=boundary,
         wells=wells,
+        upwind=UpwindState(
+            last=np.zeros((n_connections, 3), dtype=np.int8),  # type: ignore[arg-type]
+            flips=np.zeros((n_connections, 3), dtype=np.int8),  # type: ignore[arg-type]
+            frozen=np.zeros((n_connections, 3), dtype=np.int8),  # type: ignore[arg-type]
+        ),
     )
 
 

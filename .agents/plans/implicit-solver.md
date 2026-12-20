@@ -986,7 +986,8 @@ a faulted corner-point grid end to end (cells across a fault are joined by the f
 share, so no NNCs are generated from geometry and none are needed), the material balance ledger
 (`RunSummary.ledger`: in place, injected, produced, boundary inflow, error), a computed gas-liquid
 surface tension (Baker and Swerdloff, a numba kernel), and Eisenstat-Walker forcing for iterative
-linear solves (`NewtonOptions.eisenstat_walker`).
+linear solves (`NewtonOptions.eisenstat_walker`), a block ILU(0) preconditioner as the default, and
+upwind freezing (`SolverWorkspace.upwind`, held after more than two direction changes in a step).
 
 Not done, and why:
 - CO2 into brine (the one xfail): the injector cell flips between dissolving and free gas and
@@ -998,4 +999,4 @@ Not done, and why:
 - Rsw in the wells' reported surface gas: it touches `ConnectionFluids`, the perforation
   workspace and the well derivatives, and belongs with the deferred DISGASW work. The solver's
   own component balance already counts gas dissolved in water.
-- Upwind freezing, CPR for wells and QUIESC.
+- CPR for wells and QUIESC (both optional and conditional, see Phase 4.2).

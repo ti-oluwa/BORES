@@ -32,13 +32,20 @@ from bores.types import (
     Boolean,
     FloatArray,
     IntArray,
+    Integer,
     Number,
     OneDimension,
     ThreeDimensions,
     TwoDimensions,
 )
 
-__all__ = ["assemble_rows", "assemble_system", "begin_step"]
+__all__ = [
+    "assemble_rows",
+    "assemble_system",
+    "begin_step",
+    "freeze_upwind_directions",
+    "update_upwind_directions",
+]
 
 OIL, WATER, GAS = 0, 1, 2
 
@@ -75,8 +82,88 @@ def begin_step(*, workspace: SolverWorkspace, time_step_size: Number | None = No
         np.copyto(previous[1], reservoir.gas_saturation)
 
     state.switch_count[:] = 0
+    if workspace.upwind is not None:
+        for array in workspace.upwind:
+            array[:] = 0
     if limited:
         set_ceilings(workspace=workspace, time_step_size=typing.cast("Number", time_step_size))
+
+
+UPWIND_FLIP_LIMIT = 2
+"""How many times a connection's upwind direction may change in a step before it is held."""
+
+
+def freeze_upwind_directions(*, workspace: SolverWorkspace) -> None:
+    """
+    Holds the upwind direction of a connection and phase that keeps flipping between iterates.
+
+    A flux that changes upwind cell between iterates jumps between two mobilities, and Newton can
+    oscillate across the flip. After a direction changes more than `UPWIND_FLIP_LIMIT` times in a
+    step it is held for the rest of the step. The counters start again each step.
+
+    :param workspace: The solver workspace, with its properties evaluated at the iterate.
+    """
+    state = workspace.upwind
+    connections = workspace.topology.connections
+    if state is None or connections.rows.shape[0] == 0:
+        return
+    update_upwind_directions(
+        connection_rows=connections.rows,
+        depth_difference=connections.depth_difference,
+        phase_pressures=workspace.properties.phase_pressures,
+        densities=workspace.properties.densities,
+        flip_limit=UPWIND_FLIP_LIMIT,
+        out_last=state.last,
+        out_flips=state.flips,
+        out_frozen=state.frozen,
+    )
+
+
+@numba.njit(cache=True, parallel=True, error_model="numpy", boundscheck=False)
+def update_upwind_directions(
+    *,
+    connection_rows: IntArray[TwoDimensions],
+    depth_difference: FloatArray[OneDimension],
+    phase_pressures: FloatArray[TwoDimensions],
+    densities: FloatArray[TwoDimensions],
+    flip_limit: Integer,
+    out_last: IntArray[TwoDimensions],
+    out_flips: IntArray[TwoDimensions],
+    out_frozen: IntArray[TwoDimensions],
+) -> None:
+    """
+    Counts the changes of upwind direction of every connection and phase, and freezes a direction
+    that changed more than `flip_limit` times.
+
+    :param connection_rows: Shape `(n_connections, 2)` owner and neighbour row.
+    :param depth_difference: Shape `(n_connections,)` `gamma * (depth_owner - depth_neighbour)`.
+    :param phase_pressures: Shape `(n_rows, 3)` phase pressures at the iterate.
+    :param densities: Shape `(n_rows, 3)` phase densities at the iterate.
+    :param flip_limit: The most changes allowed before the direction is held.
+    :param out_last: `UpwindState.last`, updated.
+    :param out_flips: `UpwindState.flips`, updated.
+    :param out_frozen: `UpwindState.frozen`, updated.
+    """
+    for connection in numba.prange(connection_rows.shape[0]):
+        owner = connection_rows[connection, 0]
+        neighbour = connection_rows[connection, 1]
+        for phase in range(3):
+            if out_frozen[connection, phase] != 0:
+                continue
+            potential = (
+                phase_pressures[owner, phase]
+                - phase_pressures[neighbour, phase]
+                - 0.5
+                * (densities[owner, phase] + densities[neighbour, phase])
+                * depth_difference[connection]
+            )
+            direction = 1 if potential >= 0.0 else -1
+            previous = out_last[connection, phase]
+            if previous != 0 and previous != direction:
+                out_flips[connection, phase] += 1
+                if out_flips[connection, phase] > flip_limit:
+                    out_frozen[connection, phase] = direction
+            out_last[connection, phase] = direction
 
 
 def assemble_system(
@@ -97,6 +184,7 @@ def assemble_system(
     evaluate_properties(workspace=workspace)
     system = workspace.phase_system
     topology = workspace.topology
+    freeze_upwind_directions(workspace=workspace)
     assemble_rows(
         pairs=system.pairs,
         component_row=system.component_row,
@@ -115,6 +203,7 @@ def assemble_system(
         row_slot=topology.row_connections.slot,
         pattern_indptr=topology.pattern.indptr,
         diagonal_slot=topology.pattern.diagonal_slot,
+        frozen_upwind=workspace.upwind.frozen,  # type: ignore[union-attr]
         properties=workspace.properties,
         out_residual=workspace.system.residual,
         out_blocks=workspace.system.block_values,
@@ -143,6 +232,7 @@ def assemble_rows(
     row_slot: IntArray[OneDimension],
     pattern_indptr: IntArray[OneDimension],
     diagonal_slot: IntArray[OneDimension],
+    frozen_upwind: IntArray[TwoDimensions],
     properties: CellProperties,
     out_residual: FloatArray[TwoDimensions],
     out_blocks: FloatArray[ThreeDimensions],
@@ -167,6 +257,8 @@ def assemble_rows(
     :param row_slot: `RowConnections.slot`.
     :param pattern_indptr: `BlockPattern.indptr`.
     :param diagonal_slot: `BlockPattern.diagonal_slot`.
+    :param frozen_upwind: `UpwindState.frozen`, the direction held for a connection and phase, 0 if
+        it follows the sign of the potential.
     :param properties: The cell properties evaluated at the current iterate.
     :param out_residual: Shape `(n_rows, n_components)`, written.
     :param out_blocks: Shape `(n_blocks, n_variables, n_variables)`, written.
@@ -230,7 +322,13 @@ def assemble_rows(
                     - pressures[neighbour, phase]
                     - 0.5 * (densities[owner, phase] + densities[neighbour, phase]) * depth
                 )
-                upwind = owner if potential >= 0.0 else neighbour
+                held = frozen_upwind[connection, phase]
+                if held > 0:
+                    upwind = owner
+                elif held < 0:
+                    upwind = neighbour
+                else:
+                    upwind = owner if potential >= 0.0 else neighbour
                 for pair in range(n_pairs):
                     if pairs[pair, 1] != phase:
                         continue

@@ -179,7 +179,7 @@ def solve_linear(
 
     if column_scale is not None:
         solution = solution * column_scale
-        
+
     if not np.all(np.isfinite(solution)):
         raise SimulationError("The linear solve returned a value that is not finite.")
 

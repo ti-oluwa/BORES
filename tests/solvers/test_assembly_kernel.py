@@ -118,7 +118,12 @@ def make_chain(n: int, *, depth_steps: np.ndarray) -> Connections:
 
 
 def assemble(
-    x: np.ndarray, connections: Connections, *, with_multiplier: bool, accumulate: bool = True
+    x: np.ndarray,
+    connections: Connections,
+    *,
+    with_multiplier: bool,
+    accumulate: bool = True,
+    frozen: int = 0,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Residual and dense Jacobian of the chain at `x`."""
     n = x.shape[0]
@@ -150,6 +155,7 @@ def assemble(
         row_slot=row_connections.slot,
         pattern_indptr=pattern.indptr,
         diagonal_slot=pattern.diagonal_slot,
+        frozen_upwind=np.full((connections.rows.shape[0], 3), frozen, dtype=np.int8),
         properties=properties,
         out_residual=residual,
         out_blocks=blocks,
@@ -238,3 +244,22 @@ class TestHydrostaticRest:
         reference, _ = assemble(unbalanced, connections, with_multiplier=False, accumulate=False)
         assert np.abs(reference).max() > 0.0
         assert np.abs(residual).max() < 1e-12 * np.abs(reference).max()
+
+
+class TestFrozenUpwind:
+    def chain(self) -> tuple[np.ndarray, Connections]:
+        x = STATE[:4].copy()
+        x[:, 0] = [4000.0, 3900.0, 3800.0, 3700.0]  # pressure falls along the chain
+        return x, make_chain(4, depth_steps=np.zeros(3))
+
+    def test_holding_the_direction_the_potential_already_has_changes_nothing(self) -> None:
+        x, connections = self.chain()
+        free, _ = assemble(x, connections, with_multiplier=False)
+        held, _ = assemble(x, connections, with_multiplier=False, frozen=1)
+        np.testing.assert_allclose(held, free, rtol=1e-12)
+
+    def test_holding_the_other_direction_takes_the_mobility_of_the_other_cell(self) -> None:
+        x, connections = self.chain()
+        free, _ = assemble(x, connections, with_multiplier=False)
+        held, _ = assemble(x, connections, with_multiplier=False, frozen=-1)
+        assert not np.allclose(held, free, rtol=1e-6)
