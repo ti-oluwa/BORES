@@ -14,16 +14,25 @@ import attrs
 import numpy as np
 
 from bores.blackoil.state import BlackOilModelState
-from bores.constants import ConstantsContext
+from bores.constants import ConstantsContext, c
 from bores.errors import StopSimulation
 from bores.reservoir.workspace import load_reservoir_state
 from bores.schedule.base import Firings
 from bores.simulation.case import SimulationCase
+from bores.simulation.monitoring import (
+    RejectionReport,
+    RunInfo,
+    RunObserver,
+    StepReport,
+    WellReport,
+    notify,
+)
 from bores.simulation.options import NewtonOptions
-from bores.solvers.newton import NewtonFailure
+from bores.solvers.convergence import ConvergenceReport
+from bores.solvers.newton import NewtonFailure, NewtonResult
 from bores.solvers.step import solve_timestep
 from bores.solvers.wells import refresh_well_layout
-from bores.solvers.workspace import build_solver_workspace
+from bores.solvers.workspace import SolverWorkspace, build_solver_workspace
 from bores.types import Integer, Number
 
 __all__ = ["RunSummary", "run"]
@@ -55,7 +64,10 @@ class RunSummary:
 
 
 def run(
-    case: SimulationCase, *, newton_options: NewtonOptions | None = None
+    case: SimulationCase,
+    *,
+    newton_options: NewtonOptions | None = None,
+    observers: typing.Sequence[RunObserver] = (),
 ) -> typing.Generator[BlackOilModelState, None, RunSummary]:
     """
     Runs `case` to the end of its timer, yielding states.
@@ -66,16 +78,30 @@ def run(
 
     :param case: The case. Its timer is advanced, so a case is run once.
     :param newton_options: Overrides `case.runspec.newton_options`.
+    :param observers: Observers of the run (`bores.simulation.monitoring`), told of the start, of
+        every accepted and cut step and of the end. One that raises is dropped from the run.
     :returns: A generator of states, whose return value is the `RunSummary`.
     :raises SimulationError: If a step cannot be solved at the smallest step the timer allows.
     """
-    with ConstantsContext(case.runspec.constants):
-        summary = yield from _run(case, newton_options=newton_options)
+    live = list(observers)
+    summary: RunSummary | None = None
+    failure: BaseException | None = None
+    try:
+        with ConstantsContext(case.runspec.constants):
+            summary = yield from _run(case, newton_options=newton_options, observers=live)
+    except BaseException as error:
+        failure = error
+        raise
+    finally:
+        notify(live, "on_run_end", summary, failure)
     return summary  # noqa: B901
 
 
 def _run(
-    case: SimulationCase, *, newton_options: NewtonOptions | None
+    case: SimulationCase,
+    *,
+    newton_options: NewtonOptions | None,
+    observers: list[RunObserver],
 ) -> typing.Generator[BlackOilModelState, None, RunSummary]:
     """The run loop of `run`, inside the run's constants."""
     runspec = case.runspec
@@ -144,10 +170,23 @@ def _run(
         )
         return False
 
+    notify(
+        observers,
+        "on_run_start",
+        RunInfo(
+            simulation_time=timer.simulation_time / c.SECONDS_PER_DAY,
+            n_cells=case.model.reservoir.n_cells,
+            n_active_cells=workspace.topology.active.row_to_cell.shape[0],
+            components=tuple(phase.name.lower() for phase in workspace.phase_system.components),
+            precision=np.dtype(case.dtype).name,
+        ),
+    )
     yield current_state(0.0)
     stopped = advance_schedule(0.0)
     while not stopped and not timer.done():
         step_size = timer.propose_step_size()
+        step_started = clock.perf_counter()
+        cuts = 0
         while True:
             limit = runspec.step_limit_options.maximum_pressure_change
             result = solve_timestep(
@@ -161,8 +200,10 @@ def _run(
                 break
 
             summary.rejections += 1
-            reason = result.reason.name if result.reason is not None else "step limit"
+            cuts += 1
+            reason = result.reason.name if result.reason is not None else "STEP_LIMIT"
             logger.info(f"Step of {step_size:g} rejected ({reason}); cutting it.")
+            failed_size = step_size
             # The timer sizes the retry from its own history, which can exceed the step that
             # failed, so the retry is never longer than the usual cut of that step.
             step_size = min(
@@ -175,6 +216,21 @@ def _run(
                 ),
                 step_size * timer.backoff_factor,
             )
+            if observers:
+                notify(
+                    observers,
+                    "on_step_rejected",
+                    RejectionReport(
+                        step=summary.steps + 1,
+                        time=timer.elapsed_time / c.SECONDS_PER_DAY,
+                        step_size=failed_size / c.SECONDS_PER_DAY,
+                        next_step_size=step_size / c.SECONDS_PER_DAY,
+                        reason=reason,
+                        newton_iterations=result.iterations,
+                        cnv=tuple(result.report.cnv.tolist()),
+                        worst_cell=worst_cell_of(workspace=workspace, report=result.report),
+                    ),
+                )
 
         timer.accept_step(
             step_size,
@@ -185,6 +241,20 @@ def _run(
         summary.steps += 1
         summary.newton_iterations += result.iterations
         summary.time = timer.elapsed_time
+        if observers:
+            notify(
+                observers,
+                "on_step_accepted",
+                build_step_report(
+                    workspace=workspace,
+                    result=result,
+                    step=summary.steps,
+                    time=timer.elapsed_time,
+                    step_size=step_size,
+                    cuts=cuts,
+                    wall_time=clock.perf_counter() - step_started,
+                ),
+            )
         stopped = advance_schedule(timer.elapsed_time)
         if timer.done() or stopped or summary.steps % runspec.output_options.output_frequency == 0:
             yield current_state(timer.elapsed_time)
@@ -192,3 +262,51 @@ def _run(
     summary.stopped_by_schedule = stopped
     summary.wall_time = clock.perf_counter() - started
     return summary  # noqa: B901
+
+
+def worst_cell_of(*, workspace: SolverWorkspace, report: ConvergenceReport) -> Integer | None:
+    """The grid cell with the largest convergence error of `report`, `None` if undefined."""
+    component = int(np.argmax(report.cnv))
+    row = int(report.worst_row[component])
+    if row < 0:
+        return None
+    return int(workspace.topology.active.row_to_cell[row])
+
+
+def build_step_report(
+    *,
+    workspace: SolverWorkspace,
+    result: NewtonResult,
+    step: Integer,
+    time: Number,
+    step_size: Number,
+    cuts: Integer,
+    wall_time: Number,
+) -> StepReport:
+    """What the observers are told about an accepted step. Times are in days."""
+    pressure = workspace.state.x[:, 0]
+    wells: tuple[WellReport, ...] = ()
+    terms = workspace.wells
+    if terms is not None:
+        wells = tuple(
+            WellReport(name=str(name), bottom_hole_pressure=float(bhp))
+            for name, bhp in zip(terms.compiled.names, terms.workspace.bhps, strict=False)
+        )
+    return StepReport(
+        step=step,
+        time=time / c.SECONDS_PER_DAY,
+        step_size=step_size / c.SECONDS_PER_DAY,
+        cuts=cuts,
+        newton_iterations=result.iterations,
+        switches=result.switches,
+        maximum_pressure_change=result.maximum_pressure_change,
+        maximum_saturation_change=result.maximum_saturation_change,
+        cnv=tuple(result.report.cnv.tolist()),
+        mass_balance=tuple(result.report.mass_balance.tolist()),
+        worst_cell=worst_cell_of(workspace=workspace, report=result.report),
+        average_pressure=float(pressure.mean()),
+        minimum_pressure=float(pressure.min()),
+        maximum_pressure=float(pressure.max()),
+        wall_time=wall_time,
+        wells=wells,
+    )

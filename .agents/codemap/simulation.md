@@ -24,3 +24,5 @@ Moved to `solvers/linear/registry.py` (see `solvers.md`).
 ## Tests: `tests/simulation/` (case satfunc options, gas-water model).
 
 - `workspace.py`: `build_simulation_workspace` builds `EndpointScaling` from the rock (`build_endpoint_scaling`), groups it as the saturation regions are, and hands it to `compute_physics_cache(endpoints=...)`. `case.py` refuses `ENDSCALE` with `DIRECT` or `IRREVERS`, and passes `SCALECRS` to `Rock.from_deck(scale_critical_saturations=...)`.
+
+- `monitoring.py`: observers of a run. `run(case, observers=[...])` / `case.run(observers=...)` tell each `RunObserver` `on_run_start(RunInfo)`, `on_step_accepted(StepReport)`, `on_step_rejected(RejectionReport)` and `on_run_end(summary, error)` (also on failure or `generator.close()`). Reports are frozen data in days. `notify` drops an observer that raises. Ready-made: `HistoryObserver` (`steps_table`, `rejections_table`, `wells_table`, `describe`), `LogObserver`, `ProgressObserver` (tqdm), `LivePanelObserver` (rich). The old `simulation.old/monitoring.py` (`bores.monitor`, `RunStats`) is superseded.
