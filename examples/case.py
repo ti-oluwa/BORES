@@ -16,10 +16,10 @@ wellbore = homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=df.unit_s
 case = SimulationCase.from_deck(df, tubing_performance=wellbore, temperature=200.0)
 case.validate()
 
-# Run with a live panel and keep the history of the run. `yield_states=False` builds no model
+# Run with a live panel and keep the history of the run. The default `yield_states=False` builds no model
 # states, as only the summary and the history are wanted.
 history = HistoryObserver()
-summary = list(bores.observe(case, yield_states=False, display="panel", history=history))[-1]
+summary = list(bores.observe(case, display="panel", history=history))[-1]
 print(history.describe())
 print(summary.report.as_dataframe().tail() if summary.report else "No summary report")
 print(history.wells_table().tail())

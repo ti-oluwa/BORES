@@ -25,7 +25,7 @@ def drain(
     case: SimulationCase,
 ) -> tuple[list[BlackOilModelState], RunSummary]:
     """Runs `case` to the end, returning its states and summary."""
-    updates = list(run(case))
+    updates = list(run(case, yield_states=True))
     return [update.state for update in updates], updates[-1].summary
 
 
@@ -77,7 +77,7 @@ class TestRunStops:
 class TestCaseRunMethod:
     def test_it_runs_the_case_like_the_run_function(self) -> None:
         case, _, _ = make_fresh_case(name="three_phase")
-        updates = list(case.run())
+        updates = list(case.run(yield_states=True))
         states, summary = [update.state for update in updates], updates[-1].summary
         assert states[-1].time == pytest.approx(case.runspec.timer.simulation_time)
         assert summary.steps == len(states) - 1
@@ -195,7 +195,7 @@ class TestPhaseSystemsRun:
     )
     def test_the_first_steps_stay_finite_and_physical(self, name: str) -> None:
         case, _, _ = make_fresh_case(name=name)
-        generator = case.run()
+        generator = case.run(yield_states=True)
         states = [next(generator).state for _ in range(self.STEPS + 1)]
         generator.close()
         times = [state.time for state in states]
@@ -227,7 +227,7 @@ class TestSolutionGasLimit:
     @staticmethod
     def first_states(name: str) -> list[BlackOilModelState]:
         case, _, _ = make_fresh_case(name=name)
-        generator = case.run()
+        generator = case.run(yield_states=True)
         states = [next(generator).state for _ in range(TestSolutionGasLimit.STEPS + 1)]
         generator.close()
         return states
@@ -249,7 +249,7 @@ class TestSolutionGasLimit:
 class TestMassBalanceOfARun:
     def test_a_run_with_wells_closes_its_mass_balance_to_the_newton_tolerance(self) -> None:
         case, _, _ = make_fresh_case(name="three_phase")
-        summary = list(case.run(yield_states=False))[-1]
+        summary = list(case.run())[-1]
         tolerance = case.runspec.newton_options.newton_tolerance
         assert len(summary.cumulative_mass_balance_error) == 3
         assert 0.0 <= summary.maximum_mass_balance_error <= tolerance
@@ -260,7 +260,7 @@ class TestMassBalanceOfARun:
 class TestYieldedWells:
     def test_a_state_carries_the_wells_as_the_step_left_them(self) -> None:
         case, _, _ = make_fresh_case(name="three_phase")
-        generator = case.run()
+        generator = case.run(yield_states=True)
         states = [next(generator).state for _ in range(3)]
         generator.close()
         wells = states[-1].wells
@@ -274,7 +274,7 @@ class TestYieldedWells:
 
     def test_a_case_without_its_source_model_yields_states_without_wells(self) -> None:
         case, _, _ = make_fresh_case(name="three_phase")
-        generator = attrs.evolve(case, source_model=None).run()
+        generator = attrs.evolve(case, source_model=None).run(yield_states=True)
         states = [next(generator).state for _ in range(2)]
         generator.close()
         assert states[-1].wells is None
@@ -291,7 +291,7 @@ class TestOutputAtReportTimes:
             output_at_report_times=at_report_times,
         )
         case = attrs.evolve(case, runspec=attrs.evolve(case.runspec, output_options=output))
-        return [update.state.time for update in case.run()], case
+        return [update.state.time for update in case.run(yield_states=True)], case
 
     def test_a_state_comes_out_at_every_report_time_whatever_the_frequency(self) -> None:
         times, case = self.times(at_report_times=True)
@@ -311,9 +311,9 @@ class TestOutputAtReportTimes:
 class TestYieldStates:
     """`yield_states` picks between states with the summary, and the summary alone."""
 
-    def test_without_states_it_yields_the_live_summary_after_every_accepted_step(self) -> None:
+    def test_by_default_it_yields_the_live_summary_after_every_accepted_step(self) -> None:
         case, _, _ = make_fresh_case(name="three_phase")
-        yielded = list(case.run(yield_states=False))
+        yielded = list(case.run())
         assert all(item is yielded[0] for item in yielded)
         assert isinstance(yielded[0], RunSummary)
         assert len(yielded) == yielded[0].steps + 1
@@ -322,13 +322,15 @@ class TestYieldStates:
 
     def test_the_summary_grows_as_the_run_goes(self) -> None:
         case, _, _ = make_fresh_case(name="three_phase")
-        seen = [(item.steps, item.time) for item in case.run(yield_states=False)]
+        seen = [(item.steps, item.time) for item in case.run()]
         assert [steps for steps, _ in seen] == list(range(len(seen)))
         assert [time for _, time in seen] == sorted(time for _, time in seen)
 
     def test_both_modes_end_on_the_same_summary(self) -> None:
-        with_states = list(make_fresh_case(name="three_phase")[0].run())[-1].summary
-        alone = list(make_fresh_case(name="three_phase")[0].run(yield_states=False))[-1]
+        with_states = list(make_fresh_case(name="three_phase")[0].run(yield_states=True))[
+            -1
+        ].summary
+        alone = list(make_fresh_case(name="three_phase")[0].run())[-1]
         assert (alone.steps, alone.rejections, alone.newton_iterations) == (
             with_states.steps,
             with_states.rejections,
@@ -337,7 +339,7 @@ class TestYieldStates:
 
     def test_with_states_every_update_carries_the_same_summary(self) -> None:
         case, _, _ = make_fresh_case(name="three_phase")
-        updates = list(case.run())
+        updates = list(case.run(yield_states=True))
         assert all(update.summary is updates[0].summary for update in updates)
 
 
@@ -348,7 +350,7 @@ class TestStop:
     def test_it_ends_the_run_after_the_step_and_says_why(self) -> None:
         case, _, _ = make_fresh_case(name="three_phase")
         updates = []
-        for update in case.run():
+        for update in case.run(yield_states=True):
             updates.append(update)
             if len(updates) == 3:
                 bores.stop("enough")
@@ -365,20 +367,20 @@ class TestStop:
                     bores.stop()
 
         case, _, _ = make_fresh_case(name="three_phase")
-        summary = list(case.run(yield_states=False, observers=[Stopper()]))[-1]
+        summary = list(case.run(observers=[Stopper()]))[-1]
         assert summary.steps == 2
         assert summary.stop_reason == "Stopped by user."
 
     def test_running_is_true_only_while_a_run_is_going(self) -> None:
         case, _, _ = make_fresh_case(name="three_phase")
         before = bores.running()
-        during = [bores.running() for _ in case.run(yield_states=False)]
+        during = [bores.running() for _ in case.run()]
         assert (before, all(during), bores.running()) == (False, True, False)
 
     def test_it_does_nothing_when_no_run_is_going(self) -> None:
         bores.stop("nobody listens")
         case, _, _ = make_fresh_case(name="three_phase")
-        summary = list(case.run(yield_states=False))[-1]
+        summary = list(case.run())[-1]
         assert summary.stop_reason is None
 
 
@@ -392,7 +394,7 @@ class TestStepSizeControl:
 
         case, _, _ = make_fresh_case(name="wet_gas")
         history = HistoryObserver()
-        list(case.run(yield_states=False, observers=[history]))
+        list(case.run(observers=[history]))
         return history, case
 
     def test_the_step_grows_far_beyond_the_initial_step(self, history) -> None:

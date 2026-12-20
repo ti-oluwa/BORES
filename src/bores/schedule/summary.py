@@ -32,7 +32,7 @@ from bores.schedule.base import (
 from bores.schedule.events import IntervalEvent, TimeEvent, TimeStepEvent
 from bores.serde.base import Serializable
 from bores.serde.stores.base import StoreSerializable
-from bores.types import Boolean, IntArray, Number, NumberArray, OneDimension, UnitSystem
+from bores.types import Boolean, IntArray, Integer, Number, NumberArray, OneDimension, UnitSystem
 from bores.units import get_conversion_factors
 from bores.utils import get_current_date
 
@@ -100,7 +100,7 @@ class SummaryRecord(Serializable):
     value: Number
     """The vector's value at `time`."""
 
-    time_step: int | None = None
+    time_step: Integer | None = None
     """The time-step index this value was recorded at, if tracked."""
 
     date: datetime.datetime | None = None
@@ -159,7 +159,7 @@ class SummaryReport(
         key: str,
         time: Number,
         value: Number,
-        time_step: int | None = None,
+        time_step: Integer | None = None,
         date: datetime.datetime | None = None,
     ) -> SummaryRecord:
         """

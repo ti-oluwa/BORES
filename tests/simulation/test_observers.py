@@ -25,7 +25,7 @@ class Counts(RunObserver):
 
 def run_with(*observers: RunObserver, name: str = "three_phase") -> tuple[list, object]:
     case, _, _ = make_fresh_case(name=name)
-    generator = case.run(observers=observers)
+    generator = case.run(yield_states=True, observers=observers)
     updates = list(generator)
     return [update.state for update in updates], updates[-1].summary
 
@@ -111,7 +111,7 @@ class TestObserve:
         case, _, _ = make_fresh_case(name="three_phase")
         history = HistoryObserver()
         generator = bores.observe(case, display="log", history=history)
-        summary = list(generator)[-1].summary
+        summary = list(generator)[-1]
         assert len(history.steps) == summary.steps > 0
         assert history.summary is summary
 

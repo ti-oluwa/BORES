@@ -221,18 +221,18 @@ class SimulationCase:
     def run(
         self,
         *,
-        yield_states: "typing.Literal[True]" = True,
+        yield_states: "typing.Literal[False]" = False,
         newton_options: "NewtonOptions | None" = None,
         observers: "typing.Sequence[RunObserver]" = (),
-    ) -> "typing.Generator[RunUpdate, None, None]": ...
+    ) -> "typing.Generator[RunSummary, None, None]": ...
     @typing.overload
     def run(
         self,
         *,
-        yield_states: "typing.Literal[False]",
+        yield_states: "typing.Literal[True]",
         newton_options: "NewtonOptions | None" = None,
         observers: "typing.Sequence[RunObserver]" = (),
-    ) -> "typing.Generator[RunSummary, None, None]": ...
+    ) -> "typing.Generator[RunUpdate, None, None]": ...
     @typing.overload
     def run(
         self,
@@ -245,7 +245,7 @@ class SimulationCase:
     def run(
         self,
         *,
-        yield_states: bool = True,
+        yield_states: bool = False,
         newton_options: "NewtonOptions | None" = None,
         observers: "typing.Sequence[RunObserver]" = (),
     ) -> "typing.Generator[RunUpdate | RunSummary, None, None]":
@@ -255,9 +255,9 @@ class SimulationCase:
         Takes the arguments of `bores.simulation.run.run`. The case's timer is advanced, so a case
         is run once.
 
-        :param yield_states: `True` yields a `RunUpdate` (state and summary so far) every
-            `output_frequency` accepted steps and at report times. `False` builds no states and
-            yields the `RunSummary` after every accepted step.
+        :param yield_states: `False` (the default) builds no states and yields the `RunSummary`
+            after every accepted step. `True` yields a `RunUpdate` (state and summary so far)
+            every `output_frequency` accepted steps and at report times.
         :param newton_options: Overrides `runspec.newton_options`.
         :param observers: Observers of the run, see `bores.simulation.observers`.
         :returns: A generator of `RunUpdate` or `RunSummary`, by `yield_states`. The summary is one
@@ -567,13 +567,13 @@ def check_deck_requirements(
     deck_file: DeckFile,
     *,
     title: str,
-    needs_temperature: bool,
-    needs_grid: bool,
-    needs_satfunc: bool,
-    needs_rock: bool,
-    needs_pvt: bool,
-    needs_equilibrium: bool,
-    needs_wells: bool,
+    needs_temperature: Boolean,
+    needs_grid: Boolean,
+    needs_satfunc: Boolean,
+    needs_rock: Boolean,
+    needs_pvt: Boolean,
+    needs_equilibrium: Boolean,
+    needs_wells: Boolean,
     phases: Phases | None = None,
 ) -> None:
     """

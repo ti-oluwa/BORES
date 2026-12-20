@@ -158,7 +158,7 @@ class TestHysteresisCurves:
 
     def test_a_run_with_hysteresis_keeps_its_history_ahead_of_its_saturations(self) -> None:
         case, _, _ = make_fresh_case(name="three_phase_hysteresis")
-        generator = case.run()
+        generator = case.run(yield_states=True)
         states = [next(generator).state for _ in range(6)]
         generator.close()
         last = states[-1].reservoir

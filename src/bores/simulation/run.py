@@ -1,10 +1,11 @@
 """
 The main run loop of the fully implicit solver.
 
-`run` is a generator. By default it yields a `RunUpdate`, the model state with the `RunSummary` so
-far, first for the initial state, then after every `output_frequency` accepted steps and after the
-last one. With `yield_states=False` it builds no states and yields the `RunSummary` alone after
-every accepted step, which is all a caller needs who only wants the summary report. The summary is
+`run` is a generator. By default it builds no states and yields the `RunSummary` alone after every
+accepted step, which is all a caller needs who only wants the summary report. With
+`yield_states=True` it yields a `RunUpdate`, the model state with the `RunSummary` so far, first
+for the initial state, then after every `output_frequency` accepted steps and after the last
+one. The summary is
 one live object, so the last item yielded is the finished summary. It owns the clock and the
 schedule. The solver (`bores.solvers`) owns the step.
 """
@@ -143,18 +144,18 @@ class RunUpdate(typing.NamedTuple):
 def run(
     case: SimulationCase,
     *,
-    yield_states: typing.Literal[True] = True,
+    yield_states: typing.Literal[False] = False,
     newton_options: NewtonOptions | None = None,
     observers: typing.Sequence[RunObserver] = (),
-) -> typing.Generator[RunUpdate, None, None]: ...
+) -> typing.Generator[RunSummary, None, None]: ...
 @typing.overload
 def run(
     case: SimulationCase,
     *,
-    yield_states: typing.Literal[False],
+    yield_states: typing.Literal[True],
     newton_options: NewtonOptions | None = None,
     observers: typing.Sequence[RunObserver] = (),
-) -> typing.Generator[RunSummary, None, None]: ...
+) -> typing.Generator[RunUpdate, None, None]: ...
 @typing.overload
 def run(
     case: SimulationCase,
@@ -168,7 +169,7 @@ def run(
 def run(
     case: SimulationCase,
     *,
-    yield_states: bool = True,
+    yield_states: bool = False,
     newton_options: NewtonOptions | None = None,
     observers: typing.Sequence[RunObserver] = (),
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]:
@@ -180,9 +181,10 @@ def run(
     precision.
 
     :param case: The case. Its timer is advanced, so a case is run once.
-    :param yield_states: `True` yields a `RunUpdate` of the state and the summary at the initial
-        state, at every `output_frequency`-th accepted step, at report times and at the end.
-        `False` builds no states and yields the `RunSummary` after every accepted step.
+    :param yield_states: `False` (the default) builds no states and yields the `RunSummary` after
+        every accepted step. `True` yields a `RunUpdate` of the state and the summary at the
+        initial state, at every `output_frequency`-th accepted step, at report times and at the
+        end.
     :param newton_options: Overrides `case.runspec.newton_options`.
     :param observers: Observers of the run (`bores.simulation.observers`), told of the start, of
         every accepted and cut step and of the end. One that raises is dropped from the run.

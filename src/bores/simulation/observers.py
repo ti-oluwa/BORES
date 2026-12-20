@@ -216,24 +216,24 @@ class RunObserver:
 def observe(
     case: SimulationCase,
     *,
-    yield_states: typing.Literal[True] = True,
-    display: typing.Literal["panel", "bar", "log", "none"] = "panel",
-    history: HistoryObserver | None = None,
-    observers: typing.Sequence[RunObserver] = (),
-    newton_options: NewtonOptions | None = None,
-    every: Integer = 1,
-) -> typing.Generator[RunUpdate, None, None]: ...
-@typing.overload
-def observe(
-    case: SimulationCase,
-    *,
-    yield_states: typing.Literal[False],
+    yield_states: typing.Literal[False] = False,
     display: typing.Literal["panel", "bar", "log", "none"] = "panel",
     history: HistoryObserver | None = None,
     observers: typing.Sequence[RunObserver] = (),
     newton_options: NewtonOptions | None = None,
     every: Integer = 1,
 ) -> typing.Generator[RunSummary, None, None]: ...
+@typing.overload
+def observe(
+    case: SimulationCase,
+    *,
+    yield_states: typing.Literal[True],
+    display: typing.Literal["panel", "bar", "log", "none"] = "panel",
+    history: HistoryObserver | None = None,
+    observers: typing.Sequence[RunObserver] = (),
+    newton_options: NewtonOptions | None = None,
+    every: Integer = 1,
+) -> typing.Generator[RunUpdate, None, None]: ...
 @typing.overload
 def observe(
     case: SimulationCase,
@@ -250,7 +250,7 @@ def observe(
 def observe(
     case: SimulationCase,
     *,
-    yield_states: bool = True,
+    yield_states: bool = False,
     display: typing.Literal["panel", "bar", "log", "none"] = "panel",
     history: HistoryObserver | None = None,
     observers: typing.Sequence[RunObserver] = (),
@@ -263,8 +263,8 @@ def observe(
     It yields what `case.run` yields.
 
     :param case: The case to run.
-    :param yield_states: As for `case.run`: `True` yields states with the summary, `False` only
-        the summary.
+    :param yield_states: As for `case.run`: `False` (the default) yields only the summary, `True`
+        yields states with it.
     :param display: `"panel"` a live terminal panel, `"bar"` a progress bar, `"log"` a line per
         step in the log, `"none"` nothing.
     :param history: A `HistoryObserver` to fill, to look at the run afterwards.

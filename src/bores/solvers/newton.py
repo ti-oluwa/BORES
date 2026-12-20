@@ -115,7 +115,11 @@ def run_newton(
 
     for iteration in range(newton_options.maximum_newton_iterations + 1):
         try:
-            assemble_system(workspace=workspace, time_step_size=time_step_size, time=time,)
+            assemble_system(
+                workspace=workspace,
+                time_step_size=time_step_size,
+                time=time,
+            )
         except WellConvergenceError as exc:
             logger.warning(f"A well did not settle: {exc}")
             return finish(False, NewtonFailure.WELL_SOLVE)

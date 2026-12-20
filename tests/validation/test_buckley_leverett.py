@@ -49,7 +49,7 @@ class TestBuckleyLeverett:
     def run(self):
         case, _, _ = make_fresh_case(name="buckley_leverett")
         history = HistoryObserver()
-        states = [update.state for update in case.run(observers=[history])]
+        states = [update.state for update in case.run(yield_states=True, observers=[history])]
         return states, history.wells_table()
 
     def test_the_oil_recovered_matches_the_welge_recovery(self, run) -> None:
