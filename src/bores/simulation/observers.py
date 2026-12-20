@@ -498,8 +498,10 @@ class ProgressObserver(RunObserver):
     )
 
     def __init__(self, *, description: str = "Simulating") -> None:
+        from tqdm import tqdm
+
         self.description = description
-        self.bar: typing.Any = None
+        self.bar: tqdm | None = None
         self.last_time = 0.0
         self.cuts = 0
 
@@ -523,7 +525,7 @@ class ProgressObserver(RunObserver):
     def on_step_accepted(self, report: StepReport) -> None:
         if self.bar is None:
             return
-        self.bar.update(report.time - self.last_time)
+        self.bar.update(float(report.time - self.last_time))
         self.last_time = report.time
         self.bar.set_postfix(
             step=report.step,

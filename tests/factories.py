@@ -477,11 +477,11 @@ END
 """
 
 
-def build_faulted_text(*, nx: int = 6, ny: int = 3, nz: int = 2, throw: int = 1) -> str:
+def build_faulted_text(*, nx: int = 6, ny: int = 3, nz: int = 2, throw: float = 0.5) -> str:
     """
     A water flood across a vertical fault in a corner-point grid. The columns at and beyond
     `nx // 2` sit `throw` layers lower than the ones before, so cells across the fault only
-    partly face each other and join through non-neighbour connections. The injector is in the
+    partly face each other, and are joined by the area they share. The injector is in the
     first column's top layer, the producer in the last column's bottom layer.
     """
     dx, dy, dz, top = 100.0, 100.0, 20.0, 5000.0
