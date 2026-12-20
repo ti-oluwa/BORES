@@ -15,7 +15,11 @@ from bores.solvers.assembly import begin_step
 from bores.solvers.formulation import regime_flags_from_tag
 from bores.solvers.newton import NewtonFailure, NewtonResult, run_newton
 from bores.solvers.ratio_limits import commit_ratios, limits_active
-from bores.solvers.wells import restore_wells_step_start
+from bores.solvers.wells import (
+    couple_wells,
+    restore_wells_step_start,
+    shut_economically_limited_wells,
+)
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import Number
 from bores.wells.workspace import accumulate_well_volumes
@@ -61,9 +65,15 @@ def solve_timestep(
 
     if limits_active(workspace=workspace):
         commit_ratios(workspace=workspace)
+
     advance_hysteresis(workspace=workspace)
     if workspace.wells is not None:
         accumulate_well_volumes(workspace=workspace.wells.workspace, step_size=time_step_size)
+        # The limits are judged on the converged state only: inside an iteration an unconverged
+        # pressure could shut a well for good. A well they shut is shut as a workover would, until
+        # a schedule opens it again.
+        couple_wells(workspace=workspace, enforce_economic_limits=True)
+        shut_economically_limited_wells(terms=workspace.wells)
 
     boundary = workspace.boundary
     if boundary is not None:

@@ -79,13 +79,31 @@ class RunInfo:
 
 @attrs.frozen
 class WellReport:
-    """A well's bottom-hole pressure at the end of a step."""
+    """A well at the end of a step, as the summary vectors (`WOPR`, `WOPT`, `WBHP`...) read it."""
 
     name: str
     """The well's name."""
 
     bottom_hole_pressure: Number
-    """Bottom-hole pressure."""
+    """Bottom-hole pressure, `NaN` for a well that is not flowing."""
+
+    oil_rate: Number
+    """Surface oil rate in the model's units, of the production or the injection."""
+
+    water_rate: Number
+    """Surface water rate."""
+
+    gas_rate: Number
+    """Surface gas rate."""
+
+    cumulative_oil: Number
+    """Surface oil volume the well has produced or injected since the run started."""
+
+    cumulative_water: Number
+    """Surface water volume since the run started."""
+
+    cumulative_gas: Number
+    """Surface gas volume since the run started."""
 
 
 @attrs.frozen
@@ -280,6 +298,20 @@ class HistoryObserver(RunObserver):
     def on_run_end(self, summary: RunSummary | None, error: BaseException | None) -> None:
         self.summary = summary
         self.error = error
+
+    def summary_table(self, **options: typing.Any) -> pd.DataFrame:
+        """
+        The summary vectors the case's schedule recorded (`FOPR`, `WBHP:PROD`, the deck's
+        `SUMMARY` section), one row per report time.
+
+        :param options: Arguments of `SummaryReport.as_dataframe`, such as `keys="W*"`.
+        :returns: The data frame, empty if nothing was recorded.
+        :raises ValueError: If the run has not ended yet.
+        """
+        report = None if self.summary is None else self.summary.report
+        if report is None:
+            raise ValueError("The run has not ended, so its summary vectors are not ready.")
+        return report.as_dataframe(**options)
 
     def steps_table(self) -> pd.DataFrame:
         """One row per accepted step, with the convergence errors split by component."""
@@ -521,6 +553,7 @@ class LivePanelObserver(RunObserver):
                 for well in report.wells:
                     table.add_row(
                         well.name,
-                        f"BHP {well.bottom_hole_pressure:.1f}",
+                        f"oil {well.oil_rate:.4g}  water {well.water_rate:.4g}  "
+                        f"gas {well.gas_rate:.4g}  BHP {well.bottom_hole_pressure:.1f}",
                     )
         return Panel(table, title="BORES run", expand=False)

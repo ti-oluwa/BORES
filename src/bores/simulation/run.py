@@ -13,11 +13,12 @@ import typing
 import attrs
 import numpy as np
 
-from bores.blackoil.state import BlackOilModelState
+from bores.blackoil.state import BlackOilModelState, load_model_state
 from bores.constants import ConstantsContext
 from bores.errors import StopSimulation
 from bores.reservoir.workspace import load_reservoir_state
 from bores.schedule.base import Firings
+from bores.schedule.summary import SummaryReport
 from bores.simulation.case import SimulationCase
 from bores.simulation.observers import (
     RejectionReport,
@@ -72,6 +73,12 @@ class RunSummary:
 
     maximum_mass_balance_error: Number = 0.0
     """The largest `dt |sum R| / sum PV` of any accepted step, over the components."""
+
+    report: SummaryReport | None = None
+    """
+    The summary vectors the case's schedule recorded during the run: `case.summary`, which the
+    `SUMMARY` section of a deck fills. `report.as_dataframe()` is the table of them.
+    """
 
 
 def run(
@@ -137,6 +144,17 @@ def _run(
 
     def current_state(at: Number) -> BlackOilModelState:
         simulation = workspace.inputs
+        source = case.source_model
+        if source is not None:
+            # Carries the wells' states too
+            return load_model_state(
+                source,
+                case.model,
+                simulation_workspace,
+                temperature=simulation.temperature,
+                time=at,
+                dtype=case.dtype,
+            )
         reservoir = case.model.reservoir
         return BlackOilModelState(
             reservoir=load_reservoir_state(
@@ -288,6 +306,7 @@ def _run(
             yield current_state(timer.elapsed_time)
 
     summary.stopped_by_schedule = stopped
+    summary.report = case.summary
     summary.wall_time = clock.perf_counter() - started
     return summary  # noqa: B901
 
@@ -321,9 +340,19 @@ def build_step_report(
     wells: tuple[WellReport, ...] = ()
     terms = workspace.wells
     if terms is not None:
+        wells_workspace = terms.workspace
         wells = tuple(
-            WellReport(name=str(name), bottom_hole_pressure=float(bhp))
-            for name, bhp in zip(terms.compiled.names, terms.workspace.bhps, strict=False)
+            WellReport(
+                name=str(name),
+                bottom_hole_pressure=float(wells_workspace.bhps[row]),
+                oil_rate=float(wells_workspace.surface_oil_rates[row]),
+                water_rate=float(wells_workspace.surface_water_rates[row]),
+                gas_rate=float(wells_workspace.surface_gas_rates[row]),
+                cumulative_oil=float(wells_workspace.cumulative_oil_volumes[row]),
+                cumulative_water=float(wells_workspace.cumulative_water_volumes[row]),
+                cumulative_gas=float(wells_workspace.cumulative_gas_volumes[row]),
+            )
+            for row, name in enumerate(terms.compiled.names)
         )
     return StepReport(
         step=step,

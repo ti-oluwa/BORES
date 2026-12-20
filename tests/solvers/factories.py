@@ -85,10 +85,28 @@ def with_hysteresis(text: str) -> str:
     return out.replace("\nPVTW", "\nEHYSTR\n 0.1 0 1.0 0.1 BOTH RETR DRAIN WATER /\n\nPVTW", 1)
 
 
+def with_economic_limit(text: str, *, minimum_oil_rate: float) -> str:
+    """
+    A deck whose producer `PROD` is shut by a `WECON` oil rate floor.
+
+    :param text: A deck with a `WCONPROD` record for `PROD`, such as SPE1.
+    :param minimum_oil_rate: The rate under which the well is shut.
+    :returns: The deck text.
+    """
+    return text.replace(
+        "\nWCONINJE",
+        f"\nWECON\n 'PROD' {minimum_oil_rate} 0 1* 1* 1* WELL /\n/\n\nWCONINJE",
+        1,
+    )
+
+
 DECKS = {
     "dead_oil_water": lambda: DEAD_OIL_WATER_DECK,
     "three_phase": lambda: without_drsdt(SPE1_DECK.read_text()),
     "three_phase_drsdt": SPE1_DECK.read_text,
+    "three_phase_economic_limit": lambda: with_economic_limit(
+        without_drsdt(SPE1_DECK.read_text()), minimum_oil_rate=1e9
+    ),
     "three_phase_hysteresis": lambda: with_hysteresis(without_drsdt(SPE1_DECK.read_text())),
     "gas_water": lambda: without_drsdt(build_gas_water_text()),
     "wet_gas": SPE3_DECK.read_text,

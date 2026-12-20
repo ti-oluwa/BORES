@@ -270,3 +270,27 @@ class TestMassBalanceOfARun:
         assert len(summary.cumulative_mass_balance_error) == 3
         assert 0.0 <= summary.maximum_mass_balance_error <= tolerance
         assert max(summary.cumulative_mass_balance_error) <= summary.steps * tolerance
+
+
+@pytest.mark.integration
+class TestYieldedWells:
+    def test_a_state_carries_the_wells_as_the_step_left_them(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        generator = case.run()
+        states = [next(generator) for _ in range(3)]
+        generator.close()
+        wells = states[-1].wells
+        assert wells is not None
+        assert set(wells.states) == {"PROD", "INJ"}
+        producer = wells.states["PROD"]
+        assert producer.is_open
+        # SPE1 holds its producer at 20000 STB/day
+        assert producer.surface_rates.oil == pytest.approx(20000.0, rel=1e-3)
+        assert producer.bhp > 1000.0
+
+    def test_a_case_without_its_source_model_yields_states_without_wells(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        generator = attrs.evolve(case, source_model=None).run()
+        states = [next(generator) for _ in range(2)]
+        generator.close()
+        assert states[-1].wells is None

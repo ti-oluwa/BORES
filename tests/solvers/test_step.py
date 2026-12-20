@@ -7,6 +7,9 @@ from bores.solvers.assembly import begin_step
 from bores.solvers.newton import NewtonFailure
 from bores.solvers.properties import evaluate_properties
 from bores.solvers.step import advance_hysteresis, solve_timestep
+from bores.solvers.wells import WellTerms, couple_wells, refresh_well_layout
+from bores.wells.base import CompletionStatus
+from bores.wells.compile import get_well_open_status_tag
 from tests.simulation.test_run import make_fresh_case
 from tests.solvers.factories import (
     make_case_with_wells,
@@ -190,3 +193,61 @@ class TestWellVolumes:
         np.testing.assert_allclose(wells.cumulative_oil_volumes, wells.surface_oil_rates * 1.0)
         np.testing.assert_allclose(wells.cumulative_gas_volumes, wells.surface_gas_rates * 1.0)
         assert wells.cumulative_oil_volumes.any()
+
+
+class TestEconomicLimits:
+    """Economic limits are judged on the converged state and shut a well, as a workover would."""
+
+    def producer_row(self, terms: WellTerms) -> int:
+        return list(terms.compiled.names).index("PROD")
+
+    def test_a_well_under_its_rate_floor_is_shut_after_the_step_that_found_it(self) -> None:
+        _, workspace = make_case_with_wells(name="three_phase_economic_limit")
+        terms = workspace.wells
+        assert terms is not None
+        producer = self.producer_row(terms)
+        result = solve_timestep(
+            workspace=workspace, time_step_size=1.0, time=1.0, newton_options=NewtonOptions()
+        )
+        assert result.converged
+        assert terms.compiled.open_statuses[producer] == get_well_open_status_tag(
+            status=CompletionStatus.SHUT
+        )
+        # the step's own production counted before the well was shut
+        produced = terms.workspace.cumulative_oil_volumes[producer]
+        assert produced > 0.0
+        later = solve_timestep(
+            workspace=workspace, time_step_size=1.0, time=2.0, newton_options=NewtonOptions()
+        )
+        assert later.converged
+        assert terms.workspace.surface_oil_rates[producer] == 0.0
+        assert terms.workspace.cumulative_oil_volumes[producer] == produced
+
+    def test_a_schedule_can_open_the_shut_well_again(self) -> None:
+        _, workspace = make_case_with_wells(name="three_phase_economic_limit")
+        terms = workspace.wells
+        assert terms is not None
+        producer = self.producer_row(terms)
+        solve_timestep(
+            workspace=workspace, time_step_size=1.0, time=1.0, newton_options=NewtonOptions()
+        )
+        terms.compiled.set_open_status(well_row=producer, status=CompletionStatus.OPEN)
+        refresh_well_layout(workspace=workspace, cell_center_depths=terms.cell_center_depths)
+        assert terms.workspace.economic_shutins[producer] == 0
+        # Open again, its rate is back as soon as it is resolved, though the floor shuts it once
+        # more at the end of the step that finds it still under
+        couple_wells(workspace=workspace)
+        assert terms.workspace.surface_oil_rates[producer] > 0.0
+
+    def test_a_well_above_its_floor_stays_open(self) -> None:
+        _, workspace = make_case_with_wells(name="three_phase")
+        terms = workspace.wells
+        assert terms is not None
+        result = solve_timestep(
+            workspace=workspace, time_step_size=1.0, time=1.0, newton_options=NewtonOptions()
+        )
+        assert result.converged
+        assert not terms.workspace.economic_shutins.any()
+        assert (
+            terms.compiled.open_statuses == get_well_open_status_tag(status=CompletionStatus.OPEN)
+        ).all()

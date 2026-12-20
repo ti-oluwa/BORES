@@ -131,6 +131,13 @@ class SimulationCase:
     If `hysteresis` is `None`, the case's initial state's hysteresis configuration is used.
     """
 
+    source_model: BlackOilModel | None = attrs.field(default=None, repr=False, eq=False)
+    """
+    The model `model` was compiled from. Its wells are what `load_model_state` needs to give the
+    states of a run their well states. `None` for a case built from a compiled model alone, whose
+    states then carry no wells.
+    """
+
     dtype: npt.DTypeLike = attrs.field(factory=get_dtype)
     """Array dtype for every buffer. `bores.precision.get_dtype()` if not provided"""
 
@@ -216,7 +223,7 @@ class SimulationCase:
         *,
         newton_options: "NewtonOptions | None" = None,
         observers: "typing.Sequence[RunObserver]" = (),
-    ) -> "typing.Generator[BlackOilModelState, None, RunSummary]":
+    ) -> "typing.Generator[BlackOilModelState, None, RunSummary | None]":
         """
         Runs the case to the end of its timer with the fully implicit solver, yielding states.
 
@@ -1119,6 +1126,7 @@ def load_case(
         salinity=resolved_salinity,
         hysteresis=hysteresis,
         dtype=dtype,
+        source_model=model,
     )
     try:
         case.sync_timer()

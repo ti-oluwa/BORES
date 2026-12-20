@@ -73,6 +73,7 @@ def begin_step(*, workspace: SolverWorkspace, time_step_size: Number | None = No
         reservoir = workspace.inputs.reservoir
         np.copyto(previous[0], reservoir.water_saturation)
         np.copyto(previous[1], reservoir.gas_saturation)
+
     state.switch_count[:] = 0
     if limited:
         set_ceilings(workspace=workspace, time_step_size=typing.cast("Number", time_step_size))

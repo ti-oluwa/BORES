@@ -42,6 +42,7 @@ from bores.types import (
     ThreeDimensions,
     TwoDimensions,
 )
+from bores.wells.base import CompletionStatus
 from bores.wells.compile import CompiledWellSystem, WellKind
 from bores.wells.coupling import (
     DERIVATIVE_SHAPES,
@@ -74,6 +75,7 @@ __all__ = [
     "refresh_well_layout",
     "restore_wells_step_start",
     "scatter_well_rates",
+    "shut_economically_limited_wells",
 ]
 
 OIL, WATER, GAS = 0, 1, 2
@@ -149,6 +151,9 @@ class WellTerms(typing.NamedTuple):
     cross_count: IntArray[OneDimension]
     """Shape `(1,)`. How many entries of the `cross_*` arrays are in use."""
 
+    cell_center_depths: FloatArray[OneDimension] | None = None
+    """Depth of every cell centre, to lay the flowing connections out again when a well is shut."""
+
     step_start: tuple[NumberArray[OneDimension], ...] = ()
     """Copies of `PERSISTENT_ARRAYS` as the step started, to go back to if it fails."""
 
@@ -200,6 +205,7 @@ def build_well_terms(
         cross_columns=np.zeros(capacity, dtype=np.int64),
         cross_values=np.zeros(capacity, dtype=np.float64),
         cross_count=np.zeros(1, dtype=np.int64),
+        cell_center_depths=cell_center_depths,  # type: ignore[arg-type]
         step_start=tuple(getattr(workspace, name).copy() for name in PERSISTENT_ARRAYS),
     )
 
@@ -221,7 +227,35 @@ def refresh_well_layout(
     )
 
 
-def couple_wells(*, workspace: "SolverWorkspace", enforce_economic_limits: bool = False) -> None:
+def shut_economically_limited_wells(*, terms: WellTerms | None) -> Integer:
+    """
+    Shuts the wells whose economic limits were just found violated, as a workover would.
+
+    The well's own open flag is set to shut, which is what a `WELOPEN` undoes, so a schedule can
+    open the well again. The violation flag is cleared, because the status carries it from here.
+
+    :param terms: The well terms, after `couple_wells` with the limits enforced.
+    :returns: How many wells were shut.
+    """
+    if terms is None:
+        return 0
+    shutins = terms.workspace.economic_shutins
+    rows = np.flatnonzero(shutins)
+    if rows.shape[0]:
+        terms.compiled.set_open_status(well_row=rows, status=CompletionStatus.SHUT)
+        shutins[rows] = 0
+        assert terms.cell_center_depths is not None
+        refresh_flowing_layout(
+            terms.coupling,
+            compiled_system=terms.compiled,
+            cell_center_depths=terms.cell_center_depths,
+        )
+    return int(rows.shape[0])
+
+
+def couple_wells(
+    *, workspace: "SolverWorkspace", enforce_economic_limits: Boolean = False
+) -> None:
     """
     Solves the wells at the current iterate and adds their terms to the residual and diagonal.
 
