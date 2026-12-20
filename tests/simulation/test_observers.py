@@ -26,12 +26,8 @@ class Counts(RunObserver):
 def run_with(*observers: RunObserver, name: str = "three_phase") -> tuple[list, object]:
     case, _, _ = make_fresh_case(name=name)
     generator = case.run(observers=observers)
-    states = []
-    while True:
-        try:
-            states.append(next(generator))
-        except StopIteration as stop:
-            return states, stop.value
+    updates = list(generator)
+    return [update.state for update in updates], updates[-1].summary
 
 
 @pytest.mark.integration
@@ -115,13 +111,7 @@ class TestObserve:
         case, _, _ = make_fresh_case(name="three_phase")
         history = HistoryObserver()
         generator = bores.observe(case, display="log", history=history)
-        states = []
-        while True:
-            try:
-                states.append(next(generator))
-            except StopIteration as stop:
-                summary = stop.value
-                break
+        summary = list(generator)[-1].summary
         assert len(history.steps) == summary.steps > 0
         assert history.summary is summary
 

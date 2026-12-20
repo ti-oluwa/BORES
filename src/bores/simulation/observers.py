@@ -32,10 +32,9 @@ from bores.types import Integer, Number
 if typing.TYPE_CHECKING:
     import pandas as pd
 
-    from bores.blackoil.state import BlackOilModelState
     from bores.simulation.case import SimulationCase
     from bores.simulation.options import NewtonOptions
-    from bores.simulation.run import RunSummary
+    from bores.simulation.run import RunSummary, RunUpdate
 
 logger = logging.getLogger(__name__)
 
@@ -213,28 +212,66 @@ class RunObserver:
         """
 
 
+@typing.overload
 def observe(
     case: SimulationCase,
     *,
+    yield_states: typing.Literal[True] = True,
     display: typing.Literal["panel", "bar", "log", "none"] = "panel",
     history: HistoryObserver | None = None,
     observers: typing.Sequence[RunObserver] = (),
     newton_options: NewtonOptions | None = None,
     every: Integer = 1,
-) -> typing.Generator[BlackOilModelState, None, RunSummary]:
+) -> typing.Generator[RunUpdate, None, None]: ...
+@typing.overload
+def observe(
+    case: SimulationCase,
+    *,
+    yield_states: typing.Literal[False],
+    display: typing.Literal["panel", "bar", "log", "none"] = "panel",
+    history: HistoryObserver | None = None,
+    observers: typing.Sequence[RunObserver] = (),
+    newton_options: NewtonOptions | None = None,
+    every: Integer = 1,
+) -> typing.Generator[RunSummary, None, None]: ...
+@typing.overload
+def observe(
+    case: SimulationCase,
+    *,
+    yield_states: bool,
+    display: typing.Literal["panel", "bar", "log", "none"] = "panel",
+    history: HistoryObserver | None = None,
+    observers: typing.Sequence[RunObserver] = (),
+    newton_options: NewtonOptions | None = None,
+    every: Integer = 1,
+) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
+
+
+def observe(
+    case: SimulationCase,
+    *,
+    yield_states: bool = True,
+    display: typing.Literal["panel", "bar", "log", "none"] = "panel",
+    history: HistoryObserver | None = None,
+    observers: typing.Sequence[RunObserver] = (),
+    newton_options: NewtonOptions | None = None,
+    every: Integer = 1,
+) -> typing.Generator[RunUpdate | RunSummary, None, None]:
     """
     Runs `case` with a display, the replacement of the old `bores.monitor`.
 
-    It yields what `case.run` yields and returns the same `RunSummary`.
+    It yields what `case.run` yields.
 
     :param case: The case to run.
+    :param yield_states: As for `case.run`: `True` yields states with the summary, `False` only
+        the summary.
     :param display: `"panel"` a live terminal panel, `"bar"` a progress bar, `"log"` a line per
         step in the log, `"none"` nothing.
     :param history: A `HistoryObserver` to fill, to look at the run afterwards.
     :param observers: Further observers.
     :param newton_options: Overrides `case.runspec.newton_options`.
     :param every: Refresh the panel or write a log line every this many accepted steps.
-    :returns: A generator of states, whose return value is the `RunSummary`.
+    :returns: A generator of `RunUpdate` or `RunSummary`, by `yield_states`.
     """
     shown: list[RunObserver] = []
     if display == "panel":
@@ -248,8 +285,11 @@ def observe(
         shown.append(history)
     shown.extend(observers)
 
-    summary = yield from case.run(newton_options=newton_options, observers=shown)
-    return summary  # noqa: B901
+    yield from case.run(
+        yield_states=yield_states,
+        newton_options=newton_options,
+        observers=shown,
+    )
 
 
 def notify(

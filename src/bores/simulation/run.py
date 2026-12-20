@@ -1,8 +1,11 @@
 """
 The main run loop of the fully implicit solver.
 
-`run` is a generator: it yields the initial state, then a state after every `output_frequency`
-accepted steps and after the last one, and returns a `RunSummary`. It owns the clock and the
+`run` is a generator. By default it yields a `RunUpdate`, the model state with the `RunSummary` so
+far, first for the initial state, then after every `output_frequency` accepted steps and after the
+last one. With `yield_states=False` it builds no states and yields the `RunSummary` alone after
+every accepted step, which is all a caller needs who only wants the summary report. The summary is
+one live object, so the last item yielded is the finished summary. It owns the clock and the
 schedule. The solver (`bores.solvers`) owns the step.
 """
 
@@ -81,47 +84,94 @@ class RunSummary:
     """
 
 
+class RunUpdate(typing.NamedTuple):
+    """What `run` yields when it yields states."""
+
+    state: BlackOilModelState
+    """The model state, with the case's precision."""
+
+    summary: RunSummary
+    """What the run has done so far. The same object every time, so it is final after the last."""
+
+
+@typing.overload
 def run(
     case: SimulationCase,
     *,
+    yield_states: typing.Literal[True] = True,
     newton_options: NewtonOptions | None = None,
     observers: typing.Sequence[RunObserver] = (),
-) -> typing.Generator[BlackOilModelState, None, RunSummary | None]:
+) -> typing.Generator[RunUpdate, None, None]: ...
+@typing.overload
+def run(
+    case: SimulationCase,
+    *,
+    yield_states: typing.Literal[False],
+    newton_options: NewtonOptions | None = None,
+    observers: typing.Sequence[RunObserver] = (),
+) -> typing.Generator[RunSummary, None, None]: ...
+@typing.overload
+def run(
+    case: SimulationCase,
+    *,
+    yield_states: bool,
+    newton_options: NewtonOptions | None = None,
+    observers: typing.Sequence[RunObserver] = (),
+) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
+
+
+def run(
+    case: SimulationCase,
+    *,
+    yield_states: bool = True,
+    newton_options: NewtonOptions | None = None,
+    observers: typing.Sequence[RunObserver] = (),
+) -> typing.Generator[RunUpdate | RunSummary, None, None]:
     """
-    Runs `case` to the end of its timer, yielding states.
+    Runs `case` to the end of its timer, yielding its progress.
 
     The run's constants (`case.runspec.constants`) are in force while it runs, and the arrays of
     the states it yields have the case's precision (`case.dtype`). The solve itself is in double
     precision.
 
     :param case: The case. Its timer is advanced, so a case is run once.
+    :param yield_states: `True` yields a `RunUpdate` of the state and the summary at the initial
+        state, at every `output_frequency`-th accepted step, at report times and at the end.
+        `False` builds no states and yields the `RunSummary` after every accepted step.
     :param newton_options: Overrides `case.runspec.newton_options`.
     :param observers: Observers of the run (`bores.simulation.observers`), told of the start, of
         every accepted and cut step and of the end. One that raises is dropped from the run.
-    :returns: A generator of states, whose return value is the `RunSummary`.
+    :returns: A generator of `RunUpdate` or of `RunSummary`, by `yield_states`.
     :raises SimulationError: If a step cannot be solved at the smallest step the timer allows.
     """
     live = list(observers)
-    summary: RunSummary | None = None
+    summary = RunSummary()
     failure: BaseException | None = None
     try:
         with ConstantsContext(case.runspec.constants):
-            summary = yield from _run(case, newton_options=newton_options, observers=live)
+            yield from _run(
+                case,
+                summary=summary,
+                yield_states=yield_states,
+                newton_options=newton_options,
+                observers=live,
+            )
     except BaseException as error:
         failure = error
         raise
     finally:
         notify(live, "on_run_end", summary, failure)
-    return summary  # noqa: B901
 
 
 def _run(
     case: SimulationCase,
     *,
+    summary: RunSummary,
+    yield_states: bool,
     newton_options: NewtonOptions | None,
     observers: list[RunObserver],
-) -> typing.Generator[BlackOilModelState, None, RunSummary]:
-    """The run loop of `run`, inside the run's constants."""
+) -> typing.Generator[RunUpdate | RunSummary, None, None]:
+    """The run loop of `run`, inside the run's constants. It fills `summary`."""
     runspec = case.runspec
     timer = runspec.timer
     assert timer is not None
@@ -137,7 +187,7 @@ def _run(
     workspace = build_solver_workspace(case=case, simulation_workspace=simulation_workspace)
     # The timer counts in the unit system's time unit (days for FIELD and METRIC)
     days_per_unit = 1.0 / Time(days=1, unit_system=case.model.unit_system)
-    summary = RunSummary()
+    summary.report = case.summary
     firings = Firings()
     started = clock.perf_counter()
     previous_time: Number | None = None
@@ -213,7 +263,11 @@ def _run(
             precision=np.dtype(case.dtype).name,
         ),
     )
-    yield current_state(0.0)
+    if yield_states:
+        yield RunUpdate(state=current_state(0.0), summary=summary)
+    else:
+        yield summary
+
     stopped = advance_schedule(0.0)
     while not stopped and not timer.done():
         step_size = timer.propose_step_size()
@@ -302,6 +356,12 @@ def _run(
             )
 
         stopped = advance_schedule(timer.elapsed_time)
+        summary.stopped_by_schedule = stopped
+        summary.wall_time = clock.perf_counter() - started
+        if not yield_states:
+            yield summary
+            continue
+        
         output = runspec.output_options
         at_report_time = output.output_at_report_times and (
             case.time_targets.snap(timer.elapsed_time, tolerance=timer.time_tolerance) is not None
@@ -312,12 +372,10 @@ def _run(
             or at_report_time
             or summary.steps % output.output_frequency == 0
         ):
-            yield current_state(timer.elapsed_time)
+            yield RunUpdate(state=current_state(timer.elapsed_time), summary=summary)
 
     summary.stopped_by_schedule = stopped
-    summary.report = case.summary
     summary.wall_time = clock.perf_counter() - started
-    return summary  # noqa: B901
 
 
 def worst_cell_of(*, workspace: SolverWorkspace, report: ConvergenceReport) -> Integer | None:

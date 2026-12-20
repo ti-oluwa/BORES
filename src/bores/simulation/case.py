@@ -72,10 +72,9 @@ from bores.wells.model import TubingPerformance, WellSystem
 from bores.wells.schedule import check_vfp_references
 
 if typing.TYPE_CHECKING:
-    from bores.blackoil.state import BlackOilModelState
     from bores.simulation.observers import RunObserver
     from bores.simulation.options import NewtonOptions
-    from bores.simulation.run import RunSummary
+    from bores.simulation.run import RunSummary, RunUpdate
 
 __all__ = ["SimulationCase", "load_case", "load_summary_schedule"]
 
@@ -218,27 +217,62 @@ class SimulationCase:
             object.__setattr__(self, "_workspace", self.build_workspace(dtype=self.dtype))
         return typing.cast(SimulationWorkspace, self._workspace)
 
+    @typing.overload
     def run(
         self,
         *,
+        yield_states: "typing.Literal[True]" = True,
         newton_options: "NewtonOptions | None" = None,
         observers: "typing.Sequence[RunObserver]" = (),
-    ) -> "typing.Generator[BlackOilModelState, None, RunSummary | None]":
+    ) -> "typing.Generator[RunUpdate, None, None]": ...
+    @typing.overload
+    def run(
+        self,
+        *,
+        yield_states: "typing.Literal[False]",
+        newton_options: "NewtonOptions | None" = None,
+        observers: "typing.Sequence[RunObserver]" = (),
+    ) -> "typing.Generator[RunSummary, None, None]": ...
+    @typing.overload
+    def run(
+        self,
+        *,
+        yield_states: bool,
+        newton_options: "NewtonOptions | None" = None,
+        observers: "typing.Sequence[RunObserver]" = (),
+    ) -> "typing.Generator[RunUpdate | RunSummary, None, None]": ...
+
+    def run(
+        self,
+        *,
+        yield_states: bool = True,
+        newton_options: "NewtonOptions | None" = None,
+        observers: "typing.Sequence[RunObserver]" = (),
+    ) -> "typing.Generator[RunUpdate | RunSummary, None, None]":
         """
-        Runs the case to the end of its timer with the fully implicit solver, yielding states.
+        Runs the case to the end of its timer with the fully implicit solver, yielding progress.
 
         Takes the arguments of `bores.simulation.run.run`. The case's timer is advanced, so a case
         is run once.
 
+        :param yield_states: `True` yields a `RunUpdate` (state and summary so far) every
+            `output_frequency` accepted steps and at report times. `False` builds no states and
+            yields the `RunSummary` after every accepted step.
         :param newton_options: Overrides `runspec.newton_options`.
         :param observers: Observers of the run, see `bores.simulation.observers`.
-        :returns: A generator of states, whose return value is the `RunSummary`.
+        :returns: A generator of `RunUpdate` or `RunSummary`, by `yield_states`. The summary is one
+            live object, final after the last item.
         :raises SimulationError: If a step cannot be solved at the smallest step the timer allows.
         """
         # Imported here because the run loop imports this module.
         from bores.simulation.run import run
 
-        return run(self, newton_options=newton_options, observers=observers)
+        return run(
+            self,
+            yield_states=yield_states,
+            newton_options=newton_options,
+            observers=observers,
+        )
 
     def build_workspace(self, *, dtype: npt.DTypeLike = None) -> SimulationWorkspace:
         dtype = np.dtype(dtype) if dtype is not None else self.dtype

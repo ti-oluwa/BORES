@@ -1,7 +1,6 @@
 """Tests for `bores.simulation.run`."""
 
 import itertools
-import typing
 
 import attrs
 import numpy as np
@@ -24,13 +23,8 @@ def drain(
     case: SimulationCase,
 ) -> tuple[list[BlackOilModelState], RunSummary]:
     """Runs `case` to the end, returning its states and summary."""
-    generator = run(case)
-    states: list[BlackOilModelState] = []
-    while True:
-        try:
-            states.append(next(generator))
-        except StopIteration as stop:
-            return states, typing.cast("RunSummary", stop.value)
+    updates = list(run(case))
+    return [update.state for update in updates], updates[-1].summary
 
 
 @pytest.mark.integration
@@ -81,14 +75,8 @@ class TestRunStops:
 class TestCaseRunMethod:
     def test_it_runs_the_case_like_the_run_function(self) -> None:
         case, _, _ = make_fresh_case(name="three_phase")
-        generator = case.run()
-        states = []
-        while True:
-            try:
-                states.append(next(generator))
-            except StopIteration as stop:
-                summary = stop.value
-                break
+        updates = list(case.run())
+        states, summary = [update.state for update in updates], updates[-1].summary
         assert states[-1].time == pytest.approx(case.runspec.timer.simulation_time)
         assert summary.steps == len(states) - 1
 
@@ -206,7 +194,7 @@ class TestPhaseSystemsRun:
     def test_the_first_steps_stay_finite_and_physical(self, name: str) -> None:
         case, _, _ = make_fresh_case(name=name)
         generator = case.run()
-        states = [next(generator) for _ in range(self.STEPS + 1)]
+        states = [next(generator).state for _ in range(self.STEPS + 1)]
         generator.close()
         times = [state.time for state in states]
         assert times == sorted(set(times))
@@ -238,7 +226,7 @@ class TestSolutionGasLimit:
     def first_states(name: str) -> list[BlackOilModelState]:
         case, _, _ = make_fresh_case(name=name)
         generator = case.run()
-        states = [next(generator) for _ in range(TestSolutionGasLimit.STEPS + 1)]
+        states = [next(generator).state for _ in range(TestSolutionGasLimit.STEPS + 1)]
         generator.close()
         return states
 
@@ -259,13 +247,7 @@ class TestSolutionGasLimit:
 class TestMassBalanceOfARun:
     def test_a_run_with_wells_closes_its_mass_balance_to_the_newton_tolerance(self) -> None:
         case, _, _ = make_fresh_case(name="three_phase")
-        generator = case.run()
-        while True:
-            try:
-                next(generator)
-            except StopIteration as stop:
-                summary = stop.value
-                break
+        summary = list(case.run(yield_states=False))[-1]
         tolerance = case.runspec.newton_options.newton_tolerance
         assert len(summary.cumulative_mass_balance_error) == 3
         assert 0.0 <= summary.maximum_mass_balance_error <= tolerance
@@ -277,7 +259,7 @@ class TestYieldedWells:
     def test_a_state_carries_the_wells_as_the_step_left_them(self) -> None:
         case, _, _ = make_fresh_case(name="three_phase")
         generator = case.run()
-        states = [next(generator) for _ in range(3)]
+        states = [next(generator).state for _ in range(3)]
         generator.close()
         wells = states[-1].wells
         assert wells is not None
@@ -291,7 +273,7 @@ class TestYieldedWells:
     def test_a_case_without_its_source_model_yields_states_without_wells(self) -> None:
         case, _, _ = make_fresh_case(name="three_phase")
         generator = attrs.evolve(case, source_model=None).run()
-        states = [next(generator) for _ in range(2)]
+        states = [next(generator).state for _ in range(2)]
         generator.close()
         assert states[-1].wells is None
 
@@ -307,7 +289,7 @@ class TestOutputAtReportTimes:
             output_at_report_times=at_report_times,
         )
         case = attrs.evolve(case, runspec=attrs.evolve(case.runspec, output_options=output))
-        return [state.time for state in case.run()], case
+        return [update.state.time for update in case.run()], case
 
     def test_a_state_comes_out_at_every_report_time_whatever_the_frequency(self) -> None:
         times, case = self.times(at_report_times=True)
@@ -321,3 +303,37 @@ class TestOutputAtReportTimes:
     def test_without_it_only_the_first_and_last_states_come_out(self) -> None:
         times, _ = self.times(at_report_times=False)
         assert len(times) == 2
+
+
+@pytest.mark.integration
+class TestYieldStates:
+    """`yield_states` picks between states with the summary, and the summary alone."""
+
+    def test_without_states_it_yields_the_live_summary_after_every_accepted_step(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        yielded = list(case.run(yield_states=False))
+        assert all(item is yielded[0] for item in yielded)
+        assert isinstance(yielded[0], RunSummary)
+        assert len(yielded) == yielded[0].steps + 1
+        assert yielded[0].time == pytest.approx(case.runspec.timer.simulation_time)
+        assert yielded[0].report is case.summary
+
+    def test_the_summary_grows_as_the_run_goes(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        seen = [(item.steps, item.time) for item in case.run(yield_states=False)]
+        assert [steps for steps, _ in seen] == list(range(len(seen)))
+        assert [time for _, time in seen] == sorted(time for _, time in seen)
+
+    def test_both_modes_end_on_the_same_summary(self) -> None:
+        with_states = list(make_fresh_case(name="three_phase")[0].run())[-1].summary
+        alone = list(make_fresh_case(name="three_phase")[0].run(yield_states=False))[-1]
+        assert (alone.steps, alone.rejections, alone.newton_iterations) == (
+            with_states.steps,
+            with_states.rejections,
+            with_states.newton_iterations,
+        )
+
+    def test_with_states_every_update_carries_the_same_summary(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        updates = list(case.run())
+        assert all(update.summary is updates[0].summary for update in updates)
