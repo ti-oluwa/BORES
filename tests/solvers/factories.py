@@ -25,6 +25,7 @@ from tests.factories import (
     SPE1_DECK,
     SPE3_DECK,
     build_buckley_leverett_text,
+    build_faulted_text,
     build_five_spot_text,
     build_gas_water_text,
 )
@@ -136,6 +137,7 @@ DECKS = {
     "gas_water": lambda: without_drsdt(build_gas_water_text()),
     "buckley_leverett": build_buckley_leverett_text,
     "five_spot": build_five_spot_text,
+    "faulted": build_faulted_text,
     "wet_gas": SPE3_DECK.read_text,
     "dissolved_gas_in_water": build_dissolved_gas_in_water_text,
 }
@@ -204,6 +206,32 @@ def make_case_with_tubing_limit(*, thp: float, with_tubing: bool = True) -> Simu
             tubing_performance=tubing,
             temperature=200.0,
         )
+
+
+def make_case_with_nnc(
+    *, name: str, cells: tuple[int, int], transmissibility: float
+) -> SimulationCase:
+    """
+    A fresh case `name` whose grid has one non-neighbour connection between two cells. Not cached.
+
+    :param name: A name `make_tiny_case` knows.
+    :param cells: The two cells the connection joins, by cell index.
+    :param transmissibility: Its flow transmissibility.
+    :returns: The case.
+    """
+    case, _, _ = make_tiny_case.__wrapped__(name=name)
+    reservoir = case.model.reservoir
+    grid = attrs.evolve(
+        reservoir.grid,  # type: ignore[type-var]
+        nnc_cell_indices=np.array([cells], dtype=np.int32),
+        nnc_transmissibilities=np.array([transmissibility]),
+    )
+    # The reservoir is not an attrs class and keeps the transmissibilities it computed from the
+    # grid it was built with
+    object.__setattr__(reservoir, "grid", grid)
+    reservoir.invalidate_transmissibilities()
+    object.__setattr__(case, "_workspace", None)
+    return case
 
 
 def make_bounded_case(

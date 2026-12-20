@@ -475,3 +475,98 @@ TSTEP
    60*5 /
 END
 """
+
+
+def build_faulted_text(*, nx: int = 6, ny: int = 3, nz: int = 2, throw: int = 1) -> str:
+    """
+    A water flood across a vertical fault in a corner-point grid. The columns at and beyond
+    `nx // 2` sit `throw` layers lower than the ones before, so cells across the fault only
+    partly face each other and join through non-neighbour connections. The injector is in the
+    first column's top layer, the producer in the last column's bottom layer.
+    """
+    dx, dy, dz, top = 100.0, 100.0, 20.0, 5000.0
+    pillars = []
+    for j in range(ny + 1):
+        for i in range(nx + 1):
+            pillars.append(
+                f"{i * dx} {j * dy} {top - 10 * dz} {i * dx} {j * dy} {top + (nz + 10) * dz}"
+            )
+    fault = nx // 2
+    zcorn = []
+    for surface in range(2 * nz):
+        layer, lower = divmod(surface, 2)
+        for _ in range(2 * ny):
+            for corner in range(2 * nx):
+                shift = throw * dz if corner // 2 >= fault else 0.0
+                zcorn.append(f"{top + (layer + lower) * dz + shift}")
+    cells = nx * ny * nz
+    rows = []
+    for index in range(21):
+        saturation = 0.1 + 0.9 * index / 20
+        mobile = (saturation - 0.1) / 0.9
+        capillary = 0.001 if index == 0 else 0
+        rows.append(f"{saturation:.4f} {mobile**2:.6f} {(1 - mobile) ** 2:.6f} {capillary}")
+    table = "\n".join(rows)
+    pillar_text = "\n".join(pillars)
+    zcorn_text = " ".join(zcorn)
+    return f"""RUNSPEC
+TITLE
+   Faulted flood
+DIMENS
+   {nx} {ny} {nz} /
+OIL
+WATER
+FIELD
+START
+   1 'JAN' 2015 /
+WELLDIMS
+   2 1 1 2 /
+GRID
+COORD
+{pillar_text}
+/
+ZCORN
+{zcorn_text}
+/
+PORO
+   {cells}*0.2 /
+PERMX
+   {cells}*200 /
+PERMY
+   {cells}*200 /
+PERMZ
+   {cells}*200 /
+PROPS
+PVDO
+14.7 1.0 2.0
+9014.7 0.9999 2.0 /
+PVTW
+   4000 1.0 1.0E-8 0.5 0.0 /
+ROCK
+   4000 1.0E-9 /
+SWOF
+{table} /
+DENSITY
+   53.0 62.4 0.0533 /
+SOLUTION
+EQUIL
+   5000 4000 5300 0 0 0 0 0 0 /
+SCHEDULE
+WELSPECS
+   'PROD' 'G1' {nx} 1 5010 'OIL' /
+   'INJ'  'G1' 1 1 5010 'WATER' /
+/
+COMPDAT
+   'PROD' {nx} 1 {nz} {nz} 'OPEN' 1* 1* 0.5 /
+   'INJ'  1 1 1 1 'OPEN' 1* 1* 0.5 /
+/
+WCONPROD
+   'PROD' 'OPEN' 'BHP' 5* 3600 /
+/
+WCONINJE
+   'INJ' 'WATER' 'OPEN' 'RATE' 300 1* 9014 /
+/
+TSTEP
+   60*5 /
+END
+"""
