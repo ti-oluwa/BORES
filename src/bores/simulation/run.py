@@ -19,7 +19,7 @@ from bores.errors import StopSimulation
 from bores.reservoir.workspace import load_reservoir_state
 from bores.schedule.base import Firings
 from bores.simulation.case import SimulationCase
-from bores.simulation.monitoring import (
+from bores.simulation.observers import (
     RejectionReport,
     RunInfo,
     RunObserver,
@@ -78,7 +78,7 @@ def run(
 
     :param case: The case. Its timer is advanced, so a case is run once.
     :param newton_options: Overrides `case.runspec.newton_options`.
-    :param observers: Observers of the run (`bores.simulation.monitoring`), told of the start, of
+    :param observers: Observers of the run (`bores.simulation.observers`), told of the start, of
         every accepted and cut step and of the end. One that raises is dropped from the run.
     :returns: A generator of states, whose return value is the `RunSummary`.
     :raises SimulationError: If a step cannot be solved at the smallest step the timer allows.
