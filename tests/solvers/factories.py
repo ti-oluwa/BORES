@@ -3,6 +3,7 @@
 import functools
 import re
 import tempfile
+import typing
 import warnings
 from pathlib import Path
 
@@ -108,6 +109,44 @@ def with_group_oil_target(text: str, *, group: str, oil_rate: float) -> str:
     )
 
 
+def with_capillary_pressure(text: str) -> str:
+    """
+    A deck whose `SWOF` and `SGOF` tables carry a capillary pressure, falling from 10 psi at the
+    lowest water saturation to zero at the highest, and rising 6 psi per unit of gas saturation.
+
+    :param text: A deck with `SWOF` and `SGOF` tables, such as SPE1.
+    :returns: The deck text.
+    """
+    lines = text.split("\n")
+
+    def rewrite(keyword: str, pressure: typing.Callable[[float], float]) -> None:
+        start = next(i for i, line in enumerate(lines) if line.strip() == keyword)
+        end = next(i for i in range(start, len(lines)) if lines[i].rstrip().endswith("/"))
+        for index in range(start + 1, end + 1):
+            content = lines[index].split("--")[0].strip().rstrip("/").split()
+            if not content:
+                continue
+            content[3] = repr(pressure(float(content[0])))
+            lines[index] = " ".join(content) + (" /" if index == end else "")
+
+    rewrite("SWOF", lambda sw: 10.0 * (1.0 - sw) / 0.88)
+    rewrite("SGOF", lambda sg: 6.0 * sg)
+    return "\n".join(lines)
+
+
+def with_endpoint_scaling(text: str) -> str:
+    """
+    A deck whose cells have their own connate and critical water saturations (`SWL`, `SWCR`), so
+    the saturation functions are scaled cell by cell.
+
+    :param text: A deck with 300 cells and a `PVTW` record, such as SPE1.
+    :returns: The deck text.
+    """
+    connate = " ".join(f"{0.10 + 0.01 * (cell % 5):.2f}" for cell in range(300))
+    out = text.replace("RUNSPEC\n", "RUNSPEC\nENDSCALE\n/\n", 1)
+    return out.replace("\nPVTW", f"\nSWL\n {connate} /\n\nSWCR\n {connate} /\n\nPVTW", 1)
+
+
 def as_depletion(text: str) -> str:
     """
     A deck whose injector is shut and whose timer runs sixty ten-day steps, so that the producer
@@ -143,6 +182,8 @@ DECKS = {
         without_drsdt(SPE1_DECK.read_text(encoding="utf-8")), group="G1", oil_rate=5000.0
     ),
     "three_phase_depletion": lambda: as_depletion(without_drsdt(SPE1_DECK.read_text())),
+    "three_phase_capillary": lambda: with_capillary_pressure(without_drsdt(SPE1_DECK.read_text())),
+    "three_phase_scaled": lambda: with_endpoint_scaling(without_drsdt(SPE1_DECK.read_text())),
     "three_phase_economic_limit": lambda: with_economic_limit(
         without_drsdt(SPE1_DECK.read_text()), minimum_oil_rate=1e9
     ),

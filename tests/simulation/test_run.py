@@ -247,8 +247,11 @@ class TestSolutionGasLimit:
 
 @pytest.mark.integration
 class TestMassBalanceOfARun:
-    def test_a_run_with_wells_closes_its_mass_balance_to_the_newton_tolerance(self) -> None:
-        case, _, _ = make_fresh_case(name="three_phase")
+    @pytest.mark.parametrize("name", ["three_phase", "three_phase_capillary"])
+    def test_a_run_with_wells_closes_its_mass_balance_to_the_newton_tolerance(
+        self, name: str
+    ) -> None:
+        case, _, _ = make_fresh_case(name=name)
         summary = list(case.run())[-1]
         tolerance = case.runspec.newton_options.newton_tolerance
         assert len(summary.cumulative_mass_balance_error) == 3
