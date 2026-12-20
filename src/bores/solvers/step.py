@@ -17,6 +17,7 @@ from bores.solvers.newton import NewtonFailure, NewtonResult, run_newton
 from bores.solvers.ratio_limits import commit_ratios, limits_active
 from bores.solvers.wells import (
     couple_wells,
+    has_economic_limits,
     restore_wells_step_start,
     shut_economically_limited_wells,
 )
@@ -75,8 +76,11 @@ def solve_timestep(
         # The limits are judged on the converged state only: inside an iteration an unconverged
         # pressure could shut a well for good. A well they shut is shut as a workover would, until
         # a schedule opens it again.
-        couple_wells(workspace=workspace, enforce_economic_limits=True)
-        shut_economically_limited_wells(terms=workspace.wells)
+        # The last iteration solved the wells at this state, so they are solved again only to
+        # judge the limits, and only if a well has one
+        if has_economic_limits(terms=workspace.wells):
+            couple_wells(workspace=workspace, enforce_economic_limits=True)
+            shut_economically_limited_wells(terms=workspace.wells)
 
     boundary = workspace.boundary
     if boundary is not None:

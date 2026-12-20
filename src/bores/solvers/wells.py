@@ -43,7 +43,7 @@ from bores.types import (
     TwoDimensions,
 )
 from bores.wells.base import CompletionStatus
-from bores.wells.compile import CompiledWellSystem, WellKind
+from bores.wells.compile import UNSET_INT, CompiledWellSystem, WellKind
 from bores.wells.coupling import (
     DERIVATIVE_SHAPES,
     WellCouplingBuffers,
@@ -232,6 +232,16 @@ def refresh_well_layout(
     refresh_flowing_layout(
         terms.coupling, compiled_system=terms.compiled, cell_center_depths=cell_center_depths
     )
+
+
+def has_economic_limits(*, terms: WellTerms) -> Boolean:
+    """
+    Whether any well has an economic limit (`WECON`) that could shut it.
+
+    :param terms: The well terms.
+    :returns: `True` if a limit row carries a workover action.
+    """
+    return bool(np.any(terms.compiled.controls.limits.workover_actions != UNSET_INT))
 
 
 def shut_economically_limited_wells(*, terms: WellTerms | None) -> Integer:
@@ -561,7 +571,7 @@ def compute_bhp_response(*, terms: WellTerms) -> None:
         response[start:stop] = np.where(np.isfinite(values), values, 0.0)
 
 
-@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+@numba.njit(cache=True, parallel=True, error_model="numpy", boundscheck=False)
 def gather_cell_conditions(
     *,
     properties: "CellProperties",
@@ -577,8 +587,8 @@ def gather_cell_conditions(
     out_derivatives: ConnectionDerivatives,
 ) -> None:
     """
-    Writes the conditions of every row's cell, and their derivatives against `(p, Sw, X)`. The loop
-    is serial, because it writes through tuples of arrays, which a parallel loop does not keep.
+    Writes the conditions of every row's cell, and their derivatives against `(p, Sw, X)`. Rows
+    write their own cells, so the loop is parallel.
 
     A mobility is `kr / mu`. An absent phase has zero saturation, density and mobility, and unit
     viscosity and volume factor, so that nothing divides by zero downstream.
@@ -633,7 +643,7 @@ def gather_cell_conditions(
     out_dv = out_derivatives.dμ_dx
     out_dsigma = out_derivatives.dσ_dx
 
-    for row in range(row_to_cell.shape[0]):
+    for row in numba.prange(row_to_cell.shape[0]):
         cell = row_to_cell[row]
         out_pressures[cell] = pressures[row]
         out_tensions[cell] = surface_tension

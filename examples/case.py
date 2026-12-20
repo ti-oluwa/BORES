@@ -6,7 +6,7 @@ from bores.types import UnitSystem
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 
 df = DeckFile(
-    "data/SPE1CASE1.DATA",
+    "data/SPE3CASE1.DATA",
     encoding="utf-8",
     unit_system=UnitSystem.FIELD,
 )

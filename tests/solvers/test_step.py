@@ -261,3 +261,13 @@ class TestEconomicLimits:
         assert (
             terms.compiled.open_statuses == get_well_open_status_tag(status=CompletionStatus.OPEN)
         ).all()
+
+
+class TestEconomicLimitsGate:
+    def test_only_a_case_with_a_limit_is_judged_at_acceptance(self) -> None:
+        from bores.solvers.wells import has_economic_limits
+
+        _, plain = make_case_with_wells(name="three_phase")
+        _, limited = make_case_with_wells(name="three_phase_economic_limit")
+        assert not has_economic_limits(terms=plain.wells)
+        assert has_economic_limits(terms=limited.wells)

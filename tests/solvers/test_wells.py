@@ -376,3 +376,36 @@ class TestGasDissolvedInWaterAtTheWells:
         )
         # and the derivative against the cell's pressure is carried too, as the third row
         assert np.any(coupling.derivatives.dr_dx[:slots, 2, 0] != 0.0)
+
+
+class TestGatheredCellConditions:
+    def test_every_row_writes_its_cells_fluids(self) -> None:
+        _, workspace = make_case_with_wells(name="three_phase")
+        begin_step(workspace=workspace)
+        assemble_system(workspace=workspace, time_step_size=1.0)
+        fluids = workspace.wells.cell_fluids
+        properties = workspace.properties
+        cells = workspace.topology.active.row_to_cell
+        for phase, (densities, viscosities, saturations, mobilities, factors) in enumerate(
+            zip(
+                (fluids.oil_densities, fluids.water_densities, fluids.gas_densities),
+                (fluids.oil_viscosities, fluids.water_viscosities, fluids.gas_viscosities),
+                (fluids.oil_saturations, fluids.water_saturations, fluids.gas_saturations),
+                (fluids.oil_mobilities, fluids.water_mobilities, fluids.gas_mobilities),
+                (
+                    fluids.oil_formation_volume_factors,
+                    fluids.water_formation_volume_factors,
+                    fluids.gas_formation_volume_factors,
+                ),
+                strict=True,
+            )
+        ):
+            np.testing.assert_array_equal(densities[cells], properties.densities[:, phase])
+            np.testing.assert_array_equal(viscosities[cells], properties.viscosities[:, phase])
+            np.testing.assert_array_equal(saturations[cells], properties.saturations[:, phase])
+            np.testing.assert_allclose(
+                mobilities[cells],
+                properties.relative_permeabilities[:, phase] / properties.viscosities[:, phase],
+                rtol=1e-14,
+            )
+            np.testing.assert_array_equal(factors[cells], properties.volume_factors[:, phase])

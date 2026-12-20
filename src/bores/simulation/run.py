@@ -488,7 +488,7 @@ def attach_metrics(
     build_state: typing.Callable[[], typing.Any],
 ) -> StepReport:
     """
-    The report with the metrics due at its step.
+    Update the report with the metrics due at its step.
 
     :param report: The accepted step.
     :param recorder: Evaluates the run's metrics.

@@ -209,6 +209,24 @@ class VariableState(typing.NamedTuple):
     vaporized_oil_ratio_ceiling: FloatArray[OneDimension]
     """Shape `(n_rows,)`. The most `Rv` may be in this step, `Rv_n + DRVDT dt`, infinite for none."""
 
+    effective_solution_gor_curve: FloatArray[OneDimension]
+    """Shape `(n_cells,)`. Scratch: the saturated `Rs` curve held at the step's ceiling."""
+
+    effective_vaporized_curve: FloatArray[OneDimension]
+    """Shape `(n_cells,)`. Scratch: the saturated `Rv` curve held at the step's ceiling."""
+
+    capped_oil_flags: BooleanArray[OneDimension]
+    """Shape `(n_cells,)`. Scratch: the oil regime flags with the capped cells undersaturated."""
+
+    capped_gas_flags: BooleanArray[OneDimension]
+    """Shape `(n_cells,)`. Scratch: the gas regime flags with the capped cells undersaturated."""
+
+    capped_solution_gor: FloatArray[OneDimension]
+    """Shape `(n_cells,)`. Scratch: `Rs` with the capped cells held at their ceiling."""
+
+    capped_vaporized_ratio: FloatArray[OneDimension]
+    """Shape `(n_cells,)`. Scratch: `Rv` with the capped cells held at their ceiling."""
+
 
 class CellProperties(typing.NamedTuple):
     """
@@ -715,6 +733,12 @@ def build_solver_workspace(
         step_start_vaporized_oil_ratio=gather(state.vaporized_oil_gas_ratio),  # type: ignore[arg-type]
         solution_gor_ceiling=np.full(n_rows, np.inf, dtype=FLOAT),  # type: ignore[arg-type]
         vaporized_oil_ratio_ceiling=np.full(n_rows, np.inf, dtype=FLOAT),  # type: ignore[arg-type]
+        effective_solution_gor_curve=np.zeros(grid.n_cells, dtype=FLOAT),  # type: ignore[arg-type]
+        effective_vaporized_curve=np.zeros(grid.n_cells, dtype=FLOAT),  # type: ignore[arg-type]
+        capped_oil_flags=np.zeros(grid.n_cells, dtype=np.bool_),  # type: ignore[arg-type]
+        capped_gas_flags=np.zeros(grid.n_cells, dtype=np.bool_),  # type: ignore[arg-type]
+        capped_solution_gor=np.zeros(grid.n_cells, dtype=FLOAT),  # type: ignore[arg-type]
+        capped_vaporized_ratio=np.zeros(grid.n_cells, dtype=FLOAT),  # type: ignore[arg-type]
     )
     properties = CellProperties(
         saturations=np.zeros((n_rows, 3), dtype=FLOAT),  # type: ignore[arg-type]

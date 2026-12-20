@@ -108,7 +108,8 @@ def effective_curves(
 
     :param workspace: The solver workspace, evaluated at the current iterate.
     :returns: `(Rs_sat_eff, Rv_sat_eff)`, shape `(n_cells,)`. These are the PVT cache arrays
-        themselves when the case sets no limit.
+        themselves when the case sets no limit, and scratch arrays of the workspace, overwritten
+        by the next call, when it does.
     """
     pvt = workspace.pvt_cache
     rs_curve = pvt.saturated_solution_gas_oil_ratio
@@ -118,8 +119,10 @@ def effective_curves(
 
     row_to_cell = workspace.topology.active.row_to_cell
     state = workspace.state
-    rs_curve = rs_curve.copy()
-    rv_curve = rv_curve.copy()
+    np.copyto(state.effective_solution_gor_curve, rs_curve)
+    np.copyto(state.effective_vaporized_curve, rv_curve)
+    rs_curve = state.effective_solution_gor_curve
+    rv_curve = state.effective_vaporized_curve
     rs_curve[row_to_cell] = np.minimum(rs_curve[row_to_cell], state.solution_gor_ceiling)
     rv_curve[row_to_cell] = np.minimum(rv_curve[row_to_cell], state.vaporized_oil_ratio_ceiling)
     return rs_curve, rv_curve  # type: ignore[return-value]

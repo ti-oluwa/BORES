@@ -245,10 +245,12 @@ def apply_ratio_ceilings(
     inputs = workspace.inputs
     oil_cells = row_to_cell[capped_oil]
     gas_cells = row_to_cell[capped_gas]
-    oil_flags = pvt_arguments["oil_is_saturated"].copy()
-    gas_flags = pvt_arguments["gas_is_saturated"].copy()
-    solution_gor = pvt_arguments["solution_gas_oil_ratio"].copy()
-    vaporized = pvt_arguments["vaporized_oil_ratio"].copy()
+    oil_flags, gas_flags = state.capped_oil_flags, state.capped_gas_flags
+    solution_gor, vaporized = state.capped_solution_gor, state.capped_vaporized_ratio
+    np.copyto(oil_flags, pvt_arguments["oil_is_saturated"])
+    np.copyto(gas_flags, pvt_arguments["gas_is_saturated"])
+    np.copyto(solution_gor, pvt_arguments["solution_gas_oil_ratio"])
+    np.copyto(vaporized, pvt_arguments["vaporized_oil_ratio"])
     oil_flags[oil_cells] = False
     solution_gor[oil_cells] = state.solution_gor_ceiling[capped_oil]
     gas_flags[gas_cells] = False
