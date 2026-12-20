@@ -555,7 +555,7 @@ class ProgressObserver(RunObserver):
             newton=report.newton_iterations,
             cuts=self.cuts,
             p=f"{report.average_pressure:.0f}",
-            **{name: f"{value:.4g}" for name, value in report.metrics.items()},
+            **{name: f"{value:.4g}" for name, value in report.metrics.items()},  # type: ignore[arg-type]
             refresh=False,
         )
 

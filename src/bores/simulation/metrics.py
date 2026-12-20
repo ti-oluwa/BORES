@@ -216,6 +216,7 @@ class MetricRecorder:
                     self.dropped.add(one.name)
                 values[one.name] = float("nan")
                 continue
+
             self.failures[one.name] = 0
             if value is not None:
                 values[one.name] = value
