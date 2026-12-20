@@ -1,10 +1,13 @@
 """Tests for `bores.solvers.assembly`."""
 
+import tracemalloc
+
 import numpy as np
 import pytest
 
-from bores.solvers.assembly import assemble_system, begin_step
+from bores.solvers.assembly import assemble_rows, assemble_system, begin_step
 from bores.solvers.workspace import SolverWorkspace
+from tests.solvers.factories import make_case_with_wells
 from tests.solvers.scenarios import SINGLE_PRECISION_NOISE, step_sizes
 
 TIME_STEP = 2.0
@@ -108,3 +111,54 @@ class TestJacobianMatchesFiniteDifference:
         workspace.state.x[:] = x0
         assert compared > 0
         assert disagreeing == 0, f"{disagreeing} of {compared}"
+
+
+@pytest.mark.integration
+class TestAssemblyAllocatesNothing:
+    """The kernel writes into the workspace's arrays and builds none of its own."""
+
+    CALLS = 50
+
+    def test_repeated_assembly_does_not_grow_memory_by_the_size_of_its_arrays(self) -> None:
+        _, workspace = make_case_with_wells(name="three_phase")
+        begin_step(workspace=workspace)
+        assemble_system(workspace=workspace, time_step_size=1.0, time=1.0)
+        system, topology = workspace.phase_system, workspace.topology
+
+        def assemble() -> None:
+            assemble_rows(
+                pairs=system.pairs,
+                component_row=system.component_row,
+                has_oil=system.component_row[0] >= 0,
+                has_water=system.component_row[1] >= 0,
+                has_gas=system.component_row[2] >= 0,
+                time_step_size=1.0,
+                step_start_mass=workspace.state.step_start_mass,
+                inverse_reference_densities=workspace.static.inverse_reference_densities,
+                connection_rows=topology.connections.rows,
+                transmissibility=topology.connections.transmissibility,
+                depth_difference=topology.connections.depth_difference,
+                row_indptr=topology.row_connections.indptr,
+                row_connection=topology.row_connections.connection,
+                row_sign=topology.row_connections.sign,
+                row_slot=topology.row_connections.slot,
+                pattern_indptr=topology.pattern.indptr,
+                diagonal_slot=topology.pattern.diagonal_slot,
+                properties=workspace.properties,
+                out_residual=workspace.system.residual,
+                out_blocks=workspace.system.block_values,
+            )
+
+        for _ in range(3):
+            assemble()
+        tracemalloc.start()
+        try:
+            base = tracemalloc.get_traced_memory()[0]
+            tracemalloc.reset_peak()
+            for _ in range(self.CALLS):
+                assemble()
+            peak = tracemalloc.get_traced_memory()[1] - base
+        finally:
+            tracemalloc.stop()
+        # One Jacobian block array is `blocks.nbytes`; a kernel that built one would show it
+        assert peak < 0.5 * workspace.system.block_values.nbytes

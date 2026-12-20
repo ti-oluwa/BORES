@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from bores.reservoir.mass import compute_masses
 from bores.solvers.formulation import VariableTag
 from bores.solvers.properties import evaluate_properties
 from bores.solvers.workspace import SolverWorkspace
@@ -132,3 +133,53 @@ class TestMobilityOfAnAbsentPhase:
         plus, _ = self.oil_kr(workspace, oil_saturation=so - step)  # Sg up by `step`
         minus, _ = self.oil_kr(workspace, oil_saturation=so + step)
         assert analytic == pytest.approx((plus - minus) / (2.0 * step), rel=2e-2)
+
+
+@pytest.mark.integration
+class TestMassAgainstTheReservoirMasses:
+    """The accumulation of each component is what `reservoir.mass.compute_masses` says it is."""
+
+    def test_the_components_hold_the_masses_of_the_state(self, workspace: SolverWorkspace) -> None:
+        inputs = workspace.inputs
+        system = workspace.phase_system
+        properties = workspace.properties
+        row_to_cell = workspace.topology.active.row_to_cell
+        has_oil = system.component_row[0] >= 0
+        pressure = (
+            properties.phase_pressures[:, 0] if has_oil else properties.phase_pressures[:, 1]
+        )
+        saturations = properties.saturations
+        ratios = properties.ratios
+        masses = compute_masses(
+            pressure=pressure,
+            temperature=inputs.temperature[row_to_cell],
+            oil_saturation=saturations[:, 0],
+            water_saturation=saturations[:, 1],
+            gas_saturation=saturations[:, 2],
+            solution_gor=ratios[:, 0],
+            vaporized_oil_gas_ratio=ratios[:, 2],
+            pore_volumes=inputs.pore_volumes[row_to_cell],
+            pvt=inputs.fluid.pvt,
+            pvt_region_index=inputs.pvt_region[row_to_cell],
+            gas_solubility_in_water=ratios[:, 1] if system.component_row[1] >= 0 else None,
+            salinity=None if inputs.salinity is None else inputs.salinity[row_to_cell],
+            reference_phase=inputs.reference_phase,
+            oil_water_capillary_pressure=properties.phase_pressures[:, 0]
+            - properties.phase_pressures[:, 1],
+            gas_oil_capillary_pressure=properties.phase_pressures[:, 2]
+            - properties.phase_pressures[:, 0],
+            capillary_effects_enabled=inputs.capillary_effects_enabled,
+            dtype=np.float64,
+        )
+        expected = {
+            0: masses.oil_mass + masses.vaporized_oil_mass_in_gas,
+            1: masses.water_mass,
+            2: masses.free_gas_mass
+            + masses.dissolved_gas_mass_in_oil
+            + masses.dissolved_gas_mass_in_water,
+        }
+        for component, mass in expected.items():
+            equation = system.component_row[component]
+            if equation < 0:
+                continue
+            np.testing.assert_allclose(properties.mass[:, equation], mass, rtol=3e-3)
