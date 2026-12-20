@@ -987,7 +987,8 @@ share, so no NNCs are generated from geometry and none are needed), the material
 (`RunSummary.ledger`: in place, injected, produced, boundary inflow, error), a computed gas-liquid
 surface tension (Baker and Swerdloff, a numba kernel), and Eisenstat-Walker forcing for iterative
 linear solves (`NewtonOptions.eisenstat_walker`), a block ILU(0) preconditioner as the default, and
-upwind freezing (`SolverWorkspace.upwind`, held after more than two direction changes in a step).
+upwind freezing (`SolverWorkspace.upwind`, held after more than two direction changes in a step),
+and a quiescent start (`EQLOPTS QUIESC`, `SolverWorkspace.quiescent_source`).
 
 Not done, and why:
 - CO2 into brine (the one xfail): the injector cell flips between dissolving and free gas and
@@ -999,4 +1000,7 @@ Not done, and why:
 - Rsw in the wells' reported surface gas: it touches `ConnectionFluids`, the perforation
   workspace and the well derivatives, and belongs with the deferred DISGASW work. The solver's
   own component balance already counts gas dissolved in water.
-- CPR for wells and QUIESC (both optional and conditional, see Phase 4.2).
+- Nothing from Phase 4.2 is left. Well-aware CPR (CPRW) is met by the formulation: a well's
+  bottom-hole pressure is condensed into its cells' equations (`dbhp/dx` in `bhp_response`), so the
+  matrix every preconditioner is built from, the pressure stage of CPR included, already carries the
+  wells' coupling as the cross entries. A test checks that.

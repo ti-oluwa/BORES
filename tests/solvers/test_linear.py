@@ -6,7 +6,12 @@ from scipy import sparse
 
 from bores.simulation.options import NewtonOptions
 from bores.solvers.assembly import assemble_system, begin_step
-from bores.solvers.linear import build_jacobian_matrix, compute_forcing_term, solve_linear
+from bores.solvers.linear import (
+    build_coupling_matrix,
+    build_jacobian_matrix,
+    compute_forcing_term,
+    solve_linear,
+)
 from bores.solvers.linear.registry import (
     list_preconditioner_factories,
     make_block_ilu_preconditioner,
@@ -218,3 +223,41 @@ class TestBlockIlu:
         operator = make_cpr_preconditioner(matrix, n_variables_per_cell=3, smoother="block_ilu")
         rhs = np.random.default_rng(3).standard_normal(matrix.shape[0])
         assert np.all(np.isfinite(operator.matvec(rhs)))
+
+
+class TestWellsInThePreconditioner:
+    """A well's bottom-hole pressure is condensed into the cell equations, so the matrix a
+    preconditioner (CPR's pressure stage included) is built from already carries it."""
+
+    def test_the_preconditioner_is_built_from_the_matrix_with_the_wells_coupling(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import functools
+
+        from tests.factories import build_five_spot_text
+        from tests.solvers.factories import DECKS, make_case_with_wells
+
+        # A rate-controlled well through three layers ties its cells' equations together
+        monkeypatch.setitem(DECKS, "_layered", lambda: build_five_spot_text(size=5, layers=3))
+        _, workspace = make_case_with_wells(name="_layered")
+        begin_step(workspace=workspace)
+        assemble_system(workspace=workspace, time_step_size=TIME_STEP)
+        seen: list[sparse.csr_matrix] = []
+
+        def spy(matrix: sparse.csr_matrix, **kwargs: object):
+            seen.append(matrix)
+            return make_block_ilu_preconditioner(
+                matrix, block_size=workspace.system.update.shape[1]
+            )
+
+        solve_linear(
+            workspace=workspace,
+            newton_options=NewtonOptions(
+                linear_solver="bicgstab", linear_preconditioner=functools.partial(spy)
+            ),
+        )
+        blocks_only = build_jacobian_matrix(workspace=workspace).tocsr()
+        coupling = build_coupling_matrix(workspace=workspace)
+        assert coupling is not None and coupling.nnz > 0
+        difference = abs(seen[0] - blocks_only)
+        assert difference.sum() == pytest.approx(abs(coupling).sum(), rel=1e-9)

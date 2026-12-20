@@ -40,6 +40,7 @@ from bores.types import (
 )
 
 __all__ = [
+    "assemble_interior",
     "assemble_rows",
     "assemble_system",
     "begin_step",
@@ -85,6 +86,7 @@ def begin_step(*, workspace: SolverWorkspace, time_step_size: Number | None = No
     if workspace.upwind is not None:
         for array in workspace.upwind:
             array[:] = 0
+
     if limited:
         set_ceilings(workspace=workspace, time_step_size=typing.cast("Number", time_step_size))
 
@@ -166,20 +168,16 @@ def update_upwind_directions(
             out_last[connection, phase] = direction
 
 
-def assemble_system(
-    *, workspace: SolverWorkspace, time_step_size: Number, time: Number = 0.0
-) -> None:
+def assemble_interior(*, workspace: SolverWorkspace, time_step_size: Number) -> None:
     """
-    Evaluates the properties at `workspace.state.x` and assembles the residual and Jacobian.
+    Evaluates the properties and assembles the accumulation and the flux between cells, without the
+    boundary, the wells or the quiescent source.
 
     :param workspace: The solver workspace. Its `system.residual` and `system.block_values` are
         overwritten.
     :param time_step_size: The step size `dt`.
-    :param time: The time at the end of the step. Only an aquifer reads it.
     """
-    from bores.solvers.boundary import assemble_boundary
     from bores.solvers.properties import evaluate_properties
-    from bores.solvers.wells import couple_wells
 
     evaluate_properties(workspace=workspace)
     system = workspace.phase_system
@@ -208,6 +206,26 @@ def assemble_system(
         out_residual=workspace.system.residual,
         out_blocks=workspace.system.block_values,
     )
+
+
+def assemble_system(
+    *, workspace: SolverWorkspace, time_step_size: Number, time: Number = 0.0
+) -> None:
+    """
+    Evaluates the properties at `workspace.state.x` and assembles the residual and Jacobian.
+
+    :param workspace: The solver workspace. Its `system.residual` and `system.block_values` are
+        overwritten.
+    :param time_step_size: The step size `dt`.
+    :param time: The time at the end of the step. Only an aquifer reads it.
+    """
+    from bores.solvers.boundary import assemble_boundary
+    from bores.solvers.wells import couple_wells
+
+    assemble_interior(workspace=workspace, time_step_size=time_step_size)
+    if workspace.quiescent_source is not None:
+        workspace.system.residual[:] -= workspace.quiescent_source
+
     assemble_boundary(workspace=workspace, time=time)
     couple_wells(workspace=workspace)
 
@@ -329,6 +347,7 @@ def assemble_rows(
                     upwind = neighbour
                 else:
                     upwind = owner if potential >= 0.0 else neighbour
+
                 for pair in range(n_pairs):
                     if pairs[pair, 1] != phase:
                         continue

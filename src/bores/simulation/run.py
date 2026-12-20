@@ -37,6 +37,7 @@ from bores.simulation.options import NewtonOptions
 from bores.solvers.convergence import ConvergenceReport
 from bores.solvers.ledger import MaterialBalanceLedger, build_ledger, compute_in_place_volumes
 from bores.solvers.newton import NewtonFailure, NewtonResult
+from bores.solvers.quiescence import compute_quiescent_source
 from bores.solvers.step import solve_timestep
 from bores.solvers.wells import refresh_well_layout
 from bores.solvers.workspace import SolverWorkspace, build_solver_workspace
@@ -252,6 +253,7 @@ def _run(
     days_per_unit = 1.0 / Time(days=1, unit_system=case.model.unit_system)
     summary.report = case.summary
     firings = Firings()
+    compute_quiescent_source(workspace=workspace)
     initial_volumes = compute_in_place_volumes(workspace=workspace)
     started = clock.perf_counter()
     previous_time: Number | None = None

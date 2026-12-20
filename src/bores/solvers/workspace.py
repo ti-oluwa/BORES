@@ -442,6 +442,13 @@ class SolverWorkspace(typing.NamedTuple):
     upwind: UpwindState | None = None
     """The upwind directions of the step, `None` if the model has no connections."""
 
+    quiescent_source: FloatArray[TwoDimensions] | None = None
+    """
+    Shape `(n_rows, n_components)`. The residual of the initial state's own flow, subtracted from
+    every assembly so that the state starts at rest (`EQLOPTS QUIESC`). `None` unless asked for,
+    zero until `compute_quiescent_source` fills it.
+    """
+
 
 @numba.njit(cache=True)
 def assign_initial_tags(
@@ -828,6 +835,11 @@ def build_solver_workspace(
         regime_buffers=regime_buffers,
         boundary=boundary,
         wells=wells,
+        quiescent_source=(
+            np.zeros((n_rows, phase_system.n_components), dtype=np.float64)  # type: ignore[arg-type]
+            if case.runspec.equilibration_options.quiescent_start
+            else None
+        ),
         upwind=UpwindState(
             last=np.zeros((n_connections, 3), dtype=np.int8),  # type: ignore[arg-type]
             flips=np.zeros((n_connections, 3), dtype=np.int8),  # type: ignore[arg-type]
