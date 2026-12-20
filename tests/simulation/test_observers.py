@@ -128,3 +128,47 @@ class TestNotify:
     def test_raising_lets_the_error_through_for_testing_an_observer(self) -> None:
         with pytest.raises(RuntimeError, match="a broken display"):
             notify([Breaks()], "on_step_accepted", None, raising=True)
+
+
+class TestPanelRendering:
+    """What the live panel shows, drawn without a terminal."""
+
+    @pytest.fixture(scope="class")
+    def drawn(self):
+        from rich.console import Console
+
+        from bores.simulation.observers import LivePanelObserver
+
+        class Capture(RunObserver):
+            def __init__(self) -> None:
+                self.info = None
+                self.report = None
+
+            def on_run_start(self, info) -> None:
+                self.info = info
+
+            def on_step_accepted(self, report) -> None:
+                self.report = report
+
+        capture = Capture()
+        _, summary = run_with(capture)
+        panel = LivePanelObserver()
+        panel.info = capture.info
+
+        def draw(**options) -> str:
+            console = Console(record=True, width=110, force_terminal=False)
+            console.print(panel.render(capture.report, **options))
+            return console.export_text()
+
+        return draw, summary
+
+    def test_it_shows_every_section_and_the_wells(self, drawn) -> None:
+        draw, _ = drawn
+        text = draw()
+        for part in ("Solver", "Convergence", "oil", "water", "gas", "pressure", "Wells", "PROD"):
+            assert part in text
+
+    def test_a_finished_run_says_so_and_a_failed_one_names_the_error(self, drawn) -> None:
+        draw, summary = drawn
+        assert "finished in" in draw(summary=summary)
+        assert "failed: ValueError" in draw(error=ValueError("boom"))

@@ -317,6 +317,7 @@ def _run(
             n_active_cells=workspace.topology.active.row_to_cell.shape[0],
             components=tuple(phase.name.lower() for phase in workspace.phase_system.components),
             precision=np.dtype(case.dtype).name,
+            newton_tolerance=options.newton_tolerance,
         ),
     )
     if yield_states:

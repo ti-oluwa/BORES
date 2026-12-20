@@ -114,11 +114,12 @@ def effective_curves(
     rs_curve = pvt.saturated_solution_gas_oil_ratio
     rv_curve = pvt.saturated_vaporized_oil_gas_ratio
     if not limits_active(workspace=workspace):
-        return rs_curve, rv_curve
+        return rs_curve, rv_curve  # type: ignore[return-value]
+
     row_to_cell = workspace.topology.active.row_to_cell
     state = workspace.state
     rs_curve = rs_curve.copy()
     rv_curve = rv_curve.copy()
     rs_curve[row_to_cell] = np.minimum(rs_curve[row_to_cell], state.solution_gor_ceiling)
     rv_curve[row_to_cell] = np.minimum(rv_curve[row_to_cell], state.vaporized_oil_ratio_ceiling)
-    return rs_curve, rv_curve
+    return rs_curve, rv_curve  # type: ignore[return-value]

@@ -75,6 +75,9 @@ class RunInfo:
     precision: str
     """Name of the precision of the states the run yields (the solve itself is double)."""
 
+    newton_tolerance: Number = 0.0
+    """The tolerance the convergence measures are held to, `0` if not given."""
+
 
 @attrs.frozen
 class WellReport:
@@ -483,17 +486,39 @@ class LogObserver(RunObserver):
 
 
 class ProgressObserver(RunObserver):
-    """A progress bar over the simulated time, with the step, size and Newton work after it."""
+    """
+    A progress bar over the simulated time, coloured by the run's health: green while it goes
+    well, yellow after a cut step, red if the run fails. A summary line is printed under it when
+    the run ends.
+    """
+
+    BAR_FORMAT = (
+        "{desc} {percentage:3.0f}%|{bar}| {n:.1f}/{total:.0f} {unit} "
+        "[{elapsed}<{remaining}]{postfix}"
+    )
 
     def __init__(self, *, description: str = "Simulating") -> None:
         self.description = description
         self.bar: typing.Any = None
         self.last_time = 0.0
+        self.cuts = 0
 
     def on_run_start(self, info: RunInfo) -> None:
         from tqdm import tqdm
 
-        self.bar = tqdm(total=float(info.simulation_time), desc=self.description, unit="day")
+        self.bar = tqdm(
+            total=float(info.simulation_time),
+            desc=self.description,
+            unit="day",
+            bar_format=self.BAR_FORMAT,
+            colour="green",
+            dynamic_ncols=True,
+        )
+
+    def on_step_rejected(self, report: RejectionReport) -> None:
+        self.cuts += 1
+        if self.bar is not None:
+            self.bar.colour = "yellow"
 
     def on_step_accepted(self, report: StepReport) -> None:
         if self.bar is None:
@@ -502,22 +527,36 @@ class ProgressObserver(RunObserver):
         self.last_time = report.time
         self.bar.set_postfix(
             step=report.step,
-            dt=f"{report.step_size:.3g}",
+            dt=f"{report.step_size:.3g}d",
             newton=report.newton_iterations,
+            cuts=self.cuts,
             p=f"{report.average_pressure:.0f}",
+            refresh=False,
         )
 
     def on_run_end(self, summary: RunSummary | None, error: BaseException | None) -> None:
-        if self.bar is not None:
-            self.bar.close()
-            self.bar = None
+        if self.bar is None:
+            return
+        self.bar.colour = "red" if error is not None else "green"
+        self.bar.refresh()
+        self.bar.close()
+        if summary is not None:
+            reason = f", stopped: {summary.stop_reason}" if summary.stop_reason else ""
+            print(
+                f"{summary.steps} steps, {summary.rejections} cut, "
+                f"{summary.newton_iterations} Newton iterations, "
+                f"{summary.wall_time:.1f} s{reason}"
+            )
+        self.bar = None
 
 
 class LivePanelObserver(RunObserver):
     """
-    A live terminal panel: progress, the solver's health (Newton iterations, cuts, convergence
-    errors against their tolerance, switches), pressures and the wells. It refreshes every
-    `every` accepted steps, and stays on the screen when the run ends.
+    A live terminal panel in sections: a progress bar with the time left, the solver's health
+    (step, Newton iterations, cuts), the convergence of each component against its tolerance, the
+    pressures and a table of the wells. It refreshes every `every` accepted steps and stays on
+    the screen when the run ends, with its border green for a run that finished, yellow for one
+    that was stopped and red for one that failed.
     """
 
     def __init__(self, *, every: Integer = 1, show_wells: bool = True) -> None:
@@ -528,6 +567,7 @@ class LivePanelObserver(RunObserver):
         self.cuts = 0
         self.started = clock.perf_counter()
         self.last_cut: RejectionReport | None = None
+        self.last_report: StepReport | None = None
 
     def on_run_start(self, info: RunInfo) -> None:
         from rich.live import Live
@@ -542,62 +582,151 @@ class LivePanelObserver(RunObserver):
         self.last_cut = report
 
     def on_step_accepted(self, report: StepReport) -> None:
+        self.last_report = report
         if self.live is not None and report.step % self.every == 0:
             self.live.update(self.render(report))
 
     def on_run_end(self, summary: RunSummary | None, error: BaseException | None) -> None:
         if self.live is not None:
+            self.live.update(self.render(self.last_report, summary=summary, error=error))
             self.live.stop()
             self.live = None
 
-    def render(self, report: StepReport | None) -> typing.Any:
+    @staticmethod
+    def format_duration(seconds: Number) -> str:
+        """`seconds` as `1h 02m 03s`, `2m 03s` or `4s`."""
+        seconds = max(0, int(seconds))
+        hours, remainder = divmod(seconds, 3600)
+        minutes, seconds = divmod(remainder, 60)
+        if hours:
+            return f"{hours}h {minutes:02d}m {seconds:02d}s"
+        if minutes:
+            return f"{minutes}m {seconds:02d}s"
+        return f"{seconds}s"
+
+    def render(
+        self,
+        report: StepReport | None,
+        *,
+        summary: RunSummary | None = None,
+        error: BaseException | None = None,
+    ) -> typing.Any:
+        from rich.console import Group
         from rich.panel import Panel
+        from rich.progress_bar import ProgressBar
         from rich.table import Table
+        from rich.text import Text
 
         info = self.info
-        table = Table.grid(padding=(0, 2))
-        table.add_column(style="bold")
-        table.add_column()
         elapsed = clock.perf_counter() - self.started
         if report is None or info is None:
-            table.add_row("status", "starting")
-        else:
-            fraction = report.time / info.simulation_time if info.simulation_time else 1.0
-            table.add_row(
-                "time", f"day {report.time:g} of {info.simulation_time:g} ({fraction:.0%})"
-            )
-            table.add_row(
-                "step", f"{report.step} (dt {report.step_size:.3g} day, cuts {self.cuts})"
-            )
-            table.add_row(
-                "newton",
-                f"{report.newton_iterations} iterations, {report.switches} switches, "
-                f"max dP {report.maximum_pressure_change:.3g}, max dS "
-                f"{report.maximum_saturation_change:.3g}",
-            )
-            for name, cnv, balance in zip(
-                info.components, report.cnv, report.mass_balance, strict=False
-            ):
-                table.add_row(f"{name}", f"CNV {cnv:.2e}  MB {balance:.2e}")
+            return Panel(Text("starting", style="dim"), title="BORES", border_style="cyan")
 
-            table.add_row(
-                "pressure",
-                f"mean {report.average_pressure:.1f} "
-                f"({report.minimum_pressure:.1f} to {report.maximum_pressure:.1f})",
+        total = info.simulation_time or 1.0
+        fraction = min(1.0, report.time / total)
+        remaining = elapsed * (1.0 - fraction) / fraction if fraction > 0.0 else 0.0
+        bar = ProgressBar(total=total, completed=report.time, width=48)
+        progress = Table.grid(padding=(0, 1))
+        progress.add_column()
+        progress.add_column()
+        progress.add_row(
+            bar,
+            Text(
+                f"{fraction:.0%}  day {report.time:g} of {total:g}  "
+                f"elapsed {self.format_duration(elapsed)}  "
+                f"left {self.format_duration(remaining)}",
+                style="bold",
+            ),
+        )
+
+        # How hard Newton worked: green is easy, red is a step that nearly failed
+        work_style = (
+            "green"
+            if report.newton_iterations <= 4
+            else "yellow"
+            if report.newton_iterations <= 7
+            else "red"
+        )
+        solver = Table(title="Solver", title_justify="left", box=None, pad_edge=False)
+        for column in ("step", "dt (day)", "newton", "switches", "cuts", "last step"):
+            solver.add_column(column, justify="right", style="cyan")
+        solver.add_row(
+            f"{report.step}",
+            f"{report.step_size:.3g}",
+            Text(f"{report.newton_iterations}", style=work_style),
+            f"{report.switches}",
+            Text(f"{self.cuts}", style="yellow" if self.cuts else "dim"),
+            f"{report.wall_time * 1e3:.0f} ms",
+        )
+
+        tolerance = info.newton_tolerance
+        convergence = Table(title="Convergence", title_justify="left", box=None, pad_edge=False)
+        convergence.add_column("component", style="cyan")
+        convergence.add_column("CNV", justify="right")
+        convergence.add_column("mass balance", justify="right")
+        for name, cnv, balance in zip(
+            info.components, report.cnv, report.mass_balance, strict=False
+        ):
+            met = tolerance <= 0.0 or cnv <= tolerance
+            convergence.add_row(
+                name,
+                Text(f"{cnv:.2e}", style="green" if met else "red"),
+                f"{balance:.2e}",
             )
-            table.add_row("wall", f"{elapsed:.0f} s, last step {report.wall_time * 1e3:.0f} ms")
-            if self.last_cut is not None:
-                table.add_row(
-                    "last cut",
-                    f"step {self.last_cut.step}: {self.last_cut.reason} "
-                    f"at dt {self.last_cut.step_size:.3g}",
+
+        reservoir = Table.grid(padding=(0, 2))
+        reservoir.add_column(style="cyan")
+        reservoir.add_column()
+        reservoir.add_row(
+            "pressure",
+            f"mean {report.average_pressure:.1f}  "
+            f"[dim]({report.minimum_pressure:.1f} to {report.maximum_pressure:.1f})[/dim]",
+        )
+        reservoir.add_row(
+            "largest change",
+            f"dP {report.maximum_pressure_change:.3g}   dS {report.maximum_saturation_change:.3g}",
+        )
+
+        parts: list[typing.Any] = [progress, "", solver, "", convergence, "", reservoir]
+        if self.show_wells and report.wells:
+            wells = Table(title="Wells", title_justify="left", box=None, pad_edge=False)
+            wells.add_column("well", style="bold")
+            for column in ("BHP", "oil", "water", "gas", "cum oil", "cum water", "cum gas"):
+                wells.add_column(column, justify="right")
+            for well in report.wells:
+                wells.add_row(
+                    well.name,
+                    f"{well.bottom_hole_pressure:.1f}",
+                    f"{well.oil_rate:,.1f}",
+                    f"{well.water_rate:,.1f}",
+                    f"{well.gas_rate:,.0f}",
+                    f"{well.cumulative_oil:,.0f}",
+                    f"{well.cumulative_water:,.0f}",
+                    f"{well.cumulative_gas:,.0f}",
                 )
+            parts += ["", wells]
 
-            if self.show_wells and report.wells:
-                for well in report.wells:
-                    table.add_row(
-                        well.name,
-                        f"oil {well.oil_rate:.4g}  water {well.water_rate:.4g}  "
-                        f"gas {well.gas_rate:.4g}  BHP {well.bottom_hole_pressure:.1f}",
-                    )
-        return Panel(table, title="BORES run", expand=False)
+        if self.last_cut is not None:
+            parts += [
+                "",
+                Text(
+                    f"last cut: step {self.last_cut.step} {self.last_cut.reason} "
+                    f"at dt {self.last_cut.step_size:.3g}",
+                    style="yellow",
+                ),
+            ]
+
+        border, subtitle = "cyan", f"{info.n_active_cells} active cells, {info.precision}"
+        if error is not None:
+            border, subtitle = "red", f"failed: {type(error).__name__}"
+        elif summary is not None:
+            if summary.stop_reason or summary.stopped_by_schedule:
+                border, subtitle = "yellow", f"stopped: {summary.stop_reason or 'by the schedule'}"
+            else:
+                border, subtitle = (
+                    "green",
+                    f"finished in {self.format_duration(summary.wall_time)}",
+                )
+        return Panel(
+            Group(*parts), title="BORES", subtitle=subtitle, border_style=border, expand=False
+        )
