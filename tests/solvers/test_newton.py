@@ -23,6 +23,19 @@ class TestConvergence:
         assert result.report.cnv.max() <= options.newton_tolerance
         assert result.report.mass_balance.max() <= options.newton_tolerance
 
+    def test_separate_tolerances_for_cnv_and_the_mass_balance_are_held(self) -> None:
+        _, workspace = make_case_with_wells(name="three_phase")
+        options = NewtonOptions(
+            newton_tolerance=1e-2, mass_balance_tolerance=1e-7, relaxed_cnv_tolerance=1.0
+        )
+        begin_step(workspace=workspace)
+        result = run_newton(
+            workspace=workspace, time_step_size=0.5, time=0.5, newton_options=options
+        )
+        assert result.converged
+        assert result.report.mass_balance.max() <= 1e-7
+        assert result.report.cnv.max() <= 1.0
+
     def test_a_step_with_bottom_hole_pressure_wells_converges(self) -> None:
         _, workspace = make_case_with_bhp_wells(
             name="three_phase", producer_bhp=2500.0, injector_bhp=6500.0

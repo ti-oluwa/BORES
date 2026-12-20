@@ -378,13 +378,22 @@ def get_surface_sample(
     if stop <= start:
         return None
 
-    cell = coupling.perforation_cells[start]
-    row = workspace.topology.active.cell_to_row[cell]
+    # The first connection in a cell the solver solves for
+    cell_to_row = workspace.topology.active.cell_to_row
+    slots = coupling.perforation_cells[start:stop]
+    active = np.flatnonzero(cell_to_row[slots] >= 0)
+    if active.size == 0:
+        return None
+    cell = slots[active[0]]
+    row = cell_to_row[cell]
     oil, water, gas = workspace.static.surface_densities[row]
+    to_field = workspace.static.to_field_units
     tension = compute_gas_liquid_surface_tension(
-        oil_density=float(oil),
-        temperature=float(np.asarray(workspace.inputs.temperature).ravel()[cell]),
-        pressure=float(workspace.state.x[row, 0]),
+        oil_density=float(oil) * to_field["density"],
+        temperature=float(np.asarray(workspace.inputs.temperature).ravel()[cell])
+        * to_field["temperature"]
+        + to_field["temperature_offset"],
+        pressure=float(workspace.state.x[row, 0]) * to_field["pressure"],
     )
     fluids = coupling.fluids
     return SurfaceSample(
@@ -442,6 +451,10 @@ def compute_mean_surface_tension(
     temperatures: FloatArray[OneDimension],
     row_to_cell: IntArray[OneDimension],
     pressures: FloatArray[OneDimension],
+    density_factor: Number,
+    temperature_factor: Number,
+    temperature_offset: Number,
+    pressure_factor: Number,
 ) -> Number:
     """
     The gas-liquid surface tension at the mean oil density, temperature and pressure of the rows.
@@ -450,6 +463,11 @@ def compute_mean_surface_tension(
     :param temperatures: Shape `(n_cells,)` temperature of each cell.
     :param row_to_cell: Shape `(n_rows,)` the cell of each row.
     :param pressures: Shape `(n_rows,)` oil pressure of each row.
+    :param density_factor: Turns a density in the model's unit system into lb/ft³, which the
+        correlation is in.
+    :param temperature_factor: Turns a temperature into °F, with `temperature_offset`.
+    :param temperature_offset: Added after `temperature_factor`.
+    :param pressure_factor: Turns a pressure into psia.
     :returns: The surface tension (dyn/cm).
     """
     n_rows = row_to_cell.shape[0]
@@ -460,7 +478,12 @@ def compute_mean_surface_tension(
         density += oil_densities[row]
         temperature += temperatures[row_to_cell[row]]
         pressure += pressures[row]
-    return _compute_surface_tension(density / n_rows, temperature / n_rows, pressure / n_rows)  # type: ignore[arg-type]
+    # The conversions are affine, so they commute with the mean
+    return _compute_surface_tension(
+        density / n_rows * density_factor,
+        temperature / n_rows * temperature_factor + temperature_offset,  # type: ignore[arg-type]
+        pressure / n_rows * pressure_factor,
+    )  # type: ignore[arg-type]
 
 
 def get_cell_surface_tension(*, workspace: "SolverWorkspace") -> Number:
@@ -475,6 +498,10 @@ def get_cell_surface_tension(*, workspace: "SolverWorkspace") -> Number:
         temperatures=workspace.inputs.temperature.reshape(-1),  # type: ignore[arg-type]
         row_to_cell=workspace.topology.active.row_to_cell,
         pressures=workspace.state.x[:, 0],  # type: ignore[arg-type]
+        density_factor=workspace.static.to_field_units["density"],
+        temperature_factor=workspace.static.to_field_units["temperature"],
+        temperature_offset=workspace.static.to_field_units["temperature_offset"],
+        pressure_factor=workspace.static.to_field_units["pressure"],
     )
 
 

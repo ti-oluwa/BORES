@@ -70,6 +70,7 @@ def update_variables(
         update=workspace.system.update,
         tag=state.tag,
         relaxation=relaxation,
+        has_oil=system.component_row[0] >= 0,
         water_column=system.water_column,
         switch_column=system.switch_column,
         maximum_pressure_change_relative=newton_options.maximum_pressure_change_relative,
@@ -96,7 +97,7 @@ def update_variables(
             )
 
     if system.switch_column >= 0:
-        evaluate_properties(workspace=workspace, clip_saturations=True)
+        evaluate_properties(workspace=workspace, clip_saturations=True, curves_only=True)
         # The curves at the pressure the update has just set
         rs_curve, rv_curve = effective_curves(workspace=workspace)
         apply_variable_switching(

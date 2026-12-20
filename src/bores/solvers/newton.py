@@ -6,8 +6,9 @@ flow, boundaries, wells), measures convergence, and if it has not converged solv
 system and applies the update with the limits of `NewtonOptions`. The caller starts the step with
 `begin_step` and keeps its own snapshot of `x` and the tags to go back to when the step fails.
 
-An iterate is accepted when `CNV` and `MB` are within `newton_tolerance` for every component and
-the last update switched no row. A residual that grows or rings back and forth lowers the
+An iterate is accepted when `CNV` is within `newton_tolerance` (or within `relaxed_cnv_tolerance`
+over a small part of the pore volume) and `MB` is within `mass_balance_tolerance` for every
+component, and the last update switched no row. A residual that grows or rings back and forth lowers the
 relaxation of the update, and one that stops improving for `newton_stagnation_patience`
 iterations fails the step.
 """
@@ -65,7 +66,8 @@ class NewtonResult(typing.NamedTuple):
     """The measures at the last iterate, `None` if the first iterate's wells failed to settle."""
 
     maximum_pressure_change: Number
-    """Largest pressure change of any iteration of the loop."""
+    """Largest pressure change of any iteration of the loop. `solve_timestep` replaces it with
+    the largest change of any cell over the whole step."""
 
     maximum_saturation_change: Number
     """Largest saturation change of any iteration of the loop."""
@@ -91,6 +93,9 @@ def run_newton(
     :returns: How the loop ended. `workspace.state` holds the last iterate, converged or not.
     """
     tolerance = newton_options.newton_tolerance
+    balance_tolerance = newton_options.mass_balance_tolerance or tolerance
+    relaxed = newton_options.relaxed_cnv_tolerance
+    relaxed_fraction = newton_options.relaxed_pore_volume_fraction
     relaxation = 1.0
     previous: list[float] = []
     forcing = float(newton_options.maximum_forcing_term)
@@ -135,7 +140,12 @@ def run_newton(
             return finish(False, NewtonFailure.NOT_FINITE)
 
         worst = float(report.cnv.max())
-        if worst <= tolerance and report.mass_balance.max() <= tolerance and switched_last == 0:
+        cnv_met = worst <= tolerance or (
+            relaxed is not None
+            and worst <= relaxed
+            and float(report.pore_volume_fraction_over.max()) <= relaxed_fraction
+        )
+        if cnv_met and report.mass_balance.max() <= balance_tolerance and switched_last == 0:
             return finish(True, None)
         if iteration == newton_options.maximum_newton_iterations:
             return finish(False, NewtonFailure.MAX_ITERATIONS)

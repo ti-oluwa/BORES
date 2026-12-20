@@ -174,6 +174,7 @@ def apply_newton_update(
     update: FloatArray[TwoDimensions],
     tag: IntArray[OneDimension],
     relaxation: Number,
+    has_oil: Boolean,
     water_column: Integer,
     switch_column: Integer,
     maximum_pressure_change_relative: Number,
@@ -217,6 +218,8 @@ def apply_newton_update(
     :param update: Shape `(n_rows, n_variables)` the Newton step `dx`.
     :param tag: Shape `(n_rows,)` `VariableTag` of each row.
     :param relaxation: Factor multiplying the whole update, in `(0, 1]`.
+    :param has_oil: Whether oil is a phase. Without it, the free gas fills the pore space the water
+        does not, so its saturation cannot pass one.
     :param water_column: Column of `Sw`, -1 if there is none.
     :param switch_column: Column of the third unknown, -1 if there is none.
     :param maximum_pressure_change_relative: Largest pressure change as a fraction of pressure.
@@ -284,6 +287,8 @@ def apply_newton_update(
             start = x[row, switch_column]
             if start > critical + appleyard_margin and start + change_gas < critical:
                 change_gas = critical + appleyard_margin - start
+            if not has_oil:
+                change_gas = min(change_gas, 1.0 - start)
 
         change_ratio = 0.0
         if switch_column >= 0 and not has_gas_saturation:

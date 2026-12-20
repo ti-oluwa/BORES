@@ -479,7 +479,27 @@ class NewtonOptions:
             attrs.validators.le(1e-2),  # type: ignore[arg-type]
         ),
     )
-    """Relative residual tolerance for Newton convergence in implicit solvers."""
+    """Relative residual tolerance for Newton convergence in implicit solvers (`CNV`)."""
+    mass_balance_tolerance: Number | None = attrs.field(
+        default=None,
+        validator=attrs.validators.optional(attrs.validators.gt(0.0)),  # type: ignore[arg-type]
+    )
+    """Tolerance of the mass balance error `MB`, `None` to use `newton_tolerance`. Reservoir
+    simulators hold `MB` far tighter than `CNV` (`1e-7` against `1e-2`)."""
+    relaxed_cnv_tolerance: Number | None = attrs.field(
+        default=None,
+        validator=attrs.validators.optional(attrs.validators.gt(0.0)),  # type: ignore[arg-type]
+    )
+    """A looser `CNV` that is allowed in a small part of the pore volume, `None` for none."""
+    relaxed_pore_volume_fraction: Number = attrs.field(
+        default=0.03,
+        validator=attrs.validators.and_(
+            attrs.validators.ge(0.0),  # type: ignore[arg-type]
+            attrs.validators.le(1.0),  # type: ignore[arg-type]
+        ),
+    )
+    """The part of the pore volume whose `CNV` may be above `newton_tolerance` while it is within
+    `relaxed_cnv_tolerance`."""
     maximum_line_search_cuts: Integer = attrs.field(
         default=4,
         validator=attrs.validators.and_(

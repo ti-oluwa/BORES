@@ -7,11 +7,14 @@ from bores.solvers.assembly import assemble_system, begin_step
 from bores.solvers.wells import (
     DEFAULT_GAS_LIQUID_SURFACE_TENSION,
     compute_gas_liquid_surface_tension,
+    compute_mean_surface_tension,
     record_wells_step_start,
     restore_wells_step_start,
     scatter_well_rates,
 )
 from bores.solvers.workspace import SolverWorkspace
+from bores.types import UnitSystem
+from bores.units import get_conversion_factors
 from bores.wells.compile import WellKind
 from tests.solvers.factories import make_case_with_bhp_wells, make_case_with_wells, make_tiny_case
 from tests.solvers.scenarios import SINGLE_PRECISION_NOISE, step_sizes
@@ -320,6 +323,42 @@ class TestSurfaceTension:
         assert compute_gas_liquid_surface_tension(
             oil_density=0.0, temperature=150.0, pressure=1000.0
         ) == pytest.approx(DEFAULT_GAS_LIQUID_SURFACE_TENSION)
+
+
+class TestSurfaceTensionInTheModelsUnits:
+    @pytest.mark.parametrize("unit_system", [UnitSystem.METRIC, UnitSystem.SI, UnitSystem.LAB])
+    def test_the_same_fluid_has_the_same_tension_in_any_unit_system(
+        self, unit_system: UnitSystem
+    ) -> None:
+        field = get_conversion_factors(UnitSystem.FIELD, unit_system)
+        back = get_conversion_factors(unit_system, UnitSystem.FIELD)
+        row_to_cell = np.array([0, 1], dtype=np.int32)
+
+        def tension(*, factors, density, temperature, pressure) -> float:
+            return compute_mean_surface_tension(
+                oil_densities=np.array([density, density]),
+                temperatures=np.array([temperature, temperature]),
+                row_to_cell=row_to_cell,
+                pressures=np.array([pressure, pressure]),
+                density_factor=factors["density"],
+                temperature_factor=factors["temperature"],
+                temperature_offset=factors["temperature_offset"],
+                pressure_factor=factors["pressure"],
+            )
+
+        reference = tension(
+            factors=get_conversion_factors(UnitSystem.FIELD, UnitSystem.FIELD),
+            density=52.0,
+            temperature=180.0,
+            pressure=2500.0,
+        )
+        converted = tension(
+            factors=back,
+            density=52.0 * field["density"],
+            temperature=180.0 * field["temperature"] + field["temperature_offset"],
+            pressure=2500.0 * field["pressure"],
+        )
+        assert converted == pytest.approx(reference, rel=1e-9)
 
 
 class TestGasDissolvedInWaterAtTheWells:

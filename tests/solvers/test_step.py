@@ -28,6 +28,16 @@ class TestSolveTimestep:
         assert result.converged
         assert not np.array_equal(workspace.state.x, start)
 
+    def test_the_reported_pressure_change_is_the_change_over_the_step(self) -> None:
+        _, workspace = make_case_with_wells(name="three_phase")
+        start = workspace.state.x[:, 0].copy()
+        result = solve_timestep(
+            workspace=workspace, time_step_size=0.5, time=0.5, newton_options=NewtonOptions()
+        )
+        assert result.converged
+        change = np.abs(workspace.state.x[:, 0] - start).max()
+        assert result.maximum_pressure_change == change
+
     def test_a_failed_step_puts_the_state_back(self) -> None:
         _, workspace = make_case_with_wells(name="three_phase")
         x, tag = workspace.state.x.copy(), workspace.state.tag.copy()

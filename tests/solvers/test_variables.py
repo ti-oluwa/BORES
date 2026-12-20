@@ -171,6 +171,7 @@ class TestVariableRoundTrip:
 
 UPDATE_DEFAULTS = dict(
     relaxation=1.0,
+    has_oil=True,
     maximum_pressure_change_relative=0.3,
     maximum_saturation_change=0.2,
     maximum_ratio_change_relative=1.0,
@@ -340,6 +341,21 @@ SWITCH_DEFAULTS = dict(
 )
 RS_SAT, RV_SAT, RSW_SAT = 500.0, 1e-4, 10.0
 BO, BG, BW = 1.2, 0.01, 1.0
+
+
+class TestGasSaturationOfAGasWaterRow:
+    def test_free_gas_cannot_pass_all_the_pore_space(self) -> None:
+        x, applied = update_one_row(
+            x=[1000.0, 0.9], dx=[0.0, 0.3], water_column=-1, switch_column=1, has_oil=False
+        )
+        assert x[1] == pytest.approx(1.0)
+        assert applied[1] == pytest.approx(0.1)
+
+    def test_a_row_with_oil_is_left_to_the_oil_switch(self) -> None:
+        x, _ = update_one_row(
+            x=[1000.0, 0.3, 0.9], dx=[0.0, 0.0, 0.15], maximum_saturation_change=0.2
+        )
+        assert x[2] == pytest.approx(1.05)
 
 
 def switch_one_row(

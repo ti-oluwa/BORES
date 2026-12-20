@@ -139,7 +139,7 @@ class StepReport:
     """Cells that changed primary variable during the step."""
 
     maximum_pressure_change: Number
-    """Largest pressure change of any cell in any iteration."""
+    """Largest pressure change of any cell over the step."""
 
     maximum_saturation_change: Number
     """Largest saturation change of any cell in any iteration."""

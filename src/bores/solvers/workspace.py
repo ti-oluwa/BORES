@@ -65,7 +65,10 @@ from bores.types import (
     OneDimension,
     ThreeDimensions,
     TwoDimensions,
+    UnitConversionFactors,
+    UnitSystem,
 )
+from bores.units import get_conversion_factors
 from bores.utils import get_darcy_flow_constant, get_hydrostatic_gradient_factor
 
 __all__ = [
@@ -150,14 +153,18 @@ class StaticTerms(typing.NamedTuple):
     stb_to_volume_factor: Number
     """Volume of one stock-tank barrel in the volume unit of reservoir rates."""
 
+    to_field_units: UnitConversionFactors
+    """Factors that turn a value in the model's unit system into FIELD units, for correlations
+    that are only defined in them (the surface tension)."""
+
     solution_gor_rate: Number = np.inf
-    """The fastest `Rs` may rise (`DRSDT`), per day. Infinite when the deck sets no limit."""
+    """The fastest `Rs` may rise (`DRSDT`), per time unit of the model. Infinite when the deck sets no limit."""
 
     solution_gor_limit_all_cells: Boolean = True
     """Whether the `Rs` limit holds in every cell (`ALL`) or only where free gas was at the step start."""
 
     vaporized_oil_ratio_rate: Number = np.inf
-    """The fastest `Rv` may rise (`DRVDT`), per day. Infinite when the deck sets no limit."""
+    """The fastest `Rv` may rise (`DRVDT`), per time unit of the model. Infinite when the deck sets no limit."""
 
 
 class VariableState(typing.NamedTuple):
@@ -624,6 +631,7 @@ def build_solver_workspace(
         darcy_constant=darcy_constant,
         gravity_constant=gravity_constant,
         stb_to_volume_factor=get_stb_to_volume_factor(unit_system),
+        to_field_units=get_conversion_factors(unit_system, UnitSystem.FIELD),
         solution_gor_rate=(
             np.inf
             if physics_options.maximum_solution_gor_increase_rate is None

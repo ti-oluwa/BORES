@@ -67,7 +67,9 @@ tables, which differ a little from the undersaturated tables at the same ratio.
 """
 
 
-def evaluate_properties(*, workspace: SolverWorkspace, clip_saturations: Boolean = False) -> None:
+def evaluate_properties(
+    *, workspace: SolverWorkspace, clip_saturations: Boolean = False, curves_only: Boolean = False
+) -> None:
     """
     Refreshes the caches and every `CellProperties` array for the iterate `workspace.state.x`.
 
@@ -76,6 +78,10 @@ def evaluate_properties(*, workspace: SolverWorkspace, clip_saturations: Boolean
     :param clip_saturations: Clip the full-grid saturations to `[0, 1]` after unpacking. For an
         iterate that has not been switched yet, whose saturations may lie outside, when only
         the saturation curves and volume factors at its pressure are wanted.
+    :param curves_only: Refresh only the PVT cache (the saturated ratio curves and volume factors
+        at the iterate's pressure), which is what the variable switching reads. The saturation
+        functions keep what the last full evaluation left, which only enter the PVT through
+        capillary pressure.
     """
     inputs = workspace.inputs
     state = inputs.reservoir
@@ -116,25 +122,29 @@ def evaluate_properties(*, workspace: SolverWorkspace, clip_saturations: Boolean
     )
 
     hysteresis = inputs.hysteresis
-    satfunc = compute_satfunc_cache(
-        water_saturation=state.water_saturation,
-        oil_saturation=state.oil_saturation,
-        gas_saturation=state.gas_saturation,
-        saturation_region=inputs.saturation_region,
-        satfunc=inputs.fluid.satfunc,
-        max_water_saturation=hysteresis.max_water_saturation if hysteresis else None,
-        max_gas_saturation=hysteresis.max_gas_saturation if hysteresis else None,
-        min_water_saturation=hysteresis.min_water_saturation if hysteresis else None,
-        min_gas_saturation=hysteresis.min_gas_saturation if hysteresis else None,
-        water_imbibition_flag=hysteresis.water_imbibition_flag if hysteresis else None,
-        gas_imbibition_flag=hysteresis.gas_imbibition_flag if hysteresis else None,
-        water_reversal_saturation=hysteresis.water_reversal_saturation if hysteresis else None,
-        gas_reversal_saturation=hysteresis.gas_reversal_saturation if hysteresis else None,
-        region_groups=inputs.region_groups,
-        endpoints=inputs.endpoints,
-        leverett_rock=inputs.leverett_rock,
-        out=workspace.satfunc_cache,
-        dtype=np.float64,
+    satfunc = (
+        workspace.satfunc_cache
+        if curves_only
+        else compute_satfunc_cache(
+            water_saturation=state.water_saturation,
+            oil_saturation=state.oil_saturation,
+            gas_saturation=state.gas_saturation,
+            saturation_region=inputs.saturation_region,
+            satfunc=inputs.fluid.satfunc,
+            max_water_saturation=hysteresis.max_water_saturation if hysteresis else None,
+            max_gas_saturation=hysteresis.max_gas_saturation if hysteresis else None,
+            min_water_saturation=hysteresis.min_water_saturation if hysteresis else None,
+            min_gas_saturation=hysteresis.min_gas_saturation if hysteresis else None,
+            water_imbibition_flag=hysteresis.water_imbibition_flag if hysteresis else None,
+            gas_imbibition_flag=hysteresis.gas_imbibition_flag if hysteresis else None,
+            water_reversal_saturation=hysteresis.water_reversal_saturation if hysteresis else None,
+            gas_reversal_saturation=hysteresis.gas_reversal_saturation if hysteresis else None,
+            region_groups=inputs.region_groups,
+            endpoints=inputs.endpoints,
+            leverett_rock=inputs.leverett_rock,
+            out=workspace.satfunc_cache,
+            dtype=np.float64,
+        )
     )
     pvt_arguments = dict(
         pressure=state.pressure,
@@ -162,6 +172,8 @@ def evaluate_properties(*, workspace: SolverWorkspace, clip_saturations: Boolean
     )
     pvt = compute_pvt_cache(**pvt_arguments)  # type: ignore[arg-type]
     apply_ratio_ceilings(workspace=workspace, pvt_arguments=pvt_arguments)
+    if curves_only:
+        return
     inputs.reservoir_model.compute_pore_volumes_and_derivative(
         pressure=state.pressure,
         reference_pore_volumes=inputs.reference_pore_volumes,

@@ -54,8 +54,11 @@ def solve_timestep(
         time=time,
         newton_options=newton_options,
     )
+    # The timer sizes the next step from how far pressure moved over this one, not from the
+    # largest move of a single iteration
+    change = np.abs(workspace.state.x[:, 0] - workspace.state.step_start_x[:, 0]).max()
+    result = result._replace(maximum_pressure_change=float(change))
     if result.converged and maximum_pressure_change:
-        change = np.abs(workspace.state.x[:, 0] - workspace.state.step_start_x[:, 0]).max()
         if change > maximum_pressure_change:
             result = result._replace(converged=False, reason=NewtonFailure.STEP_LIMIT)
 

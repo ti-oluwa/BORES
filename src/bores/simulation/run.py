@@ -438,7 +438,7 @@ def _run(
                     ),
                     recorder=recorder,
                     info=run_info,
-                    build_state=lambda: build_state(timer.elapsed_time),
+                    build_state=lambda at=timer.elapsed_time: build_state(at),
                 ),
             )
 
