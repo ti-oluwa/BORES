@@ -812,6 +812,7 @@ def walk_perforation_pressures_from_table(
         gas_formation_volume_factors=connection_fluids.gas_formation_volume_factors,
         solution_gas_oil_ratios=connection_fluids.solution_gas_oil_ratios,
         vaporized_oil_gas_ratios=connection_fluids.vaporized_oil_gas_ratios,
+        solution_gas_water_ratios=connection_fluids.solution_gas_water_ratios,
         stb_to_volume_factor=tubing_fluid_table.stb_to_volume_factor,
         is_injector=is_injector,
     )
