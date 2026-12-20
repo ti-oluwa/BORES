@@ -10,7 +10,7 @@ from bores.solvers.linear import (
     build_coupling_matrix,
     build_jacobian_matrix,
     compute_forcing_term,
-    solve_linear,
+    solve_linear_system,
 )
 from bores.solvers.linear.registry import (
     list_preconditioner_factories,
@@ -47,7 +47,7 @@ class TestJacobianMatrix:
 
 class TestDirectSolve:
     def test_the_update_solves_the_linear_system(self, assembled: SolverWorkspace) -> None:
-        result = solve_linear(workspace=assembled, newton_options=NewtonOptions())
+        result = solve_linear_system(workspace=assembled, newton_options=NewtonOptions())
         update = assembled.system.update.ravel()
         expected = np.linalg.solve(dense_jacobian(assembled), -assembled.system.residual.ravel())
         np.testing.assert_allclose(
@@ -57,7 +57,7 @@ class TestDirectSolve:
 
     def test_a_newton_step_reduces_the_residual(self, assembled: SolverWorkspace) -> None:
         before = np.linalg.norm(assembled.system.residual)
-        solve_linear(workspace=assembled, newton_options=NewtonOptions())
+        solve_linear_system(workspace=assembled, newton_options=NewtonOptions())
         update_variables(workspace=assembled, relaxation=1.0, newton_options=NewtonOptions())
         assemble_system(workspace=assembled, time_step_size=TIME_STEP)
         assert np.linalg.norm(assembled.system.residual) < 0.5 * before
@@ -71,10 +71,10 @@ class TestIterativeSolve:
     def test_the_update_matches_the_direct_solve(
         self, assembled: SolverWorkspace, solver: str, preconditioner: str
     ) -> None:
-        solve_linear(workspace=assembled, newton_options=NewtonOptions())
+        solve_linear_system(workspace=assembled, newton_options=NewtonOptions())
         direct = assembled.system.update.copy()
         assembled.system.update[:] = 0.0
-        result = solve_linear(
+        result = solve_linear_system(
             workspace=assembled,
             newton_options=NewtonOptions(
                 linear_solver=solver,
@@ -97,10 +97,10 @@ class TestScaledSolve:
     def test_the_update_is_the_one_of_the_system_as_assembled(
         self, assembled: SolverWorkspace, scaling, solver: str, preconditioner
     ) -> None:
-        solve_linear(workspace=assembled, newton_options=NewtonOptions())
+        solve_linear_system(workspace=assembled, newton_options=NewtonOptions())
         expected = assembled.system.update.copy()
         assembled.system.update[:] = 0.0
-        result = solve_linear(
+        result = solve_linear_system(
             workspace=assembled,
             newton_options=NewtonOptions(
                 linear_solver=solver,
@@ -125,15 +125,15 @@ class TestAutoSolver:
     ) -> object:
         import bores.solvers.linear.system as system
 
-        real = system.solve_linear_system
+        real = system.solve_system
         seen: dict[str, object] = {}
 
         def spy(*args: object, **kwargs: object):
             seen["solver"] = kwargs["solver"]
             return real(*args, **kwargs)
 
-        monkeypatch.setattr(system, "solve_linear_system", spy)
-        solve_linear(
+        monkeypatch.setattr(system, "solve_system", spy)
+        solve_linear_system(
             workspace=workspace,
             newton_options=NewtonOptions(linear_solver="auto", direct_solve_row_limit=row_limit),
         )
@@ -148,7 +148,9 @@ class TestAutoSolver:
     def test_a_larger_system_is_iterated_on_and_gets_the_same_update(
         self, monkeypatch: pytest.MonkeyPatch, assembled: SolverWorkspace
     ) -> None:
-        solve_linear(workspace=assembled, newton_options=NewtonOptions(linear_solver="direct"))
+        solve_linear_system(
+            workspace=assembled, newton_options=NewtonOptions(linear_solver="direct")
+        )
         direct = assembled.system.update.copy()
         assert self.chosen_solver(monkeypatch, assembled, row_limit=1) == ("bicgstab", "gmres")
         np.testing.assert_allclose(
@@ -250,7 +252,7 @@ class TestWellsInThePreconditioner:
                 matrix, block_size=workspace.system.update.shape[1]
             )
 
-        solve_linear(
+        solve_linear_system(
             workspace=workspace,
             newton_options=NewtonOptions(
                 linear_solver="bicgstab", linear_preconditioner=functools.partial(spy)

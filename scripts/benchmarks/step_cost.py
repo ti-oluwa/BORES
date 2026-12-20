@@ -10,7 +10,7 @@ import numpy as np
 
 from bores.simulation.options import NewtonOptions
 from bores.solvers.assembly import assemble_system, begin_step
-from bores.solvers.linear import solve_linear
+from bores.solvers.linear import solve_linear_system
 from bores.solvers.update import update_variables
 from bores.solvers.workspace import build_solver_workspace
 from tests.solvers.factories import DECKS, make_tiny_case
@@ -27,13 +27,13 @@ def measure(*, size: int, layers: int, solver: str) -> dict[str, float]:
     options = NewtonOptions(linear_solver=solver)
     begin_step(workspace=workspace)
     assemble_system(workspace=workspace, time_step_size=1.0, time=1.0)
-    solve_linear(workspace=workspace, newton_options=options)
+    solve_linear_system(workspace=workspace, newton_options=options)
     timings = {"assemble": [], "solve": [], "update": []}
     for _ in range(REPEATS):
         started = time.perf_counter()
         assemble_system(workspace=workspace, time_step_size=1.0, time=1.0)
         middle = time.perf_counter()
-        solve_linear(workspace=workspace, newton_options=options)
+        solve_linear_system(workspace=workspace, newton_options=options)
         solved = time.perf_counter()
         update_variables(workspace=workspace, relaxation=1.0, newton_options=options)
         finished = time.perf_counter()

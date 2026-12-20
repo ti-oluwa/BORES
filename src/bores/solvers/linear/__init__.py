@@ -5,7 +5,7 @@ from bores.solvers.linear.system import (
     build_coupling_matrix,
     build_jacobian_matrix,
     compute_forcing_term,
-    solve_linear,
+    solve_linear_system,
 )
 
 __all__ = [
@@ -13,5 +13,5 @@ __all__ = [
     "build_coupling_matrix",
     "build_jacobian_matrix",
     "compute_forcing_term",
-    "solve_linear",
+    "solve_linear_system",
 ]

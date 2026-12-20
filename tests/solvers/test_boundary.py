@@ -477,3 +477,59 @@ class TestBoundaryInTheWorkspace:
         assert np.all(difference[:, water] <= 0.0)
         assert (difference[:, water] < 0.0).any()
         assert not difference[:, oil].any()
+
+
+class TestAquiferCoupling:
+    AQUIFER = FetkovichAquifer(
+        initial_pressure=9000.0,
+        aquifer_productivity_index=50.0,
+        initial_aquifer_water_volume=1e9,
+        aquifer_compressibility=3e-6,
+    )
+
+    @staticmethod
+    def assemble_dense(workspace: SolverWorkspace) -> tuple[np.ndarray, np.ndarray]:
+        from bores.solvers.linear import build_coupling_matrix, build_jacobian_matrix
+
+        begin_step(workspace=workspace)
+        assemble_system(workspace=workspace, time_step_size=2.0, time=2.0)
+        dense = build_jacobian_matrix(workspace=workspace).toarray()
+        coupling = build_coupling_matrix(workspace=workspace)
+        if coupling is not None:
+            dense = dense + coupling.toarray()
+        return workspace.system.residual.ravel().copy(), dense
+
+    def test_the_jacobian_has_the_dependence_of_a_face_on_the_other_faces_of_its_aquifer(
+        self,
+    ) -> None:
+        _, with_aquifer = make_bounded_case(name="dead_oil_water", sides={"west": self.AQUIFER})
+        _, closed = make_bounded_case(name="dead_oil_water", sides={})
+        base, jacobian = self.assemble_dense(with_aquifer)
+        base_closed, jacobian_closed = self.assemble_dense(closed)
+        n_variables = with_aquifer.state.x.shape[1]
+        x = with_aquifer.state.x
+        difference = jacobian - jacobian_closed
+        columns = [(row, column) for row in range(x.shape[0]) for column in (0,)]
+        compared = 0
+        for row, column in columns:
+            step = 1e-3 * abs(x[row, column])
+            numeric = []
+            for workspace, reference in ((with_aquifer, base), (closed, base_closed)):
+                workspace.state.x[row, column] += step
+                begin_step(workspace=workspace)
+                assemble_system(workspace=workspace, time_step_size=2.0, time=2.0)
+                numeric.append((workspace.system.residual.ravel() - reference) / step)
+                workspace.state.x[row, column] -= step
+            expected = numeric[0] - numeric[1]
+            actual = difference[:, row * n_variables + column]
+            np.testing.assert_allclose(
+                actual, expected, atol=1e-3 * np.abs(difference).max(), rtol=1e-3
+            )
+            compared += int(np.abs(expected).max() > 1e-6 * np.abs(difference).max())
+        assert compared > 1
+        # The pressure of one face's cell moves its own equation and its neighbour's
+        touched = [
+            np.count_nonzero(np.abs(difference[:, row * n_variables]) > 0.0)
+            for row in range(x.shape[0])
+        ]
+        assert max(touched) >= 2

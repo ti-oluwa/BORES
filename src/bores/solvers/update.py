@@ -11,7 +11,11 @@ from bores.simulation.options import NewtonOptions
 from bores.solvers.formulation import VariableTag
 from bores.solvers.properties import evaluate_properties
 from bores.solvers.ratio_limits import effective_curves
-from bores.solvers.variables import apply_newton_update, apply_variable_switching
+from bores.solvers.variables import (
+    apply_newton_update,
+    apply_variable_switching,
+    fill_ratio_scale,
+)
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import Integer, Number
 
@@ -53,16 +57,15 @@ def update_variables(
     row_to_cell = workspace.topology.active.row_to_cell
     pvt = workspace.pvt_cache
 
-    state.ratio_scale[:] = 0.0
     rs_curve, rv_curve = effective_curves(workspace=workspace)
-    for tag, curve in (
-        (VariableTag.UNDERSATURATED_OIL, rs_curve),
-        (VariableTag.UNDERSATURATED_GAS, rv_curve),
-        (VariableTag.UNDERSATURATED_WATER, pvt.water_gas_solubility_ratio),
-    ):
-        if tag in system.allowed_tags:
-            rows = state.tag == tag
-            state.ratio_scale[rows] = curve[row_to_cell[rows]]
+    fill_ratio_scale(
+        tag=state.tag,
+        row_to_cell=row_to_cell,
+        oil_curve=rs_curve,
+        gas_curve=rv_curve,
+        water_curve=pvt.water_gas_solubility_ratio,  # type: ignore[arg-type]
+        out_scale=state.ratio_scale,
+    )
 
     tag_before = state.tag.copy()
     apply_newton_update(

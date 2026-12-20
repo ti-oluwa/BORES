@@ -207,6 +207,35 @@ class TestUpwindFreezing:
     def test_a_steady_direction_is_never_held(self) -> None:
         assert np.all(self.iterate([1.0] * 6) == 0)
 
+    @pytest.mark.parametrize(
+        ("held", "potential", "released"), [(-1, 1.0, 3), (1, 1.0, 0), (1, -1.0, 3), (0, 1.0, 0)]
+    )
+    def test_only_a_direction_against_the_potential_is_released(
+        self, held: int, potential: float, released: int
+    ) -> None:
+        from bores.solvers.assembly import release_upwind_directions
+
+        pressures = np.zeros((2, 3))
+        pressures[0, :] = potential
+        last = np.full((1, 3), held, dtype=np.int8)
+        flips = np.full((1, 3), 5, dtype=np.int8)
+        frozen = np.full((1, 3), held, dtype=np.int8)
+        count = release_upwind_directions(
+            connection_rows=np.array([[0, 1]]),
+            depth_difference=np.zeros(1),
+            phase_pressures=pressures,
+            densities=np.zeros((2, 3)),
+            out_last=last,
+            out_flips=flips,
+            out_frozen=frozen,
+        )
+        assert count == released
+        if released:
+            assert np.all(frozen == 0) and np.all(flips == 0)
+            assert np.all(last == (1 if potential >= 0.0 else -1))
+        else:
+            assert np.all(frozen == held) and np.all(flips == 5)
+
     def test_a_new_step_frees_every_connection(self) -> None:
         workspace = make_tiny_case(name="three_phase")[2]
         workspace.upwind.frozen[:] = 1

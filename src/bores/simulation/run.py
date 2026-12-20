@@ -43,7 +43,7 @@ from bores.solvers.step import solve_timestep
 from bores.solvers.wells import refresh_well_layout
 from bores.solvers.workspace import SolverWorkspace, build_solver_workspace
 from bores.timestep.control import Time
-from bores.types import Integer, Number
+from bores.types import Boolean, Integer, Number
 
 __all__ = ["RunSummary", "run"]
 
@@ -64,12 +64,13 @@ class RunSummary:
     """Newton iterations over the accepted steps."""
 
     time: Number = 0.0
-    """Simulation time reached."""
+    """Simulation time reached, in the model's time unit as the timer counts it, so nothing is
+    converted away from the compiled case. The reports observers get are in days."""
 
     wall_time: Number = 0.0
     """Seconds spent in the loop."""
 
-    stopped_by_schedule: bool = False
+    stopped_by_schedule: Boolean = False
     """Whether an `EndRun` action ended the run."""
 
     stop_reason: str | None = None
@@ -102,7 +103,7 @@ class RunSummary:
 class StopRequest:
     """A request to end a run after the step it is on."""
 
-    requested: bool = False
+    requested: Boolean = False
     """Whether `stop` was called."""
 
     reason: str | None = None
@@ -114,7 +115,7 @@ _active_run: contextvars.ContextVar[StopRequest | None] = contextvars.ContextVar
 )
 
 
-def running() -> bool:
+def running() -> Boolean:
     """
     Whether a run is going in this context, that is, whether `stop` would stop one.
 
@@ -171,7 +172,7 @@ def run(
 def run(
     case: SimulationCase,
     *,
-    yield_states: bool,
+    yield_states: Boolean,
     newton_options: NewtonOptions | None = None,
     observers: typing.Sequence[RunObserver] = (),
     metrics: typing.Sequence[Metric] = (),
@@ -181,7 +182,7 @@ def run(
 def run(
     case: SimulationCase,
     *,
-    yield_states: bool = False,
+    yield_states: Boolean = False,
     newton_options: NewtonOptions | None = None,
     observers: typing.Sequence[RunObserver] = (),
     metrics: typing.Sequence[Metric] = (),
@@ -239,7 +240,7 @@ def _run(
     *,
     summary: RunSummary,
     stop_request: StopRequest,
-    yield_states: bool,
+    yield_states: Boolean,
     newton_options: NewtonOptions | None,
     observers: list[RunObserver],
     metrics: tuple[Metric, ...] = (),
@@ -298,7 +299,7 @@ def _run(
             time=at,
         )
 
-    def advance_schedule(at: Number) -> bool:
+    def advance_schedule(at: Number) -> Boolean:
         nonlocal previous_time
         try:
             case.schedule.advance(
@@ -421,7 +422,7 @@ def _run(
             summary.maximum_mass_balance_error, float(balance.max())
         )
         summary.time = timer.elapsed_time
-        if observers:
+        if observers or metrics:
             notify(
                 observers,
                 "on_step_accepted",

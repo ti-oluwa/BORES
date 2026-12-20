@@ -168,6 +168,82 @@ def update_upwind_directions(
             out_last[connection, phase] = direction
 
 
+@numba.njit(cache=True, parallel=True, error_model="numpy", boundscheck=False)
+def release_upwind_directions(
+    *,
+    connection_rows: IntArray[TwoDimensions],
+    depth_difference: FloatArray[OneDimension],
+    phase_pressures: FloatArray[TwoDimensions],
+    densities: FloatArray[TwoDimensions],
+    out_last: IntArray[TwoDimensions],
+    out_flips: IntArray[TwoDimensions],
+    out_frozen: IntArray[TwoDimensions],
+) -> Integer:
+    """
+    Frees every held direction that is not the one the iterate's potential gives.
+
+    :param connection_rows: Shape `(n_connections, 2)` owner and neighbour row.
+    :param depth_difference: Shape `(n_connections,)` `gamma * (depth_owner - depth_neighbour)`.
+    :param phase_pressures: Shape `(n_rows, 3)` phase pressures at the iterate.
+    :param densities: Shape `(n_rows, 3)` phase densities at the iterate.
+    :param out_last: `UpwindState.last`, set to the free direction of a released entry.
+    :param out_flips: `UpwindState.flips`, zeroed for a released entry.
+    :param out_frozen: `UpwindState.frozen`, zeroed for a released entry.
+    :returns: How many directions were released.
+    """
+    released = 0
+    for connection in numba.prange(connection_rows.shape[0]):
+        owner = connection_rows[connection, 0]
+        neighbour = connection_rows[connection, 1]
+        for phase in range(3):
+            held = out_frozen[connection, phase]
+            if held == 0:
+                continue
+
+            potential = (
+                phase_pressures[owner, phase]
+                - phase_pressures[neighbour, phase]
+                - 0.5
+                * (densities[owner, phase] + densities[neighbour, phase])
+                * depth_difference[connection]
+            )
+            direction = 1 if potential >= 0.0 else -1
+            if direction != held:
+                out_frozen[connection, phase] = 0
+                out_flips[connection, phase] = 0
+                out_last[connection, phase] = direction
+                released += 1
+    return released
+
+
+def release_misaligned_upwind(*, workspace: SolverWorkspace) -> Integer:
+    """
+    Frees the held upwind directions that disagree with the potentials of the iterate.
+
+    A direction is held to stop Newton oscillating across a flip, but a converged state whose
+    held direction is against its own potential is not the upwind solution. The caller iterates
+    on once after freeing them.
+
+    :param workspace: The solver workspace, with its properties evaluated at the iterate.
+    :returns: How many directions were freed.
+    """
+    state = workspace.upwind
+    connections = workspace.topology.connections
+    if state is None or connections.rows.shape[0] == 0:
+        return 0
+    return int(
+        release_upwind_directions(
+            connection_rows=connections.rows,
+            depth_difference=connections.depth_difference,
+            phase_pressures=workspace.properties.phase_pressures,
+            densities=workspace.properties.densities,
+            out_last=state.last,
+            out_flips=state.flips,
+            out_frozen=state.frozen,
+        )
+    )
+
+
 def assemble_interior(*, workspace: SolverWorkspace, time_step_size: Number) -> None:
     """
     Evaluates the properties and assembles the accumulation and the flux between cells, without the

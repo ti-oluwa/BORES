@@ -17,7 +17,7 @@ conversion between dissolved and free gas stays mass conserving.
 import numpy as np
 
 from bores.solvers.workspace import SolverWorkspace
-from bores.types import FloatArray, Number, OneDimension
+from bores.types import Boolean, FloatArray, Number, OneDimension
 
 __all__ = [
     "commit_ratios",
@@ -30,7 +30,7 @@ __all__ = [
 OIL, GAS = 0, 2
 
 
-def limits_active(*, workspace: SolverWorkspace) -> bool:
+def limits_active(*, workspace: SolverWorkspace) -> Boolean:
     """
     Whether the case sets a limit on the rise of `Rs` or `Rv`.
 

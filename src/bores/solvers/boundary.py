@@ -57,7 +57,13 @@ from bores.types import (
 if typing.TYPE_CHECKING:
     from bores.solvers.workspace import CellProperties, SolverWorkspace
 
-__all__ = ["BoundaryTerms", "assemble_boundary", "assemble_boundary_faces", "build_boundary_terms"]
+__all__ = [
+    "BoundaryTerms",
+    "assemble_boundary",
+    "assemble_boundary_faces",
+    "build_boundary_terms",
+    "get_aquifer_coupling",
+]
 
 OIL, WATER, GAS = 0, 1, 2
 
@@ -197,6 +203,80 @@ def assemble_boundary(*, workspace: "SolverWorkspace", time: Number) -> None:
         out_residual=workspace.system.residual,
         out_blocks=workspace.system.block_values,
         out_inflow=boundary.inflow,
+    )
+
+
+def get_aquifer_coupling(
+    *, workspace: "SolverWorkspace"
+) -> tuple[IntArray[OneDimension], IntArray[OneDimension], FloatArray[OneDimension]] | None:
+    """
+    The entries the block pattern has no place for, of the aquifers.
+
+    An aquifer's influx depends on the face-weighted mean pressure of its boundary cells, so the
+    flux of its face `i` depends on every other cell `j` of it, `w_i R' w_j` times the derivative
+    of the phase pressure of `j`, where `R'` is the derivative of the aquifer's rate. The diagonal
+    part (`j = i`) is in the blocks already.
+
+    :param workspace: The solver workspace, assembled at the current iterate.
+    :returns: The rows, columns and values of the entries, indices into the flattened unknowns
+        and equations, or `None` if there are none.
+    """
+    boundary = workspace.boundary
+    if boundary is None:
+        return None
+    aquifers = boundary.compiled.aquifers
+    if aquifers.kinds.shape[0] == 0:
+        return None
+    system = workspace.phase_system
+    properties = workspace.properties
+    faces = workspace.topology.boundary_faces
+    n_variables = workspace.system.update.shape[1]
+    row_of_position = np.full(boundary.cache.flux_values.shape[0], -1, dtype=np.int64)
+    row_of_position[faces.position] = faces.row
+
+    all_rows: list[IntArray[OneDimension]] = []
+    all_columns: list[IntArray[OneDimension]] = []
+    all_values: list[FloatArray[OneDimension]] = []
+    for aquifer in range(aquifers.kinds.shape[0]):
+        derivative = boundary.cache.aquifer_rate_derivatives[aquifer]
+        if derivative == 0.0:
+            continue
+        start, stop = aquifers.region_offsets[aquifer], aquifers.region_offsets[aquifer + 1]
+        positions = aquifers.face_positions[start:stop]
+        rows = row_of_position[positions]
+        valid = rows >= 0
+        if valid.sum() < 2:
+            continue
+        positions, rows = positions[valid], rows[valid]
+        weights = aquifers.face_weights[start:stop][valid]
+        phase = int(boundary.flux_phase[positions[0]])
+        if phase < 0:
+            continue
+        # How the pressure of each face's phase moves with each unknown of its cell
+        phase_slope = properties.phase_pressure_derivatives[rows, phase, :]
+        rate = boundary.cache.flux_values[positions]
+        coupling = derivative * np.outer(weights, weights)
+        np.fill_diagonal(coupling, 0.0)
+        for pair in range(system.pairs.shape[0]):
+            if system.pairs[pair, 1] != phase:
+                continue
+            equation = system.component_row[system.pairs[pair, 0]]
+            keep = ~((rate > 0.0) & (system.pairs[pair, 0] != phase))
+            scale = workspace.static.inverse_reference_densities[equation]
+            owner = -scale * properties.partial_densities[rows, pair] * keep
+            for column in range(n_variables):
+                values = owner[:, None] * coupling * phase_slope[None, :, column]
+                i, j = np.nonzero(values)
+                all_rows.append(rows[i] * n_variables + equation)  # type: ignore[arg-type]
+                all_columns.append(rows[j] * n_variables + column)  # type: ignore[arg-type]
+                all_values.append(values[i, j])
+
+    if not all_values:
+        return None
+    return (
+        typing.cast("IntArray[OneDimension]", np.concatenate(all_rows)),
+        typing.cast("IntArray[OneDimension]", np.concatenate(all_columns)),
+        typing.cast("FloatArray[OneDimension]", np.concatenate(all_values)),
     )
 
 

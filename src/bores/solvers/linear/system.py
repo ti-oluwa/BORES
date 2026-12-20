@@ -17,11 +17,12 @@ import scipy.sparse as sparse
 
 from bores.errors import SimulationError, SolverError
 from bores.simulation.options import NewtonOptions
+from bores.solvers.boundary import get_aquifer_coupling
 from bores.solvers.linear.registry import (
     get_preconditioner_factory,
     make_cpr_preconditioner,
-    scale_linear_system,
-    solve_linear_system,
+    scale_system,
+    solve_system,
 )
 from bores.solvers.wells import get_cross_entries
 from bores.solvers.workspace import SolverWorkspace
@@ -31,7 +32,7 @@ __all__ = [
     "LinearSolveResult",
     "build_coupling_matrix",
     "build_jacobian_matrix",
-    "solve_linear",
+    "solve_linear_system",
 ]
 
 
@@ -64,20 +65,33 @@ def build_jacobian_matrix(*, workspace: SolverWorkspace) -> sparse.bsr_array:
 def build_coupling_matrix(*, workspace: SolverWorkspace) -> sparse.csr_array | None:
     """
     Builds what the block pattern has no place for: how the equations of a well's cells depend on
-    the unknowns of its other cells.
+    the unknowns of its other cells, and how an aquifer's faces depend on each other.
 
     :param workspace: The solver workspace, assembled.
     :returns: The `(n_rows * n_variables)` square matrix, or `None` if there is nothing to add.
     """
+    parts: list[tuple[typing.Any, typing.Any, typing.Any]] = []
     terms = workspace.wells
-    if terms is None:
-        return None
-
-    rows, columns, values = get_cross_entries(terms=terms)
-    if values.size == 0:
+    if terms is not None:
+        rows, columns, values = get_cross_entries(terms=terms)
+        if values.size:
+            parts.append((rows, columns, values))
+    aquifer = get_aquifer_coupling(workspace=workspace)
+    if aquifer is not None:
+        parts.append(aquifer)
+    if not parts:
         return None
     n = workspace.state.x.size
-    return sparse.coo_array((values, (rows, columns)), shape=(n, n)).tocsr()
+    return sparse.coo_array(
+        (
+            np.concatenate([part[2] for part in parts]),
+            (
+                np.concatenate([part[0] for part in parts]),
+                np.concatenate([part[1] for part in parts]),
+            ),
+        ),
+        shape=(n, n),
+    ).tocsr()
 
 
 def compute_forcing_term(
@@ -107,7 +121,7 @@ def compute_forcing_term(
     return min(max(term, tightest), loosest)
 
 
-def solve_linear(
+def solve_linear_system(
     *,
     workspace: SolverWorkspace,
     newton_options: NewtonOptions,
@@ -159,11 +173,11 @@ def solve_linear(
     tolerance = float(newton_options.linear_tolerance if tolerance is None else tolerance)
     system_matrix, system_rhs, column_scale = matrix, rhs, None
     if newton_options.linear_scaling is not None:
-        system_matrix, system_rhs, column_scale = scale_linear_system(
+        system_matrix, system_rhs, column_scale = scale_system(
             matrix, rhs, methods=newton_options.linear_scaling
         )
     try:
-        solution, _ = solve_linear_system(
+        solution, _ = solve_system(
             system_matrix,
             system_rhs,
             maximum_iterations=int(newton_options.maximum_linear_iterations),

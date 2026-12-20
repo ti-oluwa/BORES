@@ -1214,7 +1214,7 @@ def compute_connection_partials(
 
 
 @numba.njit(cache=True)
-def solve_linear_system(
+def solve_system(
     system: NumberArray[AnyDimension], right_hand_side: NumberArray[AnyDimension]
 ) -> NumberArray[AnyDimension]:
     """
@@ -1296,7 +1296,7 @@ def solve_rate_derivatives(
         for unknown in range(3):
             right_hand_side[row, 3 * index + unknown] += dq_dx_direct[3 * row + unknown]
 
-    solution = solve_linear_system(system=system, right_hand_side=right_hand_side)
+    solution = solve_system(system=system, right_hand_side=right_hand_side)
 
     dq_dx = dq_dx_buffer[: size * size].reshape(size, size)
     for row in numba.prange(size):
@@ -1381,7 +1381,7 @@ def solve_rate_derivatives_by_pressure(
                 right_hand_side[row, 3 * column + unknown] = total
         right_hand_side[row, size] = dpc_dbhp[row]
 
-    solution = solve_linear_system(system=system, right_hand_side=right_hand_side)
+    solution = solve_system(system=system, right_hand_side=right_hand_side)
 
     for index in range(count):
         for phase in range(3):

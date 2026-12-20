@@ -515,3 +515,21 @@ class TestVariableSwitching:
     def test_a_negative_ratio_is_set_to_zero(self, tag: int) -> None:
         x, new_tag, _ = switch_one_row(x=[3000.0, 0.2, -1.0], tag=tag)
         assert (new_tag, x[2]) == (tag, 0.0)
+
+
+class TestRatioScale:
+    def test_each_row_gets_the_saturated_ratio_of_its_own_regime_and_cell(self) -> None:
+        from bores.solvers.variables import fill_ratio_scale
+
+        tags = np.array([0, 1, 2, 3, 1], dtype=np.int8)
+        row_to_cell = np.array([4, 3, 2, 1, 0], dtype=np.int32)
+        scale = np.full(5, -1.0)
+        fill_ratio_scale(
+            tag=tags,
+            row_to_cell=row_to_cell,
+            oil_curve=np.array([10.0, 11.0, 12.0, 13.0, 14.0]),
+            gas_curve=np.array([20.0, 21.0, 22.0, 23.0, 24.0]),
+            water_curve=np.array([30.0, 31.0, 32.0, 33.0, 34.0]),
+            out_scale=scale,
+        )
+        np.testing.assert_array_equal(scale, [0.0, 13.0, 22.0, 31.0, 10.0])

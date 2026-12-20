@@ -168,6 +168,39 @@ def unpack_variables(
 
 
 @numba.njit(cache=True, parallel=True, error_model="numpy", boundscheck=False)
+def fill_ratio_scale(
+    *,
+    tag: IntArray[OneDimension],
+    row_to_cell: IntArray[OneDimension],
+    oil_curve: FloatArray[OneDimension],
+    gas_curve: FloatArray[OneDimension],
+    water_curve: FloatArray[OneDimension],
+    out_scale: FloatArray[OneDimension],
+) -> None:
+    """
+    Writes the saturated value of the ratio each undersaturated row holds, which scales how far
+    that ratio may change in one iteration. A saturated row gets zero.
+
+    :param tag: Shape `(n_rows,)` `VariableTag` of each row.
+    :param row_to_cell: Shape `(n_rows,)` the cell of each row.
+    :param oil_curve: Shape `(n_cells,)` saturated `Rs` of each cell.
+    :param gas_curve: Shape `(n_cells,)` saturated `Rv` of each cell.
+    :param water_curve: Shape `(n_cells,)` saturated `Rsw` of each cell.
+    :param out_scale: Shape `(n_rows,)`, written.
+    """
+    for row in numba.prange(tag.shape[0]):
+        cell = row_to_cell[row]
+        if tag[row] == UNDERSATURATED_OIL:
+            out_scale[row] = oil_curve[cell]
+        elif tag[row] == UNDERSATURATED_GAS:
+            out_scale[row] = gas_curve[cell]
+        elif tag[row] == UNDERSATURATED_WATER:
+            out_scale[row] = water_curve[cell]
+        else:
+            out_scale[row] = 0.0
+
+
+@numba.njit(cache=True, parallel=True, error_model="numpy", boundscheck=False)
 def apply_newton_update(
     *,
     x: FloatArray[TwoDimensions],

@@ -19,12 +19,12 @@ import typing
 
 from bores.errors import SimulationError, WellConvergenceError
 from bores.simulation.options import NewtonOptions
-from bores.solvers.assembly import assemble_system
+from bores.solvers.assembly import assemble_system, release_misaligned_upwind
 from bores.solvers.convergence import ConvergenceReport, compute_convergence
-from bores.solvers.linear import compute_forcing_term, solve_linear
+from bores.solvers.linear import compute_forcing_term, solve_linear_system
 from bores.solvers.update import update_variables
 from bores.solvers.workspace import SolverWorkspace
-from bores.types import Integer, Number
+from bores.types import Boolean, Integer, Number
 
 __all__ = ["NewtonFailure", "NewtonResult", "run_newton"]
 
@@ -53,7 +53,7 @@ class NewtonFailure(enum.IntEnum):
 class NewtonResult(typing.NamedTuple):
     """What a Newton loop did."""
 
-    converged: bool
+    converged: Boolean
     """Whether the residual met the tolerances."""
 
     iterations: Integer
@@ -100,6 +100,7 @@ def run_newton(
     previous: list[float] = []
     forcing = float(newton_options.maximum_forcing_term)
     stagnant = 0
+    released = False
     iterations = 0
     switches = 0
     maximum_pressure_change = 0.0
@@ -108,7 +109,7 @@ def run_newton(
     report: ConvergenceReport | None = None
     pore_volumes = workspace.static.reference_pore_volumes
 
-    def finish(converged: bool, reason: NewtonFailure | None) -> NewtonResult:
+    def finish(converged: Boolean, reason: NewtonFailure | None) -> NewtonResult:
         return NewtonResult(
             converged=converged,
             iterations=iterations,
@@ -146,7 +147,15 @@ def run_newton(
             and float(report.pore_volume_fraction_over.max()) <= relaxed_fraction
         )
         if cnv_met and report.mass_balance.max() <= balance_tolerance and switched_last == 0:
-            return finish(True, None)
+            # A direction held against the potential of the converged state is freed, once, and
+            # the iteration goes on with the true upwind
+            if (
+                released
+                or iteration == newton_options.maximum_newton_iterations
+                or not release_misaligned_upwind(workspace=workspace)
+            ):
+                return finish(True, None)
+            released = True
         if iteration == newton_options.maximum_newton_iterations:
             return finish(False, NewtonFailure.MAX_ITERATIONS)
 
@@ -172,7 +181,9 @@ def run_newton(
                 previous=previous[-2] if len(previous) > 1 else None,
                 last_term=forcing,
             )
-            solve_linear(workspace=workspace, newton_options=newton_options, tolerance=forcing)
+            solve_linear_system(
+                workspace=workspace, newton_options=newton_options, tolerance=forcing
+            )
         except SimulationError as exc:
             logger.warning(f"Linear solve failed: {exc}")
             return finish(False, NewtonFailure.LINEAR_SOLVE)
@@ -191,7 +202,7 @@ def run_newton(
     raise AssertionError("unreachable")  # pragma: no cover
 
 
-def _rings(history: list[float], latest: float) -> bool:
+def _rings(history: typing.Sequence[Number], latest: Number) -> Boolean:
     """Whether the residual went up and down again: the last value is near the one before last."""
     if len(history) < 2:
         return False

@@ -31,6 +31,8 @@ from scipy.sparse.linalg import (  # type: ignore[import-untyped]
 from bores.constants import c
 from bores.errors import PreconditionerError, SolverError, ValidationError
 from bores.types import (
+    Boolean,
+    Number,
     Preconditioner,
     PreconditionerFactory,
     Solver,
@@ -61,8 +63,8 @@ __all__ = [
     "make_ilu_preconditioner",
     "make_polynomial_preconditioner",
     "preconditioner_factory",
-    "scale_linear_system",
-    "solve_linear_system",
+    "scale_system",
+    "solve_system",
     "solver_function",
 ]
 
@@ -268,7 +270,7 @@ def _multiply_block_diagonal(
     inverses: npt.NDArray,
     vector: npt.NDArray,
     out: npt.NDArray,
-    transpose: bool,
+    transpose: Boolean,
 ) -> None:
     """Multiplies `vector` by a block diagonal matrix, treating entries past its end as zero."""
     number_of_blocks, size, _ = inverses.shape
@@ -295,7 +297,7 @@ def _apply_block_inverses(
     inverses: npt.NDArray,
     vector: npt.NDArray,
     *,
-    transpose: bool = False,
+    transpose: Boolean = False,
 ) -> npt.NDArray:
     """Multiplies `vector` by the block diagonal matrix whose blocks are `inverses`."""
     flat = np.ascontiguousarray(_flatten(vector))
@@ -774,7 +776,7 @@ def make_cpr_preconditioner(
     pressure_variable_index: int = 0,
     ordering: VariableOrdering = "cell_major",
     equation_ordering: VariableOrdering | None = None,
-    decouple_pressure: bool = True,
+    decouple_pressure: Boolean = True,
     smoother: typing.Literal["block_jacobi", "ilu", "block_ilu"] = "block_jacobi",
     amg_kwargs: dict[str, typing.Any] | None = None,
     ilu_kwargs: dict[str, typing.Any] | None = None,
@@ -955,8 +957,8 @@ def _spsolve(
     b: typing.Any,
     x0: typing.Any | None,
     *,
-    rtol: float,
-    atol: float,
+    rtol: Number,
+    atol: Number,
     maxiter: int | None,
     M: typing.Any | None,
     callback: typing.Callable[[npt.NDArray], None] | None,
@@ -985,8 +987,8 @@ def _lgmres(
     b: typing.Any,
     x0: typing.Any | None,
     *,
-    rtol: float,
-    atol: float,
+    rtol: Number,
+    atol: Number,
     maxiter: int | None,
     M: typing.Any | None,
     callback: typing.Callable[[npt.NDArray], None] | None,
@@ -1022,12 +1024,12 @@ def _minres(
     b: typing.Any,
     x0: typing.Any | None,
     *,
-    rtol: float,
-    atol: float,
+    rtol: Number,
+    atol: Number,
     maxiter: int | None,
     M: typing.Any | None,
     callback: typing.Callable[[npt.NDArray], None] | None,
-    shift: float = 0.0,
+    shift: Number = 0.0,
 ) -> tuple[npt.NDArray, int]:
     """
     Returns MINRES solver wrapper compatible with the standard `SolverFunction` interface.
@@ -1067,8 +1069,8 @@ def _qmr(
     b: typing.Any,
     x0: typing.Any | None,
     *,
-    rtol: float,
-    atol: float,
+    rtol: Number,
+    atol: Number,
     maxiter: int | None,
     M: typing.Any | None,
     callback: typing.Callable[[npt.NDArray], None] | None,
@@ -1163,7 +1165,7 @@ class CachedPreconditionerFactory:
         factory: str | PreconditionerFactory,
         name: str | None = None,
         update_frequency: int = 10,
-        recompute_threshold: float = 0.5,
+        recompute_threshold: Number = 0.5,
     ):
         """
         Initializes cached preconditioner.
@@ -1237,7 +1239,7 @@ class CachedPreconditionerFactory:
             self._call_count += 1
             return typing.cast(LinearOperator, self._cached_M)
 
-    def should_recompute(self, A_csr: csr_array | csr_matrix) -> bool:
+    def should_recompute(self, A_csr: csr_array | csr_matrix) -> Boolean:
         """
         Determines if preconditioner should be rebuilt.
 
@@ -1247,7 +1249,7 @@ class CachedPreconditionerFactory:
         with self._lock:
             return self._should_recompute(A_csr)
 
-    def _should_recompute(self, A_csr: csr_array | csr_matrix) -> bool:
+    def _should_recompute(self, A_csr: csr_array | csr_matrix) -> Boolean:
         # First call - must build
         if (
             self._cached_M is None
@@ -1581,7 +1583,7 @@ def _supports_transpose(operator: LinearOperator) -> bool:
     return True
 
 
-def solve_linear_system(
+def solve_system(
     A_csr: csr_array | csr_matrix,
     b: npt.NDArray,
     maximum_iterations: int,
@@ -1779,7 +1781,7 @@ def _scale_columns(
 SystemScalingMethod = typing.Literal["row", "column", "diagonal"]
 
 
-def scale_linear_system(
+def scale_system(
     jacobian_csr: csr_array | csr_matrix,
     residual_vector: npt.NDArray[np.floating],
     methods: SystemScalingMethod | typing.Iterable[SystemScalingMethod] | None = None,
