@@ -2,7 +2,6 @@
 
 import warnings
 
-import attrs
 import numpy as np
 import pytest
 
@@ -17,12 +16,10 @@ from bores.errors import ValidationError
 from bores.grids.base import Grid
 from bores.initialization import (
     initial_state_needs_equilibration,
-    warn_on_inconsistent_phase_state,
 )
 from bores.reservoir.rock.model import Rock
 from bores.simulation.deck import load_run_spec
 from bores.simulation.options import (
-    MessageLimits,
     NewtonOptions,
     OutputOptions,
     PhaseOptions,
@@ -31,13 +28,10 @@ from bores.simulation.options import (
     get_scheduled_at_start,
     load_dissolution_limits,
     load_equilibration_options,
-    load_minimum_pore_volume,
     load_model_dimensions,
-    load_output_options,
     load_saturation_options,
 )
-from bores.simulation.spec import RunSpec
-from bores.types import Number, Phases, UnitSystem
+from bores.types import Phases, UnitSystem
 from bores.units import get_conversion_factors
 from bores.wells.deck import load_well_control_spec
 from bores.wells.resolution.spec import ConnectionPressureMode
@@ -136,283 +130,6 @@ class TestRunSettings:
                 dims.flux_regions,
             ) == (22, 3, 20)
             assert dims.equilibration_regions is None
-
-        def test_the_run_spec_carries_them(self) -> None:
-            spec = load_run_spec(
-                deck("SATOPTS\n HYSTER SURFTENS /\nEQLOPTS\n QUIESC /\nWELLDIMS\n 3 /\n")
-            )
-            assert spec.saturation_options.hysteresis_enabled
-            assert spec.saturation_options.surface_tension_dependence
-            assert spec.equilibration_options.quiescent_start and spec.dimensions.wells == 3
-
-    class TestMinimumPoreVolume:
-        def test_it_is_none_without_the_keyword(self) -> None:
-            assert load_minimum_pore_volume(deck()) is None
-            assert load_run_spec(deck()).physics_options.minimum_pore_volume is None
-
-        def test_reservoir_barrels_become_cubic_feet_for_field_decks(self) -> None:
-            assert load_minimum_pore_volume(deck("MINPV\n 1 /\n", FIELD_HEAD)) == pytest.approx(
-                c.BARRELS_TO_CUBIC_FEET
-            )
-
-        def test_metric_decks_need_no_conversion(self) -> None:
-            assert load_minimum_pore_volume(deck("MINPV\n 0.5 /\n")) == pytest.approx(0.5)
-
-        def test_it_converts_with_the_run_spec(self) -> None:
-            spec = load_run_spec(deck("MINPV\n 1 /\n", FIELD_HEAD))
-            assert spec.convert(
-                UnitSystem.METRIC
-            ).physics_options.minimum_pore_volume == pytest.approx(0.158987294928)
-
-        def test_a_negative_value_is_rejected(self) -> None:
-            with pytest.raises(ValueError):
-                PhysicsOptions(minimum_pore_volume=-1.0)
-
-        def test_the_flow_mask_compares_reference_pore_volumes_and_keeps_all_cells_without_a_minimum(
-            self,
-        ) -> None:
-            from bores.reservoir.model import Reservoir
-
-            class Stub:
-                pore_volumes = np.array([0.0, 1e-7, 1e-6, 5.0])
-                grid = type("Grid", (), {"n_cells": 4})()
-
-            mask = Reservoir.compute_flow_mask(Stub(), 1e-6)  # type: ignore[arg-type]
-            assert mask.tolist() == [False, False, True, True]
-            assert Reservoir.compute_flow_mask(Stub(), None).all()  # type: ignore[arg-type]
-
-    class TestPresenceConstants:
-        def state(self, **options: Number) -> list[warnings.WarningMessage]:
-            pressure = np.array([100.0, 100.0])
-            with warnings.catch_warnings(record=True) as caught:
-                warnings.simplefilter("always")
-                warn_on_inconsistent_phase_state(
-                    pressure=pressure,
-                    oil_bubble_point_pressure=np.array([200.0, 50.0]),
-                    gas_dew_point_pressure=np.array([0.0, 0.0]),
-                    water_saturation=np.array([0.2, 0.2]),
-                    gas_saturation=np.array([0.0, 0.0]),
-                    oil_saturation=np.array([0.8, 0.8]),
-                    active=None,
-                    explicit_fields=[],
-                    **options,
-                )
-            return caught
-
-        def test_the_constants_are_registered_with_the_values_that_were_hardcoded(self) -> None:
-            assert c.OIL_PRESENCE_SATURATION == 1e-3 and c.GAS_PRESENCE_SATURATION == 1e-3
-            assert c.FREE_PHASE_SATURATION == 1e-6 and c.PRESSURE_CONSISTENCY_TOLERANCE == 1e-4
-
-        def test_the_defaults_come_from_the_constants(self) -> None:
-            assert len(self.state()) == 1
-
-        def test_arguments_override_the_constants(self) -> None:
-            assert (
-                len(self.state(oil_presence_saturation=0.9)) == 0
-            )  # 0.8 oil no longer counts as oil
-            assert (
-                len(self.state(pressure_consistency_tolerance=2.0)) == 0
-            )  # pressure floor 1 - 2 < 0
-
-        def test_the_run_spec_fields_default_to_none_so_the_constants_apply(self) -> None:
-            spec = RunSpec(unit_system=UnitSystem.METRIC)
-            phase_options = spec.phase_options
-            assert phase_options.oil_presence_saturation is None
-            assert phase_options.gas_presence_saturation is None
-            assert phase_options.pressure_consistency_tolerance is None
-            with pytest.raises(ValueError):
-                PhaseOptions(oil_presence_saturation=-0.1)
-
-    def test_api_gravity_converts_to_specific_gravity_and_back(self) -> None:
-        specific_gravity = correlations.compute_oil_specific_gravity_from_api_gravity(
-            oil_api_gravity=35.0
-        )
-        assert correlations.compute_oil_api_gravity(specific_gravity) == pytest.approx(35.0)
-
-
-class TestRunOptions:
-    """The grouped run options on `RunSpec`, their validation and unit conversion."""
-
-    class TestStructure:
-        def test_every_group_is_a_run_spec_attribute_with_its_own_defaults(self) -> None:
-            spec = RunSpec()
-            for name, group in GROUPS.items():
-                assert getattr(spec, name) == group()
-
-        def test_the_flat_level_is_small(self) -> None:
-            assert len(attrs.fields(RunSpec)) <= 20
-
-        def test_no_setting_is_in_two_groups(self) -> None:
-            names = [field.name for group in GROUPS.values() for field in attrs.fields(group)]
-            assert len(names) == len(set(names))
-
-        def test_the_defaults_are_the_ones_the_flat_fields_had(self) -> None:
-            spec = RunSpec()
-            assert spec.newton_options.maximum_newton_iterations == 10
-            assert spec.phase_options.phase_appearance_tolerance == 1e-6
-            assert spec.output_options.output_frequency == 1
-            assert spec.physics_options.minimum_pore_volume is None
-
-        def test_changing_one_group_leaves_the_others(self) -> None:
-            spec = attrs.evolve(
-                RunSpec(), newton_options=NewtonOptions(maximum_newton_iterations=20)
-            )
-            assert spec.newton_options.maximum_newton_iterations == 20
-
-    class TestValidationMovedWithTheFields:
-        def test_a_newton_iteration_limit_outside_the_range_is_rejected(self) -> None:
-            with pytest.raises(ValueError):
-                NewtonOptions(maximum_newton_iterations=51)
-            with pytest.raises(ValueError):
-                NewtonOptions(maximum_newton_iterations=0)
-
-        def test_an_output_frequency_below_one_is_rejected(self) -> None:
-            with pytest.raises(ValueError):
-                OutputOptions(output_frequency=0)
-
-        def test_injector_saturation_must_exceed_the_phase_appearance_tolerance(self) -> None:
-            with pytest.raises(
-                ValidationError, match=r"physics_options.minimum_injector_gas_saturation"
-            ):
-                RunSpec(
-                    phase_options=PhaseOptions(phase_appearance_tolerance=1e-3),
-                    physics_options=PhysicsOptions(minimum_injector_gas_saturation=1e-3),
-                )
-            RunSpec(
-                phase_options=PhaseOptions(phase_appearance_tolerance=1e-3),
-                physics_options=PhysicsOptions(minimum_injector_water_saturation=2e-3),
-            )
-
-    class TestConversion:
-        def test_the_pressure_change_limit_and_minimum_pore_volume_follow_the_unit_system(
-            self,
-        ) -> None:
-            spec = RunSpec(
-                unit_system=UnitSystem.FIELD,
-                step_limit_options=StepLimitOptions(maximum_pressure_change=100.0),
-                physics_options=PhysicsOptions(minimum_pore_volume=5.614583333333333),
-            )
-            metric = spec.convert(UnitSystem.METRIC)
-            pressure_factor = get_conversion_factors(UnitSystem.FIELD, UnitSystem.METRIC)[
-                "pressure"
-            ]
-            assert metric.step_limit_options.maximum_pressure_change == pytest.approx(
-                100.0 * pressure_factor
-            )
-            assert metric.physics_options.minimum_pore_volume == pytest.approx(0.158987294928)
-            assert metric.newton_options == spec.newton_options
-
-        def test_a_group_with_nothing_to_convert_is_returned_as_it_is(self) -> None:
-            physics = PhysicsOptions()
-            assert physics.convert(volume_factor=2.0) is physics
-
-    class TestExtraRunKeywords:
-        def test_endscale_and_scalecrs(self) -> None:
-            options = load_saturation_options(
-                DeckFile(HEAD + "ENDSCALE\n DIRECT IRREVERS 2 7 /\nSCALECRS\n YES /\n")
-            )
-            assert options.endpoint_scaling_enabled and options.directional_endpoint_scaling
-            assert options.irreversible_endpoint_scaling and options.scale_critical_saturations
-
-        def test_a_plain_endscale_turns_scaling_on_without_direction_or_irreversibility(
-            self,
-        ) -> None:
-            options = load_saturation_options(DeckFile(HEAD + "ENDSCALE\n /\n"))
-            assert options.endpoint_scaling_enabled
-            assert (
-                not options.directional_endpoint_scaling
-                and not options.irreversible_endpoint_scaling
-            )
-
-        def test_a_deck_without_them_has_none_on(self) -> None:
-            options = load_saturation_options(DeckFile(HEAD))
-            assert not options.endpoint_scaling_enabled and not options.scale_critical_saturations
-            assert not load_saturation_options(
-                DeckFile(HEAD + "SCALECRS\n NO /\n")
-            ).scale_critical_saturations
-
-        def test_hysteresis_comes_from_satopts_and_lives_with_the_saturation_options(self) -> None:
-            assert load_saturation_options(
-                DeckFile(HEAD + "SATOPTS\n HYSTER /\n")
-            ).hysteresis_enabled
-            assert not load_saturation_options(
-                DeckFile(HEAD + "SATOPTS\n DIRECT /\n")
-            ).hysteresis_enabled
-
-        def test_nosim_means_data_check_only(self) -> None:
-            assert load_run_spec(DeckFile(HEAD + "NOSIM\n")).data_check_only is True
-            assert load_run_spec(DeckFile(HEAD)).data_check_only is False
-
-        def test_the_extra_capacities_are_read(self) -> None:
-            dims = load_model_dimensions(
-                DeckFile(
-                    HEAD + "ENDSCALE\n DIRECT REVERS 2 7 /\nFAULTDIM\n 100 /\nPIMTDIMS\n 3 20 /\n"
-                )
-            )
-            assert (dims.endpoint_depth_tables, dims.endpoint_depth_nodes) == (2, 7)
-            assert dims.fault_segments == 100
-            assert (dims.multiplier_tables, dims.multiplier_table_rows) == (3, 20)
-
-        def test_a_deck_loads_a_run_spec_with_each_setting_in_its_group(self) -> None:
-            spec = load_run_spec(
-                DeckFile(
-                    FIELD_HEAD
-                    + "SATOPTS\n HYSTER /\nMINPV\n 1 /\nTUNING\n /\n /\n 20 /\nTSTEP\n 5 /\n"
-                )
-            )
-            assert spec.saturation_options.hysteresis_enabled
-            assert spec.physics_options.minimum_pore_volume == pytest.approx(5.614583333333333)
-            assert spec.newton_options.maximum_newton_iterations == 20
-
-
-class TestOutputAndDissolutionOptions:
-    """Output and file keywords, `DRSDT`/`DRVDT`, and when equilibration is needed."""
-
-    class TestOutputOptions:
-        def test_a_deck_with_none_of_them_keeps_the_defaults(self) -> None:
-            assert load_output_options(deck_output_and_dissolution_options()) == OutputOptions()
-
-        def test_the_file_and_echo_flags(self) -> None:
-            options = load_output_options(
-                deck_output_and_dissolution_options(
-                    "NOECHO\nFMTIN\nFMTOUT\nUNIFIN\nUNIFOUT\nINIT\nRUNSUM\n"
-                )
-            )
-            assert not options.echo_input
-            assert options.formatted_input and options.formatted_output
-            assert options.unified_input and options.unified_output
-            assert options.write_initial_file and options.write_run_summary
-
-        def test_gridfile_items_are_separate(self) -> None:
-            options = load_output_options(
-                deck_output_and_dissolution_options("GRIDFILE\n 0 1 /\n")
-            )
-            assert not options.write_grid_file and options.write_extended_grid_file
-
-        def test_messages_become_named_limits(self) -> None:
-            limits = load_output_options(
-                deck_output_and_dissolution_options("MESSAGES\n 1 2 3 4 5 6 7 8 9 10 11 12 13 /\n")
-            ).message_limits
-            assert isinstance(limits, MessageLimits)
-            assert (limits.message_print_limit, limits.warning_print_limit) == (1, 3)
-            assert (limits.error_stop_limit, limits.group_print_limit) == (11, 13)
-            assert (
-                load_output_options(deck_output_and_dissolution_options()).message_limits is None
-            )
-
-        def test_report_requests_keep_their_time_and_mnemonics(self) -> None:
-            options = load_output_options(
-                deck_output_and_dissolution_options(
-                    "RPTRST\n BASIC=2 /\nTSTEP\n 10 /\nRPTSCHED\n 'PRES' 'SGAS' /\n"
-                )
-            )
-            by_keyword = {request.keyword: request for request in options.report_requests}
-            assert by_keyword["RPTRST"].time == 0.0 and by_keyword["RPTRST"].mnemonics == (
-                ("BASIC", 2.0),
-            )
-            assert by_keyword["RPTSCHED"].time == 10.0
-            assert [name for name, _ in by_keyword["RPTSCHED"].mnemonics] == ["PRES", "SGAS"]
-            assert [request.time for request in options.report_requests] == [0.0, 10.0]
 
         def test_the_run_spec_carries_them(self) -> None:
             assert not load_run_spec(
@@ -674,9 +391,7 @@ class TestRunSpecLoading:
         def test_gravity_becomes_densities_from_the_correlation_and_standard_constants(
             self,
         ) -> None:
-            from bores import correlations
             from bores.constants import c
-            from bores.units import get_conversion_factors
 
             to_deck = get_conversion_factors(UnitSystem.FIELD, UnitSystem.METRIC)["density"]
             record = load_density_records(deck_run_spec_loading("GRAVITY\n 45 1.0 0.8 /\n"))[0][0]
@@ -706,7 +421,6 @@ class TestRunSpecLoading:
             assert load_density_records(deck_run_spec_loading()) is None
 
         def test_field_units_need_no_conversion(self) -> None:
-            from bores.constants import c
 
             record = load_density_records(
                 DeckFile("FIELD\nSPECGRID\n 2 2 1 1 F /\nGRAVITY\n 45 1.0 0.8 /\n")

@@ -25,6 +25,7 @@ import typing
 
 import numba
 import numpy as np
+from numba.extending import overload as numba_overload
 
 from bores.errors import ValidationError
 from bores.types import (
@@ -112,26 +113,6 @@ __all__ = [
     "get_well_derivatives",
 ]
 
-WALKS: dict[str, typing.Callable[..., None]] = {
-    "homogeneous": walk_homogeneous,
-    "beggs_brill": walk_beggs_and_brill,
-    "beggs_and_brill": walk_beggs_and_brill,
-    "hagedorn_brown": walk_hagedorn_brown,
-    "gray": walk_gray,
-    "woldesemayat_ghajar": walk_woldesemayat_ghajar,
-}
-"""Pressure walk of each hydraulics correlation, by the name of its `WellBoreModel`."""
-
-TABLE_WALKS: dict[str, typing.Callable[..., None]] = {
-    "homogeneous": walk_homogeneous_from_table,
-    "beggs_brill": walk_beggs_and_brill_from_table,
-    "beggs_and_brill": walk_beggs_and_brill_from_table,
-    "hagedorn_brown": walk_hagedorn_brown_from_table,
-    "gray": walk_gray_from_table,
-    "woldesemayat_ghajar": walk_woldesemayat_ghajar_from_table,
-}
-"""As `WALKS`, for a well whose connection pressures are read from its tubing fluid table."""
-
 RELATIVE_STEP = 1e-5
 """Relative size of the step finite differences take through the wellbore correlation."""
 
@@ -155,9 +136,66 @@ class WalkSetup(typing.NamedTuple):
     """Whether the well is an injector."""
 
 
-@numba.njit(cache=True)
-def evaluate_hydraulic_walk(
-    walk,
+WALK_HYDROSTATIC = 0
+WALK_HOMOGENEOUS = 1
+WALK_HOMOGENEOUS_FROM_TABLE = 11
+WALK_BEGGS_BRILL = 2
+WALK_BEGGS_BRILL_FROM_TABLE = 12
+WALK_HAGEDORN_BROWN = 3
+WALK_HAGEDORN_BROWN_FROM_TABLE = 13
+WALK_GRAY = 4
+WALK_GRAY_FROM_TABLE = 14
+WALK_WOLDESEMAYAT_GHAJAR = 5
+WALK_WOLDESEMAYAT_GHAJAR_FROM_TABLE = 15
+"""Codes of the pressure walks. A walk is chosen by code, not by passing the jitted function, so
+that numba can cache the kernels across processes (a function argument is typed by identity)."""
+
+TABLE_OFFSET = 10
+
+KIND_BY_NAME: dict[str, int] = {
+    "homogeneous": WALK_HOMOGENEOUS,
+    "beggs_brill": WALK_BEGGS_BRILL,
+    "hagedorn_brown": WALK_HAGEDORN_BROWN,
+    "gray": WALK_GRAY,
+    "woldesemayat_ghajar": WALK_WOLDESEMAYAT_GHAJAR,
+    "beggs_and_brill": WALK_BEGGS_BRILL,
+}
+"""Code of the hydraulics walk of each correlation, by the name of its `WellBoreModel`."""
+
+
+def make_walk_tokens() -> dict[int, typing.Any]:
+    """
+    Returns an empty tuple of its own type for each walk code.
+
+    A jitted kernel is told which walk to take by the type of its token, which numba keeps in the
+    kernel's cache key by name, so the kernel is cached across processes and needs no recompiling
+    for each call (a literal argument or a function argument would not give either).
+
+    :returns: The token of each code.
+    """
+    names = {
+        value: name
+        for name, value in globals().items()
+        if name.startswith("WALK_") and isinstance(value, int)
+    }
+    tokens: dict[int, typing.Any] = {}
+    for code, name in names.items():
+        class_name = f"{name.title().replace('_', '')}Token"
+        token_class = typing.NamedTuple(class_name, [])  # noqa: UP014
+        # Numba pickles the type of a token into the cache index by the name of its class, so the
+        # class has to be found under that name in this module when the index is read again
+        token_class.__module__ = __name__
+        globals()[class_name] = token_class
+        tokens[code] = token_class()
+    return tokens
+
+
+WALK_TOKENS = make_walk_tokens()
+"""The token that tells a kernel to take each walk, by code."""
+
+
+def run_walk(
+    kind: typing.Any,
     setup: WalkSetup,
     workspace: PerforationWorkspace,
     oil_rates: NumberArray[OneDimension],
@@ -167,141 +205,152 @@ def evaluate_hydraulic_walk(
     pressures: NumberArray[OneDimension],
 ) -> None:
     """
-    Writes the pressure at every connection into `pressures` with a hydraulics correlation's walk.
+    Writes the pressure at every connection into `pressures` with the walk `kind` names.
+
+    Only for jitted callers. The walk is chosen from the type of the token while the caller
+    compiles, so no function is ever an argument and the callers cache across processes.
+
+    :param kind: A token from `WALK_TOKENS`.
+    :param setup: How the walk is set up.
+    :param workspace: The well's perforation workspace.
+    :param oil_rates: Oil rate at each connection.
+    :param water_rates: Water rate at each connection.
+    :param gas_rates: Gas rate at each connection.
+    :param reference_pressure: Pressure at the reference depth.
+    :param pressures: Output, the pressure at each connection.
+    """
+    raise NotImplementedError("`run_walk` is only available inside jitted code")
+
+
+def make_hydrostatic_walk_impl() -> typing.Callable[..., None]:
+    """
+    Returns the implementation of `run_walk` for the hydrostatic walk.
+
+    :returns: The function numba compiles in place of the call.
+    """
+
+    def impl(
+        kind, setup, workspace, oil_rates, water_rates, gas_rates, reference_pressure, pressures
+    ):
+        walk_hydrostatic_pressures(
+            reference_depth=setup.reference_depth,
+            reference_measured_depth=workspace.reference_measured_depth,
+            reference_pressure=reference_pressure,
+            representative_depths=workspace.representative_depths,
+            representative_measured_depths=workspace.representative_measured_depths,
+            connection_fluids=workspace.connection_fluids,
+            connection_oil_rates=oil_rates,
+            connection_water_rates=water_rates,
+            connection_gas_rates=gas_rates,
+            branches=workspace.branches,
+            pressure_per_density_and_depth=setup.unit_scale,
+            pressures=pressures,
+        )
+
+    return impl
+
+
+def make_hydraulic_walk_impl(walk: typing.Any) -> typing.Callable[..., None]:
+    """
+    Returns the implementation of `run_walk` for a correlation's walk.
 
     :param walk: The correlation's `walk_perforation_pressures`.
-    :param setup: How the walk is set up.
-    :param workspace: The well's perforation workspace.
-    :param oil_rates: Oil rate at each connection.
-    :param water_rates: Water rate at each connection.
-    :param gas_rates: Gas rate at each connection.
-    :param reference_pressure: Pressure at the reference depth.
-    :param pressures: Output, the pressure at each connection.
+    :returns: The function numba compiles in place of the call.
     """
-    walk(
-        model=setup.model,
-        reference_depth=setup.reference_depth,
-        reference_measured_depth=workspace.reference_measured_depth,
-        reference_pressure=reference_pressure,
-        connection_oil_rates=oil_rates,
-        connection_water_rates=water_rates,
-        connection_gas_rates=gas_rates,
-        representative_depths=workspace.representative_depths,
-        representative_measured_depths=workspace.representative_measured_depths,
-        branches=workspace.branches,
-        inclinations_from_vertical=workspace.inclinations_from_vertical,
-        connection_fluids=workspace.connection_fluids,
-        is_injector=setup.is_injector,
-        hydrostatic_divisor=setup.unit_scale,
-        pressures=pressures,
-    )
+
+    def impl(
+        kind, setup, workspace, oil_rates, water_rates, gas_rates, reference_pressure, pressures
+    ):
+        walk(
+            model=setup.model,
+            reference_depth=setup.reference_depth,
+            reference_measured_depth=workspace.reference_measured_depth,
+            reference_pressure=reference_pressure,
+            connection_oil_rates=oil_rates,
+            connection_water_rates=water_rates,
+            connection_gas_rates=gas_rates,
+            representative_depths=workspace.representative_depths,
+            representative_measured_depths=workspace.representative_measured_depths,
+            branches=workspace.branches,
+            inclinations_from_vertical=workspace.inclinations_from_vertical,
+            connection_fluids=workspace.connection_fluids,
+            is_injector=setup.is_injector,
+            hydrostatic_divisor=setup.unit_scale,
+            pressures=pressures,
+        )
+
+    return impl
 
 
-@numba.njit(cache=True)
-def evaluate_table_walk(
-    walk,
-    setup: WalkSetup,
-    workspace: PerforationWorkspace,
-    oil_rates: NumberArray[OneDimension],
-    water_rates: NumberArray[OneDimension],
-    gas_rates: NumberArray[OneDimension],
-    reference_pressure: Number,
-    pressures: NumberArray[OneDimension],
-) -> None:
+def make_table_walk_impl(walk: typing.Any) -> typing.Callable[..., None]:
     """
-    Returns as `evaluate_hydraulic_walk`, with the fluids read from the well's tubing fluid table.
+    Returns the implementation of `run_walk` for a correlation's walk over a tubing fluid table.
 
     :param walk: The correlation's `walk_perforation_pressures_from_table`.
-    :param setup: How the walk is set up.
-    :param workspace: The well's perforation workspace.
-    :param oil_rates: Oil rate at each connection.
-    :param water_rates: Water rate at each connection.
-    :param gas_rates: Gas rate at each connection.
-    :param reference_pressure: Pressure at the reference depth.
-    :param pressures: Output, the pressure at each connection.
+    :returns: The function numba compiles in place of the call.
     """
-    walk(
-        model=setup.model,
-        reference_depth=setup.reference_depth,
-        reference_measured_depth=workspace.reference_measured_depth,
-        reference_pressure=reference_pressure,
-        connection_oil_rates=oil_rates,
-        connection_water_rates=water_rates,
-        connection_gas_rates=gas_rates,
-        representative_depths=workspace.representative_depths,
-        representative_measured_depths=workspace.representative_measured_depths,
-        branches=workspace.branches,
-        inclinations_from_vertical=workspace.inclinations_from_vertical,
-        connection_fluids=workspace.connection_fluids,
-        tubing_fluid_table=setup.tubing_fluid_table,
-        is_injector=setup.is_injector,
-        pressures=pressures,
-    )
+
+    def impl(
+        kind, setup, workspace, oil_rates, water_rates, gas_rates, reference_pressure, pressures
+    ):
+        walk(
+            model=setup.model,
+            reference_depth=setup.reference_depth,
+            reference_measured_depth=workspace.reference_measured_depth,
+            reference_pressure=reference_pressure,
+            connection_oil_rates=oil_rates,
+            connection_water_rates=water_rates,
+            connection_gas_rates=gas_rates,
+            representative_depths=workspace.representative_depths,
+            representative_measured_depths=workspace.representative_measured_depths,
+            branches=workspace.branches,
+            inclinations_from_vertical=workspace.inclinations_from_vertical,
+            connection_fluids=workspace.connection_fluids,
+            tubing_fluid_table=setup.tubing_fluid_table,
+            is_injector=setup.is_injector,
+            pressures=pressures,
+        )
+
+    return impl
 
 
-@numba.njit(cache=True)
-def evaluate_hydrostatic_walk(
-    walk,
-    setup: WalkSetup,
-    workspace: PerforationWorkspace,
-    oil_rates: NumberArray[OneDimension],
-    water_rates: NumberArray[OneDimension],
-    gas_rates: NumberArray[OneDimension],
-    reference_pressure: Number,
-    pressures: NumberArray[OneDimension],
-) -> None:
+WALK_IMPLEMENTATIONS: dict[int, typing.Callable[..., None]] = {
+    WALK_HYDROSTATIC: make_hydrostatic_walk_impl(),
+    WALK_HOMOGENEOUS: make_hydraulic_walk_impl(walk_homogeneous),
+    WALK_BEGGS_BRILL: make_hydraulic_walk_impl(walk_beggs_and_brill),
+    WALK_HAGEDORN_BROWN: make_hydraulic_walk_impl(walk_hagedorn_brown),
+    WALK_GRAY: make_hydraulic_walk_impl(walk_gray),
+    WALK_WOLDESEMAYAT_GHAJAR: make_hydraulic_walk_impl(walk_woldesemayat_ghajar),
+    WALK_HOMOGENEOUS_FROM_TABLE: make_table_walk_impl(walk_homogeneous_from_table),
+    WALK_BEGGS_BRILL_FROM_TABLE: make_table_walk_impl(walk_beggs_and_brill_from_table),
+    WALK_HAGEDORN_BROWN_FROM_TABLE: make_table_walk_impl(walk_hagedorn_brown_from_table),
+    WALK_GRAY_FROM_TABLE: make_table_walk_impl(walk_gray_from_table),
+    WALK_WOLDESEMAYAT_GHAJAR_FROM_TABLE: make_table_walk_impl(walk_woldesemayat_ghajar_from_table),
+}
+"""The function numba compiles for each walk code."""
+
+
+@numba_overload(run_walk)
+def overload_run_walk(
+    kind,
+    setup,
+    workspace,
+    oil_rates,
+    water_rates,
+    gas_rates,
+    reference_pressure,
+    pressures,
+):  # numba compares these parameters with the implementation's, so they carry no annotations
     """
-    Returns as `evaluate_hydraulic_walk`, for the weight of the fluid between connections alone.
+    Picks the walk for a token while the caller is typed.
 
-    :param walk: `walk_hydrostatic_pressures`.
-    :param setup: How the walk is set up.
-    :param workspace: The well's perforation workspace.
-    :param oil_rates: Oil rate at each connection.
-    :param water_rates: Water rate at each connection.
-    :param gas_rates: Gas rate at each connection.
-    :param reference_pressure: Pressure at the reference depth.
-    :param pressures: Output, the pressure at each connection.
+    :param kind: The type of the token.
+    :returns: The implementation, or `None` to decline.
     """
-    walk(
-        reference_depth=setup.reference_depth,
-        reference_measured_depth=workspace.reference_measured_depth,
-        reference_pressure=reference_pressure,
-        representative_depths=workspace.representative_depths,
-        representative_measured_depths=workspace.representative_measured_depths,
-        connection_fluids=workspace.connection_fluids,
-        connection_oil_rates=oil_rates,
-        connection_water_rates=water_rates,
-        connection_gas_rates=gas_rates,
-        branches=workspace.branches,
-        pressure_per_density_and_depth=setup.unit_scale,
-        pressures=pressures,
-    )
-
-
-@numba.njit(cache=True)
-def evaluate_uniform_walk(
-    walk,
-    setup: WalkSetup,
-    workspace: PerforationWorkspace,
-    oil_rates: NumberArray[OneDimension],
-    water_rates: NumberArray[OneDimension],
-    gas_rates: NumberArray[OneDimension],
-    reference_pressure: Number,
-    pressures: NumberArray[OneDimension],
-) -> None:
-    """
-    Returns as `evaluate_hydraulic_walk`, for the reference pressure applied unchanged at every connection.
-
-    :param walk: Not used.
-    :param setup: Not used.
-    :param workspace: Not used.
-    :param oil_rates: Not used.
-    :param water_rates: Not used.
-    :param gas_rates: Not used.
-    :param reference_pressure: Pressure at every connection.
-    :param pressures: Output, the pressure at each connection.
-    """
-    pressures[:] = reference_pressure
+    for code, token in WALK_TOKENS.items():
+        if kind.instance_class is type(token):
+            return WALK_IMPLEMENTATIONS[code]
+    return None
 
 
 @numba.njit(cache=True)
@@ -318,8 +367,7 @@ def get_step(value: Number, scale: Number) -> Number:
 
 @numba.njit(cache=True)
 def differentiate_pressures(
-    evaluate,
-    walk,
+    walk_kind: typing.Any,
     setup: WalkSetup,
     workspace: PerforationWorkspace,
     count: Integer,
@@ -345,8 +393,7 @@ def differentiate_pressures(
     individually and rebuild `ConnectionFluids` inside the loop, and only pays off for a well with
     many connections on a machine with many cores.
 
-    :param evaluate: The adapter for the kind of walk, `evaluate_*_walk`.
-    :param walk: The walk function the adapter calls.
+    :param walk_kind: Which walk to take, a token from `WALK_TOKENS`.
     :param setup: How the walk is set up.
     :param workspace: The well's perforation workspace.
     :param count: Number of flowing connections.
@@ -406,8 +453,8 @@ def differentiate_pressures(
         else:
             row_gas[connection] = value + step
 
-        evaluate(
-            walk=walk,
+        run_walk(
+            kind=walk_kind,
             setup=setup,
             workspace=workspace,
             oil_rates=row_oil,
@@ -424,8 +471,8 @@ def differentiate_pressures(
         else:
             row_gas[connection] = value + lower
 
-        evaluate(
-            walk=walk,
+        run_walk(
+            kind=walk_kind,
             setup=setup,
             workspace=workspace,
             oil_rates=row_oil,
@@ -440,23 +487,23 @@ def differentiate_pressures(
             dpc_dq[index, task] = (forward[task, index] - backward[task, index]) / denominator
 
     reference_step = get_step(value=reference_pressure, scale=1.0)
-    evaluate(
-        walk=walk,
+    run_walk(
+        kind=walk_kind,
         setup=setup,
         workspace=workspace,
-        oil_rates=base_oil,
-        water_rates=base_water,
-        gas_rates=base_gas,
+        oil_rates=base_oil,  # type: ignore[arg-type]
+        water_rates=base_water,  # type: ignore[arg-type]
+        gas_rates=base_gas,  # type: ignore[arg-type]
         reference_pressure=reference_pressure + reference_step,
         pressures=forward[0],
     )
-    evaluate(
-        walk=walk,
+    run_walk(
+        kind=walk_kind,
         setup=setup,
         workspace=workspace,
-        oil_rates=base_oil,
-        water_rates=base_water,
-        gas_rates=base_gas,
+        oil_rates=base_oil,  # type: ignore[arg-type]
+        water_rates=base_water,  # type: ignore[arg-type]
+        gas_rates=base_gas,  # type: ignore[arg-type]
         reference_pressure=reference_pressure - reference_step,
         pressures=backward[0],
     )
@@ -508,8 +555,7 @@ def fill_fluid_direction(
 
 @numba.njit(cache=True)
 def differentiate_pressures_with_cells(
-    evaluate,
-    walk,
+    walk_kind: typing.Any,
     setup: WalkSetup,
     workspace: PerforationWorkspace,
     derivatives: ConnectionDerivatives,
@@ -536,8 +582,7 @@ def differentiate_pressures_with_cells(
     the derivative with respect to the unknown. An unknown too small to step down from without
     leaving its valid range, such as a gas saturation of zero, is differenced forward.
 
-    :param evaluate: The adapter for the kind of walk, `evaluate_*_walk`.
-    :param walk: The walk function the adapter calls.
+    :param walk_kind: Which walk to take, a token from `WALK_TOKENS`.
     :param setup: How the walk is set up.
     :param workspace: The well's perforation workspace, whose connection fluids are the rows of
         `fluids`.
@@ -587,28 +632,28 @@ def differentiate_pressures_with_cells(
             for field in range(FLUID_FIELDS):
                 fluids[field, connection] = fluid_base[field] + step * fluid_direction[field]
 
-            evaluate(
-                walk=walk,
+            run_walk(
+                kind=walk_kind,
                 setup=setup,
                 workspace=workspace,
-                oil_rates=base_oil,
-                water_rates=base_water,
-                gas_rates=base_gas,
+                oil_rates=base_oil,  # type: ignore[arg-type]
+                water_rates=base_water,  # type: ignore[arg-type]
+                gas_rates=base_gas,  # type: ignore[arg-type]
                 reference_pressure=reference_pressure,
-                pressures=forward,
+                pressures=forward,  # type: ignore[arg-type]
             )
             for field in range(FLUID_FIELDS):
                 fluids[field, connection] = fluid_base[field] + lower * fluid_direction[field]
 
-            evaluate(
-                walk=walk,
+            run_walk(
+                kind=walk_kind,
                 setup=setup,
                 workspace=workspace,
-                oil_rates=base_oil,
-                water_rates=base_water,
-                gas_rates=base_gas,
+                oil_rates=base_oil,  # type: ignore[arg-type]
+                water_rates=base_water,  # type: ignore[arg-type]
+                gas_rates=base_gas,  # type: ignore[arg-type]
                 reference_pressure=reference_pressure,
-                pressures=backward,
+                pressures=backward,  # type: ignore[arg-type]
             )
             for field in range(FLUID_FIELDS):
                 fluids[field, connection] = fluid_base[field]
@@ -642,8 +687,7 @@ def get_segment_drop(
 
 @numba.njit(cache=True)
 def differentiate_pressures_by_segment(
-    evaluate,
-    walk,
+    walk_kind: typing.Any,
     setup: WalkSetup,
     workspace: PerforationWorkspace,
     derivatives: ConnectionDerivatives,
@@ -693,8 +737,7 @@ def differentiate_pressures_by_segment(
     from, which excludes a walk that reads its fluids from a table at the local pressure. The
     reference pressure then changes every pressure by the same amount.
 
-    :param evaluate: The adapter for the kind of walk, `evaluate_*_walk`.
-    :param walk: The walk function the adapter calls.
+    :param walk_kind: Which walk to take, a token from `WALK_TOKENS`.
     :param setup: How the walk is set up.
     :param workspace: The well's perforation workspace, whose connection fluids are the rows of
         `fluids`.
@@ -821,15 +864,15 @@ def differentiate_pressures_by_segment(
                     shifted_water[node] = base_water[node] + tip_shift
                 else:
                     shifted_gas[node] = base_gas[node] + tip_shift
-            evaluate(
-                walk=walk,
+            run_walk(
+                kind=walk_kind,
                 setup=setup,
                 workspace=workspace,
-                oil_rates=shifted_oil,
-                water_rates=shifted_water,
-                gas_rates=shifted_gas,
+                oil_rates=shifted_oil,  # type: ignore[arg-type]
+                water_rates=shifted_water,  # type: ignore[arg-type]
+                gas_rates=shifted_gas,  # type: ignore[arg-type]
                 reference_pressure=reference_pressure,
-                pressures=forward if pass_index == 0 else backward,
+                pressures=forward if pass_index == 0 else backward,  # type: ignore[arg-type]
             )
 
         # What each segment carries changes by the steps of the tips beyond it, and what the
@@ -939,15 +982,15 @@ def differentiate_pressures_by_segment(
                     fluids_saved[field, connection] + step_size * fluid_direction[field]
                 )
 
-        evaluate(
-            walk=walk,
+        run_walk(
+            kind=walk_kind,
             setup=setup,
             workspace=workspace,
-            oil_rates=base_oil,
-            water_rates=base_water,
-            gas_rates=base_gas,
+            oil_rates=base_oil,  # type: ignore[arg-type]
+            water_rates=base_water,  # type: ignore[arg-type]
+            gas_rates=base_gas,  # type: ignore[arg-type]
             reference_pressure=reference_pressure,
-            pressures=forward,
+            pressures=forward,  # type: ignore[arg-type]
         )
         for connection in range(count):
             fill_fluid_direction(
@@ -971,15 +1014,15 @@ def differentiate_pressures_by_segment(
                     fluids_saved[field, connection] + lower * fluid_direction[field]
                 )
 
-        evaluate(
-            walk=walk,
+        run_walk(
+            kind=walk_kind,
             setup=setup,
             workspace=workspace,
-            oil_rates=base_oil,
-            water_rates=base_water,
-            gas_rates=base_gas,
+            oil_rates=base_oil,  # type: ignore[arg-type]
+            water_rates=base_water,  # type: ignore[arg-type]
+            gas_rates=base_gas,  # type: ignore[arg-type]
             reference_pressure=reference_pressure,
-            pressures=backward,
+            pressures=backward,  # type: ignore[arg-type]
         )
         for connection in range(count):
             for field in range(FLUID_FIELDS):
@@ -2037,13 +2080,14 @@ def compute_well_derivatives(
     fixed_point = get_fixed_point_setup(tubing=tubing, spec=spec)
     wellbore_name = tubing.wellbore.name if tubing.wellbore is not None else ""
     if fixed_point.kind == "uniform":
-        evaluate, walk = evaluate_uniform_walk, walk_hydrostatic_pressures
+        walk_kind = WALK_HYDROSTATIC  # not used: a uniform walk is not differentiated
     elif fixed_point.kind == "hydrostatic":
-        evaluate, walk = evaluate_hydrostatic_walk, walk_hydrostatic_pressures
-    elif fixed_point.tubing_fluid_table is None:
-        evaluate, walk = evaluate_hydraulic_walk, WALKS[wellbore_name]
+        walk_kind = WALK_HYDROSTATIC
     else:
-        evaluate, walk = evaluate_table_walk, TABLE_WALKS[wellbore_name]
+        walk_kind = KIND_BY_NAME[wellbore_name]
+        if fixed_point.tubing_fluid_table is not None:
+            walk_kind += TABLE_OFFSET
+    walk_token = WALK_TOKENS[walk_kind]
 
     setup = WalkSetup(
         model=fixed_point.model,
@@ -2091,8 +2135,7 @@ def compute_well_derivatives(
         scratch.dpc_dbhp[:count] = 1.0
     elif separable:
         differentiate_pressures_by_segment(
-            evaluate=evaluate,
-            walk=walk,
+            walk_kind=walk_token,
             setup=setup,
             workspace=perforation_workspace,
             derivatives=derivatives,
@@ -2128,8 +2171,7 @@ def compute_well_derivatives(
         )
     else:
         differentiate_pressures(
-            evaluate=evaluate,
-            walk=walk,
+            walk_kind=walk_token,
             setup=setup,
             workspace=perforation_workspace,
             count=count,
@@ -2146,8 +2188,7 @@ def compute_well_derivatives(
             dpc_dbhp=scratch.dpc_dbhp,
         )
         differentiate_pressures_with_cells(
-            evaluate=evaluate,
-            walk=walk,
+            walk_kind=walk_token,
             setup=setup,
             workspace=perforation_workspace,
             derivatives=derivatives,

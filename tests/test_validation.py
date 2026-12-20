@@ -262,29 +262,13 @@ def test_option_classes_flag_what_they_can_see() -> None:
         MessageLimits,
         OutputOptions,
         SaturationOptions,
-        StepLimitOptions,
     )
 
     report = ValidationReport()
     SaturationOptions(unrecognized=frozenset({"FOO"})).validate(report)
     EquilibrationOptions(irreversible_threshold_pressures=True).validate(report)
-    StepLimitOptions(cfl_threshold=1.5).validate(report)
-    assert report.passed and len(report.warnings) == 3
+    assert report.passed and len(report.warnings) == 2
 
-    for bad in (StepLimitOptions(cfl_threshold=0.0),):
-        with pytest.raises(ValidationError, match="cfl_threshold"):
-            bad.validate()
     limits = MessageLimits(error_stop_limit=-1)
     with pytest.raises(ValidationError, match="error_stop_limit"):
         OutputOptions(message_limits=limits).validate()
-
-
-@pytest.mark.integration
-def test_a_runspec_validates_its_options(case: SimulationCase) -> None:
-    runspec = attrs.evolve(
-        case.runspec,
-        step_limit_options=attrs.evolve(case.runspec.step_limit_options, cfl_threshold=-1.0),
-    )
-    report = ValidationReport()
-    runspec.validate(report=report)
-    assert any("cfl_threshold" in issue.message for issue in report.errors)

@@ -73,16 +73,6 @@ class SaturationOptions:
     physical effect and incurs unnecessary computation.
     """
 
-    hysteresis_saturation_tolerance: Number | None = attrs.field(
-        default=None,
-        validator=attrs.validators.optional(attrs.validators.ge(0)),  # type: ignore[arg-type]
-    )
-    """
-    Smallest saturation change between time steps that counts as a phase moving up or down
-    when tracking relative permeability hysteresis. `None` uses the
-    `HYSTERESIS_SATURATION_TOLERANCE` constant of `constants`.
-    """
-
     endpoint_scaling_enabled: Boolean | None = None
     """
     Whether the saturation function end points are scaled cell by cell, so the deck's end point
@@ -410,6 +400,7 @@ class NewtonOptions:
         ),
     )
     """Maximum Newton-Raphson non-linear iterations for implicit solvers."""
+
     newton_tolerance: Number = attrs.field(
         default=1e-5,
         validator=attrs.validators.and_(
@@ -418,17 +409,20 @@ class NewtonOptions:
         ),
     )
     """Relative residual tolerance for Newton convergence in implicit solvers (`CNV`)."""
+
     mass_balance_tolerance: Number | None = attrs.field(
         default=None,
         validator=attrs.validators.optional(attrs.validators.gt(0.0)),  # type: ignore[arg-type]
     )
     """Tolerance of the mass balance error `MB`, `None` to use `newton_tolerance`. Reservoir
     simulators hold `MB` far tighter than `CNV` (`1e-7` against `1e-2`)."""
+
     relaxed_cnv_tolerance: Number | None = attrs.field(
         default=None,
         validator=attrs.validators.optional(attrs.validators.gt(0.0)),  # type: ignore[arg-type]
     )
     """A looser `CNV` that is allowed in a small part of the pore volume, `None` for none."""
+
     relaxed_pore_volume_fraction: Number = attrs.field(
         default=0.03,
         validator=attrs.validators.and_(
@@ -438,6 +432,7 @@ class NewtonOptions:
     )
     """The part of the pore volume whose `CNV` may be above `newton_tolerance` while it is within
     `relaxed_cnv_tolerance`."""
+
     maximum_newton_saturation_change: Number = attrs.field(
         default=0.2,
         validator=attrs.validators.and_(
@@ -446,9 +441,10 @@ class NewtonOptions:
         ),
     )
     """
-    Maximum per-cell saturation change per Newton iteration. Damps the Newton
-    update to prevent upwind direction flipping that causes limit-cycle oscillation.
+    The largest change of a saturation in a cell in one Newton iteration. A larger update is
+    cut back to it, which keeps the upwind directions from flipping back and forth.
     """
+
     maximum_pressure_change_relative: Number = attrs.field(
         default=0.3,
         validator=attrs.validators.and_(
@@ -457,6 +453,7 @@ class NewtonOptions:
         ),
     )
     """Largest pressure change of a cell in one Newton iteration, as a fraction of its pressure."""
+
     maximum_ratio_change_relative: Number = attrs.field(
         default=1.0,
         validator=attrs.validators.gt(0.0),
@@ -465,6 +462,7 @@ class NewtonOptions:
     Largest change of a dissolved or vaporized ratio that is an unknown, in one Newton iteration,
     as a fraction of the larger of its value and its saturated value.
     """
+
     linear_solver: SolverStr | Iterable[SolverStr] = "auto"
     """
     Solver(s) of the linear system of each Newton iteration (several are tried in order).
@@ -472,10 +470,13 @@ class NewtonOptions:
     `"auto"` is `"direct"` for a system of up to `direct_solve_row_limit` unknowns and BiCGSTAB
     then GMRES above it, where the cost of the sparse LU grows much faster than the unknowns.
     """
+
     direct_solve_row_limit: Integer = attrs.field(default=5000, validator=attrs.validators.ge(1))
     """The most unknowns (rows of the Jacobian) that `linear_solver="auto"` solves directly."""
+
     linear_preconditioner: PreconditionerStr | None = "block_ilu"
     """Preconditioner of the iterative linear solvers, ignored by `"direct"`."""
+
     linear_scaling: (
         typing.Literal["row", "column", "diagonal"]
         | tuple[typing.Literal["row", "column", "diagonal"], ...]
@@ -483,11 +484,15 @@ class NewtonOptions:
     ) = None
     """
     Scaling applied to the Jacobian and right-hand side of each Newton iteration before the linear
+
     solve, in the order given (`"row"`, `"column"`, `"diagonal"`). The solution is unscaled
+
     afterwards. `None` solves the system as assembled.
     """
+
     linear_tolerance: Number = attrs.field(default=1e-8, validator=attrs.validators.gt(0.0))
     """Relative residual an iterative linear solve must reach."""
+
     eisenstat_walker: Boolean = True
     """
     Whether an iterative linear solve is held to a tolerance that follows the Newton iteration
@@ -495,17 +500,22 @@ class NewtonOptions:
     `linear_tolerance` and `maximum_forcing_term`), not to `linear_tolerance` every time. Far from
     the solution the update need not be exact. A direct solve ignores it.
     """
+
     maximum_forcing_term: Number = attrs.field(default=0.1, validator=attrs.validators.gt(0.0))
     """The loosest relative residual `eisenstat_walker` lets an iterative solve stop at."""
+
     maximum_linear_iterations: Integer = attrs.field(default=200, validator=attrs.validators.ge(1))
     """Iteration limit of each iterative linear solver."""
+
     fallback_to_direct: Boolean = True
     """Whether a Newton iteration whose iterative solvers all fail is solved directly instead."""
+
     switch_tolerance: Number = attrs.field(
         default=1e-6,
         validator=attrs.validators.gt(0.0),
     )
     """How far a cell must pass the edge of its regime before its primary variable switches."""
+
     maximum_switches_per_step: Integer = attrs.field(
         default=3,
         validator=attrs.validators.and_(
@@ -514,54 +524,27 @@ class NewtonOptions:
         ),
     )
     """Switches of one cell in one time step, after which its variable is held."""
+
     newton_stagnation_patience: Integer = attrs.field(
         default=4,
         validator=attrs.validators.ge(1),
     )
     """
-    Number of consecutive Newton iterations allowed with insufficient
-    residual improvement before the solver declares stagnation.
-
-    During the Newton-Raphson solve, the relative residual is monitored
-    between iterations. If the reduction in residual falls below
-    `newton_stagnation_improvement_threshold` for this many consecutive
-    iterations, the solver assumes it is no longer making meaningful
-    progress.
-
-    This typically indicates:
-    - Poor Jacobian quality (e.g., inaccurate analytical derivatives)
-    - Strong nonlinearities (e.g., phase appearance, sharp fronts)
-    - Ill-conditioned system
-
-    When stagnation is detected, the solver may terminate early or trigger
-    fallback strategies (e.g., timestep reduction or switching assembly method).
-
-    Lower values means faster detection, more aggressive termination  
-    Higher values means more tolerance for slow convergence
+    How many Newton iterations in a row may fail to reduce the worst residual by at least
+    `newton_stagnation_improvement_threshold` before the step is declared stagnated and failed,
+    so it is retried with a smaller time step. Lower values give up sooner, higher values put up
+    with slow convergence for longer.
     """
+
     newton_stagnation_improvement_threshold: Number = attrs.field(
         default=0.005,
         validator=attrs.validators.gt(0),
     )
     """
-    Minimum relative improvement in residual required between successive
-    Newton iterations to be considered as making progress.
-
-    Defined as the fractional reduction in the nonlinear residual norm:
-
-        improvement = (R_k - R_{k+1}) / R_k
-
-    If the computed improvement falls below this threshold, the iteration
-    is classified as "non-improving". When this occurs for
-    `newton_stagnation_patience` consecutive iterations, stagnation is declared.
-
-    Typical interpretation:
-    - 0.005 means that we require at least 0.5% residual reduction per iteration
-    - Smaller values means more tolerant of slow convergence
-    - Larger values means stricter, may trigger stagnation earlier
-
-    This parameter is critical for preventing wasted iterations in cases
-    where Newton updates oscillate or make negligible progress.
+    The smallest relative reduction of the worst residual between two Newton iterations that
+    counts as progress: an iteration with `worst_k > worst_{k-1} * (1 - threshold)` is
+    non-improving. The default `0.005` asks for at least 0.5% per iteration. Larger values are
+    stricter and declare stagnation sooner.
     """
 
     @validator
@@ -592,48 +575,12 @@ class StepLimitOptions:
     Held on `RunSpec.step_limit_options`.
     """
 
-    cfl_threshold: Number = 0.7
-    """
-    Maximum allowable transport CFL number for the 'explicit' evolution scheme to ensure numerical stability.
-
-    Typically kept below 1.0 to prevent instability in explicit transport updates.
-
-    Lowering this value increases stability but may require smaller time steps.
-    Raising them can improve performance but risks instability. Use with caution and monitor simulation behavior.
-    """
     maximum_pressure_change: Number = attrs.field(default=1000.0, validator=attrs.validators.ge(0))
     """
-    Maximum allowable pressure change (in psi) per time step.
-
-    Controls time step size by limiting pressure variations to maintain numerical stability
-    and physical accuracy. When exceeded, the time step is reduced or rejected.
-
-    Default: 500 psi (~35 bar). This is suitable for most field-scale simulations with typical
-    reservoir pressures of 1000-5000 psi.
-
-    Adjust based on simulation characteristics:
-
-    **Tighten to 50-75 psi when:**
-    - Simulating high-rate wells with large near-wellbore pressure gradients
-    - Reservoir pressure is low (<1000 psi) to maintain relative accuracy
-    - Using highly compressible fluids (gas reservoirs)
-    - Fine-grid simulations (<10m cells) where local variations are significant
-    - Observing pressure oscillations or convergence issues
-
-    **Relax to 150-300 psi when:**
-    - Depletion studies with slow, uniform pressure decline
-    - Field-scale models (>100m cells) where averaging reduces local variations
-    - Reservoir pressure is high (>5000 psi) making relative changes small
-    - Simulation is stable and material balance errors are acceptable
-    - Computational efficiency is critical and accuracy requirements are relaxed
-
-    **Guidelines by reservoir pressure:**
-    - Low pressure (<1000 psi): 25-50 psi (2.5-5% relative change)
-    - Moderate pressure (1000-3000 psi): 50-100 psi (2-5% relative change)
-    - High pressure (3000-6000 psi): 100-200 psi (2-4% relative change)
-    - Very high pressure (>6000 psi): 150-300 psi (2-5% relative change)
-
-    Note: Larger changes can cause density/viscosity jumps and well control issues.
+    The most the pressure of any cell may change in one time step, in the pressure unit of the
+    run's unit system (psi in `FIELD`). A converged step that changes more is rejected and the
+    step is cut, which also keeps density, viscosity and well control from jumping within a step.
+    `0` sets no limit.
     """
 
     def convert(self, *, pressure_factor: Number) -> "StepLimitOptions":
@@ -647,26 +594,6 @@ class StepLimitOptions:
             self, maximum_pressure_change=scale(self.maximum_pressure_change, pressure_factor)
         )
 
-    @validator
-    def validate(self, report: ValidationReport) -> None:
-        """
-        Checks the step limits. The CFL threshold is not checked when the options are built.
-
-        :param report: Report to add findings to. If not given, raises on any error.
-        :raises ValidationError: If no report is given and any error is found.
-        """
-        report.require(
-            condition=self.cfl_threshold > 0.0,
-            source=self,
-            message="`cfl_threshold` must be positive.",
-        )
-        if self.cfl_threshold > 1.0:
-            report.warn(
-                source=self,
-                message=f"`cfl_threshold` ({self.cfl_threshold:g}) is above 1, which an explicit "
-                "transport step cannot keep stable.",
-            )
-
 
 @attrs.frozen(kw_only=True, slots=True)
 class PhysicsOptions:
@@ -677,85 +604,30 @@ class PhysicsOptions:
     """
 
     capillary_effects_enabled: Boolean = True
-    """Whether to include capillary pressure effects in the simulation."""
+    """
+    Whether capillary pressure separates the phase pressures, in the initial equilibrium and in
+    the flow. When `False` all phases share the oil pressure.
+    """
+
     gravity_enabled: Boolean = True
-    """Whether to disable structural dip effects in reservoir simulation."""
+    """Whether gravity acts on the fluids. When `False` the gravity term of the flow is dropped."""
+
     miscibility: MiscibilityModel = "immiscible"
-    """Miscibility model: 'immiscible', 'todd-longstaff'"""
+    """
+    The miscibility model of the injected gas. Only `"immiscible"` is supported by the implicit
+    solver, which refuses any other.
+    """
+
     freeze_saturation_pressure: Boolean = False
     """
-    If True, keeps oil bubble point pressure (Pb) constant at its initial value throughout the simulation.
-
-    You would sometimes want this set to True, if you are not modelling complex conditions like 
-    miscible injection, Waterflooding, etc., to adhere to standard black-oil model assumptions.
-
-    This is appropriate for:
-    - Natural depletion with no compositional changes
-    - Waterflooding where oil composition remains constant
-    - Simplified black-oil models without compositional tracking
-
-    If False (default), Pb is recomputed each timestep based on current solution GOR.
-
-    **Properties affected when Pb is frozen:**
-    - Bubble point pressure (Pb) - directly frozen
-    - Solution GOR (Rs) - computed using frozen Pb as reference
-    - Oil FVF (Bo) - uses frozen Pb for undersaturated calculations
-    - Oil compressibility (Co) - switches at frozen Pb
-    - Oil viscosity (μo) - indirectly through Rs
-    - Oil density (ρo) - indirectly through Rs and Bo
+    Whether every cell stays saturated, so gas does not dissolve in or come out of an oil that
+    holds a fixed amount of it. When `True` no cell takes an undersaturated regime (the primary
+    variable is always the gas saturation), and the solution gas-oil ratio, vaporized oil-gas
+    ratio and gas dissolved in water follow their saturated curves with pressure. When `False`
+    (default) cells switch between saturated and undersaturated regimes as they cross the bubble
+    point or dew point.
     """
-    normalize_saturations: Boolean = False
-    """
-    Whether to normalize saturations so that `So + Sw + Sg = 1.0` after each timestep.
 
-    When True (default), the simulator rescales all three phase saturations at the end
-    of each saturation update so their sum is exactly 1.0. This corrects small
-    numerical drift from the explicit transport solve and maintains strict pore-volume
-    conservation. The normalization uses safe division to avoid issues in cells with
-    near-zero total saturation.
-
-    Set to False only when debugging saturation solver mass balance, since the raw
-    (unnormalized) values reveal how much drift the transport step actually produces.
-    For production simulations, always leave this enabled.
-    """
-    minimum_injector_gas_saturation: Number | None = attrs.field(
-        default=None, validator=attrs.validators.optional(attrs.validators.ge(0))
-    )
-    """
-    Minimum gas saturation enforced in active gas injector wellblocks after
-    each pressure solve and rate computation.
-
-    When gas is injected into a cell with zero initial gas saturation, the
-    in-situ relative permeability to gas (krg) is zero, which prevents the
-    injected gas from being transported to neighbouring cells in the saturation
-    solve. This parameter seeds a small but non-zero gas saturation in those
-    cells so that krg > 0 and transport can proceed.
-
-    The value should be above `phase_appearance_tolerance` and `residual_gas_saturation` to guarantee that
-    the relative permeability model returns a non-zero krg. Setting too large a value
-    introduces an artificial initial gas saturation that may affect early-time
-    results and MBE. Set to `None` to disable gas saturation seeding entirely,
-    which is appropriate when the initial gas saturation is already non-zero in
-    injector cells.
-    """
-    minimum_injector_water_saturation: Number | None = attrs.field(
-        default=None, validator=attrs.validators.optional(attrs.validators.ge(0))
-    )
-    """
-    Minimum water saturation enforced in active water injector wellblocks after
-    each pressure solve and rate computation.
-
-    Analogous to `minimum_injector_gas_saturation` but for water injectors.
-    In practice, connate water saturation is almost always non-zero so this
-    seeding is rarely needed for water injection. However, in synthetic models
-    or edge cases where initial water saturation is exactly zero in injector
-    cells, this parameter prevents krw from being zero in the transport step.
-
-    The value should be above `phase_appearance_tolerance` and `irreducible_water_saturation` to guarantee that
-    the relative permeability model returns a non-zero krw. Set to `None`
-    to disable water saturation seeding, which is the recommended setting for
-    most realistic models where connate water is already present.
-    """
     minimum_pore_volume: Number | None = attrs.field(
         default=None,
         validator=attrs.validators.optional(attrs.validators.ge(0)),  # type: ignore[arg-type]
@@ -835,12 +707,10 @@ class PhaseOptions:
         default=1e-6, validator=attrs.validators.ge(0)
     )
     """
-    Tolerance for determining phase appearance/disappearance based on saturation levels.
-
-    Used to avoid numerical issues when a phase's saturation approaches zero. This helps
-    maintain stability in relative permeability and mobility calculations by treating phases
-    with saturations below this threshold as absent from the system.
+    The saturation at or below which a phase counts as absent (free) when the initial state is
+    built and checked, so a saturation that is only round-off does not start a phase.
     """
+
     oil_presence_saturation: Number | None = attrs.field(
         default=None,
         validator=attrs.validators.optional(attrs.validators.ge(0)),  # type: ignore[arg-type]
@@ -849,6 +719,7 @@ class PhaseOptions:
     Oil saturation above which a cell is treated as holding oil when the initial phase state is
     checked for consistency. `None` uses the `OIL_PRESENCE_SATURATION` constant of `constants`.
     """
+
     gas_presence_saturation: Number | None = attrs.field(
         default=None,
         validator=attrs.validators.optional(attrs.validators.ge(0)),  # type: ignore[arg-type]
@@ -857,6 +728,7 @@ class PhaseOptions:
     Gas saturation above which a cell is treated as holding gas when the initial phase state is
     checked for consistency. `None` uses the `GAS_PRESENCE_SATURATION` constant of `constants`.
     """
+
     pressure_consistency_tolerance: Number | None = attrs.field(
         default=None,
         validator=attrs.validators.optional(attrs.validators.ge(0)),  # type: ignore[arg-type]
@@ -936,6 +808,7 @@ class ReportRequest:
     """When the request takes effect, in the time unit of the unit system (0 for the start)."""
 
     mnemonics: tuple[tuple[str, Number | None], ...]
+
     """The mnemonics asked for with their level, `None` where the mnemonic has no level, in the order written."""
 
     flags: tuple[str, ...] = ()
@@ -948,32 +821,33 @@ class OutputOptions:
     What a run reports while it advances.
 
     Held on `RunSpec.output_options`.
+
+    `log_interval`, `capture_timer_state`, `warn_well_anomalies`, the echo, file and format flags
+    and the message limits and report requests are loaded from the deck or kept as settings, and
+    nothing reads them yet, as the API they configure is not built.
     """
 
     output_frequency: Integer = attrs.field(default=1, validator=attrs.validators.ge(1))
-    """Frequency, in time steps, at which model states are output."""
+    """How many accepted time steps pass between the model states a run yields."""
 
     output_at_report_times: Boolean = True
     """
     Whether a state is also output at every report time of the case (a `TSTEP` or `DATES`
+
     boundary of a deck), whatever `output_frequency` says. The timer lands on each of them.
     """
 
     log_interval: Integer = attrs.field(default=5, validator=attrs.validators.ge(0))
-    """Interval (in time steps) at which to log simulation progress."""
+    """Interval (in time steps) at which to log simulation progress. Not read yet: the run logs through its observers."""
 
     capture_timer_state: Boolean = True
     """
-    Whether to capture and include the timer state in the yielded model states during simulation monitoring.
-
-    When True (default), the `Timer` state (current time, step, etc.) is included in the `ModelState` objects yielded by the simulator. 
-    This allows for more informative logging and analysis of simulation progress.
-    When False, the timer state is not included in the yielded states, which may reduce memory usage if the timer state is 
-    large or if many states are captured.
+    Whether the timer state (current time, step, ...) is included in the model states a run yields.
+    Not read yet: the API it configures is not built.
     """
 
     warn_well_anomalies: Boolean = True
-    """Whether to warn about anomalous flow rates during the simulation."""
+    """Whether to warn about anomalous flow rates during the simulation. Not read yet: the API it configures is not built."""
 
     echo_input: Boolean = True
     """Whether the input is echoed to the log as it is read (`NOECHO` turns it off)."""
@@ -1081,8 +955,9 @@ def load_output_options(deck_file: DeckFile) -> OutputOptions:
     Reads the keywords that decide what a run writes and reports.
 
     These are `NOECHO`, `FMTIN`, `FMTOUT`, `UNIFIN`, `UNIFOUT`, `INIT`, `GRIDFILE`, `RUNSUM`,
-    `MESSAGES` and the report requests `RPTPROPS`, `RPTSOL`, `RPTRST` and `RPTSCHED`. The other
-    output settings have no deck keyword and keep their defaults.
+    `MESSAGES` and the report requests `RPTPROPS`, `RPTSOL`, `RPTRST` and `RPTSCHED`. They are
+    carried, and nothing reads them yet. The other output settings have no deck keyword and keep
+    their defaults.
 
     :param deck_file: The deck to read.
     :returns: The output options.

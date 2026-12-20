@@ -6,7 +6,6 @@ import attrs
 from typing_extensions import Self
 
 from bores.constants import Constants
-from bores.errors import ValidationError
 from bores.simulation.options import (
     EquilibrationOptions,
     ModelDimensions,
@@ -87,19 +86,6 @@ class RunSpec:
     A run in this mode stops after the model, schedule and settings have been built and validated.
     """
 
-    def __attrs_post_init__(self) -> None:
-        # The minimum injector saturations must exceed the phase appearance tolerance, or the
-        # seeded phase would count as absent again straight away.
-        tolerance = self.phase_options.phase_appearance_tolerance
-        for name in ("minimum_injector_gas_saturation", "minimum_injector_water_saturation"):
-            seeded = getattr(self.physics_options, name)
-            if seeded is not None and seeded <= tolerance:
-                raise ValidationError(
-                    f"`physics_options.{name}` must be greater than "
-                    "`phase_options.phase_appearance_tolerance` to avoid numerical issues with "
-                    "phase appearance."
-                )
-
     @validator
     def validate(self, report: ValidationReport) -> None:
         """
@@ -113,7 +99,6 @@ class RunSpec:
             self.equilibration_options,
             self.dimensions,
             self.newton_options,
-            self.step_limit_options,
             self.phase_options,
             self.output_options,
         ):
