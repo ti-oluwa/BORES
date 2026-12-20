@@ -399,7 +399,22 @@ def get_surface_sample(
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def _compute_surface_tension(oil_density: Number, temperature: Number, pressure: Number) -> Number:
+    """Positional core of `compute_gas_liquid_surface_tension`, which numba can call from a kernel."""
+    if oil_density <= 0.0:
+        return DEFAULT_GAS_LIQUID_SURFACE_TENSION
+
+    api = 141.5 / (oil_density / 62.37) - 131.5
+    at_68 = 39.0 - 0.2571 * api
+    at_100 = 37.5 - 0.2571 * api
+    dead = at_68 + (at_100 - at_68) * (temperature - 68.0) / 32.0
+    live = dead * max(1.0 - 0.024 * max(pressure, 0.0) ** 0.45, 0.1)
+    return max(live, 1.0)
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
 def compute_gas_liquid_surface_tension(
+    *,
     oil_density: Number,
     temperature: Number,
     pressure: Number,
@@ -417,15 +432,7 @@ def compute_gas_liquid_surface_tension(
     :returns: The surface tension (dyn/cm), `DEFAULT_GAS_LIQUID_SURFACE_TENSION` if the oil
         density is not positive.
     """
-    if oil_density <= 0.0:
-        return DEFAULT_GAS_LIQUID_SURFACE_TENSION
-
-    api = 141.5 / (oil_density / 62.37) - 131.5
-    at_68 = 39.0 - 0.2571 * api
-    at_100 = 37.5 - 0.2571 * api
-    dead = at_68 + (at_100 - at_68) * (temperature - 68.0) / 32.0
-    live = dead * max(1.0 - 0.024 * max(pressure, 0.0) ** 0.45, 0.1)
-    return max(live, 1.0)
+    return _compute_surface_tension(oil_density, temperature, pressure)
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
@@ -453,11 +460,7 @@ def compute_mean_surface_tension(
         density += oil_densities[row]
         temperature += temperatures[row_to_cell[row]]
         pressure += pressures[row]
-    return compute_gas_liquid_surface_tension(
-        oil_density=density / n_rows,
-        temperature=temperature / n_rows,
-        pressure=pressure / n_rows,
-    )
+    return _compute_surface_tension(density / n_rows, temperature / n_rows, pressure / n_rows)
 
 
 def get_cell_surface_tension(*, workspace: "SolverWorkspace") -> Number:
@@ -468,10 +471,10 @@ def get_cell_surface_tension(*, workspace: "SolverWorkspace") -> Number:
     :returns: The surface tension (dyn/cm).
     """
     return compute_mean_surface_tension(
-        oil_densities=workspace.static.surface_densities[:, OIL],
-        temperatures=workspace.inputs.temperature.reshape(-1),
+        oil_densities=workspace.static.surface_densities[:, OIL],  # type: ignore[arg-type]
+        temperatures=workspace.inputs.temperature.reshape(-1),  # type: ignore[arg-type]
         row_to_cell=workspace.topology.active.row_to_cell,
-        pressures=workspace.state.x[:, 0],
+        pressures=workspace.state.x[:, 0],  # type: ignore[arg-type]
     )
 
 
