@@ -16,7 +16,7 @@ import enum
 import logging
 import typing
 
-from bores.errors import SimulationError
+from bores.errors import SimulationError, WellConvergenceError
 from bores.simulation.options import NewtonOptions
 from bores.solvers.assembly import assemble_system
 from bores.solvers.convergence import ConvergenceReport, compute_convergence
@@ -45,6 +45,8 @@ class NewtonFailure(enum.IntEnum):
     STAGNATED = 3
     STEP_LIMIT = 4
     """It converged, but the step moved the pressure further than the step limit allows."""
+    WELL_SOLVE = 5
+    """A well's connection pressures and rates did not settle at an iterate."""
 
 
 class NewtonResult(typing.NamedTuple):
@@ -59,8 +61,8 @@ class NewtonResult(typing.NamedTuple):
     reason: NewtonFailure | None
     """Why it failed, `None` if it converged."""
 
-    report: ConvergenceReport
-    """The measures at the last iterate."""
+    report: ConvergenceReport | None
+    """The measures at the last iterate, `None` if the first iterate's wells failed to settle."""
 
     maximum_pressure_change: Number
     """Largest pressure change of any iteration of the loop."""
@@ -105,14 +107,18 @@ def run_newton(
             converged=converged,
             iterations=iterations,
             reason=reason,
-            report=typing.cast("ConvergenceReport", report),
+            report=report,
             maximum_pressure_change=maximum_pressure_change,
             maximum_saturation_change=maximum_saturation_change,
             switches=switches,
         )
 
     for iteration in range(newton_options.maximum_newton_iterations + 1):
-        assemble_system(workspace=workspace, time_step_size=time_step_size, time=time)
+        try:
+            assemble_system(workspace=workspace, time_step_size=time_step_size, time=time,)
+        except WellConvergenceError as exc:
+            logger.warning(f"A well did not settle: {exc}")
+            return finish(False, NewtonFailure.WELL_SOLVE)
         report = compute_convergence(
             residual=workspace.system.residual,
             pore_volumes=pore_volumes,
@@ -137,6 +143,7 @@ def run_newton(
                 stagnant = 0
             if worst > previous[-1] or _rings(previous, worst):
                 relaxation = max(relaxation - RELAXATION_STEP, MINIMUM_RELAXATION)
+
         if stagnant >= newton_options.newton_stagnation_patience:
             return finish(False, NewtonFailure.STAGNATED)
         previous.append(worst)

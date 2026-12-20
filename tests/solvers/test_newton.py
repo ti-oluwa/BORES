@@ -57,6 +57,40 @@ class TestFailure:
         assert result.iterations == 2
 
 
+class TestWellFailure:
+    """A well that does not settle fails the iterate, not the run."""
+
+    @staticmethod
+    def failing_after(monkeypatch: pytest.MonkeyPatch, *, calls: int) -> None:
+        import bores.solvers.newton as newton
+        from bores.errors import WellConvergenceError
+
+        real = newton.assemble_system
+        seen = {"calls": 0}
+
+        def assemble(**kwargs):
+            seen["calls"] += 1
+            if seen["calls"] > calls:
+                raise WellConvergenceError("Well 'INJ': did not settle")
+            return real(**kwargs)
+
+        monkeypatch.setattr(newton, "assemble_system", assemble)
+
+    @pytest.mark.parametrize("calls", [0, 1])
+    def test_it_is_a_failed_step_whether_or_not_an_iterate_was_measured(
+        self, monkeypatch: pytest.MonkeyPatch, calls: int
+    ) -> None:
+        _, workspace = make_case_with_wells(name="three_phase")
+        begin_step(workspace=workspace)
+        self.failing_after(monkeypatch, calls=calls)
+        result = run_newton(
+            workspace=workspace, time_step_size=1.0, time=1.0, newton_options=NewtonOptions()
+        )
+        assert not result.converged
+        assert result.reason is NewtonFailure.WELL_SOLVE
+        assert (result.report is None) == (calls == 0)
+
+
 class TestOscillationDetector:
     def test_a_residual_that_returns_to_where_it_was_rings(self) -> None:
         assert _rings([1.0, 0.2], 1.0)

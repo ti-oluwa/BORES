@@ -368,8 +368,12 @@ def _run(
                         next_step_size=step_size * days_per_unit,
                         reason=reason,
                         newton_iterations=result.iterations,
-                        cnv=tuple(result.report.cnv.tolist()),
-                        worst_cell=get_worst_cell_of(workspace=workspace, report=result.report),
+                        cnv=tuple(result.report.cnv.tolist()) if result.report else (),
+                        worst_cell=(
+                            get_worst_cell_of(workspace=workspace, report=result.report)
+                            if result.report
+                            else None
+                        ),
                     ),
                 )
 
@@ -381,6 +385,7 @@ def _run(
         )
         summary.steps += 1
         summary.newton_iterations += result.iterations
+        assert result.report is not None, "A converged step has its report"
         balance = result.report.mass_balance
         summary.cumulative_mass_balance_error = tuple(
             float(error + step_error)
@@ -462,6 +467,7 @@ def build_step_report(
 
     :param days_per_unit: Days in one unit of the model's time, which `time` and `step_size` are in.
     """
+    assert result.report is not None, "An accepted step has its report"
     pressure = workspace.state.x[:, 0]
     wells: tuple[WellReport, ...] = ()
     terms = workspace.wells

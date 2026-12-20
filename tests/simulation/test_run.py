@@ -380,3 +380,30 @@ class TestStop:
         case, _, _ = make_fresh_case(name="three_phase")
         summary = list(case.run(yield_states=False))[-1]
         assert summary.stop_reason is None
+
+
+@pytest.mark.integration
+class TestStepSizeControl:
+    """On a case whose deck leaves the steps to the timer, the steps grow and failures cut."""
+
+    @pytest.fixture(scope="class")
+    def history(self):
+        from bores.simulation.observers import HistoryObserver
+
+        case, _, _ = make_fresh_case(name="wet_gas")
+        history = HistoryObserver()
+        list(case.run(yield_states=False, observers=[history]))
+        return history, case
+
+    def test_the_step_grows_far_beyond_the_initial_step(self, history) -> None:
+        observed, case = history
+        sizes = observed.steps_table()["step_size"]
+        assert sizes.max() >= 10.0 * case.runspec.timer.initial_step_size
+
+    def test_a_well_that_does_not_settle_cuts_the_step_instead_of_ending_the_run(
+        self, history
+    ) -> None:
+        observed, _ = history
+        assert "WELL_SOLVE" in set(observed.rejections_table()["reason"])
+        assert observed.summary is not None
+        assert observed.summary.time > 0
