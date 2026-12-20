@@ -45,10 +45,51 @@ def build_dissolved_gas_in_water_text() -> str:
     return text.replace(" 0 200 0 0 0 0 0 0 0 /", " 0 200 50 0 0 0 0 0 0 /")
 
 
+IMBIBITION_RELATIVE_PERMEABILITY_FACTOR = 0.3
+"""How much lower the imbibition curves of `with_hysteresis` are than the drainage curves."""
+
+
+def with_hysteresis(text: str) -> str:
+    """
+    A deck with saturation hysteresis: a second table set, the first with its water and gas
+    relative permeabilities scaled by `IMBIBITION_RELATIVE_PERMEABILITY_FACTOR`, used by every
+    cell as its imbibition curves (`IMBNUM 2`), `SATNUM 1` for the drainage curves.
+
+    :param text: A deck with one `SWOF` and one `SGOF` table, `TABDIMS` left empty and no
+        `REGIONS` section, such as SPE1.
+    :returns: The deck text.
+    """
+    lines = text.split("\n")
+
+    def scaled_copy(keyword: str) -> None:
+        start = next(i for i, line in enumerate(lines) if line.strip() == keyword)
+        end = next(i for i in range(start, len(lines)) if lines[i].rstrip().endswith("/"))
+        copy = []
+        for line in lines[start + 1 : end + 1]:
+            content = line.split("--")[0].strip().rstrip("/").split()
+            if not content:
+                continue
+            content[1] = repr(float(content[1]) * IMBIBITION_RELATIVE_PERMEABILITY_FACTOR)
+            copy.append(" ".join(content))
+        copy[-1] += " /"
+        lines[end + 1 : end + 1] = copy
+
+    scaled_copy("SWOF")
+    scaled_copy("SGOF")
+    out = "\n".join(lines)
+    out = out.replace("TABDIMS\n/", "TABDIMS\n 2 /", 1)
+    out = out.replace("RUNSPEC\n", "RUNSPEC\nSATOPTS\n HYSTER /\n", 1)
+    out = out.replace(
+        "\nSOLUTION\n", "\nREGIONS\nSATNUM\n 300*1 /\nIMBNUM\n 300*2 /\n\nSOLUTION\n", 1
+    )
+    return out.replace("\nPVTW", "\nEHYSTR\n 0.1 0 1.0 0.1 BOTH RETR DRAIN WATER /\n\nPVTW", 1)
+
+
 DECKS = {
     "dead_oil_water": lambda: DEAD_OIL_WATER_DECK,
     "three_phase": lambda: without_drsdt(SPE1_DECK.read_text()),
     "three_phase_drsdt": SPE1_DECK.read_text,
+    "three_phase_hysteresis": lambda: with_hysteresis(without_drsdt(SPE1_DECK.read_text())),
     "gas_water": lambda: without_drsdt(build_gas_water_text()),
     "wet_gas": SPE3_DECK.read_text,
     "dissolved_gas_in_water": build_dissolved_gas_in_water_text,
@@ -197,4 +238,20 @@ def make_limited_workspace(*, name: str, **limits: float | bool) -> SolverWorksp
         warnings.simplefilter("ignore")
         return build_solver_workspace(
             case=limited, simulation_workspace=limited.build_workspace(dtype=np.float64)
+        )
+
+
+def make_hysteresis_workspace(*, name: str) -> SolverWorkspace:
+    """
+    Builds the solver workspace of the tiny case `name`, a deck with saturation hysteresis, so
+    that it keeps a saturation history. Not cached, because the history is moved around.
+
+    :param name: A name `make_tiny_case` knows.
+    :returns: The solver workspace of the case.
+    """
+    case, _, _ = make_tiny_case(name=name)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return build_solver_workspace(
+            case=case, simulation_workspace=case.build_workspace(dtype=np.float64)
         )

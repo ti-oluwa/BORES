@@ -342,6 +342,19 @@ class PropertyInputs(typing.NamedTuple):
     pore_volume_derivatives: CellArray
     """Full-grid buffer for `dPV/dp`, refreshed by `evaluate_properties`."""
 
+    step_start_saturations: tuple[CellArray, CellArray] | None = None
+    """
+    Full-grid water and gas saturations as the step started, which the hysteresis history needs
+    to tell which way each phase moved. `None` without hysteresis.
+    """
+
+    hysteresis_roles: tuple[Boolean, Boolean] = (True, False)
+    """
+    `(water_imbibition_when_increasing, gas_imbibition_when_increasing)`, read from the wetting
+    phases of the saturation tables: water imbibes as it rises when it wets the rock, and gas only
+    when it is the wetting phase of the gas-oil system.
+    """
+
 
 class LinearSystem(typing.NamedTuple):
     """The block system `J dx = -r`."""
@@ -740,6 +753,16 @@ def build_solver_workspace(
         reference_pore_volumes=np.asarray(reservoir.pore_volumes, dtype=FLOAT),  # type: ignore[arg-type]
         pore_volumes=np.zeros(n_cells, dtype=FLOAT),
         pore_volume_derivatives=np.zeros(n_cells, dtype=FLOAT),
+        hysteresis_roles=(
+            case.model.fluid.satfunc.get_hysteresis_roles()
+            if simulation_workspace.hysteresis is not None
+            else (True, False)
+        ),
+        step_start_saturations=(
+            (np.zeros(n_cells, dtype=FLOAT), np.zeros(n_cells, dtype=FLOAT))  # type: ignore[arg-type]
+            if simulation_workspace.hysteresis is not None
+            else None
+        ),
     )
     boundary = None
     if case.model.boundary_conditions is not None:

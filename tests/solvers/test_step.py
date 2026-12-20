@@ -3,9 +3,16 @@
 import numpy as np
 
 from bores.simulation.options import NewtonOptions
+from bores.solvers.assembly import begin_step
 from bores.solvers.newton import NewtonFailure
-from bores.solvers.step import solve_timestep
-from tests.solvers.factories import make_case_with_wells
+from bores.solvers.properties import evaluate_properties
+from bores.solvers.step import advance_hysteresis, solve_timestep
+from tests.simulation.test_run import make_fresh_case
+from tests.solvers.factories import (
+    make_case_with_wells,
+    make_hysteresis_workspace,
+    make_tiny_case,
+)
 
 
 class TestSolveTimestep:
@@ -61,3 +68,99 @@ class TestSolveTimestep:
             workspace=retried, time_step_size=0.5, time=0.5, newton_options=NewtonOptions()
         )
         np.testing.assert_allclose(retried.state.x, direct.state.x, rtol=1e-12)
+
+
+class TestAdvanceHysteresis:
+    """The saturation history moves on once, to the accepted step."""
+
+    def test_a_rising_water_saturation_is_imbibition_and_sets_the_maximum(self) -> None:
+        workspace = make_hysteresis_workspace(name="three_phase_hysteresis")
+        begin_step(workspace=workspace)
+        reservoir = workspace.inputs.reservoir
+        history = workspace.inputs.hysteresis
+        assert history is not None
+        before = reservoir.water_saturation.copy()
+        assert not history.water_imbibition_flag.any()
+        reservoir.water_saturation[:] = before + 0.05
+        advance_hysteresis(workspace=workspace)
+        assert history.water_imbibition_flag.all()
+        np.testing.assert_allclose(history.max_water_saturation, before + 0.05)
+
+    def test_the_history_is_left_alone_until_a_step_is_accepted(self) -> None:
+        workspace = make_hysteresis_workspace(name="three_phase_hysteresis")
+        history = workspace.inputs.hysteresis
+        assert history is not None
+        flags = history.water_imbibition_flag.copy()
+        begin_step(workspace=workspace)
+        workspace.inputs.reservoir.water_saturation[:] += 0.05
+        np.testing.assert_array_equal(history.water_imbibition_flag, flags)
+
+    def test_a_case_without_hysteresis_has_nothing_to_advance(self) -> None:
+        _, _, workspace = make_tiny_case(name="three_phase")
+        assert workspace.inputs.step_start_saturations is None
+        advance_hysteresis(workspace=workspace)
+
+    def test_an_accepted_step_advances_the_history_and_a_refused_one_does_not(self) -> None:
+        workspace = make_hysteresis_workspace(name="three_phase_hysteresis")
+        history = workspace.inputs.hysteresis
+        assert history is not None
+        start = history.max_water_saturation.copy()
+        refused = solve_timestep(
+            workspace=workspace,
+            time_step_size=1.0,
+            time=1.0,
+            newton_options=NewtonOptions(),
+            maximum_pressure_change=1e-12,
+        )
+        assert not refused.converged
+        np.testing.assert_array_equal(history.max_water_saturation, start)
+        accepted = solve_timestep(
+            workspace=workspace, time_step_size=1.0, time=1.0, newton_options=NewtonOptions()
+        )
+        assert accepted.converged
+        reservoir = workspace.inputs.reservoir
+        assert (history.max_water_saturation >= reservoir.water_saturation - 1e-12).all()
+        assert not np.array_equal(history.max_water_saturation, start)
+
+
+class TestHysteresisCurves:
+    """With hysteresis on, a cell on its imbibition path is evaluated on the imbibition curves."""
+
+    OIL = 0
+    WATER = 1
+
+    def test_the_roles_are_read_from_the_tables(self) -> None:
+        workspace = make_hysteresis_workspace(name="three_phase_hysteresis")
+        assert workspace.inputs.hysteresis_roles == (True, False)
+
+    def test_oil_that_water_imbibes_into_follows_the_imbibition_curve(self) -> None:
+        workspace = make_hysteresis_workspace(name="three_phase_hysteresis")
+        history = workspace.inputs.hysteresis
+        assert history is not None
+        water_column = workspace.phase_system.water_column
+        workspace.state.x[:, water_column] = 0.40
+        evaluate_properties(workspace=workspace)
+        drainage = workspace.properties.relative_permeabilities.copy()
+
+        history.water_imbibition_flag[:] = True
+        history.min_water_saturation[:] = 0.20
+        history.water_reversal_saturation[:] = 0.20
+        history.max_water_saturation[:] = 0.40
+        evaluate_properties(workspace=workspace)
+        imbibition = workspace.properties.relative_permeabilities
+        # Oil is the non-wetting phase of the oil-water pair, so it is the one whose curve
+        # depends on the path; the wetting phase stays on its drainage curve unless asked
+        assert not np.allclose(imbibition[:, self.OIL], drainage[:, self.OIL], rtol=1e-3)
+        np.testing.assert_allclose(imbibition[:, self.WATER], drainage[:, self.WATER], rtol=1e-12)
+
+    def test_a_run_with_hysteresis_keeps_its_history_ahead_of_its_saturations(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase_hysteresis")
+        generator = case.run()
+        states = [next(generator) for _ in range(6)]
+        generator.close()
+        last = states[-1].reservoir
+        assert last.hysteresis is not None
+        assert np.isfinite(last.pressure).all()
+        assert (last.hysteresis.max_gas_saturation >= last.gas_saturation - 1e-6).all()
+        assert (last.hysteresis.max_water_saturation >= last.water_saturation - 1e-6).all()
+        assert last.hysteresis.max_gas_saturation.max() > 0.0

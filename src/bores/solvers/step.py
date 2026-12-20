@@ -19,7 +19,7 @@ from bores.solvers.wells import restore_wells_step_start
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import Number
 
-__all__ = ["restore_step_start", "solve_timestep"]
+__all__ = ["advance_hysteresis", "restore_step_start", "solve_timestep"]
 
 
 def solve_timestep(
@@ -60,6 +60,7 @@ def solve_timestep(
 
     if limits_active(workspace=workspace):
         commit_ratios(workspace=workspace)
+    advance_hysteresis(workspace=workspace)
 
     boundary = workspace.boundary
     if boundary is not None:
@@ -72,6 +73,29 @@ def solve_timestep(
             phase_pressures=boundary.cell_phase_pressures,
         )
     return result
+
+
+def advance_hysteresis(*, workspace: SolverWorkspace) -> None:
+    """
+    Moves the saturation history of every cell on to the accepted step, once.
+
+    A phase imbibes while its saturation rises if it is the wetting phase of its pair and while it
+    falls if it is not. Which it is comes from the saturation tables (`hysteresis_roles`).
+
+    :param workspace: The solver workspace, evaluated at the converged state.
+    """
+    inputs = workspace.inputs
+    previous = inputs.step_start_saturations
+    if inputs.hysteresis is None or previous is None:
+        return
+    inputs.hysteresis.update(
+        water_saturation=inputs.reservoir.water_saturation,  # type: ignore[arg-type]
+        gas_saturation=inputs.reservoir.gas_saturation,  # type: ignore[arg-type]
+        previous_water_saturation=previous[0],
+        previous_gas_saturation=previous[1],
+        water_imbibition_when_increasing=inputs.hysteresis_roles[0],
+        gas_imbibition_when_increasing=inputs.hysteresis_roles[1],
+    )
 
 
 def restore_step_start(*, workspace: SolverWorkspace) -> None:

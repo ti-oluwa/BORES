@@ -135,6 +135,7 @@ def _run(
                 if reservoir.regions is not None
                 else None,
                 unit_system=case.model.unit_system,
+                hysteresis=simulation.hysteresis,
                 dtype=case.dtype,
             ),
             wells=None,
@@ -255,6 +256,7 @@ def _run(
                     wall_time=clock.perf_counter() - step_started,
                 ),
             )
+
         stopped = advance_schedule(timer.elapsed_time)
         if timer.done() or stopped or summary.steps % runspec.output_options.output_frequency == 0:
             yield current_state(timer.elapsed_time)
