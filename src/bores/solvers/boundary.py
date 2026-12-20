@@ -66,7 +66,11 @@ class BoundaryTerms(typing.NamedTuple):
     """The boundary conditions of a run and the buffers their evaluation fills."""
 
     compiled: CompiledBoundaryConditions
+    """The compiled boundary conditions of the model."""
+
     aquifer_workspace: AquiferWorkspace
+    """The aquifers' state, advanced once per accepted step."""
+
     cache: BoundaryCache
     """This iteration's per-face values, refreshed in place."""
 

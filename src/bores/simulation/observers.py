@@ -82,7 +82,10 @@ class WellReport:
     """A well's bottom-hole pressure at the end of a step."""
 
     name: str
+    """The well's name."""
+
     bottom_hole_pressure: Number
+    """Bottom-hole pressure."""
 
 
 @attrs.frozen
@@ -102,11 +105,16 @@ class StepReport:
     """Times the step was cut before it was accepted."""
 
     newton_iterations: Integer
+    """Linear solves the step took."""
+
     switches: Integer
     """Cells that changed primary variable during the step."""
 
     maximum_pressure_change: Number
+    """Largest pressure change of any cell in any iteration."""
+
     maximum_saturation_change: Number
+    """Largest saturation change of any cell in any iteration."""
 
     cnv: tuple[Number, ...]
     """Largest `dt |R| / PV` of the converged state, per component."""
@@ -118,13 +126,19 @@ class StepReport:
     """The cell with the largest convergence error, `None` if it is not defined."""
 
     average_pressure: Number
+    """Mean pressure of the active cells."""
+
     minimum_pressure: Number
+    """Lowest cell pressure."""
+
     maximum_pressure: Number
+    """Highest cell pressure."""
 
     wall_time: Number
     """Seconds the step took, its cuts included."""
 
     wells: tuple[WellReport, ...] = ()
+    """The wells' bottom-hole pressures, empty without wells."""
 
 
 @attrs.frozen
@@ -147,10 +161,13 @@ class RejectionReport:
     """Why it failed: the name of a `NewtonFailure`, or `"STEP_LIMIT"`."""
 
     newton_iterations: Integer
+    """Linear solves the step took."""
+
     cnv: tuple[Number, ...]
     """Convergence error where the attempt stopped, per component."""
 
     worst_cell: Integer | None
+    """The grid cell with the largest convergence error, `None` if it is not defined."""
 
 
 class RunObserver:

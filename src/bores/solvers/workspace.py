@@ -95,10 +95,19 @@ class Topology(typing.NamedTuple):
     """Which rows exist and how they are connected."""
 
     active: ActiveCells
+    """The active cells and the row each one is solved in."""
+
     connections: Connections
+    """The faces between active cells, each with the rows on its two sides."""
+
     pattern: BlockPattern
+    """Where the blocks of the Jacobian sit (compressed block rows)."""
+
     row_connections: RowConnections
+    """The faces of each row, for assembling a row at a time."""
+
     boundary_faces: BoundaryFaces
+    """The faces of active cells that touch the edge of the grid."""
 
 
 class StaticTerms(typing.NamedTuple):
@@ -280,20 +289,49 @@ class PropertyInputs(typing.NamedTuple):
     """Supplies the pore volume multiplier and its derivative."""
 
     fluid: BlackOil
+    """The fluid model: PVT tables and correlations."""
+
     temperature: CellArray
+    """Full-grid cell temperatures."""
+
     salinity: CellArray | None
+    """Full-grid water salinity, `None` for a model without it."""
+
     hysteresis: HysteresisWorkspace | None
+    """Saturation history of each cell, `None` without hysteresis."""
+
     pvt_region: IntCellArray
+    """Full-grid PVT region number of each cell."""
+
     saturation_region: IntCellArray
+    """Full-grid saturation-function region number of each cell."""
+
     region_groups: RegionGroups
+    """The cells of each saturation region, imbibition region included."""
+
     pvt_region_groups: RegionGroups
+    """The cells of each PVT region."""
+
     endpoints: GroupedEndpoints | None
+    """End-point scaling of the saturation functions, `None` without scaling."""
+
     leverett_rock: tuple[dict[str, NumberArray[OneDimension]] | None, ...] | None
+    """Rock properties for Leverett J-function capillary pressure, per region, `None` without it."""
+
     frozen_bubble_point_pressure: CellArray | None
+    """Bubble-point pressure held fixed for the run, `None` unless `freeze_saturation_pressure`."""
+
     frozen_dew_point_pressure: CellArray | None
+    """Dew-point pressure held fixed for the run, `None` unless `freeze_saturation_pressure`."""
+
     freeze_saturation_pressure: Boolean
+    """Whether the saturation pressures are fixed instead of following the state."""
+
     capillary_effects_enabled: Boolean
+    """Whether capillary pressure enters the phase pressures."""
+
     reference_phase: FluidPhase
+    """The phase whose pressure the unknown `p` is."""
 
     reference_pore_volumes: CellArray
     """Full-grid pore volumes at the rock's reference pressure."""
@@ -322,21 +360,41 @@ class RegimeBuffers(typing.NamedTuple):
     """Full-grid `is_saturated` flags, in the form `compute_pvt_cache` takes."""
 
     oil_is_saturated: BooleanArray[OneDimension]
+    """Whether each cell's oil is at its bubble point."""
+
     gas_is_saturated: BooleanArray[OneDimension]
+    """Whether each cell's gas is at its dew point."""
+
     water_is_saturated: BooleanArray[OneDimension]
+    """Whether each cell's water holds all the gas it can dissolve."""
 
 
 class SolverWorkspace(typing.NamedTuple):
     """Everything the implicit solver keeps for a run."""
 
     phase_system: PhaseSystem
+    """The components and unknowns of the model."""
+
     formulation: Formulation
+    """The model's equations and options, with the variable switching rules."""
+
     topology: Topology
+    """Rows, faces and the matrix pattern."""
+
     static: StaticTerms
+    """What stays fixed for the run."""
+
     state: VariableState
+    """The unknowns and what is kept about them."""
+
     properties: CellProperties
+    """The properties of each row at the current iterate."""
+
     system: LinearSystem
+    """The Jacobian, residual and update."""
+
     inputs: PropertyInputs
+    """What evaluating the properties needs besides the unknowns."""
 
     satfunc_cache: SatFuncCache
     """Full-grid saturation functions, refreshed in place by `evaluate_properties`."""

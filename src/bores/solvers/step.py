@@ -60,7 +60,7 @@ def solve_timestep(
 
     if limits_active(workspace=workspace):
         commit_ratios(workspace=workspace)
-        
+
     boundary = workspace.boundary
     if boundary is not None:
         # `assemble_boundary` of the last iteration left the cell pressures of the converged state

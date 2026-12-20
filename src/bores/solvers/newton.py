@@ -51,6 +51,8 @@ class NewtonResult(typing.NamedTuple):
     """What a Newton loop did."""
 
     converged: bool
+    """Whether the residual met the tolerances."""
+
     iterations: Integer
     """Linear solves made."""
 

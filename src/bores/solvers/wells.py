@@ -104,9 +104,17 @@ class WellTerms(typing.NamedTuple):
     """The wells of a run and the buffers their coupling fills."""
 
     compiled: CompiledWellSystem
+    """The compiled wells: connections, controls and limits."""
+
     workspace: WellsWorkspace
+    """What the wells resolution reads and writes: rates, pressures, active limits."""
+
     spec: WellControlSpec
+    """Solver tunables shared by every well and group."""
+
     coupling: WellCouplingBuffers
+    """Per-connection fluids and derivatives, refreshed every iteration."""
+
     cell_fluids: ConnectionFluids
     """Conditions of every cell, one array of length `n_cells` per property, refreshed in place."""
 
