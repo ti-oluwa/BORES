@@ -179,3 +179,38 @@ class TestAssignInitialTags:
             VariableTag.SATURATED,
             VariableTag.SATURATED,
         ]
+
+
+class TestRestrictGroupsToActive:
+    def test_the_inactive_cells_leave_the_groups_when_many_are_inactive(self) -> None:
+        from bores.reservoir.regions import group_cells_by_region
+        from bores.solvers.workspace import restrict_groups_to_active
+
+        regions = np.array([1, 1, 2, 2, 1, 2], dtype=np.int32)
+        cell_to_row = np.array([0, -1, 1, -1, -1, 2], dtype=np.int32)
+        groups = restrict_groups_to_active(
+            groups=group_cells_by_region(saturation_region=regions), cell_to_row=cell_to_row
+        )
+        assert groups.saturation_regions == (1, 2)
+        np.testing.assert_array_equal(groups.cell_indices[0], [0])
+        np.testing.assert_array_equal(groups.cell_indices[1], [2, 5])
+
+    def test_a_group_left_with_no_active_cell_is_dropped(self) -> None:
+        from bores.reservoir.regions import group_cells_by_region
+        from bores.solvers.workspace import restrict_groups_to_active
+
+        regions = np.array([1, 1, 2, 2], dtype=np.int32)
+        cell_to_row = np.array([0, 1, -1, -1], dtype=np.int32)
+        groups = restrict_groups_to_active(
+            groups=group_cells_by_region(saturation_region=regions), cell_to_row=cell_to_row
+        )
+        assert groups.saturation_regions == (1,)
+
+    def test_few_inactive_cells_leave_the_groups_alone(self) -> None:
+        from bores.reservoir.regions import group_cells_by_region
+        from bores.solvers.workspace import restrict_groups_to_active
+
+        groups = group_cells_by_region(saturation_region=np.ones(10, dtype=np.int32))
+        cell_to_row = np.arange(10, dtype=np.int32)
+        cell_to_row[3] = -1
+        assert restrict_groups_to_active(groups=groups, cell_to_row=cell_to_row) is groups

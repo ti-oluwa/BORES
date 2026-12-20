@@ -154,9 +154,14 @@ def productivity_face(*, index: float, boundary_pressure: float, x: np.ndarray) 
 
 
 def run_kernel(
-    x: np.ndarray, faces: Faces, *, with_multiplier: bool = False
+    x: np.ndarray,
+    faces: Faces,
+    *,
+    with_multiplier: bool = False,
+    surface_densities: np.ndarray | None = None,
+    inflow: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Residual `(2,)` and block `(2, 2)` of one row with `faces`."""
+    """Residual `(2,)` and block `(2, 2)` of one row with `faces`. `inflow` is added to."""
     properties = build_properties(x[np.newaxis, :], with_multiplier=with_multiplier)
     residual = np.zeros((1, 2))
     blocks = np.zeros((1, 2, 2))
@@ -167,6 +172,7 @@ def run_kernel(
         has_water=True,
         has_gas=False,
         inverse_reference_densities=INVERSE_REFERENCE_DENSITIES,
+        surface_densities=np.ones((1, 3)) if surface_densities is None else surface_densities,
         face_position=np.arange(len(faces.transmissibility), dtype=np.int32),
         face_row=np.zeros(len(faces.transmissibility), dtype=np.int32),
         face_transmissibility=faces.transmissibility,
@@ -181,6 +187,7 @@ def run_kernel(
         properties=properties,
         out_residual=residual,
         out_blocks=blocks,
+        out_inflow=np.zeros(3) if inflow is None else inflow,
     )
     return residual[0], blocks[0]
 
@@ -198,6 +205,25 @@ class TestFluxFace:
         water_density = build_properties(STATE[np.newaxis, :]).partial_densities[0, 0]
         assert residual[1] == pytest.approx(-rate * water_density / 62.0, rel=1e-14)
         assert residual[0] == 0.0
+
+    @pytest.mark.parametrize("surface_density", [1.0, 62.0, 100.0])
+    def test_the_inflow_is_a_surface_volume_of_its_own_rows_density(
+        self, surface_density: float
+    ) -> None:
+        rate = 12.0
+        faces = productivity_face(index=0.0, boundary_pressure=0.0, x=STATE)._replace(
+            flux_values=np.array([rate]), flux_derivatives=np.zeros(1)
+        )
+        inflow = np.zeros(3)
+        run_kernel(
+            STATE,
+            faces,
+            surface_densities=np.full((1, 3), surface_density),
+            inflow=inflow,
+        )
+        water_density = build_properties(STATE[np.newaxis, :]).partial_densities[0, 0]
+        assert inflow[1] == pytest.approx(rate * water_density / surface_density, rel=1e-14)
+        assert inflow[0] == 0.0
 
     def test_a_rate_out_of_the_reservoir_removes_it(self) -> None:
         faces = productivity_face(index=0.0, boundary_pressure=0.0, x=STATE)._replace(
@@ -332,6 +358,7 @@ class TestSteadyState:
                 has_water=True,
                 has_gas=False,
                 inverse_reference_densities=INVERSE_REFERENCE_DENSITIES,
+                surface_densities=np.ones((n, 3)),
                 face_position=np.arange(2, dtype=np.int32),
                 face_row=end_rows,
                 face_transmissibility=np.full(2, 2.0 * interior_transmissibility),
@@ -346,6 +373,7 @@ class TestSteadyState:
                 properties=properties,
                 out_residual=residual,
                 out_blocks=blocks,
+                out_inflow=np.zeros(3),
             )
             dense = np.zeros((n, n))
             for row in range(n):

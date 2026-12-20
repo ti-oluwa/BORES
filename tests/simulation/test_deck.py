@@ -27,7 +27,6 @@ from bores.simulation.options import (
     OutputOptions,
     PhaseOptions,
     PhysicsOptions,
-    SolverOptions,
     StepLimitOptions,
     get_scheduled_at_start,
     load_dissolution_limits,
@@ -54,7 +53,6 @@ def deck(body: str = "", head: str = HEAD) -> DeckFile:
 
 
 GROUPS = {
-    "solver_options": SolverOptions,
     "newton_options": NewtonOptions,
     "step_limit_options": StepLimitOptions,
     "physics_options": PhysicsOptions,
@@ -253,7 +251,6 @@ class TestRunOptions:
             assert spec.newton_options.maximum_newton_iterations == 10
             assert spec.phase_options.phase_appearance_tolerance == 1e-6
             assert spec.output_options.output_frequency == 1
-            assert spec.solver_options.pressure_solver == "bicgstab"
             assert spec.physics_options.minimum_pore_volume is None
 
         def test_changing_one_group_leaves_the_others(self) -> None:
@@ -261,7 +258,6 @@ class TestRunOptions:
                 RunSpec(), newton_options=NewtonOptions(maximum_newton_iterations=20)
             )
             assert spec.newton_options.maximum_newton_iterations == 20
-            assert spec.solver_options == SolverOptions()
 
     class TestValidationMovedWithTheFields:
         def test_a_newton_iteration_limit_outside_the_range_is_rejected(self) -> None:

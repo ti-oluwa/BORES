@@ -101,24 +101,6 @@ def to_reporting_volumes(
     return typing.cast("FloatArray[OneDimension]", scaled)
 
 
-def to_component_volumes(
-    workspace: SolverWorkspace, mass: FloatArray[OneDimension]
-) -> FloatArray[OneDimension]:
-    """
-    Turns a mass of each component into its surface volume in the wells' units, with the
-    stock-tank density of the first cell.
-
-    :param workspace: The solver workspace.
-    :param mass: Shape `(n_components,)`, in the order of the equations.
-    :returns: Surface volumes.
-    """
-    volumes = np.zeros(workspace.phase_system.n_components)
-    for phase, equation in enumerate(workspace.phase_system.component_row):
-        if equation >= 0:
-            volumes[equation] = mass[equation] / workspace.static.surface_densities[0, phase]
-    return to_reporting_volumes(workspace, volumes)
-
-
 def build_ledger(
     *, workspace: SolverWorkspace, initial: FloatArray[OneDimension]
 ) -> MaterialBalanceLedger:
@@ -145,7 +127,7 @@ def build_ledger(
 
     boundary = workspace.boundary
     inflow = (
-        to_component_volumes(workspace, boundary.accumulated_inflow[:n_components])  # type: ignore[arg-type]
+        to_reporting_volumes(workspace, boundary.accumulated_inflow[:n_components])  # type: ignore[arg-type]
         if boundary is not None
         else np.zeros(n_components)
     )

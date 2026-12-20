@@ -31,7 +31,6 @@ __all__ = [
     "PhysicsOptions",
     "ReportRequest",
     "SaturationOptions",
-    "SolverOptions",
     "StepLimitOptions",
     "get_scheduled_at_start",
     "load_dissolution_limits",
@@ -396,67 +395,6 @@ def load_minimum_pore_volume(deck_file: DeckFile) -> Number | None:
 
 
 @attrs.frozen(kw_only=True, slots=True)
-class SolverOptions:
-    """
-    Iterative linear solver settings for the pressure and transport systems.
-
-    Held on `RunSpec.solver_options`.
-    """
-
-    pressure_solver: SolverStr | Iterable[SolverStr] = "bicgstab"
-    """Pressure system solver(s) (can be a list of solver to use in sequence)."""
-    transport_solver: SolverStr | Iterable[SolverStr] = "bicgstab"
-    """Transport system solver(s) (can be a list of solver to use in sequence)."""
-    pressure_preconditioner: PreconditionerStr | None = "ilu"
-    """Preconditioner to use for pressure system solvers."""
-    transport_preconditioner: PreconditionerStr | None = "ilu"
-    """Preconditioner to use for transport system solvers."""
-    pressure_convergence_tolerance: Number = attrs.field(
-        default=1e-6, validator=attrs.validators.le(1e-2)
-    )
-    """Relative convergence tolerance for pressure iterative solvers (default is 1e-6)."""
-    transport_convergence_tolerance: Number = attrs.field(
-        default=1e-4, validator=attrs.validators.le(1e-2)
-    )
-    """Relative convergence tolerance for saturation iterative solvers (default is 1e-4). Transport matrix tend to be more well conditioned."""
-    maximum_solver_iterations: Integer = attrs.field(
-        default=250,
-        validator=attrs.validators.and_(
-            attrs.validators.ge(1),  # type: ignore[arg-type]
-            attrs.validators.le(500),  # type: ignore[arg-type]
-        ),
-    )
-    """
-    Maximum number of iterations allowed per time step for all iterative solvers.
-    
-    Capped at 500 to prevent excessive computation time in case of non-convergence.
-    If the solver does not converge within this limit, the matrix is most likely
-    ill-conditioned or the problem setup needs to be reviewed. Use a stronger
-    preconditioner, try another solver, or adjust simulation parameters accordingly.
-    """
-    use_nonlinear_pressure_solve: Boolean = False
-
-    @validator
-    def validate(self, report: ValidationReport) -> None:
-        """
-        Warns about linear solver tolerances too loose to give a trustworthy answer.
-
-        :param report: Report to add findings to. If not given, raises on any error.
-        :raises ValidationError: If no report is given and any error is found.
-        """
-        if self.pressure_convergence_tolerance >= 1e-2:
-            report.warn(
-                source=self,
-                message=f"`pressure_convergence_tolerance` ({self.pressure_convergence_tolerance:g}) is very loose.",
-            )
-        if self.transport_convergence_tolerance >= 1e-2:
-            report.warn(
-                source=self,
-                message=f"`transport_convergence_tolerance` ({self.transport_convergence_tolerance:g}) is very loose.",
-            )
-
-
-@attrs.frozen(kw_only=True, slots=True)
 class NewtonOptions:
     """
     Newton-Raphson settings for the implicit solvers.
@@ -500,26 +438,6 @@ class NewtonOptions:
     )
     """The part of the pore volume whose `CNV` may be above `newton_tolerance` while it is within
     `relaxed_cnv_tolerance`."""
-    maximum_line_search_cuts: Integer = attrs.field(
-        default=4,
-        validator=attrs.validators.and_(
-            attrs.validators.ge(0),  # type: ignore[arg-type]
-            attrs.validators.le(10),  # type: ignore[arg-type]
-        ),
-    )
-    """Maximum line search cuts/bisections per Newton step."""
-    saturation_jacobian_assembly_method: typing.Literal["numerical", "analytical"] = "analytical"
-    """
-    Method used to assemble the Jacobian matrix in the implicit saturation
-    Newton loop.
-
-    - `"numerical"`: column-wise forward finite differences exploiting the
-      7-point stencil sparsity (the default, always available).
-    - `"analytical"`: exact derivatives from the relperm and capillary
-      pressure table derivative methods, assembled by a Numba-parallel kernel.
-      Faster and more accurate than the numerical Jacobian, but requires that
-      the relperm and capillary pressure tables implement the `derivatives(...)` API.
-    """
     maximum_newton_saturation_change: Number = attrs.field(
         default=0.2,
         validator=attrs.validators.and_(
@@ -590,7 +508,10 @@ class NewtonOptions:
     """How far a cell must pass the edge of its regime before its primary variable switches."""
     maximum_switches_per_step: Integer = attrs.field(
         default=3,
-        validator=attrs.validators.ge(1),
+        validator=attrs.validators.and_(
+            attrs.validators.ge(1),  # type: ignore[arg-type]
+            attrs.validators.le(100),  # type: ignore[arg-type]
+        ),
     )
     """Switches of one cell in one time step, after which its variable is held."""
     newton_stagnation_patience: Integer = attrs.field(
@@ -714,39 +635,6 @@ class StepLimitOptions:
 
     Note: Larger changes can cause density/viscosity jumps and well control issues.
     """
-    maximum_oil_saturation_change: Number = attrs.field(
-        default=0.6, validator=attrs.validators.ge(0)
-    )
-    """
-    Maximum allowable oil saturation change (absolute, fractional) per time step.
-
-    Controls time step size by limiting saturation variations to prevent numerical
-    instabilities and maintain material balance accuracy. When exceeded, the time
-    step is reduced or rejected.
-    """
-    maximum_water_saturation_change: Number = attrs.field(
-        default=0.6, validator=attrs.validators.ge(0)
-    )
-    """
-    Maximum allowable water saturation change (absolute, fractional) per time step.
-
-    Controls time step size by limiting saturation variations to prevent numerical
-    instabilities and maintain material balance accuracy. When exceeded, the time
-    step is reduced or rejected.
-    """
-    maximum_gas_saturation_change: Number = attrs.field(
-        default=0.5, validator=attrs.validators.ge(0)
-    )
-    """
-    Maximum allowable gas saturation change (absolute, fractional) per time step.
-
-    Controls time step size by limiting saturation variations to prevent numerical
-    instabilities and maintain material balance accuracy. When exceeded, the time
-    step is reduced or rejected.
-    """
-    saturation_change_violation_tolerance: Number = attrs.field(
-        default=5e-2, validator=attrs.validators.ge(0)
-    )
 
     def convert(self, *, pressure_factor: Number) -> "StepLimitOptions":
         """

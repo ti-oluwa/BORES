@@ -47,8 +47,9 @@ class LinearSolveResult(typing.NamedTuple):
 
 def build_jacobian_matrix(*, workspace: SolverWorkspace) -> sparse.bsr_array:
     """
-    Builds the block Jacobian as a scipy block sparse row matrix, sharing no memory with the
-    workspace.
+    Builds the block Jacobian as a scipy block sparse row matrix. It shares memory with the
+    workspace, so it is read, not changed, and converted (`tocsr` copies) before the workspace is
+    assembled again.
 
     :param workspace: The solver workspace, assembled.
     :returns: The `(n_rows * n_variables)` square matrix.
@@ -57,9 +58,7 @@ def build_jacobian_matrix(*, workspace: SolverWorkspace) -> sparse.bsr_array:
     blocks = workspace.system.block_values
     size = blocks.shape[1]
     n = workspace.state.x.shape[0] * size
-    return sparse.bsr_array(
-        (blocks.copy(), pattern.indices.copy(), pattern.indptr.copy()), shape=(n, n)
-    )
+    return sparse.bsr_array((blocks, pattern.indices, pattern.indptr), shape=(n, n), copy=False)
 
 
 def build_coupling_matrix(*, workspace: SolverWorkspace) -> sparse.csr_array | None:

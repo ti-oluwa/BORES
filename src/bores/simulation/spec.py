@@ -15,7 +15,6 @@ from bores.simulation.options import (
     PhaseOptions,
     PhysicsOptions,
     SaturationOptions,
-    SolverOptions,
     StepLimitOptions,
 )
 from bores.timestep.control import Timer
@@ -62,9 +61,6 @@ class RunSpec:
 
     dimensions: ModelDimensions | None = None
     """The sizes the deck declared for its tables, regions, wells and VFP tables. `None` if it declared none."""
-
-    solver_options: SolverOptions = attrs.field(factory=SolverOptions)
-    """Iterative linear solver settings for the pressure and transport systems."""
 
     newton_options: NewtonOptions = attrs.field(factory=NewtonOptions)
     """Newton-Raphson settings for the implicit solvers."""
@@ -116,7 +112,6 @@ class RunSpec:
             self.saturation_options,
             self.equilibration_options,
             self.dimensions,
-            self.solver_options,
             self.newton_options,
             self.step_limit_options,
             self.phase_options,

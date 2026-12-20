@@ -91,8 +91,9 @@ class BoundaryTerms(typing.NamedTuple):
 
     inflow: FloatArray[OneDimension]
     """
-    Shape `(3,)` - per equation, the net mass rate at which the boundaries bring the component
-    into the grid at the last assembled iterate. Zero past the components the system has.
+    Shape `(3,)` - per equation, the net surface volume rate at which the boundaries bring the
+    component into the grid at the last assembled iterate, each face's flux over the stock-tank
+    density of its own cell. Zero past the components the system has.
     """
 
     accumulated_inflow: FloatArray[OneDimension]
@@ -172,8 +173,7 @@ def assemble_boundary(*, workspace: "SolverWorkspace", time: Number) -> None:
         out=boundary.cache,
         phase_pressures=boundary.cell_phase_pressures,
     )
-    residual = workspace.system.residual
-    before = residual.sum(axis=0)
+    boundary.inflow[:] = 0.0
     assemble_boundary_faces(
         pairs=system.pairs,
         component_row=system.component_row,
@@ -181,6 +181,7 @@ def assemble_boundary(*, workspace: "SolverWorkspace", time: Number) -> None:
         has_water=system.component_row[WATER] >= 0,
         has_gas=system.component_row[GAS] >= 0,
         inverse_reference_densities=workspace.static.inverse_reference_densities,
+        surface_densities=workspace.static.surface_densities,
         face_position=faces.position,
         face_row=faces.row,
         face_transmissibility=faces.transmissibility,
@@ -195,11 +196,7 @@ def assemble_boundary(*, workspace: "SolverWorkspace", time: Number) -> None:
         properties=properties,
         out_residual=workspace.system.residual,
         out_blocks=workspace.system.block_values,
-    )
-    # A flux into the grid lowers the residual of its row, which is scaled by the reference density
-    n_equations = residual.shape[1]
-    boundary.inflow[:n_equations] = (before - residual.sum(axis=0)) / (
-        workspace.static.inverse_reference_densities[:n_equations]
+        out_inflow=boundary.inflow,
     )
 
 
@@ -212,6 +209,7 @@ def assemble_boundary_faces(
     has_water: Boolean,
     has_gas: Boolean,
     inverse_reference_densities: FloatArray[OneDimension],
+    surface_densities: FloatArray[TwoDimensions],
     face_position: IntArray[OneDimension],
     face_row: IntArray[OneDimension],
     face_transmissibility: FloatArray[OneDimension],
@@ -226,6 +224,7 @@ def assemble_boundary_faces(
     properties: "CellProperties",
     out_residual: FloatArray[TwoDimensions],
     out_blocks: FloatArray[ThreeDimensions],
+    out_inflow: FloatArray[OneDimension],
 ) -> None:
     """
     Adds every boundary face's flux to the residual and diagonal block of its row.
@@ -236,6 +235,7 @@ def assemble_boundary_faces(
     :param has_water: Whether the system has water.
     :param has_gas: Whether the system has gas.
     :param inverse_reference_densities: Shape `(n_components,)` equation scale.
+    :param surface_densities: Shape `(n_rows, 3)` stock-tank density of each phase in each row.
     :param face_position: Shape `(n_faces,)` index of each face in the boundary cache.
     :param face_row: Shape `(n_faces,)` row of each face's cell.
     :param face_transmissibility: Shape `(n_faces,)` flow half-transmissibility.
@@ -251,6 +251,8 @@ def assemble_boundary_faces(
     :param properties: The cell properties evaluated at the current iterate.
     :param out_residual: Shape `(n_rows, n_components)`, added to.
     :param out_blocks: Shape `(n_blocks, n_variables, n_variables)`, added to.
+    :param out_inflow: Shape `(3,)`, added to: per equation the surface volume rate the faces
+        bring into the grid.
     """
     residual = out_residual
     blocks = out_blocks
@@ -293,6 +295,7 @@ def assemble_boundary_faces(
                 scale = inverse_reference_densities[equation]
                 xi = partial_densities[row, pair]
                 residual[row, equation] -= scale * rate * xi
+                out_inflow[equation] += rate * xi / surface_densities[row, pairs[pair, 0]]
                 for j in range(n_variables):
                     d_rate = rate_slope * pressure_derivatives[row, phase, j]
                     blocks[diagonal, equation, j] -= scale * (
@@ -339,6 +342,7 @@ def assemble_boundary_faces(
                 mobility = mobilities[row, pair] if leaving else total_mobility * xi
                 flux = mobility * potential
                 residual[row, equation] += scale * weight * flux
+                out_inflow[equation] -= weight * flux / surface_densities[row, pairs[pair, 0]]
                 for j in range(n_variables):
                     d_potential = (
                         pressure_derivatives[row, phase, j]

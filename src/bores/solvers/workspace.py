@@ -764,8 +764,11 @@ def build_solver_workspace(
         pvt_region=typing.cast("IntCellArray", simulation_workspace.pvt_region),
         saturation_region=typing.cast("IntCellArray", simulation_workspace.saturation_region),
         region_groups=typing.cast("RegionGroups", simulation_workspace.region_groups),
-        pvt_region_groups=group_cells_by_region(
-            saturation_region=typing.cast("IntCellArray", simulation_workspace.pvt_region)
+        pvt_region_groups=restrict_groups_to_active(
+            groups=group_cells_by_region(
+                saturation_region=typing.cast("IntCellArray", simulation_workspace.pvt_region)
+            ),
+            cell_to_row=active.cell_to_row,
         ),
         endpoints=simulation_workspace.endpoints,
         leverett_rock=simulation_workspace.leverett_rock,
@@ -849,6 +852,42 @@ def build_solver_workspace(
 def copy_cache(cache: CacheT) -> CacheT:
     """Copies a cache NamedTuple, so that the solver refreshes its own and never the simulation's."""
     return type(cache)(*(array.copy() for array in cache))  # type: ignore[call-overload]
+
+
+MINIMUM_INACTIVE_FRACTION = 0.2
+"""
+Part of the grid that must be inactive before the PVT is evaluated for the active cells only. A
+group that holds every cell is evaluated on the whole arrays, which is cheaper than a gather and
+a scatter when little would be saved.
+"""
+
+
+def restrict_groups_to_active(
+    *, groups: RegionGroups, cell_to_row: IntArray[OneDimension]
+) -> RegionGroups:
+    """
+    Drops the inactive cells from the groups, so that they are not evaluated at every iteration.
+
+    :param groups: The groups of every cell of the grid.
+    :param cell_to_row: Shape `(n_cells,)` the row of each cell, `-1` for an inactive cell.
+    :returns: The groups of the active cells, `groups` itself if few cells are inactive.
+    """
+    active = cell_to_row >= 0
+    if 1.0 - active.mean() < MINIMUM_INACTIVE_FRACTION:
+        return groups
+    kept: list[tuple[Integer, Integer, IntCellArray]] = []
+    for saturation, imbibition, cells in zip(
+        groups.saturation_regions, groups.imbibition_regions, groups.cell_indices, strict=True
+    ):
+        indices = np.arange(active.size, dtype=np.int64) if cells is None else cells
+        indices = indices[active[indices]]
+        if indices.size:
+            kept.append((saturation, imbibition, typing.cast("IntCellArray", indices)))
+    return RegionGroups(
+        saturation_regions=tuple(item[0] for item in kept),
+        imbibition_regions=tuple(item[1] for item in kept),
+        cell_indices=tuple(item[2] for item in kept),
+    )
 
 
 def get_critical_saturation(
