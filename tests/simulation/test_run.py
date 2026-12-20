@@ -1,5 +1,6 @@
 """Tests for `bores.simulation.run`."""
 
+import itertools
 import typing
 
 import attrs
@@ -225,3 +226,30 @@ class TestPhaseSystemsRun:
             )
             np.testing.assert_allclose(total, 1.0, atol=1e-6)
         assert not np.array_equal(states[0].reservoir.pressure, states[-1].reservoir.pressure)
+
+
+@pytest.mark.integration
+class TestSolutionGasLimit:
+    """SPE1 sets `DRSDT 0`: gas that is out of solution does not go back in."""
+
+    STEPS = 10
+
+    @staticmethod
+    def first_states(name: str) -> list[BlackOilModelState]:
+        case, _, _ = make_fresh_case(name=name)
+        generator = case.run()
+        states = [next(generator) for _ in range(TestSolutionGasLimit.STEPS + 1)]
+        generator.close()
+        return states
+
+    def test_no_cell_takes_more_gas_into_solution_than_it_held(self) -> None:
+        states = self.first_states("three_phase_drsdt")
+        for before, after in itertools.pairwise(states):
+            rise = after.reservoir.solution_gor - before.reservoir.solution_gor
+            # A ratio may sit a switch margin (a few millionths) past its ceiling
+            assert (rise <= 1e-5 * before.reservoir.solution_gor).all()
+
+    def test_the_limit_changes_the_solution(self) -> None:
+        limited = self.first_states("three_phase_drsdt")[-1].reservoir
+        free = self.first_states("three_phase")[-1].reservoir
+        assert not np.allclose(limited.solution_gor, free.solution_gor, rtol=1e-9)

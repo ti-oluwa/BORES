@@ -14,6 +14,7 @@ from bores.simulation.options import NewtonOptions
 from bores.solvers.assembly import begin_step
 from bores.solvers.formulation import regime_flags_from_tag
 from bores.solvers.newton import NewtonFailure, NewtonResult, run_newton
+from bores.solvers.ratio_limits import commit_ratios, limits_active
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import Number
 
@@ -40,7 +41,7 @@ def solve_timestep(
     :returns: The Newton result. If it did not converge or was refused, the state is back at the
         step's start and `reason` says why.
     """
-    begin_step(workspace=workspace)
+    begin_step(workspace=workspace, time_step_size=time_step_size)
     result = run_newton(
         workspace=workspace,
         time_step_size=time_step_size,
@@ -56,6 +57,8 @@ def solve_timestep(
         restore_step_start(workspace=workspace)
         return result
 
+    if limits_active(workspace=workspace):
+        commit_ratios(workspace=workspace)
     boundary = workspace.boundary
     if boundary is not None:
         # `assemble_boundary` of the last iteration left the cell pressures of the converged state

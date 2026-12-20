@@ -1,5 +1,7 @@
 """Tests for `bores.solvers.formulation`."""
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -171,10 +173,9 @@ class TestRefusals:
         "option",
         ["maximum_solution_gor_increase_rate", "maximum_vaporized_oil_gas_ratio_increase_rate"],
     )
-    def test_a_limit_on_the_growth_rate_of_a_ratio_is_warned_about_and_ignored(
-        self, option: str
-    ) -> None:
-        with pytest.warns(UserWarning, match=option):
+    def test_a_limit_on_the_growth_rate_of_a_ratio_is_accepted_silently(self, option: str) -> None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
             system = build(CASES["live_oil"][0], **{option: 1.0})
         assert system is not None
 

@@ -10,6 +10,7 @@ from bores.constants import c
 from bores.simulation.options import NewtonOptions
 from bores.solvers.formulation import VariableTag
 from bores.solvers.properties import evaluate_properties
+from bores.solvers.ratio_limits import effective_curves
 from bores.solvers.variables import apply_newton_update, apply_variable_switching
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import Integer, Number
@@ -53,9 +54,10 @@ def update_variables(
     pvt = workspace.pvt_cache
 
     state.ratio_scale[:] = 0.0
+    rs_curve, rv_curve = effective_curves(workspace=workspace)
     for tag, curve in (
-        (VariableTag.UNDERSATURATED_OIL, pvt.saturated_solution_gas_oil_ratio),
-        (VariableTag.UNDERSATURATED_GAS, pvt.saturated_vaporized_oil_gas_ratio),
+        (VariableTag.UNDERSATURATED_OIL, rs_curve),
+        (VariableTag.UNDERSATURATED_GAS, rv_curve),
         (VariableTag.UNDERSATURATED_WATER, pvt.water_gas_solubility_ratio),
     ):
         if tag in system.allowed_tags:
@@ -95,6 +97,8 @@ def update_variables(
 
     if system.switch_column >= 0:
         evaluate_properties(workspace=workspace, clip_saturations=True)
+        # The curves at the pressure the update has just set
+        rs_curve, rv_curve = effective_curves(workspace=workspace)
         apply_variable_switching(
             x=state.x,
             tag=state.tag,
@@ -110,8 +114,8 @@ def update_variables(
             maximum_switches=newton_options.maximum_switches_per_step,
             oil_presence_saturation=workspace.static.oil_presence_saturation,
             stb_to_volume_factor=workspace.static.stb_to_volume_factor,
-            saturated_solution_gas_oil_ratio=pvt.saturated_solution_gas_oil_ratio,
-            saturated_vaporized_oil_gas_ratio=pvt.saturated_vaporized_oil_gas_ratio,
+            saturated_solution_gas_oil_ratio=rs_curve,
+            saturated_vaporized_oil_gas_ratio=rv_curve,
             saturated_gas_solubility_in_water=pvt.water_gas_solubility_ratio,
             oil_formation_volume_factor=pvt.oil_formation_volume_factor,
             water_formation_volume_factor=pvt.water_formation_volume_factor,

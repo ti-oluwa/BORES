@@ -21,6 +21,8 @@ its own block row, so no atomics are needed. The Jacobian block `[c, j]` is
 `d R[c] / d x[j]`.
 """
 
+import typing
+
 import numba
 import numpy as np
 
@@ -40,15 +42,24 @@ __all__ = ["assemble_rows", "assemble_system", "begin_step"]
 OIL, WATER, GAS = 0, 1, 2
 
 
-def begin_step(*, workspace: SolverWorkspace) -> None:
+def begin_step(*, workspace: SolverWorkspace, time_step_size: Number | None = None) -> None:
     """
     Records the state a step starts from: the unknowns, the tags and the accumulation `M_n`.
 
-    Call it once per step attempt, with `workspace.state.x` and `tag` at the step's start.
+    Call it once per step attempt, with `workspace.state.x` and `tag` at the step's start. If the
+    case limits the rise of `Rs` or `Rv` (`DRSDT`, `DRVDT`), the start is evaluated with each ratio
+    held at what the last accepted step left it, and then the step's ceilings are set.
 
     :param workspace: The solver workspace.
+    :param time_step_size: The step size, which the ceilings of the ratio limits need. Without it
+        the limits are not applied.
     """
     from bores.solvers.properties import evaluate_properties
+    from bores.solvers.ratio_limits import limits_active, set_ceilings, start_step_ceilings
+
+    limited = time_step_size is not None and limits_active(workspace=workspace)
+    if limited:
+        start_step_ceilings(workspace=workspace)
 
     evaluate_properties(workspace=workspace)
     state = workspace.state
@@ -56,6 +67,8 @@ def begin_step(*, workspace: SolverWorkspace) -> None:
     np.copyto(state.step_start_tag, state.tag)
     np.copyto(state.step_start_mass, workspace.properties.mass)
     state.switch_count[:] = 0
+    if limited:
+        set_ceilings(workspace=workspace, time_step_size=typing.cast("Number", time_step_size))
 
 
 def assemble_system(

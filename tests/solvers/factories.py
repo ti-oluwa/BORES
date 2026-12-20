@@ -48,6 +48,7 @@ def build_dissolved_gas_in_water_text() -> str:
 DECKS = {
     "dead_oil_water": lambda: DEAD_OIL_WATER_DECK,
     "three_phase": lambda: without_drsdt(SPE1_DECK.read_text()),
+    "three_phase_drsdt": SPE1_DECK.read_text,
     "gas_water": lambda: without_drsdt(build_gas_water_text()),
     "wet_gas": SPE3_DECK.read_text,
     "dissolved_gas_in_water": build_dissolved_gas_in_water_text,
@@ -176,4 +177,24 @@ def make_case_with_bhp_wells(
         warnings.simplefilter("ignore")
         return bounded, build_solver_workspace(
             case=bounded, simulation_workspace=bounded.build_workspace(dtype=np.float64)
+        )
+
+
+def make_limited_workspace(*, name: str, **limits: float | bool) -> SolverWorkspace:
+    """
+    Builds the solver workspace of the tiny case `name` with limits on the rise of `Rs` and `Rv`
+    (`maximum_solution_gor_increase_rate`, `solution_gor_limit_applies_to_all_cells`,
+    `maximum_vaporized_oil_gas_ratio_increase_rate`). Not cached, because it is moved around.
+
+    :param name: A name `make_tiny_case` knows.
+    :param limits: Physics options to set.
+    :returns: The solver workspace of the evolved case.
+    """
+    case, _, _ = make_tiny_case(name=name)
+    physics = attrs.evolve(case.runspec.physics_options, **limits)
+    limited = attrs.evolve(case, runspec=attrs.evolve(case.runspec, physics_options=physics))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return build_solver_workspace(
+            case=limited, simulation_workspace=limited.build_workspace(dtype=np.float64)
         )

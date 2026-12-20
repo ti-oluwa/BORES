@@ -296,6 +296,7 @@ def compute_pvt_cache(
     gas_is_saturated: BooleanCellArray | None = None,
     water_is_saturated: BooleanCellArray | None = None,
     pvt_region_groups: RegionGroups | None = None,
+    reset_cache: bool = True,
 ) -> PVTCache:
     """
     Builds (or refresh, in place) a `PVTCache` from the current cell state.
@@ -389,6 +390,8 @@ def compute_pvt_cache(
     :param water_is_saturated: The same for the water and `gas_solubility_in_water`. A saturated
         water cell dissolves `Rsw_sat(P_w)` from the gas table, so a gas table is needed in its
         region, and `gas_solubility_in_water` only for the undersaturated ones.
+    :param reset_cache: Whether `out` is filled with `NaN` first. Turn it off to evaluate some
+        cells again (those `pvt_region_groups` names) and keep the rest of `out` as it is.
     :param pvt_region_groups: The cells grouped by `pvt_region` (as `group_cells_by_region` builds
         it with `saturation_region=pvt_region`), built once per run. Without it the regions are
         searched for on every call.
@@ -417,9 +420,10 @@ def compute_pvt_cache(
                 f"`pressure` has {n_cells}."
             )
         cache = out
-        for name in CACHE_NAN_FIELDS:
-            getattr(cache, name).fill(np.nan)
-        cache.is_saturated.fill(False)
+        if reset_cache:
+            for name in CACHE_NAN_FIELDS:
+                getattr(cache, name).fill(np.nan)
+            cache.is_saturated.fill(False)
     else:
         dtype = np.dtype(dtype) if dtype is not None else get_dtype()
         cache = make_new_cache(n_cells, dtype=dtype)

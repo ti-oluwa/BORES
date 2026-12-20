@@ -142,6 +142,15 @@ class StaticTerms(typing.NamedTuple):
     stb_to_volume_factor: Number
     """Volume of one stock-tank barrel in the volume unit of reservoir rates."""
 
+    solution_gor_rate: Number = np.inf
+    """The fastest `Rs` may rise (`DRSDT`), per day. Infinite when the deck sets no limit."""
+
+    solution_gor_limit_all_cells: Boolean = True
+    """Whether the `Rs` limit holds in every cell (`ALL`) or only where free gas was at the step start."""
+
+    vaporized_oil_ratio_rate: Number = np.inf
+    """The fastest `Rv` may rise (`DRVDT`), per day. Infinite when the deck sets no limit."""
+
 
 class VariableState(typing.NamedTuple):
     """The unknowns, their tags and their values at the start of the step."""
@@ -175,6 +184,15 @@ class VariableState(typing.NamedTuple):
 
     step_start_vaporized_oil_ratio: FloatArray[OneDimension]
     """Shape `(n_rows,)`. `Rv` at the start of the step."""
+
+    solution_gor_ceiling: FloatArray[OneDimension]
+    """
+    Shape `(n_rows,)`. The most `Rs` may be in this step, `Rs_n + DRSDT dt`, constant over the
+    step. Infinite where there is no limit.
+    """
+
+    vaporized_oil_ratio_ceiling: FloatArray[OneDimension]
+    """Shape `(n_rows,)`. The most `Rv` may be in this step, `Rv_n + DRVDT dt`, infinite for none."""
 
 
 class CellProperties(typing.NamedTuple):
@@ -514,6 +532,17 @@ def build_solver_workspace(
         darcy_constant=darcy_constant,
         gravity_constant=gravity_constant,
         stb_to_volume_factor=get_stb_to_volume_factor(unit_system),
+        solution_gor_rate=(
+            np.inf
+            if physics_options.maximum_solution_gor_increase_rate is None
+            else physics_options.maximum_solution_gor_increase_rate
+        ),
+        solution_gor_limit_all_cells=physics_options.solution_gor_limit_applies_to_all_cells,
+        vaporized_oil_ratio_rate=(
+            np.inf
+            if physics_options.maximum_vaporized_oil_gas_ratio_increase_rate is None
+            else physics_options.maximum_vaporized_oil_gas_ratio_increase_rate
+        ),
     )
 
     tag = np.zeros(n_rows, dtype=TAG_DTYPE)
@@ -584,6 +613,8 @@ def build_solver_workspace(
         step_start_mass=np.empty((n_rows, n_components), dtype=FLOAT),  # type: ignore[arg-type]
         step_start_solution_gor=gather(state.solution_gor),  # type: ignore[arg-type]
         step_start_vaporized_oil_ratio=gather(state.vaporized_oil_gas_ratio),  # type: ignore[arg-type]
+        solution_gor_ceiling=np.full(n_rows, np.inf, dtype=FLOAT),  # type: ignore[arg-type]
+        vaporized_oil_ratio_ceiling=np.full(n_rows, np.inf, dtype=FLOAT),  # type: ignore[arg-type]
     )
     properties = CellProperties(
         saturations=np.zeros((n_rows, 3), dtype=FLOAT),  # type: ignore[arg-type]
