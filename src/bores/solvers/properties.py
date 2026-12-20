@@ -294,10 +294,16 @@ def refresh_transmissibility_multipliers(*, workspace: SolverWorkspace) -> None:
     rock_region = regions.rock_region if regions is not None else None
     row_to_cell = workspace.topology.active.row_to_cell
     multipliers = rock.get_transmissibility_multiplier(
-        pressure=state.pressure, rock_region=rock_region, dtype=np.float64
+        pressure=state.pressure,
+        rock_region=rock_region,
+        dtype=np.float64,
+        out=inputs.transmissibility_multiplier_buffer,
     )
     derivatives = rock.get_transmissibility_multiplier_derivative(
-        pressure=state.pressure, rock_region=rock_region, dtype=np.float64
+        pressure=state.pressure,
+        rock_region=rock_region,
+        dtype=np.float64,
+        out=inputs.transmissibility_multiplier_derivative_buffer,
     )
     np.take(multipliers, row_to_cell, out=workspace.properties.transmissibility_multipliers)
     np.take(

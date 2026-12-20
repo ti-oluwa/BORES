@@ -378,6 +378,22 @@ class TestPressureDependentMultipliers:
             incompressible.get_transmissibility_multiplier_derivative(pressure=self.PRESSURES), 0.0
         )
 
+    @pytest.mark.parametrize("body", ["", ROCKTAB], ids=["no_data", "rocktab"])
+    @pytest.mark.parametrize(
+        "method",
+        ["get_transmissibility_multiplier", "get_transmissibility_multiplier_derivative"],
+    )
+    def test_writing_into_a_buffer_gives_the_same_values_and_returns_it(
+        self, body: str, method: str
+    ) -> None:
+        compacting = rock(body)
+        buffer = np.full(self.PRESSURES.shape, -7.0)
+        result = getattr(compacting, method)(pressure=self.PRESSURES, dtype=np.float64, out=buffer)
+        assert result is buffer
+        np.testing.assert_allclose(
+            buffer, getattr(compacting, method)(pressure=self.PRESSURES, dtype=np.float64)
+        )
+
     @pytest.mark.parametrize(
         ("body", "expected"),
         [("", False), (FLAT_TRANSMISSIBILITY, False), (ROCKTAB, True)],

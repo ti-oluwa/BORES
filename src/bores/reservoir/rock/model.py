@@ -528,6 +528,7 @@ class Rock:
         pressure: CellArray,
         rock_region: IntCellArray | None = None,
         dtype: npt.DTypeLike = None,
+        out: CellArray | None = None,
     ) -> CellArray:
         """
         Returns pressure-dependent transmissibility multiplier (`ROCKTAB`), all ones when the rock
@@ -536,9 +537,18 @@ class Rock:
         :param pressure: Shape `(n_cells,)` pressures in `unit_system`.
         :param rock_region: Shape `(n_cells,)` 1-based `ROCKNUM` values, region 1 when `None`.
         :param dtype: Output dtype. `bores.precision.get_dtype()` if not given.
+        :param out: Array to write the values into and return, for a caller that evaluates
+            every iteration. Its dtype is then the output dtype.
         :returns: Shape `(n_cells,)` multipliers.
         """
         dtype = np.dtype(dtype if dtype is not None else get_dtype())
+        if out is not None:
+            return self.evaluate_into(
+                quantity="transmissibility_multiplier",
+                pressure=pressure,
+                rock_region=rock_region,
+                out=out,
+            )
         if self.compressibility is None:
             return typing.cast(CellArray, np.ones(np.shape(pressure), dtype=dtype))
         return typing.cast(
@@ -556,6 +566,7 @@ class Rock:
         pressure: CellArray,
         rock_region: IntCellArray | None = None,
         dtype: npt.DTypeLike = None,
+        out: CellArray | None = None,
     ) -> CellArray:
         """
         Returns derivative of `get_transmissibility_multiplier` with respect to pressure, per unit
@@ -564,9 +575,18 @@ class Rock:
         :param pressure: Shape `(n_cells,)` pressures in `unit_system`.
         :param rock_region: Shape `(n_cells,)` 1-based `ROCKNUM` values, region 1 when `None`.
         :param dtype: Output dtype. `bores.precision.get_dtype()` if not given.
+        :param out: Array to write the values into and return, for a caller that evaluates
+            every iteration. Its dtype is then the output dtype.
         :returns: Shape `(n_cells,)` derivatives.
         """
         dtype = np.dtype(dtype if dtype is not None else get_dtype())
+        if out is not None:
+            return self.evaluate_into(
+                quantity="transmissibility_multiplier_dp",
+                pressure=pressure,
+                rock_region=rock_region,
+                out=out,
+            )
         if self.compressibility is None:
             return typing.cast(CellArray, np.zeros(np.shape(pressure), dtype=dtype))
         return typing.cast(
@@ -576,6 +596,31 @@ class Rock:
                 pressure=pressure,
                 rock_region=rock_region,
             ).astype(dtype, copy=False),
+        )
+
+    def evaluate_into(
+        self,
+        *,
+        quantity: typing.Literal["transmissibility_multiplier", "transmissibility_multiplier_dp"],
+        pressure: CellArray,
+        rock_region: IntCellArray | None,
+        out: CellArray,
+    ) -> CellArray:
+        """
+        Writes a transmissibility quantity into `out`: the value of the tables, or the identity
+        (ones for the multiplier, zeros for its derivative) when the rock has none.
+
+        :param quantity: Which quantity.
+        :param pressure: Shape `(n_cells,)` pressures in `unit_system`.
+        :param rock_region: Shape `(n_cells,)` 1-based `ROCKNUM` values, region 1 when `None`.
+        :param out: Shape `(n_cells,)`, written and returned.
+        :returns: `out`.
+        """
+        if self.compressibility is None:
+            out[:] = 1.0 if quantity == "transmissibility_multiplier" else 0.0
+            return out
+        return self.compressibility.evaluate(
+            quantity=quantity, pressure=pressure, rock_region=rock_region, out=out
         )
 
     @property

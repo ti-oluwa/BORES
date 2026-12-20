@@ -913,6 +913,7 @@ class RockCompressibilityTables(StoreSerializable):
         ],
         pressure: CellArray,
         rock_region: IntCellArray | None = None,
+        out: CellArray | None = None,
     ) -> CellArray:
         """
         Evaluates one table quantity per cell, each cell using its own region's table.
@@ -921,13 +922,19 @@ class RockCompressibilityTables(StoreSerializable):
         :param pressure: Shape `(n_cells,)` pressures in the tables' unit system.
         :param rock_region: Shape `(n_cells,)` 1-based `ROCKNUM` values. Region 1 for every
             cell when `None`.
+        :param out: Shape `(n_cells,)` array to write into and return, so that a caller that
+            evaluates every iteration allocates nothing for the result. A new array if not given.
         :returns: Shape `(n_cells,)` values.
         """
         if rock_region is None:
-            return typing.cast(CellArray, getattr(self.region(1), quantity)(pressure))
+            values = getattr(self.region(1), quantity)(pressure)
+            if out is None:
+                return typing.cast(CellArray, values)
+            np.copyto(out, values)
+            return out
 
         first = self.tables[next(iter(self.tables))]
-        result = np.empty(pressure.shape, dtype=first.dtype)
+        result = np.empty(pressure.shape, dtype=first.dtype) if out is None else out
         for rocknum in np.unique(rock_region):
             mask = rock_region == rocknum
             result[mask] = getattr(self.region(rocknum), quantity)(pressure[mask])

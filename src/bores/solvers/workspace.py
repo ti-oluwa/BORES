@@ -366,6 +366,12 @@ class PropertyInputs(typing.NamedTuple):
     pore_volume_derivatives: CellArray
     """Full-grid buffer for `dPV/dp`, refreshed by `evaluate_properties`."""
 
+    transmissibility_multiplier_buffer: CellArray
+    """Full-grid buffer for the `ROCKTAB` transmissibility multiplier."""
+
+    transmissibility_multiplier_derivative_buffer: CellArray
+    """Full-grid buffer for the derivative of the `ROCKTAB` multiplier."""
+
     step_start_saturations: tuple[CellArray, CellArray] | None = None
     """
     Full-grid water and gas saturations as the step started, which the hysteresis history needs
@@ -804,6 +810,8 @@ def build_solver_workspace(
         reference_pore_volumes=np.asarray(reservoir.pore_volumes, dtype=FLOAT),  # type: ignore[arg-type]
         pore_volumes=np.zeros(n_cells, dtype=FLOAT),
         pore_volume_derivatives=np.zeros(n_cells, dtype=FLOAT),
+        transmissibility_multiplier_buffer=np.ones(n_cells, dtype=FLOAT),
+        transmissibility_multiplier_derivative_buffer=np.zeros(n_cells, dtype=FLOAT),
         hysteresis_roles=(
             case.model.fluid.satfunc.get_hysteresis_roles()
             if simulation_workspace.hysteresis is not None
