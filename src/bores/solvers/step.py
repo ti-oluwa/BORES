@@ -15,6 +15,7 @@ from bores.solvers.assembly import begin_step
 from bores.solvers.formulation import regime_flags_from_tag
 from bores.solvers.newton import NewtonFailure, NewtonResult, run_newton
 from bores.solvers.ratio_limits import commit_ratios, limits_active
+from bores.solvers.wells import restore_wells_step_start
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import Number
 
@@ -59,6 +60,7 @@ def solve_timestep(
 
     if limits_active(workspace=workspace):
         commit_ratios(workspace=workspace)
+        
     boundary = workspace.boundary
     if boundary is not None:
         # `assemble_boundary` of the last iteration left the cell pressures of the converged state
@@ -78,6 +80,7 @@ def restore_step_start(*, workspace: SolverWorkspace) -> None:
 
     :param workspace: The solver workspace.
     """
+    restore_wells_step_start(terms=workspace.wells)
     state = workspace.state
     np.copyto(state.x, state.step_start_x)
     np.copyto(state.tag, state.step_start_tag)

@@ -26,6 +26,7 @@ import typing
 import numba
 import numpy as np
 
+from bores.solvers.wells import record_wells_step_start
 from bores.solvers.workspace import CellProperties, SolverWorkspace
 from bores.types import (
     Boolean,
@@ -66,6 +67,7 @@ def begin_step(*, workspace: SolverWorkspace, time_step_size: Number | None = No
     np.copyto(state.step_start_x, state.x)
     np.copyto(state.step_start_tag, state.tag)
     np.copyto(state.step_start_mass, workspace.properties.mass)
+    record_wells_step_start(terms=workspace.wells)
     state.switch_count[:] = 0
     if limited:
         set_ceilings(workspace=workspace, time_step_size=typing.cast("Number", time_step_size))
@@ -226,6 +228,7 @@ def assemble_rows(
                 for pair in range(n_pairs):
                     if pairs[pair, 1] != phase:
                         continue
+
                     equation = component_row[pairs[pair, 0]]
                     scale = inverse_reference_densities[equation]
                     mobility = mobilities[upwind, pair]
@@ -246,11 +249,13 @@ def assemble_rows(
                             d_owner += mobility_derivatives[owner, pair, j] * potential
                         else:
                             d_neighbour += mobility_derivatives[neighbour, pair, j] * potential
+
                         d_owner *= weight
                         d_neighbour *= weight
                         if j == 0:
                             d_owner += slope_owner * flux
                             d_neighbour += slope_neighbour * flux
+
                         if sign > 0:
                             blocks[diagonal, equation, j] += scale * d_owner
                             blocks[off_slot, equation, j] += scale * d_neighbour

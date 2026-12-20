@@ -37,6 +37,7 @@ from bores.types import (
     IntArray,
     Integer,
     Number,
+    NumberArray,
     OneDimension,
     ThreeDimensions,
     TwoDimensions,
@@ -69,7 +70,9 @@ __all__ = [
     "couple_wells",
     "gather_cell_conditions",
     "get_cross_entries",
+    "record_wells_step_start",
     "refresh_well_layout",
+    "restore_wells_step_start",
     "scatter_well_rates",
 ]
 
@@ -79,6 +82,21 @@ DEFAULT_GAS_LIQUID_SURFACE_TENSION = 25.0
 """
 Gas-liquid surface tension given to every cell, in dyn/cm. Nothing in the project computes it from
 the state, and only the wellbore pressure correlations read it.
+"""
+
+
+PERSISTENT_ARRAYS = (
+    "bhps",
+    "thps",
+    "active_limit_rows",
+    "economic_shutins",
+    "group_control_modes",
+    "group_target_rates",
+)
+"""
+What the wells workspace carries from one iteration to the next: the bottom-hole pressures they
+start from, the limit each well is held to, shut-ins and the group allocation. A step that fails
+must not leave its last iterate's switches behind.
 """
 
 
@@ -122,6 +140,9 @@ class WellTerms(typing.NamedTuple):
 
     cross_count: IntArray[OneDimension]
     """Shape `(1,)`. How many entries of the `cross_*` arrays are in use."""
+
+    step_start: tuple[NumberArray[OneDimension], ...] = ()
+    """Copies of `PERSISTENT_ARRAYS` as the step started, to go back to if it fails."""
 
 
 def build_well_terms(
@@ -171,6 +192,7 @@ def build_well_terms(
         cross_columns=np.zeros(capacity, dtype=np.int64),
         cross_values=np.zeros(capacity, dtype=np.float64),
         cross_count=np.zeros(1, dtype=np.int64),
+        step_start=tuple(getattr(workspace, name).copy() for name in PERSISTENT_ARRAYS),
     )
 
 
@@ -282,6 +304,22 @@ def couple_wells(*, workspace: "SolverWorkspace", enforce_economic_limits: bool 
         out_cross_columns=terms.cross_columns,
         out_cross_values=terms.cross_values,
     )
+
+
+def record_wells_step_start(*, terms: WellTerms | None) -> None:
+    """Remembers the persistent state of the wells, to go back to if the step fails."""
+    if terms is None:
+        return
+    for name, saved in zip(PERSISTENT_ARRAYS, terms.step_start, strict=True):
+        np.copyto(saved, getattr(terms.workspace, name))
+
+
+def restore_wells_step_start(*, terms: WellTerms | None) -> None:
+    """Puts the persistent state of the wells back to what `record_wells_step_start` kept."""
+    if terms is None:
+        return
+    for name, saved in zip(PERSISTENT_ARRAYS, terms.step_start, strict=True):
+        np.copyto(getattr(terms.workspace, name), saved)
 
 
 def get_cross_entries(

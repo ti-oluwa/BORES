@@ -4,7 +4,11 @@ import numpy as np
 import pytest
 
 from bores.solvers.assembly import assemble_system, begin_step
-from bores.solvers.wells import scatter_well_rates
+from bores.solvers.wells import (
+    record_wells_step_start,
+    restore_wells_step_start,
+    scatter_well_rates,
+)
 from bores.solvers.workspace import SolverWorkspace
 from bores.wells.compile import WellKind
 from tests.solvers.factories import make_case_with_bhp_wells, make_case_with_wells, make_tiny_case
@@ -257,3 +261,21 @@ class TestBottomHolePressureResponse:
             return self.run(kind=kind)[0]
         finally:
             type(self).RESPONSE = saved
+
+
+class TestWellsStepStart:
+    """A step that fails leaves the wells as the step found them."""
+
+    def test_what_an_iteration_changes_is_undone_by_going_back(self) -> None:
+        _, workspace = make_case_with_wells(name="three_phase")
+        terms = workspace.wells
+        assert terms is not None
+        names = ("bhps", "active_limit_rows", "group_target_rates")
+        before = {name: getattr(terms.workspace, name).copy() for name in names}
+        record_wells_step_start(terms=terms)
+        for name in names:
+            array = getattr(terms.workspace, name)
+            array[:] = array + 7
+        restore_wells_step_start(terms=terms)
+        for name in names:
+            np.testing.assert_array_equal(getattr(terms.workspace, name), before[name])

@@ -208,9 +208,11 @@ def observe(
         shown.append(ProgressObserver())
     elif display == "log":
         shown.append(LogObserver(every=every))
+
     if history is not None:
         shown.append(history)
     shown.extend(observers)
+
     summary = yield from case.run(newton_options=newton_options, observers=shown)
     return summary  # noqa: B901
 
