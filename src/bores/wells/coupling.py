@@ -17,10 +17,9 @@ that correction with respect to the cell's saturations and pressure is not part 
 Jacobian, because `ConnectionDerivatives` has no pressure row. It is small next to the drawdown and
 omitted.
 
-**Known gap.** Dissolved gas in water (`Rsw`) is not in `ConnectionFluids` yet, so a gas-water
-(`DISGASW`) producer under-reports its surface gas. It is added with the well coupling of the
-solver (Phase 2.5), as one change to the sample, the fluids, the perforation workspace and the
-derivatives.
+**Dissolved gas in water.** `ConnectionFluids.solution_gas_water_ratios` (`Rsw`) and the third row
+of `ConnectionDerivatives.dr_dx` carry the gas the water holds, so that a gas-water (`DISGASW`)
+producer reports the gas its water brings to the surface.
 """
 
 import typing
@@ -49,7 +48,7 @@ DERIVATIVE_SHAPES: dict[str, tuple[int, ...]] = {
     "ds_dx": (3, 3),
     "dʎ_dx": (3, 3),
     "db_dx": (3, 3),
-    "dr_dx": (2, 3),
+    "dr_dx": (3, 3),
     "dρ_dx": (3, 3),
     "dμ_dx": (3, 3),
     "dσ_dx": (3,),
@@ -100,10 +99,10 @@ def build_well_coupling_buffers(
     """
     resolved_dtype = np.dtype(dtype if dtype is not None else get_dtype())
     capacity = compiled_system.perforations.cell_indices.shape[0]
-    fluids = ConnectionFluids(**{
+    fluids = ConnectionFluids(**{  # type: ignore[arg-type]
         name: np.empty(capacity, dtype=resolved_dtype) for name in ConnectionFluids._fields
     })
-    derivatives = ConnectionDerivatives(**{
+    derivatives = ConnectionDerivatives(**{  # type: ignore[arg-type]
         name: np.empty((capacity, *shape), dtype=resolved_dtype)
         for name, shape in DERIVATIVE_SHAPES.items()
     })
@@ -111,7 +110,7 @@ def build_well_coupling_buffers(
         flowing_offsets=np.zeros(len(compiled_system.names) + 1, dtype=INDEX_DTYPE),
         flowing_perforations=np.zeros(capacity, dtype=INDEX_DTYPE),
         perforation_cells=np.zeros(capacity, dtype=INDEX_DTYPE),
-        depth_offsets=np.zeros(capacity, dtype=resolved_dtype),
+        depth_offsets=np.zeros(capacity, dtype=resolved_dtype),  # type: ignore[arg-type]
         fluids=fluids,
         derivatives=derivatives,
     )
@@ -167,7 +166,7 @@ def get_well_connection_fluids(
     """
     start = buffers.flowing_offsets[well_row]
     stop = buffers.flowing_offsets[well_row + 1]
-    return ConnectionFluids(*(array[start:stop] for array in buffers.fluids))
+    return ConnectionFluids(*(array[start:stop] for array in buffers.fluids))  # type: ignore[arg-type]
 
 
 def get_well_connection_derivatives(
@@ -182,7 +181,7 @@ def get_well_connection_derivatives(
     """
     start = buffers.flowing_offsets[well_row]
     stop = buffers.flowing_offsets[well_row + 1]
-    return ConnectionDerivatives(*(array[start:stop] for array in buffers.derivatives))
+    return ConnectionDerivatives(*(array[start:stop] for array in buffers.derivatives))  # type: ignore[arg-type]
 
 
 @numba.njit(cache=True, parallel=True)
@@ -234,6 +233,7 @@ def gather_connection_fluids(
     out_gas_formation_volume_factors = out_fluids.gas_formation_volume_factors
     out_solution_gas_oil_ratios = out_fluids.solution_gas_oil_ratios
     out_vaporized_oil_gas_ratios = out_fluids.vaporized_oil_gas_ratios
+    out_solution_gas_water_ratios = out_fluids.solution_gas_water_ratios
     out_ds_dx = out_derivatives.ds_dx
     out_dʎ_dx = out_derivatives.dʎ_dx
     out_db_dx = out_derivatives.db_dx
@@ -269,6 +269,7 @@ def gather_connection_fluids(
         out_gas_formation_volume_factors[slot] = cell_fluids.gas_formation_volume_factors[cell]
         out_solution_gas_oil_ratios[slot] = cell_fluids.solution_gas_oil_ratios[cell]
         out_vaporized_oil_gas_ratios[slot] = cell_fluids.vaporized_oil_gas_ratios[cell]
+        out_solution_gas_water_ratios[slot] = cell_fluids.solution_gas_water_ratios[cell]
 
         out_ds_dx[slot] = cell_derivatives.ds_dx[cell]
         out_dʎ_dx[slot] = cell_derivatives.dʎ_dx[cell]

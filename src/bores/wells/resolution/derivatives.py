@@ -464,7 +464,7 @@ def differentiate_pressures(
         dpc_dbhp[index] = (forward[0, index] - backward[0, index]) / (2.0 * reference_step)
 
 
-FLUID_FIELDS = 19
+FLUID_FIELDS = 20
 """Number of fields of `ConnectionFluids`, the rows of `DerivativeScratch.fluids`."""
 
 PRESSURE_FIELD = 0
@@ -503,6 +503,7 @@ def fill_fluid_direction(
         direction[14 + phase] = derivatives.db_dx[connection, phase, unknown]
     direction[17] = derivatives.dr_dx[connection, 0, unknown]
     direction[18] = derivatives.dr_dx[connection, 1, unknown]
+    direction[19] = derivatives.dr_dx[connection, 2, unknown]
 
 
 @numba.njit(cache=True)
@@ -1433,6 +1434,7 @@ def convert_to_surface(
     water_volume_factors = fluids.water_formation_volume_factors
     gas_volume_factors = fluids.gas_formation_volume_factors
     solution_ratios = workspace.dissolved_gas_ratios
+    water_solution_ratios = workspace.dissolved_gas_water_ratios
     vaporized_ratios = workspace.vaporized_oil_ratios
     db_dx = derivatives.db_dx
     dr_dx = derivatives.dr_dx
@@ -1450,6 +1452,7 @@ def convert_to_surface(
         gas_volume_factor = gas_volume_factors[index]
         solution_ratio = solution_ratios[index]
         vaporized_ratio = vaporized_ratios[index]
+        water_solution_ratio = water_solution_ratios[index]
         carries = (
             1.0
             if (not is_injector) or oil_rate < 0.0 or water_rate < 0.0 or gas_rate < 0.0
@@ -1460,10 +1463,12 @@ def convert_to_surface(
         gas_to_oil = carries * vaporized_ratio / gas_volume_factor
         water_to_water = 1.0 / (water_volume_factor * factor)
         oil_to_gas = carries * solution_ratio / (oil_volume_factor * factor)
+        water_to_gas = carries * water_solution_ratio / (water_volume_factor * factor)
         gas_to_gas = 1.0 / gas_volume_factor
 
         surface_oil_base = oil_rate * oil_to_oil
         free_gas_base = gas_rate * gas_to_gas
+        surface_water_base = water_rate * water_to_water
 
         oil_row = 3 * index
         for column in range(size):
@@ -1472,7 +1477,9 @@ def convert_to_surface(
             )
             dqs_dx[oil_row + 1, column] = water_to_water * dq_dx[oil_row + 1, column]
             dqs_dx[oil_row + 2, column] = (
-                oil_to_gas * dq_dx[oil_row, column] + gas_to_gas * dq_dx[oil_row + 2, column]
+                oil_to_gas * dq_dx[oil_row, column]
+                + water_to_gas * dq_dx[oil_row + 1, column]
+                + gas_to_gas * dq_dx[oil_row + 2, column]
             )
 
         for unknown in range(3):
@@ -1481,16 +1488,24 @@ def convert_to_surface(
             dqs_dx[oil_row, oil_row + unknown] += dqo_base_dx + carries * (
                 dr_dx[index, 1, unknown] * free_gas_base + vaporized_ratio * dqg_base_dx
             )
-            dqs_dx[oil_row + 1, oil_row + unknown] += (
+            dqw_base_dx = (
                 -water_rate * db_dx[index, 1, unknown] / (water_volume_factor**2 * factor)
             )
+            dqs_dx[oil_row + 1, oil_row + unknown] += dqw_base_dx
             dqs_dx[oil_row + 2, oil_row + unknown] += dqg_base_dx + carries * (
-                dr_dx[index, 0, unknown] * surface_oil_base + solution_ratio * dqo_base_dx
+                dr_dx[index, 0, unknown] * surface_oil_base
+                + solution_ratio * dqo_base_dx
+                + dr_dx[index, 2, unknown] * surface_water_base
+                + water_solution_ratio * dqw_base_dx
             )
 
         dqs_dbhp[oil_row] = oil_to_oil * dq_dbhp[oil_row] + gas_to_oil * dq_dbhp[oil_row + 2]
         dqs_dbhp[oil_row + 1] = water_to_water * dq_dbhp[oil_row + 1]
-        dqs_dbhp[oil_row + 2] = oil_to_gas * dq_dbhp[oil_row] + gas_to_gas * dq_dbhp[oil_row + 2]
+        dqs_dbhp[oil_row + 2] = (
+            oil_to_gas * dq_dbhp[oil_row]
+            + water_to_gas * dq_dbhp[oil_row + 1]
+            + gas_to_gas * dq_dbhp[oil_row + 2]
+        )
 
 
 @numba.njit(cache=True, parallel=True)

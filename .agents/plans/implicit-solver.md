@@ -988,7 +988,8 @@ share, so no NNCs are generated from geometry and none are needed), the material
 surface tension (Baker and Swerdloff, a numba kernel), and Eisenstat-Walker forcing for iterative
 linear solves (`NewtonOptions.eisenstat_walker`), a block ILU(0) preconditioner as the default, and
 upwind freezing (`SolverWorkspace.upwind`, held after more than two direction changes in a step),
-and a quiescent start (`EQLOPTS QUIESC`, `SolverWorkspace.quiescent_source`).
+a quiescent start (`EQLOPTS QUIESC`, `SolverWorkspace.quiescent_source`), and Rsw in the wells' reported
+surface gas (`ConnectionFluids.solution_gas_water_ratios`, third row of `dr_dx`, `PerforationWorkspace.dissolved_gas_water_ratios`).
 
 Not done, and why:
 - CO2 into brine (the one xfail): the injector cell flips between dissolving and free gas and
@@ -997,9 +998,6 @@ Not done, and why:
 - GMRES with CPR stalls below a relative tolerance of 1e-5 on large systems; BiCGSTAB with CPR
   does not. The block ILU(0) kernel is built and is the default preconditioner (`"block_ilu"`). A
   BSR matvec (scipy's is already compiled) and float32 preconditioner factors are not built.
-- Rsw in the wells' reported surface gas: it touches `ConnectionFluids`, the perforation
-  workspace and the well derivatives, and belongs with the deferred DISGASW work. The solver's
-  own component balance already counts gas dissolved in water.
 - Nothing from Phase 4.2 is left. Well-aware CPR (CPRW) is met by the formulation: a well's
   bottom-hole pressure is condensed into its cells' equations (`dbhp/dx` in `bhp_response`), so the
   matrix every preconditioner is built from, the pressure stage of CPR included, already carries the

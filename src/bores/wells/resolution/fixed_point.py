@@ -162,6 +162,7 @@ def accumulate_rates(
         water_formation_volume_factors=workspace.connection_fluids.water_formation_volume_factors,
         gas_formation_volume_factors=workspace.connection_fluids.gas_formation_volume_factors,
         dissolved_gas_ratios=workspace.dissolved_gas_ratios,
+        dissolved_gas_water_ratios=workspace.dissolved_gas_water_ratios,
         vaporized_oil_ratios=workspace.vaporized_oil_ratios,
         stb_to_volume_factor=workspace.stb_to_volume_factor,
         relevant_oil=count_oil,

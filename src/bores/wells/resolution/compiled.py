@@ -439,6 +439,7 @@ def slice_connection_fluids(
         gas_formation_volume_factors=fluids.gas_formation_volume_factors[start:stop],  # type: ignore[arg-type]
         solution_gas_oil_ratios=fluids.solution_gas_oil_ratios[start:stop],  # type: ignore[arg-type]
         vaporized_oil_gas_ratios=fluids.vaporized_oil_gas_ratios[start:stop],  # type: ignore[arg-type]
+        solution_gas_water_ratios=fluids.solution_gas_water_ratios[start:stop],  # type: ignore[arg-type]
     )
 
 
@@ -1026,6 +1027,7 @@ def resolve_well(
         connection_water_rates=outputs.connection_water_rates[start:stop],  # type: ignore[arg-type]
         connection_gas_rates=connection_gas_rates,  # type: ignore[arg-type]
         dissolved_gas_ratios=cell.solution_gas_oil_ratios,
+        dissolved_gas_water_ratios=cell.solution_gas_water_ratios,
         vaporized_oil_ratios=cell.vaporized_oil_gas_ratios,
         stb_to_volume_factor=settings.stb_to_volume_factor,
     )

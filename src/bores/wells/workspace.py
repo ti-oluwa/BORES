@@ -145,6 +145,12 @@ class PerforationWorkspace(typing.NamedTuple):
     connection's surface oil rate by it gives the gas that oil brings to the surface in solution.
     """
 
+    dissolved_gas_water_ratios: NumberArray[OneDimension]
+    """
+    Gas each connection's water holds in solution, per stock-tank barrel of water. Multiplying a
+    connection's surface water rate by it gives the gas that water brings to the surface.
+    """
+
     vaporized_oil_ratios: NumberArray[OneDimension]
     """
     Oil each connection's gas carries as vapor, in stock-tank barrels per standard cubic foot of
@@ -271,6 +277,7 @@ def build_perforation_workspace(
             "NumberArray[OneDimension]", np.zeros(n, dtype=resolved_dtype)
         ),
         dissolved_gas_ratios=resolved_fluids.solution_gas_oil_ratios,
+        dissolved_gas_water_ratios=resolved_fluids.solution_gas_water_ratios,
         vaporized_oil_ratios=resolved_fluids.vaporized_oil_gas_ratios,
         stb_to_volume_factor=stb_to_volume_factor,
     )
@@ -331,16 +338,16 @@ class DerivativeScratch(typing.NamedTuple):
 
     fluids: NumberArray[OneDimension]
     """
-    Shape `(19, n)`. A copy of the well's connection fluids, one row per `ConnectionFluids` field in
+    Shape `(20, n)`. A copy of the well's connection fluids, one row per `ConnectionFluids` field in
     its order, which the fluid properties are shifted in while differencing the wellbore walk.
     """
 
     fluid_base: NumberArray[OneDimension]
-    """Shape `(19,)`. One connection's fluid properties as they were before being shifted."""
+    """Shape `(20,)`. One connection's fluid properties as they were before being shifted."""
 
     fluids_saved: NumberArray[OneDimension]
     """
-    Shape `(19, n)`. Every connection's fluid properties as they were before being shifted all
+    Shape `(20, n)`. Every connection's fluid properties as they were before being shifted all
     together.
     """
 
@@ -358,7 +365,7 @@ class DerivativeScratch(typing.NamedTuple):
 
     fluid_direction: NumberArray[OneDimension]
     """
-    Shape `(19,)`. How each fluid property of one connection changes with one of its cell's
+    Shape `(20,)`. How each fluid property of one connection changes with one of its cell's
     unknowns, in the order of `ConnectionFluids`.
     """
 
@@ -422,11 +429,11 @@ def build_derivative_scratch(*, max_connections: Integer) -> DerivativeScratch:
         dpc_dq=buffer(count * size),
         dpc_dbhp=buffer(count),
         dpc_dx=buffer(count * size),
-        fluids=buffer(19 * count),
-        fluid_base=buffer(19),
-        fluids_saved=buffer(19 * count),
+        fluids=buffer(20 * count),
+        fluid_base=buffer(20),
+        fluids_saved=buffer(20 * count),
         segments=buffer(15 * count),
-        fluid_direction=buffer(19),
+        fluid_direction=buffer(20),
         dq_dpc=buffer(count * 3),
         dq_dx_direct=buffer(count * 9),
         dq_dqg=buffer(count * 3),
@@ -863,14 +870,17 @@ def sum_connection_rates(
     factor = workspace.stb_to_volume_factor
     surface_oil = oil / (fluids.oil_formation_volume_factors * factor)
     surface_free_gas = gas / fluids.gas_formation_volume_factors
+    surface_water = water / (fluids.water_formation_volume_factors * factor)
     rates = PhaseValues(oil=oil.sum(), water=water.sum(), gas=gas.sum())
     surface_rates = PhaseValues(
         oil=(
             surface_oil + np.where(carries, surface_free_gas * workspace.vaporized_oil_ratios, 0.0)
         ).sum(),
-        water=(water / (fluids.water_formation_volume_factors * factor)).sum(),
+        water=surface_water.sum(),
         gas=(
-            surface_free_gas + np.where(carries, surface_oil * workspace.dissolved_gas_ratios, 0.0)
+            surface_free_gas
+            + np.where(carries, surface_oil * workspace.dissolved_gas_ratios, 0.0)
+            + np.where(carries, surface_water * workspace.dissolved_gas_water_ratios, 0.0)
         ).sum(),
     )
     return rates, surface_rates
@@ -955,6 +965,7 @@ def accumulate_rates(
     water_formation_volume_factors: NumberArray[OneDimension],
     gas_formation_volume_factors: NumberArray[OneDimension],
     dissolved_gas_ratios: NumberArray[OneDimension],
+    dissolved_gas_water_ratios: NumberArray[OneDimension],
     vaporized_oil_ratios: NumberArray[OneDimension],
     stb_to_volume_factor: Number,
     relevant_oil: Boolean,
@@ -987,6 +998,7 @@ def accumulate_rates(
     :param water_formation_volume_factors: `PerforationWorkspace.water_formation_volume_factors`.
     :param gas_formation_volume_factors: `PerforationWorkspace.gas_formation_volume_factors`.
     :param dissolved_gas_ratios: `PerforationWorkspace.dissolved_gas_ratios`.
+    :param dissolved_gas_water_ratios: `PerforationWorkspace.dissolved_gas_water_ratios`.
     :param vaporized_oil_ratios: `PerforationWorkspace.vaporized_oil_ratios`.
     :param stb_to_volume_factor: `PerforationWorkspace.stb_to_volume_factor`.
     :param relevant_oil: Whether oil counts toward the primary target.
@@ -1052,9 +1064,12 @@ def accumulate_rates(
         if relevant_water:
             contribution = radial_flow_constant * well_index * water_mobilities[idx] * drawdown
             water_rate += contribution
-            surface_water_rate += contribution / (
+            surface_water_contribution = contribution / (
                 water_formation_volume_factors[idx] * stb_to_volume_factor
             )
+            surface_water_rate += surface_water_contribution
+            if carries_dissolved_gas:
+                surface_gas_rate += surface_water_contribution * dissolved_gas_water_ratios[idx]
             out_connection_water_rates[idx] = contribution
         else:
             out_connection_water_rates[idx] = 0.0
@@ -1122,9 +1137,11 @@ def accumulate_rates(
             )
             surface_oil_rate -= surface_oil_contribution
             surface_gas_rate -= surface_oil_contribution * dissolved_gas_ratios[idx]
-            surface_water_rate -= reverse_water_rate / (
+            surface_water_contribution = reverse_water_rate / (
                 water_formation_volume_factors[idx] * stb_to_volume_factor
             )
+            surface_water_rate -= surface_water_contribution
+            surface_gas_rate -= surface_water_contribution * dissolved_gas_water_ratios[idx]
             surface_free_gas_contribution = reverse_gas_rate / gas_formation_volume_factors[idx]
             surface_gas_rate -= surface_free_gas_contribution
             surface_oil_rate -= surface_free_gas_contribution * vaporized_oil_ratios[idx]

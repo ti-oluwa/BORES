@@ -320,3 +320,20 @@ class TestSurfaceTension:
         assert compute_gas_liquid_surface_tension(
             oil_density=0.0, temperature=150.0, pressure=1000.0
         ) == pytest.approx(DEFAULT_GAS_LIQUID_SURFACE_TENSION)
+
+
+class TestGasDissolvedInWaterAtTheWells:
+    def test_the_connections_see_the_gas_their_cells_water_holds(self) -> None:
+        _, workspace = make_case_with_wells(name="dissolved_gas_in_water")
+        begin_step(workspace=workspace)
+        assemble_system(workspace=workspace, time_step_size=1.0)
+        coupling = workspace.wells.coupling
+        slots = coupling.flowing_offsets[-1]
+        rows = workspace.topology.active.cell_to_row[coupling.perforation_cells[:slots]]
+        expected = workspace.properties.ratios[rows, 1]
+        assert expected.max() > 0.0
+        np.testing.assert_allclose(
+            coupling.fluids.solution_gas_water_ratios[:slots], expected, rtol=1e-12
+        )
+        # and the derivative against the cell's pressure is carried too, as the third row
+        assert np.any(coupling.derivatives.dr_dx[:slots, 2, 0] != 0.0)

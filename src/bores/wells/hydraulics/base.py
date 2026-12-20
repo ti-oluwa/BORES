@@ -589,6 +589,9 @@ class ConnectionFluids(typing.NamedTuple):
     vaporized_oil_gas_ratios: NumberArray[OneDimension]
     """Oil the gas carries as vapor at each connection, in stock-tank barrels per standard cubic foot."""
 
+    solution_gas_water_ratios: NumberArray[OneDimension]
+    """Gas the water holds in solution at each connection, per stock-tank barrel of water."""
+
 
 class ConnectionDerivatives(typing.NamedTuple):
     """
@@ -610,7 +613,7 @@ class ConnectionDerivatives(typing.NamedTuple):
     """Shape `(n, 3, 3)`. Phase formation volume factors against the unknowns."""
 
     dr_dx: NumberArray[ThreeDimensions]
-    """Shape `(n, 2, 3)`. The solution gas-oil ratio, then the vaporized oil-gas ratio, against the unknowns."""
+    """Shape `(n, 3, 3)`. The solution gas-oil ratio, the vaporized oil-gas ratio, then the gas-water ratio, against the unknowns."""
 
     dρ_dx: NumberArray[ThreeDimensions]
     """Shape `(n, 3, 3)`. Phase densities against the unknowns."""
@@ -657,7 +660,7 @@ def compile_connection_derivatives(
         ds_dx=pack(("dso", "dsw", "dsg")),
         dʎ_dx=pack(("dʎo", "dʎw", "dʎg")),
         db_dx=pack(("dbo", "dbw", "dbg")),
-        dr_dx=pack(("drs", "drv")),
+        dr_dx=pack(("drs", "drv", "drsw")),
         dρ_dx=pack(("dρo", "dρw", "dρg")),
         dμ_dx=pack(("dμo", "dμw", "dμg")),
         dσ_dx=typing.cast("NumberArray[TwoDimensions]", pack(("dσ",))[:, 0, :]),
@@ -849,6 +852,7 @@ def compile_connection_fluids(
         gas_formation_volume_factors=gather(lambda sample: sample.formation_volume_factors.gas),
         solution_gas_oil_ratios=gather(lambda sample: sample.solution_gas_oil_ratio),
         vaporized_oil_gas_ratios=gather(lambda sample: sample.vaporized_oil_gas_ratio),
+        solution_gas_water_ratios=gather(lambda sample: sample.solution_gas_water_ratio),
     )
 
 

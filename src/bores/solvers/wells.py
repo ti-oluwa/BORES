@@ -460,7 +460,7 @@ def compute_mean_surface_tension(
         density += oil_densities[row]
         temperature += temperatures[row_to_cell[row]]
         pressure += pressures[row]
-    return _compute_surface_tension(density / n_rows, temperature / n_rows, pressure / n_rows)
+    return _compute_surface_tension(density / n_rows, temperature / n_rows, pressure / n_rows)  # type: ignore[arg-type]
 
 
 def get_cell_surface_tension(*, workspace: "SolverWorkspace") -> Number:
@@ -597,6 +597,7 @@ def gather_cell_conditions(
     )
     out_solution_ratio = out_fluids.solution_gas_oil_ratios
     out_vaporized_ratio = out_fluids.vaporized_oil_gas_ratios
+    out_water_solution_ratio = out_fluids.solution_gas_water_ratios
     out_ds = out_derivatives.ds_dx
     out_dm = out_derivatives.dʎ_dx
     out_db = out_derivatives.db_dx
@@ -656,6 +657,9 @@ def gather_cell_conditions(
 
         out_solution_ratio[cell] = properties.ratios[row, OIL] if has_oil else 0.0
         out_vaporized_ratio[cell] = properties.ratios[row, GAS] if has_oil and has_gas else 0.0
+        out_water_solution_ratio[cell] = (
+            properties.ratios[row, WATER] if has_water and has_gas else 0.0
+        )
         for slot in range(3):
             column = 0 if slot == 0 else (water_column if slot == 1 else switch_column)
             if column < 0:
@@ -665,6 +669,8 @@ def gather_cell_conditions(
                 out_dr[cell, 0, slot] = properties.ratio_derivatives[row, OIL, column]
             if has_oil and has_gas:
                 out_dr[cell, 1, slot] = properties.ratio_derivatives[row, GAS, column]
+            if has_water and has_gas:
+                out_dr[cell, 2, slot] = properties.ratio_derivatives[row, WATER, column]
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)

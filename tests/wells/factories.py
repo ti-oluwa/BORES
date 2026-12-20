@@ -102,6 +102,7 @@ def get_properties(
         ),
         "rs": 300.0 + 0.05 * p + 100.0 * sg,
         "rv": 1e-7 + 1e-10 * p + 1e-8 * sg,
+        "rsw": 15.0 + 0.01 * p + 5.0 * sw,
     }
     derivatives = ConnectionSampleDerivatives(
         dʎo_dp=d_lo[0], dʎo_dsw=d_lo[1], dʎo_dsg=d_lo[2],
@@ -112,6 +113,7 @@ def get_properties(
         dbg_dp=-0.01 * 3000.0 / pressure**2, dbg_dsw=0.0, dbg_dsg=0.0,
         drs_dp=0.05, drs_dsw=0.0, drs_dsg=100.0,
         drv_dp=1e-10, drv_dsw=0.0, drv_dsg=1e-8,
+        drsw_dp=0.01, drsw_dsw=5.0, drsw_dsg=0.0,
         dρo_dp=0.004, dρo_dsw=0.0, dρo_dsg=3.0,
         dρw_dp=0.0005, dρw_dsw=1.0, dρw_dsg=0.0,
         dρg_dp=5.0 / 3000.0 * (1.0 + 0.1 * sw), dρg_dsw=5.0 * (pressure / 3000.0) * 0.1,
@@ -145,6 +147,7 @@ def make_samples(
                 formation_volume_factors=values["fvfs"],
                 solution_gas_oil_ratio=values["rs"],
                 vaporized_oil_gas_ratio=values["rv"],
+                solution_gas_water_ratio=values["rsw"],
                 derivatives=derivatives,
             )
         )

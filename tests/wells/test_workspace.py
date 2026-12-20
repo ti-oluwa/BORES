@@ -79,7 +79,9 @@ class TestCrossflowContinuity:
 
     CONNECTION_PRESSURE = 2000.0
 
-    def rates(self, *, drawdowns: tuple[float, float]) -> tuple[np.ndarray, tuple]:
+    def rates(
+        self, *, drawdowns: tuple[float, float], water_gas_ratio: float = 0.0
+    ) -> tuple[np.ndarray, tuple]:
         from bores.wells.workspace import accumulate_rates
 
         n = 2
@@ -95,6 +97,7 @@ class TestCrossflowContinuity:
             water_formation_volume_factors=np.full(n, 1.0),
             gas_formation_volume_factors=np.full(n, 0.01),
             dissolved_gas_ratios=np.full(n, 300.0),
+            dissolved_gas_water_ratios=np.full(n, water_gas_ratio),
             vaporized_oil_ratios=np.full(n, 1e-5),
             stb_to_volume_factor=5.615,
             relevant_oil=True,
@@ -126,3 +129,24 @@ class TestCrossflowContinuity:
         one_forward_barely, _ = self.rates(drawdowns=(-100.0, 1e-8))
         assert reversed_only[0] == 0.0
         assert one_forward_barely[0] != 0.0
+
+
+class TestGasDissolvedInWater:
+    """A producer brings up the gas its water holds in solution."""
+
+    def totals(self, rates_case: TestCrossflowContinuity, *, ratio: float) -> tuple:
+        return rates_case.rates(drawdowns=(100.0, 100.0), water_gas_ratio=ratio)[1]
+
+    def test_the_surface_gas_grows_by_the_water_rate_times_the_ratio(self) -> None:
+        case = TestCrossflowContinuity()
+        without = self.totals(case, ratio=0.0)
+        with_gas = self.totals(case, ratio=25.0)
+        surface_water = without[4]  # surface water rate, the same either way
+        assert with_gas[5] - without[5] == pytest.approx(25.0 * surface_water, rel=1e-9)
+
+    def test_water_and_oil_surface_rates_do_not_change(self) -> None:
+        case = TestCrossflowContinuity()
+        without = self.totals(case, ratio=0.0)
+        with_gas = self.totals(case, ratio=25.0)
+        assert with_gas[3] == pytest.approx(without[3])
+        assert with_gas[4] == pytest.approx(without[4])
