@@ -1,9 +1,9 @@
-"""Tests for `bores.simulation.observers`: what observers of a run are told."""
+"""Tests for `bores.observe`: what observers of a run are told."""
 
 import numpy as np
 import pytest
 
-from bores.simulation.observers import HistoryObserver, RunObserver, notify
+from bores.observe import HistoryObserver, RunObserver, notify
 from tests.simulation.test_run import make_fresh_case
 
 
