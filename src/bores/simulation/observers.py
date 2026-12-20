@@ -32,6 +32,9 @@ from bores.types import Integer, Number
 if typing.TYPE_CHECKING:
     import pandas as pd
 
+    from bores.blackoil.state import BlackOilModelState
+    from bores.simulation.case import SimulationCase
+    from bores.simulation.options import NewtonOptions
     from bores.simulation.run import RunSummary
 
 logger = logging.getLogger(__name__)
@@ -47,6 +50,7 @@ __all__ = [
     "StepReport",
     "WellReport",
     "notify",
+    "observe",
 ]
 
 COMPONENTS = ("oil", "water", "gas")
@@ -172,6 +176,43 @@ class RunObserver:
         :param summary: What the run did, `None` if it ended before it could be summarized.
         :param error: The exception that ended the run, `None` if it did not fail.
         """
+
+
+def observe(
+    case: SimulationCase,
+    *,
+    display: typing.Literal["panel", "bar", "log", "none"] = "panel",
+    history: HistoryObserver | None = None,
+    observers: typing.Sequence[RunObserver] = (),
+    newton_options: NewtonOptions | None = None,
+    every: Integer = 1,
+) -> typing.Generator[BlackOilModelState, None, RunSummary]:
+    """
+    Runs `case` with a display, the replacement of the old `bores.monitor`.
+
+    It yields what `case.run` yields and returns the same `RunSummary`.
+
+    :param case: The case to run.
+    :param display: `"panel"` a live terminal panel, `"bar"` a progress bar, `"log"` a line per
+        step in the log, `"none"` nothing.
+    :param history: A `HistoryObserver` to fill, to look at the run afterwards.
+    :param observers: Further observers.
+    :param newton_options: Overrides `case.runspec.newton_options`.
+    :param every: Refresh the panel or write a log line every this many accepted steps.
+    :returns: A generator of states, whose return value is the `RunSummary`.
+    """
+    shown: list[RunObserver] = []
+    if display == "panel":
+        shown.append(LivePanelObserver(every=every))
+    elif display == "bar":
+        shown.append(ProgressObserver())
+    elif display == "log":
+        shown.append(LogObserver(every=every))
+    if history is not None:
+        shown.append(history)
+    shown.extend(observers)
+    summary = yield from case.run(newton_options=newton_options, observers=shown)
+    return summary  # noqa: B901
 
 
 def notify(

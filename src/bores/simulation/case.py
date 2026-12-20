@@ -73,7 +73,7 @@ from bores.wells.schedule import check_vfp_references
 
 if typing.TYPE_CHECKING:
     from bores.blackoil.state import BlackOilModelState
-    from bores.observe import RunObserver
+    from bores.simulation.observers import RunObserver
     from bores.simulation.options import NewtonOptions
     from bores.simulation.run import RunSummary
 
@@ -224,7 +224,7 @@ class SimulationCase:
         is run once.
 
         :param newton_options: Overrides `runspec.newton_options`.
-        :param observers: Observers of the run, see `bores.observe`.
+        :param observers: Observers of the run, see `bores.simulation.observers`.
         :returns: A generator of states, whose return value is the `RunSummary`.
         :raises SimulationError: If a step cannot be solved at the smallest step the timer allows.
         """

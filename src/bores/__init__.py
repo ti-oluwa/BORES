@@ -6,6 +6,8 @@
 @Author - Daniel T. Afolayan (ti-oluwa)
 """
 
+from .simulation.observers import observe as observe
+
 # import logging
 # import os
 
@@ -20,7 +22,6 @@
 # from .fractures import *
 # from .grids import *
 # from .models import *
-# from .observe import *
 # from .precision import *
 # from .rock_fluid import *
 # from .serialization import *

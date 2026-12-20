@@ -1,9 +1,10 @@
-"""Tests for `bores.observe`: what observers of a run are told."""
+"""Tests for `bores.simulation.observers`: what observers of a run are told."""
 
 import numpy as np
 import pytest
 
-from bores.observe import HistoryObserver, RunObserver, notify
+import bores
+from bores.simulation.observers import HistoryObserver, RunObserver, notify
 from tests.simulation.test_run import make_fresh_case
 
 
@@ -69,6 +70,23 @@ class TestObservedRun:
         next(generator)
         generator.close()
         assert counts.ended == 1
+
+
+@pytest.mark.integration
+class TestObserve:
+    def test_it_runs_the_case_with_the_chosen_display_and_fills_the_history(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        history = HistoryObserver()
+        generator = bores.observe(case, display="log", history=history)
+        states = []
+        while True:
+            try:
+                states.append(next(generator))
+            except StopIteration as stop:
+                summary = stop.value
+                break
+        assert len(history.steps) == summary.steps > 0
+        assert history.summary is summary
 
 
 class TestNotify:
