@@ -527,11 +527,15 @@ class NewtonOptions:
     Largest change of a dissolved or vaporized ratio that is an unknown, in one Newton iteration,
     as a fraction of the larger of its value and its saturated value.
     """
-    linear_solver: SolverStr | Iterable[SolverStr] = "direct"
+    linear_solver: SolverStr | Iterable[SolverStr] = "auto"
     """
     Solver(s) of the linear system of each Newton iteration (several are tried in order).
     `"direct"` is a sparse LU: exact, and the reference iterative solvers are checked against.
+    `"auto"` is `"direct"` for a system of up to `direct_solve_row_limit` unknowns and BiCGSTAB
+    then GMRES above it, where the cost of the sparse LU grows much faster than the unknowns.
     """
+    direct_solve_row_limit: Integer = attrs.field(default=5000, validator=attrs.validators.ge(1))
+    """The most unknowns (rows of the Jacobian) that `linear_solver="auto"` solves directly."""
     linear_preconditioner: PreconditionerStr | None = "cpr"
     """Preconditioner of the iterative linear solvers, ignored by `"direct"`."""
     linear_scaling: (

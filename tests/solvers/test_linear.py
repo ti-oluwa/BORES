@@ -103,3 +103,43 @@ class TestScaledSolve:
             assembled.system.update, expected, rtol=1e-6, atol=1e-8 * np.abs(expected).max()
         )
         assert result.residual_norm < 1e-8
+
+
+class TestAutoSolver:
+    """`linear_solver="auto"` factors small systems and iterates on large ones."""
+
+    @staticmethod
+    def chosen_solver(
+        monkeypatch: pytest.MonkeyPatch, workspace: SolverWorkspace, *, row_limit: int
+    ) -> object:
+        import bores.solvers.linear.system as system
+
+        real = system.solve_linear_system
+        seen: dict[str, object] = {}
+
+        def spy(*args: object, **kwargs: object):
+            seen["solver"] = kwargs["solver"]
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(system, "solve_linear_system", spy)
+        solve_linear(
+            workspace=workspace,
+            newton_options=NewtonOptions(linear_solver="auto", direct_solve_row_limit=row_limit),
+        )
+        return seen["solver"]
+
+    def test_a_system_within_the_row_limit_is_solved_directly(
+        self, monkeypatch: pytest.MonkeyPatch, assembled: SolverWorkspace
+    ) -> None:
+        rows = assembled.system.update.size
+        assert self.chosen_solver(monkeypatch, assembled, row_limit=rows) == "direct"
+
+    def test_a_larger_system_is_iterated_on_and_gets_the_same_update(
+        self, monkeypatch: pytest.MonkeyPatch, assembled: SolverWorkspace
+    ) -> None:
+        solve_linear(workspace=assembled, newton_options=NewtonOptions(linear_solver="direct"))
+        direct = assembled.system.update.copy()
+        assert self.chosen_solver(monkeypatch, assembled, row_limit=1) == ("bicgstab", "gmres")
+        np.testing.assert_allclose(
+            assembled.system.update, direct, rtol=1e-5, atol=1e-6 * np.abs(direct).max()
+        )

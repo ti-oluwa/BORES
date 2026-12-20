@@ -110,6 +110,14 @@ def solve_linear(
             make_cpr_preconditioner, n_variables_per_cell=system.update.shape[1]
         )
 
+    solver = newton_options.linear_solver
+    if isinstance(solver, str) and solver == "auto":
+        solver = (
+            "direct"
+            if matrix.shape[0] <= newton_options.direct_solve_row_limit
+            else ("bicgstab", "gmres")
+        )
+
     system_matrix, system_rhs, column_scale = matrix, rhs, None
     if newton_options.linear_scaling is not None:
         system_matrix, system_rhs, column_scale = scale_linear_system(
@@ -122,7 +130,7 @@ def solve_linear(
             maximum_iterations=int(newton_options.maximum_linear_iterations),
             rtol=float(newton_options.linear_tolerance),
             atol=float(newton_options.linear_tolerance * np.linalg.norm(system_rhs)),
-            solver=newton_options.linear_solver,
+            solver=solver,
             preconditioner=preconditioner,
             fallback_to_direct=bool(newton_options.fallback_to_direct),
         )

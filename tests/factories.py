@@ -398,13 +398,13 @@ END
 """
 
 
-def build_five_spot_text(*, size: int = 7) -> str:
+def build_five_spot_text(*, size: int = 7, layers: int = 1) -> str:
     """
     A quarter of a five-spot: a square, one-layer water flood with the injector in one corner and
     the producer in the opposite one. The grid, the rock and the wells are symmetric about the
     diagonal that joins the wells, so the solution must be too.
     """
-    cells = size * size
+    cells = size * size * layers
     rows = []
     for index in range(21):
         saturation = 0.1 + 0.9 * index / 20
@@ -416,7 +416,7 @@ def build_five_spot_text(*, size: int = 7) -> str:
 TITLE
    Five spot
 DIMENS
-   {size} {size} 1 /
+   {size} {size} {layers} /
 OIL
 WATER
 FIELD
@@ -462,8 +462,8 @@ WELSPECS
    'INJ'  'G1' 1 1 5010 'WATER' /
 /
 COMPDAT
-   'PROD' {size} {size} 1 1 'OPEN' 1* 1* 0.5 /
-   'INJ'  1 1 1 1 'OPEN' 1* 1* 0.5 /
+   'PROD' {size} {size} 1 {layers} 'OPEN' 1* 1* 0.5 /
+   'INJ'  1 1 1 {layers} 'OPEN' 1* 1* 0.5 /
 /
 WCONPROD
    'PROD' 'OPEN' 'BHP' 5* 3600 /
