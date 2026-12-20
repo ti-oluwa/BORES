@@ -73,6 +73,7 @@ __all__ = [
     "apply_injection_mobility",
     "build_well_terms",
     "compute_bhp_response",
+    "compute_gas_liquid_surface_tension",
     "couple_wells",
     "gather_cell_conditions",
     "get_cross_entries",
@@ -86,6 +87,7 @@ __all__ = [
 OIL, WATER, GAS = 0, 1, 2
 
 DEFAULT_GAS_LIQUID_SURFACE_TENSION = 25.0
+"""Gas-liquid surface tension (dyn/cm) used when the oil has no usable gravity."""
 """
 Gas-liquid surface tension given to every cell, in dyn/cm. Nothing in the project computes it from
 the state, and only the wellbore pressure correlations read it.
@@ -286,7 +288,7 @@ def couple_wells(
         water_column=system.water_column,
         switch_column=system.switch_column,
         pressures=workspace.state.x[:, 0],  # type: ignore[arg-type]
-        surface_tension=DEFAULT_GAS_LIQUID_SURFACE_TENSION,
+        surface_tension=get_cell_surface_tension(workspace=workspace),
         out_fluids=terms.cell_fluids,
         out_derivatives=terms.cell_derivatives,
     )
@@ -379,6 +381,11 @@ def get_surface_sample(
     cell = coupling.perforation_cells[start]
     row = workspace.topology.active.cell_to_row[cell]
     oil, water, gas = workspace.static.surface_densities[row]
+    tension = compute_gas_liquid_surface_tension(
+        oil_density=float(oil),
+        temperature=float(np.asarray(workspace.inputs.temperature).ravel()[cell]),
+        pressure=float(workspace.state.x[row, 0]),
+    )
     fluids = coupling.fluids
     return SurfaceSample(
         densities=PhaseValues(oil=oil, water=water, gas=gas),
@@ -387,7 +394,52 @@ def get_surface_sample(
             water=fluids.water_viscosities[start:stop].mean(),
             gas=fluids.gas_viscosities[start:stop].mean(),
         ),
-        gas_liquid_surface_tension=DEFAULT_GAS_LIQUID_SURFACE_TENSION,
+        gas_liquid_surface_tension=tension,
+    )
+
+
+def compute_gas_liquid_surface_tension(
+    *,
+    oil_density: Number,
+    temperature: Number,
+    pressure: Number,
+) -> Number:
+    """
+    Computes the gas-oil surface tension with Baker and Swerdloff's correlation.
+
+    The dead-oil value at 68 and 100 °F, `39 - 0.2571 API` and `37.5 - 0.2571 API`, is
+    interpolated (and extrapolated, down to a floor of 1 dyn/cm) to the temperature, then
+    multiplied by the pressure correction `1 - 0.024 p^0.45`.
+
+    :param oil_density: Stock-tank oil density (lb/ft³).
+    :param temperature: Temperature (°F).
+    :param pressure: Pressure (psia).
+    :returns: The surface tension (dyn/cm), `DEFAULT_GAS_LIQUID_SURFACE_TENSION` if the oil
+        density is not positive.
+    """
+    if oil_density <= 0.0:
+        return DEFAULT_GAS_LIQUID_SURFACE_TENSION
+    
+    api = 141.5 / (oil_density / 62.37) - 131.5
+    at_68 = 39.0 - 0.2571 * api
+    at_100 = 37.5 - 0.2571 * api
+    dead = at_68 + (at_100 - at_68) * (temperature - 68.0) / 32.0
+    live = dead * max(1.0 - 0.024 * max(pressure, 0.0) ** 0.45, 0.1)
+    return max(float(live), 1.0)
+
+
+def get_cell_surface_tension(*, workspace: "SolverWorkspace") -> Number:
+    """
+    The gas-liquid surface tension at the mean pressure, temperature and oil density of the grid.
+
+    :param workspace: The solver workspace.
+    :returns: The surface tension (dyn/cm).
+    """
+    rows = workspace.topology.active.row_to_cell
+    return compute_gas_liquid_surface_tension(
+        oil_density=float(workspace.static.surface_densities[:, OIL].mean()),
+        temperature=float(np.asarray(workspace.inputs.temperature).ravel()[rows].mean()),
+        pressure=float(workspace.state.x[:, 0].mean()),
     )
 
 

@@ -5,6 +5,8 @@ import pytest
 
 from bores.solvers.assembly import assemble_system, begin_step
 from bores.solvers.wells import (
+    DEFAULT_GAS_LIQUID_SURFACE_TENSION,
+    compute_gas_liquid_surface_tension,
     record_wells_step_start,
     restore_wells_step_start,
     scatter_well_rates,
@@ -290,3 +292,31 @@ class TestTubingPerformanceOfTheSolverWells:
         source = case.source_model.wells
         for row, name in enumerate(terms.compiled.names):
             assert terms.get_tubing_performance(row) is source.get_tubing_performance(name)
+
+
+class TestSurfaceTension:
+    # Baker and Swerdloff: 39 - 0.2571 API at 68 F, 37.5 - 0.2571 API at 100 F, times 1 - 0.024 p^0.45
+    @pytest.mark.parametrize(
+        ("temperature", "pressure", "expected"),
+        [(68.0, 0.0, 39.0 - 0.2571 * 30.0), (100.0, 0.0, 37.5 - 0.2571 * 30.0)],
+    )
+    def test_dead_oil_at_the_two_reference_temperatures(
+        self, temperature: float, pressure: float, expected: float
+    ) -> None:
+        density = 62.37 * 141.5 / (30.0 + 131.5)
+        assert compute_gas_liquid_surface_tension(
+            oil_density=density, temperature=temperature, pressure=pressure
+        ) == pytest.approx(expected, rel=1e-9)
+
+    def test_it_falls_as_pressure_rises(self) -> None:
+        density = 62.37 * 141.5 / (30.0 + 131.5)
+        tensions = [
+            compute_gas_liquid_surface_tension(oil_density=density, temperature=150.0, pressure=p)
+            for p in (14.7, 1000.0, 4000.0)
+        ]
+        assert tensions[0] > tensions[1] > tensions[2] >= 1.0
+
+    def test_an_oil_without_a_density_gets_the_default(self) -> None:
+        assert compute_gas_liquid_surface_tension(
+            oil_density=0.0, temperature=150.0, pressure=1000.0
+        ) == pytest.approx(DEFAULT_GAS_LIQUID_SURFACE_TENSION)
