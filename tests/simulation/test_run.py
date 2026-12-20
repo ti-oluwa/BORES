@@ -8,15 +8,15 @@ import pytest
 
 import bores
 from bores.blackoil.state import BlackOilModelState
-from bores.errors import SimulationError
+from bores.errors import SimulationError, ValidationError
 from bores.schedule.actions import EndRun
 from bores.schedule.base import Schedule
 from bores.schedule.utils import at
 from bores.simulation.case import SimulationCase
-from bores.simulation.observers import RunObserver, StepReport
+from bores.simulation.observers import HistoryObserver, RunObserver, StepReport
 from bores.simulation.options import NewtonOptions
 from bores.simulation.run import RunSummary, run
-from tests.solvers.factories import make_tiny_case
+from tests.solvers.factories import make_case_with_tubing_limit, make_tiny_case
 
 make_fresh_case = make_tiny_case.__wrapped__
 
@@ -409,3 +409,74 @@ class TestStepSizeControl:
         assert "WELL_SOLVE" in set(observed.rejections_table()["reason"])
         assert observed.summary is not None
         assert observed.summary.time > 0
+
+
+@pytest.mark.integration
+class TestGroupLimit:
+    """A `GCONPROD` oil target on the producers' group holds them under their own targets."""
+
+    def test_the_group_holds_its_producer_to_the_group_oil_rate(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase_group_target")
+        history = HistoryObserver()
+        list(case.run(observers=[history]))
+        wells = history.wells_table()
+        producer = wells[wells["name"] == "PROD"]
+        assert producer["oil_rate"].iloc[1:].to_numpy() == pytest.approx(5000.0, rel=1e-3)
+
+    def test_without_the_group_target_the_well_keeps_its_own(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        history = HistoryObserver()
+        list(case.run(observers=[history]))
+        wells = history.wells_table()
+        producer = wells[wells["name"] == "PROD"]
+        assert producer["oil_rate"].iloc[1:].to_numpy() == pytest.approx(20000.0, rel=1e-3)
+
+
+@pytest.mark.integration
+class TestWellStatusSchedule:
+    """A schedule that shuts a well and opens it again changes what the run produces."""
+
+    def test_the_producer_is_idle_while_shut_and_flows_again_once_opened(self) -> None:
+        from bores.wells.schedule import OpenWells, ShutInWells
+
+        case, _, _ = make_fresh_case(name="three_phase")
+        scheduled = attrs.evolve(
+            case,
+            schedule=Schedule(
+                items=(
+                    *case.schedule.items,
+                    at(time=3.0, action=ShutInWells(well_names=("PROD",))),
+                    at(time=6.0, action=OpenWells(well_names=("PROD",))),
+                )
+            ),
+        )
+        history = HistoryObserver()
+        list(scheduled.run(observers=[history]))
+        wells = history.wells_table()
+        producer = wells[wells["name"] == "PROD"].set_index("time")["oil_rate"]
+        assert (producer.loc[1.0:3.0] > 0.0).all()
+        assert (producer.loc[4.0:6.0] == 0.0).all()
+        assert (producer.loc[7.0:] > 0.0).all()
+
+
+@pytest.mark.integration
+class TestTubingHeadPressureLimit:
+    """A THP limit on a well with tubing performance holds its bottom-hole pressure up."""
+
+    def test_the_limit_holds_the_well_below_its_own_target_at_the_pressure_the_tubing_needs(
+        self,
+    ) -> None:
+        case = make_case_with_tubing_limit(thp=1500.0)
+        history = HistoryObserver()
+        list(case.run(observers=[history]))
+        wells = history.wells_table()
+        producer = wells[wells["name"] == "PROD"]
+        assert (producer["oil_rate"] < 20000.0).all()
+        # The tubing's column of oil needs a bottom-hole pressure well above the 1500 psi at the
+        # head, and well above where the same well sits with no THP limit (2600 to 2900 psi)
+        assert (producer["bottom_hole_pressure"] > 3500.0).all()
+
+    def test_a_limit_with_no_tubing_performance_is_refused_with_its_reason(self) -> None:
+        case = make_case_with_tubing_limit(thp=1500.0, with_tubing=False)
+        with pytest.raises(ValidationError, match="THP limit"):
+            list(case.run())

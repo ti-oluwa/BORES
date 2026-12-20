@@ -857,7 +857,7 @@ def as_dataframe(
     columns = [Column(name="time", values=row_times)]
     if include_dates or include_time_steps:
         dates: list[datetime.datetime | None] = [None] * n_rows
-        time_steps: list[int | None] = [None] * n_rows
+        time_steps: list[Integer | None] = [None] * n_rows
         for key in chosen:
             rows = np.searchsorted(row_times, series[key][0])
             for row, position in zip(rows, positions_by_key[key], strict=True):

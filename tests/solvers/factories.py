@@ -18,6 +18,7 @@ from bores.simulation.workspace import SimulationWorkspace, build_simulation_wor
 from bores.solvers.workspace import SolverWorkspace, build_solver_workspace
 from bores.types import UnitSystem
 from bores.wells.compile import InjectorControlModeTag, ProducerControlModeTag, WellKind
+from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 from tests.factories import (
     CO2STORE_GAS_WATER_DECK,
     DEAD_OIL_WATER_DECK,
@@ -88,14 +89,16 @@ def with_hysteresis(text: str) -> str:
 
 def with_group_oil_target(text: str, *, group: str, oil_rate: float) -> str:
     """
-    A deck whose group `group` is held to an oil rate by a `GCONPROD` record, under the wells'
-    own targets.
+    A deck whose group `group` is held to an oil rate by a `GCONPROD` record. The producer is put
+    under group control (`GRUP`), as a well with a control of its own is not held to a group
+    target.
 
     :param text: A deck with a `WCONINJE` record, such as SPE1.
     :param group: The group the producers belong to.
     :param oil_rate: The group's oil rate target.
     :returns: The deck text.
     """
+    text = re.sub(r"('PROD'\s+'OPEN'\s+)'ORAT'", r"\1'GRUP'", text, count=1)
     return text.replace(
         "\nWCONINJE",
         f"\nGCONPROD\n '{group}' 'ORAT' {oil_rate} 3* 'NONE' 'YES' /\n/\n\nWCONINJE",
@@ -122,6 +125,9 @@ DECKS = {
     "dead_oil_water": lambda: DEAD_OIL_WATER_DECK,
     "three_phase": lambda: without_drsdt(SPE1_DECK.read_text()),
     "three_phase_drsdt": SPE1_DECK.read_text,
+    "three_phase_group_target": lambda: with_group_oil_target(
+        without_drsdt(SPE1_DECK.read_text(encoding="utf-8")), group="G1", oil_rate=5000.0
+    ),
     "three_phase_economic_limit": lambda: with_economic_limit(
         without_drsdt(SPE1_DECK.read_text()), minimum_oil_rate=1e9
     ),
@@ -165,6 +171,37 @@ def make_tiny_case(*, name: str) -> tuple[SimulationCase, SimulationWorkspace, S
             case=case, simulation_workspace=simulation_workspace
         )
     return case, simulation_workspace, solver_workspace
+
+
+def make_case_with_tubing_limit(*, thp: float, with_tubing: bool = True) -> SimulationCase:
+    """
+    SPE1 whose producer `PROD` has a tubing head pressure limit of `thp`, with a homogeneous
+    wellbore of 2.5 inch tubing as its tubing performance. Not cached.
+
+    :param thp: The producer's THP limit, in psi.
+    :param with_tubing: Give the producer tubing performance, which a THP limit needs.
+    :returns: The case.
+    """
+    text = re.sub(
+        r"('PROD'\s+'OPEN'\s+'ORAT'\s+20000\s+4\*\s+1000)\s*/",
+        rf"\1 {thp} /",
+        without_drsdt(SPE1_DECK.read_text(encoding="utf-8")),
+        count=1,
+    )
+    path = Path(tempfile.mkdtemp()) / "tubing.DATA"
+    path.write_text(text)
+    tubing = (
+        homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=UnitSystem.FIELD)
+        if with_tubing
+        else None
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return SimulationCase.from_deck(
+            DeckFile(str(path), encoding="utf-8", unit_system=UnitSystem.FIELD),
+            tubing_performance=tubing,
+            temperature=200.0,
+        )
 
 
 def make_bounded_case(

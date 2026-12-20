@@ -53,7 +53,12 @@ from bores.wells.coupling import (
     get_well_connection_fluids,
     refresh_flowing_layout,
 )
-from bores.wells.hydraulics.base import ConnectionDerivatives, ConnectionFluids
+from bores.wells.hydraulics.base import (
+    ConnectionDerivatives,
+    ConnectionFluids,
+    PhaseValues,
+    SurfaceSample,
+)
 from bores.wells.resolution.derivatives import get_control_derivatives
 from bores.wells.resolution.spec import WellControlSpec
 from bores.wells.resolution.system import resolve_wells
@@ -242,7 +247,7 @@ def shut_economically_limited_wells(*, terms: WellTerms | None) -> Integer:
     shutins = terms.workspace.economic_shutins
     rows = np.flatnonzero(shutins)
     if rows.shape[0]:
-        terms.compiled.set_open_status(well_row=rows, status=CompletionStatus.SHUT)
+        terms.compiled.set_open_status(well_row=rows, status=CompletionStatus.SHUT)  # type: ignore[arg-type]
         shutins[rows] = 0
         assert terms.cell_center_depths is not None
         refresh_flowing_layout(
@@ -315,6 +320,9 @@ def couple_wells(
         get_connection_derivatives=lambda well_row: get_well_connection_derivatives(
             coupling, well_row=well_row
         ),
+        get_surface_sample=lambda well_row: get_surface_sample(
+            workspace=workspace, coupling=coupling, well_row=well_row
+        ),
         enforce_economic_limits=enforce_economic_limits,
     )
     wells = terms.workspace
@@ -345,6 +353,41 @@ def couple_wells(
         out_cross_rows=terms.cross_rows,
         out_cross_columns=terms.cross_columns,
         out_cross_values=terms.cross_values,
+    )
+
+
+def get_surface_sample(
+    *, workspace: "SolverWorkspace", coupling: WellCouplingBuffers, well_row: Integer
+) -> SurfaceSample | None:
+    """
+    The fluids a well's tubing head pressure is computed with, taken from its connections.
+
+    The phase densities are the stock-tank densities of its first connection's cell. The phase
+    viscosities are the average over its connections, at reservoir conditions, as nothing here
+    evaluates the PVT at surface conditions. The surface tension is the one given to every cell.
+
+    :param workspace: The solver workspace.
+    :param coupling: The wells' coupling buffers, at the current iterate.
+    :param well_row: The well's row.
+    :returns: The sample, `None` for a well with no flowing connection.
+    """
+    start = coupling.flowing_offsets[well_row]
+    stop = coupling.flowing_offsets[well_row + 1]
+    if stop <= start:
+        return None
+
+    cell = coupling.perforation_cells[start]
+    row = workspace.topology.active.cell_to_row[cell]
+    oil, water, gas = workspace.static.surface_densities[row]
+    fluids = coupling.fluids
+    return SurfaceSample(
+        densities=PhaseValues(oil=oil, water=water, gas=gas),
+        viscosities=PhaseValues(
+            oil=fluids.oil_viscosities[start:stop].mean(),
+            water=fluids.water_viscosities[start:stop].mean(),
+            gas=fluids.gas_viscosities[start:stop].mean(),
+        ),
+        gas_liquid_surface_tension=DEFAULT_GAS_LIQUID_SURFACE_TENSION,
     )
 
 
