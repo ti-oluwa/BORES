@@ -522,8 +522,13 @@ def build_solver_workspace(
         surface_densities=get_surface_densities(case=case, row_to_cell=row_to_cell),
         reference_densities=reference_densities,
         inverse_reference_densities=1.0 / reference_densities,  # type: ignore[arg-type]
-        critical_water_saturation=np.full(n_rows, np.nan, dtype=FLOAT),  # type: ignore[arg-type]
-        critical_gas_saturation=np.full(n_rows, np.nan, dtype=FLOAT),  # type: ignore[arg-type]
+        critical_water_saturation=get_critical_saturation(
+            end_points=case.model.reservoir.rock.irreducible_water_saturation,
+            row_to_cell=row_to_cell,
+        ),
+        critical_gas_saturation=get_critical_saturation(
+            end_points=case.model.reservoir.rock.residual_gas_saturation, row_to_cell=row_to_cell
+        ),
         oil_presence_saturation=(
             c.OIL_PRESENCE_SATURATION
             if runspec.phase_options.oil_presence_saturation is None
@@ -722,6 +727,22 @@ def build_solver_workspace(
 def copy_cache(cache: CacheT) -> CacheT:
     """Copies a cache NamedTuple, so that the solver refreshes its own and never the simulation's."""
     return type(cache)(*(array.copy() for array in cache))  # type: ignore[call-overload]
+
+
+def get_critical_saturation(
+    *, end_points: NumberArray[OneDimension], row_to_cell: IntArray[OneDimension]
+) -> FloatArray[OneDimension]:
+    """
+    Gathers an end-point saturation of the rows for the Appleyard rule.
+
+    :param end_points: The end point of every cell of the grid.
+    :param row_to_cell: The grid cell of each row.
+    :returns: Shape `(n_rows,)`, `NaN` where the end point is zero, because a saturation that
+        reaches zero leaves its regime and the update must be allowed to take it there.
+    """
+    critical = np.asarray(end_points, dtype=FLOAT)[row_to_cell].copy()
+    critical[critical <= 0.0] = np.nan
+    return critical
 
 
 def get_surface_densities(

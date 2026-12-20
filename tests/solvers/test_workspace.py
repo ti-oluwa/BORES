@@ -91,6 +91,21 @@ class TestStaticTerms:
         assert np.all(densities[:, 0] == pvt_static.stock_tank_oil_density)
         assert np.all(densities[:, 2] == pvt_static.stock_tank_gas_density)
 
+    def test_the_critical_saturations_are_the_rock_end_points_and_off_where_they_are_zero(
+        self, spe1: Built
+    ) -> None:
+        rock = spe1.case.model.reservoir.rock
+        row_to_cell = spe1.workspace.topology.active.row_to_cell
+        static = spe1.workspace.static
+        for critical, end_points in (
+            (static.critical_water_saturation, rock.irreducible_water_saturation),
+            (static.critical_gas_saturation, rock.residual_gas_saturation),
+        ):
+            expected = np.asarray(end_points, dtype=np.float64)[row_to_cell]
+            positive = expected > 0.0
+            np.testing.assert_array_equal(critical[positive], expected[positive])
+            assert np.isnan(critical[~positive]).all()
+
 
 @pytest.mark.integration
 class TestInitialTags:
