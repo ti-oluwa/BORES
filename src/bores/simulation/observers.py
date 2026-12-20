@@ -412,11 +412,13 @@ class HistoryObserver(RunObserver):
         """A few lines on the run: steps, cuts, Newton work and where the time went."""
         if not self.steps:
             return "No step was taken."
+
         iterations = [report.newton_iterations for report in self.steps]
         total_wall = sum(report.wall_time for report in self.steps)
         reasons: dict[str, int] = {}
         for rejection in self.rejections:
             reasons[rejection.reason] = reasons.get(rejection.reason, 0) + 1
+
         cuts = ", ".join(f"{name} x{count}" for name, count in sorted(reasons.items())) or "none"
         return (
             f"{len(self.steps)} steps to day {self.steps[-1].time:g} in {total_wall:.1f} s\n"
@@ -577,6 +579,7 @@ class LivePanelObserver(RunObserver):
                 info.components, report.cnv, report.mass_balance, strict=False
             ):
                 table.add_row(f"{name}", f"CNV {cnv:.2e}  MB {balance:.2e}")
+
             table.add_row(
                 "pressure",
                 f"mean {report.average_pressure:.1f} "
@@ -589,6 +592,7 @@ class LivePanelObserver(RunObserver):
                     f"step {self.last_cut.step}: {self.last_cut.reason} "
                     f"at dt {self.last_cut.step_size:.3g}",
                 )
+
             if self.show_wells and report.wells:
                 for well in report.wells:
                     table.add_row(

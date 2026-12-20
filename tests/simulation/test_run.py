@@ -6,12 +6,14 @@ import attrs
 import numpy as np
 import pytest
 
+import bores
 from bores.blackoil.state import BlackOilModelState
 from bores.errors import SimulationError
 from bores.schedule.actions import EndRun
 from bores.schedule.base import Schedule
 from bores.schedule.utils import at
 from bores.simulation.case import SimulationCase
+from bores.simulation.observers import RunObserver, StepReport
 from bores.simulation.options import NewtonOptions
 from bores.simulation.run import RunSummary, run
 from tests.solvers.factories import make_tiny_case
@@ -337,3 +339,44 @@ class TestYieldStates:
         case, _, _ = make_fresh_case(name="three_phase")
         updates = list(case.run())
         assert all(update.summary is updates[0].summary for update in updates)
+
+
+@pytest.mark.integration
+class TestStop:
+    """`stop` ends the run going in this context cleanly, after the step it is on."""
+
+    def test_it_ends_the_run_after_the_step_and_says_why(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        updates = []
+        for update in case.run():
+            updates.append(update)
+            if len(updates) == 3:
+                bores.stop("enough")
+        summary = updates[-1].summary
+        assert summary.stop_reason == "enough"
+        assert summary.steps == 2  # the first update is the initial state
+        assert not summary.stopped_by_schedule
+        assert summary.time < case.runspec.timer.simulation_time
+
+    def test_a_stop_from_an_observer_ends_the_run(self) -> None:
+        class Stopper(RunObserver):
+            def on_step_accepted(self, report: StepReport) -> None:
+                if report.step == 2:
+                    bores.stop()
+
+        case, _, _ = make_fresh_case(name="three_phase")
+        summary = list(case.run(yield_states=False, observers=[Stopper()]))[-1]
+        assert summary.steps == 2
+        assert summary.stop_reason == "Stopped by user."
+
+    def test_running_is_true_only_while_a_run_is_going(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        before = bores.running()
+        during = [bores.running() for _ in case.run(yield_states=False)]
+        assert (before, all(during), bores.running()) == (False, True, False)
+
+    def test_it_does_nothing_when_no_run_is_going(self) -> None:
+        bores.stop("nobody listens")
+        case, _, _ = make_fresh_case(name="three_phase")
+        summary = list(case.run(yield_states=False))[-1]
+        assert summary.stop_reason is None

@@ -7,6 +7,8 @@
 """
 
 from .simulation.observers import observe as observe
+from .simulation.run import running as running
+from .simulation.run import stop as stop
 
 # import logging
 # import os

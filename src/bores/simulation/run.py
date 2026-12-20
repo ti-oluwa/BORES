@@ -9,6 +9,7 @@ one live object, so the last item yielded is the finished summary. It owns the c
 schedule. The solver (`bores.solvers`) owns the step.
 """
 
+import contextvars
 import logging
 import time as clock
 import typing
@@ -67,6 +68,9 @@ class RunSummary:
     stopped_by_schedule: bool = False
     """Whether an `EndRun` action ended the run."""
 
+    stop_reason: str | None = None
+    """Why `stop` ended the run early, `None` if it was not asked to stop."""
+
     cumulative_mass_balance_error: tuple[Number, ...] = ()
     """
     Per component, the sum over the accepted steps of the converged step's `dt |sum R| / sum PV`:
@@ -82,6 +86,47 @@ class RunSummary:
     The summary vectors the case's schedule recorded during the run: `case.summary`, which the
     `SUMMARY` section of a deck fills. `report.as_dataframe()` is the table of them.
     """
+
+
+@attrs.define(slots=True)
+class StopRequest:
+    """A request to end a run after the step it is on."""
+
+    requested: bool = False
+    """Whether `stop` was called."""
+
+    reason: str | None = None
+    """The reason given to `stop`."""
+
+
+_active_run: contextvars.ContextVar[StopRequest | None] = contextvars.ContextVar(
+    "bores_active_run", default=None
+)
+
+
+def running() -> bool:
+    """
+    Whether a run is going in this context, that is, whether `stop` would stop one.
+
+    It is true between a run's first and last yield, so a loop over `run(...)` sees it.
+    """
+    return _active_run.get() is not None
+
+
+def stop(reason: str | None = None) -> None:
+    """
+    Asks the run going in this context to end cleanly after the step it is on. It can be called
+    from the loop that consumes the run, from an observer or from a schedule action. The run then
+    yields its last update and ends, with `RunSummary.stop_reason` set. It does nothing when no
+    run is going.
+
+    :param reason: Why the run is stopped. Defaults to `"Stopped by user."`.
+    """
+    request = _active_run.get()
+    if request is None:
+        return
+    request.requested = True
+    request.reason = reason if reason is not None else "Stopped by user."
 
 
 class RunUpdate(typing.NamedTuple):
@@ -147,11 +192,14 @@ def run(
     live = list(observers)
     summary = RunSummary()
     failure: BaseException | None = None
+    request = StopRequest()
+    token = _active_run.set(request)
     try:
         with ConstantsContext(case.runspec.constants):
             yield from _run(
                 case,
                 summary=summary,
+                stop_request=request,
                 yield_states=yield_states,
                 newton_options=newton_options,
                 observers=live,
@@ -160,6 +208,11 @@ def run(
         failure = error
         raise
     finally:
+        try:
+            _active_run.reset(token)
+        except ValueError:
+            # The generator was closed from another context, which has nothing to reset
+            _active_run.set(None)
         notify(live, "on_run_end", summary, failure)
 
 
@@ -167,6 +220,7 @@ def _run(
     case: SimulationCase,
     *,
     summary: RunSummary,
+    stop_request: StopRequest,
     yield_states: bool,
     newton_options: NewtonOptions | None,
     observers: list[RunObserver],
@@ -192,7 +246,7 @@ def _run(
     started = clock.perf_counter()
     previous_time: Number | None = None
 
-    def current_state(at: Number) -> BlackOilModelState:
+    def build_state(at: Number) -> BlackOilModelState:
         simulation = workspace.inputs
         source = case.source_model
         if source is not None:
@@ -264,12 +318,13 @@ def _run(
         ),
     )
     if yield_states:
-        yield RunUpdate(state=current_state(0.0), summary=summary)
+        yield RunUpdate(state=build_state(0.0), summary=summary)
     else:
         yield summary
 
     stopped = advance_schedule(0.0)
-    while not stopped and not timer.done():
+    scheduled_stop = stopped
+    while not stopped and not stop_request.requested and not timer.done():
         step_size = timer.propose_step_size()
         step_started = clock.perf_counter()
         cuts = 0
@@ -314,7 +369,7 @@ def _run(
                         reason=reason,
                         newton_iterations=result.iterations,
                         cnv=tuple(result.report.cnv.tolist()),
-                        worst_cell=worst_cell_of(workspace=workspace, report=result.report),
+                        worst_cell=get_worst_cell_of(workspace=workspace, report=result.report),
                     ),
                 )
 
@@ -356,12 +411,15 @@ def _run(
             )
 
         stopped = advance_schedule(timer.elapsed_time)
-        summary.stopped_by_schedule = stopped
+        scheduled_stop = stopped
+        stopped = stopped or stop_request.requested
+        summary.stopped_by_schedule = scheduled_stop
+        summary.stop_reason = stop_request.reason
         summary.wall_time = clock.perf_counter() - started
         if not yield_states:
             yield summary
             continue
-        
+
         output = runspec.output_options
         at_report_time = output.output_at_report_times and (
             case.time_targets.snap(timer.elapsed_time, tolerance=timer.time_tolerance) is not None
@@ -372,13 +430,14 @@ def _run(
             or at_report_time
             or summary.steps % output.output_frequency == 0
         ):
-            yield RunUpdate(state=current_state(timer.elapsed_time), summary=summary)
+            yield RunUpdate(state=build_state(timer.elapsed_time), summary=summary)
 
-    summary.stopped_by_schedule = stopped
+    summary.stopped_by_schedule = scheduled_stop
+    summary.stop_reason = stop_request.reason
     summary.wall_time = clock.perf_counter() - started
 
 
-def worst_cell_of(*, workspace: SolverWorkspace, report: ConvergenceReport) -> Integer | None:
+def get_worst_cell_of(*, workspace: SolverWorkspace, report: ConvergenceReport) -> Integer | None:
     """The grid cell with the largest convergence error of `report`, `None` if undefined."""
     component = int(np.argmax(report.cnv))
     row = int(report.worst_row[component])
@@ -432,7 +491,7 @@ def build_step_report(
         maximum_saturation_change=result.maximum_saturation_change,
         cnv=tuple(result.report.cnv.tolist()),
         mass_balance=tuple(result.report.mass_balance.tolist()),
-        worst_cell=worst_cell_of(workspace=workspace, report=result.report),
+        worst_cell=get_worst_cell_of(workspace=workspace, report=result.report),
         average_pressure=float(pressure.mean()),
         minimum_pressure=float(pressure.min()),
         maximum_pressure=float(pressure.max()),
