@@ -89,6 +89,15 @@ class BoundaryTerms(typing.NamedTuple):
     cell_phase_pressures: FloatArray[TwoDimensions]
     """Shape `(n_cells, 3)` - phase pressures of each cell, scattered from the rows."""
 
+    inflow: FloatArray[OneDimension]
+    """
+    Shape `(3,)` - per equation, the net mass rate at which the boundaries bring the component
+    into the grid at the last assembled iterate. Zero past the components the system has.
+    """
+
+    accumulated_inflow: FloatArray[OneDimension]
+    """Shape `(3,)` - `inflow` times the step size, summed over the accepted steps."""
+
 
 def build_boundary_terms(
     *,
@@ -126,6 +135,8 @@ def build_boundary_terms(
         inflow_phase=compiled.static_inflow_phases.astype(np.int8, copy=True),
         cell_pressures=pressures,  # type: ignore[arg-type]
         cell_phase_pressures=np.repeat(pressures[:, np.newaxis], 3, axis=1),  # type: ignore[arg-type]
+        inflow=np.zeros(3, dtype=np.float64),  # type: ignore[arg-type]
+        accumulated_inflow=np.zeros(3, dtype=np.float64),  # type: ignore[arg-type]
     )
 
 
@@ -142,10 +153,12 @@ def assemble_boundary(*, workspace: "SolverWorkspace", time: Number) -> None:
     boundary = workspace.boundary
     if boundary is None:
         return
+
     topology = workspace.topology
     faces = topology.boundary_faces
     if faces.get_count() == 0:
         return
+
     system = workspace.phase_system
     properties = workspace.properties
     row_to_cell = topology.active.row_to_cell
@@ -159,6 +172,8 @@ def assemble_boundary(*, workspace: "SolverWorkspace", time: Number) -> None:
         out=boundary.cache,
         phase_pressures=boundary.cell_phase_pressures,
     )
+    residual = workspace.system.residual
+    before = residual.sum(axis=0)
     assemble_boundary_faces(
         pairs=system.pairs,
         component_row=system.component_row,
@@ -180,6 +195,11 @@ def assemble_boundary(*, workspace: "SolverWorkspace", time: Number) -> None:
         properties=properties,
         out_residual=workspace.system.residual,
         out_blocks=workspace.system.block_values,
+    )
+    # A flux into the grid lowers the residual of its row, which is scaled by the reference density
+    n_equations = residual.shape[1]
+    boundary.inflow[:n_equations] = (before - residual.sum(axis=0)) / (
+        workspace.static.inverse_reference_densities[:n_equations]
     )
 
 
@@ -260,6 +280,7 @@ def assemble_boundary_faces(
             phase = flux_phase[position]
             if phase == NO_PHASE_TAG:
                 continue
+
             rate = flux_values[position]
             rate_slope = flux_derivatives[position]
             for pair in range(n_pairs):
@@ -267,6 +288,7 @@ def assemble_boundary_faces(
                     continue
                 if rate > 0.0 and pairs[pair, 0] != phase:
                     continue
+
                 equation = component_row[pairs[pair, 0]]
                 scale = inverse_reference_densities[equation]
                 xi = partial_densities[row, pair]

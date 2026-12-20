@@ -77,6 +77,7 @@ def solve_timestep(
 
     boundary = workspace.boundary
     if boundary is not None:
+        boundary.accumulated_inflow[:] += boundary.inflow * time_step_size
         # `assemble_boundary` of the last iteration left the cell pressures of the converged state
         commit_boundary_conditions(
             compiled=boundary.compiled,

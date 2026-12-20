@@ -35,6 +35,7 @@ from bores.simulation.observers import (
 )
 from bores.simulation.options import NewtonOptions
 from bores.solvers.convergence import ConvergenceReport
+from bores.solvers.ledger import MaterialBalanceLedger, build_ledger, compute_in_place_volumes
 from bores.solvers.newton import NewtonFailure, NewtonResult
 from bores.solvers.step import solve_timestep
 from bores.solvers.wells import refresh_well_layout
@@ -81,6 +82,12 @@ class RunSummary:
 
     maximum_mass_balance_error: Number = 0.0
     """The largest `dt |sum R| / sum PV` of any accepted step, over the components."""
+
+    ledger: MaterialBalanceLedger | None = None
+    """
+    The material balance of the run by component, in surface volumes: what was in the grid, what
+    the injectors and the boundaries put in, what the producers took out and what was left.
+    """
 
     report: SummaryReport | None = None
     """
@@ -245,6 +252,7 @@ def _run(
     days_per_unit = 1.0 / Time(days=1, unit_system=case.model.unit_system)
     summary.report = case.summary
     firings = Firings()
+    initial_volumes = compute_in_place_volumes(workspace=workspace)
     started = clock.perf_counter()
     previous_time: Number | None = None
 
@@ -442,6 +450,7 @@ def _run(
 
     summary.stopped_by_schedule = scheduled_stop
     summary.stop_reason = stop_request.reason
+    summary.ledger = build_ledger(workspace=workspace, initial=initial_volumes)
     summary.wall_time = clock.perf_counter() - started
 
 

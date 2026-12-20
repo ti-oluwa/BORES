@@ -562,9 +562,11 @@ class LivePanelObserver(RunObserver):
     """
 
     def __init__(self, *, every: Integer = 1, show_wells: bool = True) -> None:
+        from rich.live import Live
+
         self.every = max(1, int(every))
         self.show_wells = show_wells
-        self.live: typing.Any = None
+        self.live: Live | None = None
         self.info: RunInfo | None = None
         self.cuts = 0
         self.started = clock.perf_counter()
@@ -627,7 +629,7 @@ class LivePanelObserver(RunObserver):
         total = info.simulation_time or 1.0
         fraction = min(1.0, report.time / total)
         remaining = elapsed * (1.0 - fraction) / fraction if fraction > 0.0 else 0.0
-        bar = ProgressBar(total=total, completed=report.time, width=48)
+        bar = ProgressBar(total=float(total), completed=float(report.time), width=48)
         progress = Table.grid(padding=(0, 1))
         progress.add_column()
         progress.add_column()
@@ -652,6 +654,7 @@ class LivePanelObserver(RunObserver):
         solver = Table(title="Solver", title_justify="left", box=None, pad_edge=False)
         for column in ("step", "dt (day)", "newton", "switches", "cuts", "last step"):
             solver.add_column(column, justify="right", style="cyan")
+
         solver.add_row(
             f"{report.step}",
             f"{report.step_size:.3g}",
