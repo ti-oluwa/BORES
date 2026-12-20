@@ -781,12 +781,19 @@ def build_solver_workspace(
     if compiled_wells is not None and simulation_workspace.wells.bhps.shape[0] == len(
         compiled_wells.names
     ):
+        source_wells = case.source_model.wells if case.source_model is not None else None
+        names = tuple(compiled_wells.names)
         wells = build_well_terms(
             compiled=compiled_wells,
             workspace=simulation_workspace.wells,
             spec=runspec.well_control,
             cell_center_depths=np.asarray(grid.cell_center_depths, dtype=FLOAT),  # type: ignore[arg-type]
             hydrostatic_scale=gravity_constant,
+            get_tubing_performance=(
+                (lambda well_row: source_wells.get_tubing_performance(names[well_row]))
+                if source_wells is not None
+                else None
+            ),
         )
     return SolverWorkspace(
         phase_system=phase_system,

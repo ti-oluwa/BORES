@@ -294,3 +294,30 @@ class TestYieldedWells:
         states = [next(generator) for _ in range(2)]
         generator.close()
         assert states[-1].wells is None
+
+
+@pytest.mark.integration
+class TestOutputAtReportTimes:
+    @staticmethod
+    def times(*, at_report_times: bool) -> tuple[list[float], SimulationCase]:
+        case, _, _ = make_fresh_case(name="three_phase")
+        output = attrs.evolve(
+            case.runspec.output_options,
+            output_frequency=10**6,
+            output_at_report_times=at_report_times,
+        )
+        case = attrs.evolve(case, runspec=attrs.evolve(case.runspec, output_options=output))
+        return [state.time for state in case.run()], case
+
+    def test_a_state_comes_out_at_every_report_time_whatever_the_frequency(self) -> None:
+        times, case = self.times(at_report_times=True)
+        timer = case.runspec.timer
+        assert timer is not None
+        inner = times[1:-1]
+        assert len(inner) > 0
+        for time in inner:
+            assert case.time_targets.snap(time, tolerance=timer.time_tolerance) is not None
+
+    def test_without_it_only_the_first_and_last_states_come_out(self) -> None:
+        times, _ = self.times(at_report_times=False)
+        assert len(times) == 2

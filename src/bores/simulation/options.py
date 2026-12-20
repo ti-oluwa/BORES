@@ -1032,6 +1032,12 @@ class OutputOptions:
     output_frequency: Integer = attrs.field(default=1, validator=attrs.validators.ge(1))
     """Frequency, in time steps, at which model states are output."""
 
+    output_at_report_times: Boolean = True
+    """
+    Whether a state is also output at every report time of the case (a `TSTEP` or `DATES`
+    boundary of a deck), whatever `output_frequency` says. The timer lands on each of them.
+    """
+
     log_interval: Integer = attrs.field(default=5, validator=attrs.validators.ge(0))
     """Interval (in time steps) at which to log simulation progress."""
 

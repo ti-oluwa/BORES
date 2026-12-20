@@ -302,7 +302,16 @@ def _run(
             )
 
         stopped = advance_schedule(timer.elapsed_time)
-        if timer.done() or stopped or summary.steps % runspec.output_options.output_frequency == 0:
+        output = runspec.output_options
+        at_report_time = output.output_at_report_times and (
+            case.time_targets.snap(timer.elapsed_time, tolerance=timer.time_tolerance) is not None
+        )
+        if (
+            timer.done()
+            or stopped
+            or at_report_time
+            or summary.steps % output.output_frequency == 0
+        ):
             yield current_state(timer.elapsed_time)
 
     summary.stopped_by_schedule = stopped

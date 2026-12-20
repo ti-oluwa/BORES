@@ -279,3 +279,14 @@ class TestWellsStepStart:
         restore_wells_step_start(terms=terms)
         for name in names:
             np.testing.assert_array_equal(getattr(terms.workspace, name), before[name])
+
+
+class TestTubingPerformanceOfTheSolverWells:
+    def test_each_well_gets_the_tubing_performance_its_model_names_for_it(self) -> None:
+        case, workspace = make_case_with_wells(name="three_phase")
+        terms = workspace.wells
+        assert terms is not None
+        assert case.source_model is not None and case.source_model.wells is not None
+        source = case.source_model.wells
+        for row, name in enumerate(terms.compiled.names):
+            assert terms.get_tubing_performance(row) is source.get_tubing_performance(name)
