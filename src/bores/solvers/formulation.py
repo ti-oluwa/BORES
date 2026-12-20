@@ -34,22 +34,11 @@ from bores.types import (
 )
 
 __all__ = [
-    "Formulation",
     "PhaseSystem",
     "VariableTag",
     "build_phase_system",
     "regime_flags_from_tag",
 ]
-
-
-class Formulation(enum.Enum):
-    """How the equations are discretized in time."""
-
-    FULLY_IMPLICIT = "implicit"
-    """Every cell's pressure, saturation and switching variable are solved together."""
-
-    IMPES = "impes"
-    """Reserved. The explicit-saturation scheme is not part of the implicit solver."""
 
 
 class VariableTag(enum.IntEnum):

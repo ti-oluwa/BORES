@@ -25,7 +25,7 @@ numba-compiled hot paths. ~160k lines in `src/bores` (≈45k of that is legacy `
 | Reservoir, rock, regions, faults, boundary conds (Carter-Tracy, Fetkovich, flux, PI), initialization/EQUIL | working |
 | Wells: model, deck, compile, resolution (compiled numba path), hydraulics (5 correlations) + VFP | working / being wrapped up |
 | `SimulationCase.from_deck` -> compiled model + initial state + schedule | working |
-| **Solver kernel (fully implicit, maybe IMPES later)** | **NOT STARTED** (`simulation/run.py` is empty) |
+| **Solver kernel (fully implicit)** | **NOT STARTED** (`simulation/run.py` is empty) |
 | Units consolidation (`units` replacing overlaps in `constants`) | planned |
 | Visualization / post-sim analysis / miscible (Todd-Longstaff) | planned |
 | `solvers.old/`, `simulation.old/` | legacy reference to port from; not imported by live code |

@@ -42,7 +42,7 @@ BORES is going through a major migration, from a purely Cartesian grid model to 
 
 **Not started**
 
-- The main solver kernel(s): a fully implicit kernel first, with IMPES possibly later. Neither is wired up on `main`, so `bores.monitor(...)`-style runs do not work yet. Everything up to a compiled, ready-to-run case does.
+- The main solver kernel(s): a fully implicit kernel. Neither is wired up on `main`, so `bores.monitor(...)`-style runs do not work yet. Everything up to a compiled, ready-to-run case does.
 - Coupling the well module (done) to the solver kernel, once it exists.
 
 **Planned order of work**: the solver kernel(s) and the well coupling, then testing and finalizing.
@@ -132,7 +132,7 @@ Not all of this is fully tested yet.
 **Planned**
 
 - Coupling the well module to the solver kernel.
-- A fully implicit solver kernel, with IMPES possibly following.
+- A fully implicit solver kernel.
 - Todd-Longstaff miscible flooding (solvent support). The correlations and model option exist; the solver side does not.
 - A visualization API for model state and results (1D time series, 2D maps, 3D rendering).
 - Post-simulation analysis (recovery factors, sweep efficiency, front tracking).

@@ -6,11 +6,10 @@ import numpy as np
 import pytest
 
 from bores.simulation.case import SimulationCase
-from bores.solvers.formulation import Formulation, VariableTag
+from bores.solvers.formulation import VariableTag
 from bores.solvers.workspace import (
     SolverWorkspace,
     assign_initial_tags,
-    build_solver_workspace,
 )
 from tests.solvers.factories import make_tiny_case
 
@@ -65,14 +64,6 @@ class TestWorkspaceShapes:
             assert array.shape == shape
             assert array.dtype == dtype
             assert array.flags.c_contiguous
-
-    def test_the_formulation_that_does_not_exist_is_refused(self, spe1: Built) -> None:
-        with pytest.raises(NotImplementedError):
-            build_solver_workspace(
-                case=spe1.case,
-                simulation_workspace=None,
-                formulation=Formulation.IMPES,  # type: ignore[arg-type]
-            )
 
 
 @pytest.mark.integration

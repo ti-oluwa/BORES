@@ -15,7 +15,6 @@ __all__ = [
     "ArrayLike",
     "CapillaryPressures",
     "Coordinates",
-    "DiscretizationMethod",
     "FiveDimensions",
     "FluidPhase",
     "Interpolator",
@@ -300,14 +299,6 @@ class Side(enum.Enum):
 
 WellFluidType = typing.Literal["water", "oil", "gas"]
 """Types of fluids that can be injected in the simulation"""
-
-DiscretizationMethod = typing.Literal["impes", "implicit"]
-"""
-Discretization methods for numerical simulations
-
-- `"impes"`: Implicit pressure, Explicit saturation
-- `"implicit"`: Both pressure and saturation are treated implicitly
-"""
 
 MiscibilityModel = typing.Literal["immiscible", "todd-longstaff"]
 """Miscibility models for fluid interactions in the simulation"""

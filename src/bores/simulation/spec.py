@@ -21,7 +21,6 @@ from bores.simulation.options import (
 from bores.timestep.control import Timer
 from bores.types import (
     Boolean,
-    DiscretizationMethod,
     Phases,
     UnitConversionTable,
     UnitSystem,
@@ -92,9 +91,6 @@ class RunSpec:
     A run in this mode stops after the model, schedule and settings have been built and validated.
     """
 
-    discretization_method: DiscretizationMethod = "impes"
-    """Evolution scheme to use for the simulation ('impes' or 'implicit')."""
-
     def __attrs_post_init__(self) -> None:
         # The minimum injector saturations must exceed the phase appearance tolerance, or the
         # seeded phase would count as absent again straight away.
@@ -136,13 +132,6 @@ class RunSpec:
                     source=self,
                     message="The timer and the run spec are in different unit systems.",
                 )
-
-        if self.discretization_method not in ("impes", "implicit"):
-            report.error(
-                source=self,
-                message=f"`discretization_method` must be 'impes' or 'implicit', "
-                f"not {self.discretization_method!r}.",
-            )
 
     def convert(
         self,

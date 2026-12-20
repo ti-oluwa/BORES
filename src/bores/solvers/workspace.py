@@ -31,7 +31,6 @@ from bores.simulation.case import SimulationCase
 from bores.simulation.workspace import SimulationWorkspace
 from bores.solvers.boundary import BoundaryTerms, build_boundary_terms
 from bores.solvers.formulation import (
-    Formulation,
     PhaseSystem,
     VariableTag,
     build_phase_system,
@@ -403,9 +402,6 @@ class SolverWorkspace(typing.NamedTuple):
     phase_system: PhaseSystem
     """The components and unknowns of the model."""
 
-    formulation: Formulation
-    """The model's equations and options, with the variable switching rules."""
-
     topology: Topology
     """Rows, faces and the matrix pattern."""
 
@@ -525,7 +521,6 @@ def build_solver_workspace(
     *,
     case: SimulationCase,
     simulation_workspace: SimulationWorkspace | None = None,
-    formulation: Formulation = Formulation.FULLY_IMPLICIT,
 ) -> SolverWorkspace:
     """
     Allocates everything the implicit solver needs and sets its initial unknowns and tags.
@@ -535,15 +530,11 @@ def build_solver_workspace(
         unknowns and the saturated ratios the tags are decided against. It must be in double
         precision. If not given, it is built from the case in double precision whatever the
         precision of the case, so a case in single precision is solved in double.
-    :param formulation: How the equations are discretized in time. Only `FULLY_IMPLICIT` exists.
     :returns: The solver workspace, with `x` and `tag` set from the initial state.
-    :raises NotImplementedError: For any formulation but `FULLY_IMPLICIT`.
     :raises ValidationError: If the case has options the solver does not support.
     """
     if simulation_workspace is None:
         simulation_workspace = case.build_workspace(dtype=np.float64)
-    if formulation is not Formulation.FULLY_IMPLICIT:
-        raise NotImplementedError(f"The {formulation.value!r} formulation is not implemented.")
 
     runspec = case.runspec
     reservoir = case.model.reservoir
@@ -823,7 +814,6 @@ def build_solver_workspace(
     n_connections = topology.connections.rows.shape[0]
     return SolverWorkspace(
         phase_system=phase_system,
-        formulation=formulation,
         topology=topology,
         static=static,
         state=variable_state,
