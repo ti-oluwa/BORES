@@ -18,6 +18,7 @@ from bores.solvers.ratio_limits import commit_ratios, limits_active
 from bores.solvers.wells import restore_wells_step_start
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import Number
+from bores.wells.workspace import accumulate_well_volumes
 
 __all__ = ["advance_hysteresis", "restore_step_start", "solve_timestep"]
 
@@ -61,6 +62,8 @@ def solve_timestep(
     if limits_active(workspace=workspace):
         commit_ratios(workspace=workspace)
     advance_hysteresis(workspace=workspace)
+    if workspace.wells is not None:
+        accumulate_well_volumes(workspace=workspace.wells.workspace, step_size=time_step_size)
 
     boundary = workspace.boundary
     if boundary is not None:

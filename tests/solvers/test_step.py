@@ -164,3 +164,29 @@ class TestHysteresisCurves:
         assert (last.hysteresis.max_gas_saturation >= last.gas_saturation - 1e-6).all()
         assert (last.hysteresis.max_water_saturation >= last.water_saturation - 1e-6).all()
         assert last.hysteresis.max_gas_saturation.max() > 0.0
+
+
+class TestWellVolumes:
+    """Well totals grow by the rate of an accepted step times its size, and only then."""
+
+    def test_an_accepted_step_adds_its_volumes_and_a_refused_one_adds_nothing(self) -> None:
+        _, workspace = make_case_with_wells(name="three_phase")
+        terms = workspace.wells
+        assert terms is not None
+        wells = terms.workspace
+        refused = solve_timestep(
+            workspace=workspace,
+            time_step_size=1.0,
+            time=1.0,
+            newton_options=NewtonOptions(),
+            maximum_pressure_change=1e-12,
+        )
+        assert not refused.converged
+        assert not wells.cumulative_gas_volumes.any()
+        accepted = solve_timestep(
+            workspace=workspace, time_step_size=1.0, time=1.0, newton_options=NewtonOptions()
+        )
+        assert accepted.converged
+        np.testing.assert_allclose(wells.cumulative_oil_volumes, wells.surface_oil_rates * 1.0)
+        np.testing.assert_allclose(wells.cumulative_gas_volumes, wells.surface_gas_rates * 1.0)
+        assert wells.cumulative_oil_volumes.any()

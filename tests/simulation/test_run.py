@@ -253,3 +253,20 @@ class TestSolutionGasLimit:
         limited = self.first_states("three_phase_drsdt")[-1].reservoir
         free = self.first_states("three_phase")[-1].reservoir
         assert not np.allclose(limited.solution_gor, free.solution_gor, rtol=1e-9)
+
+
+@pytest.mark.integration
+class TestMassBalanceOfARun:
+    def test_a_run_with_wells_closes_its_mass_balance_to_the_newton_tolerance(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        generator = case.run()
+        while True:
+            try:
+                next(generator)
+            except StopIteration as stop:
+                summary = stop.value
+                break
+        tolerance = case.runspec.newton_options.newton_tolerance
+        assert len(summary.cumulative_mass_balance_error) == 3
+        assert 0.0 <= summary.maximum_mass_balance_error <= tolerance
+        assert max(summary.cumulative_mass_balance_error) <= summary.steps * tolerance

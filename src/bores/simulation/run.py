@@ -14,7 +14,7 @@ import attrs
 import numpy as np
 
 from bores.blackoil.state import BlackOilModelState
-from bores.constants import ConstantsContext, c
+from bores.constants import ConstantsContext
 from bores.errors import StopSimulation
 from bores.reservoir.workspace import load_reservoir_state
 from bores.schedule.base import Firings
@@ -33,6 +33,7 @@ from bores.solvers.newton import NewtonFailure, NewtonResult
 from bores.solvers.step import solve_timestep
 from bores.solvers.wells import refresh_well_layout
 from bores.solvers.workspace import SolverWorkspace, build_solver_workspace
+from bores.timestep.control import Time
 from bores.types import Integer, Number
 
 __all__ = ["RunSummary", "run"]
@@ -61,6 +62,16 @@ class RunSummary:
 
     stopped_by_schedule: bool = False
     """Whether an `EndRun` action ended the run."""
+
+    cumulative_mass_balance_error: tuple[Number, ...] = ()
+    """
+    Per component, the sum over the accepted steps of the converged step's `dt |sum R| / sum PV`:
+    what the run lost or made up, as a fraction of the pore volume, counting the wells and the
+    boundaries as inflow and outflow. Zero for a run that conserves mass.
+    """
+
+    maximum_mass_balance_error: Number = 0.0
+    """The largest `dt |sum R| / sum PV` of any accepted step, over the components."""
 
 
 def run(
@@ -117,6 +128,8 @@ def _run(
     # the case's arrays once, upcast, and nothing is rounded back between steps.
     simulation_workspace = case.build_workspace(dtype=np.float64)
     workspace = build_solver_workspace(case=case, simulation_workspace=simulation_workspace)
+    # The timer counts in the unit system's time unit (days for FIELD and METRIC)
+    days_per_unit = 1.0 / Time(days=1, unit_system=case.model.unit_system)
     summary = RunSummary()
     firings = Firings()
     started = clock.perf_counter()
@@ -175,7 +188,7 @@ def _run(
         observers,
         "on_run_start",
         RunInfo(
-            simulation_time=timer.simulation_time / c.SECONDS_PER_DAY,
+            simulation_time=timer.simulation_time * days_per_unit,
             n_cells=case.model.reservoir.n_cells,
             n_active_cells=workspace.topology.active.row_to_cell.shape[0],
             components=tuple(phase.name.lower() for phase in workspace.phase_system.components),
@@ -223,9 +236,9 @@ def _run(
                     "on_step_rejected",
                     RejectionReport(
                         step=summary.steps + 1,
-                        time=timer.elapsed_time / c.SECONDS_PER_DAY,
-                        step_size=failed_size / c.SECONDS_PER_DAY,
-                        next_step_size=step_size / c.SECONDS_PER_DAY,
+                        time=timer.elapsed_time * days_per_unit,
+                        step_size=failed_size * days_per_unit,
+                        next_step_size=step_size * days_per_unit,
                         reason=reason,
                         newton_iterations=result.iterations,
                         cnv=tuple(result.report.cnv.tolist()),
@@ -241,6 +254,18 @@ def _run(
         )
         summary.steps += 1
         summary.newton_iterations += result.iterations
+        balance = result.report.mass_balance
+        summary.cumulative_mass_balance_error = tuple(
+            float(error + step_error)
+            for error, step_error in zip(
+                summary.cumulative_mass_balance_error or (0.0,) * len(balance),
+                balance.tolist(),
+                strict=True,
+            )
+        )
+        summary.maximum_mass_balance_error = max(
+            summary.maximum_mass_balance_error, float(balance.max())
+        )
         summary.time = timer.elapsed_time
         if observers:
             notify(
@@ -254,6 +279,7 @@ def _run(
                     step_size=step_size,
                     cuts=cuts,
                     wall_time=clock.perf_counter() - step_started,
+                    days_per_unit=days_per_unit,
                 ),
             )
 
@@ -284,8 +310,13 @@ def build_step_report(
     step_size: Number,
     cuts: Integer,
     wall_time: Number,
+    days_per_unit: Number,
 ) -> StepReport:
-    """What the observers are told about an accepted step. Times are in days."""
+    """
+    What the observers are told about an accepted step.
+
+    :param days_per_unit: Days in one unit of the model's time, which `time` and `step_size` are in.
+    """
     pressure = workspace.state.x[:, 0]
     wells: tuple[WellReport, ...] = ()
     terms = workspace.wells
@@ -296,8 +327,8 @@ def build_step_report(
         )
     return StepReport(
         step=step,
-        time=time / c.SECONDS_PER_DAY,
-        step_size=step_size / c.SECONDS_PER_DAY,
+        time=time * days_per_unit,
+        step_size=step_size * days_per_unit,
         cuts=cuts,
         newton_iterations=result.iterations,
         switches=result.switches,

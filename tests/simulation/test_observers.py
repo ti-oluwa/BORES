@@ -47,6 +47,22 @@ class TestObservedRun:
         assert times == sorted(times)
         assert history.info is not None and history.info.components == ("oil", "water", "gas")
 
+    def test_times_are_in_days_whatever_the_unit_the_timer_counts_in(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        history = HistoryObserver()
+        generator = case.run(observers=[history])
+        for _ in generator:
+            pass
+        timer = case.runspec.timer
+        assert timer is not None
+        # SPE1 is a FIELD deck, whose timer counts in days
+        assert history.info is not None
+        assert history.info.simulation_time == pytest.approx(timer.simulation_time)
+        assert history.steps[-1].time == pytest.approx(timer.simulation_time)
+        assert sum(step.step_size for step in history.steps) == pytest.approx(
+            timer.simulation_time
+        )
+
     def test_the_reports_are_physical_and_the_tables_hold_them(self) -> None:
         history = HistoryObserver()
         run_with(history)
