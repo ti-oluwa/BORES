@@ -957,3 +957,16 @@ Each phase lands as its own commit series with its tests, and its codemap update
 - Q7 Reference data and caches. Recommend committing OPM Flow's SPE1 summary as a CSV under
   `data/reference/` for the slow regression test, and making
   `SimulationWorkspace.transmissibilities` and `physics.mobility` lazy, built only for summaries.
+
+## Deferred: DISGASW together with oil (decided, not built)
+
+Dissolved gas in water in a three-phase (oil, water, gas) model is deferred. Until it is built the
+solver refuses the combination, or treats `Rsw` as saturated or frozen (Q4). It is not part of the
+work in this plan and is not to be started without the owner asking.
+
+- Closure chosen by the owner: equal degree of saturation, `Rsw = Rsw_sat(p) * Rs / Rs_sat(p)` when
+  there is no free gas, with three unknowns per cell.
+- It also needs the dissolved gas of produced water in the wells' reported surface gas (W2:
+  `ConnectionFluids` carries no `Rsw`), which touches `ConnectionFluids`, the sample, the
+  perforation workspace and the derivatives.
+- Open owner decisions: Q4 and Q5.
