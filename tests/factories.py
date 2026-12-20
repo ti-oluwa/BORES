@@ -315,3 +315,84 @@ TSTEP
 END
 """
 """A deck with dead oil and water, no gas: no gas table, no dissolved gas."""
+
+
+def build_buckley_leverett_text(*, cells: int = 50) -> str:
+    """
+    Water injected into the first cell of a horizontal 1D column of oil, whose last cell
+    is produced at a fixed pressure. The rock and both fluids are close to incompressible, the
+    curves are quadratic and there is no capillary pressure, so the saturation profile and the
+    producer's water cut follow the Buckley-Leverett solution. Connate water saturation is 0.1.
+    """
+    rows = []
+    for index in range(21):
+        saturation = 0.1 + 0.9 * index / 20
+        mobile = (saturation - 0.1) / 0.9
+        # A capillary pressure at the connate saturation only, so that equilibration finds
+        # connate water above the contact; it is far too small to move any water
+        capillary = 0.001 if index == 0 else 0
+        rows.append(f"{saturation:.4f} {mobile**2:.6f} {(1 - mobile) ** 2:.6f} {capillary}")
+    table = "\n".join(rows)
+    return f"""RUNSPEC
+TITLE
+   Buckley-Leverett
+DIMENS
+   {cells} 1 1 /
+OIL
+WATER
+FIELD
+START
+   1 'JAN' 2015 /
+WELLDIMS
+   2 1 1 2 /
+GRID
+DX
+   {cells}*10 /
+DY
+   {cells}*10 /
+DZ
+   {cells}*10 /
+TOPS
+   {cells}*5000 /
+PORO
+   {cells}*0.2 /
+PERMX
+   {cells}*50 /
+PERMY
+   {cells}*50 /
+PERMZ
+   {cells}*50 /
+PROPS
+PVDO
+14.7 1.0 2.0
+9014.7 0.9999 2.0 /
+PVTW
+   4000 1.0 1.0E-8 0.5 0.0 /
+ROCK
+   4000 1.0E-9 /
+SWOF
+{table} /
+DENSITY
+   53.0 62.4 0.0533 /
+SOLUTION
+EQUIL
+   5000 4000 5100 0 0 0 0 0 0 /
+SCHEDULE
+WELSPECS
+   'PROD' 'G1' {cells} 1 5005 'OIL' /
+   'INJ'  'G1' 1 1 5005 'WATER' /
+/
+COMPDAT
+   'PROD' {cells} 1 1 1 'OPEN' 1* 1* 0.5 /
+   'INJ'  1 1 1 1 'OPEN' 1* 1* 0.5 /
+/
+WCONPROD
+   'PROD' 'OPEN' 'BHP' 5* 3000 /
+/
+WCONINJE
+   'INJ' 'WATER' 'OPEN' 'RATE' 8.9 1* 9014 /
+/
+TSTEP
+   200*1 /
+END
+"""

@@ -8,6 +8,7 @@ after. Before adding a file, look for the module's test file and add to it.
 
 - `tests/integration/` holds scenarios that cross modules (a deck loaded into a case, a gas-water
   model). They are marked `integration`. Everything else is a unit test and is marked `unit`.
+- `tests/validation/` holds runs of whole cases against a known answer (Buckley-Leverett so far). They are marked `integration`.
 - `tests/factories.py` holds shared builders and constants (`DATA_DIR`, `SPE1_DECK`, `make_grid`,
   `make_phases`, ...). A package may add its own `factories.py` (`tests/wells/factories.py`).
 - `conftest.py` files hold fixtures that several modules use. Tests never import from another
