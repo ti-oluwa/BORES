@@ -25,6 +25,7 @@ from tests.factories import (
     SPE1_DECK,
     SPE3_DECK,
     build_buckley_leverett_text,
+    build_five_spot_text,
     build_gas_water_text,
 )
 
@@ -134,6 +135,7 @@ DECKS = {
     "three_phase_hysteresis": lambda: with_hysteresis(without_drsdt(SPE1_DECK.read_text())),
     "gas_water": lambda: without_drsdt(build_gas_water_text()),
     "buckley_leverett": build_buckley_leverett_text,
+    "five_spot": build_five_spot_text,
     "wet_gas": SPE3_DECK.read_text,
     "dissolved_gas_in_water": build_dissolved_gas_in_water_text,
 }

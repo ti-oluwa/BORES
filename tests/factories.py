@@ -396,3 +396,82 @@ TSTEP
    200*1 /
 END
 """
+
+
+def build_five_spot_text(*, size: int = 7) -> str:
+    """
+    A quarter of a five-spot: a square, one-layer water flood with the injector in one corner and
+    the producer in the opposite one. The grid, the rock and the wells are symmetric about the
+    diagonal that joins the wells, so the solution must be too.
+    """
+    cells = size * size
+    rows = []
+    for index in range(21):
+        saturation = 0.1 + 0.9 * index / 20
+        mobile = (saturation - 0.1) / 0.9
+        capillary = 0.001 if index == 0 else 0
+        rows.append(f"{saturation:.4f} {mobile**2:.6f} {(1 - mobile) ** 2:.6f} {capillary}")
+    table = "\n".join(rows)
+    return f"""RUNSPEC
+TITLE
+   Five spot
+DIMENS
+   {size} {size} 1 /
+OIL
+WATER
+FIELD
+START
+   1 'JAN' 2015 /
+WELLDIMS
+   2 1 1 2 /
+GRID
+DX
+   {cells}*100 /
+DY
+   {cells}*100 /
+DZ
+   {cells}*20 /
+TOPS
+   {cells}*5000 /
+PORO
+   {cells}*0.2 /
+PERMX
+   {cells}*200 /
+PERMY
+   {cells}*200 /
+PERMZ
+   {cells}*200 /
+PROPS
+PVDO
+14.7 1.0 2.0
+9014.7 0.9999 2.0 /
+PVTW
+   4000 1.0 1.0E-8 0.5 0.0 /
+ROCK
+   4000 1.0E-9 /
+SWOF
+{table} /
+DENSITY
+   53.0 62.4 0.0533 /
+SOLUTION
+EQUIL
+   5000 4000 5100 0 0 0 0 0 0 /
+SCHEDULE
+WELSPECS
+   'PROD' 'G1' {size} {size} 5010 'OIL' /
+   'INJ'  'G1' 1 1 5010 'WATER' /
+/
+COMPDAT
+   'PROD' {size} {size} 1 1 'OPEN' 1* 1* 0.5 /
+   'INJ'  1 1 1 1 'OPEN' 1* 1* 0.5 /
+/
+WCONPROD
+   'PROD' 'OPEN' 'BHP' 5* 3600 /
+/
+WCONINJE
+   'INJ' 'WATER' 'OPEN' 'RATE' 600 1* 9014 /
+/
+TSTEP
+   60*5 /
+END
+"""
