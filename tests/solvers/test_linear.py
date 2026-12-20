@@ -5,7 +5,7 @@ import pytest
 
 from bores.simulation.options import NewtonOptions
 from bores.solvers.assembly import assemble_system, begin_step
-from bores.solvers.linear import build_jacobian_matrix, solve_linear
+from bores.solvers.linear import build_jacobian_matrix, compute_forcing_term, solve_linear
 from bores.solvers.update import update_variables
 from bores.solvers.workspace import SolverWorkspace
 from tests.solvers.scenarios import SCENARIOS, prepare_workspace, restore_workspace
@@ -143,3 +143,28 @@ class TestAutoSolver:
         np.testing.assert_allclose(
             assembled.system.update, direct, rtol=1e-5, atol=1e-6 * np.abs(direct).max()
         )
+
+
+class TestForcingTerm:
+    def term(
+        self, *, current: float, previous: float | None, last: float = 0.1, **options
+    ) -> float:
+        return compute_forcing_term(
+            newton_options=NewtonOptions(**options),
+            current=current,
+            previous=previous,
+            last_term=last,
+        )
+
+    def test_the_first_iteration_is_held_to_the_loosest_tolerance(self) -> None:
+        assert self.term(current=1.0, previous=None) == pytest.approx(0.1)
+
+    def test_a_fast_drop_tightens_the_tolerance_with_the_square_of_the_ratio(self) -> None:
+        assert self.term(current=0.01, previous=1.0, last=0.01) == pytest.approx(0.9e-4)
+
+    def test_it_never_leaves_the_bounds(self) -> None:
+        assert self.term(current=1e-12, previous=1.0, last=0.0) == pytest.approx(1e-8)
+        assert self.term(current=5.0, previous=1.0) == pytest.approx(0.1)
+
+    def test_it_is_the_fixed_tolerance_when_switched_off(self) -> None:
+        assert self.term(current=0.5, previous=1.0, eisenstat_walker=False) == pytest.approx(1e-8)

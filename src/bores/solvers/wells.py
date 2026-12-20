@@ -398,8 +398,8 @@ def get_surface_sample(
     )
 
 
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
 def compute_gas_liquid_surface_tension(
-    *,
     oil_density: Number,
     temperature: Number,
     pressure: Number,
@@ -419,13 +419,45 @@ def compute_gas_liquid_surface_tension(
     """
     if oil_density <= 0.0:
         return DEFAULT_GAS_LIQUID_SURFACE_TENSION
-    
+
     api = 141.5 / (oil_density / 62.37) - 131.5
     at_68 = 39.0 - 0.2571 * api
     at_100 = 37.5 - 0.2571 * api
     dead = at_68 + (at_100 - at_68) * (temperature - 68.0) / 32.0
     live = dead * max(1.0 - 0.024 * max(pressure, 0.0) ** 0.45, 0.1)
-    return max(float(live), 1.0)
+    return max(live, 1.0)
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def compute_mean_surface_tension(
+    *,
+    oil_densities: FloatArray[OneDimension],
+    temperatures: FloatArray[OneDimension],
+    row_to_cell: IntArray[OneDimension],
+    pressures: FloatArray[OneDimension],
+) -> Number:
+    """
+    The gas-liquid surface tension at the mean oil density, temperature and pressure of the rows.
+
+    :param oil_densities: Shape `(n_rows,)` stock-tank oil density of each row.
+    :param temperatures: Shape `(n_cells,)` temperature of each cell.
+    :param row_to_cell: Shape `(n_rows,)` the cell of each row.
+    :param pressures: Shape `(n_rows,)` oil pressure of each row.
+    :returns: The surface tension (dyn/cm).
+    """
+    n_rows = row_to_cell.shape[0]
+    density = 0.0
+    temperature = 0.0
+    pressure = 0.0
+    for row in range(n_rows):
+        density += oil_densities[row]
+        temperature += temperatures[row_to_cell[row]]
+        pressure += pressures[row]
+    return compute_gas_liquid_surface_tension(
+        oil_density=density / n_rows,
+        temperature=temperature / n_rows,
+        pressure=pressure / n_rows,
+    )
 
 
 def get_cell_surface_tension(*, workspace: "SolverWorkspace") -> Number:
@@ -435,11 +467,11 @@ def get_cell_surface_tension(*, workspace: "SolverWorkspace") -> Number:
     :param workspace: The solver workspace.
     :returns: The surface tension (dyn/cm).
     """
-    rows = workspace.topology.active.row_to_cell
-    return compute_gas_liquid_surface_tension(
-        oil_density=float(workspace.static.surface_densities[:, OIL].mean()),
-        temperature=float(np.asarray(workspace.inputs.temperature).ravel()[rows].mean()),
-        pressure=float(workspace.state.x[:, 0].mean()),
+    return compute_mean_surface_tension(
+        oil_densities=workspace.static.surface_densities[:, OIL],
+        temperatures=workspace.inputs.temperature.reshape(-1),
+        row_to_cell=workspace.topology.active.row_to_cell,
+        pressures=workspace.state.x[:, 0],
     )
 
 

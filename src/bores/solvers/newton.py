@@ -20,7 +20,7 @@ from bores.errors import SimulationError, WellConvergenceError
 from bores.simulation.options import NewtonOptions
 from bores.solvers.assembly import assemble_system
 from bores.solvers.convergence import ConvergenceReport, compute_convergence
-from bores.solvers.linear import solve_linear
+from bores.solvers.linear import compute_forcing_term, solve_linear
 from bores.solvers.update import update_variables
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import Integer, Number
@@ -93,6 +93,7 @@ def run_newton(
     tolerance = newton_options.newton_tolerance
     relaxation = 1.0
     previous: list[float] = []
+    forcing = float(newton_options.maximum_forcing_term)
     stagnant = 0
     iterations = 0
     switches = 0
@@ -155,7 +156,13 @@ def run_newton(
         previous.append(worst)
 
         try:
-            solve_linear(workspace=workspace, newton_options=newton_options)
+            forcing = compute_forcing_term(
+                newton_options=newton_options,
+                current=worst,
+                previous=previous[-2] if len(previous) > 1 else None,
+                last_term=forcing,
+            )
+            solve_linear(workspace=workspace, newton_options=newton_options, tolerance=forcing)
         except SimulationError as exc:
             logger.warning(f"Linear solve failed: {exc}")
             return finish(False, NewtonFailure.LINEAR_SOLVE)

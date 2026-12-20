@@ -550,6 +550,15 @@ class NewtonOptions:
     """
     linear_tolerance: Number = attrs.field(default=1e-8, validator=attrs.validators.gt(0.0))
     """Relative residual an iterative linear solve must reach."""
+    eisenstat_walker: Boolean = True
+    """
+    Whether an iterative linear solve is held to a tolerance that follows the Newton iteration
+    (Eisenstat and Walker's second choice, `0.9 (r_k / r_{k-1})^2`, kept between
+    `linear_tolerance` and `maximum_forcing_term`), not to `linear_tolerance` every time. Far from
+    the solution the update need not be exact. A direct solve ignores it.
+    """
+    maximum_forcing_term: Number = attrs.field(default=0.1, validator=attrs.validators.gt(0.0))
+    """The loosest relative residual `eisenstat_walker` lets an iterative solve stop at."""
     maximum_linear_iterations: Integer = attrs.field(default=200, validator=attrs.validators.ge(1))
     """Iteration limit of each iterative linear solver."""
     fallback_to_direct: Boolean = True

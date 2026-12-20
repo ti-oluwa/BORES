@@ -4,7 +4,14 @@ from bores.solvers.linear.system import (
     LinearSolveResult,
     build_coupling_matrix,
     build_jacobian_matrix,
+    compute_forcing_term,
     solve_linear,
 )
 
-__all__ = ["LinearSolveResult", "build_coupling_matrix", "build_jacobian_matrix", "solve_linear"]
+__all__ = [
+    "LinearSolveResult",
+    "build_coupling_matrix",
+    "build_jacobian_matrix",
+    "compute_forcing_term",
+    "solve_linear",
+]

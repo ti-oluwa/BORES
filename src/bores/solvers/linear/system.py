@@ -80,8 +80,38 @@ def build_coupling_matrix(*, workspace: SolverWorkspace) -> sparse.csr_array | N
     return sparse.coo_array((values, (rows, columns)), shape=(n, n)).tocsr()
 
 
+def compute_forcing_term(
+    *, newton_options: NewtonOptions, current: Number, previous: Number | None, last_term: Number
+) -> Number:
+    """
+    The relative residual an iterative solve of this Newton iteration is held to.
+
+    Eisenstat and Walker's second choice, `0.9 (r_k / r_{k-1})^2`, guarded against a sudden drop by
+    the previous term and kept between `linear_tolerance` and `maximum_forcing_term`. The first
+    iteration, which has no ratio, gets the loosest.
+
+    :param newton_options: The Newton settings.
+    :param current: The worst normalized residual of this iteration.
+    :param previous: That of the last one, `None` at the first.
+    :param last_term: The term of the last iteration.
+    :returns: The tolerance.
+    """
+    tightest = float(newton_options.linear_tolerance)
+    loosest = max(float(newton_options.maximum_forcing_term), tightest)
+    if not newton_options.eisenstat_walker or previous is None or previous <= 0.0:
+        return loosest if newton_options.eisenstat_walker else tightest
+    term = 0.9 * (current / previous) ** 2
+    guard = 0.9 * last_term**2
+    if guard > 0.1:
+        term = max(term, guard)
+    return min(max(term, tightest), loosest)
+
+
 def solve_linear(
-    *, workspace: SolverWorkspace, newton_options: NewtonOptions
+    *,
+    workspace: SolverWorkspace,
+    newton_options: NewtonOptions,
+    tolerance: Number | None = None,
 ) -> LinearSolveResult:
     """
     Solves `J dx = -R` with the solver the options name, into `system.update`.
@@ -93,6 +123,8 @@ def solve_linear(
 
     :param workspace: The solver workspace, assembled.
     :param newton_options: The Newton settings, which carry the linear solver settings.
+    :param tolerance: The relative residual an iterative solve must reach, `linear_tolerance`
+        without it.
     :returns: The relative residual and the number of Krylov iterations of the solve.
     :raises SimulationError: If the system cannot be solved.
     """
@@ -118,6 +150,7 @@ def solve_linear(
             else ("bicgstab", "gmres")
         )
 
+    tolerance = float(newton_options.linear_tolerance if tolerance is None else tolerance)
     system_matrix, system_rhs, column_scale = matrix, rhs, None
     if newton_options.linear_scaling is not None:
         system_matrix, system_rhs, column_scale = scale_linear_system(
@@ -128,8 +161,8 @@ def solve_linear(
             system_matrix,
             system_rhs,
             maximum_iterations=int(newton_options.maximum_linear_iterations),
-            rtol=float(newton_options.linear_tolerance),
-            atol=float(newton_options.linear_tolerance * np.linalg.norm(system_rhs)),
+            rtol=tolerance,
+            atol=tolerance * float(np.linalg.norm(system_rhs)),
             solver=solver,
             preconditioner=preconditioner,
             fallback_to_direct=bool(newton_options.fallback_to_direct),
