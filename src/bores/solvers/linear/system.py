@@ -18,6 +18,7 @@ import scipy.sparse as sparse
 from bores.errors import SimulationError, SolverError
 from bores.simulation.options import NewtonOptions
 from bores.solvers.linear.registry import (
+    get_preconditioner_factory,
     make_cpr_preconditioner,
     scale_linear_system,
     solve_linear_system,
@@ -142,6 +143,12 @@ def solve_linear(
             make_cpr_preconditioner, n_variables_per_cell=system.update.shape[1]
         )
 
+    elif preconditioner in ("block_ilu", "block_jacobi"):
+        preconditioner = functools.partial(  # type: ignore[assignment]
+            get_preconditioner_factory(preconditioner),
+            block_size=system.update.shape[1],  # type: ignore[call-arg]
+        )
+
     solver = newton_options.linear_solver
     if isinstance(solver, str) and solver == "auto":
         solver = (
@@ -172,6 +179,7 @@ def solve_linear(
 
     if column_scale is not None:
         solution = solution * column_scale
+        
     if not np.all(np.isfinite(solution)):
         raise SimulationError("The linear solve returned a value that is not finite.")
 

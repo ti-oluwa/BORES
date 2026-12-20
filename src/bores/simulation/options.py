@@ -536,7 +536,7 @@ class NewtonOptions:
     """
     direct_solve_row_limit: Integer = attrs.field(default=5000, validator=attrs.validators.ge(1))
     """The most unknowns (rows of the Jacobian) that `linear_solver="auto"` solves directly."""
-    linear_preconditioner: PreconditionerStr | None = "cpr"
+    linear_preconditioner: PreconditionerStr | None = "block_ilu"
     """Preconditioner of the iterative linear solvers, ignored by `"direct"`."""
     linear_scaling: (
         typing.Literal["row", "column", "diagonal"]

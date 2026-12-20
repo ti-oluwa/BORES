@@ -349,12 +349,13 @@ Interpolator = typing.Callable[[Number], Number]
 
 
 PreconditionerStr = (
-    typing.Literal["cpr", "ilu", "amg", "block_jacobi", "polynomial", "diagonal"] | str
+    typing.Literal["cpr", "ilu", "block_ilu", "amg", "block_jacobi", "polynomial", "diagonal"]
+    | str
 )
 """
 Name of a preconditioner supported by the linear solver.
 
-Supported names are `"cpr"`, `"ilu"`, `"amg"`, `"block_jacobi"`,
+Supported names are `"cpr"`, `"ilu"`, `"block_ilu"`, `"amg"`, `"block_jacobi"`,
 `"polynomial"`, and `"diagonal"`.
 """
 

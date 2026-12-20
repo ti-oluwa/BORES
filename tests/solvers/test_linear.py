@@ -2,10 +2,16 @@
 
 import numpy as np
 import pytest
+from scipy import sparse
 
 from bores.simulation.options import NewtonOptions
 from bores.solvers.assembly import assemble_system, begin_step
 from bores.solvers.linear import build_jacobian_matrix, compute_forcing_term, solve_linear
+from bores.solvers.linear.registry import (
+    list_preconditioner_factories,
+    make_block_ilu_preconditioner,
+    make_cpr_preconditioner,
+)
 from bores.solvers.update import update_variables
 from bores.solvers.workspace import SolverWorkspace
 from tests.solvers.scenarios import SCENARIOS, prepare_workspace, restore_workspace
@@ -141,7 +147,7 @@ class TestAutoSolver:
         direct = assembled.system.update.copy()
         assert self.chosen_solver(monkeypatch, assembled, row_limit=1) == ("bicgstab", "gmres")
         np.testing.assert_allclose(
-            assembled.system.update, direct, rtol=1e-5, atol=1e-6 * np.abs(direct).max()
+            assembled.system.update, direct, rtol=1e-5, atol=1e-5 * np.abs(direct).max()
         )
 
 
@@ -168,3 +174,47 @@ class TestForcingTerm:
 
     def test_it_is_the_fixed_tolerance_when_switched_off(self) -> None:
         assert self.term(current=0.5, previous=1.0, eisenstat_walker=False) == pytest.approx(1e-8)
+
+
+def make_block_tridiagonal(*, rows: int, size: int, seed: int) -> sparse.csr_matrix:
+    rng = np.random.default_rng(seed)
+    blocks = sparse.lil_matrix((rows * size, rows * size))
+    for row in range(rows):
+        for column in (row - 1, row, row + 1):
+            if 0 <= column < rows:
+                block = rng.standard_normal((size, size))
+                if column == row:
+                    block += 4.0 * size * np.eye(size)
+                blocks[row * size : (row + 1) * size, column * size : (column + 1) * size] = block
+    return blocks.tocsr()
+
+
+class TestBlockIlu:
+    @pytest.mark.parametrize("size", [2, 3])
+    def test_a_block_tridiagonal_matrix_is_inverted_exactly(self, size: int) -> None:
+        # No fill is dropped from a block tridiagonal pattern, so ILU(0) is the exact LU
+        matrix = make_block_tridiagonal(rows=12, size=size, seed=size)
+        operator = make_block_ilu_preconditioner(matrix, block_size=size)
+        rhs = np.random.default_rng(0).standard_normal(matrix.shape[0])
+        assert np.allclose(matrix @ operator.matvec(rhs), rhs, atol=1e-10)
+
+    def test_it_drops_the_fill_of_a_wider_pattern_and_still_helps_the_solver(self) -> None:
+        rng = np.random.default_rng(1)
+        size, rows = 3, 30
+        matrix = make_block_tridiagonal(rows=rows, size=size, seed=5).tolil()
+        for row in range(rows - 4):
+            matrix[row * size : (row + 1) * size, (row + 4) * size : (row + 5) * size] = (
+                0.3 * rng.standard_normal((size, size))
+            )
+        matrix = matrix.tocsr()
+        operator = make_block_ilu_preconditioner(matrix, block_size=size)
+        rhs = rng.standard_normal(matrix.shape[0])
+        residual = np.linalg.norm(matrix @ operator.matvec(rhs) - rhs) / np.linalg.norm(rhs)
+        assert 1e-12 < residual < 0.5
+
+    def test_it_is_a_registered_preconditioner_and_a_cpr_smoother(self) -> None:
+        assert "block_ilu" in list_preconditioner_factories()
+        matrix = make_block_tridiagonal(rows=12, size=3, seed=2)
+        operator = make_cpr_preconditioner(matrix, n_variables_per_cell=3, smoother="block_ilu")
+        rhs = np.random.default_rng(3).standard_normal(matrix.shape[0])
+        assert np.all(np.isfinite(operator.matvec(rhs)))

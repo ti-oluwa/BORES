@@ -453,6 +453,210 @@ def make_ilu_preconditioner(A_csr: csr_array | csr_matrix, **kwargs: typing.Any)
     return operator
 
 
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def _invert_small_block(block: npt.NDArray, out: npt.NDArray) -> None:
+    """Writes the inverse of a small square `block` into `out` by Gauss-Jordan with pivoting."""
+    n = block.shape[0]
+    work = block.copy()
+    for i in range(n):
+        for j in range(n):
+            out[i, j] = 1.0 if i == j else 0.0
+
+    for column in range(n):
+        pivot = column
+        for row in range(column + 1, n):
+            if abs(work[row, column]) > abs(work[pivot, column]):
+                pivot = row
+
+        if work[pivot, column] == 0.0:
+            work[column, column] = 1.0  # a singular block: fall back to its identity
+            pivot = column
+        if pivot != column:
+            for j in range(n):
+                work[column, j], work[pivot, j] = work[pivot, j], work[column, j]
+                out[column, j], out[pivot, j] = out[pivot, j], out[column, j]
+
+        scale = 1.0 / work[column, column]
+        for j in range(n):
+            work[column, j] *= scale
+            out[column, j] *= scale
+
+        for row in range(n):
+            if row != column:
+                factor = work[row, column]
+                if factor != 0.0:
+                    for j in range(n):
+                        work[row, j] -= factor * work[column, j]
+                        out[row, j] -= factor * out[column, j]
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def factorize_block_ilu0(
+    indptr: npt.NDArray,
+    indices: npt.NDArray,
+    data: npt.NDArray,
+    diagonal_inverse: npt.NDArray,
+) -> None:
+    """
+    Factors a block sparse row matrix in place into its block ILU(0): no fill outside the pattern.
+
+    On return the blocks left of the diagonal hold `L_ik = A_ik U_kk^-1` (unit lower factor), those
+    right of it hold `U`, and `diagonal_inverse` holds the inverse of every `U_ii`.
+
+    :param indptr: Shape `(n_block_rows + 1,)` row pointers, columns sorted within a row.
+    :param indices: Shape `(n_blocks,)` block columns.
+    :param data: Shape `(n_blocks, b, b)` the blocks, overwritten.
+    :param diagonal_inverse: Shape `(n_block_rows, b, b)` output.
+    """
+    n_rows = indptr.shape[0] - 1
+    size = data.shape[1]
+    position = np.full(n_rows, -1, dtype=np.int64)
+    product = np.empty((size, size), dtype=data.dtype)
+    for row in range(n_rows):
+        for entry in range(indptr[row], indptr[row + 1]):
+            position[indices[entry]] = entry
+
+        for entry in range(indptr[row], indptr[row + 1]):
+            k = indices[entry]
+            if k >= row:
+                break
+
+            # L_ik = A_ik U_kk^-1
+            for a in range(size):
+                for d in range(size):
+                    total = 0.0
+                    for m in range(size):
+                        total += data[entry, a, m] * diagonal_inverse[k, m, d]
+                    product[a, d] = total
+
+            for a in range(size):
+                for d in range(size):
+                    data[entry, a, d] = product[a, d]
+
+            for upper in range(indptr[k], indptr[k + 1]):
+                j = indices[upper]
+                if j <= k:
+                    continue
+
+                target = position[j]
+                if target < 0:
+                    continue
+
+                for a in range(size):
+                    for d in range(size):
+                        total = 0.0
+                        for m in range(size):
+                            total += data[entry, a, m] * data[upper, m, d]
+                        data[target, a, d] -= total
+
+        if position[row] >= 0:
+            _invert_small_block(data[position[row]], diagonal_inverse[row])
+
+        for entry in range(indptr[row], indptr[row + 1]):
+            position[indices[entry]] = -1
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def solve_block_ilu0(
+    indptr: npt.NDArray,
+    indices: npt.NDArray,
+    data: npt.NDArray,
+    diagonal_inverse: npt.NDArray,
+    rhs: npt.NDArray,
+    out: npt.NDArray,
+) -> None:
+    """
+    Applies `(L U)^-1` of `factorize_block_ilu0` to `rhs`: a forward then a backward sweep.
+
+    :param indptr: Row pointers of the factored matrix.
+    :param indices: Block columns of the factored matrix.
+    :param data: The factored blocks.
+    :param diagonal_inverse: The inverse of every `U_ii`.
+    :param rhs: Shape `(n_block_rows * b,)` right-hand side.
+    :param out: Shape `(n_block_rows * b,)` solution, written.
+    """
+    n_rows = indptr.shape[0] - 1
+    size = data.shape[1]
+    scratch = np.empty(size, dtype=out.dtype)
+    for row in range(n_rows):
+        for a in range(size):
+            out[row * size + a] = rhs[row * size + a]
+
+        for entry in range(indptr[row], indptr[row + 1]):
+            k = indices[entry]
+            if k >= row:
+                break
+
+            for a in range(size):
+                total = 0.0
+                for m in range(size):
+                    total += data[entry, a, m] * out[k * size + m]
+                out[row * size + a] -= total
+
+    for row in range(n_rows - 1, -1, -1):
+        for entry in range(indptr[row + 1] - 1, indptr[row] - 1, -1):
+            j = indices[entry]
+            if j <= row:
+                break
+            for a in range(size):
+                total = 0.0
+                for m in range(size):
+                    total += data[entry, a, m] * out[j * size + m]
+                out[row * size + a] -= total
+
+        for a in range(size):
+            total = 0.0
+            for m in range(size):
+                total += diagonal_inverse[row, a, m] * out[row * size + m]
+            scratch[a] = total
+
+        for a in range(size):
+            out[row * size + a] = scratch[a]
+
+
+def make_block_ilu_preconditioner(
+    A_csr: csr_array | csr_matrix, block_size: int = 3, **kwargs: typing.Any
+) -> LinearOperator:
+    """
+    Creates a block ILU(0) preconditioner: an incomplete LU of the matrix seen as blocks of
+    `block_size`, keeping the block sparsity pattern and no fill.
+
+    It works on the 3x3 (or `block_size`) blocks of a black-oil Jacobian whole, so it needs no
+    pivoting between a cell's equations and runs as a compiled kernel with no Python in the
+    sweeps. Every diagonal block must be present. The operator has no transposed product.
+
+    :param A_csr: The coefficient matrix in CSR format, in cell-major order.
+    :param block_size: Unknowns per cell.
+    :param kwargs: Ignored, so that it can be given the settings of other preconditioners.
+    :return: A SciPy `LinearOperator` that applies the factorization.
+    :raises ValidationError: If the matrix is not square or its size is not a multiple of
+        `block_size`.
+    :raises PreconditionerError: If the factorization is not finite.
+    """
+    shape = _get_square_matrix_shape(A_csr)
+    if block_size < 1 or shape[0] % block_size != 0:
+        raise ValidationError(
+            f"Matrix size {shape[0]} is not a positive multiple of `block_size` ({block_size})."
+        )
+    blocked = csr_matrix(A_csr).tobsr(blocksize=(block_size, block_size))
+    blocked.sort_indices()
+    indptr = blocked.indptr.astype(np.int64)
+    indices = blocked.indices.astype(np.int64)
+    data = np.ascontiguousarray(blocked.data, dtype=np.float64)
+    inverses = np.zeros((shape[0] // block_size, block_size, block_size), dtype=np.float64)
+    factorize_block_ilu0(indptr, indices, data, inverses)
+    if not (np.all(np.isfinite(data)) and np.all(np.isfinite(inverses))):
+        raise PreconditionerError("The block ILU(0) factorization is not finite.")
+
+    def matvec(x: npt.NDArray) -> npt.NDArray:
+        flat = np.ascontiguousarray(_flatten(x), dtype=np.float64)
+        out = np.empty_like(flat)
+        solve_block_ilu0(indptr, indices, data, inverses, flat, out)
+        return out.reshape(np.shape(x))
+
+    return LinearOperator(shape=shape, matvec=matvec, dtype=np.float64)  # type: ignore[arg-type]
+
+
 def make_polynomial_preconditioner(
     A_csr: csr_array | csr_matrix,
     degree: int = 2,
@@ -571,7 +775,7 @@ def make_cpr_preconditioner(
     ordering: VariableOrdering = "cell_major",
     equation_ordering: VariableOrdering | None = None,
     decouple_pressure: bool = True,
-    smoother: typing.Literal["block_jacobi", "ilu"] = "block_jacobi",
+    smoother: typing.Literal["block_jacobi", "ilu", "block_ilu"] = "block_jacobi",
     amg_kwargs: dict[str, typing.Any] | None = None,
     ilu_kwargs: dict[str, typing.Any] | None = None,
 ) -> LinearOperator:
@@ -643,8 +847,10 @@ def make_cpr_preconditioner(
             f"`n_variables_per_cell` ({n_variables_per_cell})."
         )
 
-    if smoother not in ("block_jacobi", "ilu"):
-        raise ValidationError(f"Unknown CPR smoother: {smoother!r}. Use 'block_jacobi' or 'ilu'.")
+    if smoother not in ("block_jacobi", "ilu", "block_ilu"):
+        raise ValidationError(
+            f"Unknown CPR smoother: {smoother!r}. Use 'block_jacobi', 'ilu' or 'block_ilu'."
+        )
 
     amg_kwargs = dict(CPR_AMG_KWARGS) if amg_kwargs is None else amg_kwargs
     ilu_kwargs = dict(CPR_ILU_KWARGS) if ilu_kwargs is None else ilu_kwargs
@@ -707,6 +913,8 @@ def make_cpr_preconditioner(
     if smoother == "block_jacobi":
         assert block_inverses is not None
         M_smoother = _block_jacobi_operator(block_inverses, matrix_shape)
+    elif smoother == "block_ilu":
+        M_smoother = make_block_ilu_preconditioner(A_csr, block_size=n_variables_per_cell)
     else:
         try:
             M_smoother = make_ilu_preconditioner(A_csr, **ilu_kwargs)
@@ -1105,6 +1313,7 @@ PRECONDITIONER_FACTORIES = {
     "cpr": make_cpr_preconditioner,
     "amg": make_amg_preconditioner,
     "ilu": make_ilu_preconditioner,
+    "block_ilu": make_block_ilu_preconditioner,
     "diagonal": make_diagonal_preconditioner,
     "block_jacobi": make_block_jacobi_preconditioner,
     "polynomial": make_polynomial_preconditioner,
@@ -1632,6 +1841,7 @@ def scale_linear_system(
     """
     if epsilon is None:
         epsilon = c.LINEAR_SYSTEM_SCALING_EPSILON
+
     J = jacobian_csr.tocsr(copy=True)
     if not np.issubdtype(J.dtype, np.floating):
         J = J.astype(np.float64)

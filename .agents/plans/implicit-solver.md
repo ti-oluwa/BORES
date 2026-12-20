@@ -993,8 +993,8 @@ Not done, and why:
   Newton stalls above a step of about 1e-3 day. A backtracking line search and a lagged injector
   mobility derivative did not help. See `.agents/codemap/solvers.md`.
 - GMRES with CPR stalls below a relative tolerance of 1e-5 on large systems; BiCGSTAB with CPR
-  does not. The block ILU(0) kernel, the BSR matvec and float32 preconditioner factors are not
-  built, as the benchmark shows the solve is fast enough with BiCGSTAB.
+  does not. The block ILU(0) kernel is built and is the default preconditioner (`"block_ilu"`). A
+  BSR matvec (scipy's is already compiled) and float32 preconditioner factors are not built.
 - Rsw in the wells' reported surface gas: it touches `ConnectionFluids`, the perforation
   workspace and the well derivatives, and belongs with the deferred DISGASW work. The solver's
   own component balance already counts gas dissolved in water.
