@@ -9,6 +9,7 @@ from bores.solvers.wells import (
     _set_history_targets_kernel,
     compute_gas_liquid_surface_tension,
     compute_mean_surface_tension,
+    compute_voidage_weights,
     record_wells_step_start,
     restore_wells_step_start,
     scatter_well_rates,
@@ -54,6 +55,47 @@ class TestHistoryTargets:
 
         np.testing.assert_allclose(surface_rate_weights[1], [1.225, 1.15, 0.0025])
         assert target_rates[1] == pytest.approx(230.0)
+
+
+class TestVoidageWeights:
+    """A well's weighted surface rates are the reservoir volume that its fluids occupy."""
+
+    OIL_FVF = 1.2
+    GAS_FVF = 0.005
+    DISSOLVED = 500.0
+    VAPORIZED = 0.0002
+
+    def weights(self, oil_rate: float, gas_rate: float) -> tuple[float, float, float]:
+        return compute_voidage_weights(
+            observed_rates=np.array([oil_rate, 0.0, gas_rate]),
+            oil_volume_factor=self.OIL_FVF,
+            water_volume_factor=1.0,
+            gas_volume_factor=self.GAS_FVF,
+            solution_gas_oil_ratio=self.DISSOLVED,
+            vaporized_oil_gas_ratio=self.VAPORIZED,
+            stb_to_volume_factor=1.0,
+        )
+
+    def test_the_volume_is_that_of_the_oil_phase_plus_the_gas_phase(self) -> None:
+        oil_rate, gas_rate = 1000.0, 600_000.0
+        oil_weight, _, gas_weight = self.weights(oil_rate, gas_rate)
+
+        determinant = 1.0 - self.DISSOLVED * self.VAPORIZED
+        oil_phase = (oil_rate - self.VAPORIZED * gas_rate) / determinant
+        gas_phase = (gas_rate - self.DISSOLVED * oil_rate) / determinant
+        expected = self.OIL_FVF * oil_phase + self.GAS_FVF * gas_phase
+        assert oil_weight * oil_rate + gas_weight * gas_rate == pytest.approx(expected)
+
+    def test_a_well_with_less_gas_than_its_oil_dissolves_has_no_free_gas(self) -> None:
+        oil_rate, gas_rate = 1000.0, 100_000.0
+        oil_weight, _, gas_weight = self.weights(oil_rate, gas_rate)
+
+        dissolved = gas_rate / oil_rate
+        determinant = 1.0 - dissolved * self.VAPORIZED
+        oil_phase = (oil_rate - self.VAPORIZED * gas_rate) / determinant
+        assert oil_weight * oil_rate + gas_weight * gas_rate == pytest.approx(
+            self.OIL_FVF * oil_phase
+        )
 
 
 def assemble(workspace: SolverWorkspace) -> np.ndarray:
