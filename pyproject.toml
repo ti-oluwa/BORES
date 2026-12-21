@@ -146,6 +146,7 @@ quote-style = "double"
 docstring-code-format = true
 
 [project.optional-dependencies]
+loguru = ["loguru>=0.7.0"]
 pyvista = [
     "pyvista[jupyter]>=0.47.0",
     "imageio-ffmpeg>=0.6.0",

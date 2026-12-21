@@ -39,6 +39,8 @@ if typing.TYPE_CHECKING:
     from bores.simulation.run import RunSummary, RunUpdate
 
 logger = logging.getLogger(__name__)
+progress_logger = logging.getLogger("bores.simulation.progress")
+"""Where `LogObserver` writes, so a route can take the progress lines apart from the rest."""
 
 __all__ = [
     "HistoryObserver",
@@ -400,6 +402,7 @@ class HistoryObserver(RunObserver):
             ):
                 row[f"cnv_{name}"] = cnv
                 row[f"mass_balance_{name}"] = balance
+
             for name, value in report.metrics.items():
                 row[name] = value
             rows.append(row)
@@ -464,7 +467,7 @@ class LogObserver(RunObserver):
         level: int = logging.INFO,
     ) -> None:
         self.every = max(1, int(every))
-        self.logger = logger_ or logger
+        self.logger = logger_ or progress_logger
         self.level = level
         self.metrics: tuple[Metric, ...] = ()
 

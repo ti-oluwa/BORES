@@ -32,7 +32,7 @@ import typing
 import numba
 import numpy as np
 
-from bores.logs import tagged
+from bores.logs import log_event
 from bores.types import (
     Boolean,
     FloatArray,
@@ -266,8 +266,14 @@ def shut_economically_limited_wells(*, terms: WellTerms | None) -> Integer:
         terms.compiled.set_open_status(well_row=rows, status=CompletionStatus.SHUT)  # type: ignore[arg-type]
         shutins[rows] = 0
         for row in rows.tolist():
-            tagged(logger, "wells", f"well:{terms.compiled.names[row]}").warning(
-                "Well %s shut in by an economic limit.", terms.compiled.names[row]
+            log_event(
+                logger,
+                logging.WARNING,
+                "well_shut",
+                "Well %s shut in by an economic limit.",
+                terms.compiled.names[row],
+                well=terms.compiled.names[row],
+                cause="economic_limit",
             )
         assert terms.cell_center_depths is not None
         refresh_flowing_layout(

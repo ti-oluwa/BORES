@@ -268,7 +268,9 @@ class Well:
             surface[index] = [
                 oil / (oil_volume * STB) + carries * values["rv"] * gas / gas_volume,
                 water / (water_volume * STB),
-                gas / gas_volume + carries * values["rs"] * oil / (oil_volume * STB),
+                gas / gas_volume
+                + carries * values["rs"] * oil / (oil_volume * STB)
+                + carries * values["rsw"] * water / (water_volume * STB),
             ]
         return rates, surface
 

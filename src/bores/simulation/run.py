@@ -213,7 +213,7 @@ def run(
     failure: BaseException | None = None
     request = StopRequest()
     token = _active_run.set(request)
-    fields_token = logs.set_log_fields(step=0, time=0.0)
+    fields_token = logs.set_log_fields(step=0, time_days=0.0)
     logs.reset_warn_once()
     try:
         with ConstantsContext(case.runspec.constants):
@@ -235,13 +235,32 @@ def run(
         except ValueError:
             # The generator was closed from another context, which has nothing to reset
             _active_run.set(None)
+
         if failure is None or isinstance(failure, GeneratorExit):
-            logger.info(
-                f"Run ended: {summary.steps} steps, {summary.rejections} cut, "
-                f"{summary.newton_iterations} Newton iterations."
+            logs.log_event(
+                logger,
+                logging.INFO,
+                "run_end",
+                "Run ended: %d steps, %d cut, %d Newton iterations.",
+                summary.steps,
+                summary.rejections,
+                summary.newton_iterations,
+                steps=summary.steps,
+                cuts=summary.rejections,
+                newton_iterations=summary.newton_iterations,
             )
         else:
-            logger.error(f"Run failed after {summary.steps} steps: {failure!r}")
+            logs.log_event(
+                logger,
+                logging.ERROR,
+                "run_end",
+                "Run failed after %d steps: %r",
+                summary.steps,
+                failure,
+                steps=summary.steps,
+                cuts=summary.rejections,
+                newton_iterations=summary.newton_iterations,
+            )
         logs.reset_log_fields(fields_token)
         notify(live, "on_run_end", summary, failure)
 
@@ -352,6 +371,7 @@ def _run(
         metrics=metrics,
     )
     notify(observers, "on_run_start", run_info)
+
     if yield_states:
         yield RunUpdate(state=build_state(0.0), summary=summary)
     else:
@@ -361,7 +381,7 @@ def _run(
     scheduled_stop = stopped
     while not stopped and not stop_request.requested and not timer.done():
         step_size = timer.propose_step_size()
-        logs.set_log_fields(step=summary.steps + 1, time=timer.elapsed_time * days_per_unit)
+        logs.set_log_fields(step=summary.steps + 1, time_days=timer.elapsed_time * days_per_unit)
         step_started = clock.perf_counter()
         cuts = 0
         while True:
@@ -379,9 +399,17 @@ def _run(
             summary.rejections += 1
             cuts += 1
             reason = result.reason.name if result.reason is not None else "STEP_LIMIT"
-            logger.info(
-                f"Step of {step_size * days_per_unit:g} days rejected ({reason}) after "
-                f"{result.iterations} Newton iterations; cutting it."
+            logs.log_event(
+                logger,
+                logging.INFO,
+                "step_rejected",
+                "Step of %g days rejected (%s) after %d Newton iterations; cutting it.",
+                step_size * days_per_unit,
+                reason,
+                result.iterations,
+                step_size_days=step_size * days_per_unit,
+                reason=reason,
+                newton_iterations=result.iterations,
             )
             failed_size = step_size
             # The timer sizes the retry from its own history, which can exceed the step that
@@ -424,12 +452,20 @@ def _run(
         )
         summary.steps += 1
         summary.newton_iterations += result.iterations
-        if logger.isEnabledFor(logging.DEBUG):
-            logger.debug(
-                f"Step accepted: {step_size * days_per_unit:g} days, "
-                f"{result.iterations} Newton iterations, {cuts} cuts, "
-                f"largest pressure change {result.maximum_pressure_change:.1f}."
-            )
+        logs.log_event(
+            logger,
+            logging.DEBUG,
+            "step_accepted",
+            "Step accepted: %g days, %d Newton iterations, %d cuts, largest pressure change %.1f.",
+            step_size * days_per_unit,
+            result.iterations,
+            cuts,
+            result.maximum_pressure_change,
+            step_size_days=step_size * days_per_unit,
+            newton_iterations=result.iterations,
+            cuts=cuts,
+            maximum_pressure_change=result.maximum_pressure_change,
+        )
         assert result.report is not None, "A converged step has its report"
         balance = result.report.mass_balance
         summary.cumulative_mass_balance_error = tuple(
