@@ -42,9 +42,11 @@ print(
 wells = case.model.wells
 print(f"Wells: {wells.names if wells else []}")
 
-# for item in case.schedule:
-#     print(item, "\n")
-
+# Plot the grid
+grid = case.model.reservoir.grid
+print(f"cells: {grid.n_cells}")
+print(f"faces: {grid.n_faces}")
+print(f"bbox: {grid.bounding_box}")
 print(f"{len(case.schedule)} scheduled item(s)")
 
 # Run the case with a progress bar, keeping the history of the run and the last state
@@ -53,12 +55,6 @@ updates = bores.observe(case, yield_states=[10, 20, 30], display="panel", histor
 *_, last = updates
 print(history.describe())
 print(history.summary_table())
-
-# Plot the grid
-grid = case.model.reservoir.grid
-print(f"cells: {grid.n_cells}")
-print(f"faces: {grid.n_faces}")
-print(f"bbox: {grid.bounding_box}")
 
 pv_grid = make_pyvista_grid(
     grid,

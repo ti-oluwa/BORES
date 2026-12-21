@@ -154,12 +154,18 @@ def run_newton(
                 logger,
                 logging.DEBUG,
                 "newton_iteration",
-                "Newton iteration %d: worst CNV %.3e (tolerance %.1e).",
+                "Newton iteration %d: worst CNV %.3e (tolerance %.1e), mass balance %.3e "
+                "(tolerance %.1e), %d regime switch(es) in the last update.",
                 iteration,
                 worst,
                 tolerance,
+                float(report.mass_balance.max()),
+                balance_tolerance,
+                switched_last,
                 iteration=iteration,
                 worst_cnv=worst,
+                mass_balance=float(report.mass_balance.max()),
+                switches=switched_last,
             )
         cnv_met = worst <= tolerance or (
             relaxed is not None
@@ -170,8 +176,9 @@ def run_newton(
             cnv_met
             and iteration >= newton_options.minimum_newton_iterations
             and report.mass_balance.max() <= balance_tolerance
-            and switched_last == 0
         ):
+            # A regime switch keeps the cell's mass, and the residual above was assembled after
+            # it, so a step whose last update switched cells can still have converged
             # A direction held against the potential of the converged state is freed, once, and
             # the iteration goes on with the true upwind
             if (
