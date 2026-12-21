@@ -174,6 +174,10 @@ class TestPanelRendering:
         for part in ("Solver", "Convergence", "oil", "water", "gas", "pressure", "Wells", "PROD"):
             assert part in text
 
+    def test_the_header_carries_the_case_title(self, drawn) -> None:
+        draw, _ = drawn
+        assert "BORES · " in draw()
+
     def test_a_finished_run_says_so_and_a_failed_one_names_the_error(self, drawn) -> None:
         draw, summary = drawn
         assert "finished in" in draw(summary=summary)

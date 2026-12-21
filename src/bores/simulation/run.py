@@ -396,6 +396,7 @@ def _run(
         newton_tolerance=options.newton_tolerance,
         workspace_bytes=count_bytes(workspace),
         metrics=metrics,
+        title=case.title,
     )
     notify(observers, "on_run_start", run_info)
 

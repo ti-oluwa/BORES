@@ -96,6 +96,9 @@ class RunInfo:
     metrics: tuple[Metric, ...] = ()
     """The metrics recorded at every accepted step, for their units and formats."""
 
+    title: str = ""
+    """The case's title, shown in the live panel's header. Empty if the case has none."""
+
 
 @attrs.frozen
 class WellReport:
@@ -752,5 +755,9 @@ class LivePanelObserver(RunObserver):
                     f"finished in {self.format_duration(summary.wall_time)}",
                 )
         return Panel(
-            Group(*parts), title="BORES", subtitle=subtitle, border_style=border, expand=False
+            Group(*parts),
+            title=f"BORES · {info.title}" if info.title else "BORES",
+            subtitle=subtitle,
+            border_style=border,
+            expand=False,
         )
