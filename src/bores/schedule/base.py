@@ -1,6 +1,7 @@
 """Event-driven scheduling: `Event`/`Action` protocols, `ScheduleItem`, `Schedule`."""
 
 import datetime
+import logging
 import math
 import typing
 from uuid import uuid4
@@ -9,6 +10,7 @@ import attrs
 from typing_extensions import Self
 
 from bores.errors import ActionError, EventError, StopSimulation, ValidationError
+from bores.logs import log_event
 from bores.serde.base import Serializable
 from bores.timestep.targets import PeriodicTarget, SupportsTimeTargets, TimeTargets
 from bores.types import Boolean, Integer, Number, UnitSystem
@@ -33,6 +35,8 @@ MINIMUM_INTERVAL_TOLERANCE = 1e-9
 
 PASSTHROUGH_EXCEPTIONS: tuple[type[BaseException], ...] = (StopSimulation,)
 """Exceptions `Schedule.apply` re-raises as they are, never wrapping them in `EventError`/`ActionError`."""
+
+logger = logging.getLogger(__name__)
 
 
 @attrs.define(kw_only=True, slots=True)
@@ -310,6 +314,16 @@ class Schedule(typing.Generic[ModelT]):
             except Exception as exc:
                 raise ActionError(f"Action failed for schedule item {item.name!r}.") from exc
 
+            log_event(
+                logger,
+                logging.INFO,
+                "schedule_fired",
+                "Schedule item %r fired at %g.",
+                item.name,
+                context.time,
+                item=item.name,
+                time=context.time,
+            )
             if limited:
                 firings.record(name=item.name, time=context.time)  # type: ignore[union-attr]
         return model

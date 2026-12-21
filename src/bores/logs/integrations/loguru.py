@@ -1,5 +1,5 @@
 """
-A sink that forwards BORES log events to loguru, which is an optional extra:
+A sink that forwards log events to loguru, which is an optional extra:
 
 ```
 pip install 'bores[loguru]'
@@ -41,6 +41,7 @@ class LoguruSink:
         record = event.record
         bound = self.logger.bind(**event.fields, bores_logger=record.name, bores_event=event.event)
         message = record.getMessage()
+
         if record.exc_info:
             bound = bound.opt(exception=record.exc_info)
         elif record.exc_text:

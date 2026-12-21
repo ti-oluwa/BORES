@@ -18,6 +18,7 @@ import logging
 import typing
 
 from bores.errors import SimulationError, WellConvergenceError
+from bores.logs import log_event
 from bores.simulation.options import NewtonOptions
 from bores.solvers.assembly import assemble_system, release_misaligned_upwind
 from bores.solvers.convergence import ConvergenceReport, compute_convergence
@@ -128,7 +129,14 @@ def run_newton(
                 time=time,
             )
         except WellConvergenceError as exc:
-            logger.warning(f"A well did not settle: {exc}")
+            log_event(
+                logger,
+                logging.WARNING,
+                "well_not_settled",
+                "A well did not settle: %s",
+                exc,
+                iteration=iteration,
+            )
             return finish(False, NewtonFailure.WELL_SOLVE)
 
         report = compute_convergence(
@@ -141,6 +149,18 @@ def run_newton(
             return finish(False, NewtonFailure.NOT_FINITE)
 
         worst = float(report.cnv.max())
+        if logger.isEnabledFor(logging.DEBUG):
+            log_event(
+                logger,
+                logging.DEBUG,
+                "newton_iteration",
+                "Newton iteration %d: worst CNV %.3e (tolerance %.1e).",
+                iteration,
+                worst,
+                tolerance,
+                iteration=iteration,
+                worst_cnv=worst,
+            )
         cnv_met = worst <= tolerance or (
             relaxed is not None
             and worst <= relaxed
@@ -185,7 +205,14 @@ def run_newton(
                 workspace=workspace, newton_options=newton_options, tolerance=forcing
             )
         except SimulationError as exc:
-            logger.warning(f"Linear solve failed: {exc}")
+            log_event(
+                logger,
+                logging.WARNING,
+                "linear_solve_failed",
+                "Linear solve failed: %s",
+                exc,
+                iteration=iteration,
+            )
             return finish(False, NewtonFailure.LINEAR_SOLVE)
 
         iterations += 1

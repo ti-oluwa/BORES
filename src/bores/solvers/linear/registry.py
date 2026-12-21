@@ -1221,8 +1221,10 @@ class CachedPreconditionerFactory:
         with self._lock:
             if self._should_recompute(A_csr):
                 logger.debug(
-                    f"Rebuilding {self._name} preconditioner "
-                    f"(reused {self._call_count} times, threshold={self.recompute_threshold:.2%})"
+                    "Rebuilding %s preconditioner (reused %d times, threshold=%.2f%%)",
+                    self._name,
+                    self._call_count,
+                    100.0 * self.recompute_threshold,
                 )
                 self._cached_M = self.factory(A_csr)
                 self._cached_A_data = A_csr.data.copy()
@@ -1232,8 +1234,10 @@ class CachedPreconditionerFactory:
                 self._call_count = 0
             else:
                 logger.debug(
-                    f"Reusing cached {self._name} preconditioner "
-                    f"(call #{self._call_count}/{self.update_frequency})"
+                    "Reusing cached %s preconditioner (call #%d/%d)",
+                    self._name,
+                    self._call_count,
+                    self.update_frequency,
                 )
 
             self._call_count += 1
@@ -1283,8 +1287,9 @@ class CachedPreconditionerFactory:
                 relative_change = diff_norm / old_norm
                 if relative_change > self.recompute_threshold:
                     logger.debug(
-                        f"Matrix changed by {relative_change:.2%} "
-                        f"(threshold: {self.recompute_threshold:.2%})"
+                        "Matrix changed by %.2f%% (threshold: %.2f%%)",
+                        100.0 * relative_change,
+                        100.0 * self.recompute_threshold,
                     )
                     return True
 

@@ -502,3 +502,30 @@ class TestRunLogging:
         assert f"step={summary.steps} " in accepted[-1] and "time_days=" in accepted[-1]
         assert "Run ended:" in sink.lines[-1]
         assert logs.get_log_context() == {}
+
+    def test_a_run_logs_each_newton_iteration_as_a_named_event_at_debug_only(self) -> None:
+        from bores import logs
+
+        events: list[str | None] = []
+
+        class Collector:
+            def write(self, event: logs.LogEvent) -> None:
+                events.append(event.event)
+
+            def flush(self) -> None:
+                return
+
+            def close(self) -> None:
+                return
+
+        try:
+            logs.configure_logging(sinks=Collector(), level="INFO")
+            drain(make_fresh_case(name="three_phase")[0])
+            quiet = list(events)
+            events.clear()
+            logs.configure_logging(sinks=Collector(), level="DEBUG")
+            drain(make_fresh_case(name="three_phase")[0])
+        finally:
+            logs.shutdown_logging()
+        assert "newton_iteration" not in quiet and "run_end" in quiet
+        assert events.count("newton_iteration") >= events.count("step_accepted") > 0

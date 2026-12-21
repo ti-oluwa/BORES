@@ -36,11 +36,13 @@ def build_matcher(match: RouteMatch) -> Callable[[logging.LogRecord], bool]:
         return match
     if match == "*":
         return lambda record: True
+
     if match.startswith("level>="):
         number = LEVELS.get(match[7:].strip().upper())
         if number is None:
             raise ValueError(f"{match!r} does not name a level.")
         return lambda record: record.levelno >= number
+
     key, equals, pattern = match.partition("=")
     if equals and key.isidentifier():
         return lambda record: fnmatch.fnmatchcase(
