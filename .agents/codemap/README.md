@@ -14,7 +14,7 @@ key types/functions, how it connects to neighbours, conventions and gotchas.
 `bores-framework` 0.1.0 (Python ≥3.10, AGPL-3, author ti-oluwa). Black-oil (oil/water/gas, optional dissolved gas,
 vaporized oil, CO2-storage gas-water) reservoir simulation framework. **Mid-rewrite (~9 months)** from a Cartesian-only
 design to a free-form face-based polyhedral grid (corner-point, Voronoi, NNC, faults), deck-first (Eclipse/GRDECL),
-numba-compiled hot paths. ~160k lines in `src/bores` (≈45k of that is legacy `*.old`).
+numba-compiled hot paths. The legacy `*.old` modules are gone.
 
 ### Status (per README + git log, Dec 2026)
 | Area | State |
@@ -25,10 +25,9 @@ numba-compiled hot paths. ~160k lines in `src/bores` (≈45k of that is legacy `
 | Reservoir, rock, regions, faults, boundary conds (Carter-Tracy, Fetkovich, flux, PI), initialization/EQUIL | working |
 | Wells: model, deck, compile, resolution (compiled numba path), hydraulics (5 correlations) + VFP | working / being wrapped up |
 | `SimulationCase.from_deck` -> compiled model + initial state + schedule | working |
-| **Solver kernel (fully implicit)** | **NOT STARTED** (`simulation/run.py` is empty) |
+| **Solver kernel (fully implicit)** | working: `solvers/` + `simulation/run.py` (see `solvers.md`, `simulation.md`); Norne runs but converges slowly |
 | Units consolidation (`units` replacing overlaps in `constants`) | planned |
 | Visualization / post-sim analysis / miscible (Todd-Longstaff) | planned |
-| `solvers.old/`, `simulation.old/` | legacy reference to port from; not imported by live code |
 
 ## Architecture in one picture
 ```
@@ -71,7 +70,6 @@ residual/delta/accumulation/flux/mobility/transmissibility/jacobian arrays.
 | [schedule-timestep.md](schedule-timestep.md) | `schedule/`, `timestep/` |
 | [serde.md](serde.md) | `serde/` |
 | [solvers.md](solvers.md) | `solvers/` (the implicit solver kernel, built in stages per `.agents/plans/implicit-solver.md`) |
-| [legacy.md](legacy.md) | `simulation.old/`, `solvers.old/` |
 | [tests-docs-scripts.md](tests-docs-scripts.md) | `tests/`, `docs/`, `scripts/`, `examples/`, `data/` |
 
 ## Cross-cutting conventions (observed in code — follow them)

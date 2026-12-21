@@ -36,3 +36,5 @@ Sub-maps: [wells/hydraulics.md](wells/hydraulics.md) (wellbore correlations, VFP
 
 ## Tests (`tests/wells/`, 19 files)
 compiled resolution, well derivatives (finite-diff vs analytic), THP control, VFP vs correlation, friction continuity, Hagedorn-Brown factor, flow-pattern blend, gas-water wells, deck controls/gas units, connection overrides, COMPDAT outside grid, well-index conventions, locate-cell candidates, control serde, apply_limits fast path, cells without faces.
+
+- Limits a schedule sets after the start: the compiled `CompiledLimits` table is fixed at run start, so `WellControls.reserved_limits` (well name -> BHP/THP `LimitKind`s, filled by `deck.load_reserved_limits` from every `WCONPROD`/`WCONINJE`) makes `compile_well_controls` add an inert row (`NaN` min and max, `LimitColumns.extend(reserved=)`) for each kind the well lacks. `SetLimits` then fills it in. Resolution (`limits.py`, `compiled.py`) and `decompile.py` skip inert rows.

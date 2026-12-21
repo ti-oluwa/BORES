@@ -2205,6 +2205,8 @@ def compile_well_controls(
     vfp_table_numbers: list[Integer] = []
     artificial_lift_quantities: list[Number] = []
     limit_columns = LimitColumns()
+    # `controls` may be any mapping, and only `WellControls` carries the reserved limits
+    reserved_limits = getattr(controls, "reserved_limits", {})
 
     for name in names:
         control = controls.get(name)
@@ -2227,7 +2229,7 @@ def compile_well_controls(
             guide_rates.append(np.nan)
             vfp_table_numbers.append(UNSET_INT)
             artificial_lift_quantities.append(0.0)
-            limit_columns.extend((), reserved=controls.reserved_limits.get(name, ()))  # type: ignore[arg-type]
+            limit_columns.extend((), reserved=reserved_limits.get(name, ()))  # type: ignore[arg-type]
             continue
 
         if isinstance(control, InjectorControl):
@@ -2253,7 +2255,7 @@ def compile_well_controls(
         artificial_lift_quantities.append(getattr(control, "artificial_lift_quantity", 0.0))
         limit_columns.extend(
             getattr(control, "limits", ()),
-            reserved=controls.reserved_limits.get(name, ()),  # type: ignore[arg-type]
+            reserved=reserved_limits.get(name, ()),  # type: ignore[arg-type]
         )
 
     dtype = np.dtype(dtype) if dtype is not None else get_dtype()
@@ -2269,7 +2271,7 @@ def compile_well_controls(
     observed_rates = np.full(
         (len(target_rates), 3), np.nan, dtype=get_dtype() if dtype is None else dtype
     )
-    for row, name in enumerate(wells.wells):
+    for row, name in enumerate(names):
         control = controls.get(name)
         if isinstance(control, ProducerControl) and control.observed_oil_rate is not None:
             observed_rates[row] = (
