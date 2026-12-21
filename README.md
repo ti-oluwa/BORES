@@ -23,7 +23,7 @@ BORES is a Python framework for 2D/3D block grid black-oil reservoir simulation 
 
 BORES is mid-rewrite, moving from a Cartesian-only model to free-form grids (corner-point, unstructured, NNCs). Pages on the docs site and the latest PyPI release can describe an older API; this README describes `main`.
 
-**Working**
+### What's working now
 
 - Deck parsing (grid, PVT, saturation functions, regions, equilibrium, wells, schedule, `SUMMARY`, `TUNING`) and `SimulationCase.from_deck` to a compiled, ready-to-run case.
 - A fully implicit black-oil solver (Newton with CPR-style linear solves, regime switching, coupled wells and aquifers) behind `bores.run`.
@@ -56,7 +56,7 @@ wellbore = homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=deck.unit
 case = bores.SimulationCase.from_deck(
     deck, title="My model", tubing_performance=wellbore, temperature=200.0
 )
-case.validate()  # reports problems before a long run, such as cells with no pore volume
+case.validate()  # reports problems before a run, such as cells with no pore volume
 
 grid = case.model.reservoir.grid
 print(grid.n_cells, case.model.wells.names, len(case.schedule))
@@ -67,7 +67,7 @@ print(case.initial_state.pressure.mean())
 
 ## Run it
 
-`bores.run` is a generator: it advances the case one accepted step at a time and yields as it goes, so you can stop early, plot, or save states inside the loop.
+`bores.run` returns a generator. It advances the case one accepted step at a time and yields as it goes, so you can stop early, plot, or save states inside the loop.
 
 ```python
 # What happened, without the states
@@ -99,7 +99,7 @@ df = summary.report.as_dataframe()  # the deck's SUMMARY vectors, FOPR, WBHP, ..
 
 ### The state
 
-`update.state` is the reservoir and the wells at that time, in the case's output precision (float32 by default; the solve itself runs in float64):
+`update.state` holds the reservoir's and wells' states at that time, in the case's output precision (float32 by default; the solve itself runs in float64):
 
 ```python
 reservoir = update.state.reservoir
@@ -141,12 +141,16 @@ wells = history.wells_table()  # per-well values over the run
 
 `display` is `"panel"` (a live panel with the step, Newton iterations and ETA), `"bar"` (a progress bar), `"log"` (one log line per step) or `"none"`. `every=10` shows or logs every tenth step. When the run does not need its states, `for _ in case.run(display="panel")` is enough.
 
-### Your own observer
+### Write your own observer
 
 Subclass `RunObserver` and override only the hooks you need. Every hook does nothing by default.
 
 ```python
 class PressureWatcher(bores.RunObserver):
+    """
+    Watches a run and prints the number of active cells and components at the start, any cuts, rejections and the final wall time.
+    """
+
     def on_run_start(self, info):
         print(f"{info.n_active_cells} active cells, components {info.components}")
 
@@ -166,7 +170,7 @@ class PressureWatcher(bores.RunObserver):
 bores.run(case, observers=[PressureWatcher(), bores.LogObserver(every=10)])
 ```
 
-A `StepReport` carries `step`, `time` (days), `step_size`, `cuts`, `newton_iterations`, `switches`, `maximum_pressure_change` and `maximum_saturation_change`. A `RejectionReport` adds the `reason` and the per-equation `cnv` of the Newton iteration that failed. `LogObserver` writes those lines to the `bores.simulation.progress` logger.
+A `StepReport` carries `step`, `time` (days), `step_size`, `cuts`, `newton_iterations`, `switches`, `maximum_pressure_change` and `maximum_saturation_change`. A `RejectionReport` describes a cut attempt, including its `reason` and the per-equation `cnv` when it failed. `LogObserver` formats summaries of accepted and rejected steps as log messages on `bores.simulation.progress`; accepted-step messages follow `every`, while rejected-step messages are always logged. It also logs when the run starts and ends. Use `HistoryObserver` or a custom observer to inspect the full reports.
 
 ## Metrics
 
