@@ -19,123 +19,207 @@ BORES is a Python framework for 2D/3D block grid black-oil reservoir simulation 
 
 **Full documentation @** [https://ti-oluwa.github.io/BORES](https://ti-oluwa.github.io/BORES)
 
-## Work in progress
+## Status
 
-BORES is going through a major migration, from a purely Cartesian grid model to a fully free-form one (corner-point, unstructured, NNCs). Much of the framework is being rebuilt as part of that. The API on `main` does not match the published docs or the latest PyPI release, so the quick example below is closer to what is usable today.
+BORES is mid-rewrite, moving from a Cartesian-only model to free-form grids (corner-point, unstructured, NNCs). Pages on the docs site and the latest PyPI release can describe an older API; this README describes `main`.
 
 **Working**
 
-- Deck parsing: grid, PVT, saturation functions, regions, equilibrium, wells, schedule, `SUMMARY`, `TUNING`, and the `BOX`/`EQUALS`/`ADD`/`MULTIPLY`/`COPY` operators.
-- Grids: Cartesian, corner-point and polyhedral construction, faults, NNCs, transmissibility multipliers, `MAPAXES` (mirrored axes included), GRDECL, VTU, meshio and Gmsh input and output.
-- PVT (correlations and tables), relative permeability and capillary pressure models, rock compressibility by region.
-- Initialization and equilibration, including `PBVD`/`PDVD`, `RSVD`/`RVVD` and wet gas.
-- Boundary conditions: Carter-Tracy and Fetkovich aquifers, flux aquifers, attached through `AQUANCON`.
-- Wells: BHP and rate control, multi-lateral wells (deck `WELSEGS`/`COMPSEGS`), well index conventions, and a schedule and event API for time-varying well and group behaviour.
-- Adaptive time stepping, summary vectors, linear solvers with preconditioners, and storage backends with serialization.
-- `SimulationCase.from_deck`: one call from a deck to a compiled model, initial state and schedule. The run workspace (reservoir, wells, boundary conditions) builds lazily on first access through `case.workspace`.
+- Deck parsing (grid, PVT, saturation functions, regions, equilibrium, wells, schedule, `SUMMARY`, `TUNING`) and `SimulationCase.from_deck` to a compiled, ready-to-run case.
+- A fully implicit black-oil solver (Newton with CPR-style linear solves, regime switching, coupled wells and aquifers) behind `bores.run` and `bores.observe`.
+- Grids, PVT, relative permeability and capillary pressure with hysteresis and end-point scaling, rock compressibility, wells (BHP and rate control, multi-lateral, wellbore hydraulics), a schedule and event API, adaptive time stepping, summary vectors and logging.
 
-**Working, with limits**
-
-- End point scaling (`ENDSCALE` with `SWL`, `SWCR`, `SWU`, `SGL`, `SGCR`, `SGU`, `SOWCR`, `SOGCR`, `KR*`, `PC*`, `SCALECRS`) applies to tabulated curves, two-phase tables (gas-water included), tabulated hysteresis curves, and parametric models (Brooks-Corey, LET, a blended Killough), the same way in the initial equilibrium and the simulator.
-- `JFUNC` sets each cell's `PCW`/`PCG` from its porosity and permeability, and `SWATINIT` scales each cell's oil-water capillary pressure curve when equilibrium uses a tabulated one.
-- Not yet: plain Killough and Carlson hysteresis on parametric curves, `PPCWMAX`, and `DIRECT` (refused with an error; `IRREVERS` alone is ignored with a warning).
-
-**Not started**
-
-- The main solver kernel(s): a fully implicit kernel. Neither is wired up on `main`, so `bores.monitor(...)`-style runs do not work yet. Everything up to a compiled, ready-to-run case does.
-- Coupling the well module (done) to the solver kernel, once it exists.
-
-**Planned order of work**: the solver kernel(s) and the well coupling, then testing and finalizing.
+**Limits**: plain Killough and Carlson hysteresis on parametric curves, `PPCWMAX` and `DIRECT` are not supported yet, and CO2 injection into brine does not converge reliably. Results are not validated against another simulator.
 
 ## Installation
 
 ```bash
-pip install bores-framework
+pip install bores-framework          # or: uv add bores-framework
+uv add "git+https://github.com/ti-oluwa/bores.git@main"   # the current API, ahead of PyPI
+uv add "bores-framework[loguru]"     # optional: route logs through loguru
 ```
 
-Or with [uv](https://docs.astral.sh/uv/):
+Python 3.10 or newer. The first run compiles numba kernels, which takes a while and is cached for the runs after it.
 
-```bash
-uv add bores-framework
-```
+## Load a case
 
-The PyPI release lags behind `main` quite a bit right now given the migration above, so if you want to try the current deck-based API, installing from `main` directly is the better bet:
-
-```bash
-uv add "git+https://github.com/ti-oluwa/bores.git@main"
-```
-
-## Quick Example
-
-`SimulationCase.from_deck` is the recommended way to load a model: point it at an Eclipse/GRDECL-style `.DATA` file and it builds the grid, PVT, saturation functions, rock model, boundary conditions, wells, and schedule off it, then resolves an initial reservoir state, all in one call.
+`SimulationCase.from_deck` reads an Eclipse-style `.DATA` file and builds the grid, PVT, saturation functions, rock, wells, boundary conditions, schedule and initial state in one call.
 
 ```python
+import bores
 from bores.deck import DeckFile
-from bores.simulation.case import SimulationCase
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 
-df = DeckFile("path/to/model.DATA", encoding="utf-8")
+deck = DeckFile("path/to/MODEL.DATA", encoding="utf-8")
+wellbore = homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=deck.unit_system)
 
-# One call loads the compiled model, initial reservoir state, and schedule, all read from the deck.
-wellbore = homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=df.unit_system)
-case = SimulationCase.from_deck(df, tubing_performance=wellbore, temperature=200.0)
+case = bores.SimulationCase.from_deck(
+    deck, title="My model", tubing_performance=wellbore, temperature=200.0
+)
+case.validate()   # reports problems before a long run, such as cells with no pore volume
 
 grid = case.model.reservoir.grid
-print(f"cells: {grid.n_cells}, faces: {grid.n_faces}, bbox: {grid.bounding_box}")
-print(f"mean initial pressure: {case.initial_state.pressure.mean():.1f}")
-print(f"wells: {list(case.model.wells.names) if case.model.wells else []}")
-print(f"scheduled items: {len(case.schedule)}")
+print(grid.n_cells, case.model.wells.names, len(case.schedule))
+print(case.initial_state.pressure.mean())
 ```
 
-If you want more control than a deck gives you, or you're building a model by hand rather than loading one, every piece `SimulationCase` builds internally (`Grid`, `PVT`, `SatFunc`, `Rock`, `Reservoir`, `BlackOil`, `WellSystem`, `BoundaryConditions`) is still usable on its own, `load_case`/`SimulationCase.from_deck` just wires them together for you.
+`bores.load_case(deck, ...)` is the function form. `tubing_performance` is one wellbore model for every well, or a mapping from well name to its own. Every piece a case is made of (`Grid`, `PVT`, `SatFunc`, `Rock`, `Reservoir`, `BlackOil`, `WellSystem`, `BoundaryConditions`) can also be built by hand and used on its own.
 
-See `examples/` for a fuller version of this, including grid visualization with PyVista.
+## Run it
+
+`bores.run` is a generator: it advances the case one accepted step at a time and yields as it goes, so you can stop early, plot, or save states inside the loop.
+
+```python
+# What happened, without the states
+*_, summary = bores.run(case)
+
+# The state at the end of every accepted step too
+for update in bores.run(case, yield_states=True):
+    state = update.state                       # BlackOilModelState
+    print(state.time, state.reservoir.pressure.mean())
+    if state.reservoir.pressure.min() < 500:
+        bores.stop("Pressure fell below 500.")  # ends cleanly after this step
+summary = update.summary
+```
+
+### The run summary
+
+The last yield carries a `RunSummary` (the same object `update.summary` points to throughout):
+
+```python
+print(summary.steps, summary.rejections, summary.newton_iterations)
+print(summary.time, summary.wall_time)            # time reached, seconds in the loop
+print(summary.stop_reason)                        # set when bores.stop() ended the run
+print(summary.maximum_mass_balance_error)         # fraction of pore volume
+print(summary.ledger)                             # material balance by component
+df = summary.report.as_dataframe()                # the deck's SUMMARY vectors, FOPR, WBHP, ...
+```
+
+`summary.report` holds the vectors the deck's `SUMMARY` section asked for. `as_dataframe()` gives a pandas table (polars is also supported), one column per vector.
+
+### The state
+
+`update.state` is the reservoir and the wells at that time, in the case's output precision (float32 by default; the solve itself runs in float64):
+
+```python
+reservoir = update.state.reservoir
+reservoir.pressure, reservoir.water_saturation, reservoir.oil_saturation, reservoir.gas_saturation
+reservoir.solution_gor          # dissolved gas, per cell
+update.state.wells              # rates and bottom-hole pressures per well, or None
+update.state.time
+```
+
+Arrays are flat, one value per cell of the grid. To draw one on the grid:
+
+```python
+import pyvista as pv
+from bores.grids.utils import make_pyvista_grid
+
+mesh = make_pyvista_grid(
+    case.model.reservoir.grid,
+    cell_data={"So": reservoir.oil_saturation},
+    use_hexahedra=True,
+)
+mesh.plot(scalars="So", show_edges=True)
+```
+
+## Watch a run: `observe`, history and observers
+
+`bores.observe` is `run` with a display. It yields exactly what `run` yields.
+
+```python
+history = bores.HistoryObserver()
+for update in bores.observe(case, yield_states=True, display="panel", history=history):
+    pass
+
+print(history.describe())             # steps, cuts, Newton iterations, wall-time percentiles
+print(history.summary_table())        # one-row-per-run table
+steps = history.steps_table()         # a DataFrame, one row per accepted step
+cuts = history.rejections_table()     # one row per cut step, with the reason
+wells = history.wells_table()         # per-well values over the run
+```
+
+`display` is `"panel"` (a live panel with the step, Newton iterations and ETA), `"bar"` (a progress bar), `"log"` (one log line per step) or `"none"`. `every=10` shows or logs every tenth step. When the run does not need its states, `for _ in bores.observe(case)` is enough.
+
+### Your own observer
+
+Subclass `RunObserver` and override only the hooks you need. Every hook does nothing by default.
+
+```python
+class PressureWatcher(bores.RunObserver):
+    def on_run_start(self, info):
+        print(f"{info.n_active_cells} active cells, components {info.components}")
+
+    def on_step_accepted(self, report):
+        if report.cuts:
+            print(f"step {report.step} needed {report.cuts} cut(s)")
+
+    def on_step_rejected(self, report):
+        print(f"rejected at day {report.time:.2f}: {report.reason}, worst cell {report.worst_cell}")
+
+    def on_run_end(self, summary, error):
+        print("failed" if error else f"done in {summary.wall_time:.0f} s")
+
+bores.run(case, observers=[PressureWatcher(), bores.LogObserver(every=10)])
+```
+
+A `StepReport` carries `step`, `time` (days), `step_size`, `cuts`, `newton_iterations`, `switches`, `maximum_pressure_change` and `maximum_saturation_change`. A `RejectionReport` adds the `reason` and the per-equation `cnv` of the Newton iteration that failed. `LogObserver` writes those lines to the `bores.simulation.progress` logger.
+
+## Metrics
+
+A metric is a number recorded at the end of accepted steps. It shows up in the panel, the log lines and a column of `history.steps_table()`.
+
+```python
+@bores.metric(name="mean pressure", unit="psia", format="{:.1f}", every=5)
+def mean_pressure(context):
+    return context.state().reservoir.pressure.mean()   # state() copies every array: call it sparingly
+
+@bores.metric(name="Newton per step")
+def newton(context):
+    return context.report.newton_iterations             # cheap: read from the report
+
+history = bores.HistoryObserver()
+bores.run(case, observers=[history], metrics=[mean_pressure, newton, bores.process_rss])
+```
+
+A metric that raises is warned about once, recorded as `NaN` and dropped after repeated failures, so it never ends a run. Returning `None` skips the step. `bores.process_rss` and `bores.peak_rss` are ready-made memory metrics (they need `psutil`).
+
+## Tune the solver
+
+```python
+options = bores.NewtonOptions(maximum_newton_iterations=15, newton_tolerance=1e-5)
+bores.run(case, newton_options=options)
+```
+
+`NewtonOptions` also holds the relaxed tolerance, the mass-balance tolerance and the linear-solver settings. Run-wide physics and output settings (`RunSpec` and the `*Options` classes) come from the deck's `RUNSPEC`, `TUNING` and `OPTIONS` sections, or can be set on the case.
+
+## Logging
+
+BORES logs through the standard `logging` module under the `bores` logger. Importing it installs no handler and prints nothing. Turn logging on when you want it:
+
+```python
+bores.configure_logging(
+    level="INFO",
+    sinks={
+        "bores.wells*": "logs/wells.log",    # a channel to its own file
+        "level>=WARNING": "logs/problems.log",
+        "*": "stderr",                        # the rest, coloured on a terminal
+    },
+)
+```
+
+A sink is `"stderr"`, `"stdout"`, a file path, `"loguru"`, a callable or an object with `write(event)`. Routes match a logger name pattern, a field (`"well=PROD-1"`) or a level (`"level>=WARNING"`). Records carry fields such as `step` and `time_days`, and `format="json"` writes one JSON object per line. Environment variables `BORES_LOG`, `BORES_LOG_FILE` and `BORES_LOG_FORMAT` are read with `configure_logging(from_environment=True)`. `NO_COLOR` turns colour off and `FORCE_COLOR` forces it on.
 
 ## Features
 
-Not all of this is fully tested yet.
+- **Grids**: Cartesian, corner-point and polyhedral, with faults, NNCs and transmissibility multipliers; GRDECL, VTU, meshio and Gmsh input and output.
+- **Fluids and rock**: black-oil PVT from correlations or tables, relative permeability (Brooks-Corey, LET, tabular, three-phase mixing rules, hysteresis), capillary pressure (Brooks-Corey, Leverett J, Van Genuchten, tabular), end-point scaling, `JFUNC`, `SWATINIT`, rock compressibility by region.
+- **Initial state and boundaries**: equilibration with transition zones, wet gas and depth tables; Carter-Tracy and Fetkovich aquifers and flux aquifers through `AQUANCON`.
+- **Wells and schedule**: BHP and rate control, multi-lateral wells, wellbore hydraulics (homogeneous, Beggs and Brill, Hagedorn and Brown, Gray, Woldesemayat and Ghajar), VFP tables, and events (time, step, date, interval, threshold, `AllOf`/`AnyOf`) for time-varying behaviour.
+- **Time stepping and output**: adaptive steps that follow CFL, saturation, pressure, material balance and Newton signals and land on report times; summary vectors to pandas or polars; HDF5, Zarr, JSON and YAML storage.
+- **Linear solvers**: BiCGSTAB, GMRES, CG and direct, with ILU, AMG and CPR preconditioners.
 
-**Model input**
-
-- Eclipse/GRDECL-style deck parsing, with `SimulationCase.from_deck` to load a compiled model, initial state and schedule in one call.
-
-**Grids**
-
-- Cartesian, corner-point (free-form) and polyhedral grids, with faults, NNCs and transmissibility multipliers.
-- Import and export for GRDECL, VTU, meshio formats and Gmsh.
-
-**Fluids and rock**
-
-- Three-phase black-oil PVT, correlation-based (Standing, Vazquez-Beggs, Hall-Yarborough, and more) or table-based.
-- Relative permeability (Brooks-Corey, LET, tabular) with three-phase mixing rules, including hysteresis.
-- Capillary pressure (Brooks-Corey, Leverett J-function, Van Genuchten, tabular), end point scaling, `JFUNC` and `SWATINIT`.
-- Rock compressibility by region (`ROCK`, `ROCKOPTS`, `ROCKTAB`).
-
-**Initial state and boundaries**
-
-- Initialization and equilibration, including capillary transition zones, wet gas, and dissolved-gas and vaporized-oil depth tables.
-- Carter-Tracy and Fetkovich analytic aquifers and flux-specified aquifers, attached to grid faces through `AQUANCON`.
-
-**Wells and schedule**
-
-- Wells with BHP and rate control, multi-lateral wells, wellbore hydraulics (homogeneous, Beggs and Brill, Hagedorn and Brown, Gray, Woldesemayat and Ghajar) and VFP tables.
-- A schedule and event API (time, time step, date, interval and threshold events, with `AllOf`/`AnyOf`) for time-varying well and group behaviour.
-- Adaptive time stepping (`Timer`): step sizes follow CFL, saturation, pressure, material-balance and Newton signals, land exactly on report and event times, recover from rejected steps, and can be built from `TSTEP`/`DATES` and `TUNING`.
-- Summary vectors (`FOPR`, `WBHP`, `FOIP`, `RPR`, ...) recorded to a `SummaryReport` from the deck's `SUMMARY` section, exportable to pandas or polars.
-
-**Solvers and storage**
-
-- A `units` module for unit systems and conversions, with unit-system contexts.
-- Linear solvers (BiCGSTAB, GMRES, CG, direct, and more) with ILU, AMG and CPR preconditioners.
-- HDF5, Zarr, JSON and YAML storage backends with serialization.
-
-**Planned**
-
-- Coupling the well module to the solver kernel.
-- A fully implicit solver kernel.
-- Todd-Longstaff miscible flooding (solvent support). The correlations and model option exist; the solver side does not.
-- A visualization API for model state and results (1D time series, 2D maps, 3D rendering).
-- Post-simulation analysis (recovery factors, sweep efficiency, front tracking).
+**Planned**: Todd-Longstaff miscible flooding, a visualization API (time series, maps, 3D), and post-simulation analysis (recovery factors, sweep efficiency).
 
 ## Development
 
