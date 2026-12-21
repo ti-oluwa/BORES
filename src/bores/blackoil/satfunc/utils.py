@@ -6,6 +6,7 @@ import numpy as np
 import numpy.typing as npt
 from scipy.interpolate import PchipInterpolator
 
+from bores.blackoil.pvt.interpolation import CubicCurve, build_pchip_1d_interpolator
 from bores.constants import c
 from bores.errors import ValidationError
 from bores.types import (
@@ -244,7 +245,7 @@ def build_pchip_interpolant(
     spacing: Spacing,
     minimum_scale_span: Number | None = None,
     dtype: npt.DTypeLike = np.float64,
-) -> tuple[PchipInterpolator, PchipInterpolator]:
+) -> tuple[CubicCurve, CubicCurve]:
     """
     Builds a PCHIP interpolant (and its derivative) for a two-phase kr or Pc
     curve, optionally after expanding the knot field.
@@ -296,9 +297,14 @@ def build_pchip_interpolant(
         vals = source_pchip(expanded_saturation_field)
         saturation_field = expanded_saturation_field
 
-    interpolant = PchipInterpolator(saturation_field, vals)
-    derivative_interpolant: PchipInterpolator = interpolant.derivative(1)
-    return interpolant, derivative_interpolant
+    # The fit above is scipy's; the curves it returns are evaluated by compiled kernels.
+    fitted = PchipInterpolator(saturation_field, vals)
+    knots = np.asarray(fitted.x, dtype=np.float64)
+    knot_values = np.asarray(fitted(knots), dtype=np.float64)
+    return (
+        build_pchip_1d_interpolator(knots, knot_values),
+        build_pchip_1d_interpolator(knots, knot_values, derivative=True),
+    )
 
 
 @numba.njit(cache=True, inline="always", error_model="numpy")

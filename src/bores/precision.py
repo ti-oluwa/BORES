@@ -13,7 +13,7 @@ __all__ = [
     "with_precision",
 ]
 
-_precision_context: ContextVar[npt.DTypeLike] = ContextVar("bores_precision", default=np.float32)
+_precision_context: ContextVar[npt.DTypeLike] = ContextVar("bores_precision", default=np.float64)
 
 
 def get_dtype() -> npt.DTypeLike:

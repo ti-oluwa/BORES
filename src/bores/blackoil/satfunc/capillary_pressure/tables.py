@@ -6,9 +6,9 @@ import warnings
 import attrs
 import numpy as np
 import numpy.typing as npt
-from scipy.interpolate import PchipInterpolator
 from typing_extensions import Self
 
+from bores.blackoil.pvt.interpolation import CubicCurve
 from bores.blackoil.satfunc.capillary_pressure.scaled import (
     query_scaled_gas_oil_capillary_pressure,
     query_scaled_gas_water_capillary_pressure,
@@ -303,8 +303,8 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
     Defaults to `get_dtype()` when `None`.
     """
 
-    _interp: PchipInterpolator = attrs.field(init=False, repr=False)
-    _d_interp: PchipInterpolator = attrs.field(init=False, repr=False)
+    _interp: CubicCurve = attrs.field(init=False, repr=False)
+    _d_interp: CubicCurve = attrs.field(init=False, repr=False)
 
     def __attrs_post_init__(self) -> None:
         if self.reference_phase not in ("wetting", "non_wetting"):

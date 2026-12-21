@@ -255,7 +255,7 @@ class RunObserver:
         """
 
 
-def format_or_dash(value: float, spec: str) -> str:
+def format_or_dash(value: Number, spec: str) -> str:
     """
     Formats a number for the live panel, or a dash when there is none yet.
 
@@ -715,6 +715,7 @@ class LivePanelObserver(RunObserver):
                 if one.name in report.metrics:
                     custom.add_row(one.name, one.render(report.metrics[one.name]))
             parts += ["", custom]
+
         if self.show_wells and report.wells:
             wells = Table(title="Wells", title_justify="left", box=None, pad_edge=False)
             wells.add_column("well", style="bold")

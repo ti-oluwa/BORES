@@ -8,9 +8,9 @@ import numpy as np
 import numpy.typing as npt
 from numba import types as nb_types
 from numba.extending import overload
-from scipy.interpolate import PchipInterpolator
 from typing_extensions import Self
 
+from bores.blackoil.pvt.interpolation import CubicCurve
 from bores.blackoil.satfunc.relperm.mixing_rules import (
     MixingRule,
     get_mixing_rule,
@@ -655,10 +655,10 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
     Defaults to `get_dtype()` when `None`.
     """
 
-    _wetting_interp: PchipInterpolator = attrs.field(init=False, repr=False)
-    _wetting_d_interp: PchipInterpolator = attrs.field(init=False, repr=False)
-    _non_wetting_interp: PchipInterpolator = attrs.field(init=False, repr=False)
-    _non_wetting_d_interp: PchipInterpolator = attrs.field(init=False, repr=False)
+    _wetting_interp: CubicCurve = attrs.field(init=False, repr=False)
+    _wetting_d_interp: CubicCurve = attrs.field(init=False, repr=False)
+    _non_wetting_interp: CubicCurve = attrs.field(init=False, repr=False)
+    _non_wetting_d_interp: CubicCurve = attrs.field(init=False, repr=False)
 
     def __attrs_post_init__(self) -> None:
         if self.reference_phase not in ("wetting", "non_wetting"):
@@ -752,7 +752,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
 
     def _query(
         self,
-        interpolant: PchipInterpolator,
+        interpolant: CubicCurve,
         reference: NumberOrArray[NDimension],
         extrapolate_left: Number,
         extrapolate_right: Number,
@@ -761,7 +761,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         Evaluates a pre-built PCHIP interpolant at `reference`, applying
         constant extrapolation at the boundaries. Result is cast to `self.dtype`.
 
-        :param interpolant: Pre-built `PchipInterpolator` instance.
+        :param interpolant: Pre-built `CubicCurve`.
         :param reference: Query saturation value(s) - scalar or array.
         :param extrapolate_left: Constant returned for values below the knot range.
         :param extrapolate_right: Constant returned for values above the knot range.
@@ -784,14 +784,14 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
 
     def _d_query(
         self,
-        d_interpolant: PchipInterpolator,
+        d_interpolant: CubicCurve,
         reference: NumberOrArray[NDimension],
     ) -> NumberOrArray[NDimension]:
         """
         Evaluates a pre-built PCHIP derivative interpolant at `reference`,
         returning zero (in `self.dtype`) outside the knot range.
 
-        :param d_interpolant: Pre-built derivative `PchipInterpolator`.
+        :param d_interpolant: Pre-built derivative `CubicCurve`.
         :param reference: Query saturation value(s) - scalar or array.
         :return: Derivative value(s) cast to `self.dtype`, with the same shape as `reference`.
         """

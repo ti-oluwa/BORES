@@ -30,6 +30,7 @@ from bores.types import (
 )
 
 __all__ = [
+    "CubicCurve",
     "build_linear_2d_interpolator",
     "build_linear_3d_interpolator",
     "build_pchip_1d_interpolator",
@@ -867,28 +868,36 @@ def prepare_1d(
     return knot_array, value_array, slopes  # type: ignore[return-value]
 
 
-def build_pchip_1d_interpolator(
-    knots: NumberArray[NDimension],
-    values: NumberArray[NDimension],
-    *,
-    derivative: bool = False,
-    dtype: npt.DTypeLike = np.float64,
-) -> typing.Callable[[NumberArray[NDimension]], NumberArray[NDimension]]:
+class CubicCurve:
     """
-    Builds a shape-preserving cubic through one-axis data, or its exact slope.
-
-    :param knots: Positions of the data, strictly increasing.
-    :param values: The data at each knot.
-    :param derivative: Interpolate the slope of the cubic instead of its value.
-    :param dtype: Data type of the returned values.
-    :returns: A function `(x) -> y` that returns an array shaped like `x`. Outside the knots the
-        cubic of the nearest interval is continued.
-    :raises ValidationError: If the axis is too short or does not strictly increase, or the data
-        does not match it.
+    A shape-preserving cubic through one-axis data, or its exact slope, evaluated by a compiled
+    kernel. Outside the knots the cubic of the nearest interval is continued.
     """
-    knot_array, value_array, slopes = prepare_1d(knots=knots, values=values)
 
-    def interpolator(x: NumberArray[NDimension]) -> NumberArray[NDimension]:
+    def __init__(
+        self,
+        knots: NumberArray[NDimension],
+        values: NumberArray[NDimension],
+        *,
+        derivative: bool = False,
+        dtype: npt.DTypeLike = np.float64,
+    ) -> None:
+        """
+        :param knots: Positions of the data, strictly increasing.
+        :param values: The data at each knot.
+        :param derivative: Evaluate the slope of the cubic instead of its value.
+        :param dtype: Data type of the returned values.
+        :raises ValidationError: If the axis is too short or does not strictly increase, or the
+            data does not match it.
+        """
+        self.x, self.values, self.slopes = prepare_1d(knots=knots, values=values)
+        """Knots, data and slope of the cubic at each knot."""
+        self.derivative = derivative
+        """Whether the curve is the slope of the cubic."""
+        self.dtype = np.dtype(dtype)
+        """Data type of the returned values."""
+
+    def __call__(self, x: NumberArray[NDimension]) -> NumberArray[NDimension]:
         """
         Evaluates the curve.
 
@@ -902,18 +911,38 @@ def build_pchip_1d_interpolator(
             evaluate_1d_parallel if flat.shape[0] >= PARALLEL_THRESHOLD else evaluate_1d_serial
         )
         kernel(
-            knots=knot_array,
-            values=value_array,
-            slopes=slopes,
-            queries=flat,  # type: ignore[arg-type]
-            derivative=derivative,
+            knots=self.x,
+            values=self.values,
+            slopes=self.slopes,
+            queries=flat,
+            derivative=self.derivative,
             out=out,
         )
         return typing.cast(
-            "NumberArray[NDimension]", out.astype(dtype, copy=False).reshape(queries.shape)
+            "NumberArray[NDimension]", out.astype(self.dtype, copy=False).reshape(queries.shape)
         )
 
-    return interpolator
+
+def build_pchip_1d_interpolator(
+    knots: NumberArray[NDimension],
+    values: NumberArray[NDimension],
+    *,
+    derivative: bool = False,
+    dtype: npt.DTypeLike = np.float64,
+) -> CubicCurve:
+    """
+    Builds a shape-preserving cubic through one-axis data, or its exact slope.
+
+    :param knots: Positions of the data, strictly increasing.
+    :param values: The data at each knot.
+    :param derivative: Interpolate the slope of the cubic instead of its value.
+    :param dtype: Data type of the returned values.
+    :returns: A callable `(x) -> y` that returns an array shaped like `x`, and has the knots as
+        `x`. Outside the knots the cubic of the nearest interval is continued.
+    :raises ValidationError: If the axis is too short or does not strictly increase, or the data
+        does not match it.
+    """
+    return CubicCurve(knots, values, derivative=derivative, dtype=dtype)
 
 
 def build_pchip_1d_inverse(

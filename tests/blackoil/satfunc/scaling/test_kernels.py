@@ -328,3 +328,50 @@ class TestVerticalScaling:
         )
         assert pressure[0] == pytest.approx(15.0)
         assert derivative[0] == pytest.approx(-2.0 * 0.5 * 3.0)
+
+
+class TestParallelAxisMap:
+    """Many cells are mapped across the threads, to the same axis as one thread gives."""
+
+    @pytest.mark.parametrize(
+        "curve", [kernels.WATER, kernels.OIL_WATER, kernels.GAS, kernels.OIL_GAS]
+    )
+    def test_the_threads_map_every_cell_as_one_thread_does(self, curve: int) -> None:
+        size = kernels.PARALLEL_CELLS + 17
+        random = np.random.default_rng(5)
+        per_cell = dict(
+            critical_water=random.uniform(0.15, 0.3, size),
+            critical_oil_water=random.uniform(0.1, 0.3, size),
+            maximum_water=random.uniform(0.85, 1.0, size),
+            critical_gas=random.uniform(0.0, 0.1, size),
+        )
+        endpoints = CellEndpoints(
+            **{
+                name: per_cell.get(name, np.array([value], dtype=np.float64))
+                for name, value in DEFAULTS.items()
+            },
+            three_point=False,
+        )
+        saturation = random.uniform(0.0, 1.0, size)
+
+        def run(kernel):
+            buffers = make_table_axis_buffers(size=size, dtype=np.float64)
+            kernel(
+                curve=curve,
+                saturation=saturation,
+                endpoints=endpoints,
+                table_low=0.2,
+                table_middle=0.5,
+                table_high=1.0,
+                complement=1.0,
+                axis_is_own=False,
+                epsilon=EPSILON,
+                out_axis=buffers.axis_saturation,
+                out_slope=buffers.axis_slope,
+            )
+            return buffers
+
+        serial = run(kernels.map_to_table_axis)
+        parallel = run(kernels.map_to_table_axis_parallel)
+        np.testing.assert_array_equal(parallel.axis_saturation, serial.axis_saturation)
+        np.testing.assert_array_equal(parallel.axis_slope, serial.axis_slope)

@@ -179,6 +179,54 @@ def get_curve_points(
     )
 
 
+PARALLEL_CELLS = 4096
+"""Cells at or above which a scaling kernel runs on all threads. Below it the serial loop wins."""
+
+
+@numba.njit(cache=True, inline="always", error_model="numpy")
+def map_cell_to_table_axis(
+    cell: Integer,
+    curve: Integer,
+    saturation: NumberArray[OneDimension],
+    endpoints: CellEndpoints,
+    table_low: Number,
+    table_middle: Number,
+    table_high: Number,
+    complement: Number,
+    axis_is_own: Boolean,
+    epsilon: Number,
+    out_axis: NumberArray[OneDimension],
+    out_slope: NumberArray[OneDimension],
+) -> None:
+    """Maps one cell's saturation onto the table's axis. See `map_to_table_axis`."""
+    flips_phase = curve == OIL_WATER or curve == OIL_GAS or curve == GAS_WATER_GAS
+    axis_sign = 1.0 if axis_is_own else -1.0
+    query_sign = -1.0 if flips_phase else 1.0
+    low, middle, high, connate_water = get_curve_points(
+        curve=curve, endpoints=endpoints, index=cell
+    )
+    if curve == OIL_WATER or curve == GAS_WATER_GAS:
+        own = 1.0 - saturation[cell]
+    elif curve == OIL_GAS:
+        own = 1.0 - connate_water - saturation[cell]
+    else:
+        own = saturation[cell]
+
+    mapped, slope = map_saturation(
+        saturation=own,
+        low=low,
+        middle=middle,
+        high=high,
+        table_low=table_low,
+        table_middle=table_middle,
+        table_high=table_high,
+        three_point=endpoints.three_point,
+        epsilon=epsilon,
+    )
+    out_axis[cell] = mapped if axis_is_own else complement - mapped
+    out_slope[cell] = axis_sign * query_sign * slope
+
+
 @numba.njit(cache=True, error_model="numpy")
 def map_to_table_axis(
     curve: Integer,
@@ -216,33 +264,53 @@ def map_to_table_axis(
     :param out_axis: Output, the saturation to read the table at.
     :param out_slope: Output, the derivative of `out_axis` with respect to `saturation`.
     """
-    flips_phase = curve == OIL_WATER or curve == OIL_GAS or curve == GAS_WATER_GAS
-    axis_sign = 1.0 if axis_is_own else -1.0
-    query_sign = -1.0 if flips_phase else 1.0
-    for i in range(saturation.shape[0]):
-        low, middle, high, connate_water = get_curve_points(
-            curve=curve, endpoints=endpoints, index=i
-        )
-        if curve == OIL_WATER or curve == GAS_WATER_GAS:
-            own = 1.0 - saturation[i]
-        elif curve == OIL_GAS:
-            own = 1.0 - connate_water - saturation[i]
-        else:
-            own = saturation[i]
-
-        mapped, slope = map_saturation(
-            saturation=own,
-            low=low,
-            middle=middle,
-            high=high,
+    for cell in range(saturation.shape[0]):
+        map_cell_to_table_axis(
+            cell=cell,
+            curve=curve,
+            saturation=saturation,
+            endpoints=endpoints,
             table_low=table_low,
             table_middle=table_middle,
             table_high=table_high,
-            three_point=endpoints.three_point,
+            complement=complement,
+            axis_is_own=axis_is_own,
             epsilon=epsilon,
+            out_axis=out_axis,
+            out_slope=out_slope,
         )
-        out_axis[i] = mapped if axis_is_own else complement - mapped
-        out_slope[i] = axis_sign * query_sign * slope
+
+
+@numba.njit(parallel=True, cache=True, error_model="numpy")
+def map_to_table_axis_parallel(
+    curve: Integer,
+    saturation: NumberArray[OneDimension],
+    endpoints: CellEndpoints,
+    table_low: Number,
+    table_middle: Number,
+    table_high: Number,
+    complement: Number,
+    axis_is_own: Boolean,
+    epsilon: Number,
+    out_axis: NumberArray[OneDimension],
+    out_slope: NumberArray[OneDimension],
+) -> None:
+    """Maps every cell's saturation onto the table's axis, across the threads. See `map_to_table_axis`."""
+    for cell in numba.prange(saturation.shape[0]):
+        map_cell_to_table_axis(
+            cell=cell,
+            curve=curve,
+            saturation=saturation,
+            endpoints=endpoints,
+            table_low=table_low,
+            table_middle=table_middle,
+            table_high=table_high,
+            complement=complement,
+            axis_is_own=axis_is_own,
+            epsilon=epsilon,
+            out_axis=out_axis,
+            out_slope=out_slope,
+        )
 
 
 @numba.njit(cache=True, error_model="numpy")

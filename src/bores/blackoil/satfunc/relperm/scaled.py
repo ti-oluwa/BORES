@@ -104,7 +104,12 @@ def scale_phase(
     """
     size = saturation.shape[0]
     axis, slope = axis_buffers.axis_saturation[:size], axis_buffers.axis_slope[:size]
-    kernels.map_to_table_axis(
+    map_to_axis = (
+        kernels.map_to_table_axis_parallel
+        if size >= kernels.PARALLEL_CELLS
+        else kernels.map_to_table_axis
+    )
+    map_to_axis(
         curve=curve_id,
         saturation=saturation,
         endpoints=endpoints,
