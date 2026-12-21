@@ -69,7 +69,7 @@ tables, which differ a little from the undersaturated tables at the same ratio.
 
 def evaluate_properties(
     *, workspace: SolverWorkspace, clip_saturations: Boolean = False, curves_only: Boolean = False
-) -> None:
+) -> Boolean:
     """
     Refreshes the caches and every `CellProperties` array for the iterate `workspace.state.x`.
 
@@ -78,6 +78,7 @@ def evaluate_properties(
     :param clip_saturations: Clip the full-grid saturations to `[0, 1]` after unpacking. For an
         iterate that has not been switched yet, whose saturations may lie outside, when only
         the saturation curves and volume factors at its pressure are wanted.
+    :returns: Whether every saturation was within round-off of `[0, 1]` before any clipping.
     :param curves_only: Refresh only the PVT cache (the saturated ratio curves and volume factors
         at the iterate's pressure), which is what the variable switching reads. The saturation
         functions keep what the last full evaluation left, which only enter the PVT through
@@ -88,6 +89,11 @@ def evaluate_properties(
     system = workspace.phase_system
     topology = workspace.topology
     row_to_cell = topology.active.row_to_cell
+
+    if not curves_only and not clip_saturations and workspace.state.properties_current[0]:
+        # The variable update evaluated this iterate and switched nothing
+        workspace.state.properties_current[0] = False
+        return True
 
     unpack_variables(
         x=workspace.state.x,
@@ -104,13 +110,16 @@ def evaluate_properties(
         out_vaporized_oil_ratio=state.vaporized_oil_gas_ratio,
         out_gas_solubility_in_water=state.gas_solubility_in_water,
     )
+    in_band = True
     for saturation in (state.water_saturation, state.oil_saturation, state.gas_saturation):
         # A saturation a round-off outside `[0, 1]` (the oil of a cell with none left, found as
         # `1 - Sw - Sg`) is brought in. One further out is left, for the saturation curves to refuse.
-        if clip_saturations or (
+        within = (
             saturation.min() >= -ROUNDOFF_SATURATION
             and saturation.max() <= 1.0 + ROUNDOFF_SATURATION
-        ):
+        )
+        in_band = in_band and bool(within)
+        if clip_saturations or within:
             np.clip(saturation, 0.0, 1.0, out=saturation)
 
     oil_is_saturated, gas_is_saturated, water_is_saturated = workspace.regime_buffers
@@ -174,7 +183,7 @@ def evaluate_properties(
     pvt = compute_pvt_cache(**pvt_arguments)  # type: ignore[arg-type]
     apply_ratio_ceilings(workspace=workspace, pvt_arguments=pvt_arguments)
     if curves_only:
-        return
+        return in_band
 
     inputs.reservoir_model.compute_pore_volumes_and_derivative(
         pressure=state.pressure,
@@ -204,6 +213,7 @@ def evaluate_properties(
         pvt=pvt,
         out=workspace.properties,
     )
+    return in_band
 
 
 def apply_ratio_ceilings(

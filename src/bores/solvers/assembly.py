@@ -70,6 +70,8 @@ def begin_step(*, workspace: SolverWorkspace, time_step_size: Number | None = No
     if limited:
         start_step_ceilings(workspace=workspace)
 
+    # The iterate a failed step left is not this step's start
+    workspace.state.properties_current[0] = False
     evaluate_properties(workspace=workspace)
     state = workspace.state
     np.copyto(state.step_start_x, state.x)

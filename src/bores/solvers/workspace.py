@@ -230,6 +230,13 @@ class VariableState(typing.NamedTuple):
     capped_vaporized_ratio: FloatArray[OneDimension]
     """Shape `(n_cells,)`. Scratch: `Rv` with the capped cells held at their ceiling."""
 
+    properties_current: BooleanArray[OneDimension]
+    """
+    Shape `(1,)`. Whether the caches and `CellProperties` already hold the iterate `x`. The
+    variable update sets it when the properties it evaluated for the switching tests were not
+    changed by switching, and the next full evaluation clears it and skips its own work.
+    """
+
 
 class CellProperties(typing.NamedTuple):
     """
@@ -748,6 +755,7 @@ def build_solver_workspace(
         capped_gas_flags=np.zeros(grid.n_cells, dtype=np.bool_),  # type: ignore[arg-type]
         capped_solution_gor=np.zeros(grid.n_cells, dtype=FLOAT),  # type: ignore[arg-type]
         capped_vaporized_ratio=np.zeros(grid.n_cells, dtype=FLOAT),  # type: ignore[arg-type]
+        properties_current=np.zeros(1, dtype=np.bool_),  # type: ignore[arg-type]
     )
     properties = CellProperties(
         saturations=np.zeros((n_rows, 3), dtype=FLOAT),  # type: ignore[arg-type]

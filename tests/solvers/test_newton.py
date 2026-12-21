@@ -135,3 +135,34 @@ class TestOscillationDetector:
     def test_a_falling_residual_does_not_ring(self, history: list[float]) -> None:
         latest = history[-1] * 0.5 if history else 1.0
         assert not _rings(history, latest)
+
+
+class TestPropertiesReuse:
+    def test_properties_the_update_made_are_reused_and_equal_a_fresh_evaluation(
+        self, monkeypatch
+    ) -> None:
+        from bores.solvers import properties
+
+        calls: list[int] = []
+        original = properties.compute_pvt_cache
+
+        def counting(**arguments):
+            calls.append(1)
+            return original(**arguments)
+
+        monkeypatch.setattr(properties, "compute_pvt_cache", counting)
+        _, workspace = make_case_with_wells(name="three_phase")
+        begin_step(workspace=workspace)
+        result = run_newton(
+            workspace=workspace, time_step_size=0.5, time=0.5, newton_options=NewtonOptions()
+        )
+        assert result.converged
+        # An evaluation at every assembly and every update, begin_step's one, and one fewer where
+        # the update switched nothing
+        assert len(calls) < 1 + 2 * result.iterations + 1
+
+        kept = [np.array(array) for array in workspace.properties]
+        workspace.state.properties_current[0] = False
+        properties.evaluate_properties(workspace=workspace)
+        for before, after in zip(kept, workspace.properties, strict=True):
+            np.testing.assert_array_equal(before, np.asarray(after))

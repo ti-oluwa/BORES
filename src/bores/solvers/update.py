@@ -99,10 +99,13 @@ def update_variables(
                 saturation_change, np.abs(applied[gas_rows, system.switch_column]).max()
             )
 
+    x_before = None
+    in_band = False
     if system.switch_column >= 0:
-        evaluate_properties(workspace=workspace, clip_saturations=True, curves_only=True)
+        in_band = evaluate_properties(workspace=workspace, clip_saturations=True)
         # The curves at the pressure the update has just set
         rs_curve, rv_curve = effective_curves(workspace=workspace)
+        x_before = state.x.copy()
         apply_variable_switching(
             x=state.x,
             tag=state.tag,
@@ -125,8 +128,12 @@ def update_variables(
             water_formation_volume_factor=pvt.water_formation_volume_factor,
             gas_formation_volume_factor=pvt.gas_formation_volume_factor,
         )
+    switches = (state.tag != tag_before).sum()
+    if x_before is not None and in_band and switches == 0 and np.array_equal(x_before, state.x):
+        # Nothing the switching tests read has changed since, so the next assembly can use it
+        state.properties_current[0] = True
     return UpdateResult(
         maximum_pressure_change=np.abs(applied[:, 0]).max(),
         maximum_saturation_change=saturation_change,
-        switches=(state.tag != tag_before).sum(),
+        switches=switches,
     )
