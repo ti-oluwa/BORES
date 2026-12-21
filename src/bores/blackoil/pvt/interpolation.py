@@ -781,8 +781,8 @@ def linear_2d_point(
     """
     if pressure != pressure or temperature != temperature:
         return np.nan
-    i = find_cell(pressures, pressure)
-    j = find_cell(temperatures, temperature)
+    i = find_cell(knots=pressures, x=pressure)
+    j = find_cell(knots=temperatures, x=temperature)
     clamped_temperature = min(max(temperature, temperatures[0]), temperatures[-1])
     toward_next_temperature = (clamped_temperature - temperatures[j]) / (
         temperatures[j + 1] - temperatures[j]
@@ -826,14 +826,14 @@ def evaluate_linear_2d_serial(
     """Fills `out` with `linear_2d_point` at every query, on one thread."""
     for query in range(query_pressures.shape[0]):
         out[query] = linear_2d_point(
-            pressures,
-            temperatures,
-            table,
-            slopes,
-            query_pressures[query],
-            query_temperatures[query],
-            reciprocal,
-            derivative,
+            pressures=pressures,
+            temperatures=temperatures,
+            table=table,
+            slopes=slopes,
+            pressure=query_pressures[query],
+            temperature=query_temperatures[query],
+            reciprocal=reciprocal,
+            derivative=derivative,
         )
 
 
@@ -852,14 +852,14 @@ def evaluate_linear_2d_parallel(
     """Fills `out` with `linear_2d_point` at every query, across the threads."""
     for query in numba.prange(query_pressures.shape[0]):
         out[query] = linear_2d_point(
-            pressures,
-            temperatures,
-            table,
-            slopes,
-            query_pressures[query],
-            query_temperatures[query],
-            reciprocal,
-            derivative,
+            pressures=pressures,
+            temperatures=temperatures,
+            table=table,
+            slopes=slopes,
+            pressure=query_pressures[query],
+            temperature=query_temperatures[query],
+            reciprocal=reciprocal,
+            derivative=derivative,
         )
 
 
@@ -899,9 +899,9 @@ def linear_3d_point(
     """
     if pressure != pressure or temperature != temperature or third != third:
         return np.nan
-    i = find_cell(pressures, pressure)
-    j = find_cell(temperatures, temperature)
-    k = find_cell(thirds, third)
+    i = find_cell(knots=pressures, x=pressure)
+    j = find_cell(knots=temperatures, x=temperature)
+    k = find_cell(knots=thirds, x=third)
     t1 = (temperature - temperatures[j]) / (temperatures[j + 1] - temperatures[j])
     t0 = 1.0 - t1
     s1 = (third - thirds[k]) / (thirds[k + 1] - thirds[k])
@@ -944,16 +944,16 @@ def evaluate_linear_3d_serial(
     """Fills `out` with `linear_3d_point` at every row of `points`, on one thread."""
     for query in range(points.shape[0]):
         out[query] = linear_3d_point(
-            pressures,
-            temperatures,
-            thirds,
-            table,
-            slopes,
-            points[query, 0],
-            points[query, 1],
-            points[query, 2],
-            reciprocal,
-            derivative,
+            pressures=pressures,
+            temperatures=temperatures,
+            thirds=thirds,
+            table=table,
+            slopes=slopes,
+            pressure=points[query, 0],
+            temperature=points[query, 1],
+            third=points[query, 2],
+            reciprocal=reciprocal,
+            derivative=derivative,
         )
 
 
@@ -972,16 +972,16 @@ def evaluate_linear_3d_parallel(
     """Fills `out` with `linear_3d_point` at every row of `points`, across the threads."""
     for query in numba.prange(points.shape[0]):
         out[query] = linear_3d_point(
-            pressures,
-            temperatures,
-            thirds,
-            table,
-            slopes,
-            points[query, 0],
-            points[query, 1],
-            points[query, 2],
-            reciprocal,
-            derivative,
+            pressures=pressures,
+            temperatures=temperatures,
+            thirds=thirds,
+            table=table,
+            slopes=slopes,
+            pressure=points[query, 0],
+            temperature=points[query, 1],
+            third=points[query, 2],
+            reciprocal=reciprocal,
+            derivative=derivative,
         )
 
 
@@ -1041,15 +1041,15 @@ def build_linear_2d_interpolator(
             else evaluate_linear_2d_serial
         )
         kernel(
-            pressure_knots,
-            temperature_knots,
-            values,
-            slopes,
-            flat_pressure,
-            flat_temperature,
-            reciprocal,
-            derivative,
-            out,
+            pressures=pressure_knots,  # type: ignore[arg-type]
+            temperatures=temperature_knots,  # type: ignore[arg-type]
+            table=values,  # type: ignore[arg-type]
+            slopes=slopes,  # type: ignore[arg-type]
+            query_pressures=flat_pressure,  # type: ignore[arg-type]
+            query_temperatures=flat_temperature,  # type: ignore[arg-type]
+            reciprocal=reciprocal,
+            derivative=derivative,
+            out=out,  # type: ignore[arg-type]
         )
         return out.reshape(shape).astype(dtype, copy=False)  # type: ignore[return-value]
 
@@ -1108,15 +1108,15 @@ def build_linear_3d_interpolator(
             else evaluate_linear_3d_serial
         )
         kernel(
-            pressure_knots,
-            temperature_knots,
-            third_knots,
-            values,
-            slopes,
-            queries,
-            reciprocal,
-            derivative,
-            out,
+            pressures=pressure_knots,  # type: ignore[arg-type]
+            temperatures=temperature_knots,  # type: ignore[arg-type]
+            thirds=third_knots,  # type: ignore[arg-type]
+            table=values,  # type: ignore[arg-type]
+            slopes=slopes,  # type: ignore[arg-type]
+            points=queries,  # type: ignore[arg-type]
+            reciprocal=reciprocal,
+            derivative=derivative,
+            out=out,  # type: ignore[arg-type]
         )
         return out.astype(dtype, copy=False)  # type: ignore[return-value]
 
