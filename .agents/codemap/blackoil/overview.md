@@ -19,8 +19,11 @@ Rich (editable, uncompiled) model; normalises all components to one unit system 
 ## pressure.py
 `compute_phase_pressures(reference_pressure, capillary pressures, reference_phase…)`: water/oil/gas phase pressures from a reference-phase pressure (oil by default; `FluidPhase` reference allows gas–water models).
 
+## interpolation.py
+Compiled (numba) interpolation kernels shared by `pvt/`, `satfunc/` and `pseudo_pressure.py`: linear 2D/3D, shape-preserving cubic 2D/3D, and the 1D `CubicCurve` with its inverse. Details in [pvt.md](pvt.md).
+
 ## pseudo_pressure.py (913L)
-Real-gas pseudo-pressure m(P)=2∫P/(μz) dP (Al-Hussainy): `compute_gas_pseudo_pressure`, vectorized / threaded-scalar table builders, `PseudoPressureTable` (`query`, `inverse`, `gradient` run on the compiled 1D cubic kernels in `pvt/interpolation.py`; `convert`), global cache (`build_pseudo_pressure_table`, `clear_…`, `get_…_cache_info`). Used for gas wells/IPR.
+Real-gas pseudo-pressure m(P)=2∫P/(μz) dP (Al-Hussainy): `compute_gas_pseudo_pressure`, vectorized / threaded-scalar table builders, `PseudoPressureTable` (`query`, `inverse`, `gradient` run on the compiled 1D cubic kernels in `blackoil/interpolation.py`; `convert`), global cache (`build_pseudo_pressure_table`, `clear_…`, `get_…_cache_info`). Used for gas wells/IPR.
 
 ## caches/ — per-step physics evaluation, in-place refreshable NamedTuples
 Convention: every `compute_*_cache(..., out=None)` allocates when `out is None`, else overwrites `out` in place and returns it. `make_new_cache` allocators.

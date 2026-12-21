@@ -33,7 +33,6 @@ __all__ = [
     "CubicCurve",
     "build_linear_2d_interpolator",
     "build_linear_3d_interpolator",
-    "build_pchip_1d_interpolator",
     "build_pchip_1d_inverse",
     "build_pchip_2d_derivative_interpolator",
     "build_pchip_2d_interpolator",
@@ -914,35 +913,13 @@ class CubicCurve:
             knots=self.x,
             values=self.values,
             slopes=self.slopes,
-            queries=flat,
+            queries=flat,  # type: ignore[arg-type]
             derivative=self.derivative,
             out=out,
         )
         return typing.cast(
             "NumberArray[NDimension]", out.astype(self.dtype, copy=False).reshape(queries.shape)
         )
-
-
-def build_pchip_1d_interpolator(
-    knots: NumberArray[NDimension],
-    values: NumberArray[NDimension],
-    *,
-    derivative: bool = False,
-    dtype: npt.DTypeLike = np.float64,
-) -> CubicCurve:
-    """
-    Builds a shape-preserving cubic through one-axis data, or its exact slope.
-
-    :param knots: Positions of the data, strictly increasing.
-    :param values: The data at each knot.
-    :param derivative: Interpolate the slope of the cubic instead of its value.
-    :param dtype: Data type of the returned values.
-    :returns: A callable `(x) -> y` that returns an array shaped like `x`, and has the knots as
-        `x`. Outside the knots the cubic of the nearest interval is continued.
-    :raises ValidationError: If the axis is too short or does not strictly increase, or the data
-        does not match it.
-    """
-    return CubicCurve(knots, values, derivative=derivative, dtype=dtype)
 
 
 def build_pchip_1d_inverse(
@@ -952,7 +929,7 @@ def build_pchip_1d_inverse(
     dtype: npt.DTypeLike = np.float64,
 ) -> typing.Callable[[NumberArray[NDimension]], NumberArray[NDimension]]:
     """
-    Builds the inverse of `build_pchip_1d_interpolator`'s curve for increasing data.
+    Builds the inverse of a `CubicCurve` for increasing data.
 
     :param knots: Positions of the data, strictly increasing.
     :param values: The data at each knot, not decreasing. A flat stretch gives its last position.

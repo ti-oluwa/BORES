@@ -10,7 +10,7 @@ from numba import types as nb_types
 from numba.extending import overload
 from typing_extensions import Self
 
-from bores.blackoil.pvt.interpolation import CubicCurve
+from bores.blackoil.interpolation import CubicCurve
 from bores.blackoil.satfunc.relperm.mixing_rules import (
     MixingRule,
     get_mixing_rule,

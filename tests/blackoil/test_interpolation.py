@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from scipy.interpolate import PchipInterpolator
 
-from bores.blackoil.pvt.interpolation import (
+from bores.blackoil.interpolation import (
     build_pchip_2d_derivative_interpolator,
     build_pchip_2d_interpolator,
     build_pchip_3d_derivative_interpolator,
@@ -199,7 +199,7 @@ def test_axes_must_be_increasing_and_the_table_must_fit_them() -> None:
 
 class TestCubicRuns:
     def test_a_large_query_gives_what_the_same_points_in_small_runs_give(self) -> None:
-        from bores.blackoil.pvt.interpolation import PARALLEL_THRESHOLD
+        from bores.blackoil.interpolation import PARALLEL_THRESHOLD
 
         rng = np.random.default_rng(3)
         temperatures = np.array([60.0, 120.0, 200.0, 300.0])
@@ -248,42 +248,42 @@ class TestCubicCurve:
     def test_value_and_slope_match_scipy_pchip(self) -> None:
         from scipy.interpolate import PchipInterpolator
 
-        from bores.blackoil.pvt.interpolation import build_pchip_1d_interpolator
+        from bores.blackoil.interpolation import CubicCurve
 
         reference = PchipInterpolator(self.KNOTS, self.VALUES)
         queries = np.random.default_rng(1).uniform(14.7, 8000.0, 400)
-        value = build_pchip_1d_interpolator(self.KNOTS, self.VALUES)
-        slope = build_pchip_1d_interpolator(self.KNOTS, self.VALUES, derivative=True)
+        value = CubicCurve(self.KNOTS, self.VALUES)
+        slope = CubicCurve(self.KNOTS, self.VALUES, derivative=True)
         np.testing.assert_allclose(value(queries), reference(queries), rtol=1e-12)
         np.testing.assert_allclose(slope(queries), reference.derivative(1)(queries), rtol=1e-11)
 
     def test_a_flat_stretch_in_the_data_stays_flat(self) -> None:
-        from bores.blackoil.pvt.interpolation import build_pchip_1d_interpolator
+        from bores.blackoil.interpolation import CubicCurve
 
         values = np.array([1.0, 2.0, 2.0, 2.0, 5.0, 6.0, 7.0])
-        value = build_pchip_1d_interpolator(self.KNOTS, values)
+        value = CubicCurve(self.KNOTS, values)
         between = np.linspace(200.0, 1500.0, 50)
         np.testing.assert_allclose(value(between), 2.0, rtol=1e-12)
 
     def test_the_inverse_returns_the_position_of_a_value(self) -> None:
-        from bores.blackoil.pvt.interpolation import (
-            build_pchip_1d_interpolator,
+        from bores.blackoil.interpolation import (
+            CubicCurve,
             build_pchip_1d_inverse,
         )
 
-        value = build_pchip_1d_interpolator(self.KNOTS, self.VALUES)
+        value = CubicCurve(self.KNOTS, self.VALUES)
         inverse = build_pchip_1d_inverse(self.KNOTS, self.VALUES)
         positions = np.random.default_rng(2).uniform(14.7, 8000.0, 500)
         np.testing.assert_allclose(inverse(value(positions)), positions, rtol=1e-9)
 
     def test_the_inverse_of_a_value_beyond_the_data_is_the_nearest_knot(self) -> None:
-        from bores.blackoil.pvt.interpolation import build_pchip_1d_inverse
+        from bores.blackoil.interpolation import build_pchip_1d_inverse
 
         inverse = build_pchip_1d_inverse(self.KNOTS, self.VALUES)
         np.testing.assert_array_equal(inverse(np.array([-5.0, 1e9])), [14.7, 8000.0])
 
     def test_data_that_decreases_cannot_be_inverted(self) -> None:
-        from bores.blackoil.pvt.interpolation import build_pchip_1d_inverse
+        from bores.blackoil.interpolation import build_pchip_1d_inverse
         from bores.errors import ValidationError
 
         with pytest.raises(ValidationError, match="not decrease"):

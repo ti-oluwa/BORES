@@ -10,8 +10,8 @@ from scipy.integrate import cumulative_trapezoid, quad  # type: ignore[import-un
 from scipy.interpolate import PchipInterpolator  # type: ignore[import-untyped]
 from typing_extensions import Self
 
-from bores.blackoil.pvt.interpolation import (
-    build_pchip_1d_interpolator,
+from bores.blackoil.interpolation import (
+    CubicCurve,
     build_pchip_1d_inverse,
 )
 from bores.constants import c
@@ -642,10 +642,8 @@ class PseudoPressureTable:
         knot_values = np.asarray(fitted(knots), dtype=np.float64)
         self._min_pressure = knots[0]
         self._max_pressure = knots[-1]
-        self._p_interp = build_pchip_1d_interpolator(knots, knot_values, dtype=dtype)
-        self._dp_interp = build_pchip_1d_interpolator(
-            knots, knot_values, derivative=True, dtype=dtype
-        )
+        self._p_interp = CubicCurve(knots, knot_values, dtype=dtype)
+        self._dp_interp = CubicCurve(knots, knot_values, derivative=True, dtype=dtype)
         self._inverse_interp = build_pchip_1d_inverse(knots, knot_values, dtype=dtype)
 
     def query(self, pressure: NumberOrArray[NDimension]) -> NumberOrArray[NDimension]:

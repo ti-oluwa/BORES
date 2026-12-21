@@ -8,7 +8,7 @@ import numpy as np
 import numpy.typing as npt
 from typing_extensions import Self
 
-from bores.blackoil.pvt.interpolation import CubicCurve
+from bores.blackoil.interpolation import CubicCurve
 from bores.blackoil.satfunc.capillary_pressure.scaled import (
     query_scaled_gas_oil_capillary_pressure,
     query_scaled_gas_water_capillary_pressure,

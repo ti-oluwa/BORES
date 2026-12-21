@@ -6,7 +6,7 @@ import numpy as np
 import numpy.typing as npt
 from scipy.interpolate import PchipInterpolator
 
-from bores.blackoil.pvt.interpolation import CubicCurve, build_pchip_1d_interpolator
+from bores.blackoil.interpolation import CubicCurve
 from bores.constants import c
 from bores.errors import ValidationError
 from bores.types import (
@@ -190,6 +190,7 @@ def build_saturation_reference_field(
     """
     if minimum_grid_span is None:
         minimum_grid_span = c.MINIMUM_SATURATION_SPAN
+        
     base_field = make_min_span_saturation_field(
         number_of_points=number_of_base_points,
         min_saturation=saturation_lower_bound,
@@ -302,8 +303,8 @@ def build_pchip_interpolant(
     knots = np.asarray(fitted.x, dtype=np.float64)
     knot_values = np.asarray(fitted(knots), dtype=np.float64)
     return (
-        build_pchip_1d_interpolator(knots, knot_values),
-        build_pchip_1d_interpolator(knots, knot_values, derivative=True),
+        CubicCurve(knots, knot_values),
+        CubicCurve(knots, knot_values, derivative=True),
     )
 
 

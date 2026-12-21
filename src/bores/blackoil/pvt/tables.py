@@ -12,8 +12,7 @@ from scipy.interpolate import (  # type: ignore[import-untyped]
 )
 from typing_extensions import Self
 
-from bores.blackoil.pvt.data import PVTData, PVTDataSet, get_stb_to_volume_factor
-from bores.blackoil.pvt.interpolation import (
+from bores.blackoil.interpolation import (
     build_linear_2d_interpolator,
     build_linear_3d_interpolator,
     build_pchip_2d_derivative_interpolator,
@@ -21,6 +20,7 @@ from bores.blackoil.pvt.interpolation import (
     build_pchip_3d_derivative_interpolator,
     build_pchip_3d_interpolator,
 )
+from bores.blackoil.pvt.data import PVTData, PVTDataSet, get_stb_to_volume_factor
 from bores.blackoil.pvt.live_oil import invert_interpolators
 from bores.blackoil.pvt.static import StaticPVT
 from bores.constants import c
@@ -1768,7 +1768,7 @@ class PVTTable(StoreSerializable):
         )
 
         result = np.zeros_like(pressure_array, dtype=dtype)
-        saturated = select_saturated_states(
+        saturated = select_saturated_states(  # type: ignore[assignment]
             pressure=pressure_array,
             saturation_pressure=bubble_point_array,
             saturated=saturated,
@@ -1945,7 +1945,7 @@ class PVTTable(StoreSerializable):
         )
 
         result = np.zeros_like(pressure_array, dtype=dtype)
-        saturated = select_saturated_states(
+        saturated = select_saturated_states(  # type: ignore[assignment]
             pressure=pressure_array,
             saturation_pressure=bubble_point_array,
             saturated=saturated,
@@ -2099,7 +2099,7 @@ class PVTTable(StoreSerializable):
         )
 
         result = np.zeros_like(pressure_array, dtype=dtype)
-        saturated = select_saturated_states(
+        saturated = select_saturated_states(  # type: ignore[assignment]
             pressure=pressure_array,
             saturation_pressure=bubble_point_array,
             saturated=saturated,
@@ -2243,7 +2243,7 @@ class PVTTable(StoreSerializable):
         )
 
         result = np.zeros_like(pressure_array, dtype=dtype)
-        saturated = select_saturated_states(
+        saturated = select_saturated_states(  # type: ignore[assignment]
             pressure=pressure_array,
             saturation_pressure=bubble_point_array,
             saturated=saturated,
@@ -2394,7 +2394,7 @@ class PVTTable(StoreSerializable):
         )
 
         result = np.zeros_like(pressure_array, dtype=dtype)
-        saturated = select_saturated_states(
+        saturated = select_saturated_states(  # type: ignore[assignment]
             pressure=pressure_array,
             saturation_pressure=bubble_point_array,
             saturated=saturated,
@@ -2541,7 +2541,7 @@ class PVTTable(StoreSerializable):
         )
 
         result = np.zeros_like(pressure_array, dtype=dtype)
-        saturated = select_saturated_states(
+        saturated = select_saturated_states(  # type: ignore[assignment]
             pressure=pressure_array,
             saturation_pressure=bubble_point_array,
             saturated=saturated,
@@ -2685,7 +2685,7 @@ class PVTTable(StoreSerializable):
                     bubble_point=np.atleast_1d(bubble_point_array),
                 )
                 result = np.zeros_like(pressure_array, dtype=self.dtype)
-                saturated = select_saturated_states(
+                saturated = select_saturated_states(  # type: ignore[assignment]
                     pressure=pressure_array,
                     saturation_pressure=bubble_point_array,
                     saturated=saturated,
@@ -3249,7 +3249,7 @@ class PVTTable(StoreSerializable):
         )
 
         result = np.zeros_like(pressure_array, dtype=dtype)
-        saturated = select_saturated_states(
+        saturated = select_saturated_states(  # type: ignore[assignment]
             pressure=pressure_array,
             saturation_pressure=bubble_point_array,
             saturated=saturated,

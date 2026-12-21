@@ -1,10 +1,10 @@
-"""Tests for the multilinear interpolation kernels of `bores.blackoil.pvt.interpolation`."""
+"""Tests for the multilinear interpolation kernels of `bores.blackoil.interpolation`."""
 
 import numpy as np
 import pytest
 from scipy.interpolate import RectBivariateSpline, RegularGridInterpolator, interp1d
 
-from bores.blackoil.pvt.interpolation import (
+from bores.blackoil.interpolation import (
     PARALLEL_THRESHOLD,
     build_linear_2d_interpolator,
     build_linear_3d_interpolator,
