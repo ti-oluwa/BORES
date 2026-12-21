@@ -3,6 +3,7 @@
 import typing
 from pathlib import Path
 
+import attrs
 import numpy as np
 import pytest
 
@@ -10,6 +11,7 @@ from bores.deck import DeckFile
 from bores.errors import ValidationError
 from bores.types import Number, UnitSystem
 from bores.units import get_conversion_factors
+from bores.validation import ValidationReport
 from bores.wells.base import WellType
 from bores.wells.hydraulics.vfp import (
     VFPData,
@@ -349,6 +351,30 @@ class TestVfpClasses:
         assert isinstance(VFPTable.from_deck(deck, table_number=3), VFPTable)
         assert [t.table_number for t in VFPTable.from_deck(deck)] == [3]
         assert 3 in VFPTables.from_deck(deck).producers
+
+
+class TestVfpCollectionValidation:
+    """A collection reports tables whose BHP does not rise with THP once, not once per table."""
+
+    def flat_table(self, number: int) -> VFPTable:
+        table = lookup_table(
+            flow_type=VFPFlowType.LIQUID,
+            water_type=VFPWaterFractionType.WATER_CUT,
+            gas_type=VFPGasFractionType.GAS_OIL_RATIO,
+        )
+        assert table is not None
+        return VFPTable(attrs.evolve(table._data, table_number=number))
+
+    def test_tables_that_do_not_rise_with_thp_give_one_warning_naming_them(self) -> None:
+        tables = VFPTables(producers={n: self.flat_table(n) for n in (1, 2, 3)})
+
+        report = tables.validate(report=ValidationReport())
+
+        assert len(report.warnings) == 1
+        message = report.warnings[0].message
+        assert "3 VFP table(s)" in message
+        assert all(f"producer {n}" in message for n in (1, 2, 3))
+        assert not report.errors
 
 
 class TestVfpThpInversion:

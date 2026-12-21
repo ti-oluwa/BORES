@@ -612,18 +612,32 @@ class VFPTable(StoreSerializable):
         :param report: Report to add findings to. If not given, raises on any error.
         :raises ValidationError: If no report is given and any error is found.
         """
-        bhps = self._data.bhps
-        if not np.isfinite(bhps).all():
+        problem = self.find_bhp_problem()
+        if problem == "invalid":
             report.error(
                 source=self,
                 message=f"VFP table {self.table_number} has NaN or infinite BHP values.",
             )
-        elif bhps.shape[1] > 1 and not (np.diff(bhps, axis=1) > 0.0).all():
+        elif problem == "not_increasing":
             report.warn(
                 source=self,
                 message=f"In VFP table {self.table_number}, BHP does not increase with THP "
                 "everywhere, so THP can't be found from a BHP at those points.",
             )
+
+    def find_bhp_problem(self) -> typing.Literal["invalid", "not_increasing"] | None:
+        """
+        Checks the table's bottom-hole pressures.
+
+        :returns: `"invalid"` if any is NaN or infinite, `"not_increasing"` if they do not rise
+            with tubing head pressure everywhere, and `None` if the table is fine.
+        """
+        bhps = self._data.bhps
+        if not np.isfinite(bhps).all():
+            return "invalid"
+        if bhps.shape[1] > 1 and not (np.diff(bhps, axis=1) > 0.0).all():
+            return "not_increasing"
+        return None
 
     def convert(
         self,
@@ -907,10 +921,22 @@ class VFPTables(StoreSerializable):
         :param report: Report to add findings to. If not given, raises on any error.
         :raises ValidationError: If no report is given and any error is found.
         """
+        not_increasing: list[str] = []
         for kind, tables in (("producer", self.producers), ("injector", self.injectors)):
             for number, table in sorted(tables.items()):
+                if table.find_bhp_problem() == "not_increasing":
+                    not_increasing.append(f"{kind} {number}")
+                    continue
                 with report.scope(label=f"{kind} VFP table {number}"):
                     table.validate(report=report)
+
+        if not_increasing:
+            report.warn(
+                source=self,
+                message=f"BHP does not increase with THP everywhere in {len(not_increasing)} "
+                f"VFP table(s) ({', '.join(not_increasing)}), so THP can't be found from a BHP "
+                "at those points.",
+            )
 
     def convert(
         self,

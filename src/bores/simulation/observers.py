@@ -252,6 +252,20 @@ class RunObserver:
         """
 
 
+def format_or_dash(value: float, spec: str) -> str:
+    """
+    Formats a number for the live panel, or a dash when there is none yet.
+
+    A well that has not been solved, or is shut, has no pressure or rates, which the run reports
+    as `NaN`.
+
+    :param value: The number to show.
+    :param spec: Format specification for a number, such as `",.1f"`.
+    :returns: The formatted number, or `"-"` for `NaN`.
+    """
+    return "-" if value != value else format(value, spec)
+
+
 def build_display_observer(display: Display, *, every: Integer = 1) -> RunObserver | None:
     """
     Builds the observer that shows a run's progress.
@@ -706,13 +720,13 @@ class LivePanelObserver(RunObserver):
             for well in report.wells:
                 wells.add_row(
                     well.name,
-                    f"{well.bottom_hole_pressure:.1f}",
-                    f"{well.oil_rate:,.1f}",
-                    f"{well.water_rate:,.1f}",
-                    f"{well.gas_rate:,.0f}",
-                    f"{well.cumulative_oil:,.0f}",
-                    f"{well.cumulative_water:,.0f}",
-                    f"{well.cumulative_gas:,.0f}",
+                    format_or_dash(well.bottom_hole_pressure, ".1f"),
+                    format_or_dash(well.oil_rate, ",.1f"),
+                    format_or_dash(well.water_rate, ",.1f"),
+                    format_or_dash(well.gas_rate, ",.0f"),
+                    format_or_dash(well.cumulative_oil, ",.0f"),
+                    format_or_dash(well.cumulative_water, ",.0f"),
+                    format_or_dash(well.cumulative_gas, ",.0f"),
                 )
             parts += ["", wells]
 

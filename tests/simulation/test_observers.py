@@ -178,3 +178,16 @@ class TestPanelRendering:
         draw, summary = drawn
         assert "finished in" in draw(summary=summary)
         assert "failed: ValueError" in draw(error=ValueError("boom"))
+
+
+class TestFormatOrDash:
+    @pytest.mark.parametrize(
+        ("value", "spec", "expected"),
+        [(1234.5, ",.1f", "1,234.5"), (float("nan"), ",.1f", "-"), (0.0, ",.0f", "0")],
+    )
+    def test_a_missing_number_is_a_dash_and_a_present_one_is_formatted(
+        self, value: float, spec: str, expected: str
+    ) -> None:
+        from bores.simulation.observers import format_or_dash
+
+        assert format_or_dash(value, spec) == expected
