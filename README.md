@@ -26,7 +26,7 @@ BORES is mid-rewrite, moving from a Cartesian-only model to free-form grids (cor
 **Working**
 
 - Deck parsing (grid, PVT, saturation functions, regions, equilibrium, wells, schedule, `SUMMARY`, `TUNING`) and `SimulationCase.from_deck` to a compiled, ready-to-run case.
-- A fully implicit black-oil solver (Newton with CPR-style linear solves, regime switching, coupled wells and aquifers) behind `bores.run` and `bores.observe`.
+- A fully implicit black-oil solver (Newton with CPR-style linear solves, regime switching, coupled wells and aquifers) behind `bores.run`.
 - Grids, PVT, relative permeability and capillary pressure with hysteresis and end-point scaling, rock compressibility, wells (BHP and rate control, multi-lateral, wellbore hydraulics), a schedule and event API, adaptive time stepping, summary vectors and logging.
 
 **Limits**: plain Killough and Carlson hysteresis on parametric curves, `PPCWMAX` and `DIRECT` are not supported yet, and CO2 injection into brine does not converge reliably. Results are not validated against another simulator.
@@ -56,7 +56,7 @@ wellbore = homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=deck.unit
 case = bores.SimulationCase.from_deck(
     deck, title="My model", tubing_performance=wellbore, temperature=200.0
 )
-case.validate()   # reports problems before a long run, such as cells with no pore volume
+case.validate()  # reports problems before a long run, such as cells with no pore volume
 
 grid = case.model.reservoir.grid
 print(grid.n_cells, case.model.wells.names, len(case.schedule))
@@ -75,7 +75,7 @@ print(case.initial_state.pressure.mean())
 
 # The state at the end of every accepted step too
 for update in bores.run(case, yield_states=True):
-    state = update.state                       # BlackOilModelState
+    state = update.state  # BlackOilModelState
     print(state.time, state.reservoir.pressure.mean())
     if state.reservoir.pressure.min() < 500:
         bores.stop("Pressure fell below 500.")  # ends cleanly after this step
@@ -88,11 +88,11 @@ The last yield carries a `RunSummary` (the same object `update.summary` points t
 
 ```python
 print(summary.steps, summary.rejections, summary.newton_iterations)
-print(summary.time, summary.wall_time)            # time reached, seconds in the loop
-print(summary.stop_reason)                        # set when bores.stop() ended the run
-print(summary.maximum_mass_balance_error)         # fraction of pore volume
-print(summary.ledger)                             # material balance by component
-df = summary.report.as_dataframe()                # the deck's SUMMARY vectors, FOPR, WBHP, ...
+print(summary.time, summary.wall_time)  # time reached, seconds in the loop
+print(summary.stop_reason)  # set when bores.stop() ended the run
+print(summary.maximum_mass_balance_error)  # fraction of pore volume
+print(summary.ledger)  # material balance by component
+df = summary.report.as_dataframe()  # the deck's SUMMARY vectors, FOPR, WBHP, ...
 ```
 
 `summary.report` holds the vectors the deck's `SUMMARY` section asked for. `as_dataframe()` gives a pandas table (polars is also supported), one column per vector.
@@ -104,8 +104,8 @@ df = summary.report.as_dataframe()                # the deck's SUMMARY vectors, 
 ```python
 reservoir = update.state.reservoir
 reservoir.pressure, reservoir.water_saturation, reservoir.oil_saturation, reservoir.gas_saturation
-reservoir.solution_gor          # dissolved gas, per cell
-update.state.wells              # rates and bottom-hole pressures per well, or None
+reservoir.solution_gor  # dissolved gas, per cell
+update.state.wells  # rates and bottom-hole pressures per well, or None
 update.state.time
 ```
 
@@ -123,23 +123,23 @@ mesh = make_pyvista_grid(
 mesh.plot(scalars="So", show_edges=True)
 ```
 
-## Watch a run: `observe`, history and observers
+## Watch a run: display, history and observers
 
-`bores.observe` is `run` with a display. It yields exactly what `run` yields.
+`case.run` (or `bores.run(case)`) shows nothing unless asked. Pass `display` to watch it, and observers to record it.
 
 ```python
 history = bores.HistoryObserver()
-for update in bores.observe(case, yield_states=True, display="panel", history=history):
+for update in case.run(yield_states=True, display="panel", observers=[history]):
     pass
 
-print(history.describe())             # steps, cuts, Newton iterations, wall-time percentiles
-print(history.summary_table())        # one-row-per-run table
-steps = history.steps_table()         # a DataFrame, one row per accepted step
-cuts = history.rejections_table()     # one row per cut step, with the reason
-wells = history.wells_table()         # per-well values over the run
+print(history.describe())  # steps, cuts, Newton iterations, wall-time percentiles
+print(history.summary_table())  # one-row-per-run table
+steps = history.steps_table()  # a DataFrame, one row per accepted step
+cuts = history.rejections_table()  # one row per cut step, with the reason
+wells = history.wells_table()  # per-well values over the run
 ```
 
-`display` is `"panel"` (a live panel with the step, Newton iterations and ETA), `"bar"` (a progress bar), `"log"` (one log line per step) or `"none"`. `every=10` shows or logs every tenth step. When the run does not need its states, `for _ in bores.observe(case)` is enough.
+`display` is `"panel"` (a live panel with the step, Newton iterations and ETA), `"bar"` (a progress bar), `"log"` (one log line per step) or `"none"`. `every=10` shows or logs every tenth step. When the run does not need its states, `for _ in case.run(display="panel")` is enough.
 
 ### Your own observer
 
@@ -155,10 +155,13 @@ class PressureWatcher(bores.RunObserver):
             print(f"step {report.step} needed {report.cuts} cut(s)")
 
     def on_step_rejected(self, report):
-        print(f"rejected at day {report.time:.2f}: {report.reason}, worst cell {report.worst_cell}")
+        print(
+            f"rejected at day {report.time:.2f}: {report.reason}, worst cell {report.worst_cell}"
+        )
 
     def on_run_end(self, summary, error):
         print("failed" if error else f"done in {summary.wall_time:.0f} s")
+
 
 bores.run(case, observers=[PressureWatcher(), bores.LogObserver(every=10)])
 ```
@@ -172,11 +175,15 @@ A metric is a number recorded at the end of accepted steps. It shows up in the p
 ```python
 @bores.metric(name="mean pressure", unit="psia", format="{:.1f}", every=5)
 def mean_pressure(context):
-    return context.state().reservoir.pressure.mean()   # state() copies every array: call it sparingly
+    return (
+        context.state().reservoir.pressure.mean()
+    )  # state() copies every array: call it sparingly
+
 
 @bores.metric(name="Newton per step")
 def newton(context):
-    return context.report.newton_iterations             # cheap: read from the report
+    return context.report.newton_iterations  # cheap: read from the report
+
 
 history = bores.HistoryObserver()
 bores.run(case, observers=[history], metrics=[mean_pressure, newton, bores.process_rss])
@@ -201,9 +208,9 @@ BORES logs through the standard `logging` module under the `bores` logger. Impor
 bores.configure_logging(
     level="INFO",
     sinks={
-        "bores.wells*": "logs/wells.log",    # a channel to its own file
+        "bores.wells*": "logs/wells.log",  # a channel to its own file
         "level>=WARNING": "logs/problems.log",
-        "*": "stderr",                        # the rest, coloured on a terminal
+        "*": "stderr",  # the rest, coloured on a terminal
     },
 )
 ```

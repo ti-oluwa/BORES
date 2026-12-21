@@ -51,7 +51,7 @@ print(f"{len(case.schedule)} scheduled item(s)")
 
 # Run the case with a progress bar, keeping the history of the run and the last state
 history = HistoryObserver()
-updates = bores.observe(case, yield_states=[10, 20, 30], display="panel", history=history)
+updates = case.run(yield_states=[10, 20, 30], display="panel", observers=[history])
 *_, last = updates
 print(history.describe())
 print(history.summary_table())

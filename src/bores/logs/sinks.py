@@ -236,7 +236,9 @@ class MemorySink(LineSink):
 class CallbackSink(LineSink):
     """A sink that hands each formatted line to a function."""
 
-    def __init__(self, callback: Callable[[str], typing.Any], *, format: str | None = None) -> None:
+    def __init__(
+        self, callback: Callable[[str], typing.Any], *, format: str | None = None
+    ) -> None:
         """
         :param callback: Called with every formatted line.
         :param format: `"text"`, `"json"`, or `None` for the format of `configure_logging`.

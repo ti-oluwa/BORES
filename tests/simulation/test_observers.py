@@ -1,10 +1,12 @@
 """Tests for `bores.simulation.observers`: what observers of a run are told."""
 
+import typing
+
 import numpy as np
 import pytest
 
-import bores
-from bores.simulation.observers import HistoryObserver, RunObserver, notify
+from bores.errors import ValidationError
+from bores.simulation.observers import Display, HistoryObserver, RunObserver, notify
 from tests.simulation.test_run import make_fresh_case
 
 
@@ -106,14 +108,18 @@ class TestObservedRun:
 
 
 @pytest.mark.integration
-class TestObserve:
+class TestRunDisplay:
     def test_it_runs_the_case_with_the_chosen_display_and_fills_the_history(self) -> None:
         case, _, _ = make_fresh_case(name="three_phase")
         history = HistoryObserver()
-        generator = bores.observe(case, display="log", history=history)
-        summary = list(generator)[-1]
+        summary = list(case.run(display="log", observers=[history]))[-1]
         assert len(history.steps) == summary.steps > 0
         assert history.summary is summary
+
+    def test_an_unknown_display_is_rejected(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        with pytest.raises(ValidationError, match="display"):
+            next(case.run(display=typing.cast("Display", "window")))
 
 
 class TestNotify:

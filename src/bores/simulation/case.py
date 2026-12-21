@@ -75,7 +75,7 @@ from bores.wells.schedule import check_vfp_references
 
 if typing.TYPE_CHECKING:
     from bores.simulation.metrics import Metric
-    from bores.simulation.observers import RunObserver, StepReport
+    from bores.simulation.observers import Display, RunObserver, StepReport
     from bores.simulation.options import NewtonOptions
     from bores.simulation.run import RunSummary, RunUpdate, YieldStates
 
@@ -230,6 +230,8 @@ class SimulationCase:
         newton_options: "NewtonOptions | None" = None,
         observers: "typing.Sequence[RunObserver]" = (),
         metrics: "typing.Sequence[Metric]" = (),
+        display: "Display" = "none",
+        every: "Integer" = 1,
     ) -> "typing.Generator[RunSummary, None, None]": ...
     @typing.overload
     def run(
@@ -239,6 +241,8 @@ class SimulationCase:
         newton_options: "NewtonOptions | None" = None,
         observers: "typing.Sequence[RunObserver]" = (),
         metrics: "typing.Sequence[Metric]" = (),
+        display: "Display" = "none",
+        every: "Integer" = 1,
     ) -> "typing.Generator[RunUpdate, None, None]": ...
     @typing.overload
     def run(
@@ -248,6 +252,8 @@ class SimulationCase:
         newton_options: "NewtonOptions | None" = None,
         observers: "typing.Sequence[RunObserver]" = (),
         metrics: "typing.Sequence[Metric]" = (),
+        display: "Display" = "none",
+        every: "Integer" = 1,
     ) -> "typing.Generator[RunUpdate, None, None]": ...
     @typing.overload
     def run(
@@ -257,6 +263,8 @@ class SimulationCase:
         newton_options: "NewtonOptions | None" = None,
         observers: "typing.Sequence[RunObserver]" = (),
         metrics: "typing.Sequence[Metric]" = (),
+        display: "Display" = "none",
+        every: "Integer" = 1,
     ) -> "typing.Generator[RunUpdate | RunSummary, None, None]": ...
 
     def run(
@@ -266,6 +274,8 @@ class SimulationCase:
         newton_options: "NewtonOptions | None" = None,
         observers: "typing.Sequence[RunObserver]" = (),
         metrics: "typing.Sequence[Metric]" = (),
+        display: "Display" = "none",
+        every: "Integer" = 1,
     ) -> "typing.Generator[RunUpdate | RunSummary, None, None]":
         """
         Runs the case to the end of its timer with the fully implicit solver, yielding progress.
@@ -281,11 +291,13 @@ class SimulationCase:
         :param newton_options: Overrides `runspec.newton_options`.
         :param observers: Observers of the run, see `bores.simulation.observers`.
         :param metrics: Metrics recorded at every accepted step, see `bores.simulation.metrics`.
+        :param display: How to show progress: `"panel"` for a live terminal panel, `"bar"` for a
+            progress bar, `"log"` for a line per step in the log, or `"none"` (the default).
+        :param every: Refreshes the panel or writes a log line every this many accepted steps.
         :returns: A generator of `RunUpdate` or `RunSummary`, by `yield_states`. The summary is one
             live object, final after the last item.
         :raises SimulationError: If a step cannot be solved at the smallest step the timer allows.
         """
-        # Imported here because the run loop imports this module.
         from bores.simulation.run import run
 
         return run(
@@ -294,6 +306,8 @@ class SimulationCase:
             newton_options=newton_options,
             observers=observers,
             metrics=metrics,
+            display=display,
+            every=every,
         )
 
     def build_workspace(self, *, dtype: npt.DTypeLike = None) -> SimulationWorkspace:

@@ -27,22 +27,22 @@ import typing
 import attrs
 import numpy as np
 
+from bores.errors import ValidationError
 from bores.simulation.metrics import render_metrics
 from bores.types import Integer, Number
 
 if typing.TYPE_CHECKING:
     import pandas as pd
 
-    from bores.simulation.case import SimulationCase
     from bores.simulation.metrics import Metric
-    from bores.simulation.options import NewtonOptions
-    from bores.simulation.run import RunSummary, RunUpdate, YieldStates
+    from bores.simulation.run import RunSummary
 
 logger = logging.getLogger(__name__)
 progress_logger = logging.getLogger("bores.simulation.progress")
 """Where `LogObserver` writes, so a route can take the progress lines apart from the rest."""
 
 __all__ = [
+    "Display",
     "HistoryObserver",
     "LivePanelObserver",
     "LogObserver",
@@ -52,9 +52,12 @@ __all__ = [
     "RunObserver",
     "StepReport",
     "WellReport",
+    "build_display_observer",
     "notify",
-    "observe",
 ]
+
+Display = typing.Literal["panel", "bar", "log", "none"]
+"""The ways a run can show its progress."""
 
 COMPONENTS = ("oil", "water", "gas")
 """The order of the entries of `StepReport.cnv` and `mass_balance`, for the phases present."""
@@ -228,101 +231,27 @@ class RunObserver:
         """
 
 
-@typing.overload
-def observe(
-    case: SimulationCase,
-    *,
-    yield_states: typing.Literal[False] = False,
-    display: typing.Literal["panel", "bar", "log", "none"] = "panel",
-    history: HistoryObserver | None = None,
-    observers: typing.Sequence[RunObserver] = (),
-    newton_options: NewtonOptions | None = None,
-    every: Integer = 1,
-    metrics: typing.Sequence[Metric] = (),
-) -> typing.Generator[RunSummary, None, None]: ...
-@typing.overload
-def observe(
-    case: SimulationCase,
-    *,
-    yield_states: typing.Literal[True],
-    display: typing.Literal["panel", "bar", "log", "none"] = "panel",
-    history: HistoryObserver | None = None,
-    observers: typing.Sequence[RunObserver] = (),
-    newton_options: NewtonOptions | None = None,
-    every: Integer = 1,
-    metrics: typing.Sequence[Metric] = (),
-) -> typing.Generator[RunUpdate, None, None]: ...
-@typing.overload
-def observe(
-    case: SimulationCase,
-    *,
-    yield_states: typing.Collection[int] | typing.Callable[[StepReport], bool],
-    display: typing.Literal["panel", "bar", "log", "none"] = "panel",
-    history: HistoryObserver | None = None,
-    observers: typing.Sequence[RunObserver] = (),
-    newton_options: NewtonOptions | None = None,
-    every: Integer = 1,
-    metrics: typing.Sequence[Metric] = (),
-) -> typing.Generator[RunUpdate, None, None]: ...
-@typing.overload
-def observe(
-    case: SimulationCase,
-    *,
-    yield_states: YieldStates,
-    display: typing.Literal["panel", "bar", "log", "none"] = "panel",
-    history: HistoryObserver | None = None,
-    observers: typing.Sequence[RunObserver] = (),
-    newton_options: NewtonOptions | None = None,
-    every: Integer = 1,
-    metrics: typing.Sequence[Metric] = (),
-) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
-
-
-def observe(
-    case: SimulationCase,
-    *,
-    yield_states: YieldStates = False,
-    display: typing.Literal["panel", "bar", "log", "none"] = "panel",
-    history: HistoryObserver | None = None,
-    observers: typing.Sequence[RunObserver] = (),
-    newton_options: NewtonOptions | None = None,
-    every: Integer = 1,
-    metrics: typing.Sequence[Metric] = (),
-) -> typing.Generator[RunUpdate | RunSummary, None, None]:
+def build_display_observer(display: Display, *, every: Integer = 1) -> RunObserver | None:
     """
-    Runs `case` with a display, the replacement of the old `bores.monitor`.
+    Builds the observer that shows a run's progress.
 
-    It yields what `case.run` yields.
-
-    :param case: The case to run.
-    :param yield_states: As for `case.run`: `False` (the default) yields only the summary, `True`
-        yields states with it.
-    :param display: `"panel"` a live terminal panel, `"bar"` a progress bar, `"log"` a line per
-        step in the log, `"none"` nothing.
-    :param history: A `HistoryObserver` to fill, to look at the run afterwards.
-    :param observers: Further observers.
-    :param newton_options: Overrides `case.runspec.newton_options`.
-    :param every: Refresh the panel or write a log line every this many accepted steps.
-    :param metrics: Metrics recorded at every accepted step and shown by the display.
-    :returns: A generator of `RunUpdate` or `RunSummary`, by `yield_states`.
+    :param display: `"panel"` for a live terminal panel, `"bar"` for a progress bar, `"log"` for a
+        line per step in the log, or `"none"` to show nothing.
+    :param every: Refreshes the panel or writes a log line every this many accepted steps. The
+        progress bar ignores it.
+    :returns: The observer, or `None` for `"none"`.
+    :raises ValidationError: If `display` is not one of the names above.
     """
-    shown: list[RunObserver] = []
     if display == "panel":
-        shown.append(LivePanelObserver(every=every))
+        return LivePanelObserver(every=every)
     elif display == "bar":
-        shown.append(ProgressObserver())
+        return ProgressObserver()
     elif display == "log":
-        shown.append(LogObserver(every=every))
-
-    if history is not None:
-        shown.append(history)
-    shown.extend(observers)
-
-    yield from case.run(
-        yield_states=yield_states,
-        newton_options=newton_options,
-        observers=shown,
-        metrics=metrics,
+        return LogObserver(every=every)
+    elif display == "none":
+        return None
+    raise ValidationError(
+        f"`display` must be one of {list(typing.get_args(Display))}, but is {display!r}."
     )
 
 

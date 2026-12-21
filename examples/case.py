@@ -1,4 +1,3 @@
-import bores
 from bores.deck import DeckFile
 from bores.simulation.case import SimulationCase
 from bores.simulation.observers import HistoryObserver
@@ -21,7 +20,7 @@ print(f"Scheduled items: {len(case.schedule)}")
 # Run with a live panel and keep the history of the run. The default `yield_states=False` builds no model
 # states, as only the summary and the history are wanted.
 history = HistoryObserver()
-*_, summary = bores.observe(case, display="panel", history=history)
+*_, summary = case.run(display="panel", observers=[history])
 print(history.describe())
 print(summary.report.as_dataframe().tail() if summary.report else "No summary report")
 print(history.wells_table().tail())

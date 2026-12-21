@@ -2,7 +2,7 @@
 User-defined metrics of a run, recorded once per accepted step.
 
 A `Metric` is a name and a function of the `MetricContext` of the step that returns a number.
-Pass metrics to `run(case, metrics=[...])` or `observe(case, metrics=[...])`: they are evaluated once
+Pass metrics to `run(case, metrics=[...])`: they are evaluated once
 per accepted step and handed to every observer in `StepReport.metrics`, where the history table, the
 log, the progress bar and the live panel show them. Memory metrics are built in (`process_rss`,
 `peak_rss`).
@@ -13,7 +13,7 @@ def my_metric(context: MetricContext) -> float:
     return context.report.average_pressure * 2
 
 
-for update in observe(case, metrics=[my_metric, process_rss]):
+for update in run(case, display="panel", metrics=[my_metric, process_rss]):
     ...
 ```
 """

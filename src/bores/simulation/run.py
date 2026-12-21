@@ -29,11 +29,13 @@ from bores.schedule.summary import SummaryReport
 from bores.simulation.case import SimulationCase
 from bores.simulation.metrics import Metric, MetricContext, MetricRecorder, count_bytes
 from bores.simulation.observers import (
+    Display,
     RejectionReport,
     RunInfo,
     RunObserver,
     StepReport,
     WellReport,
+    build_display_observer,
     notify,
 )
 from bores.simulation.options import NewtonOptions
@@ -164,6 +166,8 @@ def run(
     newton_options: NewtonOptions | None = None,
     observers: typing.Sequence[RunObserver] = (),
     metrics: typing.Sequence[Metric] = (),
+    display: Display = "none",
+    every: Integer = 1,
 ) -> typing.Generator[RunSummary, None, None]: ...
 @typing.overload
 def run(
@@ -173,6 +177,8 @@ def run(
     newton_options: NewtonOptions | None = None,
     observers: typing.Sequence[RunObserver] = (),
     metrics: typing.Sequence[Metric] = (),
+    display: Display = "none",
+    every: Integer = 1,
 ) -> typing.Generator[RunUpdate, None, None]: ...
 @typing.overload
 def run(
@@ -182,6 +188,8 @@ def run(
     newton_options: NewtonOptions | None = None,
     observers: typing.Sequence[RunObserver] = (),
     metrics: typing.Sequence[Metric] = (),
+    display: Display = "none",
+    every: Integer = 1,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
 
 
@@ -192,6 +200,8 @@ def run(
     newton_options: NewtonOptions | None = None,
     observers: typing.Sequence[RunObserver] = (),
     metrics: typing.Sequence[Metric] = (),
+    display: Display = "none",
+    every: Integer = 1,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]:
     """
     Runs `case` to the end of its timer, yielding its progress.
@@ -213,10 +223,17 @@ def run(
         every accepted and cut step and of the end. One that raises is dropped from the run.
     :param metrics: Metrics (`bores.simulation.metrics`) evaluated at every accepted step and
         handed to the observers in `StepReport.metrics`. One that raises is recorded as `NaN`.
+    :param display: How to show progress: `"panel"` for a live terminal panel, `"bar"` for a
+        progress bar, `"log"` for a line per step in the log, or `"none"` (the default).
+    :param every: Refreshes the panel or writes a log line every this many accepted steps.
     :returns: A generator of `RunUpdate` or of `RunSummary`, by `yield_states`.
     :raises SimulationError: If a step cannot be solved at the smallest step the timer allows.
+    :raises ValidationError: If `display` is not one of the names above.
     """
     live = list(observers)
+    shown = build_display_observer(display, every=every)
+    if shown is not None:
+        live.insert(0, shown)
     summary = RunSummary()
     failure: BaseException | None = None
     request = StopRequest()

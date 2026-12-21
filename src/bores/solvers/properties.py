@@ -293,7 +293,7 @@ def refresh_transmissibility_multipliers(*, workspace: SolverWorkspace) -> None:
     rock = inputs.reservoir_model.rock
     if not rock.has_pressure_dependent_transmissibility:
         return
-    
+
     state = inputs.reservoir
     regions = inputs.reservoir_model.regions
     rock_region = regions.rock_region if regions is not None else None

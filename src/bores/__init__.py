@@ -15,7 +15,6 @@ from .simulation.metrics import process_rss as process_rss
 from .simulation.observers import HistoryObserver as HistoryObserver
 from .simulation.observers import LogObserver as LogObserver
 from .simulation.observers import RunObserver as RunObserver
-from .simulation.observers import observe as observe
 from .simulation.options import NewtonOptions as NewtonOptions
 from .simulation.run import run as run
 from .simulation.run import running as running
@@ -35,7 +34,6 @@ __all__ = [
     "configure_logging",
     "load_case",
     "metric",
-    "observe",
     "peak_rss",
     "process_rss",
     "run",

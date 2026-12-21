@@ -97,7 +97,7 @@ def bind(logger: logging.Logger, **fields: typing.Any) -> "logging.LoggerAdapter
     Returns a logger whose records carry `fields`.
 
     :param logger: The logger to wrap.
-    :param fields: Fields to add to each record (`well="INJ-1"`). A route 
+    :param fields: Fields to add to each record (`well="INJ-1"`). A route
         can match on them (`"well=INJ-*"`).
     :returns: The wrapped logger, used like `logger`.
     """
