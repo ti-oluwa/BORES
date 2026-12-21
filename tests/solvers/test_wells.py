@@ -6,6 +6,7 @@ import pytest
 from bores.solvers.assembly import assemble_system, begin_step
 from bores.solvers.wells import (
     DEFAULT_GAS_LIQUID_SURFACE_TENSION,
+    _set_history_targets_kernel,
     compute_gas_liquid_surface_tension,
     compute_mean_surface_tension,
     record_wells_step_start,
@@ -26,6 +27,33 @@ from tests.solvers.test_boundary import (
 )
 
 TIME_STEP = 2.0
+
+
+class TestHistoryTargets:
+    """History-matched surface rates are converted on the field's pore-volume basis."""
+
+    def test_the_compiled_kernel_weights_properties_by_hydrocarbon_pore_volume(self) -> None:
+        observed_rates = np.array([[0.0, 0.0, 0.0], [100.0, 50.0, 20000.0]])
+        surface_rate_weights = np.ones((2, 3))
+        target_rates = np.zeros(2)
+        _set_history_targets_kernel(
+            well_rows=np.array([1], dtype=np.int64),
+            observed_rates=observed_rates,
+            surface_rate_weights=surface_rate_weights,
+            target_rates=target_rates,
+            row_to_cell=np.array([0, 1], dtype=np.int64),
+            reference_pore_volumes=np.array([2.0, 4.0]),
+            water_saturations=np.array([0.5, 0.25]),
+            oil_formation_volume_factors=np.array([1.5, 1.8]),
+            water_formation_volume_factors=np.array([1.0, 1.2]),
+            gas_formation_volume_factors=np.array([0.001, 0.003]),
+            solution_gas_oil_ratios=np.array([100.0, 300.0]),
+            vaporized_oil_gas_ratios=np.zeros(2),
+            stb_to_volume_factor=1.0,
+        )
+
+        np.testing.assert_allclose(surface_rate_weights[1], [1.225, 1.15, 0.0025])
+        assert target_rates[1] == pytest.approx(230.0)
 
 
 def assemble(workspace: SolverWorkspace) -> np.ndarray:

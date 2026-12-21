@@ -66,6 +66,9 @@ class PerforationWorkspace(typing.NamedTuple):
     The other arrays are read-only for the duration of a control resolution call.
     """
 
+    surface_rate_weights: NumberArray[OneDimension]
+    """What a unit of the oil, water and gas surface rate counts toward a rate target."""
+
     well_indices: NumberArray[OneDimension]
     """
     This well's active connections' connection factors, at the current
@@ -177,6 +180,7 @@ def build_perforation_workspace(
     d_factor: Number = math.nan,
     allows_crossflow: Boolean = True,
     stb_to_volume_factor: Number = 1.0,
+    surface_rate_weights: NumberArray[OneDimension] | None = None,
     dtype: npt.DTypeLike = None,
 ) -> PerforationWorkspace:
     """
@@ -202,6 +206,8 @@ def build_perforation_workspace(
         a deck that does not say.
     :param stb_to_volume_factor: Volume of one stock-tank barrel in the volume unit of reservoir
         rates. One (the default) in the unit systems where a stock-tank volume is a plain volume.
+    :param surface_rate_weights: What a unit of the oil, water and gas surface rate counts
+        toward a rate target, used as given so that later changes to it apply. Ones if not given.
     :param dtype: Output array dtype. `bores.precision.get_dtype()` if not given.
     :returns: `PerforationWorkspace` for this well.
     """
@@ -242,6 +248,9 @@ def build_perforation_workspace(
         )
     )
     return PerforationWorkspace(
+        surface_rate_weights=np.ones(3, dtype=resolved_dtype)
+        if surface_rate_weights is None
+        else surface_rate_weights,
         well_indices=static_well_indices.copy(),
         static_well_indices=static_well_indices,
         connection_conductivities=typing.cast(

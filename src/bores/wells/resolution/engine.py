@@ -156,6 +156,7 @@ def build_well_perforation_workspace(
         )
     )
     return build_perforation_workspace(
+        surface_rate_weights=compiled_system.controls.surface_rate_weights[well_row],
         well_indices=typing.cast(
             "NumberArray[OneDimension]", perforations.well_indices[active_open]
         ),
@@ -500,6 +501,7 @@ def resolve_well_control(
             ProducerControlModeTag.GAS_RATE,
             ProducerControlModeTag.LIQUID_RATE,
             ProducerControlModeTag.RESERVOIR_VOLUME_RATE,
+            ProducerControlModeTag.HISTORY_RESERVOIR_VOLUME_RATE,
         ):
             bhp, connection_pressures, rates, surface_rates = solve_rate_producer(
                 control_mode=control_mode,

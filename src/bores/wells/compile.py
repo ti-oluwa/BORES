@@ -23,6 +23,7 @@ from bores.types import (
     NumberOrArray,
     OneDimension,
     Orientation,
+    TwoDimensions,
     UnitSystem,
 )
 from bores.utils import none_if_nan
@@ -133,6 +134,7 @@ class ProducerControlModeTag(enum.IntEnum):
     THP = 6
     GROUP = 7
     UNSET = 8
+    HISTORY_RESERVOIR_VOLUME_RATE = 9
 
 
 class InjectorControlModeTag(enum.IntEnum):
@@ -221,6 +223,7 @@ PRODUCER_MODE_TAG = {
     ProducerControlMode.GAS_RATE: ProducerControlModeTag.GAS_RATE,
     ProducerControlMode.LIQUID_RATE: ProducerControlModeTag.LIQUID_RATE,
     ProducerControlMode.RESERVOIR_VOLUME_RATE: ProducerControlModeTag.RESERVOIR_VOLUME_RATE,
+    ProducerControlMode.HISTORY_RESERVOIR_VOLUME_RATE: ProducerControlModeTag.HISTORY_RESERVOIR_VOLUME_RATE,
     ProducerControlMode.BHP: ProducerControlModeTag.BHP,
     ProducerControlMode.THP: ProducerControlModeTag.THP,
     ProducerControlMode.GROUP: ProducerControlModeTag.GROUP,
@@ -928,6 +931,15 @@ class CompiledWellControls(typing.NamedTuple):
     """
     Shape `(n_wells,)`. A `FluidPhaseTag` on an `INJECTOR` row with a
     control set; `UNSET_INT` otherwise.
+    """
+
+    observed_rates: NumberArray[TwoDimensions]
+    """Measured oil, water and gas surface rates of each history-matched well, `NaN` otherwise."""
+
+    surface_rate_weights: NumberArray[TwoDimensions]
+    """
+    What a unit of each phase's surface rate counts toward a well's rate target: ones, except
+    for a well matching a measured reservoir volume, whose weights a solver sets each step.
     """
 
     target_rates: NumberArray[OneDimension]
@@ -2254,11 +2266,25 @@ def compile_well_controls(
         limits_workover_actions,
         limits_end_run_flags,
     ) = limit_columns.to_arrays(dtype=dtype)
+    observed_rates = np.full(
+        (len(target_rates), 3), np.nan, dtype=get_dtype() if dtype is None else dtype
+    )
+    for row, name in enumerate(wells.wells):
+        control = controls.get(name)
+        if isinstance(control, ProducerControl) and control.observed_oil_rate is not None:
+            observed_rates[row] = (
+                control.observed_oil_rate,
+                control.observed_water_rate,
+                control.observed_gas_rate,
+            )
+
     return CompiledWellControls(
         well_kinds=to_int_array(well_kinds),
         control_modes=to_int_array(control_modes),
         injected_phases=to_int_array(injected_phases),
         target_rates=to_number_array(target_rates, dtype=dtype),
+        observed_rates=observed_rates,
+        surface_rate_weights=np.ones_like(observed_rates),
         target_bhps=to_number_array(target_bhps, dtype=dtype),
         target_thps=to_number_array(target_thps, dtype=dtype),
         efficiency_factors=to_number_array(efficiency_factors, dtype=dtype),

@@ -135,6 +135,7 @@ class ProducerControlMode(enum.Enum):
     THP = "thp"
     GROUP = "group"
     UNSET = "none"
+    HISTORY_RESERVOIR_VOLUME_RATE = "history_reservoir_volume_rate"
 
     def __str__(self) -> str:
         return self.value
@@ -557,8 +558,22 @@ class ProducerControl(WellControl):
     table only defines how BHP varies with ALQ; this is the value looked up on that axis.
     """
     unit_system: UnitSystem = UnitSystem.FIELD
+    observed_oil_rate: Number | None = None
+    """Measured oil rate a history-matched well reproduces, at surface conditions."""
+    observed_water_rate: Number | None = None
+    """Measured water rate a history-matched well reproduces, at surface conditions."""
+    observed_gas_rate: Number | None = None
+    """Measured gas rate a history-matched well reproduces, at surface conditions."""
 
     def __attrs_post_init__(self) -> None:
+        if self.mode is ProducerControlMode.HISTORY_RESERVOIR_VOLUME_RATE and None in (
+            self.observed_oil_rate,
+            self.observed_water_rate,
+            self.observed_gas_rate,
+        ):
+            raise ValidationError(
+                f"All three observed rates are required when `mode` is {self.mode}."
+            )
         if not (
             self.artificial_lift_quantity >= 0.0 and np.isfinite(self.artificial_lift_quantity)
         ):
@@ -627,6 +642,15 @@ class ProducerControl(WellControl):
             if self.target_thp is not None
             else None,
             limits=tuple(limit.convert(target, table=table) for limit in self.limits),
+            observed_oil_rate=scale(self.observed_oil_rate, factors["liquid_surface_rate"])
+            if self.observed_oil_rate is not None
+            else None,
+            observed_water_rate=scale(self.observed_water_rate, factors["liquid_surface_rate"])
+            if self.observed_water_rate is not None
+            else None,
+            observed_gas_rate=scale(self.observed_gas_rate, factors["gas_surface_rate"])
+            if self.observed_gas_rate is not None
+            else None,
             unit_system=target,
         )
 

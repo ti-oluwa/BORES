@@ -72,6 +72,7 @@ PRODUCER_MODE_FROM_TAG = {
     ProducerControlModeTag.GAS_RATE: ProducerControlMode.GAS_RATE,
     ProducerControlModeTag.LIQUID_RATE: ProducerControlMode.LIQUID_RATE,
     ProducerControlModeTag.RESERVOIR_VOLUME_RATE: ProducerControlMode.RESERVOIR_VOLUME_RATE,
+    ProducerControlModeTag.HISTORY_RESERVOIR_VOLUME_RATE: ProducerControlMode.HISTORY_RESERVOIR_VOLUME_RATE,
     ProducerControlModeTag.BHP: ProducerControlMode.BHP,
     ProducerControlModeTag.THP: ProducerControlMode.THP,
     ProducerControlModeTag.GROUP: ProducerControlMode.GROUP,
@@ -470,7 +471,13 @@ def decompile_control(
             vfp_table=vfp_table,
             unit_system=unit_system,
         )
+    observed_oil, observed_water, observed_gas = (
+        none_if_nan(rate) for rate in controls.observed_rates[well_row]
+    )
     return ProducerControl(
+        observed_oil_rate=observed_oil,
+        observed_water_rate=observed_water,
+        observed_gas_rate=observed_gas,
         mode=PRODUCER_MODE_FROM_TAG[controls.control_modes[well_row]],
         target_rate=target_rate,
         target_bhp=target_bhp,

@@ -1498,7 +1498,12 @@ def bisect_homogeneous(
         if reservoir_condition:
             value = result.oil_rate + result.water_rate + result.gas_rate
         else:
-            value = result.surface_oil_rate + result.surface_water_rate + result.surface_gas_rate
+            weights = workspace.surface_rate_weights
+            value = (
+                weights[0] * result.surface_oil_rate
+                + weights[1] * result.surface_water_rate
+                + weights[2] * result.surface_gas_rate
+            )
         gap = value - target
         if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
             break
@@ -1602,7 +1607,12 @@ def bisect_beggs_and_brill(
         if reservoir_condition:
             value = result.oil_rate + result.water_rate + result.gas_rate
         else:
-            value = result.surface_oil_rate + result.surface_water_rate + result.surface_gas_rate
+            weights = workspace.surface_rate_weights
+            value = (
+                weights[0] * result.surface_oil_rate
+                + weights[1] * result.surface_water_rate
+                + weights[2] * result.surface_gas_rate
+            )
         gap = value - target
         if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
             break
@@ -1706,7 +1716,12 @@ def bisect_hagedorn_brown(
         if reservoir_condition:
             value = result.oil_rate + result.water_rate + result.gas_rate
         else:
-            value = result.surface_oil_rate + result.surface_water_rate + result.surface_gas_rate
+            weights = workspace.surface_rate_weights
+            value = (
+                weights[0] * result.surface_oil_rate
+                + weights[1] * result.surface_water_rate
+                + weights[2] * result.surface_gas_rate
+            )
         gap = value - target
         if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
             break
@@ -1810,7 +1825,12 @@ def bisect_gray(
         if reservoir_condition:
             value = result.oil_rate + result.water_rate + result.gas_rate
         else:
-            value = result.surface_oil_rate + result.surface_water_rate + result.surface_gas_rate
+            weights = workspace.surface_rate_weights
+            value = (
+                weights[0] * result.surface_oil_rate
+                + weights[1] * result.surface_water_rate
+                + weights[2] * result.surface_gas_rate
+            )
         gap = value - target
         if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
             break
@@ -1914,7 +1934,12 @@ def bisect_woldesemayat_ghajar(
         if reservoir_condition:
             value = result.oil_rate + result.water_rate + result.gas_rate
         else:
-            value = result.surface_oil_rate + result.surface_water_rate + result.surface_gas_rate
+            weights = workspace.surface_rate_weights
+            value = (
+                weights[0] * result.surface_oil_rate
+                + weights[1] * result.surface_water_rate
+                + weights[2] * result.surface_gas_rate
+            )
         gap = value - target
         if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
             break
@@ -2007,7 +2032,12 @@ def bisect_hydrostatic(
         if reservoir_condition:
             value = result.oil_rate + result.water_rate + result.gas_rate
         else:
-            value = result.surface_oil_rate + result.surface_water_rate + result.surface_gas_rate
+            weights = workspace.surface_rate_weights
+            value = (
+                weights[0] * result.surface_oil_rate
+                + weights[1] * result.surface_water_rate
+                + weights[2] * result.surface_gas_rate
+            )
         gap = value - target
         if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
             break
@@ -2093,7 +2123,12 @@ def bisect_uniform(
         if reservoir_condition:
             value = result.oil_rate + result.water_rate + result.gas_rate
         else:
-            value = result.surface_oil_rate + result.surface_water_rate + result.surface_gas_rate
+            weights = workspace.surface_rate_weights
+            value = (
+                weights[0] * result.surface_oil_rate
+                + weights[1] * result.surface_water_rate
+                + weights[2] * result.surface_gas_rate
+            )
         gap = value - target
         if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
             break

@@ -26,7 +26,7 @@ import typing
 import numba
 import numpy as np
 
-from bores.solvers.wells import record_wells_step_start
+from bores.solvers.wells import record_wells_step_start, set_history_targets
 from bores.solvers.workspace import CellProperties, SolverWorkspace
 from bores.types import (
     Boolean,
@@ -76,6 +76,7 @@ def begin_step(*, workspace: SolverWorkspace, time_step_size: Number | None = No
     np.copyto(state.step_start_tag, state.tag)
     np.copyto(state.step_start_mass, workspace.properties.mass)
     record_wells_step_start(terms=workspace.wells)
+    set_history_targets(workspace=workspace)
     previous = workspace.inputs.step_start_saturations
     if previous is not None:
         reservoir = workspace.inputs.reservoir

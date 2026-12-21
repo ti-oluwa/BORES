@@ -45,7 +45,12 @@ from bores.types import (
     TwoDimensions,
 )
 from bores.wells.base import CompletionStatus
-from bores.wells.compile import UNSET_INT, CompiledWellSystem, WellKind
+from bores.wells.compile import (
+    UNSET_INT,
+    CompiledWellSystem,
+    ProducerControlModeTag,
+    WellKind,
+)
 from bores.wells.coupling import (
     DERIVATIVE_SHAPES,
     WellCouplingBuffers,
@@ -78,6 +83,7 @@ __all__ = [
     "build_well_terms",
     "compute_bhp_response",
     "compute_gas_liquid_surface_tension",
+    "compute_voidage_weights",
     "couple_wells",
     "gather_cell_conditions",
     "get_cross_entries",
@@ -85,6 +91,7 @@ __all__ = [
     "refresh_well_layout",
     "restore_wells_step_start",
     "scatter_well_rates",
+    "set_history_targets",
     "shut_economically_limited_wells",
 ]
 
@@ -288,22 +295,13 @@ def shut_economically_limited_wells(*, terms: WellTerms | None) -> Integer:
     return int(rows.shape[0])
 
 
-def couple_wells(
-    *, workspace: "SolverWorkspace", enforce_economic_limits: Boolean = False
-) -> None:
+def refresh_cell_conditions(*, workspace: "SolverWorkspace") -> None:
     """
-    Solves the wells at the current iterate and adds their terms to the residual and diagonal.
+    Writes the conditions of every active cell, and their derivatives, into the well terms.
 
-    Call it after `assemble_rows`, which overwrites the residual and blocks, with the properties
-    evaluated at the iterate. It does nothing without wells.
-
-    :param workspace: The solver workspace.
-    :param enforce_economic_limits: Whether `WECON` and `GECON` limits act. A Newton iteration
-        leaves them off, so that an unconverged pressure does not shut a well for good.
+    :param workspace: The solver workspace, with wells and its properties evaluated.
     """
-    terms = workspace.wells
-    if terms is None:
-        return
+    terms = typing.cast("WellTerms", workspace.wells)
     system = workspace.phase_system
     topology = workspace.topology
     properties = workspace.properties
@@ -320,6 +318,209 @@ def couple_wells(
         out_fluids=terms.cell_fluids,
         out_derivatives=terms.cell_derivatives,
     )
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def compute_voidage_weights(
+    observed_rates: NumberArray[OneDimension],
+    oil_volume_factor: Number,
+    water_volume_factor: Number,
+    gas_volume_factor: Number,
+    solution_gas_oil_ratio: Number,
+    vaporized_oil_gas_ratio: Number,
+    stb_to_volume_factor: Number,
+) -> tuple[Number, Number, Number]:
+    """
+    Computes the reservoir volume that a unit of each phase's surface rate stands for.
+
+    Neither ratio is taken above what the measured rates can carry, so a well that produces less
+    gas than its oil can dissolve has no free gas.
+
+    :param observed_rates: Measured oil, water and gas surface rates of the well.
+    :param oil_volume_factor: Average oil formation volume factor.
+    :param water_volume_factor: Average water formation volume factor.
+    :param gas_volume_factor: Average gas formation volume factor.
+    :param solution_gas_oil_ratio: Average gas dissolved in oil.
+    :param vaporized_oil_gas_ratio: Average oil vaporized in gas.
+    :param stb_to_volume_factor: Volume of one stock-tank barrel in the unit of reservoir rates.
+    :returns: The weights of oil, water and gas.
+    """
+    oil_rate, _, gas_rate = observed_rates
+    dissolved = (
+        min(solution_gas_oil_ratio, gas_rate / oil_rate)
+        if oil_rate > 0.0
+        else solution_gas_oil_ratio
+    )
+    vaporized = (
+        min(vaporized_oil_gas_ratio, oil_rate / gas_rate)
+        if gas_rate > 0.0
+        else vaporized_oil_gas_ratio
+    )
+    determinant = 1.0 - dissolved * vaporized
+    if determinant <= 0.0:
+        dissolved, vaporized, determinant = 0.0, 0.0, 1.0
+
+    oil_volume = oil_volume_factor * stb_to_volume_factor
+    return (
+        (oil_volume - dissolved * gas_volume_factor) / determinant,
+        water_volume_factor * stb_to_volume_factor,
+        (gas_volume_factor - vaporized * oil_volume) / determinant,
+    )
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def _set_history_targets_kernel(
+    *,
+    well_rows: IntArray[OneDimension],
+    observed_rates: NumberArray[TwoDimensions],
+    surface_rate_weights: NumberArray[TwoDimensions],
+    target_rates: NumberArray[OneDimension],
+    row_to_cell: IntArray[OneDimension],
+    reference_pore_volumes: NumberArray[OneDimension],
+    water_saturations: NumberArray[OneDimension],
+    oil_formation_volume_factors: NumberArray[OneDimension],
+    water_formation_volume_factors: NumberArray[OneDimension],
+    gas_formation_volume_factors: NumberArray[OneDimension],
+    solution_gas_oil_ratios: NumberArray[OneDimension],
+    vaporized_oil_gas_ratios: NumberArray[OneDimension],
+    stb_to_volume_factor: Number,
+) -> None:
+    """
+    Sets history-matched well targets from properties averaged over the hydrocarbon pore volume.
+
+    If the field has no hydrocarbon pore volume, reference pore volumes are used instead. The
+    resulting phase weights put each well's observed surface rates on the reservoir-volume basis.
+
+    :param well_rows: Rows of wells whose targets are history-matched reservoir volumes.
+    :param observed_rates: Measured oil, water and gas surface rates of each well.
+    :param surface_rate_weights: Shape `(n_wells, 3)`, output weights in oil, water, gas order.
+    :param target_rates: Shape `(n_wells,)`, output reservoir-volume rate targets.
+    :param row_to_cell: Cell index for each active solver row.
+    :param reference_pore_volumes: Reference pore volume of each active solver row.
+    :param water_saturations: Water saturation of every cell.
+    :param oil_formation_volume_factors: Oil formation volume factor of every cell.
+    :param water_formation_volume_factors: Water formation volume factor of every cell.
+    :param gas_formation_volume_factors: Gas formation volume factor of every cell.
+    :param solution_gas_oil_ratios: Solution gas-oil ratio of every cell.
+    :param vaporized_oil_gas_ratios: Vaporized oil-gas ratio of every cell.
+    :param stb_to_volume_factor: Volume of one stock-tank barrel in reservoir-rate units.
+    """
+    total_volume = 0.0
+    for row in range(row_to_cell.shape[0]):
+        cell = row_to_cell[row]
+        total_volume += reference_pore_volumes[row] * (1.0 - water_saturations[cell])
+
+    use_hydrocarbon_pore_volume = True
+    if total_volume <= 0.0:
+        use_hydrocarbon_pore_volume = False
+        total_volume = 0.0
+        for row in range(row_to_cell.shape[0]):
+            total_volume += reference_pore_volumes[row]
+
+    oil_volume_factor = 0.0
+    water_volume_factor = 0.0
+    gas_volume_factor = 0.0
+    solution_gas_oil_ratio = 0.0
+    vaporized_oil_gas_ratio = 0.0
+    for row in range(row_to_cell.shape[0]):
+        cell = row_to_cell[row]
+        volume = reference_pore_volumes[row]
+        if use_hydrocarbon_pore_volume:
+            volume *= 1.0 - water_saturations[cell]
+        oil_volume_factor += oil_formation_volume_factors[cell] * volume
+        water_volume_factor += water_formation_volume_factors[cell] * volume
+        gas_volume_factor += gas_formation_volume_factors[cell] * volume
+        solution_gas_oil_ratio += solution_gas_oil_ratios[cell] * volume
+        vaporized_oil_gas_ratio += vaporized_oil_gas_ratios[cell] * volume
+
+    oil_volume_factor /= total_volume
+    water_volume_factor /= total_volume
+    gas_volume_factor /= total_volume
+    solution_gas_oil_ratio /= total_volume
+    vaporized_oil_gas_ratio /= total_volume
+    for row in well_rows:
+        weights = compute_voidage_weights(
+            observed_rates=observed_rates[row],
+            oil_volume_factor=oil_volume_factor,
+            water_volume_factor=water_volume_factor,
+            gas_volume_factor=gas_volume_factor,
+            solution_gas_oil_ratio=solution_gas_oil_ratio,
+            vaporized_oil_gas_ratio=vaporized_oil_gas_ratio,
+            stb_to_volume_factor=stb_to_volume_factor,
+        )
+        surface_rate_weights[row, 0] = weights[0]
+        surface_rate_weights[row, 1] = weights[1]
+        surface_rate_weights[row, 2] = weights[2]
+        target_rates[row] = (
+            weights[0] * observed_rates[row, 0]
+            + weights[1] * observed_rates[row, 1]
+            + weights[2] * observed_rates[row, 2]
+        )
+
+
+def set_history_targets(*, workspace: "SolverWorkspace") -> None:
+    """
+    Sets the rate target of every well that reproduces a measured reservoir volume.
+
+    Fluid properties are averaged over the hydrocarbon pore volume of the whole field. The same
+    weights then measure what the well produces, so the two are on one basis. Call once at the
+    start of a step, with the properties evaluated.
+
+    :param workspace: The solver workspace.
+    """
+    terms = workspace.wells
+    if terms is None:
+        return
+
+    controls = terms.compiled.controls
+    matching = (controls.well_kinds == WellKind.PRODUCER) & (
+        controls.control_modes == ProducerControlModeTag.HISTORY_RESERVOIR_VOLUME_RATE
+    )
+    controls.surface_rate_weights[~matching] = 1.0
+    if not matching.any():
+        return
+
+    refresh_cell_conditions(workspace=workspace)
+    fluids = terms.cell_fluids
+    cells = workspace.topology.active.row_to_cell
+    _set_history_targets_kernel(
+        well_rows=np.flatnonzero(matching),  # type: ignore[arg-type]
+        observed_rates=controls.observed_rates,
+        surface_rate_weights=controls.surface_rate_weights,
+        target_rates=controls.target_rates,
+        row_to_cell=cells,
+        reference_pore_volumes=workspace.static.reference_pore_volumes,
+        water_saturations=fluids.water_saturations,
+        oil_formation_volume_factors=fluids.oil_formation_volume_factors,
+        water_formation_volume_factors=fluids.water_formation_volume_factors,
+        gas_formation_volume_factors=fluids.gas_formation_volume_factors,
+        solution_gas_oil_ratios=fluids.solution_gas_oil_ratios,
+        vaporized_oil_gas_ratios=fluids.vaporized_oil_gas_ratios,
+        stb_to_volume_factor=workspace.static.stb_to_volume_factor,
+    )
+
+
+def couple_wells(
+    *, workspace: "SolverWorkspace", enforce_economic_limits: Boolean = False
+) -> None:
+    """
+    Solves the wells at the current iterate and adds their terms to the residual and diagonal.
+
+    Call it after `assemble_rows`, which overwrites the residual and blocks, with the properties
+    evaluated at the iterate. It does nothing without wells.
+
+    :param workspace: The solver workspace.
+    :param enforce_economic_limits: Whether `WECON` and `GECON` limits act. A Newton iteration
+        leaves them off, so that an unconverged pressure does not shut a well for good.
+    """
+    terms = workspace.wells
+    if terms is None:
+        return
+
+    system = workspace.phase_system
+    topology = workspace.topology
+    properties = workspace.properties
+    refresh_cell_conditions(workspace=workspace)
     coupling = terms.coupling
     gather_connection_fluids(
         cell_fluids=terms.cell_fluids,

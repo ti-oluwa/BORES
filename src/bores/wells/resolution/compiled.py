@@ -23,6 +23,7 @@ from bores.types import (
     NumberArray,
     OneDimension,
     PhaseValues,
+    TwoDimensions,
     UnitSystem,
 )
 from bores.wells.compile import (
@@ -149,6 +150,7 @@ PRODUCER_RATE_MODES = (
     int(ProducerControlModeTag.GAS_RATE),
     int(ProducerControlModeTag.LIQUID_RATE),
     int(ProducerControlModeTag.RESERVOIR_VOLUME_RATE),
+    int(ProducerControlModeTag.HISTORY_RESERVOIR_VOLUME_RATE),
 )
 PRODUCER_RESERVOIR_RATE = int(ProducerControlModeTag.RESERVOIR_VOLUME_RATE)
 PRODUCER_THP = int(ProducerControlModeTag.THP)
@@ -263,6 +265,9 @@ class CompiledWellbores(typing.NamedTuple):
 
 class CompiledWellInputs(typing.NamedTuple):
     """What a compiled pass reads about every well, as arrays."""
+
+    surface_rate_weights: NumberArray[TwoDimensions]
+    """Per well, what a unit of each phase's surface rate counts toward a rate target."""
 
     perforation_offsets: IntArray[OneDimension]
     """Per well, where its connections start in the per-connection arrays. One extra entry."""
@@ -1005,6 +1010,7 @@ def resolve_well(
     connection_gas_rates = outputs.connection_gas_rates[start:stop]
     connection_gas_rates[:] = 0.0
     workspace = PerforationWorkspace(
+        surface_rate_weights=inputs.surface_rate_weights[row],
         well_indices=working_well_indices,  # type: ignore[arg-type]
         static_well_indices=static_well_indices,  # type: ignore[arg-type]
         connection_conductivities=inputs.connection_conductivities[start:stop],  # type: ignore[arg-type]
@@ -1688,6 +1694,7 @@ def resolve_wells(
         injected_phases=controls.injected_phases,
         control_modes=control_modes,
         target_rates=target_rates,
+        surface_rate_weights=controls.surface_rate_weights,
         target_bhps=controls.target_bhps,
         target_thps=controls.target_thps,
         reports_thp=typing.cast(

@@ -1780,6 +1780,9 @@ def get_control_derivatives(
             quantity = "thp"
         elif mode == ProducerControlModeTag.RESERVOIR_VOLUME_RATE:
             quantity = "reservoir_rate"
+        elif mode == ProducerControlModeTag.HISTORY_RESERVOIR_VOLUME_RATE:
+            oil, water, gas = controls.surface_rate_weights[well_row]
+            quantity, phases = "surface_rate", PhaseValues(oil=oil, water=water, gas=gas)
         elif mode in (
             ProducerControlModeTag.OIL_RATE,
             ProducerControlModeTag.WATER_RATE,

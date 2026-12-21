@@ -63,6 +63,7 @@ PRODUCER_RATE_MODE_PHASES: dict[Integer, PhaseValues] = {
     ProducerControlModeTag.GAS_RATE: PhaseValues(oil=0.0, water=0.0, gas=1.0),
     ProducerControlModeTag.LIQUID_RATE: PhaseValues(oil=1.0, water=1.0, gas=0.0),
     ProducerControlModeTag.RESERVOIR_VOLUME_RATE: PhaseValues(oil=1.0, water=1.0, gas=1.0),
+    ProducerControlModeTag.HISTORY_RESERVOIR_VOLUME_RATE: PhaseValues(oil=1.0, water=1.0, gas=1.0),
 }
 """Which phases count toward a producer's rate target, by `ProducerControlModeTag`."""
 

@@ -751,6 +751,9 @@ class SetWellControls(Action["CompiledBlackOilModel"]):
     target_thp: Number | tuple[Number, ...] | None = None
     """The new target THP(s), if given."""
 
+    observed_rates: tuple[Number, Number, Number] | None = None
+    """The newly measured oil, water and gas rates of a history-matched well, if given."""
+
     injected_phase: FluidPhase | tuple[FluidPhase, ...] | None = None
     """The new injected phase(s), if given. Only meaningful on an injector."""
 
@@ -782,6 +785,8 @@ class SetWellControls(Action["CompiledBlackOilModel"]):
             modes=modes,
         )
         controls.set_control_mode(well_row=well_rows, mode=modes)
+        if self.observed_rates is not None:
+            controls.observed_rates[well_rows] = self.observed_rates
         if self.target_rate is not None:
             controls.set_target_rate(
                 well_row=well_rows,

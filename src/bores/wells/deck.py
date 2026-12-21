@@ -1093,6 +1093,72 @@ def load_producer_control_from_record(
     )
 
 
+def load_history_producer_control_from_record(
+    record: typing.Mapping[str, typing.Any], unit_system: UnitSystem
+) -> ProducerControl:
+    """
+    Loads the control of a history-matched producer from one `WCONHIST` record.
+
+    The well is held to the measured quantity the record names, and the other measured rates are
+    not limits. Its only limit is a bottom hole pressure of one standard atmosphere.
+
+    :param record: One parsed `WCONHIST` record.
+    :param unit_system: The deck's unit system.
+    :returns: The producer's control.
+    :raises ValidationError: If the record controls the bottom hole pressure but gives none.
+    """
+    oil_rate = record.get("oil_rate") or 0.0
+    water_rate = record.get("water_rate") or 0.0
+    gas_rate = typing.cast(
+        "Number", from_deck_gas_rate(record.get("gas_rate") or 0.0, unit_system)
+    )
+    control_mode = record["control_mode"]
+    target_rate = None
+    target_bhp = None
+    if control_mode == "RESV":
+        mode = ProducerControlMode.HISTORY_RESERVOIR_VOLUME_RATE
+    else:
+        mode = PRODUCER_CONTROL_MODE_MAP[control_mode]
+
+    if control_mode == "ORAT":
+        target_rate = oil_rate
+    elif control_mode == "WRAT":
+        target_rate = water_rate
+    elif control_mode == "GRAT":
+        target_rate = gas_rate
+    elif control_mode == "LRAT":
+        target_rate = oil_rate + water_rate
+    elif control_mode == "BHP":
+        target_bhp = record.get("bhp")
+        if not target_bhp:
+            raise ValidationError(
+                f"`WCONHIST` controls well {record['well']!r} by bottom hole pressure but gives none."
+            )
+
+    if unit_system is UnitSystem.FIELD:
+        minimum_bhp = c.STANDARD_PRESSURE_PSI
+    elif unit_system is UnitSystem.METRIC:
+        minimum_bhp = c.STANDARD_PRESSURE_BAR
+    elif unit_system is UnitSystem.LAB:
+        minimum_bhp = c.STANDARD_PRESSURE_ATM
+    else:
+        minimum_bhp = c.STANDARD_PRESSURE_PASCAL
+
+    vfp_table = record.get("vfp_table")
+    return ProducerControl(
+        mode=mode,
+        target_rate=target_rate,
+        target_bhp=target_bhp,
+        limits=(BHPLimit(min_value=minimum_bhp, unit_system=unit_system),),
+        vfp_table=int(vfp_table) if vfp_table else None,
+        artificial_lift_quantity=record.get("alq") or 0.0,
+        observed_oil_rate=oil_rate,
+        observed_water_rate=water_rate,
+        observed_gas_rate=gas_rate,
+        unit_system=unit_system,
+    )
+
+
 def load_injector_control_from_record(
     record: typing.Mapping[str, typing.Any], unit_system: UnitSystem
 ) -> InjectorControl:
@@ -1374,6 +1440,7 @@ def load_controls_from_records(
     unit_system: UnitSystem,
     weltarg_records: typing.Sequence[typing.Mapping[str, typing.Any]] | None = None,
     current_time: Number = 0.0,
+    wconhist_records: typing.Sequence[typing.Mapping[str, typing.Any]] | None = None,
 ) -> WellControls:
     """
     Builds well controls from every `WCONPROD`, `WCONINJE`, and `WELTARG`
@@ -1393,6 +1460,7 @@ def load_controls_from_records(
     :param current_time: The point on the schedule clock to resolve
         controls for, in the deck's time unit. Defaults to zero, the start
         of the run.
+    :param wconhist_records: Every `WCONHIST` record in the deck, if any.
     :returns: Well controls keyed by well name, one per well that has a
         control in effect by this time.
     :raises ValidationError: If a `WELTARG` record's well has no
@@ -1408,6 +1476,14 @@ def load_controls_from_records(
             record.get("schedule_time", 0.0),
             0,
             "producer",
+            record,
+        ))
+
+    for record in wconhist_records or []:
+        events_by_well.setdefault(record["well"], []).append((
+            record.get("schedule_time", 0.0),
+            0,
+            "history",
             record,
         ))
 
@@ -1438,6 +1514,10 @@ def load_controls_from_records(
                 if is_status_only_producer_record(record):
                     continue
                 current_control = load_producer_control_from_record(
+                    record, unit_system=unit_system
+                )
+            elif kind == "history":
+                current_control = load_history_producer_control_from_record(
                     record, unit_system=unit_system
                 )
             elif kind == "injector":
@@ -1628,6 +1708,7 @@ WELL_DEFINING_KEYWORDS = ("WELSPECS", "COMPDAT")
 
 WELL_DEPENDENT_KEYWORDS = (
     "WCONPROD",
+    "WCONHIST",
     "WCONINJE",
     "WELTARG",
     "WELOPEN",
@@ -1712,6 +1793,7 @@ def load_wells(deck_file: DeckFile, grid: Grid, current_time: Number = 0.0) -> W
     compdat = deck_file.get_shared("COMPDAT") or []
     wconinje = deck_file.get_shared("WCONINJE") or []
     wconprod = deck_file.get_shared("WCONPROD") or []
+    wconhist = deck_file.get_shared("WCONHIST") or []
     wpimult = deck_file.get_shared("WPIMULT")
     welopen = deck_file.get_shared("WELOPEN")
     injector_names = {record["well"] for record in wconinje}
@@ -1721,7 +1803,7 @@ def load_wells(deck_file: DeckFile, grid: Grid, current_time: Number = 0.0) -> W
         compdat_records=compdat,
         wpimult_records=wpimult,
         welopen_records=welopen,
-        control_records=[*wconprod, *wconinje],
+        control_records=[*wconprod, *wconhist, *wconinje],
         unit_system=deck_file.unit_system,
         injector_names=injector_names,
         current_time=current_time,
@@ -1743,6 +1825,7 @@ def load_reserved_limits(deck_file: DeckFile) -> dict[str, tuple[LimitKind, ...]
     found: dict[str, set[LimitKind]] = {}
     for keyword, load in (
         ("WCONPROD", load_producer_control_from_record),
+        ("WCONHIST", load_history_producer_control_from_record),
         ("WCONINJE", load_injector_control_from_record),
     ):
         for record in deck_file.get_shared(keyword) or []:
@@ -1770,6 +1853,7 @@ def load_well_controls(deck_file: DeckFile, current_time: Number = 0.0) -> WellC
     """
     controls = load_controls_from_records(
         wconprod_records=deck_file.get_shared("WCONPROD") or [],
+        wconhist_records=deck_file.get_shared("WCONHIST"),
         wconinje_records=deck_file.get_shared("WCONINJE") or [],
         weltarg_records=deck_file.get_shared("WELTARG"),
         unit_system=deck_file.unit_system,
@@ -2049,7 +2133,7 @@ def load_well_schedule(
     which is also what an omitted status means, opens the well again if it was shut.
 
     Items that fall at the same time run in a fixed order, by the keyword they came from:
-    `WELSPECS`, `WPIMULT`, `WLIFT`, `WCONPROD`, `WCONINJE`, `WELTARG`, `WECON`, `GECON`,
+    `WELSPECS`, `WPIMULT`, `WLIFT`, `WCONPROD`, `WCONHIST`, `WCONINJE`, `WELTARG`, `WECON`, `GECON`,
     `COMPDAT`, `WELOPEN`. Records of the same keyword at the same
     time run in deck order. A `WELTARG` therefore fine-tunes the control a `WCONPROD` or
     `WCONINJE` at the same time sets, which is also how `load_controls_from_records` replays
@@ -2194,7 +2278,7 @@ def load_well_schedule(
             # idempotent, so no one-shot state is needed.
             later_changes = [
                 other["schedule_time"]
-                for keyword in ("WLIFT", "WCONPROD")
+                for keyword in ("WLIFT", "WCONPROD", "WCONHIST")
                 for other in deck_file.get_shared(keyword) or empty
                 if other["well"] == well_name and other["schedule_time"] > schedule_time
             ]
@@ -2215,11 +2299,19 @@ def load_well_schedule(
             )
         )
 
-    for record in deck_file.get_shared("WCONPROD") or empty:
+    producer_records = [
+        ("wconprod", load_producer_control_from_record, record)
+        for record in deck_file.get_shared("WCONPROD") or empty
+    ]
+    producer_records.extend(
+        ("wconhist", load_history_producer_control_from_record, record)
+        for record in deck_file.get_shared("WCONHIST") or empty
+    )
+    for prefix, load_control, record in producer_records:
         if not is_due(record):
             continue
         schedule_time = record["schedule_time"]
-        if is_status_only_producer_record(record):
+        if prefix == "wconprod" and is_status_only_producer_record(record):
             items.append(
                 ScheduleItem(
                     event=TimeEvent(at=schedule_time * time_factor),
@@ -2227,25 +2319,30 @@ def load_well_schedule(
                         well_names=(record["well"],),
                         status=WELL_STATUS_MAP[str(record["status"]).upper()],
                     ),
-                    name=f"wconprod-status:{record['well']}@{schedule_time}",
+                    name=f"{prefix}-status:{record['well']}@{schedule_time}",
                 )
             )
             continue
-        control = load_producer_control_from_record(record, unit_system=deck_unit_system).convert(
-            target_unit_system
-        )
+        control = load_control(record, unit_system=deck_unit_system).convert(target_unit_system)
         action = SetWellControls(
             well_names=(record["well"],),
             mode=control.mode,
             target_rate=control.target_rate,
             target_bhp=control.target_bhp,
             target_thp=control.target_thp,
+            observed_rates=None
+            if control.observed_oil_rate is None
+            else (
+                control.observed_oil_rate,
+                control.observed_water_rate,
+                control.observed_gas_rate,
+            ),
         )
         items.append(
             ScheduleItem(
                 event=TimeEvent(at=schedule_time * time_factor),
                 action=action,
-                name=f"wconprod:{record['well']}@{schedule_time}",
+                name=f"{prefix}:{record['well']}@{schedule_time}",
             )
         )
         items.append(
@@ -2256,7 +2353,7 @@ def load_well_schedule(
                     vfp_table=control.vfp_table or 0,
                     artificial_lift_quantity=control.artificial_lift_quantity,
                 ),
-                name=f"wconprod-lift:{record['well']}@{schedule_time}",
+                name=f"{prefix}-lift:{record['well']}@{schedule_time}",
             )
         )
         for limit in control.limits:
@@ -2291,7 +2388,7 @@ def load_well_schedule(
                     event=TimeEvent(at=schedule_time * time_factor),
                     action=limit_action,
                     name=(
-                        f"wconprod-{kind.name.lower()}limit"
+                        f"{prefix}-{kind.name.lower()}limit"
                         f"{'-' + limit.quantity.value if isinstance(limit, RateLimit) else ''}"
                         f":{record['well']}@{schedule_time}"
                     ),
@@ -2304,7 +2401,7 @@ def load_well_schedule(
                     well_names=(record["well"],),
                     status=WELL_STATUS_MAP[str(record.get("status") or "OPEN").upper()],
                 ),
-                name=f"wconprod-status:{record['well']}@{schedule_time}",
+                name=f"{prefix}-status:{record['well']}@{schedule_time}",
             )
         )
 
