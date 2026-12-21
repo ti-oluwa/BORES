@@ -23,3 +23,7 @@ benchmarks/runs
 *.png
 .cache
 *.patch
+
+# Log files a run writes
+logs/
+*.log

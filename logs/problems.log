@@ -1,9 +1,0 @@
-01:45:48.218 WARNING validation [warning] Rock: 13526 cell(s) have zero `x` permeability, so no flow crosses them in that direction.
-01:45:48.218 WARNING validation [warning] Rock: 13526 cell(s) have zero `y` permeability, so no flow crosses them in that direction.
-01:45:48.219 WARNING validation [warning] Rock: 13526 cell(s) have zero `z` permeability, so no flow crosses them in that direction.
-01:45:48.219 WARNING validation [warning] Reservoir: 68417 of 113344 cell(s) have no pore volume.
-01:45:48.301 WARNING validation [warning] Rock: 13526 cell(s) have zero `x` permeability, so no flow crosses them in that direction.
-01:45:48.302 WARNING validation [warning] Rock: 13526 cell(s) have zero `y` permeability, so no flow crosses them in that direction.
-01:45:48.302 WARNING validation [warning] Rock: 13526 cell(s) have zero `z` permeability, so no flow crosses them in that direction.
-01:45:48.302 WARNING validation [warning] Reservoir: 68417 of 113344 cell(s) have no pore volume.
-01:45:49.711 ERROR   simulation.run [step=0 time_days=0 steps=0 cuts=0 newton_iterations=0] Run failed after 0 steps: ValidationError('Saturations must be between 0 and 1. Sw: OK, So: [-1.1920929e-07 -1.1920929e-07 -1.0132790e-05 -1.5497208e-06\n -1.0132790e-05 -1.0132790e-05 -1.0132790e-05 -1.0132790e-05\n -1.0132790e-05 -1.5497208e-06 -1.5497208e-06 -1.0132790e-05\n -1.0132790e-05 -1.0132790e-05 -1.0132790e-05 -1.0132790e-05\n -1.5497208e-06 -1.5497208e-06 -1.5497208e-06 -1.0132790e-05] ... (count=453), Sg: OK')

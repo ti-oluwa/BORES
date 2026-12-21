@@ -9,34 +9,84 @@ from collections.abc import Mapping
 
 from bores.logs.context import _NO_FIELDS, JSON_SCHEMA_VERSION, ROOT_LOGGER_NAME
 
+RESET = "\x1b[0m"
+DIM = "\x1b[2m"
+LEVEL_STYLES: dict[int, str] = {
+    logging.DEBUG: "\x1b[2;36m",
+    logging.INFO: "\x1b[32m",
+    logging.WARNING: "\x1b[1;33m",
+    logging.ERROR: "\x1b[1;31m",
+    logging.CRITICAL: "\x1b[1;97;41m",
+}
+"""ANSI style of each level's name."""
+CHANNEL_STYLE = "\x1b[34m"
+"""ANSI style of the channel (the logger's name below `bores`)."""
 
-def _format_fields(fields: Mapping[str, typing.Any]) -> str:
-    return " ".join(
-        f"{key}={value:g}" if isinstance(value, float) else f"{key}={value}"
-        for key, value in fields.items()
-    )
+CHANNEL_WIDTH = 18
+"""Width the channel is padded to, so the messages line up. A longer one pushes its message right."""
 
 
 class TextFormatter(logging.Formatter):
-    """`12:03:41.512 WARNING wells.resolution [step=12 time_days=3.5] message`."""
+    """
+    The default line: a dim time, the level, the channel, the message, then the fields.
+
+    ```
+    12:03:41.512  INFO     simulation.run      Run ended: 9 steps, 1 cut, 31 Newton iterations.
+    12:03:41.518  WARNING  solvers.wells       Well INJ-1 shut in by an economic limit.  step=9 time_days=41.5 well=INJ-1
+    ```
+
+    With `color` the time and the field names are dim, the level is coloured by its severity and
+    the channel is blue. The lines of a message that has several, or of a traceback, are indented
+    under its first, so a record stays one block in a long log.
+    """
+
+    def __init__(self, *, color: bool = False) -> None:
+        super().__init__()
+        self.color = color
 
     def formatTime(self, record: logging.LogRecord, datefmt: str | None = None) -> str:
         stamp = clock.localtime(record.created)
         return f"{clock.strftime('%H:%M:%S', stamp)}.{int(record.msecs):03d}"
 
+    def format_fields(self, fields: Mapping[str, typing.Any]) -> str:
+        """
+        Returns the fields as `name=value`, in the order they were set.
+
+        :param fields: The fields.
+        :returns: The text, with the names dim if the formatter colours.
+        """
+        parts = []
+        for key, value in fields.items():
+            text = f"{value:g}" if isinstance(value, float) else str(value)
+            parts.append(f"{DIM}{key}={RESET}{text}" if self.color else f"{key}={text}")
+        return " ".join(parts)
+
     def format(self, record: logging.LogRecord) -> str:
         channel = record.name.removeprefix(f"{ROOT_LOGGER_NAME}.")
+        stamp, level = self.formatTime(record), record.levelname
+        channel = f"{channel:<{CHANNEL_WIDTH}}"
+        if self.color:
+            stamp = f"{DIM}{stamp}{RESET}"
+            level = f"{LEVEL_STYLES.get(record.levelno, '')}{level:<8}{RESET}"
+            channel = f"{CHANNEL_STYLE}{channel}{RESET}"
+        else:
+            level = f"{level:<8}"
+
+        message = record.getMessage()
         fields = getattr(record, "fields", None)
-        context = f" [{_format_fields(fields)}]" if fields else ""
-        line = (
-            f"{self.formatTime(record)} {record.levelname:<7} {channel}{context} "
-            f"{record.getMessage()}"
-        )
+        if fields:
+            message += f"  {self.format_fields(fields)}"
         if record.exc_info:
-            line += "\n" + self.formatException(record.exc_info)
+            message += "\n" + self.formatException(record.exc_info)
         elif record.exc_text:
-            line += "\n" + record.exc_text
-        return line
+            message += "\n" + record.exc_text
+
+        first, *rest = message.split("\n")
+        indent = " " * (12 + 2 + 8 + 1 + CHANNEL_WIDTH + 1)
+        return "\n".join([
+            f"{stamp}  {level} {channel} {first}",
+            *(indent + line for line in rest),
+        ])
 
 
 class JsonFormatter(logging.Formatter):

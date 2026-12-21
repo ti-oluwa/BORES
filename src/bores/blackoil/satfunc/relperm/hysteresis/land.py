@@ -327,7 +327,7 @@ def rescale_scanning_saturation(
         current = element_at(array=saturation, index=i)
         if span > saturation_epsilon and table_span > saturation_epsilon:
             scale = table_span / span
-            out_saturation[i] = table_start + (current - start) * scale
+            out_saturation[i] = min(max(table_start + (current - start) * scale, 0.0), 1.0)
             out_scale[i] = scale
         else:
             out_saturation[i] = current
@@ -418,7 +418,7 @@ def trap_scanning_saturation(
         table_span = value_at(value=curve_end, index=i) - table_start
         if span > span_epsilon and table_span > span_epsilon:
             scale = table_span / span
-            out_saturation[i] = table_start + (current - start) * scale
+            out_saturation[i] = min(max(table_start + (current - start) * scale, 0.0), 1.0)
             out_scale[i] = scale
         else:
             out_saturation[i] = current

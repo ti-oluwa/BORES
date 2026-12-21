@@ -132,7 +132,9 @@ def translate_scanning_saturation(
             factor = vertical_scale[lower] + fraction * (
                 vertical_scale[upper] - vertical_scale[lower]
             )
-        out_saturation[i] = 1.0 - ((1.0 - current) + delta) if reflect else current + delta
+        translated = 1.0 - ((1.0 - current) + delta) if reflect else current + delta
+        # A shift can carry a saturation a rounding error past an end, where no table is read
+        out_saturation[i] = min(max(translated, 0.0), 1.0)
         out_vertical_scale[i] = factor
 
 
@@ -288,7 +290,7 @@ def translate_scaled_scanning_saturation(
             epsilon=epsilon,
         )
         translated = current + (reached - reversal)
-        out_saturation[i] = 1.0 - translated if reflect else translated
+        out_saturation[i] = min(max(1.0 - translated if reflect else translated, 0.0), 1.0)
         out_vertical_scale[i] = vertical_scale
 
 
@@ -447,7 +449,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
         )
         arguments = dict(
             water_saturation=np.full_like(axis, connate_water),
-            oil_saturation=1.0 - connate_water - axis,
+            oil_saturation=np.maximum(1.0 - connate_water - axis, 0.0),
             gas_saturation=axis,
             connate_water_saturation=connate_water,
             with_derivatives=False,
@@ -603,7 +605,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
                 table=self.gas_oil_drainage_table,
                 water_saturation=typing.cast("NumberArray[OneDimension]", connate_water),
                 oil_saturation=typing.cast(
-                    "NumberArray[OneDimension]", 1.0 - connate_water - reversal
+                    "NumberArray[OneDimension]", np.maximum(1.0 - connate_water - reversal, 0.0)
                 ),
                 gas_saturation=reversal,
                 connate_water_saturation=self.get_connate_water_saturation(),
@@ -615,7 +617,9 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
             reversal_relperm = query_oil_water_curves(
                 table=self.oil_water_drainage_table,
                 water_saturation=reversal,
-                oil_saturation=typing.cast("NumberArray[OneDimension]", 1.0 - reversal),
+                oil_saturation=typing.cast(
+                    "NumberArray[OneDimension]", np.maximum(1.0 - reversal, 0.0)
+                ),
                 gas_saturation=typing.cast("NumberArray[OneDimension]", np.zeros(size)),
                 with_derivatives=False,
                 endpoints=frame.drainage,
@@ -823,7 +827,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
                 **{
                     **curve_arguments,
                     "water_saturation": translated_water,
-                    "oil_saturation": 1.0 - translated_water - sg,
+                    "oil_saturation": np.maximum(1.0 - translated_water - sg, 0.0),
                 },
                 **water_kwargs,
             )
@@ -864,7 +868,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
                 **{
                     **gas_oil_arguments,
                     "gas_saturation": translated_gas,
-                    "oil_saturation": 1.0 - sw - translated_gas,
+                    "oil_saturation": np.maximum(1.0 - sw - translated_gas, 0.0),
                 },
                 **gas_kwargs,
             )

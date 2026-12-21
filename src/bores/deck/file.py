@@ -706,7 +706,7 @@ class DeckFile:
         self._registry = {keyword.name: keyword for keyword in keywords}
         if load_tracer_keywords:
             self.register_tracer_keywords()
-            
+
         self._cache: dict[str, typing.Any] = {}
         self._shared: dict[str, typing.Any] = {}
         self.dimensions = self._resolve_dimensions()

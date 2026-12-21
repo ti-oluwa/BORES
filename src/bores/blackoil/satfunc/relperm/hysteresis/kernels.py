@@ -455,9 +455,14 @@ def scan_relative_permeabilities_parallel(
     residual_oil_saturation_gas: Number | NumberArray[OneDimension],
     minimum_mobile_pore_space: Number,
     out: ScanOutputs,
+    block_count: Integer,
 ) -> None:
-    """Scans the cells in one contiguous block per thread, see `scan_relative_permeabilities_block`."""
-    block_count = numba.get_num_threads()
+    """
+    Scans the cells in `block_count` contiguous blocks, see `scan_relative_permeabilities_block`.
+
+    The number of blocks is an argument, `numba.get_num_threads()` of the caller: asking for it
+    inside the kernel makes numba refuse to cache the kernel, so it recompiled in every process.
+    """
     block_size = (size + block_count - 1) // block_count
     for block in numba.prange(block_count):  # type: ignore
         start = block * block_size

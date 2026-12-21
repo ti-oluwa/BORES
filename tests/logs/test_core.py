@@ -99,8 +99,8 @@ class TestContext:
             with logs.log_context(time_days=2.5):
                 get("a").info("inside")
         get("a").info("outside")
-        assert "[step=4 time_days=2.5]" in sink.lines[0]
-        assert "[" not in sink.lines[1]
+        assert "step=4 time_days=2.5" in sink.lines[0]
+        assert "step=" not in sink.lines[1]
 
     def test_the_context_is_the_callers_in_a_background_writer(self) -> None:
         sink = MemorySink()
@@ -273,3 +273,56 @@ class TestLibraryEtiquette:
         finally:
             logger.removeHandler(handler)
         assert json.loads(sink.lines[0])["fields"] == {"step": 5}
+
+
+class TestTextFormat:
+    def make_record(self, level: int = logging.INFO, **fields) -> logging.LogRecord:
+        record = logging.LogRecord(
+            "bores.wells.resolution", level, "f.py", 1, "hello %s", ("there",), None
+        )
+        record.fields = fields
+        return record
+
+    def test_a_plain_line_has_time_level_channel_message_then_fields(self) -> None:
+        line = logs.TextFormatter().format(self.make_record(step=3, time_days=1.5))
+        assert (
+            line[8] == "."
+            and "INFO     wells.resolution   hello there  step=3 time_days=1.5" in line
+        )
+        assert "\x1b" not in line
+
+    def test_a_coloured_line_colours_the_level_by_severity(self) -> None:
+        formatter = logs.TextFormatter(color=True)
+        info = formatter.format(self.make_record(logging.INFO))
+        error = formatter.format(self.make_record(logging.ERROR))
+        assert "\x1b[32mINFO" in info and "\x1b[1;31mERROR" in error
+
+    def test_the_lines_of_a_multiline_message_are_indented_under_the_first(self) -> None:
+        record = self.make_record()
+        record.msg, record.args = "first\nsecond", None
+        first, second = logs.TextFormatter().format(record).split("\n")
+        assert second.endswith("second") and second.index("second") == first.index("first")
+
+    @pytest.mark.parametrize(
+        ("environment", "tty", "expected"),
+        [
+            ({}, True, True),
+            ({}, False, False),
+            ({"NO_COLOR": "1"}, True, False),
+            ({"FORCE_COLOR": "1"}, False, True),
+            ({"TERM": "dumb"}, True, False),
+        ],
+    )
+    def test_colour_follows_the_terminal_and_the_conventional_variables(
+        self, monkeypatch, environment: dict[str, str], tty: bool, expected: bool
+    ) -> None:
+        for name in ("NO_COLOR", "FORCE_COLOR", "TERM"):
+            monkeypatch.delenv(name, raising=False)
+        for name, value in environment.items():
+            monkeypatch.setenv(name, value)
+
+        class Stream:
+            def isatty(self) -> bool:
+                return tty
+
+        assert logs.sinks.supports_color(Stream()) is expected  # type: ignore[arg-type]

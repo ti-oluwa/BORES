@@ -52,6 +52,24 @@ class LineSink:
         return
 
 
+def supports_color(stream: typing.TextIO) -> bool:
+    """
+    Says whether a stream shows ANSI colours: a terminal that is not `dumb`, unless `NO_COLOR` is
+    set, and any stream if `FORCE_COLOR` is set (the conventions of no-color.org and force-color).
+
+    :param stream: The stream.
+    :returns: Whether to colour what is written to it.
+    """
+    if os.environ.get("NO_COLOR"):
+        return False
+    if os.environ.get("FORCE_COLOR"):
+        return True
+    if os.environ.get("TERM") == "dumb":
+        return False
+    isatty = getattr(stream, "isatty", None)
+    return bool(isatty and isatty())
+
+
 class StreamSink(LineSink):
     """A sink that writes to a text stream, which it flushes and never closes."""
 
@@ -62,6 +80,12 @@ class StreamSink(LineSink):
         """
         self.stream = stream
         self.format = format
+
+    def write(self, event: LogEvent) -> None:
+        kind = self.format or event.default_format
+        if kind == "text" and supports_color(self.stream):
+            kind = "color"
+        self.write_line(event.line(kind))
 
     def write_line(self, line: str) -> None:
         self.stream.write(line + "\n")

@@ -95,6 +95,7 @@ class SinkHandler(logging.Handler):
         self.routes = routes
         self.formatters: dict[str, logging.Formatter] = {
             "text": TextFormatter(),
+            "color": TextFormatter(color=True),
             "json": JsonFormatter(),
         }
         self.default_format = format

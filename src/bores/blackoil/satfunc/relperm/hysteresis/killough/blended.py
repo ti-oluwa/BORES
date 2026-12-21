@@ -261,7 +261,7 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
                     water_arguments = {
                         **curve_arguments,
                         "water_saturation": rescaled_water,
-                        "oil_saturation": 1.0 - rescaled_water - sg,
+                        "oil_saturation": np.maximum(1.0 - rescaled_water - sg, 0.0),
                     }
 
             if imbibition_table is not None and imbibition_table is not drainage_water_system:
@@ -344,7 +344,7 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
                 gas_arguments = {
                     **gas_oil_arguments,
                     "gas_saturation": rescaled_gas,
-                    "oil_saturation": 1.0 - sw - rescaled_gas,
+                    "oil_saturation": np.maximum(1.0 - sw - rescaled_gas, 0.0),
                 }
 
             if gas_is_non_wetting:
@@ -469,7 +469,7 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
             arguments = {
                 **curve_arguments,
                 "water_saturation": rescaled,
-                "oil_saturation": 1.0 - rescaled - gas_saturation,
+                "oil_saturation": np.maximum(1.0 - rescaled - gas_saturation, 0.0),
             }
         krw, kro, dkrw, dkro = query_oil_water_curves(
             table=water_table,
@@ -561,7 +561,7 @@ class BlendedKilloughRelPermTable(HysteresisRelPermTable):
             arguments = {
                 **gas_oil_arguments,
                 "gas_saturation": rescaled,
-                "oil_saturation": 1.0 - water_saturation - rescaled,
+                "oil_saturation": np.maximum(1.0 - water_saturation - rescaled, 0.0),
             }
         kro, krg, dkro, dkrg = query_gas_oil_curves(
             table=gas_table,

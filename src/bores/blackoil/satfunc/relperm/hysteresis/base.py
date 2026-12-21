@@ -4,6 +4,7 @@ import math
 import typing
 
 import attrs
+import numba
 import numpy as np
 
 from bores.blackoil.satfunc.relperm.hysteresis.kernels import (
@@ -1209,6 +1210,11 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
             residual_oil_saturation_gas=residual_oil_saturation_gas,
             minimum_mobile_pore_space=c.MINIMUM_MOBILE_PORE_SPACE,
             out=out,
+            **(
+                {"block_count": numba.get_num_threads()}
+                if scan is scan_relative_permeabilities_parallel
+                else {}
+            ),
         )
 
         zeros = (
