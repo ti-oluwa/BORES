@@ -1949,11 +1949,16 @@ class LimitColumns:
         self.end_run_flags: list[Integer] = []
         """`1` for a limit that ends the run when breached, otherwise `0`."""
 
-    def extend(self, limits: typing.Iterable[Limit]) -> None:
+    def extend(
+        self, limits: typing.Iterable[Limit], reserved: typing.Iterable[LimitKind] = ()
+    ) -> None:
         """
         Adds one well's or group's limits as the next block of rows.
 
         :param limits: Limits to add. An empty sequence adds a block with no rows.
+        :param reserved: Kinds of `BHP` and `THP` limit a schedule sets later in the run. Each one
+            the block has no limit of gets an inert row (`NaN` bounds) that the schedule fills in,
+            since the table cannot grow once the run has started.
         :raises ValidationError: If `limits` contains an unrecognized `Limit` subtype.
         """
         kinds = self.kinds
@@ -1987,6 +1992,14 @@ class LimitColumns:
                 end_run_flags.append(1 if limit.end_run else 0)
             else:
                 raise ValidationError(f"Unknown Limit type: {type(limit)!r}.")
+        for kind in reserved:
+            if kind not in kinds[self.offsets[-1] :]:
+                kinds.append(kind)
+                quantities.append(UNSET_INT)
+                min_values.append(np.nan)
+                max_values.append(np.nan)
+                workover_actions.append(UNSET_INT)
+                end_run_flags.append(0)
         self.offsets.append(len(kinds))
 
     def to_arrays(
@@ -2202,7 +2215,7 @@ def compile_well_controls(
             guide_rates.append(np.nan)
             vfp_table_numbers.append(UNSET_INT)
             artificial_lift_quantities.append(0.0)
-            limit_columns.extend(())
+            limit_columns.extend((), reserved=controls.reserved_limits.get(name, ()))  # type: ignore[arg-type]
             continue
 
         if isinstance(control, InjectorControl):
@@ -2226,7 +2239,10 @@ def compile_well_controls(
         guide_rates.append(guide_rate if guide_rate is not None else np.nan)
         vfp_table_numbers.append(vfp_table if vfp_table is not None else UNSET_INT)
         artificial_lift_quantities.append(getattr(control, "artificial_lift_quantity", 0.0))
-        limit_columns.extend(getattr(control, "limits", ()))
+        limit_columns.extend(
+            getattr(control, "limits", ()),
+            reserved=controls.reserved_limits.get(name, ()),  # type: ignore[arg-type]
+        )
 
     dtype = np.dtype(dtype) if dtype is not None else get_dtype()
     (

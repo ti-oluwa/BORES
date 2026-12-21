@@ -728,12 +728,13 @@ class InjectorControl(WellControl):
 class WellControls:
     """Name-keyed, mutable mapping from well name to its current `WellControl`."""
 
-    __slots__ = ("controls", "unit_system")
+    __slots__ = ("controls", "reserved_limits", "unit_system")
 
     def __init__(
         self,
         controls: typing.Mapping[str, WellControl],
         unit_system: UnitSystem | None = None,
+        reserved_limits: typing.Mapping[str, typing.Iterable[int]] | None = None,
     ) -> None:
         """
         Creates the collection from a mapping from well name to well control.
@@ -741,9 +742,14 @@ class WellControls:
         :param controls: Mapping from well name to WellControl.
         :param unit_system: Target unit system for every control. None
             requires all controls to already share the same unit system.
+        :param reserved_limits: Mapping from well name to the `BHP` and `THP` limit kinds the
+            schedule sets after the start, so the compiled table has a row for each.
         :raises ValidationError: If unit_system is None and the controls
             don't all share one unit system.
         """
+        self.reserved_limits: dict[str, tuple[int, ...]] = {
+            name: tuple(kinds) for name, kinds in (reserved_limits or {}).items()
+        }
         if unit_system is None:
             systems = {control.unit_system for control in controls.values()}
             if len(systems) > 1:
@@ -853,4 +859,5 @@ class WellControls:
                 for name, control in self.controls.items()
             },
             unit_system=target,
+            reserved_limits=self.reserved_limits,
         )

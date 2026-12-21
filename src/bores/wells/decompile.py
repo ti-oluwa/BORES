@@ -1,6 +1,7 @@
 """Loads a (resolved) compiled well structure back into rich, readable objects."""
 
 import attrs
+import numpy as np
 
 from bores.types import Boolean, FluidPhase, Integer, UnitSystem
 from bores.utils import none_if_nan
@@ -502,7 +503,13 @@ def decompile_well_control(
     limits_start = controls.limits.well_offsets[well_row]
     limits_end = controls.limits.well_offsets[well_row + 1]
     well_limits = tuple(
-        decompile_limit(controls, row, unit_system) for row in range(limits_start, limits_end)
+        decompile_limit(controls, row, unit_system)
+        for row in range(limits_start, limits_end)
+        if not (
+            controls.limits.kinds[row] in (LimitKind.BHP, LimitKind.THP)
+            and np.isnan(controls.limits.min_values[row])
+            and np.isnan(controls.limits.max_values[row])
+        )
     )
     return decompile_control(controls, well_row, well_limits, unit_system)
 

@@ -1157,6 +1157,13 @@ def resolve_well(
         kind = limits.kinds[limit_row]
         if kind == LIMIT_ECONOMIC:
             continue
+        if (
+            kind != LIMIT_RATE
+            and math.isnan(limits.min_values[limit_row])
+            and math.isnan(limits.max_values[limit_row])
+        ):
+            # A row the schedule has not filled in yet
+            continue
 
         bound = bhp
         violated = False
@@ -1587,7 +1594,13 @@ def resolve_wells(
     flowing_total = np.concatenate(([0], np.cumsum(flowing)))
     flowing_counts = flowing_total[offsets[1:]] - flowing_total[offsets[:-1]]
     all_flowing = (flowing_counts == np.diff(offsets)) & (flowing_counts > 0)
-    thp_total = np.concatenate(([0], np.cumsum(limits.kinds == int(LimitKind.THP))))
+    thp_total = np.concatenate((
+        [0],
+        np.cumsum(
+            (limits.kinds == int(LimitKind.THP))
+            & ~(np.isnan(limits.min_values) & np.isnan(limits.max_values))
+        ),
+    ))
     has_thp_limit = thp_total[limits.well_offsets[1:]] != thp_total[limits.well_offsets[:-1]]
     thp_mode = (is_injector & (control_modes == INJECTOR_THP)) | (
         ~is_injector & (control_modes == PRODUCER_THP)

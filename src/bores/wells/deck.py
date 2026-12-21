@@ -1729,6 +1729,33 @@ def load_wells(deck_file: DeckFile, grid: Grid, current_time: Number = 0.0) -> W
     return load_well_segments(deck_file, wells, compdat_records=compdat)
 
 
+def load_reserved_limits(deck_file: DeckFile) -> dict[str, tuple[LimitKind, ...]]:
+    """
+    Finds the `BHP` and `THP` limits each well is given at any time of the schedule.
+
+    The compiled limits table is fixed when the run starts, so a limit a later `WCONPROD` or
+    `WCONINJE` sets must have its row from the start, empty until then.
+
+    :param deck_file: Parsed deck.
+    :returns: The limit kinds by well name, for the wells that have any.
+    """
+    unit_system = deck_file.unit_system
+    found: dict[str, set[LimitKind]] = {}
+    for keyword, load in (
+        ("WCONPROD", load_producer_control_from_record),
+        ("WCONINJE", load_injector_control_from_record),
+    ):
+        for record in deck_file.get_shared(keyword) or []:
+            if keyword == "WCONPROD" and is_status_only_producer_record(record):
+                continue
+            for limit in load(record, unit_system=unit_system).limits:
+                if isinstance(limit, BHPLimit):
+                    found.setdefault(record["well"], set()).add(LimitKind.BHP)
+                elif isinstance(limit, THPLimit):
+                    found.setdefault(record["well"], set()).add(LimitKind.THP)
+    return {name: tuple(sorted(kinds)) for name, kinds in found.items()}
+
+
 def load_well_controls(deck_file: DeckFile, current_time: Number = 0.0) -> WellControls:
     """
     Builds well controls from a parsed deck, resolved to whatever is
@@ -1748,6 +1775,7 @@ def load_well_controls(deck_file: DeckFile, current_time: Number = 0.0) -> WellC
         unit_system=deck_file.unit_system,
         current_time=current_time,
     )
+    controls.reserved_limits = load_reserved_limits(deck_file)  # type: ignore[assignment]
     wecon = deck_file.get_shared("WECON") or []
     if wecon:
         apply_economic_limits(

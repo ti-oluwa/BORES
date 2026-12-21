@@ -362,7 +362,10 @@ def apply_limits(
     """
     candidates: list[tuple[Number, Integer]] = []
     bound_rows = [
-        row for row in range(limits_start, limits_end) if limits.kinds[row] != LimitKind.ECONOMIC
+        row
+        for row in range(limits_start, limits_end)
+        if limits.kinds[row] != LimitKind.ECONOMIC
+        and not (np.isnan(limits.min_values[row]) and np.isnan(limits.max_values[row]))
     ]
     nominal_connection_rates = None
     nominal_connection_pressures = None
