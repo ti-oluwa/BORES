@@ -76,11 +76,13 @@ def build_coupling_matrix(*, workspace: SolverWorkspace) -> sparse.csr_array | N
         rows, columns, values = get_cross_entries(terms=terms)
         if values.size:
             parts.append((rows, columns, values))
+
     aquifer = get_aquifer_coupling(workspace=workspace)
     if aquifer is not None:
         parts.append(aquifer)
     if not parts:
         return None
+
     n = workspace.state.x.size
     return sparse.coo_array(
         (
@@ -114,6 +116,7 @@ def compute_forcing_term(
     loosest = max(float(newton_options.maximum_forcing_term), tightest)
     if not newton_options.eisenstat_walker or previous is None or previous <= 0.0:
         return loosest if newton_options.eisenstat_walker else tightest
+
     term = 0.9 * (current / previous) ** 2
     guard = 0.9 * last_term**2
     if guard > 0.1:

@@ -1,13 +1,14 @@
 """
-The main run loop of the fully implicit solver.
+The main run loop of the simulation.
 
-`run` is a generator. By default it builds no states and yields the `RunSummary` alone after every
+`run` is a generator. By default, it builds no states and yields the `RunSummary` alone after every
 accepted step, which is all a caller needs who only wants the summary report. With
 `yield_states=True` it yields a `RunUpdate`, the model state with the `RunSummary` so far, first
 for the initial state, then after every `output_frequency` accepted steps and after the last
-one. The summary is
-one live object, so the last item yielded is the finished summary. It owns the clock and the
-schedule. The solver (`bores.solvers`) owns the step.
+one.
+
+The summary is one live object, so the last item yielded is the finished summary.
+It owns the clock and the schedule. The solver (`bores.solvers`) owns the step.
 """
 
 import contextvars
@@ -282,7 +283,7 @@ def _run(
     observers: list[RunObserver],
     metrics: tuple[Metric, ...] = (),
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]:
-    """The run loop of `run`, inside the run's constants. It fills `summary`."""
+    """Main simulation run loop"""
     runspec = case.runspec
     timer = runspec.timer
     assert timer is not None
@@ -297,6 +298,7 @@ def _run(
     with logs.timed(logger, "Building the simulation and solver workspaces", level=logging.INFO):
         simulation_workspace = case.build_workspace(dtype=np.float64)
         workspace = build_solver_workspace(case=case, simulation_workspace=simulation_workspace)
+
     # The timer counts in the unit system's time unit (days for FIELD and METRIC)
     days_per_unit = 1.0 / Time(days=1, unit_system=case.model.unit_system)
     summary.report = case.summary

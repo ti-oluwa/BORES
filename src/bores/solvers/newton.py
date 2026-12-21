@@ -167,6 +167,7 @@ def run_newton(
                 mass_balance=float(report.mass_balance.max()),
                 switches=switched_last,
             )
+
         cnv_met = worst <= tolerance or (
             relaxed is not None
             and worst <= relaxed
@@ -188,6 +189,7 @@ def run_newton(
             ):
                 return finish(True, None)
             released = True
+
         if iteration == newton_options.maximum_newton_iterations:
             return finish(False, NewtonFailure.MAX_ITERATIONS)
 
@@ -229,7 +231,9 @@ def run_newton(
 
         iterations += 1
         update = update_variables(
-            workspace=workspace, relaxation=relaxation, newton_options=newton_options
+            workspace=workspace,
+            relaxation=relaxation,
+            newton_options=newton_options,
         )
         switched_last = update.switches
         switches += update.switches

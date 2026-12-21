@@ -1,4 +1,4 @@
-"""Fields that records carry: the context of a block, a bound logger, a named event."""
+"""Fields that records carry. The context of a block, a bound logger, a named event."""
 
 import contextlib
 import contextvars
@@ -46,7 +46,8 @@ def log_context(**fields: typing.Any) -> Iterator[None]:
     """
     Adds fields to every record logged inside the block, in this thread or task.
 
-    :param fields: Name and value of each field. Inner blocks add to, and may override, outer ones.
+    :param fields: Name and value of each field. Inner blocks add to,
+        and may override, outer ones.
     """
     token = _context.set({**_context.get(), **fields})
     try:
@@ -57,7 +58,8 @@ def log_context(**fields: typing.Any) -> Iterator[None]:
 
 def set_log_fields(**fields: typing.Any) -> contextvars.Token[Mapping[str, typing.Any]]:
     """
-    Sets fields on the current context without a block, for a loop that updates them every step.
+    Sets fields on the current context without a block, for a loop that
+    updates them every step.
 
     Cheaper than entering a `log_context` per iteration.
 
@@ -95,8 +97,8 @@ def bind(logger: logging.Logger, **fields: typing.Any) -> "logging.LoggerAdapter
     Returns a logger whose records carry `fields`.
 
     :param logger: The logger to wrap.
-    :param fields: Fields to add to each record (`well="INJ-1"`). A route can match on them
-        (`"well=INJ-*"`).
+    :param fields: Fields to add to each record (`well="INJ-1"`). A route 
+        can match on them (`"well=INJ-*"`).
     :returns: The wrapped logger, used like `logger`.
     """
     return BoundLogger(logger, {"fields": fields})

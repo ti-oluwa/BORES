@@ -1,4 +1,4 @@
-"""`configure_logging` and `shutdown_logging`, the only functions that change the logging of the application."""
+"""Logging configuration and shutdown."""
 
 import atexit
 import logging
@@ -47,6 +47,7 @@ def shutdown_logging() -> None:
                 f"bores.logs: {front.dropped} records were dropped by a full queue.",
                 file=sys.stderr,
             )
+
         for handler in list(logger.handlers):
             if handler.name in (HANDLER_NAME, f"{HANDLER_NAME}.queue"):
                 logger.removeHandler(handler)
@@ -65,7 +66,7 @@ def configure_logging(
     from_environment: bool = False,
 ) -> SinkHandler:
     """
-    Sends the log of every `bores` logger to `sinks`, replacing an earlier call.
+    Sends the log of every logger to `sinks`, replacing an earlier call.
 
     :param sinks: One sink, a list of sinks, or a `{match: sink(s)}` mapping that sends only the
         records a match takes to its sinks (see `RouteMatch`). A sink is a `LogSink`, a path (a

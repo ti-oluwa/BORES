@@ -1,4 +1,4 @@
-"""What a sink receives: a record with its fields, and the formatters of a line."""
+"""Log events a sink receives. An event is a record with its fields, and the formatters of a line."""
 
 import datetime
 import json

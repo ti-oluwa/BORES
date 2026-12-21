@@ -129,6 +129,7 @@ def read_peak_rss() -> Number | None:
         import resource
     except ImportError:
         return None
+
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     # Bytes on macOS, KiB elsewhere
     return peak / 2**20 if sys.platform == "darwin" else peak / 2**10
@@ -156,18 +157,21 @@ def count_bytes(obj: object, *, _seen: set[int] | None = None) -> int:
     seen = set() if _seen is None else _seen
     if id(obj) in seen:
         return 0
+
     seen.add(id(obj))
     if isinstance(obj, np.ndarray):
         base = obj.base if isinstance(obj.base, np.ndarray) else obj
         if base is not obj:
             return count_bytes(base, _seen=seen)
         return int(obj.nbytes)
+
     if isinstance(obj, (str, bytes, int, float, bool)) or obj is None:
         return 0
     if isinstance(obj, dict):
         return sum(count_bytes(value, _seen=seen) for value in obj.values())
     if isinstance(obj, (tuple, list)):
         return sum(count_bytes(value, _seen=seen) for value in obj)
+
     if attrs.has(type(obj)):
         return sum(
             count_bytes(getattr(obj, field.name), _seen=seen) for field in attrs.fields(type(obj))
@@ -212,6 +216,7 @@ class MetricRecorder:
                         f"{type(error).__name__}: {error}",
                         stacklevel=2,
                     )
+
                 if self.failures[one.name] >= MAXIMUM_CONSECUTIVE_FAILURES:
                     self.dropped.add(one.name)
                 values[one.name] = float("nan")

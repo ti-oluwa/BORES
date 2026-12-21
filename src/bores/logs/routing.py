@@ -1,4 +1,4 @@
-"""Which sinks take which records, and the handler that writes them."""
+"""Records routing to sinks, and the handler that writes them."""
 
 import contextlib
 import fnmatch

@@ -108,6 +108,28 @@ class TestWellScheduleSummary:
         assert [item.name for item in load_summary_schedule(deck)] == ["summary@10.0"]
 
 
+class TestSummaryOrder:
+    """A summary is recorded before the well changes that fall on the same time."""
+
+    def test_summary_comes_before_a_well_change_at_its_time(self, tmp_path: Path) -> None:
+        text = SPE1_DECK.read_text(encoding="utf-8")
+        start = text.index("\nTSTEP")
+        text = (
+            text[:start]
+            + "\nTSTEP\n 10 /\n\nWCONINJE\n 'INJ' 'GAS' 'OPEN' 'RATE' 50000 1* 9014 /\n/\n"
+            + "\nTSTEP\n 10 /\n\nEND\n"
+        )
+        path = tmp_path / "order.DATA"
+        path.write_text(text, encoding="utf-8")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            case = SimulationCase.from_deck(DeckFile(path, encoding="utf-8"), temperature=200.0)
+
+        names = [item.name for item in case.schedule.items]
+        first_change = next(i for i, name in enumerate(names) if name.startswith("wconinje"))
+        assert names.index("summary@10.0") < first_change
+
+
 def write_endscale_deck(*, record: str, tmp_path: Path) -> DeckFile:
     """Writes SPE1 with an `ENDSCALE` of the given record and returns it."""
     text = SPE1_DECK.read_text(encoding="utf-8")

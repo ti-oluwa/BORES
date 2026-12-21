@@ -227,6 +227,7 @@ def get_aquifer_coupling(
     aquifers = boundary.compiled.aquifers
     if aquifers.kinds.shape[0] == 0:
         return None
+
     system = workspace.phase_system
     properties = workspace.properties
     faces = workspace.topology.boundary_faces
@@ -241,17 +242,20 @@ def get_aquifer_coupling(
         derivative = boundary.cache.aquifer_rate_derivatives[aquifer]
         if derivative == 0.0:
             continue
+
         start, stop = aquifers.region_offsets[aquifer], aquifers.region_offsets[aquifer + 1]
         positions = aquifers.face_positions[start:stop]
         rows = row_of_position[positions]
         valid = rows >= 0
         if valid.sum() < 2:
             continue
+
         positions, rows = positions[valid], rows[valid]
         weights = aquifers.face_weights[start:stop][valid]
         phase = int(boundary.flux_phase[positions[0]])
         if phase < 0:
             continue
+
         # How the pressure of each face's phase moves with each unknown of its cell
         phase_slope = properties.phase_pressure_derivatives[rows, phase, :]
         rate = boundary.cache.flux_values[positions]
@@ -393,6 +397,7 @@ def assemble_boundary_faces(
                 continue
             if phase == GAS and not has_gas:
                 continue
+
             potential = (
                 pressures[row, phase] - pressure_values[position] - (densities[row, phase] * depth)
             )
@@ -416,6 +421,7 @@ def assemble_boundary_faces(
                     continue
                 if not leaving and pairs[pair, 0] != phase:
                     continue
+
                 equation = component_row[pairs[pair, 0]]
                 scale = inverse_reference_densities[equation]
                 xi = partial_densities[row, pair]
@@ -423,6 +429,7 @@ def assemble_boundary_faces(
                 flux = mobility * potential
                 residual[row, equation] += scale * weight * flux
                 out_inflow[equation] -= weight * flux / surface_densities[row, pairs[pair, 0]]
+
                 for j in range(n_variables):
                     d_potential = (
                         pressure_derivatives[row, phase, j]

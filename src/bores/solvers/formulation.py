@@ -137,6 +137,7 @@ def build_phase_system(*, phases: Phases, physics_options: PhysicsOptions) -> Ph
             "`dissolved_gas_in_water` (DISGASW) together with oil is not supported by the "
             "implicit solver yet: the dissolved gas in water is not a primary variable there."
         )
+    
     components = tuple(phase for phase in FULL_ORDER if getattr(phases, phase.value))
     component_row = np.full(3, -1, dtype=np.int8)
     for row, component in enumerate(components):

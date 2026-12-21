@@ -19,6 +19,7 @@ from bores.reservoir.deck import (
     BLOCK_SUMMARY_VECTORS,
     FIELD_SUMMARY_VECTORS,
     REGION_SUMMARY_VECTORS,
+    get_fluid_in_place_regions,
     load_summary_quantities,
 )
 from bores.schedule.base import Schedule
@@ -267,6 +268,15 @@ class TestBlockSummaryKeywords:
         _, model, context = spe1
         with pytest.raises(SummaryError, match="outside"):
             reservoir_summary.BlockPressure(i=10, j=0, k=0)(model, context)
+
+
+class TestFluidInPlaceRegions:
+    """A region vector with no region list covers every numbered region."""
+
+    def test_cells_numbered_zero_are_not_a_region(self) -> None:
+        deck = SimpleNamespace(get=lambda name: np.array([0, 2, 1, 0, 2]))
+
+        assert get_fluid_in_place_regions(typing.cast("DeckFile", deck)) == [1, 2]
 
 
 class TestLoadSummaryQuantities:

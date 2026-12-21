@@ -917,6 +917,7 @@ def restrict_groups_to_active(
     active = cell_to_row >= 0
     if 1.0 - active.mean() < MINIMUM_INACTIVE_FRACTION:
         return groups
+
     kept: list[tuple[Integer, Integer, IntCellArray]] = []
     for saturation, imbibition, cells in zip(
         groups.saturation_regions, groups.imbibition_regions, groups.cell_indices, strict=True

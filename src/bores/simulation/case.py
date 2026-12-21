@@ -831,12 +831,14 @@ def load_case(
     """
     if saturation_samples is None:
         saturation_samples = c.CAPILLARY_INVERSION_SATURATION_SAMPLES
+
     dtype = np.dtype(dtype) if dtype is not None else get_dtype()
     raw_deck_title = deck_file.get("TITLE")
     raw_deck_title = raw_deck_title.strip() if isinstance(raw_deck_title, str) else None
 
     if title is not None and not title.strip():
         raise CaseLoadError("`title` must not be empty. Omit it to use the deck's `TITLE`.")
+
     if title is not None:
         title = title.strip()
     elif raw_deck_title:
@@ -1132,10 +1134,11 @@ def load_case(
                 summary_schedule = load_summary_schedule(
                     deck_file, compiled_at=compiled_at, unit_system=unit_system
                 )
-                # Sorting is stable, so a vector is recorded after every well change at its time.
+                # Sorting is stable, so a vector is recorded before any well change at its time. It
+                # reads the step that just ended, and a well that opens now has no rates yet.
                 schedule = Schedule(
                     items=sorted(
-                        [*schedule.items, *summary_schedule.items], key=get_item_start_time
+                        [*summary_schedule.items, *schedule.items], key=get_item_start_time
                     )
                 )
         except Exception as exc:
@@ -1190,6 +1193,7 @@ def load_case(
         raise CaseLoadError(
             f"Failed to set up the timer's time targets for deck file: {title!r}."
         ) from exc
+
     logger.info(
         "Loaded case %r: %d cells, %d active, %d wells, %s units.",
         title,

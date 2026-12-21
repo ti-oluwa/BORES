@@ -152,6 +152,7 @@ def update_upwind_directions(
         for phase in range(3):
             if out_frozen[connection, phase] != 0:
                 continue
+
             potential = (
                 phase_pressures[owner, phase]
                 - phase_pressures[neighbour, phase]
@@ -380,6 +381,7 @@ def assemble_rows(
             for c in range(n_variables):
                 for j in range(n_variables):
                     blocks[slot, c, j] = 0.0
+
         for equation in range(n_components):
             scale = inverse_reference_densities[equation]
             residual[row, equation] = (

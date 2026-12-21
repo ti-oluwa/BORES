@@ -205,7 +205,9 @@ def build_well_terms(
         workspace=workspace,
         spec=spec,
         coupling=build_well_coupling_buffers(
-            compiled_system=compiled, cell_center_depths=cell_center_depths, dtype=np.float64
+            compiled_system=compiled,
+            cell_center_depths=cell_center_depths,
+            dtype=np.float64,
         ),
         cell_fluids=cell_fluids,
         cell_derivatives=cell_derivatives,
@@ -234,7 +236,9 @@ def refresh_well_layout(
     if terms is None:
         return
     refresh_flowing_layout(
-        terms.coupling, compiled_system=terms.compiled, cell_center_depths=cell_center_depths
+        terms.coupling,
+        compiled_system=terms.compiled,
+        cell_center_depths=cell_center_depths,
     )
 
 

@@ -78,12 +78,13 @@ def get_fluid_in_place_regions(deck_file: DeckFile) -> list[int]:
     Returns every fluid-in-place region number a deck defines.
 
     :param deck_file: The deck to read `FIPNUM` from.
-    :returns: The distinct `FIPNUM` values in ascending order, or `[1]` if the deck has none.
+    :returns: The distinct positive `FIPNUM` values in ascending order, or `[1]` if the deck has
+        none. Cells numbered 0 belong to no region.
     """
     fip_numbers = deck_file.get("FIPNUM")
     if fip_numbers is None:
         return [1]
-    return sorted(int(region) for region in np.unique(np.asarray(fip_numbers)))
+    return sorted(int(region) for region in np.unique(np.asarray(fip_numbers)) if region > 0)
 
 
 def load_summary_quantities(deck_file: DeckFile) -> list[Summary]:

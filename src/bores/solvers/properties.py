@@ -112,6 +112,7 @@ def evaluate_properties(
             and saturation.max() <= 1.0 + ROUNDOFF_SATURATION
         ):
             np.clip(saturation, 0.0, 1.0, out=saturation)
+
     oil_is_saturated, gas_is_saturated, water_is_saturated = workspace.regime_buffers
     regime_flags_from_tag(
         tag=workspace.state.tag,
@@ -174,6 +175,7 @@ def evaluate_properties(
     apply_ratio_ceilings(workspace=workspace, pvt_arguments=pvt_arguments)
     if curves_only:
         return
+
     inputs.reservoir_model.compute_pore_volumes_and_derivative(
         pressure=state.pressure,
         reference_pore_volumes=inputs.reference_pore_volumes,
@@ -224,6 +226,7 @@ def apply_ratio_ceilings(
         and not np.isfinite(workspace.state.vaporized_oil_ratio_ceiling).any()
     ):
         return
+
     state = workspace.state
     system = workspace.phase_system
     row_to_cell = workspace.topology.active.row_to_cell
@@ -239,6 +242,7 @@ def apply_ratio_ceilings(
             pvt.saturated_vaporized_oil_gas_ratio[row_to_cell]
             > state.vaporized_oil_ratio_ceiling * (1.0 + CEILING_TOLERANCE) + CEILING_TOLERANCE
         )
+
     if not (capped_oil.any() or capped_gas.any()):
         return
 
@@ -289,6 +293,7 @@ def refresh_transmissibility_multipliers(*, workspace: SolverWorkspace) -> None:
     rock = inputs.reservoir_model.rock
     if not rock.has_pressure_dependent_transmissibility:
         return
+    
     state = inputs.reservoir
     regions = inputs.reservoir_model.regions
     rock_region = regions.rock_region if regions is not None else None

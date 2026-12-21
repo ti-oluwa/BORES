@@ -23,6 +23,7 @@ def warn_once(logger: logging.Logger, key: str, message: str, *args: typing.Any)
     token = (logger.name, key)
     if token in _warned:
         return False
+    
     _warned.add(token)
     logger.warning(message, *args, stacklevel=2)
     return True
