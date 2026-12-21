@@ -1,6 +1,7 @@
 """Entry point for parsing Eclipse / GRDECL decks."""
 
 import copy
+import logging
 import os
 import typing
 from collections.abc import Collection
@@ -301,6 +302,7 @@ from bores.deck.keywords.summary import (
     WWPT,
 )
 from bores.deck.operators import Operation, resolve_operations
+from bores.logs import timed
 from bores.types import Number, TextOrPath, UnitSystem
 
 __all__ = ["DEFAULT_KEYWORDS", "DataFile", "DeckFile"]
@@ -597,6 +599,8 @@ DEFAULT_KEYWORDS = frozenset({
     WWPT,
 })
 
+logger = logging.getLogger(__name__)
+
 
 class DeckFile:
     """
@@ -694,11 +698,15 @@ class DeckFile:
         :raises DeckParseError: If a file cannot be read, or the deck is malformed (see `strict`).
         """
         self.strict = strict
-        self._deck = Deck(resolve_source(source, encoding=encoding, strict=strict), strict=strict)
+        with timed(logger, "Parsing the deck", level=logging.INFO):
+            self._deck = Deck(
+                resolve_source(source, encoding=encoding, strict=strict), strict=strict
+            )
 
         self._registry = {keyword.name: keyword for keyword in keywords}
         if load_tracer_keywords:
             self.register_tracer_keywords()
+            
         self._cache: dict[str, typing.Any] = {}
         self._shared: dict[str, typing.Any] = {}
         self.dimensions = self._resolve_dimensions()

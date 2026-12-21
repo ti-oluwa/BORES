@@ -1,5 +1,6 @@
 """Compiles a `BlackOilModel` into a `CompiledBlackOilModel`."""
 
+import logging
 import typing
 
 import numpy.typing as npt
@@ -17,6 +18,8 @@ from bores.validation import ValidationReport, validator
 from bores.wells.compile import CompiledWellSystem, compile_well_system
 
 __all__ = ["CompiledBlackOilModel", "compile_model"]
+
+logger = logging.getLogger(__name__)
 
 
 class CompiledBlackOilModel(typing.NamedTuple):
@@ -123,10 +126,16 @@ def compile_model(
         except Exception as exc:
             raise ModelCompilationError(f"Failed to compile wells for {model!r}.") from exc
 
-    return CompiledBlackOilModel(
+    compiled = CompiledBlackOilModel(
         reservoir=reservoir,
         fluid=model.fluid,
         wells=compiled_wells,
         boundary_conditions=compiled_boundary_conditions,
         unit_system=model.unit_system,
     )
+    logger.debug(
+        "Compiled the model: %d wells, boundary conditions %s.",
+        len(compiled_wells.names) if compiled_wells is not None else 0,
+        "present" if compiled_boundary_conditions is not None else "absent",
+    )
+    return compiled

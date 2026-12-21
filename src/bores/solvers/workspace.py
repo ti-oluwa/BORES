@@ -11,6 +11,7 @@ residuals that single precision cannot resolve.
 Later phases add their own fields. None is pre-created here as a placeholder.
 """
 
+import logging
 import typing
 import warnings
 
@@ -91,6 +92,8 @@ CacheT = typing.TypeVar("CacheT", bound=tuple)
 
 FLOAT = np.float64
 TAG_DTYPE = np.int8
+
+logger = logging.getLogger(__name__)
 
 
 class Topology(typing.NamedTuple):
@@ -854,7 +857,14 @@ def build_solver_workspace(
                 else None
             ),
         )
+
     n_connections = topology.connections.rows.shape[0]
+    logger.debug(
+        "Solver workspace: %d unknowns per component set, %d connections, %d wells.",
+        n_rows,
+        n_connections,
+        0 if wells is None else len(wells.compiled.names),
+    )
     return SolverWorkspace(
         phase_system=phase_system,
         topology=topology,

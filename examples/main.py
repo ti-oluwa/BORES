@@ -7,6 +7,17 @@ from bores.simulation.case import SimulationCase
 from bores.simulation.observers import HistoryObserver
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 
+# Logging is off until asked for. Everything goes to stderr, the wells' channel also to a file, and
+# warnings and errors to a file of their own.
+bores.configure_logging(
+    level="INFO",
+    sinks={
+        "bores.wells*": "logs/wells.log",
+        "level>=WARNING": "logs/problems.log",
+        "*": "stderr",
+    },
+)
+
 df = DeckFile("/home/tioluwa/Projects/opm-data/norne/NORNE_ATW2013.DATA", encoding="latin-1")
 
 

@@ -1,5 +1,7 @@
 """A black-oil simulation case: a model, its initial state, and everything needed to run it."""
 
+import logging
+import time as clock
 import typing
 import warnings
 
@@ -78,6 +80,8 @@ if typing.TYPE_CHECKING:
     from bores.simulation.run import RunSummary, RunUpdate
 
 __all__ = ["SimulationCase", "load_case", "load_summary_schedule"]
+
+logger = logging.getLogger(__name__)
 
 
 @attrs.define(kw_only=True, slots=True, frozen=True)
@@ -902,9 +906,9 @@ def load_case(
     # ones loaded from the deck are, since the stages below combine them.
     if grid is None:
         try:
-            print("Loading grid")
+            stage_started = clock.perf_counter()
             grid = Grid.from_deck(deck_file, on_inverted_cells=on_inverted_cells)
-            print("Loaded grid")
+            logger.info("Loaded grid in %.2f s.", clock.perf_counter() - stage_started)
         except Exception as exc:
             raise CaseLoadError(f"Failed to load grid from deck file: {title!r}.") from exc
     else:
@@ -912,7 +916,7 @@ def load_case(
 
     if regions is None:
         try:
-            print("Loading regions")
+            stage_started = clock.perf_counter()
             # Decks write 0 as the region of inactive cells, which are ignored.
             active = (
                 grid.cell_statuses != int(CellStatus.INACTIVE)
@@ -925,13 +929,13 @@ def load_case(
                 use_default=True,
                 active=active,
             )
-            print("Loaded regions")
+            logger.info("Loaded regions in %.2f s.", clock.perf_counter() - stage_started)
         except Exception as exc:
             raise CaseLoadError(f"Failed to load regions from deck file: {title!r}.") from exc
 
     if satfunc is None:
         try:
-            print("Loading satfunc")
+            stage_started = clock.perf_counter()
             satfunc = SatFunc.from_deck(
                 deck_file,
                 mixing_rule=mixing_rule,
@@ -943,7 +947,7 @@ def load_case(
                 phases=phases,
                 dtype=dtype,
             )
-            print("Loaded satfunc")
+            logger.info("Loaded satfunc in %.2f s.", clock.perf_counter() - stage_started)
         except Exception as exc:
             raise CaseLoadError(
                 f"Failed to load saturation functions from deck file: {title!r}."
@@ -973,7 +977,7 @@ def load_case(
 
     if rock is None:
         try:
-            print("Loading rock")
+            stage_started = clock.perf_counter()
             rock = Rock.from_deck(
                 deck_file,
                 grid=grid,
@@ -984,7 +988,7 @@ def load_case(
                 endpoint_scaling=runspec.saturation_options.endpoint_scaling_enabled,
                 scale_critical_saturations=runspec.saturation_options.scale_critical_saturations,
             )
-            print("Loaded rock")
+            logger.info("Loaded rock in %.2f s.", clock.perf_counter() - stage_started)
         except Exception as exc:
             raise CaseLoadError(
                 f"Failed to load rock properties from deck file: {title!r}."
@@ -1011,7 +1015,7 @@ def load_case(
 
     if pvt is None:
         try:
-            print("Loading PVT")
+            stage_started = clock.perf_counter()
             pvt = PVT.from_deck(
                 deck_file,
                 temperature=typing.cast(Temperature, temperature),
@@ -1020,7 +1024,7 @@ def load_case(
                 phases=phases,
                 salinity=resolved_salinity,
             )
-            print("Loaded PVT")
+            logger.info("Loaded PVT in %.2f s.", clock.perf_counter() - stage_started)
         except Exception as exc:
             raise CaseLoadError(f"Failed to load PVT tables from deck file: {title!r}.") from exc
     else:
@@ -1030,7 +1034,7 @@ def load_case(
 
     if initial_state is None:
         try:
-            print("Loading state")
+            stage_started = clock.perf_counter()
             if equilibrium is not None:
                 equilibrium = equilibrium.convert(deck_unit_system)
             elif deck_file.has("EQUIL"):
@@ -1060,7 +1064,7 @@ def load_case(
                 # `SWATINIT` scaled the capillary pressure curves, which the simulator must use
                 rock = equilibrated_rock
                 reservoir = Reservoir(grid=grid, rock=rock, regions=regions)
-            print("Loaded state")
+            logger.info("Loaded state in %.2f s.", clock.perf_counter() - stage_started)
         except Exception as exc:
             raise CaseLoadError(
                 f"Failed to initialize reservoir state from deck file: {title!r}."
@@ -1068,13 +1072,13 @@ def load_case(
 
     if wells is None and deck_defines_wells(deck_file):
         try:
-            print("Loading wells")
+            stage_started = clock.perf_counter()
             wells = WellSystem.from_deck(
                 deck_file,
                 grid=grid,
                 tubing_performance=tubing_performance,
             )
-            print("Loaded wells")
+            logger.info("Loaded wells in %.2f s.", clock.perf_counter() - stage_started)
         except Exception as exc:
             raise CaseLoadError(f"Failed to load wells from deck file: {title!r}.") from exc
 
@@ -1175,4 +1179,14 @@ def load_case(
         raise CaseLoadError(
             f"Failed to set up the timer's time targets for deck file: {title!r}."
         ) from exc
+    logger.info(
+        "Loaded case %r: %d cells, %d active, %d wells, %s units.",
+        title,
+        grid.n_cells,
+        int(np.count_nonzero(grid.cell_statuses != int(CellStatus.INACTIVE)))
+        if grid.cell_statuses is not None
+        else grid.n_cells,
+        len(case.model.wells.names) if case.model.wells else 0,
+        unit_system.name,
+    )
     return case
