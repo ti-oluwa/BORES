@@ -401,9 +401,8 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
         reference: NumberOrArray[NDimension],
     ) -> NumberOrArray[NDimension]:
         """
-        Evaluates the capillary pressure PCHIP interpolant at `reference`,
-        applying constant extrapolation at the boundaries. Result is cast
-        to `self.dtype`.
+        Evaluates the capillary pressure curve at `reference`, which holds its end values
+        outside the knots. Result is cast to `self.dtype`.
 
         :param reference: Query saturation value(s) - scalar or array.
         :return: Capillary pressure value(s) cast to `self.dtype`.
@@ -411,22 +410,15 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
         dtype = self.dtype
         is_scalar = np.isscalar(reference)
         sat = np.atleast_1d(reference)
-        x_min = self._interp.x[0]
-        x_max = self._interp.x[-1]
-
-        result = self._interp(np.clip(sat, x_min, x_max))
-        result = np.where(sat < x_min, self.capillary_pressure[0], result)
-        result = np.where(sat > x_max, self.capillary_pressure[-1], result)
-        result = result.astype(dtype, copy=False)
-
+        result = self._interp(sat).astype(dtype, copy=False)
         if is_scalar:
             return typing.cast(Number, dtype.type(result.item()))  # type: ignore
-        return typing.cast("NumberOrArray[NDimension]", result.reshape(sat.shape))
+        return typing.cast("NumberOrArray[NDimension]", result)
 
     def _d_query(self, reference: NumberOrArray[NDimension]) -> NumberOrArray[NDimension]:
         """
-        Evaluates the analytical PCHIP derivative at `reference`, returning
-        zero (in `self.dtype`) outside the knot range.
+        Evaluates the slope of the capillary pressure curve at `reference`, which is zero
+        outside the knots. Result is cast to `self.dtype`.
 
         :param reference: Query saturation value(s) - scalar or array.
         :return: Derivative value(s) cast to `self.dtype`.
@@ -434,20 +426,10 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
         dtype = self.dtype
         is_scalar = np.isscalar(reference)
         sat = np.atleast_1d(reference)
-        x_min = self._d_interp.x[0]
-        x_max = self._d_interp.x[-1]
-
-        result = self._d_interp(np.clip(sat, x_min, x_max))
-        result = np.where(
-            (sat < x_min) | (sat > x_max),
-            dtype.type(0),  # type: ignore
-            result,
-        )
-        result = result.astype(dtype, copy=False)
-
+        result = self._d_interp(sat).astype(dtype, copy=False)
         if is_scalar:
             return typing.cast(Number, dtype.type(result.item()))  # type: ignore
-        return typing.cast("NumberOrArray[NDimension]", result.reshape(sat.shape))
+        return typing.cast("NumberOrArray[NDimension]", result)
 
     def get_capillary_pressure(
         self,

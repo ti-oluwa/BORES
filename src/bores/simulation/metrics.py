@@ -105,11 +105,11 @@ class Metric:
         """The value as shown, with its unit."""
         text = self.format.format(value)
         return f"{text} {self.unit}" if self.unit else text
-    
+
     def __call__(self, context: MetricContext) -> Number | None:
         """
         Evaluate the metric for the step.
-        
+
         :param context: The accepted step.
         :returns: The value, or `None` for no value at this step.
         """

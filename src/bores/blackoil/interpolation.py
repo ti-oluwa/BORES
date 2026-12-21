@@ -667,18 +667,26 @@ def hermite_point(
     slopes: NumberArray[OneDimension],
     query: Number,
     derivative: bool,
+    bounded: bool,
 ) -> Number:
     """
     Evaluates a cubic Hermite curve, or its slope, at one position. Outside the knots the cubic
-    of the nearest interval is continued.
+    of the nearest interval is continued, unless the curve is bounded.
 
     :param knots: Positions of the data, strictly increasing.
     :param values: The data at each knot.
     :param slopes: The slope of the curve at each knot.
     :param query: Position to evaluate at.
     :param derivative: Return the slope of the curve instead of its value.
+    :param bounded: Hold the end values outside the knots, with a slope of zero there.
     :returns: The value or the slope at `query`.
     """
+    if bounded:
+        if query < knots[0]:
+            return 0.0 if derivative else values[0]
+        if query > knots[knots.shape[0] - 1]:
+            return 0.0 if derivative else values[values.shape[0] - 1]
+
     interval = np.searchsorted(knots, query, side="right") - 1
     if interval < 0:
         interval = 0
@@ -711,6 +719,7 @@ def evaluate_1d_serial(
     slopes: NumberArray[OneDimension],
     queries: NumberArray[OneDimension],
     derivative: bool,
+    bounded: bool,
     out: NumberArray[OneDimension],
 ) -> None:
     """Evaluates the curve or its slope at every query, on one thread."""
@@ -721,6 +730,7 @@ def evaluate_1d_serial(
             slopes=slopes,
             query=queries[query],
             derivative=derivative,
+            bounded=bounded,
         )
 
 
@@ -731,6 +741,7 @@ def evaluate_1d_parallel(
     slopes: NumberArray[OneDimension],
     queries: NumberArray[OneDimension],
     derivative: bool,
+    bounded: bool,
     out: NumberArray[OneDimension],
 ) -> None:
     """Evaluates the curve or its slope at every query, across the threads."""
@@ -741,6 +752,7 @@ def evaluate_1d_parallel(
             slopes=slopes,
             query=queries[query],
             derivative=derivative,
+            bounded=bounded,
         )
 
 
@@ -773,6 +785,7 @@ def invert_hermite_point(
     interval = np.searchsorted(values, target, side="right") - 1
     if interval > last - 1:
         interval = last - 1
+
     spacing = knots[interval + 1] - knots[interval]
     lower, upper = 0.0, 1.0
     t = (target - values[interval]) / (values[interval + 1] - values[interval])
@@ -790,6 +803,7 @@ def invert_hermite_point(
             upper = t
         else:
             lower = t
+
         slope = (
             (6.0 * t2 - 6.0 * t) * values[interval]
             + (3.0 * t2 - 4.0 * t + 1.0) * spacing * slopes[interval]
@@ -870,7 +884,7 @@ def prepare_1d(
 class CubicCurve:
     """
     A shape-preserving cubic through one-axis data, or its exact slope, evaluated by a compiled
-    kernel. Outside the knots the cubic of the nearest interval is continued.
+    kernel. Outside the knots the cubic of the nearest interval is continued, unless it is bounded.
     """
 
     def __init__(
@@ -879,12 +893,15 @@ class CubicCurve:
         values: NumberArray[NDimension],
         *,
         derivative: bool = False,
+        bounded: bool = False,
         dtype: npt.DTypeLike = np.float64,
     ) -> None:
         """
         :param knots: Positions of the data, strictly increasing.
         :param values: The data at each knot.
         :param derivative: Evaluate the slope of the cubic instead of its value.
+        :param bounded: Hold the end values outside the knots, with a slope of zero there,
+            instead of continuing the cubic.
         :param dtype: Data type of the returned values.
         :raises ValidationError: If the axis is too short or does not strictly increase, or the
             data does not match it.
@@ -893,6 +910,8 @@ class CubicCurve:
         """Knots, data and slope of the cubic at each knot."""
         self.derivative = derivative
         """Whether the curve is the slope of the cubic."""
+        self.bounded = bounded
+        """Whether the end values are held outside the knots."""
         self.dtype = np.dtype(dtype)
         """Data type of the returned values."""
 
@@ -915,6 +934,7 @@ class CubicCurve:
             slopes=self.slopes,
             queries=flat,  # type: ignore[arg-type]
             derivative=self.derivative,
+            bounded=self.bounded,
             out=out,
         )
         return typing.cast(

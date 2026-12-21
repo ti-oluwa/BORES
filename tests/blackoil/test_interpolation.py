@@ -288,3 +288,31 @@ class TestCubicCurve:
 
         with pytest.raises(ValidationError, match="not decrease"):
             build_pchip_1d_inverse(self.KNOTS, self.VALUES[::-1])
+
+
+class TestBoundedCurve:
+    KNOTS = np.array([0.2, 0.4, 0.6, 0.9])
+    VALUES = np.array([0.0, 0.1, 0.4, 1.0])
+
+    def test_outside_the_knots_the_value_is_the_end_value_and_the_slope_is_zero(self) -> None:
+        from bores.blackoil.interpolation import CubicCurve
+
+        outside = np.array([-1.0, 0.1, 0.95, 5.0])
+        value = CubicCurve(self.KNOTS, self.VALUES, bounded=True)
+        slope = CubicCurve(self.KNOTS, self.VALUES, derivative=True, bounded=True)
+        np.testing.assert_array_equal(value(outside), [0.0, 0.0, 1.0, 1.0])
+        np.testing.assert_array_equal(slope(outside), np.zeros(4))
+
+    def test_inside_the_knots_it_is_the_unbounded_curve(self) -> None:
+        from bores.blackoil.interpolation import CubicCurve
+
+        inside = np.linspace(0.2, 0.9, 50)
+        for derivative in (False, True):
+            bounded = CubicCurve(self.KNOTS, self.VALUES, derivative=derivative, bounded=True)
+            free = CubicCurve(self.KNOTS, self.VALUES, derivative=derivative)
+            np.testing.assert_array_equal(bounded(inside), free(inside))
+
+    def test_an_unbounded_curve_continues_past_the_knots(self) -> None:
+        from bores.blackoil.interpolation import CubicCurve
+
+        assert CubicCurve(self.KNOTS, self.VALUES)(np.array([1.2]))[0] > 1.0

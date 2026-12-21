@@ -190,7 +190,7 @@ def build_saturation_reference_field(
     """
     if minimum_grid_span is None:
         minimum_grid_span = c.MINIMUM_SATURATION_SPAN
-        
+
     base_field = make_min_span_saturation_field(
         number_of_points=number_of_base_points,
         min_saturation=saturation_lower_bound,
@@ -303,8 +303,8 @@ def build_pchip_interpolant(
     knots = np.asarray(fitted.x, dtype=np.float64)
     knot_values = np.asarray(fitted(knots), dtype=np.float64)
     return (
-        CubicCurve(knots, knot_values),
-        CubicCurve(knots, knot_values, derivative=True),
+        CubicCurve(knots, knot_values, bounded=True),
+        CubicCurve(knots, knot_values, derivative=True, bounded=True),
     )
 
 

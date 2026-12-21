@@ -754,33 +754,22 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         self,
         interpolant: CubicCurve,
         reference: NumberOrArray[NDimension],
-        extrapolate_left: Number,
-        extrapolate_right: Number,
     ) -> NumberOrArray[NDimension]:
         """
-        Evaluates a pre-built PCHIP interpolant at `reference`, applying
-        constant extrapolation at the boundaries. Result is cast to `self.dtype`.
+        Evaluates a bounded curve at `reference`, which holds its end values outside the
+        knots. Result is cast to `self.dtype`.
 
-        :param interpolant: Pre-built `CubicCurve`.
+        :param interpolant: The curve of the property.
         :param reference: Query saturation value(s) - scalar or array.
-        :param extrapolate_left: Constant returned for values below the knot range.
-        :param extrapolate_right: Constant returned for values above the knot range.
         :return: Interpolated value(s) cast to `self.dtype`, with the same shape as `reference`.
         """
         dtype = self.dtype
         is_scalar = np.isscalar(reference)
         sat = np.atleast_1d(reference)
-        x_min = interpolant.x[0]
-        x_max = interpolant.x[-1]
-
-        result = interpolant(np.clip(sat, x_min, x_max))
-        result = np.where(sat < x_min, extrapolate_left, result)
-        result = np.where(sat > x_max, extrapolate_right, result)
-        result = result.astype(dtype, copy=False)
-
+        result = interpolant(sat).astype(dtype, copy=False)
         if is_scalar:
             return typing.cast(Number, dtype.type(result.item()))  # type: ignore
-        return typing.cast("NumberArray[NDimension]", result.reshape(sat.shape))
+        return typing.cast("NumberArray[NDimension]", result)
 
     def _d_query(
         self,
@@ -788,30 +777,20 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         reference: NumberOrArray[NDimension],
     ) -> NumberOrArray[NDimension]:
         """
-        Evaluates a pre-built PCHIP derivative interpolant at `reference`,
-        returning zero (in `self.dtype`) outside the knot range.
+        Evaluates a bounded slope curve at `reference`, which is zero outside the knots.
+        Result is cast to `self.dtype`.
 
-        :param d_interpolant: Pre-built derivative `CubicCurve`.
+        :param d_interpolant: The curve of the property's slope.
         :param reference: Query saturation value(s) - scalar or array.
         :return: Derivative value(s) cast to `self.dtype`, with the same shape as `reference`.
         """
         dtype = self.dtype
         is_scalar = np.isscalar(reference)
         sat = np.atleast_1d(reference)
-        x_min = d_interpolant.x[0]
-        x_max = d_interpolant.x[-1]
-
-        result = d_interpolant(np.clip(sat, x_min, x_max))
-        result = np.where(
-            (sat < x_min) | (sat > x_max),
-            dtype.type(0),  # type: ignore
-            result,
-        )
-        result = result.astype(dtype, copy=False)
-
+        result = d_interpolant(sat).astype(dtype, copy=False)
         if is_scalar:
             return typing.cast(Number, dtype.type(result.item()))  # type: ignore
-        return typing.cast("NumberArray[NDimension]", result.reshape(sat.shape))
+        return typing.cast("NumberArray[NDimension]", result)
 
     def get_wetting_phase_relative_permeability(
         self,
@@ -836,12 +815,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
             wetting_saturation,
             non_wetting_saturation if non_wetting_saturation is not None else wetting_saturation,
         )
-        kr = self._query(
-            self._wetting_interp,
-            ref,
-            extrapolate_left=self.wetting_phase_relative_permeability[0],
-            extrapolate_right=self.wetting_phase_relative_permeability[-1],
-        )
+        kr = self._query(self._wetting_interp, ref)
         min_value = resolve_min_relperm(self.min_wetting_relperm)
         return clamp_relperm(kr, min_value)
 
@@ -868,12 +842,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
             wetting_saturation,
             non_wetting_saturation if non_wetting_saturation is not None else wetting_saturation,
         )
-        kr = self._query(
-            self._non_wetting_interp,
-            ref,
-            extrapolate_left=self.non_wetting_phase_relative_permeability[0],
-            extrapolate_right=self.non_wetting_phase_relative_permeability[-1],
-        )
+        kr = self._query(self._non_wetting_interp, ref)
         min_value = resolve_min_relperm(self.min_non_wetting_relperm)
         return clamp_relperm(kr, min_value)
 
@@ -929,12 +898,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         if min_value is None:
             return dkr
 
-        kr_raw = self._query(
-            self._wetting_interp,
-            ref,
-            extrapolate_left=self.wetting_phase_relative_permeability[0],
-            extrapolate_right=self.wetting_phase_relative_permeability[-1],
-        )
+        kr_raw = self._query(self._wetting_interp, ref)
         return clamp_relperm_derivative(dkr, kr_raw, min_value)
 
     def get_non_wetting_phase_relative_permeability_derivative(
@@ -968,12 +932,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         if min_value is None:
             return dkr
 
-        kr_raw = self._query(
-            self._non_wetting_interp,
-            ref,
-            extrapolate_left=self.non_wetting_phase_relative_permeability[0],
-            extrapolate_right=self.non_wetting_phase_relative_permeability[-1],
-        )
+        kr_raw = self._query(self._non_wetting_interp, ref)
         return clamp_relperm_derivative(dkr, kr_raw, min_value)
 
     def get_oil_relperm_endpoint(self) -> Number:
