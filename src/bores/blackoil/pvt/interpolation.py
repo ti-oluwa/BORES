@@ -32,6 +32,8 @@ from bores.types import (
 __all__ = [
     "build_linear_2d_interpolator",
     "build_linear_3d_interpolator",
+    "build_pchip_1d_interpolator",
+    "build_pchip_1d_inverse",
     "build_pchip_2d_derivative_interpolator",
     "build_pchip_2d_interpolator",
     "build_pchip_3d_derivative_interpolator",
@@ -656,6 +658,302 @@ def check_knots(*, name: str, knots: NumberArray[OneDimension]) -> None:
         raise ValidationError(f"`{name}` needs at least two values for interpolation.")
     if not (np.diff(knots) > 0.0).all():
         raise ValidationError(f"`{name}` must be strictly increasing.")
+
+
+@numba.njit(cache=True, inline="always", error_model="numpy")
+def hermite_point(
+    knots: NumberArray[OneDimension],
+    values: NumberArray[OneDimension],
+    slopes: NumberArray[OneDimension],
+    query: Number,
+    derivative: bool,
+) -> Number:
+    """
+    Evaluates a cubic Hermite curve, or its slope, at one position. Outside the knots the cubic
+    of the nearest interval is continued.
+
+    :param knots: Positions of the data, strictly increasing.
+    :param values: The data at each knot.
+    :param slopes: The slope of the curve at each knot.
+    :param query: Position to evaluate at.
+    :param derivative: Return the slope of the curve instead of its value.
+    :returns: The value or the slope at `query`.
+    """
+    interval = np.searchsorted(knots, query, side="right") - 1
+    if interval < 0:
+        interval = 0
+    elif interval > knots.shape[0] - 2:
+        interval = knots.shape[0] - 2
+
+    spacing = knots[interval + 1] - knots[interval]
+    t = (query - knots[interval]) / spacing
+    t2 = t * t
+    if derivative:
+        return (
+            (6.0 * t2 - 6.0 * t) * values[interval]
+            + (3.0 * t2 - 4.0 * t + 1.0) * spacing * slopes[interval]
+            + (-6.0 * t2 + 6.0 * t) * values[interval + 1]
+            + (3.0 * t2 - 2.0 * t) * spacing * slopes[interval + 1]
+        ) / spacing
+    t3 = t2 * t
+    return (
+        (2.0 * t3 - 3.0 * t2 + 1.0) * values[interval]
+        + (t3 - 2.0 * t2 + t) * spacing * slopes[interval]
+        + (-2.0 * t3 + 3.0 * t2) * values[interval + 1]
+        + (t3 - t2) * spacing * slopes[interval + 1]
+    )
+
+
+@numba.njit(cache=True, error_model="numpy")
+def evaluate_1d_serial(
+    knots: NumberArray[OneDimension],
+    values: NumberArray[OneDimension],
+    slopes: NumberArray[OneDimension],
+    queries: NumberArray[OneDimension],
+    derivative: bool,
+    out: NumberArray[OneDimension],
+) -> None:
+    """Evaluates the curve or its slope at every query, on one thread."""
+    for query in range(queries.shape[0]):
+        out[query] = hermite_point(
+            knots=knots,
+            values=values,
+            slopes=slopes,
+            query=queries[query],
+            derivative=derivative,
+        )
+
+
+@numba.njit(parallel=True, cache=True, error_model="numpy")
+def evaluate_1d_parallel(
+    knots: NumberArray[OneDimension],
+    values: NumberArray[OneDimension],
+    slopes: NumberArray[OneDimension],
+    queries: NumberArray[OneDimension],
+    derivative: bool,
+    out: NumberArray[OneDimension],
+) -> None:
+    """Evaluates the curve or its slope at every query, across the threads."""
+    for query in numba.prange(queries.shape[0]):
+        out[query] = hermite_point(
+            knots=knots,
+            values=values,
+            slopes=slopes,
+            query=queries[query],
+            derivative=derivative,
+        )
+
+
+@numba.njit(cache=True, inline="always", error_model="numpy")
+def invert_hermite_point(
+    knots: NumberArray[OneDimension],
+    values: NumberArray[OneDimension],
+    slopes: NumberArray[OneDimension],
+    target: Number,
+) -> Number:
+    """
+    Finds the position where an increasing cubic Hermite curve reaches `target`.
+
+    A target outside the range of the data gives the first or last knot. Inside, the interval is
+    found from the data and the root is bracketed there and solved by Newton steps that fall
+    back to bisection, so it is the exact inverse of the curve that `hermite_point` evaluates.
+
+    :param knots: Positions of the data, strictly increasing.
+    :param values: The data at each knot, increasing.
+    :param slopes: The slope of the curve at each knot, not negative.
+    :param target: The value to invert.
+    :returns: The position `x` with `curve(x) = target`.
+    """
+    last = knots.shape[0] - 1
+    if not target > values[0]:
+        return knots[0]
+    if not target < values[last]:
+        return knots[last]
+
+    interval = np.searchsorted(values, target, side="right") - 1
+    if interval > last - 1:
+        interval = last - 1
+    spacing = knots[interval + 1] - knots[interval]
+    lower, upper = 0.0, 1.0
+    t = (target - values[interval]) / (values[interval + 1] - values[interval])
+    for _ in range(100):
+        t2 = t * t
+        t3 = t2 * t
+        residual = (
+            (2.0 * t3 - 3.0 * t2 + 1.0) * values[interval]
+            + (t3 - 2.0 * t2 + t) * spacing * slopes[interval]
+            + (-2.0 * t3 + 3.0 * t2) * values[interval + 1]
+            + (t3 - t2) * spacing * slopes[interval + 1]
+            - target
+        )
+        if residual > 0.0:
+            upper = t
+        else:
+            lower = t
+        slope = (
+            (6.0 * t2 - 6.0 * t) * values[interval]
+            + (3.0 * t2 - 4.0 * t + 1.0) * spacing * slopes[interval]
+            + (-6.0 * t2 + 6.0 * t) * values[interval + 1]
+            + (3.0 * t2 - 2.0 * t) * spacing * slopes[interval + 1]
+        )
+        step = t - residual / slope if slope > 0.0 else -1.0
+        if not (lower < step < upper):
+            step = 0.5 * (lower + upper)
+        if abs(step - t) <= 1e-15 or upper - lower <= 1e-15:
+            t = step
+            break
+        t = step
+    return knots[interval] + t * spacing
+
+
+@numba.njit(cache=True, error_model="numpy")
+def invert_1d_serial(
+    knots: NumberArray[OneDimension],
+    values: NumberArray[OneDimension],
+    slopes: NumberArray[OneDimension],
+    targets: NumberArray[OneDimension],
+    out: NumberArray[OneDimension],
+) -> None:
+    """Inverts the curve at every target, on one thread."""
+    for target in range(targets.shape[0]):
+        out[target] = invert_hermite_point(
+            knots=knots, values=values, slopes=slopes, target=targets[target]
+        )
+
+
+@numba.njit(parallel=True, cache=True, error_model="numpy")
+def invert_1d_parallel(
+    knots: NumberArray[OneDimension],
+    values: NumberArray[OneDimension],
+    slopes: NumberArray[OneDimension],
+    targets: NumberArray[OneDimension],
+    out: NumberArray[OneDimension],
+) -> None:
+    """Inverts the curve at every target, across the threads."""
+    for target in numba.prange(targets.shape[0]):
+        out[target] = invert_hermite_point(
+            knots=knots, values=values, slopes=slopes, target=targets[target]
+        )
+
+
+def prepare_1d(
+    *, knots: NumberArray[NDimension], values: NumberArray[NDimension]
+) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension], NumberArray[OneDimension]]:
+    """
+    Checks the axis and data of a one-axis cubic and fits its slopes.
+
+    :param knots: Positions of the data, strictly increasing.
+    :param values: The data at each knot.
+    :returns: The knots, the values and the slope at each knot, as contiguous float64 arrays.
+    :raises ValidationError: If the axis is too short or does not strictly increase, or the data
+        does not match it.
+    """
+    knot_array = np.ascontiguousarray(knots, dtype=np.float64)
+    value_array = np.ascontiguousarray(values, dtype=np.float64)
+    check_knots(name="knots", knots=knot_array)  # type: ignore[arg-type]
+    if value_array.shape != knot_array.shape:
+        raise ValidationError(
+            f"values have shape {value_array.shape} but the knots have shape {knot_array.shape}"
+        )
+    slopes = np.empty_like(knot_array)
+    fit_slopes(
+        knots=knot_array,  # type: ignore[arg-type]
+        values=value_array,  # type: ignore[arg-type]
+        value_rates=np.zeros_like(knot_array),  # type: ignore[arg-type]
+        slopes=slopes,  # type: ignore[arg-type]
+        slope_rates=np.empty_like(knot_array),  # type: ignore[arg-type]
+        rates=False,
+    )
+    return knot_array, value_array, slopes  # type: ignore[return-value]
+
+
+def build_pchip_1d_interpolator(
+    knots: NumberArray[NDimension],
+    values: NumberArray[NDimension],
+    *,
+    derivative: bool = False,
+    dtype: npt.DTypeLike = np.float64,
+) -> typing.Callable[[NumberArray[NDimension]], NumberArray[NDimension]]:
+    """
+    Builds a shape-preserving cubic through one-axis data, or its exact slope.
+
+    :param knots: Positions of the data, strictly increasing.
+    :param values: The data at each knot.
+    :param derivative: Interpolate the slope of the cubic instead of its value.
+    :param dtype: Data type of the returned values.
+    :returns: A function `(x) -> y` that returns an array shaped like `x`. Outside the knots the
+        cubic of the nearest interval is continued.
+    :raises ValidationError: If the axis is too short or does not strictly increase, or the data
+        does not match it.
+    """
+    knot_array, value_array, slopes = prepare_1d(knots=knots, values=values)
+
+    def interpolator(x: NumberArray[NDimension]) -> NumberArray[NDimension]:
+        """
+        Evaluates the curve.
+
+        :param x: Positions to evaluate at.
+        :returns: The value or slope at each position, shaped like `x`.
+        """
+        queries = np.asarray(x, dtype=np.float64)
+        flat = np.ascontiguousarray(queries.ravel())
+        out = np.empty(flat.shape[0])
+        kernel = (
+            evaluate_1d_parallel if flat.shape[0] >= PARALLEL_THRESHOLD else evaluate_1d_serial
+        )
+        kernel(
+            knots=knot_array,
+            values=value_array,
+            slopes=slopes,
+            queries=flat,  # type: ignore[arg-type]
+            derivative=derivative,
+            out=out,
+        )
+        return typing.cast(
+            "NumberArray[NDimension]", out.astype(dtype, copy=False).reshape(queries.shape)
+        )
+
+    return interpolator
+
+
+def build_pchip_1d_inverse(
+    knots: NumberArray[NDimension],
+    values: NumberArray[NDimension],
+    *,
+    dtype: npt.DTypeLike = np.float64,
+) -> typing.Callable[[NumberArray[NDimension]], NumberArray[NDimension]]:
+    """
+    Builds the inverse of `build_pchip_1d_interpolator`'s curve for increasing data.
+
+    :param knots: Positions of the data, strictly increasing.
+    :param values: The data at each knot, not decreasing. A flat stretch gives its last position.
+    :param dtype: Data type of the returned positions.
+    :returns: A function `(y) -> x` that returns an array shaped like `y`. A `y` outside the data
+        gives the first or last knot.
+    :raises ValidationError: If the axis is too short or does not strictly increase, the data
+        does not match it, or the data decreases.
+    """
+    knot_array, value_array, slopes = prepare_1d(knots=knots, values=values)
+    if not np.all(np.diff(value_array) >= 0.0):
+        raise ValidationError("values must not decrease to be inverted")
+
+    def inverse(y: NumberArray[NDimension]) -> NumberArray[NDimension]:
+        """
+        Finds the positions where the curve reaches `y`.
+
+        :param y: Values to invert.
+        :returns: The position of each value, shaped like `y`.
+        """
+        targets = np.asarray(y, dtype=np.float64)
+        flat = np.ascontiguousarray(targets.ravel())
+        out = np.empty(flat.shape[0])
+        kernel = invert_1d_parallel if flat.shape[0] >= PARALLEL_THRESHOLD else invert_1d_serial
+        kernel(knots=knot_array, values=value_array, slopes=slopes, targets=flat, out=out)  # type: ignore[arg-type]
+        return typing.cast(
+            "NumberArray[NDimension]", out.astype(dtype, copy=False).reshape(targets.shape)
+        )
+
+    return inverse
 
 
 def prepare_2d(

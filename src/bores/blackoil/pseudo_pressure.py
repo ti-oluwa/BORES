@@ -8,9 +8,12 @@ import numpy.typing as npt
 from cachetools import LFUCache
 from scipy.integrate import cumulative_trapezoid, quad  # type: ignore[import-untyped]
 from scipy.interpolate import PchipInterpolator  # type: ignore[import-untyped]
-from scipy.optimize import brentq
 from typing_extensions import Self
 
+from bores.blackoil.pvt.interpolation import (
+    build_pchip_1d_interpolator,
+    build_pchip_1d_inverse,
+)
 from bores.constants import c
 from bores.errors import ValidationError
 from bores.precision import get_dtype
@@ -626,7 +629,8 @@ class PseudoPressureTable:
             )
 
         # Build interpolants
-        self._p_interp, self._dp_interp = build_pchip_interpolants_from_points(
+        # The knots may be expanded and refitted here; the lookups then run as compiled kernels
+        fitted, _ = build_pchip_interpolants_from_points(
             x=self.pressures,
             values=self.pseudo_pressures,
             number_of_base_points=self.number_of_base_points,
@@ -634,6 +638,15 @@ class PseudoPressureTable:
             minimum_scale_span=1.0,
             dtype=dtype,
         )
+        knots = np.asarray(fitted.x, dtype=np.float64)
+        knot_values = np.asarray(fitted(knots), dtype=np.float64)
+        self._min_pressure = knots[0]
+        self._max_pressure = knots[-1]
+        self._p_interp = build_pchip_1d_interpolator(knots, knot_values, dtype=dtype)
+        self._dp_interp = build_pchip_1d_interpolator(
+            knots, knot_values, derivative=True, dtype=dtype
+        )
+        self._inverse_interp = build_pchip_1d_inverse(knots, knot_values, dtype=dtype)
 
     def query(self, pressure: NumberOrArray[NDimension]) -> NumberOrArray[NDimension]:
         """
@@ -650,8 +663,8 @@ class PseudoPressureTable:
         is_scalar = np.isscalar(pressure)
         dtype = self.dtype
         pressure_array = np.atleast_1d(pressure)
-        min_pressure = self._p_interp.x[0]
-        max_pressure = self._p_interp.x[-1]
+        min_pressure = self._min_pressure
+        max_pressure = self._max_pressure
         result = self._p_interp(np.clip(pressure_array, min_pressure, max_pressure, dtype=dtype))
         result = np.where(pressure_array < min_pressure, self.pseudo_pressures[0], result)
         result = np.where(pressure_array > max_pressure, self.pseudo_pressures[-1], result)
@@ -663,44 +676,19 @@ class PseudoPressureTable:
         """
         Returns inverse interpolate pressure at given pseudo-pressure.
 
-        Uses numerical inversion of the PCHIP interp (via Brent's method)
-        to guarantee consistency with `interpolate`.
+        Inverts the PCHIP curve exactly, in a compiled kernel, so it is consistent with
+        `query`. A pseudo-pressure outside the table gives the first or last pressure.
 
         :param pseudo_pressure: Pseudo-pressure m(P) (psi²/cP) - scalar or array.
         :return: Pressure (psi).
         """
-        min_pseudo_pressure = self.pseudo_pressures[0]
-        max_pseudo_pressure = self.pseudo_pressures[-1]
-        min_pressure = self._p_interp.x[0]
-        max_pressure = self._p_interp.x[-1]
         dtype = self.dtype
-
-        def invert(pseudo_pressure: Number) -> Number:
-            clamped_pseudo_pressure = np.clip(
-                pseudo_pressure, min_pseudo_pressure, max_pseudo_pressure, dtype=dtype
-            )
-            if abs(clamped_pseudo_pressure - min_pseudo_pressure) < 1e-10:
-                return min_pressure
-            if abs(clamped_pseudo_pressure - max_pseudo_pressure) < 1e-10:
-                return max_pressure
-            return brentq(
-                lambda p: self._p_interp(p) - clamped_pseudo_pressure,
-                min_pressure,
-                max_pressure,
-                xtol=1e-6,
-                rtol=1e-8,
-            )
-
         is_scalar = np.isscalar(pseudo_pressure)
-        pseudo_pressure_arr = np.atleast_1d(pseudo_pressure)
-        result = np.vectorize(invert)(pseudo_pressure_arr)
-
+        pseudo_pressure_array = np.atleast_1d(np.asarray(pseudo_pressure, dtype=dtype))
+        result = self._inverse_interp(pseudo_pressure_array)  # type: ignore[arg-type]
         if is_scalar:
-            return typing.cast(Number, dtype.type(result.item()))
-        return typing.cast(
-            "FloatArray[NDimension]",
-            result.reshape(pseudo_pressure_arr.shape, copy=False),
-        )
+            return typing.cast(Number, dtype.type(result.item()))  # type: ignore[arg-type]
+        return typing.cast("FloatArray[NDimension]", result.reshape(pseudo_pressure_array.shape))
 
     def __call__(self, pressure: NumberOrArray[NDimension]) -> NumberOrArray[NDimension]:
         """
@@ -728,8 +716,8 @@ class PseudoPressureTable:
         is_scalar = np.isscalar(pressure)
         dtype = self.dtype
         pressure_array = np.atleast_1d(np.asarray(pressure, dtype=dtype))
-        min_pressure = self._dp_interp.x[0]
-        max_pressure = self._dp_interp.x[-1]
+        min_pressure = self._min_pressure
+        max_pressure = self._max_pressure
         result = self._dp_interp(np.clip(pressure_array, min_pressure, max_pressure, dtype=dtype))
         result = np.where(
             (pressure_array < min_pressure) | (pressure_array > max_pressure), 0.0, result
