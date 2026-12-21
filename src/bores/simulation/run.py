@@ -204,7 +204,7 @@ def run(
     every: Integer = 1,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]:
     """
-    Runs `case` to the end of its timer, yielding its progress.
+    Runs `case` to the end of its timer, yielding its progress along the way.
 
     The run's constants (`case.runspec.constants`) are in force while it runs, and the arrays of
     the states it yields have the case's precision (`case.dtype`). The solve itself is in double
@@ -234,6 +234,7 @@ def run(
     shown = build_display_observer(display, every=every)
     if shown is not None:
         live.insert(0, shown)
+
     summary = RunSummary()
     failure: BaseException | None = None
     request = StopRequest()

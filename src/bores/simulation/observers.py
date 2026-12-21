@@ -65,7 +65,12 @@ COMPONENTS = ("oil", "water", "gas")
 
 @attrs.frozen
 class RunInfo:
-    """What a run is about to do."""
+    """Describes the simulation passed to an observer when a run starts.
+
+    It includes the target duration, grid and active-cell sizes, solved components, state precision,
+    Newton tolerance, solver workspace size, and configured metrics. The duration is in days; the
+    solve itself uses double precision regardless of the precision used for yielded states.
+    """
 
     simulation_time: Number
     """Time the run ends at, in days."""
@@ -94,7 +99,12 @@ class RunInfo:
 
 @attrs.frozen
 class WellReport:
-    """A well at the end of a step, as the summary vectors (`WOPR`, `WOPT`, `WBHP`...) read it."""
+    """Reports one well's pressures and surface volumes at the end of an accepted step.
+
+    Rates and cumulative volumes use the model's surface units and follow the well's production or
+    injection direction. Cumulative volumes are counted from the start of the run; bottom-hole
+    pressure is `NaN` when the well is not flowing.
+    """
 
     name: str
     """The well's name."""
@@ -123,7 +133,12 @@ class WellReport:
 
 @attrs.frozen
 class StepReport:
-    """One accepted step."""
+    """Summarizes one timestep accepted by the solver.
+
+    Times and step sizes are in days. The report includes the step's work and pressure/saturation
+    changes, convergence and mass-balance measures per component, well values, and any metrics
+    recorded for that step. Its wall time includes any cut attempts before acceptance.
+    """
 
     step: Integer
     """Accepted steps so far, this one included."""
@@ -179,7 +194,12 @@ class StepReport:
 
 @attrs.frozen
 class RejectionReport:
-    """One attempt that was cut."""
+    """Describes a timestep attempt the solver rejected before retrying with a smaller step.
+
+    `time` is the start time, `step_size` is the rejected size, and `next_step_size` is the retry
+    size; both sizes and the time are in days. The report also identifies the failure reason and
+    the convergence error at which the attempt stopped.
+    """
 
     step: Integer
     """The step that was being attempted: accepted steps so far plus one."""
@@ -207,10 +227,11 @@ class RejectionReport:
 
 
 class RunObserver:
-    """
-    Base class of observers. Override what you need: every hook does nothing by default.
+    """Base class for receiving progress reports from a simulation run.
 
-    An observer is used by one run at a time.
+    Override the hooks of interest: they are called at run start, after accepted or rejected steps,
+    and when the run ends. All hooks are no-ops by default. An observer instance is used by one run
+    at a time; if a hook raises, the run logs the error and drops that observer.
     """
 
     def on_run_start(self, info: RunInfo) -> None:
@@ -280,7 +301,11 @@ def notify(
 
 
 class HistoryObserver(RunObserver):
-    """Keeps every report, and turns them into tables and a summary."""
+    """Stores a run's reports and exposes its progress as tables and a short description.
+
+    It retains run metadata, every accepted-step and rejected-step report, and the final summary
+    or error. Its table methods provide step, rejection, well, and deck-summary data for analysis.
+    """
 
     def __init__(self) -> None:
         self.info: RunInfo | None = None
@@ -398,7 +423,11 @@ class HistoryObserver(RunObserver):
 
 
 class LogObserver(RunObserver):
-    """Writes a line per accepted step (every `every` steps) and one per cut step to a logger."""
+    """Writes run lifecycle and timestep progress to a Python logger.
+
+    It logs the run's setup and outcome, accepted steps at the configured interval, and every
+    rejected attempt. By default it uses the `bores.simulation.progress` logger at `INFO` level.
+    """
 
     def __init__(
         self,
@@ -452,10 +481,11 @@ class LogObserver(RunObserver):
 
 
 class ProgressObserver(RunObserver):
-    """
-    A progress bar over the simulated time, coloured by the run's health: green while it goes
-    well, yellow after a cut step, red if the run fails. A summary line is printed under it when
-    the run ends.
+    """Displays simulated-time progress and a compact summary in a terminal progress bar.
+
+    The bar tracks elapsed simulation time, with its colour changing to yellow after a rejected
+    step and red if the run fails. It closes when the run ends and prints the final run statistics
+    and any stop reason.
     """
 
     BAR_FORMAT = (
@@ -520,12 +550,12 @@ class ProgressObserver(RunObserver):
 
 
 class LivePanelObserver(RunObserver):
-    """
-    A live terminal panel in sections: a progress bar with the time left, the solver's health
-    (step, Newton iterations, cuts), the convergence of each component against its tolerance, the
-    pressures and a table of the wells. It refreshes every `every` accepted steps and stays on
-    the screen when the run ends, with its border green for a run that finished, yellow for one
-    that was stopped and red for one that failed.
+    """Displays a live terminal dashboard for simulation progress and solver diagnostics.
+
+    The panel shows simulated-time progress and estimated time remaining, step work and cuts,
+    component convergence, reservoir pressures, metrics, and optionally well reports. It refreshes
+    every `every` accepted steps and remains visible after the run, with its border indicating
+    whether the run finished, stopped, or failed.
     """
 
     def __init__(self, *, every: Integer = 1, show_wells: bool = True) -> None:

@@ -1,20 +1,39 @@
 """
-User-defined metrics of a run, recorded once per accepted step.
+User-defined calculations recorded at selected accepted steps.
 
-A `Metric` is a name and a function of the `MetricContext` of the step that returns a number.
-Pass metrics to `run(case, metrics=[...])`: they are evaluated once
-per accepted step and handed to every observer in `StepReport.metrics`, where the history table, the
-log, the progress bar and the live panel show them. Memory metrics are built in (`process_rss`,
-`peak_rss`).
+A `Metric` gives a calculation a name and optionally a display unit, number format, and evaluation
+interval. Its function receives a `MetricContext` with information about the run and the accepted
+step. Use `context.report` for values already in the step report; `context.state()` builds the full
+model state on demand and copies its arrays.
+
+Pass metrics to `bores.run(case, metrics=[...])` or `case.run(metrics=[...])`. By default, each
+metric is evaluated after every accepted step; set `every` to evaluate it less often. Rejected
+steps do not produce metrics. A value of `None` omits that metric for the step.
+
+Values are added to `StepReport.metrics`. `HistoryObserver.steps_table()` includes them as columns;
+the log, progress bar, and live panel display them when those observers are enabled. Built-in
+`process_rss` and `peak_rss` metrics report process memory in MiB.
 
 ```python
-@metric(name="water_cut_wells", unit="")
-def my_metric(context: MetricContext) -> float:
-    return context.report.average_pressure * 2
+import bores
+from bores.simulation.metrics import MetricContext
 
 
-for update in run(case, display="panel", metrics=[my_metric, process_rss]):
-    ...
+@bores.metric(name="mean_pressure", every=5)
+def mean_pressure(context: MetricContext) -> float:
+    return context.report.average_pressure
+
+
+history = bores.HistoryObserver()
+for _ in bores.run(
+    case,
+    metrics=[mean_pressure, bores.process_rss],
+    observers=[history],
+    display="panel",
+):
+    pass
+
+history.steps_table()
 ```
 """
 
@@ -136,12 +155,18 @@ def read_peak_rss() -> Number | None:
 
 
 process_rss = Metric(
-    name="process_rss", compute=lambda context: read_process_rss(), unit="MiB", format="{:,.0f}"
+    name="process_rss",
+    compute=lambda context: read_process_rss(),
+    unit="MiB",
+    format="{:,.0f}",
 )
 """Resident memory of the process."""
 
 peak_rss = Metric(
-    name="peak_rss", compute=lambda context: read_peak_rss(), unit="MiB", format="{:,.0f}"
+    name="peak_rss",
+    compute=lambda context: read_peak_rss(),
+    unit="MiB",
+    format="{:,.0f}",
 )
 """Largest resident memory the process has had."""
 
@@ -183,6 +208,7 @@ class MetricRecorder:
     """Evaluates the metrics of a run, isolating a metric that fails from the run."""
 
     def __init__(self, metrics: typing.Sequence[Metric]) -> None:
+        """Initialize a recorder for the supplied metrics."""
         names = [one.name for one in metrics]
         duplicates = sorted({name for name in names if names.count(name) > 1})
         if duplicates:
@@ -203,28 +229,28 @@ class MetricRecorder:
         :returns: Value by name.
         """
         values: dict[str, Number] = {}
-        for one in self.metrics:
-            if one.name in self.dropped or context.report.step % one.every:
+        for metric in self.metrics:
+            if metric.name in self.dropped or context.report.step % metric.every:
                 continue
             try:
-                value = one.compute(context)
+                value = metric.compute(context)
             except Exception as error:
-                self.failures[one.name] += 1
-                if self.failures[one.name] == 1:
+                self.failures[metric.name] += 1
+                if self.failures[metric.name] == 1:
                     warnings.warn(
-                        f"Metric {one.name!r} failed and is recorded as NaN: "
+                        f"Metric {metric.name!r} failed and is recorded as NaN: "
                         f"{type(error).__name__}: {error}",
                         stacklevel=2,
                     )
 
-                if self.failures[one.name] >= MAXIMUM_CONSECUTIVE_FAILURES:
-                    self.dropped.add(one.name)
-                values[one.name] = float("nan")
+                if self.failures[metric.name] >= MAXIMUM_CONSECUTIVE_FAILURES:
+                    self.dropped.add(metric.name)
+                values[metric.name] = float("nan")
                 continue
 
-            self.failures[one.name] = 0
+            self.failures[metric.name] = 0
             if value is not None:
-                values[one.name] = value
+                values[metric.name] = value
         return values
 
 
