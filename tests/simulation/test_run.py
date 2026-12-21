@@ -405,13 +405,15 @@ class TestStepSizeControl:
         sizes = observed.steps_table()["step_size"]
         assert sizes.max() >= 10.0 * case.runspec.timer.initial_step_size
 
-    def test_a_well_that_does_not_settle_cuts_the_step_instead_of_ending_the_run(
+    def test_a_step_that_does_not_converge_is_cut_and_retried_instead_of_ending_the_run(
         self, history
     ) -> None:
-        observed, _ = history
-        assert "WELL_SOLVE" in set(observed.rejections_table()["reason"])
+        observed, case = history
+        rejections = observed.rejections_table()
+        assert len(rejections) > 0
+        assert (rejections["next_step_size"] < rejections["step_size"]).all()
         assert observed.summary is not None
-        assert observed.summary.time > 0
+        assert observed.summary.time == pytest.approx(case.runspec.timer.simulation_time)
 
 
 @pytest.mark.integration

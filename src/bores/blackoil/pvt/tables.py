@@ -838,6 +838,46 @@ class PVTTable(StoreSerializable):
             # FVFs are interpolated as `1/B` and inverted at query time
             reciprocal = name in RECIPROCAL_INTERPOLATED_TABLES
             values = 1.0 / table if reciprocal else table
+            if len(third_axis) == 1:
+                # One value on the third axis: the property is flat along it, so interpolate
+                # over pressure and temperature and ignore the third coordinate
+                flat_values = values[:, :, 0]
+                if use_pchip:
+                    flat = build_pchip_2d_interpolator(
+                        pressures, temperatures, flat_values, dtype=self.dtype
+                    )
+                    flat_derivative = build_pchip_2d_derivative_interpolator(
+                        pressures, temperatures, flat_values, dtype=self.dtype
+                    )
+                    if reciprocal:
+                        flat, flat_derivative = invert_interpolators(flat, flat_derivative)
+                else:
+                    flat = build_linear_2d_interpolator(
+                        pressures,
+                        temperatures,
+                        flat_values,
+                        reciprocal=reciprocal,
+                        dtype=self.dtype,
+                    )
+                    flat_derivative = build_linear_2d_interpolator(
+                        pressures,
+                        temperatures,
+                        flat_values,
+                        reciprocal=reciprocal,
+                        derivative=True,
+                        dtype=self.dtype,
+                    )
+
+                def over_points(
+                    function: typing.Callable[[typing.Any, typing.Any], typing.Any],
+                ) -> typing.Callable[[typing.Any], typing.Any]:
+                    """Takes `(n, 3)` points, as the 3-D interpolants do, and drops the third."""
+                    return lambda points: function(points[:, 0], points[:, 1])
+
+                self._interpolatants[name] = over_points(flat)
+                self._derivative_interpolatants[name] = over_points(flat_derivative)
+                return
+
             if use_pchip:
                 # PCHIP for the values too, so they are consistent with the derivative
                 # (`RegularGridInterpolator("cubic")` is a different, tensor-product spline).
@@ -2849,24 +2889,19 @@ class PVTTable(StoreSerializable):
 
         def evaluate(
             function: typing.Callable[[TableQuery[NDimension]], TableResult[NDimension] | None],
-            argument: TableQuery[NDimension],
+            *arguments: npt.NDArray[np.float64],
         ) -> npt.NDArray[np.float64] | None:
-            result = function(argument)
+            """Evaluates `function` at all `arguments` in one call; the result has a leading axis."""
+            result = function(np.stack(arguments))  # type: ignore[arg-type]
             return None if result is None else np.asarray(result, dtype=np.float64)
 
-        saturation_pressure_at_state = evaluate(saturation_pressure, state_array)
-        saturation_pressure_at_upper = evaluate(saturation_pressure, upper)
-        value_at_state = evaluate(value, state_array)
-        value_at_lower = evaluate(value, lower)
-        value_at_upper = evaluate(value, upper)
-        if (
-            saturation_pressure_at_state is None
-            or saturation_pressure_at_upper is None
-            or value_at_state is None
-            or value_at_lower is None
-            or value_at_upper is None
-        ):
+        # One call per function, over the stacked states, instead of one call per state
+        saturation_pressures = evaluate(saturation_pressure, state_array, upper)
+        values = evaluate(value, state_array, lower, upper)
+        if saturation_pressures is None or values is None:
             return None
+        saturation_pressure_at_state, saturation_pressure_at_upper = saturation_pressures
+        value_at_state, value_at_lower, value_at_upper = values
 
         can_step_back = state_array > lower
         if saturated is not None:
@@ -2926,10 +2961,13 @@ class PVTTable(StoreSerializable):
         on_branch = None if saturated is None else np.False_
         return self._undersaturated_state_derivative(
             value=lambda rs: self.formation_volume_factor(
-                pressure, temperature, solution_gor=rs, saturated=on_branch
+                np.broadcast_to(pressure, rs.shape),
+                np.broadcast_to(temperature, rs.shape),
+                solution_gor=rs,
+                saturated=on_branch,
             ),
             saturation_pressure=lambda rs: self.bubble_point_pressure(
-                temperature=temperature, solution_gor=rs
+                temperature=np.broadcast_to(temperature, rs.shape), solution_gor=rs
             ),
             pressure=pressure,
             state=solution_gor,
@@ -2961,10 +2999,13 @@ class PVTTable(StoreSerializable):
         on_branch = None if saturated is None else np.False_
         return self._undersaturated_state_derivative(
             value=lambda rs: self.viscosity(
-                pressure, temperature, solution_gor=rs, saturated=on_branch
+                np.broadcast_to(pressure, rs.shape),
+                np.broadcast_to(temperature, rs.shape),
+                solution_gor=rs,
+                saturated=on_branch,
             ),
             saturation_pressure=lambda rs: self.bubble_point_pressure(
-                temperature=temperature, solution_gor=rs
+                temperature=np.broadcast_to(temperature, rs.shape), solution_gor=rs
             ),
             pressure=pressure,
             state=solution_gor,
@@ -2996,10 +3037,13 @@ class PVTTable(StoreSerializable):
         on_branch = None if saturated is None else np.False_
         return self._undersaturated_state_derivative(
             value=lambda rs: self.density(
-                pressure, temperature, solution_gor=rs, saturated=on_branch
+                np.broadcast_to(pressure, rs.shape),
+                np.broadcast_to(temperature, rs.shape),
+                solution_gor=rs,
+                saturated=on_branch,
             ),
             saturation_pressure=lambda rs: self.bubble_point_pressure(
-                temperature=temperature, solution_gor=rs
+                temperature=np.broadcast_to(temperature, rs.shape), solution_gor=rs
             ),
             pressure=pressure,
             state=solution_gor,
@@ -3032,10 +3076,13 @@ class PVTTable(StoreSerializable):
         on_branch = None if saturated is None else np.False_
         return self._undersaturated_state_derivative(
             value=lambda rv: self.formation_volume_factor(
-                pressure, temperature, vaporized_oil_ratio=rv, saturated=on_branch
+                np.broadcast_to(pressure, rv.shape),
+                np.broadcast_to(temperature, rv.shape),
+                vaporized_oil_ratio=rv,
+                saturated=on_branch,
             ),
             saturation_pressure=lambda rv: self.dew_point_pressure(
-                temperature, vaporized_oil_ratio=rv
+                np.broadcast_to(temperature, rv.shape), vaporized_oil_ratio=rv
             ),
             pressure=pressure,
             state=vaporized_oil_ratio,
@@ -3067,10 +3114,13 @@ class PVTTable(StoreSerializable):
         on_branch = None if saturated is None else np.False_
         return self._undersaturated_state_derivative(
             value=lambda rv: self.viscosity(
-                pressure, temperature, vaporized_oil_ratio=rv, saturated=on_branch
+                np.broadcast_to(pressure, rv.shape),
+                np.broadcast_to(temperature, rv.shape),
+                vaporized_oil_ratio=rv,
+                saturated=on_branch,
             ),
             saturation_pressure=lambda rv: self.dew_point_pressure(
-                temperature, vaporized_oil_ratio=rv
+                np.broadcast_to(temperature, rv.shape), vaporized_oil_ratio=rv
             ),
             pressure=pressure,
             state=vaporized_oil_ratio,
@@ -3102,10 +3152,13 @@ class PVTTable(StoreSerializable):
         on_branch = None if saturated is None else np.False_
         return self._undersaturated_state_derivative(
             value=lambda rv: self.density(
-                pressure, temperature, vaporized_oil_ratio=rv, saturated=on_branch
+                np.broadcast_to(pressure, rv.shape),
+                np.broadcast_to(temperature, rv.shape),
+                vaporized_oil_ratio=rv,
+                saturated=on_branch,
             ),
             saturation_pressure=lambda rv: self.dew_point_pressure(
-                temperature, vaporized_oil_ratio=rv
+                np.broadcast_to(temperature, rv.shape), vaporized_oil_ratio=rv
             ),
             pressure=pressure,
             state=vaporized_oil_ratio,
