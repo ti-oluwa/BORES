@@ -61,3 +61,7 @@ Pattern: `thing.validate(report=report)` composes into parents (see `BlackOilMod
 ## dataframes.py (309L)
 Shared plumbing for `as_dataframe` on result models: `Column(name, values, kind, missing_is_null, categorical)`, `build_dataframe(columns, backend="pandas"|"polars")`,
 `select_cells`, `get_grid_columns`, `resolve_times`, `get_label_column`. Used by `ReservoirState`, `WellStates`, `BlackOilModelState`, `SummaryReport`. (pandas/polars are optional extras.) Tests: `tests/dataframes/`.
+
+## `logs.py` - logging
+Stdlib `logging` under the `bores` logger (a `NullHandler` keeps an unconfigured library silent). `configure_logging(sinks=, level=, format="text"|"json", background=)` installs one `SinkHandler`; `sinks` is a sink, a list, or `{match: sink(s)}` where a match is a logger-name glob, `"tag:<name>"` (channel prefixes like `wells`/`wells.resolution` are tags automatically, `tagged(logger, "well:X", well="X")` and `log_tags(...)` add more) or `"level:<NAME>"`, or a function of the record. Sinks: `StderrSink`, `StdoutSink`, `FileSink` (lazy, size rotation), `MemorySink` (ring), `CallbackSink`, or any `write/flush/close` object; a sink may set `format`. `log_context`/`set_log_fields` stamp every record with fields (the run loop sets `step` and `time`, in days). `background=True` writes off a bounded queue and drops when full. Helpers: `warn_once`, `timed` (free when the level is off). Env: `BORES_LOG`, `BORES_LOG_FILE`, `BORES_LOG_FORMAT`. Rule: log per step/well/solve, never per cell or in a kernel. Tests `tests/test_logs.py`.
+

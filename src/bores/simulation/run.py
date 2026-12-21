@@ -18,6 +18,7 @@ import typing
 import attrs
 import numpy as np
 
+from bores import logs
 from bores.blackoil.state import BlackOilModelState, load_model_state
 from bores.constants import ConstantsContext
 from bores.errors import StopSimulation
@@ -212,6 +213,8 @@ def run(
     failure: BaseException | None = None
     request = StopRequest()
     token = _active_run.set(request)
+    fields_token = logs.set_log_fields(step=0, time=0.0)
+    logs.reset_warn_once()
     try:
         with ConstantsContext(case.runspec.constants):
             yield from _run(
@@ -232,6 +235,14 @@ def run(
         except ValueError:
             # The generator was closed from another context, which has nothing to reset
             _active_run.set(None)
+        if failure is None or isinstance(failure, GeneratorExit):
+            logger.info(
+                f"Run ended: {summary.steps} steps, {summary.rejections} cut, "
+                f"{summary.newton_iterations} Newton iterations."
+            )
+        else:
+            logger.error(f"Run failed after {summary.steps} steps: {failure!r}")
+        logs.reset_log_fields(fields_token)
         notify(live, "on_run_end", summary, failure)
 
 
@@ -257,8 +268,9 @@ def _run(
     )
     # The solve is in double precision whatever the case's precision: the workspace is built from
     # the case's arrays once, upcast, and nothing is rounded back between steps.
-    simulation_workspace = case.build_workspace(dtype=np.float64)
-    workspace = build_solver_workspace(case=case, simulation_workspace=simulation_workspace)
+    with logs.timed(logger, "Building the simulation and solver workspaces", level=logging.INFO):
+        simulation_workspace = case.build_workspace(dtype=np.float64)
+        workspace = build_solver_workspace(case=case, simulation_workspace=simulation_workspace)
     # The timer counts in the unit system's time unit (days for FIELD and METRIC)
     days_per_unit = 1.0 / Time(days=1, unit_system=case.model.unit_system)
     summary.report = case.summary
@@ -349,6 +361,7 @@ def _run(
     scheduled_stop = stopped
     while not stopped and not stop_request.requested and not timer.done():
         step_size = timer.propose_step_size()
+        logs.set_log_fields(step=summary.steps + 1, time=timer.elapsed_time * days_per_unit)
         step_started = clock.perf_counter()
         cuts = 0
         while True:
@@ -366,7 +379,10 @@ def _run(
             summary.rejections += 1
             cuts += 1
             reason = result.reason.name if result.reason is not None else "STEP_LIMIT"
-            logger.info(f"Step of {step_size:g} rejected ({reason}); cutting it.")
+            logger.info(
+                f"Step of {step_size * days_per_unit:g} days rejected ({reason}) after "
+                f"{result.iterations} Newton iterations; cutting it."
+            )
             failed_size = step_size
             # The timer sizes the retry from its own history, which can exceed the step that
             # failed, so the retry is never longer than the usual cut of that step.
@@ -408,6 +424,12 @@ def _run(
         )
         summary.steps += 1
         summary.newton_iterations += result.iterations
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(
+                f"Step accepted: {step_size * days_per_unit:g} days, "
+                f"{result.iterations} Newton iterations, {cuts} cuts, "
+                f"largest pressure change {result.maximum_pressure_change:.1f}."
+            )
         assert result.report is not None, "A converged step has its report"
         balance = result.report.mass_balance
         summary.cumulative_mass_balance_error = tuple(

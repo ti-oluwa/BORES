@@ -5,6 +5,7 @@
 """
 
 from .deck import DeckFile as DeckFile
+from .logs import configure_logging as configure_logging
 from .simulation.case import SimulationCase as SimulationCase
 from .simulation.case import load_case as load_case
 from .simulation.metrics import Metric as Metric
@@ -31,6 +32,7 @@ __all__ = [
     "SimulationCase",
     "UnitSystem",
     "__version__",
+    "configure_logging",
     "load_case",
     "metric",
     "observe",

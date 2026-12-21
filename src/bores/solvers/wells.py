@@ -26,11 +26,13 @@ so it is kept as triplets (`WellTerms.cross_*`) that `linear.build_coupling_matr
 matrix. A bottom-hole pressure control has no response, `dbhp/dx = 0`.
 """
 
+import logging
 import typing
 
 import numba
 import numpy as np
 
+from bores.logs import tagged
 from bores.types import (
     Boolean,
     FloatArray,
@@ -63,6 +65,8 @@ from bores.wells.resolution.derivatives import get_control_derivatives
 from bores.wells.resolution.spec import WellControlSpec
 from bores.wells.resolution.system import resolve_wells
 from bores.wells.workspace import WellsWorkspace
+
+logger = logging.getLogger(__name__)
 
 if typing.TYPE_CHECKING:
     from bores.solvers.workspace import CellProperties, SolverWorkspace
@@ -261,6 +265,10 @@ def shut_economically_limited_wells(*, terms: WellTerms | None) -> Integer:
     if rows.shape[0]:
         terms.compiled.set_open_status(well_row=rows, status=CompletionStatus.SHUT)  # type: ignore[arg-type]
         shutins[rows] = 0
+        for row in rows.tolist():
+            tagged(logger, "wells", f"well:{terms.compiled.names[row]}").warning(
+                "Well %s shut in by an economic limit.", terms.compiled.names[row]
+            )
         assert terms.cell_center_depths is not None
         refresh_flowing_layout(
             terms.coupling,

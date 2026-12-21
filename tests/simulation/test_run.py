@@ -483,3 +483,22 @@ class TestTubingHeadPressureLimit:
         case = make_case_with_tubing_limit(thp=1500.0, with_tubing=False)
         with pytest.raises(ValidationError, match="THP limit"):
             list(case.run())
+
+
+@pytest.mark.integration
+class TestRunLogging:
+    def test_a_run_logs_each_step_with_its_step_and_time_and_its_end(self) -> None:
+        from bores import logs
+
+        sink = logs.MemorySink()
+        logs.configure_logging(sinks=sink, level="DEBUG")
+        try:
+            case, _, _ = make_fresh_case(name="three_phase")
+            _, summary = drain(case)
+        finally:
+            logs.shutdown_logging()
+        accepted = [line for line in sink.lines if "Step accepted" in line]
+        assert len(accepted) == summary.steps
+        assert f"step={summary.steps} " in accepted[-1] and "time=" in accepted[-1]
+        assert "Run ended:" in sink.lines[-1]
+        assert logs.get_log_context() == {}
