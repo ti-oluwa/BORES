@@ -195,3 +195,47 @@ def test_axes_must_be_increasing_and_the_table_must_fit_them() -> None:
         build_pchip_2d_interpolator(PRESSURES, temperatures[:1], table[:, :1], np.float64)
     with pytest.raises(ValidationError, match="shape"):
         build_pchip_2d_interpolator(PRESSURES, temperatures, table[:, :3], np.float64)
+
+
+class TestCubicRuns:
+    def test_a_large_query_gives_what_the_same_points_in_small_runs_give(self) -> None:
+        from bores.blackoil.pvt.interpolation import PARALLEL_THRESHOLD
+
+        rng = np.random.default_rng(3)
+        temperatures = np.array([60.0, 120.0, 200.0, 300.0])
+        table = np.cumsum(rng.uniform(0.1, 1.0, (PRESSURES.size, temperatures.size)), axis=0)
+        value = build_pchip_2d_interpolator(PRESSURES, temperatures, table, np.float64)
+        derivative = build_pchip_2d_derivative_interpolator(
+            PRESSURES, temperatures, table, np.float64
+        )
+        count = PARALLEL_THRESHOLD + 33
+        pressure = rng.uniform(0.0, 5000.0, count)
+        temperature = rng.uniform(0.0, 400.0, count)
+        for function in (value, derivative):
+            whole = function(pressure, temperature)
+            parts = np.concatenate([
+                function(pressure[i : i + 200], temperature[i : i + 200])
+                for i in range(0, count, 200)
+            ])
+            np.testing.assert_array_equal(whole, parts)
+
+    def test_the_value_does_not_depend_on_the_derivative_being_computed(self) -> None:
+        rng = np.random.default_rng(4)
+        temperatures = np.array([60.0, 120.0, 200.0])
+        thirds = np.array([0.0, 1.0, 3.0])
+        table = np.cumsum(
+            rng.uniform(0.1, 1.0, (PRESSURES.size, temperatures.size, thirds.size)), axis=0
+        )
+        points = np.column_stack([
+            rng.uniform(0.0, 5000.0, 50),
+            rng.uniform(40.0, 250.0, 50),
+            rng.uniform(-1.0, 4.0, 50),
+        ])
+        value = build_pchip_3d_interpolator(PRESSURES, temperatures, thirds, table, np.float64)
+        derivative = build_pchip_3d_derivative_interpolator(
+            PRESSURES, temperatures, thirds, table, np.float64
+        )
+        step = 1e-5
+        shift = np.array([step, 0.0, 0.0])
+        numerical = (value(points + shift) - value(points - shift)) / (2 * step)
+        np.testing.assert_allclose(derivative(points), numerical, rtol=1e-6, atol=1e-9)

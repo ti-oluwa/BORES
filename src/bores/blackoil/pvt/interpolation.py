@@ -20,6 +20,7 @@ import numpy.typing as npt
 
 from bores.errors import ValidationError
 from bores.types import (
+    Boolean,
     Integer,
     NDimension,
     Number,
@@ -36,6 +37,17 @@ __all__ = [
     "build_pchip_3d_derivative_interpolator",
     "build_pchip_3d_interpolator",
 ]
+
+
+PARALLEL_THRESHOLD = 4096
+"""
+Queries at or above which a lookup runs on all threads. Below it the serial loop wins, since
+waking the thread pool costs more than a few thousand lookups.
+"""
+
+CHUNKS_PER_THREAD = 4
+"""Runs of queries per thread in a parallel cubic lookup: enough to even out uneven runs, few
+enough that the scratch arrays of a run are made rarely."""
 
 
 @numba.njit(cache=True, inline="always", error_model="numpy")
@@ -87,6 +99,7 @@ def fit_slopes(
     value_rates: NumberArray[OneDimension],
     slopes: NumberArray[OneDimension],
     slope_rates: NumberArray[OneDimension],
+    rates: Boolean,
 ) -> None:
     """
     Fits a shape-preserving cubic through `values` and stores its slope at every knot.
@@ -94,29 +107,32 @@ def fit_slopes(
     :param knots: Positions of the data along the axis, strictly increasing.
     :param values: The data at each knot.
     :param value_rates: How fast each value changes with the quantity being differentiated.
-        All zeros when only the slopes are needed.
+        Not read when `rates` is false.
     :param slopes: Output. Receives the slope of the cubic at each knot.
     :param slope_rates: Output. Receives how fast each slope changes with the quantity being
-        differentiated.
+        differentiated. Zeros when `rates` is false.
+    :param rates: Whether to carry the derivative along. The slopes are the same either way.
     """
     count = knots.shape[0]
     if count == 2:
         spacing = knots[1] - knots[0]
         slopes[0] = slopes[1] = (values[1] - values[0]) / spacing
-        slope_rates[0] = slope_rates[1] = (value_rates[1] - value_rates[0]) / spacing
+        slope_rates[0] = slope_rates[1] = (
+            (value_rates[1] - value_rates[0]) / spacing if rates else 0.0
+        )
         return
 
     first_spacing = knots[1] - knots[0]
     previous_spacing = first_spacing
     previous_secant = (values[1] - values[0]) / first_spacing
-    previous_rate = (value_rates[1] - value_rates[0]) / first_spacing
+    previous_rate = (value_rates[1] - value_rates[0]) / first_spacing if rates else 0.0
     first_secant, first_rate = previous_secant, previous_rate
     second_spacing, second_secant, second_rate = first_spacing, previous_secant, previous_rate
 
     for node in range(1, count - 1):
         spacing = knots[node + 1] - knots[node]
         secant = (values[node + 1] - values[node]) / spacing
-        rate = (value_rates[node + 1] - value_rates[node]) / spacing
+        rate = (value_rates[node + 1] - value_rates[node]) / spacing if rates else 0.0
         same_direction = (previous_secant > 0.0 and secant > 0.0) or (
             previous_secant < 0.0 and secant < 0.0
         )
@@ -125,12 +141,17 @@ def fit_slopes(
             weight_previous = spacing + 2.0 * previous_spacing
             denominator = weight_next / previous_secant + weight_previous / secant
             slopes[node] = (weight_next + weight_previous) / denominator
-            denominator_rate = -weight_next * previous_rate / (
-                previous_secant * previous_secant
-            ) - weight_previous * rate / (secant * secant)
-            slope_rates[node] = (
-                -(weight_next + weight_previous) * denominator_rate / (denominator * denominator)
-            )
+            if rates:
+                denominator_rate = -weight_next * previous_rate / (
+                    previous_secant * previous_secant
+                ) - weight_previous * rate / (secant * secant)
+                slope_rates[node] = (
+                    -(weight_next + weight_previous)
+                    * denominator_rate
+                    / (denominator * denominator)
+                )
+            else:
+                slope_rates[node] = 0.0
         else:
             slopes[node] = 0.0
             slope_rates[node] = 0.0
@@ -149,7 +170,9 @@ def fit_slopes(
     )
     inner_spacing = knots[count - 2] - knots[count - 3]
     inner_secant = (values[count - 2] - values[count - 3]) / inner_spacing
-    inner_rate = (value_rates[count - 2] - value_rates[count - 3]) / inner_spacing
+    inner_rate = (
+        (value_rates[count - 2] - value_rates[count - 3]) / inner_spacing if rates else 0.0
+    )
     slopes[count - 1], slope_rates[count - 1] = end_slope(
         near_spacing=previous_spacing,
         next_spacing=inner_spacing,
@@ -168,6 +191,7 @@ def evaluate_stage(
     query: Number,
     slopes: NumberArray[OneDimension],
     slope_rates: NumberArray[OneDimension],
+    rates: Boolean,
 ) -> tuple[Number, Number]:
     """
     Evaluates the shape-preserving cubic through `values` at `query`, and how fast the result
@@ -183,8 +207,9 @@ def evaluate_stage(
         matter.
     :param slope_rates: Scratch space for how fast the slopes change, one per knot. Its
         contents on entry do not matter.
+    :param rates: Whether to carry the derivative along. The value is the same either way.
     :returns: The interpolated value, and how fast it changes with the quantity being
-        differentiated.
+        differentiated (zero when `rates` is false).
     """
     count = knots.shape[0]
     fit_slopes(
@@ -193,6 +218,7 @@ def evaluate_stage(
         value_rates=value_rates,
         slopes=slopes,
         slope_rates=slope_rates,
+        rates=rates,
     )
     interval = np.searchsorted(knots, query, side="right") - 1
     if interval < 0:
@@ -214,12 +240,14 @@ def evaluate_stage(
         + high * values[interval + 1]
         + high_slope * spacing * slopes[interval + 1]
     )
-    rate = (
-        low * value_rates[interval]
-        + low_slope * spacing * slope_rates[interval]
-        + high * value_rates[interval + 1]
-        + high_slope * spacing * slope_rates[interval + 1]
-    )
+    rate = 0.0
+    if rates:
+        rate = (
+            low * value_rates[interval]
+            + low_slope * spacing * slope_rates[interval]
+            + high * value_rates[interval + 1]
+            + high_slope * spacing * slope_rates[interval + 1]
+        )
     return value, rate
 
 
@@ -247,6 +275,7 @@ def fit_pressure_slopes(
             value_rates=no_rates,
             slopes=slopes,
             slope_rates=slope_rates,
+            rates=False,
         )
         result[:, column] = slopes
     return result
@@ -261,6 +290,7 @@ def pressure_stage(
     values: NumberArray[OneDimension],
     value_rates: NumberArray[OneDimension],
     first_column: Integer,
+    rates: Boolean,
 ) -> None:
     """
     Evaluates the pressure cubic of a run of table columns at one pressure.
@@ -274,6 +304,7 @@ def pressure_stage(
     :param values: Output. Receives the property in each column of the run.
     :param value_rates: Output. Receives the derivative of each value with respect to pressure.
     :param first_column: Index of the first column of the run. The run is as long as `values`.
+    :param rates: Whether to fill `value_rates`. The values are the same either way.
     """
     rows = pressures.shape[0]
     interval = np.searchsorted(pressures, pressure, side="right") - 1
@@ -304,25 +335,33 @@ def pressure_stage(
             + high * upper
             + high_slope * spacing * upper_slope
         )
-        value_rates[index] = (
-            d_low * lower
-            + d_low_slope * spacing * lower_slope
-            + d_high * upper
-            + d_high_slope * spacing * upper_slope
-        )
+        if rates:
+            value_rates[index] = (
+                d_low * lower
+                + d_low_slope * spacing * lower_slope
+                + d_high * upper
+                + d_high_slope * spacing * upper_slope
+            )
 
 
-@numba.njit(parallel=True, cache=True, error_model="numpy")
-def evaluate_2d(
+@numba.njit(cache=True, error_model="numpy")
+def evaluate_2d_chunk(
     pressures: NumberArray[OneDimension],
     temperatures: NumberArray[OneDimension],
     table: NumberArray[TwoDimensions],
     slopes: NumberArray[TwoDimensions],
     query_pressures: NumberArray[OneDimension],
     query_temperatures: NumberArray[OneDimension],
-) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension]]:
+    start: Integer,
+    stop: Integer,
+    rates: Boolean,
+    out_values: NumberArray[OneDimension],
+    out_rates: NumberArray[OneDimension],
+) -> None:
     """
-    Interpolates a property over pressure, then temperature, at many points.
+    Interpolates a property over pressure, then temperature, at the points `start` to `stop`.
+
+    The scratch arrays are made once for the whole run of points, not once per point.
 
     :param pressures: Pressure knots, strictly increasing.
     :param temperatures: Temperature knots, strictly increasing.
@@ -331,16 +370,19 @@ def evaluate_2d(
         `fit_pressure_slopes`.
     :param query_pressures: Pressure of each point.
     :param query_temperatures: Temperature of each point, one per entry of `query_pressures`.
-    :returns: The interpolated property at each point, and its derivative with respect to
-        pressure.
+    :param start: Index of the first point of the run.
+    :param stop: Index after the last point of the run.
+    :param rates: Whether to also compute the derivative with respect to pressure.
+    :param out_values: Output. Receives the property at each point of the run.
+    :param out_rates: Output. Receives the derivative at each point of the run, if `rates`, and
+        is not touched otherwise, so it may be empty.
     """
-    count = query_pressures.shape[0]
     n_temperatures = temperatures.shape[0]
-    values = np.empty(count)
-    rates = np.empty(count)
-    for query in numba.prange(count):
-        over_pressure = np.empty(n_temperatures)
-        over_pressure_rate = np.empty(n_temperatures)
+    over_pressure = np.empty(n_temperatures)
+    over_pressure_rate = np.empty(n_temperatures)
+    fit = np.empty(n_temperatures)
+    fit_rate = np.empty(n_temperatures)
+    for query in range(start, stop):
         pressure_stage(
             pressures=pressures,
             table=table,
@@ -349,31 +391,101 @@ def evaluate_2d(
             values=over_pressure,
             value_rates=over_pressure_rate,
             first_column=0,
+            rates=rates,
         )
-        fit = np.empty(n_temperatures)
-        fit_rate = np.empty(n_temperatures)
-        values[query], rates[query] = evaluate_stage(
+        value, rate = evaluate_stage(
             knots=temperatures,
             values=over_pressure,
             value_rates=over_pressure_rate,
             query=query_temperatures[query],
             slopes=fit,
             slope_rates=fit_rate,
+            rates=rates,
         )
-    return values, rates
+        out_values[query] = value
+        if rates:
+            out_rates[query] = rate
+
+
+@numba.njit(cache=True, error_model="numpy")
+def evaluate_2d_serial(
+    pressures: NumberArray[OneDimension],
+    temperatures: NumberArray[OneDimension],
+    table: NumberArray[TwoDimensions],
+    slopes: NumberArray[TwoDimensions],
+    query_pressures: NumberArray[OneDimension],
+    query_temperatures: NumberArray[OneDimension],
+    rates: Boolean,
+    out_values: NumberArray[OneDimension],
+    out_rates: NumberArray[OneDimension],
+) -> None:
+    """Interpolates at every point, on one thread. See `evaluate_2d_chunk`."""
+    evaluate_2d_chunk(
+        pressures=pressures,
+        temperatures=temperatures,
+        table=table,
+        slopes=slopes,
+        query_pressures=query_pressures,
+        query_temperatures=query_temperatures,
+        start=0,
+        stop=query_pressures.shape[0],
+        rates=rates,
+        out_values=out_values,
+        out_rates=out_rates,
+    )
 
 
 @numba.njit(parallel=True, cache=True, error_model="numpy")
-def evaluate_3d(
+def evaluate_2d_parallel(
+    pressures: NumberArray[OneDimension],
+    temperatures: NumberArray[OneDimension],
+    table: NumberArray[TwoDimensions],
+    slopes: NumberArray[TwoDimensions],
+    query_pressures: NumberArray[OneDimension],
+    query_temperatures: NumberArray[OneDimension],
+    rates: Boolean,
+    chunk_count: Integer,
+    out_values: NumberArray[OneDimension],
+    out_rates: NumberArray[OneDimension],
+) -> None:
+    """Interpolates at every point, in `chunk_count` runs across the threads."""
+    count = query_pressures.shape[0]
+    chunk_size = (count + chunk_count - 1) // chunk_count
+    for chunk in numba.prange(chunk_count):
+        evaluate_2d_chunk(
+            pressures=pressures,
+            temperatures=temperatures,
+            table=table,
+            slopes=slopes,
+            query_pressures=query_pressures,
+            query_temperatures=query_temperatures,
+            start=min(chunk * chunk_size, count),
+            stop=min((chunk + 1) * chunk_size, count),
+            rates=rates,
+            out_values=out_values,
+            out_rates=out_rates,
+        )
+
+
+@numba.njit(cache=True, error_model="numpy")
+def evaluate_3d_chunk(
     pressures: NumberArray[OneDimension],
     temperatures: NumberArray[OneDimension],
     third_axis: NumberArray[OneDimension],
     table: NumberArray[TwoDimensions],
     slopes: NumberArray[TwoDimensions],
     points: NumberArray[TwoDimensions],
-) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension]]:
+    start: Integer,
+    stop: Integer,
+    rates: Boolean,
+    out_values: NumberArray[OneDimension],
+    out_rates: NumberArray[OneDimension],
+) -> None:
     """
-    Interpolates a property over pressure, then the third axis, then temperature, at many points.
+    Interpolates a property over pressure, then the third axis, then temperature, at the points
+    `start` to `stop`.
+
+    The scratch arrays are made once for the whole run of points, not once per point.
 
     :param pressures: Pressure knots, strictly increasing.
     :param temperatures: Temperature knots, strictly increasing.
@@ -384,21 +496,24 @@ def evaluate_3d(
         `fit_pressure_slopes`.
     :param points: The points to evaluate at, with shape `(n, 3)` and columns pressure,
         temperature and the third quantity.
-    :returns: The interpolated property at each point, and its derivative with respect to
-        pressure.
+    :param start: Index of the first point of the run.
+    :param stop: Index after the last point of the run.
+    :param rates: Whether to also compute the derivative with respect to pressure.
+    :param out_values: Output. Receives the property at each point of the run.
+    :param out_rates: Output. Receives the derivative at each point of the run, if `rates`, and
+        is not touched otherwise, so it may be empty.
     """
-    count = points.shape[0]
     n_temperatures = temperatures.shape[0]
     n_third = third_axis.shape[0]
-    values = np.empty(count)
-    rates = np.empty(count)
-    for query in numba.prange(count):
-        over_pressure = np.empty(n_third)
-        over_pressure_rate = np.empty(n_third)
-        fit = np.empty(n_third)
-        fit_rate = np.empty(n_third)
-        over_third = np.empty(n_temperatures)
-        over_third_rate = np.empty(n_temperatures)
+    over_pressure = np.empty(n_third)
+    over_pressure_rate = np.empty(n_third)
+    fit = np.empty(n_third)
+    fit_rate = np.empty(n_third)
+    over_third = np.empty(n_temperatures)
+    over_third_rate = np.empty(n_temperatures)
+    fit_temperature = np.empty(n_temperatures)
+    fit_temperature_rate = np.empty(n_temperatures)
+    for query in range(start, stop):
         for temperature in range(n_temperatures):
             pressure_stage(
                 pressures=pressures,
@@ -408,6 +523,7 @@ def evaluate_3d(
                 values=over_pressure,
                 value_rates=over_pressure_rate,
                 first_column=temperature * n_third,
+                rates=rates,
             )
             over_third[temperature], over_third_rate[temperature] = evaluate_stage(
                 knots=third_axis,
@@ -416,19 +532,115 @@ def evaluate_3d(
                 query=points[query, 2],
                 slopes=fit,
                 slope_rates=fit_rate,
+                rates=rates,
             )
 
-        fit_temperature = np.empty(n_temperatures)
-        fit_temperature_rate = np.empty(n_temperatures)
-        values[query], rates[query] = evaluate_stage(
+        value, rate = evaluate_stage(
             knots=temperatures,
             values=over_third,
             value_rates=over_third_rate,
             query=points[query, 1],
             slopes=fit_temperature,
             slope_rates=fit_temperature_rate,
+            rates=rates,
         )
-    return values, rates
+        out_values[query] = value
+        if rates:
+            out_rates[query] = rate
+
+
+@numba.njit(cache=True, error_model="numpy")
+def evaluate_3d_serial(
+    pressures: NumberArray[OneDimension],
+    temperatures: NumberArray[OneDimension],
+    third_axis: NumberArray[OneDimension],
+    table: NumberArray[TwoDimensions],
+    slopes: NumberArray[TwoDimensions],
+    points: NumberArray[TwoDimensions],
+    rates: Boolean,
+    out_values: NumberArray[OneDimension],
+    out_rates: NumberArray[OneDimension],
+) -> None:
+    """Interpolates at every point, on one thread. See `evaluate_3d_chunk`."""
+    evaluate_3d_chunk(
+        pressures=pressures,
+        temperatures=temperatures,
+        third_axis=third_axis,
+        table=table,
+        slopes=slopes,
+        points=points,
+        start=0,
+        stop=points.shape[0],
+        rates=rates,
+        out_values=out_values,
+        out_rates=out_rates,
+    )
+
+
+@numba.njit(parallel=True, cache=True, error_model="numpy")
+def evaluate_3d_parallel(
+    pressures: NumberArray[OneDimension],
+    temperatures: NumberArray[OneDimension],
+    third_axis: NumberArray[OneDimension],
+    table: NumberArray[TwoDimensions],
+    slopes: NumberArray[TwoDimensions],
+    points: NumberArray[TwoDimensions],
+    rates: Boolean,
+    chunk_count: Integer,
+    out_values: NumberArray[OneDimension],
+    out_rates: NumberArray[OneDimension],
+) -> None:
+    """Interpolates at every point, in `chunk_count` runs across the threads."""
+    count = points.shape[0]
+    chunk_size = (count + chunk_count - 1) // chunk_count
+    for chunk in numba.prange(chunk_count):
+        evaluate_3d_chunk(
+            pressures=pressures,
+            temperatures=temperatures,
+            third_axis=third_axis,
+            table=table,
+            slopes=slopes,
+            points=points,
+            start=min(chunk * chunk_size, count),
+            stop=min((chunk + 1) * chunk_size, count),
+            rates=rates,
+            out_values=out_values,
+            out_rates=out_rates,
+        )
+
+
+def run_cubic(
+    *,
+    serial: typing.Any,
+    parallel: typing.Any,
+    count: Integer,
+    arrays: typing.Mapping[str, typing.Any],
+    rates: Boolean,
+) -> NumberArray[OneDimension]:
+    """
+    Runs a cubic interpolation kernel over `count` points, serial for few and across the threads
+    for many, and returns the value or the derivative.
+
+    :param serial: The serial kernel.
+    :param parallel: The parallel kernel, which also takes `chunk_count`.
+    :param count: Number of points.
+    :param arrays: The knots, table, slopes and points, by the kernel's argument names.
+    :param rates: Whether to return the derivative with respect to pressure.
+    :returns: A new array of the `count` results.
+    """
+    out_values = np.empty(count)
+    out_rates = np.empty(count if rates else 0)
+    if count >= PARALLEL_THRESHOLD:
+        parallel(
+            **arrays,
+            rates=rates,
+            chunk_count=CHUNKS_PER_THREAD * numba.get_num_threads(),
+            out_values=out_values,
+            out_rates=out_rates,
+        )
+    else:
+        serial(**arrays, rates=rates, out_values=out_values, out_rates=out_rates)
+    return out_rates if rates else out_values
 
 
 def check_knots(*, name: str, knots: NumberArray[OneDimension]) -> None:
@@ -518,15 +730,23 @@ def build_pchip_2d_interpolator(
             np.asarray(pressure, dtype=np.float64),  # type: ignore[arg-type]
             np.asarray(temperature, dtype=np.float64),  # type: ignore[arg-type]
         )
-        result, _ = evaluate_2d(
-            pressures=pressure_knots,
-            temperatures=temperature_knots,
-            table=values,
-            slopes=slopes,
-            query_pressures=np.ascontiguousarray(pressure.ravel()),  # type: ignore[arg-type]
-            query_temperatures=np.ascontiguousarray(temperature.ravel()),  # type: ignore[arg-type]
+        result = run_cubic(
+            serial=evaluate_2d_serial,
+            parallel=evaluate_2d_parallel,
+            count=pressure.size,
+            arrays=dict(
+                pressures=pressure_knots,
+                temperatures=temperature_knots,
+                table=values,
+                slopes=slopes,
+                query_pressures=np.ascontiguousarray(pressure.ravel()),
+                query_temperatures=np.ascontiguousarray(temperature.ravel()),
+            ),
+            rates=False,
         )
-        return typing.cast("NumberArray[NDimension]", result.astype(dtype).reshape(pressure.shape))
+        return typing.cast(
+            "NumberArray[NDimension]", result.astype(dtype, copy=False).reshape(pressure.shape)
+        )
 
     return interpolator
 
@@ -570,15 +790,23 @@ def build_pchip_2d_derivative_interpolator(
             np.asarray(pressure, dtype=np.float64),  # type: ignore[arg-type]
             np.asarray(temperature, dtype=np.float64),  # type: ignore[arg-type]
         )
-        _, rate = evaluate_2d(
-            pressures=pressure_knots,
-            temperatures=temperature_knots,
-            table=values,
-            slopes=slopes,
-            query_pressures=np.ascontiguousarray(pressure.ravel()),  # type: ignore[arg-type]
-            query_temperatures=np.ascontiguousarray(temperature.ravel()),  # type: ignore[arg-type]
+        rate = run_cubic(
+            serial=evaluate_2d_serial,
+            parallel=evaluate_2d_parallel,
+            count=pressure.size,
+            arrays=dict(
+                pressures=pressure_knots,
+                temperatures=temperature_knots,
+                table=values,
+                slopes=slopes,
+                query_pressures=np.ascontiguousarray(pressure.ravel()),
+                query_temperatures=np.ascontiguousarray(temperature.ravel()),
+            ),
+            rates=True,
         )
-        return typing.cast("NumberArray[NDimension]", rate.astype(dtype).reshape(pressure.shape))
+        return typing.cast(
+            "NumberArray[NDimension]", rate.astype(dtype, copy=False).reshape(pressure.shape)
+        )
 
     return derivative
 
@@ -658,15 +886,22 @@ def build_pchip_3d_interpolator(
             temperature and the third quantity.
         :returns: The property at each point.
         """
-        result, _ = evaluate_3d(
-            pressures=pressure_knots,
-            temperatures=temperature_knots,
-            third_axis=third_knots,
-            table=columns,
-            slopes=slopes,
-            points=points,  # type: ignore[arg-type]
+        queries = np.ascontiguousarray(np.atleast_2d(points), dtype=np.float64)
+        result = run_cubic(
+            serial=evaluate_3d_serial,
+            parallel=evaluate_3d_parallel,
+            count=queries.shape[0],
+            arrays=dict(
+                pressures=pressure_knots,
+                temperatures=temperature_knots,
+                third_axis=third_knots,
+                table=columns,
+                slopes=slopes,
+                points=queries,
+            ),
+            rates=False,
         )
-        return typing.cast("NumberArray[OneDimension]", result.astype(dtype))
+        return typing.cast("NumberArray[OneDimension]", result.astype(dtype, copy=False))
 
     return interpolator
 
@@ -706,24 +941,24 @@ def build_pchip_3d_derivative_interpolator(
         :returns: The pressure derivative at each point.
         """
         points = np.ascontiguousarray(np.atleast_2d(np.asarray(points, dtype=np.float64)))  # type: ignore[arg-type]
-        _, rate = evaluate_3d(
-            pressures=pressure_knots,
-            temperatures=temperature_knots,
-            third_axis=third_knots,
-            table=columns,
-            slopes=slopes,
-            points=points,  # type: ignore[arg-type]
+        queries = np.ascontiguousarray(np.atleast_2d(points), dtype=np.float64)
+        rate = run_cubic(
+            serial=evaluate_3d_serial,
+            parallel=evaluate_3d_parallel,
+            count=queries.shape[0],
+            arrays=dict(
+                pressures=pressure_knots,
+                temperatures=temperature_knots,
+                third_axis=third_knots,
+                table=columns,
+                slopes=slopes,
+                points=queries,
+            ),
+            rates=True,
         )
-        return typing.cast("NumberArray[OneDimension]", rate.astype(dtype))
+        return typing.cast("NumberArray[OneDimension]", rate.astype(dtype, copy=False))
 
     return derivative
-
-
-PARALLEL_THRESHOLD = 4096
-"""
-Queries at or above which a linear lookup runs on all threads. Below it the serial loop wins,
-since waking the thread pool costs more than a few thousand lookups.
-"""
 
 
 @numba.njit(cache=True, inline="always", error_model="numpy")
