@@ -2,6 +2,8 @@
 
 import typing
 
+import numpy as np
+
 from bores.deck.file import DeckFile
 from bores.deck.phases import declares_phases, read_deck_phases
 from bores.simulation.options import (
@@ -45,9 +47,10 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
       (the ones at the start).
     - `output_options`: `NOECHO`, `FMTIN`, `FMTOUT`, `UNIFIN`, `UNIFOUT`, `INIT`, `GRIDFILE`,
       `RUNSUM`, `MESSAGES` and the `RPT*` report requests.
-    - `newton_options.maximum_newton_iterations`: the `TUNING` item of that name in effect at the
-      start, only if the deck sets it to something other than its default and within the
-      range `NewtonOptions` accepts.
+    - `newton_options`: the `TUNING` items in effect at the start, each only if the deck sets it to
+      something other than its default and within the range `NewtonOptions` accepts:
+      `maximum_newton_iterations` (`NEWTMX`), `minimum_newton_iterations` (`NEWTMN`), `newton_tolerance` (`TRGCNV`, also at its default of 1e-3 when the deck has a `TUNING`),
+      `mass_balance_tolerance` (`TRGMBE`) and `relaxed_cnv_tolerance` (`XXXCNV`).
 
     Everything else (solvers, tolerances, capillary and gravity switches, ...) has no deck
     equivalent, or none that means the same thing here, and keeps its `RunSpec` default.
@@ -64,13 +67,38 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
 
     newton_settings: dict[str, typing.Any] = {}
     tuning = get_tuning_at_start(deck_file) or {}
-    maximum_newton_iterations = tuning.get("iteration", {}).get("maximum_newton_iterations")
-    if (
-        maximum_newton_iterations is not None
-        and int(maximum_newton_iterations) != TUNING_DEFAULTS["maximum_newton_iterations"]
-        and 1 <= int(maximum_newton_iterations) <= 50
-    ):
+    iteration_items = tuning.get("iteration", {})
+    convergence_items = tuning.get("convergence", {})
+
+    def customised(items: dict[str, typing.Any], name: str) -> float | None:
+        """The item's value if the deck sets it to something other than its default."""
+        value = items.get(name)
+        if value is None or float(value) == TUNING_DEFAULTS[name]:
+            return None
+        return float(value)
+
+    maximum_newton_iterations = customised(iteration_items, "maximum_newton_iterations")
+    if maximum_newton_iterations is not None and 1 <= int(maximum_newton_iterations) <= 50:
         newton_settings["maximum_newton_iterations"] = int(maximum_newton_iterations)
+
+    minimum_newton_iterations = customised(iteration_items, "minimum_newton_iterations")
+    if minimum_newton_iterations is not None and 0 <= int(minimum_newton_iterations) <= 50:
+        newton_settings["minimum_newton_iterations"] = int(minimum_newton_iterations)
+
+    # The target `CNV` is taken even at its default (1e-3), unlike the other items: it is what
+    # the deck asks for, and a tolerance tighter than that sits at the noise of the residual.
+    target_cnv = convergence_items.get(
+        "target_nonlinear_convergence_error",
+        TUNING_DEFAULTS["target_nonlinear_convergence_error"] if tuning else None,
+    )
+    if target_cnv is not None and 100.0 * np.finfo(np.float64).eps <= float(target_cnv) <= 1e-2:
+        newton_settings["newton_tolerance"] = float(target_cnv)
+    target_mbe = customised(convergence_items, "target_material_balance_error")
+    if target_mbe is not None and target_mbe > 0.0:
+        newton_settings["mass_balance_tolerance"] = target_mbe
+    maximum_cnv = customised(convergence_items, "maximum_nonlinear_convergence_error")
+    if maximum_cnv is not None and maximum_cnv > 0.0:
+        newton_settings["relaxed_cnv_tolerance"] = maximum_cnv
 
     physics_settings: dict[str, typing.Any] = load_dissolution_limits(deck_file)
     # A deck's well index has no regime constant, so a deck's index is the steady state one

@@ -23,7 +23,7 @@ df = DeckFile("/home/tioluwa/Projects/opm-data/norne/NORNE_ATW2013.DATA", encodi
 
 # Load the simulation case from the deck.
 wellbore = homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=df.unit_system)
-case = SimulationCase.from_deck(df, title="Norne", tubing_performance=wellbore, temperature=200.0)
+case = SimulationCase.from_deck(df, title="Norne", temperature=200.0)
 case.validate()
 
 # Fluid model, from the compiled case
@@ -49,7 +49,7 @@ print(f"{len(case.schedule)} scheduled item(s)")
 
 # Run the case with a progress bar, keeping the history of the run and the last state
 history = HistoryObserver()
-updates = bores.observe(case, yield_states=True, display="bar", history=history)
+updates = bores.observe(case, yield_states=[10, 20, 30], display="panel", history=history)
 *_, last = updates
 print(history.describe())
 print(history.summary_table())

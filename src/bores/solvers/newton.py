@@ -166,7 +166,12 @@ def run_newton(
             and worst <= relaxed
             and float(report.pore_volume_fraction_over.max()) <= relaxed_fraction
         )
-        if cnv_met and report.mass_balance.max() <= balance_tolerance and switched_last == 0:
+        if (
+            cnv_met
+            and iteration >= newton_options.minimum_newton_iterations
+            and report.mass_balance.max() <= balance_tolerance
+            and switched_last == 0
+        ):
             # A direction held against the potential of the converged state is freed, once, and
             # the iteration goes on with the true upwind
             if (

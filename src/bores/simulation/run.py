@@ -100,6 +100,10 @@ class RunSummary:
     """
 
 
+YieldStates = bool | typing.Collection[int] | typing.Callable[[StepReport], bool]
+"""What `yield_states` takes: a switch, the accepted step numbers wanted, or a predicate."""
+
+
 @attrs.define(slots=True)
 class StopRequest:
     """A request to end a run after the step it is on."""
@@ -173,7 +177,7 @@ def run(
 def run(
     case: SimulationCase,
     *,
-    yield_states: Boolean,
+    yield_states: YieldStates,
     newton_options: NewtonOptions | None = None,
     observers: typing.Sequence[RunObserver] = (),
     metrics: typing.Sequence[Metric] = (),
@@ -183,7 +187,7 @@ def run(
 def run(
     case: SimulationCase,
     *,
-    yield_states: Boolean = False,
+    yield_states: YieldStates = False,
     newton_options: NewtonOptions | None = None,
     observers: typing.Sequence[RunObserver] = (),
     metrics: typing.Sequence[Metric] = (),
@@ -199,7 +203,10 @@ def run(
     :param yield_states: `False` (the default) builds no states and yields the `RunSummary` after
         every accepted step. `True` yields a `RunUpdate` of the state and the summary at the
         initial state, at every `output_frequency`-th accepted step, at report times and at the
-        end.
+        end. To choose the states, give the accepted step numbers wanted (`{0, 10, 50}`, with 0
+        for the initial state) or a predicate of the accepted step's `StepReport`
+        (`lambda report: report.time >= 365`). Those yield a `RunUpdate` only at the steps chosen
+        and at the last one, so the final state and summary are never missed.
     :param newton_options: Overrides `case.runspec.newton_options`.
     :param observers: Observers of the run (`bores.simulation.observers`), told of the start, of
         every accepted and cut step and of the end. One that raises is dropped from the run.
@@ -270,7 +277,7 @@ def _run(
     *,
     summary: RunSummary,
     stop_request: StopRequest,
-    yield_states: Boolean,
+    yield_states: YieldStates,
     newton_options: NewtonOptions | None,
     observers: list[RunObserver],
     metrics: tuple[Metric, ...] = (),
@@ -372,10 +379,12 @@ def _run(
     )
     notify(observers, "on_run_start", run_info)
 
-    if yield_states:
-        yield RunUpdate(state=build_state(0.0), summary=summary)
-    else:
+    if yield_states is False:
         yield summary
+    elif yield_states is True or (
+        not callable(yield_states) and 0 in yield_states  # type: ignore[operator]
+    ):
+        yield RunUpdate(state=build_state(0.0), summary=summary)
 
     stopped = advance_schedule(0.0)
     scheduled_stop = stopped
@@ -480,26 +489,24 @@ def _run(
             summary.maximum_mass_balance_error, float(balance.max())
         )
         summary.time = timer.elapsed_time
-        if observers or metrics:
-            notify(
-                observers,
-                "on_step_accepted",
-                attach_metrics(
-                    build_step_report(
-                        workspace=workspace,
-                        result=result,
-                        step=summary.steps,
-                        time=timer.elapsed_time,
-                        step_size=step_size,
-                        cuts=cuts,
-                        wall_time=clock.perf_counter() - step_started,
-                        days_per_unit=days_per_unit,
-                    ),
-                    recorder=recorder,
-                    info=run_info,
-                    build_state=lambda at=timer.elapsed_time: build_state(at),
+        step_report: StepReport | None = None
+        if observers or metrics or callable(yield_states):
+            step_report = attach_metrics(
+                build_step_report(
+                    workspace=workspace,
+                    result=result,
+                    step=summary.steps,
+                    time=timer.elapsed_time,
+                    step_size=step_size,
+                    cuts=cuts,
+                    wall_time=clock.perf_counter() - step_started,
+                    days_per_unit=days_per_unit,
                 ),
+                recorder=recorder,
+                info=run_info,
+                build_state=lambda at=timer.elapsed_time: build_state(at),
             )
+            notify(observers, "on_step_accepted", step_report)
 
         stopped = advance_schedule(timer.elapsed_time)
         scheduled_stop = stopped
@@ -507,20 +514,24 @@ def _run(
         summary.stopped_by_schedule = scheduled_stop
         summary.stop_reason = stop_request.reason
         summary.wall_time = clock.perf_counter() - started
-        if not yield_states:
+        if yield_states is False:
             yield summary
             continue
 
-        output = runspec.output_options
-        at_report_time = output.output_at_report_times and (
-            case.time_targets.snap(timer.elapsed_time, tolerance=timer.time_tolerance) is not None
-        )
-        if (
-            timer.done()
-            or stopped
-            or at_report_time
-            or summary.steps % output.output_frequency == 0
-        ):
+        if yield_states is True:
+            output = runspec.output_options
+            at_report_time = output.output_at_report_times and (
+                case.time_targets.snap(timer.elapsed_time, tolerance=timer.time_tolerance)
+                is not None
+            )
+            wanted = at_report_time or summary.steps % output.output_frequency == 0
+        elif callable(yield_states):
+            assert step_report is not None, "A predicate is given the step's report"
+            wanted = bool(yield_states(step_report))
+        else:
+            wanted = summary.steps in yield_states
+
+        if timer.done() or stopped or wanted:
             yield RunUpdate(state=build_state(timer.elapsed_time), summary=summary)
 
     summary.stopped_by_schedule = scheduled_stop

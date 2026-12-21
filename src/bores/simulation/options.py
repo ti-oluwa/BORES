@@ -401,6 +401,18 @@ class NewtonOptions:
     )
     """Maximum Newton-Raphson non-linear iterations for implicit solvers."""
 
+    minimum_newton_iterations: Integer = attrs.field(
+        default=1,
+        validator=attrs.validators.and_(
+            attrs.validators.ge(0),  # type: ignore[arg-type]
+            attrs.validators.le(50),  # type: ignore[arg-type]
+        ),
+    )
+    """Newton updates a step takes before it can count as converged (`NEWTMN`). With 0, a step
+    whose starting state already passes the tolerance is accepted unchanged, so the wells and the
+    time-dependent terms never move the state. A step that reaches `maximum_newton_iterations`
+    without converging is cut either way."""
+
     newton_tolerance: Number = attrs.field(
         default=1e-5,
         validator=attrs.validators.and_(

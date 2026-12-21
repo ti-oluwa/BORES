@@ -529,3 +529,33 @@ class TestRunLogging:
             logs.shutdown_logging()
         assert "newton_iteration" not in quiet and "run_end" in quiet
         assert events.count("newton_iteration") >= events.count("step_accepted") > 0
+
+
+@pytest.mark.integration
+class TestSelectedStates:
+    @pytest.fixture(scope="class")
+    def every_step(self) -> list[float]:
+        case, _, _ = make_fresh_case(name="three_phase")
+        return [state.time for state in drain(case)[0]]
+
+    def test_step_numbers_choose_the_states_and_the_last_is_kept(self, every_step) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        updates = list(run(case, yield_states={0, 2}))
+        assert [update.state.time for update in updates] == [
+            every_step[0],
+            every_step[2],
+            every_step[-1],
+        ]
+
+    def test_a_predicate_of_the_step_report_chooses_the_states(self, every_step) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        updates = list(run(case, yield_states=lambda report: report.step % 2 == 0))
+        times = [update.state.time for update in updates]
+        assert times[0] == every_step[1] or times[0] == every_step[2]
+        assert times[-1] == every_step[-1]
+        assert 0 < len(times) < len(every_step)
+
+    def test_an_empty_selection_yields_only_the_last_state(self, every_step) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        updates = list(run(case, yield_states=[]))
+        assert [update.state.time for update in updates] == [every_step[-1]]

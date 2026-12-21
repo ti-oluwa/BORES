@@ -55,6 +55,29 @@ class TestConvergence:
         assert not np.array_equal(workspace.state.x, workspace.state.step_start_x)
 
 
+class TestMinimumIterations:
+    @pytest.mark.parametrize(("minimum", "expected"), [(0, 0), (1, 1), (3, 3)])
+    def test_a_loose_tolerance_still_takes_the_minimum_number_of_updates(
+        self, minimum: int, expected: int
+    ) -> None:
+        _, workspace = make_case_with_wells(name="three_phase")
+        begin_step(workspace=workspace)
+        result = run_newton(
+            workspace=workspace,
+            time_step_size=0.5,
+            time=0.5,
+            newton_options=NewtonOptions(
+                newton_tolerance=1e-2,
+                mass_balance_tolerance=1.0,
+                relaxed_cnv_tolerance=1e3,
+                relaxed_pore_volume_fraction=1.0,
+                minimum_newton_iterations=minimum,
+            ),
+        )
+        assert result.converged
+        assert result.iterations == expected
+
+
 class TestFailure:
     def test_too_few_iterations_for_a_large_step_is_reported(self) -> None:
         _, workspace = make_case_with_wells(name="three_phase")

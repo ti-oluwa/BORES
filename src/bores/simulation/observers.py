@@ -36,7 +36,7 @@ if typing.TYPE_CHECKING:
     from bores.simulation.case import SimulationCase
     from bores.simulation.metrics import Metric
     from bores.simulation.options import NewtonOptions
-    from bores.simulation.run import RunSummary, RunUpdate
+    from bores.simulation.run import RunSummary, RunUpdate, YieldStates
 
 logger = logging.getLogger(__name__)
 progress_logger = logging.getLogger("bores.simulation.progress")
@@ -256,7 +256,19 @@ def observe(
 def observe(
     case: SimulationCase,
     *,
-    yield_states: bool,
+    yield_states: typing.Collection[int] | typing.Callable[[StepReport], bool],
+    display: typing.Literal["panel", "bar", "log", "none"] = "panel",
+    history: HistoryObserver | None = None,
+    observers: typing.Sequence[RunObserver] = (),
+    newton_options: NewtonOptions | None = None,
+    every: Integer = 1,
+    metrics: typing.Sequence[Metric] = (),
+) -> typing.Generator[RunUpdate, None, None]: ...
+@typing.overload
+def observe(
+    case: SimulationCase,
+    *,
+    yield_states: YieldStates,
     display: typing.Literal["panel", "bar", "log", "none"] = "panel",
     history: HistoryObserver | None = None,
     observers: typing.Sequence[RunObserver] = (),
@@ -269,7 +281,7 @@ def observe(
 def observe(
     case: SimulationCase,
     *,
-    yield_states: bool = False,
+    yield_states: YieldStates = False,
     display: typing.Literal["panel", "bar", "log", "none"] = "panel",
     history: HistoryObserver | None = None,
     observers: typing.Sequence[RunObserver] = (),

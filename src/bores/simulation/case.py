@@ -75,9 +75,9 @@ from bores.wells.schedule import check_vfp_references
 
 if typing.TYPE_CHECKING:
     from bores.simulation.metrics import Metric
-    from bores.simulation.observers import RunObserver
+    from bores.simulation.observers import RunObserver, StepReport
     from bores.simulation.options import NewtonOptions
-    from bores.simulation.run import RunSummary, RunUpdate
+    from bores.simulation.run import RunSummary, RunUpdate, YieldStates
 
 __all__ = ["SimulationCase", "load_case", "load_summary_schedule"]
 
@@ -244,7 +244,16 @@ class SimulationCase:
     def run(
         self,
         *,
-        yield_states: bool,
+        yield_states: "typing.Collection[int] | typing.Callable[[StepReport], bool]",
+        newton_options: "NewtonOptions | None" = None,
+        observers: "typing.Sequence[RunObserver]" = (),
+        metrics: "typing.Sequence[Metric]" = (),
+    ) -> "typing.Generator[RunUpdate, None, None]": ...
+    @typing.overload
+    def run(
+        self,
+        *,
+        yield_states: "YieldStates",
         newton_options: "NewtonOptions | None" = None,
         observers: "typing.Sequence[RunObserver]" = (),
         metrics: "typing.Sequence[Metric]" = (),
@@ -253,7 +262,7 @@ class SimulationCase:
     def run(
         self,
         *,
-        yield_states: bool = False,
+        yield_states: "YieldStates" = False,
         newton_options: "NewtonOptions | None" = None,
         observers: "typing.Sequence[RunObserver]" = (),
         metrics: "typing.Sequence[Metric]" = (),
@@ -266,7 +275,9 @@ class SimulationCase:
 
         :param yield_states: `False` (the default) builds no states and yields the `RunSummary`
             after every accepted step. `True` yields a `RunUpdate` (state and summary so far)
-            every `output_frequency` accepted steps and at report times.
+            every `output_frequency` accepted steps and at report times. A collection of accepted
+            step numbers (0 is the initial state) or a predicate of the step's `StepReport` yields
+            only the states chosen, and the last.
         :param newton_options: Overrides `runspec.newton_options`.
         :param observers: Observers of the run, see `bores.simulation.observers`.
         :param metrics: Metrics recorded at every accepted step, see `bores.simulation.metrics`.
