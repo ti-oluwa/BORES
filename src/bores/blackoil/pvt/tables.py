@@ -8,14 +8,14 @@ import numpy as np
 import numpy.typing as npt
 from scipy.interpolate import (  # type: ignore[import-untyped]
     PchipInterpolator,
-    RectBivariateSpline,
-    RegularGridInterpolator,
     interp1d,
 )
 from typing_extensions import Self
 
 from bores.blackoil.pvt.data import PVTData, PVTDataSet, get_stb_to_volume_factor
 from bores.blackoil.pvt.interpolation import (
+    build_linear_2d_interpolator,
+    build_linear_3d_interpolator,
     build_pchip_2d_derivative_interpolator,
     build_pchip_2d_interpolator,
     build_pchip_3d_derivative_interpolator,
@@ -40,7 +40,6 @@ from bores.types import (
     OneDimension,
     TableQuery,
     TableResult,
-    TwoDimensions,
     UnitSystem,
 )
 from bores.units import UnitConversionTable, get_conversion_factors, resolve_unit_conversion_table
@@ -51,119 +50,6 @@ logger = logging.getLogger(__name__)
 __all__ = ["PVTTable", "PVTTables"]
 
 INTERPOLATION_DEGREES: dict[str, int] = {"linear": 1, "cubic": 3}
-
-
-def build_bilinear_2d_derivative_interpolator(
-    pressures: NumberArray[NDimension],
-    temperatures: NumberArray[NDimension],
-    table: NumberArray[NDimension],
-    dtype: npt.DTypeLike,
-) -> typing.Callable[
-    [NumberArray[NDimension], NumberArray[NDimension]], NumberArray[OneDimension]
-]:
-    """
-    Builds the exact ∂table/∂P of a bilinear (kx=ky=1) surface.
-
-    `RectBivariateSpline.partial_derivative(1, 0)` requires `dx < kx`, which
-    is never true for `kx=1` ("linear" interpolation) - scipy has no way to
-    hand back a derivative object for a degree-1 spline. This computes it
-    directly instead: within a pressure cell, `∂z/∂P` is the linear-in-y
-    blend of the two bracketing columns' slopes, `(z[i+1,j] - z[i,j]) /
-    (P[i+1] - P[i])`. Outside the pressure knots the value interpolant is held at its end
-    value, so the derivative there is zero.
-    """
-    # Per-column slopes between consecutive pressure knots: shape (n_p-1, n_t)
-    column_slopes = np.diff(table, axis=0) / np.diff(pressures)[:, np.newaxis]
-    # One linear interpolator per pressure cell, blending slopes over temperature
-    cell_interps = [
-        interp1d(
-            temperatures,
-            column_slopes[i, :],
-            kind="linear",
-            bounds_error=False,
-            fill_value=(column_slopes[i, 0], column_slopes[i, -1]),
-        )
-        for i in range(column_slopes.shape[0])
-    ]
-
-    def interpolator(
-        p: NumberArray[NDimension], t: NumberArray[NDimension]
-    ) -> NumberArray[OneDimension]:
-        p = p.astype(dtype, copy=False).ravel()  # type: ignore
-        t = t.astype(dtype, copy=False).ravel()  # type: ignore
-        # Pick the cell of each pressure. Outside the knots the value is held flat (below).
-        cell_idx = np.clip(
-            np.searchsorted(pressures, p, side="right") - 1,
-            0,
-            len(cell_interps) - 1,
-        )
-        result = np.empty(len(p), dtype=dtype)
-        for idx in np.unique(cell_idx):
-            mask = cell_idx == idx
-            result[mask] = cell_interps[idx](t[mask])
-
-        # The bilinear value is held at its end value outside the pressure knots, so its slope
-        # there is zero, not that of the end cell.
-        result[(p < pressures[0]) | (p > pressures[-1])] = 0.0
-        return result
-
-    return interpolator
-
-
-def build_bilinear_3d_derivative_interpolator(
-    pressures: NumberArray[NDimension],
-    temperatures: NumberArray[NDimension],
-    salinities: NumberArray[NDimension],
-    table: NumberArray[NDimension],
-    dtype: npt.DTypeLike,
-) -> typing.Callable[[NumberArray[NDimension]], NumberArray[OneDimension]]:
-    """
-    Builds the exact `∂table/∂P` of a trilinear (`kx=ky=kz=1`) surface.
-
-    Same reasoning as `build_bilinear_2d_derivative_interpolator`: within a
-    pressure cell, `∂z/∂P` is the bracketing pressure columns' slope,
-    `(z[i+1,j,k] - z[i,j,k]) / (P[i+1] - P[i])`, bilinearly blended over
-    `(temperature, salinity)` for the query point.
-
-    :param pressures: 1-D array of pressure knots, strictly increasing.
-    :param temperatures: 1-D array of temperature knots, strictly increasing.
-    :param salinities: 1-D array of salinity knots, strictly increasing.
-    :param table: 3-D array of shape `(n_p, n_t, n_s)`.
-    :returns: Callable `(points) -> ∂table/∂P`, where `points` is an
-        `(n, 3)` array with columns `(pressure, temperature, salinity)`.
-    """
-    # Per-column slopes between consecutive pressure knots: shape (n_p-1, n_t, n_s)
-    column_slopes = np.diff(table, axis=0) / np.diff(pressures)[:, np.newaxis, np.newaxis]
-    slope_interps = [
-        RegularGridInterpolator(
-            points=(temperatures, salinities),
-            values=column_slopes[i],
-            method="linear",
-            bounds_error=False,
-            fill_value=None,
-        )
-        for i in range(column_slopes.shape[0])
-    ]
-
-    def interpolator(points: NumberArray[NDimension]) -> NumberArray[OneDimension]:
-        points = typing.cast("NumberArray[TwoDimensions]", np.atleast_2d(points))  # type: ignore
-        p = points[:, 0].astype(dtype, copy=False)
-        t = points[:, 1].astype(dtype, copy=False)
-        s = points[:, 2].astype(dtype, copy=False)
-        # Clip to the last cell at/above the top knot (flat extrapolation,
-        # matching the value interpolant's own boundary behavior).
-        cell_idx = np.clip(
-            np.searchsorted(pressures, p, side="right") - 1,
-            0,
-            len(slope_interps) - 1,
-        )
-        result = np.empty(len(p), dtype=dtype)
-        for idx in np.unique(cell_idx):
-            mask = cell_idx == idx
-            result[mask] = slope_interps[idx](np.column_stack([t[mask], s[mask]]))
-        return result
-
-    return interpolator
 
 
 def clip_compressibility(
@@ -895,7 +781,6 @@ class PVTTable(StoreSerializable):
         pressures = data.pressures
         temperatures = data.temperatures
         salinities = data.salinities
-        k = INTERPOLATION_DEGREES[self.interpolation_method]
         use_pchip = self.interpolation_method == "cubic"
 
         def register_2d(name: str, table: npt.NDArray | None) -> None:
@@ -913,18 +798,21 @@ class PVTTable(StoreSerializable):
                 derivative = build_pchip_2d_derivative_interpolator(
                     pressures, temperatures, values, dtype=self.dtype
                 )
+                if reciprocal:
+                    interpolant, derivative = invert_interpolators(interpolant, derivative)
             else:
-                interpolant = RectBivariateSpline(
-                    x=pressures, y=temperatures, z=values, kx=k, ky=k
+                # Compiled kernels, with `B = 1 / g` and `-g' / g²` fused in for a `1/B` table
+                interpolant = build_linear_2d_interpolator(
+                    pressures, temperatures, values, reciprocal=reciprocal, dtype=self.dtype
                 )
-                # RectBivariateSpline.partial_derivative(dx, dy) requires
-                # dx < kx; for "linear" (kx=1) that's never satisfiable, so
-                # build the exact bilinear derivative directly instead.
-                derivative = build_bilinear_2d_derivative_interpolator(
-                    pressures, temperatures, values, dtype=self.dtype
+                derivative = build_linear_2d_interpolator(
+                    pressures,
+                    temperatures,
+                    values,
+                    reciprocal=reciprocal,
+                    derivative=True,
+                    dtype=self.dtype,
                 )
-            if reciprocal:
-                interpolant, derivative = invert_interpolators(interpolant, derivative)
             self._interpolatants[name] = interpolant
             self._derivative_interpolatants[name] = derivative
 
@@ -959,19 +847,26 @@ class PVTTable(StoreSerializable):
                 derivative = build_pchip_3d_derivative_interpolator(
                     pressures, temperatures, third_axis, values, dtype=self.dtype
                 )
+                if reciprocal:
+                    interpolant, derivative = invert_interpolators(interpolant, derivative)
             else:
-                interpolant = RegularGridInterpolator(
-                    points=(pressures, temperatures, third_axis),
-                    values=values,
-                    method="linear",
-                    bounds_error=False,
-                    fill_value=None,
+                interpolant = build_linear_3d_interpolator(
+                    pressures,
+                    temperatures,
+                    third_axis,
+                    values,
+                    reciprocal=reciprocal,
+                    dtype=self.dtype,
                 )
-                derivative = build_bilinear_3d_derivative_interpolator(
-                    pressures, temperatures, third_axis, values, dtype=self.dtype
+                derivative = build_linear_3d_interpolator(
+                    pressures,
+                    temperatures,
+                    third_axis,
+                    values,
+                    reciprocal=reciprocal,
+                    derivative=True,
+                    dtype=self.dtype,
                 )
-            if reciprocal:
-                interpolant, derivative = invert_interpolators(interpolant, derivative)
             self._interpolatants[name] = interpolant
             self._derivative_interpolatants[name] = derivative
 
@@ -1035,21 +930,20 @@ class PVTTable(StoreSerializable):
                             )
                         )
                     else:
-                        spline = RectBivariateSpline(
-                            x=solution_gors,
-                            y=temperatures,
-                            z=bubble_point_array,
-                            kx=k,
-                            ky=k,
-                        )
-                        self._interpolatants["bubble_point_pressure"] = spline
-                        self._derivative_interpolatants["dpb_drs"] = (
-                            build_bilinear_2d_derivative_interpolator(
+                        self._interpolatants["bubble_point_pressure"] = (
+                            build_linear_2d_interpolator(
                                 solution_gors,
                                 temperatures,
                                 bubble_point_array,
                                 dtype=self.dtype,
                             )
+                        )
+                        self._derivative_interpolatants["dpb_drs"] = build_linear_2d_interpolator(
+                            solution_gors,
+                            temperatures,
+                            bubble_point_array,
+                            derivative=True,
+                            dtype=self.dtype,
                         )
 
         if phase == FluidPhase.GAS:
@@ -1086,8 +980,8 @@ class PVTTable(StoreSerializable):
                             dtype=self.dtype,
                         )
                     else:
-                        self._interpolatants["dew_point_pressure"] = RectBivariateSpline(
-                            x=rv_axis, y=temperatures, z=dp, kx=k, ky=k
+                        self._interpolatants["dew_point_pressure"] = build_linear_2d_interpolator(
+                            rv_axis, temperatures, dp, dtype=self.dtype
                         )
 
         if phase == FluidPhase.WATER:

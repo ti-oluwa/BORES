@@ -1,5 +1,5 @@
 """
-Interpolation (cubic) of PVT property tables.
+Interpolation of PVT property tables, multilinear and cubic.
 
 A property table is interpolated in stages. First along pressure at every node of the other
 axes, then along the remaining axes, one at a time. Each stage uses a shape-preserving cubic
@@ -29,6 +29,8 @@ from bores.types import (
 )
 
 __all__ = [
+    "build_linear_2d_interpolator",
+    "build_linear_3d_interpolator",
     "build_pchip_2d_derivative_interpolator",
     "build_pchip_2d_interpolator",
     "build_pchip_3d_derivative_interpolator",
@@ -715,3 +717,407 @@ def build_pchip_3d_derivative_interpolator(
         return typing.cast("NumberArray[OneDimension]", rate.astype(dtype))
 
     return derivative
+
+
+PARALLEL_THRESHOLD = 4096
+"""
+Queries at or above which a linear lookup runs on all threads. Below it the serial loop wins,
+since waking the thread pool costs more than a few thousand lookups.
+"""
+
+
+@numba.njit(cache=True, inline="always", error_model="numpy")
+def find_cell(knots: NumberArray[OneDimension], x: Number) -> Integer:
+    """
+    Finds the knot interval holding `x`: the largest `i` in `[0, n - 2]` with `knots[i] <= x`.
+
+    A value below the first knot gives the first interval and one at or above the last gives the
+    last, so the cell a lookup extrapolates from is always a real one. A binary search, `O(log n)`.
+
+    :param knots: Strictly increasing knots, at least two.
+    :param x: The coordinate.
+    :returns: The index of the interval's lower knot.
+    """
+    low = 0
+    high = knots.shape[0] - 1
+    while high - low > 1:
+        middle = (low + high) >> 1
+        if knots[middle] <= x:
+            low = middle
+        else:
+            high = middle
+    return low
+
+
+@numba.njit(cache=True, inline="always", error_model="numpy")
+def linear_2d_point(
+    pressures: NumberArray[OneDimension],
+    temperatures: NumberArray[OneDimension],
+    table: NumberArray[TwoDimensions],
+    slopes: NumberArray[TwoDimensions],
+    pressure: Number,
+    temperature: Number,
+    reciprocal: bool,
+    derivative: bool,
+) -> float:
+    """
+    Evaluates a bilinear table at one point, or its slope along pressure.
+
+    The value is held at its end value outside the knots, on both axes. Its slope along pressure
+    is the blend over temperature of the slopes of the pressure interval holding the point (held
+    at the end temperature outside the knots), and zero outside the pressure knots.
+
+    :param pressures: Pressure knots, strictly increasing.
+    :param temperatures: Temperature knots, strictly increasing.
+    :param table: The tabulated function `g`, shape `(n_pressures, n_temperatures)`.
+    :param slopes: `∂g/∂P` of every pressure interval at every temperature knot, shape
+        `(n_pressures - 1, n_temperatures)`.
+    :param pressure: Pressure of the point.
+    :param temperature: Temperature of the point.
+    :param reciprocal: Whether the table holds `g = 1 / B` and `B`, or `∂B/∂P = -g' / g²`, is
+        wanted.
+    :param derivative: Whether the slope along pressure is wanted instead of the value.
+    :returns: The value or the slope, `NaN` for a `NaN` coordinate.
+    """
+    if pressure != pressure or temperature != temperature:
+        return np.nan
+    i = find_cell(pressures, pressure)
+    j = find_cell(temperatures, temperature)
+    clamped_temperature = min(max(temperature, temperatures[0]), temperatures[-1])
+    toward_next_temperature = (clamped_temperature - temperatures[j]) / (
+        temperatures[j + 1] - temperatures[j]
+    )
+    toward_this_temperature = 1.0 - toward_next_temperature
+    slope = 0.0
+    if derivative and pressure >= pressures[0] and pressure <= pressures[-1]:
+        slope = slopes[i, j] * toward_this_temperature + slopes[i, j + 1] * toward_next_temperature
+    if derivative and not reciprocal:
+        return slope
+    clamped_pressure = min(max(pressure, pressures[0]), pressures[-1])
+    toward_next_pressure = (clamped_pressure - pressures[i]) / (pressures[i + 1] - pressures[i])
+    at_this_pressure = (
+        table[i, j] * toward_this_temperature + table[i, j + 1] * toward_next_temperature
+    )
+    at_next_pressure = (
+        table[i + 1, j] * toward_this_temperature + table[i + 1, j + 1] * toward_next_temperature
+    )
+    value = (
+        at_this_pressure * (1.0 - toward_next_pressure) + at_next_pressure * toward_next_pressure
+    )
+    if not reciprocal:
+        return value
+    if derivative:
+        return -slope / (value * value)
+    return 1.0 / value
+
+
+@numba.njit(cache=True, error_model="numpy")
+def evaluate_linear_2d_serial(
+    pressures: NumberArray[OneDimension],
+    temperatures: NumberArray[OneDimension],
+    table: NumberArray[TwoDimensions],
+    slopes: NumberArray[TwoDimensions],
+    query_pressures: NumberArray[OneDimension],
+    query_temperatures: NumberArray[OneDimension],
+    reciprocal: bool,
+    derivative: bool,
+    out: NumberArray[OneDimension],
+) -> None:
+    """Fills `out` with `linear_2d_point` at every query, on one thread."""
+    for query in range(query_pressures.shape[0]):
+        out[query] = linear_2d_point(
+            pressures,
+            temperatures,
+            table,
+            slopes,
+            query_pressures[query],
+            query_temperatures[query],
+            reciprocal,
+            derivative,
+        )
+
+
+@numba.njit(cache=True, parallel=True, error_model="numpy")
+def evaluate_linear_2d_parallel(
+    pressures: NumberArray[OneDimension],
+    temperatures: NumberArray[OneDimension],
+    table: NumberArray[TwoDimensions],
+    slopes: NumberArray[TwoDimensions],
+    query_pressures: NumberArray[OneDimension],
+    query_temperatures: NumberArray[OneDimension],
+    reciprocal: bool,
+    derivative: bool,
+    out: NumberArray[OneDimension],
+) -> None:
+    """Fills `out` with `linear_2d_point` at every query, across the threads."""
+    for query in numba.prange(query_pressures.shape[0]):
+        out[query] = linear_2d_point(
+            pressures,
+            temperatures,
+            table,
+            slopes,
+            query_pressures[query],
+            query_temperatures[query],
+            reciprocal,
+            derivative,
+        )
+
+
+@numba.njit(cache=True, inline="always", error_model="numpy")
+def linear_3d_point(
+    pressures: NumberArray[OneDimension],
+    temperatures: NumberArray[OneDimension],
+    thirds: NumberArray[OneDimension],
+    table: NumberArray[NDimension],
+    slopes: NumberArray[NDimension],
+    pressure: Number,
+    temperature: Number,
+    third: Number,
+    reciprocal: bool,
+    derivative: bool,
+) -> float:
+    """
+    Evaluates a trilinear table at one point, or its slope along pressure.
+
+    Outside the knots the end cell's linear function continues, on every axis. The slope along
+    pressure is the blend over the other two axes of the slopes of the pressure interval holding
+    the point, with the same continuation.
+
+    :param pressures: Pressure knots, strictly increasing.
+    :param temperatures: Temperature knots, strictly increasing.
+    :param thirds: Knots of the third axis (salinity, or `Rs` or `Rv`), strictly increasing.
+    :param table: The tabulated function `g`, shape `(n_pressures, n_temperatures, n_thirds)`.
+    :param slopes: `∂g/∂P` of every pressure interval, shape
+        `(n_pressures - 1, n_temperatures, n_thirds)`.
+    :param pressure: Pressure of the point.
+    :param temperature: Temperature of the point.
+    :param third: Coordinate of the point on the third axis.
+    :param reciprocal: Whether the table holds `g = 1 / B` and `B`, or `∂B/∂P = -g' / g²`, is
+        wanted.
+    :param derivative: Whether the slope along pressure is wanted instead of the value.
+    :returns: The value or the slope, `NaN` for a `NaN` coordinate.
+    """
+    if pressure != pressure or temperature != temperature or third != third:
+        return np.nan
+    i = find_cell(pressures, pressure)
+    j = find_cell(temperatures, temperature)
+    k = find_cell(thirds, third)
+    t1 = (temperature - temperatures[j]) / (temperatures[j + 1] - temperatures[j])
+    t0 = 1.0 - t1
+    s1 = (third - thirds[k]) / (thirds[k + 1] - thirds[k])
+    s0 = 1.0 - s1
+    slope = 0.0
+    if derivative:
+        slope = (slopes[i, j, k] * s0 + slopes[i, j, k + 1] * s1) * t0 + (
+            slopes[i, j + 1, k] * s0 + slopes[i, j + 1, k + 1] * s1
+        ) * t1
+        if not reciprocal:
+            return slope
+    p1 = (pressure - pressures[i]) / (pressures[i + 1] - pressures[i])
+    p0 = 1.0 - p1
+    value = (
+        (table[i, j, k] * s0 + table[i, j, k + 1] * s1) * t0
+        + (table[i, j + 1, k] * s0 + table[i, j + 1, k + 1] * s1) * t1
+    ) * p0 + (
+        (table[i + 1, j, k] * s0 + table[i + 1, j, k + 1] * s1) * t0
+        + (table[i + 1, j + 1, k] * s0 + table[i + 1, j + 1, k + 1] * s1) * t1
+    ) * p1
+    if not reciprocal:
+        return value
+    if derivative:
+        return -slope / (value * value)
+    return 1.0 / value
+
+
+@numba.njit(cache=True, error_model="numpy")
+def evaluate_linear_3d_serial(
+    pressures: NumberArray[OneDimension],
+    temperatures: NumberArray[OneDimension],
+    thirds: NumberArray[OneDimension],
+    table: NumberArray[NDimension],
+    slopes: NumberArray[NDimension],
+    points: NumberArray[TwoDimensions],
+    reciprocal: bool,
+    derivative: bool,
+    out: NumberArray[OneDimension],
+) -> None:
+    """Fills `out` with `linear_3d_point` at every row of `points`, on one thread."""
+    for query in range(points.shape[0]):
+        out[query] = linear_3d_point(
+            pressures,
+            temperatures,
+            thirds,
+            table,
+            slopes,
+            points[query, 0],
+            points[query, 1],
+            points[query, 2],
+            reciprocal,
+            derivative,
+        )
+
+
+@numba.njit(cache=True, parallel=True, error_model="numpy")
+def evaluate_linear_3d_parallel(
+    pressures: NumberArray[OneDimension],
+    temperatures: NumberArray[OneDimension],
+    thirds: NumberArray[OneDimension],
+    table: NumberArray[NDimension],
+    slopes: NumberArray[NDimension],
+    points: NumberArray[TwoDimensions],
+    reciprocal: bool,
+    derivative: bool,
+    out: NumberArray[OneDimension],
+) -> None:
+    """Fills `out` with `linear_3d_point` at every row of `points`, across the threads."""
+    for query in numba.prange(points.shape[0]):
+        out[query] = linear_3d_point(
+            pressures,
+            temperatures,
+            thirds,
+            table,
+            slopes,
+            points[query, 0],
+            points[query, 1],
+            points[query, 2],
+            reciprocal,
+            derivative,
+        )
+
+
+def build_linear_2d_interpolator(
+    pressures: NumberArray[NDimension],
+    temperatures: NumberArray[NDimension],
+    table: NumberArray[NDimension],
+    *,
+    reciprocal: bool = False,
+    derivative: bool = False,
+    dtype: npt.DTypeLike = np.float64,
+) -> typing.Callable[[NumberArray[NDimension], NumberArray[NDimension]], NumberArray[NDimension]]:
+    """
+    Builds a bilinear interpolator of a table over `(pressure, temperature)`, or of its slope
+    along pressure, compiled and parallel for large queries.
+
+    The slopes of every pressure interval are computed once here, so a lookup divides nothing but
+    the position in its two intervals. Memory is the table and its slopes, as contiguous doubles.
+
+    :param pressures: Pressure knots, strictly increasing.
+    :param temperatures: Temperature knots, strictly increasing.
+    :param table: The tabulated function `g`, shape `(n_pressures, n_temperatures)`.
+    :param reciprocal: Whether `table` holds `g = 1 / B`, for the interpolator to return `B` (or
+        `∂B/∂P`).
+    :param derivative: Whether to return `∂/∂P` of the function instead of the function.
+    :param dtype: The dtype of what the interpolator returns.
+    :returns: A function of query pressures and temperatures (broadcast against each other) that
+        returns an array of their shape.
+    :raises ValidationError: If an axis is too short or does not strictly increase, or the table
+        does not fit the axes.
+    """
+    pressure_knots = np.ascontiguousarray(pressures, dtype=np.float64)
+    temperature_knots = np.ascontiguousarray(temperatures, dtype=np.float64)
+    values = np.ascontiguousarray(table, dtype=np.float64)
+    check_knots(name="pressures", knots=pressure_knots)  # type: ignore[arg-type]
+    check_knots(name="temperatures", knots=temperature_knots)  # type: ignore[arg-type]
+    if values.shape != (pressure_knots.size, temperature_knots.size):
+        raise ValidationError(
+            f"The table has shape {values.shape} but the axes give "
+            f"({pressure_knots.size}, {temperature_knots.size})."
+        )
+    slopes = np.ascontiguousarray(np.diff(values, axis=0) / np.diff(pressure_knots)[:, np.newaxis])
+
+    def interpolate(
+        pressure: NumberArray[NDimension], temperature: NumberArray[NDimension]
+    ) -> NumberArray[NDimension]:
+        broadcast_pressure, broadcast_temperature = np.broadcast_arrays(pressure, temperature)
+        shape = broadcast_pressure.shape
+        flat_pressure = np.ascontiguousarray(broadcast_pressure, dtype=np.float64).reshape(-1)
+        flat_temperature = np.ascontiguousarray(broadcast_temperature, dtype=np.float64).reshape(
+            -1
+        )
+        out = np.empty(flat_pressure.shape[0], dtype=np.float64)
+        kernel = (
+            evaluate_linear_2d_parallel
+            if out.shape[0] >= PARALLEL_THRESHOLD
+            else evaluate_linear_2d_serial
+        )
+        kernel(
+            pressure_knots,
+            temperature_knots,
+            values,
+            slopes,
+            flat_pressure,
+            flat_temperature,
+            reciprocal,
+            derivative,
+            out,
+        )
+        return out.reshape(shape).astype(dtype, copy=False)  # type: ignore[return-value]
+
+    return interpolate
+
+
+def build_linear_3d_interpolator(
+    pressures: NumberArray[NDimension],
+    temperatures: NumberArray[NDimension],
+    thirds: NumberArray[NDimension],
+    table: NumberArray[NDimension],
+    *,
+    reciprocal: bool = False,
+    derivative: bool = False,
+    dtype: npt.DTypeLike = np.float64,
+) -> typing.Callable[[NumberArray[NDimension]], NumberArray[OneDimension]]:
+    """
+    Builds a trilinear interpolator of a table over `(pressure, temperature, third axis)`, or of
+    its slope along pressure, compiled and parallel for large queries.
+
+    Outside the knots the end cell's linear function continues on every axis.
+
+    :param pressures: Pressure knots, strictly increasing.
+    :param temperatures: Temperature knots, strictly increasing.
+    :param thirds: Knots of the third axis, strictly increasing.
+    :param table: The tabulated function `g`, shape `(n_pressures, n_temperatures, n_thirds)`.
+    :param reciprocal: Whether `table` holds `g = 1 / B`, for the interpolator to return `B` (or
+        `∂B/∂P`).
+    :param derivative: Whether to return `∂/∂P` of the function instead of the function.
+    :param dtype: The dtype of what the interpolator returns.
+    :returns: A function of an `(n, 3)` array of `(pressure, temperature, third)` points that
+        returns the `n` values.
+    :raises ValidationError: If an axis is too short or does not strictly increase, or the table
+        does not fit the axes.
+    """
+    pressure_knots = np.ascontiguousarray(pressures, dtype=np.float64)
+    temperature_knots = np.ascontiguousarray(temperatures, dtype=np.float64)
+    third_knots = np.ascontiguousarray(thirds, dtype=np.float64)
+    values = np.ascontiguousarray(table, dtype=np.float64)
+    check_knots(name="pressures", knots=pressure_knots)  # type: ignore[arg-type]
+    check_knots(name="temperatures", knots=temperature_knots)  # type: ignore[arg-type]
+    check_knots(name="third axis", knots=third_knots)  # type: ignore[arg-type]
+    expected = (pressure_knots.size, temperature_knots.size, third_knots.size)
+    if values.shape != expected:
+        raise ValidationError(f"The table has shape {values.shape} but the axes give {expected}.")
+    slopes = np.ascontiguousarray(
+        np.diff(values, axis=0) / np.diff(pressure_knots)[:, np.newaxis, np.newaxis]
+    )
+
+    def interpolate(points: NumberArray[NDimension]) -> NumberArray[OneDimension]:
+        queries = np.ascontiguousarray(np.atleast_2d(points), dtype=np.float64)
+        out = np.empty(queries.shape[0], dtype=np.float64)
+        kernel = (
+            evaluate_linear_3d_parallel
+            if out.shape[0] >= PARALLEL_THRESHOLD
+            else evaluate_linear_3d_serial
+        )
+        kernel(
+            pressure_knots,
+            temperature_knots,
+            third_knots,
+            values,
+            slopes,
+            queries,
+            reciprocal,
+            derivative,
+            out,
+        )
+        return out.astype(dtype, copy=False)  # type: ignore[return-value]
+
+    return interpolate
