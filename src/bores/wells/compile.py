@@ -2273,12 +2273,13 @@ def compile_well_controls(
     )
     for row, name in enumerate(names):
         control = controls.get(name)
-        if isinstance(control, ProducerControl) and control.observed_oil_rate is not None:
-            observed_rates[row] = (
+        if isinstance(control, ProducerControl):
+            measured = (
                 control.observed_oil_rate,
                 control.observed_water_rate,
                 control.observed_gas_rate,
             )
+            observed_rates[row] = [np.nan if rate is None else rate for rate in measured]
 
     return CompiledWellControls(
         well_kinds=to_int_array(well_kinds),

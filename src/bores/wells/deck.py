@@ -1093,6 +1093,20 @@ def load_producer_control_from_record(
     )
 
 
+def get_observed_rates(control: ProducerControl) -> tuple[Number, Number, Number] | None:
+    """
+    Gets the measured oil, water and gas rates of a history-matched producer.
+
+    :param control: The producer's control.
+    :returns: The three rates, or `None` if the control does not carry all three.
+    """
+    rates = (control.observed_oil_rate, control.observed_water_rate, control.observed_gas_rate)
+    oil, water, gas = rates
+    if oil is None or water is None or gas is None:
+        return None
+    return oil, water, gas
+
+
 def load_history_producer_control_from_record(
     record: typing.Mapping[str, typing.Any], unit_system: UnitSystem
 ) -> ProducerControl:
@@ -1157,6 +1171,31 @@ def load_history_producer_control_from_record(
         observed_gas_rate=gas_rate,
         unit_system=unit_system,
     )
+
+
+def get_injector_records(deck_file: DeckFile) -> list[typing.Mapping[str, typing.Any]]:
+    """
+    Gets every injector control record of the deck, in the shape of a `WCONINJE` record.
+
+    A `WCONINJH` record holds what an injector measured. It is read as a control that holds the
+    measured rate, or, if the record controls by bottom hole pressure, the measured pressure. The
+    measured pressure of a rate-controlled well is not a limit, and nor is its measured tubing
+    head pressure, since an observation says what the well did, not what it may not exceed.
+
+    :param deck_file: The parsed deck.
+    :returns: The `WCONINJE` records, then the `WCONINJH` records as `WCONINJE` records.
+    """
+    records = list(deck_file.get_shared("WCONINJE") or [])
+    for record in deck_file.get_shared("WCONINJH") or []:
+        by_pressure = record["control_mode"] == "BHP"
+        phase = "WATER" if record["phase"] in ("WAT", "WATER") else record["phase"]
+        records.append({
+            **record,
+            "injector_type": phase,
+            "bhp": record.get("bhp") if by_pressure else None,
+            "thp": None,
+        })
+    return records
 
 
 def load_injector_control_from_record(
@@ -1710,6 +1749,7 @@ WELL_DEPENDENT_KEYWORDS = (
     "WCONPROD",
     "WCONHIST",
     "WCONINJE",
+    "WCONINJH",
     "WELTARG",
     "WELOPEN",
     "WECON",
@@ -1791,7 +1831,7 @@ def load_wells(deck_file: DeckFile, grid: Grid, current_time: Number = 0.0) -> W
 
     welspecs = deck_file.get_shared("WELSPECS") or []
     compdat = deck_file.get_shared("COMPDAT") or []
-    wconinje = deck_file.get_shared("WCONINJE") or []
+    wconinje = get_injector_records(deck_file)
     wconprod = deck_file.get_shared("WCONPROD") or []
     wconhist = deck_file.get_shared("WCONHIST") or []
     wpimult = deck_file.get_shared("WPIMULT")
@@ -1828,7 +1868,12 @@ def load_reserved_limits(deck_file: DeckFile) -> dict[str, tuple[LimitKind, ...]
         ("WCONHIST", load_history_producer_control_from_record),
         ("WCONINJE", load_injector_control_from_record),
     ):
-        for record in deck_file.get_shared(keyword) or []:
+        records = (
+            get_injector_records(deck_file)
+            if keyword == "WCONINJE"
+            else deck_file.get_shared(keyword) or []
+        )
+        for record in records:
             if keyword == "WCONPROD" and is_status_only_producer_record(record):
                 continue
             for limit in load(record, unit_system=unit_system).limits:
@@ -1854,7 +1899,7 @@ def load_well_controls(deck_file: DeckFile, current_time: Number = 0.0) -> WellC
     controls = load_controls_from_records(
         wconprod_records=deck_file.get_shared("WCONPROD") or [],
         wconhist_records=deck_file.get_shared("WCONHIST"),
-        wconinje_records=deck_file.get_shared("WCONINJE") or [],
+        wconinje_records=get_injector_records(deck_file),
         weltarg_records=deck_file.get_shared("WELTARG"),
         unit_system=deck_file.unit_system,
         current_time=current_time,
@@ -2330,13 +2375,7 @@ def load_well_schedule(
             target_rate=control.target_rate,
             target_bhp=control.target_bhp,
             target_thp=control.target_thp,
-            observed_rates=None
-            if control.observed_oil_rate is None
-            else (
-                control.observed_oil_rate,
-                control.observed_water_rate,
-                control.observed_gas_rate,
-            ),
+            observed_rates=get_observed_rates(control),
         )
         items.append(
             ScheduleItem(
@@ -2405,7 +2444,7 @@ def load_well_schedule(
             )
         )
 
-    for record in deck_file.get_shared("WCONINJE") or empty:
+    for record in get_injector_records(deck_file) or empty:
         if not is_due(record):
             continue
         schedule_time = record["schedule_time"]
@@ -2475,7 +2514,7 @@ def load_well_schedule(
             or (
                 record["control_mode"] == "RATE"
                 and get_injected_phase_at(
-                    deck_file.get_shared("WCONINJE") or empty,
+                    get_injector_records(deck_file) or empty,
                     well=record["well"],
                     time=schedule_time,
                 )
