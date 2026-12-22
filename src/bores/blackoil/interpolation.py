@@ -1423,6 +1423,44 @@ def evaluate_linear_2d_parallel(
 
 
 @numba.njit(cache=True, inline="always", error_model="numpy")
+def third_interval_slope(
+    table: NumberArray[NDimension],
+    thirds: NumberArray[OneDimension],
+    i: int,
+    j: int,
+    k: int,
+    p1: float,
+    t1: float,
+) -> float:
+    """
+    Returns the slope along the third axis of interval `k`, blended over the cell `(i, j)`.
+
+    :param table: The tabulated function, shape `(n_pressures, n_temperatures, n_thirds)`.
+    :param thirds: Knots of the third axis.
+    :param i: Pressure cell.
+    :param j: Temperature cell.
+    :param k: Third-axis interval.
+    :param p1: Weight of the upper pressure knot.
+    :param t1: Weight of the upper temperature knot.
+    :returns: `∂g/∂s` of the trilinear function there.
+    """
+    p0 = 1.0 - p1
+    t0 = 1.0 - t1
+    return (
+        (
+            (table[i, j, k + 1] - table[i, j, k]) * t0
+            + (table[i, j + 1, k + 1] - table[i, j + 1, k]) * t1
+        )
+        * p0
+        + (
+            (table[i + 1, j, k + 1] - table[i + 1, j, k]) * t0
+            + (table[i + 1, j + 1, k + 1] - table[i + 1, j + 1, k]) * t1
+        )
+        * p1
+    ) / (thirds[k + 1] - thirds[k])
+
+
+@numba.njit(cache=True, inline="always", error_model="numpy")
 def linear_3d_point(
     pressures: NumberArray[OneDimension],
     temperatures: NumberArray[OneDimension],
@@ -1434,9 +1472,10 @@ def linear_3d_point(
     third: Number,
     reciprocal: bool,
     derivative: bool,
+    along_third: bool,
 ) -> float:
     """
-    Evaluates a trilinear table at one point, or its slope along pressure.
+    Evaluates a trilinear table at one point, or its slope along pressure or the third axis.
 
     Outside the knots the end cell's linear function continues, on every axis. The slope along
     pressure is the blend over the other two axes of the slopes of the pressure interval holding
@@ -1453,7 +1492,10 @@ def linear_3d_point(
     :param third: Coordinate of the point on the third axis.
     :param reciprocal: Whether the table holds `g = 1 / B` and `B`, or `∂B/∂P = -g' / g²`, is
         wanted.
-    :param derivative: Whether the slope along pressure is wanted instead of the value.
+    :param derivative: Whether a slope is wanted instead of the value.
+    :param along_third: With `derivative`, whether the slope is along the third axis instead of
+        pressure. It is the blend over pressure and temperature of the slope of the third-axis
+        interval holding the point, with the same continuation.
     :returns: The value or the slope, `NaN` for a `NaN` coordinate.
     """
     if pressure != pressure or temperature != temperature or third != third:
@@ -1466,12 +1508,13 @@ def linear_3d_point(
     s1 = (third - thirds[k]) / (thirds[k + 1] - thirds[k])
     s0 = 1.0 - s1
     slope = 0.0
-    if derivative:
+    if derivative and not along_third:
         slope = (slopes[i, j, k] * s0 + slopes[i, j, k + 1] * s1) * t0 + (
             slopes[i, j + 1, k] * s0 + slopes[i, j + 1, k + 1] * s1
         ) * t1
         if not reciprocal:
             return slope
+
     p1 = (pressure - pressures[i]) / (pressures[i + 1] - pressures[i])
     p0 = 1.0 - p1
     value = (
@@ -1481,6 +1524,17 @@ def linear_3d_point(
         (table[i + 1, j, k] * s0 + table[i + 1, j, k + 1] * s1) * t0
         + (table[i + 1, j + 1, k] * s0 + table[i + 1, j + 1, k + 1] * s1) * t1
     ) * p1
+
+    if derivative and along_third:
+        slope = third_interval_slope(table=table, thirds=thirds, i=i, j=j, k=k, p1=p1, t1=t1)
+        if k > 0 and third == thirds[k]:
+            # On a knot the two intervals disagree; take their mean, as a central difference does
+            slope = 0.5 * (
+                slope
+                + third_interval_slope(table=table, thirds=thirds, i=i, j=j, k=k - 1, p1=p1, t1=t1)
+            )
+        return -slope / (value * value) if reciprocal else slope
+
     if not reciprocal:
         return value
     if derivative:
@@ -1498,6 +1552,7 @@ def evaluate_linear_3d_serial(
     points: NumberArray[TwoDimensions],
     reciprocal: bool,
     derivative: bool,
+    along_third: bool,
     out: NumberArray[OneDimension],
 ) -> None:
     """Fills `out` with `linear_3d_point` at every row of `points`, on one thread."""
@@ -1513,6 +1568,7 @@ def evaluate_linear_3d_serial(
             third=points[query, 2],
             reciprocal=reciprocal,
             derivative=derivative,
+            along_third=along_third,
         )
 
 
@@ -1526,6 +1582,7 @@ def evaluate_linear_3d_parallel(
     points: NumberArray[TwoDimensions],
     reciprocal: bool,
     derivative: bool,
+    along_third: bool,
     out: NumberArray[OneDimension],
 ) -> None:
     """Fills `out` with `linear_3d_point` at every row of `points`, across the threads."""
@@ -1541,6 +1598,7 @@ def evaluate_linear_3d_parallel(
             third=points[query, 2],
             reciprocal=reciprocal,
             derivative=derivative,
+            along_third=along_third,
         )
 
 
@@ -1623,6 +1681,7 @@ def build_linear_3d_interpolator(
     *,
     reciprocal: bool = False,
     derivative: bool = False,
+    along_third: bool = False,
     dtype: npt.DTypeLike = np.float64,
 ) -> typing.Callable[[NumberArray[NDimension]], NumberArray[OneDimension]]:
     """
@@ -1637,7 +1696,9 @@ def build_linear_3d_interpolator(
     :param table: The tabulated function `g`, shape `(n_pressures, n_temperatures, n_thirds)`.
     :param reciprocal: Whether `table` holds `g = 1 / B`, for the interpolator to return `B` (or
         `∂B/∂P`).
-    :param derivative: Whether to return `∂/∂P` of the function instead of the function.
+    :param derivative: Whether to return a slope of the function instead of the function.
+    :param along_third: With `derivative`, whether the slope is along the third axis (`∂/∂Rs`
+        or `∂/∂Rv` of an undersaturated table) instead of pressure.
     :param dtype: The dtype of what the interpolator returns.
     :returns: A function of an `(n, 3)` array of `(pressure, temperature, third)` points that
         returns the `n` values.
@@ -1675,6 +1736,7 @@ def build_linear_3d_interpolator(
             points=queries,  # type: ignore[arg-type]
             reciprocal=reciprocal,
             derivative=derivative,
+            along_third=along_third,
             out=out,  # type: ignore[arg-type]
         )
         return out.astype(dtype, copy=False)  # type: ignore[return-value]

@@ -762,6 +762,8 @@ class PVTTable(StoreSerializable):
         self._data = data
         self._interpolatants: dict[str, typing.Any] = {}
         self._derivative_interpolatants: dict[str, typing.Any] = {}
+        self._third_derivative_interpolatants: dict[str, typing.Any] = {}
+        """Slopes of the undersaturated tables along their `Rs` or `Rv` axis, by table name."""
         self.build_interpolants(data)
 
         logger.debug(
@@ -876,6 +878,11 @@ class PVTTable(StoreSerializable):
 
                 self._interpolatants[name] = over_points(flat)
                 self._derivative_interpolatants[name] = over_points(flat_derivative)
+                if name.startswith("undersaturated_"):
+                    # Flat along the third axis, so the slope along it is zero
+                    self._third_derivative_interpolatants[name] = lambda points: np.zeros(
+                        len(points), dtype=self.dtype
+                    )
                 return
 
             if use_pchip:
@@ -907,6 +914,17 @@ class PVTTable(StoreSerializable):
                     derivative=True,
                     dtype=self.dtype,
                 )
+                if name.startswith("undersaturated_"):
+                    self._third_derivative_interpolatants[name] = build_linear_3d_interpolator(
+                        pressures,
+                        temperatures,
+                        third_axis,
+                        values,
+                        reciprocal=reciprocal,
+                        derivative=True,
+                        along_third=True,
+                        dtype=self.dtype,
+                    )
             self._interpolatants[name] = interpolant
             self._derivative_interpolatants[name] = derivative
 
@@ -2850,6 +2868,7 @@ class PVTTable(StoreSerializable):
         state_floor: Number,
         *,
         saturated: BooleanArray[NDimension] | None = None,
+        analytic: typing.Callable[[], TableResult[NDimension] | None] | None = None,
     ) -> TableResult[NDimension] | None:
         """
         Returns derivative of an undersaturated live-phase property with respect to the cell's own
@@ -2877,9 +2896,16 @@ class PVTTable(StoreSerializable):
             stepped states may not cross it. With it the regime is not decided here: every cell
             that is not saturated gets the derivative along its own branch, even when its state is
             past the saturation curve, and the caller's `value` must evaluate on that branch too.
+        :param analytic: Computes the exact derivative where the table allows it. Used when the
+            regime is imposed and it returns a result, and then no value is differenced.
         :returns: The derivative, `NaN` for saturated cells (their state is not independent),
             or `None` when the table does not supply the value or the saturation pressure.
         """
+        if saturated is not None and analytic is not None:
+            exact = analytic()
+            if exact is not None:
+                return exact
+
         pressure_array, state_array = broadcast_query_arrays(pressure=pressure, state=state)
         pressure_array = pressure_array.astype(np.float64)
         state_array = state_array.astype(np.float64)
@@ -2896,12 +2922,17 @@ class PVTTable(StoreSerializable):
             return None if result is None else np.asarray(result, dtype=np.float64)
 
         # One call per function, over the stacked states, instead of one call per state
-        saturation_pressures = evaluate(saturation_pressure, state_array, upper)
         values = evaluate(value, state_array, lower, upper)
-        if saturation_pressures is None or values is None:
+        if values is None:
             return None
-        saturation_pressure_at_state, saturation_pressure_at_upper = saturation_pressures
         value_at_state, value_at_lower, value_at_upper = values
+        saturation_pressure_at_state = saturation_pressure_at_upper = None
+        if saturated is None:
+            # The regime is decided here, from the saturation pressure of the state
+            saturation_pressures = evaluate(saturation_pressure, state_array, upper)
+            if saturation_pressures is None:
+                return None
+            saturation_pressure_at_state, saturation_pressure_at_upper = saturation_pressures
 
         can_step_back = state_array > lower
         if saturated is not None:
@@ -2936,6 +2967,124 @@ class PVTTable(StoreSerializable):
             return default
         span = float(np.max(axis) - np.min(axis))
         return 0.01 * span if span > 0.0 else default
+
+    def _branch_state_derivative(
+        self,
+        *,
+        table: str,
+        pressure: TableQuery[NDimension],
+        temperature: TableQuery[NDimension],
+        state: TableQuery[NDimension],
+        saturated: BooleanArray[NDimension] | None,
+        saturation_curve: str,
+        density_of: typing.Literal["oil", "gas"] | None = None,
+    ) -> TableResult[NDimension] | None:
+        """
+        Returns the exact derivative of an undersaturated property with respect to the cell's own
+        `Rs` or `Rv`, for cells whose regime is imposed as undersaturated.
+
+        The value of such a cell is the 3-D table `table` read at `(P, T, state)`, whatever the
+        saturation pressure, which only picks the regime. Its derivative is therefore the slope
+        of that table along its third axis, with `1/B` tables handled in the kernel. The density
+        follows from `ρ = (ρ_sc + state · ρ_other / f) / B` as `(ρ_other / f - ρ · dB) / B` for
+        oil, and `(ρ_other · f - ρ · dB) / B` for gas. Saturated cells are `NaN`.
+
+        :param table: Name of the undersaturated table the value is read from, which holds
+            `B` (`undersaturated_formation_volume_factor`) or `μ` (`undersaturated_viscosity`).
+        :param pressure: Pressure.
+        :param temperature: Temperature.
+        :param state: The cell's `Rs` (oil) or `Rv` (gas).
+        :param saturated: Imposed regime. Without it nothing is done here.
+        :param saturation_curve: The saturation pressure table (`bubble_point_pressure` or
+            `dew_point_pressure`) whose presence makes the value come from `table`.
+        :param density_of: `"oil"` or `"gas"` for a density derivative, which then reads the
+            formation volume factor table, or `None` for the table's own property.
+        :returns: The derivative, or `None` when the value does not come from `table`, so the
+            derivative has to be differenced.
+        """
+        if (
+            saturated is None
+            or table not in self._third_derivative_interpolatants
+            or saturation_curve not in self._interpolatants
+        ):
+            return None
+        oil_density = self._stock_tank_oil_density
+        gas_density = self._stock_tank_gas_density
+        if density_of is not None and (oil_density is None or gas_density is None):
+            return None
+
+        pressure_array, temperature_array, state_array, regime = np.broadcast_arrays(
+            *(
+                np.atleast_1d(np.asarray(array, dtype=np.float64))
+                for array in (pressure, temperature, state)
+            ),
+            np.atleast_1d(saturated),
+        )
+        undersaturated = ~regime.astype(np.bool_)
+        result = np.full(pressure_array.shape, np.nan)
+        if undersaturated.any():
+            p, t, s = (
+                pressure_array[undersaturated],
+                temperature_array[undersaturated],
+                state_array[undersaturated],
+            )
+            slope = np.asarray(self.third_axis_derivative(table, p, t, s), dtype=np.float64)
+            if density_of is not None:
+                fvf = np.asarray(
+                    self.squery("undersaturated_formation_volume_factor", p, t, s),
+                    dtype=np.float64,
+                )
+                volume = self._stb_to_volume
+                if density_of == "oil":
+                    density = (oil_density + s * gas_density / volume) / fvf  # type: ignore[operator]
+                    slope = (gas_density / volume - density * slope) / fvf  # type: ignore[operator]
+                else:
+                    density = (gas_density + s * oil_density * volume) / fvf  # type: ignore[operator]
+                    slope = (oil_density * volume - density * slope) / fvf  # type: ignore[operator]
+            result[undersaturated] = slope
+
+        dtype = self.dtype
+        return typing.cast(
+            "TableResult[NDimension]",
+            dtype.type(result.item())  # type: ignore[attr-defined]
+            if result.size == 1
+            else result.astype(dtype, copy=False),
+        )
+
+    def third_axis_derivative(
+        self,
+        name: str,
+        pressure: TableQuery[NDimension],
+        temperature: TableQuery[NDimension],
+        state: TableQuery[NDimension],
+    ) -> TableResult[NDimension] | None:
+        """
+        Evaluates the slope of an undersaturated table along its `Rs` or `Rv` axis.
+
+        :param name: Table name, such as `undersaturated_formation_volume_factor`.
+        :param pressure: Pressure.
+        :param temperature: Temperature.
+        :param state: The `Rs` or `Rv` to read the slope at.
+        :returns: The slope at each point, or `None` when the table has no slope curve (a cubic
+            table, or none).
+        """
+        interp = self._third_derivative_interpolatants.get(name)
+        if interp is None:
+            return None
+        pressure_array, temperature_array, state_array = broadcast_query_arrays(
+            pressure=np.atleast_1d(pressure),
+            temperature=np.atleast_1d(temperature),
+            state=np.atleast_1d(state),
+        )
+        points = np.column_stack([
+            pressure_array.ravel(),
+            temperature_array.ravel(),
+            state_array.ravel(),
+        ])
+        return typing.cast(
+            "TableResult[NDimension]",
+            interp(points).reshape(pressure_array.shape).astype(self.dtype, copy=False),
+        )
 
     def db_drs(
         self,
@@ -2973,6 +3122,14 @@ class PVTTable(StoreSerializable):
             state=solution_gor,
             state_floor=self._state_floor(self._data.solution_gas_to_oil_ratios, 1.0),
             saturated=saturated,
+            analytic=lambda: self._branch_state_derivative(
+                table="undersaturated_formation_volume_factor",
+                pressure=pressure,
+                temperature=temperature,
+                state=solution_gor,
+                saturated=saturated,
+                saturation_curve="bubble_point_pressure",
+            ),
         )
 
     def dμ_drs(
@@ -3011,6 +3168,14 @@ class PVTTable(StoreSerializable):
             state=solution_gor,
             state_floor=self._state_floor(self._data.solution_gas_to_oil_ratios, 1.0),
             saturated=saturated,
+            analytic=lambda: self._branch_state_derivative(
+                table="undersaturated_viscosity",
+                pressure=pressure,
+                temperature=temperature,
+                state=solution_gor,
+                saturated=saturated,
+                saturation_curve="bubble_point_pressure",
+            ),
         )
 
     def dρ_drs(
@@ -3049,6 +3214,15 @@ class PVTTable(StoreSerializable):
             state=solution_gor,
             state_floor=self._state_floor(self._data.solution_gas_to_oil_ratios, 1.0),
             saturated=saturated,
+            analytic=lambda: self._branch_state_derivative(
+                table="undersaturated_formation_volume_factor",
+                pressure=pressure,
+                temperature=temperature,
+                state=solution_gor,
+                saturated=saturated,
+                saturation_curve="bubble_point_pressure",
+                density_of="oil",
+            ),
         )
 
     def db_drv(
@@ -3088,6 +3262,14 @@ class PVTTable(StoreSerializable):
             state=vaporized_oil_ratio,
             state_floor=self._state_floor(self._data.vaporized_oil_ratios, 1e-6),
             saturated=saturated,
+            analytic=lambda: self._branch_state_derivative(
+                table="undersaturated_formation_volume_factor",
+                pressure=pressure,
+                temperature=temperature,
+                state=vaporized_oil_ratio,
+                saturated=saturated,
+                saturation_curve="dew_point_pressure",
+            ),
         )
 
     def dμ_drv(
@@ -3126,6 +3308,14 @@ class PVTTable(StoreSerializable):
             state=vaporized_oil_ratio,
             state_floor=self._state_floor(self._data.vaporized_oil_ratios, 1e-6),
             saturated=saturated,
+            analytic=lambda: self._branch_state_derivative(
+                table="undersaturated_viscosity",
+                pressure=pressure,
+                temperature=temperature,
+                state=vaporized_oil_ratio,
+                saturated=saturated,
+                saturation_curve="dew_point_pressure",
+            ),
         )
 
     def dρ_drv(
@@ -3164,6 +3354,15 @@ class PVTTable(StoreSerializable):
             state=vaporized_oil_ratio,
             state_floor=self._state_floor(self._data.vaporized_oil_ratios, 1e-6),
             saturated=saturated,
+            analytic=lambda: self._branch_state_derivative(
+                table="undersaturated_formation_volume_factor",
+                pressure=pressure,
+                temperature=temperature,
+                state=vaporized_oil_ratio,
+                saturated=saturated,
+                saturation_curve="dew_point_pressure",
+                density_of="gas",
+            ),
         )
 
     def dpb_drs(

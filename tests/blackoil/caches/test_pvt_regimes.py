@@ -132,12 +132,14 @@ class TestImposedOilRegime:
             pvt, pressure=[PRESSURE] * 2, solution_gor=solution_gor, oil_is_saturated=[False, True]
         )
         # `Rs` itself is the input, bitwise, when imposed, and a re-read of the table when decided
-        for field in (
-            *[f for f in OIL_FIELDS if f != "solution_gas_oil_ratio"],
-            *OIL_STATE_FIELDS,
-        ):
+        for field in (f for f in OIL_FIELDS if f != "solution_gas_oil_ratio"):
             np.testing.assert_array_equal(
                 getattr(imposed, field)[:1], getattr(decided, field)[:1], err_msg=field
+            )
+        # The imposed cell's `Rs` derivatives are exact, the decided cell's are differenced
+        for field in OIL_STATE_FIELDS:
+            np.testing.assert_allclose(
+                getattr(imposed, field)[:1], getattr(decided, field)[:1], rtol=1e-6, err_msg=field
             )
         # The saturated cell is read off the curve at its pressure either way
         # An imposed saturated cell reports its own pressure as its bubble point, and the table

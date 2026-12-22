@@ -205,3 +205,59 @@ class TestTrilinear:
             interpolate(points),
             np.concatenate([interpolate(points[i : i + 64]) for i in range(0, count, 64)]),
         )
+
+
+class TestThirdAxisSlope:
+    """The slope along the third axis is that of the value the table returns."""
+
+    @pytest.mark.parametrize("reciprocal", [False, True])
+    def test_it_equals_the_slope_of_the_value_inside_each_third_axis_interval(
+        self, reciprocal: bool
+    ) -> None:
+        table = make_table(PRESSURES.size, TEMPERATURES.size, THIRDS.size, seed=11) + 3.0
+        value = build_linear_3d_interpolator(
+            PRESSURES, TEMPERATURES, THIRDS, table, reciprocal=reciprocal
+        )
+        slope = build_linear_3d_interpolator(
+            PRESSURES,
+            TEMPERATURES,
+            THIRDS,
+            table,
+            reciprocal=reciprocal,
+            derivative=True,
+            along_third=True,
+        )
+        random = np.random.default_rng(7)
+        # Away from the third-axis knots, where the value is linear in the third coordinate
+        middles = 0.5 * (THIRDS[:-1] + THIRDS[1:])
+        points = np.column_stack([
+            random.uniform(PRESSURES[0], PRESSURES[-1], 200),
+            random.uniform(TEMPERATURES[0], TEMPERATURES[-1], 200),
+            random.choice(middles, 200),
+        ])
+        step = 1e-6 * (THIRDS[-1] - THIRDS[0])
+        shift = np.array([0.0, 0.0, step])
+        numerical = (value(points + shift) - value(points - shift)) / (2.0 * step)
+        np.testing.assert_allclose(slope(points), numerical, rtol=1e-6)
+
+    def test_the_slope_beyond_the_last_knot_is_that_of_the_last_interval(self) -> None:
+        table = make_table(PRESSURES.size, TEMPERATURES.size, THIRDS.size, seed=12)
+        slope = build_linear_3d_interpolator(
+            PRESSURES, TEMPERATURES, THIRDS, table, derivative=True, along_third=True
+        )
+        inside = np.array([[PRESSURES[1], TEMPERATURES[1], 0.5 * (THIRDS[-2] + THIRDS[-1])]])
+        outside = np.array([[PRESSURES[1], TEMPERATURES[1], THIRDS[-1] + 10.0]])
+        np.testing.assert_allclose(slope(outside), slope(inside), rtol=1e-12)
+
+    def test_on_an_interior_knot_it_is_the_mean_of_the_two_intervals(self) -> None:
+        table = make_table(PRESSURES.size, TEMPERATURES.size, THIRDS.size, seed=13)
+        slope = build_linear_3d_interpolator(
+            PRESSURES, TEMPERATURES, THIRDS, table, derivative=True, along_third=True
+        )
+        knot = THIRDS[2]
+        eps = 1e-3 * (THIRDS[-1] - THIRDS[0])
+
+        def at(third: float) -> np.ndarray:
+            return slope(np.array([[PRESSURES[1] + 1.0, TEMPERATURES[1] + 1.0, third]]))
+
+        np.testing.assert_allclose(at(knot), 0.5 * (at(knot - eps) + at(knot + eps)), rtol=1e-12)
