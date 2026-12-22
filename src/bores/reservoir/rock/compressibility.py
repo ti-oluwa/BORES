@@ -133,6 +133,7 @@ def evaluate_piecewise_table(
             c2 = coefficients[2, piece]
             slope = (3.0 * c0 * offset + 2.0 * c1) * offset + c2
             value = ((c0 * offset + c1) * offset + c2) * offset + coefficients[3, piece]
+
         if value < lower_bound:
             out[k] = lower_bound if not derivative else 0.0
         elif derivative:
@@ -640,9 +641,10 @@ class RockCompressibilityTable(StoreSerializable):
             atm_pressure = c.STANDARD_PRESSURE_PASCAL
 
         min_pressure = typing.cast(
-            Number, max(atm_pressure, reference_pressure / pressure_range_factor)
+            Number,
+            max(atm_pressure, reference_pressure / pressure_range_factor),  # type: ignore[operator]
         )
-        max_pressure = reference_pressure * pressure_range_factor
+        max_pressure = reference_pressure * pressure_range_factor  # type: ignore[operator]
 
         dtype = np.dtype(dtype if dtype is not None else get_dtype())
         pressures = np.union1d(  # type: ignore[arg-type]
