@@ -29,6 +29,7 @@ from bores.blackoil.satfunc.scaling.factories import (
 )
 from bores.constants import c
 from bores.errors import ValidationError
+from bores.logs import log_event
 from bores.reservoir.model import Reservoir
 from bores.reservoir.regions import RegionGroups, group_cells_by_region
 from bores.reservoir.workspace import HysteresisWorkspace, ReservoirWorkspace
@@ -868,6 +869,14 @@ def build_solver_workspace(
             compiled=case.model.boundary_conditions,
             aquifer_workspace=simulation_workspace.aquifers,
             cell_pressures=np.asarray(state.pressure, dtype=FLOAT),  # type: ignore[arg-type]
+        )
+        log_event(
+            logger,
+            logging.DEBUG,
+            "boundary_built",
+            "Boundary terms: %d aquifer(s).",
+            boundary.compiled.aquifers.kinds.shape[0],
+            n_aquifers=int(boundary.compiled.aquifers.kinds.shape[0]),
         )
 
     wells = None

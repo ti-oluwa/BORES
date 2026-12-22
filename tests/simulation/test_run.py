@@ -502,8 +502,25 @@ class TestRunLogging:
         accepted = [line for line in sink.lines if "Step accepted" in line]
         assert len(accepted) == summary.steps
         assert f"step={summary.steps} " in accepted[-1] and "time_days=" in accepted[-1]
-        assert "Run ended:" in sink.lines[-1]
+        assert "Run ended:" in sink.lines[-1] and "wall_time=" in sink.lines[-1]
         assert logs.get_log_context() == {}
+
+    def test_a_run_logs_its_size_once_when_it_starts(self) -> None:
+        from bores import logs
+
+        sink = logs.MemorySink()
+        logs.configure_logging(sinks=sink, level="INFO")
+        try:
+            case, _, _ = make_fresh_case(name="three_phase")
+            drain(case)
+        finally:
+            logs.shutdown_logging()
+        started = [line for line in sink.lines if "Run started:" in line]
+        assert len(started) == 1
+        assert f"n_cells={case.model.reservoir.n_cells}" in started[0]
+        assert sink.lines.index(started[0]) < min(
+            i for i, line in enumerate(sink.lines) if "Step" in line or "Run ended" in line
+        )
 
     def test_a_run_logs_each_newton_iteration_as_a_named_event_at_debug_only(self) -> None:
         from bores import logs

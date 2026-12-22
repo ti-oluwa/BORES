@@ -275,13 +275,15 @@ def run(
                 logger,
                 logging.INFO,
                 "run_end",
-                "Run ended: %d steps, %d cut, %d Newton iterations.",
+                "Run ended: %d steps, %d cut, %d Newton iterations, %.2f s.",
                 summary.steps,
                 summary.rejections,
                 summary.newton_iterations,
+                summary.wall_time,
                 steps=summary.steps,
                 cuts=summary.rejections,
                 newton_iterations=summary.newton_iterations,
+                wall_time=summary.wall_time,
             )
         else:
             logs.log_event(
@@ -410,6 +412,24 @@ def _run(
         n_wells=0 if workspace.wells is None else len(workspace.wells.compiled.names),
     )
     notify(observers, "on_run_start", run_info)
+    logs.log_event(
+        logger,
+        logging.INFO,
+        "run_started",
+        "Run started: %g days over %d cells (%d active), %d wells, %s units, tolerance %.1e.",
+        run_info.simulation_time,
+        run_info.n_cells,
+        run_info.n_active_cells,
+        run_info.n_wells,
+        run_info.unit_system,
+        run_info.newton_tolerance,
+        simulation_time_days=run_info.simulation_time,
+        n_cells=run_info.n_cells,
+        n_active_cells=run_info.n_active_cells,
+        n_wells=run_info.n_wells,
+        unit_system=run_info.unit_system,
+        workspace_bytes=run_info.workspace_bytes,
+    )
 
     if yield_states is False:
         yield summary
