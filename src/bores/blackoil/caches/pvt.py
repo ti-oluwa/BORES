@@ -273,6 +273,14 @@ def make_new_cache(n_cells: int, dtype: npt.DTypeLike) -> PVTCache:
     )
 
 
+CEILING_TOLERANCE = 1e-9
+"""
+How far a saturated ratio must be above its ceiling for the ceiling to bind. A ratio that has
+exactly reached the curve is still on the curve, whose properties are those of the saturated
+tables, which differ a little from the undersaturated tables at the same ratio.
+"""
+
+
 def compute_pvt_cache(
     pressure: CellArray,
     temperature: CellArray,
@@ -298,6 +306,8 @@ def compute_pvt_cache(
     pvt_region_groups: RegionGroups | None = None,
     reset_cache: bool = True,
     phases: frozenset[FluidPhase] | None = None,
+    solution_gor_ceiling: CellArray | None = None,
+    vaporized_oil_ratio_ceiling: CellArray | None = None,
 ) -> PVTCache:
     """
     Builds (or refresh, in place) a `PVTCache` from the current cell state.
@@ -395,6 +405,12 @@ def compute_pvt_cache(
         cells again (those `pvt_region_groups` names) and keep the rest of `out` as it is.
     :param phases: The phases to evaluate, `None` for all. The fields of the others are left as
         they are, which is for evaluating some cells again with `reset_cache` off.
+    :param solution_gor_ceiling: Shape `(n_cells,)` the most `Rs` a cell may have, infinite for no
+        limit. Needs `oil_is_saturated`. A saturated cell whose saturated `Rs` is above its ceiling
+        is evaluated as an undersaturated oil at the ceiling, with no `Rs` change with pressure,
+        which is what a limit on the rise of `Rs` (`DRSDT`) makes of it.
+    :param vaporized_oil_ratio_ceiling: The same for `Rv` (`DRVDT`) and the gas. Needs
+        `gas_is_saturated` and `vaporized_oil_ratio`.
     :param pvt_region_groups: The cells grouped by `pvt_region` (as `group_cells_by_region` builds
         it with `saturation_region=pvt_region`), built once per run. Without it the regions are
         searched for on every call.
@@ -488,6 +504,9 @@ def compute_pvt_cache(
 
         oil = tables.oil
         if run_oil and oil is not None:
+            oil_regime = None
+            capped_oil = None
+            saturated_solution_gor = None
             if freeze_saturation_pressure:
                 if frozen_bubble_point_pressure is None:
                     raise ValueError(
@@ -501,7 +520,23 @@ def compute_pvt_cache(
                 cache.is_saturated[mask] = p <= bubble_point
             else:
                 if oil_is_saturated is not None:
-                    cache.is_saturated[mask] = oil_is_saturated[mask]
+                    oil_regime = oil_is_saturated[mask]
+                    if solution_gor_ceiling is not None:
+                        saturated_solution_gor = oil.query("solution_gor", p, t)
+                        if saturated_solution_gor is not None:
+                            ceiling = solution_gor_ceiling[mask]
+                            capped_oil = oil_regime & (
+                                saturated_solution_gor
+                                > ceiling * (1.0 + CEILING_TOLERANCE) + CEILING_TOLERANCE
+                            )
+                            if capped_oil.any():
+                                oil_regime = oil_regime & ~capped_oil
+                                solution_gor_estimate = np.where(
+                                    capped_oil, ceiling, solution_gor_estimate
+                                )
+                            else:
+                                capped_oil = None
+                    cache.is_saturated[mask] = oil_regime
                 else:
                     is_saturated = oil.is_saturated(p, t, solution_gor=solution_gor_estimate)
                     if is_saturated is not None:
@@ -510,7 +545,6 @@ def compute_pvt_cache(
                 bubble_point = oil.bubble_point_pressure(
                     temperature=t, solution_gor=solution_gor_estimate
                 )
-            oil_regime = oil_is_saturated[mask] if oil_is_saturated is not None else None
 
             cache.oil_formation_volume_factor[mask] = oil.formation_volume_factor(  # type: ignore[arg-type]
                 p,
@@ -578,7 +612,8 @@ def compute_pvt_cache(
                     solution_gor = np.where(oil_regime, solution_gor, solution_gor_estimate)  # type: ignore[arg-type]
                 cache.solution_gas_oil_ratio[mask] = solution_gor
 
-            saturated_solution_gor = oil.query("solution_gor", p, t)
+            if saturated_solution_gor is None:
+                saturated_solution_gor = oil.query("solution_gor", p, t)
             if saturated_solution_gor is not None:
                 cache.saturated_solution_gas_oil_ratio[mask] = saturated_solution_gor
 
@@ -591,6 +626,9 @@ def compute_pvt_cache(
             )
             if solution_gor_dp is not None:
                 cache.drs_dp[mask] = solution_gor_dp
+            if capped_oil is not None:
+                # A capped cell's `Rs` does not move with pressure
+                cache.drs_dp[mask] = np.where(capped_oil, 0.0, cache.drs_dp[mask])
 
             if bubble_point is not None:
                 if oil_regime is not None:
@@ -732,6 +770,23 @@ def compute_pvt_cache(
                 )
 
             gas_regime = gas_is_saturated[mask] if gas_is_saturated is not None else None
+            saturated_rv = gas.vaporized_oil_gas_ratio(p_gas, t)
+            capped_gas = None
+            if (
+                gas_regime is not None
+                and vaporized_oil_ratio_ceiling is not None
+                and rv_state is not None
+                and saturated_rv is not None
+            ):
+                ceiling = vaporized_oil_ratio_ceiling[mask]
+                capped_gas = gas_regime & (
+                    saturated_rv > ceiling * (1.0 + CEILING_TOLERANCE) + CEILING_TOLERANCE
+                )
+                if capped_gas.any():
+                    gas_regime = gas_regime & ~capped_gas
+                    rv_state = np.where(capped_gas, ceiling, rv_state)
+                else:
+                    capped_gas = None
             if (
                 gas_regime is not None
                 and rv_state is None
@@ -771,7 +826,6 @@ def compute_pvt_cache(
             if z_dp is not None:
                 cache.dz_dp[mask] = z_dp
 
-            saturated_rv = gas.vaporized_oil_gas_ratio(p_gas, t)
             if saturated_rv is not None:
                 cache.saturated_vaporized_oil_gas_ratio[mask] = saturated_rv
 
@@ -789,6 +843,9 @@ def compute_pvt_cache(
             drv_dp = gas.drv_dp(p_gas, t, vaporized_oil_ratio=rv_state, saturated=gas_regime)
             if drv_dp is not None:
                 cache.drv_dp[mask] = drv_dp
+            if capped_gas is not None:
+                # A capped cell's `Rv` does not move with pressure
+                cache.drv_dp[mask] = np.where(capped_gas, 0.0, cache.drv_dp[mask])
 
             # A 2-D `Pdew(Rv, T)` table needs the gas's Rv: its own when given, else the
             # saturated Rv at (P, T), whose dew point is the cell's pressure.

@@ -526,3 +526,62 @@ class TestPVTRegionGroups:
             np.testing.assert_array_equal(
                 getattr(grouped, field), getattr(searched, field), err_msg=field
             )
+
+
+class TestSolutionGorCeiling:
+    """A saturated cell above its `Rs` ceiling is evaluated as undersaturated oil at the ceiling."""
+
+    @staticmethod
+    def evaluate(
+        pvt: SingleRegionPVT,
+        *,
+        solution_gor: FloatArray[OneDimension],
+        saturated: list[bool],
+        ceiling: FloatArray[OneDimension] | None,
+    ) -> PVTCache:
+        n_cells = len(solution_gor)
+        return compute_pvt_cache(
+            np.full(n_cells, PRESSURE),
+            np.full(n_cells, TEMPERATURE),
+            solution_gor,  # type: ignore[arg-type]
+            np.ones(n_cells, dtype=int),
+            pvt,  # type: ignore[arg-type]
+            dtype=np.float64,
+            oil_is_saturated=np.array(saturated),  # type: ignore[arg-type]
+            solution_gor_ceiling=ceiling,  # type: ignore[arg-type]
+        )
+
+    def test_a_capped_cell_equals_the_cell_evaluated_undersaturated_at_the_ceiling(
+        self, pvt: SingleRegionPVT
+    ) -> None:
+        ceiling = 0.5 * table_rs_sat(pvt)
+        rs = np.array([ceiling, ceiling])
+        capped = self.evaluate(
+            pvt,
+            solution_gor=rs,
+            saturated=[True, True],
+            ceiling=np.array([ceiling, np.inf]),
+        )
+        undersaturated = self.evaluate(pvt, solution_gor=rs, saturated=[False, True], ceiling=None)
+        for field in (*OIL_FIELDS, *OIL_STATE_FIELDS):
+            np.testing.assert_array_equal(
+                getattr(capped, field)[:1], getattr(undersaturated, field)[:1], err_msg=field
+            )
+        assert not capped.is_saturated[0]
+        assert capped.drs_dp[0] == 0.0
+
+    def test_a_cell_under_its_ceiling_or_without_one_is_left_alone(
+        self, pvt: SingleRegionPVT
+    ) -> None:
+        rs = np.full(2, 0.4 * RS_SAT)
+        with_ceiling = self.evaluate(
+            pvt,
+            solution_gor=rs,
+            saturated=[True, True],
+            ceiling=np.array([10.0 * RS_SAT, np.inf]),
+        )
+        without = self.evaluate(pvt, solution_gor=rs, saturated=[True, True], ceiling=None)
+        for field in (*OIL_FIELDS, "is_saturated"):
+            np.testing.assert_array_equal(
+                getattr(with_ceiling, field), getattr(without, field), err_msg=field
+            )

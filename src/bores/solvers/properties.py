@@ -24,14 +24,12 @@ water, and `R rho_o,sc f / B` for oil vaporized in gas, with `f` the stock-tank 
 that reconciles gas-oil ratio units. They sum to the phase density the PVT cache reports.
 """
 
-import typing
 
 import numba
 import numpy as np
 
 from bores.blackoil.caches.pvt import PVTCache, compute_pvt_cache
 from bores.blackoil.caches.satfunc import SatFuncCache, compute_satfunc_cache
-from bores.reservoir.regions import RegionGroups
 from bores.solvers.formulation import VariableTag, regime_flags_from_tag
 from bores.solvers.variables import unpack_variables
 from bores.solvers.workspace import CellProperties, SolverWorkspace
@@ -39,7 +37,6 @@ from bores.types import (
     Boolean,
     CellArray,
     FloatArray,
-    FluidPhase,
     IntArray,
     Integer,
     Number,
@@ -59,13 +56,6 @@ OIL, WATER, GAS = 0, 1, 2
 
 ROUNDOFF_SATURATION = 1e-6
 """How far outside `[0, 1]` a saturation may be and still count as round-off."""
-
-CEILING_TOLERANCE = 1e-9
-"""
-How far a saturated ratio must be above its ceiling for the ceiling to bind. A ratio that has
-exactly reached the curve is still on the curve, whose oil properties are those of the saturated
-tables, which differ a little from the undersaturated tables at the same ratio.
-"""
 
 
 def evaluate_properties(
@@ -181,8 +171,10 @@ def evaluate_properties(
         water_is_saturated=water_is_saturated,
         pvt_region_groups=inputs.pvt_region_groups,
     )
+    pvt_arguments["solution_gor_ceiling"], pvt_arguments["vaporized_oil_ratio_ceiling"] = (
+        scatter_ratio_ceilings(workspace=workspace)
+    )
     pvt = compute_pvt_cache(**pvt_arguments)  # type: ignore[arg-type]
-    apply_ratio_ceilings(workspace=workspace, pvt_arguments=pvt_arguments)
     if curves_only:
         return in_band
 
@@ -217,85 +209,35 @@ def evaluate_properties(
     return in_band
 
 
-def apply_ratio_ceilings(
-    *, workspace: SolverWorkspace, pvt_arguments: dict[str, typing.Any]
-) -> None:
+def scatter_ratio_ceilings(
+    *, workspace: SolverWorkspace
+) -> tuple[FloatArray[OneDimension] | None, FloatArray[OneDimension] | None]:
     """
-    Evaluates a row with free gas (or free oil) whose saturated ratio is above its ceiling as an
-    undersaturated oil (or gas) at the ceiling, which is what the limit on the rise of `Rs`
-    (`DRSDT`) or `Rv` (`DRVDT`) makes of it.
+    Puts the `Rs` and `Rv` ceilings of the rows with free gas (or free oil) at their cells, which
+    is where `compute_pvt_cache` reads them: a ratio above its ceiling there is evaluated as an
+    undersaturated one at the ceiling, which is what the limit on the rise of `Rs` (`DRSDT`) or
+    `Rv` (`DRVDT`) makes of it. Other cells get no limit.
 
-    Only those cells are evaluated again, from the full arrays the first evaluation used with the
-    regime flag and the ratio of these cells changed. Their ratio then does not move with
-    pressure.
-
-    :param workspace: The solver workspace, whose PVT cache was just filled.
-    :param pvt_arguments: The arguments `compute_pvt_cache` was called with.
+    :param workspace: The solver workspace.
+    :returns: The `Rs` and `Rv` ceilings by cell, or `None` for both if no ceiling is set.
     """
-    if (
-        not np.isfinite(workspace.state.solution_gor_ceiling).any()
-        and not np.isfinite(workspace.state.vaporized_oil_ratio_ceiling).any()
-    ):
-        return
-
     state = workspace.state
     system = workspace.phase_system
-    row_to_cell = workspace.topology.active.row_to_cell
-    pvt = workspace.pvt_cache
+    if system.component_row[OIL] < 0 or system.component_row[GAS] < 0:
+        return None, None
+    if (
+        not np.isfinite(state.solution_gor_ceiling).any()
+        and not np.isfinite(state.vaporized_oil_ratio_ceiling).any()
+    ):
+        return None, None
+
+    cells = workspace.topology.active.row_to_cell[state.tag == VariableTag.SATURATED]
     free = state.tag == VariableTag.SATURATED
-    capped_oil = capped_gas = np.zeros(free.shape, dtype=np.bool_)
-    if system.component_row[OIL] >= 0 and system.component_row[GAS] >= 0:
-        capped_oil = free & (
-            pvt.saturated_solution_gas_oil_ratio[row_to_cell]
-            > state.solution_gor_ceiling * (1.0 + CEILING_TOLERANCE) + CEILING_TOLERANCE
-        )
-        capped_gas = free & (
-            pvt.saturated_vaporized_oil_gas_ratio[row_to_cell]
-            > state.vaporized_oil_ratio_ceiling * (1.0 + CEILING_TOLERANCE) + CEILING_TOLERANCE
-        )
-
-    if not (capped_oil.any() or capped_gas.any()):
-        return
-
-    inputs = workspace.inputs
-    oil_cells = row_to_cell[capped_oil]
-    gas_cells = row_to_cell[capped_gas]
-    oil_flags, gas_flags = state.capped_oil_flags, state.capped_gas_flags
-    solution_gor, vaporized = state.capped_solution_gor, state.capped_vaporized_ratio
-    np.copyto(oil_flags, pvt_arguments["oil_is_saturated"])
-    np.copyto(gas_flags, pvt_arguments["gas_is_saturated"])
-    np.copyto(solution_gor, pvt_arguments["solution_gas_oil_ratio"])
-    np.copyto(vaporized, pvt_arguments["vaporized_oil_ratio"])
-    oil_flags[oil_cells] = False
-    solution_gor[oil_cells] = state.solution_gor_ceiling[capped_oil]
-    gas_flags[gas_cells] = False
-    vaporized[gas_cells] = state.vaporized_oil_ratio_ceiling[capped_gas]
-
-    # Only the phase that is capped is evaluated again, at the cells where it is: the water never
-    # moves with the ceilings, and the other phase of a cell keeps what the first pass gave it
-    arguments = {
-        **pvt_arguments,
-        "oil_is_saturated": oil_flags,
-        "gas_is_saturated": gas_flags,
-        "solution_gas_oil_ratio": solution_gor,
-        "vaporized_oil_ratio": vaporized,
-        "reset_cache": False,
-    }
-    for cells, phase in ((oil_cells, FluidPhase.OIL), (gas_cells, FluidPhase.GAS)):
-        if cells.size == 0:
-            continue
-        regions = inputs.pvt_region[cells]
-        unique = np.unique(regions)
-        groups = RegionGroups(
-            saturation_regions=tuple(int(region) for region in unique),
-            imbibition_regions=tuple(0 for _ in unique),
-            cell_indices=tuple(cells[regions == region] for region in unique),  # type: ignore[arg-type]
-        )
-        compute_pvt_cache(  # type: ignore[arg-type]
-            **{**arguments, "pvt_region_groups": groups, "phases": frozenset({phase})}
-        )
-    pvt.drs_dp[oil_cells] = 0.0
-    pvt.drv_dp[gas_cells] = 0.0
+    state.solution_gor_ceiling_cells.fill(np.inf)
+    state.vaporized_ceiling_cells.fill(np.inf)
+    state.solution_gor_ceiling_cells[cells] = state.solution_gor_ceiling[free]
+    state.vaporized_ceiling_cells[cells] = state.vaporized_oil_ratio_ceiling[free]
+    return state.solution_gor_ceiling_cells, state.vaporized_ceiling_cells
 
 
 def refresh_transmissibility_multipliers(*, workspace: SolverWorkspace) -> None:

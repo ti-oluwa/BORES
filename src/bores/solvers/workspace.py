@@ -218,17 +218,11 @@ class VariableState(typing.NamedTuple):
     effective_vaporized_curve: FloatArray[OneDimension]
     """Shape `(n_cells,)`. Scratch: the saturated `Rv` curve held at the step's ceiling."""
 
-    capped_oil_flags: BooleanArray[OneDimension]
-    """Shape `(n_cells,)`. Scratch: the oil regime flags with the capped cells undersaturated."""
+    solution_gor_ceiling_cells: FloatArray[OneDimension]
+    """Shape `(n_cells,)`. Scratch: each free-gas row's `Rs` ceiling at its cell, infinite elsewhere."""
 
-    capped_gas_flags: BooleanArray[OneDimension]
-    """Shape `(n_cells,)`. Scratch: the gas regime flags with the capped cells undersaturated."""
-
-    capped_solution_gor: FloatArray[OneDimension]
-    """Shape `(n_cells,)`. Scratch: `Rs` with the capped cells held at their ceiling."""
-
-    capped_vaporized_ratio: FloatArray[OneDimension]
-    """Shape `(n_cells,)`. Scratch: `Rv` with the capped cells held at their ceiling."""
+    vaporized_ceiling_cells: FloatArray[OneDimension]
+    """Shape `(n_cells,)`. Scratch: each free-gas row's `Rv` ceiling at its cell, infinite elsewhere."""
 
     properties_current: BooleanArray[OneDimension]
     """
@@ -751,10 +745,8 @@ def build_solver_workspace(
         vaporized_oil_ratio_ceiling=np.full(n_rows, np.inf, dtype=FLOAT),  # type: ignore[arg-type]
         effective_solution_gor_curve=np.zeros(grid.n_cells, dtype=FLOAT),  # type: ignore[arg-type]
         effective_vaporized_curve=np.zeros(grid.n_cells, dtype=FLOAT),  # type: ignore[arg-type]
-        capped_oil_flags=np.zeros(grid.n_cells, dtype=np.bool_),  # type: ignore[arg-type]
-        capped_gas_flags=np.zeros(grid.n_cells, dtype=np.bool_),  # type: ignore[arg-type]
-        capped_solution_gor=np.zeros(grid.n_cells, dtype=FLOAT),  # type: ignore[arg-type]
-        capped_vaporized_ratio=np.zeros(grid.n_cells, dtype=FLOAT),  # type: ignore[arg-type]
+        solution_gor_ceiling_cells=np.full(grid.n_cells, np.inf, dtype=FLOAT),  # type: ignore[arg-type]
+        vaporized_ceiling_cells=np.full(grid.n_cells, np.inf, dtype=FLOAT),  # type: ignore[arg-type]
         properties_current=np.zeros(1, dtype=np.bool_),  # type: ignore[arg-type]
     )
     properties = CellProperties(
