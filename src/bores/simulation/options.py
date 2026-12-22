@@ -645,6 +645,13 @@ class StepLimitOptions:
     `0` sets no limit.
     """
 
+    maximum_saturation_change: Number = attrs.field(default=0.0, validator=attrs.validators.ge(0))
+    """
+    The most the saturation of any phase of any cell may change in one time step (a fraction, so
+    `0.2` is twenty saturation points). A converged step that changes more is rejected and the
+    step is cut. The timer also sizes the next step to stay within it. `0` sets no limit.
+    """
+
     def convert(self, *, pressure_factor: Number) -> "StepLimitOptions":
         """
         Returns the limits in another unit system.

@@ -407,8 +407,8 @@ class PropertyInputs(typing.NamedTuple):
 
     step_start_saturations: tuple[CellArray, CellArray] | None = None
     """
-    Full-grid water and gas saturations as the step started, which the hysteresis history needs
-    to tell which way each phase moved. `None` without hysteresis.
+    Full-grid water and gas saturations as the step started. The hysteresis history needs them to
+    tell which way each phase moved, and the step's saturation change is measured against them.
     """
 
     hysteresis_roles: tuple[Boolean, Boolean] = (True, False)
@@ -858,9 +858,8 @@ def build_solver_workspace(
             else (True, False)
         ),
         step_start_saturations=(
-            (np.zeros(n_cells, dtype=FLOAT), np.zeros(n_cells, dtype=FLOAT))  # type: ignore[arg-type]
-            if simulation_workspace.hysteresis is not None
-            else None
+            np.zeros(n_cells, dtype=FLOAT),  # type: ignore[arg-type]
+            np.zeros(n_cells, dtype=FLOAT),  # type: ignore[arg-type]
         ),
     )
     boundary = None

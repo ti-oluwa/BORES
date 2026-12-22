@@ -645,3 +645,45 @@ class TestStatesOnly:
         states.close()
         with pytest.raises(StopIteration):
             next(updates)
+
+
+class TestStepLimitsInARun:
+    """The saturation limit and the timer's balance limits steer a run."""
+
+    @staticmethod
+    def accepted_steps(case: SimulationCase) -> list[StepReport]:
+        reports: list[StepReport] = []
+
+        class Collect(RunObserver):
+            def on_step_accepted(self, report: StepReport) -> None:
+                reports.append(report)
+
+        list(case.run(observers=[Collect()]))
+        return reports
+
+    def test_every_accepted_step_stays_within_the_saturation_limit(self) -> None:
+        free_case, _, _ = make_fresh_case(name="three_phase")
+        free = self.accepted_steps(free_case)
+        largest = max(report.maximum_saturation_change for report in free)
+        limit = largest / 2.0
+        case, _, _ = make_fresh_case(name="three_phase")
+        case = case.update(
+            runspec=lambda runspec: runspec.update(
+                step_limit_options=lambda options: options.update(maximum_saturation_change=limit)
+            )
+        )
+        limited = self.accepted_steps(case)
+        assert max(report.maximum_saturation_change for report in limited) <= limit
+        assert len(limited) > len(free)
+
+    def test_a_balance_limit_of_the_timer_tightens_newton(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        tolerance = case.runspec.newton_options.newton_tolerance
+        limit = tolerance / 100.0
+        case = case.update(
+            runspec=lambda runspec: runspec.update(
+                timer=lambda timer: timer.update(maximum_total_relative_mbe=limit)
+            )
+        )
+        summary = list(case.run())[-1]
+        assert summary.maximum_mass_balance_error <= limit

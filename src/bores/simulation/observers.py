@@ -630,8 +630,14 @@ class LivePanelObserver(RunObserver):
 
     @staticmethod
     def format_duration(seconds: Number) -> str:
-        """`seconds` as `1h 02m 03s`, `2m 03s` or `4s`."""
-        seconds = max(0, int(seconds))
+        """`seconds` as `1h 02m 03s`, `2m 03s`, `4.25s` or `312.5ms`."""
+        seconds = max(0.0, float(seconds))
+        if seconds < 1.0:
+            return f"{seconds * 1000.0:.1f}ms"
+        if seconds < 60.0:
+            return f"{seconds:.2f}s"
+
+        seconds = int(seconds)
         hours, remainder = divmod(seconds, 3600)
         minutes, seconds = divmod(remainder, 60)
         if hours:

@@ -249,7 +249,10 @@ class Timer:
     `dump_state`, since they are rebuilt from the schedule when a run is restarted.
     """
     maximum_cfl: Number = 0.9
-    """Default CFL limit (max CFL number) for time step adjustments."""
+    """
+    CFL limit (max CFL number) for time step adjustments. The implicit solver does not report a
+    CFL number, so `run` never feeds it; it is for drivers that pass `maximum_cfl_encountered`.
+    """
     ramp_up_factor: Number | None = None
     """
     Largest growth factor per step while the solver is comfortable (every utilization below 50%
@@ -274,7 +277,7 @@ class Timer:
     maximum_growth_per_step: Number = 1.3
     """Maximum multiplicative growth allowed per step (e.g., 1.3 = 30% max growth)."""
     cfl_safety_margin: Number = 0.95
-    """Fraction of the CFL limit the step size aims for."""
+    """Fraction of the CFL limit the step size aims for. See `maximum_cfl`."""
     target_utilization: Number = 0.8
     """
     Fraction of a saturation, pressure or material balance limit the step size aims for. A step
@@ -307,13 +310,13 @@ class Timer:
 
     # MBE-based step control
     maximum_absolute_oil_mbe: Number | None = None
-    """Absolute oil MBE threshold, in `unit_system`'s native volume unit. Reject step if exceeded."""
+    """Absolute oil MBE threshold, in `unit_system`'s native volume unit. Not fed by `run`: it needs the total pore volume; for drivers that pass it."""
     maximum_absolute_water_mbe: Number | None = None
-    """Absolute water MBE threshold, in `unit_system`'s native volume unit. Reject step if exceeded."""
+    """Absolute water MBE threshold, in `unit_system`'s native volume unit. Not fed by `run`: it needs the total pore volume; for drivers that pass it."""
     maximum_absolute_gas_mbe: Number | None = None
-    """Absolute gas MBE threshold, in `unit_system`'s native volume unit. Reject step if exceeded."""
+    """Absolute gas MBE threshold, in `unit_system`'s native volume unit. Not fed by `run`: it needs the total pore volume; for drivers that pass it."""
     maximum_total_absolute_mbe: Number | None = None
-    """Total absolute MBE threshold, in `unit_system`'s native volume unit. Reject step if exceeded."""
+    """Total absolute MBE threshold, in `unit_system`'s native volume unit. Not fed by `run`: it needs the total pore volume; for drivers that pass it."""
     maximum_relative_oil_mbe: Number | None = None
     """Relative oil MBE threshold (fraction, e.g. 0.01 = 1%). Reject step if exceeded."""
     maximum_relative_water_mbe: Number | None = None
@@ -324,9 +327,10 @@ class Timer:
     """Total relative MBE threshold (fraction). Reject step if exceeded."""
     use_mbe_for_step_size: bool = False
     """
-    If True, MBE values also limit and grow the step size on accepted steps, like the CFL,
-    saturation and pressure signals. When False (default), MBE only triggers rejection when a
-    configured limit is exceeded.
+    If True, the relative MBE of an accepted step also limits and grows the step size, like the
+    saturation and pressure signals. When False (default), the relative limits only tighten
+    Newton's mass balance tolerance (`run` takes the smallest of the two), so no step above them
+    is accepted.
     """
 
     # Runtime state
@@ -955,6 +959,10 @@ class Timer:
         The first violated criterion causes an immediate `(False, message)`
         return; subsequent criteria are not evaluated. When all criteria pass
         `(True, 'Step acceptable')` is returned.
+
+        This is for drivers that judge a step before committing it. `run` does not call it: a step
+        is committed once it converges, so `run` refuses a step inside `solve_timestep` instead
+        (the pressure and saturation limits) and tightens Newton for the balance limits.
 
         :param maximum_cfl_encountered: Maximum CFL number observed during the
             step. Checked against `cfl_threshold` (or `maximum_cfl` when

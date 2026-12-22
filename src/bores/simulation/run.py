@@ -46,8 +46,8 @@ from bores.solvers.quiescence import compute_quiescent_source
 from bores.solvers.step import solve_timestep
 from bores.solvers.wells import refresh_well_layout
 from bores.solvers.workspace import SolverWorkspace, build_solver_workspace
-from bores.timestep.control import Time
-from bores.types import Boolean, Integer, Number, UnitSystem
+from bores.timestep.control import Time, Timer
+from bores.types import Boolean, FluidPhase, Integer, Number, UnitSystem
 
 __all__ = ["RunSummary", "RunUpdate", "run", "states_of"]
 
@@ -338,6 +338,61 @@ def states_of(
             close()
 
 
+def with_timer_balance_limits(*, options: NewtonOptions, timer: Timer) -> NewtonOptions:
+    """
+    Tightens Newton's balance tolerance to the timer's relative balance limits.
+
+    Newton does not accept a step above its balance tolerance, so a step the timer would refuse
+    for its balance never gets as far as the timer. The tolerance is therefore the smallest of
+    Newton's own and every relative limit the timer has.
+
+    :param options: The Newton options of the run.
+    :param timer: The run's timer.
+    :returns: `options`, or a copy with the tighter `mass_balance_tolerance`.
+    """
+    limits = [
+        limit
+        for limit in (
+            timer.maximum_total_relative_mbe,
+            timer.maximum_relative_oil_mbe,
+            timer.maximum_relative_water_mbe,
+            timer.maximum_relative_gas_mbe,
+        )
+        if limit is not None and limit > 0.0
+    ]
+    current = options.mass_balance_tolerance or options.newton_tolerance
+    if not limits or min(limits) >= current:
+        return options
+    return options.update(mass_balance_tolerance=min(limits))
+
+
+def get_relative_balances(
+    *, result: NewtonResult, workspace: SolverWorkspace
+) -> dict[str, Number]:
+    """
+    The relative mass balance of the step as the timer takes it.
+
+    :param result: The converged step's result.
+    :param workspace: The solver workspace, for which components the system has.
+    :returns: `total_relative_mbe` (the norm Newton judges) and the relative balance of each
+        component the system has, as keyword arguments of `Timer.accept_step`. Empty without a
+        report.
+    """
+    if result.report is None:
+        return {}
+    balance = result.report.mass_balance
+    balances: dict[str, Number] = {"total_relative_mbe": balance.max()}
+    components = workspace.phase_system.components
+    for phase, name in (
+        (FluidPhase.OIL, "relative_oil_mbe"),
+        (FluidPhase.WATER, "relative_water_mbe"),
+        (FluidPhase.GAS, "relative_gas_mbe"),
+    ):
+        if phase in components:
+            balances[name] = balance[components.index(phase)]
+    return balances
+
+
 def _run(
     case: SimulationCase,
     *,
@@ -353,7 +408,8 @@ def _run(
     runspec = case.runspec
     timer = runspec.timer
     assert timer is not None
-    options = newton_options or runspec.newton_options
+    base_options = newton_options or runspec.newton_options
+    options = base_options
     if validate:
         # Raises `CaseValidationError` listing every error; warnings are logged
         with logs.timed(logger, "Validating the case", level=logging.INFO):
@@ -442,7 +498,7 @@ def _run(
         n_active_cells=workspace.topology.active.row_to_cell.shape[0],
         components=tuple(phase.name.lower() for phase in workspace.phase_system.components),
         precision=np.dtype(case.output_dtype).name,
-        newton_tolerance=options.newton_tolerance,
+        newton_tolerance=base_options.newton_tolerance,
         workspace_bytes=count_bytes(workspace),
         metrics=metrics,
         title=case.title,
@@ -489,12 +545,17 @@ def _run(
         cuts = 0
         while True:
             limit = runspec.step_limit_options.maximum_pressure_change
+            saturation_limit = runspec.step_limit_options.maximum_saturation_change
+            # The timer's relative balance limits can be retuned by the schedule, so they are read
+            # for every step
+            options = with_timer_balance_limits(options=base_options, timer=timer)
             result = solve_timestep(
                 workspace=workspace,
                 time_step_size=step_size,
                 time=timer.elapsed_time + step_size,
                 newton_options=options,
                 maximum_pressure_change=limit,
+                maximum_saturation_change=saturation_limit,
             )
             if result.converged:
                 break
@@ -515,14 +576,20 @@ def _run(
                 newton_iterations=result.iterations,
             )
             failed_size = step_size
-            # The timer sizes the retry from its own history, which can exceed the step that
-            # failed, so the retry is never longer than the usual cut of that step.
+            # The saturation change is only exact for a converged iterate, which is what a refused
+            # step is
+            refused = result.reason is NewtonFailure.STEP_LIMIT
+            # The retry is cut by at least `backoff_factor`, whatever milder cut the timer suggests
             step_size = min(
                 timer.reject_step(
                     step_size,
                     newton_iterations=result.iterations,
                     maximum_pressure_change=result.maximum_pressure_change,
                     maximum_allowed_pressure_change=limit,
+                    maximum_saturation_change=result.maximum_saturation_change
+                    if refused
+                    else None,
+                    maximum_allowed_saturation_change=saturation_limit if refused else None,
                     aggressive=result.reason is NewtonFailure.NOT_FINITE,
                 ),
                 step_size * timer.backoff_factor,
@@ -552,6 +619,9 @@ def _run(
             newton_iterations=result.iterations,
             maximum_pressure_change=result.maximum_pressure_change,
             maximum_allowed_pressure_change=limit,
+            maximum_saturation_change=result.maximum_saturation_change,
+            maximum_allowed_saturation_change=saturation_limit,
+            **get_relative_balances(result=result, workspace=workspace),
         )
         summary.steps += 1
         summary.newton_iterations += result.iterations

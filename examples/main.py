@@ -18,13 +18,13 @@ bores.configure_logging(
     },
 )
 
-df = DeckFile("/home/tioluwa/Projects/opm-data/norne/NORNE_ATW2013.DATA", encoding="latin-1")
+
+df = DeckFile("/home/tioluwa/Projects/nagcsu/Data/NigerDelta UGH1 Composite Field v2.DATA", encoding="latin-1")
 
 
 # Load the simulation case from the deck.
 wellbore = homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=df.unit_system)
 case = SimulationCase.from_deck(df, title="Norne", tubing_performance=wellbore, temperature=200.0)
-case.validate()
 
 # Fluid model, from the compiled case
 pvt = case.model.fluid.pvt

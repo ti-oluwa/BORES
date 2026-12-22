@@ -35,6 +35,7 @@ def solve_timestep(
     time: Number,
     newton_options: NewtonOptions,
     maximum_pressure_change: Number | None = None,
+    maximum_saturation_change: Number | None = None,
 ) -> NewtonResult:
     """
     Solves one step from `workspace.state` as it is now, to `time`.
@@ -45,6 +46,8 @@ def solve_timestep(
     :param newton_options: The Newton settings.
     :param maximum_pressure_change: The most the pressure of a cell may change in the step, `None`
         or zero for no limit. A step that converges but moves further is refused.
+    :param maximum_saturation_change: The most the saturation of any phase of a cell may change in
+        the step, `None` or zero for no limit. A step that converges but moves further is refused.
     :returns: The Newton result. If it did not converge or was refused, the state is back at the
         step's start and `reason` says why.
     """
@@ -61,8 +64,14 @@ def solve_timestep(
     # largest move of a single iteration
     change = np.abs(workspace.state.x[:, 0] - workspace.state.step_start_x[:, 0]).max()
     result = result._replace(maximum_pressure_change=float(change))
-    if result.converged and maximum_pressure_change:
-        if change > maximum_pressure_change:
+    saturation_change = step_saturation_change(workspace=workspace)
+    result = result._replace(maximum_saturation_change=saturation_change)
+    if result.converged:
+        too_much_pressure = bool(maximum_pressure_change) and change > maximum_pressure_change  # type: ignore[operator]
+        too_much_saturation = (
+            bool(maximum_saturation_change) and saturation_change > maximum_saturation_change  # type: ignore[operator]
+        )
+        if too_much_pressure or too_much_saturation:
             result = result._replace(converged=False, reason=NewtonFailure.STEP_LIMIT)
 
     if not result.converged:
@@ -96,6 +105,26 @@ def solve_timestep(
             phase_pressures=boundary.cell_phase_pressures,
         )
     return result
+
+
+def step_saturation_change(*, workspace: SolverWorkspace) -> Number:
+    """
+    The largest change of a phase saturation over the step, in any cell.
+
+    Measured on the evaluated saturations against the step's start, not on the unknowns, which
+    switch between gas saturation and dissolved ratios. It is exact for a converged iterate.
+
+    :param workspace: The solver workspace, evaluated at the iterate to measure.
+    :returns: The largest of the water, gas and oil changes (oil being what the other two leave).
+    """
+    inputs = workspace.inputs
+    start = inputs.step_start_saturations
+    if start is None:
+        return 0.0
+    water = np.asarray(inputs.reservoir.water_saturation) - start[0]
+    gas = np.asarray(inputs.reservoir.gas_saturation) - start[1]
+    oil = water + gas
+    return max(np.abs(water).max(), np.abs(gas).max(), np.abs(oil).max())
 
 
 def advance_hysteresis(*, workspace: SolverWorkspace) -> None:

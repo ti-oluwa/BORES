@@ -112,7 +112,7 @@ class TestAdvanceHysteresis:
 
     def test_a_case_without_hysteresis_has_nothing_to_advance(self) -> None:
         _, _, workspace = make_tiny_case(name="three_phase")
-        assert workspace.inputs.step_start_saturations is None
+        assert workspace.inputs.hysteresis is None
         advance_hysteresis(workspace=workspace)
 
     def test_an_accepted_step_advances_the_history_and_a_refused_one_does_not(self) -> None:
@@ -136,6 +136,55 @@ class TestAdvanceHysteresis:
         reservoir = workspace.inputs.reservoir
         assert (history.max_water_saturation >= reservoir.water_saturation - 1e-12).all()
         assert not np.array_equal(history.max_water_saturation, start)
+
+
+class TestStepSaturationChange:
+    """The saturation change reported is the change over the step, and a limit refuses a step."""
+
+    def test_it_is_the_largest_change_of_any_phase_over_the_step(self) -> None:
+        _, _, workspace = make_fresh_case(name="three_phase")
+        reservoir = workspace.inputs.reservoir
+        water_start = np.array(reservoir.water_saturation, copy=True)
+        gas_start = np.array(reservoir.gas_saturation, copy=True)
+        result = solve_timestep(
+            workspace=workspace, time_step_size=1.0, time=1.0, newton_options=NewtonOptions()
+        )
+        assert result.converged
+        water = np.asarray(reservoir.water_saturation) - water_start
+        gas = np.asarray(reservoir.gas_saturation) - gas_start
+        expected = max(np.abs(water).max(), np.abs(gas).max(), np.abs(water + gas).max())
+        assert result.maximum_saturation_change == pytest.approx(expected)
+
+    def test_a_step_over_the_limit_is_refused_and_the_state_restored(self) -> None:
+        _, _, free_workspace = make_fresh_case(name="three_phase")
+        free = solve_timestep(
+            workspace=free_workspace,
+            time_step_size=1.0,
+            time=1.0,
+            newton_options=NewtonOptions(),
+        )
+        assert free.maximum_saturation_change > 0.0
+        _, _, workspace = make_fresh_case(name="three_phase")
+        refused = solve_timestep(
+            workspace=workspace,
+            time_step_size=1.0,
+            time=1.0,
+            newton_options=NewtonOptions(),
+            maximum_saturation_change=free.maximum_saturation_change / 2.0,
+        )
+        assert refused.reason is NewtonFailure.STEP_LIMIT
+        np.testing.assert_array_equal(workspace.state.x, workspace.state.step_start_x)
+
+    def test_a_limit_of_zero_refuses_nothing(self) -> None:
+        _, _, workspace = make_fresh_case(name="three_phase")
+        result = solve_timestep(
+            workspace=workspace,
+            time_step_size=1.0,
+            time=1.0,
+            newton_options=NewtonOptions(),
+            maximum_saturation_change=0.0,
+        )
+        assert result.converged
 
 
 class TestHysteresisCurves:

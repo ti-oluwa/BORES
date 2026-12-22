@@ -286,6 +286,29 @@ class TestRunSpecLoading:
             assert (higher.max_fixed_point_iterations, higher.max_bisection_iterations) == (30, 50)
             assert (lower.max_fixed_point_iterations, lower.max_bisection_iterations) == (20, 40)
 
+    class TestStepLimitsFromTuning:
+        def test_ddslim_and_ddplim_set_the_step_limits(self) -> None:
+            spec = load_run_spec(
+                deck_run_spec_loading("TUNING\n /\n /\n 1* 1* 1* 1* 1* 1* 500 0.2 /\n")
+            )
+            assert spec.step_limit_options.maximum_pressure_change == 500.0
+            assert spec.step_limit_options.maximum_saturation_change == 0.2
+
+        def test_a_saturation_limit_alone_keeps_the_pressure_limit_in_the_deck_units(self) -> None:
+            untuned = load_run_spec(deck_run_spec_loading())
+            spec = load_run_spec(
+                deck_run_spec_loading("TUNING\n /\n /\n 1* 1* 1* 1* 1* 1* 1* 0.2 /\n")
+            )
+            assert (
+                spec.step_limit_options.maximum_pressure_change
+                == untuned.step_limit_options.maximum_pressure_change
+            )
+
+        def test_defaulted_items_leave_the_defaults(self) -> None:
+            spec = load_run_spec(deck_run_spec_loading("TUNING\n /\n /\n 1* /\n"))
+            untuned = load_run_spec(deck_run_spec_loading())
+            assert spec.step_limit_options == untuned.step_limit_options
+
     class TestRunSpec:
         def test_spe1(self) -> None:
             spec = load_run_spec(DeckFile(SPE1, encoding="utf-8"))

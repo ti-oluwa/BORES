@@ -2,6 +2,7 @@
 
 import typing
 
+import attrs
 import numpy as np
 
 from bores.deck.file import DeckFile
@@ -9,6 +10,7 @@ from bores.deck.phases import declares_phases, read_deck_phases
 from bores.simulation.options import (
     NewtonOptions,
     PhysicsOptions,
+    StepLimitOptions,
     load_dissolution_limits,
     load_equilibration_options,
     load_minimum_pore_volume,
@@ -18,6 +20,8 @@ from bores.simulation.options import (
 )
 from bores.simulation.spec import RunSpec
 from bores.timestep.deck import TUNING_DEFAULTS, get_tuning_at_start, load_timer
+from bores.types import UnitSystem
+from bores.units import get_conversion_factors
 from bores.wells.deck import load_well_control_spec
 
 __all__ = ["load_run_spec"]
@@ -99,6 +103,25 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
     maximum_cnv = customised(convergence_items, "maximum_nonlinear_convergence_error")
     if maximum_cnv is not None and maximum_cnv > 0.0:
         newton_settings["relaxed_cnv_tolerance"] = maximum_cnv
+
+    step_limit_settings: dict[str, typing.Any] = {}
+    maximum_pressure_change = customised(iteration_items, "maximum_pressure_change_per_time_step")
+    if maximum_pressure_change is not None and maximum_pressure_change > 0.0:
+        step_limit_settings["maximum_pressure_change"] = maximum_pressure_change
+
+    maximum_saturation_change = customised(
+        iteration_items, "maximum_saturation_change_per_time_step"
+    )
+    if maximum_saturation_change is not None and maximum_saturation_change > 0.0:
+        step_limit_settings["maximum_saturation_change"] = maximum_saturation_change
+    if step_limit_settings:
+        # The default pressure limit is in field units, so it is converted like `RunSpec` does
+        step_limit_options = StepLimitOptions().convert(
+            pressure_factor=get_conversion_factors(UnitSystem.FIELD, deck_file.unit_system)[
+                "pressure"
+            ]
+        )
+        options["step_limit_options"] = attrs.evolve(step_limit_options, **step_limit_settings)
 
     physics_settings: dict[str, typing.Any] = load_dissolution_limits(deck_file)
     # A deck's well index has no regime constant, so a deck's index is the steady state one
