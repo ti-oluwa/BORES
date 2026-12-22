@@ -1272,18 +1272,6 @@ def load_case(
         dtype=dtype,
         source_model=model,
     )
-    if numerical_aquifers is not None and case.model.wells is not None:
-        # A numerical aquifer cell has an area and a length, not the three sizes a well's
-        # productivity index is computed from.
-        perforated = np.intersect1d(
-            np.asarray(case.model.wells.perforations.cell_indices), numerical_aquifers.cells
-        )
-        if perforated.size:
-            raise CaseLoadError(
-                f"Deck file {title!r} perforates numerical aquifer cell(s) "
-                f"{perforated.tolist()[:5]}. A well cannot be completed in a numerical aquifer."
-            )
-
     try:
         case.sync_timer()
     except Exception as exc:

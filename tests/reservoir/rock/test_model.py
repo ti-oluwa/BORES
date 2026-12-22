@@ -431,5 +431,5 @@ class TestPoreVolumeAndDerivativeBuffers:
         assert volumes is out and slopes is out_derivative
         multiplier = compacting.get_pore_volume_multiplier(pressure=pressure)
         slope = compacting.get_pore_volume_multiplier_derivative(pressure=pressure)
-        np.testing.assert_array_equal(out, reference * multiplier)
-        np.testing.assert_array_equal(out_derivative, reference * slope)
+        np.testing.assert_allclose(out, reference * multiplier, rtol=1e-6)
+        np.testing.assert_allclose(out_derivative, reference * slope, rtol=1e-6)

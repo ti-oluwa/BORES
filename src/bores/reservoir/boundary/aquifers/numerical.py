@@ -717,6 +717,18 @@ class NumericalAquifers:
             nnc_transmissibilities=flow if len(pairs) else None,
             **multipliers,
         )
+        # A well reads its cell's three sizes. The grid cell's own sizes belong to the cell it
+        # was before, so give the aquifer cell a square section of its area and its length, which
+        # makes the three sizes multiply to its volume.
+        side = np.sqrt(data.area)
+        for name, size in (
+            ("cell_length_x", side),
+            ("cell_length_y", side),
+            ("cell_length_z", data.length),
+        ):
+            lengths = np.array(getattr(new_grid, name), copy=True)
+            lengths[cells] = size
+            object.__setattr__(new_grid, name, lengths)
         new_rock = attrs.evolve(
             rock,
             porosity=porosity,
@@ -804,13 +816,20 @@ class NumericalAquifers:
         water = np.asarray(state.water_saturation).copy()
         oil = np.asarray(state.oil_saturation).copy()
         gas = np.asarray(state.gas_saturation).copy()
-        for aquifer in self.aquifers:
-            for entry in aquifer.cells:
-                water[entry.cell] = 1.0
-                oil[entry.cell] = 0.0
-                gas[entry.cell] = 0.0
-                if entry.initial_pressure is not None:
-                    pressure[entry.cell] = entry.initial_pressure
+        cells = self.cells
+        water[cells] = 1.0
+        oil[cells] = 0.0
+        gas[cells] = 0.0
+        given = np.array(
+            [
+                np.nan if entry.initial_pressure is None else entry.initial_pressure
+                for aquifer in self.aquifers
+                for entry in aquifer.cells
+            ],
+            dtype=np.float64,
+        )
+        has_pressure = ~np.isnan(given)
+        pressure[cells[has_pressure]] = given[has_pressure]
         return attrs.evolve(
             state,
             pressure=pressure,
