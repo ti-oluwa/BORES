@@ -35,6 +35,7 @@ from bores.deck.keywords.grid import (
     MAPUNITS,
     MINPV,
     MULTFLT,
+    MULTREGT,
     MULTX,
     MULTX_MINUS,
     MULTY,
@@ -124,7 +125,17 @@ from bores.deck.keywords.props import (
     SWU,
     TRACER,
 )
-from bores.deck.keywords.regions import EQLNUM, FIPNUM, IMBNUM, PVTNUM, ROCKNUM, SATNUM
+from bores.deck.keywords.regions import (
+    EQLNUM,
+    FIPNUM,
+    FLUXNUM,
+    IMBNUM,
+    MULTNUM,
+    OPERNUM,
+    PVTNUM,
+    ROCKNUM,
+    SATNUM,
+)
 from bores.deck.keywords.runspec import (
     CO2STOR,
     CO2STORE,
@@ -370,6 +381,7 @@ DEFAULT_KEYWORDS = frozenset({
     ACTNUM,
     AQUCON,
     AQUNUM,
+    MULTREGT,
     COORD,
     DIMENS,
     DX,
@@ -406,7 +418,10 @@ DEFAULT_KEYWORDS = frozenset({
     # REGIONS ###
     EQLNUM,
     FIPNUM,
+    FLUXNUM,
     IMBNUM,
+    MULTNUM,
+    OPERNUM,
     PVTNUM,
     ROCKNUM,
     SATNUM,

@@ -77,6 +77,9 @@ def validate_regions(regions: Regions, n_cells: int) -> Regions:
         "equilibrium_region",
         "rock_region",
         "fluid_in_place_region",
+        "multnum",
+        "fluxnum",
+        "opernum",
     ):
         array = getattr(regions, name)
         if array is None:
@@ -339,7 +342,10 @@ class Reservoir:
         """
         if self._transmissibilities is None:
             transmissibilities = compute_connection_transmissibilities(
-                grid=self.grid, rock=self.rock, unit_system=self.unit_system
+                grid=self.grid,
+                rock=self.rock,
+                regions=self.regions,
+                unit_system=self.unit_system,
             )
             assert transmissibilities.unit_system == self.unit_system
             self._transmissibilities = transmissibilities

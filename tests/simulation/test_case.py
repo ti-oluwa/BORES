@@ -254,3 +254,34 @@ class TestNumericalAquiferDeck:
         grid, state = case.model.reservoir.grid, case.initial_state
         cell = int(grid.flat_index(4, 4, 2))
         assert (state.water_saturation[np.arange(grid.n_cells) != cell] < 1.0).all()
+
+
+class TestMultregtDeck:
+    """`MULTREGT` in a deck multiplies the transmissibility between its regions."""
+
+    def load(self, tmp_path: Path, *, records: str) -> SimulationCase:
+        text = SPE1_DECK.read_text(encoding="utf-8")
+        layers = " ".join(str(1 if cell < 100 else 2) for cell in range(300))
+        path = tmp_path / "multregt.DATA"
+        path.write_text(
+            text.replace(
+                "\nPROPS\n", f"\nMULTNUM\n {layers} /\nMULTREGT\n{records}/\n\nPROPS\n", 1
+            ),
+            encoding="utf-8",
+        )
+        return SimulationCase.from_deck(DeckFile(path, encoding="utf-8"), temperature=200.0)
+
+    def test_a_zero_multiplier_seals_the_faces_between_the_regions(self, tmp_path: Path) -> None:
+        sealed = self.load(tmp_path, records=" 1 2 0.0 Z /\n").model.reservoir.transmissibilities
+        open_ = self.load(tmp_path, records=" 1 2 1.0 Z /\n").model.reservoir.transmissibilities
+        assert (sealed.interior == 0).sum() == 100
+        assert (open_.interior == 0).sum() == 0
+
+    def test_a_direction_that_does_not_cross_the_regions_changes_nothing(
+        self, tmp_path: Path
+    ) -> None:
+        horizontal = self.load(tmp_path, records=" 1 2 0.0 X /\n").model.reservoir
+        plain = self.load(tmp_path, records=" 1 2 1.0 /\n").model.reservoir
+        np.testing.assert_array_equal(
+            horizontal.transmissibilities.interior, plain.transmissibilities.interior
+        )

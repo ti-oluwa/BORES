@@ -9,6 +9,8 @@ from typing_extensions import Self
 
 from bores.grids.base import Grid
 from bores.precision import get_dtype
+from bores.reservoir.multregt import apply_region_multipliers
+from bores.reservoir.regions import Regions
 from bores.reservoir.rock import Rock
 from bores.types import (
     IntArray,
@@ -92,6 +94,7 @@ def compute_connection_transmissibilities(
     grid: Grid,
     rock: Rock,
     *,
+    regions: Regions | None = None,
     net_to_gross: NumberOrArray[OneDimension] | None = None,
     unit_system: UnitSystem | None = None,
     dtype: npt.DTypeLike = None,
@@ -116,6 +119,8 @@ def compute_connection_transmissibilities(
       applied only to regular face-based connections (interior, boundary, and fault).
       NNCs are not directional and are not affected.
     - `MULTFLT` is applied to face-based fault connections only.
+    - `MULTREGT` (from `regions`) is applied to interior faces and NNCs, never to boundary
+      faces, after the directional and fault multipliers.
 
     Note: On construction the transmissibilities are normalised to the
         declared `unit_system` (defaults to the grid's own unit system).
@@ -125,6 +130,8 @@ def compute_connection_transmissibilities(
     :param grid: Fully constructed `bores.grids.base.Grid`.
     :param rock: `Rock` with `absolute_permeability` and `net_to_gross`. Net-to-gross scales
         Kx and Ky only, not Kz.
+    :param regions: Optional regions. Their `MULTREGT` multipliers, if any, scale the interior
+        faces and the NNCs.
     :param net_to_gross: Optional override for the NTG array.
     :param dtype: NumPy floating dtype for output arrays. Defaults to `bores.get_dtype()`.
     :returns: `ConnectionTransmissibilities` named tuple.
@@ -217,6 +224,25 @@ def compute_connection_transmissibilities(
             boundary_face_indices=boundary_face_indices,
             fault_face_indices=grid.fault_face_indices,
             fault_transmissibility_multipliers=grid.fault_transmissibility_multipliers,
+        )
+
+    if regions is not None and regions.transmissibility_multipliers:
+        interior_transmissibilities = interior_transmissibilities.astype(dtype, copy=False)
+        apply_region_multipliers(
+            tables=regions.transmissibility_multipliers,
+            regions=regions,
+            interior_transmissibilities=interior_transmissibilities,
+            interior_face_indices=interior_face_indices,
+            face_cell_indices=grid.face_cell_indices,
+            face_unit_normals=grid.face_unit_normals,
+            nnc_transmissibilities=nnc_transmissibilities,
+            nnc_cell_indices=grid.nnc_cell_indices,
+            dimensions=(
+                (grid.dimensions.nx, grid.dimensions.ny, grid.dimensions.nz)
+                if grid.dimensions is not None
+                and grid.dimensions.nx * grid.dimensions.ny * grid.dimensions.nz == n_cells
+                else None
+            ),
         )
 
     return ConnectionTransmissibilities(

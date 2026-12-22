@@ -44,6 +44,7 @@ __all__ = [
     "MAPUNITS",
     "MINPV",
     "MULTFLT",
+    "MULTREGT",
     "MULTX",
     "MULTX_MINUS",
     "MULTY",
@@ -895,4 +896,48 @@ Fields:
 - `allow_internal_cells`: `YES` keeps a connection to a face that has an active neighbour.
   `NO` if omitted.
 - `vertical_equilibrium_fraction` / `vertical_equilibrium_pressure_fraction`: read, not used.
+"""
+
+
+MULTREGT = RepeatedRecordKeyword[typing.Any](
+    "MULTREGT",
+    fields=[
+        Field("source_region", int, required=False, default=-1),
+        Field("target_region", int, required=False, default=-1),
+        Field("transmissibility_multiplier", np.float64),
+        Field(
+            "directions",
+            uppercase,
+            required=False,
+            default="XYZ",
+            options={"X", "Y", "Z", "XY", "XZ", "YZ", "XYZ"},
+        ),
+        Field(
+            "connections",
+            uppercase,
+            required=False,
+            default="ALL",
+            options={"ALL", "NNC", "NONNC", "NOAQUNNC"},
+        ),
+        Field("region_array", uppercase, required=False, default="M", options={"M", "F", "O"}),
+    ],
+)
+"""
+`MULTREGT  SRC_REGION TARGET_REGION TRANS_MULT DIRECTIONS NNC_MULT REGION_DEF /` (one record per
+pair) - multiplies the transmissibility between the cells of two regions.
+
+Fields:
+
+- `source_region` / `target_region`: the regions, in either order. Defaulted (or negative) means
+  every region. The same number twice multiplies every connection that touches that region.
+- `transmissibility_multiplier`: the factor, `0` or more. Required.
+- `directions`: the axes of the connections it applies to, `X`, `Y`, `Z`, `XY`, `XZ`, `YZ` or
+  `XYZ`. `XYZ` if omitted.
+- `connections`: which connections, `ALL`, `NNC` (non-neighbouring, and any touching an
+  aquifer), `NONNC` (neighbouring, touching no aquifer) or `NOAQUNNC` (all but those touching an
+  aquifer). `ALL` if omitted.
+- `region_array`: the region array, `M` (`MULTNUM`), `F` (`FLUXNUM`) or `O` (`OPERNUM`). `M` if
+  omitted.
+
+A later record for the same pair and array replaces an earlier one.
 """

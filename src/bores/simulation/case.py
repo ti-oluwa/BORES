@@ -601,8 +601,8 @@ def check_cell_counts(
     if regions is not None:
         for field in attrs.fields(Regions):
             values = getattr(regions, field.name)
-            if values is not None and np.size(values) != n_cells:
-                mismatches.append(f"regions.{field.name} has {np.size(values)}")
+            if isinstance(values, np.ndarray) and values.size != n_cells:
+                mismatches.append(f"regions.{field.name} has {values.size}")
     if rock is not None and np.size(rock.porosity) != n_cells:
         mismatches.append(f"rock has {np.size(rock.porosity)}")
     if initial_state is not None and np.size(initial_state.pressure) != n_cells:

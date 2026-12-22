@@ -7,6 +7,7 @@ from typing_extensions import Self
 
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
+from bores.reservoir.multregt import RegionMultipliers, build_region_multipliers
 from bores.types import (
     Boolean,
     BooleanCellArray,
@@ -260,6 +261,30 @@ class Regions:
     Read from FIPNUM.
     """
 
+    multnum: IntCellArray | None = None
+    """
+    Shape (n_cells,) - the regions `MULTREGT` multiplies transmissibility between (1-based).
+    Read from MULTNUM.
+    """
+
+    fluxnum: IntCellArray | None = None
+    """
+    Shape (n_cells,) - the regions a `MULTREGT` record naming `F` multiplies between (1-based).
+    Read from FLUXNUM.
+    """
+
+    opernum: IntCellArray | None = None
+    """
+    Shape (n_cells,) - the regions a `MULTREGT` record naming `O` multiplies between (1-based).
+    Read from OPERNUM.
+    """
+
+    transmissibility_multipliers: tuple[RegionMultipliers, ...] | None = None
+    """
+    The `MULTREGT` multipliers between regions, one table per region array the records name, or
+    `None` if the deck has none.
+    """
+
     numerical_aquifer: IntCellArray | None = None
     """
     Shape (n_cells,) - the number of the numerical aquifer (`AQUNUM`) each cell belongs to, `0`
@@ -277,7 +302,7 @@ class Regions:
         """
         for field in attrs.fields(type(self)):
             values = getattr(self, field.name)
-            if values is None or values.size == 0:
+            if not isinstance(values, np.ndarray) or values.size == 0:
                 continue
             lowest = 0 if field.name in ("imbibition_region", "numerical_aquifer") else 1
             if values.min() < lowest:
@@ -310,7 +335,23 @@ class Regions:
         :returns: `Regions` object loaded from a deck.
         """
         default_region = 1 if use_default else None
+        multiplier_regions = {
+            name: load_region_array(
+                deck_file,
+                name.upper(),
+                n_cells=n_cells,
+                default_region=default_region,
+                active=active,
+            )
+            for name in ("multnum", "fluxnum", "opernum")
+        }
         return cls(
+            multnum=multiplier_regions["multnum"],
+            fluxnum=multiplier_regions["fluxnum"],
+            opernum=multiplier_regions["opernum"],
+            transmissibility_multipliers=build_region_multipliers(
+                deck_file, regions=multiplier_regions
+            ),
             pvt_region=load_region_array(
                 deck_file,
                 "PVTNUM",

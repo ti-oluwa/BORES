@@ -27,7 +27,17 @@ import numpy as np
 
 from bores.deck.keywords.base import ArrayKeyword
 
-__all__ = ["EQLNUM", "FIPNUM", "IMBNUM", "PVTNUM", "ROCKNUM", "SATNUM"]
+__all__ = [
+    "EQLNUM",
+    "FIPNUM",
+    "FLUXNUM",
+    "IMBNUM",
+    "MULTNUM",
+    "OPERNUM",
+    "PVTNUM",
+    "ROCKNUM",
+    "SATNUM",
+]
 
 
 SATNUM = ArrayKeyword("SATNUM", dtype=np.int32, default_value=1)
@@ -41,6 +51,15 @@ EQLNUM = ArrayKeyword("EQLNUM", dtype=np.int32, default_value=1)
 
 FIPNUM = ArrayKeyword("FIPNUM", dtype=np.int32, default_value=1)
 """`FIPNUM` - fluid-in-place region number (1-based int)."""
+
+MULTNUM = ArrayKeyword("MULTNUM", dtype=np.int32, default_value=1)
+"""`MULTNUM` - region number `MULTREGT` multiplies transmissibility between by default (1-based)."""
+
+FLUXNUM = ArrayKeyword("FLUXNUM", dtype=np.int32, default_value=1)
+"""`FLUXNUM` - region number a `MULTREGT` record naming `F` multiplies between (1-based)."""
+
+OPERNUM = ArrayKeyword("OPERNUM", dtype=np.int32, default_value=1)
+"""`OPERNUM` - region number a `MULTREGT` record naming `O` multiplies between (1-based)."""
 
 ROCKNUM = ArrayKeyword("ROCKNUM", dtype=np.int32, default_value=1)
 """
