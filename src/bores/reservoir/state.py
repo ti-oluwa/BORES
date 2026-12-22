@@ -31,6 +31,7 @@ from bores.types import (
     UnitSystem,
 )
 from bores.units import UnitConversionTable, get_conversion_factors
+from bores.updates import update
 from bores.utils import scale, scale_and_offset
 from bores.validation import ValidationReport, validator
 
@@ -956,6 +957,18 @@ class ReservoirState(StoreSerializable):
             unit_system=unit_system,
             dtype=dtype,
         )
+
+    def update(self, **changes: typing.Any) -> Self:
+        """
+        Returns a copy with the fields given changed, each as a new value or a function of the
+        current one. See `bores.update`.
+
+        :param changes: The fields to change, by name.
+        :returns: The new object, or this one if nothing changes.
+        :raises ValidationError: If a name is not a field that can be updated, or the result is
+            not valid.
+        """
+        return update(self, **changes)
 
 
 STORED_DATAFRAME_FIELDS: tuple[str, ...] = (

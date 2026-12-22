@@ -809,10 +809,11 @@ class WellControls:
         """
         self.controls[name] = control
 
-    def update(self, name: str, **fields: typing.Any) -> None:
+    def modify(self, name: str, **fields: typing.Any) -> None:
         """
-        Modifies one or more fields of `name`'s current control without
-        replacing it wholesale.
+        Modifies, in place, one or more fields of `name`'s current control without
+        replacing it wholesale. (It changes these controls; `bores.update` is what returns a
+        changed copy.)
 
         The `WellControl` analogue of deck `WELTARG`/`WELCNTL` (single-target edits),
         once `factories.py` parses those.

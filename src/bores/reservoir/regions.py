@@ -16,6 +16,7 @@ from bores.types import (
     Integer,
     OneDimension,
 )
+from bores.updates import update
 from bores.validation import ValidationReport, validator
 
 __all__ = ["RegionGroups", "Regions", "group_cells_by_region"]
@@ -464,6 +465,18 @@ class Regions:
         return self.rock_region[cell_idx]
 
     get_rocknum = get_rock_region
+
+    def update(self, **changes: typing.Any) -> Self:
+        """
+        Returns a copy with the fields given changed, each as a new value or a function of the
+        current one. See `bores.update`.
+
+        :param changes: The fields to change, by name.
+        :returns: The new object, or this one if nothing changes.
+        :raises ValidationError: If a name is not a field that can be updated, or the result is
+            not valid.
+        """
+        return update(self, **changes)
 
 
 RegionSelector: typing.TypeAlias = slice | BooleanCellArray

@@ -19,6 +19,7 @@ from bores.timestep.targets import (
 )
 from bores.types import Boolean, Integer, Number, UnitConversionTable, UnitSystem
 from bores.units import get_conversion_factors
+from bores.updates import update
 from bores.utils import scale
 from bores.validation import ValidationReport, validator
 
@@ -1477,3 +1478,18 @@ class Timer:
             timer.step_size,
         )
         return timer
+
+    def update(self, **changes: typing.Any) -> Self:
+        """
+        Returns a copy with the fields given changed, each as a new value or a function of the
+        current one. See `bores.update`.
+
+        The copy is a fresh timer: its configuration is kept, and its elapsed time, step count
+        and failure memory start over. To tune a running timer, use `retune`.
+
+        :param changes: The fields to change, by name.
+        :returns: The new object, or this one if nothing changes.
+        :raises ValidationError: If a name is not a field that can be updated, or the result is
+            not valid.
+        """
+        return update(self, **changes)

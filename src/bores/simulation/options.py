@@ -6,6 +6,7 @@ from collections.abc import Iterable
 
 import attrs
 import numpy as np
+from typing_extensions import Self
 
 from bores.constants import c
 from bores.deck.file import DeckFile
@@ -18,6 +19,7 @@ from bores.types import (
     SolverStr,
     UnitSystem,
 )
+from bores.updates import update
 from bores.utils import scale
 from bores.validation import ValidationReport, validator
 
@@ -120,6 +122,18 @@ class SaturationOptions:
                 message=f"These saturation options were not recognized and are ignored: {sorted(self.unrecognized)}.",
             )
 
+    def update(self, **changes: typing.Any) -> Self:
+        """
+        Returns a copy with the fields given changed, each as a new value or a function of the
+        current one. See `bores.update`.
+
+        :param changes: The fields to change, by name.
+        :returns: The new object, or this one if nothing changes.
+        :raises ValidationError: If a name is not a field that can be updated, or the result is
+            not valid.
+        """
+        return update(self, **changes)
+
 
 @attrs.frozen(kw_only=True, slots=True)
 class EquilibrationOptions:
@@ -158,6 +172,18 @@ class EquilibrationOptions:
                 source=self,
                 message="`irreversible_threshold_pressures` has no effect while `threshold_pressures` is off.",
             )
+
+    def update(self, **changes: typing.Any) -> Self:
+        """
+        Returns a copy with the fields given changed, each as a new value or a function of the
+        current one. See `bores.update`.
+
+        :param changes: The fields to change, by name.
+        :returns: The new object, or this one if nothing changes.
+        :raises ValidationError: If a name is not a field that can be updated, or the result is
+            not valid.
+        """
+        return update(self, **changes)
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -266,6 +292,18 @@ class ModelDimensions:
         :raises ValidationError: If no report is given and any error is found.
         """
         return
+
+    def update(self, **changes: typing.Any) -> Self:
+        """
+        Returns a copy with the fields given changed, each as a new value or a function of the
+        current one. See `bores.update`.
+
+        :param changes: The fields to change, by name.
+        :returns: The new object, or this one if nothing changes.
+        :raises ValidationError: If a name is not a field that can be updated, or the result is
+            not valid.
+        """
+        return update(self, **changes)
 
 
 DIMENSION_SOURCES: tuple[tuple[str, str, str], ...] = (
@@ -578,6 +616,18 @@ class NewtonOptions:
                 message="`maximum_newton_saturation_change` is above 1, so it limits nothing.",
             )
 
+    def update(self, **changes: typing.Any) -> Self:
+        """
+        Returns a copy with the fields given changed, each as a new value or a function of the
+        current one. See `bores.update`.
+
+        :param changes: The fields to change, by name.
+        :returns: The new object, or this one if nothing changes.
+        :raises ValidationError: If a name is not a field that can be updated, or the result is
+            not valid.
+        """
+        return update(self, **changes)
+
 
 @attrs.frozen(kw_only=True, slots=True)
 class StepLimitOptions:
@@ -605,6 +655,18 @@ class StepLimitOptions:
         return attrs.evolve(
             self, maximum_pressure_change=scale(self.maximum_pressure_change, pressure_factor)
         )
+
+    def update(self, **changes: typing.Any) -> Self:
+        """
+        Returns a copy with the fields given changed, each as a new value or a function of the
+        current one. See `bores.update`.
+
+        :param changes: The fields to change, by name.
+        :returns: The new object, or this one if nothing changes.
+        :raises ValidationError: If a name is not a field that can be updated, or the result is
+            not valid.
+        """
+        return update(self, **changes)
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -723,6 +785,18 @@ class PhysicsOptions:
             ),
         )
 
+    def update(self, **changes: typing.Any) -> Self:
+        """
+        Returns a copy with the fields given changed, each as a new value or a function of the
+        current one. See `bores.update`.
+
+        :param changes: The fields to change, by name.
+        :returns: The new object, or this one if nothing changes.
+        :raises ValidationError: If a name is not a field that can be updated, or the result is
+            not valid.
+        """
+        return update(self, **changes)
+
 
 @attrs.frozen(kw_only=True, slots=True)
 class PhaseOptions:
@@ -779,6 +853,18 @@ class PhaseOptions:
         """
         return
 
+    def update(self, **changes: typing.Any) -> Self:
+        """
+        Returns a copy with the fields given changed, each as a new value or a function of the
+        current one. See `bores.update`.
+
+        :param changes: The fields to change, by name.
+        :returns: The new object, or this one if nothing changes.
+        :raises ValidationError: If a name is not a field that can be updated, or the result is
+            not valid.
+        """
+        return update(self, **changes)
+
 
 @attrs.frozen(kw_only=True, slots=True)
 class MessageLimits:
@@ -824,6 +910,18 @@ class MessageLimits:
             report.require(
                 condition=value >= 0, source=self, message=f"`{field.name}` cannot be negative."
             )
+
+    def update(self, **changes: typing.Any) -> Self:
+        """
+        Returns a copy with the fields given changed, each as a new value or a function of the
+        current one. See `bores.update`.
+
+        :param changes: The fields to change, by name.
+        :returns: The new object, or this one if nothing changes.
+        :raises ValidationError: If a name is not a field that can be updated, or the result is
+            not valid.
+        """
+        return update(self, **changes)
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -921,6 +1019,18 @@ class OutputOptions:
         """
         if self.message_limits is not None:
             self.message_limits.validate(report=report)
+
+    def update(self, **changes: typing.Any) -> Self:
+        """
+        Returns a copy with the fields given changed, each as a new value or a function of the
+        current one. See `bores.update`.
+
+        :param changes: The fields to change, by name.
+        :returns: The new object, or this one if nothing changes.
+        :raises ValidationError: If a name is not a field that can be updated, or the result is
+            not valid.
+        """
+        return update(self, **changes)
 
 
 def get_scheduled_at_start(deck_file: DeckFile, keyword: str) -> dict[str, typing.Any] | None:

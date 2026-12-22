@@ -14,6 +14,7 @@ from bores.units import (
     build_unit_conversion_table,
     resolve_unit_conversion_table,
 )
+from bores.updates import UNSET, Change, Unset, collect_changes, resolve_values
 from bores.validation import ValidationReport, validator
 from bores.wells.model import WellSystem
 
@@ -106,6 +107,53 @@ class BlackOilModel:
 
         self.unit_system = unit_system
         """Unit system in which every component is expressed."""
+
+    def update(
+        self,
+        *,
+        reservoir: Change[Reservoir] | Unset = UNSET,
+        fluid: Change[BlackOil] | Unset = UNSET,
+        wells: Change[WellSystem | None] | Unset = UNSET,
+        boundary_conditions: Change[BoundaryConditions | None] | Unset = UNSET,
+    ) -> Self:
+        """
+        Returns a model with a component changed, each as a new value or a function of the current
+        one. See `bores.update`. Pass `None` for `wells` or `boundary_conditions` to remove them.
+
+        :param reservoir: The new reservoir, in this model's unit system.
+        :param fluid: The new fluid, in this model's unit system.
+        :param wells: The new wells, in this model's unit system, or `None` for none.
+        :param boundary_conditions: The new boundary conditions, in this model's unit system, or
+            `None` for none.
+        :returns: The new model, or this one if nothing changes.
+        :raises ValidationError: If a component is in another unit system (convert it first).
+        """
+        resolved = resolve_values(
+            "BlackOilModel",
+            {
+                "reservoir": self.reservoir,
+                "fluid": self.fluid,
+                "wells": self.wells,
+                "boundary_conditions": self.boundary_conditions,
+            },
+            collect_changes(locals()),
+        )
+        if not resolved:
+            return self
+        for name, component in resolved.items():
+            if component is not None and component.unit_system != self.unit_system:
+                raise ValidationError(
+                    f"The new {name} is in {component.unit_system.value} units but the model is "
+                    f"in {self.unit_system.value}. Convert it first with `.convert(...)`."
+                )
+
+        new = object.__new__(type(self))
+        new.reservoir = resolved.get("reservoir", self.reservoir)
+        new.fluid = resolved.get("fluid", self.fluid)
+        new.wells = resolved.get("wells", self.wells)
+        new.boundary_conditions = resolved.get("boundary_conditions", self.boundary_conditions)
+        new.unit_system = self.unit_system
+        return new
 
     @validator
     def validate(self, report: ValidationReport) -> None:

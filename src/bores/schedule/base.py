@@ -14,6 +14,7 @@ from bores.logs import log_event
 from bores.serde.base import Serializable
 from bores.timestep.targets import PeriodicTarget, SupportsTimeTargets, TimeTargets
 from bores.types import Boolean, Integer, Number, UnitSystem
+from bores.updates import update
 from bores.validation import ValidationReport, validator
 
 __all__ = [
@@ -513,3 +514,15 @@ class Schedule(typing.Generic[ModelT]):
             return NotImplemented
         kept = tuple(item for item in self.items if item.name not in other_names)
         return self.__class__(items=kept + other_items)
+
+    def update(self, **changes: typing.Any) -> Self:
+        """
+        Returns a copy with the fields given changed, each as a new value or a function of the
+        current one. See `bores.update`.
+
+        :param changes: The fields to change, by name.
+        :returns: The new object, or this one if nothing changes.
+        :raises ValidationError: If a name is not a field that can be updated, or the result is
+            not valid.
+        """
+        return update(self, **changes)

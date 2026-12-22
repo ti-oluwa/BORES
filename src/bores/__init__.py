@@ -1,7 +1,5 @@
 """
-**BORES**: a fully implicit black-oil reservoir simulator for Python.
-
-Load a deck, run it step by step, and stream every state to disk as it is born.
+**BORES**: Implicit Black-Oil Reservoir Simulator for Python.
 
 @author - Daniel T. Afolayan (ti-oluwa)
 """
@@ -24,6 +22,7 @@ from .simulation.run import running as running
 from .simulation.run import states_of as states_of
 from .simulation.run import stop as stop
 from .types import UnitSystem as UnitSystem
+from .updates import update as update
 
 __all__ = [
     "DEFAULT_METRICS",
@@ -45,6 +44,7 @@ __all__ = [
     "running",
     "states_of",
     "stop",
+    "update",
 ]
 
 __version__ = "0.1.0"

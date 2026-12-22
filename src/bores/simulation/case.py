@@ -62,6 +62,7 @@ from bores.types import (
     UnitSystem,
 )
 from bores.units import get_conversion_factors
+from bores.updates import UNSET, Change, Unset, collect_changes, rebuild, resolve_changes
 from bores.validation import ValidationReport, validator
 from bores.wells.deck import (
     deck_defines_wells,
@@ -343,6 +344,74 @@ class SimulationCase:
             every=every,
             validate=validate,
         )
+
+    def update(
+        self,
+        *,
+        title: Change[str] | Unset = UNSET,
+        model: Change[CompiledBlackOilModel] | Unset = UNSET,
+        initial_state: Change[ReservoirState] | Unset = UNSET,
+        runspec: Change[RunSpec] | Unset = UNSET,
+        schedule: Change[Schedule[CompiledBlackOilModel]] | Unset = UNSET,
+        time_targets: Change[TimeTargets] | Unset = UNSET,
+        summary: Change[SummaryReport] | Unset = UNSET,
+        salinity: Change[CellArray | None] | Unset = UNSET,
+        hysteresis: Change[Hysteresis | None] | Unset = UNSET,
+        source_model: Change[BlackOilModel | None] | Unset = UNSET,
+        output_dtype: Change[npt.DTypeLike] | Unset = UNSET,
+    ) -> Self:
+        """
+        Returns a copy of the case with the fields given changed. Each is a new value, or a function
+        of the current one:
+
+        ```python
+        case = case.update(
+            runspec=lambda runspec: runspec.update(
+                newton_options=lambda options: options.update(newton_tolerance=1e-4)
+            ),
+            schedule=new_schedule,
+        )
+        ```
+
+        Everything not named is shared with this case, not copied. The copy starts from scratch
+        where a run would otherwise clash with this case: it has a fresh timer and an empty summary
+        (so it can be run even if this case already was, whatever `summary` this case holds), and
+        builds its own workspace the first time it needs one.
+
+        :param model: A new compiled model. Pass `source_model` with it, or the states of a run
+            will carry no well states, which is warned about.
+        :returns: The new case, or this one if nothing changes.
+        :raises ValidationError: If a field is not valid.
+        :raises CaseValidationError: If the fields no longer fit together.
+        """
+        changes = collect_changes(locals())
+        resolved = resolve_changes(self, changes)
+        if not resolved:
+            return self
+
+        if (
+            "model" in resolved
+            and "source_model" not in resolved
+            and self.source_model is not None
+        ):
+            warnings.warn(
+                "The model was replaced but `source_model` was not, so the states of a run will "
+                "carry no well states. Pass the `BlackOilModel` the new model was compiled from "
+                "as `source_model`.",
+                stacklevel=2,
+            )
+            resolved["source_model"] = None
+
+        if "summary" not in resolved:
+            # A run records into its summary, so the copy needs its own, empty one
+            resolved["summary"] = attrs.evolve(self.summary, records=[])
+
+        new_runspec = resolved.get("runspec", self.runspec)
+        timer = new_runspec.timer
+        if timer is not None and timer is self.runspec.timer:
+            # A timer is advanced by a run. Sharing it would start the copy where this case ended.
+            resolved["runspec"] = attrs.evolve(new_runspec, timer=attrs.evolve(timer))
+        return rebuild(self, resolved)
 
     def build_workspace(
         self, *, dtype: npt.DTypeLike = None, diagnostics: Boolean = False

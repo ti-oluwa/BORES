@@ -17,6 +17,7 @@ from bores.reservoir.workspace import HysteresisWorkspace, load_reservoir_state
 from bores.serde.base import Serializable
 from bores.types import Boolean, CellArray, Integer, Number, UnitConversionTable, UnitSystem
 from bores.units import get_conversion_factors, resolve_unit_conversion_table
+from bores.updates import update
 from bores.utils import scale
 from bores.wells.state import WellStates
 from bores.wells.state import as_dataframe as as_wells_dataframe
@@ -192,6 +193,18 @@ class BlackOilModelState(Serializable):
             dtype=dtype,
             categorical=categorical,
         )
+
+    def update(self, **changes: typing.Any) -> Self:
+        """
+        Returns a copy with the fields given changed, each as a new value or a function of the
+        current one. See `bores.update`.
+
+        :param changes: The fields to change, by name.
+        :returns: The new object, or this one if nothing changes.
+        :raises ValidationError: If a name is not a field that can be updated, or the result is
+            not valid.
+        """
+        return update(self, **changes)
 
 
 def load_model_state(

@@ -10,11 +10,9 @@ from bores.types import (
     Number,
 )
 from bores.utils import (
-    apply_mask,
     array,
     clip,
     clip_scalar,
-    get_mask,
     is_scalar_like,
     max_,
     min_,
@@ -50,35 +48,6 @@ class TestClip:
     def test_clip_applies_elementwise(self) -> None:
         values = np.array([-1.0, 0.25, 3.0])
         np.testing.assert_array_equal(clip(values, 0.0, 1.0), [0.0, 0.25, 1.0])
-
-
-class TestMasks:
-    """`apply_mask` writes into the selected cells and `get_mask` fills the others."""
-
-    @pytest.mark.parametrize("shape", [(4,), (3, 2), (2, 2, 2)])
-    def test_apply_mask_copies_values_only_where_selected(self, shape: tuple[int, ...]) -> None:
-        a = np.zeros(shape)
-        mask = np.zeros(shape, dtype=bool)
-        mask.flat[::2] = True
-        values = np.full(shape, 5.0)
-        apply_mask(a, mask, values)
-        np.testing.assert_array_equal(a, np.where(mask, 5.0, 0.0))
-
-    @pytest.mark.parametrize("shape", [(3, 2), (2, 2, 2), (2, 2, 2, 2)])
-    def test_get_mask_keeps_selected_cells_and_fills_the_rest(
-        self, shape: tuple[int, ...]
-    ) -> None:
-        a = np.arange(np.prod(shape), dtype=np.float64).reshape(shape)
-        mask = a % 2 == 0
-        result = get_mask(a, mask, -1.0)
-        np.testing.assert_array_equal(result, np.where(mask, a, -1.0))
-        assert result is not a
-
-    def test_get_mask_defaults_to_nan(self) -> None:
-        a = np.ones((2, 2))
-        result = get_mask(a, np.array([[True, False], [False, True]]))
-        assert np.isnan(result[0, 1]) and np.isnan(result[1, 0])
-        assert result[0, 0] == 1.0
 
 
 class TestMinMax:

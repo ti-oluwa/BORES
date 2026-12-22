@@ -10,6 +10,7 @@ from bores.errors import ValidationError
 from bores.grids.base import Grid
 from bores.types import UnitConversionTable, UnitSystem
 from bores.units import resolve_unit_conversion_table
+from bores.updates import update
 from bores.validation import ValidationReport, validator
 from bores.wells.base import Wells
 from bores.wells.controls import WellControls
@@ -225,6 +226,18 @@ class WellSystem:
                 else None
             ),
         )
+
+    def update(self, **changes: typing.Any) -> Self:
+        """
+        Returns a copy with the fields given changed, each as a new value or a function of the
+        current one. See `bores.update`.
+
+        :param changes: The fields to change, by name.
+        :returns: The new object, or this one if nothing changes.
+        :raises ValidationError: If a name is not a field that can be updated, or the result is
+            not valid.
+        """
+        return update(self, **changes)
 
 
 def convert_tubing_performance(

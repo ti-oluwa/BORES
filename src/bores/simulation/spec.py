@@ -24,6 +24,7 @@ from bores.types import (
     UnitSystem,
 )
 from bores.units import get_conversion_factors, resolve_unit_conversion_table
+from bores.updates import UNSET, Change, Unset, collect_changes, update
 from bores.validation import ValidationReport, validator
 from bores.wells.resolution.spec import WellControlSpec
 
@@ -121,6 +122,37 @@ class RunSpec:
                     source=self,
                     message="The timer and the run spec are in different unit systems.",
                 )
+
+    def update(
+        self,
+        *,
+        constants: Change[Constants] | Unset = UNSET,
+        timer: Change[Timer | None] | Unset = UNSET,
+        start_date: Change[datetime.datetime | None] | Unset = UNSET,
+        phases: Change[Phases | None] | Unset = UNSET,
+        saturation_options: Change[SaturationOptions] | Unset = UNSET,
+        equilibration_options: Change[EquilibrationOptions] | Unset = UNSET,
+        dimensions: Change[ModelDimensions | None] | Unset = UNSET,
+        newton_options: Change[NewtonOptions] | Unset = UNSET,
+        step_limit_options: Change[StepLimitOptions] | Unset = UNSET,
+        physics_options: Change[PhysicsOptions] | Unset = UNSET,
+        phase_options: Change[PhaseOptions] | Unset = UNSET,
+        output_options: Change[OutputOptions] | Unset = UNSET,
+        well_control: Change[WellControlSpec] | Unset = UNSET,
+        data_check_only: Change[Boolean] | Unset = UNSET,
+    ) -> Self:
+        """
+        Returns a copy of the run spec with the fields given changed. Each is a new value, or a
+        function of the current one (`newton_options=lambda options: options.update(...)`). See
+        `bores.update`. To change the unit system, use `convert`.
+
+        A `timer` that is updated is a fresh timer: its configuration is kept and its elapsed time,
+        step count and failure memory start over.
+
+        :returns: The new run spec, or this one if nothing changes.
+        :raises ValidationError: If a field is not valid.
+        """
+        return update(self, **collect_changes(locals()))
 
     def convert(
         self,

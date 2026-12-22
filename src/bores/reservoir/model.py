@@ -20,6 +20,7 @@ from bores.units import (
     build_unit_conversion_table,
     resolve_unit_conversion_table,
 )
+from bores.updates import UNSET, Change, Unset, collect_changes, resolve_values
 from bores.validation import ValidationReport, validator
 
 __all__ = ["Reservoir"]
@@ -360,6 +361,63 @@ class Reservoir:
         `transmissibilities` triggers a fresh computation.
         """
         self._transmissibilities = None
+
+    def update(
+        self,
+        *,
+        grid: Change[Grid] | Unset = UNSET,
+        rock: Change[Rock] | Unset = UNSET,
+        regions: Change[Regions | None] | Unset = UNSET,
+        faults: typing.Any = UNSET,
+    ) -> Self:
+        """
+        Returns a reservoir with the grid, rock or regions changed, each as a new value or a
+        function of the current one. See `bores.update`.
+
+        A new grid is taken as it is: the faults are not applied to it again (they were applied
+        to the one this reservoir holds, which does not keep the unfaulted grid), so give a grid
+        that already has them. The transmissibilities are recomputed on first use.
+
+        :param grid: The new grid, in this reservoir's unit system.
+        :param rock: The new rock, in this reservoir's unit system.
+        :param regions: The new regions, or `None` for none.
+        :param faults: Not accepted: faults are applied when the reservoir is built.
+        :returns: The new reservoir, or this one if nothing changes.
+        :raises ValidationError: If `faults` is given, a component is in another unit system
+            (convert it first), or an array does not have a value for every cell.
+        """
+        if not isinstance(faults, Unset):
+            raise ValidationError(
+                "Faults are applied to the grid when a Reservoir is built, and a Reservoir does "
+                "not keep the unfaulted grid. Build a new `Reservoir(grid, rock, faults=...)`."
+            )
+        changes = collect_changes(locals())
+        changes.pop("faults", None)
+        resolved = resolve_values(
+            "Reservoir",
+            {"grid": self.grid, "rock": self.rock, "regions": self.regions},
+            changes,
+        )
+        if not resolved:
+            return self
+        for name in ("grid", "rock"):
+            component = resolved.get(name)
+            if component is not None and component.unit_system != self.unit_system:
+                raise ValidationError(
+                    f"The new {name} is in {component.unit_system.value} units but the reservoir "
+                    f"is in {self.unit_system.value}. Convert it first with `.convert(...)`."
+                )
+        new = object.__new__(type(self))
+        new.grid = resolved.get("grid", self.grid)
+        new.rock = resolved.get("rock", self.rock)
+        new.regions = resolved.get("regions", self.regions)
+        validate_rock(new.rock, new.grid.n_cells)
+        if new.regions is not None:
+            validate_regions(new.regions, new.grid.n_cells)
+        new.faults = self.faults
+        new.unit_system = self.unit_system
+        new._transmissibilities = None
+        return new
 
     @validator
     def validate(self, report: ValidationReport) -> None:

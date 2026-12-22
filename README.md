@@ -156,6 +156,26 @@ for state in stream.replay(indices=[0, 10, 20]):  # or `predicate=` on the entry
 
 Keep every tenth state with `save=lambda state: ...`, stop on a condition with `stream.until(...)`, or checkpoint with `checkpoint_store=` and `checkpoint_interval=` so a crash costs minutes, not the run.
 
+## Edit a case without rebuilding it
+
+Cases and their parts are frozen. `update` returns a changed copy that shares everything you did not touch, so it is cheap even on a large grid.
+
+```python
+case = case.update(title="tighter tolerance")
+
+# A field can also be a function of its current value, to change something inside it:
+case = case.update(
+    runspec=lambda r: r.update(
+        newton_options=lambda o: o.update(newton_tolerance=1e-4),
+        timer=lambda t: t.update(simulation_time=3650),
+    ),
+    schedule=new_schedule,
+)
+*_, summary = bores.run(case)
+```
+
+`bores.update(obj, ...)` does the same for anything, including a `Reservoir`, a `BlackOilModel`, a dict or a named tuple. A copy starts clean: it has its own timer and summary, so it runs from the start even if the case it came from has already run. A misspelt field is refused with the closest name (`did you mean 'runspec'?`), the unit system is changed with `convert` and never relabelled, and the object's own checks run again on the result.
+
 ## Watch a run: display, history and observers
 
 `case.run` (or `bores.run(case)`) shows nothing unless asked. Pass `display` to watch it, and observers to record it.
