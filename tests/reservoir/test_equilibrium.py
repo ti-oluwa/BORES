@@ -1,5 +1,7 @@
 """Tests for `bores.reservoir.equilibrium`."""
 
+import typing
+
 import pytest
 
 from bores.deck.file import DeckFile
@@ -34,3 +36,30 @@ class TestEquilItemsAreSwitches:
         equilibrium = equilibrate(item_7=item_7, records=1)
         assert equilibrium.region(1).rsvd_table == 0
         assert not equilibrium.region(1).uses_rsvd
+
+
+class TestGasOilContactOfADeckWithoutGas:
+    RECORD: typing.ClassVar[dict[str, typing.Any]] = {
+        "datum_depth": 2000.0,
+        "datum_pressure": 3000.0,
+        "woc_depth": 2200.0,
+        "pcow_at_woc": 0.0,
+        "goc_depth": 1800.0,
+        "pcgo_at_goc": 5.0,
+        "rsvd_table": 0,
+        "rvvd_table": 0,
+        "accuracy_flag": 0,
+    }
+
+    @pytest.mark.parametrize(
+        ("has_gas", "goc_depth", "pcgo_at_goc"), [(True, 1800.0, 5.0), (False, None, 0.0)]
+    )
+    def test_the_contact_is_kept_only_when_there_is_a_gas_phase(
+        self, has_gas: bool, goc_depth: float | None, pcgo_at_goc: float
+    ) -> None:
+        from bores.reservoir.equilibrium import load_equilibrium_region
+        from bores.types import UnitSystem
+
+        region = load_equilibrium_region(self.RECORD, 1, UnitSystem.FIELD, has_gas=has_gas)
+        assert region.goc_depth == goc_depth
+        assert region.pcgo_at_goc == pcgo_at_goc

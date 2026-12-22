@@ -622,6 +622,7 @@ def load_equilibrium_region(
     equil_record: typing.Mapping[str, typing.Any],
     eqlnum: Integer,
     unit_system: UnitSystem,
+    has_gas: Boolean = True,
 ) -> EquilibriumRegion:
     """
     Builds one `EquilibriumRegion` from a single parsed `EQUIL` record dict.
@@ -630,6 +631,8 @@ def load_equilibrium_region(
     :param eqlnum: 1-based `EQLNUM` index this record belongs to. A positive item 7 or 8
         switches on the `RSVD` or `RVVD` table of this same region number, as in Eclipse.
     :param unit_system: Unit system of the source `DeckFile`.
+    :param has_gas: Whether the deck has a gas phase. Without one the gas-oil contact of the
+        record (item 5) is ignored, as it is in Eclipse: a two-phase deck often still gives one.
     :returns: `EquilibriumRegion` for this record.
     :raises ValidationError: If the record fails validation.
     """
@@ -639,8 +642,8 @@ def load_equilibrium_region(
             datum_pressure=equil_record["datum_pressure"],
             woc_depth=equil_record["woc_depth"] or None,
             pcow_at_woc=equil_record["pcow_at_woc"] or 0.0,
-            goc_depth=equil_record["goc_depth"] or None,
-            pcgo_at_goc=equil_record["pcgo_at_goc"] or 0.0,
+            goc_depth=(equil_record["goc_depth"] or None) if has_gas else None,
+            pcgo_at_goc=(equil_record["pcgo_at_goc"] or 0.0) if has_gas else 0.0,
             # Items 7 and 8 are switches: positive means "use this region's own table"
             rsvd_table=eqlnum if (equil_record["rsvd_table"] or 0) > 0 else 0,
             rvvd_table=eqlnum if (equil_record["rvvd_table"] or 0) > 0 else 0,
@@ -672,7 +675,8 @@ def load_equilibrium_regions(deck_file: DeckFile) -> dict[Integer, EquilibriumRe
         )
 
     unit_system = deck_file.unit_system
+    has_gas = deck_file.has("GAS")
     return {
-        idx + 1: load_equilibrium_region(record, idx + 1, unit_system)
+        idx + 1: load_equilibrium_region(record, idx + 1, unit_system, has_gas=has_gas)
         for idx, record in enumerate(records)
     }
