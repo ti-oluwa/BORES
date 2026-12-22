@@ -19,6 +19,7 @@ import numpy as np
 import numpy.typing as npt
 
 from bores.blackoil.pressure import compute_phase_pressures
+from bores.blackoil.pvt.fused import OIL_FIELDS
 from bores.blackoil.pvt.regions import PVT
 from bores.precision import get_dtype
 from bores.reservoir.regions import RegionGroups
@@ -487,7 +488,24 @@ def compute_pvt_cache(
         s = salinity[mask] if salinity is not None else None
 
         oil = tables.oil
-        if run_oil and oil is not None:
+        live_oil = (
+            oil.read_live_oil(
+                p,  # type: ignore[arg-type]
+                t,  # type: ignore[arg-type]
+                solution_gor_estimate,  # type: ignore[arg-type]
+                oil_is_saturated[mask],  # type: ignore[arg-type]
+            )
+            if run_oil
+            and oil is not None
+            and not freeze_saturation_pressure
+            and oil_is_saturated is not None
+            else None
+        )
+        if live_oil is not None:
+            cache.is_saturated[mask] = oil_is_saturated[mask]  # type: ignore[index]
+            for row, field_name in enumerate(OIL_FIELDS):
+                getattr(cache, field_name)[mask] = live_oil[:, row]
+        elif run_oil and oil is not None:
             if freeze_saturation_pressure:
                 if frozen_bubble_point_pressure is None:
                     raise ValueError(
