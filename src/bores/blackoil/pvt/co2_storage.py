@@ -34,7 +34,7 @@ from bores.correlations import (
     compute_water_viscosity_batzle,
 )
 from bores.errors import ValidationError
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.types import (
     Boolean,
     CellArray,
@@ -82,11 +82,11 @@ def build_co2_pressure_axis(
     :param pressure_range: The lowest and highest pressure, in psi.
     :param n_base_points: Points spread evenly over the whole range.
     :param n_critical_points: Extra points spread evenly around the critical pressure.
-    :param dtype: Dtype of the axis. `bores.precision.get_dtype()` if not given.
+    :param dtype: Dtype of the axis. `bores.precision.get_compute_dtype()` if not given.
     :returns: Strictly increasing pressures in psi.
     :raises ValidationError: If the range is empty or not positive.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     lowest, highest = pressure_range[0], pressure_range[1]
     if not 0.0 < lowest < highest:
         raise ValidationError(
@@ -121,12 +121,12 @@ def build_co2_salinity_axis(
     :param spacing: The largest step of the axis, in ppm.
         Defaults to the `CO2_SALINITY_SPACING` constant.
     :param maximum_points: The most points the axis may have.
-    :param dtype: Dtype of the axis. `bores.precision.get_dtype()` if not given.
+    :param dtype: Dtype of the axis. `bores.precision.get_compute_dtype()` if not given.
     :returns: Strictly increasing salinities in ppm.
     """
     if spacing is None:
         spacing = c.CO2_SALINITY_SPACING
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     values = np.asarray(salinity, dtype=np.float64).ravel()
     lowest, highest = values.min(), values.max()
     if highest - lowest < 1.0:
@@ -196,12 +196,12 @@ def build_co2_storage_tables(
     :param interpolation_method: Interpolation method of the tables.
     :param validate: Whether the tables check their own data.
     :param warn_on_extrapolation: Whether the tables log a warning for a query outside their axes.
-    :param dtype: Dtype of the tables. `bores.precision.get_dtype()` if not given.
+    :param dtype: Dtype of the tables. `bores.precision.get_compute_dtype()` if not given.
     :returns: The static properties and the tables, in `UnitSystem.FIELD`, with a gas table, a
         water table and no oil table.
     :raises ValidationError: If `dissolved_gas` is set and a temperature is below 88 F.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     pressure_column = pressures.astype(np.float64)[:, np.newaxis]
     temperature_row = temperatures.astype(np.float64)[np.newaxis, :]
     pressure_grid = pressures.astype(np.float64)[:, np.newaxis, np.newaxis]

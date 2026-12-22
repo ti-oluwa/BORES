@@ -20,7 +20,7 @@ import numpy.typing as npt
 
 from bores.blackoil.pressure import compute_phase_pressures
 from bores.blackoil.pvt.regions import PVT
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.reservoir.regions import RegionGroups
 from bores.types import (
     Boolean,
@@ -386,7 +386,7 @@ def compute_pvt_cache(
     :param out: Previous `PVTCache` to overwrite in place, or `None` to
         allocate a new one.
     :param dtype: Output array dtype for a newly allocated cache.
-        `bores.precision.get_dtype()` if not given.
+        `bores.precision.get_compute_dtype()` if not given.
     :param vaporized_oil_ratio: Optional shape `(n_cells,)` current `Rv`, the
         wet-gas counterpart of `solution_gas_oil_ratio`: authoritative for
         undersaturated gas, capped at `Rv_sat(P, T)` for saturated gas. Gas
@@ -474,7 +474,7 @@ def compute_pvt_cache(
                     array.fill(np.nan)
             cache.is_saturated.fill(False)
     else:
-        dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
         cache = make_new_cache(n_cells, dtype=dtype)
 
     # The fields for reporting are evaluated only if asked for, and the cache holds them
@@ -960,11 +960,11 @@ def compute_saturation_pressures(
     :param pvt: `PVT` to evaluate against.
     :param vaporized_oil_ratio: Optional shape `(n_cells,)` `Rv`. Without it there is no dew
         point (`NaN`).
-    :param dtype: Output dtype. `bores.precision.get_dtype()` if not given.
+    :param dtype: Output dtype. `bores.precision.get_compute_dtype()` if not given.
     :return: Two-tuple of the bubble-point and dew-point pressure arrays, `NaN` where a cell
         has no such pressure (no oil or gas table, or no saturation-pressure table).
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     n_cells = len(temperature)
     bubble_point = np.full(n_cells, np.nan, dtype=dtype)
     dew_point = np.full(n_cells, np.nan, dtype=dtype)

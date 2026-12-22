@@ -15,7 +15,7 @@ from bores.schedule.utils import at
 from bores.simulation.case import SimulationCase
 from bores.simulation.observers import HistoryObserver, RunObserver, StepReport
 from bores.simulation.options import NewtonOptions
-from bores.simulation.run import RunSummary, run
+from bores.simulation.run import RunSummary, run, states_of
 from tests.solvers.factories import make_case_with_tubing_limit, make_tiny_case
 
 make_fresh_case = make_tiny_case.__wrapped__
@@ -116,14 +116,14 @@ class TestRunEnvironment:
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
     def test_the_yielded_states_have_the_precision_of_the_case(self, dtype: type) -> None:
         case, _, _ = make_fresh_case(name="three_phase")
-        object.__setattr__(case, "dtype", dtype)
+        object.__setattr__(case, "output_dtype", np.dtype(dtype))
         states, _ = drain(case)
         assert {state.reservoir.pressure.dtype for state in states} == {np.dtype(dtype)}
 
 
 @pytest.mark.integration
 class TestSinglePrecisionCase:
-    """A case in single precision is solved in double and agrees with the double precision case."""
+    """The storage precision only sets the dtype of the states a run yields: the solve is the same."""
 
     @pytest.fixture(scope="class")
     def runs(self) -> dict[str, tuple]:
@@ -133,7 +133,7 @@ class TestSinglePrecisionCase:
         for dtype in (np.float32, np.float64):
             with with_precision(dtype):
                 case, _, _ = make_fresh_case(name="three_phase")
-            assert np.dtype(case.dtype) == np.dtype(dtype)
+            assert np.dtype(case.output_dtype) == np.dtype(dtype)
             outcome[np.dtype(dtype).name] = (case, *drain(case))
         return outcome
 
@@ -157,15 +157,23 @@ class TestSinglePrecisionCase:
         (_, single, _), (_, double, _) = runs["float32"][0:3], runs["float64"][0:3]
         assert len(single) == len(double)
         for low, high in zip(single, double, strict=True):
-            np.testing.assert_allclose(low.reservoir.pressure, high.reservoir.pressure, rtol=1e-5)
+            np.testing.assert_allclose(low.reservoir.pressure, high.reservoir.pressure, rtol=1e-6)
             np.testing.assert_allclose(
                 low.reservoir.water_saturation, high.reservoir.water_saturation, atol=1e-5
             )
 
-    def test_the_newton_work_is_the_same_within_one_iteration_per_step(self, runs) -> None:
+    def test_the_newton_work_is_exactly_the_same(self, runs) -> None:
         single, double = runs["float32"][2], runs["float64"][2]
         assert single.steps == double.steps
-        assert abs(single.newton_iterations - double.newton_iterations) <= single.steps
+        assert single.newton_iterations == double.newton_iterations
+        assert single.rejections == double.rejections
+
+    def test_the_yielded_float32_states_are_the_float64_ones_rounded(self, runs) -> None:
+        (_, single, _), (_, double, _) = runs["float32"][0:3], runs["float64"][0:3]
+        for low, high in zip(single, double, strict=True):
+            np.testing.assert_array_equal(
+                low.reservoir.pressure, high.reservoir.pressure.astype(np.float32)
+            )
 
 
 @pytest.mark.integration
@@ -611,3 +619,29 @@ class TestSelectedStates:
         case, _, _ = make_fresh_case(name="three_phase")
         updates = list(run(case, yield_states=[]))
         assert [update.state.time for update in updates] == [every_step[-1]]
+
+
+@pytest.mark.integration
+class TestStatesOnly:
+    """`states_of` turns the run's updates into the model states a `DataStream` takes."""
+
+    def test_it_yields_the_state_of_every_update_in_order(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        expected = [update.state.time for update in run(case, yield_states=True)]
+        case, _, _ = make_fresh_case(name="three_phase")
+        states = list(states_of(run(case, yield_states=True)))
+        assert all(isinstance(state, BlackOilModelState) for state in states)
+        assert [state.time for state in states] == expected
+
+    def test_a_summary_is_not_a_state(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        assert list(states_of(run(case))) == []
+
+    def test_stopping_early_closes_the_run(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        updates = run(case, yield_states=True)
+        states = states_of(updates)
+        next(states)
+        states.close()
+        with pytest.raises(StopIteration):
+            next(updates)

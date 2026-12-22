@@ -8,7 +8,7 @@ from typing_extensions import Self
 
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.serde.stores import StoreSerializable
 from bores.types import (
     Boolean,
@@ -157,7 +157,7 @@ def load_depth_tables(
     if not all_tables:
         return None
 
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     unit_system = deck_file.unit_system
     tables: dict[Integer, DepthTable] = {}
     for table_idx, rows in enumerate(all_tables):

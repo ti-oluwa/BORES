@@ -5,7 +5,7 @@ import typing
 import numpy as np
 import numpy.typing as npt
 
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.reservoir.boundary.compile import CompiledAquifers
 from bores.types import Number, NumberArray, OneDimension
 
@@ -61,12 +61,12 @@ def build_aquifer_workspace(
     initial (zero-influx, initial-pressure) state.
 
     :param compiled: The aquifer system to build a workspace for.
-    :param dtype: Output array dtype. `bores.precision.get_dtype()` if not given.
+    :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
     :param start_time: Simulation time the run starts at. Aquifers start responding then,
         so a run that does not start at zero does not see a large first-step influx.
     :returns: `AquiferWorkspace` with every aquifer at its starting state.
     """
-    resolved_dtype = np.dtype(dtype if dtype is not None else get_dtype())
+    resolved_dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
     n = compiled.kinds.shape[0]
     return AquiferWorkspace(
         origin_time=typing.cast(

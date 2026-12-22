@@ -13,10 +13,10 @@ import numpy.typing as npt
 from bores.blackoil.caches.mobility import MobilityCache
 from bores.blackoil.caches.pvt import PVTCache
 from bores.blackoil.pressure import compute_phase_pressures
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.reservoir.model import Reservoir
 from bores.types import Boolean, CellArray, FluidPhase, IntCellArray, Number
-from bores.utils import get_hydrostatic_gradient_factor
+from bores.units import get_hydrostatic_gradient_factor
 
 __all__ = ["TransmissibilityCache", "compute_phase_pressures", "compute_transmissibility_cache"]
 
@@ -156,7 +156,7 @@ def update_transmissibility_cache(
     :param cell_depth: Shape `(n_cells,)` - `grid.cell_centroids[:, 2]`
         (positive-down, this codebase's convention throughout).
     :param hydrostatic_gradient_factor: The pressure that a density of one, over a length of one,
-        exerts under gravity, in the unit system (`bores.utils.get_hydrostatic_gradient_factor`):
+        exerts under gravity, in the unit system (`bores.units.get_hydrostatic_gradient_factor`):
         `1 / 144` psi per lbm/ft³·ft in FIELD. It is not the acceleration due to gravity, which
         would give a pressure only after the unit conversions of the system.
     :param pvt_cache: Current `PVTCache`.
@@ -346,7 +346,7 @@ def compute_transmissibility_cache(
             )
         cache = out
     else:
-        dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
         cache = make_new_cache(n_interior_faces, dtype=dtype)
 
     owner_indices = grid.face_cell_indices[grid.interior_face_indices, 0]

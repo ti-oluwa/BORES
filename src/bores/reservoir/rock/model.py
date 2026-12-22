@@ -10,7 +10,7 @@ from bores.deck.file import DeckFile
 from bores.deck.precheck import find_missing
 from bores.errors import ValidationError
 from bores.grids.base import Grid
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.reservoir.regions import load_region_array
 from bores.units import UnitConversionTable, get_conversion_factors, resolve_unit_conversion_table
 from bores.validation import ValidationReport, validator
@@ -202,7 +202,7 @@ class Permeability:
         dtype: npt.DTypeLike = None,
     ) -> Self:
         unit_system = deck_file.unit_system
-        dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
 
         permx = load_cell_array(deck_file, "PERMX", n_cells, dtype=dtype)
         if permx is None:
@@ -451,7 +451,7 @@ class Rock:
         Units: 1/psi (FIELD), 1/bar (METRIC), 1/atm (LAB), 1/Pa (SI).
         """
         target_unit_system = unit_system if unit_system is not None else self.unit_system
-        dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
         if self.compressibility is None:
             return RockCompressibility(
                 reference_pressure=pressure,
@@ -483,10 +483,10 @@ class Rock:
 
         :param pressure: Shape `(n_cells,)` pressures in `unit_system`.
         :param rock_region: Shape `(n_cells,)` 1-based `ROCKNUM` values, region 1 when `None`.
-        :param dtype: Output dtype. `bores.precision.get_dtype()` if not given.
+        :param dtype: Output dtype. `bores.precision.get_compute_dtype()` if not given.
         :returns: Shape `(n_cells,)` multipliers.
         """
-        dtype = np.dtype(dtype if dtype is not None else get_dtype())
+        dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
         if self.compressibility is None:
             return typing.cast("CellArray", np.ones(np.shape(pressure), dtype=dtype))
         return typing.cast(
@@ -509,10 +509,10 @@ class Rock:
 
         :param pressure: Shape `(n_cells,)` pressures in `unit_system`.
         :param rock_region: Shape `(n_cells,)` 1-based `ROCKNUM` values, region 1 when `None`.
-        :param dtype: Output dtype. `bores.precision.get_dtype()` if not given.
+        :param dtype: Output dtype. `bores.precision.get_compute_dtype()` if not given.
         :returns: Shape `(n_cells,)` derivatives.
         """
-        dtype = np.dtype(dtype if dtype is not None else get_dtype())
+        dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
         if self.compressibility is None:
             return typing.cast(CellArray, np.zeros(np.shape(pressure), dtype=dtype))
         return typing.cast(
@@ -536,12 +536,12 @@ class Rock:
 
         :param pressure: Shape `(n_cells,)` pressures in `unit_system`.
         :param rock_region: Shape `(n_cells,)` 1-based `ROCKNUM` values, region 1 when `None`.
-        :param dtype: Output dtype. `bores.precision.get_dtype()` if not given.
+        :param dtype: Output dtype. `bores.precision.get_compute_dtype()` if not given.
         :param out: Array to write the values into and return, for a caller that evaluates
             every iteration. Its dtype is then the output dtype.
         :returns: Shape `(n_cells,)` multipliers.
         """
-        dtype = np.dtype(dtype if dtype is not None else get_dtype())
+        dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
         if out is not None:
             return self.evaluate_into(
                 quantity="transmissibility_multiplier",
@@ -574,12 +574,12 @@ class Rock:
 
         :param pressure: Shape `(n_cells,)` pressures in `unit_system`.
         :param rock_region: Shape `(n_cells,)` 1-based `ROCKNUM` values, region 1 when `None`.
-        :param dtype: Output dtype. `bores.precision.get_dtype()` if not given.
+        :param dtype: Output dtype. `bores.precision.get_compute_dtype()` if not given.
         :param out: Array to write the values into and return, for a caller that evaluates
             every iteration. Its dtype is then the output dtype.
         :returns: Shape `(n_cells,)` derivatives.
         """
-        dtype = np.dtype(dtype if dtype is not None else get_dtype())
+        dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
         if out is not None:
             return self.evaluate_into(
                 quantity="transmissibility_multiplier_dp",
@@ -897,13 +897,13 @@ class Rock:
         :param deck_file: The deck to read.
         :param grid: The grid, for its cell volumes.
         :param net_to_gross: Net-to-gross of every cell, shape `(n_cells,)`.
-        :param dtype: Array dtype. Defaults to `bores.precision.get_dtype()`.
+        :param dtype: Array dtype. Defaults to `bores.precision.get_compute_dtype()`.
         :returns: The porosity, shape `(n_cells,)`.
         :raises ValidationError: If neither keyword is in the deck, if `PORV` leaves a cell without
             any porosity, if a cell with no bulk volume has a pore volume, or if a `PORV` needs a
             porosity above 1.
         """
-        dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
         n_cells = grid.n_cells
         porosity = load_cell_array(deck_file, "PORO", n_cells, dtype=dtype)
         pore_volume = load_cell_array(deck_file, "PORV", n_cells, dtype=dtype)
@@ -1013,7 +1013,7 @@ class Rock:
         """
         unit_system = deck_file.unit_system
         n_cells = grid.n_cells
-        dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
 
         missing = find_missing(
             deck_file, all_of=ROCK_REQUIRED_KEYWORDS, any_of=(ROCK_POROSITY_KEYWORDS,)

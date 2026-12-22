@@ -17,7 +17,7 @@ import numpy.typing as npt
 
 from bores.constants import c
 from bores.errors import ValidationError
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.types import (
     AnyDimension,
     Boolean,
@@ -817,7 +817,7 @@ def build_tubing_fluid_table(
         `c.TUBING_SEGMENT_COUNT` if not given.
     :param salinity: Salinity of the water, in ppm. The default of the water table if not given.
     :param unit_system: Unit system to build the table in. That of `pvt_tables` if not given.
-    :param dtype: Data type of the columns. `bores.precision.get_dtype()` if not given.
+    :param dtype: Data type of the columns. `bores.precision.get_compute_dtype()` if not given.
     :returns: The table.
     :raises ValidationError: If the PVT tables lack the gas or water table, or the pressure
         range is empty.
@@ -846,7 +846,7 @@ def build_tubing_fluid_table(
     if segment_count is not None and segment_count < 1:
         raise ValidationError("`segment_count` must be at least 1.")
 
-    resolved_dtype = np.dtype(dtype) if dtype is not None else np.dtype(get_dtype())
+    resolved_dtype = np.dtype(dtype) if dtype is not None else np.dtype(get_compute_dtype())
     pressures = get_pressure_axis(
         min_pressure=min_pressure,
         max_pressure=max_pressure,

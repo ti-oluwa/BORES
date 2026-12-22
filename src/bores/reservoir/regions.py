@@ -464,3 +464,27 @@ class Regions:
         return self.rock_region[cell_idx]
 
     get_rocknum = get_rock_region
+
+
+RegionSelector: typing.TypeAlias = slice | BooleanCellArray
+"""Indexes the cells of one region: a slice of all cells for a single region, otherwise a mask."""
+
+
+def iterate_regions(
+    region_index: IntCellArray,
+) -> typing.Iterator[tuple[np.integer[typing.Any], RegionSelector]]:
+    """
+    Yields each region number with the cells it selects.
+
+    A grid with a single region selects all of its cells with a slice, which reads and writes
+    the cell arrays in place, where a mask would copy every array it selects.
+
+    :param region_index: Region number of each cell.
+    :returns: `(region number, selector)` pairs, to index a cell array with.
+    """
+    region_numbers = np.unique(region_index)
+    if len(region_numbers) == 1:
+        yield region_numbers[0], slice(None)
+        return
+    for region_number in region_numbers:
+        yield region_number, region_index == region_number

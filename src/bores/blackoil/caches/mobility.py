@@ -8,7 +8,7 @@ import numpy.typing as npt
 
 from bores.blackoil.caches.pvt import PVTCache
 from bores.blackoil.caches.satfunc import SatFuncCache
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.types import CellArray
 
 __all__ = ["MobilityCache", "compute_mobility_cache"]
@@ -288,7 +288,7 @@ def compute_mobility_cache(
             )
         cache = out
     else:
-        dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
         cache = make_new_cache(n_cells, dtype=dtype)
 
     update_mobility_cache(pvt_cache=pvt_cache, satfunc_cache=satfunc_cache, out=cache)

@@ -142,15 +142,10 @@ class ConstantFactory:
 
 def _get_saturation_epsilon() -> float:
     """
-    Returns saturation clamp epsilon, scaled to the active floating-point dtype.
-
-    Target: 8 * machine_epsilon, floored at 1e-7 (about the float32 machine epsilon)
-    so the clamp is always meaningful even if the context dtype is float64.
+    Returns the saturation clamp epsilon: `8` machine epsilons of `float64`, floored at `1e-7`
+    so the clamp stays meaningful. The floor applies, so it is `1e-7`.
     """
-    info = get_floating_point_info()
-    dtype_based = 8.0 * float(info.eps)
-    floor = 1e-7  # meaningful saturation floor, representable in float32
-    return max(dtype_based, floor)
+    return max(8.0 * float(get_floating_point_info().eps), 1e-7)
 
 
 def _get_minimum_pore_space() -> float:
@@ -163,13 +158,10 @@ def _get_minimum_pore_space() -> float:
 
 def _get_finite_difference_epsilon() -> float:
     """
-    Returns central finite-difference step, scaled to the active dtype.
-    Optimal step is cbrt(machine_epsilon); floored at 1e-5 for float64.
+    Returns the central finite-difference step: the optimal `cbrt(machine_epsilon)` of `float64`,
+    floored at `1e-5`. The floor applies, so it is `1e-5`.
     """
-    info = get_floating_point_info()
-    optimal = info.eps ** (1.0 / 3.0)
-    floor = 1e-5  # float64 conservative floor
-    return float(max(optimal, floor))
+    return float(max(get_floating_point_info().eps ** (1.0 / 3.0), 1e-5))
 
 
 # Default constants dictionary

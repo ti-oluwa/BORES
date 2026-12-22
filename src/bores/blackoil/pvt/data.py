@@ -9,7 +9,7 @@ from typing_extensions import Self
 
 from bores.constants import c
 from bores.errors import ValidationError
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.serde.stores import StoreSerializable
 from bores.types import (
     FluidPhase,
@@ -339,7 +339,7 @@ class PVTData(StoreSerializable):
         if not force and self.dtype is not None and self.dtype == np.dtype(dtype):
             return
 
-        dtype = np.dtype(dtype if dtype is not None else get_dtype())
+        dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
         for field in attrs.fields(type(self)):
             value = getattr(self, field.name)
             if value is not None and isinstance(value, np.ndarray) and value.dtype != dtype:

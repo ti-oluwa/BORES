@@ -5,7 +5,7 @@ from typing_extensions import Self
 
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.reservoir.rock.model import load_cell_array
 from bores.types import CellArray, UnitSystem
 from bores.units import UnitConversionTable, get_conversion_factors, resolve_unit_conversion_table
@@ -224,7 +224,7 @@ class ImbibitionEndpoints:
         :raises ValidationError: If an array does not have one value per cell, or a value is out
             of range.
         """
-        dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
         arrays: dict[str, CellArray] = {}
         for keyword, field in (
             *SATURATION_FIELDS,

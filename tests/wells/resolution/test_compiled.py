@@ -9,7 +9,7 @@ import pytest
 
 from bores.errors import ValidationError
 from bores.grids.factories.cartesian import make_cartesian_grid
-from bores.precision import get_dtype, with_precision
+from bores.precision import get_compute_dtype, with_precision
 from bores.types import FluidPhase, Number, Orientation
 from bores.wells.compile import (
     CompiledWellSystem,
@@ -75,7 +75,7 @@ def spy(monkeypatch: pytest.MonkeyPatch) -> list:
 
 
 def fluids_for(*, count: int = 3, dtype: None = None) -> ConnectionFluids:
-    dtype = np.dtype(get_dtype()) if dtype is None else dtype
+    dtype = np.dtype(get_compute_dtype()) if dtype is None else dtype
     pressures, water, gas = (values[:count] for values in NORMAL)
     return compile_connection_fluids(
         connection_samples=make_samples(pressures, water, gas), dtype=dtype
@@ -97,7 +97,7 @@ def resolve(well: Well, *, compiled: bool, tubing: None = None) -> WellsWorkspac
 
 
 def assert_same(actual: WellsWorkspace, expected: WellsWorkspace) -> None:
-    tolerance = 1e-10 if np.dtype(get_dtype()) == np.float64 else 2e-5
+    tolerance = 1e-10 if np.dtype(get_compute_dtype()) == np.float64 else 2e-5
     for field in FIELDS:
         np.testing.assert_allclose(
             getattr(actual, field),
@@ -134,7 +134,7 @@ def make_well(
         bhp=bhp,
         mode=mode,
         tubing=tubing,
-        dtype=get_dtype(),
+        dtype=get_compute_dtype(),
         **options,
     )
 

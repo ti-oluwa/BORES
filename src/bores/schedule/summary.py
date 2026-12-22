@@ -33,8 +33,7 @@ from bores.schedule.events import IntervalEvent, TimeEvent, TimeStepEvent
 from bores.serde.base import Serializable
 from bores.serde.stores.base import StoreSerializable
 from bores.types import Boolean, IntArray, Integer, Number, NumberArray, OneDimension, UnitSystem
-from bores.units import get_conversion_factors
-from bores.utils import get_current_date
+from bores.units import get_conversion_factors, get_current_date
 
 if typing.TYPE_CHECKING:
     import pandas as pd  # type: ignore[import]

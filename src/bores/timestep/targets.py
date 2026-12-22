@@ -12,8 +12,7 @@ from typing_extensions import Self
 
 from bores.errors import ValidationError
 from bores.types import Number, UnitSystem
-from bores.units import get_conversion_factors
-from bores.utils import get_current_time
+from bores.units import get_conversion_factors, get_current_time
 
 __all__ = [
     "PeriodicTarget",

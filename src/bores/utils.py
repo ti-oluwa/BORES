@@ -1,35 +1,23 @@
-import base64
 import logging
 import math
 import typing
-from datetime import datetime, timedelta
 
 import numba  # type: ignore[import-untyped]
 import numpy as np
 import numpy.typing as npt
-import orjson
 from numba.extending import overload  # type: ignore[import-untyped]
 
-from bores.constants import c
 from bores.precision import get_dtype
 from bores.types import (
-    Boolean,
-    BooleanCellArray,
-    IntCellArray,
     NDimension,
     Number,
     NumberArray,
     NumberOrArray,
-    OneDimension,
-    UnitSystem,
 )
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["RegionSelector", "any_positive", "array", "clip", "is_array", "iterate_regions"]
-
-RegionSelector: typing.TypeAlias = slice | BooleanCellArray
-"""Indexes the cells of one region: a slice of all cells for a single region, otherwise a mask."""
+__all__ = ["array", "clip", "is_array"]
 
 
 def array(obj: typing.Any, **kwargs: typing.Any):
@@ -299,76 +287,6 @@ def overload_to_1d(x, dtype=None):
     return None
 
 
-def _numpy_default(obj: typing.Any) -> typing.Mapping[str, typing.Any]:
-    if isinstance(obj, np.ndarray):
-        # Small arrays are stored as JSON list
-        if obj.ndim <= 2 and obj.size < 50:
-            return {
-                "__ndarray__": True,
-                "encoding": "list",
-                "dtype": str(obj.dtype),
-                "shape": obj.shape,
-                "data": obj.tolist(),
-            }
-
-        # Large arrays are stored as base64
-        return {
-            "__ndarray__": True,
-            "encoding": "base64",
-            "dtype": str(obj.dtype),
-            "shape": obj.shape,
-            "data": base64.b64encode(obj.tobytes()).decode(),
-        }
-
-    raise TypeError(f"Object of type {type(obj)} is not JSON serializable")
-
-
-def _decode_ndarray(obj: typing.Mapping[str, typing.Any]) -> npt.NDArray:
-    dtype = np.dtype(obj["dtype"])
-    shape = tuple(obj["shape"])
-
-    if obj["encoding"] == "list":
-        return np.array(obj["data"], dtype=dtype).reshape(shape)
-
-    if obj["encoding"] == "base64":
-        raw = base64.b64decode(obj["data"])
-        return np.frombuffer(raw, dtype=dtype).reshape(shape)
-
-    raise TypeError(
-        "Data for type `np.ndarray` is not deserializable. Data may have been corrupted"
-    )
-
-
-def _walk(obj: typing.Any) -> typing.Any:
-    if isinstance(obj, dict):
-        if "__ndarray__" in obj:
-            return _decode_ndarray(obj)
-        return {k: _walk(v) for k, v in obj.items()}
-
-    if isinstance(obj, list):
-        return [_walk(v) for v in obj]
-
-    return obj
-
-
-def safe_json_dumps(data: typing.Any) -> bytes:
-    return orjson.dumps(data, default=_numpy_default, option=orjson.OPT_INDENT_2)
-
-
-def safe_json_loads(data: typing.Any) -> typing.Any:
-    return _walk(orjson.loads(data))
-
-
-def close_iterator(iter: typing.Any) -> None:
-    """Closes an iterator if it has a close method."""
-    close_method = getattr(iter, "close", None)
-    if callable(close_method):
-        try:
-            close_method()
-        except Exception as exc:
-            logger.warning(f"Error closing iterator: {exc}", exc_info=True)
-
-
 def is_scalar_like(value):
     return np.isscalar(value) or (isinstance(value, np.ndarray) and value.ndim == 0)
 
@@ -430,93 +348,6 @@ def scale_and_offset(
     return typing.cast("NumberOrArray[NDimension]", result)
 
 
-def get_hydrostatic_gradient_factor(unit_system: UnitSystem) -> float:
-    """
-    Returns the hydrostatic pressure-gradient constant for the given unit
-    system.
-
-    The returned value is the multiplier used to convert density into the
-    local pressure gradient in each unit system.
-    """
-    if unit_system == UnitSystem.FIELD:
-        return c.HYDROSTATIC_GRADIENT_FACTOR_FIELD  # psi per (lbm/ft^3 * ft)
-    elif unit_system == UnitSystem.METRIC:
-        return c.HYDROSTATIC_GRADIENT_FACTOR_METRIC  # bar per (kg/m^3 * m)
-    elif unit_system == UnitSystem.LAB:
-        return c.HYDROSTATIC_GRADIENT_FACTOR_LAB  # atm per (g/cm^3 * cm)
-    elif unit_system == UnitSystem.SI:
-        return c.HYDROSTATIC_GRADIENT_FACTOR_SI  # Pa per (kg/m^3 * m)
-    raise ValueError(f"Unsupported unit system: {unit_system!r}")
-
-
-def get_darcy_flow_constant(unit_system: UnitSystem) -> float:
-    """
-    Returns the constant that turns `T_geom * dp / mu` into a reservoir rate in `unit_system`,
-    where `T_geom` is the geometric transmissibility `k * A / L` (mD * length) and `dp / mu` is
-    pressure over viscosity.
-
-    It is the radial flow constant without its `2 pi`: 6.3283e-3 (ft^3/day) per
-    (mD * ft / cP / psi) in FIELD units. A deck NNC transmissibility is already in
-    reservoir-rate units, so it needs no constant; a face does.
-
-    :param unit_system: Unit system of the result.
-    :returns: The constant.
-    """
-    if unit_system == UnitSystem.FIELD:
-        return c.RADIAL_FLOW_CONSTANT_FIELD / (2.0 * np.pi)
-    elif unit_system == UnitSystem.METRIC:
-        return c.RADIAL_FLOW_CONSTANT_METRIC / (2.0 * np.pi)
-    elif unit_system == UnitSystem.LAB:
-        return c.RADIAL_FLOW_CONSTANT_LAB / (2.0 * np.pi)
-    elif unit_system == UnitSystem.SI:
-        return c.RADIAL_FLOW_CONSTANT_SI / (2.0 * np.pi)
-    raise ValueError(f"Unsupported unit system: {unit_system!r}")
-
-
-TIME_UNIT_PER_UNIT_SYSTEM: dict[UnitSystem, typing.Literal["days", "hours", "seconds"]] = {
-    UnitSystem.FIELD: "days",
-    UnitSystem.METRIC: "days",
-    UnitSystem.LAB: "hours",
-    UnitSystem.SI: "seconds",
-}
-"""Elapsed-time unit each `UnitSystem` uses, matching the deck convention."""
-
-
-def get_current_date(
-    *, start_date: datetime, elapsed_time: Number, unit_system: UnitSystem
-) -> datetime:
-    """
-    Converts an elapsed-time offset into a calendar date.
-
-    :param start_date: The run's start date.
-    :param elapsed_time: Time since `start_date`, in `unit_system`'s own
-        time unit (days for `FIELD`/`METRIC`, hours for `LAB`, seconds for `SI`).
-    :param unit_system: Determines `elapsed_time`'s unit.
-    :returns: `start_date` plus `elapsed_time`.
-    """
-    return start_date + timedelta(**{TIME_UNIT_PER_UNIT_SYSTEM[unit_system]: float(elapsed_time)})
-
-
-def get_current_time(
-    *, start_date: datetime, current_date: datetime, unit_system: UnitSystem
-) -> float:
-    """
-    Converts a calendar date into an elapsed-time offset from `start_date`.
-
-    :param start_date: The run's start date.
-    :param current_date: The date to find the elapsed time to.
-    :param unit_system: Determines the result's unit (days for
-        `FIELD`/`METRIC`, hours for `LAB`, seconds for `SI`).
-    :returns: `current_date - start_date`, in `unit_system`'s own time unit.
-    """
-    total_seconds = (current_date - start_date).total_seconds()
-    if unit_system is UnitSystem.SI:
-        return total_seconds
-    if unit_system is UnitSystem.LAB:
-        return total_seconds * c.DAYS_PER_SECOND * c.HOURS_PER_DAY
-    return total_seconds * c.DAYS_PER_SECOND
-
-
 def none_if_nan(value: Number) -> Number | None:
     """
     Returns `value`, or `None` if it's `NaN`.
@@ -525,32 +356,3 @@ def none_if_nan(value: Number) -> Number | None:
     :returns: `value`, or `None` if it's `NaN`.
     """
     return None if math.isnan(value) else value
-
-
-def iterate_regions(
-    region_index: IntCellArray,
-) -> typing.Iterator[tuple[np.integer[typing.Any], RegionSelector]]:
-    """
-    Yields each region number with the cells it selects.
-
-    A grid with a single region selects all of its cells with a slice, which reads and writes
-    the cell arrays in place, where a mask would copy every array it selects.
-
-    :param region_index: Region number of each cell.
-    :returns: `(region number, selector)` pairs, to index a cell array with.
-    """
-    region_numbers = np.unique(region_index)
-    if len(region_numbers) == 1:
-        yield region_numbers[0], slice(None)
-        return
-    for region_number in region_numbers:
-        yield region_number, region_index == region_number
-
-
-@numba.njit(cache=True)
-def any_positive(values: NumberArray[OneDimension]) -> Boolean:
-    """Checks whether any value is above zero, stopping at the first that is, with no temporary array."""
-    for index in range(values.shape[0]):
-        if values[index] > 0.0:
-            return True
-    return False

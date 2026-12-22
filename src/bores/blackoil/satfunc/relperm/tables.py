@@ -27,7 +27,7 @@ from bores.blackoil.satfunc.utils import build_pchip_interpolant, validate_stric
 from bores.constants import c
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
-from bores.precision import get_dtype, get_floating_point_info
+from bores.precision import get_compute_dtype, get_floating_point_info
 from bores.types import (
     Boolean,
     FluidPhase,
@@ -556,7 +556,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
 
     All stored arrays and all returned scalars / arrays use `dtype`. Query
     methods always cast their output to `dtype` before returning. Defaults to
-    `get_dtype()` when not specified.
+    `get_compute_dtype()` when not specified.
     """
 
     wetting_phase: FluidPhase | str = attrs.field(converter=FluidPhase)
@@ -652,7 +652,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
     dtype before returning, including the zero arrays returned for derivatives
     outside the saturation range and for absent phases.
 
-    Defaults to `get_dtype()` when `None`.
+    Defaults to `get_compute_dtype()` when `None`.
     """
 
     _remembered: dict[typing.Hashable, typing.Any] = attrs.field(
@@ -689,7 +689,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         validate_strictly_increasing(values=self.reference_saturation, name="reference_saturation")
 
         # Resolve and enforce dtype on all stored arrays
-        dtype = np.dtype(self.dtype) if self.dtype is not None else get_dtype()
+        dtype = np.dtype(self.dtype) if self.dtype is not None else get_compute_dtype()
         object.__setattr__(self, "dtype", dtype)
         object.__setattr__(
             self,
@@ -1722,7 +1722,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         :raises ValidationError: When required keywords are missing or the region
             index is out of range.
         """
-        dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
         region_index = max(satnum - 1, 0)
 
         def get_rows(keyword: str) -> list[dict[str, typing.Any]]:
@@ -2846,7 +2846,7 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
         :returns: `ThreePhaseRelPermTable` for the specified region.
         :raises ValidationError: When required keywords are missing.
         """
-        dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
         shared_kwargs: dict[str, typing.Any] = dict(
             satnum=satnum,
             number_of_base_points=number_of_base_points,

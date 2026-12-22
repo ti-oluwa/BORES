@@ -12,7 +12,10 @@ steps do not produce metrics. A value of `None` omits that metric for the step.
 
 Values are added to `StepReport.metrics`. `HistoryObserver.steps_table()` includes them as columns;
 the log, progress bar, and live panel display them when those observers are enabled. Built-in
-`process_rss` and `peak_rss` metrics report process memory in MiB.
+metrics, all read from the step report so they cost nothing: `process_rss` and `peak_rss` (process
+memory in MiB), `maximum_cnv`, `maximum_mass_balance_error`, `pressure_spread`,
+`seconds_per_newton_iteration` and `minimum_bottom_hole_pressure`. `DEFAULT_METRICS` is all of
+them.
 
 ```python
 import bores
@@ -54,14 +57,20 @@ if typing.TYPE_CHECKING:
     from bores.simulation.observers import RunInfo, StepReport
 
 __all__ = [
+    "DEFAULT_METRICS",
     "Metric",
     "MetricContext",
     "MetricRecorder",
     "count_bytes",
+    "maximum_cnv",
+    "maximum_mass_balance_error",
     "metric",
+    "minimum_bottom_hole_pressure",
     "peak_rss",
+    "pressure_spread",
     "process_rss",
     "render_metrics",
+    "seconds_per_newton_iteration",
 ]
 
 MAXIMUM_CONSECUTIVE_FAILURES = 3
@@ -163,6 +172,33 @@ def read_peak_rss() -> Number | None:
     return peak / 2**20 if sys.platform == "darwin" else peak / 2**10
 
 
+def get_maximum_cnv(context: MetricContext) -> Number | None:
+    """Largest convergence measure (CNV) of the step's last Newton iteration."""
+    return max(context.report.cnv) if context.report.cnv else None
+
+
+def get_maximum_mass_balance_error(context: MetricContext) -> Number | None:
+    """Largest absolute mass balance error of the step, over the components."""
+    balance = context.report.mass_balance
+    return max(abs(value) for value in balance) if balance else None
+
+
+def get_seconds_per_newton_iteration(context: MetricContext) -> Number | None:
+    """Wall time of the step, its cuts included, per Newton iteration."""
+    iterations = context.report.newton_iterations
+    return context.report.wall_time / iterations if iterations > 0 else None
+
+
+def get_minimum_bottom_hole_pressure(context: MetricContext) -> Number | None:
+    """Lowest bottom-hole pressure of the wells that are flowing, `None` if none is."""
+    pressures = [
+        well.bottom_hole_pressure
+        for well in context.report.wells
+        if np.isfinite(well.bottom_hole_pressure)
+    ]
+    return min(pressures) if pressures else None
+
+
 process_rss = Metric(
     name="process RSS",
     compute=lambda context: read_process_rss(),
@@ -178,6 +214,43 @@ peak_rss = Metric(
     format="{:,.0f}",
 )
 """Largest resident memory the process has had."""
+
+maximum_cnv = Metric(name="max CNV", compute=get_maximum_cnv, format="{:.3e}")
+"""Largest convergence measure (CNV) of the step: how far the worst cell is from converged."""
+
+maximum_mass_balance_error = Metric(
+    name="max mass balance error", compute=get_maximum_mass_balance_error, format="{:.3e}"
+)
+"""Largest absolute mass balance error of the step over the components."""
+
+pressure_spread = Metric(
+    name="pressure spread",
+    compute=lambda context: context.report.maximum_pressure - context.report.minimum_pressure,
+)
+"""Highest cell pressure less the lowest, in the pressure unit of the case."""
+
+seconds_per_newton_iteration = Metric(
+    name="s per Newton iteration",
+    compute=get_seconds_per_newton_iteration,
+    unit="s",
+    format="{:.3g}",
+)
+"""Wall time of the step per Newton iteration: what an iteration costs, as the run goes on."""
+
+minimum_bottom_hole_pressure = Metric(
+    name="min BHP", compute=get_minimum_bottom_hole_pressure, format="{:,.1f}"
+)
+"""Lowest bottom-hole pressure of the flowing wells."""
+
+DEFAULT_METRICS = (
+    maximum_cnv,
+    maximum_mass_balance_error,
+    pressure_spread,
+    seconds_per_newton_iteration,
+    minimum_bottom_hole_pressure,
+    process_rss,
+)
+"""Built-in metrics."""
 
 
 def count_bytes(obj: object, *, _seen: set[int] | None = None) -> int:

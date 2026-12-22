@@ -8,7 +8,7 @@ import numpy.typing as npt
 
 from bores.constants import c
 from bores.errors import ValidationError
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.reservoir.boundary.aquifers.carter_tracy import CarterTracyAquifer
 from bores.reservoir.boundary.aquifers.fetkovich import FetkovichAquifer
 from bores.reservoir.boundary.base import FluxBasis
@@ -312,10 +312,10 @@ def compile_boundary_conditions(
     :param boundary_conditions: The rich boundary condition set to compile. Converted to
         the reservoir's unit system first when the two differ.
     :param reservoir: Supplies `.grid`, for resolving owner cells once.
-    :param dtype: Output array dtype. `bores.precision.get_dtype()` if not given.
+    :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
     :returns: `CompiledBoundaryConditions`.
     """
-    resolved_dtype = np.dtype(dtype if dtype is not None else get_dtype())
+    resolved_dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
     if boundary_conditions.unit_system != reservoir.unit_system:
         boundary_conditions = boundary_conditions.convert(reservoir.unit_system)
     n_boundary_faces = len(reservoir.grid.boundary_face_indices)

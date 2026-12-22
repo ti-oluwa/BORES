@@ -138,7 +138,7 @@ def build_well_perforation_workspace(
     :param active_open: The well's flowing connection rows, as
         `compiled_system.get_flowing_connection_rows` gives them.
     :param connection_fluids: Reservoir conditions at those connections, in the same order.
-    :param dtype: Array data type. `bores.precision.get_dtype()` if not given.
+    :param dtype: Array data type. `bores.precision.get_compute_dtype()` if not given.
     :returns: The well's perforation workspace.
     """
     perforations = compiled_system.perforations

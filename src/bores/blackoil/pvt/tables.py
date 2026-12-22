@@ -28,7 +28,7 @@ from bores.blackoil.pvt.static import StaticPVT
 from bores.constants import c
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.reservoir.temperature import Temperature
 from bores.serde.stores import StoreSerializable
 from bores.types import (
@@ -739,7 +739,7 @@ class PVTTable(StoreSerializable):
             if data.dtype is not None:
                 self.dtype = np.dtype(data.dtype)
             else:
-                self.dtype = get_dtype()
+                self.dtype = get_compute_dtype()
                 data.ensure_dtype(self.dtype, force=True)
         else:
             self.dtype = np.dtype(dtype)

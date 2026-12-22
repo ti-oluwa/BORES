@@ -28,7 +28,7 @@ import numba
 import numpy as np
 import numpy.typing as npt
 
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.types import IntArray, Number, NumberArray, OneDimension
 from bores.wells.compile import CompiledWellSystem
 from bores.wells.hydraulics.base import ConnectionDerivatives, ConnectionFluids
@@ -93,11 +93,11 @@ def build_well_coupling_buffers(
 
     :param compiled_system: The compiled wells.
     :param cell_center_depths: Shape `(n_cells,)` depth of each cell's centre, positive down.
-    :param dtype: Floating point type of the value arrays. `bores.precision.get_dtype()` if not
+    :param dtype: Floating point type of the value arrays. `bores.precision.get_compute_dtype()` if not
         given.
     :returns: The buffers, laid out for the current completion statuses.
     """
-    resolved_dtype = np.dtype(dtype if dtype is not None else get_dtype())
+    resolved_dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
     capacity = compiled_system.perforations.cell_indices.shape[0]
     fluids = ConnectionFluids(**{  # type: ignore[arg-type]
         name: np.empty(capacity, dtype=resolved_dtype) for name in ConnectionFluids._fields

@@ -7,13 +7,18 @@ import pytest
 
 from bores.errors import ValidationError
 from bores.simulation.metrics import (
+    DEFAULT_METRICS,
     Metric,
     MetricRecorder,
     count_bytes,
+    maximum_cnv,
+    maximum_mass_balance_error,
     metric,
     peak_rss,
+    pressure_spread,
     process_rss,
     render_metrics,
+    seconds_per_newton_iteration,
 )
 from bores.simulation.observers import HistoryObserver, LogObserver
 from tests.simulation.test_run import make_fresh_case
@@ -29,6 +34,34 @@ def run_with_metrics(metrics: list[Metric], *observers) -> HistoryObserver:
     case, _, _ = make_fresh_case(name="three_phase")
     list(case.run(observers=[history, *observers], metrics=metrics))
     return history
+
+
+@pytest.mark.integration
+class TestDefaultMetrics:
+    """The built-in metrics are read from the step report and are recorded at every step."""
+
+    def test_each_is_a_column_that_agrees_with_the_step_report(self) -> None:
+        history = run_with_metrics([*DEFAULT_METRICS])
+        table = history.steps_table()
+        reports = history.steps
+        np.testing.assert_allclose(
+            table[pressure_spread.name],
+            [report.maximum_pressure - report.minimum_pressure for report in reports],
+        )
+        np.testing.assert_allclose(table[maximum_cnv.name], [max(r.cnv) for r in reports])
+        np.testing.assert_allclose(
+            table[maximum_mass_balance_error.name],
+            [max(abs(v) for v in r.mass_balance) for r in reports],
+        )
+        np.testing.assert_allclose(
+            table[seconds_per_newton_iteration.name],
+            [r.wall_time / r.newton_iterations for r in reports],
+        )
+
+    def test_a_step_without_newton_iterations_gives_no_cost_per_iteration(self) -> None:
+        context = type("Context", (), {})()
+        context.report = type("Report", (), {"newton_iterations": 0, "wall_time": 1.0})()
+        assert seconds_per_newton_iteration(context) is None
 
 
 @pytest.mark.integration

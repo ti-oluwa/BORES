@@ -10,7 +10,7 @@ from typing_extensions import Self
 
 from bores.constants import c
 from bores.errors import ValidationError
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.types import (
     Boolean,
     IntArray,
@@ -637,10 +637,10 @@ def compile_connection_derivatives(
     from. A sample without derivatives contributes `NaN` for each.
 
     :param connection_samples: One `ConnectionSample` per connection.
-    :param dtype: Array data type. `bores.precision.get_dtype()` if not given.
+    :param dtype: Array data type. `bores.precision.get_compute_dtype()` if not given.
     :returns: The derivatives at every connection.
     """
-    resolved_dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    resolved_dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     count = len(connection_samples)
     missing = ConnectionSampleDerivatives()
     sample_derivatives = [
@@ -722,7 +722,7 @@ def make_single_bore_tree(*, dtype: npt.DTypeLike = None) -> BranchTree:
     :param dtype: Floating-point dtype of the depth arrays.
     :returns: A tree with no laterals.
     """
-    resolved_dtype = get_dtype() if dtype is None else dtype
+    resolved_dtype = get_compute_dtype() if dtype is None else dtype
     return BranchTree(
         branch_indices=np.empty(0, dtype=np.int64),
         branch_numbers=np.empty(0, dtype=np.int64),
@@ -818,10 +818,10 @@ def compile_connection_fluids(
     Compiles a well's connection samples into the arrays it is resolved against.
 
     :param connection_samples: One `ConnectionSample` per connection.
-    :param dtype: Array data type. `bores.precision.get_dtype()` if not given.
+    :param dtype: Array data type. `bores.precision.get_compute_dtype()` if not given.
     :returns: The conditions at every connection.
     """
-    resolved_dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    resolved_dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     count = len(connection_samples)
 
     def gather(read: typing.Callable[[ConnectionSample], Number]) -> NumberArray[OneDimension]:

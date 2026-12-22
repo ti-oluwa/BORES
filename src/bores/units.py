@@ -1,7 +1,10 @@
 import contextvars
 import typing
 import warnings
+from datetime import datetime, timedelta
 from uuid import uuid4
+
+import numpy as np
 
 from bores.constants import Constants, c
 from bores.errors import ValidationError
@@ -719,3 +722,90 @@ def get_conversion_factors(
             f"to {to_system.value!r}. Supported pairs: {pairs}."
         )
     return table[key]
+
+
+def get_hydrostatic_gradient_factor(unit_system: UnitSystem) -> float:
+    """
+    Returns the hydrostatic pressure-gradient constant for the given unit
+    system.
+
+    The returned value is the multiplier used to convert density into the
+    local pressure gradient in each unit system.
+    """
+    if unit_system == UnitSystem.FIELD:
+        return c.HYDROSTATIC_GRADIENT_FACTOR_FIELD  # psi per (lbm/ft^3 * ft)
+    elif unit_system == UnitSystem.METRIC:
+        return c.HYDROSTATIC_GRADIENT_FACTOR_METRIC  # bar per (kg/m^3 * m)
+    elif unit_system == UnitSystem.LAB:
+        return c.HYDROSTATIC_GRADIENT_FACTOR_LAB  # atm per (g/cm^3 * cm)
+    elif unit_system == UnitSystem.SI:
+        return c.HYDROSTATIC_GRADIENT_FACTOR_SI  # Pa per (kg/m^3 * m)
+    raise ValueError(f"Unsupported unit system: {unit_system!r}")
+
+
+def get_darcy_flow_constant(unit_system: UnitSystem) -> float:
+    """
+    Returns the constant that turns `T_geom * dp / mu` into a reservoir rate in `unit_system`,
+    where `T_geom` is the geometric transmissibility `k * A / L` (mD * length) and `dp / mu` is
+    pressure over viscosity.
+
+    It is the radial flow constant without its `2 pi`: 6.3283e-3 (ft^3/day) per
+    (mD * ft / cP / psi) in FIELD units. A deck NNC transmissibility is already in
+    reservoir-rate units, so it needs no constant; a face does.
+
+    :param unit_system: Unit system of the result.
+    :returns: The constant.
+    """
+    if unit_system == UnitSystem.FIELD:
+        return c.RADIAL_FLOW_CONSTANT_FIELD / (2.0 * np.pi)
+    elif unit_system == UnitSystem.METRIC:
+        return c.RADIAL_FLOW_CONSTANT_METRIC / (2.0 * np.pi)
+    elif unit_system == UnitSystem.LAB:
+        return c.RADIAL_FLOW_CONSTANT_LAB / (2.0 * np.pi)
+    elif unit_system == UnitSystem.SI:
+        return c.RADIAL_FLOW_CONSTANT_SI / (2.0 * np.pi)
+    raise ValueError(f"Unsupported unit system: {unit_system!r}")
+
+
+TIME_UNIT_PER_UNIT_SYSTEM: dict[UnitSystem, typing.Literal["days", "hours", "seconds"]] = {
+    UnitSystem.FIELD: "days",
+    UnitSystem.METRIC: "days",
+    UnitSystem.LAB: "hours",
+    UnitSystem.SI: "seconds",
+}
+"""Elapsed-time unit each `UnitSystem` uses, matching the deck convention."""
+
+
+def get_current_date(
+    *, start_date: datetime, elapsed_time: Number, unit_system: UnitSystem
+) -> datetime:
+    """
+    Converts an elapsed-time offset into a calendar date.
+
+    :param start_date: The run's start date.
+    :param elapsed_time: Time since `start_date`, in `unit_system`'s own
+        time unit (days for `FIELD`/`METRIC`, hours for `LAB`, seconds for `SI`).
+    :param unit_system: Determines `elapsed_time`'s unit.
+    :returns: `start_date` plus `elapsed_time`.
+    """
+    return start_date + timedelta(**{TIME_UNIT_PER_UNIT_SYSTEM[unit_system]: float(elapsed_time)})
+
+
+def get_current_time(
+    *, start_date: datetime, current_date: datetime, unit_system: UnitSystem
+) -> float:
+    """
+    Converts a calendar date into an elapsed-time offset from `start_date`.
+
+    :param start_date: The run's start date.
+    :param current_date: The date to find the elapsed time to.
+    :param unit_system: Determines the result's unit (days for
+        `FIELD`/`METRIC`, hours for `LAB`, seconds for `SI`).
+    :returns: `current_date - start_date`, in `unit_system`'s own time unit.
+    """
+    total_seconds = (current_date - start_date).total_seconds()
+    if unit_system is UnitSystem.SI:
+        return total_seconds
+    if unit_system is UnitSystem.LAB:
+        return total_seconds * c.DAYS_PER_SECOND * c.HOURS_PER_DAY
+    return total_seconds * c.DAYS_PER_SECOND

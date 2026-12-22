@@ -32,7 +32,7 @@ from bores.types import (
     OneDimension,
     TwoDimensions,
 )
-from bores.utils import get_darcy_flow_constant
+from bores.units import get_darcy_flow_constant
 
 __all__ = [
     "AquiferConnection",

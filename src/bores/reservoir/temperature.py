@@ -7,7 +7,7 @@ from typing_extensions import Self
 
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.serde.stores import StoreSerializable
 from bores.types import (
     CellArray,
@@ -327,12 +327,12 @@ class Temperature:
             `unit_system` length units (positive downward). Required for
             `TemperatureGradient` and `TemperatureTable` specs; ignored
             (but still required) for scalar specs.
-        :param dtype: Output dtype; defaults to `get_dtype()`.
+        :param dtype: Output dtype; defaults to `get_compute_dtype()`.
         :returns: Shape `(n_cells,)` `CellArray` of temperature values in
             `unit_system` temperature units.
         """
         assert self.regions is not None
-        dtype = np.dtype(dtype if dtype is not None else get_dtype())
+        dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
         n_cells = x_regions.size
         default_spec = self.regions[-1]
 
@@ -427,7 +427,7 @@ class Temperature:
             )
 
         unit_system = deck_file.unit_system
-        dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
 
         tempvd_records: list[list[dict[str, typing.Any]]] | None = deck_file.get(
             "TEMPVD"

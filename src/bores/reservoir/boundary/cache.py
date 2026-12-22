@@ -20,7 +20,7 @@ import numba
 import numpy as np
 import numpy.typing as npt
 
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.reservoir.boundary.aquifers import carter_tracy, fetkovich
 from bores.reservoir.boundary.compile import (
     CARTER_TRACY_AQUIFER_KIND,
@@ -347,14 +347,14 @@ def compute_boundary_cache(
     :param pressure: Current (trial or accepted) cell pressures.
     :param time: The time being solved for, the end of the step in progress. An aquifer's rate
         is its influx since the last committed time divided by the length of that step.
-    :param dtype: Output array dtype. `bores.precision.get_dtype()` if not given.
+    :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
     :param out: Reuse an existing `BoundaryCache`'s buffers instead of allocating new ones.
     :param phase_pressures: Shape `(n_cells, 3)` pressure of each phase, columns oil, water, gas.
         When given, a productivity index face reads the pressure of its own phase and an aquifer
         the water pressure. `None` reads `pressure` for all of them.
     :returns: This iteration's `BoundaryCache`.
     """
-    resolved_dtype = np.dtype(dtype if dtype is not None else get_dtype())
+    resolved_dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
     n_aquifers = compiled.aquifers.kinds.shape[0]
     if out is not None:
         pressure_values, flux_values, is_dirichlet, flux_derivatives, rate_derivatives = out

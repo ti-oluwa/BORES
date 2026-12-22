@@ -8,7 +8,7 @@ import numpy.typing as npt
 from typing_extensions import Self
 
 from bores.grids.base import Grid
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.reservoir.multregt import apply_region_multipliers
 from bores.reservoir.regions import Regions
 from bores.reservoir.rock import Rock
@@ -133,11 +133,11 @@ def compute_connection_transmissibilities(
     :param regions: Optional regions. Their `MULTREGT` multipliers, if any, scale the interior
         faces and the NNCs.
     :param net_to_gross: Optional override for the NTG array.
-    :param dtype: NumPy floating dtype for output arrays. Defaults to `bores.get_dtype()`.
+    :param dtype: NumPy floating dtype for output arrays. Defaults to `bores.get_compute_dtype()`.
     :returns: `ConnectionTransmissibilities` named tuple.
     :raises ValueError: If permeability or NTG array lengths do not match `grid.n_cells`.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     target_unit_system = unit_system if unit_system is not None else grid.unit_system
     unit_conversion_table: UnitConversionTable | None = None
     if target_unit_system != grid.unit_system:

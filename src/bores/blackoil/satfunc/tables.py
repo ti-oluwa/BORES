@@ -22,7 +22,7 @@ from bores.blackoil.satfunc.utils import (
     pchip_resample,
 )
 from bores.errors import ValidationError
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.types import (
     Boolean,
     FluidPhase,
@@ -875,7 +875,7 @@ def as_three_phase_relperm_table(
         table's dtype, else the global dtype.
     :return: `ThreePhaseRelPermTable` with piecewise-linear sub-tables.
     """
-    dtype = np.dtype(dtype if dtype is not None else getattr(table, "dtype", get_dtype()))
+    dtype = np.dtype(dtype if dtype is not None else getattr(table, "dtype", get_compute_dtype()))
     if isinstance(table, ThreePhaseRelPermTable):
         return _resample_three_phase_relperm_table(
             table,
@@ -1226,7 +1226,7 @@ def as_three_phase_capillary_pressure_table(
         table's dtype, else the global dtype.
     :return: `ThreePhaseCapillaryPressureTable` backed by piecewise-linear sub-tables.
     """
-    dtype = np.dtype(dtype if dtype is not None else getattr(table, "dtype", get_dtype()))
+    dtype = np.dtype(dtype if dtype is not None else getattr(table, "dtype", get_compute_dtype()))
     current_unit_system = table.unit_system
     if current_unit_system is None:
         raise ValidationError(

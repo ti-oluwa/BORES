@@ -8,7 +8,7 @@ from bores.errors import StorageError
 from bores.serde.base import SerializableT
 from bores.serde.stores._listfile import EntryRecord, ListFileStore
 from bores.serde.stores.base import atomic_write
-from bores.utils import safe_json_dumps
+from bores.serde.utils import safe_json_dumps
 
 __all__ = ["JSONStore"]
 

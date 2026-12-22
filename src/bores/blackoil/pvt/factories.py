@@ -13,7 +13,7 @@ from bores.blackoil.pvt.data import PVTData, PVTDataSet, get_stb_to_volume_facto
 from bores.blackoil.pvt.tables import PVTTable
 from bores.constants import c
 from bores.errors import ValidationError
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.types import (
     FluidPhase,
     NDimension,
@@ -196,7 +196,7 @@ def build_oil_pvt_data(
 
     n_p = len(pressures)
     n_t = len(temperatures)
-    dtype = np.dtype(dtype if dtype is not None else get_dtype())
+    dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
 
     _, gas_gravity, pvt_table = _resolve_gas(gas, gas_gravity)
     assert gas_gravity is not None
@@ -534,7 +534,7 @@ def build_gas_pvt_data(
     gas_name, gas_gravity, pvt_table = _resolve_gas(gas, gas_gravity)
     assert gas_gravity is not None
 
-    dtype = np.dtype(dtype if dtype is not None else get_dtype())
+    dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
     n_p = len(pressures)
     n_t = len(temperatures)
 
@@ -738,7 +738,7 @@ def build_water_pvt_data(
     if temperatures.ndim != 1 or not np.all(np.diff(temperatures) > 0):
         raise ValidationError("`temperatures` must be a strictly increasing 1-D array.")
 
-    dtype = np.dtype(dtype if dtype is not None else get_dtype())
+    dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
     n_p = len(pressures)
     n_t = len(temperatures)
 

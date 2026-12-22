@@ -17,7 +17,7 @@ from bores.blackoil.satfunc.relperm.hysteresis.base import HysteresisRelPermTabl
 from bores.blackoil.satfunc.relperm.tables import RelativePermeabilityTable
 from bores.blackoil.satfunc.scaling.endpoints import GroupedEndpoints
 from bores.blackoil.satfunc.scaling.factories import is_scalable
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.reservoir.regions import RegionGroups, group_cells_by_region
 from bores.types import (
     Boolean,
@@ -257,7 +257,7 @@ def compute_satfunc_cache(
             )
         cache = out
     else:
-        dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
         cache = make_new_cache(n_cells, dtype=dtype)
 
     cache.saturation_region[:] = saturation_region

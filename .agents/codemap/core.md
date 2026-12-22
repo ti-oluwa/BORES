@@ -31,7 +31,7 @@ Import from submodules: `from bores.deck import DeckFile`, `from bores.simulatio
 ## units.py (708L)
 `UnitSystemContext` (temporary process-local override), `get_unit_system()/set_unit_system()` (+ proxy), `build_unit_conversion_table(constants=None)`,
 `resolve_unit_conversion_table(table)`, `get_conversion_factors(from, to, table=)` -> `UnitConversionFactors`. `UnitConversionTable` is the per-pair table
-type everything's `.convert(target, table=)` takes. Reservoir/BlackOilModel constructors build one table and share it.
+type everything's `.convert(target, table=)` takes. Reservoir/BlackOilModel constructors build one table and share it. Also `get_hydrostatic_gradient_factor`, `get_darcy_flow_constant` (unit-system constants) and `get_current_date`/`get_current_time` (elapsed time <-> calendar date, `TIME_UNIT_PER_UNIT_SYSTEM`).
 
 ## errors.py (272L)  — all derive `BORESError`
 `ValidationError(ValueError)`, `NotSupportedError`, `PreconditionerError`, `SolverError` -> `WellConvergenceError`, `ComputationError`,
@@ -47,12 +47,11 @@ type everything's `.convert(target, table=)` takes. Reservoir/BlackOilModel cons
 Pattern: `thing.validate(report=report)` composes into parents (see `BlackOilModel.validate`, `Reservoir.validate`).
 
 ## precision.py (84L)
-`get_dtype/set_dtype/with_precision(ctx)/use_64bit_precision/use_32bit_precision/get_floating_point_info`. Global default dtype; `constants` epsilons depend on it.
+`get_dtype/set_dtype/with_precision(ctx)/use_64bit_precision/use_32bit_precision` set the STORAGE precision (default float64): `SimulationCase.output_dtype` and the arrays of yielded states. `get_compute_dtype()`/`COMPUTE_DTYPE` is always float64: everything solved (tables, caches, equilibration, wells, workspaces, the Newton and linear solves) and `get_floating_point_info()` (which the `constants` epsilons use) default to it. Use `get_compute_dtype` for anything the solver reads.
 
-## utils.py (532L)
-`array()` (dtype-enforcing np.array), numba helpers (`clip`, `clip_scalar`, `apply_mask`, `get_mask`, overloaded `min_/max_/atleast_1d`, `any_positive`),
-`safe_json_dumps/loads` (orjson + ndarray encoding), `scale/scale_non_empty/scale_and_offset` (dtype-preserving multiplies used by `convert`),
-`get_hydrostatic_gradient_factor(unit_system)`, `get_darcy_flow_constant(unit_system)` (radial constant / 2π), `get_current_date/get_current_time` (elapsed ↔ calendar), `iterate_regions(region_index)`, `none_if_nan`, `close_iterator`.
+## utils.py
+Generic array helpers only: `array()` (dtype-enforcing np.array), numba helpers (`clip`, `clip_scalar`, `apply_mask`, `get_mask`, overloaded `min_/max_/atleast_1d`), `scale/scale_non_empty/scale_and_offset` (dtype-preserving multiplies used by `convert`), `is_array`, `is_scalar_like`, `none_if_nan`.
+Moved out: `get_hydrostatic_gradient_factor`, `get_darcy_flow_constant`, `get_current_date/get_current_time`, `TIME_UNIT_PER_UNIT_SYSTEM` -> `units.py`; `safe_json_dumps/loads`, `close_iterator` -> `serde/utils.py`; `RegionSelector`, `iterate_regions` -> `reservoir/regions.py`; `any_positive` -> `reservoir/mass.py`.
 
 ## datastructures.py (340L)
 `GridDimensions(nx,ny,nz)` NamedTuple (flat_index/ijk_index with Fortran i-fastest convention), `MapAxes` (GRDECL MAPAXES with rotation_matrix),

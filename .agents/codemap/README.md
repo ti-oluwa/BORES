@@ -86,7 +86,7 @@ residual/delta/accumulation/flux/mobility/transmissibility/jacobian arrays.
 - **Persistence**: `Serializable` (cattrs-based) / `StoreSerializable` (adds `.save/.read` to HDF5/Zarr/JSON/YAML stores).
 - **Constants**: read via the context-aware proxy `from bores.constants import c` -> `c.SATURATION_EPSILON` (dtype-aware factories). Don't hardcode epsilons; recent commits moved them into constants.
 - **Units**: four systems `FIELD, METRIC, LAB, SI` (`types.UnitSystem`), converted with `build_unit_conversion_table()` / `UnitConversionTable`; `get_unit_system()` context var; most objects carry `unit_system`.
-- **Precision**: `bores.precision.get_dtype()/set_dtype()/with_precision()`; arrays should respect it (`utils.array`).
+- **Precision**: the solve is always float64 (`get_compute_dtype()`). `get_dtype()/set_dtype()/with_precision()` set only the storage precision (`SimulationCase.output_dtype`, yielded states).
 - **Performance style**: `@numba.njit(cache=True[, parallel=True])` kernels; **J** in these maps = a numba kernel. Structure-of-Arrays "compiled" forms (CSR-ish `*_offsets` + flat arrays) for wells/BCs. Workspaces preallocate buffers reused each step.
 - **Naming** (from `structure.md`): physical fields singular (`porosity`, `pressure`), region-number fields singular (`pvt_region`, `saturation_region`), collections of tables plural (`PVTTables`, `SatFuncTables`, `RockCompressibilityTables`).
 - **Errors**: everything derives `BORESError` (see core.md). Wrap loader stages in `CaseLoadError(...) from exc`.

@@ -17,7 +17,7 @@ from typing_extensions import Self
 from bores.errors import StorageError, StreamError
 from bores.serde.base import SerializableT
 from bores.serde.stores.base import DataStore, EntryMeta
-from bores.utils import close_iterator
+from bores.serde.utils import close_iterator
 
 __all__ = ["DataStream", "StreamProgress"]
 

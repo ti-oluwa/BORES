@@ -2,6 +2,7 @@
 
 import json
 import typing
+from collections.abc import Iterator
 
 import numpy as np
 import orjson
@@ -9,13 +10,18 @@ import pytest
 
 from bores.serde.utils import (
     AnyArray,
+    close_iterator,
     deserialize_ndarray,
     dump_ndarray,
     native_ndarrays,
+    safe_json_dumps,
+    safe_json_loads,
     serialize_ndarray,
 )
 from bores.types import (
+    AnyDimension,
     FloatArray,
+    NumberArray,
     OneDimension,
     ThreeDimensions,
     TwoDimensions,
@@ -403,3 +409,63 @@ class TestNativeArrays:
         with native_ndarrays(min_size=1):
             pass
         assert isinstance(dump_ndarray(np.random.default_rng(0).random(5000)), dict)
+
+
+class TestSafeJson:
+    """Arrays survive a JSON round trip: small ones as lists, large ones as base64."""
+
+    @pytest.mark.parametrize(
+        "values",
+        [
+            np.arange(6, dtype=np.float64).reshape(2, 3),
+            np.arange(10, dtype=np.int32),
+            np.linspace(0.0, 1.0, 500, dtype=np.float32),
+            np.arange(2000, dtype=np.float64).reshape(20, 100),
+            np.arange(60, dtype=np.float64).reshape(3, 4, 5),
+        ],
+        ids=["small-2d", "small-int", "large-1d", "large-2d", "3d"],
+    )
+    def test_an_array_round_trips_with_its_dtype_and_shape(
+        self, values: NumberArray[AnyDimension]
+    ) -> None:
+        restored = safe_json_loads(safe_json_dumps({"values": values}))["values"]
+        assert restored.dtype == values.dtype
+        assert restored.shape == values.shape
+        np.testing.assert_array_equal(restored, values)
+
+    def test_arrays_inside_lists_and_nested_dicts_are_decoded(self) -> None:
+        data = {"a": [{"b": np.arange(3.0)}], "n": 1, "s": "text"}
+        restored = safe_json_loads(safe_json_dumps(data))
+        np.testing.assert_array_equal(restored["a"][0]["b"], np.arange(3.0))
+        assert restored["n"] == 1 and restored["s"] == "text"
+
+    def test_an_unsupported_object_is_rejected(self) -> None:
+        with pytest.raises(TypeError, match="not JSON serializable"):
+            safe_json_dumps({"x": object()})
+
+
+class TestCloseIterator:
+    """`close_iterator` closes what it can and never raises."""
+
+    def test_it_closes_a_generator(self) -> None:
+        def numbers() -> Iterator[int]:
+            yield 1
+            yield 2
+
+        generator = numbers()
+        next(generator)
+        close_iterator(generator)
+        with pytest.raises(StopIteration):
+            next(generator)
+
+    def test_it_ignores_an_object_without_close(self) -> None:
+        close_iterator(iter([1, 2]))
+
+    def test_it_logs_and_swallows_a_failing_close(self, caplog: pytest.LogCaptureFixture) -> None:
+        class Broken:
+            def close(self) -> None:
+                raise RuntimeError("cannot close")
+
+        with caplog.at_level("WARNING"):
+            close_iterator(Broken())
+        assert "cannot close" in caplog.text

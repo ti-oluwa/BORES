@@ -8,7 +8,7 @@ import numpy.typing as npt
 from bores.correlations.water import compute_salinity_from_molality
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.types import CellArray, Integer, Number
 
 __all__ = ["load_salinity", "resolve_salinity"]
@@ -30,12 +30,12 @@ def resolve_salinity(
 
     :param salinity: A single salinity for every cell, or the salinity of each cell.
     :param n_cells: Number of cells.
-    :param dtype: Dtype of the result. `bores.precision.get_dtype()` if not given.
+    :param dtype: Dtype of the result. `bores.precision.get_compute_dtype()` if not given.
     :returns: The salinity of each cell, shape `(n_cells,)`.
     :raises ValidationError: If the salinity has the wrong shape, is not finite, or is outside
         the range from 0 to 1,000,000 ppm.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     values = np.asarray(salinity, dtype=dtype)
     if values.ndim == 0:
         values = np.full(n_cells, values, dtype=dtype)
@@ -67,7 +67,7 @@ def load_salinity(
 
     :param deck_file: The deck to read.
     :param n_cells: Number of cells.
-    :param dtype: Dtype of the result. `bores.precision.get_dtype()` if not given.
+    :param dtype: Dtype of the result. `bores.precision.get_compute_dtype()` if not given.
     :returns: The salinity of each cell, or `None` if the deck has no `SALINITY`.
     """
     record = deck_file.get("SALINITY")

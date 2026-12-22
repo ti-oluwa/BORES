@@ -16,8 +16,7 @@ from bores.reservoir.boundary.base import BoundaryCondition, FluxBasis
 from bores.reservoir.boundary.conditions import BoundaryConditions, BoundaryRegion
 from bores.reservoir.boundary.types import ConstantFluxBoundary
 from bores.types import IntArray, Integer, Number, NumberArray, OneDimension, UnitSystem
-from bores.units import get_conversion_factors
-from bores.utils import get_hydrostatic_gradient_factor
+from bores.units import get_conversion_factors, get_hydrostatic_gradient_factor
 
 if typing.TYPE_CHECKING:
     from bores.blackoil.pvt.regions import PVT

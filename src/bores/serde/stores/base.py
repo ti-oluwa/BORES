@@ -14,7 +14,7 @@ from typing_extensions import ParamSpec, Self
 
 from bores.errors import BORESError, StorageError
 from bores.serde.base import Serializable, SerializableT
-from bores.utils import close_iterator
+from bores.serde.utils import close_iterator
 
 __all__ = ["DataStore", "StoreSerializable"]
 

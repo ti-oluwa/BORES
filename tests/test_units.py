@@ -1,17 +1,30 @@
 """Tests for `bores.units`."""
 
 import itertools
+from datetime import datetime, timedelta
 
+import numpy as np
 import pytest
 
+from bores.constants import c
 from bores.errors import ValidationError
-from bores.types import Number, UnitConversionFactors, UnitConversionTable, UnitSystem
+from bores.types import (
+    Number,
+    UnitConversionFactors,
+    UnitConversionTable,
+    UnitSystem,
+)
 from bores.units import (
     IDENTITY_FACTORS,
+    TIME_UNIT_PER_UNIT_SYSTEM,
     UNIT_CONVERSION_TABLE,
     UnitSystemContext,
     build_unit_conversion_table,
     get_conversion_factors,
+    get_current_date,
+    get_current_time,
+    get_darcy_flow_constant,
+    get_hydrostatic_gradient_factor,
     get_unit_system,
     set_unit_system,
     u,
@@ -173,3 +186,140 @@ class TestSetUnitSystem:
         finally:
             set_unit_system(UnitSystem.FIELD)
         assert get_unit_system() is UnitSystem.FIELD
+
+
+class TestHydrostaticGradientFactor:
+    """The factor turns a density into a pressure gradient in the unit system's units."""
+
+    @pytest.mark.parametrize(
+        ("unit_system", "constant"),
+        [
+            (UnitSystem.FIELD, "HYDROSTATIC_GRADIENT_FACTOR_FIELD"),
+            (UnitSystem.METRIC, "HYDROSTATIC_GRADIENT_FACTOR_METRIC"),
+            (UnitSystem.LAB, "HYDROSTATIC_GRADIENT_FACTOR_LAB"),
+            (UnitSystem.SI, "HYDROSTATIC_GRADIENT_FACTOR_SI"),
+        ],
+    )
+    def test_reads_the_constant_of_the_unit_system(
+        self, unit_system: UnitSystem, constant: str
+    ) -> None:
+        assert get_hydrostatic_gradient_factor(unit_system) == getattr(c, constant)
+
+    def test_fresh_water_gradient_in_field_units_is_about_0_433_psi_per_ft(self) -> None:
+        assert 62.4 * get_hydrostatic_gradient_factor(UnitSystem.FIELD) == pytest.approx(
+            0.433, rel=1e-2
+        )
+
+    def test_fresh_water_gradient_in_si_units_is_about_9806_pa_per_m(self) -> None:
+        assert 1000.0 * get_hydrostatic_gradient_factor(UnitSystem.SI) == pytest.approx(
+            9806.65, rel=1e-3
+        )
+
+
+class TestDates:
+    """Elapsed time and calendar dates convert each way in the unit system's time unit."""
+
+    START = datetime(2020, 1, 1)
+
+    def test_each_unit_system_has_a_time_unit(self) -> None:
+        assert set(TIME_UNIT_PER_UNIT_SYSTEM) == set(UnitSystem)
+
+    @pytest.mark.parametrize(
+        ("unit_system", "elapsed", "expected"),
+        [
+            (UnitSystem.FIELD, 10.0, timedelta(days=10)),
+            (UnitSystem.METRIC, 1.5, timedelta(days=1, hours=12)),
+            (UnitSystem.LAB, 36.0, timedelta(days=1, hours=12)),
+            (UnitSystem.SI, 3600.0, timedelta(hours=1)),
+        ],
+    )
+    def test_get_current_date(
+        self, unit_system: UnitSystem, elapsed: Number, expected: timedelta
+    ) -> None:
+        date = get_current_date(
+            start_date=self.START, elapsed_time=elapsed, unit_system=unit_system
+        )
+        assert date == self.START + expected
+
+    @pytest.mark.parametrize("unit_system", list(UnitSystem))
+    def test_the_two_conversions_are_inverses(self, unit_system: UnitSystem) -> None:
+        date = get_current_date(start_date=self.START, elapsed_time=7.25, unit_system=unit_system)
+        elapsed = get_current_time(
+            start_date=self.START, current_date=date, unit_system=unit_system
+        )
+        assert elapsed == pytest.approx(7.25)
+
+    def test_get_current_time_in_days(self) -> None:
+        elapsed = get_current_time(
+            start_date=self.START,
+            current_date=self.START + timedelta(days=3, hours=12),
+            unit_system=UnitSystem.FIELD,
+        )
+        assert elapsed == pytest.approx(3.5)
+
+
+class TestDarcyFlowConstant:
+    """The constant that turns `k A / L * dp / mu` into a reservoir rate, in each unit system."""
+
+    @pytest.mark.parametrize(
+        ("unit_system", "expected"),
+        [
+            # Textbook values: ft3/day per mD ft/cP/psi, m3/day per mD m/cP/bar, cm3/hr per
+            # mD cm/cP/atm, and the SI constant, which is 1
+            (UnitSystem.FIELD, 6.3283e-3),
+            (UnitSystem.METRIC, 8.5270e-3),
+            (UnitSystem.LAB, 3.6),
+            (UnitSystem.SI, 1.0),
+        ],
+    )
+    def test_it_matches_the_textbook_value(self, unit_system: UnitSystem, expected: float) -> None:
+        assert get_darcy_flow_constant(unit_system) == pytest.approx(expected, rel=1e-4)
+
+    def test_a_face_and_an_nnc_carrying_the_scaled_value_give_the_same_flux(self) -> None:
+        from bores.grids.factories.cartesian import make_cartesian_grid
+        from bores.reservoir.transmissibility import ConnectionTransmissibilities
+        from bores.solvers.topology import build_active_cell_map, build_connections
+
+        geometric = 12.5
+        constant = get_darcy_flow_constant(UnitSystem.FIELD)
+        active = build_active_cell_map(active_mask=np.ones(2, dtype=bool))
+
+        def rate(*, grid: object, transmissibilities: ConnectionTransmissibilities) -> float:
+            connections = build_connections(
+                grid=grid,  # type: ignore[arg-type]
+                transmissibilities=transmissibilities,
+                active=active,
+                darcy_constant=constant,
+                gravity_constant=0.0,
+            )
+            assert connections.get_count() == 1
+            return float(connections.transmissibility[0] * 100.0 / 2.0)
+
+        by_face = rate(
+            grid=make_cartesian_grid(nx=2, ny=1, nz=1, dx=10.0, dy=10.0, dz=5.0),
+            transmissibilities=ConnectionTransmissibilities(
+                interior=np.array([geometric]),
+                boundary=np.zeros(0),
+                nnc=None,
+                unit_system=UnitSystem.FIELD,
+            ),
+        )
+        by_nnc = rate(
+            grid=make_cartesian_grid(
+                nx=2,
+                ny=1,
+                nz=1,
+                dx=10.0,
+                dy=10.0,
+                dz=5.0,
+                nnc_cell_indices=np.array([[0, 1]]),
+                nnc_transmissibilities=np.array([constant * geometric]),
+            ),
+            transmissibilities=ConnectionTransmissibilities(
+                interior=np.zeros(1),
+                boundary=np.zeros(0),
+                nnc=np.array([constant * geometric]),
+                unit_system=UnitSystem.FIELD,
+            ),
+        )
+        assert by_nnc == pytest.approx(by_face, rel=1e-12)

@@ -99,7 +99,7 @@ df = summary.report.as_dataframe()  # the deck's SUMMARY vectors, FOPR, WBHP, ..
 
 ### The state
 
-`update.state` holds the reservoir's and wells' states at that time, in the case's output precision (float32 by default; the solve itself runs in float64):
+`update.state` holds the reservoir's and wells' states at that time, in the case's `output_dtype` (float64 unless you choose float32, which halves the memory of every state you keep; the solve itself always runs in float64):
 
 ```python
 reservoir = update.state.reservoir
@@ -122,6 +122,39 @@ mesh = make_pyvista_grid(
 )
 mesh.plot(scalars="So", show_edges=True)
 ```
+
+## Stream a run to disk
+
+A long run should not have to fit in memory. `bores.states_of` turns a run into a stream of model states, and `DataStream` writes them to a store as they arrive, in the background if you like. Pick the backend by the file extension: `.h5`, `.zarr`, `.json` or `.yaml`.
+
+```python
+from bores.blackoil.state import BlackOilModelState
+from bores.serde import DataStream, open_store
+
+store = open_store("spe1.h5")  # HDF5; the store is created on the first write
+states = bores.states_of(case.run(yield_states=True))
+
+with DataStream(
+    BlackOilModelState,
+    source=states,
+    store=store,
+    batch_size=10,  # write ten states at a time
+    background_io=True,  # on a thread, so the solve never waits for the disk
+) as stream:
+    for state in stream:  # drive the run; each state is saved as it passes
+        print(f"day {state.time:7.1f}  mean pressure {state.reservoir.pressure.mean():8.1f}")
+```
+
+Come back to the run whenever you like, and read only what you need. Nothing is loaded until you ask for it:
+
+```python
+stream = DataStream(BlackOilModelState, store=open_store("spe1.h5"))
+last = stream.last()  # the final state
+for state in stream.replay(indices=[0, 10, 20]):  # or `predicate=` on the entry's metadata
+    print(state.time)
+```
+
+Keep every tenth state with `save=lambda state: ...`, stop on a condition with `stream.until(...)`, or checkpoint with `checkpoint_store=` and `checkpoint_interval=` so a crash costs minutes, not the run.
 
 ## Watch a run: display, history and observers
 

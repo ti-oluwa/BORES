@@ -8,7 +8,7 @@ import numpy as np
 import numpy.typing as npt
 
 from bores.errors import ValidationError
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.types import (
     Boolean,
     IntArray,
@@ -208,10 +208,10 @@ def build_perforation_workspace(
         rates. One (the default) in the unit systems where a stock-tank volume is a plain volume.
     :param surface_rate_weights: What a unit of the oil, water and gas surface rate counts
         toward a rate target, used as given so that later changes to it apply. Ones if not given.
-    :param dtype: Output array dtype. `bores.precision.get_dtype()` if not given.
+    :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
     :returns: `PerforationWorkspace` for this well.
     """
-    resolved_dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    resolved_dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     n = len(well_indices)
     resolved_fluids = ConnectionFluids(
         *(np.asarray(array, dtype=resolved_dtype) for array in connection_fluids)  # type: ignore[arg-type]
@@ -681,11 +681,11 @@ def build_wells_workspace(
     :param well_offsets: Shape `(n_wells + 1,)`. Where each well's connections start, as
         `CompiledPerforations.well_offsets` gives it. Sizes the stored well derivatives. Without
         it no derivatives can be stored.
-    :param dtype: Output array dtype. `bores.precision.get_dtype()` if not given.
+    :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
     :returns: `WellsWorkspace` with every row `NaN`/`UNSET_INT`/`0`.
     :raises ValidationError: If `well_offsets` does not match `n_wells` and `n_connections`.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     if well_offsets is None:
         derivative_offsets = np.zeros(n_wells + 1, dtype=np.int64)
     else:

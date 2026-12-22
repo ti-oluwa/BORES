@@ -49,7 +49,7 @@ from bores.solvers.workspace import SolverWorkspace, build_solver_workspace
 from bores.timestep.control import Time
 from bores.types import Boolean, Integer, Number, UnitSystem
 
-__all__ = ["RunSummary", "run"]
+__all__ = ["RunSummary", "RunUpdate", "run", "states_of"]
 
 logger = logging.getLogger(__name__)
 
@@ -219,7 +219,7 @@ def run(
     Runs `case` to the end of its timer, yielding its progress along the way.
 
     The run's constants (`case.runspec.constants`) are in force while it runs, and the arrays of
-    the states it yields have the case's precision (`case.dtype`). The solve itself is in double
+    the states it yields have the case's precision (`case.output_dtype`). The solve itself is in double
     precision.
 
     :param case: The case. Its timer is advanced, so a case is run once.
@@ -309,6 +309,35 @@ def run(
         notify(live, "on_run_end", summary, failure)
 
 
+def states_of(
+    updates: typing.Iterable[RunUpdate | RunSummary],
+) -> typing.Generator[BlackOilModelState, None, None]:
+    """
+    Adapts an iterable of `RunUpdate` to one that yields just the model state of each, mostly for
+    use as the source of a `DataStream`, which streams and stores serializable items. Items that
+    carry no state (a `RunSummary`) are skipped, and the source is closed with the adapter.
+
+    ```python
+    stream = DataStream(
+        BlackOilModelState,
+        source=states_of(run(case, yield_states=True)),
+        store=store,
+    )
+    ```
+
+    :param updates: What `run` or `SimulationCase.run` returns.
+    :returns: A generator of the state of every `RunUpdate`, in order.
+    """
+    try:
+        for update in updates:
+            if isinstance(update, RunUpdate):
+                yield update.state
+    finally:
+        close = getattr(updates, "close", None)
+        if close is not None:
+            close()
+
+
 def _run(
     case: SimulationCase,
     *,
@@ -329,15 +358,12 @@ def _run(
         # Raises `CaseValidationError` listing every error; warnings are logged
         with logs.timed(logger, "Validating the case", level=logging.INFO):
             case.validate()
+
     case.sync_timer()
-    logger.info(
-        f"Array numerical precision: {np.dtype(case.dtype).name!r} for the states it yields, "
-        "'float64' for the solve"
-    )
     # The solve is in double precision whatever the case's precision: the workspace is built from
     # the case's arrays once, upcast, and nothing is rounded back between steps.
     with logs.timed(logger, "Building the simulation and solver workspaces", level=logging.INFO):
-        simulation_workspace = case.build_workspace(dtype=np.float64)
+        simulation_workspace = case.build_workspace()
         workspace = build_solver_workspace(case=case, simulation_workspace=simulation_workspace)
 
     # The timer counts in the unit system's time unit (days for FIELD and METRIC)
@@ -360,7 +386,7 @@ def _run(
                 simulation_workspace,
                 temperature=simulation.temperature,
                 time=at,
-                dtype=case.dtype,
+                dtype=case.output_dtype,
             )
         reservoir = case.model.reservoir
         return BlackOilModelState(
@@ -374,7 +400,7 @@ def _run(
                 else None,
                 unit_system=case.model.unit_system,
                 hysteresis=simulation.hysteresis,
-                dtype=case.dtype,
+                dtype=case.output_dtype,
             ),
             wells=None,
             time=at,
@@ -415,7 +441,7 @@ def _run(
         n_cells=case.model.reservoir.n_cells,
         n_active_cells=workspace.topology.active.row_to_cell.shape[0],
         components=tuple(phase.name.lower() for phase in workspace.phase_system.components),
-        precision=np.dtype(case.dtype).name,
+        precision=np.dtype(case.output_dtype).name,
         newton_tolerance=options.newton_tolerance,
         workspace_bytes=count_bytes(workspace),
         metrics=metrics,
@@ -429,19 +455,22 @@ def _run(
         logger,
         logging.INFO,
         "run_started",
-        "Run started: %g days over %d cells (%d active), %d wells, %s units, tolerance %.1e.",
+        "Run started: %g days over %d cells (%d active), %d wells, %s units, tolerance %.1e, "
+        "states in %s.",
         run_info.simulation_time,
         run_info.n_cells,
         run_info.n_active_cells,
         run_info.n_wells,
         run_info.unit_system,
         run_info.newton_tolerance,
+        np.dtype(case.output_dtype).name,
         simulation_time_days=run_info.simulation_time,
         n_cells=run_info.n_cells,
         n_active_cells=run_info.n_active_cells,
         n_wells=run_info.n_wells,
         unit_system=run_info.unit_system,
         workspace_bytes=run_info.workspace_bytes,
+        output_dtype=np.dtype(case.output_dtype).name,
     )
 
     if yield_states is False:

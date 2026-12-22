@@ -26,7 +26,7 @@ from bores.deck.file import DeckFile
 from bores.deck.phases import declares_phases, read_deck_phases
 from bores.deck.precheck import find_missing
 from bores.errors import ValidationError
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.reservoir.salinity import load_salinity
 from bores.reservoir.temperature import (
     Temperature,
@@ -518,10 +518,10 @@ def build_oil_data_from_pvto(
     :param density_record: `DENSITY` record dict with `"oil"` and `"gas"` keys
         (lbm/ft³ at standard conditions).
     :param temperature: Reservoir temperature.
-    :param dtype: Array dtype; defaults to `get_dtype()`.
+    :param dtype: Array dtype; defaults to `get_compute_dtype()`.
     :returns: `PVTData` for the oil phase.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     # A FIELD deck gives Rs in Mscf/STB (see PVTO's deck docs);
     # internally we standardize on SCF/STB, matching the `gas_oil_ratio`
     # convention `get_conversion_factors` assumes. METRIC/LAB decks already
@@ -780,10 +780,10 @@ def build_oil_data_from_pvdo(
         `"viscosity"`.
     :param density_record: `DENSITY` record; `"oil"` key used for ρo,SC.
     :param temperature: Reservoir temperature.
-    :param dtype: Array dtype; defaults to `get_dtype()`.
+    :param dtype: Array dtype; defaults to `get_compute_dtype()`.
     :returns: `PVTData` for the oil phase.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     temperatures = generate_temperature_axis(
         temperature,
         dtype=dtype,
@@ -910,7 +910,7 @@ def build_oil_data_from_pvcdo(
     :param density_record: `DENSITY` record; `"oil"` key used for ρo,SC.
     :param temperature: Reservoir temperature.
     :param n_pressure_points: Points in the synthetic pressure grid.
-    :param dtype: Array dtype; defaults to `get_dtype()`.
+    :param dtype: Array dtype; defaults to `get_compute_dtype()`.
     :returns: `PVTData` for the oil phase.
     """
     reference_pressure = pvcdo_record["reference_pressure"]
@@ -990,7 +990,7 @@ def build_oil_data_from_pvco(
     :param n_undersaturated_points: Undersaturated pressure points generated per bubble point.
     :param pressure_span_factor: The undersaturated branches extend to this multiple of the
         highest bubble-point pressure. Defaults to the `PVCO_PRESSURE_SPAN_FACTOR` constant.
-    :param dtype: Array dtype; defaults to `get_dtype()`.
+    :param dtype: Array dtype; defaults to `get_compute_dtype()`.
     :returns: `PVTData` for the oil phase.
     """
     if pressure_span_factor is None:
@@ -1067,10 +1067,10 @@ def build_gas_data_from_pvdg(
         `"viscosity"`.
     :param density_record: `DENSITY` record; `"gas"` key used for ρg,SC.
     :param temperature: Reservoir temperature.
-    :param dtype: Array dtype; defaults to `get_dtype()`.
+    :param dtype: Array dtype; defaults to `get_compute_dtype()`.
     :returns: `PVTData` for the gas phase.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     temperatures = generate_temperature_axis(
         temperature,
         dtype=dtype,
@@ -1168,10 +1168,10 @@ def build_gas_data_from_pvtg(
         `"fvf"`, `"viscosity"`.
     :param density_record: `DENSITY` record; `"gas"` and `"oil"` keys used.
     :param temperature: Reservoir temperature.
-    :param dtype: Array dtype; defaults to `get_dtype()`.
+    :param dtype: Array dtype; defaults to `get_compute_dtype()`.
     :returns: `PVTData` for the gas phase.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     temperatures = generate_temperature_axis(
         temperature,
         dtype=dtype,
@@ -1402,10 +1402,10 @@ def build_water_data_from_pvtw(
     :param temperature: Reservoir temperature.
     :param salinity: Water salinity (ppm NaCl).
     :param n_pressure_points: Points in the synthetic pressure grid.
-    :param dtype: Array dtype; defaults to `get_dtype()`.
+    :param dtype: Array dtype; defaults to `get_compute_dtype()`.
     :returns: `PVTData` for the water phase.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     temperatures = generate_temperature_axis(
         temperature,
         dtype=dtype,
@@ -1529,7 +1529,7 @@ def build_co2_temperature_axis(
     if step_fraction is None:
         step_fraction = typing.cast(Number, c.CO2_TEMPERATURE_STEP_FRACTION)
 
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     minimum_points = max(get_min_temperature_points(interpolation_method), 2)
     factors = get_conversion_factors(unit_system, UnitSystem.FIELD)
     scale, offset = factors["temperature"], factors["temperature_offset"]
@@ -1585,10 +1585,10 @@ def load_co2_storage_pvt_regions(
     :param interpolation_method: Interpolation method of the tables.
     :param validate: Whether the tables check their own data.
     :param warn_on_extrapolation: Whether the tables log a warning for a query outside their axes.
-    :param dtype: Dtype of the tables. `bores.precision.get_dtype()` if not given.
+    :param dtype: Dtype of the tables. `bores.precision.get_compute_dtype()` if not given.
     :returns: Mapping of 1-based `PVTNUM` region index to its `PVTRegion`, in the deck's unit system.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     unit_system = deck_file.unit_system
     to_field = get_conversion_factors(unit_system, UnitSystem.FIELD)
     if unit_system != temperature.unit_system:
@@ -1733,7 +1733,7 @@ def load_pvt_regions(
     :raises ValidationError: If a table the phases need is missing, or no recognisable oil PVT
         keyword is found when no phases are declared.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
 
     if phases is None and declares_phases(deck_file):
         phases = read_deck_phases(deck_file)

@@ -14,7 +14,7 @@ import numba
 import numpy as np
 
 from bores.errors import StopSimulation, ValidationError
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.types import (
     Boolean,
     BooleanArray,
@@ -1613,7 +1613,7 @@ def resolve_wells(
         run.
     """
     n_wells = len(compiled_system.names)
-    dtype = np.dtype(get_dtype())
+    dtype = np.dtype(get_compute_dtype())
     in_effect = compiled_system.schedule_statuses != 0
     if not spec.use_compiled_resolution or workspace.bhps.dtype != dtype:
         return typing.cast("IntArray[OneDimension]", np.flatnonzero(in_effect))

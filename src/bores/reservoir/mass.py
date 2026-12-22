@@ -2,14 +2,23 @@
 
 import typing
 
+import numba  # type: ignore[import-untyped]
 import numpy as np
 import numpy.typing as npt
 
 from bores.constants import c
 from bores.errors import ValidationError
-from bores.precision import get_dtype
-from bores.types import Boolean, CellArray, FluidPhase, IntCellArray, UnitSystem
-from bores.utils import any_positive, iterate_regions
+from bores.precision import get_compute_dtype
+from bores.reservoir.regions import iterate_regions
+from bores.types import (
+    Boolean,
+    CellArray,
+    FluidPhase,
+    IntCellArray,
+    NumberArray,
+    OneDimension,
+    UnitSystem,
+)
 
 if typing.TYPE_CHECKING:
     from bores.blackoil.pvt.regions import PVT
@@ -109,7 +118,7 @@ def compute_masses(
     :param unit_system: Needed to apply the `FIELD`-only ft3<->bbl
         correction between `Rs`/`Rsw` (SCF/STB), `Rv` (STB/SCF) and the
         oil/water/gas volumes they scale.
-    :param dtype: Output array dtype. `bores.precision.get_dtype()` if not given.
+    :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
     :returns: `Masses` for every cell.
     :raises ValidationError: If a `PVTNUM` region needed by at least one
         cell has no oil PVT table, no `stock_tank_oil_density`, is
@@ -119,7 +128,7 @@ def compute_masses(
     # Imported here: `bores.blackoil` imports `bores.reservoir.workspace`, which imports this module.
     from bores.blackoil.pressure import compute_phase_pressures
 
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     n_cells = len(pressure)
     if pvt_region_index is None:
         pvt_region_index = typing.cast(IntCellArray, np.ones(n_cells, dtype=np.int32))
@@ -277,3 +286,12 @@ def compute_masses(
         dissolved_gas_mass_in_water=typing.cast(CellArray, dissolved_gas_mass_in_water),
         vaporized_oil_mass_in_gas=typing.cast(CellArray, vaporized_oil_mass_in_gas),
     )
+
+
+@numba.njit(cache=True)
+def any_positive(values: NumberArray[OneDimension]) -> Boolean:
+    """Checks whether any value is above zero, stopping at the first that is, with no temporary array."""
+    for index in range(values.shape[0]):
+        if values[index] > 0.0:
+            return True
+    return False

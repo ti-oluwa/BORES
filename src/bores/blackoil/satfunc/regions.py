@@ -27,7 +27,7 @@ from bores.blackoil.satfunc.tables import SatFuncTables
 from bores.deck.file import DeckFile
 from bores.deck.phases import DeckPhases, declares_phases, read_deck_phases
 from bores.errors import NotSupportedError, ValidationError
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.reservoir.regions import RegionGroups
 from bores.types import Boolean, Integer, RelPermHysteresisModel, Spacing, UnitSystem
 from bores.units import UnitConversionTable, resolve_unit_conversion_table
@@ -326,7 +326,7 @@ class SatFunc:
         :raises ValidationError: If no recognised saturation-function keywords
             are found.
         """
-        dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
 
         if not deck_file.has_any(*SATFUNC_KEYWORDS):
             raise ValidationError(

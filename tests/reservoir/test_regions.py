@@ -6,7 +6,12 @@ import pytest
 from bores.deck import DeckFile
 from bores.errors import ValidationError
 from bores.reservoir.model import validate_regions
-from bores.reservoir.regions import Regions, load_region_array
+from bores.reservoir.regions import Regions, iterate_regions, load_region_array
+from bores.types import (
+    BooleanArray,
+    IntCellArray,
+    OneDimension,
+)
 
 # A 2x2 grid whose first and last cells are inactive. Like Norne's `EQLNUM` and `FIPNUM`, the deck
 # writes 0 as the region of those cells, which Eclipse ignores.
@@ -86,3 +91,21 @@ class TestRockTableRegion:
         text = "METRIC\nSPECGRID\n 2 2 1 1 F /\nPROPS\nROCKNUM\n 2 2 2 1 /\n"
         regions = Regions.from_deck(DeckFile(text), n_cells=4, use_default=False)
         assert regions.rock_region.tolist() == [2, 2, 2, 1]
+
+
+class TestIterateRegions:
+    """`iterate_regions` yields each region with a selector for its cells."""
+
+    def test_a_single_region_is_selected_with_a_slice(self) -> None:
+        regions = list(iterate_regions(np.array([4, 4, 4])))
+        assert len(regions) == 1
+        number, selector = regions[0]
+        assert number == 4
+        assert selector == slice(None)
+
+    def test_several_regions_are_selected_with_masks_in_ascending_order(self) -> None:
+        region_index: IntCellArray = np.array([2, 1, 2, 3])
+        found = {int(number): selector for number, selector in iterate_regions(region_index)}
+        assert list(found) == [1, 2, 3]
+        mask: BooleanArray[OneDimension] = found[2]
+        np.testing.assert_array_equal(mask, [True, False, True, False])

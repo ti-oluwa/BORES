@@ -6,7 +6,7 @@ import numpy as np
 import numpy.typing as npt
 from typing_extensions import Self
 
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.reservoir.mass import compute_masses
 from bores.reservoir.state import Hysteresis, ReservoirState, advance_phase_hysteresis
 from bores.types import (
@@ -114,10 +114,10 @@ class HysteresisWorkspace(typing.NamedTuple):
         Creates a workspace seeded from an immutable hysteresis state.
 
         :param state: The hysteresis state to seed the workspace from.
-        :param dtype: Output array dtype. `bores.precision.get_dtype()` if not given.
+        :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
         :returns: `HysteresisWorkspace` seeded from `state`.
         """
-        dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
         return cls(
             max_water_saturation=typing.cast(
                 "CellArray", np.array(state.max_water_saturation, dtype=dtype, copy=True)
@@ -151,7 +151,7 @@ class HysteresisWorkspace(typing.NamedTuple):
         """
         Returns an independent immutable snapshot of the current history.
 
-        :param dtype: Output array dtype. `bores.precision.get_dtype()` if not given.
+        :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
         :returns: An immutable snapshot of the current hysteresis history.
         """
         return load_hysteresis(self, dtype=dtype)
@@ -255,7 +255,7 @@ class ReservoirWorkspace(typing.NamedTuple):
         Creates a workspace seeded from an immutable reservoir state.
 
         :param state: The reservoir state to seed the workspace from.
-        :param dtype: Output array dtype. `bores.precision.get_dtype()` if not given.
+        :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
         :returns: `ReservoirWorkspace` seeded from `state`.
         """
         return typing.cast(Self, build_reservoir_workspace(state=state, dtype=dtype))
@@ -281,7 +281,7 @@ class ReservoirWorkspace(typing.NamedTuple):
         :param unit_system: The workspace's unit system.
         :param hysteresis: Optional hysteresis history to include in the state.
             If not given, the state will have no hysteresis history.
-        :param dtype: Output array dtype. `bores.precision.get_dtype()` if not given.
+        :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
         :returns: An immutable snapshot of the current reservoir state.
         """
         return load_reservoir_state(
@@ -304,10 +304,10 @@ def build_reservoir_workspace(
 
     :param state: The reservoir state to seed the workspace from.
     :param n_cells: Number of grid cells.
-    :param dtype: Output array dtype. `bores.precision.get_dtype()` if not given.
+    :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
     :returns: `ReservoirWorkspace` seeded from `state`.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     return ReservoirWorkspace(
         pressure=state.pressure.astype(dtype, copy=True),
         oil_saturation=state.oil_saturation.astype(dtype, copy=True),
@@ -327,10 +327,10 @@ def load_hysteresis(workspace: HysteresisWorkspace, *, dtype: npt.DTypeLike = No
     Loads an independent immutable snapshot of the current hysteresis history from a workspace.
 
     :param workspace: The hysteresis workspace to snapshot.
-    :param dtype: Output array dtype. `bores.precision.get_dtype()` if not given.
+    :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
     :returns: An immutable snapshot of the current hysteresis history.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     return Hysteresis(
         max_water_saturation=typing.cast(
             "CellArray", np.array(workspace.max_water_saturation, dtype=dtype, copy=True)
@@ -397,10 +397,10 @@ def load_reservoir_state(
     :param gas_oil_capillary_pressure: `Pcgo` per cell.
     :param gas_water_capillary_pressure: `Pcgw` per cell.
     :param capillary_effects_enabled: Whether capillary pressure separates the phase pressures.
-    :param dtype: Output array dtype. `bores.precision.get_dtype()` if not given.
+    :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
     :returns: An immutable snapshot of the current reservoir state.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     if isinstance(hysteresis, HysteresisWorkspace):
         hysteresis = hysteresis.snapshot(dtype=dtype)
 

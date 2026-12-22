@@ -74,8 +74,12 @@ from bores.types import (
     UnitConversionFactors,
     UnitSystem,
 )
-from bores.units import get_conversion_factors, get_minimum_valid_pressure
-from bores.utils import get_darcy_flow_constant, get_hydrostatic_gradient_factor
+from bores.units import (
+    get_conversion_factors,
+    get_darcy_flow_constant,
+    get_hydrostatic_gradient_factor,
+    get_minimum_valid_pressure,
+)
 
 __all__ = [
     "CellProperties",

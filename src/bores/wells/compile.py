@@ -9,7 +9,7 @@ import numpy.typing as npt
 
 from bores.errors import NotSupportedError, ValidationError
 from bores.grids.base import Grid
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.types import (
     Boolean,
     BooleanArray,
@@ -2103,7 +2103,7 @@ def compile_perforations(
         )
         well_offsets.append(len(connections))
 
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     count = len(connections)
 
     def number_column(values: typing.Iterable[Number]) -> NumberArray[OneDimension]:
@@ -2258,7 +2258,7 @@ def compile_well_controls(
             reserved=reserved_limits.get(name, ()),  # type: ignore[arg-type]
         )
 
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     (
         limits_well_offsets,
         limits_kinds,
@@ -2269,7 +2269,7 @@ def compile_well_controls(
         limits_end_run_flags,
     ) = limit_columns.to_arrays(dtype=dtype)
     observed_rates = np.full(
-        (len(target_rates), 3), np.nan, dtype=get_dtype() if dtype is None else dtype
+        (len(target_rates), 3), np.nan, dtype=get_compute_dtype() if dtype is None else dtype
     )
     for row, name in enumerate(names):
         control = controls.get(name)
@@ -2390,7 +2390,7 @@ def compile_group_controls(
         member_offsets.append(len(member_well_indices))
         limit_columns.extend(control.limits)
 
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     (
         group_limits_offsets,
         group_limits_kinds,
@@ -2498,7 +2498,7 @@ def compile_well_system(
             "to the same unit system before compiling."
         )
 
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     names = wells.names
     perforations = compile_perforations(
         names=names,

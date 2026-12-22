@@ -17,7 +17,7 @@ from bores.blackoil.satfunc.scaling.factories import (
     build_endpoint_scaling,
     get_leverett_rock_arguments_by_group,
 )
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.reservoir.boundary.compile import CompiledBoundaryConditions
 from bores.reservoir.boundary.workspace import AquiferWorkspace, build_aquifer_workspace
 from bores.reservoir.model import Reservoir
@@ -138,12 +138,12 @@ def build_simulation_workspace(
         gives it. Gives the wells' workspace room for their derivatives. Without it none can be stored.
     :param boundary_conditions: The run's compiled boundary conditions, if any.
     :param start_time: Simulation time the run starts at. Aquifers start responding then.
-    :param dtype: Output array dtype for every buffer. `bores.precision.get_dtype()` if not given.
+    :param dtype: Output array dtype for every buffer. `bores.precision.get_compute_dtype()` if not given.
     :param diagnostics: Whether to build the mobility and transmissibility caches, which are for
         inspecting the initial state and are not read by the solver. They are `None` without it.
     :returns: The assembled `SimulationWorkspace`.
     """
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     if isinstance(hysteresis, Hysteresis):
         hysteresis = HysteresisWorkspace.from_state(hysteresis, dtype=dtype)
 

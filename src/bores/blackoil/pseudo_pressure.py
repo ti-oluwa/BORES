@@ -16,7 +16,7 @@ from bores.blackoil.interpolation import (
 )
 from bores.constants import c
 from bores.errors import ValidationError
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.types import (
     FloatArray,
     NDimension,
@@ -567,7 +567,7 @@ class PseudoPressureTable:
         )
         self.number_of_base_points = number_of_base_points
         self.number_of_endpoint_extra_points = number_of_endpoint_extra_points
-        self.dtype = np.dtype(dtype if dtype is not None else get_dtype())
+        self.dtype = np.dtype(dtype if dtype is not None else get_compute_dtype())
         self.unit_system = unit_system
 
         if value_mode:

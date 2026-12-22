@@ -21,7 +21,7 @@ from bores.reservoir.regions import Regions
 from bores.reservoir.rock import Permeability, Rock
 from bores.reservoir.transmissibility import compute_connection_transmissibilities
 from bores.types import Boolean, Integer, Number, UnitSystem
-from bores.utils import get_darcy_flow_constant
+from bores.units import get_darcy_flow_constant
 from tests.factories import make_reservoir_state
 
 DX, DY, DZ = 10.0, 20.0, 5.0

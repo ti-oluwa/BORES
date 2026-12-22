@@ -26,7 +26,7 @@ from bores.constants import c
 from bores.deck.file import DeckFile
 from bores.deck.keywords.schedule import VFPInjectorDeckTable, VFPProducerDeckTable
 from bores.errors import ValidationError
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.serde.base import Serializable
 from bores.serde.stores.base import StoreSerializable
 from bores.types import (
@@ -447,13 +447,13 @@ class VFPTable(StoreSerializable):
         :param data: The table's axes and BHP grid.
         :param warn_on_extrapolation: Log a warning when a query falls
             outside the table's bounds on any axis that varies.
-        :param dtype: Output array dtype. `bores.precision.get_dtype()`
+        :param dtype: Output array dtype. `bores.precision.get_compute_dtype()`
             if not given.
         :raises ValidationError: If every axis is single-valued.
         """
         self._data = data
         self.warn_on_extrapolation = warn_on_extrapolation
-        self.dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+        self.dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
 
         axes = (
             data.flow_rates,
@@ -839,7 +839,7 @@ class VFPTable(StoreSerializable):
         :param table_number: Number of a specific table to extract, or `None` for all.
         :param well_type: Read only producer or injector tables, or both if `None`.
         :param warn_on_extrapolation: Log a warning when a query falls outside a table's bounds.
-        :param dtype: Output array dtype. `bores.precision.get_dtype()` if not given.
+        :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
         :returns: A single `VFPTable` if `table_number` is given, otherwise a list.
         :raises ValidationError: As for `VFPData.from_deck`.
         """
@@ -984,7 +984,7 @@ class VFPTables(StoreSerializable):
         :param deck_file: Parsed `bores.deck.file.DeckFile`.
         :param well_type: Read only producer or injector tables, or both if `None`.
         :param warn_on_extrapolation: Log a warning when a query falls outside a table's bounds.
-        :param dtype: Output array dtype. `bores.precision.get_dtype()` if not given.
+        :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
         :returns: The collection.
         :raises ValidationError: If the deck has no matching table or a table cannot be mapped.
         """
@@ -1259,7 +1259,7 @@ def load_vfp_table(
     :param table_number: Number of a specific table to load, or `None` for all.
     :param well_type: Load only producer or injector tables, or both if `None`.
     :param warn_on_extrapolation: Log a warning when a query falls outside a table's bounds.
-    :param dtype: Output array dtype. `bores.precision.get_dtype()` if not given.
+    :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
     :returns: A single `VFPTable` if `table_number` is given, otherwise a list in deck order.
     :raises ValidationError: As for `load_vfp_data`.
     """
@@ -1289,7 +1289,7 @@ def load_vfp_tables(
     :param deck_file: Parsed `bores.deck.file.DeckFile`.
     :param well_type: Load only producer or injector tables, or both if `None`.
     :param warn_on_extrapolation: Log a warning when a query falls outside a table's bounds.
-    :param dtype: Output array dtype. `bores.precision.get_dtype()` if not given.
+    :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
     :returns: The collection.
     :raises ValidationError: If the deck has no matching table or a table cannot be mapped.
     """

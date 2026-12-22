@@ -31,7 +31,7 @@ from bores.initialization import (
     initial_state_needs_equilibration,
     initialize_state_and_rock,
 )
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype, get_dtype
 from bores.reservoir.boundary.aquifers.numerical import NumericalAquifers
 from bores.reservoir.boundary.conditions import BoundaryConditions
 from bores.reservoir.boundary.deck import load_boundary_conditions
@@ -84,6 +84,20 @@ if typing.TYPE_CHECKING:
 __all__ = ["SimulationCase", "load_case", "load_summary_schedule"]
 
 logger = logging.getLogger(__name__)
+
+
+def check_output_dtype(dtype: npt.DTypeLike) -> None:
+    """
+    Checks a case's output dtype.
+
+    :param dtype: The dtype given.
+    :raises ValidationError: If it is not `float32` or `float64`.
+    """
+    if np.dtype(dtype) not in (np.dtype(np.float32), np.dtype(np.float64)):
+        raise ValidationError(
+            f"`output_dtype` must be float32 or float64, not {np.dtype(dtype).name}. The solve is "
+            "always float64: this is the precision of the states a run yields."
+        )
 
 
 @attrs.define(kw_only=True, slots=True, frozen=True)
@@ -139,13 +153,22 @@ class SimulationCase:
 
     source_model: BlackOilModel | None = attrs.field(default=None, repr=False, eq=False)
     """
-    The model `model` was compiled from. Its wells are what `load_model_state` needs to give the
-    states of a run their well states. `None` for a case built from a compiled model alone, whose
-    states then carry no wells.
+    The model `model` was compiled from. 
+    
+    Its wells are what `load_model_state` needs to give the states of a run their well states. 
+    `None` for a case built from a compiled model alone, whose states then carry no well information.
     """
 
-    dtype: npt.DTypeLike = attrs.field(factory=get_dtype)
-    """Array dtype for every buffer. `bores.precision.get_dtype()` if not provided"""
+    output_dtype: npt.DTypeLike = attrs.field(
+        factory=get_dtype,
+        converter=np.dtype,
+        validator=lambda _, __, value: check_output_dtype(value),
+    )
+    """
+    Floating-point dtype of the arrays in the states a run yields, `float64` or `float32`.
+    `bores.precision.get_dtype()` (`float64` unless changed) if not given. It never reaches the solve, which always runs in `float64`: `float32` only halves
+    the memory of the states that are kept, at a relative error of about `6e-8` in each value.
+    """
 
     _workspace: SimulationWorkspace | None = attrs.field(default=None, init=False, repr=False)
 
@@ -221,7 +244,7 @@ class SimulationCase:
         :returns: The case's `SimulationWorkspace`.
         """
         if self._workspace is None:
-            object.__setattr__(self, "_workspace", self.build_workspace(dtype=self.dtype))
+            object.__setattr__(self, "_workspace", self.build_workspace())
         return typing.cast(SimulationWorkspace, self._workspace)
 
     @typing.overload
@@ -327,12 +350,12 @@ class SimulationCase:
         """
         Builds a workspace for the case, which a run takes its buffers from.
 
-        :param dtype: The dtype of every buffer, the case's own if not given.
+        :param dtype: The dtype of every buffer, `float64` (the compute dtype) if not given.
         :param diagnostics: Whether to build the mobility and transmissibility caches of the
             initial state, which the solver does not read. They are `None` without it.
         :returns: The workspace.
         """
-        dtype = np.dtype(dtype) if dtype is not None else self.dtype
+        dtype = np.dtype(dtype) if dtype is not None else np.dtype(get_compute_dtype())
         model = self.model
         wells = model.wells
         n_wells = len(wells.names) if wells is not None else 0
@@ -414,7 +437,7 @@ class SimulationCase:
         unit_system: UnitSystem | None = None,
         on_inverted_cells: InvertedCellPolicy | str = InvertedCellPolicy.RAISE,
         extra_time_targets: typing.Iterable[TimeTargetSource] = (),
-        dtype: npt.DTypeLike = None,
+        output_dtype: npt.DTypeLike = None,
     ) -> Self:
         """
         Loads a `SimulationCase` from a deck. See `load_case`.
@@ -503,7 +526,9 @@ class SimulationCase:
         :param extra_time_targets: Custom times the run must land on, besides the deck's report
             times and the schedule's event times. Elapsed times in the case's time unit, dates
             (which need a start date), `PeriodicTarget`, or lists of those. See `build_time_targets`.
-        :param dtype: Array dtype for every buffer. Defaults to `bores.precision.get_dtype()`.
+        :param output_dtype: Dtype of the arrays in the states a run yields, `float64` or
+            `float32`. Defaults to `bores.precision.get_dtype()`. Everything is loaded and solved in
+            `float64` whatever it is.
         :returns: The loaded `SimulationCase`.
         """
         if saturation_samples is None:
@@ -545,7 +570,7 @@ class SimulationCase:
             unit_system=unit_system,
             on_inverted_cells=on_inverted_cells,
             extra_time_targets=extra_time_targets,
-            dtype=dtype,
+            output_dtype=output_dtype,
         )
         return typing.cast(Self, case)
 
@@ -770,7 +795,7 @@ def load_case(
     unit_system: UnitSystem | None = None,
     on_inverted_cells: InvertedCellPolicy | str = InvertedCellPolicy.RAISE,
     extra_time_targets: typing.Iterable[TimeTargetSource] = (),
-    dtype: npt.DTypeLike = None,
+    output_dtype: npt.DTypeLike = None,
 ) -> SimulationCase:
     """
     Loads a full `SimulationCase` from a deck: grid, rock, fluid, initial
@@ -854,7 +879,9 @@ def load_case(
         deck's unit system. Objects that carry their own unit system are converted as needed.
     :param on_inverted_cells: Policy to apply when the deck grid contains inverted cells.
         Forwarded to `Grid.from_deck`.
-    :param dtype: Array dtype for every buffer. Defaults to `bores.precision.get_dtype()`.
+    :param output_dtype: Dtype of the arrays in the states a run yields, `float64` or `float32`.
+        Defaults to `bores.precision.get_dtype()`. Everything is loaded and solved in `float64`
+        whatever it is.
     :param boundary_conditions: Updates or overrides the boundary conditions
         loaded from the deck's `AQUCT`/`AQUFETP`/`AQUFLUX`/`AQUANCON` keywords.
         A region here replaces a same-named deck-loaded region, and a
@@ -871,7 +898,7 @@ def load_case(
     if saturation_samples is None:
         saturation_samples = c.CAPILLARY_INVERSION_SATURATION_SAMPLES
 
-    dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+    dtype = get_compute_dtype()
     raw_deck_title = deck_file.get("TITLE")
     raw_deck_title = raw_deck_title.strip() if isinstance(raw_deck_title, str) else None
 
@@ -1278,7 +1305,7 @@ def load_case(
         summary=summary if summary is not None else SummaryReport(),
         salinity=resolved_salinity,
         hysteresis=hysteresis,
-        dtype=dtype,
+        output_dtype=np.dtype(output_dtype) if output_dtype is not None else get_dtype(),
         source_model=model,
     )
     try:

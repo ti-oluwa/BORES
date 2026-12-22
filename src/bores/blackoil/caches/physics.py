@@ -14,7 +14,7 @@ from bores.blackoil.caches.pvt import PVTCache, compute_pvt_cache, make_new_cach
 from bores.blackoil.caches.satfunc import SatFuncCache, compute_satfunc_cache
 from bores.blackoil.fluids.model import BlackOil
 from bores.blackoil.satfunc.scaling.endpoints import GroupedEndpoints
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.reservoir.regions import RegionGroups
 from bores.reservoir.state import Hysteresis
 from bores.reservoir.workspace import HysteresisWorkspace
@@ -129,7 +129,7 @@ def compute_physics_cache(
     :param out: Previous `PhysicsCache` to overwrite in place, or `None` to
         allocate a new one.
     :param dtype: Output array dtype for any newly allocated sub-cache.
-        `bores.precision.get_dtype()` if not given. Ignored for a sub-cache
+        `bores.precision.get_compute_dtype()` if not given. Ignored for a sub-cache
         supplied via `out` - that sub-cache keeps its existing dtype.
     :param vaporized_oil_ratio: Optional shape `(n_cells,)` current `Rv` of the
         gas (wet gas only). Forwarded to `compute_pvt_cache`.
@@ -204,7 +204,7 @@ def compute_physics_cache(
             if out is not None
             else make_new_cache(
                 n_cells,
-                dtype=np.dtype(dtype) if dtype is not None else get_dtype(),
+                dtype=np.dtype(dtype) if dtype is not None else get_compute_dtype(),
                 diagnostics=diagnostics,
             )
         ),

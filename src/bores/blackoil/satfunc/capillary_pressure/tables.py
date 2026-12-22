@@ -22,7 +22,7 @@ from bores.blackoil.satfunc.utils import (
 )
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
-from bores.precision import get_dtype
+from bores.precision import get_compute_dtype
 from bores.types import (
     Boolean,
     CapillaryPressureDerivatives,
@@ -198,7 +198,7 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
 
     All stored arrays and all returned scalars / arrays use `dtype`. Query
     methods always cast their output to `dtype` before returning. Defaults to
-    `get_dtype()` when not specified.
+    `get_compute_dtype()` when not specified.
 
     **unit_system**:
 
@@ -300,7 +300,7 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
     dtype in `__attrs_post_init__`. Query methods (`_query`,
     `_d_query`) cast their outputs to this dtype before returning.
 
-    Defaults to `get_dtype()` when `None`.
+    Defaults to `get_compute_dtype()` when `None`.
     """
 
     _interp: CubicCurve = attrs.field(init=False, repr=False)
@@ -324,7 +324,7 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
         validate_strictly_increasing(values=self.reference_saturation, name="reference_saturation")
 
         # Resolve and enforce dtype on both stored arrays
-        dtype = np.dtype(self.dtype) if self.dtype is not None else get_dtype()
+        dtype = np.dtype(self.dtype) if self.dtype is not None else get_compute_dtype()
         object.__setattr__(self, "dtype", dtype)
         object.__setattr__(
             self,
@@ -971,7 +971,7 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
         :raises ValidationError: When the required keyword is missing or the region
             index is out of range.
         """
-        dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
         region_index = max(satnum - 1, 0)
         unit_system = deck_file.unit_system
 
@@ -1471,7 +1471,7 @@ class ThreePhaseCapillaryPressureTable(CapillaryPressureTable):
         :returns: `ThreePhaseCapillaryPressureTable` for the specified region.
         :raises ValidationError: When required keywords are missing.
         """
-        dtype = np.dtype(dtype) if dtype is not None else get_dtype()
+        dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
         region_index = max(satnum - 1, 0)
 
         def has(keyword: str) -> bool:

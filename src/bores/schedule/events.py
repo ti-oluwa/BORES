@@ -13,7 +13,7 @@ from bores.errors import ValidationError
 from bores.schedule.base import Event, ModelT, ScheduleContext
 from bores.timestep.targets import PeriodicTarget, SupportsTimeTargets, TimeTargets
 from bores.types import Boolean, Number, UnitSystem
-from bores.utils import get_current_date, get_current_time
+from bores.units import get_current_date, get_current_time
 
 __all__ = [
     "COMPARISON_FUNCTIONS",
