@@ -15,6 +15,8 @@ from bores.deck.core import Deck, DeckParseError, report, resolve_source
 from bores.deck.keywords.base import ArrayKeyword, Keyword, get_schedule_clock
 from bores.deck.keywords.grid import (
     ACTNUM,
+    AQUCON,
+    AQUNUM,
     COORD,
     DIMENS,
     DX,
@@ -363,6 +365,8 @@ DEFAULT_KEYWORDS = frozenset({
     NEWTRAN,
     OLDTRAN,
     ACTNUM,
+    AQUCON,
+    AQUNUM,
     COORD,
     DIMENS,
     DX,

@@ -16,6 +16,8 @@ from bores.deck.keywords.base import (
 )
 from bores.deck.keywords.grid import (
     ACTNUM,
+    AQUCON,
+    AQUNUM,
     COORD,
     DIMENS,
     DX,
@@ -316,9 +318,11 @@ from bores.deck.keywords.summary import (
 __all__ = [
     "ACTNUM",
     "AQUANCON",
+    "AQUCON",
     "AQUCT",
     "AQUFETP",
     "AQUFLUX",
+    "AQUNUM",
     "AQUTAB",
     "BGKR",
     "BGSAT",

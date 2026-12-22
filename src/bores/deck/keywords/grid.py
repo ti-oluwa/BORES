@@ -25,6 +25,8 @@ from bores.types import FloatArray, Integer, OneDimension, ThreeDimensions
 
 __all__ = [
     "ACTNUM",
+    "AQUCON",
+    "AQUNUM",
     "COORD",
     "DIMENS",
     "DX",
@@ -814,4 +816,83 @@ NTG = ArrayKeyword("NTG", dtype=np.float64, default_value=1.0)
 
 Effective pore volume: `PORV = NTG * PORO * bulk_volume`.
 Default is `1.0` (100 % net) when absent.
+"""
+
+AQUNUM = RepeatedRecordKeyword[typing.Any](
+    "AQUNUM",
+    fields=[
+        Field("aquifer_id", int),
+        Field("i", int),
+        Field("j", int),
+        Field("k", int),
+        Field("area", np.float64),
+        Field("length", np.float64),
+        Field("porosity", np.float64, required=False, default=None),
+        Field("permeability", np.float64, required=False, default=None),
+        Field("depth", np.float64, required=False, default=None),
+        Field("initial_pressure", np.float64, required=False, default=None),
+        Field("pvt_table_number", int, required=False, default=None),
+        Field("saturation_table_number", int, required=False, default=None),
+    ],
+)
+"""
+`AQUNUM  AQUIFER_ID I J K AREA LENGTH PORO PERM DEPTH PINIT PVTNUM SATNUM /` (one record per
+cell) - turns grid cells into a numerical aquifer. The cells of one `aquifer_id` are chained in
+record order, and `AQUCON` attaches the aquifer to the reservoir through its first cell.
+
+Fields:
+
+- `aquifer_id`: aquifer number, referenced by `AQUCON`.
+- `i` / `j` / `k`: 1-based IJK index of the cell. A cell appears in one record only.
+- `area`: cross-sectional area of the cell perpendicular to the flow.
+- `length`: length of the cell along the flow. The cell's volume is `area * length`.
+- `porosity`: porosity of the cell; the grid cell's own if defaulted.
+- `permeability`: permeability the connections of the cell are computed with; the grid cell's
+  own if defaulted.
+- `depth`: depth of the cell's centre; the grid cell's own if defaulted.
+- `initial_pressure`: pressure at `depth`; equilibration gives it if defaulted.
+- `pvt_table_number`: PVT region of the cell; the grid cell's own if defaulted.
+- `saturation_table_number`: saturation table of the cell; the grid cell's own if defaulted.
+"""
+
+AQUCON = RepeatedRecordKeyword[typing.Any](
+    "AQUCON",
+    fields=[
+        Field("aquifer_id", int),
+        Field("i1", int),
+        Field("i2", int),
+        Field("j1", int),
+        Field("j2", int),
+        Field("k1", int),
+        Field("k2", int),
+        Field("face", uppercase, options={"I+", "I-", "J+", "J-", "K+", "K-"}),
+        Field("transmissibility_multiplier", np.float64, required=False, default=1.0),
+        Field("transmissibility_option", int, required=False, default=0, options={0, 1}),
+        Field(
+            "allow_internal_cells",
+            uppercase,
+            required=False,
+            default="NO",
+            options={"YES", "NO"},
+        ),
+        Field("vertical_equilibrium_fraction", np.float64, required=False, default=None),
+        Field("vertical_equilibrium_pressure_fraction", np.float64, required=False, default=None),
+    ],
+)
+"""
+`AQUCON  AQUIFER_ID I1 I2 J1 J2 K1 K2 FACE TRANS_MULT TRANS_OPTION ALLOW_INTERNAL_CELLS /` (one
+record per box) - connects a numerical aquifer (`AQUNUM`) to a box of grid cells' faces, through
+the aquifer's first cell. Not the `AQUANCON` of the analytic aquifers.
+
+Fields:
+
+- `aquifer_id`: aquifer number, as in `AQUNUM`.
+- `i1` / `i2` / `j1` / `j2` / `k1` / `k2`: 1-based inclusive box of cells.
+- `face`: face of the box's cells that the aquifer touches, `I+`, `I-`, `J+`, `J-`, `K+` or `K-`.
+- `transmissibility_multiplier`: multiplies the connection's transmissibility. `1` if omitted.
+- `transmissibility_option`: `0` uses the aquifer's cross-section for its half of the
+  transmissibility, `1` uses the face's area. `0` if omitted.
+- `allow_internal_cells`: `YES` keeps a connection to a face that has an active neighbour.
+  `NO` if omitted.
+- `vertical_equilibrium_fraction` / `vertical_equilibrium_pressure_fraction`: read, not used.
 """
