@@ -132,7 +132,8 @@ def build_region_multipliers(
     :returns: A table for each array named, or `None` if the deck has no `MULTREGT`.
     :raises ValidationError: If a record has a negative multiplier or names an array the deck
         does not have.
-    :warns UserWarning: If a record names a region that no cell is in.
+    :warns UserWarning: If a record names a region outside the numbers the array holds. A number
+        inside that range that no cell has is left alone, since a generated table names them all.
     """
     records = deck_file.get("MULTREGT")
     if not records:
@@ -160,11 +161,18 @@ def build_region_multipliers(
         source = int(record["source_region"])
         target = int(record["target_region"])
         every = present[name]
-        missing = [region for region in (source, target) if region >= 0 and region not in every]
+        # A table written for every pair of regions (a generated one) names regions the model
+        # leaves unused, so only a number outside the range the array holds is suspicious
+        missing = [
+            region
+            for region in (source, target)
+            if region >= 0 and not every[0] <= region <= every[-1]
+        ]
         if missing:
             warnings.warn(
                 f"`MULTREGT` multiplies between region(s) {sorted(set(missing))} of "
-                f"`{name.upper()}`, which no cell is in, so this record has no effect.",
+                f"`{name.upper()}`, which are outside the region numbers the cells have "
+                f"({every[0]} to {every[-1]}), so this record has no effect.",
                 UserWarning,
                 stacklevel=2,
             )

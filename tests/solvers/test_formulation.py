@@ -21,7 +21,7 @@ UNDERSATURATED_OIL = VariableTag.UNDERSATURATED_OIL
 UNDERSATURATED_GAS = VariableTag.UNDERSATURATED_GAS
 UNDERSATURATED_WATER = VariableTag.UNDERSATURATED_WATER
 
-ww, gw, oo, go, gg, og = (1, 1), (2, 1), (0, 0), (2, 0), (2, 2), (0, 2)
+ww, gw, oo, go, gg, og, wg = (1, 1), (2, 1), (0, 0), (2, 0), (2, 2), (0, 2), (1, 2)
 
 
 def make_phases(
@@ -100,6 +100,16 @@ CASES = {
             water_column=-1,
             switch_column=1,
             pairs=[ww, gw, gg],
+            tags=(SATURATED, UNDERSATURATED_WATER),
+        ),
+    ),
+    "gas_water_dissolved_and_vaporized": (
+        make_phases(water=True, gas=True, disgasw=True, vapwat=True),
+        dict(
+            components=(WATER, GAS),
+            water_column=-1,
+            switch_column=1,
+            pairs=[ww, gw, gg, wg],
             tags=(SATURATED, UNDERSATURATED_WATER),
         ),
     ),

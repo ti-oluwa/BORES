@@ -136,6 +136,7 @@ TWO_DIMENSIONAL_TABLES = (
     "gas_free_water_fvf_table",
     "dissolved_gas_volume_table",
     "vaporized_oil_ratio_table",
+    "vaporized_water_ratio_table",
 )
 THREE_DIMENSIONAL_TABLES = (
     "solubility_in_water_table",
@@ -1011,6 +1012,7 @@ class PVTTable(StoreSerializable):
         if phase == FluidPhase.GAS:
             register_2d("compressibility_factor", data.compressibility_factor_table)
             register_2d("vaporized_oil_gas_ratio", data.vaporized_oil_ratio_table)
+            register_2d("vaporized_water_gas_ratio", data.vaporized_water_ratio_table)
             register_3d("solubility_in_water", data.solubility_in_water_table)
 
             # Undersaturated wet gas: 3-D over `(pressure, temperature, Rv)`
@@ -3874,6 +3876,48 @@ class PVTTable(StoreSerializable):
         )
 
     dRsw_dP = drsw_dp
+
+    @property
+    def has_vaporized_water(self) -> bool:
+        """Checks whether this table holds the vaporized water ratio (`Rvw`). Gas phase only."""
+        return (
+            self._phase == FluidPhase.GAS and "vaporized_water_gas_ratio" in self._interpolatants
+        )
+
+    def vaporized_water_gas_ratio(
+        self, pressure: TableQuery[NDimension], temperature: TableQuery[NDimension]
+    ) -> TableResult[NDimension] | None:
+        """
+        Gets the saturated vaporized water ratio `Rvw_sat(P, T)` (STB/scf in FIELD): the water
+        that gas in contact with water carries as vapor. Gas phase only.
+
+        :param pressure: Pressure.
+        :param temperature: Temperature.
+        :returns: Rvw in the unit system's units, or `None` if this is not a gas table or it holds
+            no vaporized water ratio.
+        """
+        if not self.has_vaporized_water:
+            return None
+        return self.query("vaporized_water_gas_ratio", pressure, temperature)
+
+    rvw = Rvw = vaporized_water_gas_ratio
+
+    def drvw_dp(
+        self, pressure: TableQuery[NDimension], temperature: TableQuery[NDimension]
+    ) -> TableResult[NDimension] | None:
+        """
+        Returns `∂Rvw_sat/∂P` (vaporized-water-ratio-unit / pressure-unit). Gas phase only.
+
+        :param pressure: Pressure.
+        :param temperature: Temperature.
+        :returns: The slope, or `None` if this is not a gas table or it holds no vaporized water
+            ratio.
+        """
+        if not self.has_vaporized_water:
+            return None
+        return self.query("vaporized_water_gas_ratio", pressure, temperature, derivative=True)
+
+    dRvw_dP = drvw_dp
 
 
 @attrs.frozen(slots=True)

@@ -8,6 +8,7 @@ import pytest
 
 import bores
 from bores.blackoil.state import BlackOilModelState
+from bores.deck import DeckFile
 from bores.errors import CaseValidationError, SimulationError, ValidationError
 from bores.schedule.actions import EndRun
 from bores.schedule.base import Schedule
@@ -16,6 +17,8 @@ from bores.simulation.case import SimulationCase
 from bores.simulation.observers import HistoryObserver, RunObserver, StepReport
 from bores.simulation.options import NewtonOptions
 from bores.simulation.run import RunSummary, run, states_of
+from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
+from tests.factories import CO2STORE_GAS_WATER_DECK
 from tests.solvers.factories import make_case_with_tubing_limit, make_tiny_case
 
 make_fresh_case = make_tiny_case.__wrapped__
@@ -687,3 +690,18 @@ class TestStepLimitsInARun:
         )
         summary = list(case.run())[-1]
         assert summary.maximum_mass_balance_error <= limit
+
+
+class TestVaporizedWaterRun:
+    """CO2 that carries water vapor runs, and the vapor is counted in the balances."""
+
+    def test_the_first_steps_close_the_mass_balance(self) -> None:
+        deck = DeckFile(CO2STORE_GAS_WATER_DECK, encoding="latin-1")
+        wellbore = homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=deck.unit_system)
+        case = SimulationCase.from_deck(deck, tubing_performance=wellbore, temperature=200.0)
+        pvt = case.model.fluid.pvt.region(1).tables.gas
+        assert pvt is not None and pvt.has_vaporized_water
+        summary = list(case.run(yield_states=False))[-1]
+        tolerance = case.runspec.newton_options.newton_tolerance
+        assert summary.steps > 0
+        assert 0.0 <= summary.maximum_mass_balance_error <= tolerance

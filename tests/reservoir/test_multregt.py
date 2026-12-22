@@ -125,9 +125,17 @@ class TestBuildRegionMultipliers:
         assert table.pair_axes.tolist() == [1 | 4]
         assert table.pair_connections.tolist() == [CONNECTION_CODES["NNC"]]
 
-    def test_a_record_for_a_region_no_cell_is_in_warns_that_it_has_no_effect(self) -> None:
+    def test_a_record_for_a_region_outside_the_numbers_of_the_cells_warns_that_it_has_no_effect(
+        self,
+    ) -> None:
         with pytest.warns(UserWarning, match=r"region\(s\) \[7\].*no effect"):
             build(" 1 7 0.1 /\n")
+
+    def test_a_region_inside_the_range_that_no_cell_has_is_left_alone(self) -> None:
+        # The cells hold regions 1 and 3, so 2 is a gap in a generated table, not a mistake
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            build(" 1 2 0.1 /\n", multnum=np.array([1, 3, 3], dtype=np.int32))
 
     def test_a_record_for_regions_that_exist_does_not_warn(self) -> None:
         with warnings.catch_warnings():

@@ -11,7 +11,7 @@
 RUNSPEC
 ----------------------------------------------------------------------------
 TITLE
-   CO2STORE GAS-WATER DISGASW
+   CO2STORE GAS-WATER DISGASW VAPWAT
 
 DIMENS 
 20 1 20 /
@@ -26,6 +26,7 @@ WATER
 GAS
 CO2STORE
 DISGASW
+VAPWAT
 
 --DIFFUSE
 --THERMAL

@@ -1638,6 +1638,7 @@ def load_co2_storage_pvt_regions(
             salinities=salinity_axis,
             reference_salinity=reference_salinity,
             dissolved_gas=phases.dissolved_gas_in_water,
+            vaporized_water=phases.vaporized_water,
             interpolation_method=interpolation_method,
             validate=validate,
             warn_on_extrapolation=warn_on_extrapolation,

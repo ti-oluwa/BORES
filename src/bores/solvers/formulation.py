@@ -12,7 +12,7 @@ water and another phase, then `X` when there is a third unknown. A gas-water sys
 `X` only, because `Sw = 1 - Sg` while gas is free and `Sw` stays free when it is not.
 
 **Reference state.** The first release of the solver refuses what it cannot yet solve (vaporized
-water, miscibility, oil and gas without water) instead of solving it wrongly.
+water beside oil, miscibility, oil and gas without water) instead of solving it wrongly.
 """
 
 import enum
@@ -71,8 +71,12 @@ PAIR_ORDER = (
     (COMPONENT_GAS, COMPONENT_OIL),
     (COMPONENT_GAS, COMPONENT_GAS),
     (COMPONENT_OIL, COMPONENT_GAS),
+    (COMPONENT_WATER, COMPONENT_GAS),
 )
-"""(component, phase) pairs in the order `ww, gw, oo, go, gg, og`."""
+"""
+(component, phase) pairs in the order `ww, gw, oo, go, gg, og, wg`. The water in gas, `wg`, comes
+last so that every system without it keeps the pair indices it always had.
+"""
 
 
 class PhaseSystem(typing.NamedTuple):
@@ -113,13 +117,14 @@ def build_phase_system(*, phases: Phases, physics_options: PhysicsOptions) -> Ph
     :param phases: The phases and dissolution options of the model.
     :param physics_options: Supplies the miscibility model and `freeze_saturation_pressure`.
     :returns: The phase system.
-    :raises ValidationError: For vaporized water, a miscibility model other than `immiscible`,
+    :raises ValidationError: For vaporized water beside oil, a miscibility model other than `immiscible`,
         oil and gas without water, gas dissolved in water beside oil, and a limit on the growth rate
         of `Rs` or `Rv`, none of which the implicit solver handles yet.
     """
-    if phases.vaporized_water:
+    if phases.vaporized_water and phases.oil:
         raise ValidationError(
-            "`vaporized_water` (VAPWAT) is not supported by the implicit solver."
+            "`vaporized_water` (VAPWAT) together with oil is not supported by the implicit "
+            "solver yet; it is supported in a gas-water model."
         )
     if physics_options.miscibility != "immiscible":
         raise ValidationError(
@@ -154,6 +159,7 @@ def build_phase_system(*, phases: Phases, physics_options: PhysicsOptions) -> Ph
         (COMPONENT_GAS, COMPONENT_WATER): dissolved_gas_in_water,
         (COMPONENT_GAS, COMPONENT_OIL): dissolved_gas_in_oil,
         (COMPONENT_OIL, COMPONENT_GAS): vaporized_oil,
+        (COMPONENT_WATER, COMPONENT_GAS): phases.vaporized_water and gas_and_water_only,
     }
     pairs = [
         pair

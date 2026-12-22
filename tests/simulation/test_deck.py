@@ -395,10 +395,18 @@ class TestRunSpecLoading:
             co2 = read_deck_phases(deck_run_spec_loading("GAS\nWATER\nCO2STORE\n"))
             assert pvt_requirements(co2) == {"all_of": (), "any_of": ()}
 
-        def test_vaporized_water_is_read_but_reported_as_not_modelled(self) -> None:
-            with pytest.warns(UserWarning, match="VAPWAT.*not modelled"):
-                phases = read_deck_phases(deck_run_spec_loading("GAS\nWATER\nVAPWAT\n"))
+        def test_vaporized_water_is_kept_for_a_co2_storage_deck(self) -> None:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                phases = read_deck_phases(deck_run_spec_loading("GAS\nWATER\nCO2STORE\nVAPWAT\n"))
             assert phases.vaporized_water
+
+        def test_vaporized_water_is_ignored_with_a_warning_outside_a_co2_storage_deck(
+            self,
+        ) -> None:
+            with pytest.warns(UserWarning, match="VAPWAT.*only modelled for a CO2 storage"):
+                phases = read_deck_phases(deck_run_spec_loading("GAS\nWATER\nVAPWAT\n"))
+            assert not phases.vaporized_water
 
         def test_a_deck_without_vaporized_water_does_not_warn(self) -> None:
             with warnings.catch_warnings():

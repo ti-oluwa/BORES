@@ -184,6 +184,13 @@ class PVTCache(typing.NamedTuple):
     """
     drsw_dp: CellArray
     """Pressure derivative of water-gas solubility ratio, dRsw/dP."""
+    vaporized_water_gas_ratio: CellArray
+    """
+    `Rvw_sat(P, T)`, the water the gas carries as vapor when it is in contact with water, read from
+    the gas table at the gas pressure. `NaN` unless the deck models vaporized water.
+    """
+    drvw_dp: CellArray
+    """Pressure derivative of the saturated vaporized water ratio, dRvw/dP."""
 
     # Bubble/dew point
     bubble_point_pressure: CellArray | None
@@ -273,6 +280,8 @@ INERT_GAS: dict[str, Number] = {
     "dz_dp": 0.0,
     "drv_dp": 0.0,
     "drsw_dp": 0.0,
+    "vaporized_water_gas_ratio": 0.0,
+    "drvw_dp": 0.0,
     "dbg_drv": 0.0,
     "dμg_drv": 0.0,
     "dρg_drv": 0.0,
@@ -926,6 +935,11 @@ def compute_pvt_cache(
             solubility_dp = gas.drsw_dp(p_water, t, salinity=s)
             if solubility_dp is not None:
                 cache.drsw_dp[mask] = solubility_dp
+
+            vaporized_water = gas.vaporized_water_gas_ratio(p_gas, t)
+            if vaporized_water is not None:
+                cache.vaporized_water_gas_ratio[mask] = vaporized_water
+                cache.drvw_dp[mask] = gas.drvw_dp(p_gas, t)  # type: ignore[assignment]
         elif run_gas:
             # A region with no gas table holds inert gas: no volume (`Bg = 1`), no mass
             # (`ρg = 0`), no flow (`μg = 1` with a zero relative permeability) and no vaporized

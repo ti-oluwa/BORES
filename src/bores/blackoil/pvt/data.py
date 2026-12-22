@@ -154,6 +154,14 @@ class PVTData(StoreSerializable):
     variable held by the caller and looked up in the `undersaturated_*` tables.
     """
 
+    vaporized_water_ratio_table: NumberArray[TwoDimensions] | None = None
+    """
+    Saturated vaporized water ratio Rvw_sat(P, T): the water that gas in contact with water carries
+    as vapor per unit of gas, both at standard conditions. Gas phase only. Shape `(n_p, n_t)`.
+    Units: STB/scf (FIELD), Sm³/Sm³ (METRIC/SI), scc/scc (LAB).
+    The formation volume factor of such a gas is the wet one, which includes the vapor.
+    """
+
     # Shared primary tables (2-D for oil/gas; 3-D for water)
     viscosity_table: NumberArray[TwoDimensions] | NumberArray[ThreeDimensions] | None = None
     """Viscosity μ(P, T). Units depend on `unit_system` (cP in FIELD/METRIC/LAB, Pa·s in SI). 2-D for oil/gas, 3-D for water."""
@@ -396,6 +404,9 @@ class PVTData(StoreSerializable):
             bubble_point_pressures=scale(self.bubble_point_pressures, pressure_factor),
             dew_point_pressures=scale(self.dew_point_pressures, pressure_factor),
             vaporized_oil_ratio_table=scale(self.vaporized_oil_ratio_table, oil_gas_ratio_factor),
+            vaporized_water_ratio_table=scale(
+                self.vaporized_water_ratio_table, oil_gas_ratio_factor
+            ),
             formation_volume_factor_table=scale(self.formation_volume_factor_table, fvf_factor),
             viscosity_table=scale(self.viscosity_table, viscosity_factor),
             undersaturated_formation_volume_factor_table=scale(

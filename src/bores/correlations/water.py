@@ -444,7 +444,7 @@ def compute_co2_water_content_spycher_pruess(
         volume -= step
         if abs(step) < 1e-12 * volume:
             break
-        
+
     volume = max(volume, b * (1.0 + 1e-9))
 
     log_ratio = np.log((volume + b) / volume)

@@ -50,6 +50,15 @@ def build_dissolved_gas_in_water_text() -> str:
     return text.replace(" 0 200 0 0 0 0 0 0 0 /", " 0 200 50 0 0 0 0 0 0 /")
 
 
+def build_vaporized_water_text() -> str:
+    """
+    The OPM CO2 storage deck with its vaporized water, and with a gas-water contact at mid-depth
+    so that the column has free gas above brine, which is where the vapor matters.
+    """
+    text = CO2STORE_GAS_WATER_DECK.read_text()
+    return text.replace(" 0 200 0 0 0 0 0 0 0 /", " 0 200 50 0 0 0 0 0 0 /")
+
+
 IMBIBITION_RELATIVE_PERMEABILITY_FACTOR = 0.3
 """How much lower the imbibition curves of `with_hysteresis` are than the drainage curves."""
 
@@ -194,6 +203,7 @@ DECKS = {
     "faulted": build_faulted_text,
     "wet_gas": SPE3_DECK.read_text,
     "dissolved_gas_in_water": build_dissolved_gas_in_water_text,
+    "vaporized_water": build_vaporized_water_text,
 }
 
 

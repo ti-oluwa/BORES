@@ -25,6 +25,7 @@ from bores.blackoil.pvt.tables import PVTTables
 from bores.constants import c
 from bores.correlations import (
     PropsSI,
+    compute_co2_water_content_spycher_pruess,
     compute_fluid_compressibility,
     compute_fluid_compressibility_factor,
     compute_fluid_density,
@@ -62,6 +63,9 @@ CO2_FLUID = "CO2"
 
 CO2_MOLAR_MASS = 44.0095e-3
 """Molar mass of CO2 in kg/mol."""
+
+WATER_MOLAR_MASS = 18.01528e-3
+"""Molar mass of water in kg/mol."""
 
 
 def build_co2_pressure_axis(
@@ -163,6 +167,39 @@ def compute_co2_dissolved_volume(
     return moles_per_standard_volume * apparent_molar_volume  # type: ignore[return-value]
 
 
+def compute_vaporized_water_ratio(
+    *,
+    pressures: FloatArray[OneDimension],
+    temperatures: FloatArray[OneDimension],
+    co2_standard_density: Number,
+    water_standard_density: Number,
+) -> tuple[FloatArray[TwoDimensions], FloatArray[TwoDimensions]]:
+    """
+    Returns the water that saturated CO2 carries as vapor, and what it does to the gas volume.
+
+    The water content `y` (mole fraction) gives the mass fraction of water in the gas
+    `X = y M_w / (y M_w + (1 - y) M_CO2)`, and so a ratio of water to CO2 at standard conditions
+    `Rvw = X / (1 - X) * ρ_CO2,sc / ρ_w,sc`. The vapor adds to the volume the gas takes up per
+    unit of CO2 at standard conditions, by `1 + X / (1 - X)`, the factor the dry formation volume
+    factor is multiplied by.
+
+    :param pressures: Pressures in psi.
+    :param temperatures: Temperatures in F.
+    :param co2_standard_density: CO2 density at standard conditions in lbm/ft³.
+    :param water_standard_density: Density of the standard water in lbm/ft³.
+    :returns: The saturated ratio in STB/scf, shape `(n_p, n_t)`, and the wet to dry volume
+        factor of the gas, same shape.
+    """
+    content = np.asarray(
+        compute_co2_water_content_spycher_pruess(
+            pressures[:, np.newaxis], temperatures[np.newaxis, :]
+        )
+    )
+    mass_ratio = (content * WATER_MOLAR_MASS) / ((1.0 - content) * CO2_MOLAR_MASS)
+    ratio = mass_ratio * co2_standard_density / water_standard_density * c.CUBIC_FEET_TO_STB
+    return ratio, 1.0 + mass_ratio  # type: ignore[return-value]
+
+
 def build_co2_storage_tables(
     *,
     pressures: FloatArray[OneDimension],
@@ -170,6 +207,7 @@ def build_co2_storage_tables(
     salinities: FloatArray[OneDimension],
     reference_salinity: Number,
     dissolved_gas: Boolean = False,
+    vaporized_water: Boolean = False,
     interpolation_method: InterpolationMethod = "linear",
     validate: Boolean = True,
     warn_on_extrapolation: Boolean = False,
@@ -193,6 +231,10 @@ def build_co2_storage_tables(
     :param reference_salinity: Salinity of the brine whose density is the standard density, in ppm.
     :param dissolved_gas: Whether CO2 can dissolve in the brine. The solubility model holds from
         88 F (31 C), so the temperature axis must not go below that.
+    :param vaporized_water: Whether the CO2 carries water vapor. The saturated water ratio comes
+        from the water content of Spycher and Pruess, and the formation volume factor of the gas
+        becomes the wet one, which includes the vapor. The density and viscosity of the gas are
+        those of the CO2, the vapor being a few tenths of a percent of its mass.
     :param interpolation_method: Interpolation method of the tables.
     :param validate: Whether the tables check their own data.
     :param warn_on_extrapolation: Whether the tables log a warning for a query outside their axes.
@@ -253,6 +295,17 @@ def build_co2_storage_tables(
     def cast_3d(values: typing.Any) -> FloatArray[ThreeDimensions]:
         return typing.cast("FloatArray[ThreeDimensions]", np.array(values, dtype=dtype))
 
+    vaporized_water_ratio_table: FloatArray[TwoDimensions] | None = None
+    if vaporized_water:
+        vaporized_water_ratio, wet_volume_factor = compute_vaporized_water_ratio(
+            pressures=pressures.astype(np.float64),
+            temperatures=temperatures.astype(np.float64),
+            co2_standard_density=co2_standard_density,
+            water_standard_density=brine_standard_density,
+        )
+        vaporized_water_ratio_table = cast_2d(vaporized_water_ratio)
+        co2_formation_volume_factor = co2_formation_volume_factor * wet_volume_factor
+
     solubility_in_water_table: FloatArray[ThreeDimensions] | None = None
     dissolved_gas_volume_table: FloatArray[TwoDimensions] | None = None
     if dissolved_gas:
@@ -281,6 +334,7 @@ def build_co2_storage_tables(
         compressibility_table=cast_2d(co2_compressibility),
         compressibility_factor_table=cast_2d(co2_compressibility_factor),
         solubility_in_water_table=solubility_in_water_table,
+        vaporized_water_ratio_table=vaporized_water_ratio_table,
         salinities=salinity_axis if dissolved_gas else None,
         dtype=dtype,
         unit_system=UnitSystem.FIELD,

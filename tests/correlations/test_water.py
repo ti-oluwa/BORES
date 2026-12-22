@@ -552,9 +552,7 @@ class TestWaterContentOfCO2:
 
     def test_it_rises_with_temperature_at_a_fixed_pressure(self) -> None:
         temperatures = np.array([77.0, 122.0, 176.0])
-        content = water.compute_co2_water_content_spycher_pruess(
-            np.full(3, 1450.0), temperatures
-        )
+        content = water.compute_co2_water_content_spycher_pruess(np.full(3, 1450.0), temperatures)
         assert (np.diff(content) > 0.0).all()
 
     @pytest.mark.parametrize(

@@ -356,6 +356,7 @@ def build_cell_properties(
     has_dissolved_gas_in_oil = False
     has_dissolved_gas_in_water = False
     has_vaporized_oil = False
+    has_vaporized_water = False
     for pair in range(n_pairs):
         if pairs[pair, 0] == GAS and pairs[pair, 1] == OIL:
             has_dissolved_gas_in_oil = True
@@ -363,6 +364,8 @@ def build_cell_properties(
             has_dissolved_gas_in_water = True
         elif pairs[pair, 0] == OIL and pairs[pair, 1] == GAS:
             has_vaporized_oil = True
+        elif pairs[pair, 0] == WATER and pairs[pair, 1] == GAS:
+            has_vaporized_water = True
     n_components = mass.shape[1]
 
     for row in numba.prange(row_to_cell.shape[0]):
@@ -524,12 +527,22 @@ def build_cell_properties(
             viscosities[row, GAS] = pvt.gas_viscosity[cell]
             densities[row, GAS] = pvt.gas_density[cell]
             relative_permeabilities[row, GAS] = satfunc.gas_relative_permeability[cell]
-            ratios[row, GAS] = pvt.vaporized_oil_gas_ratio[cell] if has_vaporized_oil else 0.0
+            # The gas carries oil or water, never both: a vaporized water model has no oil
+            if has_vaporized_oil:
+                ratios[row, GAS] = pvt.vaporized_oil_gas_ratio[cell]
+            elif has_vaporized_water:
+                ratios[row, GAS] = pvt.vaporized_water_gas_ratio[cell]
+            else:
+                ratios[row, GAS] = 0.0
             for j in range(n_variables):
                 d_pressure = phase_pressure_derivatives[row, GAS, j]
                 volume_factor_derivatives[row, GAS, j] = pvt.dbg_dp[cell] * d_pressure
                 viscosity_derivatives[row, GAS, j] = pvt.dμg_dp[cell] * d_pressure
                 density_derivatives[row, GAS, j] = pvt.dρg_dp[cell] * d_pressure
+                if has_vaporized_water:
+                    # Gas in contact with water is saturated with its vapor, which depends on
+                    # pressure alone
+                    ratio_derivatives[row, GAS, j] = pvt.drvw_dp[cell] * d_pressure
                 if has_vaporized_oil:
                     if not undersaturated:
                         ratio_derivatives[row, GAS, j] = pvt.drv_dp[cell] * d_pressure
@@ -582,7 +595,8 @@ def build_cell_properties(
                 scale = surface_densities[row, GAS] / stb_to_volume_factor
                 ratio = ratios[row, phase]
             else:
-                scale = surface_densities[row, OIL] * stb_to_volume_factor
+                # The component vaporized in gas: oil, or water
+                scale = surface_densities[row, component] * stb_to_volume_factor
                 ratio = ratios[row, phase]
 
             xi = scale * ratio * inverse_b

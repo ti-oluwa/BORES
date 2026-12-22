@@ -80,6 +80,7 @@ from bores.correlations.oil import (
     get_vazquez_beggs_oil_fvf_coefficients,
 )
 from bores.correlations.water import (
+    compute_co2_water_content_spycher_pruess,
     compute_gas_free_water_formation_volume_factor,
     compute_gas_solubility_in_water,
     compute_gas_solubility_in_water_duan_sun_co2,
@@ -90,7 +91,6 @@ from bores.correlations.water import (
     compute_salt_molality,
     compute_water_bubble_point_pressure,
     compute_water_compressibility,
-    compute_co2_water_content_spycher_pruess,
     compute_water_density,
     compute_water_density_batzle,
     compute_water_density_mccain,
@@ -113,6 +113,7 @@ __all__ = [
     "clip_temperature",
     "compute_base_compressibility",
     "compute_co2_fugacity_coefficient",
+    "compute_co2_water_content_spycher_pruess",
     "compute_dead_oil_viscosity_modified_beggs",
     "compute_effective_todd_longstaff_omega",
     "compute_fluid_compressibility",
@@ -164,7 +165,6 @@ __all__ = [
     "compute_total_fluid_compressibility",
     "compute_water_bubble_point_pressure",
     "compute_water_compressibility",
-    "compute_co2_water_content_spycher_pruess",
     "compute_water_density",
     "compute_water_density_batzle",
     "compute_water_density_mccain",

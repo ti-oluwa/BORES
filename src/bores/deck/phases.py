@@ -219,12 +219,13 @@ def read_deck_phases(deck_file: DeckFile) -> DeckPhases:
             "`VAPWAT` vaporizes water into gas and needs both `WATER` and `GAS`."
         )
 
-    if vapwat:
+    if vapwat and not co2_storage:
         warnings.warn(
-            "`VAPWAT` is read, but water vaporizing into the gas is not modelled yet, so the gas "
-            "carries no water.",
+            "`VAPWAT` is only modelled for a CO2 storage deck (`CO2STORE`), whose gas tables give "
+            "the water the gas carries. It is ignored here, so the gas carries no water.",
             stacklevel=2,
         )
+        vapwat = False
 
     return DeckPhases(
         oil=oil,

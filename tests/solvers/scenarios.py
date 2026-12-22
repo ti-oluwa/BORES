@@ -104,6 +104,8 @@ SCENARIOS = [
     Scenario("wet_gas", VariableTag.UNDERSATURATED_GAS),
     Scenario("dissolved_gas_in_water", SATURATED),
     Scenario("dissolved_gas_in_water", VariableTag.UNDERSATURATED_WATER),
+    Scenario("vaporized_water", SATURATED),
+    Scenario("vaporized_water", VariableTag.UNDERSATURATED_WATER),
 ]
 
 
