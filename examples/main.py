@@ -23,7 +23,7 @@ df = DeckFile("/home/tioluwa/Projects/opm-data/norne/NORNE_ATW2013.DATA", encodi
 
 # Load the simulation case from the deck.
 wellbore = homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=df.unit_system)
-case = SimulationCase.from_deck(df, title="Norne", temperature=200.0)
+case = SimulationCase.from_deck(df, title="Norne", tubing_performance=wellbore, temperature=200.0)
 case.validate()
 
 # Fluid model, from the compiled case
@@ -38,10 +38,6 @@ print(
     )
 )
 
-# Wells and schedule
-wells = case.model.wells
-print(f"Wells: {wells.names if wells else []}")
-
 # Plot the grid
 grid = case.model.reservoir.grid
 print(f"cells: {grid.n_cells}")
@@ -55,7 +51,8 @@ updates = case.run(
     yield_states=[10, 20, 30],
     display="panel",
     observers=[history],
-    newton_options=bores.NewtonOptions(linear_solver="cgs"),
+    metrics=[bores.peak_rss, bores.process_rss],
+    # newton_options=bores.NewtonOptions(linear_solver="gmres"),
 )
 *_, last = updates
 print(history.describe())
