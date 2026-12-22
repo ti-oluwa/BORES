@@ -558,6 +558,7 @@ def couple_wells(
         get_surface_sample=get_sample,
         enforce_economic_limits=enforce_economic_limits,
         only_binding_thp=True,
+        stacked_fluids=(coupling.fluids, coupling.flowing_offsets[:-1].astype(np.int64)),
     )
     wells = terms.workspace
     perforations = terms.compiled.perforations

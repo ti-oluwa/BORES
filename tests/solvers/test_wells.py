@@ -519,3 +519,44 @@ class TestGatheredSlotConditions:
             workspace.state.x[rows, 0] + mixture * scale * coupling.depth_offsets[:slots],
         )
         assert (mixture > 0.0).all()
+
+
+class TestStackedFluidsForTheCompiledPass:
+    """Handing the compiled pass the coupling buffers as they are resolves the wells the same."""
+
+    @pytest.mark.parametrize("name", ["three_phase", "wet_gas"])
+    def test_the_wells_resolve_as_they_do_with_the_fluids_gathered_well_by_well(
+        self, monkeypatch: pytest.MonkeyPatch, name: str
+    ) -> None:
+        import bores.solvers.wells as wells_module
+
+        calls: list[bool] = []
+        mode = {"stacked": True}
+        original = wells_module.resolve_wells
+
+        def resolve(**kwargs):
+            calls.append(kwargs["stacked_fluids"] is not None)
+            if not mode["stacked"]:
+                kwargs["stacked_fluids"] = None
+            return original(**kwargs)
+
+        monkeypatch.setattr(wells_module, "resolve_wells", resolve)
+        results = []
+        for mode["stacked"] in (True, False):
+            _, workspace = make_case_with_wells(name=name)
+            begin_step(workspace=workspace)
+            assemble_system(workspace=workspace, time_step_size=1.0)
+            wells = workspace.wells.workspace
+            results.append((
+                wells.bhps.copy(),
+                wells.oil_rates.copy(),
+                wells.water_rates.copy(),
+                wells.gas_rates.copy(),
+                wells.dq_dx_connection.copy(),
+                workspace.system.residual.copy(),
+            ))
+        assert calls[0] and not all(np.array_equal(a, np.zeros_like(a)) for a in results[0][:4]), (
+            "the stacked path ran on wells that produce"
+        )
+        for stacked, gathered in zip(*results, strict=True):
+            np.testing.assert_array_equal(stacked, gathered)

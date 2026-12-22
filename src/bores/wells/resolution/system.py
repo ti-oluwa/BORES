@@ -6,7 +6,7 @@ import typing
 import attrs
 
 from bores.errors import ValidationError
-from bores.types import Boolean, Integer
+from bores.types import Boolean, IntArray, Integer, OneDimension
 from bores.wells.compile import UNSET_INT, CompiledWellSystem
 from bores.wells.hydraulics.base import (
     ConnectionDerivatives,
@@ -43,6 +43,7 @@ def resolve_wells(
     get_connection_derivatives: typing.Callable[[Integer], ConnectionDerivatives] | None = None,
     enforce_economic_limits: Boolean | None = None,
     only_binding_thp: Boolean = False,
+    stacked_fluids: tuple[ConnectionFluids, IntArray[OneDimension]] | None = None,
 ) -> dict[str, GroupEconomicLimitOutcome]:
     """
     Resolves every well in `compiled_system` for one timestep, in the
@@ -85,6 +86,8 @@ def resolve_wells(
         A solver turns it off inside its Newton iterations, where an unconverged pressure must
         not shut a well or cut a group's target for good, and checks once on the converged state.
         With it off the group limits are skipped and `economic_shutins` is left as it is.
+    :param stacked_fluids: Passed to `compiled.resolve_wells`: every well's connection fluids
+        already stacked, with where each well's begin.
     :param only_binding_thp: Passed to `compute_well_derivatives`: skip the tubing head pressure
         derivatives of a well that is not held to its tubing head pressure.
     :returns: Each group's own `enforce_group_economic_limits` outcome,
@@ -120,6 +123,7 @@ def resolve_wells(
         get_tubing_performance=get_tubing_performance,
         get_connection_fluids=get_connection_fluids,
         get_surface_sample=get_surface_sample,
+        stacked_fluids=stacked_fluids,
     ):
         resolve_well_control(
             compiled_system=compiled_system,

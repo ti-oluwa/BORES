@@ -1586,6 +1586,7 @@ def resolve_wells(
     get_tubing_performance: typing.Callable[[Integer], WellBoreModel | VFPTables | None],
     get_connection_fluids: typing.Callable[[Integer], ConnectionFluids],
     get_surface_sample: typing.Callable[[Integer], SurfaceSample | None] | None = None,
+    stacked_fluids: tuple[ConnectionFluids, IntArray[OneDimension]] | None = None,
 ) -> IntArray[OneDimension]:
     """
     Resolves every well it can take in one compiled pass over all of them, in parallel, and
@@ -1603,6 +1604,10 @@ def resolve_wells(
     :param get_tubing_performance: Given a well row, its `WellBoreModel` or `VFPTables`, if any.
     :param get_connection_fluids: Given a well row, its flowing connections' conditions.
     :param get_surface_sample: Given a well row, its surface fluid properties, if any.
+    :param stacked_fluids: The connection fluids of every well already in one array per property,
+        well after well, and where each well's begin. Given, the wells' fluids are not gathered
+        one by one, which is only possible when the arrays are in the workspace's precision and a
+        well's flowing connections are all of its connections.
     :returns: The rows still to be resolved one at a time. Wells not in effect are not among them.
     :raises StopSimulation: If a well it resolved breached an economic limit flagged to end the
         run.
@@ -1657,6 +1662,7 @@ def resolve_wells(
     )
 
     counts = np.diff(offsets)
+    use_stacked = stacked_fluids is not None and stacked_fluids[0].pressures.dtype == dtype
     taken: list[int] = []
     wellbore_models: list[WellBoreModel | None] = [None] * n_wells
     fluids_by_well: list[ConnectionFluids] = []
@@ -1680,6 +1686,8 @@ def resolve_wells(
         taken.append(row)
         surface_sample_by_well[row] = surface_sample
         wellbore_models[row] = wellbore
+        if use_stacked:
+            continue
         fluids = get_connection_fluids(row)
         if len(fluids.pressures) != counts[row]:
             raise ValidationError(
@@ -1695,7 +1703,10 @@ def resolve_wells(
         return typing.cast("IntArray[OneDimension]", not_taken)
 
     fluid_starts = np.full(n_wells, -1, dtype=np.int64)
-    fluid_starts[taken] = np.concatenate(([0], np.cumsum(counts[taken])[:-1]))
+    if use_stacked:
+        fluid_starts[taken] = stacked_fluids[1][taken]  # type: ignore[index]
+    else:
+        fluid_starts[taken] = np.concatenate(([0], np.cumsum(counts[taken])[:-1]))
     inputs = CompiledWellInputs(
         perforation_offsets=offsets,
         well_indices=typing.cast(
@@ -1813,7 +1824,11 @@ def resolve_wells(
     )
     wellbores = build_compiled_wellbores(wellbore_models=wellbore_models)
     surface_samples = build_compiled_surface_samples(samples=surface_sample_by_well)
-    stacked_fluids = stack_connection_fluids(fluids=fluids_by_well, dtype=dtype)
+    kernel_fluids = (
+        stacked_fluids[0]  # type: ignore[index]
+        if use_stacked
+        else stack_connection_fluids(fluids=fluids_by_well, dtype=dtype)
+    )
     previous_chunk_size = numba.set_parallel_chunksize(spec.parallel_chunk_size)
     try:
         resolve_wells_kernel(
@@ -1822,7 +1837,7 @@ def resolve_wells(
             inputs=inputs,
             wellbores=wellbores,
             surface_samples=surface_samples,
-            fluids=stacked_fluids,
+            fluids=kernel_fluids,
             outputs=outputs,
             settings=settings,
         )
