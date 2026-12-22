@@ -532,19 +532,24 @@ class NewtonOptions:
     uses all of them.
     """
 
-    compiled_small_solve: Boolean = True
+    compiled_solve: Boolean = True
     """
-    Whether `linear_solver="auto"` solves a small system of 3x3 blocks (one `direct_solve_row_limit`
-    would solve directly) with a compiled BiCGSTAB and block ILU(0), which is several times faster
-    than the direct solve. A solve that does not converge in `maximum_linear_iterations` is done
-    directly.
+    Whether a system of 3x3 blocks is solved by the compiled form of the solver: `"bicgstab"`,
+    `"gmres"`, `"lgmres"` or `"gcrotmk"`, with the block ILU(0), which is several times faster
+    than the same solver of SciPy on a small system. `linear_solver="auto"` uses it, instead of the
+    direct solve, for a system `direct_solve_row_limit` would solve directly. A solver named in
+    `linear_solver` runs compiled when `linear_preconditioner` is `"block_ilu"`; on a large system
+    (Norne) that is no faster than SciPy's, as the preconditioner dominates. A solve that does not
+    converge in `maximum_linear_iterations` (restart cycles for all but BiCGSTAB) is done the
+    usual way.
     """
 
     compiled_solve_tolerance: Number = attrs.field(
         default=1e-6, validator=attrs.validators.gt(0.0)
     )
     """
-    The relative residual the compiled small solve reaches. It does not follow the forcing term
+    The relative residual the compiled solve of a small system (one `linear_solver="auto"` would
+    solve directly) reaches. It does not follow the forcing term
     (`linear_tolerance`): a loose solve costs more Newton iterations and rejected steps than it
     saves in the solve itself.
     """

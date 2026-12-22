@@ -28,7 +28,7 @@ from tests.solvers.scenarios import SCENARIOS, prepare_workspace, restore_worksp
 from tests.solvers.test_assembly import dense_jacobian
 
 TIME_STEP = 0.5
-EXACT = NewtonOptions(compiled_small_solve=False)
+EXACT = NewtonOptions(compiled_solve=False)
 
 
 @pytest.fixture(params=[s for s in SCENARIOS if s.tag is None], ids=repr)
@@ -141,18 +141,22 @@ class TestCompiledSmallSolve:
         assert result.residual_norm < 1e-5
 
     def test_a_system_with_a_singular_block_is_left_to_the_direct_solve(self) -> None:
-        from bores.solvers.linear.compiled import solve_small_system
+        from bores.solvers.linear.compiled import solve_compiled_system
 
         blocks = sparse.block_diag([np.eye(3), np.zeros((3, 3)), np.eye(3)], format="bsr")
         assert (
-            solve_small_system(
-                blocked=blocks, rhs=np.ones(9), tolerance=1e-6, maximum_iterations=100
+            solve_compiled_system(
+                blocked=blocks,
+                rhs=np.ones(9),
+                solver="bicgstab",
+                tolerance=1e-6,
+                maximum_iterations=100,
             )
             is None
         )
 
     def test_a_system_that_does_not_converge_in_time_is_left_to_the_direct_solve(self) -> None:
-        from bores.solvers.linear.compiled import solve_small_system
+        from bores.solvers.linear.compiled import solve_compiled_system
 
         rng = np.random.default_rng(1)
         wide = make_block_tridiagonal(rows=30, size=3, seed=3).tolil()
@@ -164,11 +168,13 @@ class TestCompiledSmallSolve:
         rhs = rng.standard_normal(90)
         # Dropped fill makes the preconditioner inexact, so one iteration cannot reach 1e-12
         assert (
-            solve_small_system(blocked=matrix, rhs=rhs, tolerance=1e-12, maximum_iterations=1)
+            solve_compiled_system(
+                blocked=matrix, rhs=rhs, solver="bicgstab", tolerance=1e-12, maximum_iterations=1
+            )
             is None
         )
-        solution = solve_small_system(
-            blocked=matrix, rhs=rhs, tolerance=1e-6, maximum_iterations=100
+        solution = solve_compiled_system(
+            blocked=matrix, rhs=rhs, solver="bicgstab", tolerance=1e-6, maximum_iterations=100
         )
         assert solution is not None
         assert np.linalg.norm(matrix @ solution - rhs) <= 1e-5 * np.linalg.norm(rhs)
@@ -179,8 +185,115 @@ class TestCompiledSmallSolve:
         def refuse(**kwargs: object) -> None:
             raise AssertionError("the compiled solve was used")
 
-        monkeypatch.setattr(system, "solve_small_system", refuse)
+        monkeypatch.setattr(system, "solve_compiled_system", refuse)
         solve_linear_system(workspace=assembled, newton_options=EXACT)
+
+
+COMPILED_SOLVERS = ["bicgstab", "gmres", "lgmres", "gcrotmk"]
+
+
+def make_slowly_converging_system() -> tuple[sparse.bsr_array, np.ndarray]:
+    """A wide-pattern system the block ILU(0) helps but does not solve: 38 to 52 Krylov steps."""
+    rng = np.random.default_rng(1)
+    rows = 200
+    wide = make_block_tridiagonal(rows=rows, size=3, seed=3).tolil()
+    for row in range(rows - 26):
+        for reach in (6, 13, 25):
+            wide[row * 3 : row * 3 + 3, (row + reach) * 3 : (row + reach) * 3 + 3] = (
+                0.8 * rng.standard_normal((3, 3))
+            )
+            wide[(row + reach) * 3 : (row + reach) * 3 + 3, row * 3 : row * 3 + 3] = (
+                0.8 * rng.standard_normal((3, 3))
+            )
+    matrix = (wide.tocsr() - 6.8 * sparse.identity(rows * 3)).tobsr(blocksize=(3, 3))
+    return matrix, rng.standard_normal(rows * 3)
+
+
+class TestCompiledSolvers:
+    """Each compiled solver reaches the residual it is asked for, restarts and recycling included."""
+
+    @pytest.mark.parametrize("solver", COMPILED_SOLVERS)
+    def test_the_solution_reaches_the_tolerance_and_matches_the_direct_solve(
+        self, solver: str
+    ) -> None:
+        from bores.solvers.linear.compiled import solve_compiled_system
+
+        matrix, rhs = make_slowly_converging_system()
+        solution = solve_compiled_system(
+            blocked=matrix, rhs=rhs, solver=solver, tolerance=1e-9, maximum_iterations=100
+        )
+        assert solution is not None
+        assert np.linalg.norm(matrix @ solution - rhs) <= 1e-8 * np.linalg.norm(rhs)
+        exact = sparse.linalg.spsolve(matrix.tocsc(), rhs)
+        assert np.linalg.norm(solution - exact) <= 1e-6 * np.linalg.norm(exact)
+
+    @pytest.mark.parametrize("solver", COMPILED_SOLVERS)
+    def test_a_system_that_does_not_converge_in_the_cycles_given_is_returned_as_none(
+        self, solver: str
+    ) -> None:
+        from bores.solvers.linear.compiled import solve_compiled_system
+
+        matrix, rhs = make_slowly_converging_system()
+        assert (
+            solve_compiled_system(
+                blocked=matrix, rhs=rhs, solver=solver, tolerance=1e-12, maximum_iterations=1
+            )
+            is None
+        )
+
+    @pytest.mark.parametrize("solver", COMPILED_SOLVERS)
+    def test_a_zero_right_hand_side_gives_a_zero_solution(self, solver: str) -> None:
+        from bores.solvers.linear.compiled import solve_compiled_system
+
+        matrix, _ = make_slowly_converging_system()
+        solution = solve_compiled_system(
+            blocked=matrix,
+            rhs=np.zeros(matrix.shape[0]),
+            solver=solver,
+            tolerance=1e-6,
+            maximum_iterations=10,
+        )
+        assert solution is not None and not solution.any()
+
+    @pytest.mark.parametrize("solver", ["gmres", "lgmres", "gcrotmk"])
+    def test_a_named_solver_runs_compiled_with_the_forcing_tolerance(
+        self, monkeypatch: pytest.MonkeyPatch, assembled: SolverWorkspace, solver: str
+    ) -> None:
+        import bores.solvers.linear.system as system
+
+        if assembled.system.update.shape[1] != 3:
+            pytest.skip("The compiled solve is for three unknowns per cell")
+        real = system.solve_compiled_system
+        seen: list[tuple[str, float]] = []
+
+        def spy(**kwargs: object):
+            seen.append((kwargs["solver"], kwargs["tolerance"]))
+            return real(**kwargs)
+
+        monkeypatch.setattr(system, "solve_compiled_system", spy)
+        options = NewtonOptions(linear_solver=solver, linear_preconditioner="block_ilu")
+        solve_linear_system(workspace=assembled, newton_options=options, tolerance=1e-7)
+        assert seen == [(solver, 1e-7)]
+        assembled.system.update[:] = 0.0
+        result = solve_linear_system(workspace=assembled, newton_options=options)
+        assert result.residual_norm < 1e-3
+
+    @pytest.mark.parametrize(
+        ("setting", "expected"),
+        [
+            ("bicgstab", ("bicgstab",)),
+            (("bicgstab", "gmres"), ("bicgstab", "gmres")),
+            (("gmres", "direct", "bicgstab"), ("gmres",)),
+            ("direct", ()),
+            ("cg", ()),
+        ],
+    )
+    def test_only_the_solvers_with_a_compiled_form_are_chosen(
+        self, setting: object, expected: tuple[str, ...]
+    ) -> None:
+        from bores.solvers.linear.system import compiled_solvers
+
+        assert compiled_solvers(solver=setting) == expected
 
 
 class TestAutoSolver:
@@ -203,7 +316,7 @@ class TestAutoSolver:
         solve_linear_system(
             workspace=workspace,
             newton_options=NewtonOptions(
-                linear_solver="auto", direct_solve_row_limit=row_limit, compiled_small_solve=False
+                linear_solver="auto", direct_solve_row_limit=row_limit, compiled_solve=False
             ),
         )
         return seen["solver"]

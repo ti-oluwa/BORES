@@ -19,7 +19,7 @@ from scipy.sparse.linalg import LinearOperator
 from bores.errors import SimulationError, SolverError
 from bores.simulation.options import NewtonOptions
 from bores.solvers.boundary import AquiferLowRank, get_aquifer_coupling, get_aquifer_low_rank
-from bores.solvers.linear.compiled import solve_small_system
+from bores.solvers.linear.compiled import KRYLOV_METHODS, solve_compiled_system
 from bores.solvers.linear.registry import (
     get_preconditioner_factory,
     make_cpr_preconditioner,
@@ -268,6 +268,23 @@ def compute_forcing_term(
     return min(max(term, tightest), loosest)
 
 
+def compiled_solvers(*, solver: typing.Any) -> tuple[str, ...]:
+    """
+    Returns the solvers of a `linear_solver` setting that have a compiled form, up to the first
+    that has not.
+
+    :param solver: A solver name or a sequence of solvers.
+    :returns: The names, in the order to try them.
+    """
+    names = (solver,) if isinstance(solver, str) else tuple(solver)
+    compiled = []
+    for name in names:
+        if not isinstance(name, str) or (name != "bicgstab" and name not in KRYLOV_METHODS):
+            break
+        compiled.append(name)
+    return tuple(compiled)
+
+
 def solve_linear_system(
     *,
     workspace: SolverWorkspace,
@@ -321,6 +338,7 @@ def solve_linear_system(
 
     solver = newton_options.linear_solver
     small_system = False
+    named = not (isinstance(solver, str) and solver == "auto")
     if isinstance(solver, str) and solver == "auto":
         small_system = matrix.shape[0] <= newton_options.direct_solve_row_limit
         solver = "direct" if small_system else ("bicgstab", "gmres")
@@ -342,22 +360,27 @@ def solve_linear_system(
 
     solution = None
     if (
-        small_system
-        and newton_options.compiled_small_solve
+        newton_options.compiled_solve
         and block_size == 3
         and border is None
         and column_scale is None
+        and (small_system or (named and newton_options.linear_preconditioner == "block_ilu"))
     ):
-        solution = solve_small_system(
-            blocked=blocked,
-            rhs=rhs,
-            tolerance=newton_options.compiled_solve_tolerance,
-            maximum_iterations=newton_options.maximum_linear_iterations,
-        )
-        if solution is not None and np.linalg.norm(matrix @ solution - rhs) > (
-            10.0 * newton_options.compiled_solve_tolerance * np.linalg.norm(rhs)
-        ):
-            solution = None
+        compiled_tolerance = newton_options.compiled_solve_tolerance if small_system else tolerance
+        for name in compiled_solvers(solver=("bicgstab",) if small_system else solver):
+            solution = solve_compiled_system(
+                blocked=blocked,
+                rhs=rhs,
+                solver=name,
+                tolerance=compiled_tolerance,
+                maximum_iterations=newton_options.maximum_linear_iterations,
+            )
+            if solution is not None and np.linalg.norm(matrix @ solution - rhs) > (
+                10.0 * compiled_tolerance * np.linalg.norm(rhs)
+            ):
+                solution = None
+            if solution is not None:
+                break
 
     try:
         if solution is None:
