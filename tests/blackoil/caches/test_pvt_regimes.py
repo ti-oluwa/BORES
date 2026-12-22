@@ -585,3 +585,57 @@ class TestSolutionGorCeiling:
             np.testing.assert_array_equal(
                 getattr(with_ceiling, field), getattr(without, field), err_msg=field
             )
+
+
+class TestDiagnostics:
+    """The fields for reporting are left out without changing any the solver reads."""
+
+    @staticmethod
+    def evaluate(pvt: SingleRegionPVT, *, out: PVTCache | None, diagnostics: bool | None):
+        n_cells = 3
+        return compute_pvt_cache(
+            np.full(n_cells, PRESSURE),
+            np.full(n_cells, TEMPERATURE),
+            np.full(n_cells, 0.4 * RS_SAT),
+            np.ones(n_cells, dtype=int),
+            pvt,  # type: ignore[arg-type]
+            dtype=np.float64,
+            out=out,
+            oil_is_saturated=np.array([True, False, True]),  # type: ignore[arg-type]
+            diagnostics=diagnostics,
+        )
+
+    def test_a_cache_built_without_them_holds_none_and_the_rest_is_unchanged(
+        self, pvt: SingleRegionPVT
+    ) -> None:
+        from bores.blackoil.caches.pvt import DIAGNOSTIC_FIELDS, make_new_cache
+
+        full = self.evaluate(pvt, out=None, diagnostics=None)
+        lean = self.evaluate(
+            pvt, out=make_new_cache(3, dtype=np.float64, diagnostics=False), diagnostics=None
+        )
+        for name in DIAGNOSTIC_FIELDS:
+            assert getattr(lean, name) is None, name
+            assert getattr(full, name) is not None, name
+        for name in full._fields:
+            if name not in DIAGNOSTIC_FIELDS:
+                np.testing.assert_array_equal(
+                    getattr(lean, name), getattr(full, name), err_msg=name
+                )
+
+    def test_turning_them_off_for_a_cache_that_has_them_leaves_them_unevaluated(
+        self, pvt: SingleRegionPVT
+    ) -> None:
+        cache = self.evaluate(pvt, out=None, diagnostics=False)
+        assert np.isnan(cache.oil_compressibility).all()  # type: ignore[arg-type]
+        assert np.isfinite(cache.oil_formation_volume_factor).all()
+
+    def test_asking_for_them_of_a_cache_without_them_is_refused(
+        self, pvt: SingleRegionPVT
+    ) -> None:
+        from bores.blackoil.caches.pvt import make_new_cache
+
+        with pytest.raises(ValueError, match="diagnostics"):
+            self.evaluate(
+                pvt, out=make_new_cache(3, dtype=np.float64, diagnostics=False), diagnostics=True
+            )

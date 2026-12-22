@@ -915,7 +915,7 @@ def build_solver_workspace(
 
 def copy_cache(cache: CacheT) -> CacheT:
     """Copies a cache NamedTuple, so that the solver refreshes its own and never the simulation's."""
-    return type(cache)(*(array.copy() for array in cache))  # type: ignore[call-overload]
+    return type(cache)(*(None if array is None else array.copy() for array in cache))  # type: ignore[call-overload]
 
 
 MINIMUM_INACTIVE_FRACTION = 0.2

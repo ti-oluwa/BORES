@@ -6,13 +6,15 @@ Bundles `PVTCache`, `SatFuncCache`, and `MobilityCache`.
 
 import typing
 
+import numpy as np
 import numpy.typing as npt
 
 from bores.blackoil.caches.mobility import MobilityCache, compute_mobility_cache
-from bores.blackoil.caches.pvt import PVTCache, compute_pvt_cache
+from bores.blackoil.caches.pvt import PVTCache, compute_pvt_cache, make_new_cache
 from bores.blackoil.caches.satfunc import SatFuncCache, compute_satfunc_cache
 from bores.blackoil.fluids.model import BlackOil
 from bores.blackoil.satfunc.scaling.endpoints import GroupedEndpoints
+from bores.precision import get_dtype
 from bores.reservoir.regions import RegionGroups
 from bores.reservoir.state import Hysteresis
 from bores.reservoir.workspace import HysteresisWorkspace
@@ -122,7 +124,8 @@ def compute_physics_cache(
         `region_groups` is. Forwarded to `compute_satfunc_cache`.
     :param imbibition_region: Per-cell `IMBNUM`, read only when `region_groups` is not given and
         `satfunc` has hysteresis. Forwarded to `compute_satfunc_cache`.
-    :param diagnostics: Whether to build the mobility cache too, which the solver does not read.
+    :param diagnostics: Whether to build the mobility cache too, and the fields of the PVT cache
+        that are for reporting (`DIAGNOSTIC_FIELDS`). The solver reads none of them.
     :param out: Previous `PhysicsCache` to overwrite in place, or `None` to
         allocate a new one.
     :param dtype: Output array dtype for any newly allocated sub-cache.
@@ -196,7 +199,15 @@ def compute_physics_cache(
         pvt_region=pvt_region,
         pvt=fluid.pvt,
         salinity=salinity,
-        out=out.pvt if out is not None else None,
+        out=(
+            out.pvt
+            if out is not None
+            else make_new_cache(
+                n_cells,
+                dtype=np.dtype(dtype) if dtype is not None else get_dtype(),
+                diagnostics=diagnostics,
+            )
+        ),
         dtype=dtype,
         vaporized_oil_ratio=vaporized_oil_ratio,
         freeze_saturation_pressure=freeze_saturation_pressure,
@@ -212,6 +223,9 @@ def compute_physics_cache(
         gas_is_saturated=gas_is_saturated,
         water_is_saturated=water_is_saturated,
         pvt_region_groups=pvt_region_groups,
+        diagnostics=diagnostics
+        if out is None or out.pvt.oil_compressibility is not None
+        else False,
     )
     mobility_cache = (
         compute_mobility_cache(
