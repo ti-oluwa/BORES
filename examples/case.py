@@ -5,7 +5,7 @@ from bores.simulation.observers import HistoryObserver
 from bores.types import UnitSystem
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 
-df = DeckFile("data/SPE1CASE1.DATA", encoding="utf-8", unit_system=UnitSystem.FIELD)
+df = DeckFile("data/SPE3CASE1.DATA", encoding="utf-8", unit_system=UnitSystem.FIELD)
 wellbore = homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=df.unit_system)
 
 # One call loads a compiled model, initial reservoir state, and schedule, read from the deck.
