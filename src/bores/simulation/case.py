@@ -32,6 +32,7 @@ from bores.initialization import (
     initialize_state_and_rock,
 )
 from bores.precision import get_dtype
+from bores.reservoir.boundary.aquifers.numerical import NumericalAquifers
 from bores.reservoir.boundary.conditions import BoundaryConditions
 from bores.reservoir.boundary.deck import load_boundary_conditions
 from bores.reservoir.deck import load_summary_quantities as load_reservoir_summary_quantities
@@ -952,6 +953,15 @@ def load_case(
     else:
         grid = grid.convert(deck_unit_system)
 
+    numerical_aquifers = None
+    if grid.dimensions is not None:
+        try:
+            numerical_aquifers = NumericalAquifers.from_deck(deck_file, dimensions=grid.dimensions)
+        except Exception as exc:
+            raise CaseLoadError(
+                f"Failed to load numerical aquifers from deck file: {title!r}."
+            ) from exc
+
     if regions is None:
         try:
             stage_started = clock.perf_counter()
@@ -961,6 +971,10 @@ def load_case(
                 if grid.cell_statuses is not None
                 else None
             )
+            if active is not None and numerical_aquifers is not None:
+                # A numerical aquifer's cells are active whatever `ACTNUM` says
+                active = active.copy()
+                active[numerical_aquifers.cells] = True
             regions = Regions.from_deck(
                 deck_file,
                 n_cells=grid.n_cells,
@@ -1034,6 +1048,19 @@ def load_case(
     else:
         rock = rock.convert(deck_unit_system)
 
+    if numerical_aquifers is not None:
+        try:
+            grid, rock, regions = numerical_aquifers.apply(grid=grid, rock=rock, regions=regions)
+        except Exception as exc:
+            raise CaseLoadError(
+                f"Failed to apply the numerical aquifers of deck file: {title!r}."
+            ) from exc
+        logger.info(
+            "Applied %d numerical aquifer(s) of %d cell(s).",
+            len(numerical_aquifers.aquifers),
+            len(numerical_aquifers.cells),
+        )
+
     if initial_state is not None:
         initial_state = initial_state.convert(deck_unit_system)
 
@@ -1098,6 +1125,8 @@ def load_case(
                 phases=phases,
                 capillary_effects_enabled=runspec.physics_options.capillary_effects_enabled,
             )
+            if numerical_aquifers is not None:
+                initial_state = numerical_aquifers.apply_initial_state(initial_state)
             if equilibrated_rock is not reservoir.rock:
                 # `SWATINIT` scaled the capillary pressure curves, which the simulator must use
                 rock = equilibrated_rock

@@ -5,6 +5,7 @@ import typing
 import warnings
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 import bores.simulation.case as case_module
@@ -157,3 +158,54 @@ class TestUnsupportedEndpointScaling:
         with pytest.warns(UserWarning, match="IRREVERS"):
             case = SimulationCase.from_deck(deck, temperature=200.0)
         assert case.initial_state.water_saturation.size > 0
+
+
+def write_numerical_aquifer_deck(*, tmp_path: Path) -> DeckFile:
+    """Writes SPE1 with a one-cell numerical aquifer at cell (5, 5, 3) and returns it."""
+    text = SPE1_DECK.read_text(encoding="utf-8")
+    marker = "\nPROPS\n"
+    assert marker in text
+    path = tmp_path / "numerical_aquifer.DATA"
+    aquifer = (
+        "\nAQUNUM\n 1 5 5 3 50000.0 200.0 0.3 150.0 8500.0 5000.0 1 1 /\n/\n"
+        "\nAQUCON\n 1 5 5 2 5 2 2 'K+' /\n/\n"
+    )
+    path.write_text(text.replace(marker, aquifer + marker, 1), encoding="utf-8")
+    return DeckFile(path, encoding="utf-8")
+
+
+@pytest.mark.integration
+class TestNumericalAquiferDeck:
+    """`AQUNUM` and `AQUCON` turn grid cells into a connected, water-filled aquifer."""
+
+    @pytest.fixture(scope="class")
+    def case(self, tmp_path_factory: pytest.TempPathFactory) -> SimulationCase:
+        deck = write_numerical_aquifer_deck(tmp_path=tmp_path_factory.mktemp("aquifer"))
+        return SimulationCase.from_deck(deck, temperature=200.0)
+
+    def test_the_aquifer_cell_has_the_volume_and_depth_of_its_record(
+        self, case: SimulationCase
+    ) -> None:
+        grid = case.model.reservoir.grid
+        cell = int(grid.flat_index(4, 4, 2))
+        assert grid.cell_volumes[cell] == pytest.approx(50000.0 * 200.0)  # type: ignore[index]
+        assert grid.cell_center_depths[cell] == pytest.approx(8500.0)
+
+    def test_it_is_joined_to_the_reservoir_by_one_connection(self, case: SimulationCase) -> None:
+        grid = case.model.reservoir.grid
+        cell, above = int(grid.flat_index(4, 4, 2)), int(grid.flat_index(4, 4, 1))
+        assert grid.n_nnc == 1
+        assert grid.nnc_cell_indices.tolist() == [[cell, above]]  # type: ignore[union-attr]
+        assert grid.nnc_transmissibilities[0] > 0.0  # type: ignore[index]
+
+    def test_it_starts_full_of_water_at_its_pressure(self, case: SimulationCase) -> None:
+        grid, state = case.model.reservoir.grid, case.initial_state
+        cell = int(grid.flat_index(4, 4, 2))
+        assert state.water_saturation[cell] == 1.0
+        assert state.oil_saturation[cell] == 0.0 and state.gas_saturation[cell] == 0.0
+        assert state.pressure[cell] == pytest.approx(5000.0)
+
+    def test_the_other_cells_are_not_water_filled(self, case: SimulationCase) -> None:
+        grid, state = case.model.reservoir.grid, case.initial_state
+        cell = int(grid.flat_index(4, 4, 2))
+        assert (state.water_saturation[np.arange(grid.n_cells) != cell] < 1.0).all()
