@@ -143,6 +143,7 @@ def evaluate_properties(
             region_groups=inputs.region_groups,
             endpoints=inputs.endpoints,
             leverett_rock=inputs.leverett_rock,
+            capillary_effects_enabled=inputs.capillary_effects_enabled,
             out=workspace.satfunc_cache,
             dtype=np.float64,
         )

@@ -352,3 +352,41 @@ class TestLeverettJPerCellRock:
             )
             is None
         )
+
+
+def test_without_capillary_effects_the_pressures_are_not_evaluated_and_the_rest_is_unchanged() -> (
+    None
+):
+    satfunc = _satfunc()
+    size = 60
+    region = (np.arange(size) % 3 + 1).astype(np.int32)
+    sw, so, sg = _saturations(size)
+
+    def evaluate(enabled: bool):
+        return compute_satfunc_cache(
+            water_saturation=sw,
+            oil_saturation=so,
+            gas_saturation=sg,
+            saturation_region=region,
+            satfunc=satfunc,
+            capillary_effects_enabled=enabled,
+            dtype=np.float64,
+        )
+
+    on, off = evaluate(True), evaluate(False)
+    pressure_fields = (
+        "oil_water_capillary_pressure",
+        "gas_oil_capillary_pressure",
+        "gas_water_capillary_pressure",
+        "dpcow_dsw",
+        "dpcow_dso",
+        "dpcgo_dso",
+        "dpcgo_dsg",
+        "dpcgw_dsg",
+    )
+    assert np.abs(on.oil_water_capillary_pressure).max() > 0.0
+    for name in pressure_fields:
+        assert not np.any(np.nan_to_num(getattr(off, name))), name
+    for name in on._fields:
+        if name not in pressure_fields:
+            np.testing.assert_array_equal(getattr(off, name), getattr(on, name), err_msg=name)

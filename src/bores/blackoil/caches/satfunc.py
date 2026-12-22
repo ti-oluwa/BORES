@@ -19,7 +19,14 @@ from bores.blackoil.satfunc.scaling.endpoints import GroupedEndpoints
 from bores.blackoil.satfunc.scaling.factories import is_scalable
 from bores.precision import get_dtype
 from bores.reservoir.regions import RegionGroups, group_cells_by_region
-from bores.types import BooleanCellArray, CellArray, IntCellArray, NumberArray, OneDimension
+from bores.types import (
+    Boolean,
+    BooleanCellArray,
+    CellArray,
+    IntCellArray,
+    NumberArray,
+    OneDimension,
+)
 
 __all__ = ["SatFuncCache", "compute_satfunc_cache"]
 
@@ -169,6 +176,7 @@ def compute_satfunc_cache(
     imbibition_region: IntCellArray | None = None,
     endpoints: GroupedEndpoints | None = None,
     leverett_rock: tuple[dict[str, NumberArray[OneDimension]] | None, ...] | None = None,
+    capillary_effects_enabled: Boolean = True,
     out: SatFuncCache | None = None,
     dtype: npt.DTypeLike = None,
 ) -> SatFuncCache:
@@ -228,6 +236,9 @@ def compute_satfunc_cache(
         `EndpointScaling.for_groups` with the same `region_groups`. A group with `None` is read
         as its tables are. `None` scales nothing. A hysteresis group's imbibition curves are
         scaled to its imbibition end-points.
+    :param capillary_effects_enabled: Whether the capillary pressures are evaluated. Without it
+        they and their derivatives are left as they were, which is for a run that does not let
+        capillary pressure separate the phase pressures, and so never reads them.
     :param leverett_rock: The porosity and permeability of each region group's cells, for a
         group whose capillary pressure depends on them (see `get_leverett_rock_arguments_by_group`).
     :param out: Previous `SatFuncCache` to overwrite in place, or
@@ -354,7 +365,7 @@ def compute_satfunc_cache(
         cache.dkrg_dsg[mask] = relperm_derivatives["dkrg_dsg"]
 
         capillary_pressure_table = tables.capillary_pressure
-        if capillary_pressure_table is not None:
+        if capillary_pressure_table is not None and capillary_effects_enabled:
             capillary_pressure, capillary_pressure_derivatives = (
                 capillary_pressure_table.evaluate_with_derivatives(
                     water_saturation=sw,
