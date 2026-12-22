@@ -638,6 +638,142 @@ def solve_block_ilu0(
             out[row * size + a] = scratch[a]
 
 
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def factorize_block_ilu0_3x3(
+    indptr: npt.NDArray,
+    indices: npt.NDArray,
+    data: npt.NDArray,
+    diagonal_inverse: npt.NDArray,
+) -> None:
+    """
+    `factorize_block_ilu0` for 3x3 blocks, with the products written out so that the compiler
+    can unroll them. It adds in the same order, so it gives the same factors bit for bit.
+
+    :param indptr: Shape `(n_block_rows + 1,)` row pointers, columns sorted within a row.
+    :param indices: Shape `(n_blocks,)` block columns.
+    :param data: Shape `(n_blocks, 3, 3)` the blocks, overwritten.
+    :param diagonal_inverse: Shape `(n_block_rows, 3, 3)` output.
+    """
+    n_rows = indptr.shape[0] - 1
+    position = np.full(n_rows, -1, dtype=np.int64)
+    for row in range(n_rows):
+        for entry in range(indptr[row], indptr[row + 1]):
+            position[indices[entry]] = entry
+
+        for entry in range(indptr[row], indptr[row + 1]):
+            k = indices[entry]
+            if k >= row:
+                break
+
+            # L_ik = A_ik U_kk^-1
+            for a in range(3):
+                x = data[entry, a, 0]
+                y = data[entry, a, 1]
+                z = data[entry, a, 2]
+                for d in range(3):
+                    data[entry, a, d] = (
+                        0.0
+                        + x * diagonal_inverse[k, 0, d]
+                        + y * diagonal_inverse[k, 1, d]
+                        + z * diagonal_inverse[k, 2, d]
+                    )
+
+            for upper in range(indptr[k], indptr[k + 1]):
+                j = indices[upper]
+                if j <= k:
+                    continue
+
+                target = position[j]
+                if target < 0:
+                    continue
+
+                for a in range(3):
+                    x = data[entry, a, 0]
+                    y = data[entry, a, 1]
+                    z = data[entry, a, 2]
+                    for d in range(3):
+                        data[target, a, d] -= (
+                            0.0
+                            + x * data[upper, 0, d]
+                            + y * data[upper, 1, d]
+                            + z * data[upper, 2, d]
+                        )
+
+        if position[row] >= 0:
+            _invert_small_block(data[position[row]], diagonal_inverse[row])
+
+        for entry in range(indptr[row], indptr[row + 1]):
+            position[indices[entry]] = -1
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def solve_block_ilu0_3x3(
+    indptr: npt.NDArray,
+    indices: npt.NDArray,
+    data: npt.NDArray,
+    diagonal_inverse: npt.NDArray,
+    rhs: npt.NDArray,
+    out: npt.NDArray,
+) -> None:
+    """
+    `solve_block_ilu0` for 3x3 blocks, with the products written out so that the compiler can
+    unroll them. It adds in the same order, so it gives the same solution bit for bit.
+
+    :param indptr: Row pointers of the factored matrix.
+    :param indices: Block columns of the factored matrix.
+    :param data: The factored blocks.
+    :param diagonal_inverse: The inverse of every `U_ii`.
+    :param rhs: Shape `(n_block_rows * 3,)` right-hand side.
+    :param out: Shape `(n_block_rows * 3,)` solution, written.
+    """
+    n_rows = indptr.shape[0] - 1
+    for row in range(n_rows):
+        offset = 3 * row
+        first = rhs[offset]
+        second = rhs[offset + 1]
+        third = rhs[offset + 2]
+        for entry in range(indptr[row], indptr[row + 1]):
+            k = indices[entry]
+            if k >= row:
+                break
+
+            x = out[3 * k]
+            y = out[3 * k + 1]
+            z = out[3 * k + 2]
+            first -= 0.0 + data[entry, 0, 0] * x + data[entry, 0, 1] * y + data[entry, 0, 2] * z
+            second -= 0.0 + data[entry, 1, 0] * x + data[entry, 1, 1] * y + data[entry, 1, 2] * z
+            third -= 0.0 + data[entry, 2, 0] * x + data[entry, 2, 1] * y + data[entry, 2, 2] * z
+
+        out[offset] = first
+        out[offset + 1] = second
+        out[offset + 2] = third
+
+    for row in range(n_rows - 1, -1, -1):
+        offset = 3 * row
+        first = out[offset]
+        second = out[offset + 1]
+        third = out[offset + 2]
+        for entry in range(indptr[row + 1] - 1, indptr[row] - 1, -1):
+            j = indices[entry]
+            if j <= row:
+                break
+
+            x = out[3 * j]
+            y = out[3 * j + 1]
+            z = out[3 * j + 2]
+            first -= 0.0 + data[entry, 0, 0] * x + data[entry, 0, 1] * y + data[entry, 0, 2] * z
+            second -= 0.0 + data[entry, 1, 0] * x + data[entry, 1, 1] * y + data[entry, 1, 2] * z
+            third -= 0.0 + data[entry, 2, 0] * x + data[entry, 2, 1] * y + data[entry, 2, 2] * z
+
+        for a in range(3):
+            out[offset + a] = (
+                0.0
+                + diagonal_inverse[row, a, 0] * first
+                + diagonal_inverse[row, a, 1] * second
+                + diagonal_inverse[row, a, 2] * third
+            )
+
+
 def make_block_ilu_preconditioner(
     A_csr: csr_array | csr_matrix,
     block_size: int = 3,
@@ -678,14 +814,19 @@ def make_block_ilu_preconditioner(
     indices = blocked.indices.astype(np.int64)
     data = np.ascontiguousarray(blocked.data, dtype=np.float64)
     inverses = np.zeros((shape[0] // block_size, block_size, block_size), dtype=np.float64)
-    factorize_block_ilu0(indptr, indices, data, inverses)
+    factorize, solve = (
+        (factorize_block_ilu0_3x3, solve_block_ilu0_3x3)
+        if block_size == 3
+        else (factorize_block_ilu0, solve_block_ilu0)
+    )
+    factorize(indptr, indices, data, inverses)
     if not (np.all(np.isfinite(data)) and np.all(np.isfinite(inverses))):
         raise PreconditionerError("The block ILU(0) factorization is not finite.")
 
     def matvec(x: npt.NDArray) -> npt.NDArray:
         flat = np.ascontiguousarray(_flatten(x), dtype=np.float64)
         out = np.empty_like(flat)
-        solve_block_ilu0(indptr, indices, data, inverses, flat, out)
+        solve(indptr, indices, data, inverses, flat, out)
         return out.reshape(np.shape(x))
 
     return LinearOperator(shape=shape, matvec=matvec, dtype=np.float64)  # type: ignore[arg-type]

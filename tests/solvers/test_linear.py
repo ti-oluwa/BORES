@@ -13,10 +13,14 @@ from bores.solvers.linear import (
     solve_linear_system,
 )
 from bores.solvers.linear.registry import (
+    factorize_block_ilu0,
+    factorize_block_ilu0_3x3,
     list_preconditioner_factories,
     make_amg_preconditioner,
     make_block_ilu_preconditioner,
     make_cpr_preconditioner,
+    solve_block_ilu0,
+    solve_block_ilu0_3x3,
 )
 from bores.solvers.update import update_variables
 from bores.solvers.workspace import SolverWorkspace
@@ -219,6 +223,42 @@ class TestBlockIlu:
         rhs = rng.standard_normal(matrix.shape[0])
         residual = np.linalg.norm(matrix @ operator.matvec(rhs) - rhs) / np.linalg.norm(rhs)
         assert 1e-12 < residual < 0.5
+
+    def test_the_3x3_kernels_give_the_generic_factors_and_solution_bit_for_bit(self) -> None:
+        rng = np.random.default_rng(7)
+        size, rows = 3, 40
+        matrix = make_block_tridiagonal(rows=rows, size=size, seed=11).tolil()
+        for row in range(rows - 5):
+            matrix[row * size : (row + 1) * size, (row + 5) * size : (row + 6) * size] = (
+                0.3 * rng.standard_normal((size, size))
+            )
+        blocked = matrix.tocsr().tobsr(blocksize=(size, size))
+        blocked.sort_indices()
+        indptr = blocked.indptr.astype(np.int64)
+        indices = blocked.indices.astype(np.int64)
+        rhs = rng.standard_normal(rows * size)
+
+        results = []
+        for factorize, solve in (
+            (factorize_block_ilu0, solve_block_ilu0),
+            (factorize_block_ilu0_3x3, solve_block_ilu0_3x3),
+        ):
+            data = np.ascontiguousarray(blocked.data, dtype=np.float64).copy()
+            inverses = np.zeros((rows, size, size))
+            factorize(indptr, indices, data, inverses)
+            out = np.empty_like(rhs)
+            solve(indptr, indices, data, inverses, rhs, out)
+            results.append((data, inverses, out))
+
+        for generic, unrolled in zip(*results, strict=True):
+            np.testing.assert_array_equal(unrolled, generic)
+
+    @pytest.mark.parametrize("size", [2, 4])
+    def test_other_block_sizes_still_use_the_generic_kernels(self, size: int) -> None:
+        matrix = make_block_tridiagonal(rows=10, size=size, seed=size)
+        operator = make_block_ilu_preconditioner(matrix, block_size=size)
+        rhs = np.random.default_rng(0).standard_normal(matrix.shape[0])
+        assert np.allclose(matrix @ operator.matvec(rhs), rhs, atol=1e-10)
 
     def test_it_is_a_registered_preconditioner_and_a_cpr_smoother(self) -> None:
         assert "block_ilu" in list_preconditioner_factories()
