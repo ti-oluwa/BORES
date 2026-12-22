@@ -1079,7 +1079,7 @@ DEFAULT_CONSTANTS: dict[str, typing.Any | Constant | ConstantFactory] = {
     ),
     # Well Control Resolution
     "CONTROL_MAX_FIXED_POINT_ITERATIONS": Constant(
-        value=20,
+        value=60,
         description=(
             "Maximum fixed-point iterations reconciling perforation flowing "
             "pressures against IPR-derived phase rates at a fixed reference "

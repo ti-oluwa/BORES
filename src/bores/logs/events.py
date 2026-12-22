@@ -32,7 +32,7 @@ class TextFormatter(logging.Formatter):
 
     ```
     12:03:41.512  INFO     simulation.run      Run ended: 9 steps, 1 cut, 31 Newton iterations.
-    12:03:41.518  WARNING  solvers.wells       Well INJ-1 shut in by an economic limit.  step=9 time_days=41.5 well=INJ-1
+    12:03:41.518  WARNING  solvers.wells       Well INJ-1 shut in by an economic limit.  step=9 elapsed_time_days=41.5 well=INJ-1
     ```
 
     With `color` the time and the field names are dim, the level is coloured by its severity and

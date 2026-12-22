@@ -326,3 +326,21 @@ class TestTextFormat:
                 return tty
 
         assert logs.sinks.supports_color(Stream()) is expected  # type: ignore[arg-type]
+
+    def test_a_stream_a_live_display_wraps_is_judged_by_the_stream_it_wraps(
+        self, monkeypatch
+    ) -> None:
+        for name in ("NO_COLOR", "FORCE_COLOR", "TERM"):
+            monkeypatch.delenv(name, raising=False)
+
+        class Terminal:
+            def isatty(self) -> bool:
+                return True
+
+        class Proxy:
+            rich_proxied_file = Terminal()
+
+            def isatty(self) -> bool:
+                return False
+
+        assert logs.sinks.supports_color(Proxy()) is True  # type: ignore[arg-type]

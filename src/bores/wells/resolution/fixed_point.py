@@ -191,11 +191,12 @@ def adjust_relaxation(
 ) -> Number:
     """
     Lowers the relaxation of the connection pressures when the total rate swings back and forth
-    without settling.
+    without settling, and raises it again once the rate approaches its value steadily.
 
     A well flowing at a very low pressure has gas that expands so much that the pressure it
     needs and the rate it flows at push each other past their balance on every iteration. Taking
-    only part of each new pressure damps that, as it would in any fixed-point iteration.
+    only part of each new pressure damps that, as it would in any fixed-point iteration. Once the
+    swings are gone the damping only slows the approach, so it is eased off.
 
     :param relaxation: Share of each new pressure that is taken, from `0.05` to one.
     :param signed_change: Change of the total rate in this iteration.
@@ -205,6 +206,8 @@ def adjust_relaxation(
     swung_back = signed_change * previous_signed_change < 0.0
     if swung_back and abs(signed_change) >= 0.5 * abs(previous_signed_change):
         return max(0.05, 0.5 * relaxation)
+    if not swung_back and abs(signed_change) < abs(previous_signed_change):
+        return min(1.0, 2.0 * relaxation)
     return relaxation
 
 

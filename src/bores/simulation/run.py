@@ -254,7 +254,7 @@ def run(
     failure: BaseException | None = None
     request = StopRequest()
     token = _active_run.set(request)
-    fields_token = logs.set_log_fields(step=0, time_days=0.0)
+    fields_token = logs.set_log_fields(step=0, elapsed_time_days=0.0)
     logs.reset_warn_once()
     try:
         with ConstantsContext(case.runspec.constants):
@@ -540,7 +540,9 @@ def _run(
     scheduled_stop = stopped
     while not stopped and not stop_request.requested and not timer.done():
         step_size = timer.propose_step_size()
-        logs.set_log_fields(step=summary.steps + 1, time_days=timer.elapsed_time * days_per_unit)
+        logs.set_log_fields(
+            step=summary.steps + 1, elapsed_time_days=timer.elapsed_time * days_per_unit
+        )
         step_started = clock.perf_counter()
         cuts = 0
         while True:
@@ -649,9 +651,7 @@ def _run(
                 strict=True,
             )
         )
-        summary.maximum_mass_balance_error = max(
-            summary.maximum_mass_balance_error, float(balance.max())
-        )
+        summary.maximum_mass_balance_error = max(summary.maximum_mass_balance_error, balance.max())
         summary.time = timer.elapsed_time
         step_report: StepReport | None = None
         if observers or metrics or callable(yield_states):

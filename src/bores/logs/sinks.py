@@ -66,6 +66,8 @@ def supports_color(stream: typing.TextIO) -> bool:
         return True
     if os.environ.get("TERM") == "dumb":
         return False
+    # A live display redirects `sys.stderr` to a proxy that cannot say it is a terminal
+    stream = getattr(stream, "rich_proxied_file", None) or stream
     isatty = getattr(stream, "isatty", None)
     return bool(isatty and isatty())
 
