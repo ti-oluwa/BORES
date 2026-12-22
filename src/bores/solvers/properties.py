@@ -39,6 +39,7 @@ from bores.types import (
     Boolean,
     CellArray,
     FloatArray,
+    FluidPhase,
     IntArray,
     Integer,
     Number,
@@ -270,24 +271,29 @@ def apply_ratio_ceilings(
     gas_flags[gas_cells] = False
     vaporized[gas_cells] = state.vaporized_oil_ratio_ceiling[capped_gas]
 
-    cells = np.union1d(oil_cells, gas_cells)
-    regions = inputs.pvt_region[cells]
-    unique = np.unique(regions)
-    groups = RegionGroups(
-        saturation_regions=tuple(int(region) for region in unique),
-        imbibition_regions=tuple(0 for _ in unique),
-        cell_indices=tuple(cells[regions == region] for region in unique),  # type: ignore[arg-type]
-    )
+    # Only the phase that is capped is evaluated again, at the cells where it is: the water never
+    # moves with the ceilings, and the other phase of a cell keeps what the first pass gave it
     arguments = {
         **pvt_arguments,
         "oil_is_saturated": oil_flags,
         "gas_is_saturated": gas_flags,
         "solution_gas_oil_ratio": solution_gor,
         "vaporized_oil_ratio": vaporized,
-        "pvt_region_groups": groups,
         "reset_cache": False,
     }
-    compute_pvt_cache(**arguments)  # type: ignore[arg-type]
+    for cells, phase in ((oil_cells, FluidPhase.OIL), (gas_cells, FluidPhase.GAS)):
+        if cells.size == 0:
+            continue
+        regions = inputs.pvt_region[cells]
+        unique = np.unique(regions)
+        groups = RegionGroups(
+            saturation_regions=tuple(int(region) for region in unique),
+            imbibition_regions=tuple(0 for _ in unique),
+            cell_indices=tuple(cells[regions == region] for region in unique),  # type: ignore[arg-type]
+        )
+        compute_pvt_cache(  # type: ignore[arg-type]
+            **{**arguments, "pvt_region_groups": groups, "phases": frozenset({phase})}
+        )
     pvt.drs_dp[oil_cells] = 0.0
     pvt.drv_dp[gas_cells] = 0.0
 

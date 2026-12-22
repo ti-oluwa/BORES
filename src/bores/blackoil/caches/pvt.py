@@ -297,6 +297,7 @@ def compute_pvt_cache(
     water_is_saturated: BooleanCellArray | None = None,
     pvt_region_groups: RegionGroups | None = None,
     reset_cache: bool = True,
+    phases: frozenset[FluidPhase] | None = None,
 ) -> PVTCache:
     """
     Builds (or refresh, in place) a `PVTCache` from the current cell state.
@@ -392,6 +393,8 @@ def compute_pvt_cache(
         region, and `gas_solubility_in_water` only for the undersaturated ones.
     :param reset_cache: Whether `out` is filled with `NaN` first. Turn it off to evaluate some
         cells again (those `pvt_region_groups` names) and keep the rest of `out` as it is.
+    :param phases: The phases to evaluate, `None` for all. The fields of the others are left as
+        they are, which is for evaluating some cells again with `reset_cache` off.
     :param pvt_region_groups: The cells grouped by `pvt_region` (as `group_cells_by_region` builds
         it with `saturation_region=pvt_region`), built once per run. Without it the regions are
         searched for on every call.
@@ -450,6 +453,10 @@ def compute_pvt_cache(
                 pvt_region_groups.saturation_regions, pvt_region_groups.cell_indices, strict=True
             )
         ]
+
+    run_oil = phases is None or FluidPhase.OIL in phases
+    run_water = phases is None or FluidPhase.WATER in phases
+    run_gas = phases is None or FluidPhase.GAS in phases
     for region, mask in groups:
         tables = pvt[int(region)].tables
 
@@ -480,7 +487,7 @@ def compute_pvt_cache(
         s = salinity[mask] if salinity is not None else None
 
         oil = tables.oil
-        if oil is not None:
+        if run_oil and oil is not None:
             if freeze_saturation_pressure:
                 if frozen_bubble_point_pressure is None:
                     raise ValueError(
@@ -499,6 +506,7 @@ def compute_pvt_cache(
                     is_saturated = oil.is_saturated(p, t, solution_gor=solution_gor_estimate)
                     if is_saturated is not None:
                         cache.is_saturated[mask] = np.atleast_1d(is_saturated)
+
                 bubble_point = oil.bubble_point_pressure(
                     temperature=t, solution_gor=solution_gor_estimate
                 )
@@ -589,6 +597,7 @@ def compute_pvt_cache(
                     # The bubble point of a saturated cell is its own pressure
                     bubble_point = np.where(oil_regime, p, bubble_point)
                 cache.bubble_point_pressure[mask] = bubble_point
+
             if not freeze_saturation_pressure:
                 assert solution_gor_estimate is not None
                 bubble_point_drs = oil.dpb_drs(solution_gor_estimate, t)
@@ -608,7 +617,7 @@ def compute_pvt_cache(
                     )
                     if state_derivative is not None:
                         field[mask] = state_derivative
-        else:
+        elif run_oil:
             # A region with no oil holds inert oil properties, so that nothing built from them
             # (mobility, transmissibility) turns a zero oil saturation into `NaN`. The oil has no
             # volume (`Bo = 1`), no mass (`ρo = 0`) and no flow (`μo = 1` with a zero relative
@@ -631,7 +640,7 @@ def compute_pvt_cache(
             cache.dpb_drs[mask] = 0.0
 
         water = tables.water
-        if water is not None:
+        if run_water and water is not None:
             # Water holding dissolved gas swells, when its table says by how much
             dissolved_gas = (
                 typing.cast(CellArray, gas_solubility_in_water[mask])
@@ -698,7 +707,7 @@ def compute_pvt_cache(
                                 )
                     cache.dbw_drsw[mask] = np.where(water_regime, np.nan, cache.dbw_drsw[mask])
                     cache.dρw_drsw[mask] = np.where(water_regime, np.nan, cache.dρw_drsw[mask])
-        else:
+        elif run_water:
             # A region with no water table holds inert water, as one with no oil table holds inert
             # oil: no volume (`Bw = 1`), no mass (`ρw = 0`) and no flow (`μw = 1` with a zero
             # relative permeability), so a zero water saturation does not turn into `NaN`.
@@ -706,7 +715,7 @@ def compute_pvt_cache(
                 getattr(cache, name)[mask] = value
 
         gas = tables.gas
-        if gas is not None:
+        if run_gas and gas is not None:
             rv_state: CellArray | None
             if freeze_saturation_pressure:
                 # An undersaturated gas keeps the `Rv` of its frozen dew point
@@ -814,7 +823,7 @@ def compute_pvt_cache(
             solubility_dp = gas.drsw_dp(p_water, t, salinity=s)
             if solubility_dp is not None:
                 cache.drsw_dp[mask] = solubility_dp
-        else:
+        elif run_gas:
             # A region with no gas table holds inert gas: no volume (`Bg = 1`), no mass
             # (`ρg = 0`), no flow (`μg = 1` with a zero relative permeability) and no vaporized
             # oil. Its dew point is the pressure, as the saturation pressure of the inert oil is.

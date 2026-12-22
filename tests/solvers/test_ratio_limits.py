@@ -163,3 +163,60 @@ class TestVaporizedOilLimit:
         )
         np.testing.assert_allclose(rv, expected, rtol=1e-9)
         assert (rv <= start + rate * TIME_STEP + 1e-12).all()
+
+
+class TestCappedCellsReevaluatedByPhase:
+    """Evaluating only the capped phase of a capped cell is what evaluating all of it gave."""
+
+    @pytest.mark.parametrize(
+        ("case", "limits", "pressure_factor"),
+        [
+            ("three_phase", {"maximum_solution_gor_increase_rate": 0.0}, 1.2),
+            ("three_phase", {"maximum_solution_gor_increase_rate": 3.0}, 1.2),
+            ("wet_gas", {"maximum_vaporized_oil_gas_ratio_increase_rate": 0.0}, 1.2),
+        ],
+    )
+    def test_the_whole_cache_is_unchanged(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        case: str,
+        limits: dict,
+        pressure_factor: float,
+    ) -> None:
+        import bores.solvers.properties as properties_module
+
+        def build() -> SolverWorkspace:
+            if case == "wet_gas":
+                workspace = TestVaporizedOilLimit.workspace(
+                    limits["maximum_vaporized_oil_gas_ratio_increase_rate"]
+                )
+            else:
+                workspace = with_free_gas(make_limited_workspace(name=case, **limits))
+            begin_step(workspace=workspace, time_step_size=TIME_STEP)
+            workspace.state.x[:, 0] *= pressure_factor
+            return workspace
+
+        narrowed = build()
+        evaluate_properties(workspace=narrowed)
+
+        original = properties_module.compute_pvt_cache
+        calls = []
+
+        def everything(**arguments):
+            calls.append(arguments.get("phases"))
+            return original(**{**arguments, "phases": None})
+
+        monkeypatch.setattr(properties_module, "compute_pvt_cache", everything)
+        whole = build()
+        evaluate_properties(workspace=whole)
+
+        # The capped cells were evaluated again, by phase, or the comparison says nothing
+        assert any(phases is not None for phases in calls)
+        for name in narrowed.pvt_cache._fields:
+            np.testing.assert_array_equal(
+                getattr(narrowed.pvt_cache, name), getattr(whole.pvt_cache, name), err_msg=name
+            )
+        for name in ("mass", "ratios", "volume_factors", "mobilities"):
+            np.testing.assert_array_equal(
+                getattr(narrowed.properties, name), getattr(whole.properties, name), err_msg=name
+            )
