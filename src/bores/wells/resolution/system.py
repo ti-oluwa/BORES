@@ -42,6 +42,7 @@ def resolve_wells(
     get_surface_sample: typing.Callable[[Integer], SurfaceSample | None] | None = None,
     get_connection_derivatives: typing.Callable[[Integer], ConnectionDerivatives] | None = None,
     enforce_economic_limits: Boolean | None = None,
+    only_binding_thp: Boolean = False,
 ) -> dict[str, GroupEconomicLimitOutcome]:
     """
     Resolves every well in `compiled_system` for one timestep, in the
@@ -84,6 +85,8 @@ def resolve_wells(
         A solver turns it off inside its Newton iterations, where an unconverged pressure must
         not shut a well or cut a group's target for good, and checks once on the converged state.
         With it off the group limits are skipped and `economic_shutins` is left as it is.
+    :param only_binding_thp: Passed to `compute_well_derivatives`: skip the tubing head pressure
+        derivatives of a well that is not held to its tubing head pressure.
     :returns: Each group's own `enforce_group_economic_limits` outcome,
         keyed by group name. Empty if `compiled_system.group_controls` is `None`.
     """
@@ -92,6 +95,7 @@ def resolve_wells(
         and enforce_economic_limits != spec.enforce_economic_limits
     ):
         spec = attrs.evolve(spec, enforce_economic_limits=bool(enforce_economic_limits))
+
     group_controls = compiled_system.group_controls
     workspace.group_control_modes[:] = UNSET_INT
     workspace.group_target_rates[:] = math.nan
@@ -171,5 +175,6 @@ def resolve_wells(
                 workspace=workspace,
                 spec=spec,
                 surface_sample=(get_surface_sample(well_row) if get_surface_sample else None),
+                only_binding_thp=only_binding_thp,
             )
     return outcomes

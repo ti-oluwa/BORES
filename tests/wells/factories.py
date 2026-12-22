@@ -215,6 +215,7 @@ class Well:
         bhp: Number | None = None,
         derivatives: bool = False,
         exhaustive: bool = False,
+        only_binding_thp: bool = False,
     ) -> None:
         if bhp is not None:
             self.system.controls.target_bhps[0] = bhp
@@ -242,6 +243,7 @@ class Well:
                 spec=self.spec,
                 surface_sample=self.surface_sample,
                 exhaustive=exhaustive,
+                only_binding_thp=only_binding_thp,
             )
 
     def get_rates(

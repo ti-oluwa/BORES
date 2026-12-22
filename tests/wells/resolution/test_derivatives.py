@@ -556,3 +556,57 @@ class TestDifferencingByBranch:
             ))
         for fast, slow in zip(results[0], results[1], strict=True):
             np.testing.assert_allclose(fast, slow, rtol=1e-6, atol=1e-8 * np.abs(slow).max())
+
+
+class TestOnlyBindingThp:
+    """The tubing head pressure derivatives are read only for a well held to its tubing head pressure."""
+
+    @staticmethod
+    def make_well(*, held_to_thp: bool) -> Well:
+        well = Well(
+            kind="producer",
+            bhp=1500.0,
+            mode=HYDRAULIC,
+            tubing=homogeneous_wellbore(tubing_inner_diameter=0.25),
+            surface_sample=SURFACE,
+        )
+        if held_to_thp:
+            set_control(well, ProducerControlModeTag.THP)
+        return well
+
+    @staticmethod
+    def read(well: Well, *, only_binding_thp: bool) -> dict[str, FloatArray[OneDimension]]:
+        well.resolve(*NORMAL, derivatives=True, only_binding_thp=only_binding_thp)
+        derivatives = get_well_derivatives(
+            compiled_system=well.system, workspace=well.workspace, well_row=0
+        )
+        return {
+            name: np.array(getattr(derivatives, name))
+            for name in (
+                "dq_dx",
+                "dqs_dx",
+                "dq_dbhp",
+                "dqs_dbhp",
+                "dq_dx_well",
+                "dqs_dx_well",
+                "dq_dbhp_well",
+                "dqs_dbhp_well",
+                "dthp_dbhp",
+                "dthp_dx",
+            )
+        }
+
+    def test_a_well_not_held_to_its_thp_skips_them_and_changes_nothing_else(self) -> None:
+        full = self.read(self.make_well(held_to_thp=False), only_binding_thp=False)
+        gated = self.read(self.make_well(held_to_thp=False), only_binding_thp=True)
+        assert np.isfinite(full["dthp_dx"]).all(), "the ungated well reports them"
+        assert np.isnan(gated["dthp_dx"]).all() and np.isnan(gated["dthp_dbhp"])
+        for name in full:
+            if not name.startswith("dthp"):
+                np.testing.assert_array_equal(gated[name], full[name], err_msg=name)
+
+    def test_a_well_held_to_its_thp_has_them_either_way(self) -> None:
+        full = self.read(self.make_well(held_to_thp=True), only_binding_thp=False)
+        gated = self.read(self.make_well(held_to_thp=True), only_binding_thp=True)
+        for name in full:
+            np.testing.assert_array_equal(gated[name], full[name], err_msg=name)

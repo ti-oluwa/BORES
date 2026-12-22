@@ -555,6 +555,7 @@ def couple_wells(
             workspace=workspace, coupling=coupling, well_row=well_row
         ),
         enforce_economic_limits=enforce_economic_limits,
+        only_binding_thp=True,
     )
     wells = terms.workspace
     perforations = terms.compiled.perforations

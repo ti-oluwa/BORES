@@ -110,6 +110,7 @@ __all__ = [
     "WellDerivatives",
     "compute_well_derivatives",
     "get_control_derivatives",
+    "get_control_quantity",
     "get_well_derivatives",
 ]
 
@@ -1707,33 +1708,21 @@ class ControlDerivatives(typing.NamedTuple):
     """How the quantity changes with the well's bottom-hole pressure."""
 
 
-def get_control_derivatives(
+def get_control_quantity(
     *, compiled_system: CompiledWellSystem, workspace: WellsWorkspace, well_row: Integer
-) -> ControlDerivatives:
+) -> tuple[str, PhaseValues]:
     """
-    Reads the derivatives of the quantity a well is held to, which is its binding limit if one
-    limited it in the last solve, else the control it was given, else the control its group
-    allocated it.
-
-    A bottom-hole pressure control depends only on the bottom-hole pressure. A tubing head
-    pressure control depends on the rates, through the tubing. A rate control is the sum of the
-    well's derivatives over the phases it counts, in surface or reservoir conditions. The
-    derivatives must have been computed by `compute_well_derivatives`.
+    Finds the quantity a well is held to, which is its binding limit if one limited it in the last
+    solve, else the control it was given, else the control its group allocated it.
 
     :param compiled_system: The compiled well system `workspace` was resolved against.
-    :param workspace: A workspace whose derivatives have been computed.
+    :param workspace: A workspace the well has been resolved into.
     :param well_row: The well's row in `compiled_system`.
-    :returns: The derivatives of the quantity the well is held to.
+    :returns: `"bhp"`, `"thp"`, `"reservoir_rate"`, `"surface_rate"` or `"none"` (a well that is
+        shut, shut in or held to nothing), and the weights of the phases a rate counts.
     """
-    perforations = compiled_system.perforations
-    start, end = (
-        perforations.well_offsets[well_row],
-        perforations.well_offsets[well_row + 1],
-    )
-    count = end - start
-    inactive = ControlDerivatives(quantity="none", dr_dx=np.zeros((count, 3)), dr_dbhp=0.0)
     if math.isnan(workspace.bhps[well_row]) or workspace.economic_shutins[well_row]:
-        return inactive
+        return "none", ALL_PHASES
 
     controls = compiled_system.controls
     is_injector = bool(controls.well_kinds[well_row] == WellKind.INJECTOR)
@@ -1754,7 +1743,7 @@ def get_control_derivatives(
                 "reservoir_rate" if rate_quantity == RateQuantityTag.RESERVOIR else "surface_rate"
             )
         else:
-            return inactive
+            return "none", ALL_PHASES
     else:
         mode = controls.control_modes[well_row]
         group_mode = workspace.group_control_modes[well_row]
@@ -1773,7 +1762,7 @@ def get_control_derivatives(
             elif mode == InjectorControlModeTag.RESERVOIR_VOLUME_RATE:
                 quantity, phases = "reservoir_rate", injected
             else:
-                return inactive
+                return "none", ALL_PHASES
         elif mode == ProducerControlModeTag.BHP:
             quantity = "bhp"
         elif mode == ProducerControlModeTag.THP:
@@ -1799,7 +1788,39 @@ def get_control_derivatives(
                 }[mode]
             ]
         else:
-            return inactive
+            return "none", ALL_PHASES
+    return quantity, phases
+
+
+def get_control_derivatives(
+    *, compiled_system: CompiledWellSystem, workspace: WellsWorkspace, well_row: Integer
+) -> ControlDerivatives:
+    """
+    Reads the derivatives of the quantity a well is held to, which is its binding limit if one
+    limited it in the last solve, else the control it was given, else the control its group
+    allocated it.
+
+    A bottom-hole pressure control depends only on the bottom-hole pressure. A tubing head
+    pressure control depends on the rates, through the tubing. A rate control is the sum of the
+    well's derivatives over the phases it counts, in surface or reservoir conditions. The
+    derivatives must have been computed by `compute_well_derivatives`.
+
+    :param compiled_system: The compiled well system `workspace` was resolved against.
+    :param workspace: A workspace whose derivatives have been computed.
+    :param well_row: The well's row in `compiled_system`.
+    :returns: The derivatives of the quantity the well is held to.
+    """
+    perforations = compiled_system.perforations
+    start, end = (
+        perforations.well_offsets[well_row],
+        perforations.well_offsets[well_row + 1],
+    )
+    count = end - start
+    quantity, phases = get_control_quantity(
+        compiled_system=compiled_system, workspace=workspace, well_row=well_row
+    )
+    if quantity == "none":
+        return ControlDerivatives(quantity="none", dr_dx=np.zeros((count, 3)), dr_dbhp=0.0)
 
     if quantity == "bhp":
         return ControlDerivatives(quantity=quantity, dr_dx=np.zeros((count, 3)), dr_dbhp=1.0)
@@ -1982,6 +2003,7 @@ def compute_well_derivatives(
     spec: WellControlSpec,
     surface_sample: SurfaceSample | None = None,
     exhaustive: Boolean = False,
+    only_binding_thp: Boolean = False,
 ) -> None:
     """
     Computes one resolved well's derivatives and writes them into `workspace`, in the well's place
@@ -2010,6 +2032,9 @@ def compute_well_derivatives(
         them.
     :param exhaustive: Whether to difference the wellbore walk once per connection instead of by
         segment. The two agree. This is only slower, and is how the segment-wise result is checked.
+    :param only_binding_thp: Compute the tubing head pressure derivatives only for a well whose
+        binding quantity is its tubing head pressure, which is the only place they are read. The
+        others are left `NaN`.
     :raises ValidationError: If the workspace was built without room for derivatives, or
         `connection_derivatives` does not have one entry per flowing connection.
     """
@@ -2296,6 +2321,14 @@ def compute_well_derivatives(
     workspace.dthp_dbhp[well_row] = math.nan
     workspace.dthp_dx[start:end] = math.nan
     if math.isnan(workspace.thps[well_row]):
+        return
+    if (
+        only_binding_thp
+        and get_control_quantity(
+            compiled_system=compiled_system, workspace=workspace, well_row=well_row
+        )[0]
+        != "thp"
+    ):
         return
 
     size = 3 * count
