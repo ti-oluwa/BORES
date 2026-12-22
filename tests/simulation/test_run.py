@@ -512,7 +512,7 @@ class TestRunLogging:
             logs.shutdown_logging()
         accepted = [line for line in sink.lines if "Step accepted" in line]
         assert len(accepted) == summary.steps
-        assert f"step={summary.steps} " in accepted[-1] and "time_days=" in accepted[-1]
+        assert f"step={summary.steps} " in accepted[-1] and "elapsed_time_days=" in accepted[-1]
         assert "Run ended:" in sink.lines[-1] and "wall_time=" in sink.lines[-1]
         assert logs.get_log_context() == {}
 

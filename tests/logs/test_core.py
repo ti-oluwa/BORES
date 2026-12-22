@@ -96,10 +96,10 @@ class TestContext:
         sink = MemorySink()
         logs.configure_logging(sinks=sink, level="DEBUG")
         with logs.log_context(step=4):
-            with logs.log_context(time_days=2.5):
+            with logs.log_context(elapsed_time_days=2.5):
                 get("a").info("inside")
         get("a").info("outside")
-        assert "step=4 time_days=2.5" in sink.lines[0]
+        assert "step=4 elapsed_time_days=2.5" in sink.lines[0]
         assert "step=" not in sink.lines[1]
 
     def test_the_context_is_the_callers_in_a_background_writer(self) -> None:
@@ -284,10 +284,10 @@ class TestTextFormat:
         return record
 
     def test_a_plain_line_has_time_level_channel_message_then_fields(self) -> None:
-        line = logs.TextFormatter().format(self.make_record(step=3, time_days=1.5))
+        line = logs.TextFormatter().format(self.make_record(step=3, elapsed_time_days=1.5))
         assert (
             line[8] == "."
-            and "INFO     wells.resolution   hello there  step=3 time_days=1.5" in line
+            and "INFO     wells.resolution   hello there  step=3 elapsed_time_days=1.5" in line
         )
         assert "\x1b" not in line
 
