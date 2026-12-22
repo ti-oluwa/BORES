@@ -27,6 +27,9 @@ from bores.deck.core import Deck, DeckParseError, Record, parse_repeat_token, to
 from bores.deck.file import DEFAULT_KEYWORDS, DeckFile
 from bores.deck.keywords import (
     ACTNUM,
+    ANQP,
+    ANQR,
+    ANQT,
     AQUANCON,
     AQUCT,
     AQUFETP,
@@ -324,6 +327,9 @@ from bores.deck.phases import DeckPhases, read_deck_phases
 
 __all__ = [
     "ACTNUM",
+    "ANQP",
+    "ANQR",
+    "ANQT",
     "AQUANCON",
     "AQUCT",
     "AQUFETP",

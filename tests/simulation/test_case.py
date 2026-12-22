@@ -229,6 +229,17 @@ class TestNumericalAquiferDeck:
             SimulationCase.from_deck(deck, temperature=200.0)
         assert any("quiescent start" in str(item.message) for item in caught) is warns
 
+    @pytest.mark.parametrize("cell", ["1 1 1", "10 10 3"], ids=["the injector", "the producer"])
+    def test_a_well_cannot_be_completed_in_an_aquifer_cell(
+        self, tmp_path: Path, cell: str
+    ) -> None:
+        text = SPE1_DECK.read_text(encoding="utf-8")
+        aquifer = f"\nAQUNUM\n 1 {cell} 50000.0 200.0 0.3 150.0 8500.0 1* 1 1 /\n/\n"
+        path = tmp_path / "well_in_aquifer.DATA"
+        path.write_text(text.replace("\nPROPS\n", aquifer + "\nPROPS\n", 1), encoding="utf-8")
+        with pytest.raises(CaseLoadError, match="cannot be completed in a numerical aquifer"):
+            SimulationCase.from_deck(DeckFile(path, encoding="utf-8"), temperature=200.0)
+
     def test_the_other_cells_are_not_water_filled(self, case: SimulationCase) -> None:
         grid, state = case.model.reservoir.grid, case.initial_state
         cell = int(grid.flat_index(4, 4, 2))

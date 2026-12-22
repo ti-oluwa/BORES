@@ -61,6 +61,7 @@ from bores.types import (
     Spacing,
     UnitSystem,
 )
+from bores.units import get_conversion_factors
 from bores.validation import ValidationReport, validator
 from bores.wells.deck import (
     deck_defines_wells,
@@ -545,6 +546,7 @@ def load_summary_schedule(
     *,
     compiled_at: Number = 0.0,
     unit_system: UnitSystem | None = None,
+    aquifer_water: typing.Mapping[Integer, Number] | None = None,
 ) -> Schedule[CompiledBlackOilModel]:
     """
     Loads a schedule that records every summary vector a deck requests.
@@ -560,13 +562,15 @@ def load_summary_schedule(
         time unit. Only report times strictly after this are recorded.
     :param unit_system: The unit system the schedule's times are expressed in. Defaults to the
         deck's own.
+    :param aquifer_water: The water each numerical aquifer holds at the start, by aquifer number,
+        in `unit_system`'s volume. Its influx (`ANQT`, `ANQR`) is measured from it.
     :returns: A `Schedule` with one item per qualifying report time, each recording every
         requested vector. Empty if the deck requests none.
     :raises DeckParseError: If a block vector lists a cell outside the deck's grid.
     """
     quantities: list[Summary[CompiledBlackOilModel]] = [
         *load_well_summary_quantities(deck_file),
-        *load_reservoir_summary_quantities(deck_file),
+        *load_reservoir_summary_quantities(deck_file, aquifer_water=aquifer_water),
         *load_timestep_summary_quantities(deck_file),
     ]
     return build_summary_schedule(
@@ -1183,6 +1187,16 @@ def load_case(
             else boundary_conditions
         )
 
+    aquifer_water = None
+    if numerical_aquifers is not None:
+        volume_factor = get_conversion_factors(deck_unit_system, unit_system)["volume"]
+        aquifer_water = {
+            aquifer: volume * volume_factor
+            for aquifer, volume in numerical_aquifers.get_initial_water_volumes(
+                pore_volumes=reservoir.compute_pore_volumes(initial_state.pressure)
+            ).items()
+        }
+
     model = BlackOilModel(
         reservoir=reservoir,
         fluid=fluid,
@@ -1200,7 +1214,10 @@ def load_case(
             )
             if load_summary:
                 summary_schedule = load_summary_schedule(
-                    deck_file, compiled_at=compiled_at, unit_system=unit_system
+                    deck_file,
+                    compiled_at=compiled_at,
+                    unit_system=unit_system,
+                    aquifer_water=aquifer_water,
                 )
                 # Sorting is stable, so a vector is recorded before any well change at its time. It
                 # reads the step that just ended, and a well that opens now has no rates yet.
@@ -1255,6 +1272,18 @@ def load_case(
         dtype=dtype,
         source_model=model,
     )
+    if numerical_aquifers is not None and case.model.wells is not None:
+        # A numerical aquifer cell has an area and a length, not the three sizes a well's
+        # productivity index is computed from.
+        perforated = np.intersect1d(
+            np.asarray(case.model.wells.perforations.cell_indices), numerical_aquifers.cells
+        )
+        if perforated.size:
+            raise CaseLoadError(
+                f"Deck file {title!r} perforates numerical aquifer cell(s) "
+                f"{perforated.tolist()[:5]}. A well cannot be completed in a numerical aquifer."
+            )
+
     try:
         case.sync_timer()
     except Exception as exc:

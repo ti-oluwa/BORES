@@ -74,6 +74,9 @@ from bores.deck.keywords.base import (
 from bores.deck.operators import Operation
 
 __all__ = [
+    "ANQP",
+    "ANQR",
+    "ANQT",
     "BGKR",
     "BGSAT",
     "BOKR",
@@ -339,6 +342,15 @@ FGIPG = SummaryVectorKeyword("FGIPG")
 
 FWIP = SummaryVectorKeyword("FWIP")
 """`FWIP` - stock-tank water in place in the field. Takes no object list (whole field)."""
+
+ANQT = SummaryVectorKeyword("ANQT")
+"""`ANQT [aquifer1 aquifer2 ...] /` - water each numerical aquifer (`AQUNUM`) has put into the reservoir so far."""
+
+ANQR = SummaryVectorKeyword("ANQR")
+"""`ANQR [aquifer1 ...] /` - rate at which each numerical aquifer puts water into the reservoir (see `ANQT`)."""
+
+ANQP = SummaryVectorKeyword("ANQP")
+"""`ANQP [aquifer1 ...] /` - average pressure of each numerical aquifer, weighted by pore volume (see `ANQT`)."""
 
 RPR = SummaryVectorKeyword("RPR")
 """`RPR [region1 region2 ...] /` - average pressure of each fluid-in-place region, weighted by pore volume (see `ROIP`)."""

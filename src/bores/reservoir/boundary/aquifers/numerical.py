@@ -30,6 +30,7 @@ from bores.types import (
     Number,
     NumberOrArray,
     OneDimension,
+    TwoDimensions,
 )
 from bores.utils import get_darcy_flow_constant
 
@@ -47,8 +48,8 @@ FACES = ("I-", "I+", "J-", "J+", "K-", "K+")
 """The faces of a cell a connection can be made to."""
 
 
+@numba.njit(cache=True)
 def compute_aquifer_cell_transmissibility(
-    *,
     area: NumberOrArray[OneDimension],
     length: NumberOrArray[OneDimension],
     permeability: NumberOrArray[OneDimension],
@@ -65,8 +66,8 @@ def compute_aquifer_cell_transmissibility(
     return 2.0 * permeability * area / length  # type: ignore[return-value]
 
 
+@numba.njit(cache=True)
 def compute_chain_transmissibilities(
-    *,
     areas: CellArray,
     lengths: CellArray,
     permeabilities: CellArray,
@@ -82,16 +83,12 @@ def compute_chain_transmissibilities(
     :param darcy_constant: `get_darcy_flow_constant` of the unit system.
     :returns: Shape `(n - 1,)`, the transmissibility of each link.
     """
-    half = np.asarray(
-        compute_aquifer_cell_transmissibility(
-            area=areas, length=lengths, permeability=permeabilities
-        )
-    )
+    half = compute_aquifer_cell_transmissibility(areas, lengths, permeabilities)
     return darcy_constant * half[:-1] * half[1:] / (half[:-1] + half[1:])  # type: ignore[return-value]
 
 
+@numba.njit(cache=True)
 def compute_connection_transmissibility(
-    *,
     aquifer_half: NumberOrArray[OneDimension],
     reservoir_half: NumberOrArray[OneDimension],
     multiplier: Number,
@@ -192,23 +189,159 @@ def compute_reservoir_face_halves(
                         and reservoir_active[ni + nx * (nj + ny * nk)]
                     ):
                         continue
+
                 length = lengths[cell]
                 if not length > 0.0:
                     continue
+
                 area = volumes[cell] / length
                 face_permeability = permeability[cell]
                 if direction < 2:
                     face_permeability *= net_to_gross[cell]
+
                 half = 2.0 * face_permeability * area / length
                 if has_multipliers:
                     half *= multipliers[cell]
                 if not half > 0.0:
                     continue
+
                 cells[kept] = cell
                 halves[kept] = half
                 areas[kept] = area
                 kept += 1
     return cells[:kept], halves[:kept], areas[:kept]  # type: ignore[return-value]
+
+
+@numba.njit(cache=True)
+def compute_aquifer_connections(
+    aquifer_offsets: IntArray[OneDimension],
+    areas: CellArray,
+    lengths: CellArray,
+    permeabilities: CellArray,
+    cells: IntArray[OneDimension],
+    connection_offsets: IntArray[OneDimension],
+    boxes: IntArray[TwoDimensions],
+    directions: IntArray[OneDimension],
+    steps: IntArray[OneDimension],
+    connection_multipliers: CellArray,
+    uses_face_area: BooleanCellArray,
+    allow_internal: BooleanCellArray,
+    nx: Integer,
+    ny: Integer,
+    nz: Integer,
+    cell_lengths: tuple[CellArray, CellArray, CellArray],
+    volumes: CellArray,
+    cell_permeabilities: tuple[CellArray, CellArray, CellArray],
+    net_to_gross: CellArray,
+    side_multipliers: tuple[CellArray, CellArray, CellArray, CellArray, CellArray, CellArray],
+    has_side_multipliers: BooleanCellArray,
+    reservoir_active: BooleanCellArray,
+    darcy_constant: Number,
+) -> tuple[IntArray[TwoDimensions], CellArray]:
+    """
+    Every connection of every numerical aquifer, in one pass: the links of each aquifer's chain
+    and, from its first cell, one to each reservoir cell its `AQUCON` records reach.
+
+    Aquifers and connections are given flat, with offsets: aquifer `a` owns the cells
+    `aquifer_offsets[a]:aquifer_offsets[a + 1]` and the connections
+    `connection_offsets[a]:connection_offsets[a + 1]`. A connection is a box of cells, a face
+    (`directions` and `steps`) and its options.
+
+    :param aquifer_offsets: Shape `(n_aquifers + 1,)`.
+    :param areas: Shape `(n_aquifer_cells,)`, the cells' cross-sections, in record order.
+    :param lengths: Shape `(n_aquifer_cells,)`.
+    :param permeabilities: Shape `(n_aquifer_cells,)`.
+    :param cells: Shape `(n_aquifer_cells,)`, the cells' flat indices.
+    :param connection_offsets: Shape `(n_aquifers + 1,)`.
+    :param boxes: Shape `(n_connections, 6)`, `i_first, i_last, j_first, j_last, k_first,
+        k_last`, 0-based and inclusive.
+    :param directions: Shape `(n_connections,)`, the axis of the face.
+    :param steps: Shape `(n_connections,)`, `1` for a face on the positive side, else `-1`.
+    :param connection_multipliers: Shape `(n_connections,)`, the records' multipliers.
+    :param uses_face_area: Shape `(n_connections,)`, `TRANS_OPTION 1`.
+    :param allow_internal: Shape `(n_connections,)`.
+    :param nx: Cells in x.
+    :param ny: Cells in y.
+    :param nz: Cells in z.
+    :param cell_lengths: The grid's cell sizes along x, y and z.
+    :param volumes: Shape `(n_cells,)`.
+    :param cell_permeabilities: The rock's permeability along x, y and z.
+    :param net_to_gross: Shape `(n_cells,)`.
+    :param side_multipliers: The grid's six `MULT` arrays, `X+, X-, Y+, Y-, Z+, Z-`. An array that
+        is absent is empty, and `has_side_multipliers` says so.
+    :param has_side_multipliers: Shape `(6,)`.
+    :param reservoir_active: Shape `(n_cells,)`, the cells an aquifer may connect to.
+    :param darcy_constant: `get_darcy_flow_constant` of the unit system.
+    :returns: The cell pairs and the flow transmissibility of each, chains first within an
+        aquifer, then its connections.
+    """
+    n_aquifers = aquifer_offsets.shape[0] - 1
+    capacity = 0
+    for aquifer in range(n_aquifers):
+        capacity += aquifer_offsets[aquifer + 1] - aquifer_offsets[aquifer] - 1
+        for connection in range(connection_offsets[aquifer], connection_offsets[aquifer + 1]):
+            capacity += (
+                (boxes[connection, 1] - boxes[connection, 0] + 1)
+                * (boxes[connection, 3] - boxes[connection, 2] + 1)
+                * (boxes[connection, 5] - boxes[connection, 4] + 1)
+            )
+    pairs = np.empty((capacity, 2), dtype=np.int64)
+    values = np.empty(capacity, dtype=np.float64)
+    count = 0
+    for aquifer in range(n_aquifers):
+        first = aquifer_offsets[aquifer]
+        last = aquifer_offsets[aquifer + 1]
+        chain = compute_chain_transmissibilities(
+            areas[first:last],  # type: ignore[arg-type]
+            lengths[first:last],  # type: ignore[arg-type]
+            permeabilities[first:last],  # type: ignore[arg-type]
+            darcy_constant,
+        )
+        for link in range(chain.shape[0]):
+            pairs[count, 0] = cells[first + link]
+            pairs[count, 1] = cells[first + link + 1]
+            values[count] = chain[link]
+            count += 1
+        for connection in range(connection_offsets[aquifer], connection_offsets[aquifer + 1]):
+            direction = directions[connection]
+            side = 2 * direction + (0 if steps[connection] > 0 else 1)
+            reached, halves, face_areas = compute_reservoir_face_halves(
+                boxes[connection, 0],
+                boxes[connection, 1],
+                boxes[connection, 2],
+                boxes[connection, 3],
+                boxes[connection, 4],
+                boxes[connection, 5],
+                nx,
+                ny,
+                nz,
+                direction,
+                steps[connection],
+                cell_lengths[direction],
+                volumes,
+                cell_permeabilities[direction],
+                net_to_gross,
+                side_multipliers[side],
+                has_side_multipliers[side],  # type: ignore[arg-type]
+                reservoir_active,
+                allow_internal[connection],
+            )
+            for position in range(reached.shape[0]):
+                aquifer_half = compute_aquifer_cell_transmissibility(
+                    face_areas[position] if uses_face_area[connection] else areas[first],  # type: ignore[arg-type]
+                    lengths[first],  # type: ignore[arg-type]
+                    permeabilities[first],  # type: ignore[arg-type]
+                )
+                pairs[count, 0] = cells[first]
+                pairs[count, 1] = reached[position]
+                values[count] = compute_connection_transmissibility(
+                    aquifer_half,
+                    halves[position],
+                    connection_multipliers[connection],
+                    darcy_constant,
+                )
+                count += 1
+    return pairs[:count], values[:count]  # type: ignore[return-value]
 
 
 @attrs.frozen
@@ -469,70 +602,66 @@ class NumericalAquifers:
                 f"{float(data.permeability[bad][0])}."
             )
 
-        rows: list[IntArray[OneDimension]] = []
-        values: list[CellArray] = []
-        offset = 0
-        for aquifer in self.aquifers:
-            count = len(aquifer.cells)
-            part = slice(offset, offset + count)
-            offset += count
-            first = int(cells[part][0])
-            chain = compute_chain_transmissibilities(
-                areas=data.area[part],  # type: ignore[arg-type]
-                lengths=data.length[part],  # type: ignore[arg-type]
-                permeabilities=data.permeability[part],  # type: ignore[arg-type]
-                darcy_constant=darcy,
-            )
-            rows.append(np.stack([cells[part][:-1], cells[part][1:]], axis=1))  # type: ignore[arg-type]
-            values.append(chain)
-
-            for connection in aquifer.connections:
-                direction = get_direction(connection.face)
-                name = (
-                    f"{'positive' if connection.face[1] == '+' else 'negative'}_"
-                    f"{'xyz'[direction]}_transmissibility_multipliers"
-                )
-                side = getattr(grid, name)
-                reservoir_cells, reservoir_half, face_area = compute_reservoir_face_halves(
-                    i_first=connection.lower[0],
-                    i_last=connection.upper[0],
-                    j_first=connection.lower[1],
-                    j_last=connection.upper[1],
-                    k_first=connection.lower[2],
-                    k_last=connection.upper[2],
-                    nx=dimensions.nx,
-                    ny=dimensions.ny,
-                    nz=dimensions.nz,
-                    direction=direction,
-                    step=1 if connection.face[1] == "+" else -1,
-                    lengths=lengths[direction],
-                    volumes=grid.cell_volumes,
-                    permeability=permeabilities[direction],
-                    net_to_gross=rock.net_to_gross,
-                    multipliers=side if side is not None else rock.net_to_gross[:0],  # type: ignore[arg-type]
-                    has_multipliers=side is not None,
-                    reservoir_active=reservoir_active,
-                    allow_internal=connection.allow_internal_cells,
-                )
-                aquifer_half = compute_aquifer_cell_transmissibility(
-                    area=face_area if connection.uses_face_area else data.area[part][0],
-                    length=data.length[part][0],
-                    permeability=data.permeability[part][0],
-                )
-                rows.append(
-                    np.stack([np.full_like(reservoir_cells, first), reservoir_cells], axis=1)  # type: ignore[arg-type]
-                )
-                values.append(
-                    compute_connection_transmissibility(  # type: ignore[arg-type]
-                        aquifer_half=aquifer_half,
-                        reservoir_half=reservoir_half,
-                        multiplier=connection.multiplier,
-                        darcy_constant=darcy,
-                    )
-                )
-
-        pairs = np.concatenate(rows) if rows else np.empty((0, 2), dtype=np.int64)
-        flow = np.concatenate(values) if values else np.empty(0)
+        counts = np.array([len(aquifer.cells) for aquifer in self.aquifers], dtype=np.int64)
+        connections = [
+            connection for aquifer in self.aquifers for connection in aquifer.connections
+        ]
+        connection_counts = np.array(
+            [len(aquifer.connections) for aquifer in self.aquifers], dtype=np.int64
+        )
+        sides = [
+            getattr(grid, f"{sign}_{axis}_transmissibility_multipliers")
+            for axis in "xyz"
+            for sign in ("positive", "negative")
+        ]
+        pairs, flow = compute_aquifer_connections(
+            np.concatenate([[0], np.cumsum(counts)]),  # type: ignore[arg-type]
+            data.area,
+            data.length,
+            data.permeability,
+            cells,
+            np.concatenate([[0], np.cumsum(connection_counts)]),  # type: ignore[arg-type]
+            np.array(
+                [
+                    [
+                        connection.lower[0],
+                        connection.upper[0],
+                        connection.lower[1],
+                        connection.upper[1],
+                        connection.lower[2],
+                        connection.upper[2],
+                    ]
+                    for connection in connections
+                ],
+                dtype=np.int64,
+            ).reshape(-1, 6),
+            np.array(  # type: ignore[arg-type]
+                [get_direction(connection.face) for connection in connections], dtype=np.int64
+            ),
+            np.array(  # type: ignore[arg-type]
+                [1 if connection.face[1] == "+" else -1 for connection in connections],
+                dtype=np.int64,
+            ),
+            np.array([connection.multiplier for connection in connections], dtype=np.float64),  # type: ignore[arg-type]
+            np.array([connection.uses_face_area for connection in connections], dtype=np.bool_),  # type: ignore[arg-type]
+            np.array(  # type: ignore[arg-type]
+                [connection.allow_internal_cells for connection in connections], dtype=np.bool_
+            ),
+            dimensions.nx,
+            dimensions.ny,
+            dimensions.nz,
+            tuple(np.ascontiguousarray(values, dtype=np.float64) for values in lengths),  # type: ignore[arg-type]
+            np.ascontiguousarray(grid.cell_volumes, dtype=np.float64),  # type: ignore[arg-type]
+            tuple(np.ascontiguousarray(values, dtype=np.float64) for values in permeabilities),  # type: ignore[arg-type]
+            np.ascontiguousarray(rock.net_to_gross, dtype=np.float64),  # type: ignore[arg-type]
+            tuple(  # type: ignore[arg-type]
+                np.empty(0) if values is None else np.ascontiguousarray(values, dtype=np.float64)
+                for values in sides
+            ),
+            np.array([values is not None for values in sides], dtype=np.bool_),  # type: ignore[arg-type]
+            reservoir_active,
+            darcy,
+        )
         if grid.nnc_cell_indices is not None and len(grid.nnc_cell_indices):
             assert grid.nnc_transmissibilities is not None
             pairs = np.concatenate([np.asarray(grid.nnc_cell_indices), pairs])
@@ -596,8 +725,14 @@ class NumericalAquifers:
                 x=components[0], y=components[1], z=components[2]
             ),
         )
+        numerical_aquifer = np.zeros(grid.n_cells, dtype=np.int64)
+        for aquifer in self.aquifers:
+            numerical_aquifer[[entry.cell for entry in aquifer.cells]] = aquifer.aquifer_id  # type: ignore[index]
         new_regions = attrs.evolve(
-            regions, pvt_region=pvt_region, saturation_region=saturation_region
+            regions,
+            pvt_region=pvt_region,
+            saturation_region=saturation_region,
+            numerical_aquifer=numerical_aquifer,
         )
         return new_grid, new_rock, new_regions
 
@@ -640,6 +775,19 @@ class NumericalAquifers:
             pvt_region=column("pvt_region", default=0.0).astype(np.int64),  # type: ignore[arg-type]
             saturation_region=column("saturation_region", default=0.0).astype(np.int64),  # type: ignore[arg-type]
         )
+
+    def get_initial_water_volumes(self, *, pore_volumes: CellArray) -> dict[Integer, Number]:
+        """
+        The water each aquifer holds at the start, which is all its pore volume.
+
+        :param pore_volumes: Shape `(n_cells,)`, the pore volume of every cell at the initial
+            pressure.
+        :returns: The volume of each aquifer, by aquifer number.
+        """
+        return {
+            aquifer.aquifer_id: pore_volumes[[entry.cell for entry in aquifer.cells]].sum()  # type: ignore[index]
+            for aquifer in self.aquifers
+        }
 
     def apply_initial_state(self, state: ReservoirState) -> ReservoirState:
         """

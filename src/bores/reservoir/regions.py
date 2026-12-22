@@ -260,6 +260,12 @@ class Regions:
     Read from FIPNUM.
     """
 
+    numerical_aquifer: IntCellArray | None = None
+    """
+    Shape (n_cells,) - the number of the numerical aquifer (`AQUNUM`) each cell belongs to, `0`
+    for a cell that belongs to none. Set when the aquifers are applied, not read from a keyword.
+    """
+
     @validator
     def validate(self, report: ValidationReport) -> None:
         """
@@ -273,7 +279,7 @@ class Regions:
             values = getattr(self, field.name)
             if values is None or values.size == 0:
                 continue
-            lowest = 0 if field.name == "imbibition_region" else 1
+            lowest = 0 if field.name in ("imbibition_region", "numerical_aquifer") else 1
             if values.min() < lowest:
                 report.error(
                     source=self, message=f"`{field.name}` has region numbers below {lowest}."

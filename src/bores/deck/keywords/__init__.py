@@ -239,6 +239,9 @@ from bores.deck.keywords.solution import (
     tvdpf_tracer,
 )
 from bores.deck.keywords.summary import (
+    ANQP,
+    ANQR,
+    ANQT,
     BGKR,
     BGSAT,
     BOKR,
@@ -317,6 +320,9 @@ from bores.deck.keywords.summary import (
 
 __all__ = [
     "ACTNUM",
+    "ANQP",
+    "ANQR",
+    "ANQT",
     "AQUANCON",
     "AQUCON",
     "AQUCT",

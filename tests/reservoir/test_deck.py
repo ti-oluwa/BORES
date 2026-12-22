@@ -16,6 +16,7 @@ from bores.deck.keywords.base import FlagKeyword, RepeatedRecordKeyword, Schedul
 from bores.errors import SummaryError
 from bores.reservoir import summary as reservoir_summary
 from bores.reservoir.deck import (
+    AQUIFER_SUMMARY_VECTORS,
     BLOCK_SUMMARY_VECTORS,
     FIELD_SUMMARY_VECTORS,
     REGION_SUMMARY_VECTORS,
@@ -350,3 +351,40 @@ class TestLoadSummaryQuantities:
 
     def test_a_deck_that_requests_none_gives_none(self) -> None:
         assert self.load("FOPR\nNEWTON\n") == []
+
+
+class TestAquiferSummaryKeywords:
+    """`ANQT`, `ANQR` and `ANQP` become one vector per numerical aquifer."""
+
+    AQUNUM = "AQUNUM\n 1 1 1 1 1.0e6 1.0e4 /\n 2 2 1 1 1.0e6 1.0e4 /\n/\n"
+
+    def load(self, summary: str, *, aquifers: str = AQUNUM, **kwargs: typing.Any) -> list:
+        deck = DeckFile(
+            f"RUNSPEC\nFIELD\nSPECGRID\n 4 4 1 1 F /\nGRID\n{aquifers}SUMMARY\n{summary}"
+            "SCHEDULE\nTSTEP\n 1 /\n",
+            encoding="utf-8",
+        )
+        return load_summary_quantities(deck, **kwargs)
+
+    @pytest.mark.parametrize("mnemonic", sorted(AQUIFER_SUMMARY_VECTORS))
+    def test_a_mnemonic_requests_each_listed_aquifer(self, mnemonic: str) -> None:
+        quantities = self.load(f"{mnemonic}\n 2 /\n")
+        assert [type(quantity) for quantity in quantities] == [AQUIFER_SUMMARY_VECTORS[mnemonic]]
+        assert [quantity.key for quantity in quantities] == [f"{mnemonic}:2"]
+
+    @pytest.mark.parametrize("mnemonic", sorted(AQUIFER_SUMMARY_VECTORS))
+    def test_a_mnemonic_without_a_list_requests_every_aqunum_aquifer(self, mnemonic: str) -> None:
+        assert [quantity.key for quantity in self.load(f"{mnemonic}\n/\n")] == [
+            f"{mnemonic}:1",
+            f"{mnemonic}:2",
+        ]
+
+    def test_a_vector_is_measured_from_the_water_its_aquifer_started_with(self) -> None:
+        quantities = self.load("ANQT\n/\n", aquifer_water={1: 5.0, 2: 7.0})
+        assert [quantity.initial_water_volume for quantity in quantities] == [5.0, 7.0]
+
+    def test_nothing_is_requested_without_the_keyword(self) -> None:
+        assert self.load("FOIP\n") != [] and not any(
+            isinstance(quantity, reservoir_summary.AquiferVector)
+            for quantity in self.load("FOIP\n")
+        )

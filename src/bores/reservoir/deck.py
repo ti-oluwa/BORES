@@ -9,12 +9,13 @@ from bores.deck.file import DeckFile
 from bores.reservoir import summary as rs
 from bores.schedule.base import Schedule
 from bores.schedule.summary import Summary, build_summary_schedule
-from bores.types import Number, UnitSystem
+from bores.types import Integer, Number, UnitSystem
 
 if typing.TYPE_CHECKING:
     from bores.blackoil.compile import CompiledBlackOilModel
 
 __all__ = [
+    "AQUIFER_SUMMARY_VECTORS",
     "BLOCK_SUMMARY_VECTORS",
     "FIELD_SUMMARY_VECTORS",
     "REGION_SUMMARY_VECTORS",
@@ -50,6 +51,13 @@ REGION_SUMMARY_VECTORS: dict[str, type[rs.RegionVector]] = {
     "RWIP": rs.RegionWaterInPlace,
 }
 """Deck mnemonic to the `bores.reservoir.summary` class it requests. One instance per `FIPNUM` region."""
+
+AQUIFER_SUMMARY_VECTORS: dict[str, type[rs.AquiferVector]] = {
+    "ANQT": rs.AquiferWaterInflux,
+    "ANQR": rs.AquiferWaterRate,
+    "ANQP": rs.AquiferAveragePressure,
+}
+"""Deck mnemonic to the `bores.reservoir.summary` class it requests. One instance per `AQUNUM` aquifer."""
 
 BLOCK_SUMMARY_VECTORS: dict[str, type[rs.BlockVector]] = {
     "BPORV": rs.BlockPoreVolume,
@@ -87,7 +95,9 @@ def get_fluid_in_place_regions(deck_file: DeckFile) -> list[int]:
     return sorted(int(region) for region in np.unique(np.asarray(fip_numbers)) if region > 0)
 
 
-def load_summary_quantities(deck_file: DeckFile) -> list[Summary]:
+def load_summary_quantities(
+    deck_file: DeckFile, *, aquifer_water: typing.Mapping[Integer, Number] | None = None
+) -> list[Summary]:
     """
     Loads every reservoir summary vector the deck's `SUMMARY` section requests.
 
@@ -95,12 +105,17 @@ def load_summary_quantities(deck_file: DeckFile) -> list[Summary]:
     - Region vectors (`ROIP`, `RPR`, ...) request one vector per listed fluid-in-place region. With
       no region list they request every `FIPNUM` region in the deck, or region 1 if the deck has
       none.
+    - Numerical aquifer vectors (`ANQT`, `ANQR`, `ANQP`) request one vector per listed aquifer, or
+      per `AQUNUM` aquifer with no list.
     - Block vectors (`BPR`, `BPORV`, `BGSAT`, `BOSAT`, `BWSAT`, `BRS`, `BRV`, `BOKR`, `BWKR`, `BGKR` and
       their alternative spellings `BPRESSUR`, `BSGAS`, `BSOIL`, `BSWAT`) request one vector per
       listed cell. A cell listed more than once for the same vector is recorded once.
 
     :param deck_file: The deck to read the `SUMMARY` section from.
-    :returns: The requested vectors, in the order field, region, block. Empty if the deck
+    :param aquifer_water: The water each numerical aquifer holds at the start, by aquifer number,
+        which its influx is measured from. Without it an aquifer's influx is measured from the
+        first time it is read.
+    :returns: The requested vectors, in the order field, region, aquifer, block. Empty if the deck
         requests none.
     :raises DeckParseError: If a block vector lists a cell outside the deck's grid, or the deck
         has no grid dimensions to place it in.
@@ -116,6 +131,21 @@ def load_summary_quantities(deck_file: DeckFile) -> list[Summary]:
             continue
         regions = [int(region) for region in requested] or get_fluid_in_place_regions(deck_file)
         quantities.extend(region_summary_cls(region=region) for region in regions)
+
+    for mnemonic, aquifer_summary_cls in AQUIFER_SUMMARY_VECTORS.items():
+        requested = deck_file.get(mnemonic)
+        if requested is None:
+            continue
+        aquifers = [int(aquifer) for aquifer in requested] or sorted({
+            int(record["aquifer_id"]) for record in deck_file.get("AQUNUM") or ()
+        })
+        quantities.extend(
+            aquifer_summary_cls(
+                aquifer=aquifer,
+                initial_water_volume=(aquifer_water or {}).get(aquifer),
+            )
+            for aquifer in aquifers
+        )
 
     dimensions = deck_file.dimensions
     block_keys: set[str] = set()

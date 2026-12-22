@@ -26,13 +26,16 @@ from bores.constants import c
 from bores.errors import SummaryError
 from bores.schedule.base import ScheduleContext
 from bores.schedule.summary import Summary, get_workspace
-from bores.types import BooleanCellArray, CellArray, Integer, Number, UnitSystem
+from bores.types import BooleanCellArray, CellArray, IntCellArray, Integer, Number, UnitSystem
 
 if typing.TYPE_CHECKING:
     from bores.blackoil.compile import CompiledBlackOilModel
     from bores.simulation.workspace import SimulationWorkspace
 
 __all__ = [
+    "ANQP",
+    "ANQR",
+    "ANQT",
     "BGKR",
     "BGSAT",
     "BOKR",
@@ -67,6 +70,10 @@ __all__ = [
     "RPR",
     "RPRH",
     "RWIP",
+    "AquiferAveragePressure",
+    "AquiferVector",
+    "AquiferWaterInflux",
+    "AquiferWaterRate",
     "BlockGasOilRatio",
     "BlockGasRelativePermeability",
     "BlockGasSaturation",
@@ -649,6 +656,161 @@ class RegionWaterInPlace(RegionInPlace):
 
 
 @attrs.frozen(kw_only=True, slots=True)
+class AquiferVector(Summary["CompiledBlackOilModel"]):
+    """
+    Base for a vector over the cells of one numerical aquifer (`AQUNUM`).
+
+    Subclasses set `mnemonic` and implement `get_value`. An aquifer's only outlet is its
+    connections to the reservoir, so the water it has lost since the start is what it has put
+    into the reservoir.
+    """
+
+    mnemonic: typing.ClassVar[str] = ""
+
+    aquifer: Integer = 1
+    """The numerical aquifer's number."""
+
+    initial_water_volume: Number | None = None
+    """
+    The water the aquifer held at the start. If `None`, it is the volume at the first call, so
+    what the aquifer gave before then is missed.
+    """
+
+    memory: dict[str, Number] = attrs.field(factory=dict, eq=False, repr=False)
+    """What the vector keeps between calls: the volume it started from, and the last call."""
+
+    @property
+    def key(self) -> str:
+        """
+        Returns this vector's report key.
+
+        :returns: The mnemonic and aquifer number, e.g. `"ANQT:1"`.
+        """
+        return f"{self.mnemonic}:{self.aquifer}"
+
+    def get_value(
+        self,
+        *,
+        cells: IntCellArray,
+        pore_volumes: CellArray,
+        workspace: "SimulationWorkspace",
+        time: Number,
+    ) -> Number:
+        """
+        Computes this vector's value over the aquifer's cells. Must be overridden.
+
+        :param cells: The aquifer's cell indices.
+        :param pore_volumes: Shape `(n_cells,)` pore volume of every cell at the current pressure.
+        :param workspace: The run's workspace.
+        :param time: The elapsed time.
+        :returns: The vector's value.
+        """
+        raise NotImplementedError
+
+    def get_water_volume(
+        self, *, cells: IntCellArray, pore_volumes: CellArray, workspace: "SimulationWorkspace"
+    ) -> Number:
+        """The water in the aquifer's cells now, at reservoir conditions."""
+        saturation = workspace.reservoir.water_saturation
+        return (pore_volumes[cells] * saturation[cells]).sum()
+
+    def get_influx(
+        self, *, cells: IntCellArray, pore_volumes: CellArray, workspace: "SimulationWorkspace"
+    ) -> Number:
+        """The water the aquifer has put into the reservoir so far, at reservoir conditions."""
+        now = self.get_water_volume(cells=cells, pore_volumes=pore_volumes, workspace=workspace)
+        initial = self.initial_water_volume
+        if initial is None:
+            initial = self.memory.setdefault("initial", now)
+        return initial - now
+
+    def __call__(self, model: "CompiledBlackOilModel", context: ScheduleContext) -> Number:
+        """
+        Computes this vector's value over the cells of `aquifer`.
+
+        :param model: The model to read the aquifer's cells and the pore volumes from.
+        :param context: The current moment's context, carrying the workspace.
+        :returns: The vector's value.
+        :raises SummaryError: If the model has no such numerical aquifer.
+        """
+        workspace = get_workspace(context=context)
+        reservoir = model.reservoir
+        numbers = reservoir.regions.numerical_aquifer if reservoir.regions is not None else None
+        cells = np.flatnonzero(numbers == self.aquifer) if numbers is not None else np.empty(0)
+        if cells.size == 0:
+            raise SummaryError(f"{self.mnemonic}: there is no numerical aquifer {self.aquifer}.")
+        return self.get_value(
+            cells=cells,  # type: ignore[arg-type]
+            pore_volumes=reservoir.compute_pore_volumes(workspace.reservoir.pressure),
+            workspace=workspace,
+            time=context.time,
+        )
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class AquiferWaterInflux(AquiferVector):
+    """Water a numerical aquifer has put into the reservoir so far (`ANQT`), at reservoir conditions."""
+
+    mnemonic = "ANQT"
+
+    def get_value(
+        self,
+        *,
+        cells: IntCellArray,
+        pore_volumes: CellArray,
+        workspace: "SimulationWorkspace",
+        time: Number,
+    ) -> Number:
+        return self.get_influx(cells=cells, pore_volumes=pore_volumes, workspace=workspace)
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class AquiferWaterRate(AquiferVector):
+    """
+    Rate a numerical aquifer puts water into the reservoir at (`ANQR`), at reservoir conditions:
+    its influx since the last time the vector was read, over the time since then.
+    """
+
+    mnemonic = "ANQR"
+
+    def get_value(
+        self,
+        *,
+        cells: IntCellArray,
+        pore_volumes: CellArray,
+        workspace: "SimulationWorkspace",
+        time: Number,
+    ) -> Number:
+        influx = self.get_influx(cells=cells, pore_volumes=pore_volumes, workspace=workspace)
+        elapsed = time - self.memory.get("time", 0.0)
+        rate = (
+            (influx - self.memory.get("influx", 0.0)) / elapsed
+            if elapsed > 0.0
+            else self.memory.get("rate", 0.0)
+        )
+        self.memory.update(time=time, influx=influx, rate=rate)
+        return rate
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class AquiferAveragePressure(AquiferVector):
+    """Pore-volume weighted average pressure of a numerical aquifer's cells (`ANQP`)."""
+
+    mnemonic = "ANQP"
+
+    def get_value(
+        self,
+        *,
+        cells: IntCellArray,
+        pore_volumes: CellArray,
+        workspace: "SimulationWorkspace",
+        time: Number,
+    ) -> Number:
+        weights = pore_volumes[cells]
+        return (workspace.reservoir.pressure[cells] * weights).sum() / weights.sum()
+
+
+@attrs.frozen(kw_only=True, slots=True)
 class BlockVector(Summary["CompiledBlackOilModel"]):
     """Base for a per-cell vector. Subclasses set `mnemonic` and implement `get_value`."""
 
@@ -891,6 +1053,9 @@ FGIP = FieldGasInPlace
 FGIPL = FieldGasInPlaceDissolved
 FGIPG = FieldGasInPlaceFree
 FWIP = FieldWaterInPlace
+ANQT = AquiferWaterInflux
+ANQR = AquiferWaterRate
+ANQP = AquiferAveragePressure
 RPR = RegionAveragePressure
 RPRH = RegionHydrocarbonAveragePressure
 RPORV = RegionPoreVolume

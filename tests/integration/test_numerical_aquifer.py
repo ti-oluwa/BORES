@@ -84,3 +84,50 @@ class TestPressureSupport:
         self, drifts: dict[str, Number]
     ) -> None:
         assert drifts["small"] - drifts["large"] > 0.5
+
+
+class TestAquiferSummary:
+    """`ANQT`, `ANQR` and `ANQP` report the aquifer's water, rate and pressure."""
+
+    @pytest.fixture(scope="class")
+    def run(self, tmp_path_factory: pytest.TempPathFactory) -> tuple[SimulationCase, list, object]:
+        tmp_path = tmp_path_factory.mktemp("summary")
+        write_deck(tmp_path=tmp_path, volume=1.0e10)
+        text = (tmp_path / "deck.DATA").read_text(encoding="utf-8")
+        path = tmp_path / "summary.DATA"
+        path.write_text(text.replace("\nSUMMARY\n", "\nSUMMARY\nANQT\n/\nANQR\n/\nANQP\n/\n", 1))
+        case = SimulationCase.from_deck(DeckFile(path, encoding="utf-8"), temperature=200.0)
+        updates = list(case.run(yield_states=True, display="none"))
+        return case, updates, updates[-1].summary.report
+
+    def test_the_influx_is_the_water_the_aquifer_cell_has_lost_since_the_start(
+        self, run: tuple
+    ) -> None:
+        case, updates, report = run
+        cell = get_aquifer_cell(case)
+        reservoir = case.model.reservoir
+        start = case.initial_state
+        initial = (
+            reservoir.compute_pore_volumes(start.pressure)[cell] * start.water_saturation[cell]
+        )
+        state = updates[-1].state.reservoir
+        now = reservoir.compute_pore_volumes(state.pressure)[cell] * state.water_saturation[cell]
+        times, influx = report.series("ANQT:1")
+        assert times[-1] == pytest.approx(updates[-1].summary.time)
+        assert influx[-1] == pytest.approx(initial - now, rel=1e-6)
+
+    def test_the_rate_integrates_to_the_influx(self, run: tuple) -> None:
+        _, _, report = run
+        times, influx = report.series("ANQT:1")
+        _, rate = report.series("ANQR:1")
+        assert abs(influx[-1]) > 0.0
+        np.testing.assert_allclose(
+            np.cumsum(rate * np.diff(times, prepend=0.0)), influx, rtol=1e-9
+        )
+
+    def test_the_pressure_is_the_aquifer_cells(self, run: tuple) -> None:
+        case, updates, report = run
+        _, pressure = report.series("ANQP:1")
+        assert pressure[-1] == pytest.approx(
+            np.asarray(updates[-1].state.reservoir.pressure)[get_aquifer_cell(case)]
+        )
