@@ -48,7 +48,9 @@ def solve_timestep(
     :returns: The Newton result. If it did not converge or was refused, the state is back at the
         step's start and `reason` says why.
     """
-    begin_step(workspace=workspace, time_step_size=time_step_size)
+    reusable = begin_step(workspace=workspace, time_step_size=time_step_size)
+    # The first assembly is at the iterate that was just evaluated, so it does not evaluate it again
+    workspace.state.properties_current[0] = reusable
     result = run_newton(
         workspace=workspace,
         time_step_size=time_step_size,

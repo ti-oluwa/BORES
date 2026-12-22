@@ -164,7 +164,7 @@ def read_peak_rss() -> Number | None:
 
 
 process_rss = Metric(
-    name="Process RSS",
+    name="process RSS",
     compute=lambda context: read_process_rss(),
     unit="MiB",
     format="{:,.0f}",
@@ -172,7 +172,7 @@ process_rss = Metric(
 """Resident memory of the process."""
 
 peak_rss = Metric(
-    name="Peak RSS",
+    name="peak RSS",
     compute=lambda context: read_peak_rss(),
     unit="MiB",
     format="{:,.0f}",

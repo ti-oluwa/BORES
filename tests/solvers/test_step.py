@@ -1,6 +1,7 @@
 """Tests for `bores.solvers.step`."""
 
 import numpy as np
+import pytest
 
 from bores.simulation.options import NewtonOptions
 from bores.solvers.assembly import begin_step
@@ -14,6 +15,7 @@ from tests.simulation.test_run import make_fresh_case
 from tests.solvers.factories import (
     make_case_with_wells,
     make_hysteresis_workspace,
+    make_limited_workspace,
     make_tiny_case,
 )
 
@@ -271,3 +273,60 @@ class TestEconomicLimitsGate:
         _, limited = make_case_with_wells(name="three_phase_economic_limit")
         assert not has_economic_limits(terms=plain.wells)
         assert has_economic_limits(terms=limited.wells)
+
+
+class TestStepStartEvaluationReuse:
+    """The first assembly of a step reuses what `begin_step` evaluated, and answers the same."""
+
+    @staticmethod
+    def march(
+        monkeypatch: pytest.MonkeyPatch, workspace, *, reuse: bool, step_size: float
+    ) -> tuple:
+        import bores.solvers.step as step
+
+        original = step.begin_step
+
+        def begin(*, workspace, time_step_size=None):
+            reusable = original(workspace=workspace, time_step_size=time_step_size)
+            return reusable and reuse
+
+        monkeypatch.setattr(step, "begin_step", begin)
+        iterations = []
+        for index in range(3):
+            result = solve_timestep(
+                workspace=workspace,
+                time_step_size=step_size,
+                time=(index + 1) * step_size,
+                newton_options=NewtonOptions(),
+            )
+            iterations.append((result.converged, result.iterations))
+        return workspace.state.x.copy(), workspace.state.tag.copy(), iterations
+
+    @pytest.mark.parametrize("limit", [None, 0.5])
+    def test_the_steps_are_bitwise_those_without_reuse(
+        self, monkeypatch: pytest.MonkeyPatch, limit: float | None
+    ) -> None:
+        def build():
+            if limit is None:
+                return make_case_with_wells(name="three_phase")[1]
+            return make_limited_workspace(
+                name="three_phase", maximum_solution_gor_increase_rate=limit
+            )
+
+        step_size = 1.0 if limit is None else 0.02
+        reused = self.march(monkeypatch, build(), reuse=True, step_size=step_size)
+        fresh = self.march(monkeypatch, build(), reuse=False, step_size=step_size)
+        np.testing.assert_array_equal(reused[0], fresh[0])
+        np.testing.assert_array_equal(reused[1], fresh[1])
+        assert reused[2] == fresh[2]
+        assert any(converged for converged, _ in reused[2])
+
+    def test_without_limits_the_evaluation_serves_the_first_assembly(self) -> None:
+        _, workspace = make_case_with_wells(name="three_phase")
+        assert begin_step(workspace=workspace, time_step_size=1.0)
+
+    def test_with_a_limit_the_evaluation_is_not_reused_when_the_ceilings_moved(self) -> None:
+        workspace = make_limited_workspace(
+            name="three_phase", maximum_solution_gor_increase_rate=0.5
+        )
+        assert not begin_step(workspace=workspace, time_step_size=1.0)

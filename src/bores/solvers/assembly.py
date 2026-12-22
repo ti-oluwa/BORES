@@ -51,7 +51,7 @@ __all__ = [
 OIL, WATER, GAS = 0, 1, 2
 
 
-def begin_step(*, workspace: SolverWorkspace, time_step_size: Number | None = None) -> None:
+def begin_step(*, workspace: SolverWorkspace, time_step_size: Number | None = None) -> Boolean:
     """
     Records the state a step starts from: the unknowns, the tags and the accumulation `M_n`.
 
@@ -62,6 +62,10 @@ def begin_step(*, workspace: SolverWorkspace, time_step_size: Number | None = No
     :param workspace: The solver workspace.
     :param time_step_size: The step size, which the ceilings of the ratio limits need. Without it
         the limits are not applied.
+    :returns: Whether what was evaluated at the start holds for the first assembly of the step,
+        which is at the same iterate: it does unless the step's ceilings differ from the ones the
+        evaluation was capped by. Nothing may change the iterate before that assembly if it is
+        relied on.
     """
     from bores.solvers.properties import evaluate_properties
     from bores.solvers.ratio_limits import limits_active, set_ceilings, start_step_ceilings
@@ -74,6 +78,11 @@ def begin_step(*, workspace: SolverWorkspace, time_step_size: Number | None = No
     workspace.state.properties_current[0] = False
     evaluate_properties(workspace=workspace)
     state = workspace.state
+    start_ceilings = (
+        (state.solution_gor_ceiling.copy(), state.vaporized_oil_ratio_ceiling.copy())
+        if limited
+        else None
+    )
     np.copyto(state.step_start_x, state.x)
     np.copyto(state.step_start_tag, state.tag)
     np.copyto(state.step_start_mass, workspace.properties.mass)
@@ -92,6 +101,14 @@ def begin_step(*, workspace: SolverWorkspace, time_step_size: Number | None = No
 
     if limited:
         set_ceilings(workspace=workspace, time_step_size=typing.cast("Number", time_step_size))
+
+    # The first assembly of the step is at this same iterate, so what was evaluated above serves
+    # it, unless the step's ceilings differ from the ones the evaluation was capped by
+    assert start_ceilings is not None or not limited
+    return start_ceilings is None or (
+        np.array_equal(start_ceilings[0], state.solution_gor_ceiling)
+        and np.array_equal(start_ceilings[1], state.vaporized_oil_ratio_ceiling)
+    )
 
 
 UPWIND_FLIP_LIMIT = 2

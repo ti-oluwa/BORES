@@ -648,12 +648,14 @@ class LivePanelObserver(RunObserver):
         ]
         if not known:
             return None
+
         stale = any(evaluated != step for _, evaluated, _ in known)
         table = Table(title="Metrics", title_justify="left", box=None, pad_edge=False)
         table.add_column("metric", style="cyan")
         table.add_column("value", justify="right")
         if stale:
             table.add_column("at step", justify="right", style="dim")
+
         for one, evaluated, value in known:
             shown = Text(one.render(value), style="dim" if evaluated != step else "")
             table.add_row(one.name, shown, *([f"{evaluated}"] if stale else []))
