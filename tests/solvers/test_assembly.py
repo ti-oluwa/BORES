@@ -243,3 +243,55 @@ class TestUpwindFreezing:
         begin_step(workspace=workspace)
         assert not workspace.upwind.frozen.any()
         assert not workspace.upwind.flips.any()
+
+
+class TestBeginStepReusesTheLastEvaluation:
+    @staticmethod
+    def count_evaluations(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+        import bores.solvers.properties as properties
+
+        calls: list[int] = []
+        original = properties.evaluate_properties
+
+        def counted(**kwargs: object) -> object:
+            calls.append(1)
+            return original(**kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(properties, "evaluate_properties", counted)
+        return calls
+
+    def test_an_iterate_evaluated_in_full_is_not_evaluated_again(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _, _, workspace = make_tiny_case(name="dead_oil_water")
+        begin_step(workspace=workspace)
+        assemble_system(workspace=workspace, time_step_size=1.0, time=1.0)
+        calls = self.count_evaluations(monkeypatch)
+        reusable = begin_step(workspace=workspace)
+        assert calls == []
+        assert reusable
+
+    def test_the_mass_at_the_start_is_the_one_a_fresh_evaluation_gives(self) -> None:
+        _, _, workspace = make_tiny_case(name="dead_oil_water")
+        begin_step(workspace=workspace)
+        assemble_system(workspace=workspace, time_step_size=1.0, time=1.0)
+        begin_step(workspace=workspace)
+        reused = workspace.state.step_start_mass.copy()
+        workspace.state.evaluated[0] = False
+        begin_step(workspace=workspace)
+        np.testing.assert_array_equal(reused, workspace.state.step_start_mass)
+
+    def test_a_changed_iterate_is_evaluated(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # The case is shared by tests, so the iterate is put back and evaluated again
+        _, _, workspace = make_tiny_case(name="dead_oil_water")
+        begin_step(workspace=workspace)
+        original = workspace.state.x.copy()
+        try:
+            workspace.state.x[:, 0] *= 1.01
+            calls = self.count_evaluations(monkeypatch)
+            begin_step(workspace=workspace)
+            assert calls == [1]
+        finally:
+            workspace.state.x[:] = original
+            monkeypatch.undo()
+            begin_step(workspace=workspace)

@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from bores.solvers.assembly import begin_step
+from bores.solvers.formulation import VariableTag
 from bores.solvers.properties import evaluate_properties
 from bores.solvers.workspace import SolverWorkspace
 from tests.solvers.factories import make_limited_workspace
@@ -165,8 +166,8 @@ class TestVaporizedOilLimit:
         assert (rv <= start + rate * TIME_STEP + 1e-12).all()
 
 
-class TestCappedCellsReevaluatedByPhase:
-    """Evaluating only the capped phase of a capped cell is what evaluating all of it gave."""
+class TestCappedCellsEvaluatedInOnePass:
+    """A capped cell is evaluated once, as an undersaturated oil (gas) at its ceiling."""
 
     @pytest.mark.parametrize(
         ("case", "limits", "pressure_factor"),
@@ -176,7 +177,7 @@ class TestCappedCellsReevaluatedByPhase:
             ("wet_gas", {"maximum_vaporized_oil_gas_ratio_increase_rate": 0.0}, 1.2),
         ],
     )
-    def test_the_whole_cache_is_unchanged(
+    def test_the_pvt_is_evaluated_once_and_the_capped_cells_sit_at_their_ceiling(
         self,
         monkeypatch: pytest.MonkeyPatch,
         case: str,
@@ -185,38 +186,45 @@ class TestCappedCellsReevaluatedByPhase:
     ) -> None:
         import bores.solvers.properties as properties_module
 
-        def build() -> SolverWorkspace:
-            if case == "wet_gas":
-                workspace = TestVaporizedOilLimit.workspace(
-                    limits["maximum_vaporized_oil_gas_ratio_increase_rate"]
-                )
-            else:
-                workspace = with_free_gas(make_limited_workspace(name=case, **limits))
-            begin_step(workspace=workspace, time_step_size=TIME_STEP)
-            workspace.state.x[:, 0] *= pressure_factor
-            return workspace
-
-        narrowed = build()
-        evaluate_properties(workspace=narrowed)
+        if case == "wet_gas":
+            workspace = TestVaporizedOilLimit.workspace(
+                limits["maximum_vaporized_oil_gas_ratio_increase_rate"]
+            )
+        else:
+            workspace = with_free_gas(make_limited_workspace(name=case, **limits))
+        begin_step(workspace=workspace, time_step_size=TIME_STEP)
+        workspace.state.x[:, 0] *= pressure_factor
 
         original = properties_module.compute_pvt_cache
         calls = []
 
-        def everything(**arguments):
-            calls.append(arguments.get("phases"))
-            return original(**{**arguments, "phases": None})
+        def counted(**arguments):
+            calls.append(arguments)
+            return original(**arguments)
 
-        monkeypatch.setattr(properties_module, "compute_pvt_cache", everything)
-        whole = build()
-        evaluate_properties(workspace=whole)
+        monkeypatch.setattr(properties_module, "compute_pvt_cache", counted)
+        evaluate_properties(workspace=workspace)
+        assert len(calls) == 1
 
-        # The capped cells were evaluated again, by phase, or the comparison says nothing
-        assert any(phases is not None for phases in calls)
-        for name in narrowed.pvt_cache._fields:
-            np.testing.assert_array_equal(
-                getattr(narrowed.pvt_cache, name), getattr(whole.pvt_cache, name), err_msg=name
+        cache = workspace.pvt_cache
+        cells = workspace.topology.active.row_to_cell
+        if case == "wet_gas":
+            ceiling = workspace.state.vaporized_oil_ratio_ceiling
+            saturated, effective = (
+                cache.saturated_vaporized_oil_gas_ratio[cells],
+                cache.vaporized_oil_gas_ratio[cells],
             )
-        for name in ("mass", "ratios", "volume_factors", "mobilities"):
-            np.testing.assert_array_equal(
-                getattr(narrowed.properties, name), getattr(whole.properties, name), err_msg=name
+            slope = cache.drv_dp[cells]
+        else:
+            ceiling = workspace.state.solution_gor_ceiling
+            saturated, effective = (
+                cache.saturated_solution_gas_oil_ratio[cells],
+                cache.solution_gas_oil_ratio[cells],
             )
+            slope = cache.drs_dp[cells]
+        capped = (workspace.state.tag == VariableTag.SATURATED) & (
+            saturated > ceiling * (1.0 + 1e-9) + 1e-9
+        )
+        assert capped.any()
+        np.testing.assert_allclose(effective[capped], ceiling[capped], rtol=1e-12)
+        assert (slope[capped] == 0.0).all()

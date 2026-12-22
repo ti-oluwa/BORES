@@ -27,7 +27,7 @@ import numba
 import numpy as np
 
 from bores.solvers.wells import record_wells_step_start, set_history_targets
-from bores.solvers.workspace import CellProperties, SolverWorkspace
+from bores.solvers.workspace import CellProperties, SolverWorkspace, VariableState
 from bores.types import (
     Boolean,
     FloatArray,
@@ -74,10 +74,15 @@ def begin_step(*, workspace: SolverWorkspace, time_step_size: Number | None = No
     if limited:
         start_step_ceilings(workspace=workspace)
 
-    # The iterate a failed step left is not this step's start
-    workspace.state.properties_current[0] = False
-    evaluate_properties(workspace=workspace)
     state = workspace.state
+    if not limited and workspace.inputs.hysteresis is None and holds_evaluation(state=state):
+        # The converged iterate of the last step was evaluated in full and nothing that enters
+        # the properties has changed since: its caches and properties are this start's
+        state.properties_current[0] = False
+    else:
+        # The iterate a failed step left is not this step's start
+        state.properties_current[0] = False
+        evaluate_properties(workspace=workspace)
     start_ceilings = (
         (state.solution_gor_ceiling.copy(), state.vaporized_oil_ratio_ceiling.copy())
         if limited
@@ -108,6 +113,20 @@ def begin_step(*, workspace: SolverWorkspace, time_step_size: Number | None = No
     return start_ceilings is None or (
         np.array_equal(start_ceilings[0], state.solution_gor_ceiling)
         and np.array_equal(start_ceilings[1], state.vaporized_oil_ratio_ceiling)
+    )
+
+
+def holds_evaluation(*, state: VariableState) -> Boolean:
+    """
+    Whether the caches and properties were last evaluated in full at the current iterate.
+
+    :param state: The solver state.
+    :returns: `True` if they were, for exactly this `x` and `tag`.
+    """
+    return bool(
+        state.evaluated[0]
+        and np.array_equal(state.evaluated_x, state.x)
+        and np.array_equal(state.evaluated_tag, state.tag)
     )
 
 

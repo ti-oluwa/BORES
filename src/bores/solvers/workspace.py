@@ -23,6 +23,10 @@ from bores.blackoil.caches.satfunc import SatFuncCache
 from bores.blackoil.fluids.model import BlackOil
 from bores.blackoil.pvt.data import get_stb_to_volume_factor
 from bores.blackoil.satfunc.scaling.endpoints import GroupedEndpoints
+from bores.blackoil.satfunc.scaling.factories import (
+    build_endpoint_scaling,
+    get_leverett_rock_arguments_by_group,
+)
 from bores.constants import c
 from bores.errors import ValidationError
 from bores.reservoir.model import Reservoir
@@ -223,6 +227,18 @@ class VariableState(typing.NamedTuple):
 
     vaporized_ceiling_cells: FloatArray[OneDimension]
     """Shape `(n_cells,)`. Scratch: each free-gas row's `Rv` ceiling at its cell, infinite elsewhere."""
+
+    evaluated_x: FloatArray[TwoDimensions]
+    """Shape `(n_rows, n_variables)`. The `x` the properties were last evaluated at in full."""
+
+    evaluated_tag: IntArray[OneDimension]
+    """Shape `(n_rows,)`, int8. The `tag` the properties were last evaluated at in full."""
+
+    evaluated: BooleanArray[OneDimension]
+    """
+    Shape `(1,)`. Whether `evaluated_x` and `evaluated_tag` describe what the caches and
+    `CellProperties` hold: cleared when an evaluation starts, set when a full one ends.
+    """
 
     properties_current: BooleanArray[OneDimension]
     """
@@ -747,6 +763,9 @@ def build_solver_workspace(
         effective_vaporized_curve=np.zeros(grid.n_cells, dtype=FLOAT),  # type: ignore[arg-type]
         solution_gor_ceiling_cells=np.full(grid.n_cells, np.inf, dtype=FLOAT),  # type: ignore[arg-type]
         vaporized_ceiling_cells=np.full(grid.n_cells, np.inf, dtype=FLOAT),  # type: ignore[arg-type]
+        evaluated_x=x.copy(),  # type: ignore[arg-type]
+        evaluated_tag=tag.copy(),
+        evaluated=np.zeros(1, dtype=np.bool_),  # type: ignore[arg-type]
         properties_current=np.zeros(1, dtype=np.bool_),  # type: ignore[arg-type]
     )
     properties = CellProperties(
@@ -787,6 +806,9 @@ def build_solver_workspace(
             )
 
     n_cells = grid.n_cells
+    region_groups, endpoints, leverett_rock = restrict_satfunc_inputs(
+        simulation_workspace=simulation_workspace, case=case, cell_to_row=active.cell_to_row
+    )
     inputs = PropertyInputs(
         reservoir=reservoir_state,
         reservoir_model=reservoir,
@@ -796,15 +818,15 @@ def build_solver_workspace(
         hysteresis=simulation_workspace.hysteresis,
         pvt_region=typing.cast("IntCellArray", simulation_workspace.pvt_region),
         saturation_region=typing.cast("IntCellArray", simulation_workspace.saturation_region),
-        region_groups=typing.cast("RegionGroups", simulation_workspace.region_groups),
+        region_groups=region_groups,
         pvt_region_groups=restrict_groups_to_active(
             groups=group_cells_by_region(
                 saturation_region=typing.cast("IntCellArray", simulation_workspace.pvt_region)
             ),
             cell_to_row=active.cell_to_row,
         ),
-        endpoints=simulation_workspace.endpoints,
-        leverett_rock=simulation_workspace.leverett_rock,
+        endpoints=endpoints,
+        leverett_rock=leverett_rock,
         frozen_bubble_point_pressure=simulation_workspace.frozen_bubble_point_pressure,
         frozen_dew_point_pressure=simulation_workspace.frozen_dew_point_pressure,
         freeze_saturation_pressure=physics_options.freeze_saturation_pressure,
@@ -931,6 +953,63 @@ def restrict_groups_to_active(
         imbibition_regions=tuple(item[1] for item in kept),
         cell_indices=tuple(item[2] for item in kept),
     )
+
+
+def restrict_satfunc_inputs(
+    *,
+    simulation_workspace: SimulationWorkspace,
+    case: SimulationCase,
+    cell_to_row: IntArray[OneDimension],
+) -> tuple[
+    RegionGroups,
+    GroupedEndpoints | None,
+    tuple[dict[str, NumberArray[OneDimension]] | None, ...] | None,
+]:
+    """
+    The cells the saturation functions are evaluated at, the end-points that scale them and the
+    rock arguments of the capillary pressure, for the active cells only: nothing reads the
+    curves of a cell that has no row. The end-points and rock arguments line up with each group's
+    cells, so they are built again from the restricted groups.
+
+    :param simulation_workspace: The simulation workspace, which has them for every cell.
+    :param case: The simulation case.
+    :param cell_to_row: Shape `(n_cells,)` the row of each cell, `-1` for an inactive cell.
+    :returns: The region groups, the grouped end-points and the rock arguments by group. The
+        workspace's own, if too few cells are inactive for it to be worth it.
+    """
+    groups = typing.cast("RegionGroups", simulation_workspace.region_groups)
+    restricted = restrict_groups_to_active(groups=groups, cell_to_row=cell_to_row)
+    if restricted is groups:
+        return groups, simulation_workspace.endpoints, simulation_workspace.leverett_rock
+
+    reservoir = case.model.reservoir
+    satfunc = case.model.fluid.satfunc
+    regions = reservoir.regions
+    saturation_region = (
+        regions.saturation_region
+        if regions is not None and regions.saturation_region is not None
+        else np.ones(cell_to_row.shape[0], dtype=np.int32)
+    )
+    imbibition_region = (
+        regions.imbibition_region
+        if regions is not None and satfunc.hysteresis is not None
+        else None
+    )
+    endpoint_scaling = build_endpoint_scaling(
+        rock=reservoir.rock,
+        satfunc=satfunc,
+        saturation_region=saturation_region,
+        imbibition_region=imbibition_region,
+    )
+    endpoints = (
+        endpoint_scaling.for_groups(region_groups=restricted, satfunc=satfunc)
+        if endpoint_scaling is not None
+        else None
+    )
+    leverett_rock = get_leverett_rock_arguments_by_group(
+        rock=reservoir.rock, satfunc=satfunc, region_groups=restricted
+    )
+    return restricted, endpoints, leverett_rock
 
 
 def get_critical_saturation(

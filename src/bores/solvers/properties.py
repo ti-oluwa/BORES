@@ -24,7 +24,6 @@ water, and `R rho_o,sc f / B` for oil vaporized in gas, with `f` the stock-tank 
 that reconciles gas-oil ratio units. They sum to the phase density the PVT cache reports.
 """
 
-
 import numba
 import numpy as np
 
@@ -86,6 +85,7 @@ def evaluate_properties(
         workspace.state.properties_current[0] = False
         return True
 
+    workspace.state.evaluated[0] = False
     unpack_variables(
         x=workspace.state.x,
         tag=workspace.state.tag,
@@ -206,6 +206,10 @@ def evaluate_properties(
         pvt=pvt,
         out=workspace.properties,
     )
+    if not clip_saturations:
+        np.copyto(workspace.state.evaluated_x, workspace.state.x)
+        np.copyto(workspace.state.evaluated_tag, workspace.state.tag)
+        workspace.state.evaluated[0] = True
     return in_band
 
 

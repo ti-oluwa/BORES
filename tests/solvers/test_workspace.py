@@ -214,3 +214,49 @@ class TestRestrictGroupsToActive:
         cell_to_row = np.arange(10, dtype=np.int32)
         cell_to_row[3] = -1
         assert restrict_groups_to_active(groups=groups, cell_to_row=cell_to_row) is groups
+
+
+class TestRestrictedSaturationFunctionInputs:
+    def test_the_curves_of_the_active_cells_equal_those_of_a_full_grid_evaluation(self) -> None:
+        from bores.blackoil.caches.satfunc import compute_satfunc_cache
+        from bores.solvers.workspace import restrict_satfunc_inputs
+
+        case, simulation_workspace, workspace = make_tiny_case(name="three_phase")
+        inputs = workspace.inputs
+        n_cells = inputs.saturation_region.shape[0]
+        cell_to_row = np.full(n_cells, -1, dtype=np.int32)
+        active = np.arange(0, n_cells, 2)
+        cell_to_row[active] = np.arange(active.size)
+        groups, endpoints, leverett_rock = restrict_satfunc_inputs(
+            simulation_workspace=simulation_workspace, case=case, cell_to_row=cell_to_row
+        )
+        assert sum(len(cells) for cells in groups.cell_indices) == active.size
+
+        def evaluate(**grouping: object):
+            state = inputs.reservoir
+            return compute_satfunc_cache(
+                water_saturation=state.water_saturation,
+                oil_saturation=state.oil_saturation,
+                gas_saturation=state.gas_saturation,
+                saturation_region=inputs.saturation_region,
+                satfunc=inputs.fluid.satfunc,
+                dtype=np.float64,
+                **grouping,  # type: ignore[arg-type]
+            )
+
+        full = evaluate(
+            region_groups=inputs.region_groups,
+            endpoints=inputs.endpoints,
+            leverett_rock=inputs.leverett_rock,
+        )
+        restricted = evaluate(
+            region_groups=groups, endpoints=endpoints, leverett_rock=leverett_rock
+        )
+        for name in (
+            "water_relative_permeability",
+            "oil_relative_permeability",
+            "gas_relative_permeability",
+            "oil_water_capillary_pressure",
+        ):
+            reference, value = getattr(full, name), getattr(restricted, name)
+            np.testing.assert_array_equal(value[active], reference[active], err_msg=name)
