@@ -138,6 +138,92 @@ class TestAdvanceHysteresis:
         assert not np.array_equal(history.max_water_saturation, start)
 
 
+class TestThreadsOfASmallStep:
+    """A small system runs its step on one numba thread and hands the thread count back."""
+
+    @pytest.fixture(autouse=True)
+    def two_threads(self):
+        import numba
+
+        if numba.config.NUMBA_NUM_THREADS < 2:
+            pytest.skip("Needs more than one numba thread")
+        before = numba.get_num_threads()
+        numba.set_num_threads(2)
+        yield
+        numba.set_num_threads(before)
+
+    @staticmethod
+    def threads_inside_the_step(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+        import numba
+
+        import bores.solvers.step as step
+
+        seen: list[int] = []
+        real = step.solve_step
+
+        def spy(**kwargs: object):
+            seen.append(numba.get_num_threads())
+            return real(**kwargs)
+
+        monkeypatch.setattr(step, "solve_step", spy)
+        return seen
+
+    def test_a_small_system_is_solved_on_one_thread_and_the_count_is_restored(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import numba
+
+        _, _, workspace = make_fresh_case(name="three_phase")
+        seen = self.threads_inside_the_step(monkeypatch)
+        solve_timestep(
+            workspace=workspace, time_step_size=1.0, time=1.0, newton_options=NewtonOptions()
+        )
+        assert seen == [1]
+        assert numba.get_num_threads() == 2
+
+    def test_a_limit_of_zero_keeps_every_thread(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _, _, workspace = make_fresh_case(name="three_phase")
+        seen = self.threads_inside_the_step(monkeypatch)
+        solve_timestep(
+            workspace=workspace,
+            time_step_size=1.0,
+            time=1.0,
+            newton_options=NewtonOptions(serial_row_limit=0),
+        )
+        assert seen == [2]
+
+    def test_the_count_is_restored_when_the_step_raises(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import numba
+
+        import bores.solvers.step as step
+
+        def fail(**kwargs: object):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(step, "solve_step", fail)
+        _, _, workspace = make_fresh_case(name="three_phase")
+        with pytest.raises(RuntimeError):
+            solve_timestep(
+                workspace=workspace, time_step_size=1.0, time=1.0, newton_options=NewtonOptions()
+            )
+        assert numba.get_num_threads() == 2
+
+    def test_one_thread_gives_the_solution_of_all_of_them(self) -> None:
+        solutions = []
+        for limit in (0, 4096):
+            _, _, workspace = make_fresh_case(name="three_phase")
+            solve_timestep(
+                workspace=workspace,
+                time_step_size=1.0,
+                time=1.0,
+                newton_options=NewtonOptions(serial_row_limit=limit),
+            )
+            solutions.append(workspace.state.x.copy())
+        np.testing.assert_allclose(solutions[1], solutions[0], rtol=1e-12)
+
+
 class TestStepSaturationChange:
     """The saturation change reported is the change over the step, and a limit refuses a step."""
 

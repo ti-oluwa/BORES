@@ -524,6 +524,30 @@ class NewtonOptions:
     direct_solve_row_limit: Integer = attrs.field(default=5000, validator=attrs.validators.ge(1))
     """The most unknowns (rows of the Jacobian) that `linear_solver="auto"` solves directly."""
 
+    serial_row_limit: Integer = attrs.field(default=4096, validator=attrs.validators.ge(0))
+    """
+    The most rows (active cells) for which a step runs its compiled kernels on one thread. On a
+    small system the cost of waking the other threads is more than a kernel takes. Zero always
+    uses all of them.
+    """
+
+    compiled_small_solve: Boolean = True
+    """
+    Whether `linear_solver="auto"` solves a small system of 3x3 blocks (one `direct_solve_row_limit`
+    would solve directly) with a compiled BiCGSTAB and block ILU(0), which is several times faster
+    than the direct solve. A solve that does not converge in `maximum_linear_iterations` is done
+    directly.
+    """
+
+    compiled_solve_tolerance: Number = attrs.field(
+        default=1e-6, validator=attrs.validators.gt(0.0)
+    )
+    """
+    The relative residual the compiled small solve reaches. It does not follow the forcing term
+    (`linear_tolerance`): a loose solve costs more Newton iterations and rejected steps than it
+    saves in the solve itself.
+    """
+
     linear_preconditioner: PreconditionerStr | None = "block_ilu"
     """Preconditioner of the iterative linear solvers, ignored by `"direct"`."""
 

@@ -136,6 +136,20 @@ class TestSchedule:
         plan.advance([], time=2.0, firings=firings)
         assert firings.applied == 3
 
+    def test_an_action_that_says_it_does_not_edit_the_model_is_not_counted_as_an_edit(
+        self,
+    ) -> None:
+        class Reads:
+            edits_model = False
+
+            def __call__(self, model: Model, context: ScheduleContext) -> Model:
+                return model
+
+        plan = schedule(item(event=always, action=Reads()), item(event=always, action=append("a")))
+        firings = Firings()
+        plan.advance([], time=1.0, firings=firings)
+        assert firings.applied == 1
+
     def test_an_empty_schedule_returns_the_model_untouched(self) -> None:
         model: Model = ["kept"]
         assert schedule().advance(model, time=1.0) is model

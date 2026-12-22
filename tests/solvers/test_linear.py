@@ -28,6 +28,7 @@ from tests.solvers.scenarios import SCENARIOS, prepare_workspace, restore_worksp
 from tests.solvers.test_assembly import dense_jacobian
 
 TIME_STEP = 0.5
+EXACT = NewtonOptions(compiled_small_solve=False)
 
 
 @pytest.fixture(params=[s for s in SCENARIOS if s.tag is None], ids=repr)
@@ -52,7 +53,7 @@ class TestJacobianMatrix:
 
 class TestDirectSolve:
     def test_the_update_solves_the_linear_system(self, assembled: SolverWorkspace) -> None:
-        result = solve_linear_system(workspace=assembled, newton_options=NewtonOptions())
+        result = solve_linear_system(workspace=assembled, newton_options=EXACT)
         update = assembled.system.update.ravel()
         expected = np.linalg.solve(dense_jacobian(assembled), -assembled.system.residual.ravel())
         np.testing.assert_allclose(
@@ -62,7 +63,7 @@ class TestDirectSolve:
 
     def test_a_newton_step_reduces_the_residual(self, assembled: SolverWorkspace) -> None:
         before = np.linalg.norm(assembled.system.residual)
-        solve_linear_system(workspace=assembled, newton_options=NewtonOptions())
+        solve_linear_system(workspace=assembled, newton_options=EXACT)
         update_variables(workspace=assembled, relaxation=1.0, newton_options=NewtonOptions())
         assemble_system(workspace=assembled, time_step_size=TIME_STEP)
         assert np.linalg.norm(assembled.system.residual) < 0.5 * before
@@ -76,7 +77,7 @@ class TestIterativeSolve:
     def test_the_update_matches_the_direct_solve(
         self, assembled: SolverWorkspace, solver: str, preconditioner: str
     ) -> None:
-        solve_linear_system(workspace=assembled, newton_options=NewtonOptions())
+        solve_linear_system(workspace=assembled, newton_options=EXACT)
         direct = assembled.system.update.copy()
         assembled.system.update[:] = 0.0
         result = solve_linear_system(
@@ -102,7 +103,7 @@ class TestScaledSolve:
     def test_the_update_is_the_one_of_the_system_as_assembled(
         self, assembled: SolverWorkspace, scaling, solver: str, preconditioner
     ) -> None:
-        solve_linear_system(workspace=assembled, newton_options=NewtonOptions())
+        solve_linear_system(workspace=assembled, newton_options=EXACT)
         expected = assembled.system.update.copy()
         assembled.system.update[:] = 0.0
         result = solve_linear_system(
@@ -119,6 +120,67 @@ class TestScaledSolve:
             assembled.system.update, expected, rtol=1e-6, atol=1e-8 * np.abs(expected).max()
         )
         assert result.residual_norm < 1e-8
+
+
+class TestCompiledSmallSolve:
+    """A small system of 3x3 blocks is solved by the compiled BiCGSTAB with block ILU(0)."""
+
+    def test_the_update_matches_the_direct_solve_to_the_solve_tolerance(
+        self, assembled: SolverWorkspace
+    ) -> None:
+        if assembled.system.update.shape[1] != 3:
+            pytest.skip("The compiled solve is for three unknowns per cell")
+        solve_linear_system(workspace=assembled, newton_options=EXACT)
+        exact = assembled.system.update.copy()
+        assembled.system.update[:] = 0.0
+        result = solve_linear_system(workspace=assembled, newton_options=NewtonOptions())
+        # Each unknown is compared on its own scale: pressure is in hundreds, saturations in thousandths
+        for column in range(3):
+            difference = np.linalg.norm(assembled.system.update[:, column] - exact[:, column])
+            assert difference <= 1e-2 * np.linalg.norm(exact[:, column])
+        assert result.residual_norm < 1e-5
+
+    def test_a_system_with_a_singular_block_is_left_to_the_direct_solve(self) -> None:
+        from bores.solvers.linear.compiled import solve_small_system
+
+        blocks = sparse.block_diag([np.eye(3), np.zeros((3, 3)), np.eye(3)], format="bsr")
+        assert (
+            solve_small_system(
+                blocked=blocks, rhs=np.ones(9), tolerance=1e-6, maximum_iterations=100
+            )
+            is None
+        )
+
+    def test_a_system_that_does_not_converge_in_time_is_left_to_the_direct_solve(self) -> None:
+        from bores.solvers.linear.compiled import solve_small_system
+
+        rng = np.random.default_rng(1)
+        wide = make_block_tridiagonal(rows=30, size=3, seed=3).tolil()
+        for row in range(26):
+            wide[row * 3 : row * 3 + 3, (row + 4) * 3 : (row + 4) * 3 + 3] = (
+                0.3 * rng.standard_normal((3, 3))
+            )
+        matrix = wide.tocsr().tobsr(blocksize=(3, 3))
+        rhs = rng.standard_normal(90)
+        # Dropped fill makes the preconditioner inexact, so one iteration cannot reach 1e-12
+        assert (
+            solve_small_system(blocked=matrix, rhs=rhs, tolerance=1e-12, maximum_iterations=1)
+            is None
+        )
+        solution = solve_small_system(
+            blocked=matrix, rhs=rhs, tolerance=1e-6, maximum_iterations=100
+        )
+        assert solution is not None
+        assert np.linalg.norm(matrix @ solution - rhs) <= 1e-5 * np.linalg.norm(rhs)
+
+    def test_the_option_turns_it_off(self, monkeypatch: pytest.MonkeyPatch, assembled) -> None:
+        import bores.solvers.linear.system as system
+
+        def refuse(**kwargs: object) -> None:
+            raise AssertionError("the compiled solve was used")
+
+        monkeypatch.setattr(system, "solve_small_system", refuse)
+        solve_linear_system(workspace=assembled, newton_options=EXACT)
 
 
 class TestAutoSolver:
@@ -140,7 +202,9 @@ class TestAutoSolver:
         monkeypatch.setattr(system, "solve_system", spy)
         solve_linear_system(
             workspace=workspace,
-            newton_options=NewtonOptions(linear_solver="auto", direct_solve_row_limit=row_limit),
+            newton_options=NewtonOptions(
+                linear_solver="auto", direct_solve_row_limit=row_limit, compiled_small_solve=False
+            ),
         )
         return seen["solver"]
 

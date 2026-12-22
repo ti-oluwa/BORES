@@ -19,6 +19,7 @@ from scipy.sparse.linalg import LinearOperator
 from bores.errors import SimulationError, SolverError
 from bores.simulation.options import NewtonOptions
 from bores.solvers.boundary import AquiferLowRank, get_aquifer_coupling, get_aquifer_low_rank
+from bores.solvers.linear.compiled import solve_small_system
 from bores.solvers.linear.registry import (
     get_preconditioner_factory,
     make_cpr_preconditioner,
@@ -200,7 +201,7 @@ def make_bordered_preconditioner(
     :param border: The aquifers' coupling.
     :returns: A preconditioner of the bordered matrix.
     """
-    n, m = border.u.shape
+    n, m = border.u.shape  # type: ignore[assignment]
 
     def apply_inner(vector: typing.Any) -> typing.Any:
         return vector if inner is None else inner @ vector
@@ -319,37 +320,57 @@ def solve_linear_system(
         )
 
     solver = newton_options.linear_solver
+    small_system = False
     if isinstance(solver, str) and solver == "auto":
-        solver = (
-            "direct"
-            if matrix.shape[0] <= newton_options.direct_solve_row_limit
-            else ("bicgstab", "gmres")
-        )
+        small_system = matrix.shape[0] <= newton_options.direct_solve_row_limit
+        solver = "direct" if small_system else ("bicgstab", "gmres")
 
     tolerance = float(newton_options.linear_tolerance if tolerance is None else tolerance)
     system_matrix, system_rhs, column_scale = matrix, rhs, None
     if border is not None:
         system_matrix = build_bordered_matrix(matrix=matrix, border=border)
-        system_rhs = np.concatenate([rhs, np.zeros(border.u.shape[1])])
+        system_rhs = np.concatenate([rhs, np.zeros(border.u.shape[1])])  # type: ignore[arg-type]
         if solver != "direct":
             preconditioner = make_bordered_preconditioner(
                 inner=build_inner_preconditioner(preconditioner, matrix=matrix), border=border
             )
+
     if newton_options.linear_scaling is not None:
         system_matrix, system_rhs, column_scale = scale_system(
             matrix, rhs, methods=newton_options.linear_scaling
         )
-    try:
-        solution, _ = solve_system(
-            system_matrix,
-            system_rhs,
+
+    solution = None
+    if (
+        small_system
+        and newton_options.compiled_small_solve
+        and block_size == 3
+        and border is None
+        and column_scale is None
+    ):
+        solution = solve_small_system(
+            blocked=blocked,
+            rhs=rhs,
+            tolerance=newton_options.compiled_solve_tolerance,
             maximum_iterations=int(newton_options.maximum_linear_iterations),
-            rtol=tolerance,
-            atol=tolerance * float(np.linalg.norm(system_rhs)),
-            solver=solver,
-            preconditioner=preconditioner,
-            fallback_to_direct=bool(newton_options.fallback_to_direct),
         )
+        if solution is not None and np.linalg.norm(matrix @ solution - rhs) > (
+            10.0 * newton_options.compiled_solve_tolerance * np.linalg.norm(rhs)
+        ):
+            solution = None
+
+    try:
+        if solution is None:
+            solution, _ = solve_system(
+                system_matrix,
+                system_rhs,
+                maximum_iterations=int(newton_options.maximum_linear_iterations),
+                rtol=tolerance,
+                atol=tolerance * float(np.linalg.norm(system_rhs)),
+                solver=solver,
+                preconditioner=preconditioner,
+                fallback_to_direct=bool(newton_options.fallback_to_direct),
+            )
     except SolverError as exc:
         raise SimulationError(f"The iterative linear solve failed: {exc}") from exc
 

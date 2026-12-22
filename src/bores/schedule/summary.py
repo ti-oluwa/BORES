@@ -433,6 +433,9 @@ class RecordSummary(Action[ModelT]):
     quantities: tuple[Summary[ModelT], ...] = attrs.field(converter=tuple)
     """Every vector to evaluate and record when this action fires. Each key may appear once."""
 
+    edits_model: typing.ClassVar[bool] = False
+    """Recording reads the model and never changes it."""
+
     def __attrs_post_init__(self) -> None:
         keys = [quantity.key for quantity in self.quantities]
         repeated = sorted({key for key in keys if keys.count(key) > 1})

@@ -7,6 +7,7 @@ unknowns and tags go back to where the step started, so that the caller can retr
 step. The caller owns the clock and the schedule.
 """
 
+import numba
 import numpy as np
 
 from bores.errors import SimulationError
@@ -45,6 +46,54 @@ def solve_timestep(
 ) -> NewtonResult:
     """
     Solves one step from `workspace.state` as it is now, to `time`.
+
+    A system of at most `newton_options.serial_row_limit` rows runs its compiled kernels on one
+    thread, since the cost of waking the others is more than a small kernel takes. The caller's
+    thread count is back when the step returns.
+
+    :param workspace: The solver workspace, holding the accepted state of the previous step.
+    :param time_step_size: The step size.
+    :param time: The time at the end of the step.
+    :param newton_options: The Newton settings.
+    :param maximum_pressure_change: The most the pressure of a cell may change in the step, `None`
+        or zero for no limit. A step that converges but moves further is refused.
+    :param maximum_saturation_change: The most the saturation of any phase of a cell may change in
+        the step, `None` or zero for no limit. A step that converges but moves further is refused.
+    :returns: The Newton result. If it did not converge or was refused, the state is back at the
+        step's start and `reason` says why.
+    """
+    threads = numba.get_num_threads()
+    serial = (
+        threads > 1
+        and workspace.topology.active.row_to_cell.shape[0] <= newton_options.serial_row_limit
+    )
+    if serial:
+        numba.set_num_threads(1)
+    try:
+        return solve_step(
+            workspace=workspace,
+            time_step_size=time_step_size,
+            time=time,
+            newton_options=newton_options,
+            maximum_pressure_change=maximum_pressure_change,
+            maximum_saturation_change=maximum_saturation_change,
+        )
+    finally:
+        if serial:
+            numba.set_num_threads(threads)
+
+
+def solve_step(
+    *,
+    workspace: SolverWorkspace,
+    time_step_size: Number,
+    time: Number,
+    newton_options: NewtonOptions,
+    maximum_pressure_change: Number | None = None,
+    maximum_saturation_change: Number | None = None,
+) -> NewtonResult:
+    """
+    Solves one step on however many threads numba has now. See `solve_timestep`.
 
     :param workspace: The solver workspace, holding the accepted state of the previous step.
     :param time_step_size: The step size.

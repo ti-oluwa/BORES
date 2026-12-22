@@ -54,8 +54,8 @@ class Firings(Serializable):
     """The elapsed time each limited item, by name, last fired at."""
 
     applied: int = 0
-    """How many times any item, limited or not, has fired. A change of it says the model may have
-    been edited."""
+    """How many times an item that may edit the model has fired, limited or not. A change of it
+    says the model may have been edited."""
 
     def count(self, name: str, /) -> int:
         """
@@ -141,7 +141,13 @@ class Event(typing.Protocol[ModelTcon]):
 
 @typing.runtime_checkable
 class Action(typing.Protocol[ModelT]):
-    """A model change. Any callable matching this signature satisfies it."""
+    """
+    A model change. Any callable matching this signature satisfies it.
+
+    An action that reads the model and never changes it can say so with an `edits_model`
+    attribute of `False`, so that the run does not treat its firing as an edit. An action
+    without the attribute is taken to edit the model.
+    """
 
     def __call__(self, model: ModelT, context: ScheduleContext) -> ModelT:
         """
@@ -329,7 +335,7 @@ class Schedule(typing.Generic[ModelT]):
                 item=item.name,
                 time=context.time,
             )
-            if firings is not None:
+            if firings is not None and getattr(item.action, "edits_model", True):
                 firings.applied += 1
             if limited:
                 firings.record(name=item.name, time=context.time)  # type: ignore[union-attr]
