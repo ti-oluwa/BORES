@@ -195,3 +195,64 @@ class TestFormatOrDash:
         from bores.simulation.observers import format_or_dash
 
         assert format_or_dash(value, spec) == expected
+
+
+class TestPanelMetrics:
+    """The live panel gives the metrics a table of their own."""
+
+    @pytest.fixture(scope="class")
+    def shown(self):
+        import attrs
+        from rich.console import Console
+
+        from bores.simulation.metrics import Metric
+        from bores.simulation.observers import LivePanelObserver
+
+        class Capture(RunObserver):
+            def on_run_start(self, info) -> None:
+                self.info = info
+
+            def on_step_accepted(self, report) -> None:
+                self.report = report
+
+        capture = Capture()
+        run_with(capture)
+        info = attrs.evolve(
+            capture.info,
+            metrics=(
+                Metric(name="Fast", compute=lambda context: 1.0, unit="rb"),
+                Metric(name="Slow", compute=lambda context: 2.0, every=5),
+            ),
+        )
+        step = capture.report.step
+
+        def draw(values: dict) -> str:
+            panel = LivePanelObserver()
+            panel.info = info
+            panel.metric_values = values
+            console = Console(record=True, width=110, force_terminal=False)
+            console.print(panel.render(attrs.evolve(capture.report, metrics={}), **{}))
+            return console.export_text()
+
+        return draw, step
+
+    def test_the_metrics_have_their_own_titled_table_with_units(self, shown) -> None:
+        draw, step = shown
+        text = draw({"Fast": (step, 1.5), "Slow": (step, 2.5)})
+        assert "Metrics" in text
+        assert "Fast" in text
+        assert "1.5 rb" in text
+        assert "at step" not in text
+
+    def test_a_metric_that_was_not_evaluated_this_step_keeps_its_value_and_says_when(
+        self, shown
+    ) -> None:
+        draw, step = shown
+        text = draw({"Fast": (step, 1.5), "Slow": (step - 4, 2.5)})
+        assert "2.5" in text
+        assert "at step" in text
+        assert f"{step - 4}" in text
+
+    def test_there_is_no_table_before_any_metric_has_a_value(self, shown) -> None:
+        draw, _ = shown
+        assert "Metrics" not in draw({})

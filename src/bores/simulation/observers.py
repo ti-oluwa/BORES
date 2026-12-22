@@ -586,11 +586,14 @@ class LivePanelObserver(RunObserver):
         self.started = clock.perf_counter()
         self.last_cut: RejectionReport | None = None
         self.last_report: StepReport | None = None
+        self.metric_values: dict[str, tuple[Integer, Number]] = {}
+        """The latest value of each metric and the step it was evaluated at."""
 
     def on_run_start(self, info: RunInfo) -> None:
         from rich.live import Live
 
         self.info = info
+        self.metric_values = {}
         self.started = clock.perf_counter()
         self.live = Live(self.render(None), refresh_per_second=4, transient=False)
         self.live.start()
@@ -601,6 +604,8 @@ class LivePanelObserver(RunObserver):
 
     def on_step_accepted(self, report: StepReport) -> None:
         self.last_report = report
+        for name, value in report.metrics.items():
+            self.metric_values[name] = (report.step, value)
         if self.live is not None and report.step % self.every == 0:
             self.live.update(self.render(report))
 
@@ -621,6 +626,38 @@ class LivePanelObserver(RunObserver):
         if minutes:
             return f"{minutes}m {seconds:02d}s"
         return f"{seconds}s"
+
+    def build_metrics_table(self, *, info: RunInfo, step: Integer) -> typing.Any | None:
+        """
+        Builds the table of the run's metrics, in the order they were configured.
+
+        A metric that is not evaluated every step keeps its latest value, dimmed, with the step
+        it was evaluated at; that column appears only while some value is not from this step.
+
+        :param info: What the run is about, which lists the metrics.
+        :param step: The step being shown.
+        :returns: The table, or `None` when no metric has a value yet.
+        """
+        from rich.table import Table
+        from rich.text import Text
+
+        known = [
+            (one, *self.metric_values[one.name])
+            for one in info.metrics
+            if one.name in self.metric_values
+        ]
+        if not known:
+            return None
+        stale = any(evaluated != step for _, evaluated, _ in known)
+        table = Table(title="Metrics", title_justify="left", box=None, pad_edge=False)
+        table.add_column("metric", style="cyan")
+        table.add_column("value", justify="right")
+        if stale:
+            table.add_column("at step", justify="right", style="dim")
+        for one, evaluated, value in known:
+            shown = Text(one.render(value), style="dim" if evaluated != step else "")
+            table.add_row(one.name, shown, *([f"{evaluated}"] if stale else []))
+        return table
 
     def render(
         self,
@@ -707,14 +744,9 @@ class LivePanelObserver(RunObserver):
         )
 
         parts: list[typing.Any] = [progress, "", solver, "", convergence, "", reservoir]
-        if report.metrics:
-            custom = Table.grid(padding=(0, 2))
-            custom.add_column(style="cyan")
-            custom.add_column()
-            for one in info.metrics:
-                if one.name in report.metrics:
-                    custom.add_row(one.name, one.render(report.metrics[one.name]))
-            parts += ["", custom]
+        metrics = self.build_metrics_table(info=info, step=report.step)
+        if metrics is not None:
+            parts += ["", metrics]
 
         if self.show_wells and report.wells:
             wells = Table(title="Wells", title_justify="left", box=None, pad_edge=False)
