@@ -693,17 +693,34 @@ class PhysicsOptions:
     A deck's own well index has no such constant, so a deck loads as 0.
     """
 
-    def convert(self, *, volume_factor: Number) -> "PhysicsOptions":
+    def convert(
+        self,
+        *,
+        volume_factor: Number,
+        gas_oil_ratio_factor: Number = 1.0,
+        oil_gas_ratio_factor: Number = 1.0,
+        time_factor: Number = 1.0,
+    ) -> "PhysicsOptions":
         """
         Returns the settings in another unit system.
 
         :param volume_factor: What to multiply a volume by to express it in the new unit system.
-        :returns: The settings, with the minimum pore volume converted. The rest are dimensionless.
+        :param gas_oil_ratio_factor: The same for a gas-oil ratio (`Rs`).
+        :param oil_gas_ratio_factor: The same for an oil-gas ratio (`Rv`).
+        :param time_factor: The same for a time. A rate per time is divided by it.
+        :returns: The settings, with the minimum pore volume and the limits on the rise of `Rs`
+            and `Rv` converted. The rest are dimensionless.
         """
-        if self.minimum_pore_volume is None:
-            return self
         return attrs.evolve(
-            self, minimum_pore_volume=scale(self.minimum_pore_volume, volume_factor)
+            self,
+            minimum_pore_volume=scale(self.minimum_pore_volume, volume_factor),
+            maximum_solution_gor_increase_rate=scale(
+                self.maximum_solution_gor_increase_rate, gas_oil_ratio_factor / time_factor
+            ),
+            maximum_vaporized_oil_gas_ratio_increase_rate=scale(
+                self.maximum_vaporized_oil_gas_ratio_increase_rate,
+                oil_gas_ratio_factor / time_factor,
+            ),
         )
 
 

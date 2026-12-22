@@ -64,7 +64,16 @@ class RunSpec:
     newton_options: NewtonOptions = attrs.field(factory=NewtonOptions)
     """Newton-Raphson settings for the implicit solvers."""
 
-    step_limit_options: StepLimitOptions = attrs.field(factory=StepLimitOptions)
+    step_limit_options: StepLimitOptions = attrs.field(
+        default=attrs.Factory(
+            lambda self: StepLimitOptions().convert(
+                pressure_factor=get_conversion_factors(UnitSystem.FIELD, self.unit_system)[
+                    "pressure"
+                ]
+            ),
+            takes_self=True,
+        )
+    )
     """How much a time step may change the state before it is rejected or cut."""
 
     physics_options: PhysicsOptions = attrs.field(factory=PhysicsOptions)
@@ -138,6 +147,11 @@ class RunSpec:
             well_control=self.well_control.convert(target, table=table),
             timer=self.timer.convert(target, table=table) if self.timer is not None else None,
             step_limit_options=self.step_limit_options.convert(pressure_factor=pressure_factor),
-            physics_options=self.physics_options.convert(volume_factor=factors["volume"]),
+            physics_options=self.physics_options.convert(
+                volume_factor=factors["volume"],
+                gas_oil_ratio_factor=factors["gas_oil_ratio"],
+                oil_gas_ratio_factor=factors["oil_gas_ratio"],
+                time_factor=factors["time"],
+            ),
             unit_system=target,
         )

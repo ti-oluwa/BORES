@@ -7,7 +7,12 @@ from typing_extensions import Self
 from bores.errors import ValidationError
 from bores.precision import get_floating_point_info
 from bores.types import Integer, Number, UnitSystem
-from bores.units import UnitConversionTable, c, get_conversion_factors
+from bores.units import (
+    UnitConversionTable,
+    c,
+    get_conversion_factors,
+    get_minimum_valid_pressure,
+)
 from bores.utils import scale
 
 __all__ = ["ConnectionPressureMode", "WellControlSpec", "get_default_rate_convergence_tolerance"]
@@ -110,7 +115,14 @@ class WellControlSpec:
     wells that cost very different amounts, but each well then becomes its own scheduled task,
     which costs about a fifth of a cheap well's time even on one thread.
     """
-    producer_bhp_floor: Number = attrs.field(factory=lambda: c.MINIMUM_VALID_PRESSURE)
+    unit_system: UnitSystem = UnitSystem.FIELD
+    """Unit system for pressure-valued control limits."""
+    producer_bhp_floor: Number = attrs.field(
+        default=attrs.Factory(
+            lambda self: get_minimum_valid_pressure(self.unit_system), takes_self=True
+        )
+    )
+    """The lowest bottom-hole pressure a producer is held to, in `unit_system`. Defaults to the lowest valid pressure."""
     injector_bhp_bracket_multiplier: Number = attrs.field(
         factory=lambda: c.CONTROL_INJECTOR_BHP_BRACKET_MULTIPLIER
     )
@@ -121,8 +133,6 @@ class WellControlSpec:
     Fraction a group's target rate is multiplied by, per call, when a
     `GECON` limit with `WorkoverAction.RATE` is breached.
     """
-    unit_system: UnitSystem = UnitSystem.FIELD
-    """Unit system for pressure-valued control limits."""
 
     connection_pressure_mode: ConnectionPressureMode = ConnectionPressureMode.HYDRAULIC
     """How to distribute pressure across the connections of a well with no `WellBoreModel`."""

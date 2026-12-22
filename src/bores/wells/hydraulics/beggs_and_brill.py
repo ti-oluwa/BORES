@@ -120,6 +120,16 @@ class BeggsAndBrillWellbore(typing.NamedTuple):
     for SI) to the coherent unit the Reynolds number needs.
     """
 
+    field_length_factor: Number
+    """
+    Multiplies a length in this model's own unit system to get feet. `1.0` for FIELD. The liquid
+    velocity number is a dimensional fit (ft/s, lbm/ft3, dyne/cm), so it is built from converted
+    values.
+    """
+
+    field_density_factor: Number
+    """Multiplies a density in this model's own unit system to get lbm/ft3. `1.0` for FIELD."""
+
     hydrostatic_scale: Number
     """
     Unit-conversion factor converting a `density * velocity-squared` or
@@ -167,6 +177,12 @@ class BeggsAndBrillWellbore(typing.NamedTuple):
                 prefix="RATE_TIME_FACTOR", unit_system=target
             ),
             viscosity_scale=get_unit_system_constant(prefix="VISCOSITY_SCALE", unit_system=target),
+            field_length_factor=get_conversion_factors(target, UnitSystem.FIELD, table=table)[
+                "length"
+            ],
+            field_density_factor=get_conversion_factors(target, UnitSystem.FIELD, table=table)[
+                "density"
+            ],
             hydrostatic_scale=1.0
             / (
                 get_unit_system_constant(prefix="GRAVITATIONAL_FACTOR", unit_system=target)
@@ -273,6 +289,8 @@ def beggs_and_brill_wellbore(
         viscosity_scale=get_unit_system_constant(
             prefix="VISCOSITY_SCALE", unit_system=unit_system
         ),
+        field_length_factor=get_conversion_factors(unit_system, UnitSystem.FIELD)["length"],
+        field_density_factor=get_conversion_factors(unit_system, UnitSystem.FIELD)["density"],
         hydrostatic_scale=1.0
         / (
             get_unit_system_constant(prefix="GRAVITATIONAL_FACTOR", unit_system=unit_system)
@@ -426,6 +444,8 @@ def compute_beggs_brill_holdup(
     is_injector: Boolean,
     gravitational_acceleration: Number,
     flow_pattern_transition_band: Number,
+    field_length_factor: Number = 1.0,
+    field_density_factor: Number = 1.0,
 ) -> Number:
     """
     Computes in-situ liquid holdup per Beggs & Brill (1973), including the inclination
@@ -444,6 +464,8 @@ def compute_beggs_brill_holdup(
     :param inclination_from_vertical: Angle of the segment from vertical, in radians.
     :param is_injector: Whether the well injects.
     :param gravitational_acceleration: Gravitational acceleration, in the model's units.
+    :param field_length_factor: Multiplies a length in the model's units to get feet.
+    :param field_density_factor: Multiplies a density in the model's units to get lbm/ft3.
     :param flow_pattern_transition_band: Half-width of the blend around the distributed boundary,
         as a fraction of the boundary's Froude number. `0.0` keeps the published abrupt switch.
     :returns: In-situ liquid holdup.
@@ -452,7 +474,9 @@ def compute_beggs_brill_holdup(
     no_slip_holdup = superficial_liquid_velocity / mixture_velocity
     froude_number = mixture_velocity**2 / (gravitational_acceleration * tubing_inner_diameter)
     liquid_velocity_number = (
-        1.938 * superficial_liquid_velocity * (liquid_density / liquid_surface_tension) ** 0.25
+        1.938
+        * (superficial_liquid_velocity * field_length_factor)
+        * (liquid_density * field_density_factor / liquid_surface_tension) ** 0.25
     )
 
     pattern = get_flow_pattern(no_slip_holdup=no_slip_holdup, froude_number=froude_number)
@@ -597,6 +621,8 @@ def compute_segment_drop(
             is_injector=is_injector,
             gravitational_acceleration=model.gravitational_acceleration,
             flow_pattern_transition_band=model.flow_pattern_transition_band,
+            field_length_factor=model.field_length_factor,
+            field_density_factor=model.field_density_factor,
         )
     else:
         in_situ_holdup = 0.0

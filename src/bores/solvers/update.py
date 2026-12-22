@@ -6,7 +6,6 @@ import typing
 
 import numpy as np
 
-from bores.constants import c
 from bores.simulation.options import NewtonOptions
 from bores.solvers.formulation import VariableTag
 from bores.solvers.properties import evaluate_properties
@@ -79,7 +78,7 @@ def update_variables(
         maximum_pressure_change_relative=newton_options.maximum_pressure_change_relative,
         maximum_saturation_change=newton_options.maximum_newton_saturation_change,
         maximum_ratio_change_relative=newton_options.maximum_ratio_change_relative,
-        minimum_pressure=c.MINIMUM_VALID_PRESSURE,
+        minimum_pressure=workspace.static.minimum_pressure,
         ratio_scale=state.ratio_scale,
         critical_water_saturation=workspace.static.critical_water_saturation,
         critical_gas_saturation=workspace.static.critical_gas_saturation,

@@ -135,6 +135,15 @@ class HagedornBrownWellbore(typing.NamedTuple):
     only in ft/s and ft.
     """
 
+    field_density_factor: Number
+    """Multiplies a density in this model's own unit system to get lbm/ft3. `1.0` for FIELD."""
+
+    field_viscosity_factor: Number
+    """Multiplies a viscosity in this model's own unit system to get cP. `1.0` for FIELD."""
+
+    field_pressure_factor: Number
+    """Multiplies a pressure in this model's own unit system to get psi. `1.0` for FIELD."""
+
     hydrostatic_scale: Number
     """
     Unit-conversion factor converting a `density * velocity-squared` or
@@ -185,6 +194,15 @@ class HagedornBrownWellbore(typing.NamedTuple):
             viscosity_scale=get_unit_system_constant(prefix="VISCOSITY_SCALE", unit_system=target),
             field_length_factor=get_conversion_factors(target, UnitSystem.FIELD, table=table)[
                 "length"
+            ],
+            field_density_factor=get_conversion_factors(target, UnitSystem.FIELD, table=table)[
+                "density"
+            ],
+            field_viscosity_factor=get_conversion_factors(target, UnitSystem.FIELD, table=table)[
+                "viscosity"
+            ],
+            field_pressure_factor=get_conversion_factors(target, UnitSystem.FIELD, table=table)[
+                "pressure"
             ],
             hydrostatic_scale=1.0
             / (
@@ -307,6 +325,9 @@ def hagedorn_brown_wellbore(
             prefix="VISCOSITY_SCALE", unit_system=unit_system
         ),
         field_length_factor=get_conversion_factors(unit_system, UnitSystem.FIELD)["length"],
+        field_density_factor=get_conversion_factors(unit_system, UnitSystem.FIELD)["density"],
+        field_viscosity_factor=get_conversion_factors(unit_system, UnitSystem.FIELD)["viscosity"],
+        field_pressure_factor=get_conversion_factors(unit_system, UnitSystem.FIELD)["pressure"],
         hydrostatic_scale=1.0
         / (
             get_unit_system_constant(prefix="GRAVITATIONAL_FACTOR", unit_system=unit_system)
@@ -678,14 +699,17 @@ def compute_regime_segment_drop(
             griffith_slip_velocity=model.griffith_slip_velocity,
         )
     else:
+        # The correlation is a dimensional fit (ft/s, lbm/ft3, cP, dyne/cm, ft, psi), so its
+        # inputs are converted to those units. The surface tension is in dyne/cm already, and
+        # the holdup it returns is a fraction.
         in_situ_holdup = compute_hagedorn_brown_holdup(
-            superficial_liquid_velocity=superficial_liquid_velocity,
-            superficial_gas_velocity=superficial_gas_velocity,
-            liquid_density=liquid_density,
-            liquid_viscosity=liquid_viscosity,
+            superficial_liquid_velocity=superficial_liquid_velocity * model.field_length_factor,
+            superficial_gas_velocity=superficial_gas_velocity * model.field_length_factor,
+            liquid_density=liquid_density * model.field_density_factor,
+            liquid_viscosity=liquid_viscosity * model.field_viscosity_factor,
             liquid_surface_tension=liquid_surface_tension,
-            tubing_inner_diameter=model.tubing_inner_diameter,
-            pressure=pressure,
+            tubing_inner_diameter=model.tubing_inner_diameter * model.field_length_factor,
+            pressure=pressure * model.field_pressure_factor,
         )
 
     if superficial_liquid_velocity > 0.0:

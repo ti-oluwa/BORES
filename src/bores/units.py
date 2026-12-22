@@ -11,6 +11,7 @@ __all__ = [
     "UNIT_SYSTEM",
     "UnitSystemContext",
     "build_unit_conversion_table",
+    "get_minimum_valid_pressure",
     "get_unit_system",
     "resolve_unit_conversion_table",
     "set_unit_system",
@@ -668,6 +669,18 @@ def resolve_unit_conversion_table(
     this and passes it down, so the table is built once rather than once per call.
     """
     return table if table is not None else build_unit_conversion_table()
+
+
+def get_minimum_valid_pressure(unit_system: UnitSystem, /) -> float:
+    """
+    The lowest pressure the fluid models are valid at, `c.MINIMUM_VALID_PRESSURE` (a field
+    pressure, in psi), in the pressure unit of `unit_system`.
+
+    :param unit_system: The unit system to express it in.
+    :returns: The pressure, in `unit_system`.
+    """
+    factor = get_conversion_factors(UnitSystem.FIELD, unit_system)["pressure"]
+    return float(c.MINIMUM_VALID_PRESSURE) * float(factor)
 
 
 def get_conversion_factors(
