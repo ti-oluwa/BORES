@@ -48,6 +48,7 @@ from bores.types import (
     BooleanArray,
     FloatArray,
     IntArray,
+    Integer,
     Number,
     OneDimension,
     ThreeDimensions,
@@ -58,11 +59,13 @@ if typing.TYPE_CHECKING:
     from bores.solvers.workspace import CellProperties, SolverWorkspace
 
 __all__ = [
+    "AquiferLowRank",
     "BoundaryTerms",
     "assemble_boundary",
     "assemble_boundary_faces",
     "build_boundary_terms",
     "get_aquifer_coupling",
+    "get_aquifer_low_rank",
 ]
 
 OIL, WATER, GAS = 0, 1, 2
@@ -281,6 +284,155 @@ def get_aquifer_coupling(
         typing.cast("IntArray[OneDimension]", np.concatenate(all_rows)),
         typing.cast("IntArray[OneDimension]", np.concatenate(all_columns)),
         typing.cast("FloatArray[OneDimension]", np.concatenate(all_values)),
+    )
+
+
+class AquiferLowRank(typing.NamedTuple):
+    """
+    The coupling between the cells of an aquifer, in the form it has: a sum of rank-one terms
+    `Λ_k u_k v_k^T`, one for each aquifer and each of the component equations its phase appears
+    in, which holds the whole coupling in a few vectors where the matrix has a dense block.
+    """
+
+    u_rows: IntArray[OneDimension]
+    """Equation (`row * n_variables + equation`) of each entry of `U`."""
+
+    u_columns: IntArray[OneDimension]
+    """Term of each entry of `U`."""
+
+    u_values: FloatArray[OneDimension]
+    """Entries of `U`: the face weight times the equation's owner term."""
+
+    v_rows: IntArray[OneDimension]
+    """Unknown (`row * n_variables + column`) of each entry of `V`."""
+
+    v_columns: IntArray[OneDimension]
+    """Term of each entry of `V`."""
+
+    v_values: FloatArray[OneDimension]
+    """Entries of `V`: the face weight times the slope of the phase pressure in that unknown."""
+
+    rate_derivatives: FloatArray[OneDimension]
+    """`Λ`: the derivative of the aquifer's rate with its boundary pressure, of each term."""
+
+    diagonal_rows: IntArray[OneDimension]
+    """Equation of each entry of the part of the terms the block Jacobian already holds."""
+
+    diagonal_columns: IntArray[OneDimension]
+    """Unknown of each of those entries."""
+
+    diagonal_values: FloatArray[OneDimension]
+    """Their values: `Λ_k u_k,i v_k,i` of a row's own cell, which `V` and `U` repeat."""
+
+    size: Integer
+    """Number of terms."""
+
+
+def get_aquifer_low_rank(*, workspace: "SolverWorkspace") -> AquiferLowRank | None:
+    """
+    The aquifers' coupling as `Σ_k Λ_k u_k v_k^T`, the same one `get_aquifer_coupling` writes as a
+    dense block of entries. Every cell's own entries are in the block Jacobian already, so they
+    are returned apart, to be taken off the sum.
+
+    :param workspace: The solver workspace, assembled at the current iterate.
+    :returns: The terms, or `None` if there are none.
+    """
+    boundary = workspace.boundary
+    if boundary is None:
+        return None
+    aquifers = boundary.compiled.aquifers
+    if aquifers.kinds.shape[0] == 0:
+        return None
+
+    system = workspace.phase_system
+    properties = workspace.properties
+    faces = workspace.topology.boundary_faces
+    n_variables = workspace.system.update.shape[1]
+    row_of_position = np.full(boundary.cache.flux_values.shape[0], -1, dtype=np.int64)
+    row_of_position[faces.position] = faces.row
+
+    u_rows: list[IntArray[OneDimension]] = []
+    u_columns: list[IntArray[OneDimension]] = []
+    u_values: list[FloatArray[OneDimension]] = []
+    v_rows: list[IntArray[OneDimension]] = []
+    v_columns: list[IntArray[OneDimension]] = []
+    v_values: list[FloatArray[OneDimension]] = []
+    diagonal_rows: list[IntArray[OneDimension]] = []
+    diagonal_columns: list[IntArray[OneDimension]] = []
+    diagonal_values: list[FloatArray[OneDimension]] = []
+    rate_derivatives: list[float] = []
+    for aquifer in range(aquifers.kinds.shape[0]):
+        derivative = boundary.cache.aquifer_rate_derivatives[aquifer]
+        if derivative == 0.0:
+            continue
+
+        start, stop = aquifers.region_offsets[aquifer], aquifers.region_offsets[aquifer + 1]
+        positions = aquifers.face_positions[start:stop]
+        rows = row_of_position[positions]
+        valid = rows >= 0
+        if valid.sum() < 2:
+            continue
+
+        positions, rows = positions[valid], rows[valid]
+        weights = aquifers.face_weights[start:stop][valid]
+        phase = int(boundary.flux_phase[positions[0]])
+        if phase < 0:
+            continue
+
+        phase_slope = properties.phase_pressure_derivatives[rows, phase, :]
+        rate = boundary.cache.flux_values[positions]
+        # The slope of the phase pressure of every cell in every unknown, weighted: one vector
+        # for every term of this aquifer
+        v_entries = weights[:, None] * phase_slope[:, :n_variables]
+        v_row, v_column = np.nonzero(v_entries)
+        for pair in range(system.pairs.shape[0]):
+            if system.pairs[pair, 1] != phase:
+                continue
+            equation = system.component_row[system.pairs[pair, 0]]
+            keep = ~((rate > 0.0) & (system.pairs[pair, 0] != phase))
+            scale = workspace.static.inverse_reference_densities[equation]
+            owner = -scale * properties.partial_densities[rows, pair] * keep * weights
+            used = np.flatnonzero(owner)
+            if used.size == 0 or v_row.size == 0:
+                continue
+
+            term = len(rate_derivatives)
+            rate_derivatives.append(float(derivative))
+            u_rows.append(rows[used] * n_variables + equation)  # type: ignore[arg-type]
+            u_columns.append(np.full(used.size, term, dtype=np.int64))
+            u_values.append(owner[used])
+            v_rows.append(rows[v_row] * n_variables + v_column)  # type: ignore[arg-type]
+            v_columns.append(np.full(v_row.size, term, dtype=np.int64))
+            v_values.append(v_entries[v_row, v_column])
+            # A cell's own entries `u_i v_i,c` are in the block Jacobian
+            for index in used:
+                own = np.flatnonzero(v_row == index)
+                diagonal_rows.append(
+                    np.full(own.size, rows[index] * n_variables + equation, dtype=np.int64)
+                )
+                diagonal_columns.append(rows[index] * n_variables + v_column[own])  # type: ignore[arg-type]
+                diagonal_values.append(
+                    derivative * owner[index] * v_entries[v_row[own], v_column[own]]
+                )
+
+    if not rate_derivatives:
+        return None
+
+    def join(parts: list[typing.Any], dtype: typing.Any) -> typing.Any:
+        return np.concatenate(parts).astype(dtype, copy=False)
+
+    return AquiferLowRank(
+        u_rows=join(u_rows, np.int64),
+        u_columns=join(u_columns, np.int64),
+        u_values=join(u_values, np.float64),
+        v_rows=join(v_rows, np.int64),
+        v_columns=join(v_columns, np.int64),
+        v_values=join(v_values, np.float64),
+        rate_derivatives=np.asarray(rate_derivatives, dtype=np.float64),
+        diagonal_rows=join(diagonal_rows, np.int64),
+        diagonal_columns=join(diagonal_columns, np.int64),
+        diagonal_values=join(diagonal_values, np.float64),
+        size=len(rate_derivatives),
     )
 
 

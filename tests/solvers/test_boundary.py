@@ -533,3 +533,30 @@ class TestAquiferCoupling:
             for row in range(x.shape[0])
         ]
         assert max(touched) >= 2
+
+
+class TestAquiferBorder:
+    """The bordered form of the aquifers' coupling solves to what the dense form does."""
+
+    @pytest.mark.parametrize("solver", ["direct", "bicgstab"])
+    def test_the_update_equals_the_one_of_the_dense_coupling(
+        self, solver: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import bores.solvers.linear.system as linear_system
+        from bores.simulation.options import NewtonOptions
+
+        _, workspace = make_bounded_case(
+            name="dead_oil_water", sides={"west": TestAquiferCoupling.AQUIFER}
+        )
+        begin_step(workspace=workspace)
+        assemble_system(workspace=workspace, time_step_size=2.0, time=2.0)
+        options = NewtonOptions(
+            linear_solver=solver, linear_preconditioner="block_ilu", linear_tolerance=1e-12
+        )
+        assert linear_system.get_aquifer_low_rank(workspace=workspace) is not None
+
+        linear_system.solve_linear_system(workspace=workspace, newton_options=options)
+        bordered = workspace.system.update.copy()
+        monkeypatch.setattr(linear_system, "get_aquifer_low_rank", lambda **_: None)
+        linear_system.solve_linear_system(workspace=workspace, newton_options=options)
+        np.testing.assert_allclose(bordered, workspace.system.update, rtol=1e-8, atol=1e-10)

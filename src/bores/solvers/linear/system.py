@@ -14,10 +14,11 @@ import typing
 
 import numpy as np
 import scipy.sparse as sparse
+from scipy.sparse.linalg import LinearOperator
 
 from bores.errors import SimulationError, SolverError
 from bores.simulation.options import NewtonOptions
-from bores.solvers.boundary import get_aquifer_coupling
+from bores.solvers.boundary import AquiferLowRank, get_aquifer_coupling, get_aquifer_low_rank
 from bores.solvers.linear.registry import (
     get_preconditioner_factory,
     make_cpr_preconditioner,
@@ -26,10 +27,12 @@ from bores.solvers.linear.registry import (
 )
 from bores.solvers.wells import get_cross_entries
 from bores.solvers.workspace import SolverWorkspace
-from bores.types import Integer, Number
+from bores.types import Boolean, Integer, Number
 
 __all__ = [
     "LinearSolveResult",
+    "build_aquifer_border",
+    "build_bordered_matrix",
     "build_coupling_matrix",
     "build_jacobian_matrix",
     "build_system_matrices",
@@ -63,12 +66,16 @@ def build_jacobian_matrix(*, workspace: SolverWorkspace) -> sparse.bsr_array:
     return sparse.bsr_array((blocks, pattern.indices, pattern.indptr), shape=(n, n), copy=False)
 
 
-def build_coupling_matrix(*, workspace: SolverWorkspace) -> sparse.csr_array | None:
+def build_coupling_matrix(
+    *, workspace: SolverWorkspace, aquifers: Boolean = True
+) -> sparse.csr_array | None:
     """
     Builds what the block pattern has no place for: how the equations of a well's cells depend on
     the unknowns of its other cells, and how an aquifer's faces depend on each other.
 
     :param workspace: The solver workspace, assembled.
+    :param aquifers: Whether to write the aquifers' coupling, which is a dense block of entries for
+        each. The solve leaves it out and carries it as a few vectors (`get_aquifer_low_rank`).
     :returns: The `(n_rows * n_variables)` square matrix, or `None` if there is nothing to add.
     """
     parts: list[tuple[typing.Any, typing.Any, typing.Any]] = []
@@ -78,7 +85,7 @@ def build_coupling_matrix(*, workspace: SolverWorkspace) -> sparse.csr_array | N
         if values.size:
             parts.append((rows, columns, values))
 
-    aquifer = get_aquifer_coupling(workspace=workspace)
+    aquifer = get_aquifer_coupling(workspace=workspace) if aquifers else None
     if aquifer is not None:
         parts.append(aquifer)
     if not parts:
@@ -98,7 +105,7 @@ def build_coupling_matrix(*, workspace: SolverWorkspace) -> sparse.csr_array | N
 
 
 def build_system_matrices(
-    *, workspace: SolverWorkspace
+    *, workspace: SolverWorkspace, aquifers: Boolean = True
 ) -> tuple[sparse.csr_array, sparse.bsr_array]:
     """
     Builds the matrix of `J dx = -R` with the wells' cross entries, in the two forms the solve
@@ -106,11 +113,12 @@ def build_system_matrices(
     sum is made once, in blocks, and the CSR matrix is converted from it.
 
     :param workspace: The solver workspace, assembled.
+    :param aquifers: Whether the aquifers' coupling is in the matrix, as `build_coupling_matrix`.
     :returns: The CSR matrix, and the same matrix as blocks of the system's unknowns per cell. The
         blocks may share memory with the workspace, so they are read, not changed.
     """
     blocked = build_jacobian_matrix(workspace=workspace)
-    coupling = build_coupling_matrix(workspace=workspace)
+    coupling = build_coupling_matrix(workspace=workspace, aquifers=aquifers)
     if coupling is None:
         return sparse.csr_array(blocked.tocsr()), blocked
 
@@ -119,6 +127,116 @@ def build_system_matrices(
     matrix = sparse.csr_array(blocked.tocsr())
     matrix.eliminate_zeros()
     return matrix, blocked
+
+
+class AquiferBorder(typing.NamedTuple):
+    """The aquifers' coupling as sparse columns, for the bordered form of the system."""
+
+    u: sparse.csr_array
+    """Shape `(n, m)`. Where each term enters the equations."""
+
+    v: sparse.csr_array
+    """Shape `(n, m)`. What each term reads of the unknowns."""
+
+    rate_derivatives: typing.Any
+    """Shape `(m,)`. The `Λ` of each term."""
+
+    diagonal: sparse.csr_array
+    """Shape `(n, n)`. What of the terms the block Jacobian holds already."""
+
+
+def build_aquifer_border(*, terms: AquiferLowRank, size: Integer) -> AquiferBorder:
+    """
+    Puts the terms of an aquifer coupling in sparse matrices.
+
+    :param terms: The aquifers' coupling, `get_aquifer_low_rank`.
+    :param size: The number of unknowns.
+    :returns: The border.
+    """
+    m = int(terms.size)
+    return AquiferBorder(
+        u=sparse.csr_array((terms.u_values, (terms.u_rows, terms.u_columns)), shape=(size, m)),
+        v=sparse.csr_array((terms.v_values, (terms.v_rows, terms.v_columns)), shape=(size, m)),
+        rate_derivatives=terms.rate_derivatives,
+        diagonal=sparse.csr_array(
+            (terms.diagonal_values, (terms.diagonal_rows, terms.diagonal_columns)),
+            shape=(size, size),
+        ),
+    )
+
+
+def build_bordered_matrix(*, matrix: sparse.csr_array, border: AquiferBorder) -> sparse.csr_array:
+    """
+    Builds the system with one more unknown for each aquifer term, `y_k = Λ_k v_k^T x`, so that the
+    coupling needs `2 F` entries a term and not `F^2`:
+
+    `[[A - D, U], [-V^T, Λ^-1]] [x; y] = [b; 0]`, where `A` is the matrix with the cells' own
+    entries `D` of the coupling, which it holds already.
+
+    :param matrix: The matrix without the aquifers' coupling.
+    :param border: The aquifers' coupling.
+    :returns: The `(n + m)` square matrix.
+    """
+    return sparse.csr_array(
+        sparse.bmat(
+            [
+                [matrix - border.diagonal, border.u],
+                [-border.v.T, sparse.diags_array(1.0 / border.rate_derivatives)],
+            ],
+            format="csr",
+        )
+    )
+
+
+def make_bordered_preconditioner(
+    *, inner: LinearOperator | None, border: AquiferBorder
+) -> LinearOperator:
+    """
+    Preconditions the bordered system with the preconditioner of the matrix it is built on: the
+    exact block elimination of the border, whose Schur complement is a matrix of one row for
+    each aquifer term, with the inner preconditioner standing in for the inverse of the matrix.
+
+    :param inner: A preconditioner of the matrix without the border, `None` for none.
+    :param border: The aquifers' coupling.
+    :returns: A preconditioner of the bordered matrix.
+    """
+    n, m = border.u.shape
+
+    def apply_inner(vector: typing.Any) -> typing.Any:
+        return vector if inner is None else inner @ vector
+
+    u_columns = border.u.toarray()
+    schur = np.diag(1.0 / border.rate_derivatives) + border.v.T @ np.column_stack([
+        apply_inner(u_columns[:, k]) for k in range(m)
+    ])
+    schur_inverse = np.linalg.inv(schur)
+
+    def matvec(vector: typing.Any) -> typing.Any:
+        vector = np.asarray(vector).ravel()
+        rhs_x, rhs_y = vector[:n], vector[n:]
+        y = schur_inverse @ (rhs_y + border.v.T @ apply_inner(rhs_x))
+        x = apply_inner(rhs_x - border.u @ y)
+        return np.concatenate([x, y])
+
+    return LinearOperator(shape=(n + m, n + m), matvec=matvec, dtype=np.float64)  # type: ignore[arg-type]
+
+
+def build_inner_preconditioner(
+    preconditioner: typing.Any, *, matrix: sparse.csr_array
+) -> LinearOperator | None:
+    """
+    Builds the preconditioner `solve_system` would build for `matrix`, from the same names and
+    factories it accepts, so that the bordered system can be preconditioned by it.
+
+    :param preconditioner: A name, a factory, a `LinearOperator` or `None`.
+    :param matrix: The matrix the preconditioner is for.
+    :returns: The preconditioner, `None` for none.
+    """
+    if preconditioner is None or isinstance(preconditioner, LinearOperator):
+        return preconditioner
+    if isinstance(preconditioner, str):
+        preconditioner = get_preconditioner_factory(preconditioner)
+    return preconditioner(matrix)
 
 
 def compute_forcing_term(
@@ -172,7 +290,15 @@ def solve_linear_system(
     """
     system = workspace.system
     block_size = system.update.shape[1]
-    matrix, blocked = build_system_matrices(workspace=workspace)
+    # The aquifers' coupling is carried as a border of the system, not as dense blocks of its
+    # matrix. A scaled system keeps the dense form, which the scaling has to see.
+    terms = (
+        get_aquifer_low_rank(workspace=workspace)
+        if newton_options.linear_scaling is None
+        else None
+    )
+    matrix, blocked = build_system_matrices(workspace=workspace, aquifers=terms is None)
+    border = build_aquifer_border(terms=terms, size=matrix.shape[0]) if terms is not None else None
     rhs = -system.residual.ravel()
     preconditioner = newton_options.linear_preconditioner
     if preconditioner == "cpr":
@@ -202,6 +328,13 @@ def solve_linear_system(
 
     tolerance = float(newton_options.linear_tolerance if tolerance is None else tolerance)
     system_matrix, system_rhs, column_scale = matrix, rhs, None
+    if border is not None:
+        system_matrix = build_bordered_matrix(matrix=matrix, border=border)
+        system_rhs = np.concatenate([rhs, np.zeros(border.u.shape[1])])
+        if solver != "direct":
+            preconditioner = make_bordered_preconditioner(
+                inner=build_inner_preconditioner(preconditioner, matrix=matrix), border=border
+            )
     if newton_options.linear_scaling is not None:
         system_matrix, system_rhs, column_scale = scale_system(
             matrix, rhs, methods=newton_options.linear_scaling
@@ -222,11 +355,20 @@ def solve_linear_system(
 
     if column_scale is not None:
         solution = solution * column_scale
+    if border is not None:
+        solution = solution[: rhs.shape[0]]
 
     if not np.all(np.isfinite(solution)):
         raise SimulationError("The linear solve returned a value that is not finite.")
 
     system.update[:] = solution.reshape(system.update.shape)
     norm = np.linalg.norm(rhs)
-    residual = np.linalg.norm(matrix @ solution - rhs)
+    if border is not None:
+        # The matrix without the cells' own entries of the coupling, with the coupling
+        applied = (matrix - border.diagonal) @ solution + border.u @ (
+            border.rate_derivatives * (border.v.T @ solution)
+        )
+    else:
+        applied = matrix @ solution
+    residual = np.linalg.norm(applied - rhs)
     return LinearSolveResult(residual_norm=residual / norm if norm > 0.0 else 0.0, iterations=0)  # type: ignore[arg-type]
