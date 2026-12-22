@@ -60,9 +60,7 @@ __all__ = [
     "make_amg_preconditioner",
     "make_block_jacobi_preconditioner",
     "make_cpr_preconditioner",
-    "make_diagonal_preconditioner",
     "make_ilu_preconditioner",
-    "make_polynomial_preconditioner",
     "preconditioner_factory",
     "scale_system",
     "solve_system",
@@ -349,32 +347,6 @@ def as_pyamg_matrix(A: csr_array | csr_matrix) -> csr_matrix:
             shape=matrix.shape,
         )
     return matrix
-
-
-def make_diagonal_preconditioner(
-    A_csr: csr_array | csr_matrix,
-) -> LinearOperator:
-    """
-    Creates a diagonal (Jacobi) preconditioner from the coefficient matrix.
-
-    Diagonal entries that are not finite, or that are negligible compared with the
-    largest diagonal entry at the matrix precision, are treated as one.
-
-    :param A_csr: The coefficient matrix in CSR format.
-    :return: A SciPy `LinearOperator` that represents the diagonal preconditioner.
-    """
-    shape = _get_square_matrix_shape(A_csr)
-    inverse_diagonal = _invert_diagonal(A_csr.diagonal())
-
-    def matvec(x: npt.NDArray) -> npt.NDArray:
-        return (inverse_diagonal * _flatten(x)).reshape(np.shape(x))
-
-    return LinearOperator(  # type: ignore[arg-type]
-        shape=shape,
-        matvec=matvec,
-        rmatvec=matvec,
-        dtype=inverse_diagonal.dtype,
-    )
 
 
 def _block_jacobi_operator(
@@ -833,67 +805,6 @@ def make_block_ilu_preconditioner(
     return LinearOperator(shape=shape, matvec=matvec, dtype=np.float64)  # type: ignore[arg-type]
 
 
-def make_polynomial_preconditioner(
-    A_csr: csr_array | csr_matrix, degree: int = 2
-) -> LinearOperator:
-    """
-    Creates a damped Neumann series polynomial preconditioner.
-
-    The operator approximates the inverse of A with the truncated series
-    `(I + G + G² + ... + Gᵈ)·ω·D⁻¹`, where `D` is the diagonal of A, `G = I - ω·D⁻¹·A`,
-    and `d` is the degree. The damping factor `ω` is the reciprocal of the largest row
-    sum of `|D⁻¹·A|`, which keeps the series from diverging. A degree of zero gives a
-    damped diagonal preconditioner.
-
-    This preconditioner is cheap and helps on diagonally dominant systems. It does not
-    help on strongly coupled multiphase reservoir Jacobians, where block Jacobi or CPR
-    should be used instead.
-
-    :param A_csr: The coefficient matrix in CSR format.
-    :param degree: Polynomial degree, zero or greater (1, 2, or 3 recommended).
-    :return: A SciPy `LinearOperator` that represents the polynomial preconditioner.
-    :raises ValidationError: If the matrix is not square or `degree` is negative.
-    """
-    _check_matrix_is_square(A_csr)
-    if degree < 0:
-        raise ValidationError(f"`degree` must be zero or greater, got {degree}.")
-
-    A = A_csr.tocsr()
-    inverse_diagonal = _invert_diagonal(A.diagonal())
-    row_of_entry = np.repeat(np.arange(A.shape[0]), np.diff(A.indptr))
-    scaled_row_sums = np.bincount(
-        row_of_entry,
-        weights=np.abs(A.data) * np.abs(inverse_diagonal)[row_of_entry],
-        minlength=A.shape[0],
-    )
-    largest_row_sum = float(scaled_row_sums.max()) if A.shape[0] > 0 else 0.0
-    damping = 1.0 / largest_row_sum if largest_row_sum > 0.0 else 1.0
-    damped_inverse_diagonal = damping * inverse_diagonal
-    A_transpose = A.T.tocsr()
-
-    def matvec(x: npt.NDArray) -> npt.NDArray:
-        flat = _flatten(x)
-        first_term = damped_inverse_diagonal * flat
-        result = first_term
-        for _ in range(degree):
-            result = first_term + result - damped_inverse_diagonal * (A @ result)
-        return result.reshape(np.shape(x))
-
-    def rmatvec(x: npt.NDArray) -> npt.NDArray:
-        flat = _flatten(x)
-        result = flat
-        for _ in range(degree):
-            result = flat + result - A_transpose @ (damped_inverse_diagonal * result)
-        return (damped_inverse_diagonal * result).reshape(np.shape(x))
-
-    return LinearOperator(  # type: ignore[arg-type]
-        shape=A.shape,
-        matvec=matvec,
-        rmatvec=rmatvec,
-        dtype=A.dtype,
-    )
-
-
 VariableOrdering = typing.Literal["cell_major", "variable_major"]
 """
 How the entries of a multi-variable system are laid out. With "cell_major", the entries
@@ -1288,9 +1199,7 @@ PRECONDITIONER_FACTORIES = {
     "amg": make_amg_preconditioner,
     "ilu": make_ilu_preconditioner,
     "block_ilu": make_block_ilu_preconditioner,
-    "diagonal": make_diagonal_preconditioner,
     "block_jacobi": make_block_jacobi_preconditioner,
-    "polynomial": make_polynomial_preconditioner,
 }
 """Registered preconditioner factory functions."""
 
@@ -1588,8 +1497,8 @@ def solve_system(
         definite preconditioner. "bicg" and "qmr" require a preconditioner that supports
         transposed products, which the "amg" and "cpr" preconditioners do not, so those
         solvers are skipped when used with them.
-    :param preconditioner: Type of preconditioner to use ("ilu", "amg", "diagonal",
-        "block_jacobi", "polynomial", "cpr"), or None. Can also be a `LinearOperator`, or
+    :param preconditioner: Type of preconditioner to use ("ilu", "amg", "block_ilu",
+        "block_jacobi", "cpr"), or None. Can also be a `LinearOperator`, or
         a preconditioner factory function that takes A and returns a preconditioner.
         If None, no preconditioning is applied. It is ignored by the "direct" solver.
     :param fallback_to_direct: Whether to fall back to a direct solver if all iterative solvers fail.

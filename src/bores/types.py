@@ -339,15 +339,11 @@ Interpolator = typing.Callable[[Number], Number]
 """A one-dimensional interpolation function that maps a `Number` to a `Number`."""
 
 
-PreconditionerStr = (
-    typing.Literal["cpr", "ilu", "block_ilu", "amg", "block_jacobi", "polynomial", "diagonal"]
-    | str
-)
+PreconditionerStr = typing.Literal["cpr", "ilu", "block_ilu", "amg", "block_jacobi"] | str
 """
 Name of a preconditioner supported by the linear solver.
 
-Supported names are `"cpr"`, `"ilu"`, `"block_ilu"`, `"amg"`, `"block_jacobi"`,
-`"polynomial"`, and `"diagonal"`.
+Supported names are `"cpr"`, `"ilu"`, `"block_ilu"`, `"amg"`, and `"block_jacobi"`.
 """
 
 PreconditionerFactory = typing.Callable[[csr_array | csr_matrix], LinearOperator]
