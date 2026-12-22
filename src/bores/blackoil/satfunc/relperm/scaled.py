@@ -72,6 +72,24 @@ def make_table_curve(
     complement: Number,
 ) -> TableCurve:
     """Completes a curve's saturations with the table's values at its middle and end points."""
+    return table.remember(
+        key=("curve", phase, low, middle, high, complement),
+        compute=lambda: build_table_curve(
+            table=table, phase=phase, low=low, middle=middle, high=high, complement=complement
+        ),
+    )
+
+
+def build_table_curve(
+    table: "TwoPhaseRelPermTable",
+    phase: FluidPhase,
+    *,
+    low: Number,
+    middle: Number,
+    high: Number,
+    complement: Number,
+) -> TableCurve:
+    """Reads the table at a curve's middle and end points. See `make_table_curve`."""
     curve = TableCurve(
         low=low,
         middle=middle,
@@ -103,7 +121,67 @@ def scale_phase(
     saturation `saturation` is.
     """
     size = saturation.shape[0]
-    axis, slope = axis_buffers.axis_saturation[:size], axis_buffers.axis_slope[:size]
+    axis, axis_slope = axis_buffers.axis_saturation[:size], axis_buffers.axis_slope[:size]
+    if np.dtype(table.dtype) != np.float64:
+        return scale_phase_by_parts(
+            table=table,
+            phase=phase,
+            curve_id=curve_id,
+            saturation=saturation,
+            curve=curve,
+            endpoints=endpoints,
+            axes=(axis, axis_slope),
+            derivative=derivative,
+        )
+    cubic, floor = table.get_phase_curve(phase)
+    values, slopes = np.empty(size), np.empty(size if derivative else 0)
+    evaluate = (
+        kernels.evaluate_scaled_relperm_parallel
+        if size >= kernels.PARALLEL_CELLS
+        else kernels.evaluate_scaled_relperm_serial
+    )
+    evaluate(
+        curve=curve_id,
+        saturation=saturation,
+        endpoints=endpoints,
+        table_low=curve.low,
+        table_middle=curve.middle,
+        table_high=curve.high,
+        table_maximum=curve.maximum,
+        table_middle_value=curve.middle_value,
+        complement=curve.complement,
+        axis_is_own=curve.axis_is_own,
+        epsilon=kernels.RANGE_EPSILON,
+        knots=cubic.x,  # type: ignore[arg-type]
+        values=cubic.values,  # type: ignore[arg-type]
+        slopes=cubic.slopes,  # type: ignore[arg-type]
+        floor=floor,
+        with_derivative=derivative,
+        out_axis=axis,  # type: ignore[arg-type]
+        out_axis_slope=axis_slope,  # type: ignore[arg-type]
+        out_value=values,
+        out_slope=slopes,
+    )
+    return slopes if derivative else values
+
+
+def scale_phase_by_parts(
+    *,
+    table: "TwoPhaseRelPermTable",
+    phase: FluidPhase,
+    curve_id: int,
+    saturation: NumberArray[OneDimension],
+    curve: TableCurve,
+    endpoints: CellEndpoints,
+    axes: tuple[NumberArray[OneDimension], NumberArray[OneDimension]],
+    derivative: Boolean,
+) -> NumberArray[OneDimension]:
+    """
+    Scales a phase's relative permeability by reading the table through its own methods, which
+    cast to the table's dtype, for tables that are not double precision. See `scale_phase`.
+    """
+    axis, slope = axes
+    size = saturation.shape[0]
     map_to_axis = (
         kernels.map_to_table_axis_parallel
         if size >= kernels.PARALLEL_CELLS
@@ -209,6 +287,22 @@ def query_scaled_oil_water_system(
 
 
 def gas_oil_table_points(
+    table: "TwoPhaseRelPermTable", connate_water: Number
+) -> tuple[Number, Number, Number, Number]:
+    """
+    Returns where a gas-oil table's gas curve starts and ends and where its oil curve stops and
+    starts, as gas saturations and oil saturations at the table's connate water. Worked out once
+    for each connate water.
+
+    :returns: `(critical_gas, maximum_gas, connate_gas, critical_oil)`.
+    """
+    return table.remember(
+        key=("gas_oil_points", connate_water),
+        compute=lambda: find_gas_oil_table_points(table=table, connate_water=connate_water),
+    )
+
+
+def find_gas_oil_table_points(
     table: "TwoPhaseRelPermTable", connate_water: Number
 ) -> tuple[Number, Number, Number, Number]:
     """

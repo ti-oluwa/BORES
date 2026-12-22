@@ -10,6 +10,7 @@ values the cell gives at its critical saturations.
 import numba
 import numpy as np
 
+from bores.blackoil.interpolation import hermite_point, hermite_point_with_slope
 from bores.blackoil.satfunc.scaling.endpoints import CellEndpoints
 from bores.blackoil.satfunc.utils import element_at
 from bores.types import Boolean, Integer, Number, NumberArray, OneDimension
@@ -25,6 +26,8 @@ __all__ = [
     "OIL_WATER_PC",
     "RANGE_EPSILON",
     "WATER",
+    "evaluate_scaled_relperm_parallel",
+    "evaluate_scaled_relperm_serial",
     "map_saturation",
     "map_to_table_axis",
     "scale_capillary_pressure",
@@ -313,6 +316,63 @@ def map_to_table_axis_parallel(
         )
 
 
+@numba.njit(cache=True, inline="always", error_model="numpy")
+def scale_relperm_cell(
+    i: Integer,
+    curve: Integer,
+    relperm: Number,
+    derivative: Number,
+    axis_slope: Number,
+    axis_saturation: Number,
+    with_derivative: Boolean,
+    endpoints: CellEndpoints,
+    table_maximum: Number,
+    table_middle_value: Number,
+    table_middle_saturation: Number,
+    complement: Number,
+    axis_is_own: Boolean,
+) -> tuple[Number, Number]:
+    """
+    Scales one cell's table value and slope. See `scale_relperm`.
+
+    :returns: The scaled relative permeability and its scaled slope, which is `derivative`
+        unchanged when `with_derivative` is false.
+    """
+    if curve == WATER or curve == GAS_WATER_WATER:
+        maximum = element_at(array=endpoints.maximum_water_relperm, index=i)
+        middle = element_at(array=endpoints.water_relperm_at_critical_oil, index=i)
+    elif curve == OIL_WATER:
+        maximum = element_at(array=endpoints.maximum_oil_relperm, index=i)
+        middle = element_at(array=endpoints.oil_relperm_at_critical_water, index=i)
+    elif curve == GAS or curve == GAS_WATER_GAS:
+        maximum = element_at(array=endpoints.maximum_gas_relperm, index=i)
+        middle = element_at(array=endpoints.gas_relperm_at_critical_oil, index=i)
+    else:
+        maximum = element_at(array=endpoints.maximum_oil_relperm, index=i)
+        middle = element_at(array=endpoints.oil_relperm_at_critical_gas, index=i)
+
+    factor = 1.0
+    if not np.isnan(maximum) or not np.isnan(middle):
+        end_value = table_maximum if np.isnan(maximum) else maximum
+        if not np.isnan(middle) and table_middle_value > 0.0:
+            own = axis_saturation if axis_is_own else complement - axis_saturation
+            if own <= table_middle_saturation:
+                factor = middle / table_middle_value
+                relperm = relperm * factor
+            else:
+                span = table_maximum - table_middle_value
+                factor = (end_value - middle) / span if span != 0.0 else 1.0
+                relperm = middle + (relperm - table_middle_value) * factor
+
+        elif table_maximum > 0.0:
+            factor = end_value / table_maximum
+            relperm = relperm * factor
+
+    if with_derivative:
+        derivative = derivative * axis_slope * factor
+    return relperm, derivative
+
+
 @numba.njit(cache=True, error_model="numpy")
 def scale_relperm(
     curve: Integer,
@@ -353,38 +413,212 @@ def scale_relperm(
     :param axis_is_own: Whether the table is indexed by the curve's own phase.
     """
     for i in range(relperm.shape[0]):
-        if curve == WATER or curve == GAS_WATER_WATER:
-            maximum = element_at(array=endpoints.maximum_water_relperm, index=i)
-            middle = element_at(array=endpoints.water_relperm_at_critical_oil, index=i)
-        elif curve == OIL_WATER:
-            maximum = element_at(array=endpoints.maximum_oil_relperm, index=i)
-            middle = element_at(array=endpoints.oil_relperm_at_critical_water, index=i)
-        elif curve == GAS or curve == GAS_WATER_GAS:
-            maximum = element_at(array=endpoints.maximum_gas_relperm, index=i)
-            middle = element_at(array=endpoints.gas_relperm_at_critical_oil, index=i)
-        else:
-            maximum = element_at(array=endpoints.maximum_oil_relperm, index=i)
-            middle = element_at(array=endpoints.oil_relperm_at_critical_gas, index=i)
-
-        factor = 1.0
-        if not np.isnan(maximum) or not np.isnan(middle):
-            end_value = table_maximum if np.isnan(maximum) else maximum
-            if not np.isnan(middle) and table_middle_value > 0.0:
-                own = axis_saturation[i] if axis_is_own else complement - axis_saturation[i]
-                if own <= table_middle_saturation:
-                    factor = middle / table_middle_value
-                    relperm[i] = relperm[i] * factor
-                else:
-                    span = table_maximum - table_middle_value
-                    factor = (end_value - middle) / span if span != 0.0 else 1.0
-                    relperm[i] = middle + (relperm[i] - table_middle_value) * factor
-
-            elif table_maximum > 0.0:
-                factor = end_value / table_maximum
-                relperm[i] = relperm[i] * factor
-
+        scaled, scaled_slope = scale_relperm_cell(
+            i=i,
+            curve=curve,
+            relperm=relperm[i],
+            derivative=derivative[i],
+            axis_slope=axis_slope[i],
+            axis_saturation=axis_saturation[i],
+            with_derivative=with_derivative,
+            endpoints=endpoints,
+            table_maximum=table_maximum,
+            table_middle_value=table_middle_value,
+            table_middle_saturation=table_middle_saturation,
+            complement=complement,
+            axis_is_own=axis_is_own,
+        )
+        relperm[i] = scaled
         if with_derivative:
-            derivative[i] = derivative[i] * axis_slope[i] * factor
+            derivative[i] = scaled_slope
+
+
+@numba.njit(cache=True, inline="always", error_model="numpy")
+def evaluate_scaled_relperm_cell(
+    cell: Integer,
+    curve: Integer,
+    saturation: NumberArray[OneDimension],
+    endpoints: CellEndpoints,
+    table_low: Number,
+    table_middle: Number,
+    table_high: Number,
+    table_maximum: Number,
+    table_middle_value: Number,
+    complement: Number,
+    axis_is_own: Boolean,
+    epsilon: Number,
+    knots: NumberArray[OneDimension],
+    values: NumberArray[OneDimension],
+    slopes: NumberArray[OneDimension],
+    floor: Number,
+    with_derivative: Boolean,
+    out_axis: NumberArray[OneDimension],
+    out_axis_slope: NumberArray[OneDimension],
+    out_value: NumberArray[OneDimension],
+    out_slope: NumberArray[OneDimension],
+) -> None:
+    """
+    Reads and scales one cell's relative permeability and, when asked, its slope: maps the
+    saturation onto the table's axis, reads the cubic curve once, floors the value and slope the
+    way `clamp_relperm` and `clamp_relperm_derivative` do, and scales them with `scale_relperm`.
+
+    :param floor: The relative permeability floor, or `NaN` for none.
+    :param knots: Axis of the table's curve.
+    :param values: The curve's values at the knots.
+    :param slopes: The curve's slopes at the knots.
+    :param out_axis: Scratch, the saturation the table was read at.
+    :param out_axis_slope: Scratch, the derivative of that saturation.
+    :param out_value: Output, the scaled relative permeability.
+    :param out_slope: Output, the scaled slope. Not written if `with_derivative` is false.
+    """
+    map_cell_to_table_axis(
+        cell=cell,
+        curve=curve,
+        saturation=saturation,
+        endpoints=endpoints,
+        table_low=table_low,
+        table_middle=table_middle,
+        table_high=table_high,
+        complement=complement,
+        axis_is_own=axis_is_own,
+        epsilon=epsilon,
+        out_axis=out_axis,
+        out_slope=out_axis_slope,
+    )
+    axis = out_axis[cell]
+    if with_derivative:
+        raw, raw_slope = hermite_point_with_slope(
+            knots=knots, values=values, slopes=slopes, query=axis, bounded=True
+        )
+    else:
+        raw = hermite_point(
+            knots=knots, values=values, slopes=slopes, query=axis, derivative=False, bounded=True
+        )
+        raw_slope = 0.0
+
+    if not np.isnan(floor):
+        flat = np.sqrt(raw**2 + floor**2)
+        raw_slope = raw_slope * raw / flat
+        raw = flat
+
+    scaled, scaled_slope = scale_relperm_cell(
+        i=cell,
+        curve=curve,
+        relperm=raw,
+        derivative=raw_slope,
+        axis_slope=out_axis_slope[cell],
+        axis_saturation=axis,
+        with_derivative=with_derivative,
+        endpoints=endpoints,
+        table_maximum=table_maximum,
+        table_middle_value=table_middle_value,
+        table_middle_saturation=table_middle,
+        complement=complement,
+        axis_is_own=axis_is_own,
+    )
+    out_value[cell] = scaled
+    if with_derivative:
+        out_slope[cell] = scaled_slope
+
+
+@numba.njit(cache=True, error_model="numpy")
+def evaluate_scaled_relperm_serial(
+    curve: Integer,
+    saturation: NumberArray[OneDimension],
+    endpoints: CellEndpoints,
+    table_low: Number,
+    table_middle: Number,
+    table_high: Number,
+    table_maximum: Number,
+    table_middle_value: Number,
+    complement: Number,
+    axis_is_own: Boolean,
+    epsilon: Number,
+    knots: NumberArray[OneDimension],
+    values: NumberArray[OneDimension],
+    slopes: NumberArray[OneDimension],
+    floor: Number,
+    with_derivative: Boolean,
+    out_axis: NumberArray[OneDimension],
+    out_axis_slope: NumberArray[OneDimension],
+    out_value: NumberArray[OneDimension],
+    out_slope: NumberArray[OneDimension],
+) -> None:
+    """Reads and scales the relative permeability of every cell, on one thread."""
+    for cell in range(saturation.shape[0]):
+        evaluate_scaled_relperm_cell(
+            cell=cell,
+            curve=curve,
+            saturation=saturation,
+            endpoints=endpoints,
+            table_low=table_low,
+            table_middle=table_middle,
+            table_high=table_high,
+            table_maximum=table_maximum,
+            table_middle_value=table_middle_value,
+            complement=complement,
+            axis_is_own=axis_is_own,
+            epsilon=epsilon,
+            knots=knots,
+            values=values,
+            slopes=slopes,
+            floor=floor,
+            with_derivative=with_derivative,
+            out_axis=out_axis,
+            out_axis_slope=out_axis_slope,
+            out_value=out_value,
+            out_slope=out_slope,
+        )
+
+
+@numba.njit(parallel=True, cache=True, error_model="numpy")
+def evaluate_scaled_relperm_parallel(
+    curve: Integer,
+    saturation: NumberArray[OneDimension],
+    endpoints: CellEndpoints,
+    table_low: Number,
+    table_middle: Number,
+    table_high: Number,
+    table_maximum: Number,
+    table_middle_value: Number,
+    complement: Number,
+    axis_is_own: Boolean,
+    epsilon: Number,
+    knots: NumberArray[OneDimension],
+    values: NumberArray[OneDimension],
+    slopes: NumberArray[OneDimension],
+    floor: Number,
+    with_derivative: Boolean,
+    out_axis: NumberArray[OneDimension],
+    out_axis_slope: NumberArray[OneDimension],
+    out_value: NumberArray[OneDimension],
+    out_slope: NumberArray[OneDimension],
+) -> None:
+    """Reads and scales the relative permeability of every cell, across the threads."""
+    for cell in numba.prange(saturation.shape[0]):
+        evaluate_scaled_relperm_cell(
+            cell=cell,
+            curve=curve,
+            saturation=saturation,
+            endpoints=endpoints,
+            table_low=table_low,
+            table_middle=table_middle,
+            table_high=table_high,
+            table_maximum=table_maximum,
+            table_middle_value=table_middle_value,
+            complement=complement,
+            axis_is_own=axis_is_own,
+            epsilon=epsilon,
+            knots=knots,
+            values=values,
+            slopes=slopes,
+            floor=floor,
+            with_derivative=with_derivative,
+            out_axis=out_axis,
+            out_axis_slope=out_axis_slope,
+            out_value=out_value,
+            out_slope=out_slope,
+        )
 
 
 @numba.njit(cache=True, error_model="numpy")

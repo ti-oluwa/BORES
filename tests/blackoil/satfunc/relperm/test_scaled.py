@@ -564,3 +564,102 @@ class TestTwoPhaseTableScaling:
         )
         assert at_water_maximum["water"][0] == pytest.approx(0.5)
         assert at_gas_maximum["gas"][0] == pytest.approx(0.6)
+
+
+class TestFusedScaledRead:
+    """Reading and scaling in one pass gives what reading the table and scaling it in parts does."""
+
+    SCALED: typing.ClassVar[dict[str, float]] = dict(
+        connate_water=0.25,
+        critical_water=0.3,
+        maximum_water=0.9,
+        critical_oil_water=0.1,
+        maximum_water_relperm=0.7,
+        water_relperm_at_critical_oil=0.45,
+        maximum_oil_relperm=0.85,
+        oil_relperm_at_critical_water=0.6,
+        maximum_gas_relperm=0.8,
+        gas_relperm_at_critical_oil=0.3,
+        oil_relperm_at_critical_gas=0.5,
+    )
+
+    @pytest.fixture
+    def by_parts(self, monkeypatch: pytest.MonkeyPatch) -> typing.Callable[..., typing.Any]:
+        from bores.blackoil.satfunc.relperm import scaled
+
+        fused = scaled.scale_phase
+
+        def run(query: typing.Callable[[], typing.Any]) -> tuple[typing.Any, typing.Any]:
+            fused_result = query()
+            with monkeypatch.context() as patch:
+                patch.setattr(
+                    scaled,
+                    "scale_phase",
+                    lambda *, axis_buffers, saturation, **kwargs: scaled.scale_phase_by_parts(
+                        axes=(
+                            axis_buffers.axis_saturation[: saturation.shape[0]],
+                            axis_buffers.axis_slope[: saturation.shape[0]],
+                        ),
+                        saturation=saturation,
+                        **kwargs,
+                    ),
+                )
+                parts_result = query()
+            assert fused is scaled.scale_phase
+            return fused_result, parts_result
+
+        return run
+
+    @pytest.mark.parametrize("axis", ["water", "oil"])
+    @pytest.mark.parametrize("three_point", [False, True])
+    @pytest.mark.parametrize("derivative", [False, True])
+    @pytest.mark.parametrize("floored", [False, True])
+    @pytest.mark.parametrize("cells", [23, 5000])
+    def test_oil_water_system(
+        self, by_parts, axis: str, three_point: bool, derivative: bool, floored: bool, cells: int
+    ) -> None:
+        import attrs
+
+        table = make_oil_water(axis)
+        if floored:
+            table = attrs.evolve(table, min_wetting_relperm=1e-3, min_non_wetting_relperm=2e-3)
+        endpoints = make_endpoints(
+            table, make_gas_oil("gas"), three_point=three_point, **self.SCALED
+        )
+        points = np.linspace(0.1, 1.05, cells)  # beyond both ends of the table too
+        fused, parts = by_parts(
+            lambda: query_oil_water_system(
+                table=table,
+                water_saturation=points,
+                derivative=derivative,
+                endpoints=endpoints,
+                axis_buffers=make_table_axis_buffers(size=cells, dtype=np.float64),
+            )
+        )
+        for found, expected in zip(fused, parts, strict=True):
+            np.testing.assert_array_equal(found, expected)
+
+    @pytest.mark.parametrize("axis", ["gas", "oil"])
+    @pytest.mark.parametrize("three_point", [False, True])
+    @pytest.mark.parametrize("derivative", [False, True])
+    @pytest.mark.parametrize("cells", [23, 5000])
+    def test_gas_oil_system(
+        self, by_parts, axis: str, three_point: bool, derivative: bool, cells: int
+    ) -> None:
+        table = make_gas_oil(axis)
+        endpoints = make_endpoints(
+            make_oil_water("water"), table, three_point=three_point, **self.SCALED
+        )
+        points = np.linspace(-0.02, 0.85, cells)
+        fused, parts = by_parts(
+            lambda: query_gas_oil_system(
+                table=table,
+                gas_saturation=points,
+                connate_water_saturation=SWC,
+                derivative=derivative,
+                endpoints=endpoints,
+                axis_buffers=make_table_axis_buffers(size=cells, dtype=np.float64),
+            )
+        )
+        for found, expected in zip(fused, parts, strict=True):
+            np.testing.assert_array_equal(found, expected)

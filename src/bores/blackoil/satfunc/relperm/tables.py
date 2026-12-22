@@ -655,6 +655,11 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
     Defaults to `get_dtype()` when `None`.
     """
 
+    _remembered: dict[typing.Hashable, typing.Any] = attrs.field(
+        init=False, repr=False, eq=False, factory=dict
+    )
+    """What scaling derives from the table alone, kept so it is derived once. See `remember`."""
+
     _wetting_interp: CubicCurve = attrs.field(init=False, repr=False)
     _wetting_d_interp: CubicCurve = attrs.field(init=False, repr=False)
     _non_wetting_interp: CubicCurve = attrs.field(init=False, repr=False)
@@ -845,6 +850,38 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         kr = self._query(self._non_wetting_interp, ref)
         min_value = resolve_min_relperm(self.min_non_wetting_relperm)
         return clamp_relperm(kr, min_value)
+
+    def remember(
+        self, key: typing.Hashable, compute: typing.Callable[[], typing.Any]
+    ) -> typing.Any:
+        """
+        Returns what `compute` gives for `key`, computing it the first time only. The table never
+        changes, so what is derived from it does not either.
+
+        :param key: What the result depends on besides the table.
+        :param compute: Derives the result.
+        :returns: The result.
+        """
+        if key not in self._remembered:
+            self._remembered[key] = compute()
+        return self._remembered[key]
+
+    def get_phase_curve(self, phase: FluidPhase) -> tuple[CubicCurve, Number]:
+        """
+        Returns the curve of a phase's relative permeability over the table's axis, and its floor.
+
+        :param phase: The phase, wetting or non-wetting.
+        :returns: The bounded curve, whose `x`, `values` and `slopes` a kernel can read, and the
+            floor `clamp_relperm` applies to it, `NaN` for none.
+        """
+        if self.wetting_phase == phase:
+            curve, floor = self._wetting_interp, resolve_min_relperm(self.min_wetting_relperm)
+        else:
+            curve, floor = (
+                self._non_wetting_interp,
+                resolve_min_relperm(self.min_non_wetting_relperm),
+            )
+        return curve, np.nan if floor is None else floor
 
     def get_two_phase_relative_permeabilities(
         self,

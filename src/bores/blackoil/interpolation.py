@@ -712,6 +712,57 @@ def hermite_point(
     )
 
 
+@numba.njit(cache=True, inline="always", error_model="numpy")
+def hermite_point_with_slope(
+    knots: NumberArray[OneDimension],
+    values: NumberArray[OneDimension],
+    slopes: NumberArray[OneDimension],
+    query: Number,
+    bounded: bool,
+) -> tuple[Number, Number]:
+    """
+    Evaluates a cubic Hermite curve and its slope at one position, from one interval search.
+
+    Each is exactly what `hermite_point` returns for it.
+
+    :param knots: Positions of the data, strictly increasing.
+    :param values: The data at each knot.
+    :param slopes: The slope of the curve at each knot.
+    :param query: Position to evaluate at.
+    :param bounded: Hold the end values outside the knots, with a slope of zero there.
+    :returns: The value and the slope at `query`.
+    """
+    if bounded:
+        if query < knots[0]:
+            return values[0], 0.0
+        if query > knots[knots.shape[0] - 1]:
+            return values[values.shape[0] - 1], 0.0
+
+    interval = np.searchsorted(knots, query, side="right") - 1
+    if interval < 0:
+        interval = 0
+    elif interval > knots.shape[0] - 2:
+        interval = knots.shape[0] - 2
+
+    spacing = knots[interval + 1] - knots[interval]
+    t = (query - knots[interval]) / spacing
+    t2 = t * t
+    t3 = t2 * t
+    slope = (
+        (6.0 * t2 - 6.0 * t) * values[interval]
+        + (3.0 * t2 - 4.0 * t + 1.0) * spacing * slopes[interval]
+        + (-6.0 * t2 + 6.0 * t) * values[interval + 1]
+        + (3.0 * t2 - 2.0 * t) * spacing * slopes[interval + 1]
+    ) / spacing
+    value = (
+        (2.0 * t3 - 3.0 * t2 + 1.0) * values[interval]
+        + (t3 - 2.0 * t2 + t) * spacing * slopes[interval]
+        + (-2.0 * t3 + 3.0 * t2) * values[interval + 1]
+        + (t3 - t2) * spacing * slopes[interval + 1]
+    )
+    return value, slope
+
+
 @numba.njit(cache=True, error_model="numpy")
 def evaluate_1d_serial(
     knots: NumberArray[OneDimension],
