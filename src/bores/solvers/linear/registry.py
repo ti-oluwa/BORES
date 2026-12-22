@@ -16,18 +16,12 @@ from scipy.sparse import (  # type: ignore[import-untyped]
 from scipy.sparse.linalg import (  # type: ignore[import-untyped]
     LinearOperator,
     MatrixRankWarning,
-    bicg,
     bicgstab,
-    cg,
-    cgs,
     gcrotmk,
     gmres,
     lgmres,
-    minres,
-    qmr,
     spilu,
     spsolve,
-    tfqmr,
 )
 
 from bores.constants import c
@@ -1103,96 +1097,6 @@ def _lgmres(
     )
 
 
-def _minres(
-    A: typing.Any,
-    b: typing.Any,
-    x0: typing.Any | None,
-    *,
-    rtol: Number,
-    atol: Number,
-    maxiter: int | None,
-    M: typing.Any | None,
-    callback: typing.Callable[[npt.NDArray], None] | None,
-    shift: Number = 0.0,
-) -> tuple[npt.NDArray, int]:
-    """
-    Returns MINRES solver wrapper compatible with the standard `SolverFunction` interface.
-
-    MINRES is only suitable for symmetric (possibly indefinite) systems, and a
-    preconditioner for it must be symmetric positive definite. It does **not** accept
-    `atol` directly. SciPy stops when its estimate of the residual falls below `rtol`
-    times an estimate of `||A||·||x||`. To approximate the caller's `atol`, `rtol` is
-    tightened to the smaller of `rtol` and `atol / ||b||`. The result is only
-    approximately bound by `atol`, so the final residual should be verified by the caller.
-
-    :param shift: Solves `(A - shift·I) x = b` instead of `A x = b`.
-        Useful when A is nearly singular or when targeting a shifted system
-        (e.g. eigenvalue-deflation tricks). Defaults to 0.0 (no shift).
-    """
-    b_array: npt.NDArray = np.asarray(b)
-    b_norm = np.linalg.norm(b_array)
-    eps = np.finfo(b_array.dtype).eps if np.issubdtype(b_array.dtype, np.floating) else 1e-15
-
-    effective_rtol = min(rtol, atol / max(b_norm, eps))
-    # MINRES requires rtol > 0; clamp to a safe floor.
-    effective_rtol = max(effective_rtol, eps * 10)
-    return minres(  # type: ignore[return-value]
-        A,
-        b,
-        x0=x0,
-        shift=shift,
-        M=M,
-        rtol=effective_rtol,
-        maxiter=1000 if maxiter is None else maxiter,
-        callback=callback,
-    )
-
-
-def _qmr(
-    A: typing.Any,
-    b: typing.Any,
-    x0: typing.Any | None,
-    *,
-    rtol: Number,
-    atol: Number,
-    maxiter: int | None,
-    M: typing.Any | None,
-    callback: typing.Callable[[npt.NDArray], None] | None,
-) -> tuple[npt.NDArray, int]:
-    """
-    Returns QMR solver wrapper compatible with the standard `SolverFunction` interface.
-
-    SciPy's `~scipy.sparse.linalg.qmr` uses a *split* preconditioner
-    `(M1, M2)` rather than the single `M` used by every other solver here.
-    The preconditioner `M` is supplied as `M1` and `M2` is left as the identity.
-    QMR multiplies by the transpose of the preconditioner, so `M` must support
-    transposed products. The diagonal, block Jacobi, ILU and polynomial
-    preconditioners do, while AMG and CPR do not.
-
-    When `maxiter` is not given, 1000 iterations are allowed.
-    """
-    right_preconditioner = None
-    if M is not None:
-        # SciPy requires both halves of the split preconditioner whenever one is given.
-        right_preconditioner = LinearOperator(  # type: ignore[arg-type]
-            shape=M.shape,
-            matvec=lambda x: x,
-            rmatvec=lambda x: x,
-            dtype=M.dtype,
-        )
-    return qmr(  # type: ignore[return-value]
-        A,
-        b,
-        x0=x0,
-        M1=M,
-        M2=right_preconditioner,  # type: ignore[arg-type]
-        rtol=rtol,
-        atol=atol,
-        maxiter=1000 if maxiter is None else maxiter,
-        callback=callback,
-    )
-
-
 _preconditioner_registry_lock = threading.Lock()
 PRECONDITIONER_FACTORIES = {
     "cpr": make_cpr_preconditioner,
@@ -1206,14 +1110,8 @@ PRECONDITIONER_FACTORIES = {
 _solver_registry_lock = threading.Lock()
 SOLVER_FUNCTIONS = {
     "lgmres": _lgmres,
-    "bicg": bicg,
     "bicgstab": bicgstab,
-    "qmr": _qmr,
-    "tfqmr": tfqmr,
     "gmres": gmres,
-    "minres": _minres,
-    "cg": cg,
-    "cgs": cgs,
     "gcrotmk": gcrotmk,
     "direct": _spsolve,
 }
@@ -1455,15 +1353,6 @@ def _get_solver_function(
     raise TypeError("`solver` must be a string, callable, or a sequence of strings or callables.")
 
 
-def _supports_transpose(operator: LinearOperator) -> bool:
-    """Checks whether `operator` can multiply by its transpose, which `bicg` and `qmr` require."""
-    try:
-        operator.rmatvec(np.zeros(operator.shape[0], dtype=operator.dtype))
-    except NotImplementedError:
-        return False
-    return True
-
-
 def solve_system(
     A_csr: csr_array | csr_matrix,
     b: npt.NDArray,
@@ -1491,12 +1380,9 @@ def solve_system(
     :param atol: Absolute tolerance for convergence. Defaults to the larger of 1e-8 and
         1e-6 times the norm of `b`.
     :param solver: (Iterative) solver or sequence of solvers to use ("bicgstab", "gmres",
-        "lgmres", "tfqmr", "direct", and the other registered names), or custom
+        "lgmres", "gcrotmk", "direct", and the other registered names), or custom
         callable(s). If a sequence is provided, solvers will be tried in order until one
-        converges. "cg" and "minres" require a symmetric matrix and a symmetric positive
-        definite preconditioner. "bicg" and "qmr" require a preconditioner that supports
-        transposed products, which the "amg" and "cpr" preconditioners do not, so those
-        solvers are skipped when used with them.
+        converges.
     :param preconditioner: Type of preconditioner to use ("ilu", "amg", "block_ilu",
         "block_jacobi", "cpr"), or None. Can also be a `LinearOperator`, or
         a preconditioner factory function that takes A and returns a preconditioner.
@@ -1530,21 +1416,6 @@ def solve_system(
             raise
         except Exception as exc:
             raise PreconditionerError(f"Error building preconditioner: {exc}") from exc
-
-        if M is not None and not _supports_transpose(M):
-            usable = [function for function in solver_functions if function not in (bicg, _qmr)]
-            if not usable:
-                raise ValidationError(
-                    "The 'bicg' and 'qmr' solvers need a preconditioner that supports transposed "
-                    "products, which the chosen preconditioner does not. Use a different solver "
-                    "or preconditioner."
-                )
-            if len(usable) != len(solver_functions):
-                logger.warning(
-                    "Skipping the 'bicg' and 'qmr' solvers since the preconditioner does not "
-                    "support transposed products."
-                )
-            solver_functions = usable
 
     b_norm = np.linalg.norm(b)
     # Too strict

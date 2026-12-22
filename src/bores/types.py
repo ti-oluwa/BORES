@@ -360,12 +360,6 @@ SolverStr = (
         "gmres",
         "lgmres",
         "bicgstab",
-        "tfqmr",
-        "cg",
-        "cgs",
-        "minres",
-        "bicg",
-        "qmr",
         "gcrotmk",
         "direct",
     ]
@@ -374,9 +368,7 @@ SolverStr = (
 """
 Name of a linear solver supported by the simulation package.
 
-Available names include `"gmres"`, `"lgmres"`, `"bicgstab"`, `"tfqmr"`,
-`"cg"`, `"cgs"`, `"minres"`, `"bicg"`, `"qmr"`, `"gcrotmk"`, and
-`"direct"`.
+Available names include `"gmres"`, `"lgmres"`, `"bicgstab"`, `"gcrotmk"`, and `"direct"`.
 """
 
 
