@@ -63,3 +63,16 @@ class TestGasOilContactOfADeckWithoutGas:
         region = load_equilibrium_region(self.RECORD, 1, UnitSystem.FIELD, has_gas=has_gas)
         assert region.goc_depth == goc_depth
         assert region.pcgo_at_goc == pcgo_at_goc
+
+    @pytest.mark.parametrize(("has_oil", "expected"), [(False, 0.0), (True, None)])
+    def test_a_contact_at_depth_zero_is_real_only_without_oil(
+        self, has_oil: bool, expected: float | None
+    ) -> None:
+        from bores.reservoir.equilibrium import load_equilibrium_region
+        from bores.types import UnitSystem
+
+        record = {**self.RECORD, "woc_depth": 0.0, "goc_depth": 0.0, "pcgo_at_goc": 0.0}
+        region = load_equilibrium_region(
+            record, 1, UnitSystem.FIELD, has_gas=True, has_oil=has_oil
+        )
+        assert region.woc_depth == expected

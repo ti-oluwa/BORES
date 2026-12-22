@@ -354,7 +354,13 @@ class EquilibriumRegion:
             )
         return typing.cast(
             Self,
-            load_equilibrium_region(records[eqlnum - 1], eqlnum, deck_file.unit_system),
+            load_equilibrium_region(
+                records[eqlnum - 1],
+                eqlnum,
+                deck_file.unit_system,
+                has_gas=deck_file.has("GAS"),
+                has_oil=deck_file.has("OIL"),
+            ),
         )
 
 
@@ -623,6 +629,7 @@ def load_equilibrium_region(
     eqlnum: Integer,
     unit_system: UnitSystem,
     has_gas: Boolean = True,
+    has_oil: Boolean = True,
 ) -> EquilibriumRegion:
     """
     Builds one `EquilibriumRegion` from a single parsed `EQUIL` record dict.
@@ -633,14 +640,20 @@ def load_equilibrium_region(
     :param unit_system: Unit system of the source `DeckFile`.
     :param has_gas: Whether the deck has a gas phase. Without one the gas-oil contact of the
         record (item 5) is ignored, as it is in Eclipse: a two-phase deck often still gives one.
+    :param has_oil: Whether the deck has an oil phase. In a gas-water deck item 3 is the gas-water
+        contact, and a depth of `0` is a real depth (a CO2 storage deck puts it at the datum, so
+        the aquifer is all brine). With oil, `0` means that there is no contact.
     :returns: `EquilibriumRegion` for this record.
     :raises ValidationError: If the record fails validation.
     """
+    contact_depth = equil_record["woc_depth"]
+    if not (has_gas and not has_oil and contact_depth is not None):
+        contact_depth = contact_depth or None
     try:
         return EquilibriumRegion(
             datum_depth=equil_record["datum_depth"],
             datum_pressure=equil_record["datum_pressure"],
-            woc_depth=equil_record["woc_depth"] or None,
+            woc_depth=contact_depth,
             pcow_at_woc=equil_record["pcow_at_woc"] or 0.0,
             goc_depth=(equil_record["goc_depth"] or None) if has_gas else None,
             pcgo_at_goc=(equil_record["pcgo_at_goc"] or 0.0) if has_gas else 0.0,
@@ -676,7 +689,10 @@ def load_equilibrium_regions(deck_file: DeckFile) -> dict[Integer, EquilibriumRe
 
     unit_system = deck_file.unit_system
     has_gas = deck_file.has("GAS")
+    has_oil = deck_file.has("OIL")
     return {
-        idx + 1: load_equilibrium_region(record, idx + 1, unit_system, has_gas=has_gas)
+        idx + 1: load_equilibrium_region(
+            record, idx + 1, unit_system, has_gas=has_gas, has_oil=has_oil
+        )
         for idx, record in enumerate(records)
     }

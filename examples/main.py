@@ -19,7 +19,7 @@ bores.configure_logging(
 )
 
 
-df = DeckFile("/home/tioluwa/Projects/nagcsu/Data/NigerDelta UGH1 Composite Field v2.DATA", encoding="latin-1")
+df = DeckFile("/home/tioluwa/Projects/bores/data/CO2STORE_GW.DATA", encoding="latin-1")
 
 
 # Load the simulation case from the deck.
@@ -27,16 +27,16 @@ wellbore = homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=df.unit_s
 case = SimulationCase.from_deck(df, title="Norne", tubing_performance=wellbore, temperature=200.0)
 
 # Fluid model, from the compiled case
-pvt = case.model.fluid.pvt
-oil_table = pvt.region(1).tables.oil
-assert oil_table is not None, "`oil_table` should not be None"
-print(
-    oil_table.viscosity(
-        pressure=[4700, 200, 3456, 1000, 4000],
-        temperature=[[200] * 5, [400] * 5],
-        solution_gor=[[800] * 5, [1270] * 5],
-    )
-)
+# pvt = case.model.fluid.pvt
+# oil_table = pvt.region(1).tables.oil
+# assert oil_table is not None, "`oil_table` should not be None"
+# print(
+#     oil_table.viscosity(
+#         pressure=[4700, 200, 3456, 1000, 4000],
+#         temperature=[[200] * 5, [400] * 5],
+#         solution_gor=[[800] * 5, [1270] * 5],
+#     )
+# )
 
 # Plot the grid
 grid = case.model.reservoir.grid
