@@ -32,6 +32,7 @@ __all__ = [
     "LinearSolveResult",
     "build_coupling_matrix",
     "build_jacobian_matrix",
+    "build_system_matrices",
     "solve_linear_system",
 ]
 
@@ -96,6 +97,30 @@ def build_coupling_matrix(*, workspace: SolverWorkspace) -> sparse.csr_array | N
     ).tocsr()
 
 
+def build_system_matrices(
+    *, workspace: SolverWorkspace
+) -> tuple[sparse.csr_array, sparse.bsr_array]:
+    """
+    Builds the matrix of `J dx = -R` with the wells' cross entries, in the two forms the solve
+    reads: CSR for the Krylov products and solvers, and BSR for the block preconditioners. The
+    sum is made once, in blocks, and the CSR matrix is converted from it.
+
+    :param workspace: The solver workspace, assembled.
+    :returns: The CSR matrix, and the same matrix as blocks of the system's unknowns per cell. The
+        blocks may share memory with the workspace, so they are read, not changed.
+    """
+    blocked = build_jacobian_matrix(workspace=workspace)
+    coupling = build_coupling_matrix(workspace=workspace)
+    if coupling is None:
+        return sparse.csr_array(blocked.tocsr()), blocked
+
+    size = blocked.blocksize[0]
+    blocked = sparse.bsr_array(blocked + sparse.bsr_array(coupling, blocksize=(size, size)))
+    matrix = sparse.csr_array(blocked.tocsr())
+    matrix.eliminate_zeros()
+    return matrix, blocked
+
+
 def compute_forcing_term(
     *, newton_options: NewtonOptions, current: Number, previous: Number | None, last_term: Number
 ) -> Number:
@@ -146,12 +171,8 @@ def solve_linear_system(
     :raises SimulationError: If the system cannot be solved.
     """
     system = workspace.system
-    matrix = build_jacobian_matrix(workspace=workspace).tocsr()
-    coupling = build_coupling_matrix(workspace=workspace)
-    if coupling is not None:
-        matrix = matrix + coupling
-
-    matrix = sparse.csr_array(matrix)
+    block_size = system.update.shape[1]
+    matrix, blocked = build_system_matrices(workspace=workspace)
     rhs = -system.residual.ravel()
     preconditioner = newton_options.linear_preconditioner
     if preconditioner == "cpr":
@@ -160,9 +181,15 @@ def solve_linear_system(
         )
 
     elif preconditioner in ("block_ilu", "block_jacobi"):
+        # An unscaled system's block form is already in hand, so the preconditioner does not
+        # rebuild it from the CSR matrix
+        hint = {"blocked": blocked} if preconditioner == "block_ilu" else {}
+        if newton_options.linear_scaling is not None:
+            hint = {}
         preconditioner = functools.partial(  # type: ignore[assignment]
             get_preconditioner_factory(preconditioner),
-            block_size=system.update.shape[1],  # type: ignore[call-arg]
+            block_size=block_size,  # type: ignore[call-arg]
+            **hint,
         )
 
     solver = newton_options.linear_solver

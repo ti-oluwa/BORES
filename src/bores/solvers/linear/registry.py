@@ -8,6 +8,8 @@ import numpy as np
 import numpy.typing as npt
 import pyamg  # type: ignore[import-untyped]
 from scipy.sparse import (  # type: ignore[import-untyped]
+    bsr_array,
+    bsr_matrix,
     csr_array,
     csr_matrix,
 )
@@ -617,7 +619,10 @@ def solve_block_ilu0(
 
 
 def make_block_ilu_preconditioner(
-    A_csr: csr_array | csr_matrix, block_size: int = 3, **kwargs: typing.Any
+    A_csr: csr_array | csr_matrix,
+    block_size: int = 3,
+    blocked: bsr_array | bsr_matrix | None = None,
+    **kwargs: typing.Any,
 ) -> LinearOperator:
     """
     Creates a block ILU(0) preconditioner: an incomplete LU of the matrix seen as blocks of
@@ -629,6 +634,8 @@ def make_block_ilu_preconditioner(
 
     :param A_csr: The coefficient matrix in CSR format, in cell-major order.
     :param block_size: Unknowns per cell.
+    :param blocked: The same matrix as blocks of `block_size`, when the caller has it, so that
+        it is not rebuilt from `A_csr`. It is copied, not changed.
     :param kwargs: Ignored, so that it can be given the settings of other preconditioners.
     :return: A SciPy `LinearOperator` that applies the factorization.
     :raises ValidationError: If the matrix is not square or its size is not a multiple of
@@ -640,7 +647,12 @@ def make_block_ilu_preconditioner(
         raise ValidationError(
             f"Matrix size {shape[0]} is not a positive multiple of `block_size` ({block_size})."
         )
-    blocked = csr_matrix(A_csr).tobsr(blocksize=(block_size, block_size))
+
+    if blocked is None or blocked.blocksize != (block_size, block_size):
+        blocked = csr_matrix(A_csr).tobsr(blocksize=(block_size, block_size))
+    else:
+        blocked = blocked.copy()
+
     blocked.sort_indices()
     indptr = blocked.indptr.astype(np.int64)
     indices = blocked.indices.astype(np.int64)

@@ -263,3 +263,55 @@ class TestWellsInThePreconditioner:
         assert coupling is not None and coupling.nnz > 0
         difference = abs(seen[0] - blocks_only)
         assert difference.sum() == pytest.approx(abs(coupling).sum(), rel=1e-9)
+
+
+class TestSystemMatrices:
+    """The block form handed to the block ILU is the matrix the solve is on, and it factors the same."""
+
+    @staticmethod
+    def layered_workspace(monkeypatch: pytest.MonkeyPatch) -> SolverWorkspace:
+        from tests.factories import build_five_spot_text
+        from tests.solvers.factories import DECKS, make_case_with_wells
+
+        monkeypatch.setitem(DECKS, "_layered", lambda: build_five_spot_text(size=5, layers=3))
+        _, workspace = make_case_with_wells(name="_layered")
+        begin_step(workspace=workspace)
+        assemble_system(workspace=workspace, time_step_size=TIME_STEP)
+        return workspace
+
+    @staticmethod
+    def assert_same_preconditioner(workspace: SolverWorkspace) -> None:
+        from bores.solvers.linear import build_system_matrices
+
+        size = workspace.system.update.shape[1]
+        values_before = workspace.system.block_values.copy()
+        matrix, blocked = build_system_matrices(workspace=workspace)
+        rebuilt = make_block_ilu_preconditioner(matrix, block_size=size)
+        handed = make_block_ilu_preconditioner(matrix, block_size=size, blocked=blocked)
+        vector = np.random.default_rng(3).standard_normal(matrix.shape[0])
+        np.testing.assert_array_equal(handed @ vector, rebuilt @ vector)
+        # The factorization works on a copy of the workspace's blocks
+        np.testing.assert_array_equal(workspace.system.block_values, values_before)
+
+    def test_the_matrix_is_the_blocks_plus_the_wells_coupling(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from bores.solvers.linear import build_system_matrices
+
+        workspace = self.layered_workspace(monkeypatch)
+        coupling = build_coupling_matrix(workspace=workspace)
+        assert coupling is not None and coupling.nnz > 0
+        old = sparse.csr_array(build_jacobian_matrix(workspace=workspace).tocsr() + coupling)
+        matrix, blocked = build_system_matrices(workspace=workspace)
+        assert abs(matrix - old).max() == 0.0
+        assert abs(sparse.csr_array(blocked.tocsr()) - old).max() == 0.0
+
+    def test_with_wells_coupling_the_hint_gives_the_preconditioner_of_the_matrix(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self.assert_same_preconditioner(self.layered_workspace(monkeypatch))
+
+    def test_without_coupling_the_hint_gives_the_preconditioner_of_the_matrix(
+        self, assembled: SolverWorkspace
+    ) -> None:
+        self.assert_same_preconditioner(assembled)
