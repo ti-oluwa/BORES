@@ -1,5 +1,5 @@
 """
-**BORES**: Implicit Black-Oil Reservoir Simulator for Python.
+**BORES**: Black-Oil Reservoir Simulation Framework.
 
 @author - Daniel T. Afolayan (ti-oluwa)
 """
