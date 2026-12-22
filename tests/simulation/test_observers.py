@@ -171,7 +171,21 @@ class TestPanelRendering:
     def test_it_shows_every_section_and_the_wells(self, drawn) -> None:
         draw, _ = drawn
         text = draw()
-        for part in ("Solver", "Convergence", "oil", "water", "gas", "pressure", "Wells", "PROD"):
+        for part in (
+            "Run",
+            "Solver",
+            "Convergence",
+            "Reservoir (psi)",
+            "mean P",
+            "max dP",
+            "newton total",
+            "field",
+            "oil",
+            "water",
+            "gas",
+            "Wells",
+            "PROD",
+        ):
             assert part in text
 
     def test_the_header_carries_the_case_title(self, drawn) -> None:

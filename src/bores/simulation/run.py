@@ -47,11 +47,19 @@ from bores.solvers.step import solve_timestep
 from bores.solvers.wells import refresh_well_layout
 from bores.solvers.workspace import SolverWorkspace, build_solver_workspace
 from bores.timestep.control import Time
-from bores.types import Boolean, Integer, Number
+from bores.types import Boolean, Integer, Number, UnitSystem
 
 __all__ = ["RunSummary", "run"]
 
 logger = logging.getLogger(__name__)
+
+PRESSURE_UNITS: dict[UnitSystem, str] = {
+    UnitSystem.FIELD: "psi",
+    UnitSystem.METRIC: "bar",
+    UnitSystem.LAB: "atm",
+    UnitSystem.SI: "Pa",
+}
+"""The unit pressures are shown in, by unit system."""
 
 
 @attrs.define(slots=True)
@@ -397,6 +405,9 @@ def _run(
         workspace_bytes=count_bytes(workspace),
         metrics=metrics,
         title=case.title,
+        unit_system=case.model.unit_system.value,
+        pressure_unit=PRESSURE_UNITS.get(case.model.unit_system, ""),
+        n_wells=0 if workspace.wells is None else len(workspace.wells.compiled.names),
     )
     notify(observers, "on_run_start", run_info)
 

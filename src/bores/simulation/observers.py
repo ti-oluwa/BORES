@@ -99,6 +99,15 @@ class RunInfo:
     title: str = ""
     """The case's title, shown in the live panel's header. Empty if the case has none."""
 
+    unit_system: str = ""
+    """Name of the unit system of the model (`"field"`, `"metric"`, ...). Empty if not given."""
+
+    pressure_unit: str = ""
+    """The unit pressures are reported in. Empty if not given."""
+
+    n_wells: Integer = 0
+    """Wells of the run."""
+
 
 @attrs.frozen
 class WellReport:
@@ -588,12 +597,15 @@ class LivePanelObserver(RunObserver):
         self.last_report: StepReport | None = None
         self.metric_values: dict[str, tuple[Integer, Number]] = {}
         """The latest value of each metric and the step it was evaluated at."""
+        self.newton_total = 0
+        """Newton iterations of the accepted steps so far."""
 
     def on_run_start(self, info: RunInfo) -> None:
         from rich.live import Live
 
         self.info = info
         self.metric_values = {}
+        self.newton_total = 0
         self.started = clock.perf_counter()
         self.live = Live(self.render(None), refresh_per_second=4, transient=False)
         self.live.start()
@@ -604,6 +616,7 @@ class LivePanelObserver(RunObserver):
 
     def on_step_accepted(self, report: StepReport) -> None:
         self.last_report = report
+        self.newton_total += report.newton_iterations
         for name, value in report.metrics.items():
             self.metric_values[name] = (report.step, value)
         if self.live is not None and report.step % self.every == 0:
@@ -705,13 +718,24 @@ class LivePanelObserver(RunObserver):
             else "red"
         )
         solver = Table(title="Solver", title_justify="left", box=None, pad_edge=False)
-        for column in ("step", "dt (day)", "newton", "switches", "cuts", "last step"):
+        for column in (
+            "step",
+            "dt (day)",
+            "newton",
+            "newton total",
+            "per step",
+            "switches",
+            "cuts",
+            "last step",
+        ):
             solver.add_column(column, justify="right", style="cyan")
 
         solver.add_row(
             f"{report.step}",
             f"{report.step_size:.3g}",
             Text(f"{report.newton_iterations}", style=work_style),
+            f"{self.newton_total}",
+            f"{self.newton_total / max(report.step, 1):.1f}",
             f"{report.switches}",
             Text(f"{self.cuts}", style="yellow" if self.cuts else "dim"),
             f"{report.wall_time * 1e3:.0f} ms",
@@ -732,20 +756,32 @@ class LivePanelObserver(RunObserver):
                 f"{balance:.2e}",
             )
 
-        reservoir = Table.grid(padding=(0, 2))
-        reservoir.add_column(style="cyan")
-        reservoir.add_column()
+        unit = f" ({info.pressure_unit})" if info.pressure_unit else ""
+        reservoir = Table(title=f"Reservoir{unit}", title_justify="left", box=None, pad_edge=False)
+        for column in ("mean P", "min P", "max P", "max dP", "max dS"):
+            reservoir.add_column(column, justify="right", style="cyan")
         reservoir.add_row(
-            "pressure",
-            f"mean {report.average_pressure:.1f}  "
-            f"[dim]({report.minimum_pressure:.1f} to {report.maximum_pressure:.1f})[/dim]",
-        )
-        reservoir.add_row(
-            "largest change",
-            f"dP {report.maximum_pressure_change:.3g}   dS {report.maximum_saturation_change:.3g}",
+            f"{report.average_pressure:.1f}",
+            f"{report.minimum_pressure:.1f}",
+            f"{report.maximum_pressure:.1f}",
+            f"{report.maximum_pressure_change:.3g}",
+            f"{report.maximum_saturation_change:.3g}",
         )
 
-        parts: list[typing.Any] = [progress, "", solver, "", convergence, "", reservoir]
+        setup = Table(title="Run", title_justify="left", box=None, pad_edge=False)
+        for column in ("units", "cells", "active", "wells", "precision", "memory", "CNV tol"):
+            setup.add_column(column, justify="right", style="cyan")
+        setup.add_row(
+            info.unit_system or "-",
+            f"{info.n_cells:,}",
+            f"{info.n_active_cells:,}",
+            f"{info.n_wells}",
+            info.precision,
+            f"{info.workspace_bytes / 2**20:,.0f} MiB",
+            f"{info.newton_tolerance:g}" if info.newton_tolerance else "-",
+        )
+
+        parts: list[typing.Any] = [progress, "", setup, "", solver, "", convergence, "", reservoir]
         metrics = self.build_metrics_table(info=info, step=report.step)
         if metrics is not None:
             parts += ["", metrics]
