@@ -17,6 +17,7 @@ from bores.errors import StopSimulation, ValidationError
 from bores.precision import get_dtype
 from bores.types import (
     Boolean,
+    BooleanArray,
     IntArray,
     Integer,
     Number,
@@ -158,6 +159,47 @@ INJECTOR_BHP = int(InjectorControlModeTag.BHP)
 INJECTOR_THP = int(InjectorControlModeTag.THP)
 INJECTOR_RATE = int(InjectorControlModeTag.RATE)
 INJECTOR_RESERVOIR_RATE = int(InjectorControlModeTag.RESERVOIR_VOLUME_RATE)
+
+
+def make_mode_table(modes: typing.Iterable[int]) -> BooleanArray[OneDimension]:
+    """
+    Builds the lookup table of a set of control mode tags, `table[tag]` being whether `tag` is
+    one of them.
+
+    :param modes: The tags in the set.
+    :returns: A boolean array that is long enough for every tag of either control mode enumeration.
+    """
+    table = np.zeros(max(len(InjectorControlModeTag), len(ProducerControlModeTag)) + 8, dtype=bool)
+    table[list(modes)] = True
+    return table  # type: ignore[return-value]
+
+
+INJECTOR_CONTROLLABLE = make_mode_table((
+    INJECTOR_RATE,
+    INJECTOR_RESERVOIR_RATE,
+    INJECTOR_BHP,
+    INJECTOR_THP,
+))
+"""Injector modes the compiled resolution takes."""
+
+PRODUCER_CONTROLLABLE = make_mode_table((*PRODUCER_RATE_MODES, PRODUCER_BHP, PRODUCER_THP))
+"""Producer modes the compiled resolution takes."""
+
+
+def is_mode_in(
+    table: BooleanArray[OneDimension], modes: IntArray[OneDimension]
+) -> BooleanArray[OneDimension]:
+    """
+    Looks up which of `modes` a table holds, as `np.isin` would for the set it was built from.
+
+    :param table: A table from `make_mode_table`.
+    :param modes: Control mode tags, of which one that is `UNSET` or outside the table is in no set.
+    :returns: Whether each of `modes` is in the set.
+    """
+    inside = (modes >= 0) & (modes < table.shape[0])
+    return table[np.where(inside, modes, 0)] & inside  # type: ignore[return-value]
+
+
 INJECTOR_KIND = int(WellKind.INJECTOR)
 LIMIT_BHP = int(LimitKind.BHP)
 LIMIT_RATE = int(LimitKind.RATE)
@@ -1591,10 +1633,8 @@ def resolve_wells(
 
     controllable = np.where(
         is_injector,
-        np.isin(
-            control_modes, (INJECTOR_RATE, INJECTOR_RESERVOIR_RATE, INJECTOR_BHP, INJECTOR_THP)
-        ),
-        np.isin(control_modes, (*PRODUCER_RATE_MODES, PRODUCER_BHP, PRODUCER_THP)),
+        is_mode_in(INJECTOR_CONTROLLABLE, control_modes),
+        is_mode_in(PRODUCER_CONTROLLABLE, control_modes),
     )
     flowing = (perforations.completion_statuses == 1) & (perforations.schedule_statuses == 1)
     flowing_total = np.concatenate(([0], np.cumsum(flowing)))
@@ -1648,7 +1688,9 @@ def resolve_wells(
                 "`connection_fluids`. These must match 1:1."
             )
         fluids_by_well.append(fluids)
-    not_taken = np.setdiff1d(np.flatnonzero(in_effect), taken, assume_unique=True)
+    pending = in_effect.copy()
+    pending[taken] = False
+    not_taken = np.flatnonzero(pending)
     if not taken:
         return typing.cast("IntArray[OneDimension]", not_taken)
 
@@ -1795,7 +1837,5 @@ def resolve_wells(
                     f"Well {compiled_system.names[row]!r} breached an economic limit "
                     "flagged to end the run."
                 )
-    return typing.cast(
-        "IntArray[OneDimension]",
-        np.union1d(not_taken, np.asarray(unresolved, dtype=np.int64)),
-    )
+    pending[unresolved] = True
+    return typing.cast("IntArray[OneDimension]", np.flatnonzero(pending))

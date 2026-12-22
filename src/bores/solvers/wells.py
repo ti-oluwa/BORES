@@ -52,10 +52,8 @@ from bores.wells.compile import (
     WellKind,
 )
 from bores.wells.coupling import (
-    DERIVATIVE_SHAPES,
     WellCouplingBuffers,
     build_well_coupling_buffers,
-    gather_connection_fluids,
     get_well_connection_derivatives,
     get_well_connection_fluids,
     refresh_flowing_layout,
@@ -85,7 +83,7 @@ __all__ = [
     "compute_gas_liquid_surface_tension",
     "compute_voidage_weights",
     "couple_wells",
-    "gather_cell_conditions",
+    "gather_slot_conditions",
     "get_cross_entries",
     "record_wells_step_start",
     "refresh_well_layout",
@@ -134,12 +132,6 @@ class WellTerms(typing.NamedTuple):
 
     coupling: WellCouplingBuffers
     """Per-connection fluids and derivatives, refreshed every iteration."""
-
-    cell_fluids: ConnectionFluids
-    """Conditions of every cell, one array of length `n_cells` per property, refreshed in place."""
-
-    cell_derivatives: ConnectionDerivatives
-    """Their derivatives against `(p, Sw, X)`, leading axis `n_cells`."""
 
     hydrostatic_scale: Number
     """Pressure of a unit column of unit density, zero with gravity off."""
@@ -197,14 +189,6 @@ def build_well_terms(
         has one, so a well with a tubing head pressure control cannot be resolved.
     :returns: The well terms.
     """
-    n_cells = cell_center_depths.shape[0]
-    cell_fluids = ConnectionFluids(**{
-        name: np.ones(n_cells, dtype=np.float64) for name in ConnectionFluids._fields
-    })
-    cell_derivatives = ConnectionDerivatives(**{  # type: ignore[arg-type]
-        name: np.zeros((n_cells, *shape), dtype=np.float64)
-        for name, shape in DERIVATIVE_SHAPES.items()
-    })
     offsets = compiled.perforations.well_offsets
     capacity = 18 * int(np.sum(np.diff(offsets) ** 2))
     return WellTerms(
@@ -216,8 +200,6 @@ def build_well_terms(
             cell_center_depths=cell_center_depths,
             dtype=np.float64,
         ),
-        cell_fluids=cell_fluids,
-        cell_derivatives=cell_derivatives,
         hydrostatic_scale=hydrostatic_scale,
         get_tubing_performance=get_tubing_performance or (lambda well_row: None),
         bhp_response=np.zeros((compiled.perforations.cell_indices.shape[0], 3)),
@@ -295,9 +277,10 @@ def shut_economically_limited_wells(*, terms: WellTerms | None) -> Integer:
     return int(rows.shape[0])
 
 
-def refresh_cell_conditions(*, workspace: "SolverWorkspace") -> None:
+def refresh_slot_conditions(*, workspace: "SolverWorkspace") -> None:
     """
-    Writes the conditions of every active cell, and their derivatives, into the well terms.
+    Writes the conditions of every flowing connection's cell, and their derivatives, into the
+    wells' coupling buffers.
 
     :param workspace: The solver workspace, with wells and its properties evaluated.
     """
@@ -305,9 +288,14 @@ def refresh_cell_conditions(*, workspace: "SolverWorkspace") -> None:
     system = workspace.phase_system
     topology = workspace.topology
     properties = workspace.properties
-    gather_cell_conditions(
+    coupling = terms.coupling
+    gather_slot_conditions(
         properties=properties,
-        row_to_cell=topology.active.row_to_cell,
+        cell_to_row=topology.active.cell_to_row,
+        slot_cells=coupling.perforation_cells,
+        depth_offsets=coupling.depth_offsets,
+        hydrostatic_scale=terms.hydrostatic_scale,
+        n_slots=coupling.flowing_offsets[-1],
         has_oil=system.component_row[OIL] >= 0,
         has_water=system.component_row[WATER] >= 0,
         has_gas=system.component_row[GAS] >= 0,
@@ -315,8 +303,8 @@ def refresh_cell_conditions(*, workspace: "SolverWorkspace") -> None:
         switch_column=system.switch_column,
         pressures=workspace.state.x[:, 0],  # type: ignore[arg-type]
         surface_tension=get_cell_surface_tension(workspace=workspace),
-        out_fluids=terms.cell_fluids,
-        out_derivatives=terms.cell_derivatives,
+        out_fluids=coupling.fluids,
+        out_derivatives=coupling.derivatives,
     )
 
 
@@ -375,7 +363,6 @@ def _set_history_targets_kernel(
     observed_rates: NumberArray[TwoDimensions],
     surface_rate_weights: NumberArray[TwoDimensions],
     target_rates: NumberArray[OneDimension],
-    row_to_cell: IntArray[OneDimension],
     reference_pore_volumes: NumberArray[OneDimension],
     water_saturations: NumberArray[OneDimension],
     oil_formation_volume_factors: NumberArray[OneDimension],
@@ -395,26 +382,24 @@ def _set_history_targets_kernel(
     :param observed_rates: Measured oil, water and gas surface rates of each well.
     :param surface_rate_weights: Shape `(n_wells, 3)`, output weights in oil, water, gas order.
     :param target_rates: Shape `(n_wells,)`, output reservoir-volume rate targets.
-    :param row_to_cell: Cell index for each active solver row.
     :param reference_pore_volumes: Reference pore volume of each active solver row.
-    :param water_saturations: Water saturation of every cell.
-    :param oil_formation_volume_factors: Oil formation volume factor of every cell.
-    :param water_formation_volume_factors: Water formation volume factor of every cell.
-    :param gas_formation_volume_factors: Gas formation volume factor of every cell.
-    :param solution_gas_oil_ratios: Solution gas-oil ratio of every cell.
-    :param vaporized_oil_gas_ratios: Vaporized oil-gas ratio of every cell.
+    :param water_saturations: Water saturation of every active row.
+    :param oil_formation_volume_factors: Oil formation volume factor of every active row.
+    :param water_formation_volume_factors: Water formation volume factor of every active row.
+    :param gas_formation_volume_factors: Gas formation volume factor of every active row.
+    :param solution_gas_oil_ratios: Solution gas-oil ratio of every active row.
+    :param vaporized_oil_gas_ratios: Vaporized oil-gas ratio of every active row.
     :param stb_to_volume_factor: Volume of one stock-tank barrel in reservoir-rate units.
     """
     total_volume = 0.0
-    for row in range(row_to_cell.shape[0]):
-        cell = row_to_cell[row]
-        total_volume += reference_pore_volumes[row] * (1.0 - water_saturations[cell])
+    for row in range(reference_pore_volumes.shape[0]):
+        total_volume += reference_pore_volumes[row] * (1.0 - water_saturations[row])
 
     use_hydrocarbon_pore_volume = True
     if total_volume <= 0.0:
         use_hydrocarbon_pore_volume = False
         total_volume = 0.0
-        for row in range(row_to_cell.shape[0]):
+        for row in range(reference_pore_volumes.shape[0]):
             total_volume += reference_pore_volumes[row]
 
     oil_volume_factor = 0.0
@@ -422,16 +407,15 @@ def _set_history_targets_kernel(
     gas_volume_factor = 0.0
     solution_gas_oil_ratio = 0.0
     vaporized_oil_gas_ratio = 0.0
-    for row in range(row_to_cell.shape[0]):
-        cell = row_to_cell[row]
+    for row in range(reference_pore_volumes.shape[0]):
         volume = reference_pore_volumes[row]
         if use_hydrocarbon_pore_volume:
-            volume *= 1.0 - water_saturations[cell]
-        oil_volume_factor += oil_formation_volume_factors[cell] * volume
-        water_volume_factor += water_formation_volume_factors[cell] * volume
-        gas_volume_factor += gas_formation_volume_factors[cell] * volume
-        solution_gas_oil_ratio += solution_gas_oil_ratios[cell] * volume
-        vaporized_oil_gas_ratio += vaporized_oil_gas_ratios[cell] * volume
+            volume *= 1.0 - water_saturations[row]
+        oil_volume_factor += oil_formation_volume_factors[row] * volume
+        water_volume_factor += water_formation_volume_factors[row] * volume
+        gas_volume_factor += gas_formation_volume_factors[row] * volume
+        solution_gas_oil_ratio += solution_gas_oil_ratios[row] * volume
+        vaporized_oil_gas_ratio += vaporized_oil_gas_ratios[row] * volume
 
     oil_volume_factor /= total_volume
     water_volume_factor /= total_volume
@@ -480,22 +464,33 @@ def set_history_targets(*, workspace: "SolverWorkspace") -> None:
     if not matching.any():
         return
 
-    refresh_cell_conditions(workspace=workspace)
-    fluids = terms.cell_fluids
-    cells = workspace.topology.active.row_to_cell
+    system = workspace.phase_system
+    properties = workspace.properties
+    has_oil = system.component_row[OIL] >= 0
+    has_water = system.component_row[WATER] >= 0
+    has_gas = system.component_row[GAS] >= 0
+    n_rows = properties.saturations.shape[0]
+    # What `gather_slot_conditions` gives a cell: an absent phase has no saturation, unit volume
+    # factor, and no ratio that involves it
+    water_saturations = properties.saturations[:, WATER] if has_water else np.zeros(n_rows)
+    factors = [
+        properties.volume_factors[:, phase] if present else np.ones(n_rows)
+        for phase, present in ((OIL, has_oil), (WATER, has_water), (GAS, has_gas))
+    ]
+    solution_ratios = properties.ratios[:, OIL] if has_oil else np.zeros(n_rows)
+    vaporized_ratios = properties.ratios[:, GAS] if has_oil and has_gas else np.zeros(n_rows)
     _set_history_targets_kernel(
         well_rows=np.flatnonzero(matching),  # type: ignore[arg-type]
         observed_rates=controls.observed_rates,
         surface_rate_weights=controls.surface_rate_weights,
         target_rates=controls.target_rates,
-        row_to_cell=cells,
         reference_pore_volumes=workspace.static.reference_pore_volumes,
-        water_saturations=fluids.water_saturations,
-        oil_formation_volume_factors=fluids.oil_formation_volume_factors,
-        water_formation_volume_factors=fluids.water_formation_volume_factors,
-        gas_formation_volume_factors=fluids.gas_formation_volume_factors,
-        solution_gas_oil_ratios=fluids.solution_gas_oil_ratios,
-        vaporized_oil_gas_ratios=fluids.vaporized_oil_gas_ratios,
+        water_saturations=water_saturations,
+        oil_formation_volume_factors=factors[0],
+        water_formation_volume_factors=factors[1],
+        gas_formation_volume_factors=factors[2],
+        solution_gas_oil_ratios=solution_ratios,
+        vaporized_oil_gas_ratios=vaporized_ratios,
         stb_to_volume_factor=workspace.static.stb_to_volume_factor,
     )
 
@@ -520,18 +515,8 @@ def couple_wells(
     system = workspace.phase_system
     topology = workspace.topology
     properties = workspace.properties
-    refresh_cell_conditions(workspace=workspace)
+    refresh_slot_conditions(workspace=workspace)
     coupling = terms.coupling
-    gather_connection_fluids(
-        cell_fluids=terms.cell_fluids,
-        cell_derivatives=terms.cell_derivatives,
-        slot_cells=coupling.perforation_cells,
-        depth_offsets=coupling.depth_offsets,
-        hydrostatic_scale=terms.hydrostatic_scale,
-        n_slots=coupling.flowing_offsets[-1],
-        out_fluids=coupling.fluids,
-        out_derivatives=coupling.derivatives,
-    )
     apply_injection_mobility(
         flowing_offsets=coupling.flowing_offsets,
         well_kinds=terms.compiled.well_kinds,
@@ -540,20 +525,37 @@ def couple_wells(
         out_fluids=coupling.fluids,
         out_derivatives=coupling.derivatives,
     )
+    # The fluids do not change while the wells resolve, and each well is asked for them by the
+    # compiled pass, the one-at-a-time pass and the derivatives
+    fluids_of: dict[int, ConnectionFluids] = {}
+    derivatives_of: dict[int, ConnectionDerivatives] = {}
+    samples_of: dict[int, SurfaceSample | None] = {}
+
+    def get_fluids(well_row: Integer) -> ConnectionFluids:
+        if well_row not in fluids_of:
+            fluids_of[well_row] = get_well_connection_fluids(coupling, well_row=well_row)
+        return fluids_of[well_row]
+
+    def get_derivatives(well_row: Integer) -> ConnectionDerivatives:
+        if well_row not in derivatives_of:
+            derivatives_of[well_row] = get_well_connection_derivatives(coupling, well_row=well_row)
+        return derivatives_of[well_row]
+
+    def get_sample(well_row: Integer) -> SurfaceSample | None:
+        if well_row not in samples_of:
+            samples_of[well_row] = get_surface_sample(
+                workspace=workspace, coupling=coupling, well_row=well_row
+            )
+        return samples_of[well_row]
+
     resolve_wells(
         compiled_system=terms.compiled,
         workspace=terms.workspace,
         spec=terms.spec,
         get_tubing_performance=terms.get_tubing_performance,
-        get_connection_fluids=lambda well_row: get_well_connection_fluids(
-            coupling, well_row=well_row
-        ),
-        get_connection_derivatives=lambda well_row: get_well_connection_derivatives(
-            coupling, well_row=well_row
-        ),
-        get_surface_sample=lambda well_row: get_surface_sample(
-            workspace=workspace, coupling=coupling, well_row=well_row
-        ),
+        get_connection_fluids=get_fluids,
+        get_connection_derivatives=get_derivatives,
+        get_surface_sample=get_sample,
         enforce_economic_limits=enforce_economic_limits,
         only_binding_thp=True,
     )
@@ -792,10 +794,14 @@ def compute_bhp_response(*, terms: WellTerms) -> None:
 
 
 @numba.njit(cache=True, parallel=True, error_model="numpy", boundscheck=False)
-def gather_cell_conditions(
+def gather_slot_conditions(
     *,
     properties: "CellProperties",
-    row_to_cell: IntArray[OneDimension],
+    cell_to_row: IntArray[OneDimension],
+    slot_cells: IntArray[OneDimension],
+    depth_offsets: NumberArray[OneDimension],
+    hydrostatic_scale: Number,
+    n_slots: Integer,
     has_oil: Boolean,
     has_water: Boolean,
     has_gas: Boolean,
@@ -807,14 +813,20 @@ def gather_cell_conditions(
     out_derivatives: ConnectionDerivatives,
 ) -> None:
     """
-    Writes the conditions of every row's cell, and their derivatives against `(p, Sw, X)`. Rows
-    write their own cells, so the loop is parallel.
+    Writes the conditions of each flowing connection's cell, and their derivatives against
+    `(p, Sw, X)`, into the flat per-connection buffers, with the column between the cell centre and
+    the perforation added to the pressure. Slots write their own entries, so the loop is parallel.
+    A slot in a cell the solver does not solve for gets unit conditions and zero derivatives.
 
     A mobility is `kr / mu`. An absent phase has zero saturation, density and mobility, and unit
     viscosity and volume factor, so that nothing divides by zero downstream.
 
     :param properties: The cell properties at the current iterate.
-    :param row_to_cell: Shape `(n_rows,)` cell of each row.
+    :param cell_to_row: Shape `(n_cells,)` row of each cell, negative for one that has none.
+    :param slot_cells: The cell of each slot, `WellCouplingBuffers.perforation_cells`.
+    :param depth_offsets: Perforation depth minus cell centre depth, per slot.
+    :param hydrostatic_scale: Pressure of a unit column of unit density, zero with gravity off.
+    :param n_slots: How many slots are in use, `flowing_offsets[-1]`.
     :param has_oil: Whether the system has oil.
     :param has_water: Whether the system has water.
     :param has_gas: Whether the system has gas.
@@ -822,8 +834,8 @@ def gather_cell_conditions(
     :param switch_column: Column of the third unknown in `x`, -1 if there is none.
     :param pressures: Shape `(n_rows,)` pressure of each row, the first unknown.
     :param surface_tension: Gas-liquid surface tension given to every cell.
-    :param out_fluids: Cell conditions, `n_cells` long, written at the rows' cells.
-    :param out_derivatives: Their derivatives, written at the rows' cells.
+    :param out_fluids: `WellCouplingBuffers.fluids`, written for the first `n_slots` entries.
+    :param out_derivatives: `WellCouplingBuffers.derivatives`, written the same way.
     """
     out_pressures = out_fluids.pressures
     out_tensions = out_fluids.gas_liquid_surface_tensions
@@ -863,38 +875,59 @@ def gather_cell_conditions(
     out_dv = out_derivatives.dμ_dx
     out_dsigma = out_derivatives.dσ_dx
 
-    for row in numba.prange(row_to_cell.shape[0]):
-        cell = row_to_cell[row]
-        out_pressures[cell] = pressures[row]
-        out_tensions[cell] = surface_tension
-        out_dsigma[cell, :] = 0.0
-        out_dr[cell, :, :] = 0.0
+    for connection in numba.prange(n_slots):
+        row = cell_to_row[slot_cells[connection]]
+        if row < 0:
+            # A cell that is not solved for keeps unit conditions, as the cell buffers began with
+            out_pressures[connection] = 1.0 + 3.0 * hydrostatic_scale * depth_offsets[connection]
+            out_tensions[connection] = 1.0
+            out_solution_ratio[connection] = 1.0
+            out_vaporized_ratio[connection] = 1.0
+            out_water_solution_ratio[connection] = 1.0
+            out_dsigma[connection, :] = 0.0
+            out_dr[connection, :, :] = 0.0
+            for phase in range(3):
+                out_densities[phase][connection] = 1.0
+                out_viscosities[phase][connection] = 1.0
+                out_saturations[phase][connection] = 1.0
+                out_mobilities[phase][connection] = 1.0
+                out_factors[phase][connection] = 1.0
+                out_ds[connection, phase, :] = 0.0
+                out_dm[connection, phase, :] = 0.0
+                out_db[connection, phase, :] = 0.0
+                out_dd[connection, phase, :] = 0.0
+                out_dv[connection, phase, :] = 0.0
+            continue
+
+        out_tensions[connection] = surface_tension
+        out_dsigma[connection, :] = 0.0
+        out_dr[connection, :, :] = 0.0
         for phase in range(3):
             present = (
                 (phase == OIL and has_oil)
                 or (phase == WATER and has_water)
                 or (phase == GAS and has_gas)
             )
-            out_ds[cell, phase, :] = 0.0
-            out_dm[cell, phase, :] = 0.0
-            out_db[cell, phase, :] = 0.0
-            out_dd[cell, phase, :] = 0.0
-            out_dv[cell, phase, :] = 0.0
+            out_ds[connection, phase, :] = 0.0
+            out_dm[connection, phase, :] = 0.0
+            out_db[connection, phase, :] = 0.0
+            out_dd[connection, phase, :] = 0.0
+            out_dv[connection, phase, :] = 0.0
             if not present:
-                out_densities[phase][cell] = 0.0
-                out_viscosities[phase][cell] = 1.0
-                out_saturations[phase][cell] = 0.0
-                out_mobilities[phase][cell] = 0.0
-                out_factors[phase][cell] = 1.0
+                out_densities[phase][connection] = 0.0
+                out_viscosities[phase][connection] = 1.0
+                out_saturations[phase][connection] = 0.0
+                out_mobilities[phase][connection] = 0.0
+                out_factors[phase][connection] = 1.0
                 continue
 
             viscosity = properties.viscosities[row, phase]
             permeability = properties.relative_permeabilities[row, phase]
-            out_densities[phase][cell] = properties.densities[row, phase]
-            out_viscosities[phase][cell] = viscosity
-            out_saturations[phase][cell] = properties.saturations[row, phase]
-            out_mobilities[phase][cell] = permeability / viscosity
-            out_factors[phase][cell] = properties.volume_factors[row, phase]
+            out_densities[phase][connection] = properties.densities[row, phase]
+            out_viscosities[phase][connection] = viscosity
+            out_saturations[phase][connection] = properties.saturations[row, phase]
+            out_mobilities[phase][connection] = permeability / viscosity
+            out_factors[phase][connection] = properties.volume_factors[row, phase]
             for slot in range(3):
                 column = 0 if slot == 0 else (water_column if slot == 1 else switch_column)
                 if column < 0:
@@ -902,19 +935,33 @@ def gather_cell_conditions(
 
                 dviscosity = properties.viscosity_derivatives[row, phase, column]
                 dpermeability = properties.relative_permeability_derivatives[row, phase, column]
-                out_ds[cell, phase, slot] = properties.saturation_derivatives[row, phase, column]
-                out_dm[cell, phase, slot] = (
-                    dpermeability / viscosity - permeability * dviscosity / viscosity**2
-                )
-                out_db[cell, phase, slot] = properties.volume_factor_derivatives[
+                out_ds[connection, phase, slot] = properties.saturation_derivatives[
                     row, phase, column
                 ]
-                out_dd[cell, phase, slot] = properties.density_derivatives[row, phase, column]
-                out_dv[cell, phase, slot] = dviscosity
+                out_dm[connection, phase, slot] = (
+                    dpermeability / viscosity - permeability * dviscosity / viscosity**2
+                )
+                out_db[connection, phase, slot] = properties.volume_factor_derivatives[
+                    row, phase, column
+                ]
+                out_dd[connection, phase, slot] = properties.density_derivatives[
+                    row, phase, column
+                ]
+                out_dv[connection, phase, slot] = dviscosity
 
-        out_solution_ratio[cell] = properties.ratios[row, OIL] if has_oil else 0.0
-        out_vaporized_ratio[cell] = properties.ratios[row, GAS] if has_oil and has_gas else 0.0
-        out_water_solution_ratio[cell] = (
+        mixture_density = (
+            out_saturations[OIL][connection] * out_densities[OIL][connection]
+            + out_saturations[WATER][connection] * out_densities[WATER][connection]
+            + out_saturations[GAS][connection] * out_densities[GAS][connection]
+        )
+        out_pressures[connection] = (
+            pressures[row] + mixture_density * hydrostatic_scale * depth_offsets[connection]
+        )
+        out_solution_ratio[connection] = properties.ratios[row, OIL] if has_oil else 0.0
+        out_vaporized_ratio[connection] = (
+            properties.ratios[row, GAS] if has_oil and has_gas else 0.0
+        )
+        out_water_solution_ratio[connection] = (
             properties.ratios[row, WATER] if has_water and has_gas else 0.0
         )
         for slot in range(3):
@@ -923,11 +970,11 @@ def gather_cell_conditions(
                 continue
 
             if has_oil:
-                out_dr[cell, 0, slot] = properties.ratio_derivatives[row, OIL, column]
+                out_dr[connection, 0, slot] = properties.ratio_derivatives[row, OIL, column]
             if has_oil and has_gas:
-                out_dr[cell, 1, slot] = properties.ratio_derivatives[row, GAS, column]
+                out_dr[connection, 1, slot] = properties.ratio_derivatives[row, GAS, column]
             if has_water and has_gas:
-                out_dr[cell, 2, slot] = properties.ratio_derivatives[row, WATER, column]
+                out_dr[connection, 2, slot] = properties.ratio_derivatives[row, WATER, column]
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)

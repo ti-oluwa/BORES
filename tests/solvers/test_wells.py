@@ -42,7 +42,6 @@ class TestHistoryTargets:
             observed_rates=observed_rates,
             surface_rate_weights=surface_rate_weights,
             target_rates=target_rates,
-            row_to_cell=np.array([0, 1], dtype=np.int64),
             reference_pore_volumes=np.array([2.0, 4.0]),
             water_saturations=np.array([0.5, 0.25]),
             oil_formation_volume_factors=np.array([1.5, 1.8]),
@@ -448,14 +447,17 @@ class TestGasDissolvedInWaterAtTheWells:
         assert np.any(coupling.derivatives.dr_dx[:slots, 2, 0] != 0.0)
 
 
-class TestGatheredCellConditions:
-    def test_every_row_writes_its_cells_fluids(self) -> None:
+class TestGatheredSlotConditions:
+    def test_every_slot_holds_its_cells_properties(self) -> None:
         _, workspace = make_case_with_wells(name="three_phase")
         begin_step(workspace=workspace)
         assemble_system(workspace=workspace, time_step_size=1.0)
-        fluids = workspace.wells.cell_fluids
+        coupling = workspace.wells.coupling
+        fluids = coupling.fluids
         properties = workspace.properties
-        cells = workspace.topology.active.row_to_cell
+        slots = coupling.flowing_offsets[-1]
+        rows = workspace.topology.active.cell_to_row[coupling.perforation_cells[:slots]]
+        assert slots > 0 and (rows >= 0).all()
         for phase, (densities, viscosities, saturations, mobilities, factors) in enumerate(
             zip(
                 (fluids.oil_densities, fluids.water_densities, fluids.gas_densities),
@@ -470,12 +472,50 @@ class TestGatheredCellConditions:
                 strict=True,
             )
         ):
-            np.testing.assert_array_equal(densities[cells], properties.densities[:, phase])
-            np.testing.assert_array_equal(viscosities[cells], properties.viscosities[:, phase])
-            np.testing.assert_array_equal(saturations[cells], properties.saturations[:, phase])
+            np.testing.assert_array_equal(densities[:slots], properties.densities[rows, phase])
+            np.testing.assert_array_equal(viscosities[:slots], properties.viscosities[rows, phase])
+            np.testing.assert_array_equal(saturations[:slots], properties.saturations[rows, phase])
+            # An injector's injected phase is given the total mobility after the gather
+            producers = np.repeat(
+                workspace.wells.compiled.well_kinds == WellKind.PRODUCER,
+                np.diff(coupling.flowing_offsets),
+            )
             np.testing.assert_allclose(
-                mobilities[cells],
-                properties.relative_permeabilities[:, phase] / properties.viscosities[:, phase],
+                mobilities[:slots][producers],
+                (
+                    properties.relative_permeabilities[rows, phase]
+                    / properties.viscosities[rows, phase]
+                )[producers],
                 rtol=1e-14,
             )
-            np.testing.assert_array_equal(factors[cells], properties.volume_factors[:, phase])
+
+            np.testing.assert_array_equal(factors[:slots], properties.volume_factors[rows, phase])
+
+    def test_the_pressure_adds_the_column_between_the_cell_centre_and_the_perforation(
+        self,
+    ) -> None:
+        from bores.solvers.wells import refresh_slot_conditions
+
+        _, workspace = make_case_with_wells(name="three_phase")
+        begin_step(workspace=workspace)
+        assemble_system(workspace=workspace, time_step_size=1.0)
+        terms = workspace.wells
+        coupling = terms.coupling
+        slots = coupling.flowing_offsets[-1]
+        # The case's perforations sit at their cell centres, so give them a column to add
+        coupling.depth_offsets[:slots] = np.linspace(5.0, 25.0, slots)
+        scale = terms.hydrostatic_scale
+        assert scale > 0.0
+        refresh_slot_conditions(workspace=workspace)
+        fluids = coupling.fluids
+        rows = workspace.topology.active.cell_to_row[coupling.perforation_cells[:slots]]
+        mixture = (
+            fluids.oil_saturations[:slots] * fluids.oil_densities[:slots]
+            + fluids.water_saturations[:slots] * fluids.water_densities[:slots]
+            + fluids.gas_saturations[:slots] * fluids.gas_densities[:slots]
+        )
+        np.testing.assert_array_equal(
+            fluids.pressures[:slots],
+            workspace.state.x[rows, 0] + mixture * scale * coupling.depth_offsets[:slots],
+        )
+        assert (mixture > 0.0).all()

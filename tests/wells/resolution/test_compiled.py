@@ -733,3 +733,39 @@ class TestCompiledResolution:
                 chunk_size=0,
             )
             assert ordered.tolist() == [1, 3, 5, 2, 4, 0]
+
+
+class TestControlModeLookup:
+    """`is_mode_in` answers as `np.isin` does for the modes the compiled resolution takes."""
+
+    @pytest.mark.parametrize(
+        "table, members",
+        [
+            (
+                compiled_module.INJECTOR_CONTROLLABLE,
+                (
+                    compiled_module.INJECTOR_RATE,
+                    compiled_module.INJECTOR_RESERVOIR_RATE,
+                    compiled_module.INJECTOR_BHP,
+                    compiled_module.INJECTOR_THP,
+                ),
+            ),
+            (
+                compiled_module.PRODUCER_CONTROLLABLE,
+                (
+                    *compiled_module.PRODUCER_RATE_MODES,
+                    compiled_module.PRODUCER_BHP,
+                    compiled_module.PRODUCER_THP,
+                ),
+            ),
+        ],
+        ids=["injector", "producer"],
+    )
+    def test_it_is_numpy_isin_for_every_tag_and_for_unset_and_out_of_range_values(
+        self, table: np.ndarray, members: tuple[int, ...]
+    ) -> None:
+        modes = np.arange(-3, 40, dtype=np.int64)
+        np.testing.assert_array_equal(
+            compiled_module.is_mode_in(table, modes), np.isin(modes, members)
+        )
+        assert np.isin(modes, members).any() and not np.isin(modes, members).all()
