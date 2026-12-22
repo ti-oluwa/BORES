@@ -92,7 +92,6 @@ __all__ = [
 SATURATION_EPSILON = 1e-6
 """Relative distance from the saturated value below which a cell counts as undersaturated."""
 
-CacheT = typing.TypeVar("CacheT", bound=tuple)
 
 FLOAT = np.float64
 TAG_DTYPE = np.int8
@@ -895,8 +894,9 @@ def build_solver_workspace(
         properties=properties,
         system=system,
         inputs=inputs,
-        satfunc_cache=copy_cache(simulation_workspace.physics.satfunc),
-        pvt_cache=copy_cache(simulation_workspace.physics.pvt),
+        # The solver refreshes the simulation's own caches, so reports read what it last evaluated
+        satfunc_cache=simulation_workspace.physics.satfunc,
+        pvt_cache=simulation_workspace.physics.pvt,
         regime_buffers=regime_buffers,
         boundary=boundary,
         wells=wells,
@@ -911,11 +911,6 @@ def build_solver_workspace(
             frozen=np.zeros((n_connections, 3), dtype=np.int8),  # type: ignore[arg-type]
         ),
     )
-
-
-def copy_cache(cache: CacheT) -> CacheT:
-    """Copies a cache NamedTuple, so that the solver refreshes its own and never the simulation's."""
-    return type(cache)(*(None if array is None else array.copy() for array in cache))  # type: ignore[call-overload]
 
 
 MINIMUM_INACTIVE_FRACTION = 0.2

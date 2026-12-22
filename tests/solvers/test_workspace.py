@@ -260,3 +260,21 @@ class TestRestrictedSaturationFunctionInputs:
         ):
             reference, value = getattr(full, name), getattr(restricted, name)
             np.testing.assert_array_equal(value[active], reference[active], err_msg=name)
+
+
+class TestSolverRefreshesTheSimulationCaches:
+    def test_the_physics_a_report_reads_follows_the_last_evaluation(self) -> None:
+        from bores.solvers.properties import evaluate_properties
+
+        _, simulation_workspace, workspace = make_tiny_case(name="dead_oil_water")
+        original = workspace.state.x.copy()
+        try:
+            evaluate_properties(workspace=workspace)
+            before = simulation_workspace.physics.pvt.oil_formation_volume_factor.copy()
+            workspace.state.x[:, 0] *= 1.3
+            evaluate_properties(workspace=workspace)
+            after = simulation_workspace.physics.pvt.oil_formation_volume_factor
+            assert not np.array_equal(before, after)
+        finally:
+            workspace.state.x[:] = original
+            evaluate_properties(workspace=workspace)
