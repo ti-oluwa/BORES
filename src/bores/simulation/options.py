@@ -416,6 +416,7 @@ def load_minimum_pore_volume(deck_file: DeckFile) -> Number | None:
     record = deck_file.get("MINPV")
     if record is None:
         return None
+
     minimum = float(record["minpv"])
     if deck_file.unit_system == UnitSystem.FIELD:
         minimum *= c.BARRELS_TO_CUBIC_FEET
@@ -966,7 +967,6 @@ class ReportRequest:
     """When the request takes effect, in the time unit of the unit system (0 for the start)."""
 
     mnemonics: tuple[tuple[str, Number | None], ...]
-
     """The mnemonics asked for with their level, `None` where the mnemonic has no level, in the order written."""
 
     flags: tuple[str, ...] = ()
@@ -980,9 +980,9 @@ class OutputOptions:
 
     Held on `RunSpec.output_options`.
 
-    `log_interval`, `capture_timer_state`, `warn_well_anomalies`, the echo, file and format flags
-    and the message limits and report requests are loaded from the deck or kept as settings, and
-    nothing reads them yet, as the API they configure is not built.
+    The echo, file and format flags, the message limits and the report requests are loaded from
+    the deck or kept as settings, and nothing reads them yet, as the API they configure is not
+    built.
     """
 
     output_frequency: Integer = attrs.field(default=1, validator=attrs.validators.ge(1))
@@ -994,18 +994,6 @@ class OutputOptions:
 
     boundary of a deck), whatever `output_frequency` says. The timer lands on each of them.
     """
-
-    log_interval: Integer = attrs.field(default=5, validator=attrs.validators.ge(0))
-    """Interval (in time steps) at which to log simulation progress. Not read yet: the run logs through its observers."""
-
-    capture_timer_state: Boolean = True
-    """
-    Whether the timer state (current time, step, ...) is included in the model states a run yields.
-    Not read yet: the API it configures is not built.
-    """
-
-    warn_well_anomalies: Boolean = True
-    """Whether to warn about anomalous flow rates during the simulation. Not read yet: the API it configures is not built."""
 
     echo_input: Boolean = True
     """Whether the input is echoed to the log as it is read (`NOECHO` turns it off)."""
