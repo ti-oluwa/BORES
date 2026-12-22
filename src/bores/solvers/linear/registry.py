@@ -833,8 +833,7 @@ def make_block_ilu_preconditioner(
 
 
 def make_polynomial_preconditioner(
-    A_csr: csr_array | csr_matrix,
-    degree: int = 2,
+    A_csr: csr_array | csr_matrix, degree: int = 2
 ) -> LinearOperator:
     """
     Creates a damped Neumann series polynomial preconditioner.
