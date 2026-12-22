@@ -49,3 +49,4 @@ Plan: `.agents/plans/implicit-solver.md` (source of truth; Opus orchestrates, So
 - Not done, with reasons: P6 (ROCKTAB multiplier buffers need `out=` through the shared rock API, rare), B14 (the rock model has no critical gas saturation), saturation-function groups of P5 (endpoint scaling is built per group).
 
 - Saturation-function groups, end-points and Leverett rock arguments are restricted to the active cells (`workspace.restrict_satfunc_inputs`); `begin_step` skips the evaluation when `state.evaluated` says the properties were evaluated in full at exactly this `x`/`tag` (no hysteresis, no DRSDT/DRVDT).
+- `update_variables` evaluates only the PVT curves (`evaluate_properties(curves_only=True)`) once an update of the step has switched a row (`state.last_update_switched`, cleared by `begin_step`); a full evaluation, which the next assembly can reuse, is kept while nothing has switched.

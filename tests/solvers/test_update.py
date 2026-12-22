@@ -66,3 +66,44 @@ class TestUpdateSwitches:
             assert np.all(workspace.state.switch_count == 1)
         finally:
             restore_workspace(workspace, saved)
+
+
+@pytest.mark.integration
+class TestUpdateAfterASwitchingUpdate:
+    """Only the curves the switching tests read are evaluated once an update has switched."""
+
+    @staticmethod
+    def record_evaluations(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+        import bores.solvers.update as update_module
+
+        curves_only: list[bool] = []
+        original = update_module.evaluate_properties
+
+        def recorded(**kwargs: object) -> object:
+            curves_only.append(bool(kwargs.get("curves_only")))
+            return original(**kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(update_module, "evaluate_properties", recorded)
+        return curves_only
+
+    def test_the_first_update_of_a_step_evaluates_everything_and_a_later_one_the_curves(
+        self, workspace: SolverWorkspace, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        if workspace.phase_system.switch_column < 0:
+            pytest.skip("No switching tests without a gas column to switch")
+        begin_step(workspace=workspace)
+        evaluations = self.record_evaluations(monkeypatch)
+        workspace.system.update[:] = 0.0
+        update_variables(workspace=workspace, relaxation=1.0, newton_options=OPTIONS)
+        workspace.state.last_update_switched[0] = True
+        update_variables(workspace=workspace, relaxation=1.0, newton_options=OPTIONS)
+        assert evaluations == [False, True]
+
+    def test_curves_only_never_leaves_the_next_assembly_to_reuse_stale_properties(
+        self, workspace: SolverWorkspace
+    ) -> None:
+        begin_step(workspace=workspace)
+        workspace.state.last_update_switched[0] = True
+        workspace.system.update[:] = 0.0
+        update_variables(workspace=workspace, relaxation=1.0, newton_options=OPTIONS)
+        assert not workspace.state.properties_current[0]

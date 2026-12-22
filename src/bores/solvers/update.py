@@ -101,8 +101,15 @@ def update_variables(
 
     x_before = None
     in_band = False
+    curves_only = False
     if system.switch_column >= 0:
-        in_band = evaluate_properties(workspace=workspace, clip_saturations=True)
+        # After an update that switched rows the iterate is not about to be reused, so the
+        # saturation functions, pore volumes and cell properties are left for the assembly: the
+        # switching tests read only the PVT curves and volume factors
+        curves_only = bool(state.last_update_switched[0])
+        in_band = evaluate_properties(
+            workspace=workspace, clip_saturations=True, curves_only=curves_only
+        )
         # The curves at the pressure the update has just set
         rs_curve, rv_curve = effective_curves(workspace=workspace)
         x_before = state.x.copy()
@@ -128,8 +135,16 @@ def update_variables(
             water_formation_volume_factor=pvt.water_formation_volume_factor,
             gas_formation_volume_factor=pvt.gas_formation_volume_factor,
         )
+
     switches = (state.tag != tag_before).sum()
-    if x_before is not None and in_band and switches == 0 and np.array_equal(x_before, state.x):
+    state.last_update_switched[0] = switches > 0
+    if (
+        x_before is not None
+        and not curves_only
+        and in_band
+        and switches == 0
+        and np.array_equal(x_before, state.x)
+    ):
         # Nothing the switching tests read has changed since, so the next assembly can use it
         state.properties_current[0] = True
     return UpdateResult(
