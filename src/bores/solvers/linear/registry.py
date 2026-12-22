@@ -50,7 +50,6 @@ __all__ = [
     "ILU_QUALITY_ERROR_THRESHOLD",
     "ILU_QUALITY_WARNING_THRESHOLD",
     "RESIDUAL_VERIFICATION_FACTOR",
-    "CachedPreconditionerFactory",
     "SystemScalingMethod",
     "VariableOrdering",
     "get_preconditioner_factory",
@@ -244,11 +243,13 @@ def _invert_small_blocks(
             if not pivot_magnitude > tolerance:
                 valid = False
                 break
+
             if pivot_row != column:
                 for j in range(2 * size):
                     swapped = work[column, j]
                     work[column, j] = work[pivot_row, j]
                     work[pivot_row, j] = swapped
+
             pivot = work[column, column]
             for j in range(2 * size):
                 work[column, j] /= pivot
@@ -1279,212 +1280,6 @@ def _qmr(
         maxiter=1000 if maxiter is None else maxiter,
         callback=callback,
     )
-
-
-class CachedPreconditionerFactory:
-    """
-    Preconditioner factory
-
-    Caches preconditioner and optionally updates it based on matrix changes.
-
-    For most reservoir simulation, the matrix structure (sparsity pattern) stays constant,
-    but coefficients (mobility, compressibility) change slowly. Hence this class:
-
-    1. Caches expensive preconditioner setup (ILU, AMG)
-    2. Reuses preconditioner across multiple timesteps
-    3. Rebuilds only when matrix changes significantly
-
-    The preconditioner is always rebuilt when the matrix has a different shape or
-    sparsity pattern from the one it was built for, or when its values are not finite.
-
-    A cached factory holds the state of one sequence of related matrices. Registering
-    it under a name shared by solves of unrelated systems makes those solves rebuild
-    the preconditioner on every call, so use a separate instance for each system.
-    Calls are serialized, so one instance can be used from several threads.
-
-    **Usage:**
-    ```python
-    # Option 1: Use string name (recommended for Config integration)
-    cached_ilu = CachedPreconditionerFactory(
-        factory="ilu",
-        update_frequency=10,  # Rebuild every 10 timesteps
-        recompute_threshold=0.3,  # Or when matrix changes by 30%
-    )
-
-    # Option 2: Use factory function directly
-    cached_ilu = CachedPreconditionerFactory(
-        factory=make_ilu_preconditioner,
-        update_frequency=10,
-        recompute_threshold=0.3,
-    )
-
-    # In simulation loop
-    for timestep in range(num_steps):
-        A = make_matrix(...)  # Matrix changes each step
-        M = cached_ilu(A)  # Reuses or rebuilds as needed
-        x = solve(A, b, M=M)
-
-    # Integration with simulation `Config`
-    pressure_preconditioner = CachedPreconditionerFactory("ilu", name="cached_ilu", update_frequency=10)
-    # Register the preconditioner factory as the "new" ILU preconditioner factory
-    pressure_preconditioner.register(override=True)
-    config = Config(pressure_preconditioner="cached_ilu", ...)
-    ```
-    """
-
-    def __init__(
-        self,
-        factory: str | PreconditionerFactory,
-        name: str | None = None,
-        update_frequency: int = 10,
-        recompute_threshold: Number = 0.5,
-    ):
-        """
-        Initializes cached preconditioner.
-
-        :param factory: Preconditioner factory function or string name (e.g., "ilu", "amg", "block_jacobi")
-        :param name: The name of the preconditioner factory been cached or a new name for the cached version of the factory.
-        :param update_frequency: Rebuild the preconditioner after it has been used for this
-            many calls (0 = never rebuild because of the call count).
-        :param recompute_threshold: Rebuild if ||A_new - A_old||/||A_old|| > threshold, where
-            the norm is taken over the stored matrix values (0 = never rebuild because of
-            matrix changes).
-        :raises ValidationError: If `update_frequency` or `recompute_threshold` is negative.
-        """
-        if update_frequency < 0:
-            raise ValidationError(
-                f"`update_frequency` must be zero or greater, got {update_frequency}."
-            )
-        if recompute_threshold < 0:
-            raise ValidationError(
-                f"`recompute_threshold` must be zero or greater, got {recompute_threshold}."
-            )
-
-        if isinstance(factory, str):
-            self.factory = get_preconditioner_factory(factory)
-            self._name = name or factory
-        else:
-            self.factory = factory
-            self._name = name or str(getattr(factory, "__name__", repr(factory)))
-
-        self.update_frequency = update_frequency
-        self.recompute_threshold = recompute_threshold
-
-        self._lock = threading.Lock()
-        self._cached_M: LinearOperator | None = None
-        self._cached_A_data: npt.NDArray | None = None
-        self._cached_A_indices: npt.NDArray | None = None
-        self._cached_A_indptr: npt.NDArray | None = None
-        self._cached_A_shape: tuple[int, int] | None = None
-        self._call_count = 0
-
-    @property
-    def name(self) -> str:
-        """Returns the name this preconditioner factory is registered under."""
-        return self._name
-
-    def __call__(self, A_csr: csr_array | csr_matrix) -> LinearOperator:
-        """
-        Gets preconditioner, reusing cache if possible.
-
-        :param A_csr: Current coefficient matrix
-        :return: Preconditioner (cached or newly built)
-        """
-        with self._lock:
-            if self._should_recompute(A_csr):
-                logger.debug(
-                    "Rebuilding %s preconditioner (reused %d times, threshold=%.2f%%)",
-                    self._name,
-                    self._call_count,
-                    100.0 * self.recompute_threshold,
-                )
-                self._cached_M = self.factory(A_csr)
-                self._cached_A_data = A_csr.data.copy()
-                self._cached_A_indices = A_csr.indices.copy()
-                self._cached_A_indptr = A_csr.indptr.copy()
-                self._cached_A_shape = _get_matrix_shape(A_csr)
-                self._call_count = 0
-            else:
-                logger.debug(
-                    "Reusing cached %s preconditioner (call #%d/%d)",
-                    self._name,
-                    self._call_count,
-                    self.update_frequency,
-                )
-
-            self._call_count += 1
-            return typing.cast(LinearOperator, self._cached_M)
-
-    def should_recompute(self, A_csr: csr_array | csr_matrix) -> Boolean:
-        """
-        Determines if preconditioner should be rebuilt.
-
-        :param A_csr: Current coefficient matrix
-        :return: True if the next call would rebuild the preconditioner.
-        """
-        with self._lock:
-            return self._should_recompute(A_csr)
-
-    def _should_recompute(self, A_csr: csr_array | csr_matrix) -> Boolean:
-        # First call - must build
-        if (
-            self._cached_M is None
-            or self._cached_A_data is None
-            or self._cached_A_indices is None
-            or self._cached_A_indptr is None
-        ):
-            return True
-
-        # Different system: the cached preconditioner is meaningless for it
-        if (
-            _get_matrix_shape(A_csr) != self._cached_A_shape
-            or A_csr.data.shape != self._cached_A_data.shape
-            or not np.array_equal(A_csr.indptr, self._cached_A_indptr)
-            or not np.array_equal(A_csr.indices, self._cached_A_indices)
-        ):
-            return True
-
-        # Frequency-based rebuild
-        if self.update_frequency > 0 and self._call_count >= self.update_frequency:
-            return True
-
-        # Change-based rebuild (compare matrix coefficients with the Frobenius norm of the difference)
-        if self.recompute_threshold > 0:
-            diff_norm = np.linalg.norm(A_csr.data - self._cached_A_data)
-            old_norm = np.linalg.norm(self._cached_A_data)
-            if not np.isfinite(diff_norm) or not np.isfinite(old_norm):
-                return True
-
-            if old_norm > 0:
-                relative_change = diff_norm / old_norm
-                if relative_change > self.recompute_threshold:
-                    logger.debug(
-                        "Matrix changed by %.2f%% (threshold: %.2f%%)",
-                        100.0 * relative_change,
-                        100.0 * self.recompute_threshold,
-                    )
-                    return True
-
-        return False
-
-    def reset(self) -> None:
-        """Clears cache and force rebuild on next call."""
-        with self._lock:
-            self._cached_M = None
-            self._cached_A_data = None
-            self._cached_A_indices = None
-            self._cached_A_indptr = None
-            self._cached_A_shape = None
-            self._call_count = 0
-
-    def register(self, override: bool = False) -> None:
-        """
-        Registers this cached preconditioner (factory) in the preconditioner factory registry
-
-        :param override: Whether to override existing factories with the same name in the registry
-        """
-        factory = typing.cast(PreconditionerFactory, self)
-        preconditioner_factory(factory, name=self._name, override=override)
 
 
 _preconditioner_registry_lock = threading.Lock()
