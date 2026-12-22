@@ -29,7 +29,7 @@ from tests.solvers.scenarios import SCENARIOS, prepare_workspace, restore_worksp
 from tests.solvers.test_assembly import dense_jacobian
 
 TIME_STEP = 0.5
-EXACT = NewtonOptions(compiled_solve=False)
+EXACT = NewtonOptions(use_compiled_solvers=False)
 
 
 @pytest.fixture(params=[s for s in SCENARIOS if s.tag is None], ids=repr)
@@ -121,7 +121,7 @@ class TestSolverDispatch:
                 linear_preconditioner=preconditioner,
                 linear_tolerance=1e-10,
                 maximum_linear_iterations=500,
-                compiled_solve=False,
+                use_compiled_solvers=False,
                 fallback_to_direct=False,
             ),
         )
@@ -172,7 +172,7 @@ class TestSolverDispatch:
             linear_preconditioner="block_jacobi",
             linear_tolerance=1e-14,
             maximum_linear_iterations=1,
-            compiled_solve=False,
+            use_compiled_solvers=False,
             fallback_to_direct=fallback,
         )
         if fallback:
@@ -366,6 +366,71 @@ class TestCompiledSolvers:
         result = solve_linear_system(workspace=assembled, newton_options=options)
         assert result.residual_norm < 1e-3
 
+    def test_auto_on_a_large_system_runs_compiled_bicgstab_at_the_forcing_tolerance(
+        self, monkeypatch: pytest.MonkeyPatch, assembled: SolverWorkspace
+    ) -> None:
+        import bores.solvers.linear.system as system
+
+        if assembled.system.update.shape[1] != 3:
+            pytest.skip("The compiled solve is for three unknowns per cell")
+        real = system.solve_krylov_system
+        seen: list[tuple[str, float]] = []
+
+        def spy(**kwargs: object):
+            seen.append((kwargs["solver"], kwargs["tolerance"]))
+            return real(**kwargs)
+
+        monkeypatch.setattr(system, "solve_krylov_system", spy)
+        solve_linear_system(
+            workspace=assembled,
+            newton_options=NewtonOptions(linear_solver="auto", direct_solve_row_limit=1),
+            tolerance=1e-7,
+        )
+        assert seen == [("bicgstab", 1e-7)]
+
+    def test_another_preconditioner_leaves_a_large_system_to_scipy(
+        self, monkeypatch: pytest.MonkeyPatch, assembled: SolverWorkspace
+    ) -> None:
+        import bores.solvers.linear.system as system
+
+        def refuse(**kwargs: object) -> None:
+            raise AssertionError("the compiled solve was used")
+
+        monkeypatch.setattr(system, "solve_krylov_system", refuse)
+        solve_linear_system(
+            workspace=assembled,
+            newton_options=NewtonOptions(
+                linear_solver="bicgstab",
+                linear_preconditioner="block_jacobi",
+                direct_solve_row_limit=1,
+                maximum_linear_iterations=500,
+            ),
+        )
+
+    @pytest.mark.parametrize("fallback", [True, False])
+    def test_a_preconditioner_that_cannot_be_built_is_a_failed_solve(
+        self, monkeypatch: pytest.MonkeyPatch, assembled: SolverWorkspace, fallback: bool
+    ) -> None:
+        import bores.solvers.linear.preconditioners as preconditioners
+        from bores.errors import PreconditionerError, SimulationError
+
+        def broken(*args: object, **kwargs: object) -> None:
+            raise PreconditionerError("The block ILU(0) factorization is not finite.")
+
+        monkeypatch.setattr(preconditioners, "make_block_ilu_preconditioner", broken)
+        options = NewtonOptions(
+            linear_solver="bicgstab",
+            linear_preconditioner="block_ilu",
+            use_compiled_solvers=False,
+            fallback_to_direct=fallback,
+        )
+        if fallback:
+            result = solve_linear_system(workspace=assembled, newton_options=options)
+            assert result.residual_norm < 1e-8
+        else:
+            with pytest.raises(SimulationError):
+                solve_linear_system(workspace=assembled, newton_options=options)
+
     @pytest.mark.parametrize(
         ("setting", "expected"),
         [
@@ -404,7 +469,7 @@ class TestAutoSolver:
         solve_linear_system(
             workspace=workspace,
             newton_options=NewtonOptions(
-                linear_solver="auto", direct_solve_row_limit=row_limit, compiled_solve=False
+                linear_solver="auto", direct_solve_row_limit=row_limit, use_compiled_solvers=False
             ),
         )
         return seen["solver"]
@@ -562,7 +627,7 @@ class TestWellsInThePreconditioner:
             newton_options=NewtonOptions(
                 linear_solver="bicgstab",
                 linear_preconditioner="block_ilu",
-                compiled_solve=False,
+                use_compiled_solvers=False,
             ),
         )
         blocks_only = build_jacobian_matrix(workspace=workspace).tocsr()

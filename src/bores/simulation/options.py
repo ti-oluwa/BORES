@@ -532,21 +532,19 @@ class NewtonOptions:
     uses all of them.
     """
 
-    compiled_solve: Boolean = True
+    use_compiled_solvers: Boolean = True
     """
-    Whether a system of 3x3 blocks is solved by the compiled form of the solver: `"bicgstab"`,
-    `"gmres"`, `"lgmres"` or `"gcrotmk"`, with the block ILU(0), which is several times faster
-    than the same solver of SciPy on a small system. `linear_solver="auto"` uses it, instead of the
-    direct solve, for a system `direct_solve_row_limit` would solve directly. A solver named in
-    `linear_solver` runs compiled when `linear_preconditioner` is `"block_ilu"`; on a large system
-    (Norne) that is no faster than SciPy's, as the preconditioner dominates. A solve that does not
-    converge in `maximum_linear_iterations` (restart cycles for all but BiCGSTAB) is done the
-    usual way.
+    Whether a system of 3x3 blocks runs the compiled form of a solver (`"bicgstab"`, `"gmres"`,
+    `"lgmres"` or `"gcrotmk"`) with the block ILU(0), when `linear_preconditioner` is
+    `"block_ilu"`. It is 2 to 4 times faster than SciPy's on a small system and about 1.1 times on a
+    large one (Norne), where the preconditioner dominates. `linear_solver="auto"` uses it instead
+    of the direct solve for a system `direct_solve_row_limit` would solve directly, whatever the
+    preconditioner, and `"bicgstab"` then `"gmres"` for a larger one. A solve that does not
+    converge in `maximum_linear_iterations` (restart cycles for all but BiCGSTAB), or a system
+    with an aquifer coupling or scaling, is solved by SciPy.
     """
 
-    compiled_solve_tolerance: Number = attrs.field(
-        default=1e-6, validator=attrs.validators.gt(0.0)
-    )
+    small_system_tolerance: Number = attrs.field(default=1e-6, validator=attrs.validators.gt(0.0))
     """
     The relative residual the compiled solve of a small system (one `linear_solver="auto"` would
     solve directly) reaches. It does not follow the forcing term

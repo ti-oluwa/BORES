@@ -24,7 +24,7 @@ from bores.solvers.linear.blocks import (
     solve_block_ilu0,
     solve_block_ilu0_3x3,
 )
-from bores.types import Boolean, Integer, PreconditionerStr
+from bores.types import Integer, PreconditionerStr
 
 logger = logging.getLogger(__name__)
 
@@ -340,41 +340,6 @@ def make_block_ilu_preconditioner(
     return LinearOperator(shape=shape, matvec=matvec, dtype=np.float64)  # type: ignore[arg-type]
 
 
-VariableOrdering = typing.Literal["cell_major", "variable_major"]
-"""
-How the entries of a multi-variable system are laid out. With "cell_major", the entries
-of one cell are stored together, so entry `i` of cell `c` is at `c * n_variables_per_cell + i`.
-With "variable_major", all entries of one variable are stored together, so entry `i`
-of cell `c` is at `i * number_of_cells + c`.
-"""
-
-
-def _cell_major_permutation(
-    *,
-    number_of_cells: int,
-    n_variables_per_cell: int,
-    ordering: str,
-) -> npt.NDArray | None:
-    """
-    Returns the permutation that lists a system's entries in cell major order.
-
-    :return: `permutation` such that `permutation[k]` is the position, in the given
-        ordering, of the entry stored at position `k` in cell major order, or None
-        if the ordering already is cell major.
-    :raises ValidationError: If the ordering is unknown.
-    """
-    if ordering == "cell_major":
-        return None
-    if ordering == "variable_major":
-        return (
-            np
-            .arange(number_of_cells * n_variables_per_cell, dtype=np.int64)
-            .reshape(n_variables_per_cell, number_of_cells)
-            .T.reshape(-1)
-        )
-    raise ValidationError(f"Unknown ordering: {ordering!r}. Use 'cell_major' or 'variable_major'.")
-
-
 CPR_AMG_KWARGS = {
     "max_coarse": 500,
     "presmoother": ("gauss_seidel", {"sweep": "symmetric", "iterations": 1}),
@@ -393,9 +358,6 @@ def make_cpr_preconditioner(
     *,
     n_variables_per_cell: int = 3,
     pressure_variable_index: int = 0,
-    ordering: VariableOrdering = "cell_major",
-    equation_ordering: VariableOrdering | None = None,
-    decouple_pressure: Boolean = True,
     smoother: typing.Literal["block_jacobi", "ilu", "block_ilu"] = "block_jacobi",
     amg_kwargs: dict[str, typing.Any] | None = None,
     ilu_kwargs: dict[str, typing.Any] | None = None,
@@ -414,26 +376,16 @@ def make_cpr_preconditioner(
     reservoir simulations where the Jacobian is strongly coupled but the pressure
     equation dominates the long-range behavior.
 
-    The unknowns and equations may be laid out cell by cell or variable by variable, see
-    `ordering` and `equation_ordering`. The equations of a cell must be listed in the same
-    variable order as its unknowns, so that each cell's diagonal block is square and
-    invertible.
+    The unknowns and equations are laid out cell by cell, and the equations of a cell are listed
+    in the same variable order as its unknowns, so that each cell's diagonal block is square and
+    invertible. The pressure equation combines each cell's equations so that its dependence on
+    the saturations in the cell's own block is eliminated (quasi-IMPES).
 
     :param A_csr: The full Jacobian matrix in CSR format.
     :param n_variables_per_cell: Number of unknowns per grid cell
         (e.g., pressure, saturation_o, saturation_g).
     :param pressure_variable_index: Index of the pressure unknown inside each cell's
         variable block. Example: if block = [pressure, So, Sg], then index = 0.
-    :param ordering: Layout of the unknowns. "cell_major" stores the unknowns of each cell
-        together, as in [p0, So0, Sg0, p1, So1, Sg1, ...]. "variable_major" stores each
-        variable for all cells together, as in [p0, p1, ..., So0, So1, ..., Sg0, Sg1, ...].
-    :param equation_ordering: Layout of the equations, with the same meaning as `ordering`.
-        Defaults to the same layout as the unknowns.
-    :param decouple_pressure: Whether to form the pressure equation by combining each
-        cell's equations so that the dependence on saturations in the cell's own
-        block is eliminated (quasi-IMPES). When False, the pressure rows and columns
-        of the Jacobian are used directly, which is simpler but is a weaker pressure
-        equation.
     :param smoother: The second stage smoother. "block_jacobi" inverts each cell's
         diagonal block and is robust and cheap. "ilu" uses an incomplete LU
         factorization of the full Jacobian, which is more expensive and can be
@@ -445,8 +397,7 @@ def make_cpr_preconditioner(
     :return: A SciPy `LinearOperator` implementing the CPR preconditioner M such that
         x = M @ r approximately solves J^{-1} r.
     :raises ValidationError: If the matrix is not square, its size is not a multiple of
-        `n_variables_per_cell`, `pressure_variable_index` is out of range, or an ordering
-        is unknown.
+        `n_variables_per_cell` or `pressure_variable_index` is out of range.
     :raises PreconditionerError: If AMG or smoother construction fails.
     """
     A_csr = A_csr.tocsr()
@@ -475,24 +426,6 @@ def make_cpr_preconditioner(
     amg_kwargs = dict(CPR_AMG_KWARGS) if amg_kwargs is None else amg_kwargs
     ilu_kwargs = dict(CPR_ILU_KWARGS) if ilu_kwargs is None else ilu_kwargs
     number_of_cells = number_of_equations // n_variables_per_cell
-    unknown_permutation = _cell_major_permutation(
-        number_of_cells=number_of_cells,
-        n_variables_per_cell=n_variables_per_cell,
-        ordering=ordering,
-    )
-    equation_permutation = _cell_major_permutation(
-        number_of_cells=number_of_cells,
-        n_variables_per_cell=n_variables_per_cell,
-        ordering=ordering if equation_ordering is None else equation_ordering,
-    )
-    if unknown_permutation is not None or equation_permutation is not None:
-        # All work below is done on the system in cell major order.
-        if equation_permutation is not None:
-            A_csr = A_csr[equation_permutation, :]  # type: ignore
-        if unknown_permutation is not None:
-            A_csr = csr_matrix(A_csr)[:, unknown_permutation]
-        A_csr = A_csr.tocsr()
-
     pressure_dof_indices = np.arange(
         pressure_variable_index,
         number_of_equations,
@@ -500,30 +433,21 @@ def make_cpr_preconditioner(
         dtype=np.int64,
     )
 
-    block_inverses = None
-    if decouple_pressure or smoother == "block_jacobi":
-        block_inverses = invert_diagonal_blocks(A_csr, block_size=n_variables_per_cell)
+    block_inverses = invert_diagonal_blocks(A_csr, block_size=n_variables_per_cell)
 
     # Restriction: maps a full residual to the pressure equation residual.
-    restriction = None
-    if decouple_pressure:
-        assert block_inverses is not None
-        weights = block_inverses[:, pressure_variable_index, :]
-        restriction = csr_matrix(
+    weights = block_inverses[:, pressure_variable_index, :]
+    restriction = csr_matrix(
+        (
+            weights.reshape(-1),
             (
-                weights.reshape(-1),
-                (
-                    np.repeat(np.arange(number_of_cells), n_variables_per_cell),
-                    np.arange(number_of_equations),
-                ),
+                np.repeat(np.arange(number_of_cells), n_variables_per_cell),
+                np.arange(number_of_equations),
             ),
-            shape=(number_of_cells, number_of_equations),
-        )
-        pressure_matrix = (restriction @ A_csr)[:, pressure_dof_indices].tocsr()
-    else:
-        pressure_matrix = csr_matrix(A_csr)[pressure_dof_indices, :][
-            :, pressure_dof_indices
-        ].tocsr()
+        ),
+        shape=(number_of_cells, number_of_equations),
+    )
+    pressure_matrix = (restriction @ A_csr)[:, pressure_dof_indices].tocsr()
 
     try:
         M_amg = make_amg_preconditioner(pressure_matrix, **amg_kwargs)  # type: ignore
@@ -531,7 +455,6 @@ def make_cpr_preconditioner(
         raise PreconditionerError(f"AMG construction for pressure block failed: {exc}") from exc
 
     if smoother == "block_jacobi":
-        assert block_inverses is not None
         M_smoother = _block_jacobi_operator(block_inverses, matrix_shape)
     elif smoother == "block_ilu":
         M_smoother = make_block_ilu_preconditioner(A_csr, block_size=n_variables_per_cell)
@@ -546,12 +469,7 @@ def make_cpr_preconditioner(
     def matvec(residual: npt.NDArray) -> npt.NDArray:
         """Returns CPR preconditioner application: x = M^{-1} r"""
         flat = _flatten(residual)
-        if equation_permutation is not None:
-            flat = flat[equation_permutation]
-        if restriction is not None:
-            pressure_residual = restriction @ flat
-        else:
-            pressure_residual = flat[pressure_dof_indices]
+        pressure_residual = restriction @ flat
 
         pressure_correction = M_amg.matvec(pressure_residual)
         correction = np.zeros(number_of_equations, dtype=pressure_correction.dtype)
@@ -559,10 +477,6 @@ def make_cpr_preconditioner(
 
         remaining = flat - A_csr @ correction
         result = correction + M_smoother.matvec(remaining)
-        if unknown_permutation is not None:
-            reordered = np.empty_like(result)
-            reordered[unknown_permutation] = result
-            result = reordered
         return result.reshape(np.shape(residual))
 
     return LinearOperator(  # type: ignore[arg-type]

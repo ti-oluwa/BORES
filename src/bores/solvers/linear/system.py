@@ -15,7 +15,7 @@ import numpy as np
 import scipy.sparse as sparse
 from scipy.sparse.linalg import LinearOperator
 
-from bores.errors import SimulationError, SolverError
+from bores.errors import PreconditionerError, SimulationError, SolverError
 from bores.simulation.options import NewtonOptions
 from bores.solvers.boundary import AquiferLowRank, get_aquifer_coupling, get_aquifer_low_rank
 from bores.solvers.linear.krylov import KRYLOV_METHODS, solve_krylov_system
@@ -303,7 +303,6 @@ def solve_linear_system(
 
     solver = newton_options.linear_solver
     small_system = False
-    named = not (isinstance(solver, str) and solver == "auto")
     if isinstance(solver, str) and solver == "auto":
         small_system = matrix.shape[0] <= newton_options.direct_solve_row_limit
         solver = "direct" if small_system else ("bicgstab", "gmres")
@@ -331,13 +330,13 @@ def solve_linear_system(
 
     solution = None
     if (
-        newton_options.compiled_solve
+        newton_options.use_compiled_solvers
         and block_size == 3
         and border is None
         and column_scale is None
-        and (small_system or (named and newton_options.linear_preconditioner == "block_ilu"))
+        and (small_system or newton_options.linear_preconditioner == "block_ilu")
     ):
-        compiled_tolerance = newton_options.compiled_solve_tolerance if small_system else tolerance
+        compiled_tolerance = newton_options.small_system_tolerance if small_system else tolerance
         for name in compiled_solvers(solver=("bicgstab",) if small_system else solver):
             solution = solve_krylov_system(
                 blocked=blocked,
@@ -367,7 +366,7 @@ def solve_linear_system(
                 blocked=blocked_hint,
                 fallback_to_direct=bool(newton_options.fallback_to_direct),
             )
-    except SolverError as exc:
+    except (SolverError, PreconditionerError) as exc:
         raise SimulationError(f"The iterative linear solve failed: {exc}") from exc
 
     if column_scale is not None:

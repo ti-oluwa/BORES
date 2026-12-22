@@ -206,7 +206,10 @@ def solve_system(
         except ValidationError:
             raise
         except Exception as exc:
-            raise PreconditionerError(f"Error building preconditioner: {exc}") from exc
+            if not fallback_to_direct:
+                raise PreconditionerError(f"Error building preconditioner: {exc}") from exc
+            logger.warning(f"The preconditioner could not be built ({exc}); solving directly.")
+            names = ("direct",)
 
     rhs_norm = np.linalg.norm(rhs)
     accepted_residual = max(rtol * rhs_norm, atol) * RESIDUAL_VERIFICATION_FACTOR
