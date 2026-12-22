@@ -326,8 +326,28 @@ def make_amg_preconditioner(
     :return: A SciPy `LinearOperator` that represents the AMG preconditioner.
     """
     _check_matrix_is_square(A_csr)
-    solver = pyamg.smoothed_aggregation_solver(A_csr.tocsr(), **kwargs)
+    solver = pyamg.smoothed_aggregation_solver(as_pyamg_matrix(A_csr), **kwargs)
     return solver.aspreconditioner(cycle=cycle)
+
+
+def as_pyamg_matrix(A: csr_array | csr_matrix) -> csr_matrix:
+    """
+    Gives a matrix PyAMG's compiled routines accept: CSR with 32-bit indices, which they require.
+    A matrix built from a block matrix can have 64-bit indices, which PyAMG rejects.
+
+    :param A: The coefficient matrix.
+    :return: The matrix as `csr_matrix`, sharing its values when its indices are already 32-bit.
+    """
+    matrix = csr_matrix(A)
+    if matrix.indices.dtype != np.int32 or matrix.indptr.dtype != np.int32:
+        limit = np.iinfo(np.int32).max
+        if matrix.nnz > limit or matrix.shape[0] > limit or matrix.shape[1] > limit:
+            raise PreconditionerError("The matrix is too large for PyAMG's 32-bit indices.")
+        matrix = csr_matrix(
+            (matrix.data, matrix.indices.astype(np.int32), matrix.indptr.astype(np.int32)),
+            shape=matrix.shape,
+        )
+    return matrix
 
 
 def make_diagonal_preconditioner(

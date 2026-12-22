@@ -26,8 +26,8 @@ def restore_precision() -> Iterator[None]:
 class TestPrecision:
     """The active floating-point precision and how to change it."""
 
-    def test_the_default_is_single_precision(self) -> None:
-        assert np.dtype(get_dtype()) == np.float32
+    def test_the_default_is_double_precision(self) -> None:
+        assert np.dtype(get_dtype()) == np.float64
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64, "float64"])
     def test_set_dtype_changes_the_active_dtype(self, dtype: type[np.floating] | str) -> None:

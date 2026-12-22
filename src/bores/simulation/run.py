@@ -176,6 +176,7 @@ def run(
     metrics: typing.Sequence[Metric] = (),
     display: Display = "none",
     every: Integer = 1,
+    validate: Boolean = True,
 ) -> typing.Generator[RunSummary, None, None]: ...
 @typing.overload
 def run(
@@ -187,6 +188,7 @@ def run(
     metrics: typing.Sequence[Metric] = (),
     display: Display = "none",
     every: Integer = 1,
+    validate: Boolean = True,
 ) -> typing.Generator[RunUpdate, None, None]: ...
 @typing.overload
 def run(
@@ -198,6 +200,7 @@ def run(
     metrics: typing.Sequence[Metric] = (),
     display: Display = "none",
     every: Integer = 1,
+    validate: Boolean = True,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
 
 
@@ -210,6 +213,7 @@ def run(
     metrics: typing.Sequence[Metric] = (),
     display: Display = "none",
     every: Integer = 1,
+    validate: Boolean = True,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]:
     """
     Runs `case` to the end of its timer, yielding its progress along the way.
@@ -234,9 +238,12 @@ def run(
     :param display: How to show progress: `"panel"` for a live terminal panel, `"bar"` for a
         progress bar, `"log"` for a line per step in the log, or `"none"` (the default).
     :param every: Refreshes the panel or writes a log line every this many accepted steps.
+    :param validate: Whether to validate the case (`SimulationCase.validate`) before the run
+        starts, logging its time. Turn it off for a case that is already known to be valid.
     :returns: A generator of `RunUpdate` or of `RunSummary`, by `yield_states`.
     :raises SimulationError: If a step cannot be solved at the smallest step the timer allows.
     :raises ValidationError: If `display` is not one of the names above.
+    :raises CaseValidationError: If `validate` is set and the case is not valid.
     """
     live = list(observers)
     shown = build_display_observer(display, every=every)
@@ -259,6 +266,7 @@ def run(
                 newton_options=newton_options,
                 observers=live,
                 metrics=tuple(metrics),
+                validate=validate,
             )
     except BaseException as error:
         failure = error
@@ -310,12 +318,17 @@ def _run(
     newton_options: NewtonOptions | None,
     observers: list[RunObserver],
     metrics: tuple[Metric, ...] = (),
+    validate: Boolean = True,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]:
     """Main simulation run loop"""
     runspec = case.runspec
     timer = runspec.timer
     assert timer is not None
     options = newton_options or runspec.newton_options
+    if validate:
+        # Raises `CaseValidationError` listing every error; warnings are logged
+        with logs.timed(logger, "Validating the case", level=logging.INFO):
+            case.validate()
     case.sync_timer()
     logger.info(
         f"Array numerical precision: {np.dtype(case.dtype).name!r} for the states it yields, "

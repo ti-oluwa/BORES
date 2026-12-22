@@ -8,6 +8,7 @@ stored per face or per record.
 """
 
 import typing
+import warnings
 
 import attrs
 import numba
@@ -131,6 +132,7 @@ def build_region_multipliers(
     :returns: A table for each array named, or `None` if the deck has no `MULTREGT`.
     :raises ValidationError: If a record has a negative multiplier or names an array the deck
         does not have.
+    :warns UserWarning: If a record names a region that no cell is in.
     """
     records = deck_file.get("MULTREGT")
     if not records:
@@ -158,6 +160,14 @@ def build_region_multipliers(
         source = int(record["source_region"])
         target = int(record["target_region"])
         every = present[name]
+        missing = [region for region in (source, target) if region >= 0 and region not in every]
+        if missing:
+            warnings.warn(
+                f"`MULTREGT` multiplies between region(s) {sorted(set(missing))} of "
+                f"`{name.upper()}`, which no cell is in, so this record has no effect.",
+                UserWarning,
+                stacklevel=2,
+            )
         sources = [source] if source >= 0 else every.tolist()
         targets = [target] if target >= 0 else every.tolist()
         for first in sources:

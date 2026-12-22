@@ -1,6 +1,7 @@
 """Tests for `bores.reservoir.multregt`."""
 
 import typing
+import warnings
 
 import numpy as np
 import pytest
@@ -123,6 +124,15 @@ class TestBuildRegionMultipliers:
         (table,) = build(" 1 2 0.1 XZ NNC /\n")
         assert table.pair_axes.tolist() == [1 | 4]
         assert table.pair_connections.tolist() == [CONNECTION_CODES["NNC"]]
+
+    def test_a_record_for_a_region_no_cell_is_in_warns_that_it_has_no_effect(self) -> None:
+        with pytest.warns(UserWarning, match=r"region\(s\) \[7\].*no effect"):
+            build(" 1 7 0.1 /\n")
+
+    def test_a_record_for_regions_that_exist_does_not_warn(self) -> None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            build(" 1 2 0.1 /\n 2 1* 0.5 /\n")
 
     def test_a_negative_multiplier_is_refused(self) -> None:
         with pytest.raises(ValidationError, match="negative multiplier"):

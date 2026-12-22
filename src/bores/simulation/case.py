@@ -234,6 +234,7 @@ class SimulationCase:
         metrics: "typing.Sequence[Metric]" = (),
         display: "Display" = "none",
         every: "Integer" = 1,
+        validate: "Boolean" = True,
     ) -> "typing.Generator[RunSummary, None, None]": ...
     @typing.overload
     def run(
@@ -245,6 +246,7 @@ class SimulationCase:
         metrics: "typing.Sequence[Metric]" = (),
         display: "Display" = "none",
         every: "Integer" = 1,
+        validate: "Boolean" = True,
     ) -> "typing.Generator[RunUpdate, None, None]": ...
     @typing.overload
     def run(
@@ -256,6 +258,7 @@ class SimulationCase:
         metrics: "typing.Sequence[Metric]" = (),
         display: "Display" = "none",
         every: "Integer" = 1,
+        validate: "Boolean" = True,
     ) -> "typing.Generator[RunUpdate, None, None]": ...
     @typing.overload
     def run(
@@ -267,6 +270,7 @@ class SimulationCase:
         metrics: "typing.Sequence[Metric]" = (),
         display: "Display" = "none",
         every: "Integer" = 1,
+        validate: "Boolean" = True,
     ) -> "typing.Generator[RunUpdate | RunSummary, None, None]": ...
 
     def run(
@@ -278,6 +282,7 @@ class SimulationCase:
         metrics: "typing.Sequence[Metric]" = (),
         display: "Display" = "none",
         every: "Integer" = 1,
+        validate: "Boolean" = True,
     ) -> "typing.Generator[RunUpdate | RunSummary, None, None]":
         """
         Runs the case to the end of its timer with the fully implicit solver, yielding progress.
@@ -296,9 +301,12 @@ class SimulationCase:
         :param display: How to show progress: `"panel"` for a live terminal panel, `"bar"` for a
             progress bar, `"log"` for a line per step in the log, or `"none"` (the default).
         :param every: Refreshes the panel or writes a log line every this many accepted steps.
+        :param validate: Whether to validate the case (`validate`) before the run starts, which is
+            logged with its time. Turn it off for a case that is already known to be valid.
         :returns: A generator of `RunUpdate` or `RunSummary`, by `yield_states`. The summary is one
             live object, final after the last item.
         :raises SimulationError: If a step cannot be solved at the smallest step the timer allows.
+        :raises CaseValidationError: If `validate` is set and the case is not valid.
         """
         from bores.simulation.run import run
 
@@ -310,6 +318,7 @@ class SimulationCase:
             metrics=metrics,
             display=display,
             every=every,
+            validate=validate,
         )
 
     def build_workspace(

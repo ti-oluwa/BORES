@@ -8,7 +8,7 @@ import pytest
 
 import bores
 from bores.blackoil.state import BlackOilModelState
-from bores.errors import SimulationError, ValidationError
+from bores.errors import CaseValidationError, SimulationError, ValidationError
 from bores.schedule.actions import EndRun
 from bores.schedule.base import Schedule
 from bores.schedule.utils import at
@@ -521,6 +521,39 @@ class TestRunLogging:
         assert sink.lines.index(started[0]) < min(
             i for i, line in enumerate(sink.lines) if "Step" in line or "Run ended" in line
         )
+
+    def test_a_run_validates_its_case_and_logs_how_long_it_took(self) -> None:
+        from bores import logs
+
+        sink = logs.MemorySink()
+        logs.configure_logging(sinks=sink, level="INFO")
+        try:
+            case, _, _ = make_fresh_case(name="three_phase")
+            drain(case)
+        finally:
+            logs.shutdown_logging()
+        assert any("Validating the case" in line for line in sink.lines)
+
+    def test_a_run_can_skip_validating_its_case(self) -> None:
+        from bores import logs
+
+        sink = logs.MemorySink()
+        logs.configure_logging(sinks=sink, level="INFO")
+        try:
+            case, _, _ = make_fresh_case(name="three_phase")
+            list(run(case, validate=False))
+        finally:
+            logs.shutdown_logging()
+        assert not any("Validating the case" in line for line in sink.lines)
+
+    def test_an_invalid_case_is_refused_before_it_runs_unless_validation_is_off(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        state = case.initial_state
+        broken = attrs.evolve(
+            case, initial_state=attrs.evolve(state, pressure=state.pressure[:-1])
+        )
+        with pytest.raises(CaseValidationError):
+            next(run(broken))
 
     def test_a_run_logs_each_newton_iteration_as_a_named_event_at_debug_only(self) -> None:
         from bores import logs

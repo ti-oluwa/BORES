@@ -14,6 +14,7 @@ from bores.solvers.linear import (
 )
 from bores.solvers.linear.registry import (
     list_preconditioner_factories,
+    make_amg_preconditioner,
     make_block_ilu_preconditioner,
     make_cpr_preconditioner,
 )
@@ -315,3 +316,27 @@ class TestSystemMatrices:
         self, assembled: SolverWorkspace
     ) -> None:
         self.assert_same_preconditioner(assembled)
+
+
+class TestAmgPreconditioner:
+    """The AMG preconditioner is built from a matrix whatever its index width."""
+
+    @pytest.mark.parametrize("index_dtype", [np.int32, np.int64])
+    def test_a_matrix_with_either_index_width_gives_a_working_preconditioner(
+        self, index_dtype: type[np.integer]
+    ) -> None:
+        n = 40
+        laplacian = sparse.diags([-1.0, 2.0, -1.0], [-1, 0, 1], shape=(n, n), format="csr")
+        matrix = sparse.csr_array(
+            (
+                laplacian.data,
+                laplacian.indices.astype(index_dtype),
+                laplacian.indptr.astype(index_dtype),
+            ),
+            shape=(n, n),
+        )
+        assert matrix.indices.dtype == index_dtype
+        preconditioner = make_amg_preconditioner(matrix)
+        residual = np.ones(n)
+        correction = preconditioner.matvec(residual)
+        assert np.linalg.norm(residual - laplacian @ correction) < np.linalg.norm(residual)
