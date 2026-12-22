@@ -77,7 +77,7 @@ class TestTuningDefaults:
     def test_the_step_size_defaults_are_the_ones_a_timer_falls_back_on(self) -> None:
         assert TUNING_DEFAULTS["initial_time_step"] == 1.0
         assert TUNING_DEFAULTS["maximum_time_step"] == 365.0
-        assert TUNING_DEFAULTS["minimum_time_step"] == 0.1
+        assert TUNING_DEFAULTS["minimum_time_step"] == 0.01
 
 
 class TestGetTuning:
@@ -126,7 +126,7 @@ class TestTuningToTimerSettings:
         assert tuning_to_timer_settings(None, include_step_sizes=True) == {
             "initial_step_size": 1.0,
             "maximum_step_size": 365.0,
-            "minimum_step_size": 0.1,
+            "minimum_step_size": 0.01,
         }
 
     def test_a_step_size_that_departs_from_its_default_is_taken_even_when_not_asked_for(
@@ -239,7 +239,7 @@ class TestLoadTimer:
         assert (timer.initial_step_size, timer.maximum_step_size, timer.minimum_step_size) == (
             1.0,
             365.0,
-            0.1,
+            0.01,
         )
 
     def test_the_other_settings_stay_at_the_timers_own_defaults(self) -> None:

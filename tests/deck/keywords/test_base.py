@@ -876,7 +876,7 @@ class TestNorneKeywords:
                 "minimum_time_step",
                 "minimum_time_step_after_chop",
             )
-        ] == [pytest.approx(v) for v in (1.0, 365.0, 0.1, 0.15)]
+        ] == [pytest.approx(v) for v in (1.0, 365.0, 0.01, 0.15)]
         assert time_step["maximum_increase_factor_after_convergence_failure"] == pytest.approx(
             1.25
         )
