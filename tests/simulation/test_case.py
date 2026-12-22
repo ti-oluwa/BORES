@@ -14,6 +14,7 @@ from bores.blackoil.satfunc.relperm.tables import TwoPhaseRelPermTable
 from bores.deck import DeckFile
 from bores.errors import CaseLoadError, ValidationError
 from bores.simulation.case import SimulationCase, load_summary_schedule
+from bores.types import Boolean
 from tests.factories import SPE1_DECK
 
 
@@ -160,17 +161,24 @@ class TestUnsupportedEndpointScaling:
         assert case.initial_state.water_saturation.size > 0
 
 
-def write_numerical_aquifer_deck(*, tmp_path: Path) -> DeckFile:
+def write_numerical_aquifer_deck(
+    *, tmp_path: Path, quiescent: Boolean = False, given_pressure: Boolean = True
+) -> DeckFile:
     """Writes SPE1 with a one-cell numerical aquifer at cell (5, 5, 3) and returns it."""
     text = SPE1_DECK.read_text(encoding="utf-8")
     marker = "\nPROPS\n"
     assert marker in text
     path = tmp_path / "numerical_aquifer.DATA"
+    pressure = "5000.0" if given_pressure else "1*"
     aquifer = (
-        "\nAQUNUM\n 1 5 5 3 50000.0 200.0 0.3 150.0 8500.0 5000.0 1 1 /\n/\n"
+        f"\nAQUNUM\n 1 5 5 3 50000.0 200.0 0.3 150.0 8500.0 {pressure} 1 1 /\n/\n"
         "\nAQUCON\n 1 5 5 2 5 2 2 'K+' /\n/\n"
     )
-    path.write_text(text.replace(marker, aquifer + marker, 1), encoding="utf-8")
+    text = text.replace(marker, aquifer + marker, 1)
+    if quiescent:
+        assert "\nGRID\n" in text
+        text = text.replace("\nGRID\n", "\nEQLOPTS\n QUIESC /\n\nGRID\n", 1)
+    path.write_text(text, encoding="utf-8")
     return DeckFile(path, encoding="utf-8")
 
 
@@ -204,6 +212,22 @@ class TestNumericalAquiferDeck:
         assert state.water_saturation[cell] == 1.0
         assert state.oil_saturation[cell] == 0.0 and state.gas_saturation[cell] == 0.0
         assert state.pressure[cell] == pytest.approx(5000.0)
+
+    @pytest.mark.parametrize(
+        ("quiescent", "given_pressure", "warns"),
+        [(True, True, True), (True, False, False), (False, True, False)],
+        ids=["quiescent with a pressure", "quiescent without one", "not quiescent"],
+    )
+    def test_a_quiescent_start_with_an_aquifer_pressure_is_warned_about(
+        self, tmp_path: Path, *, quiescent: Boolean, given_pressure: Boolean, warns: Boolean
+    ) -> None:
+        deck = write_numerical_aquifer_deck(
+            tmp_path=tmp_path, quiescent=quiescent, given_pressure=given_pressure
+        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            SimulationCase.from_deck(deck, temperature=200.0)
+        assert any("quiescent start" in str(item.message) for item in caught) is warns
 
     def test_the_other_cells_are_not_water_filled(self, case: SimulationCase) -> None:
         grid, state = case.model.reservoir.grid, case.initial_state

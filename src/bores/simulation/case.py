@@ -1055,6 +1055,20 @@ def load_case(
             raise CaseLoadError(
                 f"Failed to apply the numerical aquifers of deck file: {title!r}."
             ) from exc
+        if runspec.equilibration_options.quiescent_start and any(
+            cell.initial_pressure is not None
+            for aquifer in numerical_aquifers.aquifers
+            for cell in aquifer.cells
+        ):
+            warnings.warn(
+                f"The deck {title!r} asks for a quiescent start (`EQLOPTS QUIESC`) and gives a "
+                "numerical aquifer an initial pressure (`AQUNUM`). The flow that pressure drives "
+                "at the start is stored as an imbalance and cancelled, so the aquifer would not "
+                "move until the state changes. Leave the aquifer's pressure to equilibration, or "
+                "drop `QUIESC`.",
+                UserWarning,
+                stacklevel=2,
+            )
         logger.info(
             "Applied %d numerical aquifer(s) of %d cell(s).",
             len(numerical_aquifers.aquifers),

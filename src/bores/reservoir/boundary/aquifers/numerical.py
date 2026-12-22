@@ -12,7 +12,6 @@ import typing
 import attrs
 import numba
 import numpy as np
-import numpy.typing as npt
 from typing_extensions import Self
 
 from bores.datastructures import GridDimensions
@@ -22,7 +21,16 @@ from bores.grids.base import CellStatus, Grid
 from bores.reservoir.regions import Regions
 from bores.reservoir.rock import Permeability, Rock
 from bores.reservoir.state import ReservoirState
-from bores.types import CellArray, IntArray, Integer, Number, NumberOrArray, OneDimension
+from bores.types import (
+    Boolean,
+    BooleanCellArray,
+    CellArray,
+    IntArray,
+    Integer,
+    Number,
+    NumberOrArray,
+    OneDimension,
+)
 from bores.utils import get_darcy_flow_constant
 
 __all__ = [
@@ -127,9 +135,9 @@ def compute_reservoir_face_halves(
     permeability: CellArray,
     net_to_gross: CellArray,
     multipliers: CellArray,
-    has_multipliers: bool,
-    reservoir_active: npt.NDArray[np.bool_],
-    allow_internal: bool,
+    has_multipliers: Boolean,
+    reservoir_active: BooleanCellArray,
+    allow_internal: Boolean,
 ) -> tuple[IntArray[OneDimension], CellArray, CellArray]:
     """
     The geometric half-transmissibility of one face of each reservoir cell of a box, `2 m k A / d`
@@ -257,11 +265,11 @@ class AquiferConnection:
     multiplier: Number = 1.0
     """Multiplies the transmissibility of each connection."""
 
-    uses_face_area: bool = False
+    uses_face_area: Boolean = False
     """Whether the aquifer's half is computed with the face's area (`TRANS_OPTION 1`) and not the
     aquifer cell's cross-section."""
 
-    allow_internal_cells: bool = False
+    allow_internal_cells: Boolean = False
     """Whether a face that adjoins an active cell is connected too."""
 
 
