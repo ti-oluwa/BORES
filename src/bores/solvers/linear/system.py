@@ -352,7 +352,7 @@ def solve_linear_system(
             blocked=blocked,
             rhs=rhs,
             tolerance=newton_options.compiled_solve_tolerance,
-            maximum_iterations=int(newton_options.maximum_linear_iterations),
+            maximum_iterations=newton_options.maximum_linear_iterations,
         )
         if solution is not None and np.linalg.norm(matrix @ solution - rhs) > (
             10.0 * newton_options.compiled_solve_tolerance * np.linalg.norm(rhs)
