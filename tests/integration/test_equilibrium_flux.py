@@ -45,6 +45,7 @@ def build_workspace(tmp_path: Path, *, contact_depth: float) -> tuple[Simulation
         n_connections=0,
         runspec=case.runspec,
         dtype=np.float64,
+        diagnostics=True,
     )
     return workspace, model.reservoir.grid
 

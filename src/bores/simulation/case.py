@@ -310,7 +310,17 @@ class SimulationCase:
             every=every,
         )
 
-    def build_workspace(self, *, dtype: npt.DTypeLike = None) -> SimulationWorkspace:
+    def build_workspace(
+        self, *, dtype: npt.DTypeLike = None, diagnostics: Boolean = False
+    ) -> SimulationWorkspace:
+        """
+        Builds a workspace for the case, which a run takes its buffers from.
+
+        :param dtype: The dtype of every buffer, the case's own if not given.
+        :param diagnostics: Whether to build the mobility and transmissibility caches of the
+            initial state, which the solver does not read. They are `None` without it.
+        :returns: The workspace.
+        """
         dtype = np.dtype(dtype) if dtype is not None else self.dtype
         model = self.model
         wells = model.wells
@@ -348,6 +358,7 @@ class SimulationCase:
             hysteresis=hysteresis,
             salinity=self.salinity,
             dtype=dtype,
+            diagnostics=diagnostics,
         )
 
     @classmethod

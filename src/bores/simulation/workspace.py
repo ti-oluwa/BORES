@@ -29,6 +29,7 @@ from bores.reservoir.workspace import (
 )
 from bores.simulation.spec import RunSpec
 from bores.types import (
+    Boolean,
     CellArray,
     FluidPhase,
     IntArray,
@@ -58,11 +59,10 @@ class SimulationWorkspace(typing.NamedTuple):
     PVT/satfunc/mobility at the current cell state. Refreshed in place every timestep.
     """
 
-    transmissibilities: TransmissibilityCache
+    transmissibilities: TransmissibilityCache | None
     """
-    Per-interior-connection upwinding, gravity, and transmissibility at the current cell state. 
-    
-    Refreshed in place every timestep.
+    Per-interior-connection upwinding, gravity, and transmissibility at the current cell state.
+    `None` unless the workspace was built with `diagnostics`: the solver does not read it.
     """
 
     wells: WellsWorkspace
@@ -121,6 +121,7 @@ def build_simulation_workspace(
     salinity: CellArray | None = None,
     start_time: Number = 0.0,
     dtype: npt.DTypeLike = None,
+    diagnostics: Boolean = False,
 ) -> SimulationWorkspace:
     """
     Builds a `SimulationWorkspace` from a case's own reservoir, fluid,
@@ -138,6 +139,8 @@ def build_simulation_workspace(
     :param boundary_conditions: The run's compiled boundary conditions, if any.
     :param start_time: Simulation time the run starts at. Aquifers start responding then.
     :param dtype: Output array dtype for every buffer. `bores.precision.get_dtype()` if not given.
+    :param diagnostics: Whether to build the mobility and transmissibility caches, which are for
+        inspecting the initial state and are not read by the solver. They are `None` without it.
     :returns: The assembled `SimulationWorkspace`.
     """
     dtype = np.dtype(dtype) if dtype is not None else get_dtype()
@@ -214,19 +217,24 @@ def build_simulation_workspace(
         reference_phase=reference_phase,
         capillary_effects_enabled=capillary_effects_enabled,
         dtype=dtype,
+        diagnostics=diagnostics,
     )
-    transmissibility_cache = compute_transmissibility_cache(
-        reservoir=reservoir,
-        pvt_cache=physics_cache.pvt,
-        mobility_cache=physics_cache.mobility,
-        pressure=initial_state.pressure,
-        reference_phase=reference_phase,
-        oil_water_capillary_pressure=physics_cache.satfunc.oil_water_capillary_pressure,
-        gas_oil_capillary_pressure=physics_cache.satfunc.gas_oil_capillary_pressure,
-        gas_water_capillary_pressure=physics_cache.satfunc.gas_water_capillary_pressure,
-        gravity_enabled=runspec.physics_options.gravity_enabled,
-        capillary_effects_enabled=capillary_effects_enabled,
-        dtype=dtype,
+    transmissibility_cache = (
+        compute_transmissibility_cache(
+            reservoir=reservoir,
+            pvt_cache=physics_cache.pvt,
+            mobility_cache=physics_cache.mobility,
+            pressure=initial_state.pressure,
+            reference_phase=reference_phase,
+            oil_water_capillary_pressure=physics_cache.satfunc.oil_water_capillary_pressure,
+            gas_oil_capillary_pressure=physics_cache.satfunc.gas_oil_capillary_pressure,
+            gas_water_capillary_pressure=physics_cache.satfunc.gas_water_capillary_pressure,
+            gravity_enabled=runspec.physics_options.gravity_enabled,
+            capillary_effects_enabled=capillary_effects_enabled,
+            dtype=dtype,
+        )
+        if diagnostics and physics_cache.mobility is not None
+        else None
     )
     reservoir_workspace = ReservoirWorkspace.from_state(initial_state, dtype=dtype)
     wells_workspace = build_wells_workspace(

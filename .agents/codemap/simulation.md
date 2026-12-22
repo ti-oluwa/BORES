@@ -16,7 +16,7 @@
 `SaturationOptions` (SATOPTS/ENDSCALE/SCALECRS: hysteresis_enabled, endpoint scaling flags…), `EquilibrationOptions` (EQLOPTS), `ModelDimensions` (TABDIMS…), `NewtonOptions` (Newton and CNV/MB tolerances, linear solver and preconditioner, forcing term, regime switching, stagnation), `StepLimitOptions` (max ΔP per step), `PhysicsOptions` (capillary/gravity on, miscibility, freeze_saturation_pressure, minimum_pore_volume, DRSDT/DRVDT limits…), `PhaseOptions` (appearance thresholds, pressure_consistency_tolerance), `MessageLimits`, `ReportRequest`, `OutputOptions`; loaders `load_saturation_options/equilibration_options/model_dimensions/minimum_pore_volume/dissolution_limits/output_options`.
 
 ## workspace.py — `SimulationWorkspace` (NamedTuple)
-`reservoir: ReservoirWorkspace, physics: PhysicsCache, transmissibilities: TransmissibilityCache, wells: WellsWorkspace, hysteresis, aquifers: AquiferWorkspace|None, salinity, frozen_bubble_point_pressure, frozen_dew_point_pressure`. `build_simulation_workspace(case parts…)` allocates once; mutated in place each step. Schedule actions and summary vectors read it via `ScheduleContext.extra["workspace"]` (`schedule.summary.get_workspace`).
+`reservoir: ReservoirWorkspace, physics: PhysicsCache, transmissibilities: TransmissibilityCache | None (only with `build_workspace(diagnostics=True)`), wells: WellsWorkspace, hysteresis, aquifers: AquiferWorkspace|None, salinity, frozen_bubble_point_pressure, frozen_dew_point_pressure`. `build_simulation_workspace(case parts…)` allocates once; mutated in place each step. Schedule actions and summary vectors read it via `ScheduleContext.extra["workspace"]` (`schedule.summary.get_workspace`).
 
 ## linear solvers
 Moved to `solvers/linear/registry.py` (see `solvers.md`).

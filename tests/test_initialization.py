@@ -1909,7 +1909,7 @@ class TestDeadOilWithoutGas:
     def test_the_missing_gas_does_not_make_the_mobilities_nan(
         self, dead_oil_case: SimulationCase
     ) -> None:
-        mobility = dead_oil_case.workspace.physics.mobility
+        mobility = dead_oil_case.build_workspace(diagnostics=True).physics.mobility
         assert np.isfinite(mobility.total_mobility).all()
         assert (mobility.gas_mobility == 0.0).all()
         assert (mobility.total_mobility > 0.0).all()

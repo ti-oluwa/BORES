@@ -42,8 +42,11 @@ class PhysicsCache(typing.NamedTuple):
     satfunc: SatFuncCache
     """This cell state's saturation-function properties."""
 
-    mobility: MobilityCache
-    """Phase mobilities/fractional-flows derived from `pvt` and `satfunc`."""
+    mobility: MobilityCache | None
+    """
+    Phase mobilities/fractional-flows derived from `pvt` and `satfunc`. `None` unless the cache
+    was built with `diagnostics`: the solver builds its own and never reads this.
+    """
 
 
 def compute_physics_cache(
@@ -75,6 +78,7 @@ def compute_physics_cache(
     pvt_region_groups: RegionGroups | None = None,
     out: PhysicsCache | None = None,
     dtype: npt.DTypeLike = None,
+    diagnostics: bool = False,
 ) -> PhysicsCache:
     """
     Builds (or refresh, in place) a `PhysicsCache` from the current cell
@@ -118,6 +122,7 @@ def compute_physics_cache(
         `region_groups` is. Forwarded to `compute_satfunc_cache`.
     :param imbibition_region: Per-cell `IMBNUM`, read only when `region_groups` is not given and
         `satfunc` has hysteresis. Forwarded to `compute_satfunc_cache`.
+    :param diagnostics: Whether to build the mobility cache too, which the solver does not read.
     :param out: Previous `PhysicsCache` to overwrite in place, or `None` to
         allocate a new one.
     :param dtype: Output array dtype for any newly allocated sub-cache.
@@ -208,13 +213,21 @@ def compute_physics_cache(
         water_is_saturated=water_is_saturated,
         pvt_region_groups=pvt_region_groups,
     )
-    mobility_cache = compute_mobility_cache(
-        pvt_cache=pvt_cache,
-        satfunc_cache=satfunc_cache,
-        out=out.mobility if out is not None else None,
-        dtype=dtype,
+    mobility_cache = (
+        compute_mobility_cache(
+            pvt_cache=pvt_cache,
+            satfunc_cache=satfunc_cache,
+            out=out.mobility if out is not None else None,
+            dtype=dtype,
+        )
+        if diagnostics
+        else None
     )
 
     if out is not None:
-        return out
+        return (
+            out
+            if out.mobility is not None or mobility_cache is None
+            else out._replace(mobility=mobility_cache)
+        )
     return PhysicsCache(pvt=pvt_cache, satfunc=satfunc_cache, mobility=mobility_cache)

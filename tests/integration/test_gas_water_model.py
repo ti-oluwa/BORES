@@ -114,7 +114,7 @@ class TestGasWaterInitialState:
     def test_the_workspace_builds_with_finite_fluxes_and_a_water_reference(
         self, gas_water_case: SimulationCase
     ) -> None:
-        transmissibilities = gas_water_case.workspace.transmissibilities
+        transmissibilities = gas_water_case.build_workspace(diagnostics=True).transmissibilities
         for name in ("water_transmissibility", "gas_transmissibility", "total_transmissibility"):
             assert np.all(np.isfinite(getattr(transmissibilities, name))), name
         assert not np.any(transmissibilities.oil_transmissibility)
