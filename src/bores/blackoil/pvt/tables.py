@@ -1407,6 +1407,7 @@ class PVTTable(StoreSerializable):
         if tables is not None:
             if not derivative:
                 self._warn_extrapolation(pressure_array, temperature_array)
+
             regime = (
                 None
                 if saturated is None
@@ -1424,7 +1425,7 @@ class PVTTable(StoreSerializable):
                 saturation_pressure=np.ascontiguousarray(
                     saturation_array, dtype=np.float64
                 ).reshape(-1),
-                regime=regime,
+                regime=regime,  # type: ignore[arg-type]
                 derivative=derivative,
             ).reshape(pressure_array.shape)
             return typing.cast(
@@ -1436,13 +1437,13 @@ class PVTTable(StoreSerializable):
 
         result = np.zeros_like(pressure_array, dtype=dtype)
         saturated = select_saturated_states(  # type: ignore[assignment]
-            pressure=pressure_array,
-            saturation_pressure=saturation_array,
+            pressure=pressure_array,  # type: ignore[arg-type]
+            saturation_pressure=saturation_array,  # type: ignore[arg-type]
             saturated=saturated,
         )
-        undersaturated = ~saturated
+        undersaturated = ~saturated  # type: ignore[assignment]
 
-        if np.any(saturated):
+        if np.any(saturated):  # type: ignore[arg-type]
             result[saturated] = self.query(  # type: ignore[index]
                 name,
                 pressure_array[saturated],
@@ -1502,13 +1503,13 @@ class PVTTable(StoreSerializable):
         )
         result = np.zeros_like(pressure_array, dtype=dtype)
         saturated = select_saturated_states(  # type: ignore[assignment]
-            pressure=pressure_array,
-            saturation_pressure=dew_point_array,
+            pressure=pressure_array,  # type: ignore[arg-type]
+            saturation_pressure=dew_point_array,  # type: ignore[arg-type]
             saturated=saturated,
         )
-        undersaturated = ~saturated
+        undersaturated = ~saturated  # type: ignore[assignment]
 
-        if np.any(saturated):
+        if np.any(saturated):  # type: ignore[arg-type]
             result[saturated] = self.query(  # type: ignore[index]
                 "density",
                 pressure_array[saturated],
@@ -1842,13 +1843,13 @@ class PVTTable(StoreSerializable):
 
         result = np.zeros_like(pressure_array, dtype=dtype)
         saturated = select_saturated_states(  # type: ignore[assignment]
-            pressure=pressure_array,
-            saturation_pressure=bubble_point_array,
+            pressure=pressure_array,  # type: ignore[arg-type]
+            saturation_pressure=bubble_point_array,  # type: ignore[arg-type]
             saturated=saturated,
         )
-        undersaturated = ~saturated
+        undersaturated = ~saturated  # type: ignore[assignment]
 
-        if np.any(saturated):
+        if np.any(saturated):  # type: ignore[arg-type]
             result[saturated] = self.query(  # type: ignore[index]
                 "formation_volume_factor",
                 pressure_array[saturated],
@@ -2019,13 +2020,13 @@ class PVTTable(StoreSerializable):
 
         result = np.zeros_like(pressure_array, dtype=dtype)
         saturated = select_saturated_states(  # type: ignore[assignment]
-            pressure=pressure_array,
-            saturation_pressure=bubble_point_array,
+            pressure=pressure_array,  # type: ignore[arg-type]
+            saturation_pressure=bubble_point_array,  # type: ignore[arg-type]
             saturated=saturated,
         )
-        undersaturated = ~saturated
+        undersaturated = ~saturated  # type: ignore[assignment]
 
-        if np.any(saturated):
+        if np.any(saturated):  # type: ignore[arg-type]
             result[saturated] = self.query(  # type: ignore[index]
                 "formation_volume_factor",
                 pressure_array[saturated],
@@ -2173,13 +2174,13 @@ class PVTTable(StoreSerializable):
 
         result = np.zeros_like(pressure_array, dtype=dtype)
         saturated = select_saturated_states(  # type: ignore[assignment]
-            pressure=pressure_array,
-            saturation_pressure=bubble_point_array,
+            pressure=pressure_array,  # type: ignore[arg-type]
+            saturation_pressure=bubble_point_array,  # type: ignore[arg-type]
             saturated=saturated,
         )
-        undersaturated = ~saturated
+        undersaturated = ~saturated  # type: ignore[assignment]
 
-        if np.any(saturated):
+        if np.any(saturated):  # type: ignore[arg-type]
             result[saturated] = self.query(
                 "viscosity", pressure_array[saturated], temperature_array[saturated]
             )  # type: ignore[index]
@@ -2317,13 +2318,13 @@ class PVTTable(StoreSerializable):
 
         result = np.zeros_like(pressure_array, dtype=dtype)
         saturated = select_saturated_states(  # type: ignore[assignment]
-            pressure=pressure_array,
-            saturation_pressure=bubble_point_array,
+            pressure=pressure_array,  # type: ignore[arg-type]
+            saturation_pressure=bubble_point_array,  # type: ignore[arg-type]
             saturated=saturated,
         )
-        undersaturated = ~saturated
+        undersaturated = ~saturated  # type: ignore[assignment]
 
-        if np.any(saturated):
+        if np.any(saturated):  # type: ignore[arg-type]
             result[saturated] = self.query(  # type: ignore[index]
                 "viscosity",
                 pressure_array[saturated],
@@ -2468,13 +2469,13 @@ class PVTTable(StoreSerializable):
 
         result = np.zeros_like(pressure_array, dtype=dtype)
         saturated = select_saturated_states(  # type: ignore[assignment]
-            pressure=pressure_array,
-            saturation_pressure=bubble_point_array,
+            pressure=pressure_array,  # type: ignore[arg-type]
+            saturation_pressure=bubble_point_array,  # type: ignore[arg-type]
             saturated=saturated,
         )
-        undersaturated = ~saturated
+        undersaturated = ~saturated  # type: ignore[assignment]
 
-        if np.any(saturated):
+        if np.any(saturated):  # type: ignore[operator]
             result[saturated] = self.query(  # type: ignore[index]
                 "density", pressure_array[saturated], temperature_array[saturated]
             )
@@ -2615,13 +2616,13 @@ class PVTTable(StoreSerializable):
 
         result = np.zeros_like(pressure_array, dtype=dtype)
         saturated = select_saturated_states(  # type: ignore[assignment]
-            pressure=pressure_array,
-            saturation_pressure=bubble_point_array,
+            pressure=pressure_array,  # type: ignore[arg-type]
+            saturation_pressure=bubble_point_array,  # type: ignore[arg-type]
             saturated=saturated,
         )
-        undersaturated = ~saturated
+        undersaturated = ~saturated  # type: ignore[assignment]
 
-        if np.any(saturated):
+        if np.any(saturated):  # type: ignore[arg-type]
             result[saturated] = self.query(  # type: ignore[index]
                 "density",
                 pressure_array[saturated],
@@ -2759,12 +2760,12 @@ class PVTTable(StoreSerializable):
                 )
                 result = np.zeros_like(pressure_array, dtype=self.dtype)
                 saturated = select_saturated_states(  # type: ignore[assignment]
-                    pressure=pressure_array,
-                    saturation_pressure=bubble_point_array,
+                    pressure=pressure_array,  # type: ignore[arg-type]
+                    saturation_pressure=bubble_point_array,  # type: ignore[arg-type]
                     saturated=saturated,
                 )
-                undersaturated = ~saturated
-                if np.any(saturated):
+                undersaturated = ~saturated  # type: ignore[assignment]
+                if np.any(saturated):  # type: ignore[arg-type]
                     result[saturated] = self.query(  # type: ignore[index]
                         "compressibility",
                         pressure_array[saturated],
@@ -2980,6 +2981,7 @@ class PVTTable(StoreSerializable):
         values = evaluate(value, state_array, lower, upper)
         if values is None:
             return None
+
         value_at_state, value_at_lower, value_at_upper = values
         saturation_pressure_at_state = saturation_pressure_at_upper = None
         if saturated is None:
@@ -2994,8 +2996,9 @@ class PVTTable(StoreSerializable):
             undersaturated = ~np.broadcast_to(np.atleast_1d(saturated), pressure_array.shape)
             central_stays_undersaturated = np.ones_like(undersaturated)
         else:
-            undersaturated = pressure_array > saturation_pressure_at_state
-            central_stays_undersaturated = pressure_array > saturation_pressure_at_upper
+            undersaturated = pressure_array > saturation_pressure_at_state  # type: ignore[operator]
+            central_stays_undersaturated = pressure_array > saturation_pressure_at_upper  # type: ignore[operator]
+
         central = (value_at_upper - value_at_lower) / (upper - lower)
         backward = (value_at_state - value_at_lower) / np.where(
             can_step_back, state_array - lower, 1.0
@@ -3163,15 +3166,16 @@ class PVTTable(StoreSerializable):
             return None
         # With an imposed regime the stepped states stay on the branch they started on
         on_branch = None if saturated is None else np.False_
-        return self._undersaturated_state_derivative(
+        return self._undersaturated_state_derivative(  # type: ignore[return-value]
             value=lambda rs: self.formation_volume_factor(
-                np.broadcast_to(pressure, rs.shape),
-                np.broadcast_to(temperature, rs.shape),
+                np.broadcast_to(pressure, rs.shape),  # type: ignore[attr-defined]
+                np.broadcast_to(temperature, rs.shape),  # type: ignore[attr-defined]
                 solution_gor=rs,
-                saturated=on_branch,
+                saturated=on_branch,  # type: ignore[arg-type]
             ),
             saturation_pressure=lambda rs: self.bubble_point_pressure(
-                temperature=np.broadcast_to(temperature, rs.shape), solution_gor=rs
+                temperature=np.broadcast_to(temperature, rs.shape),  # type: ignore[attr-defined]
+                solution_gor=rs,
             ),
             pressure=pressure,
             state=solution_gor,
@@ -3209,15 +3213,16 @@ class PVTTable(StoreSerializable):
             return None
         # With an imposed regime the stepped states stay on the branch they started on
         on_branch = None if saturated is None else np.False_
-        return self._undersaturated_state_derivative(
+        return self._undersaturated_state_derivative(  # type: ignore[return-value]
             value=lambda rs: self.viscosity(
-                np.broadcast_to(pressure, rs.shape),
-                np.broadcast_to(temperature, rs.shape),
+                np.broadcast_to(pressure, rs.shape),  # type: ignore[attr-defined]
+                np.broadcast_to(temperature, rs.shape),  # type: ignore[attr-defined]
                 solution_gor=rs,
-                saturated=on_branch,
+                saturated=on_branch,  # type: ignore[arg-type]
             ),
             saturation_pressure=lambda rs: self.bubble_point_pressure(
-                temperature=np.broadcast_to(temperature, rs.shape), solution_gor=rs
+                temperature=np.broadcast_to(temperature, rs.shape),  # type: ignore[attr-defined]
+                solution_gor=rs,
             ),
             pressure=pressure,
             state=solution_gor,
@@ -3255,15 +3260,16 @@ class PVTTable(StoreSerializable):
             return None
         # With an imposed regime the stepped states stay on the branch they started on
         on_branch = None if saturated is None else np.False_
-        return self._undersaturated_state_derivative(
+        return self._undersaturated_state_derivative(  # type: ignore[return-value]
             value=lambda rs: self.density(
-                np.broadcast_to(pressure, rs.shape),
-                np.broadcast_to(temperature, rs.shape),
+                np.broadcast_to(pressure, rs.shape),  # type: ignore[attr-defined]
+                np.broadcast_to(temperature, rs.shape),  # type: ignore[attr-defined]
                 solution_gor=rs,
-                saturated=on_branch,
+                saturated=on_branch,  # type: ignore[arg-type]
             ),
             saturation_pressure=lambda rs: self.bubble_point_pressure(
-                temperature=np.broadcast_to(temperature, rs.shape), solution_gor=rs
+                temperature=np.broadcast_to(temperature, rs.shape),  # type: ignore[attr-defined]
+                solution_gor=rs,
             ),
             pressure=pressure,
             state=solution_gor,
@@ -3303,15 +3309,16 @@ class PVTTable(StoreSerializable):
             return None
         # With an imposed regime the stepped states stay on the branch they started on
         on_branch = None if saturated is None else np.False_
-        return self._undersaturated_state_derivative(
+        return self._undersaturated_state_derivative(  # type: ignore[return-value]
             value=lambda rv: self.formation_volume_factor(
-                np.broadcast_to(pressure, rv.shape),
-                np.broadcast_to(temperature, rv.shape),
+                np.broadcast_to(pressure, rv.shape),  # type: ignore[attr-defined]
+                np.broadcast_to(temperature, rv.shape),  # type: ignore[attr-defined]
                 vaporized_oil_ratio=rv,
-                saturated=on_branch,
+                saturated=on_branch,  # type: ignore[arg-type]
             ),
             saturation_pressure=lambda rv: self.dew_point_pressure(
-                np.broadcast_to(temperature, rv.shape), vaporized_oil_ratio=rv
+                np.broadcast_to(temperature, rv.shape),  # type: ignore[attr-defined]
+                vaporized_oil_ratio=rv,
             ),
             pressure=pressure,
             state=vaporized_oil_ratio,
@@ -3349,15 +3356,16 @@ class PVTTable(StoreSerializable):
             return None
         # With an imposed regime the stepped states stay on the branch they started on
         on_branch = None if saturated is None else np.False_
-        return self._undersaturated_state_derivative(
+        return self._undersaturated_state_derivative(  # type: ignore[return-value]
             value=lambda rv: self.viscosity(
-                np.broadcast_to(pressure, rv.shape),
-                np.broadcast_to(temperature, rv.shape),
+                np.broadcast_to(pressure, rv.shape),  # type: ignore[attr-defined]
+                np.broadcast_to(temperature, rv.shape),  # type: ignore[attr-defined]
                 vaporized_oil_ratio=rv,
-                saturated=on_branch,
+                saturated=on_branch,  # type: ignore[arg-type]
             ),
             saturation_pressure=lambda rv: self.dew_point_pressure(
-                np.broadcast_to(temperature, rv.shape), vaporized_oil_ratio=rv
+                np.broadcast_to(temperature, rv.shape),  # type: ignore[attr-defined]
+                vaporized_oil_ratio=rv,
             ),
             pressure=pressure,
             state=vaporized_oil_ratio,
@@ -3395,15 +3403,16 @@ class PVTTable(StoreSerializable):
             return None
         # With an imposed regime the stepped states stay on the branch they started on
         on_branch = None if saturated is None else np.False_
-        return self._undersaturated_state_derivative(
+        return self._undersaturated_state_derivative(  # type: ignore[return-value]
             value=lambda rv: self.density(
-                np.broadcast_to(pressure, rv.shape),
-                np.broadcast_to(temperature, rv.shape),
+                np.broadcast_to(pressure, rv.shape),  # type: ignore[attr-defined]
+                np.broadcast_to(temperature, rv.shape),  # type: ignore[attr-defined]
                 vaporized_oil_ratio=rv,
-                saturated=on_branch,
+                saturated=on_branch,  # type: ignore[arg-type]
             ),
             saturation_pressure=lambda rv: self.dew_point_pressure(
-                np.broadcast_to(temperature, rv.shape), vaporized_oil_ratio=rv
+                np.broadcast_to(temperature, rv.shape),  # type: ignore[attr-defined]
+                vaporized_oil_ratio=rv,
             ),
             pressure=pressure,
             state=vaporized_oil_ratio,
@@ -3504,13 +3513,13 @@ class PVTTable(StoreSerializable):
 
         result = np.zeros_like(pressure_array, dtype=dtype)
         saturated = select_saturated_states(  # type: ignore[assignment]
-            pressure=pressure_array,
-            saturation_pressure=bubble_point_array,
+            pressure=pressure_array,  # type: ignore[arg-type]
+            saturation_pressure=bubble_point_array,  # type: ignore[arg-type]
             saturated=saturated,
         )
-        undersaturated = ~saturated
+        undersaturated = ~saturated  # type: ignore[assignment]
 
-        if np.any(saturated):
+        if np.any(saturated):  # type: ignore[arg-type]
             result[saturated] = self.query(
                 "solution_gor", pressure_array[saturated], temperature_array[saturated]
             )  # type: ignore[index]
@@ -3570,8 +3579,8 @@ class PVTTable(StoreSerializable):
                     slope=np.atleast_1d(slope),
                 )
                 is_saturated = select_saturated_states(
-                    pressure=pressure_array,
-                    saturation_pressure=bubble_point_array,
+                    pressure=pressure_array,  # type: ignore[arg-type]
+                    saturation_pressure=bubble_point_array,  # type: ignore[arg-type]
                     saturated=saturated,
                 )
                 result = np.where(is_saturated, slope_array, 0.0)
