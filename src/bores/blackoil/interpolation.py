@@ -1375,10 +1375,10 @@ class LinearTable(typing.NamedTuple):
     thirds: NumberArray[OneDimension]
     """Knots of the third axis, empty for a 2-D table."""
 
-    values: NumberArray[typing.Any]
-    """The tabulated function (2-D or 3-D), `1 / B` for a reciprocal table."""
+    values: NumberArray[NDimension]
+    """The tabulated function, `1 / B` for a reciprocal table."""
 
-    slopes: NumberArray[typing.Any]
+    slopes: NumberArray[NDimension]
     """`∂g/∂P` of every pressure interval."""
 
     reciprocal: bool

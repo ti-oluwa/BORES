@@ -23,7 +23,6 @@ from bores.blackoil.interpolation import (
     evaluate_linear_split,
 )
 from bores.blackoil.pvt.data import PVTData, PVTDataSet, get_stb_to_volume_factor
-from bores.blackoil.pvt.fused import FusedOil, evaluate_live_oil
 from bores.blackoil.pvt.live_oil import invert_interpolators
 from bores.blackoil.pvt.static import StaticPVT
 from bores.constants import c
@@ -43,7 +42,6 @@ from bores.types import (
     OneDimension,
     TableQuery,
     TableResult,
-    TwoDimensions,
     UnitSystem,
 )
 from bores.units import UnitConversionTable, get_conversion_factors, resolve_unit_conversion_table
@@ -1347,94 +1345,6 @@ class PVTTable(StoreSerializable):
             return solution_gor  # type: ignore[return-value]
         return self.query("solution_gor", bubble_point_pressure, temperature)
 
-    def get_fused_oil(self) -> FusedOil | None:
-        """
-        Returns the linear tables and constants for reading every oil field of a cell in one pass
-        (`read_live_oil`), or `None` when the oil is not one that can be: not double precision,
-        no 2-D bubble-point table, tables that are not linear, no branch tables or stock-tank
-        densities.
-        """
-        found = self._split_tables.get("__oil__", False)
-        if found is not False:
-            return found
-
-        fused = None
-        if (
-            self._phase == FluidPhase.OIL
-            and np.dtype(self.dtype) == np.float64
-            and self._bubble_point_ndim == 2
-            and self._stock_tank_oil_density is not None
-            and self._stock_tank_gas_density is not None
-        ):
-            names = (
-                "formation_volume_factor",
-                "viscosity",
-                "density",
-                "compressibility",
-                "solution_gor",
-                "bubble_point_pressure",
-                "undersaturated_formation_volume_factor",
-                "undersaturated_viscosity",
-            )
-            tables = [getattr(self._interpolatants.get(name), "table", None) for name in names]
-            slopes_of_third = all(
-                name in self._third_derivative_interpolatants for name in names[-2:]
-            )
-            if (
-                all(table is not None for table in tables)
-                and tables[-1].thirds.size > 0  # type: ignore[union-attr]
-                and tables[-2].thirds.size > 0  # type: ignore[union-attr]
-                and slopes_of_third
-                and getattr(self._derivative_interpolatants.get("dpb_drs"), "table", None)
-                is not None
-            ):
-                fused = FusedOil(
-                    *tables,  # type: ignore[arg-type]
-                    stock_tank_oil_density=self._stock_tank_oil_density,
-                    stock_tank_gas_density=self._stock_tank_gas_density,
-                    stb_to_volume=self._stb_to_volume,
-                )
-        self._split_tables["__oil__"] = fused
-        return fused
-
-    def read_live_oil(
-        self,
-        pressure: NumberArray[OneDimension],
-        temperature: NumberArray[OneDimension],
-        solution_gor: NumberArray[OneDimension],
-        saturated: BooleanArray[OneDimension],
-    ) -> NumberArray[TwoDimensions] | None:
-        """
-        Reads every oil field of each cell in one pass, as the separate reads (`formation_volume_factor`,
-        `db_dp`, `viscosity`, ... `db_drs`) would for cells whose regime is imposed.
-
-        :param pressure: Oil pressure of each cell.
-        :param temperature: Temperature of each cell.
-        :param solution_gor: `Rs` of each cell.
-        :param saturated: Whether each cell is on its bubble-point curve.
-        :returns: One row for each of `bores.blackoil.pvt.fused.OIL_FIELDS`, one column for each
-            cell, or `None` when the oil cannot be read this way.
-        """
-        fused = self.get_fused_oil()
-        if fused is None:
-            return None
-        self._warn_extrapolation(pressure, temperature)
-        return evaluate_live_oil(
-            fused,
-            pressure=typing.cast(
-                "NumberArray[OneDimension]", np.ascontiguousarray(pressure, dtype=np.float64)
-            ),
-            temperature=typing.cast(
-                "NumberArray[OneDimension]", np.ascontiguousarray(temperature, dtype=np.float64)
-            ),
-            solution_gor=typing.cast(
-                "NumberArray[OneDimension]", np.ascontiguousarray(solution_gor, dtype=np.float64)
-            ),
-            saturated=typing.cast(
-                "NumberArray[OneDimension]", np.ascontiguousarray(saturated, dtype=np.float64)
-            ),
-        )
-
     def _get_split_tables(self, name: str) -> tuple[LinearTable, LinearTable] | None:
         """
         Returns the linear tables of a live phase's property, the saturation curve's and the
@@ -1526,13 +1436,13 @@ class PVTTable(StoreSerializable):
 
         result = np.zeros_like(pressure_array, dtype=dtype)
         saturated = select_saturated_states(  # type: ignore[assignment]
-            pressure=pressure_array,  # type: ignore[arg-type]
-            saturation_pressure=saturation_array,  # type: ignore[arg-type]
+            pressure=pressure_array,
+            saturation_pressure=saturation_array,
             saturated=saturated,
         )
-        undersaturated = ~saturated  # type: ignore[assignment]
+        undersaturated = ~saturated
 
-        if np.any(saturated):  # type: ignore[call-arg]
+        if np.any(saturated):
             result[saturated] = self.query(  # type: ignore[index]
                 name,
                 pressure_array[saturated],
@@ -1592,13 +1502,13 @@ class PVTTable(StoreSerializable):
         )
         result = np.zeros_like(pressure_array, dtype=dtype)
         saturated = select_saturated_states(  # type: ignore[assignment]
-            pressure=pressure_array,  # type: ignore[arg-type]
-            saturation_pressure=dew_point_array,  # type: ignore[arg-type]
+            pressure=pressure_array,
+            saturation_pressure=dew_point_array,
             saturated=saturated,
         )
-        undersaturated = ~saturated  # type: ignore[assignment]
+        undersaturated = ~saturated
 
-        if np.any(saturated):  # type: ignore[call-arg]
+        if np.any(saturated):
             result[saturated] = self.query(  # type: ignore[index]
                 "density",
                 pressure_array[saturated],
@@ -1932,13 +1842,13 @@ class PVTTable(StoreSerializable):
 
         result = np.zeros_like(pressure_array, dtype=dtype)
         saturated = select_saturated_states(  # type: ignore[assignment]
-            pressure=pressure_array,  # type: ignore[arg-type]
-            saturation_pressure=bubble_point_array,  # type: ignore[arg-type]
+            pressure=pressure_array,
+            saturation_pressure=bubble_point_array,
             saturated=saturated,
         )
-        undersaturated = ~saturated  # type: ignore[assignment]
+        undersaturated = ~saturated
 
-        if np.any(saturated):  # type: ignore[call-arg]
+        if np.any(saturated):
             result[saturated] = self.query(  # type: ignore[index]
                 "formation_volume_factor",
                 pressure_array[saturated],
@@ -2109,13 +2019,13 @@ class PVTTable(StoreSerializable):
 
         result = np.zeros_like(pressure_array, dtype=dtype)
         saturated = select_saturated_states(  # type: ignore[assignment]
-            pressure=pressure_array,  # type: ignore[arg-type]
-            saturation_pressure=bubble_point_array,  # type: ignore[arg-type]
+            pressure=pressure_array,
+            saturation_pressure=bubble_point_array,
             saturated=saturated,
         )
-        undersaturated = ~saturated  # type: ignore[assignment]
+        undersaturated = ~saturated
 
-        if np.any(saturated):  # type: ignore[call-arg]
+        if np.any(saturated):
             result[saturated] = self.query(  # type: ignore[index]
                 "formation_volume_factor",
                 pressure_array[saturated],
@@ -2263,13 +2173,13 @@ class PVTTable(StoreSerializable):
 
         result = np.zeros_like(pressure_array, dtype=dtype)
         saturated = select_saturated_states(  # type: ignore[assignment]
-            pressure=pressure_array,  # type: ignore[arg-type]
-            saturation_pressure=bubble_point_array,  # type: ignore[arg-type]
+            pressure=pressure_array,
+            saturation_pressure=bubble_point_array,
             saturated=saturated,
         )
-        undersaturated = ~saturated  # type: ignore[assignment]
+        undersaturated = ~saturated
 
-        if np.any(saturated):  # type: ignore[call-arg]
+        if np.any(saturated):
             result[saturated] = self.query(
                 "viscosity", pressure_array[saturated], temperature_array[saturated]
             )  # type: ignore[index]
@@ -2407,13 +2317,13 @@ class PVTTable(StoreSerializable):
 
         result = np.zeros_like(pressure_array, dtype=dtype)
         saturated = select_saturated_states(  # type: ignore[assignment]
-            pressure=pressure_array,  # type: ignore[arg-type]
-            saturation_pressure=bubble_point_array,  # type: ignore[arg-type]
+            pressure=pressure_array,
+            saturation_pressure=bubble_point_array,
             saturated=saturated,
         )
-        undersaturated = ~saturated  # type: ignore[assignment]
+        undersaturated = ~saturated
 
-        if np.any(saturated):  # type: ignore[call-arg]
+        if np.any(saturated):
             result[saturated] = self.query(  # type: ignore[index]
                 "viscosity",
                 pressure_array[saturated],
@@ -2558,13 +2468,13 @@ class PVTTable(StoreSerializable):
 
         result = np.zeros_like(pressure_array, dtype=dtype)
         saturated = select_saturated_states(  # type: ignore[assignment]
-            pressure=pressure_array,  # type: ignore[arg-type]
-            saturation_pressure=bubble_point_array,  # type: ignore[arg-type]
+            pressure=pressure_array,
+            saturation_pressure=bubble_point_array,
             saturated=saturated,
         )
-        undersaturated = ~saturated  # type: ignore[assignment]
+        undersaturated = ~saturated
 
-        if np.any(saturated):  # type: ignore[arg-type]
+        if np.any(saturated):
             result[saturated] = self.query(  # type: ignore[index]
                 "density", pressure_array[saturated], temperature_array[saturated]
             )
