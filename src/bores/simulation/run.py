@@ -464,6 +464,7 @@ def _run(
 
     def advance_schedule(at: Number) -> Boolean:
         nonlocal previous_time
+        applied_before = firings.applied
         try:
             case.schedule.advance(
                 case.model,
@@ -485,6 +486,9 @@ def _run(
             return True
 
         previous_time = at
+        if firings.applied != applied_before:
+            # An item may have edited what the cached properties were evaluated from
+            workspace.state.evaluated[0] = False
         refresh_well_layout(
             workspace=workspace,
             cell_center_depths=case.model.reservoir.grid.cell_center_depths,  # type: ignore[attr-defined]

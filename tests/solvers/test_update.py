@@ -70,7 +70,7 @@ class TestUpdateSwitches:
 
 @pytest.mark.integration
 class TestUpdateAfterASwitchingUpdate:
-    """Only the curves the switching tests read are evaluated once an update has switched."""
+    """Only the curves the switching tests read are evaluated once an update was not reusable."""
 
     @staticmethod
     def record_evaluations(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
@@ -86,16 +86,17 @@ class TestUpdateAfterASwitchingUpdate:
         monkeypatch.setattr(update_module, "evaluate_properties", recorded)
         return curves_only
 
-    def test_the_first_update_of_a_step_evaluates_everything_and_a_later_one_the_curves(
+    def test_an_update_after_a_reusable_one_evaluates_everything_and_after_another_the_curves(
         self, workspace: SolverWorkspace, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         if workspace.phase_system.switch_column < 0:
             pytest.skip("No switching tests without a gas column to switch")
         begin_step(workspace=workspace)
+        workspace.state.last_update_reusable[0] = True
         evaluations = self.record_evaluations(monkeypatch)
         workspace.system.update[:] = 0.0
         update_variables(workspace=workspace, relaxation=1.0, newton_options=OPTIONS)
-        workspace.state.last_update_switched[0] = True
+        workspace.state.last_update_reusable[0] = False
         update_variables(workspace=workspace, relaxation=1.0, newton_options=OPTIONS)
         assert evaluations == [False, True]
 
@@ -103,7 +104,46 @@ class TestUpdateAfterASwitchingUpdate:
         self, workspace: SolverWorkspace
     ) -> None:
         begin_step(workspace=workspace)
-        workspace.state.last_update_switched[0] = True
+        workspace.state.last_update_reusable[0] = False
         workspace.system.update[:] = 0.0
         update_variables(workspace=workspace, relaxation=1.0, newton_options=OPTIONS)
         assert not workspace.state.properties_current[0]
+
+    def test_an_update_that_changes_nothing_is_reusable_and_keeps_its_evaluation_for_the_assembly(
+        self, workspace: SolverWorkspace
+    ) -> None:
+        if workspace.phase_system.switch_column < 0:
+            pytest.skip("No switching tests without a gas column to switch")
+        begin_step(workspace=workspace)
+        workspace.state.last_update_reusable[0] = True
+        workspace.system.update[:] = 0.0
+        update_variables(workspace=workspace, relaxation=1.0, newton_options=OPTIONS)
+        state = workspace.state
+        assert state.last_update_reusable[0]
+        assert state.properties_current[0]
+        assert state.evaluated[0]
+        np.testing.assert_array_equal(state.evaluated_x, state.x)
+        np.testing.assert_array_equal(state.evaluated_tag, state.tag)
+
+    def test_a_cheap_update_that_changes_nothing_makes_the_next_one_evaluate_in_full(
+        self, workspace: SolverWorkspace, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        if workspace.phase_system.switch_column < 0:
+            pytest.skip("No switching tests without a gas column to switch")
+        begin_step(workspace=workspace)
+        workspace.state.last_update_reusable[0] = False
+        evaluations = self.record_evaluations(monkeypatch)
+        workspace.system.update[:] = 0.0
+        update_variables(workspace=workspace, relaxation=1.0, newton_options=OPTIONS)
+        assert workspace.state.last_update_reusable[0]
+        assert not workspace.state.properties_current[0]
+        update_variables(workspace=workspace, relaxation=1.0, newton_options=OPTIONS)
+        assert evaluations == [True, False]
+
+    def test_the_choice_of_evaluation_carries_over_to_the_next_step(
+        self, workspace: SolverWorkspace
+    ) -> None:
+        begin_step(workspace=workspace)
+        workspace.state.last_update_reusable[0] = False
+        begin_step(workspace=workspace)
+        assert not workspace.state.last_update_reusable[0]

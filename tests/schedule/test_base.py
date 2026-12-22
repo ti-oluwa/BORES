@@ -124,6 +124,18 @@ class TestSchedule:
         )
         assert plan.advance([], time=1.0) == ["b"]
 
+    def test_firings_count_every_item_that_fires_limited_or_not(self) -> None:
+        plan = schedule(
+            item(event=always, action=append("a")),
+            item(event=never, action=append("b")),
+            item(event=always, action=append("c"), max_firings=1, name="once"),
+        )
+        firings = Firings()
+        plan.advance([], time=1.0, firings=firings)
+        assert firings.applied == 2
+        plan.advance([], time=2.0, firings=firings)
+        assert firings.applied == 3
+
     def test_an_empty_schedule_returns_the_model_untouched(self) -> None:
         model: Model = ["kept"]
         assert schedule().advance(model, time=1.0) is model

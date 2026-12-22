@@ -102,10 +102,10 @@ def update_variables(
     in_band = False
     curves_only = False
     if system.switch_column >= 0:
-        # After an update that switched rows the iterate is not about to be reused, so the
+        # After an update that could not be reused the iterate is not about to be, so the
         # saturation functions, pore volumes and cell properties are left for the assembly: the
         # switching tests read only the PVT curves and volume factors
-        curves_only = bool(state.last_update_switched[0])
+        curves_only = not bool(state.last_update_reusable[0])
         in_band = evaluate_properties(
             workspace=workspace, clip_saturations=True, curves_only=curves_only
         )
@@ -136,16 +136,16 @@ def update_variables(
         )
 
     switches = (state.tag != tag_before).sum()
-    state.last_update_switched[0] = switches > 0
-    if (
-        x_before is not None
-        and not curves_only
-        and in_band
-        and switches == 0
-        and np.array_equal(x_before, state.x)
-    ):
-        # Nothing the switching tests read has changed since, so the next assembly can use it
-        state.properties_current[0] = True
+    if x_before is not None:
+        reusable = bool(in_band and switches == 0 and np.array_equal(x_before, state.x))
+        state.last_update_reusable[0] = reusable
+        if reusable and not curves_only:
+            # Nothing the evaluation read has changed since, so the next assembly can use it, and
+            # so can the next step if it starts here
+            state.properties_current[0] = True
+            np.copyto(state.evaluated_x, state.x)
+            np.copyto(state.evaluated_tag, state.tag)
+            state.evaluated[0] = True
     return UpdateResult(
         maximum_pressure_change=np.abs(applied[:, 0]).max(),
         maximum_saturation_change=saturation_change,

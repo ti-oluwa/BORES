@@ -53,6 +53,10 @@ class Firings(Serializable):
     last_times: dict[str, Number] = attrs.field(factory=dict)
     """The elapsed time each limited item, by name, last fired at."""
 
+    applied: int = 0
+    """How many times any item, limited or not, has fired. A change of it says the model may have
+    been edited."""
+
     def count(self, name: str, /) -> int:
         """
         Counts how many times an item has fired.
@@ -325,6 +329,8 @@ class Schedule(typing.Generic[ModelT]):
                 item=item.name,
                 time=context.time,
             )
+            if firings is not None:
+                firings.applied += 1
             if limited:
                 firings.record(name=item.name, time=context.time)  # type: ignore[union-attr]
         return model

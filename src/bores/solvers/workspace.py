@@ -235,10 +235,12 @@ class VariableState(typing.NamedTuple):
     vaporized_ceiling_cells: FloatArray[OneDimension]
     """Shape `(n_cells,)`. Scratch: each free-gas row's `Rv` ceiling at its cell, infinite elsewhere."""
 
-    last_update_switched: BooleanArray[OneDimension]
+    last_update_reusable: BooleanArray[OneDimension]
     """
-    Shape `(1,)`. Whether the last variable update of this step switched a row. The next update
-    then reads only the curves its switching tests need, instead of evaluating everything.
+    Shape `(1,)`. Whether the last variable update left an iterate that the evaluation it made
+    still described: no row switched or was clipped and every saturation was in band. If so the
+    next update evaluates in full, which its assembly can then reuse. Otherwise the next update
+    reads only the curves its switching tests need.
     """
 
     evaluated_x: FloatArray[TwoDimensions]
@@ -777,7 +779,7 @@ def build_solver_workspace(
         effective_vaporized_curve=np.zeros(grid.n_cells, dtype=FLOAT),  # type: ignore[arg-type]
         solution_gor_ceiling_cells=np.full(grid.n_cells, np.inf, dtype=FLOAT),  # type: ignore[arg-type]
         vaporized_ceiling_cells=np.full(grid.n_cells, np.inf, dtype=FLOAT),  # type: ignore[arg-type]
-        last_update_switched=np.zeros(1, dtype=np.bool_),  # type: ignore[arg-type]
+        last_update_reusable=np.ones(1, dtype=np.bool_),  # type: ignore[arg-type]
         evaluated_x=x.copy(),  # type: ignore[arg-type]
         evaluated_tag=tag.copy(),
         evaluated=np.zeros(1, dtype=np.bool_),  # type: ignore[arg-type]
