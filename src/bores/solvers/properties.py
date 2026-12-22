@@ -70,7 +70,7 @@ def evaluate_properties(
         the saturation curves and volume factors at its pressure are wanted.
     :returns: Whether every saturation was within round-off of `[0, 1]` before any clipping.
     :param curves_only: Refresh only the PVT cache (the saturated ratio curves and volume factors
-        at the iterate's pressure), which is what the variable switching reads. The saturation
+        at the iterate's pressure, which is what the variable switching reads, and nothing else of it). The saturation
         functions keep what the last full evaluation left, which only enter the PVT through
         capillary pressure.
     """
@@ -171,6 +171,7 @@ def evaluate_properties(
         gas_is_saturated=gas_is_saturated,
         water_is_saturated=water_is_saturated,
         pvt_region_groups=inputs.pvt_region_groups,
+        switching_only=curves_only,
     )
     pvt_arguments["solution_gor_ceiling"], pvt_arguments["vaporized_oil_ratio_ceiling"] = (
         scatter_ratio_ceilings(workspace=workspace)

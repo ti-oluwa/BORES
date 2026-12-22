@@ -341,6 +341,7 @@ def compute_pvt_cache(
     solution_gor_ceiling: CellArray | None = None,
     vaporized_oil_ratio_ceiling: CellArray | None = None,
     diagnostics: bool | None = None,
+    switching_only: Boolean = False,
 ) -> PVTCache:
     """
     Builds (or refresh, in place) a `PVTCache` from the current cell state.
@@ -448,6 +449,10 @@ def compute_pvt_cache(
         solver does not read (compressibilities, `z`, bubble and dew points). `None`, the default,
         follows the cache: a new cache has them, and `out` is filled as it was built. `False` with
         an `out` that holds them leaves them as they are, and `True` needs an `out` that has them.
+    :param switching_only: Evaluate only what the variable switching reads: the saturated `Rs`, `Rv`
+        and `Rsw` curves and the formation volume factors, in the same regime and under the same
+        ceilings as a full evaluation. Everything else (viscosities, densities, derivatives,
+        diagnostics) is left `NaN`, so a read of it by mistake shows.
     :param pvt_region_groups: The cells grouped by `pvt_region` (as `group_cells_by_region` builds
         it with `saturation_region=pvt_region`), built once per run. Without it the regions are
         searched for on every call.
@@ -493,6 +498,8 @@ def compute_pvt_cache(
             "`diagnostics` needs a cache built with them: `make_new_cache(..., diagnostics=True)`."
         )
     diagnostics = holds_diagnostics if diagnostics is None else diagnostics
+    if switching_only:
+        diagnostics = False
     has_capillary_pressure = capillary_effects_enabled and any(
         array is not None
         for array in (
@@ -599,41 +606,42 @@ def compute_pvt_cache(
                 bubble_point_pressure=bubble_point,
                 saturated=oil_regime,
             )
-            cache.dbo_dp[mask] = oil.db_dp(  # type: ignore[arg-type]
-                p,
-                t,
-                solution_gor=solution_gor_estimate,
-                bubble_point_pressure=bubble_point,
-                saturated=oil_regime,
-            )
-            cache.oil_viscosity[mask] = oil.viscosity(  # type: ignore[arg-type]
-                p,
-                t,
-                solution_gor=solution_gor_estimate,
-                bubble_point_pressure=bubble_point,
-                saturated=oil_regime,
-            )
-            cache.dμo_dp[mask] = oil.dμ_dp(  # type: ignore[arg-type]
-                p,
-                t,
-                solution_gor=solution_gor_estimate,
-                bubble_point_pressure=bubble_point,
-                saturated=oil_regime,
-            )
-            cache.oil_density[mask] = oil.density(  # type: ignore[arg-type]
-                p,
-                t,
-                solution_gor=solution_gor_estimate,
-                bubble_point_pressure=bubble_point,
-                saturated=oil_regime,
-            )
-            cache.dρo_dp[mask] = oil.dρ_dp(  # type: ignore[arg-type]
-                p,
-                t,
-                solution_gor=solution_gor_estimate,
-                bubble_point_pressure=bubble_point,
-                saturated=oil_regime,
-            )
+            if not switching_only:
+                cache.dbo_dp[mask] = oil.db_dp(  # type: ignore[arg-type]
+                    p,
+                    t,
+                    solution_gor=solution_gor_estimate,
+                    bubble_point_pressure=bubble_point,
+                    saturated=oil_regime,
+                )
+                cache.oil_viscosity[mask] = oil.viscosity(  # type: ignore[arg-type]
+                    p,
+                    t,
+                    solution_gor=solution_gor_estimate,
+                    bubble_point_pressure=bubble_point,
+                    saturated=oil_regime,
+                )
+                cache.dμo_dp[mask] = oil.dμ_dp(  # type: ignore[arg-type]
+                    p,
+                    t,
+                    solution_gor=solution_gor_estimate,
+                    bubble_point_pressure=bubble_point,
+                    saturated=oil_regime,
+                )
+                cache.oil_density[mask] = oil.density(  # type: ignore[arg-type]
+                    p,
+                    t,
+                    solution_gor=solution_gor_estimate,
+                    bubble_point_pressure=bubble_point,
+                    saturated=oil_regime,
+                )
+                cache.dρo_dp[mask] = oil.dρ_dp(  # type: ignore[arg-type]
+                    p,
+                    t,
+                    solution_gor=solution_gor_estimate,
+                    bubble_point_pressure=bubble_point,
+                    saturated=oil_regime,
+                )
 
             if diagnostics:
                 compressibility = oil.compressibility(
@@ -646,36 +654,38 @@ def compute_pvt_cache(
                 if compressibility is not None:
                     cache.oil_compressibility[mask] = compressibility  # type: ignore[index]
 
-            solution_gor = oil.solution_gas_to_oil_ratio(
-                p,
-                t,
-                solution_gor=solution_gor_estimate,
-                bubble_point_pressure=bubble_point,
-                saturated=oil_regime,
-            )
-            if solution_gor is not None:
-                if oil_regime is not None:
-                    # An undersaturated cell keeps the `Rs` it was given, not a re-read of it
-                    solution_gor = np.where(oil_regime, solution_gor, solution_gor_estimate)  # type: ignore[arg-type]
-                cache.solution_gas_oil_ratio[mask] = solution_gor
+            if not switching_only:
+                solution_gor = oil.solution_gas_to_oil_ratio(
+                    p,
+                    t,
+                    solution_gor=solution_gor_estimate,
+                    bubble_point_pressure=bubble_point,
+                    saturated=oil_regime,
+                )
+                if solution_gor is not None:
+                    if oil_regime is not None:
+                        # An undersaturated cell keeps the `Rs` it was given, not a re-read of it
+                        solution_gor = np.where(oil_regime, solution_gor, solution_gor_estimate)  # type: ignore[arg-type]
+                    cache.solution_gas_oil_ratio[mask] = solution_gor
 
             if saturated_solution_gor is None:
                 saturated_solution_gor = oil.query("solution_gor", p, t)
             if saturated_solution_gor is not None:
                 cache.saturated_solution_gas_oil_ratio[mask] = saturated_solution_gor
 
-            solution_gor_dp = oil.drs_dp(
-                p,
-                t,
-                solution_gor=solution_gor_estimate,
-                bubble_point_pressure=bubble_point,
-                saturated=oil_regime,
-            )
-            if solution_gor_dp is not None:
-                cache.drs_dp[mask] = solution_gor_dp
-            if capped_oil is not None:
-                # A capped cell's `Rs` does not move with pressure
-                cache.drs_dp[mask] = np.where(capped_oil, 0.0, cache.drs_dp[mask])
+            if not switching_only:
+                solution_gor_dp = oil.drs_dp(
+                    p,
+                    t,
+                    solution_gor=solution_gor_estimate,
+                    bubble_point_pressure=bubble_point,
+                    saturated=oil_regime,
+                )
+                if solution_gor_dp is not None:
+                    cache.drs_dp[mask] = solution_gor_dp
+                if capped_oil is not None:
+                    # A capped cell's `Rs` does not move with pressure
+                    cache.drs_dp[mask] = np.where(capped_oil, 0.0, cache.drs_dp[mask])
 
             if diagnostics and bubble_point is not None:
                 if oil_regime is not None:
@@ -683,7 +693,7 @@ def compute_pvt_cache(
                     bubble_point = np.where(oil_regime, p, bubble_point)
                 cache.bubble_point_pressure[mask] = bubble_point  # type: ignore[index]
 
-            if not freeze_saturation_pressure:
+            if not freeze_saturation_pressure and not switching_only:
                 assert solution_gor_estimate is not None
                 bubble_point_drs = oil.dpb_drs(solution_gor_estimate, t) if diagnostics else None
                 if bubble_point_drs is not None:
@@ -748,28 +758,31 @@ def compute_pvt_cache(
                         dissolved_gas = np.asarray(solubility_limit)
                     else:
                         dissolved_gas = np.where(water_regime, solubility_limit, dissolved_gas)
-                    water_solubility_dp = tables.gas.drsw_dp(p_water, t, salinity=s)
+                    water_solubility_dp = (
+                        None if switching_only else tables.gas.drsw_dp(p_water, t, salinity=s)
+                    )
 
             cache.water_formation_volume_factor[mask] = water.formation_volume_factor(  # type: ignore[arg-type]
                 p_water, t, salinity=s, dissolved_gas_ratio=dissolved_gas
             )
-            cache.dbw_dp[mask] = water.db_dp(  # type: ignore[arg-type]
-                p_water, t, salinity=s, dissolved_gas_ratio=dissolved_gas
-            )
-            cache.water_viscosity[mask] = water.viscosity(p_water, t, salinity=s)  # type: ignore[arg-type]
-            cache.dμw_dp[mask] = water.dμ_dp(p_water, t, salinity=s)  # type: ignore[arg-type]
-            cache.water_density[mask] = water.density(  # type: ignore[arg-type]
-                p_water, t, salinity=s, dissolved_gas_ratio=dissolved_gas
-            )
-            cache.dρw_dp[mask] = water.dρ_dp(  # type: ignore[arg-type]
-                p_water, t, salinity=s, dissolved_gas_ratio=dissolved_gas
-            )
-            compressibility = (
-                water.compressibility(p_water, t, salinity=s) if diagnostics else None
-            )
-            if compressibility is not None:
-                cache.water_compressibility[mask] = compressibility  # type: ignore[index]
-            if dissolved_gas is not None:
+            if not switching_only:
+                cache.dbw_dp[mask] = water.db_dp(  # type: ignore[arg-type]
+                    p_water, t, salinity=s, dissolved_gas_ratio=dissolved_gas
+                )
+                cache.water_viscosity[mask] = water.viscosity(p_water, t, salinity=s)  # type: ignore[arg-type]
+                cache.dμw_dp[mask] = water.dμ_dp(p_water, t, salinity=s)  # type: ignore[arg-type]
+                cache.water_density[mask] = water.density(  # type: ignore[arg-type]
+                    p_water, t, salinity=s, dissolved_gas_ratio=dissolved_gas
+                )
+                cache.dρw_dp[mask] = water.dρ_dp(  # type: ignore[arg-type]
+                    p_water, t, salinity=s, dissolved_gas_ratio=dissolved_gas
+                )
+                compressibility = (
+                    water.compressibility(p_water, t, salinity=s) if diagnostics else None
+                )
+                if compressibility is not None:
+                    cache.water_compressibility[mask] = compressibility  # type: ignore[index]
+            if dissolved_gas is not None and not switching_only:
                 water_fvf_drsw = water.db_drsw(p_water, t)
                 if water_fvf_drsw is not None:
                     cache.dbw_drsw[mask] = water_fvf_drsw
@@ -849,21 +862,22 @@ def compute_pvt_cache(
             cache.gas_formation_volume_factor[mask] = gas.formation_volume_factor(  # type: ignore[arg-type]
                 p_gas, t, vaporized_oil_ratio=rv_state, saturated=gas_regime
             )
-            cache.dbg_dp[mask] = gas.db_dp(  # type: ignore[arg-type]
-                p_gas, t, vaporized_oil_ratio=rv_state, saturated=gas_regime
-            )
-            cache.gas_viscosity[mask] = gas.viscosity(  # type: ignore[arg-type]
-                p_gas, t, vaporized_oil_ratio=rv_state, saturated=gas_regime
-            )
-            cache.dμg_dp[mask] = gas.dμ_dp(  # type: ignore[arg-type]
-                p_gas, t, vaporized_oil_ratio=rv_state, saturated=gas_regime
-            )
-            cache.gas_density[mask] = gas.density(  # type: ignore[arg-type]
-                p_gas, t, vaporized_oil_ratio=rv_state, saturated=gas_regime
-            )
-            cache.dρg_dp[mask] = gas.dρ_dp(  # type: ignore[arg-type]
-                p_gas, t, vaporized_oil_ratio=rv_state, saturated=gas_regime
-            )
+            if not switching_only:
+                cache.dbg_dp[mask] = gas.db_dp(  # type: ignore[arg-type]
+                    p_gas, t, vaporized_oil_ratio=rv_state, saturated=gas_regime
+                )
+                cache.gas_viscosity[mask] = gas.viscosity(  # type: ignore[arg-type]
+                    p_gas, t, vaporized_oil_ratio=rv_state, saturated=gas_regime
+                )
+                cache.dμg_dp[mask] = gas.dμ_dp(  # type: ignore[arg-type]
+                    p_gas, t, vaporized_oil_ratio=rv_state, saturated=gas_regime
+                )
+                cache.gas_density[mask] = gas.density(  # type: ignore[arg-type]
+                    p_gas, t, vaporized_oil_ratio=rv_state, saturated=gas_regime
+                )
+                cache.dρg_dp[mask] = gas.dρ_dp(  # type: ignore[arg-type]
+                    p_gas, t, vaporized_oil_ratio=rv_state, saturated=gas_regime
+                )
 
             if diagnostics:
                 compressibility = gas.compressibility(
@@ -882,24 +896,25 @@ def compute_pvt_cache(
             if saturated_rv is not None:
                 cache.saturated_vaporized_oil_gas_ratio[mask] = saturated_rv
 
-            if gas_regime is not None and rv_state is not None and saturated_rv is not None:
-                # An undersaturated cell keeps the `Rv` it was given, even past the curve
-                vaporized_oil_gas_ratio = np.where(gas_regime, saturated_rv, rv_state)  # type: ignore[arg-type]
-            else:
-                vaporized_oil_gas_ratio = (
-                    gas.vaporized_oil_gas_ratio(p_gas, t, vaporized_oil_ratio=rv_state)
-                    if rv_state is not None
-                    else saturated_rv
-                )
-            if vaporized_oil_gas_ratio is not None:
-                cache.vaporized_oil_gas_ratio[mask] = vaporized_oil_gas_ratio
+            if not switching_only:
+                if gas_regime is not None and rv_state is not None and saturated_rv is not None:
+                    # An undersaturated cell keeps the `Rv` it was given, even past the curve
+                    vaporized_oil_gas_ratio = np.where(gas_regime, saturated_rv, rv_state)  # type: ignore[arg-type]
+                else:
+                    vaporized_oil_gas_ratio = (
+                        gas.vaporized_oil_gas_ratio(p_gas, t, vaporized_oil_ratio=rv_state)
+                        if rv_state is not None
+                        else saturated_rv
+                    )
+                if vaporized_oil_gas_ratio is not None:
+                    cache.vaporized_oil_gas_ratio[mask] = vaporized_oil_gas_ratio
 
-            drv_dp = gas.drv_dp(p_gas, t, vaporized_oil_ratio=rv_state, saturated=gas_regime)
-            if drv_dp is not None:
-                cache.drv_dp[mask] = drv_dp
-            if capped_gas is not None:
-                # A capped cell's `Rv` does not move with pressure
-                cache.drv_dp[mask] = np.where(capped_gas, 0.0, cache.drv_dp[mask])
+                drv_dp = gas.drv_dp(p_gas, t, vaporized_oil_ratio=rv_state, saturated=gas_regime)
+                if drv_dp is not None:
+                    cache.drv_dp[mask] = drv_dp
+                if capped_gas is not None:
+                    # A capped cell's `Rv` does not move with pressure
+                    cache.drv_dp[mask] = np.where(capped_gas, 0.0, cache.drv_dp[mask])
 
             if diagnostics:
                 # A 2-D `Pdew(Rv, T)` table needs the gas's Rv: its own when given, else the
@@ -913,7 +928,7 @@ def compute_pvt_cache(
                         dew_point = np.where(gas_regime, p_gas, dew_point)
                     cache.dew_point_pressure[mask] = dew_point  # type: ignore[index]
 
-            if not freeze_saturation_pressure and rv_state is not None:
+            if not freeze_saturation_pressure and rv_state is not None and not switching_only:
                 for gas_field, gas_derivative in (
                     (cache.dbg_drv, gas.db_drv),
                     (cache.dμg_drv, gas.dμ_drv),
@@ -932,14 +947,15 @@ def compute_pvt_cache(
             if solubility is not None:
                 cache.water_gas_solubility_ratio[mask] = solubility
 
-            solubility_dp = gas.drsw_dp(p_water, t, salinity=s)
-            if solubility_dp is not None:
-                cache.drsw_dp[mask] = solubility_dp
+            if not switching_only:
+                solubility_dp = gas.drsw_dp(p_water, t, salinity=s)
+                if solubility_dp is not None:
+                    cache.drsw_dp[mask] = solubility_dp
 
-            vaporized_water = gas.vaporized_water_gas_ratio(p_gas, t)
-            if vaporized_water is not None:
-                cache.vaporized_water_gas_ratio[mask] = vaporized_water
-                cache.drvw_dp[mask] = gas.drvw_dp(p_gas, t)  # type: ignore[assignment]
+                vaporized_water = gas.vaporized_water_gas_ratio(p_gas, t)
+                if vaporized_water is not None:
+                    cache.vaporized_water_gas_ratio[mask] = vaporized_water
+                    cache.drvw_dp[mask] = gas.drvw_dp(p_gas, t)  # type: ignore[assignment]
         elif run_gas:
             # A region with no gas table holds inert gas: no volume (`Bg = 1`), no mass
             # (`ρg = 0`), no flow (`μg = 1` with a zero relative permeability) and no vaporized

@@ -639,3 +639,79 @@ class TestDiagnostics:
             self.evaluate(
                 pvt, out=make_new_cache(3, dtype=np.float64, diagnostics=False), diagnostics=True
             )
+
+
+class TestSwitchingOnlyEvaluation:
+    """What the variable switching reads is the same with and without the rest of the cache."""
+
+    KEPT = (
+        "oil_formation_volume_factor",
+        "saturated_solution_gas_oil_ratio",
+        "gas_formation_volume_factor",
+        "saturated_vaporized_oil_gas_ratio",
+        "water_formation_volume_factor",
+        "water_gas_solubility_ratio",
+    )
+    SKIPPED = (
+        "oil_viscosity",
+        "oil_density",
+        "dbo_dp",
+        "drs_dp",
+        "solution_gas_oil_ratio",
+        "gas_viscosity",
+        "gas_density",
+        "dbg_dp",
+        "drv_dp",
+        "water_viscosity",
+        "dbw_dp",
+    )
+
+    @staticmethod
+    def build(*, switching_only: bool, ceilings: bool) -> PVTCache:
+        pvt = SingleRegionPVT(
+            oil=build_oil_table(dtype=np.dtype(np.float64)),
+            gas=build_gas_table(dtype=np.dtype(np.float64)),
+            water=build_water_table(dtype=np.dtype(np.float64)),
+        )
+        pressures = np.array([PRESSURE, 1.2 * PRESSURE, PRESSURE, 0.8 * PRESSURE])
+        n_cells = len(pressures)
+        saturated = np.array([True, False, True, False])
+        extra = {}
+        if ceilings:
+            # The first saturated oil cell and the first saturated gas cell are held below their curves
+            extra = {
+                "solution_gor_ceiling": np.array([0.3 * RS_SAT, np.inf, np.inf, np.inf]),
+                "vaporized_oil_ratio_ceiling": np.array([1e-6, np.inf, np.inf, np.inf]),
+            }
+        return compute_pvt_cache(
+            pressures,
+            np.full(n_cells, TEMPERATURE),
+            np.array([0.5 * RS_SAT, 0.5 * RS_SAT, 1.5 * RS_SAT, 0.5 * RS_SAT]),
+            np.ones(n_cells, dtype=int),
+            pvt,  # type: ignore[arg-type]
+            salinity=np.full(n_cells, SALINITY),
+            gas_solubility_in_water=np.full(n_cells, 2.0),
+            vaporized_oil_ratio=np.full(n_cells, 3e-5),
+            dtype=np.float64,
+            oil_is_saturated=saturated,
+            gas_is_saturated=saturated,
+            water_is_saturated=saturated,
+            switching_only=switching_only,
+            **extra,  # type: ignore[arg-type]
+        )
+
+    @pytest.mark.parametrize("ceilings", [False, True], ids=["no_ceilings", "ceilings"])
+    def test_the_fields_the_switching_reads_equal_those_of_a_full_evaluation(
+        self, ceilings: bool
+    ) -> None:
+        full = self.build(switching_only=False, ceilings=ceilings)
+        cheap = self.build(switching_only=True, ceilings=ceilings)
+        for field in self.KEPT:
+            np.testing.assert_array_equal(getattr(cheap, field), getattr(full, field), field)
+
+    def test_the_rest_of_the_cache_is_left_unset_so_that_a_read_of_it_shows(self) -> None:
+        full = self.build(switching_only=False, ceilings=False)
+        cheap = self.build(switching_only=True, ceilings=False)
+        for field in self.SKIPPED:
+            assert not np.all(np.isnan(getattr(full, field))), field
+            assert np.all(np.isnan(getattr(cheap, field))), field
