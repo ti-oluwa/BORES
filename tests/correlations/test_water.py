@@ -536,3 +536,41 @@ class TestDuanSunCo2:
             np.full(3, 3000.0, dtype=np.float32), np.float32(200.0), np.float32(0.0)
         )
         assert result.dtype == np.float32
+
+
+class TestWaterContentOfCO2:
+    """The Spycher and Pruess mole fraction of water in the CO2-rich phase."""
+
+    @pytest.mark.parametrize("temperature", [77.0, 122.0, 176.0])
+    def test_it_approaches_the_ideal_vapor_fraction_at_low_pressure(
+        self, temperature: float
+    ) -> None:
+        pressure = 14.7
+        ideal = water.compute_water_vapor_pressure(temperature) / pressure
+        content = water.compute_co2_water_content_spycher_pruess(pressure, temperature)
+        assert content == pytest.approx(ideal, rel=0.02)
+
+    def test_it_rises_with_temperature_at_a_fixed_pressure(self) -> None:
+        temperatures = np.array([77.0, 122.0, 176.0])
+        content = water.compute_co2_water_content_spycher_pruess(
+            np.full(3, 1450.0), temperatures
+        )
+        assert (np.diff(content) > 0.0).all()
+
+    @pytest.mark.parametrize(
+        ("pressure", "temperature", "expected"),
+        [(1450.0, 122.0, 0.0043), (2900.0, 122.0, 0.0071), (1450.0, 176.0, 0.0098)],
+    )
+    def test_it_matches_the_values_of_the_model_at_storage_conditions(
+        self, pressure: float, temperature: float, expected: float
+    ) -> None:
+        content = water.compute_co2_water_content_spycher_pruess(pressure, temperature)
+        assert content == pytest.approx(expected, rel=0.05)
+
+    def test_a_temperature_outside_the_range_is_held_at_its_edge(self) -> None:
+        edge = water.compute_co2_water_content_spycher_pruess(1450.0, 212.0)
+        beyond = water.compute_co2_water_content_spycher_pruess(1450.0, 300.0)
+        assert beyond == edge
+
+    def test_no_pressure_holds_no_water(self) -> None:
+        assert water.compute_co2_water_content_spycher_pruess(0.0, 122.0) == 0.0

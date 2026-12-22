@@ -368,6 +368,103 @@ def compute_water_vapor_pressure(
     return pressure_bar / (PSI_TO_PASCAL * PASCAL_TO_BAR)
 
 
+SPYCHER_PRUESS_TEMPERATURE_RANGE = (53.6, 212.0)
+"""Temperature range in °F (12 to 100 °C) of the Spycher and Pruess water content of CO₂."""
+SPYCHER_PRUESS_WATER_CONSTANT_COEFFICIENTS = (-2.209, 3.097e-2, -1.098e-4, 2.048e-7)
+"""Coefficients of `log10 K0` of water, in a cubic of the temperature in °C."""
+SPYCHER_PRUESS_WATER_MOLAR_VOLUME = 18.1
+"""Average molar volume of liquid water in cm³/mol."""
+GAS_CONSTANT_BAR_CUBIC_CENTIMETER = 83.1447
+"""Gas constant in bar cm³/(mol K)."""
+REDLICH_KWONG_CO2_A = (7.54e7, -4.13e4)
+"""Redlich-Kwong `a` of CO₂ in bar cm⁶ K^0.5/mol², as `a0 + a1 T` with T in K."""
+REDLICH_KWONG_CO2_B = 27.80
+"""Redlich-Kwong `b` of CO₂ in cm³/mol."""
+REDLICH_KWONG_H2O_B = 18.18
+"""Redlich-Kwong `b` of water in cm³/mol."""
+REDLICH_KWONG_CROSS_A = 7.89e7
+"""Redlich-Kwong cross `a` of water and CO₂ in bar cm⁶ K^0.5/mol²."""
+
+
+@elementwise(non_negative=("pressure",), positive=("temperature",))
+def compute_co2_water_content_spycher_pruess(
+    pressure: NumberOrArray[AnyDimension], temperature: NumberOrArray[AnyDimension]
+) -> NumberOrArray[AnyDimension]:
+    """
+    Computes the mole fraction of water in the CO₂-rich phase in equilibrium with pure water,
+    with the model of Spycher, Pruess and Ennis-King (2003):
+
+        y_H2O = K0 / (φ_H2O P) * exp((P - 1) V_H2O / (R T))
+
+    where `K0` is the equilibrium constant of water (bar), `φ_H2O` its fugacity coefficient in the
+    CO₂-rich phase from the Redlich-Kwong equation of state (taking that phase as pure CO₂), and
+    `V_H2O` the molar volume of liquid water. The activity of water is taken as one, and the
+    salt of a brine is not accounted for (salt does not vaporize).
+
+    The correlation holds from 12 to 100 °C and up to 600 bar. A temperature outside that range
+    is held at its edge.
+
+    :param pressure: Pressure (psi)
+    :param temperature: Temperature (°F)
+    :return: Mole fraction of water in the CO₂-rich phase (dimensionless), at most 1.
+    """
+    if pressure <= 0.0:
+        return 0.0
+    low, high = SPYCHER_PRUESS_TEMPERATURE_RANGE
+    celsius = (min(max(temperature, low), high) - 32.0) * 5.0 / 9.0
+    kelvin = celsius + 273.15
+    pressure_bar = pressure * PSI_TO_PASCAL * PASCAL_TO_BAR
+    r = GAS_CONSTANT_BAR_CUBIC_CENTIMETER
+
+    k0_coefficients = SPYCHER_PRUESS_WATER_CONSTANT_COEFFICIENTS
+    log10_k0 = (
+        k0_coefficients[0]
+        + k0_coefficients[1] * celsius
+        + k0_coefficients[2] * celsius**2
+        + k0_coefficients[3] * celsius**3
+    )
+    k0 = 10.0**log10_k0
+
+    a = REDLICH_KWONG_CO2_A[0] + REDLICH_KWONG_CO2_A[1] * kelvin
+    b = REDLICH_KWONG_CO2_B
+    b_water = REDLICH_KWONG_H2O_B
+    sqrt_t = kelvin**0.5
+    # V^3 - (RT/P) V^2 - (RT b/P - a/(P sqrt(T)) + b^2) V - a b/(P sqrt(T)) = 0, largest root
+    rt_over_p = r * kelvin / pressure_bar
+    a_over_p = a / (pressure_bar * sqrt_t)
+    c2 = rt_over_p
+    c1 = rt_over_p * b - a_over_p + b * b
+    c0 = a_over_p * b
+    # Newton from above every root converges monotonically to the largest one
+    volume = 1.0 + max(abs(c2), abs(c1), abs(c0))
+    for _ in range(200):
+        value = ((volume - c2) * volume - c1) * volume - c0
+        slope = (3.0 * volume - 2.0 * c2) * volume - c1
+        step = value / slope
+        volume -= step
+        if abs(step) < 1e-12 * volume:
+            break
+        
+    volume = max(volume, b * (1.0 + 1e-9))
+
+    log_ratio = np.log((volume + b) / volume)
+    r_t15 = r * kelvin**1.5
+    ln_phi = (
+        np.log(volume / (volume - b))
+        + b_water / (volume - b)
+        - 2.0 * REDLICH_KWONG_CROSS_A / (r_t15 * b) * log_ratio
+        + a * b_water / (r_t15 * b * b) * (log_ratio - b / (volume + b))
+        - np.log(pressure_bar * volume / (r * kelvin))
+    )
+    fugacity_coefficient = np.exp(ln_phi)
+    y = (
+        k0
+        / (fugacity_coefficient * pressure_bar)
+        * np.exp((pressure_bar - 1.0) * SPYCHER_PRUESS_WATER_MOLAR_VOLUME / (r * kelvin))
+    )
+    return min(float(y), 1.0)
+
+
 @numba.njit(cache=True)
 def compute_duan_sun_parameter(
     coefficients: tuple[Number, ...],

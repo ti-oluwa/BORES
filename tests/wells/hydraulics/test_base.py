@@ -470,3 +470,37 @@ class TestPressuresWithLaterals:
         flowing = self.pressures(name=name, lateral_rates=(1000.0, 1000.0))
         assert flowing[0] > without[0]
         assert flowing[3] > flowing[2]
+
+
+class TestSurfaceMixtureOfAbsentPhase:
+    """A gas-water system has no oil density or rate, and its mixture is of the two phases."""
+
+    NAN = float("nan")
+
+    def test_a_phase_without_a_density_and_without_flow_adds_nothing(self) -> None:
+        from bores.types import PhaseValues
+        from bores.wells.hydraulics.base import (
+            compute_surface_mixture_density,
+            compute_surface_mixture_viscosity,
+        )
+
+        rates = PhaseValues(oil=0.0, water=10.0, gas=30.0)
+        density = compute_surface_mixture_density(
+            self.NAN, PhaseValues(oil=self.NAN, water=62.0, gas=0.1), rates
+        )
+        viscosity = compute_surface_mixture_viscosity(
+            self.NAN, PhaseValues(oil=self.NAN, water=0.5, gas=0.02), rates
+        )
+        assert density == pytest.approx((10.0 * 62.0 + 30.0 * 0.1) / 40.0)
+        assert viscosity == pytest.approx((10.0 * 0.5 + 30.0 * 0.02) / 40.0)
+
+    def test_a_flowing_phase_without_a_density_still_raises(self) -> None:
+        from bores.types import PhaseValues
+        from bores.wells.hydraulics.base import compute_surface_mixture_density
+
+        with pytest.raises(ValueError, match="needs"):
+            compute_surface_mixture_density(
+                self.NAN,
+                PhaseValues(oil=self.NAN, water=62.0, gas=0.1),
+                PhaseValues(oil=5.0, water=10.0, gas=30.0),
+            )

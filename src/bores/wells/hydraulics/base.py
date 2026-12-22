@@ -272,6 +272,20 @@ def compute_mixture_velocity(
 
 
 @numba.njit(cache=True)
+def _value_of_absent_phase(value: Number, rate: Number) -> Number:
+    """
+    :param value: A property of a phase at surface conditions, `NaN` if not given.
+    :param rate: The rate of that phase.
+    :returns: `0` for a missing property of a phase that does not flow, since that phase adds
+        nothing to the mixture, otherwise `value` (so a missing property of a flowing phase stays
+        `NaN`).
+    """
+    if math.isnan(value) and rate == 0.0:
+        return 0.0
+    return value
+
+
+@numba.njit(cache=True)
 def compute_surface_mixture_density(
     density: Number, densities: PhaseValues, rates: PhaseValues
 ) -> Number:
@@ -287,9 +301,15 @@ def compute_surface_mixture_density(
     """
     if not math.isnan(density):
         return density
-    if math.isnan(densities.oil) or math.isnan(densities.water) or math.isnan(densities.gas):
+    # A phase the system does not have has no density and no rate, and adds nothing to the mix
+    oil = _value_of_absent_phase(densities.oil, rates.oil)
+    water = _value_of_absent_phase(densities.water, rates.water)
+    gas = _value_of_absent_phase(densities.gas, rates.gas)
+    if math.isnan(oil) or math.isnan(water) or math.isnan(gas):
         raise ValueError("Surface mixture density computation needs `density` or `densities`")
-    return compute_mixture_density(rates=rates, densities=densities)
+    return compute_mixture_density(
+        rates=rates, densities=PhaseValues(oil=oil, water=water, gas=gas)
+    )
 
 
 @numba.njit(cache=True)
@@ -308,9 +328,16 @@ def compute_surface_mixture_viscosity(
     """
     if not math.isnan(viscosity):
         return viscosity
-    if math.isnan(viscosities.oil) or math.isnan(viscosities.water) or math.isnan(viscosities.gas):
-        raise ValueError("Surface mixture density computation needs `viscosity` or `viscosities`")
-    return compute_mixture_viscosity(rates=rates, viscosities=viscosities)
+    oil = _value_of_absent_phase(viscosities.oil, rates.oil)
+    water = _value_of_absent_phase(viscosities.water, rates.water)
+    gas = _value_of_absent_phase(viscosities.gas, rates.gas)
+    if math.isnan(oil) or math.isnan(water) or math.isnan(gas):
+        raise ValueError(
+            "Surface mixture viscosity computation needs `viscosity` or `viscosities`"
+        )
+    return compute_mixture_viscosity(
+        rates=rates, viscosities=PhaseValues(oil=oil, water=water, gas=gas)
+    )
 
 
 @numba.njit(cache=True)
