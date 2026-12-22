@@ -560,8 +560,8 @@ class SimulationCase:
         :param schedule: The schedule of well and model edits to use in place of the deck's. `compiled_at`
             and `load_summary` are then not used. It must already be expressed in the case's unit system.
         :param runspec: Run configuration. `RunSpec`'s own defaults if not given. If it has no
-        `start_date`, the deck's `START` is used. If it has a timer, the timer is set up to land
-        on the deck's report times, the schedule's events and `extra_time_targets`.
+            `start_date`, the deck's `START` is used. If it has a timer, the timer is set up to land
+            on the deck's report times, the schedule's events and `extra_time_targets`.
         :param summary: Summary-vector reports for the run. Empty if not given.
         :param min_wetting_relperm: Minimum wetting-phase relative permeability for `SatFunc.from_deck`.
         :param min_non_wetting_relperm: Minimum non-wetting-phase relative permeability for `SatFunc.from_deck`.
