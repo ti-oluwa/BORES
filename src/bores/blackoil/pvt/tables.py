@@ -13,12 +13,14 @@ from scipy.interpolate import (  # type: ignore[import-untyped]
 from typing_extensions import Self
 
 from bores.blackoil.interpolation import (
+    LinearTable,
     build_linear_2d_interpolator,
     build_linear_3d_interpolator,
     build_pchip_2d_derivative_interpolator,
     build_pchip_2d_interpolator,
     build_pchip_3d_derivative_interpolator,
     build_pchip_3d_interpolator,
+    evaluate_linear_split,
 )
 from bores.blackoil.pvt.data import PVTData, PVTDataSet, get_stb_to_volume_factor
 from bores.blackoil.pvt.live_oil import invert_interpolators
@@ -762,6 +764,8 @@ class PVTTable(StoreSerializable):
         self._data = data
         self._interpolatants: dict[str, typing.Any] = {}
         self._derivative_interpolatants: dict[str, typing.Any] = {}
+        self._split_tables: dict[str, typing.Any] = {}
+        """The linear tables of each live-phase property, found on first use."""
         self._third_derivative_interpolatants: dict[str, typing.Any] = {}
         """Slopes of the undersaturated tables along their `Rs` or `Rv` axis, by table name."""
         self.build_interpolants(data)
@@ -1341,6 +1345,26 @@ class PVTTable(StoreSerializable):
             return solution_gor  # type: ignore[return-value]
         return self.query("solution_gor", bubble_point_pressure, temperature)
 
+    def _get_split_tables(self, name: str) -> tuple[LinearTable, LinearTable] | None:
+        """
+        Returns the linear tables of a live phase's property, the saturation curve's and the
+        undersaturated branch's, for the fused read, or `None` if either is not linear and
+        three-dimensional (a cubic table, or a branch with one `Rs` or `Rv` knot).
+
+        :param name: Property key (`"formation_volume_factor"` or `"viscosity"`).
+        """
+        found = self._split_tables.get(name, False)
+        if found is False:
+            saturated = getattr(self._interpolatants.get(name), "table", None)
+            branch = getattr(self._interpolatants.get(f"undersaturated_{name}"), "table", None)
+            found = (
+                (saturated, branch)
+                if saturated is not None and branch is not None and branch.thirds.size > 0
+                else None
+            )
+            self._split_tables[name] = found
+        return found
+
     def saturation_split_query(
         self,
         name: str,
@@ -1379,6 +1403,37 @@ class PVTTable(StoreSerializable):
             state=np.atleast_1d(state),
             saturation=np.atleast_1d(saturation_pressure),
         )
+        tables = self._get_split_tables(name)
+        if tables is not None:
+            if not derivative:
+                self._warn_extrapolation(pressure_array, temperature_array)
+            regime = (
+                None
+                if saturated is None
+                else np.ascontiguousarray(
+                    np.broadcast_to(np.atleast_1d(saturated), pressure_array.shape).reshape(-1),
+                    dtype=np.float64,
+                )
+            )
+            found = evaluate_linear_split(
+                tables[0],
+                tables[1],
+                pressure=np.ascontiguousarray(pressure_array, dtype=np.float64).reshape(-1),
+                temperature=np.ascontiguousarray(temperature_array, dtype=np.float64).reshape(-1),
+                state=np.ascontiguousarray(state_array, dtype=np.float64).reshape(-1),
+                saturation_pressure=np.ascontiguousarray(
+                    saturation_array, dtype=np.float64
+                ).reshape(-1),
+                regime=regime,
+                derivative=derivative,
+            ).reshape(pressure_array.shape)
+            return typing.cast(
+                "TableResult[NDimension]",
+                dtype.type(found.item())  # type: ignore[attr-defined]
+                if found.size == 1
+                else found.astype(dtype, copy=False),
+            )
+
         result = np.zeros_like(pressure_array, dtype=dtype)
         saturated = select_saturated_states(  # type: ignore[assignment]
             pressure=pressure_array,
@@ -1816,12 +1871,12 @@ class PVTTable(StoreSerializable):
                     pressure_array[undersaturated],
                     temperature_array[undersaturated],
                 )
-                avg_compressibility_arr = 0.5 * (
+                avg_compressibility_array = 0.5 * (
                     np.asarray(compressibility_at_bubble_point)
                     + np.asarray(compressibility_at_pressure)
                 )
                 result[undersaturated] = np.asarray(fvf_at_bubble_point) * np.exp(
-                    -avg_compressibility_arr
+                    -avg_compressibility_array
                     * (pressure_array[undersaturated] - bubble_point_array[undersaturated])
                 )
             else:

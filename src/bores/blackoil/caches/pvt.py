@@ -573,6 +573,7 @@ def compute_pvt_cache(
             saturated_solution_gor = oil.query("solution_gor", p, t)
             if saturated_solution_gor is not None:
                 cache.saturated_solution_gas_oil_ratio[mask] = saturated_solution_gor
+
             solution_gor_dp = oil.drs_dp(
                 p,
                 t,
@@ -652,6 +653,7 @@ def compute_pvt_cache(
                     else:
                         dissolved_gas = np.where(water_regime, solubility_limit, dissolved_gas)
                     water_solubility_dp = tables.gas.drsw_dp(p_water, t, salinity=s)
+
             cache.water_formation_volume_factor[mask] = water.formation_volume_factor(  # type: ignore[arg-type]
                 p_water, t, salinity=s, dissolved_gas_ratio=dissolved_gas
             )
@@ -673,6 +675,7 @@ def compute_pvt_cache(
                 water_fvf_drsw = water.db_drsw(p_water, t)
                 if water_fvf_drsw is not None:
                     cache.dbw_drsw[mask] = water_fvf_drsw
+
                 water_density_drsw = water.dρ_drsw(  # type: ignore[arg-type]
                     p_water, t, salinity=s, dissolved_gas_ratio=dissolved_gas
                 )
@@ -762,6 +765,7 @@ def compute_pvt_cache(
             saturated_rv = gas.vaporized_oil_gas_ratio(p_gas, t)
             if saturated_rv is not None:
                 cache.saturated_vaporized_oil_gas_ratio[mask] = saturated_rv
+
             vaporized_oil_gas_ratio = (
                 gas.vaporized_oil_gas_ratio(p_gas, t, vaporized_oil_ratio=rv_state)
                 if rv_state is not None
@@ -770,8 +774,9 @@ def compute_pvt_cache(
             if vaporized_oil_gas_ratio is not None:
                 if gas_regime is not None and rv_state is not None:
                     # An undersaturated cell keeps the `Rv` it was given, even past the curve
-                    vaporized_oil_gas_ratio = np.where(gas_regime, saturated_rv, rv_state)
+                    vaporized_oil_gas_ratio = np.where(gas_regime, saturated_rv, rv_state)  # type: ignore[arg-type]
                 cache.vaporized_oil_gas_ratio[mask] = vaporized_oil_gas_ratio
+
             drv_dp = gas.drv_dp(p_gas, t, vaporized_oil_ratio=rv_state, saturated=gas_regime)
             if drv_dp is not None:
                 cache.drv_dp[mask] = drv_dp
@@ -805,6 +810,7 @@ def compute_pvt_cache(
             solubility = gas.solubility_in_water(p_water, t, salinity=s)
             if solubility is not None:
                 cache.water_gas_solubility_ratio[mask] = solubility
+
             solubility_dp = gas.drsw_dp(p_water, t, salinity=s)
             if solubility_dp is not None:
                 cache.drsw_dp[mask] = solubility_dp

@@ -31,6 +31,7 @@ from bores.types import (
 
 __all__ = [
     "CubicCurve",
+    "LinearTable",
     "build_linear_2d_interpolator",
     "build_linear_3d_interpolator",
     "build_pchip_1d_inverse",
@@ -38,6 +39,7 @@ __all__ = [
     "build_pchip_2d_interpolator",
     "build_pchip_3d_derivative_interpolator",
     "build_pchip_3d_interpolator",
+    "evaluate_linear_split",
 ]
 
 
@@ -1359,6 +1361,30 @@ def find_cell(knots: NumberArray[OneDimension], x: Number) -> Integer:
     return low
 
 
+class LinearTable(typing.NamedTuple):
+    """
+    What a kernel needs to read a linear table, kept on the interpolator built from it as `table`.
+    """
+
+    pressures: NumberArray[OneDimension]
+    """Pressure knots."""
+
+    temperatures: NumberArray[OneDimension]
+    """Temperature knots."""
+
+    thirds: NumberArray[OneDimension]
+    """Knots of the third axis, empty for a 2-D table."""
+
+    values: NumberArray[NDimension]
+    """The tabulated function, `1 / B` for a reciprocal table."""
+
+    slopes: NumberArray[NDimension]
+    """`∂g/∂P` of every pressure interval."""
+
+    reciprocal: bool
+    """Whether `values` holds `g = 1 / B`."""
+
+
 @numba.njit(cache=True, inline="always", error_model="numpy")
 def linear_2d_point(
     pressures: NumberArray[OneDimension],
@@ -1653,6 +1679,171 @@ def evaluate_linear_3d_parallel(
         )
 
 
+@numba.njit(cache=True, error_model="numpy")
+def evaluate_linear_split_serial(
+    saturated_pressures: NumberArray[OneDimension],
+    saturated_temperatures: NumberArray[OneDimension],
+    saturated_table: NumberArray[TwoDimensions],
+    saturated_slopes: NumberArray[TwoDimensions],
+    saturated_reciprocal: bool,
+    branch_pressures: NumberArray[OneDimension],
+    branch_temperatures: NumberArray[OneDimension],
+    branch_thirds: NumberArray[OneDimension],
+    branch_table: NumberArray[NDimension],
+    branch_slopes: NumberArray[NDimension],
+    branch_reciprocal: bool,
+    pressure: NumberArray[OneDimension],
+    temperature: NumberArray[OneDimension],
+    state: NumberArray[OneDimension],
+    saturation_pressure: NumberArray[OneDimension],
+    regime: NumberArray[OneDimension],
+    use_regime: bool,
+    derivative: bool,
+    out: NumberArray[OneDimension],
+) -> None:
+    """
+    Fills `out` with a live phase's property or its slope along pressure at each point, reading
+    the 2-D table of the saturation curve where the point is saturated and the 3-D table of the
+    undersaturated branch, at the point's own `Rs` or `Rv`, where it is not. A point is
+    saturated where `regime` says, or where its pressure is at or below its saturation pressure.
+    """
+    for i in range(pressure.shape[0]):
+        saturated = regime[i] != 0 if use_regime else pressure[i] <= saturation_pressure[i]
+        if saturated:
+            out[i] = linear_2d_point(
+                pressures=saturated_pressures,
+                temperatures=saturated_temperatures,
+                table=saturated_table,
+                slopes=saturated_slopes,
+                pressure=pressure[i],
+                temperature=temperature[i],
+                reciprocal=saturated_reciprocal,
+                derivative=derivative,
+            )
+        else:
+            out[i] = linear_3d_point(
+                pressures=branch_pressures,
+                temperatures=branch_temperatures,
+                thirds=branch_thirds,
+                table=branch_table,
+                slopes=branch_slopes,
+                pressure=pressure[i],
+                temperature=temperature[i],
+                third=state[i],
+                reciprocal=branch_reciprocal,
+                derivative=derivative,
+                along_third=False,
+            )
+
+
+@numba.njit(cache=True, parallel=True, error_model="numpy")
+def evaluate_linear_split_parallel(
+    saturated_pressures: NumberArray[OneDimension],
+    saturated_temperatures: NumberArray[OneDimension],
+    saturated_table: NumberArray[TwoDimensions],
+    saturated_slopes: NumberArray[TwoDimensions],
+    saturated_reciprocal: bool,
+    branch_pressures: NumberArray[OneDimension],
+    branch_temperatures: NumberArray[OneDimension],
+    branch_thirds: NumberArray[OneDimension],
+    branch_table: NumberArray[NDimension],
+    branch_slopes: NumberArray[NDimension],
+    branch_reciprocal: bool,
+    pressure: NumberArray[OneDimension],
+    temperature: NumberArray[OneDimension],
+    state: NumberArray[OneDimension],
+    saturation_pressure: NumberArray[OneDimension],
+    regime: NumberArray[OneDimension],
+    use_regime: bool,
+    derivative: bool,
+    out: NumberArray[OneDimension],
+) -> None:
+    """As `evaluate_linear_split_serial`, across the threads."""
+    for i in numba.prange(pressure.shape[0]):
+        saturated = regime[i] != 0 if use_regime else pressure[i] <= saturation_pressure[i]
+        if saturated:
+            out[i] = linear_2d_point(
+                pressures=saturated_pressures,
+                temperatures=saturated_temperatures,
+                table=saturated_table,
+                slopes=saturated_slopes,
+                pressure=pressure[i],
+                temperature=temperature[i],
+                reciprocal=saturated_reciprocal,
+                derivative=derivative,
+            )
+        else:
+            out[i] = linear_3d_point(
+                pressures=branch_pressures,
+                temperatures=branch_temperatures,
+                thirds=branch_thirds,
+                table=branch_table,
+                slopes=branch_slopes,
+                pressure=pressure[i],
+                temperature=temperature[i],
+                third=state[i],
+                reciprocal=branch_reciprocal,
+                derivative=derivative,
+                along_third=False,
+            )
+
+
+def evaluate_linear_split(
+    saturated: LinearTable,
+    branch: LinearTable,
+    *,
+    pressure: NumberArray[OneDimension],
+    temperature: NumberArray[OneDimension],
+    state: NumberArray[OneDimension],
+    saturation_pressure: NumberArray[OneDimension],
+    regime: NumberArray[OneDimension] | None,
+    derivative: bool,
+) -> NumberArray[OneDimension]:
+    """
+    Reads a live phase's property, or its slope along pressure, at each point in one pass, from
+    its saturation-curve table or its undersaturated-branch table (see
+    `evaluate_linear_split_serial`).
+
+    :param saturated: The 2-D table of the saturation curve.
+    :param branch: The 3-D table of the undersaturated branch.
+    :param pressure: Pressure of each point, float64.
+    :param temperature: Temperature of each point, float64.
+    :param state: `Rs` or `Rv` of each point, float64.
+    :param saturation_pressure: Bubble or dew point of each point, float64.
+    :param regime: Whether each point is saturated, or `None` to decide from the pressures.
+    :param derivative: Whether the slope along pressure is wanted.
+    :returns: A new float64 array.
+    """
+    out = np.empty(pressure.shape[0], dtype=np.float64)
+    kernel = (
+        evaluate_linear_split_parallel
+        if out.shape[0] >= PARALLEL_THRESHOLD
+        else evaluate_linear_split_serial
+    )
+    kernel(
+        saturated_pressures=saturated.pressures,
+        saturated_temperatures=saturated.temperatures,
+        saturated_table=saturated.values,  # type: ignore[arg-type]
+        saturated_slopes=saturated.slopes,  # type: ignore[arg-type]
+        saturated_reciprocal=saturated.reciprocal,
+        branch_pressures=branch.pressures,
+        branch_temperatures=branch.temperatures,
+        branch_thirds=branch.thirds,
+        branch_table=branch.values,
+        branch_slopes=branch.slopes,
+        branch_reciprocal=branch.reciprocal,
+        pressure=pressure,
+        temperature=temperature,
+        state=state,
+        saturation_pressure=saturation_pressure,
+        regime=np.empty(0) if regime is None else regime,
+        use_regime=regime is not None,
+        derivative=derivative,
+        out=out,
+    )
+    return out
+
+
 def build_linear_2d_interpolator(
     pressures: NumberArray[NDimension],
     temperatures: NumberArray[NDimension],
@@ -1721,6 +1912,14 @@ def build_linear_2d_interpolator(
         )
         return out.reshape(shape).astype(dtype, copy=False)  # type: ignore[return-value]
 
+    interpolate.table = LinearTable(  # type: ignore[attr-defined]
+        pressures=pressure_knots,  # type: ignore[arg-type]
+        temperatures=temperature_knots,  # type: ignore[arg-type]
+        thirds=np.empty(0),
+        values=values,  # type: ignore[arg-type]
+        slopes=slopes,  # type: ignore[arg-type]
+        reciprocal=reciprocal,
+    )
     return interpolate
 
 
@@ -1792,4 +1991,12 @@ def build_linear_3d_interpolator(
         )
         return out.astype(dtype, copy=False)  # type: ignore[return-value]
 
+    interpolate.table = LinearTable(  # type: ignore[attr-defined]
+        pressures=pressure_knots,  # type: ignore[arg-type]
+        temperatures=temperature_knots,  # type: ignore[arg-type]
+        thirds=third_knots,  # type: ignore[arg-type]
+        values=values,  # type: ignore[arg-type]
+        slopes=slopes,  # type: ignore[arg-type]
+        reciprocal=reciprocal,
+    )
     return interpolate
