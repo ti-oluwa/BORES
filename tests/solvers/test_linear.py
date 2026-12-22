@@ -12,15 +12,16 @@ from bores.solvers.linear import (
     compute_forcing_term,
     solve_linear_system,
 )
-from bores.solvers.linear.registry import (
+from bores.solvers.linear.blocks import (
     factorize_block_ilu0,
     factorize_block_ilu0_3x3,
-    list_preconditioner_factories,
+    solve_block_ilu0,
+    solve_block_ilu0_3x3,
+)
+from bores.solvers.linear.preconditioners import (
     make_amg_preconditioner,
     make_block_ilu_preconditioner,
     make_cpr_preconditioner,
-    solve_block_ilu0,
-    solve_block_ilu0_3x3,
 )
 from bores.solvers.update import update_variables
 from bores.solvers.workspace import SolverWorkspace
@@ -95,6 +96,93 @@ class TestIterativeSolve:
         assert result.residual_norm < 1e-8
 
 
+class TestSolverDispatch:
+    """Each named solver and preconditioner is run, and a name that is not one is refused."""
+
+    @pytest.mark.parametrize(
+        ("solver", "preconditioner"),
+        [
+            ("lgmres", "block_ilu"),
+            ("gcrotmk", "block_ilu"),
+            ("gmres", "block_ilu"),
+            ("bicgstab", "block_jacobi"),
+        ],
+    )
+    def test_the_update_matches_the_direct_solve(
+        self, assembled: SolverWorkspace, solver: str, preconditioner: str
+    ) -> None:
+        solve_linear_system(workspace=assembled, newton_options=EXACT)
+        direct = assembled.system.update.copy()
+        assembled.system.update[:] = 0.0
+        solve_linear_system(
+            workspace=assembled,
+            newton_options=NewtonOptions(
+                linear_solver=solver,
+                linear_preconditioner=preconditioner,
+                linear_tolerance=1e-10,
+                maximum_linear_iterations=500,
+                compiled_solve=False,
+                fallback_to_direct=False,
+            ),
+        )
+        for column in range(direct.shape[1]):
+            difference = np.linalg.norm(assembled.system.update[:, column] - direct[:, column])
+            assert difference <= 1e-5 * np.linalg.norm(direct[:, column])
+
+    def test_a_solver_that_is_not_one_is_refused(self) -> None:
+        from bores.errors import ValidationError
+        from bores.solvers.linear.solvers import solve_system
+
+        matrix = sparse.identity(6, format="csr")
+        with pytest.raises(ValidationError, match="Unknown solver"):
+            solve_system(
+                matrix,
+                np.ones(6),
+                maximum_iterations=10,
+                rtol=1e-6,
+                atol=1e-8,
+                solver="cg",
+                preconditioner=None,
+            )
+
+    def test_a_preconditioner_that_is_not_one_is_refused(self) -> None:
+        from bores.errors import ValidationError
+        from bores.solvers.linear.solvers import solve_system
+
+        matrix = sparse.identity(6, format="csr")
+        with pytest.raises(ValidationError, match="Unknown preconditioner"):
+            solve_system(
+                matrix,
+                np.ones(6),
+                maximum_iterations=10,
+                rtol=1e-6,
+                atol=1e-8,
+                solver="bicgstab",
+                preconditioner="polynomial",
+            )
+
+    @pytest.mark.parametrize("fallback", [True, False])
+    def test_a_system_no_iterative_solver_reaches_is_solved_directly_if_allowed(
+        self, assembled: SolverWorkspace, fallback: bool
+    ) -> None:
+        from bores.errors import SimulationError
+
+        options = NewtonOptions(
+            linear_solver="bicgstab",
+            linear_preconditioner="block_jacobi",
+            linear_tolerance=1e-14,
+            maximum_linear_iterations=1,
+            compiled_solve=False,
+            fallback_to_direct=fallback,
+        )
+        if fallback:
+            result = solve_linear_system(workspace=assembled, newton_options=options)
+            assert result.residual_norm < 1e-8
+        else:
+            with pytest.raises(SimulationError):
+                solve_linear_system(workspace=assembled, newton_options=options)
+
+
 class TestScaledSolve:
     @pytest.mark.parametrize("scaling", ["row", "column", ("row", "column"), ("column", "row")])
     @pytest.mark.parametrize(
@@ -141,11 +229,11 @@ class TestCompiledSmallSolve:
         assert result.residual_norm < 1e-5
 
     def test_a_system_with_a_singular_block_is_left_to_the_direct_solve(self) -> None:
-        from bores.solvers.linear.compiled import solve_compiled_system
+        from bores.solvers.linear.krylov import solve_krylov_system
 
         blocks = sparse.block_diag([np.eye(3), np.zeros((3, 3)), np.eye(3)], format="bsr")
         assert (
-            solve_compiled_system(
+            solve_krylov_system(
                 blocked=blocks,
                 rhs=np.ones(9),
                 solver="bicgstab",
@@ -156,7 +244,7 @@ class TestCompiledSmallSolve:
         )
 
     def test_a_system_that_does_not_converge_in_time_is_left_to_the_direct_solve(self) -> None:
-        from bores.solvers.linear.compiled import solve_compiled_system
+        from bores.solvers.linear.krylov import solve_krylov_system
 
         rng = np.random.default_rng(1)
         wide = make_block_tridiagonal(rows=30, size=3, seed=3).tolil()
@@ -168,12 +256,12 @@ class TestCompiledSmallSolve:
         rhs = rng.standard_normal(90)
         # Dropped fill makes the preconditioner inexact, so one iteration cannot reach 1e-12
         assert (
-            solve_compiled_system(
+            solve_krylov_system(
                 blocked=matrix, rhs=rhs, solver="bicgstab", tolerance=1e-12, maximum_iterations=1
             )
             is None
         )
-        solution = solve_compiled_system(
+        solution = solve_krylov_system(
             blocked=matrix, rhs=rhs, solver="bicgstab", tolerance=1e-6, maximum_iterations=100
         )
         assert solution is not None
@@ -185,7 +273,7 @@ class TestCompiledSmallSolve:
         def refuse(**kwargs: object) -> None:
             raise AssertionError("the compiled solve was used")
 
-        monkeypatch.setattr(system, "solve_compiled_system", refuse)
+        monkeypatch.setattr(system, "solve_krylov_system", refuse)
         solve_linear_system(workspace=assembled, newton_options=EXACT)
 
 
@@ -216,10 +304,10 @@ class TestCompiledSolvers:
     def test_the_solution_reaches_the_tolerance_and_matches_the_direct_solve(
         self, solver: str
     ) -> None:
-        from bores.solvers.linear.compiled import solve_compiled_system
+        from bores.solvers.linear.krylov import solve_krylov_system
 
         matrix, rhs = make_slowly_converging_system()
-        solution = solve_compiled_system(
+        solution = solve_krylov_system(
             blocked=matrix, rhs=rhs, solver=solver, tolerance=1e-9, maximum_iterations=100
         )
         assert solution is not None
@@ -231,11 +319,11 @@ class TestCompiledSolvers:
     def test_a_system_that_does_not_converge_in_the_cycles_given_is_returned_as_none(
         self, solver: str
     ) -> None:
-        from bores.solvers.linear.compiled import solve_compiled_system
+        from bores.solvers.linear.krylov import solve_krylov_system
 
         matrix, rhs = make_slowly_converging_system()
         assert (
-            solve_compiled_system(
+            solve_krylov_system(
                 blocked=matrix, rhs=rhs, solver=solver, tolerance=1e-12, maximum_iterations=1
             )
             is None
@@ -243,10 +331,10 @@ class TestCompiledSolvers:
 
     @pytest.mark.parametrize("solver", COMPILED_SOLVERS)
     def test_a_zero_right_hand_side_gives_a_zero_solution(self, solver: str) -> None:
-        from bores.solvers.linear.compiled import solve_compiled_system
+        from bores.solvers.linear.krylov import solve_krylov_system
 
         matrix, _ = make_slowly_converging_system()
-        solution = solve_compiled_system(
+        solution = solve_krylov_system(
             blocked=matrix,
             rhs=np.zeros(matrix.shape[0]),
             solver=solver,
@@ -263,14 +351,14 @@ class TestCompiledSolvers:
 
         if assembled.system.update.shape[1] != 3:
             pytest.skip("The compiled solve is for three unknowns per cell")
-        real = system.solve_compiled_system
+        real = system.solve_krylov_system
         seen: list[tuple[str, float]] = []
 
         def spy(**kwargs: object):
             seen.append((kwargs["solver"], kwargs["tolerance"]))
             return real(**kwargs)
 
-        monkeypatch.setattr(system, "solve_compiled_system", spy)
+        monkeypatch.setattr(system, "solve_krylov_system", spy)
         options = NewtonOptions(linear_solver=solver, linear_preconditioner="block_ilu")
         solve_linear_system(workspace=assembled, newton_options=options, tolerance=1e-7)
         assert seen == [(solver, 1e-7)]
@@ -437,8 +525,7 @@ class TestBlockIlu:
         rhs = np.random.default_rng(0).standard_normal(matrix.shape[0])
         assert np.allclose(matrix @ operator.matvec(rhs), rhs, atol=1e-10)
 
-    def test_it_is_a_registered_preconditioner_and_a_cpr_smoother(self) -> None:
-        assert "block_ilu" in list_preconditioner_factories()
+    def test_it_is_a_cpr_smoother(self) -> None:
         matrix = make_block_tridiagonal(rows=12, size=3, seed=2)
         operator = make_cpr_preconditioner(matrix, n_variables_per_cell=3, smoother="block_ilu")
         rhs = np.random.default_rng(3).standard_normal(matrix.shape[0])
@@ -452,8 +539,7 @@ class TestWellsInThePreconditioner:
     def test_the_preconditioner_is_built_from_the_matrix_with_the_wells_coupling(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        import functools
-
+        import bores.solvers.linear.preconditioners as preconditioners
         from tests.factories import build_five_spot_text
         from tests.solvers.factories import DECKS, make_case_with_wells
 
@@ -464,16 +550,19 @@ class TestWellsInThePreconditioner:
         assemble_system(workspace=workspace, time_step_size=TIME_STEP)
         seen: list[sparse.csr_matrix] = []
 
+        real = preconditioners.make_block_ilu_preconditioner
+
         def spy(matrix: sparse.csr_matrix, **kwargs: object):
             seen.append(matrix)
-            return make_block_ilu_preconditioner(
-                matrix, block_size=workspace.system.update.shape[1]
-            )
+            return real(matrix, **kwargs)
 
+        monkeypatch.setattr(preconditioners, "make_block_ilu_preconditioner", spy)
         solve_linear_system(
             workspace=workspace,
             newton_options=NewtonOptions(
-                linear_solver="bicgstab", linear_preconditioner=functools.partial(spy)
+                linear_solver="bicgstab",
+                linear_preconditioner="block_ilu",
+                compiled_solve=False,
             ),
         )
         blocks_only = build_jacobian_matrix(workspace=workspace).tocsr()

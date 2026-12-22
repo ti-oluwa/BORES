@@ -5,42 +5,12 @@ import numpy as np
 import numpy.typing as npt
 from scipy.sparse import bsr_array, bsr_matrix
 
-from bores.solvers.linear.registry import factorize_block_ilu0_3x3, solve_block_ilu0_3x3
+from bores.solvers.linear.blocks import (
+    factorize_block_ilu0_3x3,
+    multiply_blocks_3x3,
+    solve_block_ilu0_3x3,
+)
 from bores.types import Integer, Number
-
-
-@numba.njit(cache=True, error_model="numpy", boundscheck=False)
-def multiply_blocks_3x3(
-    indptr: npt.NDArray,
-    indices: npt.NDArray,
-    data: npt.NDArray,
-    x: npt.NDArray,
-    out: npt.NDArray,
-) -> None:
-    """
-    Writes the product of a block sparse row matrix of 3x3 blocks and `x` into `out`.
-
-    :param indptr: Shape `(n_block_rows + 1,)` row pointers.
-    :param indices: Shape `(n_blocks,)` block columns.
-    :param data: Shape `(n_blocks, 3, 3)` the blocks.
-    :param x: Shape `(3 * n_block_rows,)` the vector.
-    :param out: Shape `(3 * n_block_rows,)` the product, written.
-    """
-    for row in range(indptr.shape[0] - 1):
-        first = 0.0
-        second = 0.0
-        third = 0.0
-        for entry in range(indptr[row], indptr[row + 1]):
-            column = 3 * indices[entry]
-            u = x[column]
-            v = x[column + 1]
-            w = x[column + 2]
-            first += data[entry, 0, 0] * u + data[entry, 0, 1] * v + data[entry, 0, 2] * w
-            second += data[entry, 1, 0] * u + data[entry, 1, 1] * v + data[entry, 1, 2] * w
-            third += data[entry, 2, 0] * u + data[entry, 2, 1] * v + data[entry, 2, 2] * w
-        out[3 * row] = first
-        out[3 * row + 1] = second
-        out[3 * row + 2] = third
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
@@ -531,7 +501,7 @@ KRYLOV_SETTINGS = {"gmres": (30, 0), "lgmres": (30, 3), "gcrotmk": (20, 20)}
 """The Krylov steps of a cycle and the vectors recycled between cycles, for each solver."""
 
 
-def solve_compiled_system(
+def solve_krylov_system(
     *,
     blocked: bsr_array | bsr_matrix,
     rhs: npt.NDArray,

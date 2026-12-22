@@ -6,8 +6,6 @@ from typing import TypeAlias
 import attrs
 import numpy as np
 import numpy.typing as npt
-from scipy.sparse import csr_array, csr_matrix  # type: ignore[import-untyped]
-from scipy.sparse.linalg import LinearOperator  # type: ignore[import-untyped]
 from typing_extensions import Self, TypedDict
 
 __all__ = [
@@ -26,11 +24,8 @@ __all__ = [
     "Orientation",
     "PhaseValues",
     "Phases",
-    "Preconditioner",
     "RelPermHysteresisModel",
     "RelativePermeabilities",
-    "Solver",
-    "SolverFunction",
     "ThreeDimensionalGrid",
     "ThreeDimensions",
     "TwoDimensionalGrid",
@@ -339,59 +334,17 @@ Interpolator = typing.Callable[[Number], Number]
 """A one-dimensional interpolation function that maps a `Number` to a `Number`."""
 
 
-PreconditionerStr = typing.Literal["cpr", "ilu", "block_ilu", "amg", "block_jacobi"] | str
+PreconditionerStr = typing.Literal["cpr", "ilu", "block_ilu", "amg", "block_jacobi"]
 """
-Name of a preconditioner supported by the linear solver.
-
-Supported names are `"cpr"`, `"ilu"`, `"block_ilu"`, `"amg"`, and `"block_jacobi"`.
-"""
-
-PreconditionerFactory = typing.Callable[[csr_array | csr_matrix], LinearOperator]
-"""A factory that constructs a SciPy `LinearOperator` for a sparse matrix."""
-
-Preconditioner = LinearOperator | PreconditionerStr | PreconditionerFactory
-"""
-A preconditioner supplied as a SciPy linear operator, a supported name,
-or a factory function.
+Name of a preconditioner of the linear solver: `"cpr"`, `"ilu"`, `"block_ilu"`, `"amg"` or
+`"block_jacobi"`.
 """
 
-SolverStr = (
-    typing.Literal[
-        "gmres",
-        "lgmres",
-        "bicgstab",
-        "gcrotmk",
-        "direct",
-    ]
-    | str
-)
+SolverStr = typing.Literal["auto", "gmres", "lgmres", "bicgstab", "gcrotmk", "direct"]
 """
-Name of a linear solver supported by the simulation package.
-
-Available names include `"gmres"`, `"lgmres"`, `"bicgstab"`, `"gcrotmk"`, and `"direct"`.
+Name of a linear solver: `"gmres"`, `"lgmres"`, `"bicgstab"`, `"gcrotmk"` or `"direct"`, or
+`"auto"`, which `NewtonOptions.linear_solver` takes to choose by the size of the system.
 """
-
-
-class SolverFunction(typing.Protocol):
-    """
-    Protocol for a solver function compatible with SciPy's linear solvers.
-    """
-
-    def __call__(
-        self,
-        A: typing.Any,
-        b: typing.Any,
-        x0: typing.Any | None,
-        *,
-        rtol: float,
-        atol: float,
-        maxiter: int | None,
-        M: typing.Any | None,
-        callback: typing.Callable[[npt.NDArray], None] | None,
-    ) -> tuple[npt.NDArray, int]: ...
-
-
-Solver = SolverFunction | SolverStr
 
 
 class MixingRuleFunc(typing.Protocol):

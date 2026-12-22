@@ -4,12 +4,11 @@ The linear system of a Newton iteration, `J dx = -R`, and its solve.
 `J` is the block Jacobian in `LinearSystem.block_values` on the pattern of `Topology.pattern`. This
 module builds it as a scipy sparse matrix, with the entries the block pattern has no place for
 (how a well's cells depend on each other through its bottom-hole pressure and its rates), and
-solves it with a solver of the registry in `bores.solvers.linear.registry`. `"direct"` is a sparse
+solves it with a solver of `bores.solvers.linear.solvers`. `"direct"` is a sparse
 LU: exact, and what every iterative solver is compared with. It fills in badly on large
 three-dimensional models. An aquifer's coupling between its cells is still left out.
 """
 
-import functools
 import typing
 
 import numpy as np
@@ -19,13 +18,10 @@ from scipy.sparse.linalg import LinearOperator
 from bores.errors import SimulationError, SolverError
 from bores.simulation.options import NewtonOptions
 from bores.solvers.boundary import AquiferLowRank, get_aquifer_coupling, get_aquifer_low_rank
-from bores.solvers.linear.compiled import KRYLOV_METHODS, solve_compiled_system
-from bores.solvers.linear.registry import (
-    get_preconditioner_factory,
-    make_cpr_preconditioner,
-    scale_system,
-    solve_system,
-)
+from bores.solvers.linear.krylov import KRYLOV_METHODS, solve_krylov_system
+from bores.solvers.linear.preconditioners import build_preconditioner
+from bores.solvers.linear.scaling import scale_system
+from bores.solvers.linear.solvers import solve_system
 from bores.solvers.wells import get_cross_entries
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import Boolean, Integer, Number
@@ -222,24 +218,6 @@ def make_bordered_preconditioner(
     return LinearOperator(shape=(n + m, n + m), matvec=matvec, dtype=np.float64)  # type: ignore[arg-type]
 
 
-def build_inner_preconditioner(
-    preconditioner: typing.Any, *, matrix: sparse.csr_array
-) -> LinearOperator | None:
-    """
-    Builds the preconditioner `solve_system` would build for `matrix`, from the same names and
-    factories it accepts, so that the bordered system can be preconditioned by it.
-
-    :param preconditioner: A name, a factory, a `LinearOperator` or `None`.
-    :param matrix: The matrix the preconditioner is for.
-    :returns: The preconditioner, `None` for none.
-    """
-    if preconditioner is None or isinstance(preconditioner, LinearOperator):
-        return preconditioner
-    if isinstance(preconditioner, str):
-        preconditioner = get_preconditioner_factory(preconditioner)
-    return preconditioner(matrix)
-
-
 def compute_forcing_term(
     *, newton_options: NewtonOptions, current: Number, previous: Number | None, last_term: Number
 ) -> Number:
@@ -318,23 +296,10 @@ def solve_linear_system(
     matrix, blocked = build_system_matrices(workspace=workspace, aquifers=terms is None)
     border = build_aquifer_border(terms=terms, size=matrix.shape[0]) if terms is not None else None
     rhs = -system.residual.ravel()
-    preconditioner = newton_options.linear_preconditioner
-    if preconditioner == "cpr":
-        preconditioner = functools.partial(  # type: ignore[assignment]
-            make_cpr_preconditioner, n_variables_per_cell=system.update.shape[1]
-        )
-
-    elif preconditioner in ("block_ilu", "block_jacobi"):
-        # An unscaled system's block form is already in hand, so the preconditioner does not
-        # rebuild it from the CSR matrix
-        hint = {"blocked": blocked} if preconditioner == "block_ilu" else {}
-        if newton_options.linear_scaling is not None:
-            hint = {}
-        preconditioner = functools.partial(  # type: ignore[assignment]
-            get_preconditioner_factory(preconditioner),
-            block_size=block_size,  # type: ignore[call-arg]
-            **hint,
-        )
+    scaled = newton_options.linear_scaling is not None
+    preconditioner: typing.Any = newton_options.linear_preconditioner
+    # An unscaled system's block form is already in hand, so the block ILU does not rebuild it
+    blocked_hint = blocked if preconditioner == "block_ilu" and not scaled else None
 
     solver = newton_options.linear_solver
     small_system = False
@@ -350,7 +315,13 @@ def solve_linear_system(
         system_rhs = np.concatenate([rhs, np.zeros(border.u.shape[1])])  # type: ignore[arg-type]
         if solver != "direct":
             preconditioner = make_bordered_preconditioner(
-                inner=build_inner_preconditioner(preconditioner, matrix=matrix), border=border
+                inner=build_preconditioner(
+                    name=preconditioner,
+                    matrix=matrix,
+                    block_size=block_size,
+                    blocked=blocked_hint,
+                ),
+                border=border,
             )
 
     if newton_options.linear_scaling is not None:
@@ -368,7 +339,7 @@ def solve_linear_system(
     ):
         compiled_tolerance = newton_options.compiled_solve_tolerance if small_system else tolerance
         for name in compiled_solvers(solver=("bicgstab",) if small_system else solver):
-            solution = solve_compiled_system(
+            solution = solve_krylov_system(
                 blocked=blocked,
                 rhs=rhs,
                 solver=name,
@@ -384,7 +355,7 @@ def solve_linear_system(
 
     try:
         if solution is None:
-            solution, _ = solve_system(
+            solution = solve_system(
                 system_matrix,
                 system_rhs,
                 maximum_iterations=int(newton_options.maximum_linear_iterations),
@@ -392,6 +363,8 @@ def solve_linear_system(
                 atol=tolerance * float(np.linalg.norm(system_rhs)),
                 solver=solver,
                 preconditioner=preconditioner,
+                block_size=block_size,
+                blocked=blocked_hint,
                 fallback_to_direct=bool(newton_options.fallback_to_direct),
             )
     except SolverError as exc:

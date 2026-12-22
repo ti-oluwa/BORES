@@ -19,7 +19,7 @@
 `reservoir: ReservoirWorkspace, physics: PhysicsCache, transmissibilities: TransmissibilityCache | None (only with `build_workspace(diagnostics=True)`), wells: WellsWorkspace, hysteresis, aquifers: AquiferWorkspace|None, salinity, frozen_bubble_point_pressure, frozen_dew_point_pressure`. `build_simulation_workspace(case parts…)` allocates once; mutated in place each step. Schedule actions and summary vectors read it via `ScheduleContext.extra["workspace"]` (`schedule.summary.get_workspace`).
 
 ## linear solvers
-Moved to `solvers/linear/registry.py` (see `solvers.md`).
+Moved to `solvers/linear/` (see `solvers.md`).
 
 ## Tests: `tests/simulation/` (case satfunc options, gas-water model).
 
