@@ -1653,7 +1653,7 @@ TUNING = MultiRecordScheduledKeyword(
             [
                 Field("initial_time_step", np.float64, required=False, default=1.0),
                 Field("maximum_time_step", np.float64, required=False, default=365.0),
-                Field("minimum_time_step", np.float64, required=False, default=0.1),
+                Field("minimum_time_step", np.float64, required=False, default=0.01),
                 Field("minimum_time_step_after_chop", np.float64, required=False, default=0.15),
                 Field(
                     "maximum_time_step_increase_factor", np.float64, required=False, default=3.0

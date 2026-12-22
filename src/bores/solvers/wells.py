@@ -485,12 +485,12 @@ def set_history_targets(*, workspace: "SolverWorkspace") -> None:
         surface_rate_weights=controls.surface_rate_weights,
         target_rates=controls.target_rates,
         reference_pore_volumes=workspace.static.reference_pore_volumes,
-        water_saturations=water_saturations,
-        oil_formation_volume_factors=factors[0],
-        water_formation_volume_factors=factors[1],
-        gas_formation_volume_factors=factors[2],
-        solution_gas_oil_ratios=solution_ratios,
-        vaporized_oil_gas_ratios=vaporized_ratios,
+        water_saturations=water_saturations,  # type: ignore[arg-type]
+        oil_formation_volume_factors=factors[0],  # type: ignore[arg-type]
+        water_formation_volume_factors=factors[1],  # type: ignore[arg-type]
+        gas_formation_volume_factors=factors[2],  # type: ignore[arg-type]
+        solution_gas_oil_ratios=solution_ratios,  # type: ignore[arg-type]
+        vaporized_oil_gas_ratios=vaporized_ratios,  # type: ignore[arg-type]
         stb_to_volume_factor=workspace.static.stb_to_volume_factor,
     )
 
@@ -527,9 +527,9 @@ def couple_wells(
     )
     # The fluids do not change while the wells resolve, and each well is asked for them by the
     # compiled pass, the one-at-a-time pass and the derivatives
-    fluids_of: dict[int, ConnectionFluids] = {}
-    derivatives_of: dict[int, ConnectionDerivatives] = {}
-    samples_of: dict[int, SurfaceSample | None] = {}
+    fluids_of: dict[Integer, ConnectionFluids] = {}
+    derivatives_of: dict[Integer, ConnectionDerivatives] = {}
+    samples_of: dict[Integer, SurfaceSample | None] = {}
 
     def get_fluids(well_row: Integer) -> ConnectionFluids:
         if well_row not in fluids_of:
@@ -558,7 +558,7 @@ def couple_wells(
         get_surface_sample=get_sample,
         enforce_economic_limits=enforce_economic_limits,
         only_binding_thp=True,
-        stacked_fluids=(coupling.fluids, coupling.flowing_offsets[:-1].astype(np.int64)),
+        stacked_fluids=(coupling.fluids, coupling.flowing_offsets[:-1].astype(np.int64)),  # type: ignore[arg-type]
     )
     wells = terms.workspace
     perforations = terms.compiled.perforations
