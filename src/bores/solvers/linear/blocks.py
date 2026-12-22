@@ -4,6 +4,8 @@ import numba  # type: ignore[import-untyped]
 import numpy as np
 import numpy.typing as npt
 
+from bores.types import Boolean
+
 
 @numba.njit(cache=True, error_model="numpy")
 def gather_diagonal_blocks(
@@ -439,3 +441,51 @@ def multiply_blocks_3x3(
         out[3 * row] = first
         out[3 * row + 1] = second
         out[3 * row + 2] = third
+
+
+PARALLEL_BLOCK_ROWS = 20000
+"""The block rows from which a product is split over the numba threads, below which the cost of
+waking them is more than the product takes."""
+
+
+@numba.njit(cache=True, parallel=True, error_model="numpy", boundscheck=False)
+def multiply_blocks_3x3_parallel(
+    indptr: npt.NDArray,
+    indices: npt.NDArray,
+    data: npt.NDArray,
+    x: npt.NDArray,
+    out: npt.NDArray,
+) -> None:
+    """`multiply_blocks_3x3` with the rows split over the numba threads, bit for bit the same."""
+    for row in numba.prange(indptr.shape[0] - 1):
+        first = 0.0
+        second = 0.0
+        third = 0.0
+        for entry in range(indptr[row], indptr[row + 1]):
+            column = 3 * indices[entry]
+            u = x[column]
+            v = x[column + 1]
+            w = x[column + 2]
+            first += data[entry, 0, 0] * u + data[entry, 0, 1] * v + data[entry, 0, 2] * w
+            second += data[entry, 1, 0] * u + data[entry, 1, 1] * v + data[entry, 1, 2] * w
+            third += data[entry, 2, 0] * u + data[entry, 2, 1] * v + data[entry, 2, 2] * w
+        out[3 * row] = first
+        out[3 * row + 1] = second
+        out[3 * row + 2] = third
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def multiply_blocks(
+    indptr: npt.NDArray,
+    indices: npt.NDArray,
+    data: npt.NDArray,
+    x: npt.NDArray,
+    out: npt.NDArray,
+    parallel: Boolean,
+) -> None:
+    """Writes the product of a matrix of 3x3 blocks and `x` into `out`, on all the numba threads
+    if `parallel`."""
+    if parallel:
+        multiply_blocks_3x3_parallel(indptr, indices, data, x, out)
+    else:
+        multiply_blocks_3x3(indptr, indices, data, x, out)

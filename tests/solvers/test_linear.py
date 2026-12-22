@@ -449,6 +449,72 @@ class TestCompiledSolvers:
         assert compiled_solvers(solver=setting) == expected
 
 
+class TestParallelProduct:
+    """A large system's products run on all the numba threads and give the same numbers."""
+
+    @staticmethod
+    def large_system() -> tuple[sparse.bsr_array, np.ndarray]:
+        from bores.solvers.linear.blocks import PARALLEL_BLOCK_ROWS
+
+        rows = PARALLEL_BLOCK_ROWS + 500
+        rng = np.random.default_rng(5)
+        indptr = np.concatenate([[0], np.cumsum([2] + [3] * (rows - 2) + [2])])
+        indices = np.concatenate([
+            [r for r in (row - 1, row, row + 1) if 0 <= r < rows] for row in range(rows)
+        ])
+        data = 0.3 * rng.standard_normal((indices.shape[0], 3, 3))
+        diagonal = indices == np.repeat(np.arange(rows), np.diff(indptr))
+        data[diagonal] += 6.0 * np.eye(3)
+        matrix = sparse.bsr_array((data, indices, indptr), shape=(3 * rows, 3 * rows))
+        return matrix, rng.standard_normal(3 * rows)
+
+    def test_the_parallel_product_is_bit_for_bit_the_serial_one(self) -> None:
+        from bores.solvers.linear.blocks import multiply_blocks_3x3, multiply_blocks_3x3_parallel
+
+        matrix, vector = self.large_system()
+        serial = np.empty_like(vector)
+        parallel = np.empty_like(vector)
+        arguments = {
+            "indptr": matrix.indptr.astype(np.int64),
+            "indices": matrix.indices.astype(np.int64),
+            "data": matrix.data,
+            "x": vector,
+        }
+        multiply_blocks_3x3(out=serial, **arguments)
+        multiply_blocks_3x3_parallel(out=parallel, **arguments)
+        assert np.array_equal(serial, parallel)
+        assert np.allclose(serial, matrix @ vector, rtol=1e-12, atol=1e-12)
+
+    @pytest.mark.parametrize("solver", COMPILED_SOLVERS)
+    def test_a_large_system_is_solved_to_the_tolerance_whatever_the_thread_count(
+        self, solver: str
+    ) -> None:
+        import numba
+
+        from bores.solvers.linear.krylov import solve_krylov_system
+
+        matrix, rhs = self.large_system()
+        threads = numba.get_num_threads()
+        solutions = []
+        try:
+            for count in (1, threads):
+                numba.set_num_threads(count)
+                solutions.append(
+                    solve_krylov_system(
+                        blocked=matrix.copy(),
+                        rhs=rhs,
+                        solver=solver,
+                        tolerance=1e-8,
+                        maximum_iterations=50,
+                    )
+                )
+        finally:
+            numba.set_num_threads(threads)
+        assert all(solution is not None for solution in solutions)
+        assert np.linalg.norm(matrix @ solutions[0] - rhs) <= 1e-7 * np.linalg.norm(rhs)
+        assert np.array_equal(solutions[0], solutions[1])
+
+
 class TestAutoSolver:
     """`linear_solver="auto"` factors small systems and iterates on large ones."""
 

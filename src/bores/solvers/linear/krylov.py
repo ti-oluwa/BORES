@@ -6,11 +6,21 @@ import numpy.typing as npt
 from scipy.sparse import bsr_array, bsr_matrix
 
 from bores.solvers.linear.blocks import (
+    PARALLEL_BLOCK_ROWS,
     factorize_block_ilu0_3x3,
-    multiply_blocks_3x3,
+    multiply_blocks,
     solve_block_ilu0_3x3,
 )
-from bores.types import Integer, Number
+from bores.types import Boolean, Integer, Number
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def dot_product(a: npt.NDArray, b: npt.NDArray) -> Number:
+    """Returns the dot product of two vectors."""
+    total = 0.0
+    for i in range(a.shape[0]):
+        total += a[i] * b[i]
+    return total
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
@@ -21,6 +31,7 @@ def solve_bicgstab_block_ilu_3x3(
     rhs: npt.NDArray,
     tolerance: Number,
     maximum_iterations: Integer,
+    parallel: Boolean,
 ) -> tuple[npt.NDArray, Integer]:
     """
     Solves `A x = rhs` by right-preconditioned BiCGSTAB with the block ILU(0) of `A`, for a matrix
@@ -32,6 +43,7 @@ def solve_bicgstab_block_ilu_3x3(
     :param rhs: Shape `(3 * n_block_rows,)` right-hand side.
     :param tolerance: The relative residual to reach.
     :param maximum_iterations: The most iterations to make.
+    :param parallel: Whether the products run on all the numba threads.
     :returns: The solution and the iterations made, or `-1` iterations if the method broke down,
         went non-finite or did not reach the tolerance.
     """
@@ -53,14 +65,14 @@ def solve_bicgstab_block_ilu_3x3(
     rho = 1.0
     alpha = 1.0
     omega = 1.0
-    target = tolerance * np.sqrt((rhs * rhs).sum())
+    target = tolerance * np.sqrt(dot_product(rhs, rhs))
     if not np.isfinite(target):
         return x, -1
-    if np.sqrt((r * r).sum()) <= target:
+    if np.sqrt(dot_product(r, r)) <= target:
         return x, 0
 
     for iteration in range(maximum_iterations):
-        new_rho = (shadow * r).sum()
+        new_rho = dot_product(shadow, r)
         if new_rho == 0.0 or omega == 0.0 or not np.isfinite(new_rho):
             return x, -1
 
@@ -72,8 +84,8 @@ def solve_bicgstab_block_ilu_3x3(
         solve_block_ilu0_3x3(
             indptr=indptr, indices=indices, data=factors, diagonal_inverse=inverses, rhs=p, out=y
         )
-        multiply_blocks_3x3(indptr=indptr, indices=indices, data=data, x=y, out=v)
-        denominator = (shadow * v).sum()
+        multiply_blocks(indptr=indptr, indices=indices, data=data, x=y, out=v, parallel=parallel)
+        denominator = dot_product(shadow, v)
         if denominator == 0.0 or not np.isfinite(denominator):
             return x, -1
 
@@ -84,17 +96,17 @@ def solve_bicgstab_block_ilu_3x3(
         solve_block_ilu0_3x3(
             indptr=indptr, indices=indices, data=factors, diagonal_inverse=inverses, rhs=r, out=z
         )
-        multiply_blocks_3x3(indptr=indptr, indices=indices, data=data, x=z, out=t)
-        t_dot_t = (t * t).sum()
+        multiply_blocks(indptr=indptr, indices=indices, data=data, x=z, out=t, parallel=parallel)
+        t_dot_t = dot_product(t, t)
         if t_dot_t == 0.0 or not np.isfinite(t_dot_t):
             return x, -1
 
-        omega = (t * r).sum() / t_dot_t
+        omega = dot_product(t, r) / t_dot_t
         for i in range(n):
             x[i] += alpha * y[i] + omega * z[i]
             r[i] -= omega * t[i]
 
-        norm = np.sqrt((r * r).sum())
+        norm = np.sqrt(dot_product(r, r))
         if not np.isfinite(norm):
             return x, -1
         if norm <= target:
@@ -112,6 +124,7 @@ def apply_preconditioned_operator(
     x: npt.NDArray,
     out: npt.NDArray,
     scratch: npt.NDArray,
+    parallel: Boolean,
 ) -> None:
     """
     Writes `A M^-1 x` into `out`, where `M` is the block ILU(0) held in `factors` and `inverses`.
@@ -124,20 +137,14 @@ def apply_preconditioned_operator(
     :param x: The vector.
     :param out: The product, written.
     :param scratch: A work vector of the same size.
+    :param parallel: Whether the product runs on all the numba threads.
     """
     solve_block_ilu0_3x3(
         indptr=indptr, indices=indices, data=factors, diagonal_inverse=inverses, rhs=x, out=scratch
     )
-    multiply_blocks_3x3(indptr=indptr, indices=indices, data=data, x=scratch, out=out)
-
-
-@numba.njit(cache=True, error_model="numpy", boundscheck=False)
-def dot_product(a: npt.NDArray, b: npt.NDArray) -> Number:
-    """Returns the dot product of two vectors."""
-    total = 0.0
-    for i in range(a.shape[0]):
-        total += a[i] * b[i]
-    return total
+    multiply_blocks(
+        indptr=indptr, indices=indices, data=data, x=scratch, out=out, parallel=parallel
+    )
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
@@ -160,6 +167,7 @@ def arnoldi_least_squares(
     solution: npt.NDArray,
     scratch: npt.NDArray,
     work: npt.NDArray,
+    parallel: Boolean,
 ) -> Integer:
     """
     Runs the Arnoldi process on `A M^-1` from the unit vector `basis[0]` and solves the least
@@ -189,6 +197,7 @@ def arnoldi_least_squares(
     :param solution: The least squares solution `y`, written.
     :param scratch: A work vector.
     :param work: A work array of shape `(4, steps + augment_count + 1)`.
+    :param parallel: Whether the products run on all the numba threads.
     :returns: The number of steps made, or `-1` if the process went non-finite.
     """
     total = steps + augment_count
@@ -212,7 +221,7 @@ def arnoldi_least_squares(
             # The Krylov steps start from the first vector again, after the augmentation ones
             source = 0 if j == augment_count else j
             apply_preconditioned_operator(
-                indptr, indices, data, factors, inverses, basis[source], w, scratch
+                indptr, indices, data, factors, inverses, basis[source], w, scratch, parallel
             )
         w_norm = np.sqrt(dot_product(w, w))
         for i in range(projection_count):
@@ -329,6 +338,7 @@ def solve_krylov_block_ilu_3x3(
     maximum_iterations: Integer,
     inner_steps: Integer,
     recycled: Integer,
+    parallel: Boolean,
 ) -> tuple[npt.NDArray, Integer]:
     """
     Solves `A x = rhs` by restarted GMRES (`method` 0), LGMRES (1) or GCROT(m, k) (2), with the
@@ -343,6 +353,7 @@ def solve_krylov_block_ilu_3x3(
     :param maximum_iterations: The most restart cycles to make.
     :param inner_steps: The Krylov steps of a cycle (`restart`, `inner_m`, `m`).
     :param recycled: The vectors LGMRES carries or GCROT keeps (`outer_k`, `k`), ignored by GMRES.
+    :param parallel: Whether the products run on all the numba threads.
     :returns: The solution and the Krylov steps made, or `-1` steps if the method broke down,
         went non-finite or did not reach the tolerance.
     """
@@ -375,7 +386,7 @@ def solve_krylov_block_ilu_3x3(
         beta = np.sqrt(dot_product(r, r))
         if cycle > 0 and (method != 2 or beta <= target):
             apply_preconditioned_operator(
-                indptr, indices, data, factors, inverses, u, product, scratch
+                indptr, indices, data, factors, inverses, u, product, scratch, parallel
             )
             for i in range(n):
                 r[i] = rhs[i] - product[i]
@@ -418,6 +429,7 @@ def solve_krylov_block_ilu_3x3(
                 solution,
                 scratch,
                 work,
+                parallel,
             )
             augmented = 0
         else:
@@ -440,6 +452,7 @@ def solve_krylov_block_ilu_3x3(
                 solution,
                 scratch,
                 work,
+                parallel,
             )
             augmented = held if method == 1 else 0
         if made < 0:
@@ -526,6 +539,7 @@ def solve_krylov_system(
     indices = blocked.indices.astype(np.int64)
     data = np.ascontiguousarray(blocked.data, dtype=np.float64)
     rhs = np.ascontiguousarray(rhs, dtype=np.float64)
+    parallel = indptr.shape[0] > PARALLEL_BLOCK_ROWS and numba.get_num_threads() > 1
     if solver == "bicgstab":
         solution, iterations = solve_bicgstab_block_ilu_3x3(
             indptr=indptr,
@@ -534,6 +548,7 @@ def solve_krylov_system(
             rhs=rhs,
             tolerance=float(tolerance),
             maximum_iterations=int(maximum_iterations),
+            parallel=parallel,
         )
     else:
         inner_steps, recycled = KRYLOV_SETTINGS[solver]
@@ -547,6 +562,7 @@ def solve_krylov_system(
             maximum_iterations=int(maximum_iterations),
             inner_steps=inner_steps,
             recycled=recycled,
+            parallel=parallel,
         )
     if iterations < 0 or not np.all(np.isfinite(solution)):
         return None
