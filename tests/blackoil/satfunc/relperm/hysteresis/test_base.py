@@ -404,3 +404,38 @@ class TestCarlsonTranslationReuse:
         for found, wanted in zip(reused, expected, strict=True):
             for name in wanted:
                 np.testing.assert_array_equal(found[name], wanted[name], err_msg=name)
+
+
+class TestThreePhaseScanDerivatives:
+    """In a cell with water and gas both mobile, the slopes are those of the values."""
+
+    STEP = 1e-6
+
+    @pytest.mark.parametrize("model", MODELS)
+    @pytest.mark.parametrize("scaled", [False, True])
+    @pytest.mark.parametrize("moves", ["water", "gas"])
+    def test_oil_slopes_match_central_differences_against_oil(
+        self, model: RelPermHysteresisModel, scaled: bool, moves: str
+    ) -> None:
+        table, drainage, imbibition = make_table(model, wetting=True)
+        frames: tuple = ()
+        if scaled:
+            frames = (get_table_endpoints(drainage), get_table_endpoints(imbibition))
+        peak = np.linspace(0.30, 0.42, 5)
+        gas = peak - np.linspace(0.02, 0.08, 5)
+        water = np.full(5, 0.32)
+        history = gas_history(peak)
+
+        def kro(sw, sg):
+            values, _ = evaluate(table, sw, sg, history, *frames)
+            return values["oil"]
+
+        _, slopes = evaluate(table, water, gas, history, *frames)
+        h = self.STEP
+        if moves == "gas":
+            numerical = (kro(water, gas + h) - kro(water, gas - h)) / (2 * h)
+            analytic = slopes["dkro_dsg"] - slopes["dkro_dso"]
+        else:
+            numerical = (kro(water + h, gas) - kro(water - h, gas)) / (2 * h)
+            analytic = slopes["dkro_dsw"] - slopes["dkro_dso"]
+        np.testing.assert_allclose(analytic, numerical, rtol=1e-4, atol=1e-5)

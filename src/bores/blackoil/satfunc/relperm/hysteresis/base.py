@@ -120,6 +120,10 @@ def query_oil_water_curves(
     :param kwargs: Extra arguments forwarded to a three-phase table.
     :return: `krw`, `kro`, `dkrw/dSw` and `dkro/dSw`, wetting phase first.
     """
+    if isinstance(table, ThreePhaseRelPermTable):
+        # The curve is the oil-water system's own: what the scanning kernel mixes with the other
+        # system's curve, and what its slopes along that system are the slopes of.
+        table = table.oil_water_table
     if endpoints is not None:
         kwargs = {**kwargs, "endpoints": endpoints, "axis_buffers": axis_buffers}
     if isinstance(table, TwoPhaseRelPermTable):
@@ -213,6 +217,9 @@ def query_gas_oil_curves(
     :param kwargs: Extra arguments forwarded to a three-phase table.
     :return: `kro`, `krg`, `dkro/dSg` and `dkrg/dSg`, wetting phase first.
     """
+    if isinstance(table, ThreePhaseRelPermTable):
+        # The curve is the gas-oil system's own, as `query_oil_water_curves` reads the other's
+        table = table.gas_oil_table
     if endpoints is not None:
         kwargs = {**kwargs, "endpoints": endpoints, "axis_buffers": axis_buffers}
 
