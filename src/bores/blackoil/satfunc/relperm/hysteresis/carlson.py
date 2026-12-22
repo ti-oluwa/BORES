@@ -64,7 +64,9 @@ from bores.types import (
 __all__ = [
     "CarlsonRelPermTable",
     "ImbibitionEnvelope",
-    "translate_scaled_scanning_saturation",
+    "apply_translation_shift",
+    "apply_translation_shift_parallel",
+    "compute_scaled_translation_shift",
     "translate_scanning_saturation",
 ]
 
@@ -171,10 +173,9 @@ def interpolate_ascending(
 
 
 @numba.njit(cache=True, error_model="numpy")
-def translate_scaled_scanning_saturation(
+def compute_scaled_translation_shift(
     size: Integer,
     curve: Integer,
-    saturation: NumberArray[OneDimension],
     reversal_saturation: NumberArray[OneDimension],
     reversal_relperm: NumberArray[OneDimension],
     reflect: Boolean,
@@ -187,11 +188,11 @@ def translate_scaled_scanning_saturation(
     levels: FloatArray[OneDimension],
     level_saturation: FloatArray[OneDimension],
     epsilon: Number,
-    out_saturation: NumberArray[OneDimension],
+    out_shift: NumberArray[OneDimension],
     out_vertical_scale: NumberArray[OneDimension],
 ) -> None:
     """
-    Translates each cell's saturation along its own imbibition curve, scaled to the cell's
+    Finds how far each cell's saturation is translated along its own imbibition curve, scaled to the cell's
     imbibition end-points, so the translated curve passes through the drainage value at the
     reversal, as `translate_scanning_saturation` does for the table's own curves.
 
@@ -204,7 +205,6 @@ def translate_scaled_scanning_saturation(
 
     :param size: Number of cells.
     :param curve: `kernels.GAS`, or `kernels.OIL_WATER` for oil scanning over water.
-    :param saturation: Each cell's gas, or water, saturation.
     :param reversal_saturation: Each cell's peak gas, or minimum water, saturation.
     :param reversal_relperm: The non-wetting phase's drainage relative permeability at the
         reversal, scaled to the cell.
@@ -218,16 +218,15 @@ def translate_scaled_scanning_saturation(
     :param levels: The values the table's curve rises through, ascending.
     :param level_saturation: Where it first reaches each of `levels`.
     :param epsilon: The width at or below which a saturation range counts as having none.
-    :param out_saturation: Receives the saturation, gas or water, to read the imbibition curve at.
+    :param out_shift: Receives the translation `reached - reversal`, in the scanning phase's
+        saturation, which a cell's saturation is moved by (see `apply_translation_shift`).
     :param out_vertical_scale: Receives the factor to multiply its values and slopes by.
     """
     top = levels[levels.size - 1]
     for i in range(size):
         reversal = element_at(array=reversal_saturation, index=i)
-        current = element_at(array=saturation, index=i)
         if reflect:
             reversal = 1.0 - reversal
-            current = 1.0 - current
         target = reversal_relperm[i]
 
         if curve == kernels.GAS:
@@ -289,9 +288,46 @@ def translate_scaled_scanning_saturation(
             three_point=endpoints.three_point,
             epsilon=epsilon,
         )
-        translated = current + (reached - reversal)
-        out_saturation[i] = min(max(1.0 - translated if reflect else translated, 0.0), 1.0)
+        out_shift[i] = reached - reversal
         out_vertical_scale[i] = vertical_scale
+
+
+@numba.njit(cache=True, inline="always", error_model="numpy")
+def translate_cell(saturation: Number, shift: Number, reflect: Boolean) -> Number:
+    """Moves one cell's saturation by its translation, and keeps it in `[0, 1]`."""
+    current = 1.0 - saturation if reflect else saturation
+    translated = current + shift
+    return min(max(1.0 - translated if reflect else translated, 0.0), 1.0)
+
+
+@numba.njit(cache=True, error_model="numpy")
+def apply_translation_shift(
+    size: Integer,
+    saturation: NumberArray[OneDimension],
+    shift: NumberArray[OneDimension],
+    reflect: Boolean,
+    out_saturation: NumberArray[OneDimension],
+) -> None:
+    """Moves each cell's saturation by its translation, on one thread."""
+    for i in range(size):
+        out_saturation[i] = translate_cell(
+            saturation=element_at(array=saturation, index=i), shift=shift[i], reflect=reflect
+        )
+
+
+@numba.njit(cache=True, parallel=True, error_model="numpy")
+def apply_translation_shift_parallel(
+    size: Integer,
+    saturation: NumberArray[OneDimension],
+    shift: NumberArray[OneDimension],
+    reflect: Boolean,
+    out_saturation: NumberArray[OneDimension],
+) -> None:
+    """Moves each cell's saturation by its translation, across the threads."""
+    for i in numba.prange(size):
+        out_saturation[i] = translate_cell(
+            saturation=element_at(array=saturation, index=i), shift=shift[i], reflect=reflect
+        )
 
 
 def tabulate_translation(
@@ -584,14 +620,65 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
     ) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension]]:
         """
         Returns the saturation at which each cell reads its imbibition curve, and the factor on
-        it, for cells with their own end-points (see `translate_scaled_scanning_saturation`).
+        it, for cells with their own end-points (see `compute_scaled_translation_shift`).
+
+        How far a cell is translated and the factor depend on the cell's end-points and its
+        reversal alone, which stay as they are through a step, so they are worked out when the
+        reversals change and each evaluation only moves the saturations by them.
 
         :param frame: The cells' end-points.
         :param size: Number of cells.
         :param saturation: Each cell's gas saturation, or water saturation for the oil.
         :param reversal_saturation: Each cell's peak gas, or minimum water, saturation.
         :param gas: Whether gas scans, rather than oil over water.
-        :returns: The translated gas, or water, saturation, and the vertical factor.
+        :returns: The translated gas, or water, saturation, and the vertical factor, which is
+            shared with later calls, so not to be written to.
+        """
+        entry = self.remember(
+            key="gas_translation" if gas else "oil_translation",
+            frame=frame,
+            build=lambda: [None, None, None],
+        )
+        reversal = np.broadcast_to(reversal_saturation, (size,))  # type: ignore[arg-type]
+        if entry[0] is None or not np.array_equal(entry[0], reversal):
+            shift, factor = self.compute_translation(
+                frame=frame, size=size, reversal_saturation=reversal_saturation, gas=gas
+            )
+            entry[:] = [np.array(reversal, dtype=np.float64), shift, factor]
+        _, shift, factor = entry
+
+        translated = np.empty(size, dtype=np.float64)
+        move = (
+            apply_translation_shift_parallel
+            if size >= kernels.PARALLEL_CELLS
+            else apply_translation_shift
+        )
+        move(
+            size=size,
+            saturation=saturation,
+            shift=shift,
+            reflect=not gas,
+            out_saturation=translated,
+        )
+        return translated, factor
+
+    def compute_translation(
+        self,
+        *,
+        frame: ScaledFrame,
+        size: Integer,
+        reversal_saturation: NumberArray[OneDimension],
+        gas: Boolean,
+    ) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension]]:
+        """
+        Works out how far each cell's saturation is translated and the vertical factor, from the
+        cell's reversal. See `translate_scaled`.
+
+        :param frame: The cells' end-points.
+        :param size: Number of cells.
+        :param reversal_saturation: Each cell's peak gas, or minimum water, saturation.
+        :param gas: Whether gas scans, rather than oil over water.
+        :returns: The translation of the scanning phase's saturation, and the vertical factor.
         """
         envelope = self.get_imbibition_envelope(gas=gas)
         reversal = typing.cast(
@@ -626,13 +713,12 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
                 axis_buffers=frame.axis_buffers,
             ).non_wetting_relperm
 
-        translated = np.empty_like(saturation)
-        factor = np.empty_like(saturation)
+        shift = np.empty(size, dtype=np.float64)
+        factor = np.empty(size, dtype=np.float64)
         curve = envelope.curve
-        translate_scaled_scanning_saturation(
+        compute_scaled_translation_shift(
             size=size,
             curve=kernels.GAS if gas else kernels.OIL_WATER,
-            saturation=saturation,
             reversal_saturation=reversal_saturation,
             reversal_relperm=typing.cast(
                 "NumberArray[OneDimension]",
@@ -648,10 +734,10 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
             levels=envelope.levels,
             level_saturation=envelope.saturation,
             epsilon=kernels.RANGE_EPSILON,
-            out_saturation=translated,
+            out_shift=shift,
             out_vertical_scale=factor,
         )
-        return translated, factor
+        return shift, factor
 
     def compute(
         self,
@@ -765,6 +851,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
                 "endpoints": frame.imbibition,
                 "axis_buffers": frame.axis_buffers,
             }
+
         krw_d, kro_water_d, dkrw_d, dkro_water_d = query_oil_water_curves(
             table=drainage_water_system, **curve_arguments, **drainage_scaling, **kwargs
         )
@@ -794,34 +881,34 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
                 kro_gas_d, _, dkro_gas_d, _ = query_gas_oil_curves(
                     table=gas_table, **gas_oil_arguments, **gas_kwargs
                 )
+
         krw_i, kro_water_i, dkrw_i, dkro_water_i = krw_d, kro_water_d, dkrw_d, dkro_water_d
         kro_gas_i, krg_i, dkro_gas_i, dkrg_i = kro_gas_d, krg_d, dkro_gas_d, dkrg_d
 
-        if use_oil_hysteresis and frame is not None:
-            translated_water, oil_factor = self.translate_scaled(
-                frame=frame,
-                size=size,
-                saturation=sw,
-                reversal_saturation=inputs.minimum_water,
-                gas=False,
-            )
-        elif use_oil_hysteresis:
-            translated_water = np.empty_like(sw)
-            oil_factor = np.empty_like(sw)
-            translate_scanning_saturation(
-                size=size,
-                saturation=sw,
-                reversal_saturation=inputs.minimum_water,
-                shift_axis=self.oil_shift_axis,
-                shift=self.oil_shift,
-                vertical_scale=self.oil_scale,
-                reflect=True,
-                out_saturation=translated_water,
-                out_vertical_scale=oil_factor,
-            )
-
         if use_oil_hysteresis:
             assert water_table is not None
+            if frame is not None:
+                translated_water, oil_factor = self.translate_scaled(
+                    frame=frame,
+                    size=size,
+                    saturation=sw,
+                    reversal_saturation=inputs.minimum_water,
+                    gas=False,
+                )
+            else:
+                translated_water = np.empty_like(sw)
+                oil_factor = np.empty_like(sw)
+                translate_scanning_saturation(
+                    size=size,
+                    saturation=sw,
+                    reversal_saturation=inputs.minimum_water,
+                    shift_axis=self.oil_shift_axis,
+                    shift=self.oil_shift,
+                    vertical_scale=self.oil_scale,
+                    reflect=True,
+                    out_saturation=translated_water,
+                    out_vertical_scale=oil_factor,
+                )
             _, kro_water_i, _, dkro_water_i = query_oil_water_curves(
                 table=water_table,
                 **{
@@ -838,31 +925,30 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
                     "NumberOrArray[OneDimension]", dkro_water_i * oil_factor
                 )
 
-        if use_gas_hysteresis and frame is not None:
-            translated_gas, gas_factor = self.translate_scaled(
-                frame=frame,
-                size=size,
-                saturation=sg,
-                reversal_saturation=inputs.gas_reversal,
-                gas=True,
-            )
-        elif use_gas_hysteresis:
-            translated_gas = np.empty_like(sg)
-            gas_factor = np.empty_like(sg)
-            translate_scanning_saturation(
-                size=size,
-                saturation=sg,
-                reversal_saturation=inputs.gas_reversal,
-                shift_axis=self.gas_shift_axis,
-                shift=self.gas_shift,
-                vertical_scale=self.gas_scale,
-                reflect=False,
-                out_saturation=translated_gas,
-                out_vertical_scale=gas_factor,
-            )
-
         if use_gas_hysteresis:
             assert gas_table is not None
+            if frame is not None:
+                translated_gas, gas_factor = self.translate_scaled(
+                    frame=frame,
+                    size=size,
+                    saturation=sg,
+                    reversal_saturation=inputs.gas_reversal,
+                    gas=True,
+                )
+            else:
+                translated_gas = np.empty_like(sg)
+                gas_factor = np.empty_like(sg)
+                translate_scanning_saturation(
+                    size=size,
+                    saturation=sg,
+                    reversal_saturation=inputs.gas_reversal,
+                    shift_axis=self.gas_shift_axis,
+                    shift=self.gas_shift,
+                    vertical_scale=self.gas_scale,
+                    reflect=False,
+                    out_saturation=translated_gas,
+                    out_vertical_scale=gas_factor,
+                )
             _, krg_i, _, dkrg_i = query_gas_oil_curves(
                 table=gas_table,
                 **{

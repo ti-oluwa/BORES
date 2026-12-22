@@ -351,3 +351,56 @@ class TestCellLandTrapping:
         # The cell's span from its trapped gas to its reversal lands on the curve's span.
         np.testing.assert_allclose(mapped, 0.1 + (saturation - expected) * scale, rtol=1e-12)
         np.testing.assert_allclose(scale, 0.5 / (reversal - expected), rtol=1e-12)
+
+
+class TestCarlsonTranslationReuse:
+    """What a cell's translation depends on is worked out once, never at the cost of an answer."""
+
+    def cell_frames(self, drainage, imbibition):
+        cell_drainage = get_table_endpoints(drainage)._replace(
+            critical_gas=np.full(1, drainage.get_residual_gas_saturation() + 0.02),
+            maximum_gas_relperm=np.full(1, 0.7),
+        )
+        cell_imbibition = get_table_endpoints(imbibition)._replace(
+            critical_gas=np.full(1, imbibition.get_residual_gas_saturation() + 0.03),
+            critical_oil_water=np.full(1, imbibition.get_residual_oil_saturation_water() - 0.03),
+            maximum_oil_relperm=np.full(1, 0.6),
+        )
+        return cell_drainage, cell_imbibition
+
+    @pytest.mark.parametrize("system", ["gas", "oil"])
+    def test_a_table_that_has_seen_the_history_answers_as_a_fresh_one(self, system: str) -> None:
+        model = RelPermHysteresisModel.CARLSON
+        used, drainage, imbibition = make_table(model, wetting=True)
+        frames = self.cell_frames(drainage, imbibition)
+        scanning = scanning_gas if system == "gas" else scanning_water
+
+        def fresh(water, gas, history):
+            table, _, _ = make_table(model, wetting=True)
+            return evaluate(table, water, gas, history, *frames)
+
+        def pair(saturation, history):
+            if system == "gas":
+                return np.full(saturation.size, CONNATE_WATER), saturation, history
+            return saturation, np.zeros(saturation.size), history
+
+        saturation, history = scanning()
+        # The same history at other saturations reuses the translation worked out for the first
+        for scale in (1.0, 0.97, 1.02):
+            water, gas, _ = pair(saturation * scale if system == "gas" else saturation, history)
+            if system == "oil":
+                water = saturation * scale
+            reused = evaluate(used, water, gas, history, *frames)
+            expected = fresh(water, gas, history)
+            for found, wanted in zip(reused, expected, strict=True):
+                for name in wanted:
+                    np.testing.assert_array_equal(found[name], wanted[name], err_msg=name)
+
+        # A new reversal replaces the translation
+        saturation, history = scanning(saturation.size + 3)
+        water, gas, _ = pair(saturation, history)
+        reused = evaluate(used, water, gas, history, *frames)
+        expected = fresh(water, gas, history)
+        for found, wanted in zip(reused, expected, strict=True):
+            for name in wanted:
+                np.testing.assert_array_equal(found[name], wanted[name], err_msg=name)
