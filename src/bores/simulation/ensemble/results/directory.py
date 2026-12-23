@@ -76,7 +76,8 @@ class ResultsDirectory:
             },
         }
         write_file(
-            path=self.path / self.files.manifest, content=json.dumps(manifest, indent=2).encode()
+            path=self.path / self.files.manifest,
+            content=json.dumps(manifest, indent=2).encode(),
         )
 
     def _read_files(self, *, default: ResultFiles) -> ResultFiles:
@@ -153,6 +154,7 @@ class ResultsDirectory:
                 raise ValueError(f"format {content['format']!r} is not {RESULTS_FORMAT}")
             if content["status"] != MemberState.FINISHED.value:
                 return None
+
             summary = _load_run_summary(content["summary"])
             stored = _dump_parameters(content["parameters"])
         except FileNotFoundError:

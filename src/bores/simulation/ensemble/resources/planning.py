@@ -29,25 +29,35 @@ KIBIBYTE = 1024
 """Bytes in a kibibyte. A unit, so it is not a setting."""
 
 WORKER_MEMORY_FLOOR = 350 * MEBIBYTE
-"""Default of `Ensemble.worker_memory_floor`: resident memory of a worker that has imported BORES and
-run a small case (measured)."""
+"""
+Default of `Ensemble.worker_memory_floor`: resident memory of a worker that has imported BORES and
+run a small case (measured).
+"""
 
 MEMORY_PER_CELL = 7 * KIBIBYTE
-"""Default of `Ensemble.memory_per_cell`: workspace bytes per cell, from Norne's workspace (a rough
-figure, replaced by a measurement)."""
+"""
+Default of `Ensemble.memory_per_cell`: workspace bytes per cell, from Norne's workspace (a rough
+figure, replaced by a measurement).
+"""
 
 SERIAL_ROW_LIMIT = 4096
-"""Default of `Ensemble.serial_row_limit`: cells up to which a step runs on one thread anyway, so more
-threads would sit idle."""
+"""
+Default of `Ensemble.serial_row_limit`: cells up to which a step runs on one thread anyway, so more
+threads would sit idle.
+"""
 
 WINDOWS_WORKER_LIMIT = 29
-"""Python on Windows waits on 60 handles at once in one way and, from 3.13, on more in another. Before
+"""
+Python on Windows waits on 60 handles at once in one way and, from 3.13, on more in another. Before
 3.13 more than 63 are an error. Each worker needs two and the executor one, which makes 59. It is a
-limit of the platform, not a preference, so it is not a setting."""
+limit of the platform, not a preference, so it is not a setting.
+"""
 
 DEFAULT_MEMORY_FRACTION = 0.8
-"""Default of `Ensemble.memory_fraction`: share of the available memory an ensemble may use when no
-budget is given."""
+"""
+Default of `Ensemble.memory_fraction`: share of the available memory an ensemble may use when no
+budget is given.
+"""
 
 
 @attrs.frozen(kw_only=True)

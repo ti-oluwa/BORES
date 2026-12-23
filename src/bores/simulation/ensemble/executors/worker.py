@@ -232,6 +232,7 @@ class EventSender:
             with self._condition:
                 while not self._waiting and not self._is_closing:
                     self._condition.wait()
+
                 if not self._waiting:
                     return
                 _, content = self._waiting.popleft()
@@ -282,6 +283,7 @@ class AssignmentReceiver:
                 message = self._connection.recv()
             except (EOFError, OSError):
                 break
+
             if isinstance(message, RunAssignment):
                 self._member_id = message.member_id
                 self._handle = AttemptHandle(id=message.run_id)
@@ -298,8 +300,10 @@ class AssignmentReceiver:
 
 
 def ignore_interrupts() -> None:
-    """Leaves Ctrl-C, and Ctrl-Break on Windows, to the parent, which stops the members in order. The
-    terminal sends it to every process it runs."""
+    """
+    Leaves Ctrl-C, and Ctrl-Break on Windows, to the parent, which stops the members in order. The
+    terminal sends it to every process it runs.
+    """
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     ctrl_break = getattr(signal, "SIGBREAK", None)
     if ctrl_break is not None:
@@ -310,8 +314,10 @@ def ignore_interrupts() -> None:
 
 
 def disable_core_dumps() -> None:
-    """Keeps a crash from writing a core dump, which takes seconds and disk space. Windows has no
-    such limit."""
+    """
+    Keeps a crash from writing a core dump, which takes seconds and disk space. Windows has no
+    such limit.
+    """
     if sys.platform == "win32" or os.environ.get(KEEP_CORE_DUMPS_VARIABLE):
         return
     import resource
@@ -438,9 +444,11 @@ def run_worker(*, inbox: Connection, outbox: Connection, settings: WorkerSetting
 
 
 MEMORY_EXIT_SIGNALS = ("SIGKILL", "SIGABRT", "SIGSEGV")
-"""Signals that end a process short of memory: the system's killer, and native code that fails to
+"""
+Signals that end a process short of memory: the system's killer, and native code that fails to
 allocate, which is by far the most common. What ends a process short of memory is knowledge, not a
-tuning knob, so it is fixed on purpose."""
+tuning knob, so it is fixed on purpose.
+"""
 
 WINDOWS_INTERRUPTED = 0xC000013A
 """Windows exit code (`STATUS_CONTROL_C_EXIT`) of a process that a Ctrl-C or Ctrl-Break ended."""
@@ -539,7 +547,6 @@ class WorkerProcess:
         :param settings: Its settings.
         :raises OSError: If it cannot be started.
         """
-        # Always this one: see the module docstring
         context = multiprocessing.get_context("spawn")
         inbox, self.inbox = context.Pipe(duplex=False)
         self.outbox, outbox = context.Pipe(duplex=False)

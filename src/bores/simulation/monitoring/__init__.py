@@ -11,8 +11,8 @@ Ready-made observers: `HistoryObserver` keeps every report and turns them into t
 `LogObserver` writes a line per step, `ProgressObserver` is a progress bar over the simulated time
 and `LivePanelObserver` is a live terminal panel with the solver's health and the wells.
 
-A `Metric` is a calculation of the user's own, recorded with the reports. An ensemble is watched
-through an `EnsembleObserver`, which builds on this package.
+A `Metric` is a quantity you define yourself. It is calculated from each step and recorded with the
+reports. An ensemble is watched through an `EnsembleObserver`, which builds on this package.
 """
 
 from bores.simulation.monitoring.displays import (

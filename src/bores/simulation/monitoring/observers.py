@@ -79,7 +79,7 @@ RUN_HOOKS = ("on_run_start", "on_step_accepted", "on_step_rejected", "on_run_end
 """The hooks of a `RunObserver`."""
 
 
-def check_run_observers(observers: typing.Iterable[object]) -> None:
+def check_run_observers(observers: typing.Iterable[typing.Any]) -> None:
     """
     Refuses what cannot watch the run of one case.
 

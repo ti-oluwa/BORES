@@ -650,6 +650,7 @@ class Scheduler:
         entry.timeout_at = None
         if self._options.timeout is not None and not self._options.timeout_from_first_step:
             entry.timeout_at = now + self._options.timeout
+
         if not self._pilot_done and self._pilot_id is None:
             self._pilot_id = entry.member.id
             entry.memory = max(entry.memory, int(self._options.pilot_memory))

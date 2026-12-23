@@ -62,6 +62,7 @@ class SerialExecutor:
         """
         if self._active_id is not None:
             raise RuntimeError(f"Member {self._active_id!r} is still running.")
+
         job = self._jobs[member_id]
         self._active_id = member_id
         self._handle = AttemptHandle(id=job.run_id)
@@ -98,6 +99,7 @@ class SerialExecutor:
             self._woken.wait(timeout=None if timeout is None else float(timeout))
             self._woken.clear()
             return ()
+
         events = next(self._events)
         if any(isinstance(event, MemberEnded) for event in events):
             self._release()

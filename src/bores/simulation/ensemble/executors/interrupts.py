@@ -1,5 +1,5 @@
 """
-Ctrl-C and SIGTERM while an ensemble runs worker processes.
+Ctrl-C and SIGTERM handling while an ensemble runs worker processes.
 
 `InterruptWatch` turns them into an orderly end of the ensemble, and `hold_interrupts` keeps Ctrl-C
 from a worker that is still starting.

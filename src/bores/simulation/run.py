@@ -1,8 +1,5 @@
 """
-The entry point of a simulation: `run` takes one case or an ensemble of them.
-
-`run` only picks the runner: `run_case` (`bores.simulation.case.run`) for one case, `run_ensemble`
-(`bores.simulation.ensemble.run`) for several.
+Main simulation entry point.
 """
 
 import typing
@@ -44,8 +41,6 @@ def run(
     validate: Boolean = True,
     handle: RunHandle | None = None,
 ) -> typing.Generator[RunSummary, None, None]: ...
-
-
 @typing.overload
 def run(
     case: SimulationCase,
@@ -59,8 +54,6 @@ def run(
     validate: Boolean = True,
     handle: RunHandle | None = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
-
-
 @typing.overload
 def run(
     case: SimulationCase,
@@ -74,8 +67,6 @@ def run(
     validate: Boolean = True,
     handle: RunHandle | None = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
-
-
 @typing.overload
 def run(
     case: SimulationCase,
@@ -89,8 +80,6 @@ def run(
     validate: Boolean = True,
     handle: RunHandle | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
-
-
 @typing.overload
 def run(
     case: Ensemble | typing.Iterable[MemberSource],

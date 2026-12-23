@@ -42,8 +42,10 @@ __all__ = ["install_numba_cache_lock", "lock_cache_directory"]
 logger = logging.getLogger(__name__)
 
 LOCK_FILE_NAME = ".bores-numba-cache.lock"
-"""Name of the lock file in a cache directory. It is left there: removing it would let a process
-that waits on the old file and one that makes a new one both hold the lock."""
+"""
+Name of the lock file in a cache directory. It is left there: removing it would let a process
+that waits on the old file and one that makes a new one both hold the lock.
+"""
 
 OLDEST_NUMBA_VERSION = (0, 63)
 """First numba version, as `(major, minor)`, the patch is meant for."""
@@ -104,8 +106,10 @@ def _unlock_file(file: typing.IO[bytes], *, platform: str = sys.platform) -> Non
 
 
 def _open_lock_file(*, directory: Path) -> typing.IO[bytes]:
-    """Opens the lock file of a cache directory, in the system's temporary directory (named by the
-    cache directory's path) if the cache directory cannot be written."""
+    """
+    Opens the lock file of a cache directory, in the system's temporary directory (named by the
+    cache directory's path) if the cache directory cannot be written.
+    """
     try:
         return open(directory / LOCK_FILE_NAME, "ab")
     except OSError:

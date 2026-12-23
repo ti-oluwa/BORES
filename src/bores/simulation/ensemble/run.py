@@ -1,5 +1,5 @@
 """
-The loop of an ensemble.
+The main loop of an ensemble run.
 
 `run_ensemble` feeds the events of the executor to the scheduler, the observers, the members' handles
 and the results, and yields an `EnsembleUpdate` for each.
@@ -133,8 +133,8 @@ class EnsembleRun:
                 result = self.storage.read_finished(member=member, metrics=metrics)
                 if result is not None:
                     self.summary.results_by_id[member_id] = result
-        self.resumed_ids = tuple(self.summary.results)
 
+        self.resumed_ids = tuple(self.summary.results)
         self.jobs = {
             member_id: MemberJob(
                 member_id=member_id,

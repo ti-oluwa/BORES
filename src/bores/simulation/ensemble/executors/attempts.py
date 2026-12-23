@@ -100,8 +100,10 @@ class MemoryWatch:
 
 
 class ProgressRelay(RunObserver):
-    """Turns what a run tells its observers into events, keeping only the latest step between two
-    progress events."""
+    """
+    Turns what a run tells its observers into events, keeping only the latest step between two
+    progress events.
+    """
 
     def __init__(self, *, job: MemberJob, attempt: Integer) -> None:
         """
@@ -172,8 +174,10 @@ class ProgressRelay(RunObserver):
 
 
 def _get_error_chain(error: BaseException) -> list[BaseException]:
-    """Lists an error and everything that led to it, the error first: the causes it names and the
-    errors that were being handled when it was raised."""
+    """
+    Lists an error and everything that led to it. The error first, then the
+    causes it names and the errors that were being handled when it was raised.
+    """
     chain: list[BaseException] = []
     links: list[BaseException | None] = [error]
     while links:
@@ -201,6 +205,7 @@ def describe_error(
     while cause is not None and len(messages) < message_causes:
         messages.append(f"{type(cause).__name__}: {cause}")
         cause = cause.__cause__
+
     # A failed load wraps the `MemoryError` that made it fail
     out_of_memory = any(isinstance(link, MemoryError) for link in _get_error_chain(error))
     return MemberFailure(
@@ -288,7 +293,9 @@ def execute_member(
             except OSError as error:
                 if failure is None:
                     failure = describe_error(
-                        error=error, kind=FailureKind.SIMULATION, message_causes=job.message_causes
+                        error=error,
+                        kind=FailureKind.SIMULATION,
+                        message_causes=job.message_causes,
                     )
         summary = attrs.evolve(summary, report=None)
 
@@ -302,6 +309,8 @@ def execute_member(
     else:
         status = MemberState.FINISHED
 
+    # The last progress event may have been before the
+    # last step, so make sure it is reported along with the end event.
     relay.report_pending()
     ended = MemberEnded(
         member_id=job.member_id,

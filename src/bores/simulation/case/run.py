@@ -170,14 +170,15 @@ def run_case(
     if isinstance(yield_states, np.bool_):
         # The run tells a switch from the other choices by identity
         yield_states = bool(yield_states)
+
     check_run_observers(observers)
     # Refuses repeated names, which is a wrong argument and not a failed run
     MetricRecorder(metrics)
     handle = handle if handle is not None else RunHandle()
-    live = list(observers)
-    shown = build_display_observer(display, every=every)
-    if shown is not None:
-        live.insert(0, shown)
+    all_observers = list(observers)
+    display_observer = build_display_observer(display, every=every)
+    if display_observer is not None:
+        all_observers.insert(0, display_observer)
 
     summary = RunSummary()
     handle.start(summary=summary)
@@ -191,7 +192,7 @@ def run_case(
         log_fields=fields,
         yield_states=yield_states,
         newton_options=newton_options,
-        observers=live,
+        observers=all_observers,
         metrics=tuple(metrics),
         validate=validate,
     )
@@ -270,7 +271,7 @@ def run_case(
                 cuts=summary.rejections,
                 newton_iterations=summary.newton_iterations,
             )
-        notify(live, "on_run_end", summary, failure)
+        notify(all_observers, "on_run_end", summary, failure)
 
 
 def _run(

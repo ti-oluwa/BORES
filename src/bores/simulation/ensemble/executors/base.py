@@ -12,7 +12,7 @@ picklable, makes an `AttemptHandle`, and sends on every event of
 The events are small. The summary vectors and the step history go to files in `MemberJob.directory`
 and never travel. A stop request calls `AttemptHandle.stop(reason)`. A worker that dies sends no
 `MemberEnded`, so the executor makes one, with `FailureKind.CRASHED` or `OUT_OF_MEMORY`. An event of
-an attempt that is over is ignored. `bores.simulation.ensemble.executors.worker` is that worker.
+an attempt that is over is ignored.
 """
 
 import typing
@@ -174,8 +174,10 @@ class Executor(WorkerPool, typing.Protocol):
     """Whether one member is best run alone first, to fill the kernel cache."""
 
     def guard(self) -> typing.ContextManager[None]:
-        """Held while the ensemble's own code runs, and never while the caller's does. An executor
-        that has to end its members in order when the user interrupts them does so here."""
+        """
+        Held while the ensemble's own code runs, and never while the caller's does. An executor
+        that has to end its members in order when the user interrupts them does so here.
+        """
         ...
 
     def open(self, *, jobs: typing.Mapping[str, MemberJob]) -> None:
@@ -183,8 +185,10 @@ class Executor(WorkerPool, typing.Protocol):
         ...
 
     def wait(self, *, timeout: Number | None) -> typing.Sequence[MemberEvent]:
-        """Return the events that have come in, waiting for one if there is none. It may return
-        none, and does after `timeout` seconds (`None` for no limit) or when `wake` is called."""
+        """
+        Return the events that have come in, waiting for one if there is none. It may return
+        none, and does after `timeout` seconds (`None` for no limit) or when `wake` is called.
+        """
         ...
 
     def wake(self) -> None:
@@ -192,6 +196,8 @@ class Executor(WorkerPool, typing.Protocol):
         ...
 
     def close(self) -> typing.Sequence[MemberEvent]:
-        """End every member that still runs, let go of everything and return the last events. The
-        members have been asked to stop before. May be called twice."""
+        """
+        End every member that still runs, let go of everything and return the last events. The
+        members have been asked to stop before. May be called twice.
+        """
         ...

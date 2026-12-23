@@ -133,6 +133,7 @@ class ProcessExecutor:
                 "An ensemble cannot use worker processes inside a worker process. Use "
                 "`executor='serial'` there."
             )
+
         self.info = detect_system_info()
         cases = [
             member.case for member in ensemble.members if isinstance(member.case, SimulationCase)
@@ -278,7 +279,10 @@ class ProcessExecutor:
             return
 
         assignment = RunAssignment(
-            member_id=member_id, run_id=job.run_id, attempt=attempt, path=path
+            member_id=member_id,
+            run_id=job.run_id,
+            attempt=attempt,
+            path=path,
         )
         for worker in [worker for worker in self._workers if worker.assignment is None]:
             try:
@@ -378,6 +382,7 @@ class ProcessExecutor:
         deadline = clock.monotonic() + float(self.grace)
         for worker in self._workers:
             worker.dismiss()
+
         try:
             while any(worker.assignment is not None for worker in self._workers):
                 remaining = deadline - clock.monotonic()
@@ -399,6 +404,7 @@ class ProcessExecutor:
                     if connection is not None:
                         connection.close()
                 self._wake_reader = self._wake_writer = None
+
             if self._directory is not None:
                 shutil.rmtree(self._directory, ignore_errors=True)
 
@@ -445,6 +451,7 @@ class ProcessExecutor:
         if isinstance(message, WorkerReady):
             self._has_started_one = True
             return
+
         if not isinstance(message, MemberReport):
             if isinstance(message, MemberProgressed):
                 worker.memory = int(message.memory or 0)
