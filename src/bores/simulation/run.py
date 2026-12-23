@@ -646,7 +646,7 @@ def _run(
             cuts=cuts,
             maximum_pressure_change=result.maximum_pressure_change,
         )
-        assert result.report is not None, "A converged step has its report"
+        assert result.report is not None, "A converged step should not have a report"
         balance = result.report.mass_balance
         summary.cumulative_mass_balance_error = tuple(
             float(error + step_error)
@@ -695,7 +695,7 @@ def _run(
             )
             wanted = at_report_time or summary.steps % output.output_frequency == 0
         elif callable(yield_states):
-            assert step_report is not None, "A predicate is given the step's report"
+            assert step_report is not None, "A predicate requires a step report to be called"
             wanted = bool(yield_states(step_report))
         else:
             wanted = summary.steps in yield_states
