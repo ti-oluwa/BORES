@@ -167,7 +167,16 @@ jobs:
           fi
 
       - name: Run the tests
+        id: tests
         run: uv run --no-sync pytest tests ${{ steps.scope.outputs.args }} -p no:cacheprovider --durations=15
+
+      # Processes, signals and file locks are where the systems differ most, so the slow tests of
+      # the ensembles run on Windows and macOS too, also if another test failed before. The
+      # kernels are compiled by then.
+      - name: Run the slow tests of the ensembles
+        if: runner.os != 'Linux' && (success() || steps.tests.outcome == 'failure')
+        timeout-minutes: 20
+        run: uv run --no-sync pytest tests/simulation/ensemble --run-slow -m slow -p no:cacheprovider --durations=15
 
   build:
     name: Build the package
