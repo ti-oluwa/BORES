@@ -285,7 +285,7 @@ wells = history.wells_table()  # per-well values over the run
 
 ### Write your own observer
 
-Subclass `RunObserver` and override only the hooks you need. Every hook does nothing by default.
+Subclass `RunObserver` and override only the hooks you need: `on_run_start`, `on_step_accepted`, `on_step_rejected` and `on_run_end`. Every hook does nothing by default. Any other class with one or more of these hooks works too, and an object with none is refused.
 
 ```python
 class PressureWatcher(bores.RunObserver):

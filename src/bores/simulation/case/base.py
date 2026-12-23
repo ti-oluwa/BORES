@@ -324,8 +324,9 @@ class SimulationCase:
             run did until then, and its `__cause__` the error that broke it. Observers get that
             error.
         :raises CaseValidationError: If `validate` is set and the case is not valid.
-        :raises ValidationError: If `display` is not one of the names above, two metrics share a
-            name, `handle` was used already, or a run with its id is going.
+        :raises ValidationError: If an observer has none of the hooks of a `RunObserver`, `display`
+            is not one of the names above, two metrics share a name, `handle` was used already, or
+            a run with its id is going.
         """
         from bores.simulation.run import run
 

@@ -384,6 +384,11 @@ class TestObservers:
             name: result.summary.steps for name, result in summary.results.items()
         }
 
+    def test_a_member_observer_without_a_hook_fails_the_member_with_the_hooks(self) -> None:
+        _, summary = drain(make_ensemble("a"), member_observers=lambda member: [object()])
+        failure = summary.results["a"].failure
+        assert failure is not None and "on_step_accepted" in failure.message
+
     @pytest.mark.parametrize("display", ["bar", "log", "panel"])
     def test_each_display_shows_how_the_members_ended(
         self,

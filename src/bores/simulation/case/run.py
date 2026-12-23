@@ -28,7 +28,7 @@ from bores.simulation.case.results import RunSummary, RunUpdate, YieldStates
 from bores.simulation.control import RunHandle, RunStatus, leave_current, make_current
 from bores.simulation.monitoring.displays import Display, build_display_observer
 from bores.simulation.monitoring.metrics import Metric, MetricContext, MetricRecorder, count_bytes
-from bores.simulation.monitoring.observers import RunObserver, notify
+from bores.simulation.monitoring.observers import RunObserver, check_run_observers, notify
 from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport, WellReport
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.convergence import ConvergenceReport
@@ -68,8 +68,6 @@ def run_case(
     validate: Boolean = True,
     handle: RunHandle | None = None,
 ) -> typing.Generator[RunSummary, None, None]: ...
-
-
 @typing.overload
 def run_case(
     case: SimulationCase,
@@ -83,8 +81,6 @@ def run_case(
     validate: Boolean = True,
     handle: RunHandle | None = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
-
-
 @typing.overload
 def run_case(
     case: SimulationCase,
@@ -98,8 +94,6 @@ def run_case(
     validate: Boolean = True,
     handle: RunHandle | None = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
-
-
 @typing.overload
 def run_case(
     case: SimulationCase,
@@ -169,12 +163,14 @@ def run_case(
         smallest step the timer allows or a schedule action raises. Its `summary` is what the run
         did until then, and its `__cause__` the error that broke it. Observers get that error.
     :raises CaseValidationError: If `validate` is set and the case is not valid.
-    :raises ValidationError: If `display` is not one of the names above, two metrics share a name,
-        `handle` was used already, or a run with its id is going.
+    :raises ValidationError: If an observer has none of the hooks of a `RunObserver`, `display` is
+        not one of the names above, two metrics share a name, `handle` was used already, or a run
+        with its id is going.
     """
     if isinstance(yield_states, np.bool_):
         # The run tells a switch from the other choices by identity
         yield_states = bool(yield_states)
+    check_run_observers(observers)
     # Refuses repeated names, which is a wrong argument and not a failed run
     MetricRecorder(metrics)
     handle = handle if handle is not None else RunHandle()

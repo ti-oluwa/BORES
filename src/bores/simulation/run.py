@@ -18,12 +18,12 @@ from bores.simulation.control import RunGroup, RunHandle
 from bores.simulation.ensemble.base import Ensemble
 from bores.simulation.ensemble.executors.base import MemberObserverFactory
 from bores.simulation.ensemble.members import MemberSource
-from bores.simulation.ensemble.observers import EnsembleObserver, has_ensemble_hooks
+from bores.simulation.ensemble.observers import EnsembleObserver
 from bores.simulation.ensemble.results.base import EnsembleUpdate
 from bores.simulation.ensemble.run import run_ensemble
 from bores.simulation.monitoring.displays import Display
 from bores.simulation.monitoring.metrics import Metric
-from bores.simulation.monitoring.observers import RunObserver
+from bores.simulation.monitoring.observers import RunObserver, check_run_observers
 from bores.simulation.monitoring.reports import StepReport
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.types import Boolean, Integer
@@ -176,8 +176,8 @@ def run(
         `None` (the default) makes one with the ensemble's name for the time of the run.
     :returns: A generator that runs the case or the members as it is iterated over. What it
         yields for one case follows from `yield_states`: `RunSummary` for `False`, `RunUpdate` for
-        `True`, `RunUpdate` for a collection or a predicate, and one or the other for a `bool` known
-        only at run time. For an ensemble it yields `EnsembleUpdate`. The summary is one live
+        `True`, `RunUpdate` for a collection or a predicate, and one or the other for a `bool`
+        known only at run time. For an ensemble it yields `EnsembleUpdate`. The summary is one live
         object, so it is final after the last item.
     :raises SimulationCaseError: If the run of the one case fails, such as when a step cannot be
         solved at the smallest step the timer allows or a schedule action raises. Its `summary` is
@@ -185,9 +185,10 @@ def run(
         that error. A member of an ensemble that fails does not raise.
     :raises EnsembleError: If more members failed than `Ensemble.maximum_failures`, after the last
         update, or if a worker process runs its parent's script again.
-    :raises ValidationError: If `display` is not one of the names above, two metrics share a name,
-        `handle` was used already, a run with its id is going, the results directory cannot be
-        used, or an argument is not for this kind of run.
+    :raises ValidationError: If an observer has none of the hooks for this kind of run, `display`
+        is not one of the names above, two metrics share a name, `handle` was used already, a run
+        with its id is going, the results directory cannot be used, or an argument is not for this
+        kind of run.
     :raises CaseValidationError: If `validate` is set and the one case is not valid.
     """
     if isinstance(case, SimulationCase):
@@ -196,11 +197,8 @@ def run(
                 "`member_observers` and `group` are for an ensemble. For one case, pass "
                 "`observers` and `handle`."
             )
-        if any(
-            has_ensemble_hooks(observer) and not isinstance(observer, RunObserver)
-            for observer in observers
-        ):
-            raise ValidationError("An `EnsembleObserver` cannot watch the run of one case.")
+        # Here too, as `run_case` checks nothing until its first item is asked for
+        check_run_observers(observers)
         return run_case(
             case,
             yield_states=yield_states,

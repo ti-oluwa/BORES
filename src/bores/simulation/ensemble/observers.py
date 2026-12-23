@@ -84,6 +84,8 @@ class EnsembleObserver(typing.Protocol):
     - write any class with one or more of the hooks. The missing ones are skipped. A type checker,
       and `isinstance`, take such a class for an `EnsembleObserver` only if it has all of them.
 
+    `EnsembleObserver()` itself cannot be made, as it is a protocol.
+
     An observer lives in the process that iterates over the ensemble, whatever runs the members, so
     it is never pickled. A member's hooks come in the order start, progress, end, but members are
     not ordered among each other. A member that is tried again after a failure starts again. If a
