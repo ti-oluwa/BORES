@@ -1,0 +1,545 @@
+"""Tests for `bores.simulation.scheduler`."""
+
+import attrs
+import pytest
+
+from bores.errors import ValidationError
+from bores.simulation.scheduler import (
+    FailureKind,
+    MemberState,
+    Scheduler,
+    SchedulerMember,
+    SchedulerOptions,
+)
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@attrs.define
+class FakePool:
+    """Records the commands the scheduler gives."""
+
+    launched: list[tuple[str, int]] = attrs.field(factory=list)
+    stops: list[tuple[str, str | None]] = attrs.field(factory=list)
+    kills: list[str] = attrs.field(factory=list)
+    refuse_launch: set[str] = attrs.field(factory=set)
+
+    def launch(self, *, member_id: str, attempt: int) -> None:
+        if member_id in self.refuse_launch:
+            raise OSError("no worker")
+        self.launched.append((member_id, attempt))
+
+    def request_stop(self, *, member_id: str, reason: str | None) -> None:
+        self.stops.append((member_id, reason))
+
+    def kill(self, *, member_id: str) -> None:
+        self.kills.append(member_id)
+
+    @property
+    def launched_ids(self) -> list[str]:
+        return [member_id for member_id, _ in self.launched]
+
+
+def build(
+    ids: list[str] | None = None,
+    *,
+    memory: int = 0,
+    finished_ids: tuple[str, ...] = (),
+    members: list[SchedulerMember] | None = None,
+    **options: object,
+) -> tuple[Scheduler, FakePool, FakeClock]:
+    pool, clock = FakePool(), FakeClock()
+    if members is None:
+        members = [SchedulerMember(id=name, memory=memory) for name in ids or ["a", "b", "c"]]
+    scheduler = Scheduler(
+        members=members,
+        pool=pool,
+        clock=clock,
+        options=SchedulerOptions(**options),
+        finished_ids=finished_ids,
+    )
+    return scheduler, pool, clock
+
+
+def states(scheduler: Scheduler) -> dict[str, MemberState]:
+    return {record.id: record.state for record in scheduler.records()}
+
+
+class TestWorkerLimit:
+    """No more members run than there are workers."""
+
+    def test_members_start_in_order_up_to_the_worker_count(self) -> None:
+        scheduler, pool, _ = build(["a", "b", "c", "d"], worker_count=2)
+        scheduler.advance()
+        assert pool.launched_ids == ["a", "b"]
+
+    def test_a_freed_slot_starts_the_next_member_on_advance(self) -> None:
+        scheduler, pool, _ = build(["a", "b", "c"], worker_count=1)
+        scheduler.advance()
+        scheduler.report_completed(member_id="a")
+        assert pool.launched_ids == ["a"]
+        scheduler.advance()
+        assert pool.launched_ids == ["a", "b"]
+
+    def test_the_schedule_is_done_when_every_member_has_ended(self) -> None:
+        scheduler, _, _ = build(["a", "b"], worker_count=2)
+        scheduler.advance()
+        assert not scheduler.is_done
+        scheduler.report_completed(member_id="a")
+        scheduler.report_completed(member_id="b")
+        assert scheduler.is_done
+        assert scheduler.counts()[MemberState.FINISHED] == 2
+
+    def test_a_late_report_for_an_ended_member_is_ignored(self) -> None:
+        scheduler, _, _ = build(["a"])
+        scheduler.advance()
+        scheduler.report_completed(member_id="a")
+        scheduler.report_failure(member_id="a", kind=FailureKind.CRASHED, message="late")
+        assert scheduler.record("a").state is MemberState.FINISHED
+
+    def test_an_unknown_member_is_an_error(self) -> None:
+        scheduler, _, _ = build(["a"])
+        with pytest.raises(KeyError):
+            scheduler.report_completed(member_id="zzz")
+
+    def test_repeated_ids_are_refused(self) -> None:
+        with pytest.raises(ValidationError, match="more than once"):
+            build(["a", "a"])
+
+
+class TestPriorityOrder:
+    """Higher priority starts first; ties keep the given order."""
+
+    def test_priority_then_given_order(self) -> None:
+        members = [
+            SchedulerMember(id="a"),
+            SchedulerMember(id="b", priority=5),
+            SchedulerMember(id="c"),
+            SchedulerMember(id="d", priority=5),
+        ]
+        scheduler, pool, _ = build(members=members, worker_count=4)
+        scheduler.advance()
+        assert pool.launched_ids == ["b", "d", "a", "c"]
+
+
+class TestMemoryBudget:
+    """Concurrent members are capped by the memory budget."""
+
+    def test_launches_stop_when_the_next_member_does_not_fit(self) -> None:
+        scheduler, pool, _ = build(["a", "b", "c"], memory=40, worker_count=3, memory_budget=100)
+        scheduler.advance()
+        assert pool.launched_ids == ["a", "b"]
+        assert scheduler.memory_in_use() == 80
+
+    def test_a_member_larger_than_the_budget_still_runs_alone(self) -> None:
+        scheduler, pool, _ = build(["a", "b"], memory=500, worker_count=2, memory_budget=100)
+        scheduler.advance()
+        assert pool.launched_ids == ["a"]
+        scheduler.report_completed(member_id="a")
+        scheduler.advance()
+        assert pool.launched_ids == ["a", "b"]
+
+    def test_a_large_member_holds_the_queue_so_smaller_ones_do_not_overtake(self) -> None:
+        members = [
+            SchedulerMember(id="a", memory=60),
+            SchedulerMember(id="big", memory=80),
+            SchedulerMember(id="small", memory=10),
+        ]
+        scheduler, pool, _ = build(members=members, worker_count=3, memory_budget=100)
+        scheduler.advance()
+        assert pool.launched_ids == ["a"]
+
+    def test_a_measured_memory_replaces_the_estimate(self) -> None:
+        scheduler, pool, _ = build(["a", "b"], memory=10, worker_count=2, memory_budget=100)
+        scheduler.advance()
+        scheduler.report_memory(member_id="a", memory=95)
+        scheduler.advance()
+        assert pool.launched_ids == ["a", "b"]
+        scheduler2, pool2, _ = build(["a", "b"], memory=10, worker_count=1, memory_budget=100)
+        scheduler2.advance()
+        scheduler2.report_memory(member_id="a", memory=95)
+        assert scheduler2.memory_in_use() == 95
+        assert pool2.launched_ids == ["a"]
+
+
+class TestPilot:
+    """With a pilot, the first member runs alone until it reports progress."""
+
+    def test_others_wait_for_the_pilots_first_progress(self) -> None:
+        scheduler, pool, _ = build(["a", "b", "c"], worker_count=3, pilot=True)
+        scheduler.advance()
+        assert pool.launched_ids == ["a"]
+        scheduler.report_progress(member_id="a")
+        scheduler.advance()
+        assert pool.launched_ids == ["a", "b", "c"]
+
+    def test_a_pilot_that_ends_without_progress_also_releases_the_others(self) -> None:
+        scheduler, pool, _ = build(["a", "b"], worker_count=2, pilot=True)
+        scheduler.advance()
+        scheduler.report_failure(member_id="a", kind=FailureKind.SIMULATION, message="x")
+        scheduler.advance()
+        assert pool.launched_ids == ["a", "b"]
+
+
+class TestTimeout:
+    """A member that runs too long is asked to stop, then killed."""
+
+    def test_an_overdue_member_is_asked_to_stop_at_its_deadline(self) -> None:
+        scheduler, pool, clock = build(["a"], timeout=100.0, grace=10.0, retries=0)
+        scheduler.advance()
+        clock.now = 99.0
+        scheduler.advance()
+        assert pool.stops == []
+        clock.now = 100.0
+        scheduler.advance()
+        assert pool.stops == [("a", "Timed out.")]
+
+    def test_a_member_that_stops_within_grace_is_a_timeout_failure(self) -> None:
+        scheduler, pool, clock = build(["a"], timeout=100.0, grace=10.0, retries=0)
+        scheduler.advance()
+        clock.now = 101.0
+        scheduler.advance()
+        scheduler.report_stopped(member_id="a")
+        record = scheduler.record("a")
+        assert (record.state, record.failure_kind) == (MemberState.FAILED, FailureKind.TIMEOUT)
+        assert pool.kills == []
+
+    def test_a_timeout_is_not_retried_unless_asked_for(self) -> None:
+        scheduler, _, clock = build(["a"], timeout=100.0, grace=10.0, retries=2)
+        scheduler.advance()
+        clock.now = 100.0
+        scheduler.advance()
+        scheduler.report_stopped(member_id="a")
+        assert scheduler.record("a").state is MemberState.FAILED
+        assert scheduler.record("a").attempts == 1
+
+    def test_a_member_that_ignores_the_stop_is_killed_after_grace(self) -> None:
+        scheduler, pool, clock = build(["a"], timeout=100.0, grace=10.0, retries=0)
+        scheduler.advance()
+        clock.now = 100.0
+        scheduler.advance()
+        clock.now = 109.0
+        scheduler.advance()
+        assert pool.kills == []
+        clock.now = 110.0
+        scheduler.advance()
+        assert pool.kills == ["a"]
+        assert scheduler.record("a").failure_kind is FailureKind.TIMEOUT
+        assert scheduler.is_done
+
+    def test_a_member_that_finishes_before_its_deadline_is_not_touched(self) -> None:
+        scheduler, pool, clock = build(["a"], timeout=100.0)
+        scheduler.advance()
+        scheduler.report_completed(member_id="a")
+        clock.now = 500.0
+        scheduler.advance()
+        assert pool.stops == []
+
+    def test_next_wakeup_names_the_nearest_timed_event(self) -> None:
+        scheduler, _, clock = build(["a", "b"], timeout=100.0, grace=10.0, worker_count=1)
+        assert scheduler.next_wakeup() is None
+        scheduler.advance()
+        assert scheduler.next_wakeup() == 100.0
+        clock.now = 100.0
+        scheduler.advance()
+        assert scheduler.next_wakeup() == 110.0
+
+
+class TestRetries:
+    """Infrastructure failures are retried with backoff; deterministic ones never."""
+
+    @pytest.mark.parametrize("kind", [FailureKind.SIMULATION, FailureKind.BUILD])
+    def test_a_deterministic_failure_is_final(self, kind: FailureKind) -> None:
+        scheduler, pool, _ = build(["a"], retries=3)
+        scheduler.advance()
+        scheduler.report_failure(member_id="a", kind=kind, message="boom")
+        assert scheduler.record("a").state is MemberState.FAILED
+        assert pool.launched == [("a", 1)]
+
+    @pytest.mark.parametrize("kind", [FailureKind.CRASHED, FailureKind.OUT_OF_MEMORY])
+    def test_an_infrastructure_failure_is_retried_after_its_delay(self, kind: FailureKind) -> None:
+        scheduler, pool, clock = build(["a"], retries=1, backoff=5.0)
+        scheduler.advance()
+        scheduler.report_failure(member_id="a", kind=kind, message="died")
+        assert scheduler.record("a").state is MemberState.PENDING
+        scheduler.advance()
+        assert pool.launched == [("a", 1)]
+        assert scheduler.next_wakeup() == 5.0
+        clock.now = 5.0
+        scheduler.advance()
+        assert pool.launched == [("a", 1), ("a", 2)]
+
+    def test_the_delay_grows_and_is_capped(self) -> None:
+        scheduler, _, clock = build(
+            ["a"], retries=3, backoff=2.0, backoff_factor=3.0, backoff_maximum=10.0
+        )
+        delays = []
+        for _ in range(3):
+            scheduler.advance()
+            start = clock.now
+            scheduler.report_failure(member_id="a", kind=FailureKind.CRASHED)
+            delays.append(scheduler.next_wakeup() - start)
+            clock.now = scheduler.next_wakeup()
+        assert delays == [2.0, 6.0, 10.0]
+
+    def test_a_member_fails_for_good_when_retries_run_out(self) -> None:
+        scheduler, pool, _ = build(["a"], retries=1, backoff=0.0)
+        for _ in range(2):
+            scheduler.advance()
+            scheduler.report_failure(member_id="a", kind=FailureKind.CRASHED, message="died")
+        record = scheduler.record("a")
+        assert (record.state, record.attempts) == (MemberState.FAILED, 2)
+        assert scheduler.failure_count == 1
+        assert len(pool.launched) == 2
+
+    def test_a_timeout_is_retried_when_it_is_a_retry_kind(self) -> None:
+        scheduler, pool, clock = build(
+            ["a"],
+            timeout=10.0,
+            retries=1,
+            backoff=0.0,
+            retry_kinds=frozenset({FailureKind.CRASHED, FailureKind.TIMEOUT}),
+        )
+        scheduler.advance()
+        clock.now = 10.0
+        scheduler.advance()
+        scheduler.report_stopped(member_id="a")
+        scheduler.advance()
+        assert pool.launched == [("a", 1), ("a", 2)]
+
+    def test_a_timeout_is_final_if_it_is_not_a_retry_kind(self) -> None:
+        scheduler, _, clock = build(
+            ["a"], timeout=10.0, retries=1, retry_kinds=frozenset({FailureKind.CRASHED})
+        )
+        scheduler.advance()
+        clock.now = 10.0
+        scheduler.advance()
+        scheduler.report_stopped(member_id="a")
+        assert scheduler.record("a").state is MemberState.FAILED
+
+    def test_a_retry_does_not_wait_for_a_pending_member_behind_it(self) -> None:
+        scheduler, pool, _ = build(["a", "b"], worker_count=1, retries=1, backoff=100.0)
+        scheduler.advance()
+        scheduler.report_failure(member_id="a", kind=FailureKind.CRASHED)
+        scheduler.advance()
+        assert pool.launched_ids == ["a", "b"]
+
+    def test_a_launch_that_raises_is_a_crash_and_is_retried(self) -> None:
+        scheduler, pool, clock = build(["a"], retries=1, backoff=1.0)
+        pool.refuse_launch.add("a")
+        scheduler.advance()
+        record = scheduler.record("a")
+        assert (record.state, record.failure_kind) == (MemberState.PENDING, FailureKind.CRASHED)
+        pool.refuse_launch.clear()
+        clock.now = 1.0
+        scheduler.advance()
+        assert scheduler.record("a").state is MemberState.RUNNING
+
+    def test_an_out_of_memory_failure_lowers_the_worker_limit(self) -> None:
+        scheduler, _, _ = build(["a", "b", "c", "d"], worker_count=3, retries=1, backoff=0.0)
+        scheduler.advance()
+        scheduler.report_failure(member_id="a", kind=FailureKind.OUT_OF_MEMORY)
+        assert scheduler.worker_limit == 2
+        scheduler.advance()
+        assert len(scheduler.running_ids) == 2
+
+    def test_the_worker_limit_never_falls_below_one(self) -> None:
+        scheduler, _, _ = build(["a"], worker_count=1, retries=2, backoff=0.0)
+        for _ in range(3):
+            scheduler.advance()
+            scheduler.report_failure(member_id="a", kind=FailureKind.OUT_OF_MEMORY)
+        assert scheduler.worker_limit == 1
+
+    def test_a_long_message_is_cut_in_the_record(self) -> None:
+        scheduler, _, _ = build(["a"])
+        scheduler.advance()
+        scheduler.report_failure(member_id="a", kind=FailureKind.SIMULATION, message="x" * 10_000)
+        assert len(scheduler.record("a").message) <= 500
+
+
+class TestFailurePolicy:
+    """`maximum_failures` decides when the rest of the ensemble is given up on."""
+
+    def test_failed_members_do_not_stop_the_rest_by_default(self) -> None:
+        scheduler, pool, _ = build(["a", "b", "c"], worker_count=1)
+        for member_id in ["a", "b"]:
+            scheduler.advance()
+            scheduler.report_failure(member_id=member_id, kind=FailureKind.SIMULATION)
+        scheduler.advance()
+        assert pool.launched_ids == ["a", "b", "c"]
+        assert scheduler.halt_reason is None
+
+    def test_zero_is_fail_fast_skipping_pending_and_stopping_running(self) -> None:
+        scheduler, pool, _ = build(["a", "b", "c", "d"], worker_count=2, maximum_failures=0)
+        scheduler.advance()
+        scheduler.report_failure(member_id="a", kind=FailureKind.SIMULATION, message="boom")
+        assert states(scheduler) == {
+            "a": MemberState.FAILED,
+            "b": MemberState.RUNNING,
+            "c": MemberState.SKIPPED,
+            "d": MemberState.SKIPPED,
+        }
+        assert [member_id for member_id, _ in pool.stops] == ["b"]
+        scheduler.report_stopped(member_id="b")
+        scheduler.advance()
+        assert scheduler.is_done
+        assert pool.launched_ids == ["a", "b"]
+        assert "1 failed" in scheduler.halt_reason
+
+    def test_the_limit_is_exceeded_not_reached(self) -> None:
+        scheduler, _, _ = build(["a", "b", "c", "d"], worker_count=1, maximum_failures=1)
+        scheduler.advance()
+        scheduler.report_failure(member_id="a", kind=FailureKind.SIMULATION)
+        scheduler.advance()
+        assert scheduler.halt_reason is None
+        scheduler.report_failure(member_id="b", kind=FailureKind.SIMULATION)
+        assert states(scheduler)["c"] is MemberState.SKIPPED
+        assert scheduler.failure_count == 2
+
+    def test_a_retried_failure_does_not_count_until_it_is_final(self) -> None:
+        scheduler, _, _ = build(["a", "b"], retries=1, backoff=0.0, maximum_failures=0)
+        scheduler.advance()
+        scheduler.report_failure(member_id="a", kind=FailureKind.CRASHED)
+        assert scheduler.failure_count == 0
+        assert scheduler.halt_reason is None
+
+    def test_a_running_member_that_dies_after_a_halt_is_not_retried(self) -> None:
+        scheduler, _, _ = build(
+            ["a", "b"], worker_count=2, maximum_failures=0, retries=3, backoff=0.0
+        )
+        scheduler.advance()
+        scheduler.report_failure(member_id="a", kind=FailureKind.SIMULATION)
+        scheduler.report_failure(member_id="b", kind=FailureKind.CRASHED)
+        assert scheduler.record("b").state is MemberState.STOPPED
+        assert scheduler.is_done
+
+
+class TestStopping:
+    """Members can be stopped one at a time, in groups, or all at once."""
+
+    def test_a_pending_member_is_stopped_without_starting(self) -> None:
+        scheduler, pool, _ = build(["a", "b"], worker_count=1)
+        scheduler.stop_member(member_id="b", reason="not needed")
+        scheduler.advance()
+        record = scheduler.record("b")
+        assert (record.state, record.reason) == (MemberState.STOPPED, "not needed")
+        assert pool.launched_ids == ["a"]
+
+    def test_a_running_member_is_asked_to_stop_and_ends_as_stopped(self) -> None:
+        scheduler, pool, _ = build(["a", "b"], worker_count=2)
+        scheduler.advance()
+        scheduler.stop_members(member_ids=["a"], reason="enough")
+        assert pool.stops == [("a", "enough")]
+        scheduler.report_stopped(member_id="a")
+        assert scheduler.record("a").state is MemberState.STOPPED
+        assert scheduler.record("a").reason == "enough"
+        assert scheduler.record("b").state is MemberState.RUNNING
+
+    def test_stop_all_stops_the_running_and_the_pending_and_starts_nothing(self) -> None:
+        scheduler, pool, _ = build(["a", "b", "c"], worker_count=1)
+        scheduler.advance()
+        scheduler.stop_all(reason="user")
+        scheduler.report_stopped(member_id="a")
+        scheduler.advance()
+        assert set(states(scheduler).values()) == {MemberState.STOPPED}
+        assert pool.launched_ids == ["a"]
+        assert scheduler.is_done
+
+    def test_a_stopped_member_that_ignores_the_request_is_killed_after_grace(self) -> None:
+        scheduler, pool, clock = build(["a"], grace=5.0)
+        scheduler.advance()
+        scheduler.stop_member(member_id="a", reason="enough")
+        clock.now = 5.0
+        scheduler.advance()
+        assert pool.kills == ["a"]
+        assert scheduler.record("a").state is MemberState.STOPPED
+
+    def test_a_member_stopped_by_request_that_crashes_is_not_retried(self) -> None:
+        scheduler, pool, _ = build(["a"], retries=3, backoff=0.0)
+        scheduler.advance()
+        scheduler.stop_member(member_id="a")
+        scheduler.report_failure(member_id="a", kind=FailureKind.CRASHED)
+        scheduler.advance()
+        assert scheduler.record("a").state is MemberState.STOPPED
+        assert len(pool.launched) == 1
+
+    def test_a_member_that_completes_despite_a_stop_request_is_finished(self) -> None:
+        scheduler, _, _ = build(["a"])
+        scheduler.advance()
+        scheduler.stop_member(member_id="a")
+        scheduler.report_completed(member_id="a")
+        assert scheduler.record("a").state is MemberState.FINISHED
+
+    def test_a_member_waiting_out_a_retry_can_be_stopped(self) -> None:
+        scheduler, pool, clock = build(["a"], retries=1, backoff=50.0)
+        scheduler.advance()
+        scheduler.report_failure(member_id="a", kind=FailureKind.CRASHED)
+        scheduler.stop_member(member_id="a")
+        clock.now = 100.0
+        scheduler.advance()
+        assert scheduler.record("a").state is MemberState.STOPPED
+        assert len(pool.launched) == 1
+
+
+class TestResume:
+    """Members finished in an earlier run are not run again."""
+
+    def test_finished_ids_are_recorded_and_not_launched(self) -> None:
+        scheduler, pool, _ = build(
+            ["a", "b", "c"], finished_ids=("a", "c", "unknown"), worker_count=3
+        )
+        scheduler.advance()
+        assert pool.launched_ids == ["b"]
+        records = {record.id: record for record in scheduler.records()}
+        assert records["a"].state is MemberState.FINISHED and records["a"].resumed
+        assert not records["b"].resumed
+
+    def test_a_schedule_of_only_finished_members_is_done_at_once(self) -> None:
+        scheduler, pool, _ = build(["a"], finished_ids=("a",))
+        assert scheduler.is_done
+        scheduler.advance()
+        assert pool.launched == []
+
+    def test_resumed_members_do_not_count_as_failures_or_use_workers(self) -> None:
+        scheduler, _, _ = build(["a", "b"], finished_ids=("a",), worker_count=1)
+        scheduler.advance()
+        assert scheduler.running_ids == ["b"]
+        assert scheduler.failure_count == 0
+
+
+class TestBoundedMemory:
+    """Finished members keep only a small record."""
+
+    def test_records_hold_no_run_data_and_cut_messages(self) -> None:
+        scheduler, _, _ = build([f"m{index}" for index in range(200)], worker_count=50)
+        scheduler.advance()
+        for member_id in scheduler.running_ids:
+            scheduler.report_failure(
+                member_id=member_id, kind=FailureKind.SIMULATION, message="e" * 100_000
+            )
+        for record in scheduler.records():
+            assert record.message is None or len(record.message) <= 500
+
+
+class TestOptionChecks:
+    """Nonsense limits are refused."""
+
+    @pytest.mark.parametrize(
+        "options",
+        [
+            {"worker_count": 0},
+            {"retries": -1},
+            {"timeout": 0},
+            {"maximum_failures": -1},
+            {"backoff_factor": 0.5},
+        ],
+    )
+    def test_bad_options_are_refused(self, options: dict) -> None:
+        with pytest.raises(ValidationError):
+            SchedulerOptions(**options)
