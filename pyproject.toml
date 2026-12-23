@@ -66,6 +66,7 @@ dependencies = [
     "types-pyyaml>=6.0.12.20250915",
     "types-cachetools>=6.2.0.20251022",
     "scipy-stubs>=1.15.3.0",
+    "psutil>=6.0.0",
     "tqdm>=4.67.3",
     "rich>=14.3.3",
 ]
