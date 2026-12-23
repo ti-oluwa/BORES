@@ -167,7 +167,8 @@ class Perforation:
     top_md: Number | None = None
     """
     Measured depth. Must fall within the trajectory of this perforation's `branch` on the
-    owning `Well`. Only valid on a well with a `trajectory`.
+    owning `Well`, unless that path comes from deck segments, whose nodes do not mark where the
+    bore ends. Only valid on a well with a `trajectory`.
     """
 
     bottom_md: Number | None = None
@@ -491,6 +492,11 @@ class Well:
             for perforation in self.perforations:
                 assert perforation.top_md is not None and perforation.bottom_md is not None
                 branch_trajectory = self.get_trajectory(perforation.branch)
+                if not branch_trajectory.has_horizontal_position:
+                    # The path runs through the nodes of deck segments. A node is a point on the
+                    # bore that takes in the connections nearest to it, so a connection may reach
+                    # past the last node, or start before the node its branch leaves from.
+                    continue
                 if not (
                     branch_trajectory.top_measured_depth
                     <= perforation.top_md
@@ -629,7 +635,7 @@ class Well:
     @property
     def min_perforation_depth(self) -> Number:
         """Returns shallowest true vertical depth across all perforations (open or shut)."""
-        if self.trajectory is not None:
+        if self.trajectory is not None and self.trajectory.has_horizontal_position:
             return min(
                 self.get_trajectory(perforation.branch).position_at(perforation.top_md)[2]  # type: ignore[arg-type]
                 for perforation in self.perforations
@@ -639,7 +645,7 @@ class Well:
     @property
     def max_perforation_depth(self) -> Number:
         """Returns deepest true vertical depth across all perforations (open or shut)."""
-        if self.trajectory is not None:
+        if self.trajectory is not None and self.trajectory.has_horizontal_position:
             return max(
                 self.get_trajectory(perforation.branch).position_at(perforation.bottom_md)[2]  # type: ignore[arg-type]
                 for perforation in self.perforations

@@ -44,7 +44,7 @@ from bores.wells.deck import (
     load_wells_from_records,
     positive_or_none,
 )
-from bores.wells.hydraulics.base import compile_connection_fluids
+from bores.wells.hydraulics.base import BranchTree, compile_connection_fluids, plan_tree_walk
 from bores.wells.hydraulics.vfp import (
     VFPTables,
 )
@@ -1556,10 +1556,11 @@ class TestDeckLaterals:
         with pytest.raises(ValidationError, match="more than one place"):
             self.apply(self.INCREMENTAL.removesuffix("/\n") + record + "/\n")
 
-    def test_a_perforation_beyond_the_end_of_its_branch_is_rejected(self) -> None:
+    def test_a_connection_past_the_last_node_is_kept(self) -> None:
+        # Branch 2's last node is at 190. A node is a point, not the end of the bore.
         compsegs = self.COMPSEGS.replace("3 1 1 3 190 220", "3 1 1 2 190 220")
-        with pytest.raises(ValidationError, match="outside branch 2"):
-            self.apply(self.INCREMENTAL, compsegs)
+        last = self.apply(self.INCREMENTAL, compsegs).perforations[-1]
+        assert (last.branch, last.top_md, last.bottom_md) == (2, 190.0, 220.0)
 
     def test_a_branch_the_deck_never_defines_is_rejected(self) -> None:
         compsegs = self.COMPSEGS.replace("3 1 1 3 190 220", "3 1 1 7 190 220")
@@ -1699,6 +1700,88 @@ class TestReenteredSegmentConnections:
         with pytest.raises(NotSupportedError, match=r"\(2, 2, 2\)"):
             load_segmented_well(text)
         assert load_segmented_well(text, current_time=10.0).perforations[1].bottom_md == 8035.0
+
+
+class TestHorizontalLateralWell:
+    """
+    A vertical main bore with a long horizontal lateral, whose toe has a short branch of its own.
+    The connections reach past the last node of the main bore, and the one on the short branch
+    is centred before the junction it leaves from.
+    """
+
+    DECK = (
+        "METRIC\nSPECGRID\n 5 1 3 1 F /\nDX\n 15*200 /\nDY\n 15*200 /\nDZ\n 15*25 /\n"
+        "TOPS\n 5*2500 /\n"
+        "SCHEDULE\nWELSPECS\n 'P' 'G' 5 1 1* OIL /\n/\n"
+        "COMPDAT\n 'P' 5 1 1 3 OPEN 2* 0.2 /\n 'P' 4 1 2 2 OPEN 2* 0.2 3* X /\n"
+        " 'P' 3 1 2 2 OPEN 2* 0.2 3* X /\n 'P' 2 1 2 2 OPEN 2* 0.2 3* X /\n"
+        " 'P' 1 1 2 2 OPEN 2* 0.2 3* X /\n/\n"
+        "WELSEGS\n 'P' 2510 2510 1* ABS HF- /\n 2 2 1 1 2535 2535 0.3 /\n"
+        " 3 3 1 2 2560 2560 0.2 /\n 4 4 2 2 2735 2536 0.2 /\n 6 6 2 4 3035 2539 0.2 /\n"
+        " 7 7 2 6 3335 2533 0.2 /\n 8 8 3 7 3336 2533 0.2 /\n/\n"
+        "COMPSEGS\n 'P' /\n 5 1 1 1 2510 2525 /\n 5 1 2 1 2525 2550 /\n"
+        " 5 1 3 1 2550 2575 /\n 4 1 2 2 2635 2835 /\n 3 1 2 2 2835 3035 /\n"
+        " 2 1 2 2 3035 3235 /\n 1 1 2 3 3230 3430 /\n/\n"
+    )
+
+    @pytest.fixture
+    def well(self) -> Well:
+        return load_segmented_well(self.DECK)
+
+    @pytest.fixture
+    def connections(self, well: Well) -> WellIndex:
+        return build_well_index(
+            grid=Grid.from_deck(DeckFile(self.DECK)),
+            well=well,
+            permeabilities={orientation: np.full(15, 100.0) for orientation in Orientation},
+        )
+
+    def test_it_loads_with_every_connection_on_its_branch(self, well: Well) -> None:
+        assert [perforation.branch for perforation in well.perforations] == [1, 1, 1, 2, 2, 2, 3]
+        assert [
+            (lateral.branch, lateral.parent_branch, lateral.junction_measured_depth)
+            for lateral in well.laterals
+        ] == [(2, 1, 2535.0), (3, 2, 3335.0)]
+
+    def test_a_connection_before_its_junction_flows_in_at_the_junction(
+        self, connections: WellIndex
+    ) -> None:
+        # Its centre is at 3330 and its branch starts at 3335
+        assert connections.perforations[-1].representative_measured_depth == 3335.0
+
+    def test_every_branch_carries_the_flow_of_what_is_beyond_it(
+        self, well: Well, connections: WellIndex
+    ) -> None:
+        count = len(connections.perforations)
+        walk = plan_tree_walk(
+            reference_depth=2510.0,
+            reference_measured_depth=2510.0,
+            representative_depths=np.array([
+                connection.representative_depth for connection in connections
+            ]),
+            representative_measured_depths=np.array([
+                connection.representative_measured_depth for connection in connections
+            ]),
+            connection_oil_rates=np.ones(count),
+            connection_water_rates=np.zeros(count),
+            connection_gas_rates=np.zeros(count),
+            branches=BranchTree(
+                branch_indices=np.array([p.branch for p in well.perforations]),
+                branch_numbers=np.array([2, 3]),
+                branch_parents=np.array([1, 2]),
+                junction_measured_depths=np.array([2535.0, 3335.0]),
+                junction_depths=np.array([2535.0, 2533.0]),
+            ),
+        )
+        carried = dict(zip(walk.end_nodes.tolist(), walk.carried_oil_rates.tolist(), strict=True))
+        # Nodes 7 and 8 are the junctions of branches 2 and 3, after the seven connections
+        assert (carried[7], carried[8]) == (6.0, 1.0)
+        walked = [-1]
+        for previous, end in zip(
+            walk.previous_indices.tolist(), walk.end_nodes.tolist(), strict=True
+        ):
+            assert previous in walked
+            walked.append(end)
 
 
 class TestDeckLateralsCompile:

@@ -27,6 +27,7 @@ from bores.types import (
 from bores.units import get_conversion_factors
 from bores.utils import scale
 from bores.wells.base import Perforation, Well, convert_perforation
+from bores.wells.segments import MAIN_BORE
 
 __all__ = [
     "PerforationIndex",
@@ -314,6 +315,14 @@ def resolve_known_perforations_indices(
             if perforation.top_md is not None
             else representative_depth
         )
+        if perforation.branch != MAIN_BORE:
+            # A lateral's connection may be centred before the node the lateral leaves from. What
+            # it produces still enters the parent bore there, and the walk of the wellbore needs
+            # every connection of a lateral at or beyond its junction.
+            representative_measured_depth = max(
+                representative_measured_depth,
+                well.get_trajectory(perforation.branch).top_measured_depth,
+            )
         if perforation.top_md is not None:
             # A `WELSEGS`-derived trajectory only carries measured depth and
             # true vertical depth, no azimuth, so its position/tangent along
