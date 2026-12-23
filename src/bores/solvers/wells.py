@@ -116,11 +116,26 @@ PERSISTENT_ARRAYS = (
     "economic_shutins",
     "group_control_modes",
     "group_target_rates",
+    "oil_rates",
+    "water_rates",
+    "gas_rates",
+    "surface_oil_rates",
+    "surface_water_rates",
+    "surface_gas_rates",
+    "connection_pressures",
+    "connection_oil_rates",
+    "connection_water_rates",
+    "connection_gas_rates",
 )
 """
 What the wells workspace carries from one iteration to the next: the bottom-hole pressures they
 start from, the limit each well is held to, shut-ins and the group allocation. A step that fails
 must not leave its last iterate's switches behind.
+
+The rates and connection results are here too, though no iteration reads them. They are what a
+state built from the workspace reports, so after a refused step they must still be the accepted
+step's, or a well would be reported with the rates and flowing pressures of an attempt that was
+thrown away (even a shut well with perforation states).
 """
 
 
