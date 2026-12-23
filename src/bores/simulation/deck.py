@@ -53,8 +53,9 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
       `RUNSUM`, `MESSAGES` and the `RPT*` report requests.
     - `newton_options`: the `TUNING` items in effect at the start, each only if the deck sets it to
       something other than its default and within the range `NewtonOptions` accepts:
-      `maximum_newton_iterations` (`NEWTMX`), `minimum_newton_iterations` (`NEWTMN`), `newton_tolerance` (`TRGCNV`, also at its default of 1e-3 when the deck has a `TUNING`),
-      `mass_balance_tolerance` (`TRGMBE`) and `relaxed_cnv_tolerance` (`XXXCNV`).
+      `maximum_newton_iterations` (`NEWTMX`), `minimum_newton_iterations` (`NEWTMN`), `newton_tolerance` (`TRGCNV`), `mass_balance_tolerance` (`TRGMBE`) and
+      `relaxed_cnv_tolerance` (`XXXCNV`). The two targets are taken at their defaults (1e-3 and
+      1e-7) too when the deck has a `TUNING`.
 
     Everything else (solvers, tolerances, capillary and gravity switches, ...) has no deck
     equivalent, or none that means the same thing here, and keeps its `RunSpec` default.
@@ -97,9 +98,15 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
     )
     if target_cnv is not None and 100.0 * np.finfo(np.float64).eps <= float(target_cnv) <= 1e-2:
         newton_settings["newton_tolerance"] = float(target_cnv)
-    target_mbe = customised(convergence_items, "target_material_balance_error")
-    if target_mbe is not None and target_mbe > 0.0:
-        newton_settings["mass_balance_tolerance"] = target_mbe
+    # The target mass balance error is taken at its default too (1e-7): the deck's `TUNING` sets
+    # it, and leaving it out would hold the balance to the (looser) `CNV` target instead
+    target_mbe = convergence_items.get(
+        "target_material_balance_error",
+        TUNING_DEFAULTS["target_material_balance_error"] if tuning else None,
+    )
+    if target_mbe is not None and float(target_mbe) > 0.0:
+        newton_settings["mass_balance_tolerance"] = float(target_mbe)
+
     maximum_cnv = customised(convergence_items, "maximum_nonlinear_convergence_error")
     if maximum_cnv is not None and maximum_cnv > 0.0:
         newton_settings["relaxed_cnv_tolerance"] = maximum_cnv
