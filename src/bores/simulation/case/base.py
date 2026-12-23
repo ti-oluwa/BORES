@@ -315,7 +315,10 @@ class SimulationCase:
         :returns: A generator that runs the case as it is iterated over: of `RunSummary` if
             `yield_states` is `False`, else of `RunUpdate`. The summary is one object, updated in
             place, so it is final after the last item.
-        :raises SimulationError: If a step cannot be solved at the smallest step the timer allows.
+        :raises SimulationCaseError: If the run fails, such as when a step cannot be solved at the
+            smallest step the timer allows or a schedule action raises. Its `summary` is what the
+            run did until then, and its `__cause__` the error that broke it. Observers get that
+            error.
         :raises CaseValidationError: If `validate` is set and the case is not valid.
         :raises ValidationError: If `display` is not one of the names above, two metrics share a
             name, `handle` was used already, or a run with its id is going.

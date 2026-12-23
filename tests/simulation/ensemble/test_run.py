@@ -205,6 +205,16 @@ class TestFailures:
         assert summary.finished == ("0",)
         assert summary.results["0"].attempts == 2
 
+    def test_running_out_of_memory_in_the_middle_of_a_run_is_a_memory_failure(self) -> None:
+        def exhaust(model: typing.Any, context: typing.Any) -> typing.Any:
+            raise MemoryError
+
+        member = Member(id="a", case=with_action(case=build_case(), action=exhaust))
+        _, summary = drain(Ensemble([member]))
+        failure = summary.results["a"].failure
+        assert failure is not None and failure.kind is FailureKind.OUT_OF_MEMORY
+        assert failure.error_type != "SimulationCaseError"
+
     def test_a_member_over_its_time_is_stopped_and_failed(self) -> None:
         _, summary = drain(make_ensemble("a", member_timeout=1e-9))
         failure = summary.results["a"].failure

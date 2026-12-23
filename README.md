@@ -97,6 +97,21 @@ df = summary.report.as_dataframe()  # the deck's SUMMARY vectors, FOPR, WBHP, ..
 
 `summary.report` holds the vectors the deck's `SUMMARY` section asked for. `as_dataframe()` gives a pandas table (polars is also supported), one column per vector.
 
+### When a run fails
+
+A run that cannot go on raises `bores.errors.SimulationCaseError`. Its `summary` is what the run did until then, and its `__cause__` is the error that broke it. `bores.stop()` and an `EndRun` action end a run without an error.
+
+```python
+from bores.errors import SimulationCaseError
+
+try:
+    *_, summary = bores.run(case)
+except SimulationCaseError as error:
+    print(error, "caused by", repr(error.__cause__))
+    if error.summary is not None:  # None if the case was refused before it ran
+        print(error.summary.steps, error.summary.time)
+```
+
 ### Stop a run from elsewhere
 
 `bores.stop("why")` ends the run of the current context after the step it is on. To stop a run from another thread, or to stop one of several, give it a handle:

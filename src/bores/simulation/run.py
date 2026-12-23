@@ -153,8 +153,10 @@ def run(
     :returns: A generator that runs the case or the members as it is iterated over. For one case,
         of `RunSummary` if `yield_states` is `False`, else of `RunUpdate`. For an ensemble, of
         `EnsembleUpdate`. The summary is one live object, so it is final after the last item.
-    :raises SimulationError: If a step of the one case cannot be solved at the smallest step the
-        timer allows. A member that fails does not raise.
+    :raises SimulationCaseError: If the run of the one case fails, such as when a step cannot be
+        solved at the smallest step the timer allows or a schedule action raises. Its `summary` is
+        what the run did until then, and its `__cause__` the error that broke it. Observers get
+        that error. A member of an ensemble that fails does not raise.
     :raises EnsembleError: If more members failed than `Ensemble.maximum_failures`, after the last
         update, or if a worker process runs its parent's script again.
     :raises ValidationError: If `display` is not one of the names above, two metrics share a name,

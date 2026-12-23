@@ -3,7 +3,7 @@
 import pytest
 
 from bores.blackoil.state import BlackOilModelState
-from bores.errors import SimulationError
+from bores.errors import SimulationCaseError
 from bores.simulation.run import run, states_of
 from bores.simulation.runspec.options.newton import NewtonOptions
 from tests.solvers.factories import make_fresh_case
@@ -21,7 +21,7 @@ class TestCaseRunMethod:
     def test_the_newton_options_reach_the_solve(self) -> None:
         case, _, _ = make_fresh_case(name="three_phase")
         options = NewtonOptions(maximum_newton_iterations=1)
-        with pytest.raises(SimulationError):
+        with pytest.raises(SimulationCaseError):
             for _ in case.run(newton_options=options):
                 pass
 

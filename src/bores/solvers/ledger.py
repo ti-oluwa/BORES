@@ -102,13 +102,14 @@ def to_reporting_volumes(
 
 
 def build_ledger(
-    *, workspace: SolverWorkspace, initial: FloatArray[OneDimension]
+    *, workspace: SolverWorkspace, initial_volumes: FloatArray[OneDimension]
 ) -> MaterialBalanceLedger:
     """
     Closes the ledger of a run at the workspace's current state.
 
     :param workspace: The solver workspace, at the end of the run.
-    :param initial: `compute_in_place_volumes` at the start of the run.
+    :param initial_volumes: The in-place volumes at the start of the run, as
+        `compute_in_place_volumes` gives them.
     :returns: The ledger.
     """
     components = tuple(phase.name.lower() for phase in workspace.phase_system.components)
@@ -133,7 +134,7 @@ def build_ledger(
     )
     return MaterialBalanceLedger(
         components=components,
-        initial=tuple(float(value) for value in initial),
+        initial=tuple(float(value) for value in initial_volumes),
         final=tuple(float(value) for value in final),
         injected=tuple(float(value) for value in injected),
         produced=tuple(float(value) for value in produced),

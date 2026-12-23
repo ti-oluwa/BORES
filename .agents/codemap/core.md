@@ -35,7 +35,7 @@ type everything's `.convert(target, table=)` takes. Reservoir/BlackOilModel cons
 
 ## errors.py (272L)  — all derive `BORESError`
 `ValidationError(ValueError)`, `NotSupportedError`, `PreconditionerError`, `SolverError` -> `WellConvergenceError`, `ComputationError`,
-`SimulationError` -> `SimulationCaseError` -> `CaseLoadError` / `CaseValidationError(+ValidationError)`; `TimingError`, `StopSimulation` (plain Exception, graceful stop), `StreamError`;
+`SimulationError` -> `SimulationCaseError` (`summary`: the `RunSummary` of a run that failed) -> `CaseLoadError` / `CaseValidationError(+ValidationError)`; `TimingError`, `StopSimulation` (plain Exception, graceful stop), `StreamError`;
 `SerializableError` -> `SerializationError/DeserializationError`; `StorageError`; grid tree: `GridError` -> `InvalidGridError`(+ValidationError) ->
 `InvalidPointArrayError, InvalidCellConnectivityError, InvalidFaceConnectivityError, InvalidGeometryError -> InvalidVolumeError/InvalidFaceAreaError/InvalidNormalVectorError`;
 `CellNotFoundError, FaceNotFoundError, PointNotFoundError`; `GridIOError -> GridImportError/GridExportError/UnsupportedGridFormatError`;

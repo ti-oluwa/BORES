@@ -10,6 +10,7 @@ import typing
 
 import attrs
 
+from bores.errors import SimulationCaseError
 from bores.serde.utils import safe_json_dumps
 from bores.simulation.case.results import RunSummary
 from bores.simulation.case.run import run_case
@@ -255,7 +256,17 @@ def execute_member(
         for _ in stepper:
             yield relay.take()
     except Exception as error:
-        failure = describe_error(error=error, kind=kind, message_causes=job.message_causes)
+        broke = error
+        if (
+            isinstance(error, SimulationCaseError)
+            and error.summary is not None
+            and error.summary is handle.summary
+            and isinstance(error.__cause__, Exception)
+        ):
+            # The member's result has the summary, so its failure is what broke the run
+            broke = error.__cause__
+
+        failure = describe_error(error=broke, kind=kind, message_causes=job.message_causes)
         # Whoever keeps the error, such as a log handler or an observer, would keep the case too,
         # through the variables of the functions it passed
         for link in _get_error_chain(error):

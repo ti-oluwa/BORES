@@ -10,23 +10,27 @@ import numpy as np
 import pytest
 
 import bores
+import bores.simulation.case.run as case_run
 from bores.blackoil.state import BlackOilModelState
 from bores.constants import get_constants
 from bores.deck import DeckFile
-from bores.errors import CaseValidationError, SimulationError, ValidationError
+from bores.errors import CaseValidationError, SimulationCaseError, TimingError, ValidationError
 from bores.schedule.actions import EndRun
 from bores.schedule.base import Schedule
 from bores.schedule.utils import at
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.results import RunSummary
+from bores.simulation.case.run import run_case
 from bores.simulation.control import RunHandle, RunStatus
 from bores.simulation.monitoring.history import HistoryObserver
+from bores.simulation.monitoring.metrics import Metric
 from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport
 from bores.simulation.run import run
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 from tests.factories import CO2STORE_GAS_WATER_DECK
+from tests.simulation.factories import build_case, build_failing_case, compute_step, with_action
 from tests.solvers.factories import make_case_with_tubing_limit, make_fresh_case
 
 
@@ -81,6 +85,55 @@ class TestRunStops:
         assert summary.stopped_by_schedule
         assert summary.time == pytest.approx(3.0)
         assert summary.stop_reason == "test"
+
+
+@pytest.mark.integration
+class TestFailedRun:
+    """A run that breaks says how far it came, and what broke it."""
+
+    def test_the_error_has_the_steps_so_far_and_the_original_error_as_its_cause(self) -> None:
+        history = HistoryObserver()
+        with pytest.raises(SimulationCaseError, match="failed after") as raised:
+            for _ in run_case(build_failing_case(), observers=[history]):
+                pass
+        error = raised.value
+        assert error.summary is history.summary
+        assert error.summary is not None and error.summary.steps == len(history.steps) > 0
+        assert error.__cause__ is not None and error.__cause__ is history.error
+        assert type(error.__cause__).__name__ in str(error)
+
+    def test_an_error_the_caller_throws_into_the_run_is_not_wrapped(self) -> None:
+        stepper = run_case(build_case())
+        next(stepper)
+        with pytest.raises(LookupError):
+            stepper.throw(LookupError())
+
+    @pytest.mark.parametrize("interrupt", [KeyboardInterrupt, SystemExit])
+    def test_an_interrupt_is_not_wrapped(self, interrupt: type[BaseException]) -> None:
+        def press(model: typing.Any, context: typing.Any) -> typing.Any:
+            raise interrupt
+
+        with pytest.raises(interrupt):
+            for _ in run_case(with_action(case=build_case(), action=press)):
+                pass
+
+    def test_a_case_error_during_the_run_comes_out_as_it_is(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        error = SimulationCaseError("its own")
+
+        def fail(**_: typing.Any) -> typing.NoReturn:
+            raise error
+
+        monkeypatch.setattr(case_run, "solve_timestep", fail)
+        with pytest.raises(SimulationCaseError) as raised:
+            list(run_case(build_case()))
+        assert raised.value is error
+
+    def test_repeated_metric_names_are_a_wrong_argument_and_not_a_failed_run(self) -> None:
+        metric = Metric(name="step", compute=compute_step)
+        with pytest.raises(ValidationError, match="unique"):
+            next(run_case(build_case(), metrics=[metric, metric]))
 
 
 @pytest.mark.integration
@@ -543,13 +596,15 @@ class TestStopByHandle:
     def test_a_failed_run_is_marked_failed_and_keeps_its_partial_summary(self) -> None:
         handle = RunHandle()
         case, _, _ = make_fresh_case(name="three_phase")
-        with pytest.raises(SimulationError):
+        with pytest.raises(SimulationCaseError) as raised:
             for _ in run(
                 case, newton_options=NewtonOptions(maximum_newton_iterations=1), handle=handle
             ):
                 pass
         assert handle.status is RunStatus.FAILED
         assert handle.summary is not None and handle.summary.rejections > 0
+        assert raised.value.summary is handle.summary
+        assert isinstance(raised.value.__cause__, TimingError)
         assert bores.active_runs() == ()
 
     def test_closing_the_generator_before_the_end_marks_the_run_stopped(self) -> None:
@@ -756,8 +811,9 @@ class TestTubingHeadPressureLimit:
 
     def test_a_limit_with_no_tubing_performance_is_refused_with_its_reason(self) -> None:
         case = make_case_with_tubing_limit(thp=1500.0, with_tubing=False)
-        with pytest.raises(ValidationError, match="THP limit"):
+        with pytest.raises(SimulationCaseError, match="THP limit") as raised:
             list(case.run())
+        assert isinstance(raised.value.__cause__, ValidationError)
 
 
 @pytest.mark.integration

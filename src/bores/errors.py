@@ -1,6 +1,7 @@
 import typing
 
 if typing.TYPE_CHECKING:
+    from bores.simulation.case.results import RunSummary
     from bores.simulation.ensemble.results.base import EnsembleSummary
 
 __all__ = [
@@ -80,9 +81,18 @@ class SimulationError(BORESError):
 
 
 class SimulationCaseError(SimulationError):
-    """Raised when there is an error related to a `SimulationCase`."""
+    """
+    Raised when a `SimulationCase` cannot be loaded, is not valid, or fails while it runs. What
+    broke a run is the `__cause__`.
+    """
 
-    pass
+    def __init__(self, message: str, *, summary: "RunSummary | None" = None) -> None:
+        """
+        :param message: What is wrong with the case, or what ended its run.
+        :param summary: What the run did until it failed. `None` if the case was not running.
+        """
+        super().__init__(message)
+        self.summary = summary
 
 
 class CaseLoadError(SimulationCaseError):

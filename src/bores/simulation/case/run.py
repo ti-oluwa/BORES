@@ -20,7 +20,7 @@ import numpy as np
 from bores import logs
 from bores.blackoil.state import BlackOilModelState, load_model_state
 from bores.constants import ConstantsContext
-from bores.errors import StopSimulation
+from bores.errors import SimulationCaseError, StopSimulation
 from bores.reservoir.workspace import load_reservoir_state
 from bores.schedule.base import Firings
 from bores.simulation.case.base import SimulationCase
@@ -104,11 +104,15 @@ def run_case(
     :returns: A generator that runs the case as it is iterated over: of `RunSummary` if
         `yield_states` is `False`, else of `RunUpdate`. The summary is one object, updated in
         place, so it is final after the last item.
-    :raises SimulationError: If a step cannot be solved at the smallest step the timer allows.
+    :raises SimulationCaseError: If the run fails, such as when a step cannot be solved at the
+        smallest step the timer allows or a schedule action raises. Its `summary` is what the run
+        did until then, and its `__cause__` the error that broke it. Observers get that error.
     :raises CaseValidationError: If `validate` is set and the case is not valid.
     :raises ValidationError: If `display` is not one of the names above, two metrics share a name,
         `handle` was used already, or a run with its id is going.
     """
+    # Refuses repeated names, which is a wrong argument and not a failed run
+    MetricRecorder(metrics)
     handle = handle if handle is not None else RunHandle()
     live = list(observers)
     shown = build_display_observer(display, every=every)
@@ -145,12 +149,23 @@ def run_case(
                     item = next(stepper)
             except StopIteration:
                 break
+            except (SimulationCaseError, StopSimulation):
+                raise
+            except Exception as error:
+                failure = error
+                detail = f": {error}" if str(error) else ""
+                raise SimulationCaseError(
+                    f"The run failed after {summary.steps} steps with "
+                    f"{type(error).__name__}{detail}",
+                    summary=summary,
+                ) from error
             finally:
                 logs.leave_warn_once_scope(warned_token)
                 logs.reset_log_fields(fields_token)
             yield item
     except BaseException as error:
-        failure = error
+        # The log and the observers name what broke the run, not the error it is wrapped in
+        failure = failure or error
         raise
     finally:
         stepper.close()
@@ -556,7 +571,7 @@ def _run(
         # Only a run that ended early has a reason. A stop during the last step changes nothing
         summary.stop_reason = handle.reason if handle.stop_requested else end_reason
 
-    summary.ledger = build_ledger(workspace=workspace, initial=initial_volumes)
+    summary.ledger = build_ledger(workspace=workspace, initial_volumes=initial_volumes)
     summary.wall_time = clock.perf_counter() - started
     if yield_states is not False and yielded_step != summary.steps:
         # A stop can come between the checks that decide the last yield, so the final state is

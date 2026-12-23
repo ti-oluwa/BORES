@@ -48,7 +48,8 @@ class RunObserver:
         Called once when the run ends.
 
         :param summary: What the run did, `None` if it ended before it could be summarized.
-        :param error: The exception that ended the run, `None` if it did not fail.
+        :param error: The exception that broke the run, `None` if it did not fail. The caller of
+            the run gets it as the cause of a `SimulationCaseError`.
         """
 
 
