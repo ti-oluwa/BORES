@@ -20,7 +20,12 @@ import numpy as np
 from bores import logs
 from bores.blackoil.state import BlackOilModelState, load_model_state
 from bores.constants import ConstantsContext
-from bores.errors import SimulationCaseError, StopSimulation
+from bores.errors import (
+    CaseValidationError,
+    SimulationCaseError,
+    StopSimulation,
+    ValidationError,
+)
 from bores.reservoir.workspace import load_reservoir_state
 from bores.schedule.base import Firings
 from bores.simulation.case.base import SimulationCase
@@ -132,8 +137,9 @@ def run_case(
     (`case.output_dtype`). The run ends early when its handle is stopped or an `EndRun` action of
     the schedule applies, which is not an error: `RunSummary.stop_reason` says why.
 
-    :param case: The case. Its timer is advanced and its summary report filled, so it is run once.
-        Use `SimulationCase.update` for a copy to run again. Its wells are left as they are.
+    :param case: The case. Its summary report is filled, so it is run once. `case.update(...)`, with
+        any change, gives a copy to run again. Its timer and wells are left as they are: the run
+        works on its own.
     :param yield_states: Whether, and when, to build model states. `False` (the default) builds
         none and yields the `RunSummary` after every accepted step. `True` yields a `RunUpdate`
         (state and summary) for the initial state, at every `output_frequency`-th accepted step, at
@@ -165,7 +171,8 @@ def run_case(
     :raises SimulationCaseError: If the run fails, such as when a step cannot be solved at the
         smallest step the timer allows or a schedule action raises. Its `summary` is what the run
         did until then, and its `__cause__` the error that broke it. Observers get that error.
-    :raises CaseValidationError: If `validate` is set and the case is not valid.
+    :raises CaseValidationError: If `validate` is set and the case is not valid, if it has no timer,
+        or if it was run before.
     :raises ValidationError: If an observer has none of the hooks of a `RunObserver`, `display` is
         not one of the names above, two metrics share a name, `handle` was used already, or a run
         with its id is going.
@@ -174,6 +181,17 @@ def run_case(
         # The run tells a switch from the other choices by identity
         yield_states = bool(yield_states)
 
+    if case.runspec.timer is None:
+        raise CaseValidationError(
+            "The case has no timer, so there is no time to run to. Give its run spec one: "
+            "`case.update(runspec=lambda runspec: runspec.update(timer=...))`."
+        )
+    if case.has_run:
+        raise CaseValidationError(
+            "The case was run before, and its summary holds that run. Run a copy of it, which "
+            "starts from the beginning: `case.update(summary=SummaryReport())`, or `case.update` "
+            "with any other change."
+        )
     check_run_observers(observers)
     # Refuses repeated names, which is a wrong argument and not a failed run
     MetricRecorder(metrics)
@@ -183,6 +201,8 @@ def run_case(
     if display_observer is not None:
         all_observers.insert(0, display_observer)
 
+    # The schedule can change its settings on the way, which are for this run only
+    timer = attrs.evolve(case.runspec.timer)
     summary = RunSummary()
     handle.start(summary=summary)
     constants = ConstantsContext(case.runspec.constants)
@@ -190,6 +210,7 @@ def run_case(
     fields: dict[str, typing.Any] = {"run_id": handle.id, "step": 0, "elapsed_time_days": 0.0}
     stepper = _run(
         case,
+        timer=timer,
         summary=summary,
         handle=handle,
         log_fields=fields,
@@ -234,9 +255,8 @@ def run_case(
     finally:
         stepper.close()
         leave_current(handle)
-        timer = case.runspec.timer
         failed = failure is not None and not isinstance(failure, GeneratorExit)
-        ended_early = timer is None or not timer.done()
+        ended_early = not timer.done()
         status = (
             RunStatus.FAILED
             if failed
@@ -283,6 +303,7 @@ def run_case(
 def _run(
     case: SimulationCase,
     *,
+    timer: Timer,
     summary: RunSummary,
     handle: RunHandle,
     log_fields: dict[str, typing.Any],
@@ -297,6 +318,7 @@ def _run(
     the log fields only while it computes.
 
     :param case: The case to run.
+    :param timer: The run's own copy of the case's timer.
     :param summary: The live summary of the run, updated in place.
     :param handle: The handle of the run, asked for a stop between steps.
     :param log_fields: The fields every log record of the run carries, updated here at each step.
@@ -309,9 +331,7 @@ def _run(
     :returns: A generator of `RunSummary` if `yield_states` is `False`, else of `RunUpdate`.
     :raises CaseValidationError: If `validate` is set and the case is not valid.
     """
-    runspec = case.runspec
-    timer = runspec.timer
-    assert timer is not None
+    runspec = attrs.evolve(case.runspec, timer=timer)
     base_options = newton_options or runspec.newton_options
     options = base_options
     if validate:
@@ -319,6 +339,8 @@ def _run(
         with logs.timed(logger, "Validating the case", level=logging.INFO):
             case.validate()
 
+    object.__setattr__(case, "_has_run", True)
+    case = attrs.evolve(case, runspec=runspec)
     case.sync_timer()
     wells = case.model.wells
     if wells is not None:
@@ -380,7 +402,7 @@ def _run(
         nonlocal previous_time, previous_time_step, end_reason
         applied_before = firings.applied
         try:
-            case.schedule.advance(
+            model = case.schedule.advance(
                 case.model,
                 time=at,
                 previous_time=previous_time,
@@ -400,6 +422,12 @@ def _run(
         except StopSimulation as ending:
             end_reason = str(ending) or None
             return True
+        if model is not case.model:
+            raise ValidationError(
+                f"An action of the schedule returned a {type(model).__name__} that is not the "
+                "model it was given. A run solves with the arrays of its model, so an action has "
+                "to change them in place and return the same model."
+            )
 
         first_advance = previous_time is None
         previous_time = at

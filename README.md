@@ -264,7 +264,7 @@ case = case.update(
 *_, summary = bores.run(case)
 ```
 
-`bores.update(obj, ...)` does the same for anything, including a `Reservoir`, a `BlackOilModel`, a dict or a named tuple. A copy starts clean: it has its own timer and summary, so it runs from the start even if the case it came from has already run. A misspelt field is refused with the closest name (`did you mean 'runspec'?`), the unit system is changed with `convert` and never relabelled, and the object's own checks run again on the result.
+`bores.update(obj, ...)` does the same for anything, including a `Reservoir`, a `BlackOilModel`, a dict or a named tuple. A copy starts clean: it has its own timer and summary, so it runs from the start even if the case it came from has already run. A case itself is run once, and a second run of it is refused. A misspelt field is refused with the closest name (`did you mean 'runspec'?`), the unit system is changed with `convert` and never relabelled, and the object's own checks run again on the result.
 
 ## Watch a run: display, history and observers
 

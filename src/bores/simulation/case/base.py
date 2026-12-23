@@ -142,6 +142,8 @@ class SimulationCase:
 
     _workspace: SimulationWorkspace | None = attrs.field(default=None, init=False, repr=False)
 
+    _has_run: Boolean = attrs.field(default=False, init=False, repr=False, eq=False)
+
     def __attrs_post_init__(self) -> None:
         if self.model.unit_system != self.runspec.unit_system:
             raise CaseValidationError(
@@ -205,6 +207,16 @@ class SimulationCase:
         :returns: The case's unit system.
         """
         return self.model.unit_system
+
+    @property
+    def has_run(self) -> Boolean:
+        """
+        Whether a run of the case has started. Its summary holds what that run recorded, so the case
+        cannot be run again. `update` gives a copy that can.
+
+        :returns: `True` from the start of the first run on.
+        """
+        return self._has_run
 
     @property
     def workspace(self) -> SimulationWorkspace:
@@ -288,8 +300,9 @@ class SimulationCase:
         """
         Runs the case to the end of its timer with the fully implicit solver, yielding progress.
 
-        The case's timer is advanced and its summary report filled, so a case is run once. Use
-        `update` for a copy to run again.
+        The case's summary report is filled, so a case is run once. `case.update(...)`, with any
+        change, gives a copy to run again. The timer and the wells are left as they are: the run
+        works on its own.
 
         :param yield_states: Whether, and when, to build model states. `False` (the default) builds
             none and yields the `RunSummary` after every accepted step. `True` yields a `RunUpdate`
@@ -323,7 +336,8 @@ class SimulationCase:
             smallest step the timer allows or a schedule action raises. Its `summary` is what the
             run did until then, and its `__cause__` the error that broke it. Observers get that
             error.
-        :raises CaseValidationError: If `validate` is set and the case is not valid.
+        :raises CaseValidationError: If `validate` is set and the case is not valid, if it has no
+            timer, or if it was run before.
         :raises ValidationError: If an observer has none of the hooks of a `RunObserver`, `display`
             is not one of the names above, two metrics share a name, `handle` was used already, or
             a run with its id is going.
@@ -414,7 +428,7 @@ class SimulationCase:
         new_runspec = resolved.get("runspec", self.runspec)
         timer = new_runspec.timer
         if timer is not None and timer is self.runspec.timer:
-            # A timer is advanced by a run. Sharing it would start the copy where this case ended.
+            # Whoever tunes the timer of one case does not mean the other
             resolved["runspec"] = attrs.evolve(new_runspec, timer=attrs.evolve(timer))
         return rebuild(self, resolved)
 

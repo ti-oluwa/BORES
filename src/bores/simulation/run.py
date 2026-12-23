@@ -126,7 +126,7 @@ def run(
 
     Arguments for the other kind of run are refused.
 
-    :param case: The case, whose timer is advanced, so it is run once. Or an `Ensemble`, or several
+    :param case: The case, whose summary report is filled, so it is run once. Or an `Ensemble`, or several
         cases, decks, `DeckMember`s or `Member`s, which become an `Ensemble` with its defaults. An
         ensemble works on copies, so its cases can be run again.
     :param yield_states: Whether, and when, to build model states. `False` (the default) builds

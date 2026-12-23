@@ -17,6 +17,7 @@ from bores.deck import DeckFile
 from bores.errors import CaseValidationError, SimulationCaseError, TimingError, ValidationError
 from bores.schedule.actions import EndRun
 from bores.schedule.base import Schedule
+from bores.schedule.summary import SummaryReport
 from bores.schedule.utils import at
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.results import RunSummary, RunUpdate
@@ -28,6 +29,7 @@ from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport
 from bores.simulation.run import run
 from bores.simulation.runspec.options.newton import NewtonOptions
+from bores.timestep.schedule import RetuneTimer
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 from tests.factories import CO2STORE_GAS_WATER_DECK
 from tests.simulation.factories import build_case, build_failing_case, compute_step, with_action
@@ -1111,6 +1113,79 @@ class TestRunLeavesTheWellsAlone:
         rates = oil_rates(case)
         assert rates != oil_rates(make_fresh_case(name="three_phase")[0])
         assert 0.0 in rates
+
+
+@pytest.mark.integration
+class TestACaseIsRunOnce:
+    """A case records its run, so a second run is refused and `update` gives a copy for it."""
+
+    @pytest.mark.parametrize("steps", [3, None], ids=["stopped halfway", "run to its end"])
+    def test_a_used_case_is_refused_and_its_copy_gives_a_whole_run(
+        self, steps: int | None
+    ) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        assert case.runspec.timer is not None
+        stepper = case.run()
+        for _ in itertools.islice(stepper, steps):
+            pass
+        stepper.close()
+        handle = RunHandle()
+        with pytest.raises(CaseValidationError, match=r"case\.update"):
+            next(case.run(handle=handle))
+        assert handle.status is RunStatus.PENDING
+        *_, summary = case.update(summary=SummaryReport()).run()
+        assert summary.time == pytest.approx(case.runspec.timer.simulation_time)
+
+    def test_a_case_refused_by_its_validation_can_be_run_once_it_is_put_right(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        with pytest.MonkeyPatch.context() as patch:
+
+            def refuse(self: SimulationCase) -> None:
+                raise CaseValidationError("not yet")
+
+            patch.setattr(SimulationCase, "validate", refuse)
+            with pytest.raises(CaseValidationError, match="not yet"):
+                next(case.run())
+        assert next(case.run()).steps == 0
+
+    def test_a_case_without_a_timer_is_refused_with_the_reason(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        case = case.update(runspec=lambda runspec: runspec.update(timer=None))
+        with pytest.raises(CaseValidationError, match="timer"):
+            next(case.run())
+
+
+@pytest.mark.integration
+class TestScheduleInARun:
+    """What the actions of a schedule may change, and what stays as the case was given."""
+
+    def test_settings_changed_on_the_way_hold_for_the_run_and_not_for_the_case(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        settings = {"maximum_step_size": 1.5}
+        item = at(time=2.0, action=RetuneTimer(settings=settings))
+        case = attrs.evolve(case, schedule=Schedule(items=(*case.schedule.items, item)))
+        assert case.runspec.timer is not None
+        before = case.runspec.timer.maximum_step_size
+        assert before > settings["maximum_step_size"]
+        history = HistoryObserver()
+        for _ in itertools.islice(case.run(observers=[history]), 12):
+            pass
+        sizes = [report.step_size for report in history.steps if report.time > 2.0]
+        assert max(sizes) == pytest.approx(settings["maximum_step_size"])
+        copy = case.update(title="copy")
+        for kept in (case, copy):
+            assert kept.runspec.timer is not None
+            assert kept.runspec.timer.maximum_step_size == before
+
+    @pytest.mark.parametrize("replace", [lambda model: model._replace(), lambda model: None])
+    def test_an_action_that_gives_another_model_fails_the_run(
+        self, replace: typing.Callable[[typing.Any], typing.Any]
+    ) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        item = at(time=2.0, action=lambda model, context: replace(model))
+        case = attrs.evolve(case, schedule=Schedule(items=(*case.schedule.items, item)))
+        with pytest.raises(SimulationCaseError, match="in place"):
+            list(case.run())
 
 
 @pytest.mark.integration
