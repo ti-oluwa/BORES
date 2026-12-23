@@ -12,7 +12,8 @@ from bores.blackoil.satfunc.capillary_pressure.hysteresis.base import (
     HysteresisCapillaryPressureTable,
 )
 from bores.blackoil.satfunc.capillary_pressure.tables import CapillaryPressureTable
-from bores.blackoil.satfunc.fused import evaluate_fused
+from bores.blackoil.satfunc.fused import FusedRequest
+from bores.blackoil.satfunc.fused import evaluate as evaluate_fused
 from bores.blackoil.satfunc.regions import SatFunc
 from bores.blackoil.satfunc.relperm.hysteresis.base import HysteresisRelPermTable
 from bores.blackoil.satfunc.relperm.tables import RelativePermeabilityTable
@@ -291,23 +292,49 @@ def compute_satfunc_cache(
         # assignment replace the gather and scatter that several regions need.
         cells = region_groups.cell_indices[group]
         mask = slice(None) if cells is None else cells
+        group_endpoints = endpoints.drainage[group] if endpoints is not None else None
+        relperm_overrides = endpoints.relperm_overrides[group] if endpoints is not None else None
+        capillary_overrides = (
+            endpoints.capillary_overrides[group] if endpoints is not None else None
+        )
+        wants_capillary_pressure = (
+            tables.capillary_pressure is not None and capillary_effects_enabled
+        )
 
-        # Plain tabular tables are read in one compiled pass over the group's cells
-        if endpoints is None or (
-            endpoints.relperm_overrides[group] is None
-            and endpoints.capillary_overrides[group] is None
-        ):
-            if evaluate_fused(
+        # Each half of the tables is read by a compiled backend where there is one, and by the
+        # tables themselves where there is not.
+        fused = evaluate_fused(
+            FusedRequest(
                 tables=tables,
                 cells=cells,
                 water_saturation=water_saturation,
                 oil_saturation=oil_saturation,
                 gas_saturation=gas_saturation,
-                endpoints=endpoints.drainage[group] if endpoints is not None else None,
                 fields=cache,
                 capillary_effects_enabled=capillary_effects_enabled,
-            ):
-                continue
+                endpoints=group_endpoints,
+                imbibition_endpoints=endpoints.imbibition[group]
+                if endpoints is not None
+                else None,
+                axis_buffers=endpoints.axis_buffers if endpoints is not None else None,
+                history={
+                    "max_water_saturation": max_water_saturation,
+                    "min_water_saturation": min_water_saturation,
+                    "water_imbibition_flag": water_imbibition_flag,
+                    "max_gas_saturation": max_gas_saturation,
+                    "gas_imbibition_flag": gas_imbibition_flag,
+                    "water_reversal_saturation": water_reversal_saturation,
+                    "gas_reversal_saturation": gas_reversal_saturation,
+                },
+                relperm_overrides=relperm_overrides,
+                capillary_pressure_overrides=capillary_overrides,
+                capillary_pressure_rock=leverett_rock[group]
+                if leverett_rock is not None
+                else None,
+            )
+        )
+        if fused.relperm and (fused.capillary_pressure or not wants_capillary_pressure):
+            continue
 
         sw = water_saturation[mask]
         so = oil_saturation[mask]
@@ -340,7 +367,6 @@ def compute_satfunc_cache(
         # end-point arrays of `state_kwargs`.
         scaling_kwargs: dict[str, typing.Any] = {}
         hysteresis_kwargs: dict[str, typing.Any] = {}
-        group_endpoints = endpoints.drainage[group] if endpoints is not None else None
         if group_endpoints is not None and endpoints is not None:
             scaling_kwargs = {"endpoints": group_endpoints, "axis_buffers": endpoints.axis_buffers}
             hysteresis_kwargs = {
@@ -348,51 +374,53 @@ def compute_satfunc_cache(
                 "imbibition_endpoints": endpoints.imbibition[group],
             }
 
-        imbibition_overrides = (
-            endpoints.imbibition_overrides[group] if endpoints is not None else None
-        )
-        imbibition_kwargs = (
-            {} if imbibition_overrides is None else {"imbibition_overrides": imbibition_overrides}
-        )
-        relperm_table = tables.relative_permeability
-        relperm, relperm_derivatives = relperm_table.evaluate_with_derivatives(
-            water_saturation=sw,
-            oil_saturation=so,
-            gas_saturation=sg,
-            **state_kwargs,
-            **(endpoints.relperm_overrides[group] or {} if endpoints is not None else {}),
-            **imbibition_kwargs,
-            **get_scaling_kwargs(
-                table=relperm_table,
-                scaling_kwargs=scaling_kwargs,
-                hysteresis_kwargs=hysteresis_kwargs,
-            ),
-        )
-        cache.water_relative_permeability[mask] = relperm["water"]
-        cache.oil_relative_permeability[mask] = relperm["oil"]
-        cache.gas_relative_permeability[mask] = relperm["gas"]
+        if not fused.relperm:
+            imbibition_overrides = (
+                endpoints.imbibition_overrides[group] if endpoints is not None else None
+            )
+            imbibition_kwargs = (
+                {}
+                if imbibition_overrides is None
+                else {"imbibition_overrides": imbibition_overrides}
+            )
+            relperm_table = tables.relative_permeability
+            relperm, relperm_derivatives = relperm_table.evaluate_with_derivatives(
+                water_saturation=sw,
+                oil_saturation=so,
+                gas_saturation=sg,
+                **state_kwargs,
+                **(relperm_overrides or {}),
+                **imbibition_kwargs,
+                **get_scaling_kwargs(
+                    table=relperm_table,
+                    scaling_kwargs=scaling_kwargs,
+                    hysteresis_kwargs=hysteresis_kwargs,
+                ),
+            )
+            cache.water_relative_permeability[mask] = relperm["water"]
+            cache.oil_relative_permeability[mask] = relperm["oil"]
+            cache.gas_relative_permeability[mask] = relperm["gas"]
 
-        cache.dkrw_dsw[mask] = relperm_derivatives["dkrw_dsw"]
-        cache.dkro_dsw[mask] = relperm_derivatives["dkro_dsw"]
-        cache.dkrg_dsw[mask] = relperm_derivatives["dkrg_dsw"]
-        cache.dkrw_dso[mask] = relperm_derivatives["dkrw_dso"]
-        cache.dkro_dso[mask] = relperm_derivatives["dkro_dso"]
-        cache.dkrg_dso[mask] = relperm_derivatives["dkrg_dso"]
-        cache.dkrw_dsg[mask] = relperm_derivatives["dkrw_dsg"]
-        cache.dkro_dsg[mask] = relperm_derivatives["dkro_dsg"]
-        cache.dkrg_dsg[mask] = relperm_derivatives["dkrg_dsg"]
+            cache.dkrw_dsw[mask] = relperm_derivatives["dkrw_dsw"]
+            cache.dkro_dsw[mask] = relperm_derivatives["dkro_dsw"]
+            cache.dkrg_dsw[mask] = relperm_derivatives["dkrg_dsw"]
+            cache.dkrw_dso[mask] = relperm_derivatives["dkrw_dso"]
+            cache.dkro_dso[mask] = relperm_derivatives["dkro_dso"]
+            cache.dkrg_dso[mask] = relperm_derivatives["dkrg_dso"]
+            cache.dkrw_dsg[mask] = relperm_derivatives["dkrw_dsg"]
+            cache.dkro_dsg[mask] = relperm_derivatives["dkro_dsg"]
+            cache.dkrg_dsg[mask] = relperm_derivatives["dkrg_dsg"]
 
         capillary_pressure_table = tables.capillary_pressure
-        if capillary_pressure_table is not None and capillary_effects_enabled:
+        if wants_capillary_pressure and not fused.capillary_pressure:
+            assert capillary_pressure_table is not None
             capillary_pressure, capillary_pressure_derivatives = (
                 capillary_pressure_table.evaluate_with_derivatives(
                     water_saturation=sw,
                     oil_saturation=so,
                     gas_saturation=sg,
                     **state_kwargs,
-                    **(
-                        endpoints.capillary_overrides[group] or {} if endpoints is not None else {}
-                    ),
+                    **(capillary_overrides or {}),
                     **(leverett_rock[group] or {} if leverett_rock is not None else {}),
                     **get_scaling_kwargs(
                         table=capillary_pressure_table,
