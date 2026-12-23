@@ -3,7 +3,7 @@
 Docs: `docs/deck-keyword-map.md` is **generated** by `scripts/keyword_map.py` (keyword → defining file → modules that read it → unread fields). Regenerate, don't hand-edit.
 
 ## Pipeline
-`DeckFile(path|text, keywords=DEFAULT_KEYWORDS, strict=False, encoding=…)` (`file.py`, 1134L; also `from_file/from_text/from_bytes`)
+`DeckFile(path|text, keywords=DEFAULT_KEYWORDS, strict=False, encoding=…)` (`file.py`, 1134L; also `from_file/from_text/from_bytes`; `DeckFile.path` is the absolute path it was read from, `None` for raw text or bytes, and `DeckFile.encoding` the encoding, so another process can read the same deck again)
 → `Deck` (`core.py`): one linear scan of comment-stripped, `INCLUDE`-resolved text into `Record`s (keyword name + raw body, with locations for error messages); tokenizer `tokenize`, repeat tokens `3*0.1` via `parse_repeat_token`, `NumericRun`/`parse_numeric_runs`.
 → lazy `DeckFile.get(keyword|"NAME")` parses via the matching `Keyword` object (cached), after resolving **operators** (`operators.py`: `BOX/ENDBOX/EQUALS/ADD/MULTIPLY/COPY/MAXVALUE/MINVALUE` applied to array keywords, `Operation`).
 API: `has/has_many/has_any/missing`, `get/get_shared/get_many`, `keywords`, `add_keywords`, `register_tracer_keywords`, `report_times()` (report times from schedule), `.unit_system` (FIELD/METRIC/LAB from RUNSPEC), `.dimensions` (`GridDimensions` from SPECGRID/DIMENS).

@@ -627,6 +627,28 @@ DEFAULT_KEYWORDS = frozenset({
 logger = logging.getLogger(__name__)
 
 
+def find_source_path(source: TextOrPath) -> Path | None:
+    """
+    Finds the file a deck source names.
+
+    :param source: What `DeckFile` was given: a path, raw text or bytes.
+    :returns: The absolute path if `source` is a path or a single-line string naming a file,
+        otherwise `None`.
+    """
+    if isinstance(source, bytes):
+        return None
+    if isinstance(source, os.PathLike):
+        return Path(source).resolve()
+    if "\n" not in source:
+        try:
+            candidate = Path(source)
+            if candidate.is_file():
+                return candidate.resolve()
+        except (OSError, ValueError):
+            return None
+    return None
+
+
 class DeckFile:
     """
     A parsed deck (*.DATA / *.GRDECL) file.
@@ -676,9 +698,21 @@ class DeckFile:
         "_schedule_times",
         "_shared",
         "dimensions",
+        "encoding",
+        "path",
         "strict",
         "unit_system",
     )
+
+    path: Path | None
+    """
+    The absolute path the deck was read from, `None` for a deck made from raw text or bytes. With
+    `encoding`, `unit_system` and `strict` it is what another process needs to read the same deck
+    again, instead of being sent the parsed one.
+    """
+
+    encoding: str
+    """The text encoding the deck was read with."""
 
     def __init__(
         self,
@@ -723,6 +757,8 @@ class DeckFile:
         :raises DeckParseError: If a file cannot be read, or the deck is malformed (see `strict`).
         """
         self.strict = strict
+        self.encoding = encoding
+        self.path = find_source_path(source)
         with timed(logger, "Parsing the deck", level=logging.INFO):
             self._deck = Deck(
                 resolve_source(source, encoding=encoding, strict=strict), strict=strict

@@ -181,3 +181,23 @@ class TestWellNamePatterns:
     def test_a_pattern_that_fits_no_well_is_dropped(self) -> None:
         deck = self.spe1_with_producer_pattern("NOSUCH*")
         assert deck.get_shared("WCONPROD") is None
+
+
+class TestSourcePath:
+    def test_a_deck_read_from_a_file_keeps_its_absolute_path_and_encoding(self) -> None:
+        deck = DeckFile(
+            DATA_DIR / "SPE1CASE1.DATA", encoding="utf-8", unit_system=UnitSystem.FIELD
+        )
+        assert deck.path == (DATA_DIR / "SPE1CASE1.DATA").resolve()
+        assert deck.encoding == "utf-8"
+
+    def test_a_path_given_as_text_is_found_too(self) -> None:
+        deck = DeckFile(
+            str(DATA_DIR / "SPE1CASE1.DATA"), encoding="utf-8", unit_system=UnitSystem.FIELD
+        )
+        assert deck.path == (DATA_DIR / "SPE1CASE1.DATA").resolve()
+
+    def test_a_deck_from_text_has_no_path(self) -> None:
+        text = (DATA_DIR / "SPE1CASE1.DATA").read_text()
+        assert DeckFile(text, unit_system=UnitSystem.FIELD).path is None
+        assert DeckFile.from_text(text, unit_system=UnitSystem.FIELD).path is None
