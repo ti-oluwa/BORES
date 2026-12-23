@@ -12,7 +12,7 @@ import pytest
 from bores.constants import c
 from bores.deck import DeckFile
 from bores.deck import keywords as k
-from bores.errors import ValidationError
+from bores.errors import NotSupportedError, ValidationError
 from bores.grids.base import Grid
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.types import FluidPhase, Number, UnitSystem
@@ -30,7 +30,6 @@ from bores.wells.controls import (
 from bores.wells.deck import (
     FIELD_SUMMARY_VECTORS,
     WELL_SUMMARY_VECTORS,
-    apply_well_segments,
     apply_weltarg,
     get_connection_factor_well_index,
     get_connection_radius,
@@ -1386,6 +1385,12 @@ class TestWconprodRateLimits:
         }
 
 
+def load_segmented_well(text: str, *, current_time: Number = 0.0) -> Well:
+    """Loads the well P of a deck."""
+    deck = DeckFile(text)
+    return load_wells(deck, grid=Grid.from_deck(deck), current_time=current_time)["P"]
+
+
 class TestWellSegments:
     """`WELSEGS` and `COMPSEGS` give a well's connections their measured depths."""
 
@@ -1397,16 +1402,7 @@ class TestWellSegments:
 
     def apply(self, *, welsegs: str, first: str, second: str) -> Well:
         text = DECK + self.WELLS + welsegs + self.COMPSEGS.format(first=first, second=second)
-        deck = DeckFile(text)
-        wells = load_wells_from_records(
-            Grid.from_deck(deck), deck.get(k.WELSPECS), deck.get(k.COMPDAT)
-        )
-        return apply_well_segments(
-            wells,
-            welsegs_records=deck.get(k.WELSEGS),
-            compsegs_records=deck.get(k.COMPSEGS),
-            compdat_records=deck.get(k.COMPDAT),
-        )["P"]
+        return load_segmented_well(text)
 
     @staticmethod
     def stations(well: Well) -> list[tuple[Number, Number]]:
@@ -1486,16 +1482,7 @@ class TestDeckLaterals:
 
     def apply(self, welsegs: str, compsegs: str | None = None) -> Well:
         text = DECK + self.WELLS + welsegs + (compsegs or self.COMPSEGS)
-        deck = DeckFile(text)
-        wells = load_wells_from_records(
-            Grid.from_deck(deck), deck.get(k.WELSPECS), deck.get(k.COMPDAT)
-        )
-        return apply_well_segments(
-            wells,
-            welsegs_records=deck.get(k.WELSEGS),
-            compsegs_records=deck.get(k.COMPSEGS),
-            compdat_records=deck.get(k.COMPDAT),
-        )["P"]
+        return load_segmented_well(text)
 
     @staticmethod
     def stations(trajectory: typing.Any) -> list[tuple[Number, Number]]:
@@ -1587,6 +1574,54 @@ class TestDeckLaterals:
         )
         with pytest.raises(ValidationError, match="cycle"):
             self.apply(welsegs)
+
+
+class TestRepeatedSegmentKeywords:
+    """A well's `WELSEGS` and `COMPSEGS` keywords are read as one description of it."""
+
+    START = (
+        DECK
+        + "SCHEDULE\nWELSPECS\n 'P' 'G' 1 1 1* OIL /\n/\n"
+        + "COMPDAT\n 'P' 1 1 1 1 OPEN /\n 'P' 1 1 2 2 OPEN /\n/\n"
+        + "WELSEGS\n 'P' 8000 100 1* INC /\n 2 3 1 1 50 20 0.5 /\n/\n"
+        + "COMPSEGS\n 'P' /\n 1 1 1 1 110 150 /\n 1 1 2 1 150 200 /\n/\n"
+    )
+
+    def test_a_later_welsegs_adds_to_the_wells_segments(self) -> None:
+        well = load_segmented_well(
+            self.START + "TSTEP\n 10 /\nWELSEGS\n 'P' 8000 100 1* INC /\n 4 4 1 3 50 20 0.5 /\n/\n"
+        )
+        assert well.trajectory is not None
+        assert [station.measured_depth for station in well.trajectory.stations] == [
+            100.0,
+            150.0,
+            200.0,
+            250.0,
+        ]
+
+    def test_a_lateral_drilled_later_is_part_of_the_well(self) -> None:
+        well = load_segmented_well(
+            self.START
+            + "TSTEP\n 10 /\nCOMPDAT\n 'P' 2 1 1 1 OPEN /\n/\n"
+            + "WELSEGS\n 'P' 8000 100 1* INC /\n 4 4 2 2 40 10 0.5 /\n/\n"
+            + "COMPSEGS\n 'P' /\n 2 1 1 2 150 190 /\n/\n"
+        )
+        assert [
+            (lateral.branch, lateral.junction_measured_depth) for lateral in well.laterals
+        ] == [(2, 150.0)]
+        assert [perforation.branch for perforation in well.perforations] == [1, 1, 2]
+        assert [perforation.is_active for perforation in well.perforations] == [True, True, False]
+
+    def test_moving_the_top_segment_during_the_run_is_not_supported(self) -> None:
+        later = "TSTEP\n 100 /\nWELSEGS\n 'P' 7900 100 1* INC /\n 2 3 1 1 50 20 0.5 /\n/\n"
+        with pytest.raises(NotSupportedError, match="cannot change during a run"):
+            load_segmented_well(self.START + later)
+        # A run that starts after the change has it from the beginning
+        assert load_segmented_well(self.START + later, current_time=100.0).reference_depth == 7900
+
+    def test_a_well_drilled_later_gets_its_segments_with_its_connections(self) -> None:
+        text = self.START.replace("SCHEDULE\n", "SCHEDULE\nTSTEP\n 30 /\n")
+        assert load_segmented_well(text).reference_depth == 8000.0
 
 
 class TestDeckLateralsCompile:

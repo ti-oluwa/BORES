@@ -312,15 +312,9 @@ WELSEGS = HeaderedScheduledRecordKeyword(
     header_fields=[
         Field("well", str),
         Field("reference_depth", np.float64),
-        Field("tubing_length_to_first_segment", np.float64),
+        Field("tubing_length_to_first_segment", np.float64, required=False, default=0.0),
         Field("first_segment_volume", np.float64, required=False, default=None),
-        Field(
-            "length_depth_mode",
-            uppercase,
-            required=False,
-            default="INC",
-            options={"INC", "ABS"},
-        ),
+        Field("length_depth_mode", uppercase, options={"INC", "ABS"}),
         Field(
             "pressure_drop_model",
             uppercase,
@@ -360,7 +354,7 @@ WELSEGS = HeaderedScheduledRecordKeyword(
     ],
 )
 """
-`WELSEGS 'WELL' DEPTH1 TLEN1 [VOL1] [LEN&DEP] [PRESDROP] / segment records... /`
+`WELSEGS 'WELL' DEPTH1 [TLEN1] [VOL1] LEN&DEP [PRESDROP] / segment records... /`
 - defines a multi-segment well's segment tree: one header record for the
 well, then one record per segment (or contiguous segment range).
 
@@ -375,12 +369,12 @@ Header fields:
 - `reference_depth`: depth of the first segment node (deck
   item 2, `DEPTH1`) - the same BHP/THP reference `WELSPECS` establishes.
 - `tubing_length_to_first_segment`: along-hole length from the wellhead
-  to the first segment node (deck item 3, `TLEN1`).
+  to the first segment node (deck item 3, `TLEN1`); zero if defaulted.
 - `first_segment_volume`: wellbore volume of the first segment
   (deck item 4, `VOL1`); `None` means it is computed from geometry.
-- `length_depth_mode`: `INC`: each segment record's own
-  `length`/`depth_change` are relative to its outlet segment. `ABS`:
-  they're cumulative from the first segment node instead.
+- `length_depth_mode`: how the segment records give lengths and depths. It has no default, so
+  a deck must write it. `INC`: each record's `length`/`depth_change` are added to those of its
+  outlet segment. `ABS`: they are the distance from the wellhead and the depth of the node.
 - `pressure_drop_model`: which pressure-drop components apply
   (`H`ydrostatic/`F`riction/`A`cceleration): `HFA`, `HF-`, or `H--`.
   Parsed through but not yet consumed by `load_well_segments`.
