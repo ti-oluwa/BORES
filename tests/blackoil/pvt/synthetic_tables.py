@@ -335,7 +335,9 @@ def build_swelling_water_table(dtype: np.dtype | None = None) -> PVTTable:
     return PVTTable(data=data, pvt=static, validate=False)
 
 
-def build_dry_gas_in_water_table(dtype: np.dtype | None = None) -> PVTTable:
+def build_dry_gas_in_water_table(
+    dtype: np.dtype | None = None, *, with_vaporized_water: bool = True
+) -> PVTTable:
     """
     A dry gas that dissolves in water of one salinity (`Rsw`) and carries water as vapor (`Rvw`),
     which is a CO2 and brine pair's gas.

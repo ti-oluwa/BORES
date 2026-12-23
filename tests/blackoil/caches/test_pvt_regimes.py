@@ -1050,10 +1050,11 @@ class TestFusedGasWater:
     REGIME = np.array([True, False, True, False, False, True, False, True, False, True])
 
     @staticmethod
-    def build_pvt() -> SingleRegionPVT:
+    def build_pvt(*, with_vaporized_water: bool = True) -> SingleRegionPVT:
         double = np.dtype(np.float64)
         return SingleRegionPVT(
-            gas=build_dry_gas_in_water_table(double), water=build_swelling_water_table(double)
+            gas=build_dry_gas_in_water_table(double, with_vaporized_water=with_vaporized_water),
+            water=build_swelling_water_table(double),
         )
 
     def arguments(self, **overrides: object) -> dict[str, object]:
@@ -1077,9 +1078,15 @@ class TestFusedGasWater:
         tables = self.build_pvt().region(1).tables
         assert tables.gas.get_fused_gas_water_tables(tables.water) is not None
 
+    @pytest.mark.parametrize("with_vaporized_water", [True, False], ids=["rvw", "no_rvw"])
     @pytest.mark.parametrize("switching_only", [False, True], ids=["full", "switching_only"])
-    def test_every_field_equals_the_general_path(self, switching_only: bool) -> None:
-        arguments = self.arguments(switching_only=switching_only)
+    def test_every_field_equals_the_general_path(
+        self, switching_only: bool, with_vaporized_water: bool
+    ) -> None:
+        arguments = self.arguments(
+            switching_only=switching_only,
+            pvt=self.build_pvt(with_vaporized_water=with_vaporized_water),
+        )
         count = len(self.PRESSURES)
         general = compute_pvt_cache(
             **arguments,  # type: ignore[arg-type]

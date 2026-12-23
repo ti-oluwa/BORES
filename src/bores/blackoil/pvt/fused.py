@@ -527,6 +527,7 @@ def build_gas_water_tables(
     plain = [water_viscosity, dissolved_volume, solubility, gas_viscosity, gas_density]
     if vaporized_water is not None:
         plain.append(vaporized_water)
+
     if not (
         all(can_fuse(table, reciprocal=True, third=False) for table in reciprocals)
         and all(can_fuse(table, reciprocal=False, third=False) for table in plain)
@@ -536,7 +537,8 @@ def build_gas_water_tables(
     knots = get_shared_knots([*reciprocals, *plain])
     if knots is None:
         return None
-    nothing = np.empty(0, dtype=np.float64)
+    # Two-dimensional like the tables, so the kernel types the read it skips
+    nothing = np.empty((0, 0), dtype=np.float64)
     return GasWaterTables(
         pressures=knots[0],
         temperatures=knots[1],
