@@ -371,17 +371,19 @@ def clip_segment_to_cells(
     )
 
 
+@numba.njit(cache=True)
 def order_stretches(
     cells: IntArray[OneDimension],
     entries: NumberArray[OneDimension],
     exits: NumberArray[OneDimension],
     shortest_stretch: Number,
-) -> list[tuple[int, float, float]]:
+) -> tuple[IntArray[OneDimension], NumberArray[OneDimension], NumberArray[OneDimension]]:
     """
     Puts the stretches of a segment inside its cells in order along it, with no overlaps.
 
     Two cells both claim a stretch that runs along the face between them, or is too short to say
-    which side of it it is on. The one with the lower index gets it, so the answer does not depend on which way the segment runs.
+    which side of it it is on. The one with the lower index gets it, so the answer does not depend
+    on which way the segment runs.
 
     :param cells: The cell of every stretch.
     :param entries: Where the segment enters each of them.
@@ -389,22 +391,184 @@ def order_stretches(
     :param shortest_stretch: Stretches no longer than this are left out.
     :returns: The cell, entry and exit of every stretch, in order along the segment.
     """
-    ordered: list[tuple[int, float, float]] = []
-    cuts = np.unique(np.concatenate((entries, exits))).tolist()
-    previous = cuts[0] if cuts else 0.0
-    for cut in cuts[1:]:
+    cuts = np.sort(np.concatenate((entries, exits)))
+    ordered_cells = np.empty(cuts.shape[0], dtype=np.int64)
+    ordered_entries = np.empty(cuts.shape[0], dtype=np.float64)
+    ordered_exits = np.empty(cuts.shape[0], dtype=np.float64)
+    count = 0
+    previous = cuts[0] if cuts.shape[0] > 0 else 0.0
+    for position in range(1, cuts.shape[0]):
+        cut = cuts[position]
         if cut - previous <= shortest_stretch:
             continue
+
         middle = 0.5 * (previous + cut)
-        claiming = cells[(entries < middle) & (exits > middle)]
-        if len(claiming) > 0:
-            cell = int(claiming.min())
-            if ordered and ordered[-1][0] == cell and ordered[-1][2] == previous:
-                ordered[-1] = (cell, ordered[-1][1], cut)
+        claiming = -1
+        for stretch in range(cells.shape[0]):
+            if entries[stretch] < middle < exits[stretch] and (
+                claiming < 0 or cells[stretch] < claiming
+            ):
+                claiming = cells[stretch]
+
+        if claiming >= 0:
+            if (
+                count > 0
+                and ordered_cells[count - 1] == claiming
+                and ordered_exits[count - 1] == previous
+            ):
+                ordered_exits[count - 1] = cut
             else:
-                ordered.append((cell, previous, cut))
+                ordered_cells[count] = claiming
+                ordered_entries[count] = previous
+                ordered_exits[count] = cut
+                count += 1
         previous = cut
-    return ordered
+    return (  # type: ignore[return-value]
+        ordered_cells[:count].copy(),
+        ordered_entries[:count].copy(),
+        ordered_exits[:count].copy(),
+    )
+
+
+@numba.njit(cache=True)
+def get_cells_near_segment(
+    sx: Number,
+    sy: Number,
+    sz: Number,
+    dx: Number,
+    dy: Number,
+    dz: Number,
+    tolerance: Number,
+    cell_face_offsets: IntArray[OneDimension],
+    cell_min_xyz: NumberArray[TwoDimensions],
+    cell_max_xyz: NumberArray[TwoDimensions],
+) -> IntArray[OneDimension]:
+    """
+    Returns the cells whose bounding box touches the bounding box of a segment.
+
+    A cell with no faces (an inactive or pinched-out cell) is left out.
+
+    :param sx: x coordinate of the segment's start.
+    :param sy: y coordinate of the segment's start.
+    :param sz: z coordinate of the segment's start.
+    :param dx: x component of the segment's direction (end minus start).
+    :param dy: y component of the segment's direction (end minus start).
+    :param dz: z component of the segment's direction (end minus start).
+    :param tolerance: Distance by which the segment's box is made larger on every side.
+    :param cell_face_offsets: Offsets into the faces of each cell.
+    :param cell_min_xyz: Shape `(n_cells, 3)` lower corner of each cell's bounding box.
+    :param cell_max_xyz: Shape `(n_cells, 3)` upper corner of each cell's bounding box.
+    :returns: The cells, in increasing order.
+    """
+    low_x = min(sx, sx + dx) - tolerance
+    low_y = min(sy, sy + dy) - tolerance
+    low_z = min(sz, sz + dz) - tolerance
+    high_x = max(sx, sx + dx) + tolerance
+    high_y = max(sy, sy + dy) + tolerance
+    high_z = max(sz, sz + dz) + tolerance
+    near = np.empty(cell_min_xyz.shape[0], dtype=np.int64)
+    count = 0
+    for cell in range(cell_min_xyz.shape[0]):
+        if (
+            cell_min_xyz[cell, 0] <= high_x
+            and cell_max_xyz[cell, 0] >= low_x
+            and cell_min_xyz[cell, 1] <= high_y
+            and cell_max_xyz[cell, 1] >= low_y
+            and cell_min_xyz[cell, 2] <= high_z
+            and cell_max_xyz[cell, 2] >= low_z
+            and cell_face_offsets[cell + 1] > cell_face_offsets[cell]
+        ):
+            near[count] = cell
+            count += 1
+    return near[:count].copy()  # type: ignore[return-value]
+
+
+@numba.njit(cache=True)
+def walk_cells(
+    sx: Number,
+    sy: Number,
+    sz: Number,
+    dx: Number,
+    dy: Number,
+    dz: Number,
+    tolerance: Number,
+    cell_face_offsets: IntArray[OneDimension],
+    cell_face_indices: IntArray[OneDimension],
+    face_vertex_offsets: IntArray[OneDimension],
+    face_vertex_indices: IntArray[OneDimension],
+    vertex_coordinates: NumberArray[TwoDimensions],
+    face_cell_indices: IntArray[TwoDimensions],
+    face_unit_normals: NumberArray[TwoDimensions],
+    cell_min_xyz: NumberArray[TwoDimensions],
+    cell_max_xyz: NumberArray[TwoDimensions],
+) -> tuple[IntArray[OneDimension], NumberArray[OneDimension], NumberArray[OneDimension]]:
+    """
+    Finds the cells a segment passes through, in order, from the cells near it.
+
+    :param sx: x coordinate of the segment's start.
+    :param sy: y coordinate of the segment's start.
+    :param sz: z coordinate of the segment's start.
+    :param dx: x component of the segment's direction (end minus start).
+    :param dy: y component of the segment's direction (end minus start).
+    :param dz: z component of the segment's direction (end minus start).
+    :param tolerance: Distance from a cell's surface up to which a point counts as inside.
+    :param cell_face_offsets: Offsets into `cell_face_indices` for each cell.
+    :param cell_face_indices: The faces of every cell, one cell after another.
+    :param face_vertex_offsets: Offsets into `face_vertex_indices` for each face.
+    :param face_vertex_indices: The vertices of every face, one face after another.
+    :param vertex_coordinates: Shape `(n_vertices, 3)` vertex positions.
+    :param face_cell_indices: Shape `(n_faces, 2)` owner and neighbour of every face.
+    :param face_unit_normals: Shape `(n_faces, 3)` unit normals pointing out of the owner.
+    :param cell_min_xyz: Shape `(n_cells, 3)` lower corner of each cell's bounding box.
+    :param cell_max_xyz: Shape `(n_cells, 3)` upper corner of each cell's bounding box.
+    :returns: The cells passed through, in order, with the parameter `t`
+        (`start + t * direction`) at which the segment enters and leaves each of them. Empty if
+        the segment has no length.
+    """
+    length = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if length == 0.0:
+        return (  # type: ignore[return-value]
+            np.empty(0, dtype=np.int64),
+            np.empty(0, dtype=np.float64),
+            np.empty(0, dtype=np.float64),
+        )
+
+    candidates = get_cells_near_segment(
+        sx=sx,
+        sy=sy,
+        sz=sz,
+        dx=dx,
+        dy=dy,
+        dz=dz,
+        tolerance=tolerance,
+        cell_face_offsets=cell_face_offsets,
+        cell_min_xyz=cell_min_xyz,
+        cell_max_xyz=cell_max_xyz,
+    )
+    shortest_stretch = min(tolerance / length, LONGEST_IGNORED_FRACTION)
+    cells, entries, exits = clip_segment_to_cells(
+        sx=sx,
+        sy=sy,
+        sz=sz,
+        dx=dx,
+        dy=dy,
+        dz=dz,
+        candidates=candidates,
+        shortest_stretch=shortest_stretch,
+        tolerance=tolerance,
+        cell_face_offsets=cell_face_offsets,
+        cell_face_indices=cell_face_indices,
+        face_vertex_offsets=face_vertex_offsets,
+        face_vertex_indices=face_vertex_indices,
+        vertex_coordinates=vertex_coordinates,
+        face_cell_indices=face_cell_indices,
+        face_unit_normals=face_unit_normals,
+        cell_min_xyz=cell_min_xyz,
+        cell_max_xyz=cell_max_xyz,
+    )
+    return order_stretches(
+        cells=cells, entries=entries, exits=exits, shortest_stretch=shortest_stretch
+    )
 
 
 def walk_segment_cells(
@@ -425,41 +589,15 @@ def walk_segment_cells(
     :param end: Segment end point.
     :returns: The cells passed through, in order, with the fraction of the segment (`0` at
         `start`, `1` at `end`) at which it enters and leaves each of them. A cell the segment
-        comes back to is there once for each time.
+        comes back to is there once for each time. Empty if the segment has no length.
     """
-    origin = np.array(start, dtype=np.float64)
-    direction = np.array(end, dtype=np.float64) - origin
-    length = float(np.linalg.norm(direction))
-    empty = np.empty(0, dtype=np.float64)
-    if length == 0:
-        return np.empty(0, dtype=np.int64), empty, empty.copy()
-
-    tolerance = c.CELL_CONTAINMENT_TOLERANCE
-    lower = np.minimum(origin, origin + direction) - tolerance
-    upper = np.maximum(origin, origin + direction) + tolerance
-    candidates = np.flatnonzero(
-        (np.diff(grid.cell_face_offsets) > 0)
-        & (grid.cell_min_xyz <= upper).all(axis=1)
-        & (grid.cell_max_xyz >= lower).all(axis=1)
-    )
-    shortest_stretch = min(tolerance / length, LONGEST_IGNORED_FRACTION)
-    cells, entries, exits = clip_segment_to_cells(
-        sx=origin[0],
-        sy=origin[1],
-        sz=origin[2],
-        dx=direction[0],
-        dy=direction[1],
-        dz=direction[2],
-        candidates=candidates,  # type: ignore[arg-type]
-        shortest_stretch=shortest_stretch,
-        tolerance=tolerance,
+    return walk_cells(
+        sx=float(start[0]),
+        sy=float(start[1]),
+        sz=float(start[2]),
+        dx=float(end[0]) - float(start[0]),
+        dy=float(end[1]) - float(start[1]),
+        dz=float(end[2]) - float(start[2]),
+        tolerance=c.CELL_CONTAINMENT_TOLERANCE,
         **geometry_arrays(grid),  # type: ignore[arg-type]
-    )
-    ordered = order_stretches(
-        cells=cells, entries=entries, exits=exits, shortest_stretch=shortest_stretch
-    )
-    return (  # type: ignore[return-value]
-        np.array([cell for cell, _, _ in ordered], dtype=np.int64),
-        np.array([entry for _, entry, _ in ordered], dtype=np.float64),
-        np.array([exit_ for _, _, exit_ in ordered], dtype=np.float64),
     )

@@ -19,7 +19,7 @@ Cells are defined by faces; faces by vertex loops. TPFA works on `face_cell_indi
 
 ## containment.py / traversal.py
 Point-in-cell tests from a cell's own face polygons (solid-angle fraction, triangle-distance), used for well-perforation location.
-`traversal.walk_segment_cells(grid, start, end)` returns the active cells a straight segment passes through, in order, with the fractions at which it enters and leaves each (measured-depth perforations, deviated wells). It tests every active cell whose bounding box the segment's box touches, by cutting the segment at the cell's face triangles (the same fan as `containment.py`) and keeping the pieces whose middle is inside. So the segment may start on a face or outside the grid, run through edges and corners, and come back in after an inactive cell; stretches outside active cells are left out.
+`traversal.walk_segment_cells(grid, start, end)` returns the active cells a straight segment passes through, in order, with the fractions at which it enters and leaves each (measured-depth perforations, deviated wells). It tests every active cell whose bounding box the segment's box touches, by cutting the segment at the cell's face triangles (the same fan as `containment.py`) and keeping the pieces whose middle is inside. So the segment may start on a face or outside the grid, run through edges and corners, and come back in after an inactive cell; stretches outside active cells are left out. The wrapper only unpacks the grid; the kernel is `walk_cells` = `get_cells_near_segment` → `clip_segment_to_cells` → `order_stretches`.
 
 ## utils.py (1025L)
 `classify_boundary_faces/cells` into the six `Side`s, `resolve_side`, `resolve_boundary_faces_for_box` (AQUANCON-style IJK box + face dir), `get_cells_on_side`,
