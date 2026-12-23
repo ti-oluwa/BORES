@@ -47,6 +47,7 @@ an attempt that is over is ignored. `bores.simulation.worker` is that worker.
 """
 
 import collections
+import collections.abc
 import contextlib
 import enum
 import functools
@@ -140,6 +141,7 @@ __all__ = [
     "MemberResult",
     "MemberSource",
     "MemberStarted",
+    "ResultFiles",
     "SerialExecutor",
     "count_active_cells",
     "describe_error",
@@ -151,39 +153,47 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 PROGRESS_INTERVAL = 0.25
-"""Seconds between two progress reports of a member, unless the ensemble says otherwise."""
+"""Default of `Ensemble.progress_interval`: seconds between two progress reports of a member."""
 
 MEMORY_TOLERANCE = 1.25
-"""How far a member may go over the memory assumed for it before the measurement counts instead."""
+"""Default of `Ensemble.memory_tolerance`: how far a member may go over the memory assumed for it
+before the measurement counts instead."""
 
 WORKER_MARKER = "BORES_ENSEMBLE_WORKER"
 """Environment variable with the parent's process id that a worker process has until it is up. An
-ensemble started there is the parent's own, run again as the worker imports the main module."""
+ensemble started there is the parent's own, run again as the worker imports the main module. It is
+fixed on purpose: the parent and its workers have to agree on it, so it is not a setting."""
 
 MISSING_GUARD = (
     'The script that runs the ensemble has to start it under `if __name__ == "__main__":`, or in '
     "a function called from there. A worker process imports the script to find its functions, and "
     "without the guard that starts the ensemble again."
 )
-"""What to tell the user when a worker runs the parent's ensemble as it starts."""
+"""What to tell the user when a worker runs the parent's ensemble as it starts. It is a message, so
+it is fixed on purpose."""
 
 MESSAGE_CAUSES = 5
-"""Errors of a chain of causes a failure message takes in, at most."""
+"""Default of `Ensemble.message_causes`: errors of a chain of causes a failure message takes in, at
+most."""
 
 RESULTS_FORMAT = 1
-"""Version of the files of a results directory."""
+"""Version of the files of a results directory. It is fixed on purpose: it says how to read them, so
+it is not a setting."""
 
 MANIFEST_FILE = "manifest.json"
-"""File that marks a directory as holding the results of an ensemble."""
+"""Default of `EnsembleOutput.manifest_file`: the file that marks a directory as holding the results
+of an ensemble."""
 
 RESULT_FILE = "summary.json"
-"""File with how a member ended. It is written last, so a member without one has not ended."""
+"""Default of `EnsembleOutput.result_file`: the file with how a member ended. It is written last, so
+a member without one has not ended."""
 
 REPORT_FILE = "report.json"
-"""File with a member's summary vectors."""
+"""Default of `EnsembleOutput.report_file`: the file with a member's summary vectors."""
 
 HISTORY_FILE = "history.jsonl"
-"""File with a member's step and rejection reports, one JSON object on each line."""
+"""Default of `EnsembleOutput.history_file`: the file with a member's step and rejection reports, one
+JSON object on each line."""
 
 VALID_ID = re.compile(r"[A-Za-z0-9_]([A-Za-z0-9._-]*[A-Za-z0-9_-])?")
 """What a member id or an ensemble name may be, so it can name a directory on every platform."""
@@ -242,8 +252,10 @@ class DeckMember:
     """Any other argument of `SimulationCase.from_deck`, by name."""
 
     changes: typing.Mapping[str, typing.Any] = attrs.field(factory=dict)
-    """Arguments of `SimulationCase.update` for the loaded case, by name. For a worker process, a
-    change that is a function has to be a module-level one."""
+    """
+    Arguments of `SimulationCase.update` for the loaded case, by name. 
+    For a worker process, a change that is a function has to be a module-level one.
+    """
 
     def __attrs_post_init__(self) -> None:
         if isinstance(self.deck, DeckFile):
@@ -338,8 +350,10 @@ class Member:
     """
 
     id: str | None = None
-    """Name of the member, unique in the ensemble without regard to case. Its position if not
-    given."""
+    """
+    Name of the member, unique in the ensemble without regard to case. 
+    Its position if not given.
+    """
 
     parameters: typing.Mapping[str, typing.Any] = attrs.field(factory=dict)
     """What sets the member apart, such as one entry of `sample_latin_hypercube`. It is kept with
@@ -402,6 +416,7 @@ def _to_members(sources: typing.Iterable[MemberSource]) -> tuple[Member, ...]:
             "An ensemble takes several cases, decks or members, but was given one "
             f"{type(sources).__name__}. Put it in a list."
         )
+
     members = []
     for index, source in enumerate(sources):
         if isinstance(source, (str, Path, DeckFile)):
@@ -411,20 +426,56 @@ def _to_members(sources: typing.Iterable[MemberSource]) -> tuple[Member, ...]:
     return tuple(members)
 
 
+def _check_file_name(*, name: str, setting: str) -> None:
+    """Checks that a setting is the name of a file, not a path."""
+    if not isinstance(name, str) or not name or name in (".", "..") or "\0" in name:
+        raise ValidationError(f"`{setting}` must be a file name, but is {name!r}.")
+    if "/" in name or "\\" in name:
+        raise ValidationError(f"`{setting}` must be a file name without a path, but is {name!r}.")
+
+
+@attrs.frozen(kw_only=True)
+class ResultFiles:
+    """The names of the files of a results directory."""
+
+    manifest: str = MANIFEST_FILE
+    """File of the directory that marks it as holding the results of an ensemble."""
+
+    result: str = RESULT_FILE
+    """File of a member with how it ended."""
+
+    report: str = REPORT_FILE
+    """File of a member with its summary vectors."""
+
+    history: str = HISTORY_FILE
+    """File of a member with its steps."""
+
+    def __attrs_post_init__(self) -> None:
+        names = {field.name: getattr(self, field.name) for field in attrs.fields(type(self))}
+        for setting, name in names.items():
+            _check_file_name(name=name, setting=f"{setting}_file")
+        if len(set(names.values())) != len(names):
+            raise ValidationError(f"The file names must all differ, but are {names}.")
+
+
 @attrs.frozen(kw_only=True)
 class EnsembleOutput:
     """
     What an ensemble writes to disk, and where.
 
     A results directory holds `manifest.json` and, in `members/<id>`, `summary.json` (how the member
-    ended), `report.json` (its summary vectors) and `history.jsonl` (its steps).
+    ended), `report.json` (its summary vectors) and `history.jsonl` (its steps). The names are the
+    defaults of the four `..._file` settings. The manifest records the other three, so a directory
+    is read with the names it was written with.
     """
 
     directory: Path | None = attrs.field(
         default=None, converter=attrs.converters.optional(lambda value: Path(value).absolute())
     )
-    """The results directory, made if it is missing. `None` for a temporary one, removed when the
-    ensemble's results are no longer used."""
+    """
+    The results directory, made if it is missing. `None` for a temporary one, removed when the
+    ensemble's results are no longer used.
+    """
 
     resume: Boolean = False
     """
@@ -436,7 +487,31 @@ class EnsembleOutput:
     history: Boolean = False
     """Whether to write every step of every member, for `MemberResult.load_history`."""
 
+    manifest_file: str = MANIFEST_FILE
+    """Name of the file that marks the directory as holding results. A resume has to give the same."""
+
+    result_file: str = RESULT_FILE
+    """Name of the file of a member with how it ended. A resume takes the name the directory has."""
+
+    report_file: str = REPORT_FILE
+    """Name of the file of a member with its summary vectors. A resume takes the name the directory
+    has."""
+
+    history_file: str = HISTORY_FILE
+    """Name of the file of a member with its steps. A resume takes the name the directory has."""
+
+    @property
+    def files(self) -> ResultFiles:
+        """The four file names."""
+        return ResultFiles(
+            manifest=self.manifest_file,
+            result=self.result_file,
+            report=self.report_file,
+            history=self.history_file,
+        )
+
     def __attrs_post_init__(self) -> None:
+        self.files  # noqa: B018 - checks the names
         if self.resume and self.directory is None:
             raise ValidationError("`resume` needs the `directory` of the earlier run.")
 
@@ -495,6 +570,17 @@ class Ensemble:
     seen by member observers and the history. `0` reports every step, except that with worker
     processes a loop that is slower than the members gets only the latest."""
 
+    memory_tolerance: Number = attrs.field(
+        default=MEMORY_TOLERANCE, kw_only=True, validator=attrs.validators.ge(1.0)
+    )
+    """How many times the memory assumed for a member it may use before the measurement takes the
+    place of the assumption. At least `1`."""
+
+    message_causes: Integer = attrs.field(
+        default=MESSAGE_CAUSES, kw_only=True, validator=attrs.validators.ge(1)
+    )
+    """Errors of a chain of causes a failure message takes in, at most. At least `1`."""
+
     def __attrs_post_init__(self) -> None:
         _check_id(value=self.name, what="The ensemble name")
         if not self.members:
@@ -504,6 +590,7 @@ class Ensemble:
                 f"`executor` must be one of {list(typing.get_args(ExecutorName))}, but is "
                 f"{self.executor!r}."
             )
+
         # File systems that ignore case would put two such members in one directory
         counts = collections.Counter(member_id.casefold() for member_id in self.member_ids)
         repeated = [name for name in self.member_ids if counts[name.casefold()] > 1]
@@ -514,9 +601,6 @@ class Ensemble:
     def member_ids(self) -> tuple[str, ...]:
         """Ids of the members, in order."""
         return tuple(str(member.id) for member in self.members)
-
-
-# What comes back
 
 
 @attrs.frozen(kw_only=True)
@@ -551,8 +635,10 @@ class MemberResult:
     """The member's parameters."""
 
     summary: RunSummary | None = None
-    """What the run did, with `report=None` (see `load_report`), and how far it got if it did not
-    finish. `None` if it never started."""
+    """
+    What the run did, with `report=None` (see `load_report`), and how far it got if it did not
+    finish. `None` if it never started.
+    """
 
     failure: MemberFailure | None = None
     """Why it failed, `None` if it did not."""
@@ -585,6 +671,9 @@ class MemberResult:
     storage: "ResultsDirectory | None" = attrs.field(default=None, repr=False)
     """What keeps a temporary directory in place."""
 
+    files: ResultFiles = attrs.field(default=ResultFiles(), repr=False)
+    """The names of the files in `directory`."""
+
     def load_report(self) -> SummaryReport:
         """
         Reads the summary vectors the run recorded, as `RunSummary.report` holds them after the run
@@ -593,7 +682,7 @@ class MemberResult:
         :returns: The report. `as_dataframe()` is the table of it.
         :raises ValidationError: If the member has none, since its run never started.
         """
-        path = self.directory / REPORT_FILE
+        path = self.directory / self.files.report
         if not path.exists():
             raise ValidationError(
                 f"Member {self.id!r} ({self.status.value}) wrote no summary vectors."
@@ -608,15 +697,16 @@ class MemberResult:
             message of the original, not its type.
         :raises ValidationError: If the run never started, or its history was not kept.
         """
-        path = self.directory / HISTORY_FILE
+        path = self.directory / self.files.history
         if not path.exists():
             raise ValidationError(
                 f"Member {self.id!r} ({self.status.value}) has no history. Pass "
                 "`output=EnsembleOutput(history=True)` to the ensemble to keep it."
             )
+
         history = _read_history(path=path, metrics=self.metrics)
         if self.summary is not None:
-            has_report = (self.directory / REPORT_FILE).exists()
+            has_report = (self.directory / self.files.report).exists()
             history.summary = attrs.evolve(
                 self.summary, report=self.load_report() if has_report else None
             )
@@ -819,26 +909,58 @@ class ResultsDirectory:
         :raises ValidationError: If the directory holds results and they are not to be resumed.
         """
         self.is_temporary = output.directory is None
+        self.files = output.files
         if output.directory is None:
             self.path = Path(tempfile.mkdtemp(prefix="bores-ensemble-"))
             weakref.finalize(self, shutil.rmtree, self.path, ignore_errors=True)
         else:
             self.path = output.directory
-            if (self.path / MANIFEST_FILE).exists() and not output.resume:
+            if (self.path / self.files.manifest).exists() and not output.resume:
                 raise ValidationError(
                     f"{self.path} has the results of an ensemble already. Pass `resume=True` to "
                     "go on from them, or choose another directory."
                 )
             self.path.mkdir(parents=True, exist_ok=True)
+            if output.resume:
+                self.files = self._read_files(default=self.files)
 
         manifest = {
             "format": RESULTS_FORMAT,
             "name": ensemble.name,
             "members": ensemble.member_ids,
+            "files": {
+                "result": self.files.result,
+                "report": self.files.report,
+                "history": self.files.history,
+            },
         }
         _write_file(
-            path=self.path / MANIFEST_FILE, content=json.dumps(manifest, indent=2).encode()
+            path=self.path / self.files.manifest, content=json.dumps(manifest, indent=2).encode()
         )
+
+    def _read_files(self, *, default: ResultFiles) -> ResultFiles:
+        """
+        :param default: The names to use for what the manifest does not name.
+        :returns: The file names the directory was written with, so that what is there is read
+            as written. The `default` if there is no manifest or it names none.
+        """
+        try:
+            names = json.loads((self.path / default.manifest).read_bytes())["files"]
+            return ResultFiles(
+                manifest=default.manifest,
+                result=names["result"],
+                report=names["report"],
+                history=names["history"],
+            )
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            if not isinstance(error, FileNotFoundError):
+                logger.warning(
+                    "The file names of %s are not in its manifest, so %s are used: %s",
+                    self.path,
+                    default,
+                    error,
+                )
+            return default
 
     def get_member_directory(self, member_id: str) -> Path:
         """
@@ -869,7 +991,7 @@ class ResultsDirectory:
         }
         result.directory.mkdir(parents=True, exist_ok=True)
         _write_file(
-            path=result.directory / RESULT_FILE,
+            path=result.directory / self.files.result,
             content=json.dumps(content, default=_to_plain, indent=2).encode(),
         )
 
@@ -885,7 +1007,7 @@ class ResultsDirectory:
         member_id = str(member.id)
         directory = self.get_member_directory(member_id)
         try:
-            content = json.loads((directory / RESULT_FILE).read_bytes())
+            content = json.loads((directory / self.files.result).read_bytes())
             if content["format"] != RESULTS_FORMAT:
                 raise ValueError(f"format {content['format']!r} is not {RESULTS_FORMAT}")
             if content["status"] != MemberState.FINISHED.value:
@@ -918,6 +1040,7 @@ class ResultsDirectory:
             directory=directory,
             metrics=metrics,
             storage=self,
+            files=self.files,
         )
 
 
@@ -1023,6 +1146,12 @@ class MemberJob:
 
     progress_interval: Number = PROGRESS_INTERVAL
     """Seconds between two progress events, at least."""
+
+    files: ResultFiles = ResultFiles()
+    """The names of the files in `directory`."""
+
+    message_causes: Integer = MESSAGE_CAUSES
+    """Errors of a chain of causes a failure message takes in, at most."""
 
     metrics: tuple[Metric, ...] = ()
     """Metrics of the run."""
@@ -1247,18 +1376,21 @@ def _get_error_chain(error: BaseException) -> list[BaseException]:
     return chain
 
 
-def describe_error(*, error: Exception, kind: FailureKind) -> MemberFailure:
+def describe_error(
+    *, error: Exception, kind: FailureKind, message_causes: Integer = MESSAGE_CAUSES
+) -> MemberFailure:
     """
     Puts an exception into text. The message has those of its causes too, which say what broke
     inside a schedule action or a deck load.
 
     :param error: The exception.
     :param kind: What kind of failure it is, unless a `MemoryError` is among what led to it.
+    :param message_causes: Errors of the chain of causes the message takes in, at most.
     :returns: The failure.
     """
     messages = [str(error) or type(error).__name__]
     cause = error.__cause__
-    while cause is not None and len(messages) < MESSAGE_CAUSES:
+    while cause is not None and len(messages) < message_causes:
         messages.append(f"{type(cause).__name__}: {cause}")
         cause = cause.__cause__
     # A failed load wraps the `MemoryError` that made it fail
@@ -1294,13 +1426,13 @@ def execute_member(
     stepper: typing.Generator[typing.Any, None, None] | None = None
     try:
         job.directory.mkdir(parents=True, exist_ok=True)
-        for name in (RESULT_FILE, REPORT_FILE, HISTORY_FILE):
+        for name in (job.files.result, job.files.report, job.files.history):
             # An earlier attempt may have left its own
             (job.directory / name).unlink(missing_ok=True)
 
         observers: list[RunObserver] = [relay]
         if job.history:
-            observers.append(HistoryWriter(path=job.directory / HISTORY_FILE))
+            observers.append(HistoryWriter(path=job.directory / job.files.history))
         if job.member_observers is not None:
             observers.extend(job.member_observers(job.member_id))
 
@@ -1317,7 +1449,7 @@ def execute_member(
         for _ in stepper:
             yield relay.take()
     except Exception as error:
-        failure = describe_error(error=error, kind=kind)
+        failure = describe_error(error=error, kind=kind, message_causes=job.message_causes)
         # Whoever keeps the error, such as a log handler or an observer, would keep the case too,
         # through the variables of the functions it passed
         for link in _get_error_chain(error):
@@ -1332,12 +1464,14 @@ def execute_member(
         if summary.report is not None:
             try:
                 _write_file(
-                    path=job.directory / REPORT_FILE,
+                    path=job.directory / job.files.report,
                     content=safe_json_dumps(summary.report.dump()),
                 )
             except OSError as error:
                 if failure is None:
-                    failure = describe_error(error=error, kind=FailureKind.SIMULATION)
+                    failure = describe_error(
+                        error=error, kind=FailureKind.SIMULATION, message_causes=job.message_causes
+                    )
         summary = attrs.evolve(summary, report=None)
 
     reason = handle.reason
@@ -1630,6 +1764,8 @@ class EnsembleRun:
                 directory=self.storage.get_member_directory(member_id),
                 history=ensemble.output.history,
                 progress_interval=ensemble.progress_interval,
+                files=self.storage.files,
+                message_causes=ensemble.message_causes,
                 metrics=metrics,
                 newton_options=newton_options,
                 member_observers=member_observers,
@@ -1857,7 +1993,7 @@ class EnsembleRun:
             return
         self.live_memory[member_id] = max(int(memory), self.live_memory.get(member_id, 0))
         estimate = estimate_memory(self.members[member_id]) or self.default_memory
-        if memory > MEMORY_TOLERANCE * estimate:
+        if memory > self.ensemble.memory_tolerance * estimate:
             self.scheduler.report_memory(member_id=member_id, memory=memory)
 
     def build_update(
@@ -1941,6 +2077,7 @@ class EnsembleRun:
             directory=self.storage.get_member_directory(member_id),
             metrics=self.metrics,
             storage=self.storage,
+            files=self.storage.files,
         )
 
     def finish_handle(self, *, result: MemberResult) -> None:

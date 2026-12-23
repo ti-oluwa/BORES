@@ -21,6 +21,12 @@ from bores.schedule.actions import EndRun
 from bores.simulation.case import SimulationCase
 from bores.simulation.control import RunGroup, RunHandle, RunStatus
 from bores.simulation.ensemble import (
+    HISTORY_FILE,
+    MANIFEST_FILE,
+    MEMORY_TOLERANCE,
+    MESSAGE_CAUSES,
+    REPORT_FILE,
+    RESULT_FILE,
     DeckMember,
     Ensemble,
     EnsembleEvent,
@@ -47,7 +53,7 @@ from bores.simulation.observers import (
     RunObserver,
     StepReport,
 )
-from bores.simulation.resources import MEBIBYTE
+from bores.simulation.resources import MEBIBYTE, estimate_member_memory
 from bores.simulation.run import RunSummary, run
 from bores.simulation.scheduler import FailureKind, MemberState, SchedulerOptions
 from bores.types import Integer, Number, UnitSystem
@@ -564,13 +570,21 @@ class TestExecutorEvents:
         monkeypatch: pytest.MonkeyPatch,
         script: dict[tuple[str, Integer], list[MemberEvent]],
         pilot: bool = False,
+        ensemble_options: typing.Mapping[str, typing.Any] | None = None,
         **options: typing.Any,
     ) -> tuple[ScriptedExecutor, list[EnsembleUpdate]]:
         executor = ScriptedExecutor(script)
         monkeypatch.setattr(ensemble_module, "build_executor", lambda ensemble: executor)
         ids = dict.fromkeys(member for member, _ in script)
         scheduler_options = SchedulerOptions(retries=1, backoff=0.0, pilot=pilot)
-        updates = list(run(make_ensemble(*ids, scheduler_options=scheduler_options), **options))
+        updates = list(
+            run(
+                make_ensemble(
+                    *ids, scheduler_options=scheduler_options, **(ensemble_options or {})
+                ),
+                **options,
+            )
+        )
         return executor, updates
 
     def test_a_crashed_worker_is_tried_again_under_the_same_handle(
@@ -640,6 +654,162 @@ class TestExecutorEvents:
             pilot=True,
         )
         assert executor.launched_after == {"a": 0, "b": 3, "c": 4}
+
+
+class TestMemoryTolerance:
+    """How far a member goes over its memory before the measurement counts is a setting."""
+
+    def test_it_defaults_to_the_constant(self) -> None:
+        assert make_ensemble("a").memory_tolerance == MEMORY_TOLERANCE
+
+    @pytest.mark.parametrize(
+        ("tolerance", "is_counted"), [(1.1, True), (3.0, False)], ids=["tight", "loose"]
+    )
+    def test_it_decides_when_a_measurement_counts(
+        self, tolerance: float, is_counted: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        reported: list[Integer] = []
+        monkeypatch.setattr(
+            ensemble_module.Scheduler,
+            "report_memory",
+            lambda self, *, member_id, memory: reported.append(memory),
+        )
+        memory = int(2 * estimate_member_memory(cell_count=1))
+        end = MemberEnded(member_id="a", attempt=1, status=MemberState.FINISHED)
+        TestExecutorEvents.play(
+            monkeypatch,
+            {
+                ("a", 1): [
+                    MemberStarted(member_id="a", attempt=1, info=make_info()),
+                    make_progress(member="a", memory=memory),
+                    end,
+                ]
+            },
+            ensemble_options={"memory_tolerance": tolerance},
+        )
+        assert reported == ([memory] if is_counted else [])
+
+    @pytest.mark.parametrize("value", [0.99, 0, -1])
+    def test_less_than_one_is_refused(self, value: float) -> None:
+        with pytest.raises(ValueError):
+            make_ensemble("a", memory_tolerance=value)
+
+
+class TestMessageCauses:
+    """How many causes a failure message takes in is a setting."""
+
+    @staticmethod
+    def chain(*, length: int) -> Exception:
+        error: Exception | None = None
+        for index in range(length):
+            try:
+                raise ValueError(f"error {index}") from error
+            except ValueError as raised:
+                error = raised
+        assert error is not None
+        return error
+
+    def test_it_defaults_to_the_constant(self) -> None:
+        assert make_ensemble("a").message_causes == MESSAGE_CAUSES
+
+    @pytest.mark.parametrize("causes", [1, 2, MESSAGE_CAUSES, 8])
+    def test_it_limits_the_errors_in_the_message(self, causes: int) -> None:
+        error = self.chain(length=10)
+        failure = describe_error(error=error, kind=FailureKind.SIMULATION, message_causes=causes)
+        assert failure.message.count("Caused by") == causes - 1
+
+    def test_the_default_is_the_constant(self) -> None:
+        failure = describe_error(error=self.chain(length=10), kind=FailureKind.SIMULATION)
+        assert failure.message.count("Caused by") == MESSAGE_CAUSES - 1
+
+    def test_a_member_fails_with_the_ensembles_limit(self) -> None:
+        ensemble = make_ensemble("a", message_causes=1)
+        ensemble = attrs.evolve(ensemble, members=(Member(id="a", case=fail_to_build),))
+        _, summary = drain(ensemble)
+        failure = summary.results["a"].failure
+        assert failure is not None and "Caused by" not in failure.message
+
+    def test_zero_is_refused(self) -> None:
+        with pytest.raises(ValueError):
+            make_ensemble("a", message_causes=0)
+
+
+@pytest.mark.integration
+class TestResultFileNames:
+    """The names of the files of a results directory are settings, kept in the manifest."""
+
+    NAMES: typing.ClassVar[dict[str, str]] = {
+        "manifest_file": "index.json",
+        "result_file": "ended.json",
+        "report_file": "vectors.json",
+        "history_file": "steps.jsonl",
+    }
+
+    def test_they_default_to_the_constants(self) -> None:
+        output = EnsembleOutput()
+        assert (
+            output.manifest_file,
+            output.result_file,
+            output.report_file,
+            output.history_file,
+        ) == (MANIFEST_FILE, RESULT_FILE, REPORT_FILE, HISTORY_FILE)
+
+    def test_the_files_have_the_names_and_are_read_back(self, tmp_path: Path) -> None:
+        output = EnsembleOutput(directory=tmp_path, history=True, **self.NAMES)
+        _, summary = drain(make_ensemble("a", output=output))
+        member = tmp_path / "members" / "a"
+        assert (tmp_path / "index.json").exists()
+        assert {path.name for path in member.iterdir()} == {
+            "ended.json",
+            "vectors.json",
+            "steps.jsonl",
+        }
+        result = summary.results["a"]
+        assert len(result.load_report().records) > 0
+        assert len(result.load_history().steps_table()) > 0
+
+    def test_a_directory_written_with_other_names_resumes(self, tmp_path: Path) -> None:
+        written = EnsembleOutput(directory=tmp_path, history=True, **self.NAMES)
+        drain(make_ensemble("a", output=written))
+        # The resume names the manifest only: the rest is in it
+        resumed = EnsembleOutput(
+            directory=tmp_path, resume=True, history=True, manifest_file="index.json"
+        )
+        _, summary = drain(make_ensemble("a", "b", output=resumed))
+        assert summary.results["a"].resumed
+        assert not summary.results["b"].resumed
+        assert len(summary.results["a"].load_report().records) > 0
+        assert len(summary.results["a"].load_history().steps_table()) > 0
+        assert (tmp_path / "members" / "b" / "ended.json").exists()
+        assert not (tmp_path / "members" / "b" / RESULT_FILE).exists()
+
+    @pytest.mark.parametrize(
+        ("setting", "name"),
+        [
+            ("manifest_file", ""),
+            ("result_file", ""),
+            ("report_file", "sub/report.json"),
+            ("history_file", "sub\\history.jsonl"),
+            ("result_file", ".."),
+            ("report_file", MANIFEST_FILE),
+            ("history_file", RESULT_FILE),
+        ],
+    )
+    def test_a_name_that_is_not_a_file_name_or_is_taken_is_refused(
+        self, setting: str, name: str
+    ) -> None:
+        with pytest.raises(ValidationError):
+            EnsembleOutput(**{setting: name})
+
+    @pytest.mark.parametrize(
+        "executor", ["serial", pytest.param("process", marks=pytest.mark.slow)]
+    )
+    def test_both_executors_write_the_names(self, executor: str, tmp_path: Path) -> None:
+        output = EnsembleOutput(directory=tmp_path, history=True, **self.NAMES)
+        _, summary = drain(make_ensemble("a", output=output, executor=executor, worker_count=1))
+        assert summary.finished == ("a",)
+        assert (tmp_path / "members" / "a" / "steps.jsonl").exists()
+        assert len(summary.results["a"].load_report().records) > 0
 
 
 class TestErrorChain:
