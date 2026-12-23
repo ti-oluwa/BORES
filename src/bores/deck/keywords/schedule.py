@@ -358,10 +358,10 @@ WELSEGS = HeaderedScheduledRecordKeyword(
 - defines a multi-segment well's segment tree: one header record for the
 well, then one record per segment (or contiguous segment range).
 
-Only the main bore (`branch == 1`) is supported by
-`bores.wells.deck.load_well_segments` today; a lateral branch (`branch
-!= 1`) parses without error here, since that's still a faithful reading
-of the keyword, but is rejected where it's actually used.
+`bores.wells.deck.load_well_segments` reads every branch: the main bore
+(`branch == 1`) becomes the well's trajectory and the others its laterals. It
+uses the shape of the segment tree only, and warns that the fields marked "no
+effect" below are not used.
 
 Header fields:
 
@@ -371,16 +371,15 @@ Header fields:
 - `tubing_length_to_first_segment`: along-hole length from the wellhead
   to the first segment node (deck item 3, `TLEN1`); zero if defaulted.
 - `first_segment_volume`: wellbore volume of the first segment
-  (deck item 4, `VOL1`); `None` means it is computed from geometry.
+  (deck item 4, `VOL1`); `None` means it is computed from geometry. No effect.
 - `length_depth_mode`: how the segment records give lengths and depths. It has no default, so
   a deck must write it. `INC`: each record's `length`/`depth_change` are added to those of its
   outlet segment. `ABS`: they are the distance from the wellhead and the depth of the node.
 - `pressure_drop_model`: which pressure-drop components apply
   (`H`ydrostatic/`F`riction/`A`cceleration): `HFA`, `HF-`, or `H--`.
-  Parsed through but not yet consumed by `load_well_segments`.
+  No effect.
 - `flow_model`: multiphase flow model in the segments: `HO`
-  (homogeneous) or `DF` (drift flux). Parsed through but not yet consumed by
-  `load_well_segments`.
+  (homogeneous) or `DF` (drift flux). No effect.
 - `top_segment_x`: X coordinate of the first segment's node; `None` if omitted.
 - `top_segment_y`: Y coordinate of the first segment's node; `None` if omitted.
 - `top_segment_pipe_wall_area`: cross-sectional area of the first segment's pipe wall (thermal
@@ -393,21 +392,22 @@ Header fields:
 Segment record fields:
 
 - `first_segment` / `last_segment`: segment number, or an inclusive
-  range of them sharing this record's own values.
+  range of them. The first flows into `outlet_segment` and each later one into the
+  segment before it. Numbers start at 2, as the header gives segment 1.
 - `branch`: which branch this segment belongs
   to (`1` is always the main bore).
 - `outlet_segment`: the segment this one flows into,
   forming the tree; the main bore's own first segment outlets to `1`
-  (the reference node itself).
-- `length` / `depth_change`: this segment's own along-hole
-  length and true-vertical-depth change, interpreted per
-  `length_depth_mode`.
+  (the reference node itself). A lateral's first segment names the segment it leaves.
+- `length` / `depth_change`: with `INC`, the along-hole length and true-vertical-depth
+  change of each segment of the range. With `ABS`, the distance from the wellhead and the
+  true vertical depth of the range's last node, the others lying evenly between.
 - `diameter` / `roughness`: tubing inner diameter and absolute
-  roughness for this segment.
+  roughness for this segment. No effect.
 - `cross_sectional_area`: flow area of this segment; `None` means
-  it is computed from `diameter`.
+  it is computed from `diameter`. No effect.
 - `volume`: wellbore volume of this segment; `None`
-  means it is computed from the area and length.
+  means it is computed from the area and length. No effect.
 - `length_x` / `length_y`: extent of the segment in the X and Y directions; `None` if omitted.
 - `pipe_wall_area`: cross-sectional area of this segment's pipe wall (thermal runs); `None` if
   omitted.
@@ -441,9 +441,8 @@ COMPSEGS = HeaderedScheduledRecordKeyword(
 - maps a well's existing `COMPDAT` connections onto its `WELSEGS`
 segment tree, one record per connection.
 
-Real decks may add further, rarely-used trailing items (direction,
-end-range, and an explicit connection depth); they refine cases this parser 
-does not attempt to support yet (see its own docstring).
+`bores.wells.deck.load_well_segments` needs a record for every connection of a
+multi-segment well.
 
 Header field:
 
@@ -454,21 +453,21 @@ Detail fields:
 - `i` / `j` / `k`: the `COMPDAT` connection this record refines
   - must already exist.
 - `branch`: which `WELSEGS` branch this connection maps
-  onto; only `1` (the main bore) is supported by `load_well_segments` today.
-- `start_length` / `end_length`: along-branch length where this
+  onto; `1` is the main bore.
+- `start_length` / `end_length`: distance from the wellhead, along the wellbore, where this
   connection starts/ends. `None` (`1*`) means it would be derived
   from the connection's own grid-block geometry; `load_well_segments`
   requires both explicitly instead of attempting that derivation.
 - `penetration_direction`: direction in which the well penetrates the connection's cell (`X`,
   `Y` or `Z`); needed when `start_length` and `end_length` are defaulted; `None` if omitted.
 - `end_cell_index`: index, along `penetration_direction`, of the last cell a connection spanning
-  several cells penetrates; `None` if omitted.
-- `connection_center_depth`: depth of the centre of the connection; `None` means it is derived
-  it.
+  several cells penetrates; `None` if omitted. Not supported by `load_well_segments`.
+- `connection_center_depth`: depth of the centre of the connection; `None` or zero means it is
+  interpolated between the nodes of the segments next to it.
 - `thermal_contact_length`: length of the connection over which it exchanges heat with its
   segment (thermal runs); `None` if omitted.
-- `segment_number`: segment the connection is attached to, overriding the one found from the
-  lengths; `None` if omitted.
+- `segment_number`: segment the connection is attached to, which its depth is worked out from;
+  `None` or zero means the one on its branch whose node is nearest to its centre.
 """
 
 WCONPROD = ScheduledRecordKeyword[str | float](

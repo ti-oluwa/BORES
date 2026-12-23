@@ -190,10 +190,17 @@ class WellSegments:
 
         :param branch: The branch number. A lateral's path starts at its junction.
         :returns: The path.
+        :raises NotSupportedError: If the main bore has no segment besides the top one.
         """
         nodes = [segment for segment in self.segments.values() if segment.branch == branch]
         if branch != MAIN_BORE:
             nodes.append(self.get_junction(branch))
+        elif len(nodes) == 1:
+            raise NotSupportedError(
+                f"`WELSEGS` on well {self.well_name!r} puts only the top segment on the main bore "
+                f"(branch {MAIN_BORE}), so the main bore has no length. Give it at least one more "
+                "segment."
+            )
         nodes.sort(key=lambda segment: segment.measured_depth)
         return WellTrajectory(
             stations=tuple(

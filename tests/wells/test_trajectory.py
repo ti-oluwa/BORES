@@ -130,6 +130,19 @@ class TestMeasuredDepthAtVerticalDepth:
         )
         assert trajectory.get_measured_depth_at(25.0) == pytest.approx(50.0)
 
+    @pytest.mark.parametrize(("depth", "expected"), [(7990.3, 0.0), (8040.7, 100.0)])
+    def test_a_depth_rounded_to_single_precision_is_still_on_the_path(
+        self, depth: Number, expected: Number
+    ) -> None:
+        # Compiling a well in single precision moves its depths by a few ten-thousandths
+        trajectory = WellTrajectory(
+            stations=[station(0.0, 0.0, 0.0, 7990.3), station(100.0, 0.0, 0.0, 8040.7)]
+        )
+        for rounding in (-4e-4, 4e-4):
+            assert trajectory.get_measured_depth_at(depth + rounding) == pytest.approx(
+                expected, abs=1e-2
+            )
+
     @pytest.mark.parametrize("depth", [-1.0, 1000.5])
     def test_a_depth_the_path_never_reaches_is_rejected(
         self, vertical: WellTrajectory, depth: Number

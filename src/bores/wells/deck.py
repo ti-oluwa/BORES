@@ -5,6 +5,7 @@ Utilities for building well model definition objects from parsed deck records.
 import bisect
 import itertools
 import typing
+import warnings
 
 import attrs
 import numpy as np
@@ -565,11 +566,12 @@ def load_well_segments(
         time unit.
     :returns: `wells`, with every well named in a `WELSEGS` record
         updated; a well `WELSEGS` doesn't mention is returned unchanged.
-    :raises ValidationError: If the deck has no grid dimensions.
+    :raises ValidationError: If the deck has no grid dimensions, or the records do not fit the
+        wells (see `apply_well_segments`).
     """
     welsegs_records = deck_file.get_shared("WELSEGS")
     compsegs_records = deck_file.get_shared("COMPSEGS")
-    if not welsegs_records or not compsegs_records:
+    if not welsegs_records and not compsegs_records:
         return wells
     if deck_file.dimensions is None:
         raise ValidationError(
@@ -581,8 +583,8 @@ def load_well_segments(
     )
     return apply_well_segments(
         wells,
-        welsegs_records=welsegs_records,
-        compsegs_records=compsegs_records,
+        welsegs_records=welsegs_records or [],
+        compsegs_records=compsegs_records or [],
         compdat_records=resolved_compdat_records,
         dimensions=deck_file.dimensions,
         current_time=current_time,
@@ -613,9 +615,10 @@ def attach_perforations_to_segments(
     :param fixed_after: Time after which a connection cannot move, in the deck's time unit.
     :returns: The perforations, in the same order.
     :raises NotSupportedError: If a connection moves after `fixed_after`, is attached to a segment
-        of another branch, or is given a negative depth.
+        of another branch, is given a negative depth, or covers a range of cells.
     :raises ValidationError: If a record names a branch, a segment or a connection the well does
-        not have, or gives no lengths, or a perforation is left without a measured depth.
+        not have, gives no lengths or ends before it starts, or a perforation is left without a
+        measured depth.
     """
     well_name = segments.well_name
     branches = {MAIN_BORE, *segments.entries}
@@ -638,6 +641,17 @@ def attach_perforations_to_segments(
                     f"`COMPSEGS` on well {well_name!r}, connection ({i}, {j}, {k}), needs an "
                     "explicit `start_length`/`end_length`; deriving them from the connection's "
                     "own grid-block geometry (deck `1*`) is not supported."
+                )
+
+            if end_length < start_length:
+                raise ValidationError(
+                    f"`COMPSEGS` on well {well_name!r} has connection ({i}, {j}, {k}) that ends "
+                    f"at {end_length} along the wellbore, before it starts at {start_length}."
+                )
+            if completion["end_cell_index"]:
+                raise NotSupportedError(
+                    f"`COMPSEGS` on well {well_name!r} gives connection ({i}, {j}, {k}) a range "
+                    "of cells (item 8), which is not supported. Give each cell its own record."
                 )
 
             inside = (
@@ -684,8 +698,8 @@ def attach_perforations_to_segments(
             position = {
                 "branch": branch,
                 "center_depth": center_depth,
-                "top_md": min(start_length, end_length),
-                "bottom_md": max(start_length, end_length),
+                "top_md": start_length,
+                "bottom_md": end_length,
             }
             if time > fixed_after and attached.get(cell, position) != position:
                 raise NotSupportedError(
@@ -727,11 +741,14 @@ def apply_well_segments(
     tubing-length frame of the bore they leave, each lateral's first segment leaving the node
     of its outlet segment. `COMPDAT` still owns
     which grid cells a well connects to, `WELSEGS`/`COMPSEGS` only add
-    each connection's own measured depth on top of that, matching how
-    A deck always requires `COMPDAT` alongside a multi-segment
-    well's own `WELSEGS`/`COMPSEGS`, rather than deriving connections
-    from a survey the way `bores`'s own `WellTrajectory` does for
-    a hand-built deviated well elsewhere.
+    each connection's own measured depth on top of that. A well with
+    `WELSEGS` but no `COMPSEGS` only takes its reference depth from its
+    segments, with a warning, and its connections stay as `COMPDAT` has them.
+
+    Only the shape of the segment tree is used. The pressure-drop option and
+    flow model of `WELSEGS`, and the diameters, roughnesses, areas and volumes
+    of its segments, have no effect, as one wellbore hydraulics model serves
+    the whole well, and a warning says so.
 
     Each `COMPSEGS` connection is matched to the perforations in its grid cell. A connection
     that a later `COMPDAT` gives again has one perforation for each version of it, and they all
@@ -760,7 +777,8 @@ def apply_well_segments(
         `build_well_segments`), a `COMPSEGS` record names a branch `WELSEGS` does not define, or a
         `COMPSEGS` record has no explicit `start_length`/`end_length`, names a connection with no matching
         `COMPDAT` perforation, or leaves some of a well's perforations
-        without a measured depth.
+        without a measured depth. Also if either keyword names a well the deck does not define, or
+        a well has `COMPSEGS` but no `WELSEGS`.
     """
     start_times: dict[str, Number] = {}
     for record in compdat_records:
@@ -777,10 +795,27 @@ def apply_well_segments(
         compsegs_by_well.setdefault(occurrence["well"], []).append(occurrence)
 
     updated_wells = dict(wells.wells)
+    for keyword, named in (("WELSEGS", headers_by_well), ("COMPSEGS", compsegs_by_well)):
+        for well_name in named:
+            if well_name not in updated_wells:
+                raise ValidationError(
+                    f"`{keyword}` names well {well_name!r}, which the deck does not define."
+                )
+    for well_name in compsegs_by_well:
+        if well_name not in headers_by_well:
+            raise ValidationError(
+                f"Well {well_name!r} has `COMPSEGS` but no `WELSEGS`, so it has no segments to "
+                "attach its connections to."
+            )
+    if headers_by_well:
+        warnings.warn(
+            "The pressure-drop option and flow model of `WELSEGS`, and the diameter, roughness, "
+            "area and volume of its segments, have no effect. The wellbore hydraulics model of "
+            f"the well applies all along it. Well(s): {sorted(headers_by_well)}.",
+            stacklevel=2,
+        )
+
     for well_name, headers in headers_by_well.items():
-        occurrences = compsegs_by_well.get(well_name)
-        if well_name not in updated_wells or not occurrences:
-            continue
         well = updated_wells[well_name]
         # The path may still change at the time the well gets its first connection, but not once
         # the run or the well has started
@@ -788,6 +823,16 @@ def apply_well_segments(
         segments = build_well_segments(
             well_name=well_name, headers=headers, fixed_after=fixed_after
         )
+        occurrences = compsegs_by_well.get(well_name)
+        if not occurrences:
+            warnings.warn(
+                f"Well {well_name!r} has `WELSEGS` but no `COMPSEGS`, so its connections are not "
+                "attached to its segments. Only its reference depth is taken from them.",
+                stacklevel=2,
+            )
+            updated_wells[well_name] = attrs.evolve(well, reference_depth=segments.top.depth)
+            continue
+
         perforations = attach_perforations_to_segments(
             perforations=well.perforations,
             segments=segments,

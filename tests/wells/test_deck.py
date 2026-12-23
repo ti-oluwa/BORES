@@ -1630,6 +1630,49 @@ class TestRepeatedSegmentKeywords:
         assert load_segmented_well(text).reference_depth == 8000.0
 
 
+class TestInvalidSegmentKeywords:
+    """`WELSEGS` and `COMPSEGS` keywords that do not fit the well, or that are not supported."""
+
+    START = TestRepeatedSegmentKeywords.START
+
+    def test_segments_without_connection_lengths_still_set_the_reference_depth(self) -> None:
+        text = self.START[: self.START.index("COMPSEGS")]
+        with pytest.warns(UserWarning, match="no `COMPSEGS`"):
+            well = load_segmented_well(text)
+        assert well.reference_depth == 8000.0
+        assert well.trajectory is None
+
+    def test_connection_lengths_without_segments_are_rejected(self) -> None:
+        start, end = self.START.index("WELSEGS"), self.START.index("COMPSEGS")
+        with pytest.raises(ValidationError, match="no `WELSEGS`"):
+            load_segmented_well(self.START[:start] + self.START[end:])
+
+    @pytest.mark.parametrize("keyword", ["WELSEGS", "COMPSEGS"])
+    def test_a_well_the_deck_never_defines_is_rejected(self, keyword: str) -> None:
+        text = self.START.replace(f"{keyword}\n 'P'", f"{keyword}\n 'Q'")
+        with pytest.raises(ValidationError, match=f"`{keyword}` names well 'Q'"):
+            load_segmented_well(text)
+
+    def test_a_connection_that_ends_before_it_starts_is_rejected(self) -> None:
+        with pytest.raises(ValidationError, match=r"ends at 110\.0 .* starts at 150\.0"):
+            load_segmented_well(self.START.replace("1 110 150 /", "1 150 110 /"))
+
+    def test_a_connection_over_a_range_of_cells_is_not_supported(self) -> None:
+        with pytest.raises(NotSupportedError, match="range of cells"):
+            load_segmented_well(self.START.replace("1 110 150 /", "1 110 150 Z 2 /"))
+
+    def test_a_main_bore_with_only_the_top_segment_is_not_supported(self) -> None:
+        # Every other segment is on a lateral that leaves the top one
+        text = self.START.replace("2 3 1 1 50 20", "2 3 2 1 50 20")
+        text = text.replace("1 1 1 1 110", "1 1 1 2 110").replace("1 1 2 1 150", "1 1 2 2 150")
+        with pytest.raises(NotSupportedError, match="only the top segment"):
+            load_segmented_well(text)
+
+    def test_a_warning_names_the_segment_properties_that_have_no_effect(self) -> None:
+        with pytest.warns(UserWarning, match=r"diameter.*'P'"):
+            load_segmented_well(self.START)
+
+
 def load_connections(schedule: str, *, permeability_z: Number = 10.0) -> WellIndex:
     """Loads the well P of a deck and resolves its connections."""
     deck = DeckFile(DECK + "SCHEDULE\n" + schedule)
