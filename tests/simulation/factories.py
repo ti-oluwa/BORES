@@ -6,6 +6,7 @@ the top level. `tests` is a package and the test run's `sys.path` is passed to t
 """
 
 import faulthandler
+import multiprocessing
 import os
 import signal
 import threading
@@ -121,6 +122,16 @@ def start_an_ensemble() -> SimulationCase:
 
 def read_process_id(context: MetricContext) -> Number:
     return os.getpid()
+
+
+def read_worker_number(context: MetricContext) -> Number:
+    """The number in the name of the process, if its threads are named after it."""
+    name = multiprocessing.current_process().name
+    threads = {thread.name for thread in threading.enumerate()}
+    assert {f"{name}-receiver", f"{name}-sender"} <= threads
+    prefix, _, number = name.rpartition("-worker-")
+    assert prefix == "kv"
+    return int(number)
 
 
 def read_thread_count(context: MetricContext) -> Number:

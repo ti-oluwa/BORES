@@ -18,6 +18,11 @@ the worker itself limits numba.
 have broken the process (after a `MemoryError` the next members failed too when it was kept). It is
 also replaced when its memory stays `Ensemble.growth_limit` times above that after its first member.
 
+**Names.** The process of the third worker started for ensemble `kv` is `kv-worker-3`, and its
+threads are `kv-worker-3-receiver` and `kv-worker-3-sender`. A replacement has a new number. They are
+the names Python knows, so logs, tracebacks and `py-spy` show them. `ps` and `top` list the command
+line, which is the same for all.
+
 **Interrupts.** While the ensemble's own code runs, `InterruptWatch` takes the place of the Ctrl-C
 and SIGTERM handlers. It counts and wakes the `wait`, and raises nothing in the middle of a message.
 The first press raises `KeyboardInterrupt` from `wait`, which closes the ensemble: its members are
@@ -55,6 +60,8 @@ from multiprocessing.connection import Connection
 from multiprocessing.connection import wait as wait_for_any
 from pathlib import Path
 
+import attrs
+
 from bores.errors import EnsembleError, ValidationError
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.ensemble.base import Ensemble
@@ -78,6 +85,7 @@ from bores.simulation.ensemble.executors.worker import (
     WorkerSettings,
     classify_exit,
     exceeds_baseline,
+    name_worker,
 )
 from bores.simulation.ensemble.members import count_active_cells, estimate_memory
 from bores.simulation.ensemble.resources.planning import (
@@ -169,13 +177,17 @@ class ProcessExecutor:
         self.low_memory = ensemble.low_memory
         self.exit_timeout = ensemble.exit_timeout
         self.worker_memory_floor = ensemble.worker_memory_floor
+        self.ensemble_name = ensemble.name
         self.settings = WorkerSettings(thread_count=self.plan.thread_count, grace=self.grace)
+        """What the workers have in common. Each gets a name besides."""
 
         self._jobs: typing.Mapping[str, MemberJob] = {}
         self._workers: list[WorkerProcess] = []
         """Workers that run a member or can."""
         self._dismissed: list[WorkerProcess] = []
         """Workers that are on their way out."""
+        self._start_count = 0
+        """Workers started so far, replacements included."""
         self._events: collections.deque[MemberEvent] = collections.deque()
         """Events not handed over yet."""
         self._directory: Path | None = None
@@ -278,8 +290,10 @@ class ProcessExecutor:
             worker.assignment = assignment
             return
 
+        self._start_count += 1
+        name = name_worker(ensemble_name=self.ensemble_name, number=self._start_count)
         try:
-            worker = WorkerProcess(settings=self.settings)
+            worker = WorkerProcess(settings=attrs.evolve(self.settings, name=name))
         except OSError as error:
             if self._has_started_one or error.errno not in BROKEN_PIPE_ERRORS:
                 raise

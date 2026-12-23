@@ -50,6 +50,7 @@ from tests.simulation.factories import (
     raise_access_violation,
     read_process_id,
     read_thread_count,
+    read_worker_number,
     run_out_of_memory,
     start_an_ensemble,
     sum_gas_saturation,
@@ -278,6 +279,13 @@ class TestWorkers:
         ensemble = make_ensemble(build_case, build_failing_case, build_case, worker_count=1)
         values = self.run_and_read(ensemble, Metric(name="id", compute=read_process_id))
         assert values["0"] == values["1"] != values["2"]
+
+    def test_a_worker_and_its_threads_have_a_name_and_a_replacement_another(self) -> None:
+        ensemble = make_ensemble(
+            build_case, build_failing_case, build_case, worker_count=1, name="kv"
+        )
+        values = self.run_and_read(ensemble, Metric(name="number", compute=read_worker_number))
+        assert values == {"0": 1, "1": 1, "2": 2}
 
     @pytest.mark.skipif(numba.config.NUMBA_NUM_THREADS < 2, reason="needs two threads")
     def test_the_kernels_of_a_worker_get_its_threads_and_the_parent_keeps_its_own(self) -> None:

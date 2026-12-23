@@ -27,6 +27,7 @@ from bores.simulation.ensemble.executors.worker import (
     exceeds_baseline,
     ignore_interrupts,
     load_job,
+    name_worker,
     run_assignment,
 )
 from bores.simulation.ensemble.observers import MemberProgress
@@ -322,6 +323,22 @@ class TestLowMemory:
         assert classify_exit(exit_code=-9, memory_available=above, platform="linux")[0] is (
             FailureKind.CRASHED
         )
+
+
+class TestNameWorker:
+    @pytest.mark.parametrize(
+        ("ensemble_name", "expected"),
+        [
+            ("kv", "kv-worker-3"),
+            (None, "bores-worker-3"),
+            ("", "bores-worker-3"),
+            ("x" * 200, "x" * 40 + "-worker-3"),
+        ],
+    )
+    def test_it_has_the_ensemble_and_the_number(
+        self, ensemble_name: str | None, expected: str
+    ) -> None:
+        assert name_worker(ensemble_name=ensemble_name, number=3) == expected
 
 
 class TestExceedsBaseline:

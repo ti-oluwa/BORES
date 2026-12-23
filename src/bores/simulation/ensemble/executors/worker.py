@@ -78,6 +78,7 @@ __all__ = [
     "WorkerSettings",
     "classify_exit",
     "exceeds_baseline",
+    "name_worker",
     "release_memory",
     "run_worker",
 ]
@@ -97,6 +98,13 @@ MISSING_GUARD = (
 it is fixed on purpose."""
 
 
+NAME_PREFIX = "bores"
+"""What the names of processes and threads start with if there is no ensemble to name them after."""
+
+ENSEMBLE_NAME_LIMIT = 40
+"""Characters of an ensemble's name that a worker's name takes in, so that names stay readable in a
+list of processes. It changes nothing else, so it is not a setting."""
+
 KEEP_CORE_DUMPS_VARIABLE = "BORES_KEEP_CORE_DUMPS"
 """Environment variable that, if set, lets a crashed worker leave a core dump, to debug it."""
 
@@ -104,9 +112,23 @@ ABANDONED_EXIT_CODE = 70
 """Exit code of a worker that gave up on a member that would not stop after the parent was gone."""
 
 
+def name_worker(*, ensemble_name: str | None, number: Integer) -> str:
+    """
+    Names a worker, for logs and tools that list processes and threads.
+
+    :param ensemble_name: Name of the ensemble it works for, `None` if it has none.
+    :param number: Which worker of the ensemble it is, from 1. A replacement has a number of its own.
+    :returns: Such as `"kv-worker-3"`.
+    """
+    return f"{(ensemble_name or NAME_PREFIX)[:ENSEMBLE_NAME_LIMIT]}-worker-{number}"
+
+
 @attrs.frozen(kw_only=True)
 class WorkerSettings:
     """What a worker needs to know from the start."""
+
+    name: str = f"{NAME_PREFIX}-worker"
+    """Name of the process, see `name_worker`. Those of its threads start with it."""
 
     thread_count: Integer
     """Threads the kernels may use."""
@@ -171,16 +193,17 @@ class EventSender:
     it. Nothing else is ever dropped, and the order is kept.
     """
 
-    def __init__(self, *, connection: Connection) -> None:
+    def __init__(self, *, connection: Connection, name: str = f"{NAME_PREFIX}-sender") -> None:
         """
         :param connection: The pipe to write to. Nothing else may write to it.
+        :param name: Name of the thread.
         """
         self._connection = connection
         self._condition = threading.Condition()
         self._waiting: collections.deque[tuple[bool, typing.Any]] = collections.deque()
         """Pickled messages, each with whether a newer one may take its place."""
         self._is_closing = False
-        self._thread = threading.Thread(target=self._send_all, name="bores-sender", daemon=True)
+        self._thread = threading.Thread(target=self._send_all, name=name, daemon=True)
         self._thread.start()
 
     def post(self, message: WorkerMessage) -> None:
@@ -227,10 +250,13 @@ class AssignmentReceiver:
     it, whether or not the run has started.
     """
 
-    def __init__(self, *, connection: Connection, grace: Number) -> None:
+    def __init__(
+        self, *, connection: Connection, grace: Number, name: str = f"{NAME_PREFIX}-receiver"
+    ) -> None:
         """
         :param connection: The pipe to read from.
         :param grace: Seconds a member has to stop once the pipe has ended.
+        :param name: Name of the thread.
         """
         self._connection = connection
         self._grace = float(grace)
@@ -239,7 +265,7 @@ class AssignmentReceiver:
         )
         self._member_id: str | None = None
         self._handle: AttemptHandle | None = None
-        self._thread = threading.Thread(target=self._receive, name="bores-receiver", daemon=True)
+        self._thread = threading.Thread(target=self._receive, name=name, daemon=True)
         self._thread.start()
 
     def take(self) -> tuple[RunAssignment, AttemptHandle] | None:
@@ -392,8 +418,10 @@ def run_worker(*, inbox: Connection, outbox: Connection, settings: WorkerSetting
     ignore_interrupts()
     disable_core_dumps()
     os.environ.pop(WORKER_MARKER, None)
-    receiver = AssignmentReceiver(connection=inbox, grace=settings.grace)
-    sender = EventSender(connection=outbox)
+    receiver = AssignmentReceiver(
+        connection=inbox, grace=settings.grace, name=f"{settings.name}-receiver"
+    )
+    sender = EventSender(connection=outbox, name=f"{settings.name}-sender")
 
     # Nothing of BORES is compiled until a member runs
     install_numba_cache_lock()
@@ -518,7 +546,7 @@ class WorkerProcess:
         self.process = context.Process(
             target=run_worker,
             kwargs={"inbox": inbox, "outbox": outbox, "settings": settings},
-            name="bores-worker",
+            name=settings.name,
             daemon=True,
         )
         self.assignment: RunAssignment | None = None
