@@ -19,7 +19,7 @@ from bores.schedule.actions import EndRun
 from bores.schedule.base import Schedule
 from bores.schedule.utils import at
 from bores.simulation.case.base import SimulationCase
-from bores.simulation.case.results import RunSummary
+from bores.simulation.case.results import RunSummary, RunUpdate
 from bores.simulation.case.run import run_case
 from bores.simulation.control import RunHandle, RunStatus
 from bores.simulation.monitoring.history import HistoryObserver
@@ -398,6 +398,13 @@ class TestYieldStates:
         case, _, _ = make_fresh_case(name="three_phase")
         updates = list(case.run(yield_states=True))
         assert all(update.summary is updates[0].summary for update in updates)
+
+    def test_a_numpy_bool_is_a_switch_like_a_python_one(self) -> None:
+        with_states, without = (
+            next(run_case(build_case(), yield_states=np.bool_(switch))) for switch in (True, False)
+        )
+        assert isinstance(with_states, RunUpdate)
+        assert isinstance(without, RunSummary)
 
 
 @pytest.mark.integration

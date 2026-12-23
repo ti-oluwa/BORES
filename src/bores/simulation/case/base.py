@@ -230,6 +230,7 @@ class SimulationCase:
         validate: "Boolean" = True,
         handle: "RunHandle | None" = None,
     ) -> "typing.Generator[RunSummary, None, None]": ...
+
     @typing.overload
     def run(
         self,
@@ -243,6 +244,7 @@ class SimulationCase:
         validate: "Boolean" = True,
         handle: "RunHandle | None" = None,
     ) -> "typing.Generator[RunUpdate, None, None]": ...
+
     @typing.overload
     def run(
         self,
@@ -256,6 +258,7 @@ class SimulationCase:
         validate: "Boolean" = True,
         handle: "RunHandle | None" = None,
     ) -> "typing.Generator[RunUpdate, None, None]": ...
+
     @typing.overload
     def run(
         self,
@@ -312,9 +315,10 @@ class SimulationCase:
         :param handle: The `RunHandle` of the run, to stop it from another thread or by its id. It
             serves one run, and its id must differ from that of every run going. `None` (the
             default) makes one.
-        :returns: A generator that runs the case as it is iterated over: of `RunSummary` if
-            `yield_states` is `False`, else of `RunUpdate`. The summary is one object, updated in
-            place, so it is final after the last item.
+        :returns: A generator that runs the case as it is iterated over. What it yields follows
+            from `yield_states`: `RunSummary` for `False`, `RunUpdate` for `True`, `RunUpdate` for
+            a collection or a predicate, and one or the other for a `bool` known only at run time.
+            The summary is one object, updated in place, so it is final after the last item.
         :raises SimulationCaseError: If the run fails, such as when a step cannot be solved at the
             smallest step the timer allows or a schedule action raises. Its `summary` is what the
             run did until then, and its `__cause__` the error that broke it. Observers get that

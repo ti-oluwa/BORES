@@ -560,6 +560,8 @@ def run_ensemble(
     validate: Boolean = True,
     group: RunGroup | None = None,
 ) -> typing.Generator[EnsembleUpdate, None, None]: ...
+
+
 @typing.overload
 def run_ensemble(
     ensemble: typing.Iterable[MemberSource],

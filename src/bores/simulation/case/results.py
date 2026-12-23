@@ -68,7 +68,7 @@ class RunSummary:
     """
 
 
-YieldStates = bool | typing.Collection[int] | typing.Callable[[StepReport], bool]
+YieldStates = Boolean | typing.Collection[int] | typing.Callable[[StepReport], bool]
 """What `yield_states` takes: a switch, the accepted step numbers wanted, or a predicate."""
 
 

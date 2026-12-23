@@ -7,6 +7,8 @@ The entry point of a simulation: `run` takes one case or an ensemble of them.
 
 import typing
 
+import numpy as np
+
 from bores.blackoil.state import BlackOilModelState
 from bores.errors import ValidationError
 from bores.simulation.case.base import SimulationCase
@@ -42,6 +44,8 @@ def run(
     validate: Boolean = True,
     handle: RunHandle | None = None,
 ) -> typing.Generator[RunSummary, None, None]: ...
+
+
 @typing.overload
 def run(
     case: SimulationCase,
@@ -55,6 +59,8 @@ def run(
     validate: Boolean = True,
     handle: RunHandle | None = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
+
+
 @typing.overload
 def run(
     case: SimulationCase,
@@ -68,6 +74,8 @@ def run(
     validate: Boolean = True,
     handle: RunHandle | None = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
+
+
 @typing.overload
 def run(
     case: SimulationCase,
@@ -81,6 +89,8 @@ def run(
     validate: Boolean = True,
     handle: RunHandle | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
+
+
 @typing.overload
 def run(
     case: Ensemble | typing.Iterable[MemberSource],
@@ -164,9 +174,11 @@ def run(
     :param group: For an ensemble only: the `RunGroup` to add a handle to for each member, to stop
         them together or one by one. Its name takes the place of the ensemble's in the run ids.
         `None` (the default) makes one with the ensemble's name for the time of the run.
-    :returns: A generator that runs the case or the members as it is iterated over. For one case,
-        of `RunSummary` if `yield_states` is `False`, else of `RunUpdate`. For an ensemble, of
-        `EnsembleUpdate`. The summary is one live object, so it is final after the last item.
+    :returns: A generator that runs the case or the members as it is iterated over. What it
+        yields for one case follows from `yield_states`: `RunSummary` for `False`, `RunUpdate` for
+        `True`, `RunUpdate` for a collection or a predicate, and one or the other for a `bool` known
+        only at run time. For an ensemble it yields `EnsembleUpdate`. The summary is one live
+        object, so it is final after the last item.
     :raises SimulationCaseError: If the run of the one case fails, such as when a step cannot be
         solved at the smallest step the timer allows or a schedule action raises. Its `summary` is
         what the run did until then, and its `__cause__` the error that broke it. Observers get
@@ -198,7 +210,7 @@ def run(
             handle=handle,
         )
 
-    if yield_states is not False:
+    if not isinstance(yield_states, (bool, np.bool_)) or yield_states:
         raise ValidationError(
             "An ensemble yields no states. Pass `member_observers`, or a metric that reads "
             "`context.state()`, to use the states where the member runs."

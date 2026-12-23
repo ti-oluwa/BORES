@@ -68,6 +68,8 @@ def run_case(
     validate: Boolean = True,
     handle: RunHandle | None = None,
 ) -> typing.Generator[RunSummary, None, None]: ...
+
+
 @typing.overload
 def run_case(
     case: SimulationCase,
@@ -81,6 +83,8 @@ def run_case(
     validate: Boolean = True,
     handle: RunHandle | None = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
+
+
 @typing.overload
 def run_case(
     case: SimulationCase,
@@ -94,6 +98,8 @@ def run_case(
     validate: Boolean = True,
     handle: RunHandle | None = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
+
+
 @typing.overload
 def run_case(
     case: SimulationCase,
@@ -155,9 +161,10 @@ def run_case(
     :param handle: The `RunHandle` of the run, to stop it from another thread or by its id. It
         serves one run, and its id must differ from that of every run going. `None` (the default)
         makes one.
-    :returns: A generator that runs the case as it is iterated over: of `RunSummary` if
-        `yield_states` is `False`, else of `RunUpdate`. The summary is one object, updated in
-        place, so it is final after the last item.
+    :returns: A generator that runs the case as it is iterated over. What it yields follows from
+        `yield_states`: `RunSummary` for `False`, `RunUpdate` for `True`, `RunUpdate` for a
+        collection or a predicate, and one or the other for a `bool` known only at run time. The
+        summary is one object, updated in place, so it is final after the last item.
     :raises SimulationCaseError: If the run fails, such as when a step cannot be solved at the
         smallest step the timer allows or a schedule action raises. Its `summary` is what the run
         did until then, and its `__cause__` the error that broke it. Observers get that error.
@@ -165,6 +172,9 @@ def run_case(
     :raises ValidationError: If `display` is not one of the names above, two metrics share a name,
         `handle` was used already, or a run with its id is going.
     """
+    if isinstance(yield_states, np.bool_):
+        # The run tells a switch from the other choices by identity
+        yield_states = bool(yield_states)
     # Refuses repeated names, which is a wrong argument and not a failed run
     MetricRecorder(metrics)
     handle = handle if handle is not None else RunHandle()
@@ -614,7 +624,7 @@ def _run(
             assert step_report is not None, "A predicate requires a step report to be called"
             wanted = bool(yield_states(step_report))
         else:
-            wanted = summary.steps in yield_states
+            wanted = summary.steps in typing.cast("typing.Collection[int]", yield_states)
 
         if timer.done() or stopped or wanted:
             yielded_step = summary.steps
