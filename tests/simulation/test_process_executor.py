@@ -21,6 +21,7 @@ import bores.simulation.process_executor as process_executor
 from bores.errors import EnsembleError, ValidationError
 from bores.simulation.control import RunGroup
 from bores.simulation.ensemble import (
+    LOW_MEMORY,
     Ensemble,
     EnsembleEvent,
     EnsembleOutput,
@@ -30,6 +31,7 @@ from bores.simulation.ensemble import (
 from bores.simulation.metrics import Metric
 from bores.simulation.process_executor import (
     InterruptWatch,
+    ProcessExecutor,
     classify_exit,
     exceeds_baseline,
     hold_interrupts,
@@ -138,7 +140,50 @@ class TestClassifyExit:
         assert found is kind
 
 
+class TestExecutorSettings:
+    def test_the_executor_takes_the_limits_of_the_ensemble(self) -> None:
+        ensemble = make_ensemble(
+            build_case, growth_limit=1.5, low_memory=7 * MEBIBYTE, exit_timeout=2.5
+        )
+        executor = ProcessExecutor(ensemble=ensemble)
+        assert (executor.growth_limit, executor.low_memory, executor.exit_timeout) == (
+            1.5,
+            7 * MEBIBYTE,
+            2.5,
+        )
+
+
+class TestLowMemory:
+    @pytest.mark.parametrize(
+        ("low_memory", "kind"),
+        [(1000, FailureKind.OUT_OF_MEMORY), (10, FailureKind.CRASHED)],
+    )
+    def test_the_level_decides_when_a_kill_is_put_down_to_memory(
+        self, low_memory: Integer, kind: FailureKind
+    ) -> None:
+        found, _ = classify_exit(
+            exit_code=-9, memory_available=100, platform="linux", low_memory=low_memory
+        )
+        assert found is kind
+
+    def test_it_defaults_to_the_constant(self) -> None:
+        below, above = LOW_MEMORY - 1, LOW_MEMORY
+        assert classify_exit(exit_code=-9, memory_available=below, platform="linux")[0] is (
+            FailureKind.OUT_OF_MEMORY
+        )
+        assert classify_exit(exit_code=-9, memory_available=above, platform="linux")[0] is (
+            FailureKind.CRASHED
+        )
+
+
 class TestExceedsBaseline:
+    @pytest.mark.parametrize(
+        ("growth_limit", "expected"), [(2.0, False), (1.1, True)], ids=["loose", "tight"]
+    )
+    def test_the_limit_is_a_setting(self, growth_limit: float, expected: bool) -> None:
+        found = exceeds_baseline(memory=150, baseline=100, growth_limit=growth_limit)
+        assert found is expected
+
     @pytest.mark.parametrize(
         ("memory", "baseline", "expected"),
         [(900, None, False), (125, 100, False), (126, 100, True), (50, 100, False)],
@@ -276,13 +321,12 @@ class TestWorkers:
         }
 
     @pytest.mark.parametrize(
-        ("limit", "expected"), [(1.25, [0, 0, 0]), (0.0, [0, 0, 1])], ids=["steady", "grown"]
+        ("limit", "expected"), [(1.25, [0, 0, 0]), (1.0, [0, 0, 1])], ids=["steady", "grown"]
     )
     def test_a_worker_is_reused_until_its_memory_has_grown(
-        self, limit: float, expected: list[Integer], monkeypatch: pytest.MonkeyPatch
+        self, limit: float, expected: list[Integer]
     ) -> None:
-        monkeypatch.setattr(process_executor, "GROWTH_LIMIT", limit)
-        ensemble = make_ensemble(*[build_case] * 3, worker_count=1)
+        ensemble = make_ensemble(*[build_case] * 3, worker_count=1, growth_limit=limit)
         values = self.run_and_read(ensemble, Metric(name="id", compute=read_process_id))
         ids = list(dict.fromkeys(values.values()))
         assert [ids.index(value) for value in values.values()] == expected

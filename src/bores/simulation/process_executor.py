@@ -15,7 +15,7 @@ the worker itself limits numba.
 
 **Replacing.** A worker is replaced after any member that failed, since what broke the member may
 have broken the process (after a `MemoryError` the next members failed too when it was kept). It is
-also replaced when its memory stays `GROWTH_LIMIT` times above that after its first member.
+also replaced when its memory stays `Ensemble.growth_limit` times above that after its first member.
 
 **Interrupts.** While the ensemble's own code runs, `InterruptWatch` takes the place of the Ctrl-C
 and SIGTERM handlers. It counts and wakes the `wait`, and raises nothing in the middle of a message.
@@ -49,6 +49,8 @@ from pathlib import Path
 from bores.errors import EnsembleError, ValidationError
 from bores.simulation.case import SimulationCase
 from bores.simulation.ensemble import (
+    GROWTH_LIMIT,
+    LOW_MEMORY,
     MISSING_GUARD,
     WORKER_MARKER,
     Ensemble,
@@ -63,7 +65,6 @@ from bores.simulation.ensemble import (
 from bores.simulation.numba_cache import install_numba_cache_lock
 from bores.simulation.resources import (
     MEBIBYTE,
-    WORKER_MEMORY_FLOOR,
     available_memory,
     detect_system_info,
     estimate_member_memory,
@@ -92,23 +93,13 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-GROWTH_LIMIT = 1.25
-"""How far a worker's memory may stay above that after its first member before it is replaced. A
-reused worker was measured to grow 1-2%."""
-
-LOW_MEMORY = WORKER_MEMORY_FLOOR
-"""Free bytes below which a crash is put down to the memory. A worker that loads its kernels needs
-about this much."""
-
-EXIT_TIMEOUT = 5.0
-"""Seconds a worker with no work has to exit. It takes less than one."""
-
 TERMINATED_EXIT_CODE = 128 + int(signal.SIGTERM)
-"""Exit code after a SIGTERM, as a shell reports it."""
+"""Exit code after a SIGTERM, as a shell reports it. It is a convention, so it is fixed on purpose."""
 
 MEMORY_EXIT_SIGNALS = ("SIGKILL", "SIGABRT", "SIGSEGV")
 """Signals that end a process short of memory: the system's killer, and native code that fails to
-allocate, which is by far the most common."""
+allocate, which is by far the most common. What ends a process short of memory is knowledge, not a
+tuning knob, so it is fixed on purpose."""
 
 WINDOWS_NO_MEMORY = 0xC0000017
 """Windows exit code (`STATUS_NO_MEMORY`) of a process that could not allocate."""
@@ -122,7 +113,11 @@ WINDOWS_CRASHES = frozenset({
 
 
 def classify_exit(
-    *, exit_code: Integer | None, memory_available: Integer, platform: str = sys.platform
+    *,
+    exit_code: Integer | None,
+    memory_available: Integer,
+    platform: str = sys.platform,
+    low_memory: Integer = LOW_MEMORY,
 ) -> tuple[FailureKind, str]:
     """
     Decides why a worker process died.
@@ -130,6 +125,7 @@ def classify_exit(
     :param exit_code: Its exit code, negative for a signal on POSIX. `None` if it is not known.
     :param memory_available: Bytes that were free while it lived, as far as is known.
     :param platform: `sys.platform` of the machine.
+    :param low_memory: Free bytes below which a crash is put down to the memory.
     :returns: `OUT_OF_MEMORY` or `CRASHED`, and a sentence that says what happened.
     """
     text = f"The worker process ended unexpectedly with exit code {exit_code}"
@@ -146,22 +142,25 @@ def classify_exit(
         text += f" ({name})"
         is_suspect = name in MEMORY_EXIT_SIGNALS
 
-    if is_certain or (is_suspect and memory_available < LOW_MEMORY):
+    if is_certain or (is_suspect and memory_available < low_memory):
         free = max(0, int(memory_available)) // MEBIBYTE
         return FailureKind.OUT_OF_MEMORY, f"{text}, with about {free} MiB of memory free."
     return FailureKind.CRASHED, f"{text}."
 
 
-def exceeds_baseline(*, memory: Integer, baseline: Integer | None) -> Boolean:
+def exceeds_baseline(
+    *, memory: Integer, baseline: Integer | None, growth_limit: Number = GROWTH_LIMIT
+) -> Boolean:
     """
     Decides whether a worker kept too much memory of its members to go on.
 
     :param memory: Resident bytes it has between two members.
     :param baseline: Resident bytes it had after its first member, `None` if this was the first.
         The level after the imports says nothing, since the first member adds the kernels.
+    :param growth_limit: How many times the baseline the memory may reach.
     :returns: Whether to replace it.
     """
-    return baseline is not None and memory > GROWTH_LIMIT * baseline
+    return baseline is not None and memory > growth_limit * baseline
 
 
 @contextlib.contextmanager
@@ -383,20 +382,40 @@ class ProcessExecutor:
             if len(cases) == len(ensemble.members)
             else []
         )
-        floor = estimate_member_memory(cell_count=0)
+        floor = estimate_member_memory(
+            cell_count=0,
+            worker_floor=ensemble.worker_memory_floor,
+            memory_per_cell=ensemble.memory_per_cell,
+        )
         self.plan = plan_execution(
             member_count=len(ensemble.members),
             info=self.info,
             cell_counts=cell_counts,
-            member_memory=max(estimate_memory(member) or floor for member in ensemble.members),
+            member_memory=max(
+                estimate_memory(
+                    member,
+                    worker_floor=ensemble.worker_memory_floor,
+                    memory_per_cell=ensemble.memory_per_cell,
+                )
+                or floor
+                for member in ensemble.members
+            ),
             worker_count=ensemble.worker_count,
             thread_count=ensemble.thread_count,
             memory_budget=ensemble.memory_budget,
+            serial_row_limit=ensemble.serial_row_limit,
+            memory_fraction=ensemble.memory_fraction,
+            worker_floor=ensemble.worker_memory_floor,
+            memory_per_cell=ensemble.memory_per_cell,
         )
         self.worker_count: Integer = self.plan.worker_count
         self.thread_count: Integer | None = self.plan.thread_count
         self.memory_budget: Integer | None = self.plan.memory_budget
         self.grace = ensemble.scheduler_options.grace
+        self.growth_limit = ensemble.growth_limit
+        self.low_memory = ensemble.low_memory
+        self.exit_timeout = ensemble.exit_timeout
+        self.worker_memory_floor = ensemble.worker_memory_floor
         self.settings = WorkerSettings(thread_count=self.plan.thread_count, grace=self.grace)
 
         self._jobs: typing.Mapping[str, MemberJob] = {}
@@ -591,7 +610,7 @@ class ProcessExecutor:
                     worker.process.kill()
 
             for worker in (*self._workers, *self._dismissed):
-                worker.end(timeout=EXIT_TIMEOUT)
+                worker.end(timeout=self.exit_timeout)
 
             self._workers.clear()
             self._dismissed.clear()
@@ -654,7 +673,7 @@ class ProcessExecutor:
         worker.memory = int(message.memory)
         self._events.append(message.ended)
         if message.ended.status is MemberState.FAILED or exceeds_baseline(
-            memory=message.memory, baseline=worker.baseline
+            memory=message.memory, baseline=worker.baseline, growth_limit=self.growth_limit
         ):
             logger.debug("A worker is replaced after member %s.", message.ended.member_id)
             self._dismiss(worker)
@@ -667,12 +686,14 @@ class ProcessExecutor:
         assignment = worker.assignment
         # What it used is free again, so take that off to see what it had to live with
         free = available_memory(info=detect_system_info())
-        used = worker.memory or WORKER_MEMORY_FLOOR
-        exit_code = worker.end(timeout=EXIT_TIMEOUT)
+        used = worker.memory or self.worker_memory_floor
+        exit_code = worker.end(timeout=self.exit_timeout)
         if assignment is None:
             return
 
-        kind, message = classify_exit(exit_code=exit_code, memory_available=free - used)
+        kind, message = classify_exit(
+            exit_code=exit_code, memory_available=free - used, low_memory=self.low_memory
+        )
         self._report_failure(
             member_id=assignment.member_id,
             attempt=assignment.attempt,

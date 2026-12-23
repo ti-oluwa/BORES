@@ -34,6 +34,7 @@ def sample_grid(**axes: typing.Sequence[typing.Any]) -> list[dict[str, typing.An
     for name, values in axes.items():
         if len(values) == 0:
             raise ValidationError(f"Axis {name!r} has no values.")
+
     names = list(axes)
     return [
         dict(zip(names, combination, strict=True))

@@ -102,9 +102,11 @@ TERMINAL_STATES = frozenset({
 
 
 class WorkerPool(typing.Protocol):
-    """What the scheduler needs from whatever runs members: three commands, no answers.
+    """
+    What the scheduler needs from whatever runs members: three commands, no answers.
 
-    Results come back through the scheduler's `report_*` methods."""
+    Results come back through the scheduler's `report_*` methods.
+    """
 
     def launch(self, *, member_id: str, attempt: Integer) -> None:
         """Start the member on a free worker. May raise, which the scheduler treats as a crash."""

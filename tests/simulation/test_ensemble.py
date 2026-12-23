@@ -21,7 +21,10 @@ from bores.schedule.actions import EndRun
 from bores.simulation.case import SimulationCase
 from bores.simulation.control import RunGroup, RunHandle, RunStatus
 from bores.simulation.ensemble import (
+    EXIT_TIMEOUT,
+    GROWTH_LIMIT,
     HISTORY_FILE,
+    LOW_MEMORY,
     MANIFEST_FILE,
     MEMORY_TOLERANCE,
     MESSAGE_CAUSES,
@@ -41,7 +44,9 @@ from bores.simulation.ensemble import (
     MemberProgressed,
     MemberResult,
     MemberStarted,
+    count_active_cells,
     describe_error,
+    estimate_memory,
 )
 from bores.simulation.metrics import Metric
 from bores.simulation.observers import (
@@ -53,7 +58,14 @@ from bores.simulation.observers import (
     RunObserver,
     StepReport,
 )
-from bores.simulation.resources import MEBIBYTE, estimate_member_memory
+from bores.simulation.resources import (
+    DEFAULT_MEMORY_FRACTION,
+    MEBIBYTE,
+    MEMORY_PER_CELL,
+    SERIAL_ROW_LIMIT,
+    WORKER_MEMORY_FLOOR,
+    estimate_member_memory,
+)
 from bores.simulation.run import RunSummary, run
 from bores.simulation.scheduler import FailureKind, MemberState, SchedulerOptions
 from bores.types import Integer, Number, UnitSystem
@@ -691,8 +703,65 @@ class TestMemoryTolerance:
 
     @pytest.mark.parametrize("value", [0.99, 0, -1])
     def test_less_than_one_is_refused(self, value: float) -> None:
-        with pytest.raises(ValueError):
+        with pytest.raises(ValidationError):
             make_ensemble("a", memory_tolerance=value)
+
+
+class TestWorkerSettings:
+    """The limits of worker processes are settings of the ensemble."""
+
+    def test_they_default_to_the_constants(self) -> None:
+        ensemble = make_ensemble("a")
+        assert (ensemble.growth_limit, ensemble.low_memory, ensemble.exit_timeout) == (
+            GROWTH_LIMIT,
+            LOW_MEMORY,
+            EXIT_TIMEOUT,
+        )
+
+    def test_the_memory_settings_default_to_the_constants(self) -> None:
+        ensemble = make_ensemble("a")
+        assert (
+            ensemble.worker_memory_floor,
+            ensemble.memory_per_cell,
+            ensemble.serial_row_limit,
+            ensemble.memory_fraction,
+        ) == (WORKER_MEMORY_FLOOR, MEMORY_PER_CELL, SERIAL_ROW_LIMIT, DEFAULT_MEMORY_FRACTION)
+
+    def test_the_estimate_of_a_member_follows_the_settings(self) -> None:
+        member = Member(id="a", case=build_case())
+        cells = count_active_cells(member.case)
+        assert estimate_memory(member) == WORKER_MEMORY_FLOOR + MEMORY_PER_CELL * cells
+        assert estimate_memory(member, worker_floor=10, memory_per_cell=2) == 10 + 2 * cells
+
+    def test_the_scheduler_gets_the_estimates_of_the_ensembles_settings(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen: list[Integer] = []
+        monkeypatch.setattr(
+            ensemble_module.Scheduler,
+            "set_default_memory",
+            lambda self, *, memory: seen.append(memory),
+        )
+        drain(make_ensemble("a", worker_memory_floor=12345, memory_per_cell=0))
+        assert seen[0] == 12345
+
+    @pytest.mark.parametrize(
+        ("setting", "value"),
+        [
+            ("worker_memory_floor", 0),
+            ("memory_per_cell", -1),
+            ("serial_row_limit", -1),
+            ("memory_fraction", 0),
+            ("memory_fraction", 1.1),
+            ("growth_limit", 0.9),
+            ("low_memory", -1),
+            ("exit_timeout", 0),
+            ("exit_timeout", -1.0),
+        ],
+    )
+    def test_a_value_out_of_range_is_refused(self, setting: str, value: Number) -> None:
+        with pytest.raises(ValidationError, match=setting):
+            make_ensemble("a", **{setting: value})
 
 
 class TestMessageCauses:
@@ -730,7 +799,7 @@ class TestMessageCauses:
         assert failure is not None and "Caused by" not in failure.message
 
     def test_zero_is_refused(self) -> None:
-        with pytest.raises(ValueError):
+        with pytest.raises(ValidationError):
             make_ensemble("a", message_causes=0)
 
 

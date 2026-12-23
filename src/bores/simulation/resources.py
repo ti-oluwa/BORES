@@ -51,10 +51,14 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 MEBIBYTE = 1024**2
+"""Bytes in a mebibyte. A unit, so it is not a setting."""
+
 KIBIBYTE = 1024
+"""Bytes in a kibibyte. A unit, so it is not a setting."""
 
 CGROUP_ROOT = Path("/sys/fs/cgroup")
-"""Where Linux mounts the control groups."""
+"""Where Linux mounts the control groups. Not a setting: the functions that read it take a root to
+read from instead, for tests."""
 
 PROC_ROOT = Path("/proc")
 """Where Linux mounts the process information."""
@@ -63,19 +67,24 @@ FILESYSTEM_ROOT = Path("/")
 """The directory the container marker files (`.dockerenv`, `run/.containerenv`) sit in."""
 
 WORKER_MEMORY_FLOOR = 350 * MEBIBYTE
-"""Resident memory of a worker that has imported BORES and run a small case (measured)."""
+"""Default of `Ensemble.worker_memory_floor`: resident memory of a worker that has imported BORES and
+run a small case (measured)."""
 
 MEMORY_PER_CELL = 7 * KIBIBYTE
-"""Workspace bytes per cell, from Norne's workspace (a rough figure, replaced by a measurement)."""
+"""Default of `Ensemble.memory_per_cell`: workspace bytes per cell, from Norne's workspace (a rough
+figure, replaced by a measurement)."""
 
 SERIAL_ROW_LIMIT = 4096
-"""Cells up to which a step runs on one thread anyway, so more threads would sit idle."""
+"""Default of `Ensemble.serial_row_limit`: cells up to which a step runs on one thread anyway, so more
+threads would sit idle."""
 
 WINDOWS_WORKER_LIMIT = 30
-"""A Windows process can wait on about 63 handles and each worker needs two."""
+"""A Windows process can wait on about 63 handles and each worker needs two. It is a limit of the
+operating system, not a preference, so it is not a setting."""
 
 DEFAULT_MEMORY_FRACTION = 0.8
-"""Share of the available memory an ensemble may use when no budget is given."""
+"""Default of `Ensemble.memory_fraction`: share of the available memory an ensemble may use when no
+budget is given."""
 
 _UNLIMITED_CGROUP_BYTES = 1 << 60
 """A cgroup v1 limit above this means no limit (the kernel reports a huge page-aligned number)."""
@@ -342,6 +351,7 @@ def detect_system_info(
     if hasattr(os, "sched_getaffinity"):
         with contextlib.suppress(OSError):
             affinity = len(os.sched_getaffinity(0))
+
     memory = psutil.virtual_memory()
     limit, usage = read_cgroup_memory(proc_root=proc_root, cgroup_root=cgroup_root)
     info = SystemInfo(
@@ -470,6 +480,9 @@ def plan_execution(
     thread_count: Integer | None = None,
     memory_budget: Integer | None = None,
     serial_row_limit: Integer = SERIAL_ROW_LIMIT,
+    memory_fraction: Number = DEFAULT_MEMORY_FRACTION,
+    worker_floor: Integer = WORKER_MEMORY_FLOOR,
+    memory_per_cell: Integer = MEMORY_PER_CELL,
     use_logical_cores: Boolean = False,
 ) -> ExecutionPlan:
     """
@@ -489,10 +502,17 @@ def plan_execution(
     :param thread_count: Requested threads per worker, `None` to choose.
     :param memory_budget: Bytes for all workers, `None` for 80% of the available memory.
     :param serial_row_limit: Cells up to which a step uses one thread.
+    :param memory_fraction: Share of the available memory to use when there is no `memory_budget`.
+    :param worker_floor: Bytes of a worker that holds no case, for the memory estimate.
+    :param memory_per_cell: Workspace bytes per cell, for the memory estimate.
     :param use_logical_cores: Plan for the logical cores instead of the physical ones.
     :returns: The plan.
-    :raises ValidationError: If a count or the memory is not positive.
+    :raises ValidationError: If a count or the memory is not positive, or `memory_fraction` is not
+        in `(0, 1]`.
     """
+    if not 0 < memory_fraction <= 1:
+        raise ValidationError(f"`memory_fraction` must be in (0, 1], got {memory_fraction}.")
+
     for name, value in (
         ("worker_count", worker_count),
         ("thread_count", thread_count),
@@ -501,6 +521,7 @@ def plan_execution(
     ):
         if value is not None and value < 1:
             raise ValidationError(f"`{name}` must be at least 1, got {value}.")
+
     if member_count < 0:
         raise ValidationError(f"`member_count` must not be negative, got {member_count}.")
 
@@ -508,22 +529,28 @@ def plan_execution(
     budget = (
         int(memory_budget)
         if memory_budget is not None
-        else int(available_memory(info=info) * DEFAULT_MEMORY_FRACTION)
+        else int(available_memory(info=info) * memory_fraction)
     )
     if member_memory is not None:
         per_member = int(member_memory)
     else:
-        per_member = estimate_member_memory(cell_count=max(cell_counts, default=0))
+        per_member = estimate_member_memory(
+            cell_count=max(cell_counts, default=0),
+            worker_floor=worker_floor,
+            memory_per_cell=memory_per_cell,
+        )
 
     candidates: list[tuple[int, str]] = []
     if worker_count is not None:
         candidates.append((int(worker_count), "request"))
     else:
         candidates.append((cores, "cores"))
+
     candidates.append((max(1, int(member_count)), "members"))
     candidates.append((max(1, budget // per_member), "memory"))
     if info.platform == "win32":
         candidates.append((WINDOWS_WORKER_LIMIT, "platform"))
+
     workers, limited_by = min(candidates, key=lambda candidate: candidate[0])
     workers = max(1, workers)
 
@@ -599,7 +626,7 @@ def set_numba_thread_count(*, thread_count: Integer) -> int:
     """
     import numba
 
-    count = max(1, min(int(thread_count), int(numba.config.NUMBA_NUM_THREADS)))
+    count = max(1, min(int(thread_count), int(numba.config.NUMBA_NUM_THREADS)))  # type: ignore[attr-defined]
     numba.set_num_threads(count)
     return count
 

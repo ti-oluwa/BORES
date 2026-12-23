@@ -444,6 +444,9 @@ class TestEstimateMemberMemory:
     def test_no_cells_costs_the_floor(self) -> None:
         assert estimate_member_memory(cell_count=0) == WORKER_MEMORY_FLOOR
 
+    def test_the_floor_and_the_cost_per_cell_can_be_given(self) -> None:
+        assert estimate_member_memory(cell_count=10, worker_floor=100, memory_per_cell=3) == 130
+
     def test_each_cell_adds_workspace(self) -> None:
         small = estimate_member_memory(cell_count=1000)
         large = estimate_member_memory(cell_count=2000)
@@ -508,6 +511,36 @@ class TestPlanExecution:
     def test_the_default_budget_is_most_of_the_available_memory(self) -> None:
         plan = plan_execution(member_count=1, info=make_info(cgroup_memory_limit=5 * GIB))
         assert plan.memory_budget == int(5 * GIB * 0.8)
+
+    @pytest.mark.parametrize(("fraction", "expected"), [(0.5, 2.5), (1.0, 5.0)])
+    def test_the_memory_fraction_sets_the_default_budget(
+        self, fraction: float, expected: float
+    ) -> None:
+        plan = plan_execution(
+            member_count=1, info=make_info(cgroup_memory_limit=5 * GIB), memory_fraction=fraction
+        )
+        assert plan.memory_budget == int(expected * GIB)
+
+    @pytest.mark.parametrize("fraction", [0, -0.1, 1.5])
+    def test_a_memory_fraction_out_of_range_is_refused(self, fraction: float) -> None:
+        with pytest.raises(ValidationError, match="memory_fraction"):
+            plan_execution(member_count=1, info=make_info(), memory_fraction=fraction)
+
+    def test_the_serial_row_limit_decides_which_cases_get_one_thread(self) -> None:
+        plan = plan_execution(
+            member_count=2, info=make_info(), cell_counts=[300, 4096], serial_row_limit=100
+        )
+        assert plan.thread_count > 1
+
+    def test_the_memory_estimate_follows_the_floor_and_the_cost_per_cell(self) -> None:
+        # Room for four members of 1 GiB, or two of 2 GiB
+        kwargs = {"member_count": 100, "info": make_info(), "memory_budget": 4 * GIB}
+        assert plan_execution(**kwargs, worker_floor=GIB).worker_count == 4
+        assert plan_execution(**kwargs, worker_floor=2 * GIB).worker_count == 2
+        per_cell = plan_execution(
+            **kwargs, cell_counts=[10], worker_floor=GIB, memory_per_cell=GIB // 10
+        )
+        assert per_cell.worker_count == 2
 
     def test_at_least_one_worker_runs_even_if_a_member_exceeds_the_budget(self) -> None:
         plan = plan_execution(member_count=5, info=make_info(), member_memory=GIB, memory_budget=1)

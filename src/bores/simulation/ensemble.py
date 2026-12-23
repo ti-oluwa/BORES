@@ -102,7 +102,14 @@ from bores.simulation.observers import (
     notify,
 )
 from bores.simulation.options import NewtonOptions
-from bores.simulation.resources import MEBIBYTE, estimate_member_memory
+from bores.simulation.resources import (
+    DEFAULT_MEMORY_FRACTION,
+    MEBIBYTE,
+    MEMORY_PER_CELL,
+    SERIAL_ROW_LIMIT,
+    WORKER_MEMORY_FLOOR,
+    estimate_member_memory,
+)
 from bores.simulation.run import RunSummary, _run_case
 from bores.simulation.scheduler import (
     TERMINAL_STATES,
@@ -158,6 +165,18 @@ PROGRESS_INTERVAL = 0.25
 MEMORY_TOLERANCE = 1.25
 """Default of `Ensemble.memory_tolerance`: how far a member may go over the memory assumed for it
 before the measurement counts instead."""
+
+GROWTH_LIMIT = 1.25
+"""Default of `Ensemble.growth_limit`: how far a worker's memory may stay above that after its first
+member before it is replaced. A reused worker was measured to grow 1-2%."""
+
+LOW_MEMORY = WORKER_MEMORY_FLOOR
+"""Default of `Ensemble.low_memory`: free bytes below which a crash is put down to the memory. A
+worker that loads its kernels needs about this much."""
+
+EXIT_TIMEOUT = 5.0
+"""Default of `Ensemble.exit_timeout`: seconds a worker with no work has to exit. It takes less than
+one."""
 
 WORKER_MARKER = "BORES_ENSEMBLE_WORKER"
 """Environment variable with the parent's process id that a worker process has until it is up. An
@@ -426,6 +445,27 @@ def _to_members(sources: typing.Iterable[MemberSource]) -> tuple[Member, ...]:
     return tuple(members)
 
 
+def _in_unit_interval(instance: typing.Any, attribute: typing.Any, value: Number) -> None:
+    """Validates a field that has to be more than 0 and at most 1."""
+    if not 0 < value <= 1:
+        raise ValidationError(f"`{attribute.name}` must be in (0, 1], but is {value}.")
+
+
+def _at_least(
+    minimum: Number, *, exclusive: Boolean = False
+) -> typing.Callable[[typing.Any, typing.Any, Number], None]:
+    """Makes a validator for a field that has to be at least (or, if exclusive, above) `minimum`."""
+
+    def validate(instance: typing.Any, attribute: typing.Any, value: Number) -> None:
+        if value < minimum or (exclusive and value == minimum):
+            relation = "more than" if exclusive else "at least"
+            raise ValidationError(
+                f"`{attribute.name}` must be {relation} {minimum}, but is {value}."
+            )
+
+    return validate
+
+
 def _check_file_name(*, name: str, setting: str) -> None:
     """Checks that a setting is the name of a file, not a path."""
     if not isinstance(name, str) or not name or name in (".", "..") or "\0" in name:
@@ -571,15 +611,54 @@ class Ensemble:
     processes a loop that is slower than the members gets only the latest."""
 
     memory_tolerance: Number = attrs.field(
-        default=MEMORY_TOLERANCE, kw_only=True, validator=attrs.validators.ge(1.0)
+        default=MEMORY_TOLERANCE, kw_only=True, validator=_at_least(1.0)
     )
     """How many times the memory assumed for a member it may use before the measurement takes the
     place of the assumption. At least `1`."""
 
     message_causes: Integer = attrs.field(
-        default=MESSAGE_CAUSES, kw_only=True, validator=attrs.validators.ge(1)
+        default=MESSAGE_CAUSES, kw_only=True, validator=_at_least(1)
     )
     """Errors of a chain of causes a failure message takes in, at most. At least `1`."""
+
+    worker_memory_floor: Integer = attrs.field(
+        default=WORKER_MEMORY_FLOOR, kw_only=True, validator=_at_least(0, exclusive=True)
+    )
+    """Bytes a member is assumed to need besides its workspace: those of a worker that holds no case.
+    More than `0`."""
+
+    memory_per_cell: Integer = attrs.field(
+        default=MEMORY_PER_CELL, kw_only=True, validator=_at_least(0)
+    )
+    """Workspace bytes a member is assumed to need for each active cell. At least `0`."""
+
+    serial_row_limit: Integer = attrs.field(
+        default=SERIAL_ROW_LIMIT, kw_only=True, validator=_at_least(0)
+    )
+    """Worker processes only: cells up to which every member gets one thread, since more would sit
+    idle. At least `0`."""
+
+    memory_fraction: Number = attrs.field(
+        default=DEFAULT_MEMORY_FRACTION, kw_only=True, validator=_in_unit_interval
+    )
+    """Worker processes only: share of the available memory the workers may use, if `memory_budget`
+    is not given. More than `0` and at most `1`."""
+
+    growth_limit: Number = attrs.field(
+        default=GROWTH_LIMIT, kw_only=True, validator=_at_least(1.0)
+    )
+    """Worker processes only: a worker whose memory stays more than this many times above that after
+    its first member is replaced after the member. At least `1`."""
+
+    low_memory: Integer = attrs.field(default=LOW_MEMORY, kw_only=True, validator=_at_least(0))
+    """Worker processes only: bytes of free memory below which the end of a worker by a kill, an
+    abort or a segmentation fault is put down to the memory. At least `0`."""
+
+    exit_timeout: Number = attrs.field(
+        default=EXIT_TIMEOUT, kw_only=True, validator=_at_least(0, exclusive=True)
+    )
+    """Worker processes only: seconds a worker with no work has to exit before it is killed. More
+    than `0`."""
 
     def __attrs_post_init__(self) -> None:
         _check_id(value=self.name, what="The ensemble name")
@@ -1498,18 +1577,29 @@ def execute_member(
     yield (*relay.take(), ended)
 
 
-def estimate_memory(member: Member) -> int | None:
+def estimate_memory(
+    member: Member,
+    *,
+    worker_floor: Integer = WORKER_MEMORY_FLOOR,
+    memory_per_cell: Integer = MEMORY_PER_CELL,
+) -> int | None:
     """
     Says how much memory a member is expected to use.
 
     :param member: The member.
+    :param worker_floor: Bytes of a worker that holds no case.
+    :param memory_per_cell: Workspace bytes per cell.
     :returns: Bytes: what the member says, or an estimate from the cells of its case. `None` if the
         case is not built yet, so nothing is known.
     """
     if member.memory is not None:
         return int(member.memory)
     if isinstance(member.case, SimulationCase):
-        return estimate_member_memory(cell_count=count_active_cells(member.case))
+        return estimate_member_memory(
+            cell_count=count_active_cells(member.case),
+            worker_floor=worker_floor,
+            memory_per_cell=memory_per_cell,
+        )
     return None
 
 
@@ -1777,7 +1867,9 @@ class EnsembleRun:
         self.scheduler = Scheduler(
             members=[
                 SchedulerMember(
-                    id=member_id, memory=estimate_memory(member) or 0, priority=member.priority
+                    id=member_id,
+                    memory=self.estimate(member) or 0,
+                    priority=member.priority,
                 )
                 for member_id, member in self.members.items()
             ],
@@ -1786,7 +1878,7 @@ class EnsembleRun:
             options=self.build_scheduler_options(),
             finished_ids=self.resumed_ids,
         )
-        self.default_memory = estimate_member_memory(cell_count=0)
+        self.default_memory = self.estimate_cells(cell_count=0)
         """Bytes assumed for a member whose size is not known: that of the largest one of those
         that has started."""
         self.scheduler.set_default_memory(memory=self.default_memory)
@@ -1937,9 +2029,9 @@ class EnsembleRun:
                     setattr(summary, field.name, field.default)
             self.live_summaries[member_id] = summary
             self.started_at[member_id] = clock.monotonic()
-            if estimate_memory(self.members[member_id]) is None:
+            if self.estimate(self.members[member_id]) is None:
                 # The others like it are likely as large
-                estimate = estimate_member_memory(cell_count=event.info.n_active_cells)
+                estimate = self.estimate_cells(cell_count=event.info.n_active_cells)
                 self.default_memory = max(self.default_memory, estimate)
                 self.scheduler.set_default_memory(memory=self.default_memory)
             notify(
@@ -1982,6 +2074,28 @@ class EnsembleRun:
                 )
             yield from self.collect_ended()
 
+    def estimate(self, member: Member) -> int | None:
+        """
+        :param member: The member.
+        :returns: Its expected memory by the ensemble's settings, `None` if nothing is known.
+        """
+        return estimate_memory(
+            member,
+            worker_floor=self.ensemble.worker_memory_floor,
+            memory_per_cell=self.ensemble.memory_per_cell,
+        )
+
+    def estimate_cells(self, *, cell_count: Integer) -> int:
+        """
+        :param cell_count: Active cells.
+        :returns: The memory of a member of that size by the ensemble's settings.
+        """
+        return estimate_member_memory(
+            cell_count=cell_count,
+            worker_floor=self.ensemble.worker_memory_floor,
+            memory_per_cell=self.ensemble.memory_per_cell,
+        )
+
     def report_memory(self, *, member_id: str, memory: Integer | None) -> None:
         """
         Notes what a member uses, and corrects what the scheduler assumes if it is clearly more.
@@ -1992,7 +2106,7 @@ class EnsembleRun:
         if memory is None:
             return
         self.live_memory[member_id] = max(int(memory), self.live_memory.get(member_id, 0))
-        estimate = estimate_memory(self.members[member_id]) or self.default_memory
+        estimate = self.estimate(self.members[member_id]) or self.default_memory
         if memory > self.ensemble.memory_tolerance * estimate:
             self.scheduler.report_memory(member_id=member_id, memory=memory)
 
