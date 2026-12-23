@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from bores.deck import DeckFile
-from bores.simulation.case import SimulationCase
+from bores.simulation.case.base import SimulationCase
 from bores.types import Integer, Number
 from tests.factories import SPE1_DECK
 

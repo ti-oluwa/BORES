@@ -18,7 +18,7 @@ from bores.deck import DeckFile
 from bores.deck.keywords.base import ArrayKeyword
 from bores.errors import EnsembleError, ValidationError
 from bores.schedule.actions import EndRun
-from bores.simulation.case import SimulationCase
+from bores.simulation.case.base import SimulationCase
 from bores.simulation.control import RunGroup, RunHandle, RunStatus
 from bores.simulation.ensemble import (
     EXIT_TIMEOUT,

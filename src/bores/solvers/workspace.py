@@ -33,8 +33,8 @@ from bores.logs import log_event
 from bores.reservoir.model import Reservoir
 from bores.reservoir.regions import RegionGroups, group_cells_by_region
 from bores.reservoir.workspace import HysteresisWorkspace, ReservoirWorkspace
-from bores.simulation.case import SimulationCase
-from bores.simulation.workspace import SimulationWorkspace
+from bores.simulation.case.base import SimulationCase
+from bores.simulation.case.workspace import SimulationWorkspace
 from bores.solvers.boundary import BoundaryTerms, build_boundary_terms
 from bores.solvers.formulation import (
     PhaseSystem,

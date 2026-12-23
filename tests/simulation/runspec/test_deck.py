@@ -14,9 +14,7 @@ from bores.deck.dimensions import DeckDimensionWarning, check_deck_dimensions, w
 from bores.deck.phases import DeckPhases, read_deck_phases
 from bores.errors import ValidationError
 from bores.grids.base import Grid
-from bores.initialization import (
-    initial_state_needs_equilibration,
-)
+from bores.initialization import initial_state_needs_equilibration
 from bores.reservoir.rock.model import Rock
 from bores.simulation.runspec.deck import (
     get_scheduled_at_start,
@@ -564,7 +562,7 @@ class TestRunSpecLoading:
                 )
 
     def test_a_real_deck_loads_a_case_with_the_deck_derived_run_spec(self) -> None:
-        from bores.simulation.case import load_case
+        from bores.simulation.case.deck import load_case
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")

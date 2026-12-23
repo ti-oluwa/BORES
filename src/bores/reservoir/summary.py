@@ -30,7 +30,7 @@ from bores.types import CellArray, IntCellArray, Integer, Number, UnitSystem
 
 if typing.TYPE_CHECKING:
     from bores.blackoil.compile import CompiledBlackOilModel
-    from bores.simulation.workspace import SimulationWorkspace
+    from bores.simulation.case.workspace import SimulationWorkspace
 
 __all__ = [
     "ANQP",

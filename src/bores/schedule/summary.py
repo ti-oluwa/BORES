@@ -45,7 +45,7 @@ if typing.TYPE_CHECKING:
     import polars as pl  # type: ignore[import]
 
     from bores.deck.file import DeckFile
-    from bores.simulation.workspace import SimulationWorkspace
+    from bores.simulation.case.workspace import SimulationWorkspace
 
 __all__ = [
     "RecordSummary",
@@ -1016,7 +1016,7 @@ def get_workspace(*, context: ScheduleContext) -> "SimulationWorkspace":
     :returns: The run's `SimulationWorkspace`.
     :raises SummaryError: If the key is missing or isn't a `SimulationWorkspace`.
     """
-    from bores.simulation.workspace import SimulationWorkspace
+    from bores.simulation.case.workspace import SimulationWorkspace
 
     workspace = context.extra.get("workspace")
     if not isinstance(workspace, SimulationWorkspace):

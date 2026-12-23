@@ -13,7 +13,8 @@ import pytest
 from bores.blackoil.caches.pvt import PVTCache, compute_pvt_cache
 from bores.deck import DeckFile
 from bores.precision import with_precision
-from bores.simulation.case import SimulationCase, load_case
+from bores.simulation.case.base import SimulationCase
+from bores.simulation.case.deck import load_case
 from bores.types import FloatArray, Number, OneDimension
 
 SALINITY = 30000.0

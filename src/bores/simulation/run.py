@@ -27,14 +27,8 @@ from bores.errors import StopSimulation, ValidationError
 from bores.reservoir.workspace import load_reservoir_state
 from bores.schedule.base import Firings
 from bores.schedule.summary import SummaryReport
-from bores.simulation.case import SimulationCase
-from bores.simulation.control import (
-    RunGroup,
-    RunHandle,
-    RunStatus,
-    leave_current,
-    make_current,
-)
+from bores.simulation.case.base import SimulationCase
+from bores.simulation.control import RunGroup, RunHandle, RunStatus, leave_current, make_current
 from bores.simulation.metrics import Metric, MetricContext, MetricRecorder, count_bytes
 from bores.simulation.observers import (
     Display,

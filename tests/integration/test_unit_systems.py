@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from bores.deck import DeckFile
-from bores.simulation.case import SimulationCase
+from bores.simulation.case.base import SimulationCase
 from bores.types import UnitSystem
 from bores.units import get_conversion_factors
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore

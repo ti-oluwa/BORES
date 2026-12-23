@@ -89,7 +89,7 @@ def gas_water_pvt_tables(tmp_path_factory: pytest.TempPathFactory) -> PVTTables:
     import warnings
 
     from bores.deck import DeckFile
-    from bores.simulation.case import load_case
+    from bores.simulation.case.deck import load_case
     from tests.factories import build_gas_water_text
 
     path = tmp_path_factory.mktemp("deck") / "gaswater.DATA"

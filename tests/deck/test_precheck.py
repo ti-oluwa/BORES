@@ -7,10 +7,10 @@ import pytest
 from bores.deck.file import DeckFile
 from bores.deck.keywords.grid import PORO
 from bores.deck.precheck import find_missing
-from bores.errors import GridImportError, ValidationError
+from bores.errors import CaseLoadError, GridImportError, ValidationError
 from bores.grids.base import Grid
 from bores.reservoir.rock.model import Rock
-from bores.simulation.case import CaseLoadError, check_deck_requirements
+from bores.simulation.case.deck import check_deck_requirements
 from tests.factories import SPE1_DECK
 
 GRID = "METRIC\nSPECGRID\n 2 2 1 1 F /\n"
@@ -246,7 +246,7 @@ def spe1_without_wells() -> DeckFile:
 
 
 def test_a_real_deck_without_wells_loads_as_a_case_with_no_wells() -> None:
-    from bores.simulation.case import load_case
+    from bores.simulation.case.deck import load_case
 
     d = spe1_without_wells()
     assert not d.has_any("WELSPECS", "COMPDAT", "WCONPROD", "WCONINJE")

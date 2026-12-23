@@ -72,7 +72,7 @@ class TestVfpMatchesCorrelation:
     ) -> None:
         """The tubing is marched up with fluids read from a PVT-derived table, not one surface sample."""
         from bores.deck import DeckFile
-        from bores.simulation.case import load_case
+        from bores.simulation.case.deck import load_case
         from bores.wells.hydraulics.dispatch import compute_tubing_head_pressure_from_table
         from bores.wells.hydraulics.tubing_fluids import build_tubing_fluid_table
 
@@ -221,7 +221,7 @@ FREE_GAS = dict(
 @pytest.fixture(scope="module")
 def tubing_fluids() -> TubingFluidTable:
     from bores.deck import DeckFile
-    from bores.simulation.case import load_case
+    from bores.simulation.case.deck import load_case
     from bores.wells.hydraulics.tubing_fluids import build_tubing_fluid_table
 
     case = load_case(

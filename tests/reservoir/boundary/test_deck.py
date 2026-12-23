@@ -16,7 +16,7 @@ from bores.reservoir.boundary.aquifers.carter_tracy import (
     load_carter_tracy_aquifer_from_record,
 )
 from bores.reservoir.boundary.deck import compute_default_aquifer_pressure
-from bores.simulation.case import SimulationCase
+from bores.simulation.case.base import SimulationCase
 from bores.types import Number, UnitSystem
 from bores.units import get_hydrostatic_gradient_factor
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore

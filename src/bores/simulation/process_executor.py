@@ -47,7 +47,7 @@ from multiprocessing.connection import wait as wait_for_any
 from pathlib import Path
 
 from bores.errors import EnsembleError, ValidationError
-from bores.simulation.case import SimulationCase
+from bores.simulation.case.base import SimulationCase
 from bores.simulation.ensemble import (
     GROWTH_LIMIT,
     LOW_MEMORY,

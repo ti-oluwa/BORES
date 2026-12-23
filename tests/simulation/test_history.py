@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from bores.deck import DeckFile
-from bores.simulation.case import SimulationCase
+from bores.simulation.case.base import SimulationCase
 from bores.simulation.observers import HistoryObserver
 from bores.solvers.wells import compute_voidage_weights
 from tests.factories import SPE1_DECK

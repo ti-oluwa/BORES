@@ -10,7 +10,8 @@ from bores.blackoil.satfunc.capillary_pressure.tables import TwoPhaseCapillaryPr
 from bores.blackoil.satfunc.relperm.tables import TwoPhaseRelPermTable
 from bores.deck import DeckFile
 from bores.errors import CaseValidationError, ValidationError
-from bores.simulation.case import SimulationCase, load_case
+from bores.simulation.case.base import SimulationCase
+from bores.simulation.case.deck import load_case
 from bores.timestep.control import Timer
 from bores.types import FloatArray, Number, OneDimension
 from bores.validation import Severity, ValidationReport, validator

@@ -8,7 +8,7 @@ import pytest
 
 from bores.errors import SummaryError, ValidationError
 from bores.schedule.base import ScheduleContext
-from bores.simulation.workspace import SimulationWorkspace
+from bores.simulation.case.workspace import SimulationWorkspace
 from bores.types import Number, UnitSystem
 from bores.wells import summary as well_summary
 from bores.wells.compile import InjectorControlModeTag, ProducerControlModeTag, WellKind

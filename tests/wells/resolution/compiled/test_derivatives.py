@@ -64,7 +64,7 @@ CORRELATIONS = [*sorted(WELLBORES), "hydrostatic", "uniform"]
 @pytest.fixture(scope="module")
 def tubing_fluids() -> typing.Any:
     from bores.deck import DeckFile
-    from bores.simulation.case import load_case
+    from bores.simulation.case.deck import load_case
     from bores.wells.hydraulics.tubing_fluids import build_tubing_fluid_table
 
     case = load_case(

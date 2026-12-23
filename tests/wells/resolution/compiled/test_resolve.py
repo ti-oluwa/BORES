@@ -667,7 +667,7 @@ class TestReferenceDepthBelowTheConnections:
 @pytest.fixture(scope="module")
 def tubing_fluids() -> TubingFluidTable:
     from bores.deck import DeckFile
-    from bores.simulation.case import load_case
+    from bores.simulation.case.deck import load_case
 
     case = load_case(
         DeckFile.from_file("data/SPE1CASE1.DATA", encoding="utf-8"), temperature=200.0

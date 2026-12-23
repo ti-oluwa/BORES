@@ -36,7 +36,8 @@ from bores.initialization import (
 from bores.reservoir.equilibrium import Equilibrium
 from bores.reservoir.model import Reservoir
 from bores.reservoir.state import ReservoirState
-from bores.simulation.case import SimulationCase, load_case
+from bores.simulation.case.base import SimulationCase
+from bores.simulation.case.deck import load_case
 from bores.types import (
     BooleanArray,
     FloatArray,

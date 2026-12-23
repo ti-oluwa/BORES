@@ -24,7 +24,8 @@ from bores.reservoir.deck import (
     load_summary_quantities,
 )
 from bores.schedule.base import Schedule
-from bores.simulation.case import SimulationCase, load_summary_schedule
+from bores.simulation.case.base import SimulationCase
+from bores.simulation.case.deck import load_summary_schedule
 from bores.types import Number, UnitSystem
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 from tests.factories import SPE1_DECK
@@ -92,7 +93,7 @@ def test_deck_requests_become_vectors(tmp_path: Path) -> None:
 
 def test_each_module_schedules_only_its_own_vectors(tmp_path: Path) -> None:
     from bores.reservoir.deck import load_summary_schedule as load_reservoir
-    from bores.simulation.case import load_summary_schedule as load_all
+    from bores.simulation.case.deck import load_summary_schedule as load_all
     from bores.timestep.deck import load_summary_schedule as load_timestep
     from bores.wells.deck import load_summary_schedule as load_wells
 

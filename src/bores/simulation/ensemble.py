@@ -77,14 +77,8 @@ from bores.grids.base import CellStatus
 from bores.reservoir.temperature import Temperature
 from bores.schedule.summary import SummaryReport
 from bores.serde.utils import safe_json_dumps
-from bores.simulation.case import SimulationCase
-from bores.simulation.control import (
-    RunGroup,
-    RunHandle,
-    RunStatus,
-    leave_current,
-    make_current,
-)
+from bores.simulation.case.base import SimulationCase
+from bores.simulation.control import RunGroup, RunHandle, RunStatus, leave_current, make_current
 from bores.simulation.metrics import Metric, MetricRecorder, read_peak_rss, read_process_rss
 from bores.simulation.observers import (
     Display,

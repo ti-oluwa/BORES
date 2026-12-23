@@ -12,7 +12,7 @@ import bores
 from bores.errors import ValidationError
 from bores.reservoir.model import Reservoir
 from bores.reservoir.rock import Rock
-from bores.simulation.case import SimulationCase
+from bores.simulation.case.base import SimulationCase
 from bores.simulation.metrics import Metric
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.simulation.runspec.spec import RunSpec

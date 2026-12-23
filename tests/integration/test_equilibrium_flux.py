@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 
 from bores.deck import DeckFile
-from bores.simulation.case import SimulationCase
-from bores.simulation.workspace import SimulationWorkspace, build_simulation_workspace
+from bores.simulation.case.base import SimulationCase
+from bores.simulation.case.workspace import SimulationWorkspace, build_simulation_workspace
 from bores.types import UnitSystem
 from tests.factories import DEAD_OIL_WATER_DECK
 

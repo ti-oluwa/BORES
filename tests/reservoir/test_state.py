@@ -18,7 +18,7 @@ from bores.reservoir.state import (
     as_dataframe,
 )
 from bores.reservoir.workspace import HysteresisWorkspace
-from bores.simulation.case import SimulationCase
+from bores.simulation.case.base import SimulationCase
 from bores.types import Number, UnitSystem
 from tests.factories import N_CELLS, SPE1_DECK, as_columns, make_grid, make_reservoir_state
 

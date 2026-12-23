@@ -10,7 +10,7 @@ from bores.blackoil.satfunc.regions import SatFunc
 from bores.deck import DeckFile
 from bores.deck.file import DEFAULT_KEYWORDS
 from bores.deck.keywords.grid import PORO
-from bores.simulation.case import load_case
+from bores.simulation.case.deck import load_case
 from bores.types import UnitSystem
 from tests.factories import DATA_DIR
 

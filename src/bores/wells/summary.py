@@ -41,7 +41,7 @@ from bores.wells.schedule import resolve_well
 
 if typing.TYPE_CHECKING:
     from bores.blackoil.compile import CompiledBlackOilModel
-    from bores.simulation.workspace import SimulationWorkspace
+    from bores.simulation.case.workspace import SimulationWorkspace
 
 __all__ = [
     "FGIR",

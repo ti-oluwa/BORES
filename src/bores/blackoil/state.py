@@ -27,7 +27,7 @@ if typing.TYPE_CHECKING:
     import pandas as pd  # type: ignore[import]
     import polars as pl  # type: ignore[import]
 
-    from bores.simulation.workspace import SimulationWorkspace
+    from bores.simulation.case.workspace import SimulationWorkspace
 
 __all__ = ["BlackOilModelState", "as_dataframe", "load_model_state"]
 

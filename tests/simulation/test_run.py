@@ -17,7 +17,7 @@ from bores.errors import CaseValidationError, SimulationError, ValidationError
 from bores.schedule.actions import EndRun
 from bores.schedule.base import Schedule
 from bores.schedule.utils import at
-from bores.simulation.case import SimulationCase
+from bores.simulation.case.base import SimulationCase
 from bores.simulation.control import RunHandle, RunStatus
 from bores.simulation.observers import (
     HistoryObserver,

@@ -17,7 +17,7 @@ from bores.reservoir import summary as rs
 from bores.reservoir.deck import get_fluid_in_place_regions
 from bores.schedule.base import ScheduleContext
 from bores.schedule.summary import SHARED_VALUES_KEY, SummaryReport
-from bores.simulation.case import load_summary_schedule
+from bores.simulation.case.deck import load_summary_schedule
 from bores.types import FloatArray, Number, OneDimension, UnitSystem
 
 PORE_VOLUMES = np.array([1000.0, 2000.0, 3000.0, 4000.0])

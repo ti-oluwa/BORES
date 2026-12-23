@@ -1334,7 +1334,7 @@ def get_well_rate_arrays(
     :returns: `(well_row, workspace.wells)`.
     :raises ValidationError: If `context.extra` has no `SimulationWorkspace` under `"workspace"`.
     """
-    from bores.simulation.workspace import SimulationWorkspace
+    from bores.simulation.case.workspace import SimulationWorkspace
 
     workspace = context.extra.get("workspace")
     if not isinstance(workspace, SimulationWorkspace):

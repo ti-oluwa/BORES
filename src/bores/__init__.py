@@ -6,8 +6,8 @@
 
 from .deck import DeckFile as DeckFile
 from .logs import configure_logging as configure_logging
-from .simulation.case import SimulationCase as SimulationCase
-from .simulation.case import load_case as load_case
+from .simulation.case.base import SimulationCase as SimulationCase
+from .simulation.case.deck import load_case as load_case
 from .simulation.control import RunGroup as RunGroup
 from .simulation.control import RunHandle as RunHandle
 from .simulation.control import RunStatus as RunStatus

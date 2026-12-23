@@ -21,7 +21,7 @@ import bores
 from bores.blackoil.compile import CompiledBlackOilModel
 from bores.schedule.base import Schedule, ScheduleContext
 from bores.schedule.utils import at
-from bores.simulation.case import SimulationCase
+from bores.simulation.case.base import SimulationCase
 from bores.simulation.control import RunHandle, get_current
 from bores.simulation.ensemble import Ensemble, EnsembleSummary, EnsembleUpdate
 from bores.simulation.metrics import MetricContext

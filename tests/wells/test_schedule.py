@@ -91,7 +91,7 @@ class StubWorkspace:
 
 @pytest.fixture
 def stub_workspace_type(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("bores.simulation.workspace.SimulationWorkspace", StubWorkspace)
+    monkeypatch.setattr("bores.simulation.case.workspace.SimulationWorkspace", StubWorkspace)
 
 
 def event_context(

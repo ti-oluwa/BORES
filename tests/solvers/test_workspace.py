@@ -5,7 +5,7 @@ from typing import NamedTuple
 import numpy as np
 import pytest
 
-from bores.simulation.case import SimulationCase
+from bores.simulation.case.base import SimulationCase
 from bores.solvers.formulation import VariableTag
 from bores.solvers.workspace import (
     SolverWorkspace,

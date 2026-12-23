@@ -8,7 +8,7 @@ from bores.blackoil.model import BlackOilModel
 from bores.deck import DeckFile
 from bores.errors import ValidationError
 from bores.reservoir.model import Reservoir
-from bores.simulation.case import load_case
+from bores.simulation.case.deck import load_case
 from bores.types import UnitSystem
 from bores.validation import ValidationReport
 

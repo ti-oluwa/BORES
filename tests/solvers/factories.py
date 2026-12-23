@@ -14,8 +14,8 @@ from bores.deck import DeckFile
 from bores.reservoir.boundary.base import BoundaryCondition
 from bores.reservoir.boundary.compile import compile_boundary_conditions
 from bores.reservoir.boundary.factories import make_boundary_conditions
-from bores.simulation.case import SimulationCase
-from bores.simulation.workspace import SimulationWorkspace, build_simulation_workspace
+from bores.simulation.case.base import SimulationCase
+from bores.simulation.case.workspace import SimulationWorkspace, build_simulation_workspace
 from bores.solvers.workspace import SolverWorkspace, build_solver_workspace
 from bores.types import UnitSystem
 from bores.wells.compile import InjectorControlModeTag, ProducerControlModeTag, WellKind

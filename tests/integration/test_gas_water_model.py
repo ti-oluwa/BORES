@@ -9,7 +9,7 @@ from bores.deck import DeckFile
 from bores.errors import ValidationError
 from bores.initialization import initialize_reservoir_state
 from bores.reservoir.state import ReservoirState
-from bores.simulation.case import SimulationCase
+from bores.simulation.case.base import SimulationCase
 from bores.types import FloatArray, OneDimension
 from tests.factories import SPE1_DECK, build_gas_water_text
 
