@@ -1,10 +1,11 @@
 """
 What the machine can give an ensemble: cores, memory, and how to split them over workers.
 
-The readers take the system facts as arguments (`SystemFacts`, a cgroup root directory), so a test
-can pass made-up facts. `detect_system_facts` is the one function that asks the real machine.
-`plan_execution` turns facts and a request into an `ExecutionPlan`: how many worker processes, how
-many threads each, and the memory the ensemble may use. `workers x threads <= cores` holds for
+The readers take directories (`proc_root`, `cgroup_root`) as arguments, so a test can point them at
+a made-up tree. `detect_system_info` is the one function that asks the real machine, and the
+planners take a `SystemInfo`, which a test can build by hand. `plan_execution` turns it and a
+request into an `ExecutionPlan`: how many worker processes, how many threads each, and the memory
+the ensemble may use. `workers x threads <= cores` holds for
 every automatic choice.
 
 Threads: BLAS and OpenMP read their budget when a worker starts, so `thread_budget_environment`
@@ -15,6 +16,7 @@ worker calls `set_numba_thread_count` instead.
 
 import contextlib
 import logging
+import math
 import os
 import sys
 import threading
@@ -29,15 +31,17 @@ from bores.types import Boolean, Integer, Number
 
 __all__ = [
     "ExecutionPlan",
-    "SystemFacts",
+    "SystemInfo",
     "available_core_count",
     "available_memory",
-    "detect_system_facts",
+    "detect_container",
+    "detect_system_info",
     "estimate_member_memory",
     "memory_allows_launch",
     "plan_execution",
     "read_cgroup_cpu_limit",
     "read_cgroup_memory",
+    "read_cpuset_core_count",
     "set_numba_thread_count",
     "thread_budget_environment",
     "thread_environment",
@@ -50,6 +54,12 @@ KIBIBYTE = 1024
 
 CGROUP_ROOT = Path("/sys/fs/cgroup")
 """Where Linux mounts the control groups."""
+
+PROC_ROOT = Path("/proc")
+"""Where Linux mounts the process information."""
+
+FILESYSTEM_ROOT = Path("/")
+"""The directory the container marker files (`.dockerenv`, `run/.containerenv`) sit in."""
 
 WORKER_MEMORY_FLOOR = 350 * MEBIBYTE
 """Resident memory of a worker that has imported BORES and run a small case (measured)."""
@@ -69,6 +79,15 @@ DEFAULT_MEMORY_FRACTION = 0.8
 _UNLIMITED_CGROUP_BYTES = 1 << 60
 """A cgroup v1 limit above this means no limit (the kernel reports a huge page-aligned number)."""
 
+_CONTAINER_MARKERS = (
+    ("kubernetes", ("kubepods",)),
+    ("podman", ("libpod",)),
+    ("docker", ("docker",)),
+    ("lxc", ("lxc",)),
+    ("unknown", ("containerd", "crio", "cri-", "garden", "buildah")),
+)
+"""Container name and the cgroup path words that give it away, most specific first."""
+
 THREAD_ENVIRONMENT_VARIABLES = (
     "OMP_NUM_THREADS",
     "MKL_NUM_THREADS",
@@ -82,8 +101,17 @@ _environment_lock = threading.Lock()
 
 
 @attrs.frozen(kw_only=True)
-class SystemFacts:
-    """What the machine reports about its cores and memory."""
+class SystemInfo:
+    """
+    What the machine reports about its cores and memory.
+
+    Container limits come from Linux control groups (cgroups), read from the process's own cgroup
+    and every ancestor of it, taking the tightest limit. On macOS and Windows there are no
+    cgroups, so only the `psutil` and `os` values are filled in. Docker Desktop on those systems
+    runs Linux in a virtual machine, so a process inside its containers still gets container
+    values from cgroups. Windows job-object limits are not read. Swap limits (`memory.swap.max`)
+    are ignored.
+    """
 
     logical_core_count: Integer
     """Logical cores of the machine (`os.cpu_count`)."""
@@ -91,20 +119,26 @@ class SystemFacts:
     affinity_core_count: Integer | None = None
     """Cores this process may run on (`os.sched_getaffinity`), `None` where there is no such call."""
 
+    cpuset_core_count: Integer | None = None
+    """Cores the container's cpuset allows, `None` when there is no cpuset information."""
+
     cgroup_cpu_limit: Number | None = None
-    """Cores the container is limited to (quota over period), `None` for no limit."""
+    """Cores the container is limited to (quota over period, tightest level), `None` for no limit."""
 
     memory_available: Integer
-    """Bytes the operating system says can be used without swapping."""
+    """Bytes the operating system says can be used without swapping (a host figure in a container)."""
 
     memory_total: Integer
-    """Bytes of physical memory."""
+    """Bytes of physical memory (the host's, even in a container)."""
 
     cgroup_memory_limit: Integer | None = None
-    """Bytes the container may use, `None` for no limit."""
+    """Bytes the container may use at its tightest level, `None` for no limit."""
 
     cgroup_memory_usage: Integer | None = None
-    """Bytes the container already uses, `None` when unknown."""
+    """Bytes in use at that level, without reclaimable page cache, `None` when unknown."""
+
+    container: str | None = None
+    """`"docker"`, `"podman"`, `"kubernetes"`, `"lxc"`, `"unknown"` or `None` outside a container."""
 
     platform: str = "linux"
     """`sys.platform` of the machine (`"win32"` on Windows)."""
@@ -133,106 +167,243 @@ class ExecutionPlan:
     """What set the worker count: `"request"`, `"cores"`, `"members"`, `"memory"` or `"platform"`."""
 
 
-def read_cgroup_cpu_limit(*, root: Path = CGROUP_ROOT) -> float | None:
+def read_cgroup_cpu_limit(
+    *, proc_root: Path = PROC_ROOT, cgroup_root: Path = CGROUP_ROOT
+) -> float | None:
     """
-    Read the cores a container is limited to.
+    Read the cores a process is limited to.
 
-    Looks at cgroup v2 (`cpu.max`) and then v1 (`cpu/cpu.cfs_quota_us` over
-    `cpu/cpu.cfs_period_us`).
+    The process's cgroup is found in `proc_root/self/cgroup`. Limits are hierarchical, so the
+    quota is read at that cgroup and at every ancestor up to the root, and the smallest wins.
+    cgroup v2 uses `cpu.max` (`quota period` or `max`); v1 uses `cpu.cfs_quota_us` over
+    `cpu.cfs_period_us` (`-1` for none).
 
-    :param root: The cgroup mount directory.
-    :returns: Quota over period, or `None` when there is no limit or the files are missing.
+    :param proc_root: The `/proc` directory.
+    :param cgroup_root: The cgroup mount directory.
+    :returns: The smallest quota over period, or `None` when there is no limit or the files are
+        missing.
     """
-    text = _read_text(path=root / "cpu.max")
-    if text is not None:
-        parts = text.split()
-        if len(parts) == 2 and parts[0] != "max":
-            quota, period = _parse_integer(parts[0]), _parse_integer(parts[1])
-            if quota is not None and period:
-                return quota / period
-        return None
+    is_v2, levels = _controller_levels(
+        controller="cpu", proc_root=proc_root, cgroup_root=cgroup_root
+    )
+    limits: list[float] = []
+    for level in levels:
+        if is_v2:
+            parts = (_read_text(path=level / "cpu.max") or "").split()
+            if len(parts) == 2 and parts[0] != "max":
+                quota, period = _parse_integer(parts[0]), _parse_integer(parts[1])
+                if quota is not None and period and quota > 0:
+                    limits.append(quota / period)
+        else:
+            quota = _parse_integer(_read_text(path=level / "cpu.cfs_quota_us"))
+            period = _parse_integer(_read_text(path=level / "cpu.cfs_period_us"))
+            if quota is not None and period is not None and quota > 0 and period > 0:
+                limits.append(quota / period)
+    return min(limits) if limits else None
 
-    quota = _parse_integer(_read_text(path=root / "cpu" / "cpu.cfs_quota_us"))
-    period = _parse_integer(_read_text(path=root / "cpu" / "cpu.cfs_period_us"))
-    if quota is None or period is None or quota <= 0 or period <= 0:
-        return None
-    return quota / period
 
-
-def read_cgroup_memory(*, root: Path = CGROUP_ROOT) -> tuple[int | None, int | None]:
+def read_cgroup_memory(
+    *, proc_root: Path = PROC_ROOT, cgroup_root: Path = CGROUP_ROOT
+) -> tuple[int | None, int | None]:
     """
     Read a container's memory limit and its current use.
 
-    Looks at cgroup v2 (`memory.max`, `memory.current`) and then v1
-    (`memory/memory.limit_in_bytes`, `memory/memory.usage_in_bytes`).
+    Limits are hierarchical, so every level from the process's cgroup up to the root is read.
+    The answer is the level with the least room (limit minus use); with no limit anywhere it is
+    `(None, use at the process's own level)`. Use leaves out reclaimable page cache the way
+    `docker stats` does: `memory.current` minus `inactive_file` (v2), `memory.usage_in_bytes`
+    minus `total_inactive_file` (v1), never below zero. In v2 a set `memory.high` below
+    `memory.max` counts as the limit. A value of `max`, or a v1 value above 2**60 (the kernel's
+    page-aligned "unlimited"), is no limit. Swap is ignored.
 
-    :param root: The cgroup mount directory.
+    :param proc_root: The `/proc` directory.
+    :param cgroup_root: The cgroup mount directory.
     :returns: `(limit, usage)` in bytes, each `None` when unlimited, unknown or the files are
         missing.
     """
-    if (root / "memory.max").exists():
-        return (
-            _parse_limit(_read_text(path=root / "memory.max")),
-            _parse_integer(_read_text(path=root / "memory.current")),
-        )
-    return (
-        _parse_limit(_read_text(path=root / "memory" / "memory.limit_in_bytes")),
-        _parse_integer(_read_text(path=root / "memory" / "memory.usage_in_bytes")),
+    is_v2, levels = _controller_levels(
+        controller="memory", proc_root=proc_root, cgroup_root=cgroup_root
     )
+    readings: list[tuple[int | None, int | None]] = []
+    for level in levels:
+        if is_v2:
+            limit = _smallest(
+                _parse_limit(_read_text(path=level / "memory.max")),
+                _parse_limit(_read_text(path=level / "memory.high")),
+            )
+            current = _parse_integer(_read_text(path=level / "memory.current"))
+            inactive = _read_stat_value(path=level / "memory.stat", key="inactive_file")
+        else:
+            limit = _parse_limit(_read_text(path=level / "memory.limit_in_bytes"))
+            current = _parse_integer(_read_text(path=level / "memory.usage_in_bytes"))
+            inactive = _read_stat_value(path=level / "memory.stat", key="total_inactive_file")
+        usage = None if current is None else max(0, current - (inactive or 0))
+        readings.append((limit, usage))
+
+    limited = [reading for reading in readings if reading[0] is not None]
+    if limited:
+        return min(limited, key=lambda reading: (reading[0] or 0) - (reading[1] or 0))
+    return (None, readings[0][1] if readings else None)
 
 
-def detect_system_facts(*, cgroup_root: Path = CGROUP_ROOT) -> SystemFacts:
+def read_cpuset_core_count(
+    *, proc_root: Path = PROC_ROOT, cgroup_root: Path = CGROUP_ROOT
+) -> int | None:
     """
-    Ask the machine for its cores and memory.
+    Count the cores the container's cpuset allows.
 
+    Reads `cpuset.cpus.effective` (v2) or `cpuset.cpus` (v1), at the process's cgroup or the
+    nearest ancestor that has a value.
+
+    :param proc_root: The `/proc` directory.
     :param cgroup_root: The cgroup mount directory.
-    :returns: The facts, with the cgroup fields `None` where there is no container limit.
+    :returns: The core count, or `None` when there is no cpuset information.
+    """
+    is_v2, levels = _controller_levels(
+        controller="cpuset", proc_root=proc_root, cgroup_root=cgroup_root
+    )
+    name = "cpuset.cpus.effective" if is_v2 else "cpuset.cpus"
+    for level in levels:
+        count = _count_cpu_list(_read_text(path=level / name))
+        if count:
+            return count
+    return None
+
+
+def detect_container(
+    *,
+    proc_root: Path = PROC_ROOT,
+    filesystem_root: Path = FILESYSTEM_ROOT,
+    environment: typing.Mapping[str, str] | None = None,
+) -> str | None:
+    """
+    Say which kind of container the process runs in.
+
+    Checks `KUBERNETES_SERVICE_HOST`, the marker files `.dockerenv` and `run/.containerenv`, and
+    path words in `proc_root/1/cgroup` and `proc_root/self/cgroup` (`kubepods`, `libpod`,
+    `docker`, `lxc`). Kubernetes is tested first because its containers carry Docker markers
+    too. A path that names a container runtime (`containerd`, `crio`) without saying which gives
+    `"unknown"`. A process in a private cgroup namespace may show none of the path words, in
+    which case the marker files decide.
+
+    :param proc_root: The `/proc` directory.
+    :param filesystem_root: The directory holding `.dockerenv` and `run/.containerenv`.
+    :param environment: The environment variables, `os.environ` by default.
+    :returns: `"docker"`, `"podman"`, `"kubernetes"`, `"lxc"`, `"unknown"`, or `None` outside a
+        container.
+    """
+    env = os.environ if environment is None else environment
+    paths = (
+        (_read_text(path=proc_root / "1" / "cgroup") or "")
+        + " "
+        + (_read_text(path=proc_root / "self" / "cgroup") or "")
+    ).lower()
+    found: set[str] = set()
+    if env.get("KUBERNETES_SERVICE_HOST"):
+        found.add("kubernetes")
+    if (filesystem_root / "run" / ".containerenv").exists():
+        found.add("podman")
+    if (filesystem_root / ".dockerenv").exists():
+        found.add("docker")
+    for name, words in _CONTAINER_MARKERS:
+        if any(word in paths for word in words):
+            found.add(name)
+    for name, _ in _CONTAINER_MARKERS:
+        if name in found:
+            return name
+    return None
+
+
+def detect_system_info(
+    *,
+    proc_root: Path = PROC_ROOT,
+    cgroup_root: Path = CGROUP_ROOT,
+    filesystem_root: Path = FILESYSTEM_ROOT,
+    environment: typing.Mapping[str, str] | None = None,
+) -> SystemInfo:
+    """
+    Ask the machine for its cores, memory and container limits.
+
+    `psutil.virtual_memory()` reports the host's memory inside a container, so the container's
+    limit is kept beside it and `available_memory` holds the larger down. Without cgroups
+    (macOS, Windows) the container fields stay `None`.
+
+    :param proc_root: The `/proc` directory.
+    :param cgroup_root: The cgroup mount directory.
+    :param filesystem_root: The directory holding the container marker files.
+    :param environment: The environment variables, `os.environ` by default.
+    :returns: The system information, with the container fields `None` where there is no limit.
     """
     affinity: int | None = None
     if hasattr(os, "sched_getaffinity"):
         with contextlib.suppress(OSError):
             affinity = len(os.sched_getaffinity(0))
     memory = psutil.virtual_memory()
-    limit, usage = read_cgroup_memory(root=cgroup_root)
-    return SystemFacts(
+    limit, usage = read_cgroup_memory(proc_root=proc_root, cgroup_root=cgroup_root)
+    info = SystemInfo(
         logical_core_count=os.cpu_count() or 1,
         affinity_core_count=affinity,
-        cgroup_cpu_limit=read_cgroup_cpu_limit(root=cgroup_root),
+        cpuset_core_count=read_cpuset_core_count(proc_root=proc_root, cgroup_root=cgroup_root),
+        cgroup_cpu_limit=read_cgroup_cpu_limit(proc_root=proc_root, cgroup_root=cgroup_root),
         memory_available=int(memory.available),
         memory_total=int(memory.total),
         cgroup_memory_limit=limit,
         cgroup_memory_usage=usage,
+        container=detect_container(
+            proc_root=proc_root, filesystem_root=filesystem_root, environment=environment
+        ),
         platform=sys.platform,
     )
+    logger.debug(
+        "System: %d logical cores (affinity %s, cpuset %s, cpu limit %s), memory %d available of "
+        "%d total (container limit %s, in use %s), container %s, platform %s.",
+        info.logical_core_count,
+        info.affinity_core_count,
+        info.cpuset_core_count,
+        info.cgroup_cpu_limit,
+        info.memory_available,
+        info.memory_total,
+        info.cgroup_memory_limit,
+        info.cgroup_memory_usage,
+        info.container,
+        info.platform,
+    )
+    return info
 
 
-def available_core_count(*, facts: SystemFacts) -> int:
+def available_core_count(*, info: SystemInfo) -> int:
     """
-    Cores the ensemble may use: the smallest of the logical count, the CPU affinity and the
-    container's CPU limit (rounded down, but never below one).
+    Cores the ensemble may use.
 
-    :param facts: What the machine reports.
+    The smallest of the logical count, the CPU affinity and the cpuset size, then held down by
+    the container's CPU quota. A fractional quota is rounded up (as the JVM does), so 1.5 cores
+    gives 2, but never above the logical, affinity or cpuset count; the result is at least one.
+
+    :param info: What the machine reports.
     :returns: At least one.
     """
-    count = facts.logical_core_count
-    if facts.affinity_core_count is not None:
-        count = min(count, facts.affinity_core_count)
-    if facts.cgroup_cpu_limit is not None:
-        count = min(count, int(facts.cgroup_cpu_limit))
+    count = info.logical_core_count
+    if info.affinity_core_count is not None:
+        count = min(count, info.affinity_core_count)
+    if info.cpuset_core_count is not None:
+        count = min(count, info.cpuset_core_count)
+    if info.cgroup_cpu_limit is not None:
+        count = min(count, math.ceil(round(info.cgroup_cpu_limit, 6)))
     return max(1, int(count))
 
 
-def available_memory(*, facts: SystemFacts) -> int:
+def available_memory(*, info: SystemInfo) -> int:
     """
     Bytes the ensemble may use: what the system has free, held down by the container's limit
-    minus what the container already uses.
+    minus what the container already uses (page cache excluded). The system's figure is the
+    host's inside a container, so it is never trusted above the container's room.
 
-    :param facts: What the machine reports.
+    :param info: What the machine reports.
     :returns: Bytes, never negative.
     """
-    available = facts.memory_available
-    if facts.cgroup_memory_limit is not None:
-        room = facts.cgroup_memory_limit - (facts.cgroup_memory_usage or 0)
+    available = info.memory_available
+    if info.cgroup_memory_limit is not None:
+        room = info.cgroup_memory_limit - (info.cgroup_memory_usage or 0)
         available = min(available, room)
     return max(0, int(available))
 
@@ -281,7 +452,7 @@ def memory_allows_launch(
 def plan_execution(
     *,
     member_count: Integer,
-    facts: SystemFacts,
+    info: SystemInfo,
     cell_counts: typing.Sequence[Integer] = (),
     member_memory: Integer | None = None,
     worker_count: Integer | None = None,
@@ -298,7 +469,7 @@ def plan_execution(
     A thread count given in the request is used as given.
 
     :param member_count: Members to run.
-    :param facts: What the machine reports.
+    :param info: What the machine reports.
     :param cell_counts: Active cells of the members, used for the memory estimate and to see
         whether threads would help. May be empty.
     :param member_memory: Bytes assumed for the largest member, overriding the estimate.
@@ -320,11 +491,11 @@ def plan_execution(
     if member_count < 0:
         raise ValidationError(f"`member_count` must not be negative, got {member_count}.")
 
-    cores = available_core_count(facts=facts)
+    cores = available_core_count(info=info)
     budget = (
         int(memory_budget)
         if memory_budget is not None
-        else int(available_memory(facts=facts) * DEFAULT_MEMORY_FRACTION)
+        else int(available_memory(info=info) * DEFAULT_MEMORY_FRACTION)
     )
     if member_memory is not None:
         per_member = int(member_memory)
@@ -338,7 +509,7 @@ def plan_execution(
         candidates.append((cores, "cores"))
     candidates.append((max(1, int(member_count)), "members"))
     candidates.append((max(1, budget // per_member), "memory"))
-    if facts.platform == "win32":
+    if info.platform == "win32":
         candidates.append((WINDOWS_WORKER_LIMIT, "platform"))
     workers, limited_by = min(candidates, key=lambda candidate: candidate[0])
     workers = max(1, workers)
@@ -434,6 +605,76 @@ def _parse_integer(text: str | None) -> int | None:
         return int(text)
     except ValueError:
         return None
+
+
+def _smallest(*values: int | None) -> int | None:
+    present = [value for value in values if value is not None]
+    return min(present) if present else None
+
+
+def _read_stat_value(*, path: Path, key: str) -> int | None:
+    text = _read_text(path=path)
+    if text is None:
+        return None
+    for line in text.splitlines():
+        name, _, value = line.partition(" ")
+        if name == key:
+            return _parse_integer(value.strip())
+    return None
+
+
+def _count_cpu_list(text: str | None) -> int | None:
+    """Count the cores in a list such as `0-3,8,10-11`."""
+    if not text:
+        return None
+    count = 0
+    for part in text.split(","):
+        first, _, last = part.strip().partition("-")
+        start, stop = _parse_integer(first), _parse_integer(last or first)
+        if start is None or stop is None or stop < start:
+            return None
+        count += stop - start + 1
+    return count
+
+
+def _read_cgroup_entries(*, proc_root: Path) -> list[tuple[tuple[str, ...], str]]:
+    """Read `proc_root/self/cgroup` as `(controllers, path)`, the v2 line having no controllers."""
+    entries: list[tuple[tuple[str, ...], str]] = []
+    for line in (_read_text(path=proc_root / "self" / "cgroup") or "").splitlines():
+        _, _, rest = line.partition(":")
+        controllers, _, path = rest.partition(":")
+        entries.append((tuple(name for name in controllers.split(",") if name), path))
+    return entries
+
+
+def _controller_levels(
+    *, controller: str, proc_root: Path, cgroup_root: Path
+) -> tuple[bool, list[Path]]:
+    """
+    Find the cgroup directories to read for a controller, from the process's own up to the root.
+
+    :returns: Whether the hierarchy is v2, and the directories, own level first. When the
+        process's cgroup path is not below the mount (a private cgroup namespace, or v1 inside
+        Docker) the mount directory itself is the only level.
+    """
+    entries = _read_cgroup_entries(proc_root=proc_root)
+    if (cgroup_root / "cgroup.controllers").exists():
+        base = cgroup_root
+        path = next((path for controllers, path in entries if not controllers), "/")
+        is_v2 = True
+    else:
+        is_v2 = False
+        base, path = cgroup_root / controller, "/"
+        for controllers, entry_path in entries:
+            if controller in controllers:
+                joined = cgroup_root / ",".join(controllers)
+                base = joined if joined.is_dir() else base
+                path = entry_path
+                break
+    parts = [part for part in path.split("/") if part not in ("", ".", "..")]
+    if not (base.joinpath(*parts)).is_dir():
+        return is_v2, [base]
+    return is_v2, [base.joinpath(*parts[:depth]) for depth in range(len(parts), -1, -1)]
 
 
 def _parse_limit(text: str | None) -> int | None:
