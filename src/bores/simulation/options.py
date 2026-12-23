@@ -497,7 +497,7 @@ class NewtonOptions:
     """
 
     maximum_pressure_change_relative: Number = attrs.field(
-        default=0.3,
+        default=1.0,
         validator=attrs.validators.and_(
             attrs.validators.gt(0.0),
             attrs.validators.le(1.0),

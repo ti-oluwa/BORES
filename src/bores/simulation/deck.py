@@ -106,6 +106,13 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
 
     step_limit_settings: dict[str, typing.Any] = {}
     maximum_pressure_change = customised(iteration_items, "maximum_pressure_change_per_time_step")
+    if maximum_pressure_change is None and tuning:
+        # A deck that has a `TUNING` keyword has set this limit, to the keyword's own default
+        # (1e6, in the deck's pressure units) when it left the item out, not to BORES's
+        maximum_pressure_change = float(
+            iteration_items.get("maximum_pressure_change_per_time_step")
+            or TUNING_DEFAULTS["maximum_pressure_change_per_time_step"]
+        )
     if maximum_pressure_change is not None and maximum_pressure_change > 0.0:
         step_limit_settings["maximum_pressure_change"] = maximum_pressure_change
 

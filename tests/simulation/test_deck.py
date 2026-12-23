@@ -297,20 +297,32 @@ class TestRunSpecLoading:
             assert spec.step_limit_options.maximum_pressure_change == 500.0
             assert spec.step_limit_options.maximum_saturation_change == 0.2
 
-        def test_a_saturation_limit_alone_keeps_the_pressure_limit_in_the_deck_units(self) -> None:
-            untuned = load_run_spec(deck_run_spec_loading())
+        def test_a_deck_with_tuning_takes_the_keywords_own_pressure_limit_when_it_names_none(
+            self,
+        ) -> None:
+            # A deck that has `TUNING` has set the limit, to the keyword's default (1e6, in the
+            # deck's pressure units) where it gave none. BORES's own 1000 psi would stop a first
+            # step that must raise pressure far more than that, as SPE10 does.
             spec = load_run_spec(
                 deck_run_spec_loading("TUNING\n /\n /\n 1* 1* 1* 1* 1* 1* 1* 0.2 /\n")
             )
-            assert (
-                spec.step_limit_options.maximum_pressure_change
-                == untuned.step_limit_options.maximum_pressure_change
-            )
+            assert spec.step_limit_options.maximum_pressure_change == 1e6
+            assert spec.step_limit_options.maximum_saturation_change == 0.2
 
-        def test_defaulted_items_leave_the_defaults(self) -> None:
+        def test_a_deck_without_tuning_keeps_the_default_pressure_limit(self) -> None:
+            untuned = load_run_spec(deck_run_spec_loading())
+            assert untuned.step_limit_options.maximum_pressure_change < 1e6
+
+        def test_defaulted_tuning_items_leave_the_saturation_limit_and_free_the_pressure_one(
+            self,
+        ) -> None:
             spec = load_run_spec(deck_run_spec_loading("TUNING\n /\n /\n 1* /\n"))
             untuned = load_run_spec(deck_run_spec_loading())
-            assert spec.step_limit_options == untuned.step_limit_options
+            assert (
+                spec.step_limit_options.maximum_saturation_change
+                == untuned.step_limit_options.maximum_saturation_change
+            )
+            assert spec.step_limit_options.maximum_pressure_change == 1e6
 
     class TestRunSpec:
         def test_spe1(self) -> None:

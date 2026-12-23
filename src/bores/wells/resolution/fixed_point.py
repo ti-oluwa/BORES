@@ -1156,6 +1156,8 @@ def solve_hydrostatic(
     surface_water_rate = 0.0
     surface_gas_rate = 0.0
     converged = False
+    relaxation = 1.0
+    previous_signed_change = 0.0
     for _ in range(max_iterations):
         (
             oil_rate,
@@ -1173,6 +1175,9 @@ def solve_hydrostatic(
             radial_flow_constant=radial_flow_constant,
         )
         new_total_rate = oil_rate + water_rate + gas_rate
+        previous_pressures = workspace.connection_pressures
+        if relaxation < 1.0:
+            previous_pressures = workspace.connection_pressures.copy()
         walk_hydrostatic_pressures(
             reference_depth=reference_depth,
             reference_measured_depth=workspace.reference_measured_depth,
@@ -1187,10 +1192,23 @@ def solve_hydrostatic(
             pressure_per_density_and_depth=pressure_per_density_and_depth,
             pressures=workspace.connection_pressures,
         )
+        if relaxation < 1.0:
+            relax_pressures(
+                previous=previous_pressures,
+                pressures=workspace.connection_pressures,
+                relaxation=relaxation,
+            )
+        signed_change = new_total_rate - total_rate
         if has_settled(new_total_rate=new_total_rate, total_rate=total_rate, tolerance=tolerance):
             total_rate = new_total_rate
             converged = True
             break
+        relaxation = adjust_relaxation(
+            relaxation=relaxation,
+            signed_change=signed_change,
+            previous_signed_change=previous_signed_change,
+        )
+        previous_signed_change = signed_change
         previous_total_rate = total_rate
         total_rate = new_total_rate
 
