@@ -1309,7 +1309,17 @@ class BisectionResult(typing.NamedTuple):
     """The reference pressure of the last solve."""
 
     result: FixedPointResult
-    """The last solve. If it didn't converge, the bisection stopped there."""
+    """
+    The solve at `bhp`. If it didn't converge, the bisection stopped there and `bhp` is the
+    pressure it didn't converge at.
+    """
+
+    target_hit: Boolean
+    """
+    Whether the total rate at `bhp` is within tolerance of the target. When it is not, the search
+    ran out of trials or its bracket closed on a jump in the rate, and `bhp` is the converged
+    trial nearest the target with the target's sign.
+    """
 
 
 class Bracket(typing.NamedTuple):
@@ -1428,6 +1438,151 @@ def narrow_bracket(
     )
 
 
+BRACKET_CLOSURE_TOLERANCE = 1e-9
+"""
+Relative width of a bracket (of its larger bound, or one) at which a search for a reference
+pressure stops. A rate that jumps at one pressure leaves a bracket that closes on the jump without
+ever holding the target, and no further trial can improve on it.
+"""
+
+
+class Closest(typing.NamedTuple):
+    """The converged trial of a rate search that is nearest the target so far."""
+
+    bhp: Number
+    """Its reference pressure. `NaN` until a trial has converged."""
+
+    gap: Number
+    """Its distance from the target, as a magnitude."""
+
+    wrong_sign: Boolean
+    """Whether its rate has the opposite sign to the target, as an injector's backflow does."""
+
+
+@numba.njit(cache=True)
+def make_closest() -> Closest:
+    """
+    Starts the record of the trial nearest the target.
+
+    :returns: A record with no trial in it.
+    """
+    return Closest(bhp=math.nan, gap=math.inf, wrong_sign=True)
+
+
+@numba.njit(cache=True)
+def update_closest(closest: Closest, trial: Number, value: Number, target: Number) -> Closest:
+    """
+    Compares a converged trial with the nearest one so far. A rate of the target's sign always
+    beats one of the opposite sign, so that a search a jump in the rate leaves unresolved never
+    ends on a trial that is flowing the wrong way.
+
+    :param closest: The nearest trial so far.
+    :param trial: The reference pressure that was solved at.
+    :param value: The total rate at `trial`.
+    :param target: The total rate to match.
+    :returns: The nearer of the two.
+    """
+    gap = abs(value - target)
+    # A target of zero is approached from the flowing side: a negative rate is backflow
+    wrong_sign = value * target < 0.0 or (target == 0.0 and value < 0.0)
+    if wrong_sign == closest.wrong_sign:
+        is_nearer = gap <= closest.gap
+    else:
+        is_nearer = not wrong_sign
+
+    if is_nearer:
+        return Closest(bhp=np.float64(trial), gap=gap, wrong_sign=wrong_sign)
+    return closest
+
+
+@numba.njit(cache=True)
+def save_connection_rates(
+    workspace: PerforationWorkspace,
+) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension], NumberArray[OneDimension]]:
+    """
+    Copies the connection rates a solve left in a workspace, to start another solve from.
+
+    :param workspace: The well's workspace.
+    :returns: The oil, water and gas rate at each connection.
+    """
+    return (
+        workspace.connection_oil_rates.copy(),
+        workspace.connection_water_rates.copy(),
+        workspace.connection_gas_rates.copy(),
+    )
+
+
+@numba.njit(cache=True)
+def restore_connection_rates(
+    workspace: PerforationWorkspace,
+    saved: tuple[NumberArray[OneDimension], NumberArray[OneDimension], NumberArray[OneDimension]],
+) -> None:
+    """
+    Puts connection rates saved by `save_connection_rates` back in a workspace.
+
+    :param workspace: The well's workspace.
+    :param saved: The oil, water and gas rate at each connection.
+    """
+    workspace.connection_oil_rates[:] = saved[0]
+    workspace.connection_water_rates[:] = saved[1]
+    workspace.connection_gas_rates[:] = saved[2]
+
+
+@numba.njit(cache=True)
+def is_bracket_closed(bracket: Bracket) -> Boolean:
+    """
+    Tells whether a bracket is too narrow to hold a pressure worth solving at.
+
+    :param bracket: The bracket so far.
+    :returns: Whether its width is below `BRACKET_CLOSURE_TOLERANCE` of its larger bound.
+    A search stops on it only once a solve has settled, as it has nothing to answer with before.
+    """
+    width = bracket.high - bracket.low
+    return width <= BRACKET_CLOSURE_TOLERANCE * max(abs(bracket.high), abs(bracket.low), 1.0)
+
+
+@numba.njit(cache=True)
+def get_reference_pressure_range(
+    workspace: PerforationWorkspace, reference_depth: Number, column_scale: Number
+) -> tuple[Number, Number]:
+    """
+    Finds the reference pressures that can matter to a rate search, from the cell pressures at
+    the connections and the weight of the fluid between them and the well's reference depth.
+
+    The pressure at a connection is the reference pressure plus the weight of that column, so
+    a connection that sits above the reference depth needs a reference pressure above its cell
+    pressure to be drawn down, and one below it needs one under. The column is taken at the
+    density of the densest phase at the connection, which bounds what the flowing fluid
+    weighs.
+
+    :param workspace: The well's workspace, with the fluids and depths of its connections.
+    :param reference_depth: The well's BHP/THP reporting datum.
+    :param column_scale: The pressure of a column of density one and length one. Zero if the
+        pressure at the connections does not follow the weight of the fluid.
+    :returns: `(lowest, highest)`. Below `lowest` every connection is above its cell pressure,
+        and above `highest` every connection is below it.
+    """
+    fluids = workspace.connection_fluids
+    lowest = math.inf
+    highest = -math.inf
+    for index in range(fluids.pressures.shape[0]):
+        density = 0.0
+        for phase_density in (
+            fluids.oil_densities[index],
+            fluids.water_densities[index],
+            fluids.gas_densities[index],
+        ):
+            if math.isfinite(phase_density) and phase_density > density:
+                density = phase_density
+        column = (
+            column_scale * density * (reference_depth - workspace.representative_depths[index])
+        )
+        pressure = fluids.pressures[index]
+        lowest = min(lowest, pressure - max(-column, 0.0))
+        highest = max(highest, pressure + max(column, 0.0))
+    return lowest, highest
+
+
 @numba.njit(cache=True)
 def bisect_homogeneous(
     model: HomogeneousWellbore,
@@ -1481,7 +1636,9 @@ def bisect_homogeneous(
         surface-condition one.
     :param max_bisections: The most steps to take.
     :param rate_tolerance: Relative tolerance on the match to `target`.
-    :returns: The reference pressure of the last solve, and that solve.
+    :returns: The reference pressure that was chosen, the solve at it, and whether its rate
+        matches `target`. A search that ends without a match chooses the converged trial nearest
+        the target whose rate has the target's sign, or the nearest if none has.
     """
     trial = 0.5 * (low + high)
     bracket = make_bracket(low=low, high=high)
@@ -1496,8 +1653,17 @@ def bisect_homogeneous(
         surface_water_rate=0.0,
         surface_gas_rate=0.0,
     )
-    for step in range(max_bisections):
-        trial = get_trial_pressure(bracket=bracket)
+    closest = make_closest()
+    saved = save_connection_rates(workspace=workspace)
+    target_hit = False
+    is_finishing = False
+    # One solve more than the trials, to solve again at the nearest pressure when it was not
+    # the last one
+    for step in range(max_bisections + 1):
+        trial = closest.bhp if is_finishing else get_trial_pressure(bracket=bracket)
+        if is_finishing:
+            # The nearest trial's own rates, so that it settles as it did
+            restore_connection_rates(workspace=workspace, saved=saved)
         result = solve_homogeneous(
             model=model,
             reference_depth=reference_depth,
@@ -1514,6 +1680,8 @@ def bisect_homogeneous(
             tubing_fluid_table=tubing_fluid_table,
             warm_start=step > 0,
         )
+        if is_finishing:
+            break
         if reservoir_condition:
             value = result.oil_rate + result.water_rate + result.gas_rate
         else:
@@ -1525,28 +1693,38 @@ def bisect_homogeneous(
             )
 
         gap = value - target
-        if not result.converged:
-            # A trial that does not settle still shows which side of the target it is on, so the
-            # bracket narrows on it, and only a converged trial is accepted as the answer
-            if step == max_bisections - 1 or not math.isfinite(gap):
-                return BisectionResult(bhp=trial, result=result)
-            bracket = narrow_bracket(
-                bracket=bracket,
-                trial=trial,
-                gap=gap,
-                increases_with_pressure=is_injector,
-            )
-            continue
-
-        if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
-            break
+        # A producer that flows nothing is past the pressure that stops it, whatever the other
+        # phases do there, not a match for a rate target of zero
+        is_idle = (not is_injector) and target == 0.0 and value == 0.0
+        if is_idle:
+            gap = -2.0 * rate_tolerance
+        if result.converged and math.isfinite(gap):
+            if not is_idle:
+                closest = update_closest(closest=closest, trial=trial, value=value, target=target)
+                if closest.bhp == trial:
+                    saved = save_connection_rates(workspace=workspace)
+            if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
+                target_hit = True
+                break
+        elif not math.isfinite(gap):
+            return BisectionResult(bhp=trial, result=result, target_hit=False)
+        # A trial that does not settle still shows which side of the target it is on, so the
+        # bracket narrows on it, and only a converged trial is accepted as the answer
         bracket = narrow_bracket(
             bracket=bracket,
             trial=trial,
             gap=gap,
             increases_with_pressure=is_injector,
         )
-    return BisectionResult(bhp=trial, result=result)
+        if step == max_bisections - 1 or (
+            is_bracket_closed(bracket=bracket) and not math.isnan(closest.bhp)
+        ):
+            if math.isnan(closest.bhp):
+                return BisectionResult(bhp=trial, result=result, target_hit=False)
+            if closest.bhp == trial:
+                break
+            is_finishing = True
+    return BisectionResult(bhp=trial, result=result, target_hit=target_hit)
 
 
 @numba.njit(cache=True)
@@ -1602,7 +1780,9 @@ def bisect_beggs_and_brill(
         surface-condition one.
     :param max_bisections: The most steps to take.
     :param rate_tolerance: Relative tolerance on the match to `target`.
-    :returns: The reference pressure of the last solve, and that solve.
+    :returns: The reference pressure that was chosen, the solve at it, and whether its rate
+        matches `target`. A search that ends without a match chooses the converged trial nearest
+        the target whose rate has the target's sign, or the nearest if none has.
     """
     trial = 0.5 * (low + high)
     bracket = make_bracket(low=low, high=high)
@@ -1617,8 +1797,17 @@ def bisect_beggs_and_brill(
         surface_water_rate=0.0,
         surface_gas_rate=0.0,
     )
-    for step in range(max_bisections):
-        trial = get_trial_pressure(bracket=bracket)
+    closest = make_closest()
+    saved = save_connection_rates(workspace=workspace)
+    target_hit = False
+    is_finishing = False
+    # One solve more than the trials, to solve again at the nearest pressure when it was not
+    # the last one
+    for step in range(max_bisections + 1):
+        trial = closest.bhp if is_finishing else get_trial_pressure(bracket=bracket)
+        if is_finishing:
+            # The nearest trial's own rates, so that it settles as it did
+            restore_connection_rates(workspace=workspace, saved=saved)
         result = solve_beggs_and_brill(
             model=model,
             reference_depth=reference_depth,
@@ -1635,6 +1824,8 @@ def bisect_beggs_and_brill(
             tubing_fluid_table=tubing_fluid_table,
             warm_start=step > 0,
         )
+        if is_finishing:
+            break
         if reservoir_condition:
             value = result.oil_rate + result.water_rate + result.gas_rate
         else:
@@ -1646,28 +1837,38 @@ def bisect_beggs_and_brill(
             )
 
         gap = value - target
-        if not result.converged:
-            # A trial that does not settle still shows which side of the target it is on, so the
-            # bracket narrows on it, and only a converged trial is accepted as the answer
-            if step == max_bisections - 1 or not math.isfinite(gap):
-                return BisectionResult(bhp=trial, result=result)
-            bracket = narrow_bracket(
-                bracket=bracket,
-                trial=trial,
-                gap=gap,
-                increases_with_pressure=is_injector,
-            )
-            continue
-
-        if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
-            break
+        # A producer that flows nothing is past the pressure that stops it, whatever the other
+        # phases do there, not a match for a rate target of zero
+        is_idle = (not is_injector) and target == 0.0 and value == 0.0
+        if is_idle:
+            gap = -2.0 * rate_tolerance
+        if result.converged and math.isfinite(gap):
+            if not is_idle:
+                closest = update_closest(closest=closest, trial=trial, value=value, target=target)
+                if closest.bhp == trial:
+                    saved = save_connection_rates(workspace=workspace)
+            if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
+                target_hit = True
+                break
+        elif not math.isfinite(gap):
+            return BisectionResult(bhp=trial, result=result, target_hit=False)
+        # A trial that does not settle still shows which side of the target it is on, so the
+        # bracket narrows on it, and only a converged trial is accepted as the answer
         bracket = narrow_bracket(
             bracket=bracket,
             trial=trial,
             gap=gap,
             increases_with_pressure=is_injector,
         )
-    return BisectionResult(bhp=trial, result=result)
+        if step == max_bisections - 1 or (
+            is_bracket_closed(bracket=bracket) and not math.isnan(closest.bhp)
+        ):
+            if math.isnan(closest.bhp):
+                return BisectionResult(bhp=trial, result=result, target_hit=False)
+            if closest.bhp == trial:
+                break
+            is_finishing = True
+    return BisectionResult(bhp=trial, result=result, target_hit=target_hit)
 
 
 @numba.njit(cache=True)
@@ -1723,7 +1924,9 @@ def bisect_hagedorn_brown(
         surface-condition one.
     :param max_bisections: The most steps to take.
     :param rate_tolerance: Relative tolerance on the match to `target`.
-    :returns: The reference pressure of the last solve, and that solve.
+    :returns: The reference pressure that was chosen, the solve at it, and whether its rate
+        matches `target`. A search that ends without a match chooses the converged trial nearest
+        the target whose rate has the target's sign, or the nearest if none has.
     """
     trial = 0.5 * (low + high)
     bracket = make_bracket(low=low, high=high)
@@ -1738,8 +1941,17 @@ def bisect_hagedorn_brown(
         surface_water_rate=0.0,
         surface_gas_rate=0.0,
     )
-    for step in range(max_bisections):
-        trial = get_trial_pressure(bracket=bracket)
+    closest = make_closest()
+    saved = save_connection_rates(workspace=workspace)
+    target_hit = False
+    is_finishing = False
+    # One solve more than the trials, to solve again at the nearest pressure when it was not
+    # the last one
+    for step in range(max_bisections + 1):
+        trial = closest.bhp if is_finishing else get_trial_pressure(bracket=bracket)
+        if is_finishing:
+            # The nearest trial's own rates, so that it settles as it did
+            restore_connection_rates(workspace=workspace, saved=saved)
         result = solve_hagedorn_brown(
             model=model,
             reference_depth=reference_depth,
@@ -1756,6 +1968,8 @@ def bisect_hagedorn_brown(
             tubing_fluid_table=tubing_fluid_table,
             warm_start=step > 0,
         )
+        if is_finishing:
+            break
         if reservoir_condition:
             value = result.oil_rate + result.water_rate + result.gas_rate
         else:
@@ -1767,28 +1981,38 @@ def bisect_hagedorn_brown(
             )
 
         gap = value - target
-        if not result.converged:
-            # A trial that does not settle still shows which side of the target it is on, so the
-            # bracket narrows on it, and only a converged trial is accepted as the answer
-            if step == max_bisections - 1 or not math.isfinite(gap):
-                return BisectionResult(bhp=trial, result=result)
-            bracket = narrow_bracket(
-                bracket=bracket,
-                trial=trial,
-                gap=gap,
-                increases_with_pressure=is_injector,
-            )
-            continue
-
-        if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
-            break
+        # A producer that flows nothing is past the pressure that stops it, whatever the other
+        # phases do there, not a match for a rate target of zero
+        is_idle = (not is_injector) and target == 0.0 and value == 0.0
+        if is_idle:
+            gap = -2.0 * rate_tolerance
+        if result.converged and math.isfinite(gap):
+            if not is_idle:
+                closest = update_closest(closest=closest, trial=trial, value=value, target=target)
+                if closest.bhp == trial:
+                    saved = save_connection_rates(workspace=workspace)
+            if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
+                target_hit = True
+                break
+        elif not math.isfinite(gap):
+            return BisectionResult(bhp=trial, result=result, target_hit=False)
+        # A trial that does not settle still shows which side of the target it is on, so the
+        # bracket narrows on it, and only a converged trial is accepted as the answer
         bracket = narrow_bracket(
             bracket=bracket,
             trial=trial,
             gap=gap,
             increases_with_pressure=is_injector,
         )
-    return BisectionResult(bhp=trial, result=result)
+        if step == max_bisections - 1 or (
+            is_bracket_closed(bracket=bracket) and not math.isnan(closest.bhp)
+        ):
+            if math.isnan(closest.bhp):
+                return BisectionResult(bhp=trial, result=result, target_hit=False)
+            if closest.bhp == trial:
+                break
+            is_finishing = True
+    return BisectionResult(bhp=trial, result=result, target_hit=target_hit)
 
 
 @numba.njit(cache=True)
@@ -1844,7 +2068,9 @@ def bisect_gray(
         surface-condition one.
     :param max_bisections: The most steps to take.
     :param rate_tolerance: Relative tolerance on the match to `target`.
-    :returns: The reference pressure of the last solve, and that solve.
+    :returns: The reference pressure that was chosen, the solve at it, and whether its rate
+        matches `target`. A search that ends without a match chooses the converged trial nearest
+        the target whose rate has the target's sign, or the nearest if none has.
     """
     trial = 0.5 * (low + high)
     bracket = make_bracket(low=low, high=high)
@@ -1859,8 +2085,17 @@ def bisect_gray(
         surface_water_rate=0.0,
         surface_gas_rate=0.0,
     )
-    for step in range(max_bisections):
-        trial = get_trial_pressure(bracket=bracket)
+    closest = make_closest()
+    saved = save_connection_rates(workspace=workspace)
+    target_hit = False
+    is_finishing = False
+    # One solve more than the trials, to solve again at the nearest pressure when it was not
+    # the last one
+    for step in range(max_bisections + 1):
+        trial = closest.bhp if is_finishing else get_trial_pressure(bracket=bracket)
+        if is_finishing:
+            # The nearest trial's own rates, so that it settles as it did
+            restore_connection_rates(workspace=workspace, saved=saved)
         result = solve_gray(
             model=model,
             reference_depth=reference_depth,
@@ -1877,6 +2112,8 @@ def bisect_gray(
             tubing_fluid_table=tubing_fluid_table,
             warm_start=step > 0,
         )
+        if is_finishing:
+            break
         if reservoir_condition:
             value = result.oil_rate + result.water_rate + result.gas_rate
         else:
@@ -1888,28 +2125,38 @@ def bisect_gray(
             )
 
         gap = value - target
-        if not result.converged:
-            # A trial that does not settle still shows which side of the target it is on, so the
-            # bracket narrows on it, and only a converged trial is accepted as the answer
-            if step == max_bisections - 1 or not math.isfinite(gap):
-                return BisectionResult(bhp=trial, result=result)
-            bracket = narrow_bracket(
-                bracket=bracket,
-                trial=trial,
-                gap=gap,
-                increases_with_pressure=is_injector,
-            )
-            continue
-
-        if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
-            break
+        # A producer that flows nothing is past the pressure that stops it, whatever the other
+        # phases do there, not a match for a rate target of zero
+        is_idle = (not is_injector) and target == 0.0 and value == 0.0
+        if is_idle:
+            gap = -2.0 * rate_tolerance
+        if result.converged and math.isfinite(gap):
+            if not is_idle:
+                closest = update_closest(closest=closest, trial=trial, value=value, target=target)
+                if closest.bhp == trial:
+                    saved = save_connection_rates(workspace=workspace)
+            if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
+                target_hit = True
+                break
+        elif not math.isfinite(gap):
+            return BisectionResult(bhp=trial, result=result, target_hit=False)
+        # A trial that does not settle still shows which side of the target it is on, so the
+        # bracket narrows on it, and only a converged trial is accepted as the answer
         bracket = narrow_bracket(
             bracket=bracket,
             trial=trial,
             gap=gap,
             increases_with_pressure=is_injector,
         )
-    return BisectionResult(bhp=trial, result=result)
+        if step == max_bisections - 1 or (
+            is_bracket_closed(bracket=bracket) and not math.isnan(closest.bhp)
+        ):
+            if math.isnan(closest.bhp):
+                return BisectionResult(bhp=trial, result=result, target_hit=False)
+            if closest.bhp == trial:
+                break
+            is_finishing = True
+    return BisectionResult(bhp=trial, result=result, target_hit=target_hit)
 
 
 @numba.njit(cache=True)
@@ -1965,7 +2212,9 @@ def bisect_woldesemayat_ghajar(
         surface-condition one.
     :param max_bisections: The most steps to take.
     :param rate_tolerance: Relative tolerance on the match to `target`.
-    :returns: The reference pressure of the last solve, and that solve.
+    :returns: The reference pressure that was chosen, the solve at it, and whether its rate
+        matches `target`. A search that ends without a match chooses the converged trial nearest
+        the target whose rate has the target's sign, or the nearest if none has.
     """
     trial = 0.5 * (low + high)
     bracket = make_bracket(low=low, high=high)
@@ -1980,8 +2229,17 @@ def bisect_woldesemayat_ghajar(
         surface_water_rate=0.0,
         surface_gas_rate=0.0,
     )
-    for step in range(max_bisections):
-        trial = get_trial_pressure(bracket=bracket)
+    closest = make_closest()
+    saved = save_connection_rates(workspace=workspace)
+    target_hit = False
+    is_finishing = False
+    # One solve more than the trials, to solve again at the nearest pressure when it was not
+    # the last one
+    for step in range(max_bisections + 1):
+        trial = closest.bhp if is_finishing else get_trial_pressure(bracket=bracket)
+        if is_finishing:
+            # The nearest trial's own rates, so that it settles as it did
+            restore_connection_rates(workspace=workspace, saved=saved)
         result = solve_woldesemayat_ghajar(
             model=model,
             reference_depth=reference_depth,
@@ -1998,6 +2256,8 @@ def bisect_woldesemayat_ghajar(
             tubing_fluid_table=tubing_fluid_table,
             warm_start=step > 0,
         )
+        if is_finishing:
+            break
         if reservoir_condition:
             value = result.oil_rate + result.water_rate + result.gas_rate
         else:
@@ -2009,28 +2269,38 @@ def bisect_woldesemayat_ghajar(
             )
 
         gap = value - target
-        if not result.converged:
-            # A trial that does not settle still shows which side of the target it is on, so the
-            # bracket narrows on it, and only a converged trial is accepted as the answer
-            if step == max_bisections - 1 or not math.isfinite(gap):
-                return BisectionResult(bhp=trial, result=result)
-            bracket = narrow_bracket(
-                bracket=bracket,
-                trial=trial,
-                gap=gap,
-                increases_with_pressure=is_injector,
-            )
-            continue
-
-        if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
-            break
+        # A producer that flows nothing is past the pressure that stops it, whatever the other
+        # phases do there, not a match for a rate target of zero
+        is_idle = (not is_injector) and target == 0.0 and value == 0.0
+        if is_idle:
+            gap = -2.0 * rate_tolerance
+        if result.converged and math.isfinite(gap):
+            if not is_idle:
+                closest = update_closest(closest=closest, trial=trial, value=value, target=target)
+                if closest.bhp == trial:
+                    saved = save_connection_rates(workspace=workspace)
+            if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
+                target_hit = True
+                break
+        elif not math.isfinite(gap):
+            return BisectionResult(bhp=trial, result=result, target_hit=False)
+        # A trial that does not settle still shows which side of the target it is on, so the
+        # bracket narrows on it, and only a converged trial is accepted as the answer
         bracket = narrow_bracket(
             bracket=bracket,
             trial=trial,
             gap=gap,
             increases_with_pressure=is_injector,
         )
-    return BisectionResult(bhp=trial, result=result)
+        if step == max_bisections - 1 or (
+            is_bracket_closed(bracket=bracket) and not math.isnan(closest.bhp)
+        ):
+            if math.isnan(closest.bhp):
+                return BisectionResult(bhp=trial, result=result, target_hit=False)
+            if closest.bhp == trial:
+                break
+            is_finishing = True
+    return BisectionResult(bhp=trial, result=result, target_hit=target_hit)
 
 
 @numba.njit(cache=True)
@@ -2077,7 +2347,9 @@ def bisect_hydrostatic(
         surface-condition one.
     :param max_bisections: The most steps to take.
     :param rate_tolerance: Relative tolerance on the match to `target`.
-    :returns: The reference pressure of the last solve, and that solve.
+    :returns: The reference pressure that was chosen, the solve at it, and whether its rate
+        matches `target`. A search that ends without a match chooses the converged trial nearest
+        the target whose rate has the target's sign, or the nearest if none has.
     """
     trial = 0.5 * (low + high)
     bracket = make_bracket(low=low, high=high)
@@ -2092,8 +2364,17 @@ def bisect_hydrostatic(
         surface_water_rate=0.0,
         surface_gas_rate=0.0,
     )
-    for step in range(max_bisections):
-        trial = get_trial_pressure(bracket=bracket)
+    closest = make_closest()
+    saved = save_connection_rates(workspace=workspace)
+    target_hit = False
+    is_finishing = False
+    # One solve more than the trials, to solve again at the nearest pressure when it was not
+    # the last one
+    for step in range(max_bisections + 1):
+        trial = closest.bhp if is_finishing else get_trial_pressure(bracket=bracket)
+        if is_finishing:
+            # The nearest trial's own rates, so that it settles as it did
+            restore_connection_rates(workspace=workspace, saved=saved)
         result = solve_hydrostatic(
             reference_depth=reference_depth,
             reference_pressure=trial,
@@ -2108,6 +2389,8 @@ def bisect_hydrostatic(
             tolerance=tolerance,
             warm_start=step > 0,
         )
+        if is_finishing:
+            break
         if reservoir_condition:
             value = result.oil_rate + result.water_rate + result.gas_rate
         else:
@@ -2119,28 +2402,38 @@ def bisect_hydrostatic(
             )
 
         gap = value - target
-        if not result.converged:
-            # A trial that does not settle still shows which side of the target it is on, so the
-            # bracket narrows on it, and only a converged trial is accepted as the answer
-            if step == max_bisections - 1 or not math.isfinite(gap):
-                return BisectionResult(bhp=trial, result=result)
-            bracket = narrow_bracket(
-                bracket=bracket,
-                trial=trial,
-                gap=gap,
-                increases_with_pressure=is_injector,
-            )
-            continue
-
-        if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
-            break
+        # A producer that flows nothing is past the pressure that stops it, whatever the other
+        # phases do there, not a match for a rate target of zero
+        is_idle = (not is_injector) and target == 0.0 and value == 0.0
+        if is_idle:
+            gap = -2.0 * rate_tolerance
+        if result.converged and math.isfinite(gap):
+            if not is_idle:
+                closest = update_closest(closest=closest, trial=trial, value=value, target=target)
+                if closest.bhp == trial:
+                    saved = save_connection_rates(workspace=workspace)
+            if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
+                target_hit = True
+                break
+        elif not math.isfinite(gap):
+            return BisectionResult(bhp=trial, result=result, target_hit=False)
+        # A trial that does not settle still shows which side of the target it is on, so the
+        # bracket narrows on it, and only a converged trial is accepted as the answer
         bracket = narrow_bracket(
             bracket=bracket,
             trial=trial,
             gap=gap,
             increases_with_pressure=is_injector,
         )
-    return BisectionResult(bhp=trial, result=result)
+        if step == max_bisections - 1 or (
+            is_bracket_closed(bracket=bracket) and not math.isnan(closest.bhp)
+        ):
+            if math.isnan(closest.bhp):
+                return BisectionResult(bhp=trial, result=result, target_hit=False)
+            if closest.bhp == trial:
+                break
+            is_finishing = True
+    return BisectionResult(bhp=trial, result=result, target_hit=target_hit)
 
 
 @numba.njit(cache=True)
@@ -2183,7 +2476,9 @@ def bisect_uniform(
         surface-condition one.
     :param max_bisections: The most steps to take.
     :param rate_tolerance: Relative tolerance on the match to `target`.
-    :returns: The reference pressure of the last solve, and that solve.
+    :returns: The reference pressure that was chosen, the solve at it, and whether its rate
+        matches `target`. A search that ends without a match chooses the converged trial nearest
+        the target whose rate has the target's sign, or the nearest if none has.
     """
     trial = 0.5 * (low + high)
     bracket = make_bracket(low=low, high=high)
@@ -2198,8 +2493,17 @@ def bisect_uniform(
         surface_water_rate=0.0,
         surface_gas_rate=0.0,
     )
-    for step in range(max_bisections):
-        trial = get_trial_pressure(bracket=bracket)
+    closest = make_closest()
+    saved = save_connection_rates(workspace=workspace)
+    target_hit = False
+    is_finishing = False
+    # One solve more than the trials, to solve again at the nearest pressure when it was not
+    # the last one
+    for step in range(max_bisections + 1):
+        trial = closest.bhp if is_finishing else get_trial_pressure(bracket=bracket)
+        if is_finishing:
+            # The nearest trial's own rates, so that it settles as it did
+            restore_connection_rates(workspace=workspace, saved=saved)
         result = solve_uniform(
             reference_pressure=trial,
             workspace=workspace,
@@ -2211,6 +2515,8 @@ def bisect_uniform(
             max_iterations=max_iterations,
             tolerance=tolerance,
         )
+        if is_finishing:
+            break
         if reservoir_condition:
             value = result.oil_rate + result.water_rate + result.gas_rate
         else:
@@ -2222,28 +2528,38 @@ def bisect_uniform(
             )
 
         gap = value - target
-        if not result.converged:
-            # A trial that does not settle still shows which side of the target it is on, so the
-            # bracket narrows on it, and only a converged trial is accepted as the answer
-            if step == max_bisections - 1 or not math.isfinite(gap):
-                return BisectionResult(bhp=trial, result=result)
-            bracket = narrow_bracket(
-                bracket=bracket,
-                trial=trial,
-                gap=gap,
-                increases_with_pressure=is_injector,
-            )
-            continue
-
-        if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
-            break
+        # A producer that flows nothing is past the pressure that stops it, whatever the other
+        # phases do there, not a match for a rate target of zero
+        is_idle = (not is_injector) and target == 0.0 and value == 0.0
+        if is_idle:
+            gap = -2.0 * rate_tolerance
+        if result.converged and math.isfinite(gap):
+            if not is_idle:
+                closest = update_closest(closest=closest, trial=trial, value=value, target=target)
+                if closest.bhp == trial:
+                    saved = save_connection_rates(workspace=workspace)
+            if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
+                target_hit = True
+                break
+        elif not math.isfinite(gap):
+            return BisectionResult(bhp=trial, result=result, target_hit=False)
+        # A trial that does not settle still shows which side of the target it is on, so the
+        # bracket narrows on it, and only a converged trial is accepted as the answer
         bracket = narrow_bracket(
             bracket=bracket,
             trial=trial,
             gap=gap,
             increases_with_pressure=is_injector,
         )
-    return BisectionResult(bhp=trial, result=result)
+        if step == max_bisections - 1 or (
+            is_bracket_closed(bracket=bracket) and not math.isnan(closest.bhp)
+        ):
+            if math.isnan(closest.bhp):
+                return BisectionResult(bhp=trial, result=result, target_hit=False)
+            if closest.bhp == trial:
+                break
+            is_finishing = True
+    return BisectionResult(bhp=trial, result=result, target_hit=target_hit)
 
 
 class HydraulicSolver(typing.Protocol):

@@ -14,8 +14,15 @@ from bores.units import (
     get_minimum_valid_pressure,
 )
 from bores.utils import scale
+from bores.wells.hydraulics.base import get_hydrostatic_divisor
+from bores.wells.hydraulics.hydrostatic import get_pressure_per_density_and_depth
 
-__all__ = ["ConnectionPressureMode", "WellControlSpec", "get_default_rate_convergence_tolerance"]
+__all__ = [
+    "ConnectionPressureMode",
+    "UnitFactors",
+    "WellControlSpec",
+    "get_default_rate_convergence_tolerance",
+]
 
 
 def get_default_rate_convergence_tolerance() -> Number:
@@ -31,6 +38,43 @@ def get_default_rate_convergence_tolerance() -> Number:
     """
     floor = 1000.0 * float(get_floating_point_info().eps)
     return max(c.CONTROL_RATE_CONVERGENCE_TOLERANCE, floor)
+
+
+class UnitFactors:
+    """
+    The unit-system constants a resolution pass reads, each worked out once for the pass.
+
+    The constants are read as they are set at the time, so nothing is kept from one pass to the
+    next: `resolve_wells` makes a new one every call.
+    """
+
+    def __init__(self) -> None:
+        self._hydrostatic_divisors: dict[UnitSystem, Number] = {}
+        self._pressures_per_density_and_depth: dict[UnitSystem, Number] = {}
+
+    def get_hydrostatic_divisor(self, *, unit_system: UnitSystem) -> Number:
+        """
+        Gives the divisor that turns density times gravity times length into a pressure.
+
+        :param unit_system: The unit system the column is in.
+        :returns: The divisor, as `get_hydrostatic_divisor` gives it.
+        """
+        if unit_system not in self._hydrostatic_divisors:
+            self._hydrostatic_divisors[unit_system] = get_hydrostatic_divisor(unit_system)
+        return self._hydrostatic_divisors[unit_system]
+
+    def get_pressure_per_density_and_depth(self, *, unit_system: UnitSystem) -> Number:
+        """
+        Gives the pressure of a column of density one and length one.
+
+        :param unit_system: The unit system of the depths and densities.
+        :returns: The pressure, as `get_pressure_per_density_and_depth` gives it.
+        """
+        if unit_system not in self._pressures_per_density_and_depth:
+            self._pressures_per_density_and_depth[unit_system] = (
+                get_pressure_per_density_and_depth(unit_system)
+            )
+        return self._pressures_per_density_and_depth[unit_system]
 
 
 class ConnectionPressureMode(enum.Enum):
@@ -105,7 +149,7 @@ class WellControlSpec:
     Whether `resolve_wells` resolves the wells it can in one compiled pass over all of them,
     spread across threads, instead of one at a time. A well the compiled pass cannot take is
     resolved one at a time either way: one under THP control, with a VFP table or tubing fluid
-    table, not fully open, or stopped. Turn off to resolve every well one at a time.
+    table, or stopped. Turn off to resolve every well one at a time.
     """
     parallel_chunk_size: Integer = attrs.field(default=0)
     """
@@ -136,6 +180,12 @@ class WellControlSpec:
 
     connection_pressure_mode: ConnectionPressureMode = ConnectionPressureMode.HYDRAULIC
     """How to distribute pressure across the connections of a well with no `WellBoreModel`."""
+
+    unit_factors: UnitFactors | None = attrs.field(default=None, eq=False, repr=False)
+    """
+    The unit-system constants of the pass being resolved, which `resolve_wells` fills in. Left out,
+    a solver reads them again each time it needs them. It plays no part in what two specs equal.
+    """
 
     @property
     def radial_flow_constant(self) -> Number:

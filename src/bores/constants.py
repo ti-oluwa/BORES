@@ -1008,6 +1008,14 @@ DEFAULT_CONSTANTS: dict[str, typing.Any | Constant | ConstantFactory] = {
         ),
         unit="dimensionless",
     ),
+    "WELL_RATE_TARGET_WARNING_TOLERANCE": Constant(
+        value=1e-3,
+        description=(
+            "Relative difference between a rate-controlled well's rate and its target, "
+            "above which a warning is logged that the well did not reach its target."
+        ),
+        unit="dimensionless",
+    ),
     "WELLBORE_LAMINAR_REYNOLDS_LIMIT": Constant(
         value=2300.0,
         description=(

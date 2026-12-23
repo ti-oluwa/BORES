@@ -533,3 +533,292 @@ class TestVfpThpAndSampling:
                 flow_rates=np.array([100.0, 1000.0]),
                 flow_type=VFPFlowType.OIL,
             )
+
+
+def full_table(
+    *,
+    dtype: type[np.floating],
+    rising: bool = True,
+    water_count: int = 3,
+    gas_count: int = 3,
+    lift_count: int = 2,
+) -> VFPTable:
+    """
+    A producer table over flow rate and THP, and as many points of the water, gas and lift axes as
+    asked, whose BHP rises with THP. An axis with one point is single-valued.
+    """
+    flows = np.array([10.0, 100.0, 500.0, 2000.0])
+    thps = np.array([100.0, 200.0, 350.0, 600.0])
+    waters = np.array([0.0, 0.3, 0.8])[:water_count]
+    gases = np.array([50.0, 500.0, 2000.0])[:gas_count]
+    lifts = np.array([0.0, 5.0])[:lift_count]
+    rng = np.random.default_rng(3)
+    bhps = (
+        (1.0 if rising else -1.0)
+        * thps[None, :, None, None, None]
+        * (1.05 - 0.00005 * flows[:, None, None, None, None])
+        + 500.0
+        + 3.0 * flows[:, None, None, None, None] ** 0.7
+        + 100.0 * waters[None, None, :, None, None]
+        + 0.02 * gases[None, None, None, :, None]
+        + 15.0 * lifts[None, None, None, None, :]
+        + rng.uniform(0.0, 5.0, (4, 4, water_count, gas_count, lift_count))
+    )
+    return VFPTable(
+        VFPData(
+            table_number=1,
+            well_type=WellType.PRODUCER,
+            datum_depth=2000.0,
+            flow_rates=flows,
+            thps=thps,
+            water_fractions=waters,
+            gas_fractions=gases,
+            artificial_lift_quantities=lifts,
+            bhps=bhps,
+        ),
+        dtype=dtype,
+    )
+
+
+def query_with_scipy(table: VFPTable, **point: typing.Any) -> typing.Any:
+    """
+    The bottom-hole pressure from SciPy's linear interpolator over the axes that vary, the oracle
+    the table's own lookup has to match bit for bit.
+    """
+    from scipy.interpolate import RegularGridInterpolator
+
+    data = table._data
+    axes = (
+        data.flow_rates,
+        data.thps,
+        data.water_fractions,
+        data.gas_fractions,
+        data.artificial_lift_quantities,
+    )
+    active = tuple(len(axis) > 1 for axis in axes)
+    values = np.asarray(data.bhps, dtype=table.dtype)
+    values = np.squeeze(values, axis=tuple(i for i, flag in enumerate(active) if not flag))
+    interpolator = RegularGridInterpolator(
+        points=tuple(axis for axis, flag in zip(axes, active, strict=True) if flag),
+        values=values,
+        method="linear",
+        bounds_error=False,
+        fill_value=None,
+    )
+    names = ("flow_rate", "thp", "water_fraction", "gas_fraction", "artificial_lift_quantity")
+    given = [np.atleast_1d(point.get(name, 0.0)) for name in names]
+    shape = np.broadcast_shapes(*(a.shape for a, flag in zip(given, active, strict=True) if flag))
+    columns = [
+        np.broadcast_to(a, shape).ravel() for a, flag in zip(given, active, strict=True) if flag
+    ]
+    result = interpolator(np.column_stack(columns)).reshape(shape)
+    return result.astype(table.dtype, copy=False)
+
+
+def invert_with_the_interpolator(table: VFPTable, *, bhp: Number, **point: Number) -> Number:
+    """The tubing head pressure by evaluating the table at each THP and interpolating."""
+    from bores.wells.hydraulics.vfp import interpolate_thp_from_bhp
+
+    thps = table._data.thps
+    bhps = np.asarray(query_with_scipy(table, thp=thps, **point), dtype=np.float64)
+    return interpolate_thp_from_bhp(bhp=bhp, bhps=bhps, thps=thps)
+
+
+class TestCompiledBhpLookup:
+    """The table's own BHP lookup gives what SciPy's linear interpolator gives, bit for bit."""
+
+    @pytest.mark.parametrize("dtype", [np.float64, np.float32])
+    @pytest.mark.parametrize(
+        ("water_count", "gas_count", "lift_count"),
+        [(3, 3, 2), (1, 3, 2), (3, 1, 2), (3, 3, 1), (1, 1, 1), (2, 1, 1)],
+    )
+    def test_points_inside_on_the_nodes_and_beyond_the_axes_give_the_same_bhp(
+        self, dtype: type[np.floating], water_count: int, gas_count: int, lift_count: int
+    ) -> None:
+        table = full_table(
+            dtype=dtype, water_count=water_count, gas_count=gas_count, lift_count=lift_count
+        )
+        rng = np.random.default_rng(17)
+        count = 400
+        choices = {
+            "flow_rate": [10.0, 100.0, 500.0, 2000.0],
+            "thp": [100.0, 200.0, 350.0, 600.0],
+            "water_fraction": [0.0, 0.3, 0.8],
+            "gas_fraction": [50.0, 500.0, 2000.0],
+            "artificial_lift_quantity": [0.0, 5.0],
+        }
+        ranges = {
+            "flow_rate": (-100.0, 4000.0),
+            "thp": (-50.0, 900.0),
+            "water_fraction": (-0.3, 1.3),
+            "gas_fraction": (-100.0, 3000.0),
+            "artificial_lift_quantity": (-3.0, 9.0),
+        }
+        point = {}
+        for name, nodes in choices.items():
+            on_nodes = rng.choice(nodes, count)
+            anywhere = rng.uniform(*ranges[name], count)
+            point[name] = np.where(rng.random(count) < 0.3, on_nodes, anywhere)
+        expected = query_with_scipy(table, **point)
+        actual = table.query(**point)
+        assert actual.dtype == expected.dtype
+        if (water_count, gas_count, lift_count) == (1, 1, 1) and dtype == np.float64:
+            # SciPy evaluates a two-axis table with its own formula, which orders the products
+            # differently, so the two agree to the last digit or two but not bit for bit
+            np.testing.assert_allclose(actual, expected, rtol=1e-14, atol=0.0)
+        else:
+            assert np.array_equal(actual, expected)
+
+    def test_a_scalar_point_gives_a_scalar_and_a_broadcast_one_gives_the_broadcast_shape(
+        self,
+    ) -> None:
+        table = full_table(dtype=np.float64)
+        scalar = table.query(flow_rate=120.0, thp=250.0, water_fraction=0.1)
+        assert isinstance(scalar, float)
+        assert scalar == query_with_scipy(table, flow_rate=120.0, thp=250.0, water_fraction=0.1)[0]
+        flows = np.array([[10.0], [300.0]])
+        thps = np.array([150.0, 250.0, 700.0])
+        grid = table.query(flow_rate=flows, thp=thps)
+        assert grid.shape == (2, 3)
+        assert np.array_equal(grid, query_with_scipy(table, flow_rate=flows, thp=thps))
+
+    def test_a_value_given_for_a_single_valued_axis_is_ignored(self) -> None:
+        table = full_table(dtype=np.float64, water_count=1)
+        with_value = table.query(flow_rate=120.0, thp=250.0, water_fraction=0.7)
+        without = table.query(flow_rate=120.0, thp=250.0)
+        assert with_value == without
+
+
+class TestCompiledThpLookup:
+    """The compiled inversion of a table gives what evaluating the interpolator gives."""
+
+    @staticmethod
+    def points(*, count: int) -> list[dict[str, Number]]:
+        rng = np.random.default_rng(11)
+        # Inside the axes, on their nodes and well beyond both ends.
+        flows = np.concatenate([rng.uniform(-100.0, 4000.0, count), [10.0, 100.0, 2000.0]])
+        return [
+            {
+                "flow_rate": float(flow),
+                "water_fraction": float(rng.choice([rng.uniform(-0.2, 1.2), 0.0, 0.3, 0.8])),
+                "gas_fraction": float(rng.choice([rng.uniform(-100.0, 3000.0), 50.0, 2000.0])),
+                "artificial_lift_quantity": float(rng.choice([rng.uniform(-3.0, 9.0), 0.0, 5.0])),
+            }
+            for flow in flows
+        ]
+
+    @pytest.mark.parametrize("dtype", [np.float64, np.float32])
+    def test_the_thp_matches_the_interpolator_bit_for_bit_inside_and_outside_the_table(
+        self, dtype: type[np.floating]
+    ) -> None:
+        table = full_table(dtype=dtype)
+        rng = np.random.default_rng(5)
+        for point in self.points(count=150):
+            for bhp in rng.uniform(300.0, 3500.0, 3):
+                expected = invert_with_the_interpolator(table, bhp=float(bhp), **point)
+                actual = table.get_thp(bhp=float(bhp), **point)
+                assert np.array_equal(actual, expected), point
+
+    def test_a_table_whose_bhp_falls_with_thp_is_refused_with_the_error_naming_the_point(
+        self,
+    ) -> None:
+        table = full_table(dtype=np.float64, rising=False)
+        with pytest.raises(ValidationError, match="does not increase strictly"):
+            table.get_thp(bhp=1000.0, flow_rate=100.0)
+
+    def test_a_point_that_makes_the_extrapolated_bhp_stop_rising_is_refused(self) -> None:
+        table = full_table(dtype=np.float64)
+        with pytest.raises(ValidationError, match="does not increase strictly"):
+            # Past the last flow rate the THP slope falls linearly, and goes negative
+            table.get_thp(bhp=1000.0, flow_rate=1e5)
+
+    def test_a_table_that_warns_on_extrapolation_still_gives_the_same_thp(self) -> None:
+        table = full_table(dtype=np.float64)
+        warning_table = VFPTable(table._data, warn_on_extrapolation=True)
+        point = {"flow_rate": 100.0, "gas_fraction": 500.0, "water_fraction": 0.3}
+        assert warning_table.get_thp(bhp=900.0, **point) == table.get_thp(bhp=900.0, **point)
+
+
+def reference_lookup_variables(
+    table: VFPTable, *, oil: Number, water: Number, gas: Number
+) -> tuple[Number, Number, Number]:
+    """The flow, water and gas values written out from the definitions of each axis type."""
+    oil, water, gas = abs(oil), abs(water), abs(gas)
+    liquid = oil + water
+    flow = {
+        VFPFlowType.OIL: oil,
+        VFPFlowType.LIQUID: liquid,
+        VFPFlowType.WATER: water,
+        VFPFlowType.GAS: gas,
+    }[table.flow_type]
+    if table.well_type == WellType.INJECTOR:
+        return flow, 0.0, 0.0
+
+    def ratio(numerator: Number, denominator: Number, axis: np.ndarray) -> Number:
+        if denominator > 0.0:
+            return numerator / denominator
+        return axis[-1] if numerator > 0.0 else 0.0
+
+    water_pair = {
+        VFPWaterFractionType.WATER_CUT: (water, liquid),
+        VFPWaterFractionType.WATER_OIL_RATIO: (water, oil),
+        VFPWaterFractionType.WATER_GAS_RATIO: (water, gas),
+    }[table.water_fraction_type]
+    gas_pair = {
+        VFPGasFractionType.GAS_OIL_RATIO: (gas, oil),
+        VFPGasFractionType.GAS_LIQUID_RATIO: (gas, liquid),
+        VFPGasFractionType.OIL_GAS_RATIO: (oil, gas),
+    }[table.gas_fraction_type]
+    return (
+        flow,
+        ratio(*water_pair, table._data.water_fractions),
+        ratio(*gas_pair, table._data.gas_fractions),
+    )
+
+
+class TestCompiledLookupVariables:
+    """The compiled flow, water and gas values give what each axis type's definition gives."""
+
+    RATES: typing.ClassVar[list[tuple[Number, Number, Number]]] = [
+        (100.0, -25.0, 5000.0),
+        (0.0, 5.0, 10.0),
+        (7.0, 0.0, 0.0),
+        (0.0, 0.0, 0.0),
+        (0.0, 3.0, 0.0),
+        (4.0, 0.0, 2.0),
+    ]
+
+    @pytest.mark.parametrize("water_type", list(VFPWaterFractionType))
+    @pytest.mark.parametrize("gas_type", list(VFPGasFractionType))
+    @pytest.mark.parametrize(
+        ("well_type", "flow_type"),
+        [
+            (WellType.PRODUCER, VFPFlowType.OIL),
+            (WellType.PRODUCER, VFPFlowType.LIQUID),
+            (WellType.PRODUCER, VFPFlowType.GAS),
+            (WellType.INJECTOR, VFPFlowType.OIL),
+            (WellType.INJECTOR, VFPFlowType.WATER),
+            (WellType.INJECTOR, VFPFlowType.GAS),
+        ],
+    )
+    def test_every_combination_of_axis_types_matches_its_definition(
+        self,
+        water_type: VFPWaterFractionType,
+        gas_type: VFPGasFractionType,
+        well_type: WellType,
+        flow_type: VFPFlowType,
+    ) -> None:
+        base = full_table(dtype=np.float64)
+        table = VFPTable(
+            attrs.evolve(
+                base._data,
+                well_type=well_type,
+                flow_type=flow_type,
+                water_fraction_type=water_type,
+                gas_fraction_type=gas_type,
+            )
+        )
+        for oil, water, gas in self.RATES:
+            lookup = table.get_lookup_variables(oil_rate=oil, water_rate=water, gas_rate=gas)
+            expected = reference_lookup_variables(table, oil=oil, water=water, gas=gas)
+            assert tuple(lookup) == expected

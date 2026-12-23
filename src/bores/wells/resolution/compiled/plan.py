@@ -123,7 +123,7 @@ def select_wells(
     """
     Chooses the wells the compiled pass takes.
 
-    A well is taken if it is in effect, fully open with every connection flowing, under BHP, rate
+    A well is taken if it is in effect, open with at least one flowing connection, under BHP, rate
     or THP control, and has no VFP table or tubing fluid table. A well under THP control or with
     a THP limit is taken only if it has a wellbore model and a surface sample.
 
@@ -240,7 +240,7 @@ class WellPlan(typing.NamedTuple):
     """The compute precision it was made with."""
 
     candidates: list[int]
-    """The wells that are in effect, fully open and flowing, and under a control a pass takes."""
+    """The wells that are in effect, open with a flowing connection, and under a control a pass takes."""
 
     eligible: list[tuple[int, WellBoreModel | None]]
     """The candidates without a VFP table or tubing fluid table, with their correlation."""
@@ -286,9 +286,7 @@ def plan_wells(
     :returns: The plan.
     """
     controls = compiled_system.controls
-    perforations = compiled_system.perforations
     limits = controls.limits
-    offsets = perforations.well_offsets
     is_injector = controls.well_kinds == INJECTOR_KIND
     in_effect = compiled_system.schedule_statuses != 0
 
@@ -307,10 +305,8 @@ def plan_wells(
         is_mode_in(INJECTOR_CONTROLLABLE, control_modes),
         is_mode_in(PRODUCER_CONTROLLABLE, control_modes),
     )
-    flowing = (perforations.completion_statuses == 1) & (perforations.schedule_statuses == 1)
-    flowing_total = np.concatenate(([0], np.cumsum(flowing)))
-    flowing_counts = flowing_total[offsets[1:]] - flowing_total[offsets[:-1]]
-    all_flowing = (flowing_counts == np.diff(offsets)) & (flowing_counts > 0)
+    _, flowing_offsets = get_flowing_layout(compiled_system=compiled_system)
+    any_flowing = np.diff(flowing_offsets) > 0
     thp_total = np.concatenate((
         [0],
         np.cumsum(
@@ -323,7 +319,7 @@ def plan_wells(
         ~is_injector & (control_modes == PRODUCER_THP)
     )
     candidates = np.flatnonzero(
-        in_effect & (compiled_system.open_statuses == 1) & controllable & all_flowing
+        in_effect & (compiled_system.open_statuses == 1) & controllable & any_flowing
     ).tolist()
 
     tubings: list[typing.Any] = []
@@ -375,6 +371,27 @@ def get_compiled_wellbores(*, selection: WellSelection) -> CompiledWellbores:
     return kept
 
 
+def get_flowing_layout(
+    *, compiled_system: CompiledWellSystem
+) -> tuple[IntArray[OneDimension], IntArray[OneDimension]]:
+    """
+    Finds the connections that flow, which are in effect and open, and where each well's begin
+    among them.
+
+    :param compiled_system: The compiled well system.
+    :returns: `(flowing_rows, flowing_offsets)`: the row of each flowing connection in the
+        per-connection arrays of the system, and per well where its flowing connections start in
+        that list, with one extra entry.
+    """
+    perforations = compiled_system.perforations
+    flowing = (perforations.completion_statuses == 1) & (perforations.schedule_statuses == 1)
+    flowing_total = np.concatenate(([0], np.cumsum(flowing)))
+    return (
+        typing.cast("IntArray[OneDimension]", np.flatnonzero(flowing)),
+        typing.cast("IntArray[OneDimension]", flowing_total[perforations.well_offsets]),
+    )
+
+
 def build_well_inputs(
     *,
     compiled_system: CompiledWellSystem,
@@ -389,7 +406,7 @@ def build_well_inputs(
     :param selection: The wells taken, `select_wells`.
     :param fluid_starts: Per well, where its connections start in the stacked connection fluids.
     :param dtype: The compute precision.
-    :returns: The inputs.
+    :returns: The inputs. Per-connection values are of the flowing connections only.
     """
     controls = compiled_system.controls
     perforations = compiled_system.perforations
@@ -399,28 +416,33 @@ def build_well_inputs(
     target_rates = selection.target_rates
     wellbore_models = selection.wellbore_models
     surface_sample_by_well = selection.surface_sample_by_well
+    flowing_rows, flowing_offsets = get_flowing_layout(compiled_system=compiled_system)
+    branch_indices = perforations.branch_indices
     return CompiledWellInputs(
         perforation_offsets=offsets,
+        flowing_offsets=flowing_offsets,
+        flowing_rows=flowing_rows,
         well_indices=typing.cast(
-            "NumberArray[OneDimension]", np.asarray(perforations.well_indices, dtype=dtype)
+            "NumberArray[OneDimension]",
+            np.asarray(perforations.well_indices[flowing_rows], dtype=dtype),
         ),
         representative_depths=typing.cast(
             "NumberArray[OneDimension]",
-            np.asarray(perforations.representative_depths, dtype=dtype),
+            np.asarray(perforations.representative_depths[flowing_rows], dtype=dtype),
         ),
         representative_measured_depths=typing.cast(
             "NumberArray[OneDimension]",
-            np.asarray(perforations.representative_measured_depths, dtype=dtype),
+            np.asarray(perforations.representative_measured_depths[flowing_rows], dtype=dtype),
         ),
         inclinations_from_vertical=typing.cast(
             "NumberArray[OneDimension]",
-            np.asarray(perforations.inclinations_from_vertical, dtype=dtype),
+            np.asarray(perforations.inclinations_from_vertical[flowing_rows], dtype=dtype),
         ),
         connection_conductivities=typing.cast(
             "NumberArray[OneDimension]",
-            np.asarray(perforations.connection_conductivities, dtype=dtype),
+            np.asarray(perforations.connection_conductivities[flowing_rows], dtype=dtype),
         ),
-        branch_indices=perforations.branch_indices,
+        branch_indices=branch_indices[flowing_rows] if len(branch_indices) else branch_indices,  # type: ignore[arg-type]
         branch_offsets=compiled_system.branch_offsets,
         branch_numbers=compiled_system.branch_numbers,
         branch_parents=compiled_system.branch_parents,

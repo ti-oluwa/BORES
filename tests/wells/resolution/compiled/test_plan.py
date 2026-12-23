@@ -14,6 +14,7 @@ from bores.wells.compile import (
 from bores.wells.hydraulics.beggs_and_brill import beggs_and_brill_wellbore
 from bores.wells.resolution.compiled.plan import (
     WellSelection,
+    get_flowing_layout,
     order_wells_for_threads,
     select_wells,
 )
@@ -82,6 +83,18 @@ class TestOrderWellsForThreads:
             chunk_size=0,
         )
         assert ordered.tolist() == [1, 3, 5, 2, 4, 0]
+
+
+class TestFlowingLayout:
+    """Which connections flow, and where each well's begin among them."""
+
+    def test_only_connections_in_effect_and_open_are_listed_with_each_wells_start(self) -> None:
+        system, _ = make_mixed_wells(n_wells=3, n_connections=3)
+        system.perforations.completion_statuses[1] = 0
+        system.perforations.schedule_statuses[7] = 0
+        rows, offsets = get_flowing_layout(compiled_system=system)
+        assert rows.tolist() == [0, 2, 3, 4, 5, 6, 8]
+        assert offsets.tolist() == [0, 2, 5, 7]
 
 
 class TestWellPlan:
@@ -158,6 +171,16 @@ class TestWellPlan:
         change(system, workspace)
         self.select(cache, system, workspace, tubing=tubing)
         assert cache["plan"] is not kept
+
+    def test_a_well_with_a_shut_connection_is_taken_and_one_with_none_flowing_is_not(self) -> None:
+        system, workspace = make_mixed_wells()
+        tubing = beggs_and_brill_wellbore(tubing_inner_diameter=0.25)
+        offsets = system.perforations.well_offsets
+        system.perforations.completion_statuses[offsets[1] + 2] = 0
+        system.perforations.completion_statuses[offsets[2] : offsets[3]] = 0
+        taken = self.select({}, system, workspace, tubing=tubing).taken
+        assert 1 in taken
+        assert 2 not in taken
 
     def test_another_tubing_object_makes_a_new_plan(self) -> None:
         system, workspace = make_mixed_wells()

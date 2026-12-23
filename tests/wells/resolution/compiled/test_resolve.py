@@ -490,12 +490,14 @@ class TestCompiledResolution:
 
         check_same_as_one_at_a_time(build, spy)
 
-    def test_a_well_with_a_shut_connection_is_left_to_the_one_at_a_time_path(
-        self, spy: list
+    @pytest.mark.parametrize("shut_connection", [0, 1, 2])
+    @pytest.mark.parametrize("kind", ["producer", "injector"])
+    def test_a_well_with_a_shut_connection_is_taken_and_matches_the_one_at_a_time_path(
+        self, kind: str, shut_connection: int, spy: list
     ) -> None:
         def build() -> Well:
-            well = make_well(kind="producer", correlation="beggs_and_brill")
-            well.system.perforations.completion_statuses[1] = 0
+            well = make_well(kind=kind, correlation="beggs_and_brill")
+            well.system.perforations.completion_statuses[shut_connection] = 0
             return well
 
         reference = build()
@@ -516,8 +518,13 @@ class TestCompiledResolution:
             get_tubing_performance=lambda row: reference.tubing,
             get_connection_fluids=lambda row: fluids,
         )
-        assert spy == [0]
-        assert_same(reference.workspace, expected.workspace)
+        assert spy == []
+        for field in FIELDS:
+            np.testing.assert_array_equal(
+                getattr(reference.workspace, field),
+                getattr(expected.workspace, field),
+                err_msg=field,
+            )
 
     def test_a_pass_that_cannot_converge_falls_back_and_raises_the_usual_error(
         self, spy: list
@@ -589,7 +596,7 @@ class TestCompiledResolution:
         spy.clear()
         actual = resolve_mixed(compiled=True, chunk_size=chunk_size, targets=targets)
         assert_same(actual, expected)
-        assert spy == [1]
+        assert spy == []
         assert np.isfinite(actual.bhps).all()
 
     @pytest.mark.parametrize("left_over", [False, True], ids=["every_well_taken", "one_left_over"])
@@ -610,3 +617,45 @@ class TestCompiledResolution:
         )
         assert rows.dtype.kind == "i"
         assert rows.tolist() == ([0] if left_over else [])
+
+
+class TestReferenceDepthBelowTheConnections:
+    """A producer whose datum is below its connections needs a BHP above its cell pressures."""
+
+    def make_producer(self, *, mode: ConnectionPressureMode) -> Well:
+        return make_well(
+            kind="producer", correlation=None, mode=mode, reference_depth=1500.0, bhp=3300.0
+        )
+
+    @pytest.mark.parametrize("compiled", [False, True], ids=["one_at_a_time", "compiled"])
+    def test_a_rate_target_that_needs_a_bhp_above_the_cell_pressures_is_reached(
+        self, compiled: bool, spy: list
+    ) -> None:
+        mode = ConnectionPressureMode.HYDROSTATIC
+        reference = self.make_producer(mode=mode)
+        reached = resolve_well_workspace(reference, compiled=False)
+        target = float(reached.surface_oil_rates[0])
+        well = self.make_producer(mode=mode)
+        set_control(well, ProducerControlModeTag.OIL_RATE, target)
+        spy.clear()
+        workspace = resolve_well_workspace(well, compiled=compiled)
+        assert spy == ([] if compiled else [0])
+        assert float(workspace.surface_oil_rates[0]) == pytest.approx(target, rel=1e-4)
+        assert float(workspace.bhps[0]) == pytest.approx(3300.0, rel=1e-3)
+
+    @pytest.mark.parametrize("compiled", [False, True], ids=["one_at_a_time", "compiled"])
+    def test_a_datum_below_the_connections_gives_the_same_bhp_in_both_paths(
+        self, compiled: bool
+    ) -> None:
+        mode = ConnectionPressureMode.HYDROSTATIC
+        target = float(
+            resolve_well_workspace(
+                self.make_producer(mode=mode), compiled=False
+            ).surface_oil_rates[0]
+        )
+        well = self.make_producer(mode=mode)
+        set_control(well, ProducerControlModeTag.OIL_RATE, target)
+        expected_well = self.make_producer(mode=mode)
+        set_control(expected_well, ProducerControlModeTag.OIL_RATE, target)
+        expected = resolve_well_workspace(expected_well, compiled=False)
+        assert_same(resolve_well_workspace(well, compiled=compiled), expected)

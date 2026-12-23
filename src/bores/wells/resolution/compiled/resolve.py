@@ -81,9 +81,11 @@ from bores.wells.resolution.compiled.inputs import (
 from bores.wells.resolution.compiled.plan import (
     build_well_inputs,
     get_compiled_wellbores,
+    get_flowing_layout,
     order_wells_for_threads,
     select_wells,
 )
+from bores.wells.resolution.engine import get_rate_target_value, warn_if_rate_target_missed
 from bores.wells.resolution.fixed_point import (
     bisect_beggs_and_brill,
     bisect_gray,
@@ -92,6 +94,7 @@ from bores.wells.resolution.fixed_point import (
     bisect_hydrostatic,
     bisect_uniform,
     bisect_woldesemayat_ghajar,
+    get_reference_pressure_range,
     get_trial_pressure,
     make_bracket,
     narrow_bracket,
@@ -616,7 +619,7 @@ def resolve_well(
     settings: CompiledSettings,
 ) -> Integer:
     """
-    Resolves one well that is fully open and under BHP or rate control, as `resolve_well_control`
+    Resolves one well that is open and under BHP, rate or THP control, as `resolve_well_control`
     does, and writes the result into `outputs`.
 
     :param row: The well's row.
@@ -628,21 +631,27 @@ def resolve_well(
     :param settings: Numbers shared by every well.
     :returns: `RESOLVED`, or `FAILED` if a solve did not converge.
     """
-    start = inputs.perforation_offsets[row]
-    stop = inputs.perforation_offsets[row + 1]
+    full_start = inputs.perforation_offsets[row]
+    full_stop = inputs.perforation_offsets[row + 1]
+    start = inputs.flowing_offsets[row]
+    stop = inputs.flowing_offsets[row + 1]
+    count = stop - start
     fluid_start = inputs.fluid_starts[row]
     cell = slice_connection_fluids(
         fluids=fluids,
         start=fluid_start,
-        stop=fluid_start + (stop - start),
+        stop=fluid_start + count,
     )
     lateral_start = inputs.branch_offsets[row]
     lateral_stop = inputs.branch_offsets[row + 1]
     static_well_indices = inputs.well_indices[start:stop]
-    working_well_indices = outputs.well_index_scratch[start:stop]
+    working_well_indices = np.empty(count, dtype=static_well_indices.dtype)
     working_well_indices[:] = static_well_indices
-    connection_gas_rates = outputs.connection_gas_rates[start:stop]
-    connection_gas_rates[:] = 0.0
+    result_dtype = outputs.connection_oil_rates.dtype
+    connection_pressures = np.empty(count, dtype=result_dtype)
+    connection_oil_rates = np.empty(count, dtype=result_dtype)
+    connection_water_rates = np.empty(count, dtype=result_dtype)
+    connection_gas_rates = np.zeros(count, dtype=result_dtype)
     workspace = PerforationWorkspace(
         surface_rate_weights=inputs.surface_rate_weights[row],
         well_indices=working_well_indices,  # type: ignore[arg-type]
@@ -662,9 +671,9 @@ def resolve_well(
             junction_depths=inputs.junction_depths[lateral_start:lateral_stop],  # type: ignore[arg-type]
         ),
         inclinations_from_vertical=inputs.inclinations_from_vertical[start:stop],  # type: ignore[arg-type]
-        connection_pressures=outputs.connection_pressures[start:stop],  # type: ignore[arg-type]
-        connection_oil_rates=outputs.connection_oil_rates[start:stop],  # type: ignore[arg-type]
-        connection_water_rates=outputs.connection_water_rates[start:stop],  # type: ignore[arg-type]
+        connection_pressures=connection_pressures,  # type: ignore[arg-type]
+        connection_oil_rates=connection_oil_rates,  # type: ignore[arg-type]
+        connection_water_rates=connection_water_rates,  # type: ignore[arg-type]
         connection_gas_rates=connection_gas_rates,  # type: ignore[arg-type]
         dissolved_gas_ratios=cell.solution_gas_oil_ratios,
         dissolved_gas_water_ratios=cell.solution_gas_water_ratios,
@@ -675,16 +684,24 @@ def resolve_well(
     is_injector = inputs.well_kinds[row] == INJECTOR_KIND
     mode = inputs.control_modes[row]
 
-    highest_cell_pressure = cell.pressures.max()
+    if wellbores.tags[row] >= 0:
+        column_scale = wellbores.column_scales[row]
+    elif settings.pressure_kind == HYDROSTATIC_PRESSURE:
+        column_scale = settings.hydrostatic_scale
+    else:
+        column_scale = 0.0
+    lowest_pressure, highest_pressure = get_reference_pressure_range(
+        workspace=workspace, reference_depth=reference_depth, column_scale=column_scale
+    )
     if is_injector:
-        min_pressure = cell.pressures.min()
-        max_pressure = settings.injector_bracket_multiplier * highest_cell_pressure
+        min_pressure = lowest_pressure
+        max_pressure = settings.injector_bracket_multiplier * highest_pressure
         relevant_oil, relevant_water, relevant_gas = get_injected_phases(
             phase=inputs.injected_phases[row],
         )
     else:
         min_pressure = settings.producer_bhp_floor
-        max_pressure = highest_cell_pressure
+        max_pressure = highest_pressure
         relevant_oil, relevant_water, relevant_gas = True, True, True
 
     # The phases the well is solved for once its BHP is known, which are the ones its limits are
@@ -779,7 +796,7 @@ def resolve_well(
     for limit_row in range(limits_start, limits_end):
         if limits.kinds[limit_row] != LIMIT_ECONOMIC:
             has_bound = True
-    saved = (stop - start) if has_bound else 0
+    saved = count if has_bound else 0
     nominal_oil = np.empty(saved, dtype=outputs.connection_oil_rates.dtype)
     nominal_water = np.empty(saved, dtype=outputs.connection_oil_rates.dtype)
     nominal_gas = np.empty(saved, dtype=outputs.connection_oil_rates.dtype)
@@ -1005,6 +1022,18 @@ def resolve_well(
         workspace.connection_oil_rates[:] = 0.0
         workspace.connection_water_rates[:] = 0.0
         workspace.connection_gas_rates[:] = 0.0
+
+    # The well's connections that are not flowing carry no pressure and no rate
+    outputs.connection_pressures[full_start:full_stop] = math.nan
+    outputs.connection_oil_rates[full_start:full_stop] = 0.0
+    outputs.connection_water_rates[full_start:full_stop] = 0.0
+    outputs.connection_gas_rates[full_start:full_stop] = 0.0
+    for index in range(count):
+        target = inputs.flowing_rows[start + index]
+        outputs.connection_pressures[target] = workspace.connection_pressures[index]
+        outputs.connection_oil_rates[target] = workspace.connection_oil_rates[index]
+        outputs.connection_water_rates[target] = workspace.connection_water_rates[index]
+        outputs.connection_gas_rates[target] = workspace.connection_gas_rates[index]
     return RESOLVED
 
 
@@ -1059,7 +1088,7 @@ def resolve_wells(
     Resolves every well it can take in one compiled pass over all of them, in parallel, and
     reports the rows of the rest.
 
-    A well is taken if it is in effect, fully open with every connection flowing, under BHP, rate
+    A well is taken if it is in effect, open with at least one flowing connection, under BHP, rate
     or THP control, and has no VFP table or tubing fluid table. A well under THP control or with
     a THP limit is taken only if it has a wellbore model and a surface sample. Wells that are
     stopped, or whose solve does not converge, are left for `resolve_well_control`, which also
@@ -1073,8 +1102,7 @@ def resolve_wells(
     :param get_surface_sample: Given a well row, its surface fluid properties, if any.
     :param stacked_fluids: The connection fluids of every well already in one array per property,
         well after well, and where each well's begin. Given, the wells' fluids are not gathered
-        one by one, which is only possible when the arrays are in the workspace's precision and a
-        well's flowing connections are all of its connections.
+        one by one, which is only possible when the arrays are in the workspace's precision.
     :returns: The rows still to be resolved one at a time. Wells not in effect are not among them.
     :raises StopSimulation: If a well it resolved breached an economic limit flagged to end the
         run.
@@ -1096,8 +1124,8 @@ def resolve_wells(
 
     controls = compiled_system.controls
     limits = controls.limits
-    offsets = compiled_system.perforations.well_offsets
-    counts = np.diff(offsets)
+    _, flowing_offsets = get_flowing_layout(compiled_system=compiled_system)
+    counts = np.diff(flowing_offsets)
     taken = selection.taken
     use_stacked = stacked_fluids is not None and stacked_fluids[0].pressures.dtype == dtype
     fluids_by_well: list[ConnectionFluids] = []
@@ -1185,5 +1213,35 @@ def resolve_wells(
                     f"Well {compiled_system.names[row]!r} breached an economic limit "
                     "flagged to end the run."
                 )
+
+    for row in taken:
+        if (
+            resolutions[row] != RESOLVED
+            or outputs.economic_shutins[row]
+            or outputs.active_limit_rows[row] != UNSET_INT
+        ):
+            continue
+        achieved_rate = get_rate_target_value(
+            control_mode=control_modes[row],
+            is_injector=is_injector[row],
+            injected_phase=controls.injected_phases[row],
+            rates=PhaseValues(
+                oil=outputs.oil_rates[row],
+                water=outputs.water_rates[row],
+                gas=outputs.gas_rates[row],
+            ),
+            surface_rates=PhaseValues(
+                oil=outputs.surface_oil_rates[row],
+                water=outputs.surface_water_rates[row],
+                gas=outputs.surface_gas_rates[row],
+            ),
+            surface_rate_weights=controls.surface_rate_weights[row],
+        )
+        if achieved_rate is not None:
+            warn_if_rate_target_missed(
+                well_name=compiled_system.names[row],
+                target_rate=selection.target_rates[row],
+                achieved_rate=achieved_rate,
+            )
     pending[unresolved] = True
     return typing.cast("IntArray[OneDimension]", np.flatnonzero(pending))

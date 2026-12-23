@@ -610,3 +610,89 @@ class TestOnlyBindingThp:
         gated = self.read(self.make_well(held_to_thp=True), only_binding_thp=True)
         for name in full:
             np.testing.assert_array_equal(gated[name], full[name], err_msg=name)
+
+
+class TestVfpTubingHeadPressureDerivatives:
+    """The derivatives of a tubing head pressure that a VFP table gives."""
+
+    SURFACE_RATES = (100.0, 20.0, 4000.0)
+
+    @staticmethod
+    def make_tubing(*, datum_depth: Number, with_fluid: bool) -> typing.Any:
+        from bores.wells.base import WellType
+        from bores.wells.hydraulics.vfp import VFPData, VFPTable
+        from bores.wells.resolution.tubing import FlowingFluid, WellTubing
+
+        data = VFPData(
+            table_number=1,
+            well_type=WellType.PRODUCER,
+            datum_depth=datum_depth,
+            flow_rates=np.array([10.0, 1000.0]),
+            thps=np.array([100.0, 500.0]),
+            bhps=np.array([[400.0, 900.0], [600.0, 1200.0]]).reshape(2, 2, 1, 1, 1),
+        )
+        fluid = (
+            FlowingFluid(
+                oil_densities=np.full(2, 50.0),
+                water_densities=np.full(2, 62.0),
+                gas_densities=np.full(2, 5.0),
+                zero_flow_density=40.0,
+            )
+            if with_fluid
+            else None
+        )
+        return WellTubing(None, VFPTable(data), 0.0, fluid)
+
+    def differentiate(
+        self, monkeypatch: pytest.MonkeyPatch, *, datum_depth: Number, reference_depth: Number
+    ) -> tuple[tuple, int]:
+        from bores.wells.resolution import derivatives
+        from bores.wells.workspace import ConnectionRates
+
+        calls = []
+        original = derivatives.compute_tubing_head_pressure
+
+        def counted(**kwargs: typing.Any) -> Number:
+            calls.append(kwargs["reference_pressure"])
+            return original(**kwargs)
+
+        monkeypatch.setattr(derivatives, "compute_tubing_head_pressure", counted)
+        result = derivatives.differentiate_tubing_head_pressure(
+            tubing=self.make_tubing(datum_depth=datum_depth, with_fluid=True),
+            reference_depth=reference_depth,
+            reference_pressure=900.0,
+            relevant_phases=PhaseValues(1.0, 1.0, 1.0),
+            is_injector=False,
+            surface_sample=None,
+            rates=self.SURFACE_RATES,
+            surface_rates=self.SURFACE_RATES,
+            connection_rates=ConnectionRates(
+                oil=np.array([60.0, 40.0]),
+                water=np.array([10.0, 10.0]),
+                gas=np.array([2000.0, 2000.0]),
+            ),
+        )
+        return result, len(calls)
+
+    def test_the_derivatives_with_reservoir_rates_and_connection_rates_are_zero_when_the_depths_match(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (dthp_dbhp, dthp_dq, dthp_dqs, dthp_dq_connection), evaluations = self.differentiate(
+            monkeypatch, datum_depth=2000.0, reference_depth=2000.0
+        )
+        assert dthp_dq == [0.0, 0.0, 0.0]
+        assert dthp_dq_connection == [0.0] * 6
+        assert dthp_dbhp > 0.0
+        assert any(value != 0.0 for value in dthp_dqs)
+        assert evaluations == 8
+
+    def test_the_derivatives_with_connection_rates_are_found_when_the_depths_differ(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (_, dthp_dq, _, dthp_dq_connection), evaluations = self.differentiate(
+            monkeypatch, datum_depth=2100.0, reference_depth=2000.0
+        )
+        assert dthp_dq == [0.0, 0.0, 0.0]
+        assert len(dthp_dq_connection) == 6
+        assert any(value != 0.0 for value in dthp_dq_connection)
+        assert evaluations > 8

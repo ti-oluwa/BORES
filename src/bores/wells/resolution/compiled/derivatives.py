@@ -1,12 +1,12 @@
 """
-The derivatives of many wells in one compiled pass.
+The derivatives of many wells in one compiled pass, spread across threads.
 
 `compute_well_derivatives` does one well at a time from Python, and most of its time goes to
 building the arguments of the compiled kernels it calls. `compute_wells_derivatives` takes every
 well it can in one call that runs those kernels well after well, together with the response of
 the well's bottom-hole pressure to its cells (`compute_bhp_response` of the solver). A well it
 cannot take is left for `compute_well_derivatives`: one with a VFP table or tubing fluid tables,
-a stopped well, a well with a shut connection, a pending well, and a well held to its tubing head
+a stopped well, a pending well, and a well held to its tubing head
 pressure. The two give the same arrays for a well they both take.
 """
 
@@ -68,6 +68,7 @@ from bores.wells.resolution.compiled.inputs import (
 from bores.wells.resolution.compiled.plan import (
     build_well_inputs,
     get_compiled_wellbores,
+    order_wells_for_threads,
     select_wells,
 )
 from bores.wells.resolution.derivatives import (
@@ -521,6 +522,48 @@ def copy_fluids(cell: ConnectionFluids, out: NumberArray[TwoDimensions]) -> Conn
 
 
 @numba.njit(cache=True)
+def allocate_scratch(count: Integer) -> DerivativeScratch:
+    """
+    Allocates the buffers of one well's derivative computation, as `build_derivative_scratch` does
+    for the well with the most connections.
+
+    :param count: The well's flowing connections.
+    :returns: Buffers, all `NaN`, in double precision.
+    """
+    size = 3 * count
+    return DerivativeScratch(
+        oil_rates=np.full(count, np.nan),
+        water_rates=np.full(count, np.nan),
+        gas_rates=np.full(count, np.nan),
+        connection_pressures=np.full(count, np.nan),
+        well_indices=np.full(count, np.nan),
+        shifted_oil_rates=np.full(size * count, np.nan),
+        shifted_water_rates=np.full(size * count, np.nan),
+        shifted_gas_rates=np.full(size * count, np.nan),
+        forward_pressures=np.full(size * count, np.nan),
+        backward_pressures=np.full(size * count, np.nan),
+        dpc_dq=np.full(count * size, np.nan),
+        dpc_dbhp=np.full(count, np.nan),
+        dpc_dx=np.full(count * size, np.nan),
+        fluids=np.full(20 * count, np.nan),
+        fluid_base=np.full(20, np.nan),
+        fluids_saved=np.full(20 * count, np.nan),
+        segments=np.full(15 * count, np.nan),
+        fluid_direction=np.full(20, np.nan),
+        dq_dpc=np.full(count * 3, np.nan),
+        dq_dx_direct=np.full(count * 9, np.nan),
+        dq_dqg=np.full(count * 3, np.nan),
+        dq_dq_composition=np.full(size * size, np.nan),
+        system=np.full(size * size, np.nan),
+        right_hand_side=np.full(size * (size + 1), np.nan),
+        dq_dx=np.full(size * size, np.nan),
+        dq_dbhp=np.full(size, np.nan),
+        dqs_dx=np.full(size * size, np.nan),
+        dqs_dbhp=np.full(size, np.nan),
+    )
+
+
+@numba.njit(cache=True)
 def differentiate_well(
     row: Integer,
     inputs: CompiledWellInputs,
@@ -530,11 +573,10 @@ def differentiate_well(
     all_derivatives: ConnectionDerivatives,
     outputs: CompiledWellOutputs,
     derivative_outputs: CompiledDerivativeOutputs,
-    scratch: DerivativeScratch,
 ) -> Integer:
     """
     Computes one resolved well's derivatives and the response of its bottom-hole pressure, as
-    `compute_well_derivatives` and `compute_bhp_response` do, for a well fully open and not held to
+    `compute_well_derivatives` and `compute_bhp_response` do, for a well that is open and not held to
     its tubing head pressure.
 
     :param row: The well's row.
@@ -545,12 +587,14 @@ def differentiate_well(
     :param all_derivatives: Stacked derivatives of those conditions.
     :param outputs: The resolved wells.
     :param derivative_outputs: Where the derivatives and the response are written.
-    :param scratch: The buffers the derivative computation works in.
     :returns: `DONE`, or `DEFERRED` if the well is held to its tubing head pressure.
     """
     start = inputs.perforation_offsets[row]
     stop = inputs.perforation_offsets[row + 1]
-    count = stop - start
+    flowing_start = inputs.flowing_offsets[row]
+    flowing_stop = inputs.flowing_offsets[row + 1]
+    count = flowing_stop - flowing_start
+    flowing_rows = inputs.flowing_rows[flowing_start:flowing_stop]
     block_start = derivative_outputs.derivative_offsets[row]
     block_stop = derivative_outputs.derivative_offsets[row + 1]
     bhp = outputs.bhps[row]
@@ -574,6 +618,7 @@ def differentiate_well(
     if code == QUANTITY_THP:
         return DEFERRED
 
+    scratch = allocate_scratch(count=count)
     is_injector = inputs.well_kinds[row] == INJECTOR_KIND
     if is_injector:
         injected_oil, injected_water, injected_gas = get_injected_phases(
@@ -601,28 +646,33 @@ def differentiate_well(
     )
     fluid_rows = scratch.fluids[: 20 * count].reshape(20, count)
     working = copy_fluids(cell=cell, out=fluid_rows)
-    scratch.oil_rates[:count] = outputs.connection_oil_rates[start:stop]
-    scratch.water_rates[:count] = outputs.connection_water_rates[start:stop]
-    scratch.gas_rates[:count] = outputs.connection_gas_rates[start:stop]
-    scratch.connection_pressures[:count] = outputs.connection_pressures[start:stop]
+    for index in range(count):
+        scratch.oil_rates[index] = outputs.connection_oil_rates[flowing_rows[index]]
+        scratch.water_rates[index] = outputs.connection_water_rates[flowing_rows[index]]
+        scratch.gas_rates[index] = outputs.connection_gas_rates[flowing_rows[index]]
+        scratch.connection_pressures[index] = outputs.connection_pressures[flowing_rows[index]]
 
     lateral_start = inputs.branch_offsets[row]
     lateral_stop = inputs.branch_offsets[row + 1]
     n_laterals = lateral_stop - lateral_start
     # A well with no laterals has no branch index of its connections, as `make_single_bore_tree`
     branch_indices = (
-        inputs.branch_indices[start:stop] if n_laterals > 0 else inputs.branch_indices[start:start]
+        inputs.branch_indices[flowing_start:flowing_stop]
+        if n_laterals > 0
+        else inputs.branch_indices[flowing_start:flowing_start]
     )
     workspace = PerforationWorkspace(
         surface_rate_weights=inputs.surface_rate_weights[row],
-        well_indices=inputs.well_indices[start:stop],  # type: ignore[arg-type]
-        static_well_indices=inputs.well_indices[start:stop],  # type: ignore[arg-type]
-        connection_conductivities=inputs.connection_conductivities[start:stop],  # type: ignore[arg-type]
+        well_indices=inputs.well_indices[flowing_start:flowing_stop],  # type: ignore[arg-type]
+        static_well_indices=inputs.well_indices[flowing_start:flowing_stop],  # type: ignore[arg-type]
+        connection_conductivities=inputs.connection_conductivities[flowing_start:flowing_stop],  # type: ignore[arg-type]
         d_factor=inputs.d_factors[row],
         allows_crossflow=inputs.crossflow_flags[row] == 1,
         connection_fluids=working,
-        representative_depths=inputs.representative_depths[start:stop],  # type: ignore[arg-type]
-        representative_measured_depths=inputs.representative_measured_depths[start:stop],  # type: ignore[arg-type]
+        representative_depths=inputs.representative_depths[flowing_start:flowing_stop],  # type: ignore[arg-type]
+        representative_measured_depths=inputs.representative_measured_depths[
+            flowing_start:flowing_stop
+        ],  # type: ignore[arg-type]
         reference_measured_depth=inputs.reference_measured_depths[row],  # type: ignore[arg-type]
         branches=BranchTree(
             branch_indices=branch_indices,  # type: ignore[arg-type]
@@ -631,7 +681,7 @@ def differentiate_well(
             junction_measured_depths=inputs.junction_measured_depths[lateral_start:lateral_stop],  # type: ignore[arg-type]
             junction_depths=inputs.junction_depths[lateral_start:lateral_stop],  # type: ignore[arg-type]
         ),
-        inclinations_from_vertical=inputs.inclinations_from_vertical[start:stop],  # type: ignore[arg-type]
+        inclinations_from_vertical=inputs.inclinations_from_vertical[flowing_start:flowing_stop],  # type: ignore[arg-type]
         connection_pressures=scratch.connection_pressures[:count],  # type: ignore[arg-type]
         connection_oil_rates=scratch.oil_rates[:count],  # type: ignore[arg-type]
         connection_water_rates=scratch.water_rates[:count],  # type: ignore[arg-type]
@@ -838,9 +888,9 @@ def differentiate_well(
     )
     write_well_derivatives(
         count=count,
-        active_rows=np.arange(start, stop),
+        active_rows=flowing_rows,  # type: ignore[arg-type]
         start=start,
-        n_compiled=count,
+        n_compiled=stop - start,
         well_row=row,
         block_start=block_start,
         dq_dx_buffer=scratch.dq_dx,
@@ -870,7 +920,7 @@ def differentiate_well(
     return DONE
 
 
-@numba.njit(cache=True, nogil=True)
+@numba.njit(cache=True, parallel=True, nogil=True)
 def compute_wells_derivatives_kernel(
     rows: IntArray[OneDimension],
     done: IntArray[OneDimension],
@@ -881,11 +931,10 @@ def compute_wells_derivatives_kernel(
     all_derivatives: ConnectionDerivatives,
     outputs: CompiledWellOutputs,
     derivative_outputs: CompiledDerivativeOutputs,
-    scratch: DerivativeScratch,
 ) -> None:
     """
-    Computes the derivatives of the wells in `rows`, one after another, each as `differentiate_well`
-    does.
+    Computes the derivatives of the wells in `rows`, in parallel, each as `differentiate_well`
+    does. Each well works in buffers of its own, and writes only its own rows and blocks.
 
     :param rows: The rows of the wells to compute.
     :param done: Per well, receives `DONE` or `DEFERRED` for each well in `rows`.
@@ -896,9 +945,8 @@ def compute_wells_derivatives_kernel(
     :param all_derivatives: Stacked derivatives of those conditions.
     :param outputs: The resolved wells.
     :param derivative_outputs: Where the derivatives and the response are written.
-    :param scratch: The buffers the derivative computation works in.
     """
-    for index in range(rows.shape[0]):
+    for index in numba.prange(rows.shape[0]):
         row = rows[index]
         done[row] = differentiate_well(
             row=row,
@@ -909,7 +957,6 @@ def compute_wells_derivatives_kernel(
             all_derivatives=all_derivatives,
             outputs=outputs,
             derivative_outputs=derivative_outputs,
-            scratch=scratch,
         )
 
 
@@ -949,7 +996,6 @@ def compute_wells_derivatives(
         stacked_fluids[0].pressures.dtype != dtype
         or stacked_derivatives.ds_dx.dtype != dtype
         or workspace.dq_dx_connection.dtype != dtype
-        or workspace.derivative_scratch is None
         or bhp_response.dtype != dtype
     ):
         return typing.cast("IntArray[OneDimension]", everything)
@@ -974,8 +1020,16 @@ def compute_wells_derivatives(
         dtype=dtype,
     )
     done = np.zeros(n_wells, dtype=np.int64)
+    taken_rows = np.asarray(selection.taken, dtype=np.int64)
+    flowing_counts = np.diff(inputs.flowing_offsets)
+    kernel_rows = order_wells_for_threads(
+        rows=taken_rows,  # type: ignore[arg-type]
+        relative_costs=flowing_counts[taken_rows] ** 2,  # type: ignore[arg-type]
+        thread_count=numba.get_num_threads(),
+        chunk_size=0,
+    )
     compute_wells_derivatives_kernel(
-        rows=np.asarray(selection.taken, dtype=np.int64),  # type: ignore[arg-type]
+        rows=kernel_rows,  # type: ignore[arg-type]
         done=done,
         inputs=inputs,
         wellbores=get_compiled_wellbores(selection=selection),
@@ -997,6 +1051,5 @@ def compute_wells_derivatives(
             dthp_dx=workspace.dthp_dx,
             bhp_response=bhp_response,
         ),
-        scratch=workspace.derivative_scratch,
     )
     return typing.cast("IntArray[OneDimension]", np.flatnonzero(done != DONE))

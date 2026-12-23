@@ -782,6 +782,7 @@ class TestScheduleNames:
     ) -> None:
         from bores.types import PhaseValues
         from bores.wells.resolution.solvers import (
+            get_column_scale,
             get_pressure_bracket,
             solve_bhp,
             solve_connection_pressures_and_rates,
@@ -791,7 +792,13 @@ class TestScheduleNames:
         case, workspace = build_case_workspace(unit_system=unit_system)
         tubing, spec = mode_setup(solver_name, case, unit_system)
         mask = PhaseValues(0.0, 1.0, 0.0) if is_injector else PhaseValues(1.0, 1.0, 1.0)
-        low, high = get_pressure_bracket(workspace, is_injector=is_injector, spec=spec)
+        low, high = get_pressure_bracket(
+            workspace,
+            reference_depth=case.reference_depth,
+            column_scale=get_column_scale(tubing=tubing, spec=spec),
+            is_injector=is_injector,
+            spec=spec,
+        )
         _, _, probe = solve_connection_pressures_and_rates(
             tubing=tubing,
             reference_depth=case.reference_depth,

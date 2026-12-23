@@ -917,7 +917,7 @@ def compute_perforation_drawdown(
     return max(drawdown, 0.0)
 
 
-@numba.njit(cache=True, parallel=True)
+@numba.njit(cache=True)
 def apply_non_darcy_correction_to_well_indices(
     static_well_indices: NumberArray[OneDimension],
     connection_conductivities: NumberArray[OneDimension],
@@ -950,7 +950,7 @@ def apply_non_darcy_correction_to_well_indices(
         out_well_indices[:] = static_well_indices
         return
 
-    for idx in numba.prange(static_well_indices.shape[0]):
+    for idx in range(static_well_indices.shape[0]):
         conductivity = connection_conductivities[idx]
         if math.isnan(conductivity):
             out_well_indices[idx] = static_well_indices[idx]

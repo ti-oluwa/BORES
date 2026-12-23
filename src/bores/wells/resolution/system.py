@@ -35,7 +35,7 @@ from bores.wells.resolution.groups.limits import (
     GroupEconomicLimitOutcome,
     enforce_group_economic_limits,
 )
-from bores.wells.resolution.spec import WellControlSpec
+from bores.wells.resolution.spec import UnitFactors, WellControlSpec
 from bores.wells.workspace import WellsWorkspace
 
 __all__ = ["resolve_wells"]
@@ -120,6 +120,8 @@ def resolve_wells(
         and enforce_economic_limits != spec.enforce_economic_limits
     ):
         spec = attrs.evolve(spec, enforce_economic_limits=bool(enforce_economic_limits))
+
+    spec = attrs.evolve(spec, unit_factors=UnitFactors())
 
     group_controls = compiled_system.group_controls
     workspace.group_control_modes[:] = UNSET_INT

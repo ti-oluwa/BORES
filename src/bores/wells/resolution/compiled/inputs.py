@@ -26,7 +26,6 @@ from bores.wells.hydraulics.base import (
     WellBoreModel,
     get_hydrostatic_divisor,
 )
-from bores.wells.hydraulics.hydrostatic import get_pressure_per_density_and_depth
 from bores.wells.hydraulics.tubing_fluids import get_stb_to_volume_factor
 from bores.wells.resolution.compiled.common import (
     BEGGS_AND_BRILL,
@@ -39,7 +38,7 @@ from bores.wells.resolution.compiled.common import (
     UNIFORM_PRESSURE,
     WOLDESEMAYAT_GHAJAR,
 )
-from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
+from bores.wells.resolution.spec import ConnectionPressureMode, UnitFactors, WellControlSpec
 from bores.wells.workspace import (
     WellsWorkspace,
 )
@@ -125,6 +124,9 @@ class CompiledWellbores(typing.NamedTuple):
     unit_scales: NumberArray[OneDimension]
     """Per well, the divisor that turns density times gravity times length into a pressure."""
 
+    column_scales: NumberArray[OneDimension]
+    """Per well, the pressure of a column of density one and length one in its correlation."""
+
     homogeneous: np.ndarray
     """Options of the wells using the homogeneous correlation, one record each."""
 
@@ -148,25 +150,37 @@ class CompiledWellInputs(typing.NamedTuple):
     """Per well, what a unit of each phase's surface rate counts toward a rate target."""
 
     perforation_offsets: IntArray[OneDimension]
-    """Per well, where its connections start in the per-connection arrays. One extra entry."""
+    """
+    Per well, where its connections start in the system's per-connection arrays, which are the
+    ones the pass writes. One extra entry.
+    """
+
+    flowing_offsets: IntArray[OneDimension]
+    """
+    Per well, where its flowing connections start in the per-flowing-connection arrays below. One
+    extra entry.
+    """
+
+    flowing_rows: IntArray[OneDimension]
+    """Per flowing connection, its row in the system's per-connection arrays."""
 
     well_indices: NumberArray[OneDimension]
-    """Per connection, its well index."""
+    """Per flowing connection, its well index."""
 
     representative_depths: NumberArray[OneDimension]
-    """Per connection, its true vertical depth."""
+    """Per flowing connection, its true vertical depth."""
 
     representative_measured_depths: NumberArray[OneDimension]
-    """Per connection, its measured depth."""
+    """Per flowing connection, its measured depth."""
 
     inclinations_from_vertical: NumberArray[OneDimension]
-    """Per connection, the inclination of the wellbore from vertical there."""
+    """Per flowing connection, the inclination of the wellbore from vertical there."""
 
     connection_conductivities: NumberArray[OneDimension]
-    """Per connection, the part of its well index that skin and non-Darcy flow do not change."""
+    """Per flowing connection, the part of its well index that skin and non-Darcy flow do not change."""
 
     branch_indices: IntArray[OneDimension]
-    """Per connection, the branch it is on, `1` for the main bore."""
+    """Per flowing connection, the branch it is on, `1` for the main bore."""
 
     branch_offsets: IntArray[OneDimension]
     """Per well, where its laterals start in the per-lateral arrays. One extra entry."""
@@ -286,9 +300,6 @@ class CompiledWellOutputs(typing.NamedTuple):
     connection_gas_rates: NumberArray[OneDimension]
     """Per connection, its reservoir-condition gas rate."""
 
-    well_index_scratch: NumberArray[OneDimension]
-    """Per connection, room for the well index a solve changes as it iterates."""
-
 
 @numba.njit(cache=True)
 def slice_connection_fluids(
@@ -339,6 +350,7 @@ def build_compiled_wellbores(
     tags = np.full(n_wells, -1, dtype=np.int64)
     indices = np.zeros(n_wells, dtype=np.int64)
     unit_scales = np.ones(n_wells, dtype=np.float64)
+    column_scales = np.zeros(n_wells, dtype=np.float64)
     options: list[list[tuple]] = [[] for _ in CORRELATION_CLASSES]
     scale_by_unit_system: dict[UnitSystem, Number] = {}
     for row, model in enumerate(wellbore_models):
@@ -352,6 +364,7 @@ def build_compiled_wellbores(
         if unit_system not in scale_by_unit_system:
             scale_by_unit_system[unit_system] = get_hydrostatic_divisor(unit_system)
         unit_scales[row] = scale_by_unit_system[unit_system]
+        column_scales[row] = model.options.gravitational_acceleration / unit_scales[row]
 
     records = []
     for tag, correlation in enumerate(CORRELATION_CLASSES):
@@ -365,6 +378,7 @@ def build_compiled_wellbores(
         tags=tags,
         indices=indices,
         unit_scales=unit_scales,
+        column_scales=column_scales,
         homogeneous=records[HOMOGENEOUS],
         beggs_and_brill=records[BEGGS_AND_BRILL],
         hagedorn_brown=records[HAGEDORN_BROWN],
@@ -444,7 +458,6 @@ def build_well_outputs(*, workspace: WellsWorkspace) -> CompiledWellOutputs:
         connection_oil_rates=workspace.connection_oil_rates,
         connection_water_rates=workspace.connection_water_rates,
         connection_gas_rates=workspace.connection_gas_rates,
-        well_index_scratch=workspace.well_index_scratch,
     )
 
 
@@ -464,7 +477,9 @@ def build_settings(
         if spec.connection_pressure_mode == ConnectionPressureMode.HYDROSTATIC
         else UNIFORM_PRESSURE,
         radial_flow_constant=spec.radial_flow_constant,
-        hydrostatic_scale=get_pressure_per_density_and_depth(spec.unit_system),
+        hydrostatic_scale=(spec.unit_factors or UnitFactors()).get_pressure_per_density_and_depth(
+            unit_system=spec.unit_system
+        ),
         max_iterations=spec.max_fixed_point_iterations,
         tolerance=spec.rate_convergence_tolerance,
         max_bisections=spec.max_bisection_iterations,

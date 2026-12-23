@@ -322,11 +322,14 @@ class TestCompiledDerivatives:
     def test_a_well_with_a_lateral_matches(self, correlation: str) -> None:
         assert_same_as_one_at_a_time(make_lateral_scenario(correlation=correlation), taken=1)
 
-    def test_a_well_with_a_shut_connection_is_left_to_the_well_at_a_time_path(self) -> None:
+    @pytest.mark.parametrize("shut_connection", [0, 1, 2])
+    def test_a_well_with_a_shut_connection_matches_with_zero_rows_at_the_shut_one(
+        self, shut_connection: int
+    ) -> None:
         scenario = make_scenario(correlation="beggs_brill", kinds=("producer", "producer"))
         perforations = scenario.system.perforations
-        perforations.completion_statuses[perforations.well_offsets[0] + 1] = 0
-        assert_same_as_one_at_a_time(scenario, taken=1)
+        perforations.completion_statuses[perforations.well_offsets[0] + shut_connection] = 0
+        assert_same_as_one_at_a_time(scenario, taken=2)
 
     def test_a_well_held_to_its_tubing_head_pressure_is_left_to_the_well_at_a_time_path(
         self,

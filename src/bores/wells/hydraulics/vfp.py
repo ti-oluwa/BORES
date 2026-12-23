@@ -19,7 +19,6 @@ import attrs
 import numba
 import numpy as np
 import numpy.typing as npt
-from scipy.interpolate import RegularGridInterpolator  # type: ignore[import-untyped]
 from typing_extensions import Self
 
 from bores.constants import c
@@ -30,6 +29,7 @@ from bores.precision import get_compute_dtype
 from bores.serde.base import Serializable
 from bores.serde.stores.base import StoreSerializable
 from bores.types import (
+    Boolean,
     FiveDimensions,
     FluidPhase,
     Integer,
@@ -424,12 +424,363 @@ def interpolate_thp_from_bhp(
     return thps[lower] + slope * (bhp - bhps[lower])
 
 
+FLOW_TYPE_CODES: typing.Mapping[VFPFlowType, int] = {
+    VFPFlowType.OIL: 0,
+    VFPFlowType.LIQUID: 1,
+    VFPFlowType.WATER: 2,
+    VFPFlowType.GAS: 3,
+}
+"""The integer a compiled lookup reads a `VFPFlowType` as."""
+
+WATER_FRACTION_TYPE_CODES: typing.Mapping[VFPWaterFractionType, int] = {
+    VFPWaterFractionType.WATER_CUT: 0,
+    VFPWaterFractionType.WATER_OIL_RATIO: 1,
+    VFPWaterFractionType.WATER_GAS_RATIO: 2,
+}
+"""The integer a compiled lookup reads a `VFPWaterFractionType` as."""
+
+GAS_FRACTION_TYPE_CODES: typing.Mapping[VFPGasFractionType, int] = {
+    VFPGasFractionType.GAS_OIL_RATIO: 0,
+    VFPGasFractionType.GAS_LIQUID_RATIO: 1,
+    VFPGasFractionType.OIL_GAS_RATIO: 2,
+}
+"""The integer a compiled lookup reads a `VFPGasFractionType` as."""
+
+FLOW_OIL = 0
+FLOW_LIQUID = 1
+FLOW_WATER = 2
+WATER_CUT = 0
+WATER_OIL_RATIO = 1
+GAS_OIL_RATIO = 0
+GAS_LIQUID_RATIO = 1
+
+
+class VFPGrid(typing.NamedTuple):
+    """
+    A VFP table's axes and bottom-hole pressures in the form the compiled lookup reads.
+
+    The bottom-hole pressures have the tubing head pressure as their last axis, so that the
+    column of them that a lookup inverts is contiguous.
+    """
+
+    flow_rates: NumberArray[OneDimension]
+    """The flow rate axis."""
+
+    thps: NumberArray[OneDimension]
+    """The tubing head pressure axis."""
+
+    water_fractions: NumberArray[OneDimension]
+    """The water fraction axis."""
+
+    gas_fractions: NumberArray[OneDimension]
+    """The gas fraction axis."""
+
+    artificial_lift_quantities: NumberArray[OneDimension]
+    """The artificial lift quantity axis."""
+
+    bhps: NumberArray[FiveDimensions]
+    """Bottom-hole pressures, indexed by flow, water fraction, gas fraction, lift and then THP."""
+
+    in_single_precision: Boolean
+    """Whether the table is in single precision, so that its interpolated values are rounded to it."""
+
+    is_injector: Boolean
+    """Whether this is an injector table, which has no water or gas dependence."""
+
+    flow_type_code: Integer
+    """What the flow axis measures, as `FLOW_TYPE_CODES` gives it."""
+
+    water_fraction_type_code: Integer
+    """What the water axis measures, as `WATER_FRACTION_TYPE_CODES` gives it."""
+
+    gas_fraction_type_code: Integer
+    """What the gas axis measures, as `GAS_FRACTION_TYPE_CODES` gives it."""
+
+
+def build_vfp_grid(*, data: VFPData, dtype: npt.DTypeLike) -> VFPGrid:
+    """
+    Puts a table's data into the form the compiled lookup reads.
+
+    :param data: The table's axes and bottom-hole pressures.
+    :param dtype: The precision the table's values are interpolated in.
+    :returns: The grid.
+    """
+    dtype = np.dtype(dtype)
+
+    def axis(values: NumberArray[OneDimension]) -> NumberArray[OneDimension]:
+        return typing.cast(
+            "NumberArray[OneDimension]", np.ascontiguousarray(values, dtype=np.float64)
+        )
+
+    return VFPGrid(
+        flow_rates=axis(data.flow_rates),
+        thps=axis(data.thps),
+        water_fractions=axis(data.water_fractions),
+        gas_fractions=axis(data.gas_fractions),
+        artificial_lift_quantities=axis(data.artificial_lift_quantities),
+        bhps=typing.cast(
+            "NumberArray[FiveDimensions]",
+            np.ascontiguousarray(
+                np.moveaxis(np.asarray(data.bhps, dtype=dtype), 1, 4), dtype=np.float64
+            ),
+        ),
+        in_single_precision=dtype == np.dtype(np.float32),
+        is_injector=data.well_type == WellType.INJECTOR,
+        flow_type_code=FLOW_TYPE_CODES[data.flow_type],
+        water_fraction_type_code=WATER_FRACTION_TYPE_CODES[data.water_fraction_type],
+        gas_fraction_type_code=GAS_FRACTION_TYPE_CODES[data.gas_fraction_type],
+    )
+
+
+@numba.njit(cache=True)
+def locate_on_axis(axis: NumberArray[OneDimension], value: Number) -> tuple[Integer, Number]:
+    """
+    Finds the cell of an axis a value falls in, and how far through it, extended linearly past
+    either end. An axis with one point has no cell.
+
+    :param axis: The axis, rising.
+    :param value: The value to locate.
+    :returns: The index of the cell's lower point and the fraction of the cell below `value`.
+    """
+    count = axis.shape[0]
+    if count == 1:
+        return 0, 0.0
+    lower = 0
+    upper = count - 1
+    while upper - lower > 1:
+        middle = (lower + upper) >> 1
+        if axis[middle] <= value:
+            lower = middle
+        else:
+            upper = middle
+    return lower, (value - axis[lower]) / (axis[lower + 1] - axis[lower])
+
+
+@numba.njit(cache=True)
+def blend_bhp_column(
+    grid: VFPGrid,
+    flow_rate: Number,
+    water_fraction: Number,
+    gas_fraction: Number,
+    artificial_lift_quantity: Number,
+    column: NumberArray[OneDimension],
+) -> None:
+    """
+    Interpolates the bottom-hole pressure at every point of the THP axis, for a flow rate, water
+    fraction, gas fraction and artificial lift quantity. The corners are blended in the order a
+    linear interpolation over the table's axes blends them, so the values are the same bit for bit.
+
+    :param grid: The table.
+    :param flow_rate: Flow rate, in the table's own definition of it.
+    :param water_fraction: Water axis value.
+    :param gas_fraction: Gas axis value.
+    :param artificial_lift_quantity: Artificial lift quantity.
+    :param column: Receives the bottom-hole pressure at each tubing head pressure.
+    """
+    flow_index, flow_distance = locate_on_axis(axis=grid.flow_rates, value=flow_rate)
+    water_index, water_distance = locate_on_axis(axis=grid.water_fractions, value=water_fraction)
+    gas_index, gas_distance = locate_on_axis(axis=grid.gas_fractions, value=gas_fraction)
+    lift_index, lift_distance = locate_on_axis(
+        axis=grid.artificial_lift_quantities, value=artificial_lift_quantity
+    )
+    flow_corners = 1 if grid.flow_rates.shape[0] == 1 else 2
+    water_corners = 1 if grid.water_fractions.shape[0] == 1 else 2
+    gas_corners = 1 if grid.gas_fractions.shape[0] == 1 else 2
+    lift_corners = 1 if grid.artificial_lift_quantities.shape[0] == 1 else 2
+    column[:] = 0.0
+    for flow_corner in range(flow_corners):
+        flow_weight = flow_distance if flow_corner else 1.0 - flow_distance
+        for water_corner in range(water_corners):
+            water_weight = flow_weight * (water_distance if water_corner else 1.0 - water_distance)
+            for gas_corner in range(gas_corners):
+                gas_weight = water_weight * (gas_distance if gas_corner else 1.0 - gas_distance)
+                for lift_corner in range(lift_corners):
+                    weight = gas_weight * (lift_distance if lift_corner else 1.0 - lift_distance)
+                    corner = grid.bhps[
+                        flow_index + flow_corner,
+                        water_index + water_corner,
+                        gas_index + gas_corner,
+                        lift_index + lift_corner,
+                    ]
+                    for position in range(column.shape[0]):
+                        column[position] += corner[position] * weight
+    if grid.in_single_precision:
+        for position in range(column.shape[0]):
+            column[position] = np.float64(np.float32(column[position]))
+
+
+@numba.njit(cache=True)
+def get_lookup_variables_from_grid(
+    grid: VFPGrid, oil_rate: Number, water_rate: Number, gas_rate: Number
+) -> tuple[Number, Number, Number]:
+    """
+    Computes the flow, water and gas values to look a table up with from a well's surface rates,
+    as `VFPTable.get_lookup_variables` does.
+
+    :param grid: The table.
+    :param oil_rate: Surface oil rate.
+    :param water_rate: Surface water rate.
+    :param gas_rate: Surface gas rate.
+    :returns: The `flow_rate`, `water_fraction` and `gas_fraction` to look the table up with.
+    """
+    oil = abs(oil_rate)
+    water = abs(water_rate)
+    gas = abs(gas_rate)
+    liquid = oil + water
+
+    if grid.flow_type_code == FLOW_OIL:
+        flow_rate = oil
+    elif grid.flow_type_code == FLOW_LIQUID:
+        flow_rate = liquid
+    elif grid.flow_type_code == FLOW_WATER:
+        flow_rate = water
+    else:
+        flow_rate = gas
+
+    if grid.is_injector:
+        return flow_rate, 0.0, 0.0
+
+    if grid.water_fraction_type_code == WATER_CUT:
+        water_denominator = liquid
+    elif grid.water_fraction_type_code == WATER_OIL_RATIO:
+        water_denominator = oil
+    else:
+        water_denominator = gas
+
+    if grid.gas_fraction_type_code == GAS_OIL_RATIO:
+        gas_numerator, gas_denominator = gas, oil
+    elif grid.gas_fraction_type_code == GAS_LIQUID_RATIO:
+        gas_numerator, gas_denominator = gas, liquid
+    else:
+        gas_numerator, gas_denominator = oil, gas
+
+    return (
+        flow_rate,
+        safe_ratio(numerator=water, denominator=water_denominator, axis=grid.water_fractions),
+        safe_ratio(numerator=gas_numerator, denominator=gas_denominator, axis=grid.gas_fractions),
+    )
+
+
+@numba.njit(cache=True)
+def get_bhps_from_grid(
+    grid: VFPGrid,
+    flow_rates: NumberArray[OneDimension],
+    thps: NumberArray[OneDimension],
+    water_fractions: NumberArray[OneDimension],
+    gas_fractions: NumberArray[OneDimension],
+    artificial_lift_quantities: NumberArray[OneDimension],
+) -> NumberArray[OneDimension]:
+    """
+    Interpolates the bottom-hole pressure at a set of points, as `VFPTable.query` does: linearly
+    over the table's axes, extended past either end, with the corners blended in the order a
+    linear interpolation over flow, THP, water, gas and lift blends them, so that the values are
+    the same bit for bit as the SciPy ones.
+
+    :param grid: The table.
+    :param flow_rates: Flow rate at each point, in the table's own definition of it.
+    :param thps: Tubing head pressure at each point.
+    :param water_fractions: Water axis value at each point.
+    :param gas_fractions: Gas axis value at each point.
+    :param artificial_lift_quantities: Artificial lift quantity at each point.
+    :returns: The bottom-hole pressure at each point.
+    """
+    count = flow_rates.shape[0]
+    bhps = np.empty(count, dtype=np.float64)
+    flow_corners = 1 if grid.flow_rates.shape[0] == 1 else 2
+    thp_corners = 1 if grid.thps.shape[0] == 1 else 2
+    water_corners = 1 if grid.water_fractions.shape[0] == 1 else 2
+    gas_corners = 1 if grid.gas_fractions.shape[0] == 1 else 2
+    lift_corners = 1 if grid.artificial_lift_quantities.shape[0] == 1 else 2
+    for point in range(count):
+        flow_index, flow_distance = locate_on_axis(axis=grid.flow_rates, value=flow_rates[point])
+        thp_index, thp_distance = locate_on_axis(axis=grid.thps, value=thps[point])
+        water_index, water_distance = locate_on_axis(
+            axis=grid.water_fractions, value=water_fractions[point]
+        )
+        gas_index, gas_distance = locate_on_axis(
+            axis=grid.gas_fractions, value=gas_fractions[point]
+        )
+        lift_index, lift_distance = locate_on_axis(
+            axis=grid.artificial_lift_quantities, value=artificial_lift_quantities[point]
+        )
+        total = 0.0
+        for flow_corner in range(flow_corners):
+            flow_weight = flow_distance if flow_corner else 1.0 - flow_distance
+            for thp_corner in range(thp_corners):
+                thp_weight = flow_weight * (thp_distance if thp_corner else 1.0 - thp_distance)
+                for water_corner in range(water_corners):
+                    water_weight = thp_weight * (
+                        water_distance if water_corner else 1.0 - water_distance
+                    )
+                    for gas_corner in range(gas_corners):
+                        gas_weight = water_weight * (
+                            gas_distance if gas_corner else 1.0 - gas_distance
+                        )
+                        for lift_corner in range(lift_corners):
+                            weight = gas_weight * (
+                                lift_distance if lift_corner else 1.0 - lift_distance
+                            )
+                            total += (
+                                grid.bhps[
+                                    flow_index + flow_corner,
+                                    water_index + water_corner,
+                                    gas_index + gas_corner,
+                                    lift_index + lift_corner,
+                                    thp_index + thp_corner,
+                                ]
+                                * weight
+                            )
+        if grid.in_single_precision:
+            total = np.float64(np.float32(total))
+        bhps[point] = total
+    return bhps
+
+
+@numba.njit(cache=True)
+def get_thp_from_grid(
+    grid: VFPGrid,
+    flow_rate: Number,
+    bhp: Number,
+    water_fraction: Number,
+    gas_fraction: Number,
+    artificial_lift_quantity: Number,
+) -> Number:
+    """
+    Finds the tubing head pressure that goes with a bottom-hole pressure, as `VFPTable.get_thp`
+    does: the table's BHP is interpolated at every point of the THP axis, and the THP is
+    interpolated between the two points that bracket `bhp`, or extended past the first or last.
+
+    :param grid: The table, with at least two THP points.
+    :param flow_rate: Flow rate, in the table's own definition of it.
+    :param bhp: The bottom-hole pressure to find the THP of.
+    :param water_fraction: Water axis value.
+    :param gas_fraction: Gas axis value.
+    :param artificial_lift_quantity: Artificial lift quantity.
+    :returns: The tubing head pressure, or `NaN` if the BHP does not increase strictly with THP at
+        these conditions, so that there is no unique one.
+    """
+    column = np.empty(grid.thps.shape[0], dtype=np.float64)
+    blend_bhp_column(
+        grid=grid,
+        flow_rate=flow_rate,
+        water_fraction=water_fraction,
+        gas_fraction=gas_fraction,
+        artificial_lift_quantity=artificial_lift_quantity,
+        column=column,
+    )
+    for position in range(1, column.shape[0]):
+        if not column[position] > column[position - 1]:
+            return math.nan
+    return interpolate_thp_from_bhp(bhp=bhp, bhps=column, thps=grid.thps)
+
+
 class VFPTable(StoreSerializable):
     """
-    A `VFPData` grid with a pre-built interpolator for bottomhole-pressure lookup.
+    A `VFPData` grid for bottomhole-pressure lookup.
 
-    Any axis with only one value is collapsed out at construction; the
-    interpolator is only built over axes that actually vary.
+    The table is what the deck, validation, unit conversion, serialisation and warnings work
+    with, and `grid` is the same numbers in the form the compiled lookups read. An axis with
+    only one value takes no part in an interpolation.
     """
 
     __abstract_serializable__ = True
@@ -469,21 +820,7 @@ class VFPTable(StoreSerializable):
                 "to interpolate. A VFP table needs at least `flow_rates` to vary."
             )
 
-        active_axes = tuple(
-            axis for axis, active in zip(axes, self._active, strict=True) if active
-        )
-        squeeze_axes = tuple(i for i, active in enumerate(self._active) if not active)
-        values = np.asarray(data.bhps, dtype=self.dtype)
-        if squeeze_axes:
-            values = np.squeeze(values, axis=squeeze_axes)
-
-        self._interpolator = RegularGridInterpolator(
-            points=active_axes,
-            values=values,  # type: ignore[arg-type]
-            method="linear",
-            bounds_error=False,
-            fill_value=None,
-        )
+        self._grid = build_vfp_grid(data=data, dtype=self.dtype)
         self._extrapolation_bounds: dict[str, tuple[Number, Number]] = {
             name: (axis[0], axis[-1])
             for name, axis, active in zip(AXIS_NAMES, axes, self._active, strict=True)
@@ -502,6 +839,11 @@ class VFPTable(StoreSerializable):
             data=VFPData.load(data["data"]),
             warn_on_extrapolation=data.get("warn_on_extrapolation", False),
         )
+
+    @property
+    def grid(self) -> VFPGrid:
+        """The table's axes and bottom-hole pressures, as the compiled lookups read them."""
+        return self._grid
 
     @property
     def table_number(self) -> Integer:
@@ -559,47 +901,11 @@ class VFPTable(StoreSerializable):
         :param gas_rate: Surface gas rate.
         :returns: The `flow_rate`, `water_fraction` and `gas_fraction` to query with.
         """
-        oil, water, gas = abs(oil_rate), abs(water_rate), abs(gas_rate)
-        liquid = oil + water
-
-        if self.flow_type == VFPFlowType.OIL:
-            flow_rate = oil
-        elif self.flow_type == VFPFlowType.LIQUID:
-            flow_rate = liquid
-        elif self.flow_type == VFPFlowType.WATER:
-            flow_rate = water
-        else:
-            flow_rate = gas
-
-        if self.well_type == WellType.INJECTOR:
-            return VFPLookupVariables(flow_rate=flow_rate, water_fraction=0.0, gas_fraction=0.0)
-
-        if self.water_fraction_type == VFPWaterFractionType.WATER_CUT:
-            water_numerator, water_denominator = water, liquid
-        elif self.water_fraction_type == VFPWaterFractionType.WATER_OIL_RATIO:
-            water_numerator, water_denominator = water, oil
-        else:
-            water_numerator, water_denominator = water, gas
-
-        if self.gas_fraction_type == VFPGasFractionType.GAS_OIL_RATIO:
-            gas_numerator, gas_denominator = gas, oil
-        elif self.gas_fraction_type == VFPGasFractionType.GAS_LIQUID_RATIO:
-            gas_numerator, gas_denominator = gas, liquid
-        else:
-            gas_numerator, gas_denominator = oil, gas
-
+        flow_rate, water_fraction, gas_fraction = get_lookup_variables_from_grid(
+            grid=self._grid, oil_rate=oil_rate, water_rate=water_rate, gas_rate=gas_rate
+        )
         return VFPLookupVariables(
-            flow_rate=flow_rate,
-            water_fraction=safe_ratio(
-                numerator=water_numerator,
-                denominator=water_denominator,
-                axis=self._data.water_fractions,
-            ),
-            gas_fraction=safe_ratio(
-                numerator=gas_numerator,
-                denominator=gas_denominator,
-                axis=self._data.gas_fractions,
-            ),
+            flow_rate=flow_rate, water_fraction=water_fraction, gas_fraction=gas_fraction
         )
 
     @validator
@@ -721,17 +1027,34 @@ class VFPTable(StoreSerializable):
             artificial_lift_quantity=artificial_lift_quantity,
         )
 
-        full_point = (flow_rate, thp, water_fraction, gas_fraction, artificial_lift_quantity)
-        active_point = tuple(
-            value for value, active in zip(full_point, self._active, strict=True) if active
+        point = (flow_rate, thp, water_fraction, gas_fraction, artificial_lift_quantity)
+        is_scalar = all(
+            np.isscalar(value) for value, active in zip(point, self._active, strict=True) if active
         )
-        is_scalar = all(np.isscalar(value) for value in active_point)
-
-        arrays = [np.atleast_1d(value) for value in active_point]
-        broadcast_shape = np.broadcast_shapes(*(array.shape for array in arrays))
-        arrays = [np.broadcast_to(array, broadcast_shape) for array in arrays]
-        points = np.column_stack([array.ravel() for array in arrays])
-        result = self._interpolator(points).reshape(broadcast_shape)
+        arrays = [np.atleast_1d(value) for value in point]
+        broadcast_shape = np.broadcast_shapes(
+            *(array.shape for array, active in zip(arrays, self._active, strict=True) if active)
+        )
+        size = int(np.prod(broadcast_shape))
+        flat = tuple(
+            typing.cast(
+                "NumberArray[OneDimension]",
+                np.ascontiguousarray(
+                    np.broadcast_to(array, broadcast_shape).ravel(), dtype=np.float64
+                )
+                if active
+                else np.zeros(size, dtype=np.float64),
+            )
+            for array, active in zip(arrays, self._active, strict=True)
+        )
+        result = get_bhps_from_grid(
+            grid=self._grid,
+            flow_rates=flat[0],
+            thps=flat[1],
+            water_fractions=flat[2],
+            gas_fractions=flat[3],
+            artificial_lift_quantities=flat[4],
+        ).reshape(broadcast_shape)
 
         dtype = self.dtype
         if is_scalar:
@@ -773,6 +1096,18 @@ class VFPTable(StoreSerializable):
                 f"VFP table {self.table_number} has a single THP point, so a THP can't be "
                 "found from a BHP."
             )
+
+        if not self.warn_on_extrapolation:
+            thp = get_thp_from_grid(
+                grid=self._grid,
+                flow_rate=flow_rate,
+                bhp=bhp,
+                water_fraction=water_fraction,
+                gas_fraction=gas_fraction,
+                artificial_lift_quantity=artificial_lift_quantity,
+            )
+            if not math.isnan(thp):
+                return thp
 
         bhps = np.asarray(
             self.query(

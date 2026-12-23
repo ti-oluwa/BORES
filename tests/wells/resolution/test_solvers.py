@@ -310,3 +310,52 @@ class TestRateBisection:
         assert compiled.result.converged and interpreted.result.converged
         assert compiled.bhp == pytest.approx(interpreted.bhp, rel=1e-12)
         assert tuple(compiled.result) == pytest.approx(tuple(interpreted.result), rel=1e-9)
+
+
+class TestThpSearch:
+    """The search for the bottom-hole pressure that gives a tubing head pressure."""
+
+    @staticmethod
+    def search(
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        outside_table_below: Number,
+        is_injector: bool = False,
+    ) -> Number:
+        from bores.types import PhaseValues
+        from bores.wells.resolution import solvers
+        from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
+        from bores.wells.resolution.tubing import WellTubing
+
+        def thp_of(*, reference_pressure: Number, **_: typing.Any) -> Number:
+            if reference_pressure < outside_table_below:
+                raise ValidationError("BHP does not increase strictly with THP")
+            return 0.5 * reference_pressure
+
+        monkeypatch.setattr(solvers, "compute_tubing_head_pressure", thp_of)
+        case, workspace = build_case_workspace(unit_system=UnitSystem.FIELD)
+        bhp, _, _ = solvers.solve_bhp(
+            tubing=WellTubing(None, typing.cast("typing.Any", SimpleNamespace()), 0.0),
+            reference_depth=case.reference_depth,
+            workspace=workspace,
+            relevant_phases=PhaseValues(1.0, 1.0, 1.0),
+            is_injector=is_injector,
+            target=1000.0,
+            min_pressure=100.0,
+            max_pressure=3500.0,
+            spec=WellControlSpec(connection_pressure_mode=ConnectionPressureMode.UNIFORM_BHP),
+            metric="thp",
+        )
+        return bhp
+
+    def test_a_trial_outside_the_table_is_taken_for_a_rate_too_high_and_the_bhp_is_raised(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        bhp = self.search(monkeypatch, outside_table_below=1900.0)
+        assert bhp == pytest.approx(2000.0, rel=1e-3)
+
+    def test_an_answer_that_stays_outside_the_table_raises_the_tables_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        with pytest.raises(ValidationError, match="does not increase"):
+            self.search(monkeypatch, outside_table_below=1e9)

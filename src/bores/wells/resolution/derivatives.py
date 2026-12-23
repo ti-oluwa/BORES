@@ -1997,8 +1997,11 @@ def differentiate_tubing_head_pressure(
     whose datum depth differs from the reference depth, the rate at each connection.
 
     The tubing head pressure is found through VFP tables and tubing fluid tables, which are not
-    compiled, so this is evaluated directly. It takes seven evaluations, and with a VFP table
-    three more per connection.
+    compiled, so this is evaluated directly. It takes seven evaluations. A VFP table reads surface
+    rates only, so its derivatives with the reservoir-condition rates are zero without being
+    evaluated, and its derivatives with the rate at each connection are zero too, unless the
+    table's datum depth differs from the reference depth, when the weight of the column between
+    them depends on them and they cost three evaluations per connection.
 
     :param tubing: The well's `WellTubing`.
     :param reference_depth: Depth the bottom-hole pressure refers to.
@@ -2058,17 +2061,26 @@ def differentiate_tubing_head_pressure(
     ) / (2.0 * bhp_step)
     rate_scale = max(max(abs(value) for value in rates), 1.0)
     surface_scale = max(max(abs(value) for value in surface_rates), 1.0)
+    vfp_table = tubing.vfp_table
     dthp_dq = [
-        difference(reservoir, phase, rate_scale) if mask[phase] else 0.0 for phase in range(3)
+        0.0
+        if vfp_table is not None or not mask[phase]
+        else difference(reservoir, phase, rate_scale)
+        for phase in range(3)
     ]
     dthp_dqs = [
         difference(surface, phase, surface_scale) if mask[phase] else 0.0 for phase in range(3)
     ]
     dthp_dq_connection: list[Number] = []
-    if tubing.vfp_table is not None:
+    if vfp_table is not None:
+        weighs_column = not math.isclose(
+            vfp_table.datum_depth - reference_depth, 0.0, abs_tol=1e-6
+        )
         for connection in range(arrays[0].shape[0]):
             for phase in range(3):
-                dthp_dq_connection.append(difference(arrays[phase], connection, rate_scale))
+                dthp_dq_connection.append(
+                    difference(arrays[phase], connection, rate_scale) if weighs_column else 0.0
+                )
     return dthp_dbhp, dthp_dq, dthp_dqs, dthp_dq_connection
 
 

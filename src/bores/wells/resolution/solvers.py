@@ -10,11 +10,7 @@ from bores.wells.compile import (
     ProducerControlModeTag,
     RateQuantityTag,
 )
-from bores.wells.hydraulics.base import (
-    SurfaceSample,
-    get_hydrostatic_divisor,
-)
-from bores.wells.hydraulics.hydrostatic import get_pressure_per_density_and_depth
+from bores.wells.hydraulics.base import SurfaceSample
 from bores.wells.hydraulics.tubing_fluids import TubingFluidTable
 from bores.wells.resolution.fixed_point import (
     FIXED_POINT_SOLVERS,
@@ -30,13 +26,14 @@ from bores.wells.resolution.fixed_point import (
     UniformSolver,
     bisect_hydrostatic,
     bisect_uniform,
+    get_reference_pressure_range,
     get_trial_pressure,
     make_bracket,
     narrow_bracket,
     solve_hydrostatic,
     solve_uniform,
 )
-from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
+from bores.wells.resolution.spec import ConnectionPressureMode, UnitFactors, WellControlSpec
 from bores.wells.resolution.tubing import WellTubing, compute_tubing_head_pressure
 from bores.wells.workspace import (
     PerforationWorkspace,
@@ -46,6 +43,7 @@ from bores.wells.workspace import (
 __all__ = [
     "PRODUCER_RATE_MODE_PHASES",
     "RATE_QUANTITY_PHASES",
+    "get_column_scale",
     "get_pressure_bracket",
     "phase_mask",
     "solve_bhp",
@@ -94,30 +92,63 @@ def phase_mask(phase_tag: Integer) -> PhaseValues:
     )
 
 
+def get_column_scale(*, tubing: WellTubing, spec: WellControlSpec) -> Number:
+    """
+    Gives the pressure of a column of density one and length one, as the well's connection
+    pressures follow it.
+
+    :param tubing: This well's tubing performance.
+    :param spec: Supplies `connection_pressure_mode` and the unit system, for a well with no
+        `WellBoreModel`.
+    :returns: The pressure per density and length: the correlation's gravity over its hydrostatic
+        divisor, the hydrostatic one with no wellbore model, or zero when the reference pressure
+        is applied unchanged at every connection.
+    """
+    wellbore = tubing.wellbore
+    factors = spec.unit_factors or UnitFactors()
+    if wellbore is not None:
+        options = wellbore.options
+        return options.gravitational_acceleration / factors.get_hydrostatic_divisor(
+            unit_system=options.unit_system
+        )
+    if spec.connection_pressure_mode == ConnectionPressureMode.HYDROSTATIC:
+        return factors.get_pressure_per_density_and_depth(unit_system=spec.unit_system)
+    return 0.0
+
+
 def get_pressure_bracket(
     workspace: PerforationWorkspace,
     *,
+    reference_depth: Number,
+    column_scale: Number,
     is_injector: Boolean,
     spec: WellControlSpec,
 ) -> tuple[Number, Number]:
     """
     Builds a default `(min_pressure, max_pressure)` BHP bisection bracket.
 
-    A producer's BHP can't usefully exceed the highest connected-cell
-    pressure as there's no drawdown left to give a rate above that. An
-    injector's upper bound is reservoir pressure scaled by
-    `spec.injector_bhp_bracket_multiplier`, giving room above
-    reservoir pressure to actually inject.
+    A producer's BHP can't usefully exceed the highest connected-cell pressure as there's no
+    drawdown left to give a rate above that. An injector's upper bound is reservoir pressure
+    scaled by `spec.injector_bhp_bracket_multiplier`, giving room above reservoir pressure to
+    actually inject. When the reference depth is below a connection, a producer needs a BHP above
+    the cell pressure by the weight of the fluid between them, so the bound is raised by that
+    column. The same column lowers the floor of an injector whose reference depth is above a
+    connection.
 
     :param workspace: This well's workspace, including reservoir pressure at each active connection.
+    :param reference_depth: The well's BHP/THP reporting datum.
+    :param column_scale: The pressure of a column of density one and length one, as
+        `get_column_scale` gives it.
     :param is_injector: Selects which bracket shape to use.
     :param spec: Supplies `producer_bhp_floor`/`injector_bhp_bracket_multiplier`.
     :returns: `(min_pressure, max_pressure)`.
     """
-    cell_pressures = workspace.connection_fluids.pressures
+    lowest, highest = get_reference_pressure_range(
+        workspace=workspace, reference_depth=reference_depth, column_scale=column_scale
+    )
     if is_injector:
-        return min(cell_pressures), spec.injector_bhp_bracket_multiplier * max(cell_pressures)
-    return spec.producer_bhp_floor, max(cell_pressures)
+        return lowest, spec.injector_bhp_bracket_multiplier * highest
+    return spec.producer_bhp_floor, highest
 
 
 class FixedPointSetup(typing.NamedTuple):
@@ -167,6 +198,7 @@ def get_fixed_point_setup(*, tubing: WellTubing, spec: WellControlSpec) -> Fixed
     """
     wellbore = tubing.wellbore
     pressure_mode = spec.connection_pressure_mode
+    factors = spec.unit_factors or UnitFactors()
     if wellbore is not None:
         solve = FIXED_POINT_SOLVERS.get(wellbore.name)
         bisect = RATE_BISECTORS.get(wellbore.name)
@@ -178,7 +210,7 @@ def get_fixed_point_setup(*, tubing: WellTubing, spec: WellControlSpec) -> Fixed
         return FixedPointSetup(
             kind="hydraulic",
             model=wellbore.options,
-            unit_scale=get_hydrostatic_divisor(wellbore.options.unit_system),
+            unit_scale=factors.get_hydrostatic_divisor(unit_system=wellbore.options.unit_system),
             solve=solve,
             bisect=bisect,
             tubing_fluid_table=wellbore.tubing_fluid_table
@@ -200,7 +232,7 @@ def get_fixed_point_setup(*, tubing: WellTubing, spec: WellControlSpec) -> Fixed
         return FixedPointSetup(
             kind="hydrostatic",
             model=None,
-            unit_scale=get_pressure_per_density_and_depth(spec.unit_system),
+            unit_scale=factors.get_pressure_per_density_and_depth(unit_system=spec.unit_system),
             solve=solve_hydrostatic,
             bisect=bisect_hydrostatic,
         )
@@ -377,7 +409,7 @@ def bisect_rate_bhp(
     max_pressure: Number,
     spec: WellControlSpec,
     target_rate_condition: typing.Literal["surface", "reservoir"],
-) -> tuple[Number, NumberArray[OneDimension], PhaseValues]:
+) -> tuple[Number, NumberArray[OneDimension], PhaseValues, PhaseValues]:
     """
     Bisects `reference_pressure` in `[min_pressure, max_pressure]` until the total rate of
     `relevant_phases` matches `target`, in one compiled call.
@@ -396,7 +428,8 @@ def bisect_rate_bhp(
     :param spec: Supplies the iteration caps and convergence tolerances.
     :param target_rate_condition: `"surface"` bisects against the surface-condition total,
         `"reservoir"` against the reservoir-condition one.
-    :returns: `(bhp, connection_pressures, rates)`, `rates` reservoir-condition.
+    :returns: `(bhp, connection_pressures, rates, surface_rates)`, the connection pressures and
+        rates being those of the solve at `bhp` itself.
     :raises WellConvergenceError: If a solve inside the bisection doesn't converge.
     """
     setup = get_fixed_point_setup(tubing=tubing, spec=spec)
@@ -482,6 +515,11 @@ def bisect_rate_bhp(
         bisected.bhp,
         workspace.connection_pressures,
         PhaseValues(oil=result.oil_rate, water=result.water_rate, gas=result.gas_rate),
+        PhaseValues(
+            oil=result.surface_oil_rate,
+            water=result.surface_water_rate,
+            gas=result.surface_gas_rate,
+        ),
     )
 
 
@@ -539,7 +577,7 @@ def solve_bhp(
         raise ValidationError("solve_bhp(..., metric='thp') requires `surface_sample`.")
 
     if metric == "rate":
-        return bisect_rate_bhp(
+        bhp, connection_pressures, rates, _ = bisect_rate_bhp(
             tubing=tubing,
             reference_depth=reference_depth,
             workspace=workspace,
@@ -551,12 +589,15 @@ def solve_bhp(
             spec=spec,
             target_rate_condition=target_rate_condition,
         )
+        return bhp, connection_pressures, rates
 
     bracket = make_bracket(low=min_pressure, high=max_pressure)
     average_pressure = 0.5 * (min_pressure + max_pressure)
     pressures = None
     rates = PhaseValues(oil=0.0, water=0.0, gas=0.0)
+    surface_rates = PhaseValues(oil=0.0, water=0.0, gas=0.0)
 
+    is_outside_table = False
     for _ in range(spec.max_bisection_iterations):
         average_pressure = get_trial_pressure(bracket=bracket)
         pressures, rates, surface_rates = solve_connection_pressures_and_rates(
@@ -569,7 +610,41 @@ def solve_bhp(
             spec=spec,
         )
 
-        value = compute_tubing_head_pressure(
+        try:
+            value = compute_tubing_head_pressure(
+                tubing=tubing,
+                reference_depth=reference_depth,
+                reference_pressure=average_pressure,
+                rates=rates,
+                surface_rates=surface_rates,
+                surface_sample=surface_sample,
+                is_injector=is_injector,
+                connection_rates=get_connection_rates(workspace=workspace),
+            )
+        except ValidationError:
+            if tubing.vfp_table is None:
+                raise
+            # A trial far from the answer can flow at a rate well outside the table, where its
+            # extrapolated pressure no longer rises with the tubing head pressure. That is a rate
+            # too high for the pressure, which a producer answers with a higher pressure and an
+            # injector with a lower one. Only an answer that stays outside the table is an error.
+            is_outside_table = True
+            gap = -1.0 if not is_injector else 1.0
+        else:
+            is_outside_table = False
+            gap = value - target
+            if abs(gap) <= spec.rate_convergence_tolerance * max(abs(target), 1.0):
+                break
+
+        bracket = narrow_bracket(
+            bracket=bracket,
+            trial=average_pressure,
+            gap=gap,
+            increases_with_pressure=True,
+        )
+
+    if is_outside_table:
+        compute_tubing_head_pressure(
             tubing=tubing,
             reference_depth=reference_depth,
             reference_pressure=average_pressure,
@@ -579,18 +654,6 @@ def solve_bhp(
             is_injector=is_injector,
             connection_rates=get_connection_rates(workspace=workspace),
         )
-
-        gap = value - target
-        if abs(gap) <= spec.rate_convergence_tolerance * max(abs(target), 1.0):
-            break
-
-        bracket = narrow_bracket(
-            bracket=bracket,
-            trial=average_pressure,
-            gap=gap,
-            increases_with_pressure=True,
-        )
-
     assert pressures is not None
     return average_pressure, pressures, rates
 
@@ -621,7 +684,11 @@ def solve_rate_producer(
     """
     relevant_phases = PRODUCER_RATE_MODE_PHASES[control_mode]
     min_pressure, max_pressure = get_pressure_bracket(
-        workspace=workspace, is_injector=False, spec=spec
+        workspace=workspace,
+        reference_depth=reference_depth,
+        column_scale=get_column_scale(tubing=tubing, spec=spec),
+        is_injector=False,
+        spec=spec,
     )
     bhp, _, _ = solve_bhp(
         tubing=tubing,
@@ -680,7 +747,11 @@ def solve_stopped_well(
     """
     relevant_phases = phase_mask(phase_tag=injected_phase) if is_injector else ALL_PHASES
     min_pressure, max_pressure = get_pressure_bracket(
-        workspace=workspace, is_injector=is_injector, spec=spec
+        workspace=workspace,
+        reference_depth=reference_depth,
+        column_scale=get_column_scale(tubing=tubing, spec=spec),
+        is_injector=is_injector,
+        spec=spec,
     )
     bhp, _, _ = solve_bhp(
         tubing=tubing,
@@ -773,9 +844,13 @@ def solve_rate_injector(
     """
     relevant_phases = phase_mask(phase_tag=injected_phase)
     min_pressure, max_pressure = get_pressure_bracket(
-        workspace=workspace, is_injector=True, spec=spec
+        workspace=workspace,
+        reference_depth=reference_depth,
+        column_scale=get_column_scale(tubing=tubing, spec=spec),
+        is_injector=True,
+        spec=spec,
     )
-    bhp, _, _ = solve_bhp(
+    bhp, searched_pressures, searched_rates, searched_surface_rates = bisect_rate_bhp(
         tubing=tubing,
         reference_depth=reference_depth,
         workspace=workspace,
@@ -789,15 +864,21 @@ def solve_rate_injector(
         if control_mode == InjectorControlModeTag.RESERVOIR_VOLUME_RATE
         else "surface",
     )
-    connection_pressures, rates, surface_rates = solve_connection_pressures_and_rates(
-        tubing=tubing,
-        reference_depth=reference_depth,
-        workspace=workspace,
-        reference_pressure=bhp,
-        relevant_phases=relevant_phases,
-        is_injector=True,
-        spec=spec,
-    )
+    searched_pressures = searched_pressures.copy()
+    try:
+        connection_pressures, rates, surface_rates = solve_connection_pressures_and_rates(
+            tubing=tubing,
+            reference_depth=reference_depth,
+            workspace=workspace,
+            reference_pressure=bhp,
+            relevant_phases=relevant_phases,
+            is_injector=True,
+            spec=spec,
+        )
+    except WellConvergenceError:
+        # A search that ended at a jump in the rate settled there from the rates of the trials
+        # before it, which a fresh start may not, so its own solve stands
+        return bhp, searched_pressures, searched_rates, searched_surface_rates
     return bhp, connection_pressures, rates, surface_rates
 
 
