@@ -150,3 +150,57 @@ class TestGasDissolvedInWater:
         with_gas = self.totals(case, ratio=25.0)
         assert with_gas[3] == pytest.approx(without[3])
         assert with_gas[4] == pytest.approx(without[4])
+
+
+class TestInjectorMobility:
+    """An injector pushes its fluid with the total mobility, and produces the cell's own."""
+
+    def rates(self, *, reservoir_pressures: tuple[float, float]) -> tuple[tuple, np.ndarray]:
+        from bores.wells.workspace import accumulate_rates
+
+        n = 2
+        out_oil, out_water, out_gas = (np.zeros(n) for _ in range(3))
+        totals = accumulate_rates(
+            connection_pressures=np.full(n, 3000.0),
+            well_indices=np.full(n, 10.0),
+            reservoir_pressures=np.array(reservoir_pressures),
+            # No free gas in either cell: a gas injector can only move by the other mobilities
+            oil_mobilities=np.full(n, 0.2),
+            water_mobilities=np.full(n, 0.1),
+            gas_mobilities=np.zeros(n),
+            oil_formation_volume_factors=np.full(n, 1.2),
+            water_formation_volume_factors=np.full(n, 1.0),
+            gas_formation_volume_factors=np.full(n, 0.01),
+            dissolved_gas_ratios=np.zeros(n),
+            dissolved_gas_water_ratios=np.zeros(n),
+            vaporized_oil_ratios=np.zeros(n),
+            stb_to_volume_factor=5.615,
+            relevant_oil=False,
+            relevant_water=False,
+            relevant_gas=True,
+            is_injector=True,
+            radial_flow_constant=0.0063,
+            allows_crossflow=True,
+            out_connection_oil_rates=out_oil,
+            out_connection_water_rates=out_water,
+            out_connection_gas_rates=out_gas,
+        )
+        return totals, np.array([out_oil, out_water, out_gas])
+
+    def test_the_injected_gas_moves_with_the_total_mobility_of_a_cell_without_free_gas(
+        self,
+    ) -> None:
+        totals, connection_rates = self.rates(reservoir_pressures=(2000.0, 2000.0))
+        expected = 0.0063 * 10.0 * (0.2 + 0.1 + 0.0) * 1000.0
+        np.testing.assert_allclose(connection_rates[2], [expected, expected], rtol=1e-14)
+        assert totals[2] == pytest.approx(2 * expected)
+
+    def test_a_reversed_connection_produces_the_cells_own_fluid_and_no_gas_where_there_is_none(
+        self,
+    ) -> None:
+        # The second cell sits above the connection pressure, so it flows into the wellbore
+        totals, connection_rates = self.rates(reservoir_pressures=(2000.0, 4000.0))
+        assert connection_rates[2, 1] == 0.0
+        assert connection_rates[0, 1] < 0.0
+        assert connection_rates[1, 1] < 0.0
+        assert totals[0] < 0.0

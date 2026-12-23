@@ -1049,7 +1049,23 @@ def accumulate_rates(
 
     carries_dissolved_gas = relevant_gas and not is_injector
     carries_condensate = relevant_oil and not is_injector
+    # What an injector pushes into a cell moves through the pore space of every fluid there, so
+    # the injected phase flows with the total mobility, whichever phase it is. The cell's own
+    # mobilities are what a reversed connection produces with
+    injects_with_total_mobility = is_injector and (
+        int(relevant_oil) + int(relevant_water) + int(relevant_gas) == 1
+    )
     for idx in range(well_indices.shape[0]):
+        total_mobility = oil_mobilities[idx] + water_mobilities[idx] + gas_mobilities[idx]
+        forward_oil_mobility = (
+            total_mobility if injects_with_total_mobility else oil_mobilities[idx]
+        )
+        forward_water_mobility = (
+            total_mobility if injects_with_total_mobility else water_mobilities[idx]
+        )
+        forward_gas_mobility = (
+            total_mobility if injects_with_total_mobility else gas_mobilities[idx]
+        )
         drawdown = compute_perforation_drawdown(
             reservoir_pressure=reservoir_pressures[idx],
             connection_pressure=connection_pressures[idx],
@@ -1059,7 +1075,7 @@ def accumulate_rates(
 
         out_connection_oil_rates[idx] = 0.0
         if relevant_oil or carries_dissolved_gas:
-            contribution = radial_flow_constant * well_index * oil_mobilities[idx] * drawdown
+            contribution = radial_flow_constant * well_index * forward_oil_mobility * drawdown
             surface_oil_contribution = contribution / (
                 oil_formation_volume_factors[idx] * stb_to_volume_factor
             )
@@ -1071,7 +1087,7 @@ def accumulate_rates(
                 surface_gas_rate += surface_oil_contribution * dissolved_gas_ratios[idx]
 
         if relevant_water:
-            contribution = radial_flow_constant * well_index * water_mobilities[idx] * drawdown
+            contribution = radial_flow_constant * well_index * forward_water_mobility * drawdown
             water_rate += contribution
             surface_water_contribution = contribution / (
                 water_formation_volume_factors[idx] * stb_to_volume_factor
@@ -1085,7 +1101,7 @@ def accumulate_rates(
 
         out_connection_gas_rates[idx] = 0.0
         if relevant_gas or carries_condensate:
-            contribution = radial_flow_constant * well_index * gas_mobilities[idx] * drawdown
+            contribution = radial_flow_constant * well_index * forward_gas_mobility * drawdown
             surface_free_gas_contribution = contribution / gas_formation_volume_factors[idx]
             if relevant_gas:
                 gas_rate += contribution

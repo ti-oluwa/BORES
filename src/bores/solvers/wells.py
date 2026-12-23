@@ -77,7 +77,6 @@ if typing.TYPE_CHECKING:
 __all__ = [
     "DEFAULT_GAS_LIQUID_SURFACE_TENSION",
     "WellTerms",
-    "apply_injection_mobility",
     "build_well_terms",
     "compute_bhp_response",
     "compute_gas_liquid_surface_tension",
@@ -517,14 +516,6 @@ def couple_wells(
     properties = workspace.properties
     refresh_slot_conditions(workspace=workspace)
     coupling = terms.coupling
-    apply_injection_mobility(
-        flowing_offsets=coupling.flowing_offsets,
-        well_kinds=terms.compiled.well_kinds,
-        injected_phases=terms.compiled.controls.injected_phases,
-        injector_kind=WellKind.INJECTOR,
-        out_fluids=coupling.fluids,
-        out_derivatives=coupling.derivatives,
-    )
     # The fluids do not change while the wells resolve, and each well is asked for them by the
     # compiled pass, the one-at-a-time pass and the derivatives
     fluids_of: dict[Integer, ConnectionFluids] = {}
@@ -976,57 +967,6 @@ def gather_slot_conditions(
                 out_dr[connection, 1, slot] = properties.ratio_derivatives[row, GAS, column]
             if has_water and has_gas:
                 out_dr[connection, 2, slot] = properties.ratio_derivatives[row, WATER, column]
-
-
-@numba.njit(cache=True, error_model="numpy", boundscheck=False)
-def apply_injection_mobility(
-    *,
-    flowing_offsets: IntArray[OneDimension],
-    well_kinds: IntArray[OneDimension],
-    injected_phases: IntArray[OneDimension],
-    injector_kind: Integer,
-    out_fluids: ConnectionFluids,
-    out_derivatives: ConnectionDerivatives,
-) -> None:
-    """
-    Gives an injector's injected phase the total mobility of its cells.
-
-    What an injector pushes into a cell moves through the pore space the cell's fluids occupy, so
-    its mobility is the sum of the phase mobilities, whatever phase is injected. Without it, a gas
-    injector in a cell with no free gas would inject nothing.
-
-    :param flowing_offsets: `WellCouplingBuffers.flowing_offsets`.
-    :param well_kinds: `CompiledWellSystem.well_kinds`.
-    :param injected_phases: `CompiledWellControls.injected_phases`, the phase tag of each well.
-    :param injector_kind: The `WellKind` value of an injector.
-    :param out_fluids: `WellCouplingBuffers.fluids`, whose mobilities are overwritten.
-    :param out_derivatives: `WellCouplingBuffers.derivatives`, whose mobility derivatives are
-        overwritten.
-    """
-    mobilities = (
-        out_fluids.oil_mobilities,
-        out_fluids.water_mobilities,
-        out_fluids.gas_mobilities,
-    )
-    derivatives = out_derivatives.dʎ_dx
-    for well in range(well_kinds.shape[0]):
-        if well_kinds[well] != injector_kind:
-            continue
-
-        phase = injected_phases[well]
-        if phase < 0 or phase > 2:
-            continue
-
-        for slot in range(flowing_offsets[well], flowing_offsets[well + 1]):
-            mobilities[phase][slot] = (
-                mobilities[0][slot] + mobilities[1][slot] + mobilities[2][slot]
-            )
-            for unknown in range(3):
-                derivatives[slot, phase, unknown] = (
-                    derivatives[slot, 0, unknown]
-                    + derivatives[slot, 1, unknown]
-                    + derivatives[slot, 2, unknown]
-                )
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)

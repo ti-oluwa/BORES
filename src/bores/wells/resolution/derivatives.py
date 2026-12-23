@@ -1135,6 +1135,11 @@ def compute_connection_partials(
     size = 3 * count
     sign = -1.0 if is_injector else 1.0
     relevant = (relevant_oil > 0.0, relevant_water > 0.0, relevant_gas > 0.0)
+    # The injected phase flows with the total mobility of the cell (as `accumulate_rates` has it),
+    # so its rate depends on every phase's mobility. A reversed connection keeps the cell's own
+    injects_with_total_mobility = is_injector and (
+        int(relevant[0]) + int(relevant[1]) + int(relevant[2]) == 1
+    )
     has_non_darcy = not math.isnan(d_factor)
 
     dq_dpc_buffer[: count * 3] = 0.0
@@ -1196,13 +1201,20 @@ def compute_connection_partials(
             for phase in range(3):
                 if not relevant[phase]:
                     continue
-                mobility = mobilities[phase]
+                if injects_with_total_mobility:
+                    mobility = mobilities[0] + mobilities[1] + mobilities[2]
+                    dʎ_pressure = dʎ[0] + dʎ[3] + dʎ[6]
+                    dʎ_water = dʎ[1] + dʎ[4] + dʎ[7]
+                    dʎ_gas = dʎ[2] + dʎ[5] + dʎ[8]
+                else:
+                    mobility = mobilities[phase]
+                    dʎ_pressure = dʎ[3 * phase + 0]
+                    dʎ_water = dʎ[3 * phase + 1]
+                    dʎ_gas = dʎ[3 * phase + 2]
                 dq_dpc[index, phase] = -factor * mobility * sign
-                dq_dx_direct[index, phase, 0] = factor * (
-                    dʎ[3 * phase + 0] * signed + mobility * sign
-                )
-                dq_dx_direct[index, phase, 1] = factor * dʎ[3 * phase + 1] * signed
-                dq_dx_direct[index, phase, 2] = factor * dʎ[3 * phase + 2] * signed
+                dq_dx_direct[index, phase, 0] = factor * (dʎ_pressure * signed + mobility * sign)
+                dq_dx_direct[index, phase, 1] = factor * dʎ_water * signed
+                dq_dx_direct[index, phase, 2] = factor * dʎ_gas * signed
                 dq_dqg[index, phase] = radial_flow_constant * mobility * signed * dwi_dqg
         elif allows_crossflow:
             reverse_drawdown = -signed

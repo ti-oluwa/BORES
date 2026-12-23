@@ -475,17 +475,11 @@ class TestGatheredSlotConditions:
             np.testing.assert_array_equal(densities[:slots], properties.densities[rows, phase])
             np.testing.assert_array_equal(viscosities[:slots], properties.viscosities[rows, phase])
             np.testing.assert_array_equal(saturations[:slots], properties.saturations[rows, phase])
-            # An injector's injected phase is given the total mobility after the gather
-            producers = np.repeat(
-                workspace.wells.compiled.well_kinds == WellKind.PRODUCER,
-                np.diff(coupling.flowing_offsets),
-            )
+            # Every slot, an injector's too, holds the cell's own mobility of the phase
             np.testing.assert_allclose(
-                mobilities[:slots][producers],
-                (
-                    properties.relative_permeabilities[rows, phase]
-                    / properties.viscosities[rows, phase]
-                )[producers],
+                mobilities[:slots],
+                properties.relative_permeabilities[rows, phase]
+                / properties.viscosities[rows, phase],
                 rtol=1e-14,
             )
 
