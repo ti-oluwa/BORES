@@ -3,6 +3,7 @@
 import collections.abc
 import itertools
 import threading
+import typing
 
 import attrs
 import numpy as np
@@ -1001,3 +1002,133 @@ class TestVaporizedWaterRun:
         tolerance = case.runspec.newton_options.newton_tolerance
         assert summary.steps > 0
         assert 0.0 <= summary.maximum_mass_balance_error <= tolerance
+
+
+def well_arrays(wells: typing.Any) -> dict[str, np.ndarray]:
+    """Every array of a compiled well system by its path, found through the named tuples."""
+    found: dict[str, np.ndarray] = {}
+
+    def visit(value: typing.Any, path: str) -> None:
+        if isinstance(value, np.ndarray):
+            found[path] = value
+        elif isinstance(value, tuple) and hasattr(value, "_fields"):
+            for name in value._fields:
+                visit(getattr(value, name), f"{path}.{name}")
+
+    visit(wells, "wells")
+    return found
+
+
+def edit_wells_case() -> SimulationCase:
+    """
+    A fresh SPE1 case whose schedule shuts the producer, opens it and changes its target rate,
+    so a run writes the statuses and the control arrays.
+    """
+    from bores.wells.controls import ProducerControlMode
+    from bores.wells.schedule import OpenWells, SetWellControls, ShutInWells
+
+    case, _, _ = make_fresh_case(name="three_phase")
+    return attrs.evolve(
+        case,
+        schedule=Schedule(
+            items=(
+                *case.schedule.items,
+                at(time=2.0, action=ShutInWells(well_names=("PROD",))),
+                at(time=3.0, action=OpenWells(well_names=("PROD",))),
+                at(
+                    time=4.0,
+                    action=SetWellControls(
+                        well_names=("PROD",),
+                        mode=ProducerControlMode.OIL_RATE,
+                        target_rate=1000.0,
+                    ),
+                ),
+            )
+        ),
+    )
+
+
+def oil_rates(case: SimulationCase) -> list[float]:
+    """The case's producer oil rate at every accepted step, from a run."""
+    history = HistoryObserver()
+    list(case.run(observers=[history]))
+    wells = history.wells_table()
+    return wells[wells["name"] == "PROD"]["oil_rate"].tolist()
+
+
+@pytest.mark.integration
+class TestRunLeavesTheWellsAlone:
+    def test_a_run_changes_no_array_of_the_cases_compiled_wells(self) -> None:
+        case = edit_wells_case()
+        before = {key: value.copy() for key, value in well_arrays(case.model.wells).items()}
+        list(case.run())
+        after = well_arrays(case.model.wells)
+        assert [
+            key
+            for key, value in before.items()
+            if not np.array_equal(value, after[key], equal_nan=True)
+        ] == []
+
+    def test_the_schedule_does_change_the_wells_the_run_works_on(self) -> None:
+        # Guards the tests here: the run does write what they check is left alone
+        case = edit_wells_case()
+        rates = oil_rates(case)
+        assert rates != oil_rates(make_fresh_case(name="three_phase")[0])
+        assert 0.0 in rates
+
+
+@pytest.mark.integration
+class TestCopiesAreIndependentOfARun:
+    def test_a_copy_made_before_the_run_keeps_its_wells(self) -> None:
+        case = edit_wells_case()
+        copy = case.update(title="copy")
+        before = {key: value.copy() for key, value in well_arrays(copy.model.wells).items()}
+        list(case.run())
+        after = well_arrays(copy.model.wells)
+        assert [
+            key
+            for key, value in before.items()
+            if not np.array_equal(value, after[key], equal_nan=True)
+        ] == []
+
+    def test_a_copy_made_after_the_run_gives_the_result_of_a_fresh_case(self) -> None:
+        case = edit_wells_case()
+        expected = oil_rates(edit_wells_case())
+        list(case.run())
+        assert oil_rates(case.update(title="copy")) == expected
+
+    def test_two_copies_run_one_after_the_other_give_the_same_result(self) -> None:
+        case = edit_wells_case()
+        first, second = case.update(title="first"), case.update(title="second")
+        assert oil_rates(first) == oil_rates(second)
+
+    def test_a_copy_has_its_own_timer_and_summary(self) -> None:
+        case = edit_wells_case()
+        list(case.run())
+        copy = case.update(title="copy")
+        assert copy.runspec.timer is not case.runspec.timer
+        assert copy.runspec.timer.elapsed_time == 0.0
+        assert copy.summary is not case.summary
+        assert copy.summary.records == []
+
+
+@pytest.mark.integration
+class TestMemoryIsNotDuplicated:
+    def test_the_read_only_arrays_stay_shared_with_a_copy_and_the_written_ones_do_not(
+        self,
+    ) -> None:
+        case = edit_wells_case()
+        copy = case.update(title="copy")
+        mine, theirs = well_arrays(case.model.wells), well_arrays(copy.model.wells)
+        shared = {key for key in mine if np.shares_memory(mine[key], theirs[key])}
+        assert "wells.perforations.cell_indices" in shared
+        assert "wells.perforations.well_offsets" in shared
+        assert "wells.reference_depths" in shared
+        for key in (
+            "wells.controls.target_rates",
+            "wells.open_statuses",
+            "wells.schedule_statuses",
+            "wells.perforations.well_indices",
+            "wells.perforations.completion_statuses",
+        ):
+            assert key not in shared

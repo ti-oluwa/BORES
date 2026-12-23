@@ -635,6 +635,22 @@ class CompiledPerforations(typing.NamedTuple):
             for region in self.saturation_regions[row]  # type: ignore[index]
         ]
 
+    def copy_mutable(self) -> "CompiledPerforations":
+        """
+        Copies the arrays a schedule action or a run writes: the connection factors, wellbore radii,
+        skins and the completion and schedule statuses. The geometry (cells, depths, inclinations,
+        regions, offsets) is read only and stays shared.
+
+        :returns: A copy that shares every array this one does not copy.
+        """
+        return self._replace(
+            well_indices=self.well_indices.copy(),
+            wellbore_radii=self.wellbore_radii.copy(),
+            skins=self.skins.copy(),
+            completion_statuses=self.completion_statuses.copy(),
+            schedule_statuses=self.schedule_statuses.copy(),
+        )
+
 
 class CompiledLimits(typing.NamedTuple):
     """
@@ -909,6 +925,20 @@ class CompiledLimits(typing.NamedTuple):
                 1 if one_end_run else 0
                 for one_end_run in end_run  # type: ignore[index]
             ]
+
+    def copy_mutable(self) -> "CompiledLimits":
+        """
+        Copies the arrays a schedule action can write: the limit bounds, workover actions and
+        end-run flags. The kinds, quantities and offsets are read only and stay shared.
+
+        :returns: A copy that shares every array this one does not copy.
+        """
+        return self._replace(
+            min_values=self.min_values.copy(),
+            max_values=self.max_values.copy(),
+            workover_actions=self.workover_actions.copy(),
+            end_run_flags=self.end_run_flags.copy(),
+        )
 
 
 class CompiledWellControls(typing.NamedTuple):
@@ -1294,6 +1324,29 @@ class CompiledWellControls(typing.NamedTuple):
         """
         self.artificial_lift_quantities[well_row] = value
 
+    def copy_mutable(self) -> "CompiledWellControls":
+        """
+        Copies every array a schedule action, a status action or an economic limit can write: the
+        control modes, injected phases, targets, efficiency factors, guide rates, VFP table
+        numbers, artificial lift quantities, observed rates, surface rate weights and the limits.
+
+        :returns: A copy that shares every array this one does not copy.
+        """
+        return self._replace(
+            control_modes=self.control_modes.copy(),
+            injected_phases=self.injected_phases.copy(),
+            observed_rates=self.observed_rates.copy(),
+            surface_rate_weights=self.surface_rate_weights.copy(),
+            target_rates=self.target_rates.copy(),
+            target_bhps=self.target_bhps.copy(),
+            target_thps=self.target_thps.copy(),
+            efficiency_factors=self.efficiency_factors.copy(),
+            guide_rates=self.guide_rates.copy(),
+            vfp_table_numbers=self.vfp_table_numbers.copy(),
+            artificial_lift_quantities=self.artificial_lift_quantities.copy(),
+            limits=self.limits.copy_mutable(),
+        )
+
 
 class CompiledGroupLimits(typing.NamedTuple):
     """
@@ -1409,6 +1462,20 @@ class CompiledGroupLimits(typing.NamedTuple):
         else:
             self.end_run_flags[row] = [1 if one_end_run else 0 for one_end_run in end_run]  # type: ignore
 
+    def copy_mutable(self) -> "CompiledGroupLimits":
+        """
+        Copies the arrays a `GECON` action or an economic limit can write: the limit bounds,
+        workover actions and end-run flags.
+
+        :returns: A copy that shares every array this one does not copy.
+        """
+        return self._replace(
+            min_values=self.min_values.copy(),
+            max_values=self.max_values.copy(),
+            workover_actions=self.workover_actions.copy(),
+            end_run_flags=self.end_run_flags.copy(),
+        )
+
 
 class CompiledGroupControls(typing.NamedTuple):
     """
@@ -1480,6 +1547,20 @@ class CompiledGroupControls(typing.NamedTuple):
                     f"No group named {name!r} in this compiled system."
                 ) from None
         return [self.group_row(name=one_name) for one_name in name]
+
+    def copy_mutable(self) -> "CompiledGroupControls":
+        """
+        Copies the arrays a group cutback or a schedule action can write: the control modes, injected
+        phases and target rates, and the group limits. Membership is read only and stays shared.
+
+        :returns: A copy that shares every array this one does not copy.
+        """
+        return self._replace(
+            control_modes=self.control_modes.copy(),
+            injected_phases=self.injected_phases.copy(),
+            target_rates=self.target_rates.copy(),
+            limits=self.limits.copy_mutable(),
+        )
 
 
 class CompiledWellSystem(typing.NamedTuple):
@@ -1841,6 +1922,27 @@ class CompiledWellSystem(typing.NamedTuple):
             `well_row`; a sequence sets each row to its own value.
         """
         self.crossflow_flags[well_row] = np.asarray(value, dtype=self.crossflow_flags.dtype)
+
+    def copy_mutable(self) -> "CompiledWellSystem":
+        """
+        Copies exactly the arrays a run can change (the well and connection statuses, controls,
+        targets, limits, connection factors and group targets) and shares the rest (names,
+        geometry, depths, offsets, group membership), so a run on the copy leaves this system as
+        it was. It costs a few small arrays, microseconds even for a large field.
+
+        :returns: The copy.
+        """
+        return self._replace(
+            schedule_statuses=self.schedule_statuses.copy(),
+            open_statuses=self.open_statuses.copy(),
+            d_factors=self.d_factors.copy(),
+            crossflow_flags=self.crossflow_flags.copy(),
+            perforations=self.perforations.copy_mutable(),
+            controls=self.controls.copy_mutable(),
+            group_controls=(
+                None if self.group_controls is None else self.group_controls.copy_mutable()
+            ),
+        )
 
 
 def get_well_status_tag(status: WellStatus) -> Integer:

@@ -382,10 +382,12 @@ class SimulationCase:
         )
         ```
 
-        Everything not named is shared with this case, not copied. The copy starts from scratch
-        where a run would otherwise clash with this case: it has a fresh timer and an empty summary
-        (so it can be run even if this case already was, whatever `summary` this case holds), and
-        builds its own workspace the first time it needs one.
+        Everything not named is shared with this case, not copied, except what a run or a schedule
+        action writes. The copy starts from scratch where a run would otherwise clash with this
+        case: it has a fresh timer and an empty summary (so it can be run even if this case already
+        was, whatever `summary` this case holds), its own copy of the compiled wells' mutable
+        arrays (statuses, controls, targets, limits; the geometry stays shared), and builds its own
+        workspace the first time it needs one.
 
         :param model: A new compiled model. Pass `source_model` with it, or the states of a run
             will carry no well states, which is warned about.
@@ -414,6 +416,12 @@ class SimulationCase:
         if "summary" not in resolved:
             # A run records into its summary, so the copy needs its own, empty one
             resolved["summary"] = attrs.evolve(self.summary, records=[])
+
+        new_model = resolved.get("model", self.model)
+        if new_model is self.model and new_model.wells is not None:
+            # A schedule action or a run writes the compiled wells in place, so the copy gets its
+            # own mutable arrays. The geometry stays shared.
+            resolved["model"] = new_model._replace(wells=new_model.wells.copy_mutable())
 
         new_runspec = resolved.get("runspec", self.runspec)
         timer = new_runspec.timer

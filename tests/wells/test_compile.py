@@ -6,7 +6,7 @@ import attrs
 import numpy as np
 import pytest
 
-from bores.wells.base import WellType
+from bores.wells.base import CompletionStatus, WellType
 from bores.wells.compile import CompiledWellControls, CompiledWellSystem
 
 
@@ -191,3 +191,128 @@ class TestLateralWorkspace:
             reference_measured_depth=100.0,
         )
         assert workspace.branches.branch_numbers.shape == (0,)
+
+
+def build_grouped_system() -> CompiledWellSystem:
+    """A two-well compiled system with limits and a group control."""
+    from bores.grids.factories.cartesian import make_cartesian_grid
+    from bores.types import FluidPhase, Orientation
+    from bores.wells.compile import compile_well_system
+    from bores.wells.controls import BHPLimit, EconomicLimit, EconomicQuantity
+    from bores.wells.factories import (
+        make_group_control,
+        make_injector,
+        make_producer,
+        make_well_controls,
+        make_wells,
+    )
+    from bores.wells.groups import GroupControls, WellGroup, WellGroups
+
+    grid = make_cartesian_grid(nx=2, ny=1, nz=3, dx=50.0, dy=50.0, dz=50.0)
+    producer, producer_control = make_producer(
+        "P1",
+        surface_location=(25.0, 25.0),
+        perforation_depths=(0.0, 150.0),
+        target_rate=500.0,
+        limits=[
+            BHPLimit(min_value=500.0),
+            EconomicLimit(quantity=EconomicQuantity.WATER_CUT, max_value=0.9),
+        ],
+        group="G1",
+    )
+    injector, injector_control = make_injector(
+        "I1",
+        injected_phase=FluidPhase.WATER,
+        surface_location=(75.0, 25.0),
+        perforation_depths=(0.0, 150.0),
+        target_rate=800.0,
+        group="G1",
+    )
+    wells = make_wells(producer, injector)
+    group_controls = GroupControls(
+        controls={
+            "G1": attrs.evolve(
+                make_group_control(target_rate=1000.0),
+                limits=(EconomicLimit(quantity=EconomicQuantity.OIL_RATE, min_value=50.0),),
+            )
+        },
+        unit_system=wells.unit_system,
+    )
+    return compile_well_system(
+        wells,
+        make_well_controls(P1=producer_control, I1=injector_control),
+        grid,
+        permeabilities={orientation: np.full(6, 100.0) for orientation in Orientation},
+        group_controls=group_controls,
+        groups=WellGroups({"G1": WellGroup(name="G1", parent="FIELD")}),
+    )
+
+
+def arrays_of(value: object, path: str = "wells") -> dict[str, np.ndarray]:
+    """Every array under a compiled system by its path."""
+    if isinstance(value, np.ndarray):
+        return {path: value}
+    found: dict[str, np.ndarray] = {}
+    if isinstance(value, tuple) and hasattr(value, "_fields"):
+        for name in value._fields:
+            found.update(arrays_of(getattr(value, name), f"{path}.{name}"))
+    return found
+
+
+class TestCopyMutable:
+    def test_the_arrays_a_run_writes_are_copies_and_the_geometry_is_shared(self) -> None:
+        system = build_grouped_system()
+        copy = system.copy_mutable()
+        mine, theirs = arrays_of(system), arrays_of(copy)
+        shared = {key for key in mine if np.shares_memory(mine[key], theirs[key])}
+        written = {
+            "wells.schedule_statuses",
+            "wells.open_statuses",
+            "wells.d_factors",
+            "wells.crossflow_flags",
+            "wells.perforations.well_indices",
+            "wells.perforations.wellbore_radii",
+            "wells.perforations.skins",
+            "wells.perforations.completion_statuses",
+            "wells.perforations.schedule_statuses",
+            "wells.controls.control_modes",
+            "wells.controls.target_rates",
+            "wells.controls.target_bhps",
+            "wells.controls.target_thps",
+            "wells.controls.efficiency_factors",
+            "wells.controls.guide_rates",
+            "wells.controls.observed_rates",
+            "wells.controls.surface_rate_weights",
+            "wells.controls.limits.min_values",
+            "wells.controls.limits.max_values",
+            "wells.controls.limits.end_run_flags",
+            "wells.group_controls.target_rates",
+            "wells.group_controls.control_modes",
+            "wells.group_controls.limits.min_values",
+        }
+        assert written <= set(mine)
+        assert shared & written == set()
+        assert {
+            "wells.perforations.cell_indices",
+            "wells.perforations.well_offsets",
+            "wells.reference_depths",
+            "wells.group_controls.member_well_indices",
+        } <= shared
+
+    def test_writing_the_copy_leaves_the_original_as_it_was(self) -> None:
+        system = build_grouped_system()
+        before = {key: value.copy() for key, value in arrays_of(system).items()}
+        copy = system.copy_mutable()
+        copy.controls.set_target_rate(well_row=0, value=1.0)
+        copy.set_open_status(well_row=0, status=CompletionStatus.SHUT)
+        copy.perforations.multiply_well_index(row=np.array([0, 1]), factor=0.5)
+        copy.group_controls.target_rates[0] *= 0.5
+        copy.controls.limits.min_values[0] = -1.0
+        after = arrays_of(system)
+        assert [
+            key for key in before if not np.array_equal(before[key], after[key], equal_nan=True)
+        ] == []
+
+    def test_a_system_without_group_controls_copies(self) -> None:
+        system = build_grouped_system()._replace(group_controls=None)
+        assert system.copy_mutable().group_controls is None

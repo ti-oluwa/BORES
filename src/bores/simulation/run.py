@@ -332,6 +332,12 @@ def _run(
             case.validate()
 
     case.sync_timer()
+    wells = case.model.wells
+    if wells is not None:
+        # Schedule actions and economic limits write the compiled wells in place. The run works on
+        # its own copy of those arrays, so the case (and every copy made from it) is left as it was
+        # and a second run starts from the same controls. Geometry stays shared.
+        case = attrs.evolve(case, model=case.model._replace(wells=wells.copy_mutable()))
     # The solve is in double precision whatever the case's precision: the workspace is built from
     # the case's arrays once, upcast, and nothing is rounded back between steps.
     with logs.timed(logger, "Building the simulation and solver workspaces", level=logging.INFO):
