@@ -130,6 +130,59 @@ class WellSegments:
         """
         return self.segments[self.entries[branch].outlet]
 
+    def get_nearest_segment(self, *, branch: int, measured_depth: Number) -> WellSegment:
+        """
+        Returns the segment of a branch whose node is nearest to a point on it.
+
+        :param branch: The branch number.
+        :param measured_depth: The point's distance from the wellhead.
+        :returns: The segment, the one nearer the wellhead if two are as near.
+        """
+        return min(
+            (segment for segment in self.segments.values() if segment.branch == branch),
+            key=lambda segment: (
+                abs(measured_depth - segment.measured_depth),
+                segment.measured_depth,
+            ),
+        )
+
+    def get_connection_depth(
+        self, *, branch: int, measured_depth: Number, segment_number: int | None = None
+    ) -> Number | None:
+        """
+        Works out the depth of a connection's centre from the segment it belongs to.
+
+        The depth follows the line between the segment's node and that of its outlet, or that of
+        the next segment on the branch if the connection lies beyond the segment's own node and
+        there is one. Beyond the last node of a branch the line is extended.
+
+        :param branch: The branch the connection is on.
+        :param measured_depth: Distance of the connection's centre from the wellhead.
+        :param segment_number: The segment the connection belongs to. Defaults to the nearest.
+        :returns: The depth, or `None` for a connection of the top segment, which has no line to
+            follow.
+        """
+        segment = (
+            self.get_nearest_segment(branch=branch, measured_depth=measured_depth)
+            if segment_number is None
+            else self.segments[segment_number]
+        )
+        if segment.number == TOP_SEGMENT:
+            return None
+
+        other = self.segments[segment.outlet]
+        if measured_depth > segment.measured_depth:
+            other = next(
+                (
+                    inlet
+                    for inlet in self.segments.values()
+                    if inlet.outlet == segment.number and inlet.branch == branch
+                ),
+                other,
+            )
+        slope = (segment.depth - other.depth) / (segment.measured_depth - other.measured_depth)
+        return segment.depth + (measured_depth - segment.measured_depth) * slope
+
     def get_trajectory(self, branch: int) -> WellTrajectory:
         """
         Returns the path of a branch through the nodes of its segments, with no horizontal

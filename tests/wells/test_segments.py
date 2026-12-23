@@ -141,6 +141,49 @@ class TestBranchStructure:
             build(header((2, 3, 1, 1, 50.0, 20.0), *records))
 
 
+class TestConnectionDepth:
+    """A connection's depth follows the line through the nodes next to it."""
+
+    @pytest.fixture
+    def segments(self) -> WellSegments:
+        # The main bore flattens after its first segment. A lateral climbs from there.
+        return build(
+            header(
+                (2, 2, 1, 1, 50.0, 50.0),
+                (3, 3, 1, 2, 100.0, 10.0),
+                (4, 4, 2, 2, 100.0, -20.0),
+            )
+        )
+
+    @pytest.mark.parametrize(
+        ("branch", "measured_depth", "expected"),
+        [
+            pytest.param(1, 110.0, None, id="top segment"),
+            pytest.param(1, 140.0, 8040.0, id="before the node"),
+            pytest.param(1, 170.0, 8052.0, id="after the node"),
+            pytest.param(1, 300.0, 8065.0, id="past the last node"),
+            pytest.param(2, 200.0, 8040.0, id="on the lateral"),
+            pytest.param(2, 140.0, 8052.0, id="before the junction"),
+        ],
+    )
+    def test_it_is_interpolated_or_extended(
+        self,
+        segments: WellSegments,
+        branch: int,
+        measured_depth: Number,
+        expected: Number | None,
+    ) -> None:
+        depth = segments.get_connection_depth(branch=branch, measured_depth=measured_depth)
+        assert depth == (None if expected is None else pytest.approx(expected))
+
+    def test_a_connection_between_two_nodes_belongs_to_the_nearer(
+        self, segments: WellSegments
+    ) -> None:
+        assert segments.get_nearest_segment(branch=1, measured_depth=126.0).number == 2
+        assert segments.get_nearest_segment(branch=1, measured_depth=125.0).number == 1
+        assert segments.get_nearest_segment(branch=2, measured_depth=0.0).number == 4
+
+
 class TestRepeatedKeyword:
     """A later `WELSEGS` for a well updates the segments it has."""
 

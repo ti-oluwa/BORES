@@ -73,7 +73,7 @@ class PerforationIndex:
     inclination_from_vertical: Number
     """
     Angle in radians between this connection's local wellbore direction
-    and the vertical. `0` for a straight-down connection, `pi/2` for a
+    and the vertical, in `[0, pi/2]`. `0` for a vertical connection, `pi/2` for a
     horizontal one. `wells.hydraulics` reads this directly for computations.
     """
 
@@ -140,6 +140,19 @@ def resolve_perforation_orientation(perforation: Perforation) -> Orientation:
     if perforation.direction is not None and perforation.direction is not Orientation.UNSET:
         return perforation.direction
     return Orientation.Z
+
+
+def get_angle_from_vertical(inclination: Number) -> Number:
+    """
+    Returns the angle between a bore and the vertical, whichever way along it depths increase.
+
+    The hydraulics take the direction a stretch of bore runs in from the depths of its ends, so a
+    bore that climbs has the same angle here as one that descends as steeply.
+
+    :param inclination: Inclination of the path, in `[0, pi]`.
+    :returns: The angle, in `[0, pi / 2]`.
+    """
+    return min(inclination, math.pi - inclination)
 
 
 def get_default_horizontal_tolerance(grid: Grid, x: Number, y: Number) -> Number:
@@ -309,7 +322,11 @@ def resolve_known_perforations_indices(
     for perforation in well.open_perforations if perforations is None else perforations:
         assert perforation.cell_index is not None
         assert perforation.top_depth is not None and perforation.bottom_depth is not None
-        representative_depth = 0.5 * (perforation.top_depth + perforation.bottom_depth)
+        representative_depth = (
+            perforation.center_depth
+            if perforation.center_depth is not None
+            else 0.5 * (perforation.top_depth + perforation.bottom_depth)
+        )
         representative_measured_depth = (
             0.5 * (perforation.top_md + perforation.bottom_md)  # type: ignore[operator]
             if perforation.top_md is not None
@@ -323,17 +340,13 @@ def resolve_known_perforations_indices(
                 representative_measured_depth,
                 well.get_trajectory(perforation.branch).top_measured_depth,
             )
-        if perforation.top_md is not None:
-            # A `WELSEGS`-derived trajectory only carries measured depth and
-            # true vertical depth, no azimuth, so its position/tangent along
-            # a mostly-horizontal leg is degenerate (a real lateral reach
-            # with no x/y to show for it). The completion's own true
-            # vertical depth against its own measured-depth span gives the
-            # same inclination without needing that geometry at all.
-            md_length = perforation.bottom_md - perforation.top_md  # type: ignore[operator]
-            tvd_length = perforation.bottom_depth - perforation.top_depth
-            inclination = (
-                math.acos(max(-1.0, min(1.0, tvd_length / md_length))) if md_length > 0 else 0.0
+        if perforation.top_md is not None and well.trajectory is not None:
+            # The bore's own angle where it passes the connection, not that of the cell, which
+            # may be much thicker or thinner than the length completed in it
+            inclination = get_angle_from_vertical(
+                well.get_trajectory(perforation.branch).inclination_at(
+                    representative_measured_depth
+                )
             )
         else:
             inclination = (
@@ -698,7 +711,9 @@ def resolve_md_perforations_indices(
             leg_length = math.sqrt(leg_dx**2 + leg_dy**2 + leg_dz**2)
             if leg_length == 0:
                 continue
-            inclination = math.acos(max(-1.0, min(1.0, leg_dz / leg_length)))
+            inclination = get_angle_from_vertical(
+                math.acos(max(-1.0, min(1.0, leg_dz / leg_length)))
+            )
 
             crossings = walk_segment_through_grid(
                 grid=grid,

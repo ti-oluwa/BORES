@@ -164,6 +164,13 @@ class Perforation:
     bottom_depth: Number | None = None
     """Equals `top_depth` for a point perforation. Validated `>= top_depth`, when given."""
 
+    center_depth: Number | None = None
+    """
+    True vertical depth of the completion's centre, where it is known better than as the middle of
+    `top_depth` and `bottom_depth`, which are those of the whole cell on a well read from a deck.
+    A multi-segment well gets it from `COMPSEGS` or from its segments.
+    """
+
     top_md: Number | None = None
     """
     Measured depth. Must fall within the trajectory of this perforation's `branch` on the
@@ -362,6 +369,7 @@ def convert_perforation(
         perforation,
         top_depth=scale(perforation.top_depth, length_factor),
         bottom_depth=scale(perforation.bottom_depth, length_factor),
+        center_depth=scale(perforation.center_depth, length_factor),
         top_md=scale(perforation.top_md, length_factor),
         bottom_md=scale(perforation.bottom_md, length_factor),
         wellbore_radius=scale(perforation.wellbore_radius, length_factor),

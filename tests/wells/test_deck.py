@@ -1,5 +1,6 @@
 """Tests for `bores.wells.deck`: well keywords read from a deck."""
 
+import math
 import types
 import typing
 import warnings
@@ -1781,6 +1782,68 @@ class TestHorizontalLateralWell:
             (lateral.branch, lateral.parent_branch, lateral.junction_measured_depth)
             for lateral in well.laterals
         ] == [(2, 1, 2535.0), (3, 2, 3335.0)]
+
+    def test_a_connections_depth_is_interpolated_from_its_segments(
+        self, connections: WellIndex
+    ) -> None:
+        # The first is nearest to the top segment, so it takes the depth of its cell
+        assert [connection.representative_depth for connection in connections] == pytest.approx([
+            2512.5,
+            2537.5,
+            2562.5,
+            2536.0,
+            2538.0,
+            2537.0,
+            2533.0,
+        ])
+
+    def test_a_connections_inclination_is_that_of_the_bore_through_it(
+        self, connections: WellIndex
+    ) -> None:
+        inclinations = [connection.inclination_from_vertical for connection in connections]
+        assert inclinations[:3] == [0.0, 0.0, 0.0]
+        assert inclinations[3:] == pytest.approx([
+            math.acos(1 / 200),
+            math.acos(3 / 300),
+            math.acos(6 / 300),
+            math.pi / 2,
+        ])
+
+    @pytest.mark.parametrize(
+        ("items", "expected"),
+        [
+            pytest.param("2* 2540", 2540.0, id="given"),
+            pytest.param("2* 0", 2538.0, id="zero is defaulted"),
+            # From segment 4 at 2735 and depth 2536, on towards segment 6
+            pytest.param("4* 4", 2538.0, id="outlet segment given"),
+            # From segment 7 at 3335 and depth 2533, back towards segment 6
+            pytest.param("4* 7", 2541.0, id="far segment given"),
+        ],
+    )
+    def test_a_record_may_give_the_depth_or_the_segment(
+        self, items: str, expected: Number
+    ) -> None:
+        text = self.DECK.replace("2835 3035 /", f"2835 3035 {items} /")
+        assert load_segmented_well(text).perforations[4].center_depth == pytest.approx(expected)
+
+    @pytest.mark.parametrize(
+        ("items", "error", "message"),
+        [
+            pytest.param("4* 99", ValidationError, "segment 99", id="missing segment"),
+            pytest.param("4* 3", NotSupportedError, "branch 1", id="another branch"),
+            pytest.param("2* -1", NotSupportedError, "negative", id="negative depth"),
+        ],
+    )
+    def test_a_record_that_misplaces_its_connection_is_rejected(
+        self, items: str, error: type[Exception], message: str
+    ) -> None:
+        with pytest.raises(error, match=message):
+            load_segmented_well(self.DECK.replace("2835 3035 /", f"2835 3035 {items} /"))
+
+    def test_a_given_depth_follows_the_unit_system(self) -> None:
+        deck = DeckFile(self.DECK)
+        wells = load_wells(deck, grid=Grid.from_deck(deck)).convert(UnitSystem.FIELD)
+        assert wells["P"].perforations[4].center_depth == pytest.approx(2538.0 / 0.3048)
 
     def test_a_connection_before_its_junction_flows_in_at_the_junction(
         self, connections: WellIndex

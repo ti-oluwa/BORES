@@ -193,11 +193,20 @@ class WellTrajectory:
         """
         Returns the angle between the local tangent and vertical (+z, positive-down),
         in radians. `0` for a vertical-and-descending trajectory, `pi/2`
-        for horizontal, matching `inclination_from_vertical` everywhere
-        else in `wells`.
+        for horizontal.
 
+        A path with no horizontal position takes the angle from how much deeper each leg goes for
+        its length, and its first and last legs carry on past its ends.
+
+        :param measured_depth: Where along the path.
         :returns: Inclination in `[0, pi]`.
         """
+        if not self.has_horizontal_position:
+            previous, current = self.get_bracketing_leg(
+                min(max(measured_depth, self.top_measured_depth), self.bottom_measured_depth)
+            )
+            descent = (current.z - previous.z) / (current.measured_depth - previous.measured_depth)
+            return math.acos(max(-1.0, min(1.0, descent)))
         _, _, tangent_z = self.tangent_at(measured_depth)
         return math.acos(max(-1.0, min(1.0, tangent_z)))
 

@@ -598,9 +598,13 @@ def attach_perforations_to_segments(
     fixed_after: Number,
 ) -> tuple[Perforation, ...]:
     """
-    Gives a well's perforations their branch and measured depths from its `COMPSEGS` keywords.
+    Gives a well's perforations their branch, measured depths and centre depth from its
+    `COMPSEGS` keywords.
 
-    The keywords are read in schedule order, each against the well's whole set of segments.
+    The keywords are read in schedule order, each against the well's whole set of segments. A
+    connection's centre depth is the one the record gives, or else follows from its segments (see
+    `WellSegments.get_connection_depth`). A connection nearest to the top segment keeps the depth
+    of its cell.
 
     :param perforations: The well's perforations, each tied to its grid cell.
     :param segments: The well's segments.
@@ -608,9 +612,10 @@ def attach_perforations_to_segments(
     :param dimensions: The deck's grid dimensions.
     :param fixed_after: Time after which a connection cannot move, in the deck's time unit.
     :returns: The perforations, in the same order.
-    :raises NotSupportedError: If a connection moves after `fixed_after`.
-    :raises ValidationError: If a record names a branch or a connection the well does not have, or
-        gives no lengths, or a perforation is left without a measured depth.
+    :raises NotSupportedError: If a connection moves after `fixed_after`, is attached to a segment
+        of another branch, or is given a negative depth.
+    :raises ValidationError: If a record names a branch, a segment or a connection the well does
+        not have, or gives no lengths, or a perforation is left without a measured depth.
     """
     well_name = segments.well_name
     branches = {MAIN_BORE, *segments.entries}
@@ -645,8 +650,40 @@ def attach_perforations_to_segments(
                     "`COMPDAT` connection there was found."
                 )
 
+            segment_number = completion["segment_number"] or None
+            if segment_number is not None:
+                segment = segments.segments.get(segment_number)
+                if segment is None:
+                    raise ValidationError(
+                        f"`COMPSEGS` on well {well_name!r} attaches connection ({i}, {j}, {k}) to "
+                        f"segment {segment_number}, which `WELSEGS` never defines."
+                    )
+                if segment.branch != branch:
+                    raise NotSupportedError(
+                        f"`COMPSEGS` on well {well_name!r} puts connection ({i}, {j}, {k}) on "
+                        f"branch {branch} but attaches it to segment {segment_number}, which is "
+                        f"on branch {segment.branch}. A connection must be attached to a segment "
+                        "of its own branch."
+                    )
+
+            # A depth of zero is the same as none, to be worked out from the segments
+            center_depth = completion["connection_center_depth"] or None
+            if center_depth is None:
+                center_depth = segments.get_connection_depth(
+                    branch=branch,
+                    measured_depth=0.5 * (start_length + end_length),
+                    segment_number=segment_number,
+                )
+            elif center_depth < 0:
+                raise NotSupportedError(
+                    f"`COMPSEGS` on well {well_name!r} gives connection ({i}, {j}, {k}) a "
+                    f"negative centre depth, {center_depth}, which is not supported. Give a "
+                    "positive depth, or leave it out to have it worked out from the segments."
+                )
+
             position = {
                 "branch": branch,
+                "center_depth": center_depth,
                 "top_md": min(start_length, end_length),
                 "bottom_md": max(start_length, end_length),
             }
