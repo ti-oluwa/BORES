@@ -141,10 +141,10 @@ class TestMetricsOfARun:
 
     def test_the_memory_metrics_are_positive_and_the_peak_is_not_below_the_current(self) -> None:
         table = run_with_metrics([process_rss, peak_rss]).steps_table()
-        if "process_rss" not in table:
+        if "process RSS" not in table:
             pytest.skip("memory cannot be read here")
-        assert (table["process_rss"] > 0).all()
-        assert (table["peak_rss"] >= table["process_rss"] * 0.99).all()
+        assert (table["process RSS"] > 0).all()
+        assert (table["peak RSS"] >= table["process RSS"] * 0.99).all()
 
     def test_the_peak_comes_from_the_system_where_there_is_no_resource_module(
         self, monkeypatch: pytest.MonkeyPatch
