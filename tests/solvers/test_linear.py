@@ -925,6 +925,50 @@ def aquifer_workspace() -> SolverWorkspace:
     return workspace
 
 
+class TestLazyMatrix:
+    """The CSR form of the system is converted only when something reads it."""
+
+    def test_it_is_converted_once_and_is_the_matrix_of_the_blocks(
+        self, monkeypatch: pytest.MonkeyPatch, layered: SolverWorkspace
+    ) -> None:
+        import bores.solvers.linear.system as system
+
+        real = system.convert_blocks_to_matrix
+        converted: list[object] = []
+
+        def spy(**kwargs: object):
+            converted.append(kwargs["blocked"])
+            return real(**kwargs)
+
+        monkeypatch.setattr(system, "convert_blocks_to_matrix", spy)
+        blocked, get_matrix = system.build_blocked_system(workspace=layered)
+        assert not converted
+        matrix = get_matrix()
+        assert get_matrix() is matrix and len(converted) == 1
+        np.testing.assert_allclose(matrix.toarray(), blocked.toarray(), rtol=1e-14, atol=0.0)
+
+    def test_a_compiled_solve_never_asks_for_it(
+        self, monkeypatch: pytest.MonkeyPatch, assembled: SolverWorkspace
+    ) -> None:
+        import bores.solvers.linear.system as system
+
+        if assembled.system.update.shape[1] != 3:
+            pytest.skip("The compiled solve is for three unknowns per cell")
+        real = system.build_blocked_system
+
+        def refuse() -> None:
+            raise AssertionError("the CSR matrix was asked for")
+
+        def build(**kwargs: object):
+            blocked, _ = real(**kwargs)
+            return blocked, refuse
+
+        monkeypatch.setattr(system, "build_blocked_system", build)
+        options = NewtonOptions(linear_solver="bicgstab", linear_preconditioner="block_ilu")
+        result = solve_linear_system(workspace=assembled, newton_options=options)
+        assert result.iterations > 0 and result.residual_norm < 1e-3
+
+
 class TestMergedMatrices:
     """The matrix built on the kept block pattern is the one SciPy sums."""
 

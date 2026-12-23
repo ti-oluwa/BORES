@@ -25,7 +25,7 @@ from bores.solvers.linear.krylov import (
     KrylovSolution,
     solve_krylov_system,
 )
-from bores.solvers.linear.merge import build_merged_matrices
+from bores.solvers.linear.merge import build_merged_blocks, convert_blocks_to_matrix
 from bores.solvers.linear.preconditioners import build_preconditioner
 from bores.solvers.linear.scaling import scale_system
 from bores.solvers.linear.solvers import solve_system
@@ -37,6 +37,7 @@ __all__ = [
     "LinearSolveMemory",
     "LinearSolveResult",
     "build_aquifer_border",
+    "build_blocked_system",
     "build_bordered_matrix",
     "build_coupling_matrix",
     "build_jacobian_matrix",
@@ -120,25 +121,17 @@ def build_coupling_matrix(
     ).tocsr()
 
 
-def build_system_matrices(
+def build_scipy_matrices(
     *, workspace: SolverWorkspace, aquifers: Boolean = True
 ) -> tuple[sparse.csr_array, sparse.bsr_array]:
     """
-    Builds the matrix of `J dx = -R` with the wells' cross entries, in the two forms the solve
-    reads: CSR for the Krylov products and solvers, and BSR for the block preconditioners. The
-    wells' cross entries and the aquifers' coupling, if it is in the matrix, are written into a kept
-    merged block pattern (`build_merged_matrices`). SciPy sums them in only when the pattern is too
-    large.
+    Builds the matrix of `J dx = -R` with the wells' cross entries by SciPy sums, for what the
+    merged pattern does not take.
 
     :param workspace: The solver workspace, assembled.
     :param aquifers: Whether the aquifers' coupling is in the matrix, as `build_coupling_matrix`.
-    :returns: The CSR matrix, and the same matrix as blocks of the system's unknowns per cell. The
-        blocks may share memory with the workspace, so they are read, not changed.
+    :returns: The CSR matrix and the same matrix as blocks.
     """
-    merged = build_merged_matrices(workspace=workspace, aquifers=aquifers)
-    if merged is not None:
-        return merged
-
     blocked = build_jacobian_matrix(workspace=workspace)
     coupling = build_coupling_matrix(workspace=workspace, aquifers=aquifers)
     if coupling is None:
@@ -149,6 +142,52 @@ def build_system_matrices(
     matrix = sparse.csr_array(blocked.tocsr())
     matrix.eliminate_zeros()
     return matrix, blocked
+
+
+def build_blocked_system(
+    *, workspace: SolverWorkspace, aquifers: Boolean = True
+) -> tuple[sparse.bsr_array, typing.Callable[[], sparse.csr_array]]:
+    """
+    Builds the matrix of `J dx = -R` with the wells' cross entries as blocks, and a way to get it
+    as CSR that converts only when it is called, once. The compiled solve reads the blocks only.
+
+    :param workspace: The solver workspace, assembled.
+    :param aquifers: Whether the aquifers' coupling is in the matrix, as `build_coupling_matrix`.
+    :returns: The blocks of the system's unknowns per cell, which may share memory with the
+        workspace so are read, not changed, and a function that returns the CSR matrix.
+    """
+    blocked = build_merged_blocks(workspace=workspace, aquifers=aquifers)
+    if blocked is None:
+        matrix, blocked = build_scipy_matrices(workspace=workspace, aquifers=aquifers)
+        return blocked, lambda: matrix
+
+    kept: list[sparse.csr_array] = []
+
+    def get_matrix() -> sparse.csr_array:
+        if not kept:
+            kept.append(convert_blocks_to_matrix(blocked=blocked))
+        return kept[0]
+
+    return blocked, get_matrix
+
+
+def build_system_matrices(
+    *, workspace: SolverWorkspace, aquifers: Boolean = True
+) -> tuple[sparse.csr_array, sparse.bsr_array]:
+    """
+    Builds the matrix of `J dx = -R` with the wells' cross entries, in the two forms the solve
+    reads: CSR for the Krylov products and solvers, and BSR for the block preconditioners. The
+    wells' cross entries and the aquifers' coupling, if it is in the matrix, are written into a kept
+    merged block pattern (`build_merged_blocks`). SciPy sums them in only when the pattern is too
+    large.
+
+    :param workspace: The solver workspace, assembled.
+    :param aquifers: Whether the aquifers' coupling is in the matrix, as `build_coupling_matrix`.
+    :returns: The CSR matrix, and the same matrix as blocks of the system's unknowns per cell. The
+        blocks may share memory with the workspace, so they are read, not changed.
+    """
+    blocked, get_matrix = build_blocked_system(workspace=workspace, aquifers=aquifers)
+    return get_matrix(), blocked
 
 
 class AquiferBorder(typing.NamedTuple):
@@ -371,8 +410,9 @@ def solve_linear_system(
         if newton_options.linear_scaling is None
         else None
     )
-    matrix, blocked = build_system_matrices(workspace=workspace, aquifers=terms is None)
-    border = build_aquifer_border(terms=terms, size=matrix.shape[0]) if terms is not None else None
+    blocked, get_matrix = build_blocked_system(workspace=workspace, aquifers=terms is None)
+    size = blocked.shape[0]
+    border = build_aquifer_border(terms=terms, size=size) if terms is not None else None
     rhs = -system.residual.ravel()
     scaled = newton_options.linear_scaling is not None
     preconditioner: typing.Any = newton_options.linear_preconditioner
@@ -382,12 +422,14 @@ def solve_linear_system(
     solver = newton_options.linear_solver
     small_system = False
     if isinstance(solver, str) and solver == "auto":
-        small_system = matrix.shape[0] <= newton_options.direct_solve_row_limit
+        small_system = size <= newton_options.direct_solve_row_limit
         solver = "direct" if small_system else ("bicgstab", "gmres")
 
     tolerance = float(newton_options.linear_tolerance if tolerance is None else tolerance)
-    system_matrix, system_rhs, column_scale = matrix, rhs, None
+    system_matrix: sparse.csr_array | None = None
+    system_rhs, column_scale = rhs, None
     if border is not None:
+        matrix = get_matrix()
         system_matrix = build_bordered_matrix(matrix=matrix, border=border)
         system_rhs = np.concatenate([rhs, np.zeros(border.u.shape[1])])  # type: ignore[arg-type]
         if solver != "direct":
@@ -403,7 +445,9 @@ def solve_linear_system(
 
     if newton_options.linear_scaling is not None:
         system_matrix, system_rhs, column_scale = scale_system(
-            matrix, rhs, methods=newton_options.linear_scaling
+            get_matrix(),  # type: ignore[arg-type]
+            rhs,
+            methods=newton_options.linear_scaling,
         )
 
     solution = None
@@ -434,7 +478,7 @@ def solve_linear_system(
     try:
         if solution is None:
             solution = solve_system(
-                system_matrix,
+                get_matrix() if system_matrix is None else system_matrix,
                 system_rhs,
                 maximum_iterations=int(newton_options.maximum_linear_iterations),
                 rtol=tolerance,
@@ -464,10 +508,10 @@ def solve_linear_system(
         )
     if border is not None:
         # The matrix without the cells' own entries of the coupling, with the coupling
-        applied = (matrix - border.diagonal) @ solution + border.u @ (
+        applied = (get_matrix() - border.diagonal) @ solution + border.u @ (
             border.rate_derivatives * (border.v.T @ solution)
         )
     else:
-        applied = matrix @ solution
+        applied = get_matrix() @ solution
     residual = np.linalg.norm(applied - rhs)
     return LinearSolveResult(residual_norm=residual / norm if norm > 0.0 else 0.0, iterations=0)  # type: ignore[arg-type]

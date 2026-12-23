@@ -35,8 +35,10 @@ from bores.types import (
 
 __all__ = [
     "MergedPattern",
+    "build_merged_blocks",
     "build_merged_matrices",
     "build_merged_pattern",
+    "convert_blocks_to_matrix",
     "get_merged_pattern",
 ]
 
@@ -445,17 +447,17 @@ def convert_blocks_to_csr(
     return out_indptr, out_indices, out_data  # type: ignore[return-value]
 
 
-def build_merged_matrices(
+def build_merged_blocks(
     *, workspace: SolverWorkspace, aquifers: Boolean = True
-) -> tuple[sparse.csr_array, sparse.bsr_array] | None:
+) -> sparse.bsr_array | None:
     """
     Builds the Jacobian with the wells' cross entries and, with `aquifers`, the aquifers'
-    coupling, as CSR and as blocks, without a SciPy sum.
+    coupling, as blocks, without a SciPy sum.
 
     :param workspace: The solver workspace, assembled.
     :param aquifers: Whether the aquifers' coupling is in the matrix.
-    :returns: The CSR matrix and the same matrix in blocks, or `None` when this path does not
-        apply (no cross entries, too many coupled pairs) and the caller builds it with SciPy.
+    :returns: The matrix in blocks, or `None` when this path does not apply (no cross entries,
+        too many coupled pairs) and the caller builds it with SciPy.
     """
     terms = workspace.wells
     boundary = workspace.boundary
@@ -465,10 +467,12 @@ def build_merged_matrices(
     parts: list[tuple[typing.Any, typing.Any, typing.Any]] = []
     if terms is not None and terms.cross_count[0] > 0:
         parts.append(get_cross_entries(terms=terms))
+
     if with_aquifers:
         coupling = get_aquifer_coupling(workspace=workspace)
         if coupling is not None:
             parts.append(coupling)
+
     if not parts:
         return None
     if len(parts) == 1:
@@ -477,6 +481,7 @@ def build_merged_matrices(
         rows, columns, values = (
             np.concatenate([part[index] for part in parts]) for index in range(3)
         )
+
     base = workspace.system.block_values
     size = base.shape[1]
     n = workspace.state.x.shape[0]
@@ -489,8 +494,8 @@ def build_merged_matrices(
             indptr=pattern.indptr,
             indices=pattern.indices,
             size=size,
-            cross_rows=rows,
-            cross_columns=columns,
+            cross_rows=rows,  # type: ignore[arg-type]
+            cross_columns=columns,  # type: ignore[arg-type]
             out_slots=slots,
         )
         if missing < 0:
@@ -502,8 +507,8 @@ def build_merged_matrices(
             workspace=workspace,
             terms=terms,
             aquifers=with_aquifers,
-            extra_rows=rows // size,
-            extra_columns=columns // size,
+            extra_rows=rows // size,  # type: ignore[arg-type]
+            extra_columns=columns // size,  # type: ignore[arg-type]
         )
         get_matrix_cache(workspace=workspace, terms=terms)[
             get_pattern_key(aquifers=with_aquifers)
@@ -518,16 +523,41 @@ def build_merged_matrices(
         indptr=pattern.indptr,
         indices=pattern.indices,
         cross_slots=slots,
-        cross_rows=rows,
-        cross_columns=columns,
-        cross_values=values,
+        cross_rows=rows,  # type: ignore[arg-type]
+        cross_columns=columns,  # type: ignore[arg-type]
+        cross_values=values,  # type: ignore[arg-type]
     )
-    csr_indptr, csr_indices, csr_data = convert_blocks_to_csr(
-        indptr=block_indptr, indices=block_indices, values=block_values
+    n_rows = n * size
+    return sparse.bsr_array(
+        (block_values, block_indices, block_indptr), shape=(n_rows, n_rows), copy=False
     )
-    shape = (n * size, n * size)
-    blocked = sparse.bsr_array(
-        (block_values, block_indices, block_indptr), shape=shape, copy=False
+
+
+def convert_blocks_to_matrix(*, blocked: sparse.bsr_array) -> sparse.csr_array:
+    """
+    Converts blocks to a CSR matrix without the entries that are zero.
+
+    :param blocked: The matrix in blocks, columns sorted within a row.
+    :returns: The same matrix as CSR.
+    """
+    indptr, indices, data = convert_blocks_to_csr(
+        indptr=blocked.indptr, indices=blocked.indices, values=blocked.data
     )
-    matrix = sparse.csr_array((csr_data, csr_indices, csr_indptr), shape=shape, copy=False)
-    return matrix, blocked
+    return sparse.csr_array((data, indices, indptr), shape=blocked.shape, copy=False)
+
+
+def build_merged_matrices(
+    *, workspace: SolverWorkspace, aquifers: Boolean = True
+) -> tuple[sparse.csr_array, sparse.bsr_array] | None:
+    """
+    Builds the Jacobian as `build_merged_blocks` does, and as CSR too.
+
+    :param workspace: The solver workspace, assembled.
+    :param aquifers: Whether the aquifers' coupling is in the matrix.
+    :returns: The CSR matrix and the same matrix in blocks, or `None` when the merged path does
+        not apply.
+    """
+    blocked = build_merged_blocks(workspace=workspace, aquifers=aquifers)
+    if blocked is None:
+        return None
+    return convert_blocks_to_matrix(blocked=blocked), blocked
