@@ -78,6 +78,7 @@ from bores.wells.model import TubingPerformance, WellSystem
 from bores.wells.schedule import check_vfp_references
 
 if typing.TYPE_CHECKING:
+    from bores.simulation.control import RunHandle
     from bores.simulation.metrics import Metric
     from bores.simulation.observers import Display, RunObserver, StepReport
     from bores.simulation.options import NewtonOptions
@@ -260,6 +261,7 @@ class SimulationCase:
         display: "Display" = "none",
         every: "Integer" = 1,
         validate: "Boolean" = True,
+        handle: "RunHandle | None" = None,
     ) -> "typing.Generator[RunSummary, None, None]": ...
     @typing.overload
     def run(
@@ -272,6 +274,7 @@ class SimulationCase:
         display: "Display" = "none",
         every: "Integer" = 1,
         validate: "Boolean" = True,
+        handle: "RunHandle | None" = None,
     ) -> "typing.Generator[RunUpdate, None, None]": ...
     @typing.overload
     def run(
@@ -284,6 +287,7 @@ class SimulationCase:
         display: "Display" = "none",
         every: "Integer" = 1,
         validate: "Boolean" = True,
+        handle: "RunHandle | None" = None,
     ) -> "typing.Generator[RunUpdate, None, None]": ...
     @typing.overload
     def run(
@@ -296,6 +300,7 @@ class SimulationCase:
         display: "Display" = "none",
         every: "Integer" = 1,
         validate: "Boolean" = True,
+        handle: "RunHandle | None" = None,
     ) -> "typing.Generator[RunUpdate | RunSummary, None, None]": ...
 
     def run(
@@ -308,6 +313,7 @@ class SimulationCase:
         display: "Display" = "none",
         every: "Integer" = 1,
         validate: "Boolean" = True,
+        handle: "RunHandle | None" = None,
     ) -> "typing.Generator[RunUpdate | RunSummary, None, None]":
         """
         Runs the case to the end of its timer with the fully implicit solver, yielding progress.
@@ -328,6 +334,7 @@ class SimulationCase:
         :param every: Refreshes the panel or writes a log line every this many accepted steps.
         :param validate: Whether to validate the case (`validate`) before the run starts, which is
             logged with its time. Turn it off for a case that is already known to be valid.
+        :param handle: The run's `RunHandle`, to stop it from elsewhere. Made if not given.
         :returns: A generator of `RunUpdate` or `RunSummary`, by `yield_states`. The summary is one
             live object, final after the last item.
         :raises SimulationError: If a step cannot be solved at the smallest step the timer allows.
@@ -344,6 +351,7 @@ class SimulationCase:
             display=display,
             every=every,
             validate=validate,
+            handle=handle,
         )
 
     def update(

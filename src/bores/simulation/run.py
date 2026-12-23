@@ -11,7 +11,6 @@ The summary is one live object, so the last item yielded is the finished summary
 It owns the clock and the schedule. The solver (`bores.solvers`) owns the step.
 """
 
-import contextvars
 import logging
 import time as clock
 import typing
@@ -27,6 +26,12 @@ from bores.reservoir.workspace import load_reservoir_state
 from bores.schedule.base import Firings
 from bores.schedule.summary import SummaryReport
 from bores.simulation.case import SimulationCase
+from bores.simulation.control import (
+    RunHandle,
+    RunStatus,
+    leave_current,
+    make_current,
+)
 from bores.simulation.metrics import Metric, MetricContext, MetricRecorder, count_bytes
 from bores.simulation.observers import (
     Display,
@@ -87,7 +92,8 @@ class RunSummary:
     """Whether an `EndRun` action ended the run."""
 
     stop_reason: str | None = None
-    """Why `stop` ended the run early, `None` if it was not asked to stop."""
+    """Why the run ended early: the reason given to `stop`, or the `EndRun` action's. `None` if the
+    run reached the end of its timer, even if a stop came during its last step."""
 
     cumulative_mass_balance_error: tuple[Number, ...] = ()
     """
@@ -116,47 +122,6 @@ YieldStates = bool | typing.Collection[int] | typing.Callable[[StepReport], bool
 """What `yield_states` takes: a switch, the accepted step numbers wanted, or a predicate."""
 
 
-@attrs.define(slots=True)
-class StopRequest:
-    """A request to end a run after the step it is on."""
-
-    requested: Boolean = False
-    """Whether `stop` was called."""
-
-    reason: str | None = None
-    """The reason given to `stop`."""
-
-
-_active_run: contextvars.ContextVar[StopRequest | None] = contextvars.ContextVar(
-    "bores_active_run", default=None
-)
-
-
-def running() -> Boolean:
-    """
-    Whether a run is going in this context, that is, whether `stop` would stop one.
-
-    It is true between a run's first and last yield, so a loop over `run(...)` sees it.
-    """
-    return _active_run.get() is not None
-
-
-def stop(reason: str | None = None) -> None:
-    """
-    Asks the run going in this context to end cleanly after the step it is on. It can be called
-    from the loop that consumes the run, from an observer or from a schedule action. The run then
-    yields its last update and ends, with `RunSummary.stop_reason` set. It does nothing when no
-    run is going.
-
-    :param reason: Why the run is stopped. Defaults to `"Stopped by user."`.
-    """
-    request = _active_run.get()
-    if request is None:
-        return
-    request.requested = True
-    request.reason = reason if reason is not None else "Stopped by user."
-
-
 class RunUpdate(typing.NamedTuple):
     """What `run` yields when it yields states."""
 
@@ -178,6 +143,7 @@ def run(
     display: Display = "none",
     every: Integer = 1,
     validate: Boolean = True,
+    handle: RunHandle | None = None,
 ) -> typing.Generator[RunSummary, None, None]: ...
 @typing.overload
 def run(
@@ -190,6 +156,7 @@ def run(
     display: Display = "none",
     every: Integer = 1,
     validate: Boolean = True,
+    handle: RunHandle | None = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
 @typing.overload
 def run(
@@ -202,6 +169,7 @@ def run(
     display: Display = "none",
     every: Integer = 1,
     validate: Boolean = True,
+    handle: RunHandle | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
 
 
@@ -215,6 +183,7 @@ def run(
     display: Display = "none",
     every: Integer = 1,
     validate: Boolean = True,
+    handle: RunHandle | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]:
     """
     Runs `case` to the end of its timer, yielding its progress along the way.
@@ -241,45 +210,70 @@ def run(
     :param every: Refreshes the panel or writes a log line every this many accepted steps.
     :param validate: Whether to validate the case (`SimulationCase.validate`) before the run
         starts, logging its time. Turn it off for a case that is already known to be valid.
+    :param handle: The run's `RunHandle`, to stop it from another thread or by id. Made if not
+        given. A handle serves one run, and its id must differ from every run going.
     :returns: A generator of `RunUpdate` or of `RunSummary`, by `yield_states`.
     :raises SimulationError: If a step cannot be solved at the smallest step the timer allows.
-    :raises ValidationError: If `display` is not one of the names above.
+    :raises ValidationError: If `display` is not one of the names above, if `handle` was used
+        already, or if a run with its id is going.
     :raises CaseValidationError: If `validate` is set and the case is not valid.
     """
+    handle = handle if handle is not None else RunHandle()
     live = list(observers)
     shown = build_display_observer(display, every=every)
     if shown is not None:
         live.insert(0, shown)
 
     summary = RunSummary()
+    handle.start(summary=summary)
+    constants = ConstantsContext(case.runspec.constants)
+    # What every log record of the run carries, kept up to date by the loop
+    fields: dict[str, typing.Any] = {"run_id": handle.id, "step": 0, "elapsed_time_days": 0.0}
+    stepper = _run(
+        case,
+        summary=summary,
+        handle=handle,
+        log_fields=fields,
+        yield_states=yield_states,
+        newton_options=newton_options,
+        observers=live,
+        metrics=tuple(metrics),
+        validate=validate,
+    )
     failure: BaseException | None = None
-    request = StopRequest()
-    token = _active_run.set(request)
-    fields_token = logs.set_log_fields(step=0, elapsed_time_days=0.0)
     logs.reset_warn_once()
     try:
-        with ConstantsContext(case.runspec.constants):
-            yield from _run(
-                case,
-                summary=summary,
-                stop_request=request,
-                yield_states=yield_states,
-                newton_options=newton_options,
-                observers=live,
-                metrics=tuple(metrics),
-                validate=validate,
-            )
+        while True:
+            # The constants and log fields are in force only while the run itself computes, never
+            # while the consumer holds the generator between items, or another run would see them
+            make_current(handle)
+            fields_token = logs.set_log_fields(**fields)
+            try:
+                with constants:
+                    item = next(stepper)
+            except StopIteration:
+                break
+            finally:
+                logs.reset_log_fields(fields_token)
+            yield item
     except BaseException as error:
         failure = error
         raise
     finally:
-        try:
-            _active_run.reset(token)
-        except ValueError:
-            # The generator was closed from another context, which has nothing to reset
-            _active_run.set(None)
-
-        if failure is None or isinstance(failure, GeneratorExit):
+        stepper.close()
+        leave_current(handle)
+        timer = case.runspec.timer
+        failed = failure is not None and not isinstance(failure, GeneratorExit)
+        ended_early = timer is None or not timer.done()
+        status = (
+            RunStatus.FAILED
+            if failed
+            else RunStatus.STOPPED
+            if ended_early
+            else RunStatus.COMPLETED
+        )
+        handle.finish(status=status, reason=summary.stop_reason)
+        if not failed:
             logs.log_event(
                 logger,
                 logging.INFO,
@@ -289,6 +283,7 @@ def run(
                 summary.rejections,
                 summary.newton_iterations,
                 logs.format_duration(summary.wall_time),
+                run_id=handle.id,
                 steps=summary.steps,
                 cuts=summary.rejections,
                 newton_iterations=summary.newton_iterations,
@@ -302,110 +297,30 @@ def run(
                 "Run failed after %d steps: %r",
                 summary.steps,
                 failure,
+                run_id=handle.id,
                 steps=summary.steps,
                 cuts=summary.rejections,
                 newton_iterations=summary.newton_iterations,
             )
-        logs.reset_log_fields(fields_token)
         notify(live, "on_run_end", summary, failure)
-
-
-def states_of(
-    updates: typing.Iterable[RunUpdate | RunSummary],
-) -> typing.Generator[BlackOilModelState, None, None]:
-    """
-    Adapts an iterable of `RunUpdate` to one that yields just the model state of each, mostly for
-    use as the source of a `DataStream`, which streams and stores serializable items. Items that
-    carry no state (a `RunSummary`) are skipped, and the source is closed with the adapter.
-
-    ```python
-    stream = DataStream(
-        BlackOilModelState,
-        source=states_of(run(case, yield_states=True)),
-        store=store,
-    )
-    ```
-
-    :param updates: What `run` or `SimulationCase.run` returns.
-    :returns: A generator of the state of every `RunUpdate`, in order.
-    """
-    try:
-        for update in updates:
-            if isinstance(update, RunUpdate):
-                yield update.state
-    finally:
-        close = getattr(updates, "close", None)
-        if close is not None:
-            close()
-
-
-def with_timer_balance_limits(*, options: NewtonOptions, timer: Timer) -> NewtonOptions:
-    """
-    Tightens Newton's balance tolerance to the timer's relative balance limits.
-
-    Newton does not accept a step above its balance tolerance, so a step the timer would refuse
-    for its balance never gets as far as the timer. The tolerance is therefore the smallest of
-    Newton's own and every relative limit the timer has.
-
-    :param options: The Newton options of the run.
-    :param timer: The run's timer.
-    :returns: `options`, or a copy with the tighter `mass_balance_tolerance`.
-    """
-    limits = [
-        limit
-        for limit in (
-            timer.maximum_total_relative_mbe,
-            timer.maximum_relative_oil_mbe,
-            timer.maximum_relative_water_mbe,
-            timer.maximum_relative_gas_mbe,
-        )
-        if limit is not None and limit > 0.0
-    ]
-    current = options.mass_balance_tolerance or options.newton_tolerance
-    if not limits or min(limits) >= current:
-        return options
-    return options.update(mass_balance_tolerance=min(limits))
-
-
-def get_relative_balances(
-    *, result: NewtonResult, workspace: SolverWorkspace
-) -> dict[str, Number]:
-    """
-    The relative mass balance of the step as the timer takes it.
-
-    :param result: The converged step's result.
-    :param workspace: The solver workspace, for which components the system has.
-    :returns: `total_relative_mbe` (the norm Newton judges) and the relative balance of each
-        component the system has, as keyword arguments of `Timer.accept_step`. Empty without a
-        report.
-    """
-    if result.report is None:
-        return {}
-    balance = result.report.mass_balance
-    balances: dict[str, Number] = {"total_relative_mbe": balance.max()}
-    components = workspace.phase_system.components
-    for phase, name in (
-        (FluidPhase.OIL, "relative_oil_mbe"),
-        (FluidPhase.WATER, "relative_water_mbe"),
-        (FluidPhase.GAS, "relative_gas_mbe"),
-    ):
-        if phase in components:
-            balances[name] = balance[components.index(phase)]
-    return balances
 
 
 def _run(
     case: SimulationCase,
     *,
     summary: RunSummary,
-    stop_request: StopRequest,
+    handle: RunHandle,
+    log_fields: dict[str, typing.Any],
     yield_states: YieldStates,
     newton_options: NewtonOptions | None,
     observers: list[RunObserver],
     metrics: tuple[Metric, ...] = (),
     validate: Boolean = True,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]:
-    """Main simulation run loop"""
+    """
+    Main simulation run loop. `run` drives it one item at a time and holds the constants and the
+    log fields (`log_fields`, updated here) only while it computes.
+    """
     runspec = case.runspec
     timer = runspec.timer
     assert timer is not None
@@ -431,6 +346,8 @@ def _run(
     initial_volumes = compute_in_place_volumes(workspace=workspace)
     started = clock.perf_counter()
     previous_time: Number | None = None
+    end_reason: str | None = None
+    yielded_step = -1
 
     def build_state(at: Number) -> BlackOilModelState:
         simulation = workspace.inputs
@@ -464,7 +381,7 @@ def _run(
         )
 
     def advance_schedule(at: Number) -> Boolean:
-        nonlocal previous_time
+        nonlocal previous_time, end_reason
         applied_before = firings.applied
         try:
             case.schedule.advance(
@@ -483,7 +400,8 @@ def _run(
                 },
                 firings=firings,
             )
-        except StopSimulation:
+        except StopSimulation as ending:
+            end_reason = str(ending) or None
             return True
 
         previous_time = at
@@ -510,6 +428,7 @@ def _run(
         unit_system=case.model.unit_system.value,
         pressure_unit=PRESSURE_UNITS.get(case.model.unit_system, ""),
         n_wells=0 if workspace.wells is None else len(workspace.wells.compiled.names),
+        run_id=handle.id,
     )
     notify(observers, "on_run_start", run_info)
     logs.log_event(
@@ -539,15 +458,18 @@ def _run(
     elif yield_states is True or (
         not callable(yield_states) and 0 in yield_states  # type: ignore[operator]
     ):
+        yielded_step = 0
         yield RunUpdate(state=build_state(0.0), summary=summary)
 
     stopped = advance_schedule(0.0)
     scheduled_stop = stopped
-    while not stopped and not stop_request.requested and not timer.done():
+    interrupted = False
+    while not stopped and not handle.stop_requested and not timer.done():
         step_size = timer.propose_step_size()
-        logs.set_log_fields(
+        log_fields.update(
             step=summary.steps + 1, elapsed_time_days=timer.elapsed_time * days_per_unit
         )
+        logs.set_log_fields(**log_fields)
         step_started = clock.perf_counter()
         cuts = 0
         while True:
@@ -620,7 +542,13 @@ def _run(
                         ),
                     ),
                 )
+            if handle.stop_requested:
+                # The solver restored the state, so the run is as after the last accepted step
+                interrupted = True
+                break
 
+        if interrupted:
+            break
         timer.accept_step(
             step_size,
             newton_iterations=result.iterations,
@@ -679,9 +607,8 @@ def _run(
 
         stopped = advance_schedule(timer.elapsed_time)
         scheduled_stop = stopped
-        stopped = stopped or stop_request.requested
+        stopped = stopped or handle.stop_requested
         summary.stopped_by_schedule = scheduled_stop
-        summary.stop_reason = stop_request.reason
         summary.wall_time = clock.perf_counter() - started
         if yield_states is False:
             yield summary
@@ -701,12 +628,19 @@ def _run(
             wanted = summary.steps in yield_states
 
         if timer.done() or stopped or wanted:
+            yielded_step = summary.steps
             yield RunUpdate(state=build_state(timer.elapsed_time), summary=summary)
 
     summary.stopped_by_schedule = scheduled_stop
-    summary.stop_reason = stop_request.reason
+    if not timer.done():
+        # Only a run that ended early has a reason. A stop during the last step changes nothing
+        summary.stop_reason = handle.reason if handle.stop_requested else end_reason
     summary.ledger = build_ledger(workspace=workspace, initial=initial_volumes)
     summary.wall_time = clock.perf_counter() - started
+    if yield_states is not False and yielded_step != summary.steps:
+        # A stop can come between the checks that decide the last yield, so the final state is
+        # yielded here if it has not gone out
+        yield RunUpdate(state=build_state(timer.elapsed_time), summary=summary)
 
 
 def get_worst_cell_of(*, workspace: SolverWorkspace, report: ConvergenceReport) -> Integer | None:
@@ -792,3 +726,87 @@ def build_step_report(
         wall_time=wall_time,
         wells=wells,
     )
+
+
+def states_of(
+    updates: typing.Iterable[RunUpdate | RunSummary],
+) -> typing.Generator[BlackOilModelState, None, None]:
+    """
+    Adapts an iterable of `RunUpdate` to one that yields just the model state of each, mostly for
+    use as the source of a `DataStream`, which streams and stores serializable items. Items that
+    carry no state (a `RunSummary`) are skipped, and the source is closed with the adapter.
+
+    ```python
+    stream = DataStream(
+        BlackOilModelState,
+        source=states_of(run(case, yield_states=True)),
+        store=store,
+    )
+    ```
+
+    :param updates: What `run` or `SimulationCase.run` returns.
+    :returns: A generator of the state of every `RunUpdate`, in order.
+    """
+    try:
+        for update in updates:
+            if isinstance(update, RunUpdate):
+                yield update.state
+    finally:
+        close = getattr(updates, "close", None)
+        if close is not None:
+            close()
+
+
+def with_timer_balance_limits(*, options: NewtonOptions, timer: Timer) -> NewtonOptions:
+    """
+    Tightens Newton's balance tolerance to the timer's relative balance limits.
+
+    Newton does not accept a step above its balance tolerance, so a step the timer would refuse
+    for its balance never gets as far as the timer. The tolerance is therefore the smallest of
+    Newton's own and every relative limit the timer has.
+
+    :param options: The Newton options of the run.
+    :param timer: The run's timer.
+    :returns: `options`, or a copy with the tighter `mass_balance_tolerance`.
+    """
+    limits = [
+        limit
+        for limit in (
+            timer.maximum_total_relative_mbe,
+            timer.maximum_relative_oil_mbe,
+            timer.maximum_relative_water_mbe,
+            timer.maximum_relative_gas_mbe,
+        )
+        if limit is not None and limit > 0.0
+    ]
+    current = options.mass_balance_tolerance or options.newton_tolerance
+    if not limits or min(limits) >= current:
+        return options
+    return options.update(mass_balance_tolerance=min(limits))
+
+
+def get_relative_balances(
+    *, result: NewtonResult, workspace: SolverWorkspace
+) -> dict[str, Number]:
+    """
+    The relative mass balance of the step as the timer takes it.
+
+    :param result: The converged step's result.
+    :param workspace: The solver workspace, for which components the system has.
+    :returns: `total_relative_mbe` (the norm Newton judges) and the relative balance of each
+        component the system has, as keyword arguments of `Timer.accept_step`. Empty without a
+        report.
+    """
+    if result.report is None:
+        return {}
+    balance = result.report.mass_balance
+    balances: dict[str, Number] = {"total_relative_mbe": balance.max()}
+    components = workspace.phase_system.components
+    for phase, name in (
+        (FluidPhase.OIL, "relative_oil_mbe"),
+        (FluidPhase.WATER, "relative_water_mbe"),
+        (FluidPhase.GAS, "relative_gas_mbe"),
+    ):
+        if phase in components:
+            balances[name] = balance[components.index(phase)]
+    return balances

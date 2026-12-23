@@ -1,6 +1,8 @@
 """Tests for `bores.simulation.run`."""
 
+import collections.abc
 import itertools
+import threading
 
 import attrs
 import numpy as np
@@ -8,13 +10,21 @@ import pytest
 
 import bores
 from bores.blackoil.state import BlackOilModelState
+from bores.constants import get_constants
 from bores.deck import DeckFile
 from bores.errors import CaseValidationError, SimulationError, ValidationError
 from bores.schedule.actions import EndRun
 from bores.schedule.base import Schedule
 from bores.schedule.utils import at
 from bores.simulation.case import SimulationCase
-from bores.simulation.observers import HistoryObserver, RunObserver, StepReport
+from bores.simulation.control import RunHandle, RunStatus
+from bores.simulation.observers import (
+    HistoryObserver,
+    RejectionReport,
+    RunInfo,
+    RunObserver,
+    StepReport,
+)
 from bores.simulation.options import NewtonOptions
 from bores.simulation.run import RunSummary, run, states_of
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
@@ -74,6 +84,7 @@ class TestRunStops:
         _, summary = drain(stopping)
         assert summary.stopped_by_schedule
         assert summary.time == pytest.approx(3.0)
+        assert summary.stop_reason == "test"
 
 
 @pytest.mark.integration
@@ -385,17 +396,287 @@ class TestStop:
         assert summary.steps == 2
         assert summary.stop_reason == "Stopped by user."
 
-    def test_running_is_true_only_while_a_run_is_going(self) -> None:
+    def test_is_running_is_true_only_while_a_run_is_going(self) -> None:
         case, _, _ = make_fresh_case(name="three_phase")
-        before = bores.running()
-        during = [bores.running() for _ in case.run()]
-        assert (before, all(during), bores.running()) == (False, True, False)
+        before = bores.is_running()
+        during = [bores.is_running() for _ in case.run()]
+        assert (before, all(during), bores.is_running()) == (False, True, False)
 
     def test_it_does_nothing_when_no_run_is_going(self) -> None:
         bores.stop("nobody listens")
         case, _, _ = make_fresh_case(name="three_phase")
         summary = list(case.run())[-1]
         assert summary.stop_reason is None
+
+
+@pytest.mark.integration
+class TestStopByHandle:
+    """A `RunHandle` stops its run from anywhere, and records how the run ended."""
+
+    def test_a_stop_from_another_thread_ends_the_run_after_the_step(self) -> None:
+        handle = RunHandle()
+        step_reached = threading.Event()
+        stop_called = threading.Event()
+
+        class WaitForTheThread(RunObserver):
+            def on_step_accepted(self, report: StepReport) -> None:
+                if report.step == 2:
+                    step_reached.set()
+                    stop_called.wait(timeout=30)
+
+        def stop_when_step_two_is_reached() -> None:
+            step_reached.wait(timeout=30)
+            handle.stop("from a thread")
+            stop_called.set()
+
+        thread = threading.Thread(target=stop_when_step_two_is_reached, daemon=True)
+        case, _, _ = make_fresh_case(name="three_phase")
+        stepper = run(case, handle=handle, observers=[WaitForTheThread()])
+        next(stepper)  # the initial summary
+        thread.start()
+        summary = list(stepper)[-1]
+        thread.join()
+        assert (summary.steps, summary.stop_reason) == (2, "from a thread")
+        assert (handle.status, handle.reason) == (RunStatus.STOPPED, "from a thread")
+
+    def test_a_stop_before_the_run_starts_yields_the_initial_item_and_takes_no_steps(self) -> None:
+        handle = RunHandle()
+        handle.stop("never started")
+        case, _, _ = make_fresh_case(name="three_phase")
+        updates = list(run(case, yield_states=True, handle=handle))
+        assert len(updates) == 1
+        assert updates[0].state.time == 0.0
+        assert (updates[0].summary.steps, updates[0].summary.stop_reason) == (0, "never started")
+        assert handle.status is RunStatus.STOPPED
+
+    def test_a_stop_by_id_leaves_the_other_run_going(self) -> None:
+        first_case, _, _ = make_fresh_case(name="three_phase")
+        second_case, _, _ = make_fresh_case(name="three_phase")
+        first, second = RunHandle(id="first"), RunHandle(id="second")
+        runs = {
+            "first": run(first_case, handle=first),
+            "second": run(second_case, handle=second),
+        }
+        summaries = {name: next(stepper) for name, stepper in runs.items()}
+        assert bores.stop("by id", target="first") == 1
+        for stepper in runs.values():
+            for _ in stepper:
+                pass
+        assert summaries["first"].stop_reason == "by id"
+        assert summaries["first"].time < first_case.runspec.timer.simulation_time
+        assert summaries["second"].stop_reason is None
+        assert summaries["second"].time == pytest.approx(second_case.runspec.timer.simulation_time)
+        assert (first.status, second.status) == (RunStatus.STOPPED, RunStatus.COMPLETED)
+
+    def test_a_stop_during_the_last_step_completes_the_run_without_a_reason(self) -> None:
+        handle = RunHandle()
+
+        class StopAtTheEnd(RunObserver):
+            end_time = 0.0
+
+            def on_run_start(self, info: RunInfo) -> None:
+                self.end_time = info.simulation_time
+
+            def on_step_accepted(self, report: StepReport) -> None:
+                if report.time >= self.end_time * (1 - 1e-9):
+                    handle.stop("too late to matter")
+
+        case, _, _ = make_fresh_case(name="three_phase")
+        updates = list(run(case, yield_states=True, handle=handle, observers=[StopAtTheEnd()]))
+        summary = updates[-1].summary
+        assert summary.stop_reason is None
+        assert updates[-1].state.time == pytest.approx(case.runspec.timer.simulation_time)
+        assert handle.status is RunStatus.COMPLETED
+
+    def test_a_stop_between_a_rejected_attempt_and_its_retry_ends_the_run(self) -> None:
+        handle = RunHandle()
+
+        class StopOnRejection(RunObserver):
+            def on_step_rejected(self, report: RejectionReport) -> None:
+                handle.stop("cut once")
+
+        case, _, _ = make_fresh_case(name="three_phase")
+        options = NewtonOptions(maximum_newton_iterations=1)
+        summary = list(
+            run(case, newton_options=options, handle=handle, observers=[StopOnRejection()])
+        )[-1]
+        assert (summary.steps, summary.rejections, summary.stop_reason) == (0, 1, "cut once")
+        assert handle.status is RunStatus.STOPPED
+
+    def test_a_stop_after_a_rejected_attempt_yields_the_state_the_run_started_from(self) -> None:
+        stopped_at_the_start = RunHandle()
+        stopped_at_the_start.stop("before the first step")
+        case, _, _ = make_fresh_case(name="three_phase")
+        reference = list(run(case, yield_states={0}, handle=stopped_at_the_start))[-1].state
+
+        handle = RunHandle()
+
+        class StopOnRejection(RunObserver):
+            def on_step_rejected(self, report: RejectionReport) -> None:
+                handle.stop("cut once")
+
+        case, _, _ = make_fresh_case(name="three_phase")
+        options = NewtonOptions(maximum_newton_iterations=1)
+        updates = list(
+            run(
+                case,
+                yield_states={5},
+                newton_options=options,
+                handle=handle,
+                observers=[StopOnRejection()],
+            )
+        )
+        assert updates[-1].summary.rejections == 1
+        assert reference.wells is not None and updates[-1].state.wells is not None
+        for name in reference.wells:
+            assert updates[-1].state.wells[name] == reference.wells[name]
+
+    def test_the_final_state_is_yielded_even_when_it_was_not_among_those_chosen(self) -> None:
+        handle = RunHandle()
+
+        class StopAtTheStart(RunObserver):
+            def on_run_start(self, info: RunInfo) -> None:
+                handle.stop("before the first step")
+
+        case, _, _ = make_fresh_case(name="three_phase")
+        updates = list(run(case, yield_states={5}, handle=handle, observers=[StopAtTheStart()]))
+        assert len(updates) == 1
+        assert updates[0].state.time == 0.0
+
+    def test_the_handle_reaches_the_summary_and_the_status_follows_the_run(self) -> None:
+        handle = RunHandle()
+        case, _, _ = make_fresh_case(name="three_phase")
+        before = handle.status
+        stepper = case.run(handle=handle)
+        first = next(stepper)
+        during = (handle.status, handle.is_running, bores.is_running(target=handle.id))
+        for _ in stepper:
+            pass
+        assert (before, during) == (RunStatus.PENDING, (RunStatus.RUNNING, True, True))
+        assert handle.summary is first
+        assert (handle.status, handle.is_running, handle.reason) == (
+            RunStatus.COMPLETED,
+            False,
+            None,
+        )
+        assert bores.active_runs() == ()
+
+    def test_a_failed_run_is_marked_failed_and_keeps_its_partial_summary(self) -> None:
+        handle = RunHandle()
+        case, _, _ = make_fresh_case(name="three_phase")
+        with pytest.raises(SimulationError):
+            for _ in run(
+                case, newton_options=NewtonOptions(maximum_newton_iterations=1), handle=handle
+            ):
+                pass
+        assert handle.status is RunStatus.FAILED
+        assert handle.summary is not None and handle.summary.rejections > 0
+        assert bores.active_runs() == ()
+
+    def test_closing_the_generator_before_the_end_marks_the_run_stopped(self) -> None:
+        handle = RunHandle()
+        case, _, _ = make_fresh_case(name="three_phase")
+        stepper = run(case, handle=handle)
+        next(stepper)
+        stepper.close()
+        assert handle.status is RunStatus.STOPPED
+        assert bores.active_runs() == ()
+
+    def test_a_handle_cannot_serve_a_second_run(self) -> None:
+        handle = RunHandle()
+        case, _, _ = make_fresh_case(name="three_phase")
+        list(run(case, handle=handle, validate=False))
+        again, _, _ = make_fresh_case(name="three_phase")
+        with pytest.raises(ValidationError, match="already been used"):
+            next(run(again, handle=handle))
+
+    def test_a_run_cannot_start_under_the_id_of_a_run_going(self) -> None:
+        first_case, _, _ = make_fresh_case(name="three_phase")
+        second_case, _, _ = make_fresh_case(name="three_phase")
+        going = run(first_case, handle=RunHandle(id="busy"))
+        next(going)
+        try:
+            with pytest.raises(ValidationError, match="'busy' is already going"):
+                next(run(second_case, handle=RunHandle(id="busy")))
+        finally:
+            going.close()
+
+
+@pytest.mark.integration
+class TestInterleavedRuns:
+    """Runs advanced one after the other in a thread do not leak into each other."""
+
+    @staticmethod
+    def start_two() -> tuple[
+        tuple[SimulationCase, SimulationCase],
+        list[bool],
+        list[bool],
+        collections.abc.Iterator,
+        collections.abc.Iterator,
+    ]:
+        first, _, _ = make_fresh_case(name="three_phase")
+        second, _, _ = make_fresh_case(name="three_phase")
+        assert first.runspec.constants is not second.runspec.constants
+        seen_first: list[bool] = []
+        seen_second: list[bool] = []
+
+        def recorder(case: SimulationCase, seen: list[bool]) -> RunObserver:
+            class Record(RunObserver):
+                def on_step_accepted(self, report: StepReport) -> None:
+                    seen.append(get_constants() is case.runspec.constants)
+
+            return Record()
+
+        return (
+            (first, second),
+            seen_first,
+            seen_second,
+            run(first, observers=[recorder(first, seen_first)]),
+            run(second, observers=[recorder(second, seen_second)]),
+        )
+
+    def test_each_run_solves_with_its_own_constants(self) -> None:
+        _, seen_first, seen_second, first, second = self.start_two()
+        for _ in itertools.zip_longest(first, second):
+            pass
+        assert seen_first and seen_second
+        assert all(seen_first) and all(seen_second)
+
+    @pytest.mark.parametrize("first_ends_first", [True, False])
+    def test_nothing_is_left_in_the_context_whichever_run_ends_first(
+        self, first_ends_first: bool
+    ) -> None:
+        from bores import logs
+
+        before = get_constants()
+        _, _, _, first, second = self.start_two()
+        next(first)
+        next(second)
+        # Between items the consumer sees neither run's constants or log fields
+        assert get_constants() is before
+        assert logs.get_log_context() == {}
+        ended, other = (first, second) if first_ends_first else (second, first)
+        ended.close()
+        assert bores.is_running()  # the other one is still going
+        other.close()
+        assert get_constants() is before
+        assert logs.get_log_context() == {}
+        assert not bores.is_running()
+        assert bores.active_runs() == ()
+
+    def test_a_stop_without_a_target_stops_the_run_advanced_last(self) -> None:
+        first_handle, second_handle = RunHandle(), RunHandle()
+        first_case, _, _ = make_fresh_case(name="three_phase")
+        second_case, _, _ = make_fresh_case(name="three_phase")
+        first = run(first_case, handle=first_handle)
+        second = run(second_case, handle=second_handle)
+        next(first)
+        next(second)
+        next(first)
+        assert bores.stop() == 1
+        assert (first_handle.stop_requested, second_handle.stop_requested) == (True, False)
+        first.close()
+        second.close()
 
 
 @pytest.mark.integration
@@ -517,6 +798,19 @@ class TestRunLogging:
         assert f"step={summary.steps} " in accepted[-1] and "elapsed_time_days=" in accepted[-1]
         assert "Run ended:" in sink.lines[-1] and "wall_time=" in sink.lines[-1]
         assert logs.get_log_context() == {}
+
+    def test_every_record_of_a_run_carries_its_run_id(self) -> None:
+        from bores import logs
+
+        sink = logs.MemorySink()
+        logs.configure_logging(sinks=sink, level="DEBUG")
+        try:
+            case, _, _ = make_fresh_case(name="three_phase")
+            list(case.run(handle=RunHandle(id="logged")))
+        finally:
+            logs.shutdown_logging()
+        run_lines = [line for line in sink.lines if "Step accepted" in line or "Run ended" in line]
+        assert run_lines and all("run_id=logged" in line for line in run_lines)
 
     def test_a_run_logs_its_size_once_when_it_starts(self) -> None:
         from bores import logs

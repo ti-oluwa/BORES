@@ -114,6 +114,9 @@ class RunInfo:
     n_wells: Integer = 0
     """Wells of the run."""
 
+    run_id: str = ""
+    """The run's id (`RunHandle.id`), to tell runs apart. Empty if not given."""
+
 
 @attrs.frozen
 class WellReport:
