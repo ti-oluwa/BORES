@@ -48,6 +48,8 @@ from bores.wells.base import CompletionStatus
 from bores.wells.compile import (
     UNSET_INT,
     CompiledWellSystem,
+    GroupKind,
+    InjectorControlModeTag,
     ProducerControlModeTag,
     WellKind,
 )
@@ -64,7 +66,11 @@ from bores.wells.hydraulics.base import (
     PhaseValues,
     SurfaceSample,
 )
-from bores.wells.resolution.derivatives import get_control_derivatives
+from bores.wells.resolution.derivatives import (
+    get_control_derivatives,
+    get_control_quantity,
+    get_group_rate_derivatives,
+)
 from bores.wells.resolution.spec import WellControlSpec
 from bores.wells.resolution.system import resolve_wells
 from bores.wells.workspace import WellsWorkspace
@@ -80,6 +86,7 @@ __all__ = [
     "build_well_terms",
     "compute_bhp_response",
     "compute_gas_liquid_surface_tension",
+    "compute_group_response",
     "compute_voidage_weights",
     "couple_wells",
     "gather_slot_conditions",
@@ -144,6 +151,25 @@ class WellTerms(typing.NamedTuple):
     `(p, Sw, X)` of the cell of each of its connections, so that its control stays met.
     """
 
+    partner_offsets: IntArray[OneDimension]
+    """
+    Shape `(n_wells + 1,)`. Well `w`'s group partners are the entries
+    `partner_offsets[w]:partner_offsets[w + 1]` of the two arrays below.
+    """
+
+    partner_perforations: IntArray[OneDimension]
+    """
+    The perforation of another well that a well's target depends on: a member of its group that
+    sits at a limit, whose shortfall the well makes up for.
+    """
+
+    partner_response: FloatArray[TwoDimensions]
+    """
+    Shape `(capacity, 3)`. How the well's bottom-hole pressure changes with the `(p, Sw, X)` of
+    each partner perforation's cell, so that its control, whose target moves with the partner's
+    rate, stays met.
+    """
+
     cross_rows: IntArray[OneDimension]
     """
     Row of the whole matrix (cell row times the number of unknowns plus the equation) of each
@@ -189,7 +215,16 @@ def build_well_terms(
     :returns: The well terms.
     """
     offsets = compiled.perforations.well_offsets
-    capacity = 18 * int(np.sum(np.diff(offsets) ** 2))
+    perforation_counts = np.diff(offsets)
+    partner_capacity = 0
+    group_controls = compiled.group_controls
+    if group_controls is not None:
+        for group in range(len(group_controls.names)):
+            members = group_controls.member_well_indices[
+                group_controls.member_offsets[group] : group_controls.member_offsets[group + 1]
+            ]
+            partner_capacity += len(members) * int(perforation_counts[members].sum())
+    capacity = 18 * (int(np.sum(perforation_counts**2)) + partner_capacity)
     return WellTerms(
         compiled=compiled,
         workspace=workspace,
@@ -202,6 +237,9 @@ def build_well_terms(
         hydrostatic_scale=hydrostatic_scale,
         get_tubing_performance=get_tubing_performance or (lambda well_row: None),
         bhp_response=np.zeros((compiled.perforations.cell_indices.shape[0], 3)),
+        partner_offsets=np.zeros(len(compiled.names) + 1, dtype=np.int64),
+        partner_perforations=np.zeros(partner_capacity, dtype=np.int64),
+        partner_response=np.zeros((partner_capacity, 3)),
         cross_rows=np.zeros(capacity, dtype=np.int64),
         cross_columns=np.zeros(capacity, dtype=np.int64),
         cross_values=np.zeros(capacity, dtype=np.float64),
@@ -554,6 +592,7 @@ def couple_wells(
     wells = terms.workspace
     perforations = terms.compiled.perforations
     compute_bhp_response(terms=terms)
+    compute_group_response(terms=terms)
     terms.cross_count[0] = scatter_well_rates(
         pairs=system.pairs,
         component_row=system.component_row,
@@ -569,6 +608,9 @@ def couple_wells(
         rate_derivatives=wells.dq_dx_connection,  # type: ignore[arg-type]
         rate_derivatives_by_bhp=wells.dq_dbhp_connection,  # type: ignore[arg-type]
         bhp_response=terms.bhp_response,
+        partner_offsets=terms.partner_offsets,
+        partner_perforations=terms.partner_perforations,
+        partner_response=terms.partner_response,
         oil_rates=wells.connection_oil_rates,  # type: ignore[arg-type]
         water_rates=wells.connection_water_rates,  # type: ignore[arg-type]
         gas_rates=wells.connection_gas_rates,  # type: ignore[arg-type]
@@ -785,6 +827,98 @@ def compute_bhp_response(*, terms: WellTerms) -> None:
         response[start:stop] = np.where(np.isfinite(values), values, 0.0)
 
 
+def compute_group_response(*, terms: WellTerms) -> None:
+    """
+    Fills the group partners of each well: how its bottom-hole pressure moves with the cells of
+    the group members that sit at a limit.
+
+    A group target is shared out by guide rate. A member held at a limit delivers less than its
+    share, and the members that still reach their targets make up the difference, so a headroom
+    member `B` is held to `T_B = w_B / W_head * (G - sum_A q_A)`, with `A` the members at a limit
+    and `W_head` the weights of the members with headroom. `T_B` falls as `A` delivers more, so
+    `B`'s bottom-hole pressure moves with the cells of `A` as
+    `dbhp_B/dx = -(w_B / W_head) * (dq_A/dx) / (dr_B/dbhp)`.
+
+    :param terms: The well terms, after `compute_bhp_response`.
+    """
+    compiled = terms.compiled
+    workspace = terms.workspace
+    group_controls = compiled.group_controls
+    offsets = compiled.perforations.well_offsets
+    entries: dict[int, list[tuple[int, FloatArray[OneDimension]]]] = {}
+    if group_controls is not None:
+        controls = compiled.controls
+        for group in range(len(group_controls.names)):
+            if np.isnan(group_controls.target_rates[group]):
+                continue
+            is_injection = group_controls.group_kinds[group] == GroupKind.INJECTOR
+            group_tag = (
+                InjectorControlModeTag.GROUP if is_injection else ProducerControlModeTag.GROUP
+            )
+            members = group_controls.member_well_indices[
+                group_controls.member_offsets[group] : group_controls.member_offsets[group + 1]
+            ]
+            held: list[int] = []
+            headroom: list[int] = []
+            for member in members:
+                if (
+                    controls.control_modes[member] != group_tag
+                    or workspace.group_control_modes[member] == UNSET_INT
+                ):
+                    continue
+                quantity, _ = get_control_quantity(
+                    compiled_system=compiled, workspace=workspace, well_row=member
+                )
+                if quantity in ("bhp", "thp"):
+                    held.append(member)
+                elif (
+                    quantity in ("surface_rate", "reservoir_rate")
+                    and workspace.active_limit_rows[member] == UNSET_INT
+                ):
+                    # A member held by a rate limit of its own delivers that rate, whatever the
+                    # group asks, so what the others make up for does not reach it
+                    headroom.append(member)
+            if not held or not headroom:
+                continue
+
+            weights = np.array([controls.guide_rates[member] for member in headroom])
+            weights = np.where(np.isnan(weights), 1.0, weights)
+            weights = weights / weights.sum()
+            # How the rate the held members deliver moves with their cells
+            held_derivatives: list[tuple[int, FloatArray[TwoDimensions]]] = []
+            for member in held:
+                rate = get_group_rate_derivatives(
+                    compiled_system=compiled, workspace=workspace, well_row=member
+                )
+                if rate is None:
+                    continue
+                start, stop = offsets[member], offsets[member + 1]
+                total = np.asarray(rate.dr_dx, dtype=np.float64) + (
+                    rate.dr_dbhp * terms.bhp_response[start:stop]
+                )
+                held_derivatives.append((start, np.where(np.isfinite(total), total, 0.0)))  # type: ignore[arg-type]
+            for member, weight in zip(headroom, weights, strict=True):
+                control = get_control_derivatives(
+                    compiled_system=compiled, workspace=workspace, well_row=member
+                )
+                if not control.dr_dbhp or not np.isfinite(control.dr_dbhp):
+                    continue
+                for start, total in held_derivatives:
+                    for k in range(total.shape[0]):
+                        response = -weight * total[k] / control.dr_dbhp
+                        if np.any(response):
+                            entries.setdefault(member, []).append((start + k, response))
+
+    count = 0
+    terms.partner_offsets[0] = 0
+    for well in range(len(compiled.names)):
+        for perforation, response in entries.get(well, ()):
+            terms.partner_perforations[count] = perforation
+            terms.partner_response[count] = response
+            count += 1
+        terms.partner_offsets[well + 1] = count
+
+
 @numba.njit(cache=True, parallel=True, error_model="numpy", boundscheck=False)
 def gather_slot_conditions(
     *,
@@ -986,6 +1120,9 @@ def scatter_well_rates(
     rate_derivatives: FloatArray[OneDimension],
     rate_derivatives_by_bhp: FloatArray[TwoDimensions],
     bhp_response: FloatArray[TwoDimensions],
+    partner_offsets: IntArray[OneDimension],
+    partner_perforations: IntArray[OneDimension],
+    partner_response: FloatArray[TwoDimensions],
     oil_rates: FloatArray[OneDimension],
     water_rates: FloatArray[OneDimension],
     gas_rates: FloatArray[OneDimension],
@@ -1023,6 +1160,10 @@ def scatter_well_rates(
         `WellsWorkspace.dq_dbhp_connection`.
     :param bhp_response: Shape `(n_perforations, 3)` how the well's bottom-hole pressure changes
         with the `(p, Sw, X)` of each connection's cell, so that its control stays met.
+    :param partner_offsets: `WellTerms.partner_offsets`.
+    :param partner_perforations: `WellTerms.partner_perforations`.
+    :param partner_response: `WellTerms.partner_response`, how a well's bottom-hole pressure
+        changes with the cells of the group members it makes up the shortfall of.
     :param oil_rates: `WellsWorkspace.connection_oil_rates`.
     :param water_rates: `WellsWorkspace.connection_water_rates`.
     :param gas_rates: `WellsWorkspace.connection_gas_rates`.
@@ -1089,6 +1230,18 @@ def scatter_well_rates(
                             if perforation_cells[start + k] == cell:
                                 d_rate += d_total
                             elif other_row >= 0 and d_total != 0.0:
+                                out_cross_rows[n_cross] = row * n_variables + equation
+                                out_cross_columns[n_cross] = other_row * n_variables + column
+                                out_cross_values[n_cross] = scale * direction * d_total * xi
+                                n_cross += 1
+
+                        for entry in range(partner_offsets[well], partner_offsets[well + 1]):
+                            d_total = (
+                                rate_derivatives_by_bhp[start + i, phase]
+                                * partner_response[entry, slot]
+                            )
+                            other_row = cell_to_row[perforation_cells[partner_perforations[entry]]]
+                            if other_row >= 0 and d_total != 0.0:
                                 out_cross_rows[n_cross] = row * n_variables + equation
                                 out_cross_columns[n_cross] = other_row * n_variables + column
                                 out_cross_values[n_cross] = scale * direction * d_total * xi

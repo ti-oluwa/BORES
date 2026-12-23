@@ -118,6 +118,42 @@ def with_group_oil_target(text: str, *, group: str, oil_rate: float) -> str:
     )
 
 
+def with_group_shortfall(text: str, *, group: str, oil_rate: float) -> str:
+    """
+    A deck whose group `group` is held to an oil rate by two producers under group control, one
+    of which, `PROD`, sits at a bottom-hole pressure limit too high to deliver its share, so that
+    the other, `PROD2`, makes up what it leaves short.
+
+    :param text: A deck with the SPE1 well records.
+    :param group: The group the producers belong to.
+    :param oil_rate: The group's oil rate target.
+    :returns: The deck text.
+    """
+    text = text.replace(
+        "\t'INJ'\t  'G1'",
+        "\t'PROD2'\t  'G1'\t   1\t  10   8400\t       'OIL' /\n\t'INJ'\t  'G1'",
+        1,
+    )
+    text = re.sub(
+        r"(\t'INJ'\s+1\s+1\s+1\s+1\s+'OPEN')",
+        "\t'PROD2'\t 1\t  10\t   3\t   3\t    'OPEN'\t    1*\t  1*\t  0.5 /\n\\1",
+        text,
+        count=1,
+    )
+    text = re.sub(
+        r"\t'PROD'\s+'OPEN'\s+'ORAT'\s+20000\s+4\*\s+1000 /",
+        "\t'PROD'   'OPEN'   'GRUP'   100000   4*   4300 /\n"
+        "\t'PROD2'  'OPEN'   'GRUP'   100000   4*   1000 /",
+        text,
+        count=1,
+    )
+    return text.replace(
+        "\nWCONINJE",
+        f"\nGCONPROD\n '{group}' 'ORAT' {oil_rate} 3* 'NONE' 'YES' /\n/\n\nWCONINJE",
+        1,
+    )
+
+
 def with_capillary_pressure(text: str) -> str:
     """
     A deck whose `SWOF` and `SGOF` tables carry a capillary pressure, falling from 10 psi at the
@@ -189,6 +225,9 @@ DECKS = {
     "three_phase_drsdt": SPE1_DECK.read_text,
     "three_phase_group_target": lambda: with_group_oil_target(
         without_drsdt(SPE1_DECK.read_text(encoding="utf-8")), group="G1", oil_rate=5000.0
+    ),
+    "three_phase_group_shortfall": lambda: with_group_shortfall(
+        without_drsdt(SPE1_DECK.read_text(encoding="utf-8")), group="G1", oil_rate=30000.0
     ),
     "three_phase_depletion": lambda: as_depletion(without_drsdt(SPE1_DECK.read_text())),
     "three_phase_capillary": lambda: with_capillary_pressure(without_drsdt(SPE1_DECK.read_text())),

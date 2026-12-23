@@ -40,6 +40,7 @@ from bores.types import (
 )
 from bores.wells.compile import (
     UNSET_INT,
+    CompiledWellControls,
     CompiledWellSystem,
     InjectorControlModeTag,
     LimitKind,
@@ -111,6 +112,7 @@ __all__ = [
     "compute_well_derivatives",
     "get_control_derivatives",
     "get_control_quantity",
+    "get_group_rate_derivatives",
     "get_well_derivatives",
 ]
 
@@ -1720,6 +1722,63 @@ class ControlDerivatives(typing.NamedTuple):
     """How the quantity changes with the well's bottom-hole pressure."""
 
 
+def get_mode_quantity(
+    *, controls: CompiledWellControls, well_row: Integer, mode: Integer, is_injector: Boolean
+) -> tuple[str, PhaseValues]:
+    """
+    Finds the quantity a control mode holds a well to.
+
+    :param controls: The compiled controls the well belongs to.
+    :param well_row: The well's row.
+    :param mode: The control mode tag, of an injector or of a producer.
+    :param is_injector: Whether the well is an injector.
+    :returns: `"bhp"`, `"thp"`, `"reservoir_rate"`, `"surface_rate"` or `"none"` for a mode that
+        holds the well to nothing, and the weights of the phases a rate counts.
+    """
+    quantity: str
+    phases = ALL_PHASES
+
+    if is_injector:
+        injected = phase_mask(controls.injected_phases[well_row])
+        if mode == InjectorControlModeTag.BHP:
+            quantity = "bhp"
+        elif mode == InjectorControlModeTag.THP:
+            quantity = "thp"
+        elif mode == InjectorControlModeTag.RATE:
+            quantity, phases = "surface_rate", injected
+        elif mode == InjectorControlModeTag.RESERVOIR_VOLUME_RATE:
+            quantity, phases = "reservoir_rate", injected
+        else:
+            return "none", ALL_PHASES
+    elif mode == ProducerControlModeTag.BHP:
+        quantity = "bhp"
+    elif mode == ProducerControlModeTag.THP:
+        quantity = "thp"
+    elif mode == ProducerControlModeTag.RESERVOIR_VOLUME_RATE:
+        quantity = "reservoir_rate"
+    elif mode == ProducerControlModeTag.HISTORY_RESERVOIR_VOLUME_RATE:
+        oil, water, gas = controls.surface_rate_weights[well_row]
+        quantity, phases = "surface_rate", PhaseValues(oil=oil, water=water, gas=gas)
+    elif mode in (
+        ProducerControlModeTag.OIL_RATE,
+        ProducerControlModeTag.WATER_RATE,
+        ProducerControlModeTag.GAS_RATE,
+        ProducerControlModeTag.LIQUID_RATE,
+    ):
+        quantity = "surface_rate"
+        phases = RATE_QUANTITY_PHASES[
+            {  # type: ignore[arg-type]
+                ProducerControlModeTag.OIL_RATE: RateQuantityTag.OIL,
+                ProducerControlModeTag.WATER_RATE: RateQuantityTag.WATER,
+                ProducerControlModeTag.GAS_RATE: RateQuantityTag.GAS,
+                ProducerControlModeTag.LIQUID_RATE: RateQuantityTag.LIQUID,
+            }[mode]
+        ]
+    else:
+        return "none", ALL_PHASES
+    return quantity, phases
+
+
 def get_control_quantity(
     *, compiled_system: CompiledWellSystem, workspace: WellsWorkspace, well_row: Integer
 ) -> tuple[str, PhaseValues]:
@@ -1762,45 +1821,9 @@ def get_control_quantity(
         group_tag = InjectorControlModeTag.GROUP if is_injector else ProducerControlModeTag.GROUP
         if mode == group_tag and group_mode != UNSET_INT:
             mode = group_mode
-
-        if is_injector:
-            injected = phase_mask(controls.injected_phases[well_row])
-            if mode == InjectorControlModeTag.BHP:
-                quantity = "bhp"
-            elif mode == InjectorControlModeTag.THP:
-                quantity = "thp"
-            elif mode == InjectorControlModeTag.RATE:
-                quantity, phases = "surface_rate", injected
-            elif mode == InjectorControlModeTag.RESERVOIR_VOLUME_RATE:
-                quantity, phases = "reservoir_rate", injected
-            else:
-                return "none", ALL_PHASES
-        elif mode == ProducerControlModeTag.BHP:
-            quantity = "bhp"
-        elif mode == ProducerControlModeTag.THP:
-            quantity = "thp"
-        elif mode == ProducerControlModeTag.RESERVOIR_VOLUME_RATE:
-            quantity = "reservoir_rate"
-        elif mode == ProducerControlModeTag.HISTORY_RESERVOIR_VOLUME_RATE:
-            oil, water, gas = controls.surface_rate_weights[well_row]
-            quantity, phases = "surface_rate", PhaseValues(oil=oil, water=water, gas=gas)
-        elif mode in (
-            ProducerControlModeTag.OIL_RATE,
-            ProducerControlModeTag.WATER_RATE,
-            ProducerControlModeTag.GAS_RATE,
-            ProducerControlModeTag.LIQUID_RATE,
-        ):
-            quantity = "surface_rate"
-            phases = RATE_QUANTITY_PHASES[
-                {
-                    ProducerControlModeTag.OIL_RATE: RateQuantityTag.OIL,
-                    ProducerControlModeTag.WATER_RATE: RateQuantityTag.WATER,
-                    ProducerControlModeTag.GAS_RATE: RateQuantityTag.GAS,
-                    ProducerControlModeTag.LIQUID_RATE: RateQuantityTag.LIQUID,
-                }[mode]
-            ]
-        else:
-            return "none", ALL_PHASES
+        quantity, phases = get_mode_quantity(
+            controls=controls, well_row=well_row, mode=mode, is_injector=is_injector
+        )
     return quantity, phases
 
 
@@ -1843,6 +1866,36 @@ def get_control_derivatives(
             dr_dbhp=workspace.dthp_dbhp[well_row],
         )
 
+    return get_rate_derivatives(
+        workspace=workspace,
+        well_row=well_row,
+        start=start,
+        end=end,
+        quantity=quantity,
+        phases=phases,
+    )
+
+
+def get_rate_derivatives(
+    *,
+    workspace: WellsWorkspace,
+    well_row: Integer,
+    start: Integer,
+    end: Integer,
+    quantity: str,
+    phases: PhaseValues,
+) -> ControlDerivatives:
+    """
+    Reads the derivatives of a rate: the sum of the phase rates a quantity counts.
+
+    :param workspace: A workspace whose derivatives have been computed.
+    :param well_row: The well's row.
+    :param start: Where the well's connections start in the flat arrays.
+    :param end: Where they end.
+    :param quantity: `"reservoir_rate"` or `"surface_rate"`.
+    :param phases: The weights of the phases the rate counts.
+    :returns: The derivatives of the rate, with the bottom-hole pressure held.
+    """
     weights = np.array([phases.oil, phases.water, phases.gas])
     if quantity == "reservoir_rate":
         dq_dx, dq_dbhp = workspace.dq_dx_well[start:end], workspace.dq_dbhp_well[well_row]
@@ -1852,6 +1905,44 @@ def get_control_derivatives(
         quantity=quantity,
         dr_dx=np.einsum("p,kpv->kv", weights, dq_dx),
         dr_dbhp=weights @ dq_dbhp,
+    )
+
+
+def get_group_rate_derivatives(
+    *, compiled_system: CompiledWellSystem, workspace: WellsWorkspace, well_row: Integer
+) -> ControlDerivatives | None:
+    """
+    Reads the derivatives of the rate a group allocated a member, whatever limit holds it now.
+
+    A member that sits at its bottom-hole pressure limit still delivers that rate, and what it
+    delivers is what the group's other members make up for, so the other members' targets move
+    with it.
+
+    :param compiled_system: The compiled well system `workspace` was resolved against.
+    :param workspace: A workspace whose derivatives have been computed.
+    :param well_row: The member's row.
+    :returns: The derivatives of the allocated rate, or `None` if the well has no allocated rate.
+    """
+    mode = workspace.group_control_modes[well_row]
+    if mode == UNSET_INT or math.isnan(workspace.bhps[well_row]):
+        return None
+    controls = compiled_system.controls
+    quantity, phases = get_mode_quantity(
+        controls=controls,
+        well_row=well_row,
+        mode=mode,
+        is_injector=bool(controls.well_kinds[well_row] == WellKind.INJECTOR),
+    )
+    if quantity not in ("reservoir_rate", "surface_rate"):
+        return None
+    offsets = compiled_system.perforations.well_offsets
+    return get_rate_derivatives(
+        workspace=workspace,
+        well_row=well_row,
+        start=offsets[well_row],
+        end=offsets[well_row + 1],
+        quantity=quantity,
+        phases=phases,
     )
 
 

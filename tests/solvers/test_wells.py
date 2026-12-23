@@ -182,6 +182,59 @@ class TestOwnCellJacobian:
         assert disagreeing == 0
 
 
+class TestGroupShortfallJacobian:
+    """A member held at a limit leaves its group short, and the others make up for it."""
+
+    def test_the_cells_of_the_member_that_makes_it_up_depend_on_those_of_the_one_at_its_limit(
+        self,
+    ) -> None:
+        from bores.solvers.linear.system import build_coupling_matrix
+        from bores.wells.resolution.derivatives import get_control_quantity
+
+        _, workspace = make_case_with_wells(name="three_phase_group_shortfall")
+        terms = workspace.wells
+        assert terms is not None
+        assemble(workspace)
+        compiled = terms.compiled
+        held, makes_up = compiled.well_row(name="PROD"), compiled.well_row(name="PROD2")
+        quantity = lambda well: get_control_quantity(  # noqa: E731
+            compiled_system=compiled, workspace=terms.workspace, well_row=well
+        )[0]
+        assert quantity(held) == "bhp"
+        assert quantity(makes_up) in ("surface_rate", "reservoir_rate")
+
+        offsets = compiled.perforations.well_offsets
+        cell_to_row = workspace.topology.active.cell_to_row
+        held_row = cell_to_row[compiled.perforations.cell_indices[offsets[held]]]
+        other_row = cell_to_row[compiled.perforations.cell_indices[offsets[makes_up]]]
+        size = workspace.state.x.shape[1]
+        coupling = build_coupling_matrix(workspace=workspace)
+        assert coupling is not None
+        analytic = coupling.toarray()[
+            other_row * size : (other_row + 1) * size, held_row * size : (held_row + 1) * size
+        ]
+        assert np.abs(analytic[:, 0]).max() > 0.0
+
+        x0 = workspace.state.x.copy()
+        step = step_sizes(workspace)[0]
+        magnitude = np.abs(workspace.system.residual).max()
+        responses = []
+        for divisor in (4.0, 16.0):
+            plus, minus = x0.copy(), x0.copy()
+            plus[held_row, 0] += step / divisor
+            minus[held_row, 0] -= step / divisor
+            workspace.state.x[:] = plus
+            assemble_system(workspace=workspace, time_step_size=TIME_STEP)
+            upper = workspace.system.residual[other_row].copy()
+            workspace.state.x[:] = minus
+            assemble_system(workspace=workspace, time_step_size=TIME_STEP)
+            lower = workspace.system.residual[other_row].copy()
+            responses.append((upper - lower) / (2.0 * step / divisor))
+        workspace.state.x[:] = x0
+        atol = max(1e-3 * np.abs(responses[-1]).max(), SINGLE_PRECISION_NOISE * magnitude / step)
+        np.testing.assert_allclose(analytic[:, 0], responses[-1], rtol=5e-2, atol=atol)
+
+
 class TestScatterOnClosedFormProperties:
     """The kernel's sign, mass and derivative on properties with exact derivatives."""
 
@@ -223,6 +276,9 @@ class TestScatterOnClosedFormProperties:
             rate_derivatives=derivatives,
             rate_derivatives_by_bhp=np.zeros((1, 3)),
             bhp_response=np.zeros((1, 3)),
+            partner_offsets=np.zeros(2, dtype=np.int64),
+            partner_perforations=np.zeros(0, dtype=np.int64),
+            partner_response=np.zeros((0, 3)),
             oil_rates=rates[0:1],
             water_rates=rates[1:2],
             gas_rates=np.zeros(1),
@@ -295,6 +351,9 @@ class TestBottomHolePressureResponse:
             rate_derivatives=np.zeros(36),
             rate_derivatives_by_bhp=self.DQ_DBHP,
             bhp_response=self.RESPONSE,
+            partner_offsets=np.zeros(2, dtype=np.int64),
+            partner_perforations=np.zeros(0, dtype=np.int64),
+            partner_response=np.zeros((0, 3)),
             oil_rates=np.array([5.0, 7.0]),
             water_rates=np.array([2.0, 3.0]),
             gas_rates=np.zeros(2),
