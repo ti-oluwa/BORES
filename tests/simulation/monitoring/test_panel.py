@@ -1,10 +1,12 @@
 """Tests for `bores.simulation.monitoring.panel`."""
 
+import typing
+
 import pytest
 
 from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.panel import LivePanelObserver
-from tests.simulation.monitoring.factories import run_with
+from tests.simulation.monitoring.factories import make_info, run_with
 
 
 class TestPanelRendering:
@@ -105,6 +107,24 @@ class TestFormatOrDash:
         from bores.simulation.monitoring.panel import format_or_dash
 
         assert format_or_dash(value, spec) == expected
+
+
+class TestBrokenPanel:
+    def test_a_panel_that_cannot_draw_gives_the_terminal_back(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        panel = LivePanelObserver()
+        panel.on_run_start(info=make_info())
+        live = panel.live
+        assert live is not None and live.is_started
+
+        def fail(*arguments: typing.Any, **options: typing.Any) -> None:
+            raise RuntimeError("cannot draw")
+
+        monkeypatch.setattr(panel, "render", fail)
+        with pytest.raises(RuntimeError, match="cannot draw"):
+            panel.on_run_end(None, None)
+        assert not live.is_started
 
 
 class TestPanelMetrics:

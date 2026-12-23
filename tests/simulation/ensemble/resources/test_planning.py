@@ -136,6 +136,26 @@ class TestPlanExecution:
         plan = plan_execution(member_count=50, info=make_info(), cell_counts=[10], thread_count=3)
         assert plan.thread_count == 3
 
+    @pytest.mark.parametrize(("threads", "workers"), [(4, 2), (3, 2), (8, 1), (100, 1)], ids=str)
+    def test_a_requested_thread_count_alone_leaves_fewer_workers(
+        self, threads: int, workers: int
+    ) -> None:
+        plan = plan_execution(
+            member_count=50, info=make_info(), member_memory=GIB // 4, thread_count=threads
+        )
+        assert (plan.worker_count, plan.thread_count) == (workers, threads)
+        assert plan.limited_by == "cores"
+
+    def test_both_counts_are_used_as_requested(self) -> None:
+        plan = plan_execution(
+            member_count=50,
+            info=make_info(),
+            member_memory=GIB // 4,
+            worker_count=6,
+            thread_count=4,
+        )
+        assert (plan.worker_count, plan.thread_count) == (6, 4)
+
     def test_windows_caps_the_workers(self) -> None:
         info = make_info(logical_core_count=128, platform="win32", memory_available=1000 * GIB)
         plan = plan_execution(member_count=500, info=info, member_memory=1)

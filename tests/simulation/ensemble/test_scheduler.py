@@ -341,6 +341,31 @@ class TestRetries:
             clock.now = scheduler.next_wakeup()
         assert delays == [2.0, 6.0, 10.0]
 
+    def test_a_due_retry_with_every_worker_taken_waits_for_a_worker_and_not_for_the_clock(
+        self,
+    ) -> None:
+        scheduler, pool, clock = build(["a", "b"], worker_count=1, retries=1, backoff=5.0)
+        scheduler.advance()
+        scheduler.report_failure(member_id="a", kind=FailureKind.CRASHED)
+        scheduler.advance()
+        assert pool.launched_ids == ["a", "b"]
+        assert scheduler.next_wakeup() == 5.0
+        clock.now = 6.0
+        scheduler.advance()
+        assert scheduler.next_wakeup() is None
+        scheduler.report_completed(member_id="b")
+        scheduler.advance()
+        assert pool.launched_ids == ["a", "b", "a"]
+
+    def test_a_delay_that_ends_between_the_two_calls_of_the_loop_is_not_missed(self) -> None:
+        scheduler, _, clock = build(["a"], retries=1, backoff=5.0)
+        scheduler.advance()
+        scheduler.report_failure(member_id="a", kind=FailureKind.CRASHED)
+        clock.now = 4.0
+        scheduler.advance()
+        clock.now = 6.0
+        assert scheduler.next_wakeup() == 5.0
+
     def test_a_member_fails_for_good_when_retries_run_out(self) -> None:
         scheduler, pool, _ = build(["a"], retries=1, backoff=0.0)
         for _ in range(2):

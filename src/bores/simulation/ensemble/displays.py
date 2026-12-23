@@ -317,10 +317,14 @@ class EnsemblePanelObserver(EnsembleObserver):
         self.draw()
 
     def on_ensemble_end(self, summary: EnsembleSummary, error: BaseException | None) -> None:
-        if self.live is not None:
-            self.live.update(self.render(summary=summary, error=error))
-            self.live.stop()
-            self.live = None
+        live, self.live = self.live, None
+        if live is None:
+            return
+        try:
+            live.update(self.render(summary=summary, error=error))
+        finally:
+            # Whatever happened to the drawing, its thread ends and the terminal is given back
+            live.stop()
 
     def build_running_row(self, *, member: str, metrics: tuple[Metric, ...]) -> list[typing.Any]:
         """

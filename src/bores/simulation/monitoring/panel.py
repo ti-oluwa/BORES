@@ -106,10 +106,14 @@ class LivePanelObserver(RunObserver):
             self.live.update(self.render(report))
 
     def on_run_end(self, summary: RunSummary | None, error: BaseException | None) -> None:
-        if self.live is not None:
-            self.live.update(self.render(self.last_report, summary=summary, error=error))
-            self.live.stop()
-            self.live = None
+        live, self.live = self.live, None
+        if live is None:
+            return
+        try:
+            live.update(self.render(self.last_report, summary=summary, error=error))
+        finally:
+            # Whatever happened to the drawing, its thread ends and the terminal is given back
+            live.stop()
 
     def build_metrics_table(self, *, info: RunInfo, step: Integer) -> typing.Any | None:
         """

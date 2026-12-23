@@ -176,6 +176,9 @@ class EnsembleRun:
         self.is_closed = False
         self.stop_requests: collections.deque[tuple[str, str]] = collections.deque()
         """Stops asked for, by any thread, that the scheduler has not heard of."""
+        self.received: collections.deque[MemberEvent] = collections.deque()
+        """Events the executor handed over that have not been handled. The caller can leave the loop
+        at any update, so `finish` takes in the rest."""
         self.live_summaries: dict[str, RunSummary] = {}
         """How far each running member got, which is all there is if its worker dies."""
         self.started_at: dict[str, float] = {}
@@ -271,7 +274,7 @@ class EnsembleRun:
             pilot=bool(self.scheduler.options.pilot) and bool(self.jobs),
             directory=self.summary.directory,
         )
-        notify(self.observers, "on_ensemble_start", info)
+        notify(self.observers, "on_ensemble_start", info, summary=self.summary)
         logger.info(
             "Ensemble %s starts: %d members, %d finished earlier, %s executor.",
             info.name,
@@ -292,8 +295,9 @@ class EnsembleRun:
 
             wakeup = self.scheduler.next_wakeup()
             timeout = None if wakeup is None else max(0.0, wakeup - clock.monotonic())
-            for event in self.executor.wait(timeout=timeout):
-                yield from self.handle_event(event)
+            self.received.extend(self.executor.wait(timeout=timeout))
+            while self.received:
+                yield from self.handle_event(self.received.popleft())
 
     def handle_event(self, event: MemberEvent) -> typing.Iterator[EnsembleUpdate]:
         """
@@ -331,6 +335,7 @@ class EnsembleRun:
                 "on_member_start",
                 member_id,
                 attrs.evolve(event.info, metrics=self.metrics),
+                summary=self.summary,
             )
             yield self.build_update(event=EnsembleEvent.MEMBER_STARTED, member=member_id)
         elif isinstance(event, MemberProgressed):
@@ -341,7 +346,7 @@ class EnsembleRun:
             summary.steps = progress.report.step
             summary.rejections = progress.rejections
             summary.wall_time = clock.monotonic() - self.started_at[member_id]
-            notify(self.observers, "on_member_progress", progress)
+            notify(self.observers, "on_member_progress", progress, summary=self.summary)
             yield self.build_update(
                 event=EnsembleEvent.MEMBER_PROGRESS, member=member_id, report=progress.report
             )
@@ -442,7 +447,7 @@ class EnsembleRun:
                     logger.exception("The result of member %s could not be written.", record.id)
 
                 self.finish_handle(result=result)
-                notify(self.observers, "on_member_end", result)
+                notify(self.observers, "on_member_end", result, summary=self.summary)
                 yield self.build_update(
                     event=EnsembleEvent.MEMBER_ENDED, member=record.id, result=result
                 )
@@ -510,6 +515,12 @@ class EnsembleRun:
             status, reason = RunStatus.STOPPED, summary.stop_reason
         handle.finish(status=status, reason=reason)
 
+    def handle_received(self) -> None:
+        """Handles every event that has come in, for when nobody asks for the updates any more."""
+        while self.received:
+            for _ in self.handle_event(self.received.popleft()):
+                pass
+
     def close(self, *, error: BaseException | None) -> None:
         """
         Ends what is still running, records it as stopped and tells the observers. Only the first
@@ -535,10 +546,11 @@ class EnsembleRun:
         :param error: What ended the ensemble early, if anything did.
         """
         try:
+            # What happened before the end counts as it would have, had the caller gone on
+            self.handle_received()
             self.scheduler.stop_all(reason=reason)
-            for event in self.executor.close():
-                for _ in self.handle_event(event):
-                    pass
+            self.received.extend(self.executor.close())
+            self.handle_received()
 
             for member_id in self.scheduler.running_ids:
                 self.scheduler.report_stopped(member_id=member_id, reason=reason)

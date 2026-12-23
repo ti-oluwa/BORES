@@ -145,7 +145,9 @@ def plan_execution(
     The worker count is the smallest of the request (or the cores), the members, the memory the
     largest member needs against the budget, and a platform cap. It is never below one. Threads
     default to `cores // workers`, and to one when every member is small enough to step serially.
-    A thread count given in the request is used as given.
+    A thread count given in the request is used as given. Without a worker count it leaves room for
+    `cores // threads` workers, and with one both are taken as they are, even if that is more
+    threads than cores.
 
     :param member_count: Members to run.
     :param info: What the machine reports.
@@ -197,6 +199,8 @@ def plan_execution(
     candidates: list[tuple[int, str]] = []
     if worker_count is not None:
         candidates.append((int(worker_count), "request"))
+    elif thread_count is not None:
+        candidates.append((max(1, cores // int(thread_count)), "cores"))
     else:
         candidates.append((cores, "cores"))
 

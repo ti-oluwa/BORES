@@ -94,8 +94,8 @@ class Ensemble:
     executor runs one member at a time whatever it is."""
 
     thread_count: Integer | None = attrs.field(default=None, kw_only=True)
-    """Threads for each worker, a share of the cores if not given. The serial executor leaves the
-    threads as they are."""
+    """Threads for each worker, a share of the cores if not given. If only this is given, there are
+    as many workers as leave each its threads. The serial executor leaves the threads as they are."""
 
     memory_budget: Integer | None = attrs.field(default=None, kw_only=True)
     """Bytes for all workers, a share of what is free if not given."""

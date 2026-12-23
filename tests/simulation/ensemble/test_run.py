@@ -367,7 +367,10 @@ class TestObservers:
         broken, recorder = Broken(), Recorder()
         _, summary = drain(make_ensemble("a", "b"), observers=[broken, recorder])
         assert summary.finished == ("a", "b")
-        assert broken.events == [] and broken.ends == []
+        assert broken.events == []
+        # It is told that it is over, once, so that it can let go of what it holds
+        ((seen, error),) = broken.ends
+        assert seen is summary and isinstance(error, RuntimeError)
         assert ("b", "end") in recorder.events
 
     def test_member_observers_are_made_for_each_member_and_see_every_step(self) -> None:
@@ -444,6 +447,47 @@ class ScriptedExecutor:
     def close(self) -> list[MemberEvent]:
         self.is_closed = True
         return []
+
+
+class BatchExecutor(ScriptedExecutor):
+    """Hands over all it has at once, as a pool does when several workers spoke meanwhile."""
+
+    def wait(self, *, timeout: Number | None) -> list[MemberEvent]:
+        events, self.events = self.events, []
+        assert events or timeout is not None, "nothing would ever happen"
+        return events
+
+
+class TestLeavingTheLoop:
+    """A caller may leave the loop at any update, and what the members did by then counts."""
+
+    def test_a_member_that_ended_in_the_same_batch_keeps_its_result(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        script: dict[tuple[str, Integer], list[MemberEvent]] = {
+            ("a", 1): [
+                MemberStarted(member_id="a", attempt=1, info=make_info()),
+                make_progress(member="a", memory=1),
+            ],
+            ("b", 1): [
+                MemberStarted(member_id="b", attempt=1, info=make_info()),
+                MemberEnded(
+                    member_id="b",
+                    attempt=1,
+                    status=MemberState.FINISHED,
+                    summary=RunSummary(steps=7),
+                ),
+            ],
+        }
+        monkeypatch.setattr(ensemble_run, "build_executor", lambda ensemble: BatchExecutor(script))
+        ensemble = make_ensemble("a", "b", scheduler_options=SchedulerOptions(pilot=False))
+        updates = run(ensemble)
+        update = next(update for update in updates if update.report is not None)
+        updates.close()
+        summary = update.summary
+        assert (summary.finished, summary.stopped) == (("b",), ("a",))
+        result = summary.results["b"]
+        assert result.summary is not None and result.summary.steps == 7
 
 
 class TestExecutorEvents:

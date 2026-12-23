@@ -42,8 +42,9 @@ class RunSummary:
     """Whether an `EndRun` action ended the run."""
 
     stop_reason: str | None = None
-    """Why the run ended early: the reason given to `stop`, or the `EndRun` action's. `None` if the
-    run reached the end of its timer, even if a stop came during its last step."""
+    """Why the run ended early: the reason given to `stop`, the `EndRun` action's, or that its
+    generator was closed. `None` if the run reached the end of its timer, even if a stop came during
+    its last step."""
 
     cumulative_mass_balance_error: tuple[Number, ...] = ()
     """

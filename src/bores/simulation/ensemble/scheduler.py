@@ -319,6 +319,8 @@ class Scheduler:
         self._pilot_id: str | None = None
         self._pilot_done = not self._options.pilot
         self._default_memory = 0
+        self._advanced_at: Number = 0.0
+        """The time the last `advance` went by."""
 
     @property
     def options(self) -> SchedulerOptions:
@@ -386,6 +388,9 @@ class Scheduler:
 
     def next_wakeup(self) -> Number | None:
         """
+        Says when to call `advance` again. A retry whose delay was over at the last `advance` was
+        held back by the limits, so it waits for a member to end and not for the clock.
+
         :returns: The earliest time `advance` has something to do without a new event (a timeout,
             a stop deadline or the end of a retry delay), or `None` if nothing is timed.
         """
@@ -396,7 +401,7 @@ class Scheduler:
                     times.append(entry.stop_deadline)
                 if entry.timeout_at is not None and not entry.stop_requested:
                     times.append(entry.timeout_at)
-            elif entry.state is MemberState.PENDING and entry.not_before > 0.0:
+            elif entry.state is MemberState.PENDING and entry.not_before > self._advanced_at:
                 times.append(entry.not_before)
         return min(times) if times else None
 
@@ -404,6 +409,7 @@ class Scheduler:
         """Act on the clock: ask overdue members to stop, kill those past their grace, and launch
         as many pending members as the limits allow."""
         now = self._clock()
+        self._advanced_at = now
         for entry in self._order:
             if entry.state is not MemberState.RUNNING:
                 continue

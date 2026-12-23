@@ -89,7 +89,8 @@ class EnsembleObserver(typing.Protocol):
     An observer lives in the process that iterates over the ensemble, whatever runs the members, so
     it is never pickled. A member's hooks come in the order start, progress, end, but members are
     not ordered among each other. A member that is tried again after a failure starts again. If a
-    hook raises, the error is logged and the observer is dropped.
+    hook raises, the error is logged and the observer is dropped: its `on_ensemble_end` is called
+    with that error, and then nothing more.
     """
 
     def on_ensemble_start(self, info: EnsembleInfo) -> None:
@@ -125,10 +126,11 @@ class EnsembleObserver(typing.Protocol):
 
     def on_ensemble_end(self, summary: EnsembleSummary, error: BaseException | None) -> None:
         """
-        Called once when the ensemble ends.
+        Called once when the ensemble ends, or earlier if a hook of this observer raises.
 
         :param summary: What the members did.
-        :param error: The exception that ended the ensemble early, `None` if none did.
+        :param error: The exception that ended the ensemble early, `None` if none did. For an
+            observer that is dropped, what its own hook raised.
         """
 
 

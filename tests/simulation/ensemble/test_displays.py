@@ -107,6 +107,18 @@ class TestEnsembleDisplays:
         observer.on_ensemble_end(EnsembleSummary(name="sweep", member_ids=("a", "b", "c")), None)
         assert " a " in text and " b " not in text
 
+    @pytest.mark.parametrize("observer_class", [EnsemblePanelObserver, EnsembleProgressObserver])
+    def test_a_display_that_cannot_draw_its_end_gives_the_terminal_back(
+        self, observer_class: type, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        observer = observer_class()
+        observer.on_ensemble_start(EnsembleInfo(name="e", member_ids=("a",)))
+        shown = observer.live if observer_class is EnsemblePanelObserver else observer.bar
+        with pytest.raises(AttributeError):
+            observer.on_ensemble_end(object(), None)
+        is_over = not shown.is_started if hasattr(shown, "is_started") else shown.disable
+        assert is_over
+
     @pytest.mark.parametrize("display", ["bar", "log", "panel"])
     def test_a_pilot_is_shown_as_compiling_until_its_first_step(
         self,

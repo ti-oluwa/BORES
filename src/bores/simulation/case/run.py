@@ -54,6 +54,9 @@ PRESSURE_UNITS: dict[UnitSystem, str] = {
 }
 """The unit pressures are shown in, by unit system."""
 
+CLOSED_REASON = "The run was closed."
+"""Why a run ended early whose generator was closed before the end."""
+
 
 @typing.overload
 def run_case(
@@ -241,6 +244,9 @@ def run_case(
             if ended_early
             else RunStatus.COMPLETED
         )
+        if isinstance(failure, GeneratorExit) and ended_early and summary.stop_reason is None:
+            summary.stop_reason = handle.reason or CLOSED_REASON
+
         handle.finish(status=status, reason=summary.stop_reason)
         if not failed:
             logs.log_event(
@@ -271,7 +277,7 @@ def run_case(
                 cuts=summary.rejections,
                 newton_iterations=summary.newton_iterations,
             )
-        notify(all_observers, "on_run_end", summary, failure)
+        notify(all_observers, "on_run_end", summary, failure if failed else None)
 
 
 def _run(
@@ -426,7 +432,7 @@ def _run(
         n_wells=0 if workspace.wells is None else len(workspace.wells.compiled.names),
         run_id=handle.id,
     )
-    notify(observers, "on_run_start", run_info)
+    notify(observers, "on_run_start", run_info, summary=summary)
     logs.log_event(
         logger,
         logging.INFO,
@@ -537,6 +543,7 @@ def _run(
                             else None
                         ),
                     ),
+                    summary=summary,
                 )
             if handle.stop_requested:
                 # The solver restored the state, so the run is as after the last accepted step
@@ -599,7 +606,7 @@ def _run(
                 info=run_info,
                 build_state=lambda at=timer.elapsed_time: build_state(at),
             )
-            notify(observers, "on_step_accepted", step_report)
+            notify(observers, "on_step_accepted", step_report, summary=summary)
 
         stopped = advance_schedule(timer.elapsed_time)
         scheduled_stop = stopped
