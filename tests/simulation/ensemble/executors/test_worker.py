@@ -21,8 +21,12 @@ from bores.simulation.ensemble.executors.worker import (
     RunAssignment,
     StopRequest,
     WorkerMessage,
+    WorkerProcess,
+    WorkerReady,
     classify_exit,
     exceeds_baseline,
+    ignore_interrupts,
+    load_job,
     run_assignment,
 )
 from bores.simulation.ensemble.observers import MemberProgress
@@ -30,7 +34,7 @@ from bores.simulation.ensemble.resources.planning import MEBIBYTE
 from bores.simulation.ensemble.scheduler import FailureKind, MemberState
 from bores.simulation.monitoring.reports import RunInfo, StepReport
 from bores.types import Integer
-from tests.simulation.ensemble.executors.factories import PLENTY
+from tests.simulation.ensemble.executors.factories import PLENTY, posix_only
 
 LONG = 1e6
 """A grace period no test lives to see the end of. A receiver ends its process after it."""
@@ -157,6 +161,59 @@ class TestAssignmentReceiver:
         assert handle.reason not in (None, DEFAULT_STOP_REASON)
 
 
+class InterruptedConnection:
+    """A pipe with one message whose reading a Ctrl-C ends the first time, as on Windows."""
+
+    def __init__(self) -> None:
+        self.answers: list[bool | Exception] = [InterruptedError(), True, False]
+
+    def poll(self) -> bool:
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def recv(self) -> WorkerMessage:
+        return WorkerReady()
+
+
+class TestWorkerProcess:
+    def test_a_ctrl_c_while_its_messages_are_read_does_not_end_it(self) -> None:
+        worker = WorkerProcess.__new__(WorkerProcess)
+        worker.has_ended = False
+        worker.outbox = typing.cast("typing.Any", InterruptedConnection())
+        assert worker.read() == [WorkerReady()]
+        assert not worker.has_ended
+
+
+@posix_only
+class TestIgnoreInterrupts:
+    def test_a_worker_leaves_ctrl_c_and_ctrl_break_to_its_parent(
+        self, ctrl_break: signal.Signals
+    ) -> None:
+        before = {number: signal.getsignal(number) for number in (signal.SIGINT, ctrl_break)}
+        try:
+            ignore_interrupts()
+            assert {signal.getsignal(number) for number in before} == {signal.SIG_IGN}
+        finally:
+            for number, handler in before.items():
+                signal.signal(number, handler)
+
+
+class TestLoadJob:
+    def test_a_file_that_cannot_be_removed_does_not_matter(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = tmp_path / "1.pickle"
+        path.write_bytes(pickle.dumps("job"))
+
+        def refuse(self: Path, missing_ok: bool = False) -> None:
+            raise PermissionError("in use")
+
+        monkeypatch.setattr(Path, "unlink", refuse)
+        assert load_job(path) == "job"
+
+
 class TestRunAssignment:
     @pytest.mark.parametrize(
         ("content", "message"),
@@ -219,16 +276,29 @@ class TestClassifyExit:
         ("exit_code", "memory", "kind"),
         [
             (0xC0000017, PLENTY, FailureKind.OUT_OF_MEMORY),
+            (0xC000012D, PLENTY, FailureKind.OUT_OF_MEMORY),
             (0xC0000005, 0, FailureKind.OUT_OF_MEMORY),
             (0xC0000005, PLENTY, FailureKind.CRASHED),
+            (0xC00000FD, 0, FailureKind.OUT_OF_MEMORY),
+            (0xC0000409, 0, FailureKind.OUT_OF_MEMORY),
+            (3, 0, FailureKind.OUT_OF_MEMORY),
+            (3, PLENTY, FailureKind.CRASHED),
+            # Ended by the task manager, by `taskkill` and by `Process.kill`
             (1, 0, FailureKind.CRASHED),
+            (-15, 0, FailureKind.CRASHED),
+            (0xC000013A, 0, FailureKind.CRASHED),
+            (None, 0, FailureKind.CRASHED),
         ],
     )
     def test_windows_has_codes_of_its_own(
-        self, exit_code: Integer, memory: Integer, kind: FailureKind
+        self, exit_code: Integer | None, memory: Integer, kind: FailureKind
     ) -> None:
         found, _ = classify_exit(exit_code=exit_code, memory_available=memory, platform="win32")
         assert found is kind
+
+    def test_a_windows_code_is_named_and_shown_as_it_is_looked_up(self) -> None:
+        _, message = classify_exit(exit_code=0xC0000005, memory_available=PLENTY, platform="win32")
+        assert "3221225477 (0xC0000005, access violation)" in message
 
 
 class TestLowMemory:

@@ -5,6 +5,7 @@ A worker process finds a function by importing its module, so what a member need
 the top level. `tests` is a package and the test run's `sys.path` is passed to the workers.
 """
 
+import faulthandler
 import os
 import signal
 import threading
@@ -84,6 +85,12 @@ def exit_at_once() -> SimulationCase:
     os._exit(3)
 
 
+def raise_access_violation() -> SimulationCase:
+    """Ends its process as a crash in native code does. For Windows only."""
+    faulthandler._raise_exception(0xC0000005)  # type: ignore[attr-defined]
+    raise AssertionError("still alive")
+
+
 def kill_own_process() -> SimulationCase:
     os.kill(os.getpid(), signal.SIGKILL)
     raise AssertionError("still alive")
@@ -136,7 +143,7 @@ class StopWaiter(RunObserver):
     step: Integer
     """The step."""
 
-    address: str | None = None
+    address: tuple[str, int] | None = None
     """Where a `multiprocessing.connection.Listener` hears that the run is held."""
 
     ignores_stop: bool = False

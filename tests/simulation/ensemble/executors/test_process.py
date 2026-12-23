@@ -1,13 +1,16 @@
 """Tests for `bores.simulation.ensemble.executors.process`."""
 
 import contextlib
+import errno
 import functools
 import os
 import signal
 import subprocess
 import sys
 import tempfile
+import types
 import typing
+from multiprocessing import Pipe
 from multiprocessing.connection import Listener
 from pathlib import Path
 
@@ -22,14 +25,19 @@ from bores.errors import EnsembleError, ValidationError
 from bores.simulation.control import RunGroup
 from bores.simulation.ensemble.base import Ensemble
 from bores.simulation.ensemble.executors.process import ProcessExecutor
+from bores.simulation.ensemble.executors.worker import (
+    WINDOWS_INTERRUPTED,
+    RunAssignment,
+    WorkerProcess,
+)
 from bores.simulation.ensemble.members import Member
-from bores.simulation.ensemble.resources.planning import MEBIBYTE
+from bores.simulation.ensemble.resources.planning import MEBIBYTE, WINDOWS_WORKER_LIMIT
 from bores.simulation.ensemble.results.base import EnsembleEvent, EnsembleSummary
 from bores.simulation.ensemble.results.files import EnsembleOutput
 from bores.simulation.ensemble.scheduler import FailureKind, SchedulerOptions
 from bores.simulation.monitoring.metrics import Metric
 from bores.types import Integer
-from tests.simulation.ensemble.executors.factories import PLENTY, posix_only
+from tests.simulation.ensemble.executors.factories import PLENTY, posix_only, windows_only
 from tests.simulation.factories import (
     build_case,
     build_failing_case,
@@ -39,6 +47,7 @@ from tests.simulation.factories import (
     fail_to_build,
     kill_own_process,
     make_stop_waiter,
+    raise_access_violation,
     read_process_id,
     read_thread_count,
     run_out_of_memory,
@@ -51,14 +60,20 @@ REPOSITORY = Path(__file__).parents[4]
 
 
 def list_workers(process: psutil.Process | None = None) -> list[psutil.Process]:
-    """The processes a process started, without the helper Python keeps until it ends."""
+    """The processes a process started, without the helper Python keeps until it ends. On Windows
+    the interpreter of a virtual environment is a launcher, whose child is no worker."""
     workers = []
     for child in (process or psutil.Process()).children(recursive=True):
         try:
-            is_helper = "resource_tracker" in " ".join(child.cmdline())
+            command = " ".join(child.cmdline())
+            is_worker = "resource_tracker" not in command
+            if sys.platform == "win32":
+                is_worker = "--multiprocessing-fork" in command
         except psutil.ZombieProcess:
-            is_helper = False
-        if not is_helper:
+            is_worker = True
+        except psutil.NoSuchProcess:
+            is_worker = False
+        if is_worker:
             workers.append(child)
     return workers
 
@@ -95,6 +110,86 @@ class TestExecutorSettings:
             7 * MEBIBYTE,
             2.5,
         )
+
+
+class TestWaiting:
+    """What the executor waits on, and what ends the wait, on the platforms that differ."""
+
+    @pytest.fixture
+    def executor(self) -> typing.Iterator[ProcessExecutor]:
+        executor = ProcessExecutor(ensemble=make_ensemble(build_case))
+        executor.open(jobs={})
+        yield executor
+        executor._workers.clear()
+        executor.close()
+
+    @staticmethod
+    def make_worker(*, exit_code: int = 0) -> typing.Any:
+        """A worker that runs member `a`, without a process."""
+        assignment = RunAssignment(member_id="a", run_id="e/a", attempt=1, path=Path("unused"))
+        return types.SimpleNamespace(
+            outbox=Pipe(duplex=False)[0],
+            process=types.SimpleNamespace(sentinel=1),
+            assignment=assignment,
+            memory=0,
+            end=lambda timeout: exit_code,
+        )
+
+    def test_the_most_workers_windows_gets_can_be_waited_for_at_once(
+        self, executor: ProcessExecutor, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        waited: list[typing.Any] = []
+
+        def wait(sources: list[typing.Any], timeout: float | None) -> list[typing.Any]:
+            waited.extend(sources)
+            return []
+
+        monkeypatch.setattr(process_executor, "wait_for_any", wait)
+        executor._workers.extend(self.make_worker() for _ in range(WINDOWS_WORKER_LIMIT))
+        assert executor.wait(timeout=0) == ()
+        # Windows can wait on nothing but these
+        pipe_type = type(executor._wake_reader)
+        assert all(isinstance(source, (pipe_type, int)) for source in waited)
+        assert len(waited) <= 60
+
+    def test_a_ctrl_c_that_ends_the_wait_with_an_error_raises_as_elsewhere(
+        self, executor: ProcessExecutor, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def wait(sources: list[typing.Any], timeout: float | None) -> list[typing.Any]:
+            executor.interrupts._on_signal(signal.SIGINT, None)
+            raise InterruptedError(errno.EINTR, "interrupted")
+
+        monkeypatch.setattr(process_executor, "wait_for_any", wait)
+        with pytest.raises(KeyboardInterrupt):
+            executor.wait(timeout=None)
+
+    @pytest.mark.parametrize("interrupted", [False, True], ids=["by itself", "with the ensemble"])
+    def test_a_worker_ended_by_ctrl_break_fails_its_member_only_if_the_ensemble_goes_on(
+        self, interrupted: bool, executor: ProcessExecutor
+    ) -> None:
+        if interrupted:
+            executor.interrupts._on_signal(signal.SIGTERM, None)
+        worker = self.make_worker(exit_code=WINDOWS_INTERRUPTED)
+        executor._workers.append(worker)
+        executor._handle_exit(worker)
+        assert len(executor._events) == (0 if interrupted else 1)
+
+    @pytest.mark.parametrize("number", [errno.EPIPE, errno.EINVAL])
+    def test_a_first_worker_that_ends_while_it_is_started_is_the_scripts_fault(
+        self, number: int, executor: ProcessExecutor, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def start(*, settings: typing.Any) -> WorkerProcess:
+            raise OSError(number, "the pipe is closed")
+
+        monkeypatch.setattr(process_executor, "WorkerProcess", start)
+        executor._jobs = {"a": types.SimpleNamespace(run_id="e/a")}  # type: ignore[dict-item]
+        monkeypatch.setattr(process_executor.pickle, "dump", lambda *args, **options: None)
+        executor.launch(member_id="a", attempt=1)
+        with pytest.raises(EnsembleError, match="__main__"):
+            executor.wait(timeout=0)
+        executor._has_started_one = True
+        with pytest.raises(OSError, match="the pipe is closed"):
+            executor.launch(member_id="a", attempt=2)
 
 
 @pytest.mark.integration
@@ -223,6 +318,21 @@ class TestCrashes:
         assert failures["3"].kind is FailureKind.BUILD
         assert "inside a worker" in failures["3"].message
 
+    @windows_only
+    def test_a_crash_on_windows_has_the_code_of_its_exception(self) -> None:
+        ensemble = make_ensemble(
+            build_case,
+            exit_at_once,
+            raise_access_violation,
+            scheduler_options=SchedulerOptions(retries=0),
+        )
+        _, summary = drain(ensemble)
+        assert summary.finished == ("0",)
+        for id, text in (("1", "exit code 3"), ("2", "0xC0000005")):
+            failure = summary.results[id].failure
+            assert failure is not None and failure.kind is FailureKind.CRASHED
+            assert text in failure.message
+
     def test_a_crashed_member_is_tried_again_in_a_new_worker(self, tmp_path: Path) -> None:
         member = Member(
             case=crash_the_first_time, parameters={"marker": str(tmp_path / "crashed")}
@@ -270,7 +380,8 @@ class TestStop:
 
     def test_one_member_stops_in_its_step_and_the_others_go_on(self) -> None:
         group = RunGroup(name="sweep")
-        with Listener() as listener:
+        # A socket file in the test's directory would have too long a path on macOS
+        with Listener(("localhost", 0)) as listener:
             observers = functools.partial(
                 make_stop_waiter, members=("0",), step=2, address=listener.address
             )
@@ -377,7 +488,6 @@ for _ in bores.run(bores.Ensemble([build_case], executor="process")):
 """
 
 
-@posix_only
 @pytest.mark.integration
 @pytest.mark.slow
 class TestScripts:
@@ -387,6 +497,9 @@ class TestScripts:
     def start(self, tmp_path: Path) -> typing.Iterator[typing.Callable[..., subprocess.Popen]]:
         """Starts a script as its own process group, and kills what is left of it at the end."""
         started: list[subprocess.Popen] = []
+        options: dict[str, typing.Any] = {"start_new_session": True}
+        if sys.platform == "win32":
+            options = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
 
         def start(content: str, *arguments: str) -> subprocess.Popen:
             path = tmp_path / "script.py"
@@ -396,20 +509,26 @@ class TestScripts:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
-                start_new_session=True,
                 env={
                     **os.environ,
                     "PYTHONPATH": os.pathsep.join([str(REPOSITORY), str(REPOSITORY / "src")]),
-                    "TMPDIR": str(tmp_path),
+                    **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(tmp_path)),
                 },
+                **options,
             )
             started.append(process)
             return process
 
         yield start
         for process in started:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
+            if sys.platform == "win32":
+                with contextlib.suppress(psutil.NoSuchProcess):
+                    for child in psutil.Process(process.pid).children(recursive=True):
+                        child.kill()
+                process.kill()
+            else:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
             process.communicate()
 
     @staticmethod
@@ -421,6 +540,7 @@ class TestScripts:
             assert line, process.stderr.read()
             missing.discard(line.strip())
 
+    @posix_only
     @pytest.mark.parametrize(
         ("number", "exit_code"), [(signal.SIGINT, 130), (signal.SIGTERM, 143)]
     )
@@ -449,6 +569,26 @@ class TestScripts:
         assert psutil.wait_procs(workers, timeout=30.0)[1] == []
         assert list(tmp_path.glob("bores-*")) == []
 
+    @windows_only
+    def test_the_first_ctrl_break_stops_the_members_in_order(
+        self, start: typing.Callable[..., subprocess.Popen], tmp_path: Path
+    ) -> None:
+        process = start(SCRIPT)
+        self.read_until(process, "step 0", "step 1")
+        workers = list_workers(psutil.Process(process.pid))
+        assert len(workers) == 2
+        # Goes to the workers too. A Ctrl-C cannot be sent to one group of processes
+        process.send_signal(signal.CTRL_BREAK_EVENT)  # type: ignore[attr-defined]
+        output, errors = process.communicate(timeout=60.0)
+        assert process.returncode == 128 + signal.SIGBREAK  # type: ignore[attr-defined]
+        assert sorted(line for line in output.splitlines() if line.startswith("end")) == [
+            f"end {id} stopped Interrupted." for id in "012"
+        ]
+        assert "Traceback" not in errors
+        assert psutil.wait_procs(workers, timeout=30.0)[1] == []
+        assert list(tmp_path.glob("bores-*")) == []
+
+    @posix_only
     def test_the_second_ctrl_c_ends_members_that_do_not_stop(
         self, start: typing.Callable[..., subprocess.Popen]
     ) -> None:
@@ -471,7 +611,10 @@ class TestScripts:
         self.read_until(process, "step 0", "step 1")
         workers = list_workers(psutil.Process(process.pid))
         assert len(workers) == 2
-        process.kill()
+        # Not `process` itself, which may be the launcher of a virtual environment on Windows
+        parent = workers[0].parent()
+        assert parent is not None
+        parent.kill()
         assert psutil.wait_procs(workers, timeout=30.0)[1] == []
 
     def test_a_script_without_a_main_guard_is_told_so(

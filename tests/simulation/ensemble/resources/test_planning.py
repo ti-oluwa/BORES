@@ -4,6 +4,7 @@ import pytest
 
 from bores.errors import ValidationError
 from bores.simulation.ensemble.resources.planning import (
+    WINDOWS_WORKER_LIMIT,
     WORKER_MEMORY_FLOOR,
     estimate_member_memory,
     memory_allows_launch,
@@ -138,7 +139,7 @@ class TestPlanExecution:
     def test_windows_caps_the_workers(self) -> None:
         info = make_info(logical_core_count=128, platform="win32", memory_available=1000 * GIB)
         plan = plan_execution(member_count=500, info=info, member_memory=1)
-        assert plan.worker_count == 30
+        assert plan.worker_count == WINDOWS_WORKER_LIMIT
         assert plan.limited_by == "platform"
 
     @pytest.mark.parametrize(

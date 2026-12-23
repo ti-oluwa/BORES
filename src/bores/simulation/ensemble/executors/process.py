@@ -24,13 +24,25 @@ The first press raises `KeyboardInterrupt` from `wait`, which closes the ensembl
 asked to stop and get `SchedulerOptions.grace` seconds. Another press ends the workers at once. In
 the caller's loop body the caller's own handlers are back.
 
-**Platforms.** Only Linux was tested. On Windows there is no signal mask, `Process.kill` is
-`TerminateProcess`, exit codes are not signals, and one `wait` takes 63 handles, which is why
-`plan_execution` allows 30 workers there. macOS has the POSIX behaviour, without `malloc_trim`.
+**Platforms.** This has run on Linux only. For Windows and macOS it follows the source of Python
+3.10 to 3.13 and Microsoft's documentation, and the Windows branches are tested on Linux with
+stand-ins. The CI runs the real thing on both. Until it has, take what follows as read and not seen.
+
+On Windows a worker inherits that Ctrl-C is ignored and later ignores Ctrl-Break by itself. In the
+parent a Ctrl-C ends the `wait` with an `InterruptedError`, and a Ctrl-Break is noticed within
+`SIGNAL_CHECK_INTERVAL`. Closing the console ends all processes at once. Pipe handles are not
+inherited, so a worker sees the end of its pipe when the parent dies, as elsewhere. In a virtual
+environment Python starts the real interpreter and not the launcher, so `kill` reaches the worker.
+Exit codes are unsigned and are not signals, and a killed worker has -15. One `wait` takes at most 63
+handles, and from Python 3.13 more than 60 are waited for in another way, so `plan_execution` allows
+29 workers.
+
+macOS has the POSIX behaviour, with no control groups, CPU affinity or `malloc_trim`.
 """
 
 import collections
 import contextlib
+import errno
 import logging
 import multiprocessing
 import pickle
@@ -53,9 +65,10 @@ from bores.simulation.ensemble.executors.base import (
     MemberProgressed,
 )
 from bores.simulation.ensemble.executors.cache_lock import install_numba_cache_lock
-from bores.simulation.ensemble.executors.interrupts import InterruptWatch
+from bores.simulation.ensemble.executors.interrupts import InterruptWatch, limit_wait
 from bores.simulation.ensemble.executors.worker import (
     MISSING_GUARD,
+    WINDOWS_INTERRUPTED,
     MemberReport,
     RunAssignment,
     StopRequest,
@@ -80,6 +93,9 @@ from bores.types import Boolean, Integer, Number
 __all__ = ["ProcessExecutor"]
 
 logger = logging.getLogger(__name__)
+
+BROKEN_PIPE_ERRORS = (errno.EPIPE, errno.EINVAL)
+"""What writing to a process that is gone gives: `EPIPE`, or on Windows also `EINVAL`."""
 
 
 def _describe_unpicklable(*, what: str, error: Exception) -> str:
@@ -167,6 +183,8 @@ class ProcessExecutor:
         self._file_count = 0
         self._has_started_one = False
         """Whether any worker has come up, so the script that starts them is sound."""
+        self._start_error: EnsembleError | None = None
+        """Why no worker can come up, if `launch` found out. `wait` raises it."""
         self._is_closed = False
 
         self._wake_lock = threading.RLock()
@@ -260,7 +278,16 @@ class ProcessExecutor:
             worker.assignment = assignment
             return
 
-        worker = WorkerProcess(settings=self.settings)
+        try:
+            worker = WorkerProcess(settings=self.settings)
+        except OSError as error:
+            if self._has_started_one or error.errno not in BROKEN_PIPE_ERRORS:
+                raise
+            # It ended before it had read what it was sent, which takes longer than the pipe holds
+            # if the module search path is long. The scheduler would only try again
+            self._start_error = self._make_start_error()
+            return
+
         self._workers.append(worker)
         worker.assignment = assignment
         with contextlib.suppress(OSError):
@@ -297,10 +324,12 @@ class ProcessExecutor:
         :param timeout: Seconds to wait at most, `None` for no limit.
         :returns: The events that came in. Of a member's progress only the latest.
         :raises KeyboardInterrupt: After a Ctrl-C.
-        :raises SystemExit: After a SIGTERM.
+        :raises SystemExit: After a SIGTERM, or a Ctrl-Break on Windows.
         :raises EnsembleError: If worker processes cannot come up at all.
         """
         self.interrupts.raise_pending()
+        if self._start_error is not None:
+            raise self._start_error
         if not self._events:
             self._listen(timeout=timeout)
             self._reap()
@@ -377,7 +406,12 @@ class ProcessExecutor:
         for worker in self._workers:
             sources.extend((worker.outbox, worker.process.sentinel))
 
-        ready = wait_for_any(sources, timeout=None if timeout is None else float(timeout))
+        try:
+            ready = wait_for_any(sources, timeout=limit_wait(timeout=timeout))
+        except InterruptedError:
+            # On Windows a Ctrl-C ends the wait with this, after the handler has run. Elsewhere Python
+            # goes on waiting by itself
+            ready = []
         if self._wake_reader in ready:
             with self._wake_lock:
                 self._wake_reader.recv_bytes()
@@ -427,6 +461,10 @@ class ProcessExecutor:
         exit_code = worker.end(timeout=self.exit_timeout)
         if assignment is None:
             return
+        if exit_code == WINDOWS_INTERRUPTED and self.interrupts.count:
+            # The Ctrl-Break that ends the ensemble also ended a worker that did not ignore it yet, so
+            # its member was stopped and did not fail
+            return
 
         kind, message = classify_exit(
             exit_code=exit_code, memory_available=free - used, low_memory=self.low_memory
@@ -438,10 +476,15 @@ class ProcessExecutor:
         )
         if exit_code == 1 and not self._has_started_one and not self._is_closed:
             # Python gave up before the worker could read its assignment. It would every time
-            raise EnsembleError(
-                "The worker processes cannot start: the first one failed while it imported the "
-                f"script, with the error printed above. {MISSING_GUARD}"
-            )
+            raise self._make_start_error()
+
+    @staticmethod
+    def _make_start_error() -> EnsembleError:
+        """The error for a script no worker can import."""
+        return EnsembleError(
+            "The worker processes cannot start: the first one failed while it imported the "
+            f"script, with the error printed above. {MISSING_GUARD}"
+        )
 
     def _report_failure(self, *, member_id: str, attempt: Integer, failure: MemberFailure) -> None:
         """Makes the last event of a member whose worker could not."""

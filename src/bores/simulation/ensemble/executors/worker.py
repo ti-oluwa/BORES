@@ -25,6 +25,7 @@ says that it ignores it (see `hold_interrupts`).
 """
 
 import collections
+import contextlib
 import ctypes
 import gc
 import multiprocessing
@@ -89,7 +90,8 @@ fixed on purpose: the parent and its workers have to agree on it, so it is not a
 MISSING_GUARD = (
     'The script that runs the ensemble has to start it under `if __name__ == "__main__":`, or in '
     "a function called from there. A worker process imports the script to find its functions, and "
-    "without the guard that starts the ensemble again."
+    "without the guard that starts the ensemble again. A frozen program also has to call "
+    "`multiprocessing.freeze_support()` first thing under it."
 )
 """What to tell the user when a worker runs the parent's ensemble as it starts. It is a message, so
 it is fixed on purpose."""
@@ -270,9 +272,12 @@ class AssignmentReceiver:
 
 
 def ignore_interrupts() -> None:
-    """Leaves Ctrl-C to the parent, which stops the members in order. The terminal sends it to every
-    process it runs."""
+    """Leaves Ctrl-C, and Ctrl-Break on Windows, to the parent, which stops the members in order. The
+    terminal sends it to every process it runs."""
     signal.signal(signal.SIGINT, signal.SIG_IGN)
+    ctrl_break = getattr(signal, "SIGBREAK", None)
+    if ctrl_break is not None:
+        signal.signal(ctrl_break, signal.SIG_IGN)
     if sys.platform != "win32":
         # The parent blocked it for the time this process took to get here
         signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGINT})
@@ -318,7 +323,10 @@ def load_job(path: Path) -> MemberJob:
         with open(path, "rb") as file:
             return pickle.load(file)
     finally:
-        path.unlink(missing_ok=True)
+        # On Windows a file that a virus scanner has open cannot be removed. The parent removes the
+        # directory in the end, so that is no reason to fail the member
+        with contextlib.suppress(OSError):
+            path.unlink()
 
 
 def describe_load_failure(error: Exception) -> MemberFailure:
@@ -406,15 +414,35 @@ MEMORY_EXIT_SIGNALS = ("SIGKILL", "SIGABRT", "SIGSEGV")
 allocate, which is by far the most common. What ends a process short of memory is knowledge, not a
 tuning knob, so it is fixed on purpose."""
 
-WINDOWS_NO_MEMORY = 0xC0000017
-"""Windows exit code (`STATUS_NO_MEMORY`) of a process that could not allocate."""
+WINDOWS_INTERRUPTED = 0xC000013A
+"""Windows exit code (`STATUS_CONTROL_C_EXIT`) of a process that a Ctrl-C or Ctrl-Break ended."""
+
+WINDOWS_NO_MEMORY = frozenset({
+    0xC0000017,  # `STATUS_NO_MEMORY`
+    0xC000012D,  # `STATUS_COMMITMENT_LIMIT`
+})
+"""Windows exit codes of a process that could not allocate. Windows kills no process to free memory:
+an allocation fails, which is a `MemoryError` or, in native code, one of these or a crash."""
 
 WINDOWS_CRASHES = frozenset({
-    3,  # `abort`
+    3,  # `abort` that does not report the failure
     0xC0000005,  # access violation
-    0xC0000409,  # fail fast
+    0xC00000FD,  # stack overflow, also when the stack cannot get another page
+    0xC0000409,  # fail fast, which is what `abort` does by default
 })
 """Windows exit codes that native code short of memory can end with."""
+
+WINDOWS_EXIT_NAMES = {
+    0xC0000005: "access violation",
+    0xC0000017: "not enough memory",
+    0xC00000FD: "stack overflow",
+    0xC000012D: "commit limit reached",
+    0xC000013A: "Ctrl-C or Ctrl-Break",
+    0xC0000374: "heap corruption",
+    0xC0000409: "fail fast or abort",
+}
+"""What to call the Windows exit codes a crash gives. A crash ends a process with the code of the
+exception that nobody handled, and Python reports it as an unsigned number."""
 
 
 def classify_exit(
@@ -427,7 +455,9 @@ def classify_exit(
     """
     Decides why a worker process died.
 
-    :param exit_code: Its exit code, negative for a signal on POSIX. `None` if it is not known.
+    :param exit_code: Its exit code as `Process.exitcode` gives it: negative for a signal on POSIX,
+        an unsigned number on Windows, except -15 for a process ended by `Process.kill`. `None` if
+        it is not known.
     :param memory_available: Bytes that were free while it lived, as far as is known.
     :param platform: `sys.platform` of the machine.
     :param low_memory: Free bytes below which a crash is put down to the memory.
@@ -437,7 +467,10 @@ def classify_exit(
     is_suspect = False
     is_certain = False
     if platform == "win32":
-        is_certain = exit_code == WINDOWS_NO_MEMORY
+        name = WINDOWS_EXIT_NAMES.get(int(exit_code)) if exit_code is not None else None
+        if name is not None:
+            text += f" (0x{exit_code:08X}, {name})"
+        is_certain = exit_code in WINDOWS_NO_MEMORY
         is_suspect = exit_code in WINDOWS_CRASHES
     elif exit_code is not None and exit_code < 0:
         try:
@@ -525,11 +558,17 @@ class WorkerProcess:
         :returns: What has come in, without waiting. `has_ended` is set at the end of the pipe.
         """
         messages: list[WorkerMessage] = []
-        try:
-            while self.outbox.poll():
+        while True:
+            try:
+                if not self.outbox.poll():
+                    break
                 messages.append(self.outbox.recv())
-        except (EOFError, OSError):
-            self.has_ended = True
+            except InterruptedError:
+                # A Ctrl-C on Windows, which says nothing about the worker
+                continue
+            except (EOFError, OSError):
+                self.has_ended = True
+                break
         return messages
 
     def dismiss(self) -> None:
