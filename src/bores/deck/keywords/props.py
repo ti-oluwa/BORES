@@ -143,8 +143,8 @@ DENSITY = TableKeyword(
     "DENSITY",
     columns=[
         Field("oil", np.float64),
-        Field("water", np.float64),
-        Field("gas", np.float64),
+        Field("water", np.float64, required=False),
+        Field("gas", np.float64, required=False),
     ],
 )
 """
@@ -161,8 +161,8 @@ system:
 Columns:
 
 - `oil`: oil density at standard conditions.
-- `water`: water density at standard conditions.
-- `gas`: gas density at standard conditions.
+- `water`: water density at standard conditions. Not given if omitted.
+- `gas`: gas density at standard conditions. Not given if omitted.
 
 `parse` returns `List[List[Dict]]` where each inner list
 contains a single-row table (one density record per PVT region).

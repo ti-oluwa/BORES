@@ -1034,8 +1034,8 @@ class TableKeyword(Keyword[list[Table[Number]]]):
         Parses a flat (immiscible/simple) keyword body into one table per region.
 
         Each non-empty `/`-delimited segment is one table: its tokens are chunked into
-        `n_columns`-sized rows, which is unambiguous because every column in these tables is
-        required (no optional trailing field to create row-width ambiguity). The one exception is
+        `n_columns`-sized rows. A segment shorter than one row whose missing items are all
+        optional is one record that stops early, and takes their defaults. The one exception is
         the compact style, in which every segment is a single row and a lone `/` closes the
         whole: those rows are one table (see the class documentation).
 
@@ -1047,6 +1047,15 @@ class TableKeyword(Keyword[list[Table[Number]]]):
         segments = split_segments(body)
         token_lists = [tokenize(segment) for segment in segments]
         for tokens in token_lists:
+            first_optional = next(
+                (index for index, field in enumerate(self.columns) if not field.required),
+                n_columns,
+            )
+            if tokens and first_optional <= len(tokens) < n_columns:
+                # A record that stops early takes the defaults of the items it leaves out, which
+                # the deck is free to do for trailing items that have one
+                tokens.extend(["1*"] * (n_columns - len(tokens)))
+
             if len(tokens) % n_columns != 0:
                 raise DeckParseError(
                     f"{self.name}: row segment has {len(tokens)} token(s); "

@@ -174,6 +174,31 @@ class TestTableDefaults:
             DeckFile(HEAD + "PVTW\n 3600 1.0 3e-6 1* 0 /\n").get("PVTW")
 
 
+class TestRecordsThatStopEarly:
+    """A record may leave out its trailing items, which then take their defaults."""
+
+    def test_pvtw_without_its_viscosibility_takes_zero(self) -> None:
+        rows = DeckFile(HEAD + "PVTW\n 6000 1 3e-6 0.3 /\n").get("PVTW")[0]  # type: ignore[index]
+        assert rows[0]["viscosity"] == 0.3
+        assert rows[0]["viscosibility"] == 0.0
+
+    @pytest.mark.parametrize(
+        ("record", "water", "gas"),
+        [("53.66 64.49", 64.49, None), ("53.66", None, None), ("53.66 64.49 0.06", 64.49, 0.06)],
+    )
+    def test_density_leaves_out_the_items_it_does_not_give(
+        self, record: str, water: float | None, gas: float | None
+    ) -> None:
+        rows = DeckFile(HEAD + f"DENSITY\n {record} /\n").get("DENSITY")[0]  # type: ignore[index]
+        assert rows[0]["oil"] == 53.66
+        assert rows[0]["water"] == water
+        assert rows[0]["gas"] == gas
+
+    def test_a_record_missing_a_required_item_is_still_refused(self) -> None:
+        with pytest.raises(DeckParseError):
+            DeckFile(HEAD + "PVTW\n 6000 1 /\n").get("PVTW")
+
+
 class TestRegionTables:
     """Tables for several regions are read as one table per region."""
 
