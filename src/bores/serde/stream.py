@@ -19,13 +19,29 @@ from bores.logs.utils import format_duration
 from bores.serde.base import SerializableT
 from bores.serde.stores.base import DataStore, EntryMeta
 from bores.serde.utils import close_iterator
+from bores.types import Integer, Number
 
 __all__ = ["DataStream", "StreamProgress"]
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MAX_BATCH_MEMORY_MB = 512.0
-"""Default memory a batch may hold before it is flushed, whatever `batch_size` says."""
+DEFAULT_BATCH_SIZE: Integer = 50
+"""Items a batch holds before it is flushed, if they are small."""
+
+DEFAULT_MAX_BATCH_MEMORY_MB: Number = 128.0
+"""
+Memory a batch may hold before it is flushed, whatever `batch_size` says. Six states of a grid with
+113,000 cells. Writing more at once saves no time, since opening the store takes a millisecond.
+"""
+
+DEFAULT_MAX_QUEUE_SIZE: Integer = 100
+"""Batches that may wait for the background thread."""
+
+DEFAULT_MAX_QUEUE_MEMORY_MB: Number = 256.0
+"""
+Memory that the batches waiting for the background thread, and the one it is writing, may hold
+together. With the batch being filled, a stream holds at most about 384 MB by default.
+"""
 
 
 class StreamProgress(typing.TypedDict):
@@ -150,7 +166,7 @@ class DataStream(typing.Generic[SerializableT]):
         item_type: type[SerializableT],
         source: typing.Iterable[SerializableT] | None = None,
         store: DataStore[SerializableT, typing.Any] | None = None,
-        batch_size: int = 50,
+        batch_size: Integer = DEFAULT_BATCH_SIZE,
         validator: typing.Callable[[SerializableT], SerializableT] | None = None,
         meta: typing.Callable[[SerializableT], dict[str, typing.Any]] | None = None,
         auto_save: bool = True,
@@ -158,12 +174,13 @@ class DataStream(typing.Generic[SerializableT]):
         save: typing.Callable[[SerializableT], bool] | bool = True,
         checkpoint_store: DataStore[SerializableT, typing.Any] | None = None,
         checkpoint_interval: int | None = None,
-        max_batch_memory_usage: float | None = DEFAULT_MAX_BATCH_MEMORY_MB,
+        max_batch_memory_usage: Number | None = DEFAULT_MAX_BATCH_MEMORY_MB,
         raise_on_checkpoint_error: bool = False,
         background_io: bool = False,
-        max_queue_size: int = 100,
+        max_queue_size: Integer = DEFAULT_MAX_QUEUE_SIZE,
+        max_queue_memory_usage: Number | None = DEFAULT_MAX_QUEUE_MEMORY_MB,
         io_thread_name: str = "stream-io-worker",
-        queue_timeout: float = 1.0,
+        queue_timeout: Number = 1.0,
     ) -> None:
         """
         Initializes data stream.
@@ -200,17 +217,20 @@ class DataStream(typing.Generic[SerializableT]):
             `checkpoint_interval` is set. The data store must support appending new items, i.e.
             `store.can_append` must be True.
         :param max_batch_memory_usage: Maximum batch memory in MB before forcing flush.
-            Estimated by sampling first item's memory footprint. Batch flushes when either
-            `batch_size` or `max_batch_memory_usage` threshold is reached. Defaults to 512 MB so a
-            large `batch_size` cannot hold gigabytes of states; pass `None` to remove the limit.
+            Estimated from the arrays, text and numbers of each item. Batch flushes when either
+            `batch_size` or `max_batch_memory_usage` threshold is reached, so a large `batch_size`
+            cannot hold gigabytes of states; pass `None` to remove the limit.
         :param raise_on_checkpoint_error: Raise `StreamError` when a checkpoint cannot be saved,
             instead of logging the error and carrying on without that checkpoint (default: False).
         :param background_io: Enable asynchronous I/O for non-blocking disk writes (default: False).
             When enabled, disk writes happen in a background thread, allowing the source to keep
             producing items. Provides 2-3x speedup when I/O is slower than item production.
-        :param max_queue_size: Maximum items/batches in I/O queue before blocking (default: 100).
-            Acts as backpressure to prevent unbounded memory growth when I/O can't keep up.
-            Higher values allow more buffering but use more memory. Use a negative value for unbounded growth.
+        :param max_queue_size: Maximum number of batches in the I/O queue before blocking. Use a
+            negative value for no limit on their number.
+        :param max_queue_memory_usage: Maximum memory in MB of the batches in the I/O queue and the
+            one being written before blocking, which is what keeps memory bounded when I/O can't
+            keep up. A batch that is larger by itself is let through once nothing else is
+            waiting. Pass `None` to remove the limit.
         :param io_thread_name: Name for I/O worker thread, useful for debugging (default: "stream-io-worker")
         :param queue_timeout: Timeout in seconds for queue operations (default: 1.0).
             Used for responsive shutdown and error checking.
@@ -231,8 +251,9 @@ class DataStream(typing.Generic[SerializableT]):
 
         self.background_io = background_io
         self.max_queue_size = max_queue_size
+        self.max_queue_memory_usage = max_queue_memory_usage
         self.io_thread_name = io_thread_name
-        self.queue_timeout = queue_timeout
+        self.queue_timeout = float(queue_timeout)
 
         # Incompatible option warnings
         if self.store is None:
@@ -289,6 +310,8 @@ class DataStream(typing.Generic[SerializableT]):
         self._batch_memory_usage_mb: float = 0.0
 
         # Async I/O infrastructure
+        self._queued_memory_usage_mb: float = 0.0
+        self._queued_memory_released = threading.Condition()  # Guards `_queued_memory_usage_mb`
         self._io_queue: queue.Queue | None = None
         self._io_thread: threading.Thread | None = None
         self._io_error: Exception | None = None
@@ -312,9 +335,9 @@ class DataStream(typing.Generic[SerializableT]):
             self._consumed = True
 
         if self.background_io:
-            if max_queue_size <= 0:
+            if max_queue_size <= 0 and max_queue_memory_usage is None:
                 logger.warning(
-                    "Unbounded queue configured (max_queue_size <= 0). "
+                    "Unbounded queue configured (max_queue_size <= 0, no max_queue_memory_usage). "
                     "This can lead to memory exhaustion."
                 )
             # The worker thread starts on the first flush, so a stream that never flushes never
@@ -339,7 +362,7 @@ class DataStream(typing.Generic[SerializableT]):
     def _ensure_io_worker(self) -> tuple[queue.Queue, threading.Thread]:
         """Starts the background I/O worker thread on first use and returns its queue and thread."""
         if self._io_queue is None or self._io_thread is None:
-            self._io_queue = queue.Queue(maxsize=self.max_queue_size)
+            self._io_queue = queue.Queue(maxsize=int(self.max_queue_size))
             # A daemon thread on purpose. The interpreter joins non-daemon threads before it runs
             # `atexit` callbacks, so a stream that was never closed would hang the process at exit
             # because nothing could tell its worker to stop. The `atexit` callback closes the stream
@@ -397,12 +420,14 @@ class DataStream(typing.Generic[SerializableT]):
         try:
             with self.store(mode="a") as store:
                 while True:
-                    batch = work_queue.get()
-                    try:
-                        if batch is STOP_IO:
-                            logger.debug("I/O worker received shutdown signal")
-                            break
+                    queued = work_queue.get()
+                    if queued is STOP_IO:
+                        logger.debug("I/O worker received shutdown signal")
+                        work_queue.task_done()
+                        break
 
+                    batch, memory_usage = queued
+                    try:
                         if self._io_error is not None:
                             self._record_io_error(self._io_error, dropped=len(batch))
                             continue
@@ -417,6 +442,9 @@ class DataStream(typing.Generic[SerializableT]):
                                 f"I/O worker completed batch (total saved: {self._saved_count})"
                             )
                     finally:
+                        # Let go of the batch before waiting for the next one, not after
+                        del queued, batch
+                        self._release_queued_memory(memory_usage)
                         work_queue.task_done()
         except Exception as exc:
             # Opening the store or closing it failed
@@ -493,18 +521,51 @@ class DataStream(typing.Generic[SerializableT]):
         # Final error check
         self._check_io_error()
 
-    def _enqueue(self, batch: list[SerializableT]) -> None:
+    def _release_queued_memory(self, memory_usage: Number) -> None:
+        """Counts a batch as written (or dropped), which may let the producer go on."""
+        with self._queued_memory_released:
+            self._queued_memory_usage_mb -= float(memory_usage)
+            self._queued_memory_released.notify_all()
+
+    def _reserve_queued_memory(self, memory_usage: Number, *, worker: threading.Thread) -> None:
+        """
+        Counts a batch as queued, once there is room for it within `max_queue_memory_usage`.
+
+        :param memory_usage: Memory of the batch in MB.
+        :param worker: The thread that makes room.
+        :raises StreamError: If the worker has failed or died.
+        """
+        limit = self.max_queue_memory_usage
+        with self._queued_memory_released:
+            while (
+                limit is not None
+                and self._queued_memory_usage_mb > 0
+                and self._queued_memory_usage_mb + memory_usage > limit
+            ):
+                self._queued_memory_released.wait(timeout=self.queue_timeout)
+                self._check_worker(worker)
+            # Nothing queued means exactly zero, whatever rounding left behind
+            self._queued_memory_usage_mb = max(self._queued_memory_usage_mb, 0.0) + float(
+                memory_usage
+            )
+
+    def _check_worker(self, worker: threading.Thread) -> None:
+        """Raises `StreamError` if the I/O worker has failed or is no longer there."""
+        self._check_io_error()
+        if not worker.is_alive():
+            raise StreamError("Background I/O thread is not running")
+
+    def _enqueue(self, batch: list[SerializableT], *, memory_usage: Number) -> None:
         """Hands `batch` to the I/O worker, waiting (backpressure) while the queue is full."""
         work_queue, worker = self._ensure_io_worker()
         try:
+            self._reserve_queued_memory(memory_usage, worker=worker)
             while True:
                 try:
-                    work_queue.put(batch, timeout=self.queue_timeout)
+                    work_queue.put((batch, memory_usage), timeout=self.queue_timeout)
                     return
                 except queue.Full:
-                    self._check_io_error()
-                    if not worker.is_alive():
-                        raise StreamError("Background I/O thread is not running") from None
+                    self._check_worker(worker)
         except StreamError:
             self._record_io_error(
                 self._io_error or StreamError("not enqueued"), dropped=len(batch)
@@ -519,7 +580,9 @@ class DataStream(typing.Generic[SerializableT]):
         """
         if self.should_save(item=item):
             self._batch.append(item)
-            if self.max_batch_memory_usage is not None:
+            if self.max_batch_memory_usage is not None or (
+                self.background_io and self.max_queue_memory_usage is not None
+            ):
                 self._batch_memory_usage_mb += self._estimate_item_size(item)
             if not stopping and self.should_flush():
                 self.flush(block=False)
@@ -886,6 +949,35 @@ class DataStream(typing.Generic[SerializableT]):
                 break
             yield item
 
+    def put(self, item: SerializableT) -> None:
+        """
+        Saves an item that does not come from the source.
+
+        The item is batched, written and checkpointed as if the stream had yielded it, so a stream
+        with a `store` and no `source` can be filled by code that has to stay in control of its own
+        loop. Leave the stream's context, or call `close()`, to write the last batch.
+
+        ```python
+        with DataStream(BlackOilModelState, store=store, background_io=True) as stream:
+            for state in run(...):
+                stream.put(state)
+        ```
+
+        Not for use from several threads at once.
+
+        :param item: The item to save.
+        :raises StreamError: If the stream has no store or is closed, or if an earlier item could
+            not be saved.
+        """
+        if self.store is None:
+            raise StreamError("Cannot put an item: no store provided")
+        if self._closed:
+            raise StreamError("Cannot put an item: the stream is closed")
+
+        self._check_io_error()
+        self._yield_count += 1
+        self._buffer(item, stopping=False)
+
     def flush(self, block: bool = False) -> None:
         """
         Flushes the accumulated batch to the store manually.
@@ -928,8 +1020,8 @@ class DataStream(typing.Generic[SerializableT]):
 
             # Hand the list itself over (no copy) and start a new one
             batch, self._batch = self._batch, []
-            self._batch_memory_usage_mb = 0.0
-            self._enqueue(batch)
+            memory_usage, self._batch_memory_usage_mb = self._batch_memory_usage_mb, 0.0
+            self._enqueue(batch, memory_usage=memory_usage)
             logger.debug("Batch enqueued")
 
             # If blocking requested, wait for queue to drain
@@ -1011,7 +1103,7 @@ class DataStream(typing.Generic[SerializableT]):
             self.max_batch_memory_usage is not None
             and self._batch_memory_usage_mb > self.max_batch_memory_usage
         ):
-            logger.warning(
+            logger.debug(
                 f"Batch memory limit reached ({self._batch_memory_usage_mb:.1f} MB > "
                 f"{self.max_batch_memory_usage:.1f} MB) with {len(self._batch)} items - "
                 f"flushing early"

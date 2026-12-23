@@ -122,6 +122,57 @@ class TestSaving:
         assert [item.label for item in stream] == [f"state-{n}!" for n in range(2)]
 
 
+class TestPut:
+    """Items that do not come from the source are saved like those that do."""
+
+    def test_the_items_are_saved_in_order(self, store: HDF5Store, background_io: bool) -> None:
+        with DataStream(Sample, store=store, batch_size=2, background_io=background_io) as stream:
+            for sample in produce(5):
+                stream.put(sample)
+        assert saved_steps(store) == list(range(5))
+        assert stream.saved_count == 5
+
+    def test_the_save_predicate_and_the_checkpoints_apply(self, tmp_path: Path) -> None:
+        store = HDF5Store(tmp_path / "data.h5")
+        checkpoints = HDF5Store(tmp_path / "checkpoints.h5")
+        with DataStream(
+            Sample,
+            store=store,
+            save=lambda sample: sample.step % 2 == 0,
+            checkpoint_store=checkpoints,
+            checkpoint_interval=2,
+        ) as stream:
+            for sample in produce(4):
+                stream.put(sample)
+        assert saved_steps(store) == [0, 2]
+        assert saved_steps(checkpoints) == [1, 3]
+
+    def test_a_stream_that_cannot_save_refuses_items(self, store: HDF5Store) -> None:
+        with pytest.raises(StreamError, match="no store"):
+            DataStream(Sample, source=produce(1)).put(make_sample())
+        stream = DataStream(Sample, store=store)
+        stream.close()
+        with pytest.raises(StreamError, match="closed"):
+            stream.put(make_sample())
+
+    def test_a_failed_background_write_is_raised_by_a_later_put(self, tmp_path: Path) -> None:
+        stream = DataStream(
+            Sample,
+            store=FailingStore(tmp_path / "data.h5"),
+            batch_size=1,
+            background_io=True,
+        )
+
+        def fill() -> None:
+            for sample in produce(1000):
+                stream.put(sample)
+
+        with pytest.raises(StreamError, match="disk full"):
+            run_with_timeout(fill)
+        with pytest.raises(StreamError):
+            stream.close()
+
+
 class TestLeavingTheLoopEarly:
     """The item the consumer stopped on is saved too."""
 
@@ -222,7 +273,7 @@ class TestDefaultBatchMemory:
     """A large batch size cannot hold unbounded memory unless the limit is lifted."""
 
     def test_a_limit_is_set_by_default(self) -> None:
-        assert DataStream(Sample, source=produce(1)).max_batch_memory_usage == 512.0
+        assert DataStream(Sample, source=produce(1)).max_batch_memory_usage is not None
 
     def test_the_limit_can_be_lifted(self) -> None:
         stream = DataStream(Sample, source=produce(1), max_batch_memory_usage=None)
@@ -274,6 +325,34 @@ class TestBackgroundWriter:
         with stream:
             stream.drain()
         assert saved_steps(slow) == list(range(8))
+
+    @pytest.mark.parametrize(("limit", "most_waiting"), [(0.6, 2), (0.1, 1)])
+    def test_batches_wait_until_the_memory_in_the_queue_is_within_its_limit(
+        self, tmp_path: Path, limit: float, most_waiting: int
+    ) -> None:
+        # Each item is a batch of 0.25 MB. One that is over the limit by itself still gets through
+        written: list[int] = []
+        ahead: list[int] = []
+
+        class CountingStore(HDF5Store):
+            def append(self, item, validator=None, meta=None):  # type: ignore[no-untyped-def]
+                time.sleep(0.01)
+                written.append(item.step)
+                return super().append(item, validator=validator, meta=meta)
+
+        stream = DataStream(
+            Sample,
+            store=CountingStore(tmp_path / "data.h5"),
+            batch_size=1,
+            background_io=True,
+            max_queue_memory_usage=limit,
+        )
+        with stream:
+            for sample in produce(8, shape=LARGE_ARRAYS):
+                stream.put(sample)
+                ahead.append(sample.step + 1 - len(written))
+        assert written == list(range(8))
+        assert max(ahead) <= most_waiting
 
     def test_a_failing_write_raises_instead_of_deadlocking(self, tmp_path: Path) -> None:
         # The worker died with batches still queued and the run waited for them for ever.
