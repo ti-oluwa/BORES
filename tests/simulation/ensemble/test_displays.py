@@ -1,4 +1,4 @@
-"""Tests for `bores.simulation.monitoring.ensemble`."""
+"""Tests for `bores.simulation.ensemble.displays`."""
 
 import io
 import typing
@@ -7,8 +7,7 @@ from pathlib import Path
 import attrs
 import pytest
 
-from bores.simulation.ensemble import EnsembleSummary, MemberFailure, MemberResult
-from bores.simulation.monitoring.ensemble import (
+from bores.simulation.ensemble.displays import (
     EnsembleInfo,
     EnsembleLogObserver,
     EnsembleObserver,
@@ -17,9 +16,10 @@ from bores.simulation.monitoring.ensemble import (
     MemberProgress,
     build_ensemble_display_observer,
 )
+from bores.simulation.ensemble.run import EnsembleSummary, MemberFailure, MemberResult
+from bores.simulation.ensemble.scheduler import FailureKind, MemberState
 from bores.simulation.monitoring.metrics import Metric
 from bores.simulation.monitoring.reports import RunInfo, StepReport
-from bores.simulation.scheduler import FailureKind, MemberState
 
 
 def make_progress(*, member: str, step: int, days: float) -> MemberProgress:

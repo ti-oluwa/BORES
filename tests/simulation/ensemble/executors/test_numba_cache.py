@@ -1,4 +1,4 @@
-"""Tests for `bores.simulation.numba_cache`."""
+"""Tests for `bores.simulation.ensemble.executors.numba_cache`."""
 
 import importlib
 import logging
@@ -13,7 +13,10 @@ import numba
 import pytest
 from numba.core import caching
 
-from bores.simulation.numba_cache import install_numba_cache_lock, lock_cache_directory
+from bores.simulation.ensemble.executors.numba_cache import (
+    install_numba_cache_lock,
+    lock_cache_directory,
+)
 
 INCREMENTS = 200
 

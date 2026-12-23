@@ -1,10 +1,10 @@
-"""Tests for `bores.simulation.scheduler`."""
+"""Tests for `bores.simulation.ensemble.scheduler`."""
 
 import attrs
 import pytest
 
 from bores.errors import ValidationError
-from bores.simulation.scheduler import (
+from bores.simulation.ensemble.scheduler import (
     FailureKind,
     MemberState,
     Scheduler,

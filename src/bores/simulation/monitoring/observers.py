@@ -18,7 +18,7 @@ import typing
 from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport
 
 if typing.TYPE_CHECKING:
-    from bores.simulation.monitoring.ensemble import EnsembleObserver
+    from bores.simulation.ensemble.displays import EnsembleObserver
     from bores.simulation.results import RunSummary
 
 __all__ = ["RunObserver", "notify"]

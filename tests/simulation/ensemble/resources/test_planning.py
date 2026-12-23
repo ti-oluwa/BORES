@@ -1,4 +1,4 @@
-"""Tests for `bores.simulation.resources`."""
+"""Tests for `bores.simulation.ensemble.resources.planning`."""
 
 import os
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from bores.errors import ValidationError
-from bores.simulation.resources import (
+from bores.simulation.ensemble.resources.planning import (
     MEBIBYTE,
     WORKER_MEMORY_FLOOR,
     SystemInfo,
@@ -367,7 +367,7 @@ class TestDetectSystemInfo:
     def test_the_detection_is_logged_at_debug(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
-        with caplog.at_level("DEBUG", logger="bores.simulation.resources"):
+        with caplog.at_level("DEBUG", logger="bores.simulation.ensemble.resources.planning"):
             detect_system_info(
                 proc_root=tmp_path, cgroup_root=tmp_path, filesystem_root=tmp_path, environment={}
             )

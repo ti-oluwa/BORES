@@ -1,4 +1,4 @@
-"""Tests for `bores.simulation.sampling`."""
+"""Tests for `bores.simulation.ensemble.sampling`."""
 
 import typing
 
@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from bores.errors import ValidationError
-from bores.simulation.sampling import sample_grid, sample_latin_hypercube, sample_uniform
+from bores.simulation.ensemble.sampling import sample_grid, sample_latin_hypercube, sample_uniform
 
 RANGES = {"rate": (5e3, 2e4), "skin": (-2.0, 8.0)}
 

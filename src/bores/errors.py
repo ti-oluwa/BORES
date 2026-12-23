@@ -1,9 +1,7 @@
-"""BORES-specific error classes."""
-
 import typing
 
 if typing.TYPE_CHECKING:
-    from bores.simulation.ensemble import EnsembleSummary
+    from bores.simulation.ensemble.run import EnsembleSummary
 
 __all__ = [
     "ActionError",

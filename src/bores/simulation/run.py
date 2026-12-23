@@ -29,7 +29,6 @@ from bores.schedule.base import Firings
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.control import RunGroup, RunHandle, RunStatus, leave_current, make_current
 from bores.simulation.monitoring.displays import Display, build_display_observer
-from bores.simulation.monitoring.ensemble import EnsembleObserver
 from bores.simulation.monitoring.metrics import Metric, MetricContext, MetricRecorder, count_bytes
 from bores.simulation.monitoring.observers import RunObserver, notify
 from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport, WellReport
@@ -49,7 +48,8 @@ from bores.wells.compile import WellKind
 __all__ = ["YieldStates", "run", "run_case", "states_of"]
 
 if typing.TYPE_CHECKING:
-    from bores.simulation.ensemble import (
+    from bores.simulation.ensemble.displays import EnsembleObserver
+    from bores.simulation.ensemble.run import (
         Ensemble,
         EnsembleUpdate,
         MemberObserverFactory,
@@ -117,7 +117,7 @@ def run(
     case: "Ensemble | typing.Iterable[MemberSource]",
     *,
     newton_options: NewtonOptions | None = None,
-    observers: typing.Sequence[EnsembleObserver] = (),
+    observers: "typing.Sequence[EnsembleObserver]" = (),
     metrics: typing.Sequence[Metric] = (),
     display: Display = "none",
     every: Integer = 1,
@@ -132,7 +132,7 @@ def run(
     *,
     yield_states: YieldStates = False,
     newton_options: NewtonOptions | None = None,
-    observers: typing.Sequence[RunObserver] | typing.Sequence[EnsembleObserver] = (),
+    observers: "typing.Sequence[RunObserver] | typing.Sequence[EnsembleObserver]" = (),
     metrics: typing.Sequence[Metric] = (),
     display: Display = "none",
     every: Integer = 1,
@@ -193,6 +193,10 @@ def run(
         already, if a run with its id is going, or if an argument is not for this kind of run.
     :raises CaseValidationError: If `validate` is set and the one case is not valid.
     """
+    # The ensemble package builds on this module
+    from bores.simulation.ensemble.displays import EnsembleObserver
+    from bores.simulation.ensemble.run import Ensemble, run_ensemble
+
     if isinstance(case, SimulationCase):
         if member_observers is not None or group is not None:
             raise ValidationError(
@@ -212,9 +216,6 @@ def run(
             validate=validate,
             handle=handle,
         )
-
-    # The ensemble module builds on this one
-    from bores.simulation.ensemble import Ensemble, run_ensemble
 
     if yield_states is not False:
         raise ValidationError(

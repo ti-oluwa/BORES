@@ -1,4 +1,4 @@
-"""Tests for `bores.simulation.ensemble`."""
+"""Tests for `bores.simulation.ensemble.run`."""
 
 import collections
 import contextlib
@@ -13,14 +13,23 @@ import numpy as np
 import pytest
 
 import bores
-import bores.simulation.ensemble as ensemble_module
+import bores.simulation.ensemble.run as ensemble_run
 from bores.deck import DeckFile
 from bores.deck.keywords.base import ArrayKeyword
 from bores.errors import EnsembleError, ValidationError
 from bores.schedule.actions import EndRun
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.control import RunGroup, RunHandle, RunStatus
-from bores.simulation.ensemble import (
+from bores.simulation.ensemble.displays import EnsembleInfo, EnsembleObserver, MemberProgress
+from bores.simulation.ensemble.resources.planning import (
+    DEFAULT_MEMORY_FRACTION,
+    MEBIBYTE,
+    MEMORY_PER_CELL,
+    SERIAL_ROW_LIMIT,
+    WORKER_MEMORY_FLOOR,
+    estimate_member_memory,
+)
+from bores.simulation.ensemble.run import (
     EXIT_TIMEOUT,
     GROWTH_LIMIT,
     HISTORY_FILE,
@@ -48,22 +57,13 @@ from bores.simulation.ensemble import (
     describe_error,
     estimate_memory,
 )
-from bores.simulation.monitoring.ensemble import EnsembleInfo, EnsembleObserver, MemberProgress
+from bores.simulation.ensemble.scheduler import FailureKind, MemberState, SchedulerOptions
 from bores.simulation.monitoring.history import HistoryObserver
 from bores.simulation.monitoring.metrics import Metric
 from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.reports import RunInfo, StepReport
-from bores.simulation.resources import (
-    DEFAULT_MEMORY_FRACTION,
-    MEBIBYTE,
-    MEMORY_PER_CELL,
-    SERIAL_ROW_LIMIT,
-    WORKER_MEMORY_FLOOR,
-    estimate_member_memory,
-)
 from bores.simulation.results import RunSummary
 from bores.simulation.run import run
-from bores.simulation.scheduler import FailureKind, MemberState, SchedulerOptions
 from bores.types import Integer, Number, UnitSystem
 from tests.factories import SPE1_DECK
 from tests.simulation.factories import (
@@ -582,7 +582,7 @@ class TestExecutorEvents:
         **options: typing.Any,
     ) -> tuple[ScriptedExecutor, list[EnsembleUpdate]]:
         executor = ScriptedExecutor(script)
-        monkeypatch.setattr(ensemble_module, "build_executor", lambda ensemble: executor)
+        monkeypatch.setattr(ensemble_run, "build_executor", lambda ensemble: executor)
         ids = dict.fromkeys(member for member, _ in script)
         scheduler_options = SchedulerOptions(retries=1, backoff=0.0, pilot=pilot)
         updates = list(
@@ -678,7 +678,7 @@ class TestMemoryTolerance:
     ) -> None:
         reported: list[Integer] = []
         monkeypatch.setattr(
-            ensemble_module.Scheduler,
+            ensemble_run.Scheduler,
             "report_memory",
             lambda self, *, member_id, memory: reported.append(memory),
         )
@@ -734,7 +734,7 @@ class TestWorkerSettings:
     ) -> None:
         seen: list[Integer] = []
         monkeypatch.setattr(
-            ensemble_module.Scheduler,
+            ensemble_run.Scheduler,
             "set_default_memory",
             lambda self, *, memory: seen.append(memory),
         )

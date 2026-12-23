@@ -29,7 +29,7 @@ import typing
 import attrs
 
 from bores.errors import ValidationError
-from bores.simulation.resources import MEBIBYTE, memory_allows_launch
+from bores.simulation.ensemble.resources.planning import MEBIBYTE, memory_allows_launch
 from bores.types import Boolean, Integer, Number
 
 __all__ = [

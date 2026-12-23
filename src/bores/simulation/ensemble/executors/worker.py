@@ -1,7 +1,7 @@
 """
 What a worker process of an ensemble does: it runs the members it is sent, one after another.
 
-`ProcessExecutor` (`bores.simulation.process_executor`) starts `run_worker` in a spawned process and
+`ProcessExecutor` (`bores.simulation.ensemble.executors.process`) starts `run_worker` in a spawned process and
 talks to it over two one-way pipes:
 
 - **in**: a `RunAssignment` for each member and a `StopRequest` to end the one that runs. The end of
@@ -37,7 +37,9 @@ from pathlib import Path
 import attrs
 import psutil
 
-from bores.simulation.ensemble import (
+from bores.simulation.ensemble.executors.numba_cache import install_numba_cache_lock
+from bores.simulation.ensemble.resources.planning import set_numba_thread_count
+from bores.simulation.ensemble.run import (
     WORKER_MARKER,
     AttemptHandle,
     MemberEnded,
@@ -48,9 +50,7 @@ from bores.simulation.ensemble import (
     describe_error,
     execute_member,
 )
-from bores.simulation.numba_cache import install_numba_cache_lock
-from bores.simulation.resources import set_numba_thread_count
-from bores.simulation.scheduler import FailureKind, MemberState
+from bores.simulation.ensemble.scheduler import FailureKind, MemberState
 from bores.types import Integer, Number
 
 __all__ = [

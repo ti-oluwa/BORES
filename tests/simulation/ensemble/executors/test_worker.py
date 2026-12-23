@@ -1,4 +1,4 @@
-"""Tests for `bores.simulation.worker`."""
+"""Tests for `bores.simulation.ensemble.executors.worker`."""
 
 import multiprocessing
 import pickle
@@ -10,11 +10,8 @@ import attrs
 import pytest
 
 from bores.simulation.control import DEFAULT_STOP_REASON
-from bores.simulation.ensemble import AttemptHandle, MemberEnded, MemberProgressed, MemberStarted
-from bores.simulation.monitoring.ensemble import MemberProgress
-from bores.simulation.monitoring.reports import RunInfo, StepReport
-from bores.simulation.scheduler import FailureKind, MemberState
-from bores.simulation.worker import (
+from bores.simulation.ensemble.displays import MemberProgress
+from bores.simulation.ensemble.executors.worker import (
     AssignmentReceiver,
     EventSender,
     MemberReport,
@@ -23,6 +20,14 @@ from bores.simulation.worker import (
     WorkerMessage,
     run_assignment,
 )
+from bores.simulation.ensemble.run import (
+    AttemptHandle,
+    MemberEnded,
+    MemberProgressed,
+    MemberStarted,
+)
+from bores.simulation.ensemble.scheduler import FailureKind, MemberState
+from bores.simulation.monitoring.reports import RunInfo, StepReport
 from bores.types import Integer
 
 LONG = 1e6
@@ -154,7 +159,10 @@ class TestRunAssignment:
     @pytest.mark.parametrize(
         ("content", "message"),
         [
-            (b"cbores.simulation.worker\nno_such_function\n.", "top level of a module"),
+            (
+                b"cbores.simulation.ensemble.executors.worker\nno_such_function\n.",
+                "top level of a module",
+            ),
             (b"cno_such_module\nfunction\n.", "top level of a module"),
             (b"not a pickle", ""),
         ],

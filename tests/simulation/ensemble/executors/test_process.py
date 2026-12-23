@@ -1,4 +1,4 @@
-"""Tests for `bores.simulation.process_executor`."""
+"""Tests for `bores.simulation.ensemble.executors.process`."""
 
 import contextlib
 import functools
@@ -17,10 +17,18 @@ import psutil
 import pytest
 
 import bores
-import bores.simulation.process_executor as process_executor
+import bores.simulation.ensemble.executors.process as process
 from bores.errors import EnsembleError, ValidationError
 from bores.simulation.control import RunGroup
-from bores.simulation.ensemble import (
+from bores.simulation.ensemble.executors.process import (
+    InterruptWatch,
+    ProcessExecutor,
+    classify_exit,
+    exceeds_baseline,
+    hold_interrupts,
+)
+from bores.simulation.ensemble.resources.planning import MEBIBYTE
+from bores.simulation.ensemble.run import (
     LOW_MEMORY,
     Ensemble,
     EnsembleEvent,
@@ -28,16 +36,8 @@ from bores.simulation.ensemble import (
     EnsembleSummary,
     Member,
 )
+from bores.simulation.ensemble.scheduler import FailureKind, SchedulerOptions
 from bores.simulation.monitoring.metrics import Metric
-from bores.simulation.process_executor import (
-    InterruptWatch,
-    ProcessExecutor,
-    classify_exit,
-    exceeds_baseline,
-    hold_interrupts,
-)
-from bores.simulation.resources import MEBIBYTE
-from bores.simulation.scheduler import FailureKind, SchedulerOptions
 from bores.types import Integer
 from tests.simulation.factories import (
     build_case,
@@ -56,7 +56,7 @@ from tests.simulation.factories import (
     sum_pressure,
 )
 
-REPOSITORY = Path(__file__).parents[2]
+REPOSITORY = Path(__file__).parents[4]
 PLENTY = 2**40
 """Bytes no machine of ours has too few of."""
 
@@ -354,7 +354,7 @@ class TestCrashes:
     @pytest.fixture(autouse=True)
     def enough_memory(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """So that a kill counts as a crash on a machine that is short of memory too."""
-        monkeypatch.setattr(process_executor, "available_memory", lambda info: PLENTY)
+        monkeypatch.setattr(process, "available_memory", lambda info: PLENTY)
 
     @posix_only
     def test_the_others_run_and_the_failure_has_the_exit_code(self) -> None:

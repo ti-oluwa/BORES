@@ -22,10 +22,10 @@ before the member runs and dropped when it ends, so only running members take me
 How the parts fit together:
 
 - `Ensemble` describes the work and changes nothing when it runs, so it can be run again.
-- `Scheduler` (`bores.simulation.scheduler`) decides which member starts when, and what a failure
+- `Scheduler` (`bores.simulation.ensemble.scheduler`) decides which member starts when, and what a failure
   or a stop means.
 - An `Executor` carries that out. `SerialExecutor` runs the members in this process, one after
-  another. `ProcessExecutor` (`bores.simulation.process_executor`) runs them in worker processes,
+  another. `ProcessExecutor` (`bores.simulation.ensemble.executors.process`) runs them in worker processes,
   several at once.
 - `execute_member` is everything that happens where a member runs. It turns one `MemberJob` into
   `MemberEvent`s, and is the same for every executor.
@@ -43,7 +43,7 @@ picklable, makes an `AttemptHandle`, and sends on every event of
 The events are small. The summary vectors and the step history go to files in `MemberJob.directory`
 and never travel. A stop request calls `AttemptHandle.stop(reason)`. A worker that dies sends no
 `MemberEnded`, so the executor makes one, with `FailureKind.CRASHED` or `OUT_OF_MEMORY`. An event of
-an attempt that is over is ignored. `bores.simulation.worker` is that worker.
+an attempt that is over is ignored. `bores.simulation.ensemble.executors.worker` is that worker.
 """
 
 import collections
@@ -79,24 +79,14 @@ from bores.schedule.summary import SummaryReport
 from bores.serde.utils import safe_json_dumps
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.control import RunGroup, RunHandle, RunStatus, leave_current, make_current
-from bores.simulation.monitoring.displays import Display
-from bores.simulation.monitoring.ensemble import (
+from bores.simulation.ensemble.displays import (
     EnsembleInfo,
     EnsembleObserver,
     MemberProgress,
     build_ensemble_display_observer,
     describe_counts,
 )
-from bores.simulation.monitoring.history import HistoryObserver
-from bores.simulation.monitoring.metrics import (
-    Metric,
-    MetricRecorder,
-    read_peak_rss,
-    read_process_rss,
-)
-from bores.simulation.monitoring.observers import RunObserver, notify
-from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport, WellReport
-from bores.simulation.resources import (
+from bores.simulation.ensemble.resources.planning import (
     DEFAULT_MEMORY_FRACTION,
     MEBIBYTE,
     MEMORY_PER_CELL,
@@ -104,10 +94,7 @@ from bores.simulation.resources import (
     WORKER_MEMORY_FLOOR,
     estimate_member_memory,
 )
-from bores.simulation.results import RunSummary
-from bores.simulation.run import run_case
-from bores.simulation.runspec.options.newton import NewtonOptions
-from bores.simulation.scheduler import (
+from bores.simulation.ensemble.scheduler import (
     TERMINAL_STATES,
     FailureKind,
     MemberRecord,
@@ -117,6 +104,19 @@ from bores.simulation.scheduler import (
     SchedulerOptions,
     WorkerPool,
 )
+from bores.simulation.monitoring.displays import Display
+from bores.simulation.monitoring.history import HistoryObserver
+from bores.simulation.monitoring.metrics import (
+    Metric,
+    MetricRecorder,
+    read_peak_rss,
+    read_process_rss,
+)
+from bores.simulation.monitoring.observers import RunObserver, notify
+from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport, WellReport
+from bores.simulation.results import RunSummary
+from bores.simulation.run import run_case
+from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.ledger import MaterialBalanceLedger
 from bores.types import Boolean, Integer, Number, UnitSystem
 from bores.wells.model import TubingPerformance
@@ -1780,7 +1780,7 @@ def build_executor(*, ensemble: Ensemble) -> Executor:
     :raises ValidationError: For `"process"`, in a process that may not start others.
     """
     if ensemble.executor == "process":
-        from bores.simulation.process_executor import ProcessExecutor
+        from bores.simulation.ensemble.executors.process import ProcessExecutor
 
         return ProcessExecutor(ensemble=ensemble)
     return SerialExecutor()

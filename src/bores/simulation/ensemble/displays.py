@@ -19,7 +19,7 @@ from bores.types import Integer, Number
 if typing.TYPE_CHECKING:
     from pathlib import Path
 
-    from bores.simulation.ensemble import EnsembleSummary, MemberResult
+    from bores.simulation.ensemble.run import EnsembleSummary, MemberResult
     from bores.simulation.monitoring.metrics import Metric
 
 __all__ = [

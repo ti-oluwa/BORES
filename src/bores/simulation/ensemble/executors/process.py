@@ -3,7 +3,7 @@ Runs the members of an ensemble in worker processes, several at once.
 
 `ProcessExecutor` is the `Executor` behind `Ensemble(executor="process")`. It starts workers as
 members need them, reuses them, listens to all of them with one `wait`, and notices when one dies.
-What a worker does is in `bores.simulation.worker`. Everything here happens in the thread that
+What a worker does is in `bores.simulation.ensemble.executors.worker`. Everything here happens in the thread that
 iterates over the ensemble, except `wake`.
 
 **Starting.** Workers are always spawned, on every platform. Forking copies numba's threading layer
@@ -48,7 +48,25 @@ from pathlib import Path
 
 from bores.errors import EnsembleError, ValidationError
 from bores.simulation.case.base import SimulationCase
-from bores.simulation.ensemble import (
+from bores.simulation.ensemble.executors.numba_cache import install_numba_cache_lock
+from bores.simulation.ensemble.executors.worker import (
+    MemberReport,
+    RunAssignment,
+    StopRequest,
+    WorkerMessage,
+    WorkerReady,
+    WorkerSettings,
+    run_worker,
+)
+from bores.simulation.ensemble.resources.planning import (
+    MEBIBYTE,
+    available_memory,
+    detect_system_info,
+    estimate_member_memory,
+    plan_execution,
+    thread_budget_environment,
+)
+from bores.simulation.ensemble.run import (
     GROWTH_LIMIT,
     LOW_MEMORY,
     MISSING_GUARD,
@@ -62,25 +80,7 @@ from bores.simulation.ensemble import (
     count_active_cells,
     estimate_memory,
 )
-from bores.simulation.numba_cache import install_numba_cache_lock
-from bores.simulation.resources import (
-    MEBIBYTE,
-    available_memory,
-    detect_system_info,
-    estimate_member_memory,
-    plan_execution,
-    thread_budget_environment,
-)
-from bores.simulation.scheduler import PILOT_MEMORY, FailureKind, MemberState
-from bores.simulation.worker import (
-    MemberReport,
-    RunAssignment,
-    StopRequest,
-    WorkerMessage,
-    WorkerReady,
-    WorkerSettings,
-    run_worker,
-)
+from bores.simulation.ensemble.scheduler import PILOT_MEMORY, FailureKind, MemberState
 from bores.types import Boolean, Integer, Number
 
 __all__ = [
