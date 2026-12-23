@@ -22,9 +22,11 @@ from bores.blackoil.pressure import compute_phase_pressures
 from bores.blackoil.pvt.fused import (
     FlatFields,
     FlatTables,
+    GasWaterFields,
     LiveFields,
     LiveTables,
     evaluate_flat_phase,
+    evaluate_gas_water,
     evaluate_live_phase,
 )
 from bores.blackoil.pvt.regions import PVT
@@ -423,6 +425,30 @@ def get_water_cache_fields(cache: PVTCache) -> FlatFields:
     )
 
 
+def get_gas_water_cache_fields(cache: PVTCache) -> GasWaterFields:
+    """The cache arrays a gas-water pair writes, in the order `GasWaterFields` has them."""
+    return GasWaterFields(
+        water_fvf=cache.water_formation_volume_factor,
+        water_dfvf_dp=cache.dbw_dp,
+        water_viscosity=cache.water_viscosity,
+        water_dviscosity_dp=cache.dμw_dp,
+        water_density=cache.water_density,
+        water_ddensity_dp=cache.dρw_dp,
+        water_dfvf_dsolubility=cache.dbw_drsw,
+        water_ddensity_dsolubility=cache.dρw_drsw,
+        solubility=cache.water_gas_solubility_ratio,
+        dsolubility_dp=cache.drsw_dp,
+        gas_fvf=cache.gas_formation_volume_factor,
+        gas_dfvf_dp=cache.dbg_dp,
+        gas_viscosity=cache.gas_viscosity,
+        gas_dviscosity_dp=cache.dμg_dp,
+        gas_density=cache.gas_density,
+        gas_ddensity_dp=cache.dρg_dp,
+        vaporized_water=cache.vaporized_water_gas_ratio,
+        dvaporized_water_dp=cache.drvw_dp,
+    )
+
+
 def evaluate_fused_phases(
     *,
     cache: PVTCache,
@@ -438,6 +464,8 @@ def evaluate_fused_phases(
     gas_is_saturated: BooleanCellArray | None,
     solution_gor_ceiling: CellArray | None,
     vaporized_oil_ratio_ceiling: CellArray | None,
+    gas_solubility_in_water: CellArray | None,
+    water_is_saturated: BooleanCellArray | None,
     phases: tuple[bool, bool, bool],
     switching_only: Boolean,
 ) -> frozenset[FluidPhase]:
@@ -461,6 +489,8 @@ def evaluate_fused_phases(
     :param gas_is_saturated: Regime of the gas, if imposed.
     :param solution_gor_ceiling: The most `Rs` a cell may have, if limited.
     :param vaporized_oil_ratio_ceiling: The most `Rv` a cell may have, if limited.
+    :param gas_solubility_in_water: `Rsw` of every cell, if given.
+    :param water_is_saturated: Regime of the water, if imposed.
     :param phases: Whether to evaluate the oil, the water and the gas.
     :param switching_only: Whether to write only what the variable switching reads.
     :returns: The phases evaluated.
@@ -529,6 +559,41 @@ def evaluate_fused_phases(
     water_table = tables.water
     gas_table = tables.gas
     gas_dissolves_in_water = gas_table is not None and gas_table.has_solubility_in_water
+    # A dry gas and the water that holds it are read together, each from the other's table
+    gas_water_tables = (
+        gas_table.get_fused_gas_water_tables(water_table)
+        if run_water
+        and run_gas
+        and water_table is not None
+        and gas_table is not None
+        and gas_solubility_in_water is not None
+        and water_is_saturated is not None
+        else None
+    )
+    if (
+        gas_water_tables is not None
+        and gas_table is not None
+        and is_contiguous_float64(
+            water_pressure, gas_pressure, temperature, gas_solubility_in_water
+        )
+    ):
+        gas_water_fields = get_gas_water_cache_fields(cache)
+        if is_contiguous_float64(*gas_water_fields):
+            outside = evaluate_gas_water(
+                cells=region_cells,  # type: ignore[arg-type]
+                every_cell=every_cell,
+                tables=gas_water_tables,
+                water_pressure=water_pressure,
+                gas_pressure=gas_pressure,
+                temperature=temperature,
+                held=gas_solubility_in_water,  # type: ignore[arg-type]
+                water_saturated=water_is_saturated,  # type: ignore[arg-type]
+                switching_only=switching_only,
+                fields=gas_water_fields,
+            )
+            gas_table.warn_outside_pressure_range(outside)
+            done.update((FluidPhase.WATER, FluidPhase.GAS))
+
     water_tables = (
         water_table.get_fused_tables()
         if water_table is not None and not gas_dissolves_in_water
@@ -852,6 +917,8 @@ def compute_pvt_cache(
                 vaporized_oil_ratio=vaporized_oil_ratio,
                 oil_is_saturated=oil_is_saturated,
                 gas_is_saturated=gas_is_saturated,
+                gas_solubility_in_water=gas_solubility_in_water,
+                water_is_saturated=water_is_saturated,
                 solution_gor_ceiling=solution_gor_ceiling,
                 vaporized_oil_ratio_ceiling=vaporized_oil_ratio_ceiling,
                 phases=(run_oil, run_water, run_gas),

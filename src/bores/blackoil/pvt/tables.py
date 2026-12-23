@@ -25,8 +25,10 @@ from bores.blackoil.interpolation import (
 from bores.blackoil.pvt.data import PVTData, PVTDataSet, get_stb_to_volume_factor
 from bores.blackoil.pvt.fused import (
     FlatTables,
+    GasWaterTables,
     LiveTables,
     build_flat_tables,
+    build_gas_water_tables,
     build_live_tables,
 )
 from bores.blackoil.pvt.live_oil import invert_interpolators
@@ -781,6 +783,8 @@ class PVTTable(StoreSerializable):
         self._fused_tables: LiveTables | FlatTables | None = None
         """The tables of the fused evaluation, found on first use (`None` if it has none)."""
         self._fused_tables_built: bool = False
+        self._gas_water_tables: dict[int, GasWaterTables | None] = {}
+        """The tables of a dry gas with the water that holds it, by the water table's `id`."""
         """Whether `_fused_tables` has been looked for."""
         self._warned_outside_range: bool = False
         """Whether the fused evaluation has said that cells left the pressure knots."""
@@ -1418,6 +1422,86 @@ class PVTTable(StoreSerializable):
             self._fused_tables_built = True
         return self._fused_tables
 
+    def get_fused_gas_water_tables(self, water: "PVTTable") -> GasWaterTables | None:
+        """
+        Returns the tables `evaluate_gas_water` reads for this gas and the water that holds it,
+        built once per water table.
+
+        The gas must be a dry gas with `Rsw` (and `Rvw`, if it has it) at one salinity, the water
+        of one salinity with a dissolved-gas volume table, both in double precision with linear
+        tables of the same knots and with stock-tank densities, and neither warning on
+        extrapolation.
+
+        :param water: The water table.
+        :returns: The tables, or `None` for a pair with no fused form.
+        """
+        key = id(water)
+        if key not in self._gas_water_tables:
+            self._gas_water_tables[key] = self._build_gas_water_tables(water)
+        return self._gas_water_tables[key]
+
+    def _build_gas_water_tables(self, water: "PVTTable") -> GasWaterTables | None:
+        """Builds the tables of `get_fused_gas_water_tables`."""
+        data = self._data
+        water_density = water._stock_tank_water_density
+        gas_density = self._stock_tank_gas_density
+        solubility_table = data.solubility_in_water_table
+        live_names = (
+            "solution_gor",
+            "vaporized_oil_gas_ratio",
+            "bubble_point_pressure",
+            "dew_point_pressure",
+            "undersaturated_formation_volume_factor",
+            "undersaturated_viscosity",
+        )
+        if (
+            self._phase != FluidPhase.GAS
+            or water._phase != FluidPhase.WATER
+            or not self.has_solubility_in_water
+            or not water._water_constant_salinity
+            or not water.has("dissolved_gas_volume")
+            or self.warn_on_extrapolation
+            or water.warn_on_extrapolation
+            or self.dtype != np.float64
+            or water.dtype != np.float64
+            or any(self.has(name) for name in live_names)
+            or water_density is None
+            or gas_density is None
+            or solubility_table is None
+            or solubility_table.shape[2] != 1
+        ):
+            return None
+
+        solubility = getattr(
+            build_linear_2d_interpolator(
+                data.pressures, data.temperatures, solubility_table[:, :, 0]
+            ),
+            "table",
+            None,
+        )
+        tables = {
+            "water_fvf": water.get_linear_table("formation_volume_factor"),
+            "water_viscosity": water.get_linear_table("viscosity"),
+            "dissolved_volume": water.get_linear_table("dissolved_gas_volume"),
+            "solubility": solubility,
+            "gas_fvf": self.get_linear_table("formation_volume_factor"),
+            "gas_viscosity": self.get_linear_table("viscosity"),
+            "gas_density": self.get_linear_table("density"),
+        }
+        if any(table is None for table in tables.values()):
+            return None
+        return build_gas_water_tables(
+            **tables,  # type: ignore[arg-type]
+            vaporized_water=(
+                self.get_linear_table("vaporized_water_gas_ratio")
+                if self.has_vaporized_water
+                else None
+            ),
+            stock_tank_water_density=water_density,
+            stock_tank_gas_density=gas_density,
+            stb_to_volume=self._stb_to_volume,
+        )
+
     def _build_fused_tables(self) -> LiveTables | FlatTables | None:
         """Builds the tables of `get_fused_tables`."""
         fvf = self.get_linear_table("formation_volume_factor")
@@ -1696,6 +1780,7 @@ class PVTTable(StoreSerializable):
         factor = self._stb_to_volume
         own = self._stock_tank_oil_density if oil else self._stock_tank_gas_density
         other = self._stock_tank_gas_density if oil else self._stock_tank_oil_density
+        assert own is not None and other is not None
         ratio_name = "solution_gor" if oil else "vaporized_oil_gas_ratio"
         arguments: dict[str, typing.Any] = (
             {"solution_gor": held, "bubble_point_pressure": saturation_pressure}
@@ -1712,7 +1797,8 @@ class PVTTable(StoreSerializable):
                 )
             )
         else:
-            ratio = np.where(saturated, self.query(ratio_name, pressure, temperature), held)
+            ratio = np.where(saturated, self.query(ratio_name, pressure, temperature), held)  # type: ignore[arg-type]
+
         other_per_volume = other / factor if oil else other * factor
         # Multiplied before the conversion, as `curve_density` and the undersaturated branch are
         density = (
@@ -1720,11 +1806,14 @@ class PVTTable(StoreSerializable):
         ) / volume_factor
         if not derivative:
             return density
+
         volume_factor_slope = np.asarray(
             self.db_dp(pressure, temperature, saturated=saturated, **arguments)
         )
         ratio_slope = np.where(
-            saturated, self.query(ratio_name, pressure, temperature, derivative=True), 0.0
+            saturated,
+            self.query(ratio_name, pressure, temperature, derivative=True),  # type: ignore[arg-type]
+            0.0,
         )
         return (other_per_volume * ratio_slope - density * volume_factor_slope) / volume_factor
 
@@ -1780,6 +1869,7 @@ class PVTTable(StoreSerializable):
             density = (
                 stock_tank_gas_density + ratio * stock_tank_oil_density * self._stb_to_volume
             ) / volume_factor
+
         if derivative:
             ratio_slope = np.asarray(
                 self.query(ratio_name, pressure, temperature, derivative=True)

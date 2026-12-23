@@ -306,6 +306,60 @@ def build_constant_salinity_water_table(dtype: np.dtype | None = None) -> PVTTab
     return PVTTable(data=data, pvt=static, validate=False)
 
 
+def build_swelling_water_table(dtype: np.dtype | None = None) -> PVTTable:
+    """
+    A water table of one salinity that swells with dissolved gas, as `build_water_table` does,
+    and so has a fused form beside a gas that dissolves in it.
+    """
+    pressure_grid, _ = np.meshgrid(PRESSURES, TEMPERATURES, indexing="ij")
+    gas_free = 1.02 * np.exp(-3e-6 * (pressure_grid - 14.7))
+    shape = (len(PRESSURES), len(TEMPERATURES), 1)
+    data = PVTData(
+        phase=FluidPhase.WATER,
+        pressures=PRESSURES,
+        temperatures=TEMPERATURES,
+        salinities=SALINITIES[1:2],
+        viscosity_table=np.full(shape, 0.5) + 1e-5 * pressure_grid[..., None],
+        formation_volume_factor_table=gas_free[..., None],
+        density_table=(WATER_STOCK_TANK_DENSITY / gas_free)[..., None],
+        compressibility_table=np.full(shape, 3e-6),
+        gas_free_water_fvf_table=gas_free,
+        dissolved_gas_volume_table=0.02 + 1e-6 * pressure_grid,
+        dtype=dtype,
+    )
+    static = StaticPVT(
+        stock_tank_oil_density=53.0,
+        stock_tank_gas_density=0.0494,
+        stock_tank_water_density=WATER_STOCK_TANK_DENSITY,
+    )
+    return PVTTable(data=data, pvt=static, validate=False)
+
+
+def build_dry_gas_in_water_table(dtype: np.dtype | None = None) -> PVTTable:
+    """
+    A dry gas that dissolves in water of one salinity (`Rsw`) and carries water as vapor (`Rvw`),
+    which is a CO2 and brine pair's gas.
+    """
+    pressure_grid, temperature_grid = np.meshgrid(PRESSURES, TEMPERATURES, indexing="ij")
+    data = PVTData(
+        phase=FluidPhase.GAS,
+        pressures=PRESSURES,
+        temperatures=TEMPERATURES,
+        salinities=SALINITIES[1:2],
+        viscosity_table=_gas_viscosity_dry(pressure_grid, temperature_grid),
+        formation_volume_factor_table=_gas_fvf_dry(pressure_grid, temperature_grid),
+        density_table=_gas_density_at_saturation(pressure_grid, temperature_grid),
+        compressibility_factor_table=0.95 - 4e-5 * pressure_grid,
+        solubility_in_water_table=gas_solubility_in_water(pressure_grid)[..., None]
+        * (1.0 - 0.001 * (temperature_grid[..., None] - 150.0)),
+        vaporized_water_ratio_table=1e-6
+        * (1.0 + 1e-4 * pressure_grid)
+        * (1.0 + 0.002 * (temperature_grid - 150.0)),
+        dtype=dtype,
+    )
+    return PVTTable(data=data, pvt=_static_pvt(), validate=False)
+
+
 class SingleRegionPVT:
     """Stands in for `PVT`: every region has the same tables (`compute_pvt_cache` only indexes it)."""
 

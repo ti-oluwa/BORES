@@ -14,8 +14,12 @@ Two shapes of phase are covered:
   of 2-D tables over `(P, T)`, and an undersaturated branch of 3-D tables over `(P, T, Rs or Rv)`.
 - A *flat* phase, which holds none (dead oil, dry gas, water of one salinity): 2-D tables only.
 
-Anything else (cubic tables, the compressibility branch of an oil, gas dissolved in water, several
-salinities) has no fused form, and `PVTTable.get_fused_tables` returns `None` for it.
+A third shape is a *gas-water pair*: a dry gas that dissolves in a water of one salinity, which the
+water then holds (CO2/brine). Each phase's values depend on the other's table, so one kernel
+evaluates both.
+
+Anything else (cubic tables, the compressibility branch of an oil, a wet gas that dissolves in water,
+several salinities) has no fused form, and `PVTTable.get_fused_tables` returns `None` for it.
 """
 
 import typing
@@ -37,11 +41,15 @@ from bores.types import (
 __all__ = [
     "FlatFields",
     "FlatTables",
+    "GasWaterFields",
+    "GasWaterTables",
     "LiveFields",
     "LiveTables",
     "build_flat_tables",
+    "build_gas_water_tables",
     "build_live_tables",
     "evaluate_flat_phase",
+    "evaluate_gas_water",
     "evaluate_live_phase",
 ]
 
@@ -222,6 +230,139 @@ class FlatFields(typing.NamedTuple):
     """`∂Rs/∂P`, written only for tables with `zero_ratio`."""
 
 
+class GasWaterTables(typing.NamedTuple):
+    """
+    The linear tables of a dry gas and the water of one salinity that holds it, flat for numba.
+
+    Every table shares the pressure and temperature knots. A `*_slopes` array holds `∂/∂P` of the
+    values before it.
+    """
+
+    pressures: NumberArray[OneDimension]
+    """Pressure knots, shared by every table."""
+
+    temperatures: NumberArray[OneDimension]
+    """Temperature knots, shared by every table."""
+
+    water_fvf: np.ndarray
+    """`1 / Bw` of the water with no gas in it."""
+
+    water_fvf_slopes: np.ndarray
+    """`∂(1/Bw)/∂P`."""
+
+    water_viscosity: np.ndarray
+    """Water viscosity."""
+
+    water_viscosity_slopes: np.ndarray
+    """`∂μw/∂P`."""
+
+    dissolved_volume: np.ndarray
+    """`DV`, the volume the dissolved gas adds to the water, per unit of `Rsw / f`."""
+
+    dissolved_volume_slopes: np.ndarray
+    """`∂DV/∂P`."""
+
+    solubility: np.ndarray
+    """`Rsw`, the most gas the water holds, at the table's salinity."""
+
+    solubility_slopes: np.ndarray
+    """`∂Rsw/∂P`."""
+
+    gas_fvf: np.ndarray
+    """`1 / Bg`."""
+
+    gas_fvf_slopes: np.ndarray
+    """`∂(1/Bg)/∂P`."""
+
+    gas_viscosity: np.ndarray
+    """Gas viscosity."""
+
+    gas_viscosity_slopes: np.ndarray
+    """`∂μg/∂P`."""
+
+    gas_density: np.ndarray
+    """Gas density."""
+
+    gas_density_slopes: np.ndarray
+    """`∂ρg/∂P`."""
+
+    vaporized_water: np.ndarray
+    """`Rvw`, the water the gas carries as vapor. Empty when the gas table has none."""
+
+    vaporized_water_slopes: np.ndarray
+    """`∂Rvw/∂P`. Empty when the gas table has none."""
+
+    has_vaporized_water: Boolean
+    """Whether the gas table has `Rvw`, which is then written."""
+
+    stock_tank_water_density: Number
+    """Density of the water at stock-tank conditions."""
+
+    stock_tank_gas_density: Number
+    """Density of the gas at stock-tank conditions."""
+
+    stb_to_volume: Number
+    """Converts a ratio in standard volumes per stock-tank barrel to a volume ratio."""
+
+
+class GasWaterFields(typing.NamedTuple):
+    """The cache arrays a gas-water pair writes, of the cache's own dtype and length `n_cells`."""
+
+    water_fvf: NumberArray[OneDimension]
+    """Water formation volume factor `Bw`, with the dissolved gas."""
+
+    water_dfvf_dp: NumberArray[OneDimension]
+    """`∂Bw/∂P`, along the solubility curve for a saturated cell."""
+
+    water_viscosity: NumberArray[OneDimension]
+    """Water viscosity."""
+
+    water_dviscosity_dp: NumberArray[OneDimension]
+    """`∂μw/∂P`."""
+
+    water_density: NumberArray[OneDimension]
+    """Water density, with the dissolved gas."""
+
+    water_ddensity_dp: NumberArray[OneDimension]
+    """`∂ρw/∂P`, along the solubility curve for a saturated cell."""
+
+    water_dfvf_dsolubility: NumberArray[OneDimension]
+    """`∂Bw/∂Rsw` at constant pressure, `NaN` for a saturated cell."""
+
+    water_ddensity_dsolubility: NumberArray[OneDimension]
+    """`∂ρw/∂Rsw` at constant pressure, `NaN` for a saturated cell."""
+
+    solubility: NumberArray[OneDimension]
+    """`Rsw` on the solubility curve at the cell's water pressure."""
+
+    dsolubility_dp: NumberArray[OneDimension]
+    """`∂Rsw/∂P`."""
+
+    gas_fvf: NumberArray[OneDimension]
+    """Gas formation volume factor `Bg`."""
+
+    gas_dfvf_dp: NumberArray[OneDimension]
+    """`∂Bg/∂P`."""
+
+    gas_viscosity: NumberArray[OneDimension]
+    """Gas viscosity."""
+
+    gas_dviscosity_dp: NumberArray[OneDimension]
+    """`∂μg/∂P`."""
+
+    gas_density: NumberArray[OneDimension]
+    """Gas density."""
+
+    gas_ddensity_dp: NumberArray[OneDimension]
+    """`∂ρg/∂P`."""
+
+    vaporized_water: NumberArray[OneDimension]
+    """`Rvw` at the cell's gas pressure, written when the tables have it."""
+
+    dvaporized_water_dp: NumberArray[OneDimension]
+    """`∂Rvw/∂P`, written when the tables have `Rvw`."""
+
+
 def get_shared_knots(
     tables: typing.Sequence[LinearTable],
 ) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension]] | None:
@@ -347,6 +488,76 @@ def build_live_tables(
         branch_viscosity=branch_viscosity.values,
         branch_viscosity_slopes=branch_viscosity.slopes,
         stock_tank_oil_density=float(stock_tank_oil_density),
+        stock_tank_gas_density=float(stock_tank_gas_density),
+        stb_to_volume=float(stb_to_volume),
+    )
+
+
+def build_gas_water_tables(
+    *,
+    water_fvf: LinearTable,
+    water_viscosity: LinearTable,
+    dissolved_volume: LinearTable,
+    solubility: LinearTable,
+    gas_fvf: LinearTable,
+    gas_viscosity: LinearTable,
+    gas_density: LinearTable,
+    vaporized_water: LinearTable | None,
+    stock_tank_water_density: Number,
+    stock_tank_gas_density: Number,
+    stb_to_volume: Number,
+) -> GasWaterTables | None:
+    """
+    Gathers the tables of a dry gas and the water that holds it for `evaluate_gas_water`.
+
+    :param water_fvf: The water's gas-free `Bw` table, stored as `1 / B`.
+    :param water_viscosity: The water's viscosity table.
+    :param dissolved_volume: The water's dissolved-gas volume table.
+    :param solubility: The gas's `Rsw` table at the water's salinity.
+    :param gas_fvf: The gas's `Bg` table, stored as `1 / B`.
+    :param gas_viscosity: The gas's viscosity table.
+    :param gas_density: The gas's density table.
+    :param vaporized_water: The gas's `Rvw` table, or `None` if it has none.
+    :param stock_tank_water_density: Density of the water at stock-tank conditions.
+    :param stock_tank_gas_density: Density of the gas at stock-tank conditions.
+    :param stb_to_volume: Converts a standard-volume ratio to a volume ratio.
+    :returns: The tables, or `None` if the kernel cannot read them.
+    """
+    reciprocals = (water_fvf, gas_fvf)
+    plain = [water_viscosity, dissolved_volume, solubility, gas_viscosity, gas_density]
+    if vaporized_water is not None:
+        plain.append(vaporized_water)
+    if not (
+        all(can_fuse(table, reciprocal=True, third=False) for table in reciprocals)
+        and all(can_fuse(table, reciprocal=False, third=False) for table in plain)
+    ):
+        return None
+
+    knots = get_shared_knots([*reciprocals, *plain])
+    if knots is None:
+        return None
+    nothing = np.empty(0, dtype=np.float64)
+    return GasWaterTables(
+        pressures=knots[0],
+        temperatures=knots[1],
+        water_fvf=water_fvf.values,
+        water_fvf_slopes=water_fvf.slopes,
+        water_viscosity=water_viscosity.values,
+        water_viscosity_slopes=water_viscosity.slopes,
+        dissolved_volume=dissolved_volume.values,
+        dissolved_volume_slopes=dissolved_volume.slopes,
+        solubility=solubility.values,
+        solubility_slopes=solubility.slopes,
+        gas_fvf=gas_fvf.values,
+        gas_fvf_slopes=gas_fvf.slopes,
+        gas_viscosity=gas_viscosity.values,
+        gas_viscosity_slopes=gas_viscosity.slopes,
+        gas_density=gas_density.values,
+        gas_density_slopes=gas_density.slopes,
+        vaporized_water=nothing if vaporized_water is None else vaporized_water.values,
+        vaporized_water_slopes=nothing if vaporized_water is None else vaporized_water.slopes,
+        has_vaporized_water=vaporized_water is not None,
+        stock_tank_water_density=float(stock_tank_water_density),
         stock_tank_gas_density=float(stock_tank_gas_density),
         stb_to_volume=float(stb_to_volume),
     )
@@ -838,4 +1049,231 @@ def evaluate_flat_phase(
             out_dfvf_dstate[cell] = b - b + unread
             out_dviscosity_dstate[cell] = mu - mu + unread
             out_ddensity_dstate[cell] = rho - rho + unread
+    return outside
+
+
+@numba.njit(cache=True, parallel=True, error_model="numpy", boundscheck=False)
+def evaluate_gas_water(
+    cells: NumberArray[OneDimension],
+    every_cell: Boolean,
+    tables: GasWaterTables,
+    water_pressure: NumberArray[OneDimension],
+    gas_pressure: NumberArray[OneDimension],
+    temperature: NumberArray[OneDimension],
+    held: NumberArray[OneDimension],
+    water_saturated: NumberArray[OneDimension],
+    switching_only: Boolean,
+    fields: GasWaterFields,
+) -> Integer:
+    """
+    Evaluates a dry gas and the water that holds it over a region's cells, in one parallel pass.
+
+    The water holds `Rsw` of gas, which swells it: `Bw = Bw,gf + Rsw·DV / f` and
+    `ρw = (ρw,SC + Rsw·ρg,SC / f) / Bw`. A saturated cell holds the most the gas table says it can
+    at its water pressure, and moves along that curve: its pressure derivatives add the change of
+    `Rsw` with pressure, and it has no derivative with respect to `Rsw`, which is `NaN`. An
+    undersaturated cell holds the `Rsw` it is given.
+
+    :param cells: The region's cells, unread when `every_cell`.
+    :param every_cell: Whether the region holds every cell.
+    :param tables: The linear tables of the gas and the water.
+    :param water_pressure: Water pressure of every cell.
+    :param gas_pressure: Gas pressure of every cell.
+    :param temperature: Temperature of every cell.
+    :param held: The `Rsw` of every cell, read where it is undersaturated.
+    :param water_saturated: Whether each cell's water is saturated with gas, as `0` and `1`.
+    :param switching_only: Write only the formation volume factors and the solubility.
+    :param fields: The cache arrays written.
+    :returns: How many pressures, water and gas, lie outside the tables' knots.
+    """
+    pressures = tables.pressures
+    temperatures = tables.temperatures
+    water_fvf = tables.water_fvf
+    water_fvf_slopes = tables.water_fvf_slopes
+    water_viscosity = tables.water_viscosity
+    water_viscosity_slopes = tables.water_viscosity_slopes
+    dissolved_volume = tables.dissolved_volume
+    dissolved_volume_slopes = tables.dissolved_volume_slopes
+    solubility = tables.solubility
+    solubility_slopes = tables.solubility_slopes
+    gas_fvf = tables.gas_fvf
+    gas_fvf_slopes = tables.gas_fvf_slopes
+    gas_viscosity = tables.gas_viscosity
+    gas_viscosity_slopes = tables.gas_viscosity_slopes
+    gas_density = tables.gas_density
+    gas_density_slopes = tables.gas_density_slopes
+    vaporized_water = tables.vaporized_water
+    vaporized_water_slopes = tables.vaporized_water_slopes
+    has_vaporized_water = tables.has_vaporized_water
+    water_density_at_stock_tank = tables.stock_tank_water_density
+    gas_density_at_stock_tank = tables.stock_tank_gas_density
+    factor = tables.stb_to_volume
+    out_water_fvf = fields.water_fvf
+    out_water_dfvf_dp = fields.water_dfvf_dp
+    out_water_viscosity = fields.water_viscosity
+    out_water_dviscosity_dp = fields.water_dviscosity_dp
+    out_water_density = fields.water_density
+    out_water_ddensity_dp = fields.water_ddensity_dp
+    out_water_dfvf_dsolubility = fields.water_dfvf_dsolubility
+    out_water_ddensity_dsolubility = fields.water_ddensity_dsolubility
+    out_solubility = fields.solubility
+    out_dsolubility_dp = fields.dsolubility_dp
+    out_gas_fvf = fields.gas_fvf
+    out_gas_dfvf_dp = fields.gas_dfvf_dp
+    out_gas_viscosity = fields.gas_viscosity
+    out_gas_dviscosity_dp = fields.gas_dviscosity_dp
+    out_gas_density = fields.gas_density
+    out_gas_ddensity_dp = fields.gas_ddensity_dp
+    out_vaporized_water = fields.vaporized_water
+    out_dvaporized_water_dp = fields.dvaporized_water_dp
+
+    count = water_pressure.shape[0] if every_cell else cells.shape[0]
+    outside = 0
+    for position in numba.prange(count):
+        cell = np.int64(position) if every_cell else np.int64(cells[position])
+        if water_pressure[cell] < pressures[0] or water_pressure[cell] > pressures[-1]:
+            outside += 1
+        if gas_pressure[cell] < pressures[0] or gas_pressure[cell] > pressures[-1]:
+            outside += 1
+
+        # The water, at its own pressure
+        i, j, toward_next_t, toward_this_t, toward_next_p, inside = locate_cell(
+            pressures, temperatures, water_pressure[cell], temperature[cell]
+        )
+        gas_free_b, gas_free_db_dp = read_curve(
+            values=water_fvf,
+            slopes=water_fvf_slopes,
+            reciprocal=True,
+            i=i,
+            j=j,
+            toward_next_temperature=toward_next_t,
+            toward_this_temperature=toward_this_t,
+            toward_next_pressure=toward_next_p,
+            inside=inside,
+        )
+        volume, volume_dp = read_curve(
+            values=dissolved_volume,
+            slopes=dissolved_volume_slopes,
+            reciprocal=False,
+            i=i,
+            j=j,
+            toward_next_temperature=toward_next_t,
+            toward_this_temperature=toward_this_t,
+            toward_next_pressure=toward_next_p,
+            inside=inside,
+        )
+        limit, limit_dp = read_curve(
+            values=solubility,
+            slopes=solubility_slopes,
+            reciprocal=False,
+            i=i,
+            j=j,
+            toward_next_temperature=toward_next_t,
+            toward_this_temperature=toward_this_t,
+            toward_next_pressure=toward_next_p,
+            inside=inside,
+        )
+        water_mu, water_dmu_dp = read_curve(
+            values=water_viscosity,
+            slopes=water_viscosity_slopes,
+            reciprocal=False,
+            i=i,
+            j=j,
+            toward_next_temperature=toward_next_t,
+            toward_this_temperature=toward_this_t,
+            toward_next_pressure=toward_next_p,
+            inside=inside,
+        )
+        saturated = water_saturated[cell] != 0.0
+        dissolved = limit if saturated else held[cell]
+        out_solubility[cell] = limit
+        b = gas_free_b + dissolved * volume / factor
+        out_water_fvf[cell] = b
+
+        # The gas, at its own pressure
+        i, j, toward_next_t, toward_this_t, toward_next_p, inside = locate_cell(
+            pressures, temperatures, gas_pressure[cell], temperature[cell]
+        )
+        gas_b, gas_db_dp = read_curve(
+            values=gas_fvf,
+            slopes=gas_fvf_slopes,
+            reciprocal=True,
+            i=i,
+            j=j,
+            toward_next_temperature=toward_next_t,
+            toward_this_temperature=toward_this_t,
+            toward_next_pressure=toward_next_p,
+            inside=inside,
+        )
+        gas_mu, gas_dmu_dp = read_curve(
+            values=gas_viscosity,
+            slopes=gas_viscosity_slopes,
+            reciprocal=False,
+            i=i,
+            j=j,
+            toward_next_temperature=toward_next_t,
+            toward_this_temperature=toward_this_t,
+            toward_next_pressure=toward_next_p,
+            inside=inside,
+        )
+        gas_rho, gas_drho_dp = read_curve(
+            values=gas_density,
+            slopes=gas_density_slopes,
+            reciprocal=False,
+            i=i,
+            j=j,
+            toward_next_temperature=toward_next_t,
+            toward_this_temperature=toward_this_t,
+            toward_next_pressure=toward_next_p,
+            inside=inside,
+        )
+        out_gas_fvf[cell] = gas_b
+        if switching_only:
+            continue
+
+        # The water's derivatives, from the reads above
+        db_dp = gas_free_db_dp + dissolved * volume_dp / factor
+        mass = water_density_at_stock_tank + dissolved * gas_density_at_stock_tank / factor
+        water_rho = mass / b
+        dwater_rho_dp = -water_rho * db_dp / b
+        db_dsolubility = volume / factor
+        dwater_rho_dsolubility = (
+            gas_density_at_stock_tank / factor * b - mass * db_dsolubility
+        ) / b**2
+        out_water_viscosity[cell] = water_mu
+        out_water_dviscosity_dp[cell] = water_dmu_dp
+        out_water_density[cell] = water_rho
+        out_dsolubility_dp[cell] = limit_dp
+        if saturated:
+            # Moves along the solubility curve, so `Rsw` is not independent
+            out_water_dfvf_dp[cell] = db_dp + db_dsolubility * limit_dp
+            out_water_ddensity_dp[cell] = dwater_rho_dp + dwater_rho_dsolubility * limit_dp
+            out_water_dfvf_dsolubility[cell] = np.nan
+            out_water_ddensity_dsolubility[cell] = np.nan
+        else:
+            out_water_dfvf_dp[cell] = db_dp + 0.0
+            out_water_ddensity_dp[cell] = dwater_rho_dp + 0.0
+            out_water_dfvf_dsolubility[cell] = db_dsolubility
+            out_water_ddensity_dsolubility[cell] = dwater_rho_dsolubility
+
+        # Gas
+        out_gas_dfvf_dp[cell] = gas_db_dp
+        out_gas_viscosity[cell] = gas_mu
+        out_gas_dviscosity_dp[cell] = gas_dmu_dp
+        out_gas_density[cell] = gas_rho
+        out_gas_ddensity_dp[cell] = gas_drho_dp
+        if has_vaporized_water:
+            rvw, drvw_dp = read_curve(
+                values=vaporized_water,
+                slopes=vaporized_water_slopes,
+                reciprocal=False,
+                i=i,
+                j=j,
+                toward_next_temperature=toward_next_t,
+                toward_this_temperature=toward_this_t,
+                toward_next_pressure=toward_next_p,
+                inside=inside,
+            )
+            out_vaporized_water[cell] = rvw
+            out_dvaporized_water_dp[cell] = drvw_dp
     return outside

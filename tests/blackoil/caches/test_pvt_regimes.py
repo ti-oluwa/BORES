@@ -13,9 +13,11 @@ from tests.blackoil.pvt.synthetic_tables import (
     build_constant_salinity_water_table,
     build_dead_oil_table,
     build_deck_dead_oil_table,
+    build_dry_gas_in_water_table,
     build_dry_gas_table,
     build_gas_table,
     build_oil_table,
+    build_swelling_water_table,
     build_water_table,
     gas_solubility_in_water,
     solution_gor_at_saturation,
@@ -1026,3 +1028,109 @@ class TestOutsideTheTable:
                 out=make_new_cache(2, dtype=np.float64, diagnostics=False),
             )
         assert caplog.records == []
+
+
+class TestFusedGasWater:
+    """A dry gas and the water that holds it are read together, and equal the general path."""
+
+    PRESSURES = np.array([
+        500.0,
+        250.0,
+        3000.0,
+        6000.0,
+        8000.0,
+        3125.0,
+        1500.0,
+        4800.0,
+        900.0,
+        np.nan,
+    ])
+    TEMPERATURES = np.array([200.0, 100.0, 250.0, 300.0, 225.0, 150.0, 175.0, 200.0, 225.0, 200.0])
+    SOLUBILITIES = np.array([10.0, 12.0, 8.0, 30.0, 25.0, 9.0, 14.0, 18.0, 11.0, 15.0])
+    REGIME = np.array([True, False, True, False, False, True, False, True, False, True])
+
+    @staticmethod
+    def build_pvt() -> SingleRegionPVT:
+        double = np.dtype(np.float64)
+        return SingleRegionPVT(
+            gas=build_dry_gas_in_water_table(double), water=build_swelling_water_table(double)
+        )
+
+    def arguments(self, **overrides: object) -> dict[str, object]:
+        count = len(self.PRESSURES)
+        arguments: dict[str, object] = {
+            "pressure": self.PRESSURES.copy(),
+            "temperature": self.TEMPERATURES.copy(),
+            "solution_gas_oil_ratio": np.zeros(count),
+            "pvt_region": np.ones(count, dtype=int),
+            "pvt": self.build_pvt(),
+            "dtype": np.float64,
+            "oil_is_saturated": np.ones(count, dtype=bool),
+            "gas_is_saturated": np.ones(count, dtype=bool),
+            "water_is_saturated": self.REGIME.copy(),
+            "gas_solubility_in_water": self.SOLUBILITIES.copy(),
+        }
+        arguments.update(overrides)
+        return arguments
+
+    def test_the_pair_has_a_fused_form(self) -> None:
+        tables = self.build_pvt().region(1).tables
+        assert tables.gas.get_fused_gas_water_tables(tables.water) is not None
+
+    @pytest.mark.parametrize("switching_only", [False, True], ids=["full", "switching_only"])
+    def test_every_field_equals_the_general_path(self, switching_only: bool) -> None:
+        arguments = self.arguments(switching_only=switching_only)
+        count = len(self.PRESSURES)
+        general = compute_pvt_cache(
+            **arguments,  # type: ignore[arg-type]
+            out=make_new_cache(count, dtype=np.float64, diagnostics=True),
+            diagnostics=True,
+        )
+        fused = compute_pvt_cache(
+            **arguments,  # type: ignore[arg-type]
+            out=make_new_cache(count, dtype=np.float64, diagnostics=False),
+        )
+        for field in PVTCache._fields:
+            produced = getattr(fused, field)
+            if produced is not None:
+                np.testing.assert_array_equal(produced, getattr(general, field), err_msg=field)
+        # A kernel that wrote nothing would leave the `NaN` the cache starts with, so what a
+        # healthy cell has is read back
+        healthy = np.isfinite(self.PRESSURES)
+        for field in ("water_formation_volume_factor", "gas_formation_volume_factor"):
+            assert np.all(np.isfinite(getattr(fused, field)[healthy])), field
+
+    def test_the_kernel_runs_once_for_both_phases(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import bores.blackoil.caches.pvt as module
+
+        calls: list[int] = []
+        original = module.evaluate_gas_water
+
+        def spy(**keywords: object) -> int:
+            calls.append(1)
+            return original(**keywords)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(module, "evaluate_gas_water", spy)
+        arguments = self.arguments()
+        compute_pvt_cache(
+            **arguments,  # type: ignore[arg-type]
+            out=make_new_cache(len(self.PRESSURES), dtype=np.float64, diagnostics=False),
+        )
+        assert calls == [1]
+
+    def test_a_pair_without_the_water_solubility_given_takes_the_general_path(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import bores.blackoil.caches.pvt as module
+
+        calls: list[int] = []
+        monkeypatch.setattr(module, "evaluate_gas_water", lambda **keywords: calls.append(1))
+        count = len(self.PRESSURES)
+        arguments = self.arguments(
+            gas_solubility_in_water=None, water_is_saturated=np.ones(count, dtype=bool)
+        )
+        compute_pvt_cache(
+            **arguments,  # type: ignore[arg-type]
+            out=make_new_cache(count, dtype=np.float64, diagnostics=False),
+        )
+        assert calls == []
