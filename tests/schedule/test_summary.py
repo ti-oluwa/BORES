@@ -15,6 +15,7 @@ from bores.schedule.summary import (
     as_dataframe,
     build_summary_items,
     build_summary_schedule,
+    get_shared_value,
     get_workspace,
     record_at,
     record_every,
@@ -539,3 +540,41 @@ class TestRecordAt:
 
     def test_a_custom_name_is_kept(self) -> None:
         assert record_at(quantities=[Elapsed()], time=1.0, name="mine").name == "mine"
+
+
+class TestSharedValues:
+    """Vectors recorded together compute a shared value once, and no longer than the call."""
+
+    class Reader:
+        def __init__(self, key: str, calls: list[int]) -> None:
+            self.key = key
+            self.calls = calls
+
+        def __call__(self, model: object, context: ScheduleContext) -> Number:
+            def compute() -> int:
+                self.calls.append(1)
+                return len(self.calls)
+
+            return get_shared_value(context=context, key="volume", compute=compute)
+
+    def test_vectors_of_one_call_compute_it_once(self) -> None:
+        calls: list[int] = []
+        report = SummaryReport()
+        action = RecordSummary(quantities=[self.Reader("A", calls), self.Reader("B", calls)])
+        action(None, ScheduleContext(time=1.0, extra={"summary_report": report}))
+        assert len(calls) == 1
+        assert [record.value for record in report] == [1, 1]
+
+    def test_the_next_call_computes_it_again(self) -> None:
+        calls: list[int] = []
+        report = SummaryReport()
+        action = RecordSummary(quantities=[self.Reader("A", calls)])
+        for time in (1.0, 2.0):
+            action(None, ScheduleContext(time=time, extra={"summary_report": report}))
+        assert [record.value for record in report] == [1, 2]
+
+    def test_outside_a_recording_call_nothing_is_shared(self) -> None:
+        calls: list[int] = []
+        reader = self.Reader("A", calls)
+        context = ScheduleContext(time=1.0)
+        assert [reader(None, context), reader(None, context)] == [1, 2]

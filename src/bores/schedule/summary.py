@@ -50,6 +50,7 @@ __all__ = [
     "as_dataframe",
     "build_summary_items",
     "build_summary_schedule",
+    "get_shared_value",
     "get_workspace",
     "record_at",
     "record_every",
@@ -471,8 +472,10 @@ class RecordSummary(Action[ModelT]):
                 unit_system=context.unit_system,
             )
 
-        # Every vector is read before any is recorded, so one that fails records nothing
-        values = [quantity(model, context) for quantity in self.quantities]
+        # Every vector is read before any is recorded, so one that fails records nothing. The
+        # state does not change while they are read, so they share what each would recompute.
+        shared = attrs.evolve(context, extra={**context.extra, SHARED_VALUES_KEY: {}})
+        values = [quantity(model, shared) for quantity in self.quantities]
         for quantity, value in zip(self.quantities, values, strict=True):
             report.record(
                 key=quantity.key,
@@ -482,6 +485,34 @@ class RecordSummary(Action[ModelT]):
                 date=date,
             )
         return model
+
+
+T = typing.TypeVar("T")
+
+SHARED_VALUES_KEY = "shared_summary_values"
+"""Key in `ScheduleContext.extra` of the values `RecordSummary` lets its vectors share for one call."""
+
+
+def get_shared_value(
+    *, context: ScheduleContext, key: typing.Hashable, compute: typing.Callable[[], T]
+) -> T:
+    """
+    Returns a value that every vector read in one `RecordSummary` call can share.
+
+    Outside such a call there is nothing to share with, so the value is computed each time.
+    The shared value must not be changed by the caller.
+
+    :param context: The current moment's context.
+    :param key: What identifies the value among those the call shares.
+    :param compute: Computes the value when it has not been computed in this call.
+    :returns: The value.
+    """
+    shared = getattr(context, "extra", {}).get(SHARED_VALUES_KEY)
+    if not isinstance(shared, dict):
+        return compute()
+    if key not in shared:
+        shared[key] = compute()
+    return typing.cast(T, shared[key])
 
 
 def get_workspace(*, context: ScheduleContext) -> "SimulationWorkspace":

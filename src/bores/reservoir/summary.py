@@ -25,7 +25,7 @@ import numpy as np
 from bores.constants import c
 from bores.errors import SummaryError
 from bores.schedule.base import ScheduleContext
-from bores.schedule.summary import Summary, get_workspace
+from bores.schedule.summary import Summary, get_shared_value, get_workspace
 from bores.types import BooleanCellArray, CellArray, IntCellArray, Integer, Number, UnitSystem
 
 if typing.TYPE_CHECKING:
@@ -252,6 +252,25 @@ def compute_average_pressure(
     return (state.pressure[cell_mask] * weights[cell_mask]).sum() / total_weight
 
 
+def get_pore_volumes(
+    *, model: "CompiledBlackOilModel", workspace: "SimulationWorkspace", context: ScheduleContext
+) -> CellArray:
+    """
+    Computes every cell's pore volume at the run's current pressure, once for all the vectors
+    recorded together.
+
+    :param model: The model to read the reservoir from.
+    :param workspace: The run's workspace.
+    :param context: The current moment's context.
+    :returns: Shape `(n_cells,)` pore volumes. Do not change it.
+    """
+    return get_shared_value(
+        context=context,
+        key="pore_volumes",
+        compute=lambda: model.reservoir.compute_pore_volumes(workspace.reservoir.pressure),
+    )
+
+
 @attrs.frozen(kw_only=True, slots=True)
 class FieldVector(Summary["CompiledBlackOilModel"]):
     """
@@ -299,7 +318,7 @@ class FieldVector(Summary["CompiledBlackOilModel"]):
         :returns: The vector's value, at the pore volume the run holds now.
         """
         workspace = get_workspace(context=context)
-        pore_volumes = model.reservoir.compute_pore_volumes(workspace.reservoir.pressure)
+        pore_volumes = get_pore_volumes(model=model, workspace=workspace, context=context)
         return self.get_value(
             cell_mask=np.ones(pore_volumes.shape, dtype=bool),
             pore_volumes=pore_volumes,
@@ -361,7 +380,7 @@ class RegionVector(Summary["CompiledBlackOilModel"]):
         """
         workspace = get_workspace(context=context)
         reservoir = model.reservoir
-        pore_volumes = reservoir.compute_pore_volumes(workspace.reservoir.pressure)
+        pore_volumes = get_pore_volumes(model=model, workspace=workspace, context=context)
         fluid_in_place_regions = (
             reservoir.regions.fluid_in_place_region if reservoir.regions is not None else None
         )
@@ -741,7 +760,7 @@ class AquiferVector(Summary["CompiledBlackOilModel"]):
             raise SummaryError(f"{self.mnemonic}: there is no numerical aquifer {self.aquifer}.")
         return self.get_value(
             cells=cells,  # type: ignore[arg-type]
-            pore_volumes=reservoir.compute_pore_volumes(workspace.reservoir.pressure),
+            pore_volumes=get_pore_volumes(model=model, workspace=workspace, context=context),
             workspace=workspace,
             time=context.time,
         )

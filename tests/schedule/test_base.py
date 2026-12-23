@@ -309,3 +309,42 @@ class TestMinimumIntervalToleratesFloatNoise:
         firings = Firings()
         firings.record(name="a", time=1.0)
         assert not limited.may_fire(firings=firings, time=30.9)
+
+
+class TestTimeEventsAreOnlyAskedWhenDue:
+    """A long run of timed items fires the same ones, in the same order, as asking each."""
+
+    def build(self, times: list[Number]) -> Schedule[Model]:
+        return Schedule(
+            [ScheduleItem(event=TimeEvent(at=time), action=append(f"t{time}")) for time in times]
+            + [ScheduleItem(event=always, action=append("always"))]
+        )
+
+    @pytest.mark.parametrize(
+        ("previous_time", "time", "expected"),
+        [
+            (None, 0.0, ["always"]),
+            (None, 5.0, ["t1.0", "t5.0", "always"]),
+            (1.0, 5.0, ["t5.0", "always"]),
+            (5.0, 5.0, ["always"]),
+            (0.5, 12.0, ["t1.0", "t5.0", "t9.0", "always"]),
+            (9.0, 100.0, ["always"]),
+        ],
+    )
+    def test_the_crossed_times_fire_in_item_order(
+        self, previous_time: Number | None, time: Number, expected: list[str]
+    ) -> None:
+        pairs = self.build([9.0, 1.0, 5.0])
+        model = pairs.advance([], time=time, previous_time=previous_time)
+        # Item order is 9, 1, 5, so crossed times follow it rather than their size
+        order = {"t9.0": 0, "t1.0": 1, "t5.0": 2, "always": 3}
+        assert model == sorted(expected, key=order.__getitem__)
+
+    def test_a_limited_item_with_a_timed_event_is_still_counted(self) -> None:
+        pairs = Schedule([
+            ScheduleItem(event=TimeEvent(at=1.0), action=append("a"), max_firings=1)
+        ])
+        firings = Firings()
+        assert pairs.advance([], time=2.0, previous_time=0.0, firings=firings) == ["a"]
+        assert firings.count(pairs.items[0].name) == 1
+        assert pairs.advance(["a"], time=3.0, previous_time=2.0, firings=firings) == ["a"]

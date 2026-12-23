@@ -7,13 +7,14 @@ import typing
 from uuid import uuid4
 
 import attrs
+import numpy as np
 from typing_extensions import Self
 
 from bores.errors import ActionError, EventError, StopSimulation, ValidationError
 from bores.logs import log_event
 from bores.serde.base import Serializable
 from bores.timestep.targets import PeriodicTarget, SupportsTimeTargets, TimeTargets
-from bores.types import Boolean, Integer, Number, UnitSystem
+from bores.types import Boolean, Integer, Number, NumberArray, OneDimension, UnitSystem
 from bores.updates import update
 from bores.validation import ValidationReport, validator
 
@@ -235,6 +236,73 @@ class ScheduleItem(typing.Generic[ModelT]):
         return f"{type(self).__name__}({self.name!r}, when={self.event!r}, do={self.action!r})"
 
 
+@attrs.frozen(kw_only=True, slots=True)
+class TimeEventIndex:
+    """
+    Finds the items whose `TimeEvent` is due, without asking each one.
+
+    A `TimeEvent` fires once, when time crosses its `at`, so most checks of a long schedule
+    find none due. The index holds the `at` of every unlimited item with a plain `TimeEvent`
+    in sorted order, and finds those a step crosses with two bisections. Every other item has
+    to be asked at every check.
+    """
+
+    times: NumberArray[OneDimension]
+    """The `at` of each indexed item, ascending."""
+
+    positions: NumberArray[OneDimension]
+    """Where in `Schedule.items` each of `times` sits."""
+
+    always_checked: tuple[Integer, ...]
+    """Where in `Schedule.items` the items that have to be asked at every check sit."""
+
+    @classmethod
+    def build(cls, *, items: typing.Sequence[ScheduleItem[typing.Any]]) -> Self:
+        """
+        Indexes the items whose check can be answered from the time alone.
+
+        :param items: Every item of a schedule, in order.
+        :returns: The index over them.
+        """
+        from bores.schedule.events import TimeEvent
+
+        indexed: list[tuple[Number, Integer]] = []
+        always_checked: list[Integer] = []
+        for position, item in enumerate(items):
+            if type(item.event) is TimeEvent and not item.is_limited:
+                indexed.append((item.event.at, position))
+            else:
+                always_checked.append(position)
+        indexed.sort()
+        return cls(
+            times=np.array([at for at, _ in indexed], dtype=np.float64),  # type: ignore[arg-type]
+            positions=np.array([position for _, position in indexed], dtype=np.int64),  # type: ignore[arg-type]
+            always_checked=tuple(always_checked),
+        )
+
+    def candidates(self, *, time: Number, previous_time: Number | None) -> list[Integer]:
+        """
+        Lists, in order, the items that have to be asked at this check.
+
+        :param time: Elapsed time being advanced to.
+        :param previous_time: Elapsed time last advanced to, or `None` on the first advance.
+        :returns: Positions in `Schedule.items` of every item that may fire: those not indexed
+            and the indexed ones whose time was crossed.
+        """
+        if time != time:
+            return list(self.always_checked)
+
+        first = (
+            0
+            if previous_time is None
+            else int(np.searchsorted(self.times, previous_time, side="right"))
+        )
+        last = int(np.searchsorted(self.times, time, side="right"))
+        if last <= first:
+            return list(self.always_checked)
+        return sorted([*self.always_checked, *self.positions[first:last].tolist()])
+
+
 @attrs.frozen(slots=True)
 class Schedule(typing.Generic[ModelT]):
     """
@@ -253,10 +321,15 @@ class Schedule(typing.Generic[ModelT]):
         init=False, hash=False, repr=False
     )
 
+    _time_index: TimeEventIndex = attrs.field(init=False, hash=False, repr=False, eq=False)
+    """Tells `apply` which items to ask, so a check where nothing is due costs almost nothing."""
+
     def __attrs_post_init__(self) -> None:
+        object.__setattr__(self, "_time_index", TimeEventIndex.build(items=self.items))
         by_name: dict[str, list[ScheduleItem[ModelT]]] = {}
         for item in self.items:
             by_name.setdefault(item.name, []).append(item)
+
         object.__setattr__(
             self, "_items_by_name", {name: tuple(items) for name, items in by_name.items()}
         )
@@ -296,7 +369,11 @@ class Schedule(typing.Generic[ModelT]):
             has no `firings`.
         """
         firings = context.firings
-        for item in self.items:
+        items = self.items
+        for position in self._time_index.candidates(
+            time=context.time, previous_time=context.previous_time
+        ):
+            item = items[position]
             limited = item.is_limited
             if limited:
                 if firings is None:
