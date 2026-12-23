@@ -7,7 +7,7 @@ from bores.constants import c
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.precision import get_compute_dtype
 from bores.types import FloatArray, Number, OneDimension, Orientation, PhaseValues, TwoDimensions
-from bores.wells.base import FluidPhase
+from bores.wells.base import FluidPhase, WellType
 from bores.wells.compile import (
     CompiledWellSystem,
     InjectorControlModeTag,
@@ -27,6 +27,14 @@ from bores.wells.hydraulics.beggs_and_brill import beggs_and_brill_wellbore
 from bores.wells.hydraulics.gray import gray_wellbore
 from bores.wells.hydraulics.hagedorn_brown import hagedorn_brown_wellbore
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
+from bores.wells.hydraulics.vfp import (
+    VFPData,
+    VFPFlowType,
+    VFPGasFractionType,
+    VFPTable,
+    VFPTables,
+    VFPWaterFractionType,
+)
 from bores.wells.hydraulics.woldesemayat_ghajar import woldesemayat_ghajar_wellbore
 from bores.wells.resolution.derivatives import (
     compute_well_derivatives,
@@ -511,3 +519,75 @@ def resolve_well_workspace(well: Well, *, compiled: bool) -> WellsWorkspace:
         get_surface_sample=(lambda row: well.surface_sample) if well.surface_sample else None,
     )
     return well.workspace
+
+
+def make_vfp_table(
+    *,
+    well_type: WellType = WellType.PRODUCER,
+    number: int = 3,
+    datum_depth: Number = 75.0,
+    artificial_lift_quantities: tuple[Number, ...] = (0.0,),
+    warn_on_extrapolation: bool = False,
+    bhp_falls_with_thp: bool = False,
+) -> VFPTable:
+    """
+    A VFP table whose bottom-hole pressure rises with the tubing head pressure (falls, if
+    `bhp_falls_with_thp`, so that no tubing head pressure can be found from a bottom-hole
+    pressure), the flow rate and the water and gas fractions, and falls with artificial lift. A
+    producer table is in liquid rate, an injector table in water rate.
+    """
+    flows = np.array([0.0, 500.0, 2000.0, 10000.0, 50000.0])
+    thps = np.array([100.0, 500.0, 1000.0, 2000.0])
+    lifts = np.array(artificial_lift_quantities)
+    if well_type == WellType.INJECTOR:
+        water_fractions, gas_fractions = np.array([0.0]), np.array([0.0])
+    else:
+        water_fractions, gas_fractions = np.array([0.0, 0.5, 1.0]), np.array([0.0, 1.0, 5.0])
+    base = 2500.0 if well_type == WellType.INJECTOR else 600.0
+    slope = 0.05 if well_type == WellType.INJECTOR else 0.02
+    flow_grid, thp_grid, water_grid, gas_grid, lift_grid = np.meshgrid(
+        flows, thps, water_fractions, gas_fractions, lifts, indexing="ij"
+    )
+    bhps = (
+        (-thp_grid if bhp_falls_with_thp else thp_grid)
+        + base
+        + slope * flow_grid
+        + 100.0 * water_grid
+        + 30.0 * gas_grid
+        - 5.0 * lift_grid
+    )
+    return VFPTable(
+        VFPData(
+            table_number=number,
+            well_type=well_type,
+            datum_depth=datum_depth,
+            flow_type=VFPFlowType.WATER if well_type == WellType.INJECTOR else VFPFlowType.LIQUID,
+            water_fraction_type=VFPWaterFractionType.WATER_CUT,
+            gas_fraction_type=VFPGasFractionType.GAS_OIL_RATIO,
+            flow_rates=flows,
+            thps=thps,
+            water_fractions=water_fractions,
+            gas_fractions=gas_fractions,
+            artificial_lift_quantities=lifts,
+            bhps=bhps,
+        ),
+        warn_on_extrapolation=warn_on_extrapolation,
+    )
+
+
+def make_vfp_tables(
+    *, datum_depth: Number = 75.0, artificial_lift_quantities: tuple[Number, ...] = (0.0,)
+) -> VFPTables:
+    """A producer table numbered 3 and an injector table numbered 4, at one datum depth."""
+    return VFPTables(
+        producers={
+            3: make_vfp_table(
+                number=3,
+                datum_depth=datum_depth,
+                artificial_lift_quantities=artificial_lift_quantities,
+            )
+        },
+        injectors={
+            4: make_vfp_table(well_type=WellType.INJECTOR, number=4, datum_depth=datum_depth)
+        },
+    )

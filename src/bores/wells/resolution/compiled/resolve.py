@@ -29,20 +29,7 @@ from bores.wells.hydraulics.base import (
     SurfaceSample,
     WellBoreModel,
 )
-from bores.wells.hydraulics.beggs_and_brill import (
-    compute_tubing_head_pressure as thp_beggs_and_brill,
-)
-from bores.wells.hydraulics.gray import compute_tubing_head_pressure as thp_gray
-from bores.wells.hydraulics.hagedorn_brown import (
-    compute_tubing_head_pressure as thp_hagedorn_brown,
-)
-from bores.wells.hydraulics.homogeneous import (
-    compute_tubing_head_pressure as thp_homogeneous,
-)
 from bores.wells.hydraulics.vfp import VFPTables
-from bores.wells.hydraulics.woldesemayat_ghajar import (
-    compute_tubing_head_pressure as thp_woldesemayat_ghajar,
-)
 from bores.wells.resolution.compiled.common import (
     BEGGS_AND_BRILL,
     FAILED,
@@ -69,6 +56,8 @@ from bores.wells.resolution.compiled.common import (
 from bores.wells.resolution.compiled.inputs import (
     CompiledSettings,
     CompiledSurfaceSamples,
+    CompiledTubingFluidTables,
+    CompiledVFPTables,
     CompiledWellbores,
     CompiledWellInputs,
     CompiledWellOutputs,
@@ -80,13 +69,21 @@ from bores.wells.resolution.compiled.inputs import (
 )
 from bores.wells.resolution.compiled.plan import (
     build_well_inputs,
+    get_compiled_tubing_fluids,
+    get_compiled_vfps,
     get_compiled_wellbores,
     get_flowing_layout,
     order_wells_for_threads,
     select_wells,
 )
+from bores.wells.resolution.compiled.tubing import (
+    compute_thp,
+    compute_well_zero_flow_density,
+    get_tubing_fluid_table,
+)
 from bores.wells.resolution.engine import get_rate_target_value, warn_if_rate_target_missed
 from bores.wells.resolution.fixed_point import (
+    FixedPointResult,
     bisect_beggs_and_brill,
     bisect_gray,
     bisect_hagedorn_brown,
@@ -119,6 +116,7 @@ from bores.wells.workspace import (
 def solve_at(
     settings: CompiledSettings,
     wellbores: CompiledWellbores,
+    tubing_fluids: CompiledTubingFluidTables,
     row: Integer,
     workspace: PerforationWorkspace,
     reference_depth: Number,
@@ -134,6 +132,7 @@ def solve_at(
 
     :param settings: Numbers shared by every well.
     :param wellbores: The correlation of every well.
+    :param tubing_fluids: The tubing fluid table of every well.
     :param row: The well's row.
     :param workspace: The well's perforation workspace.
     :param reference_depth: The well's bottom-hole pressure datum.
@@ -145,6 +144,11 @@ def solve_at(
     :returns: The `FixedPointResult`.
     """
     tag = wellbores.tags[row]
+    table = (
+        get_tubing_fluid_table(tables=tubing_fluids, index=tubing_fluids.well_indices[row])
+        if tubing_fluids.pressures_from_table[row] == 1
+        else None
+    )
     if tag >= 0:
         index = wellbores.indices[row]
         scale = wellbores.unit_scales[row]
@@ -162,7 +166,7 @@ def solve_at(
                 radial_flow_constant=settings.radial_flow_constant,
                 max_iterations=settings.max_iterations,
                 tolerance=settings.tolerance,
-                tubing_fluid_table=None,
+                tubing_fluid_table=table,
             )
         if tag == BEGGS_AND_BRILL:
             return solve_beggs_and_brill(
@@ -178,7 +182,7 @@ def solve_at(
                 radial_flow_constant=settings.radial_flow_constant,
                 max_iterations=settings.max_iterations,
                 tolerance=settings.tolerance,
-                tubing_fluid_table=None,
+                tubing_fluid_table=table,
             )
         if tag == HAGEDORN_BROWN:
             return solve_hagedorn_brown(
@@ -194,7 +198,7 @@ def solve_at(
                 radial_flow_constant=settings.radial_flow_constant,
                 max_iterations=settings.max_iterations,
                 tolerance=settings.tolerance,
-                tubing_fluid_table=None,
+                tubing_fluid_table=table,
             )
         if tag == GRAY:
             return solve_gray(
@@ -210,7 +214,7 @@ def solve_at(
                 radial_flow_constant=settings.radial_flow_constant,
                 max_iterations=settings.max_iterations,
                 tolerance=settings.tolerance,
-                tubing_fluid_table=None,
+                tubing_fluid_table=table,
             )
         return solve_woldesemayat_ghajar(
             model=wellbores.woldesemayat_ghajar[index],  # type: ignore[arg-type]
@@ -225,7 +229,7 @@ def solve_at(
             radial_flow_constant=settings.radial_flow_constant,
             max_iterations=settings.max_iterations,
             tolerance=settings.tolerance,
-            tubing_fluid_table=None,
+            tubing_fluid_table=table,
         )
     if settings.pressure_kind == HYDROSTATIC_PRESSURE:
         return solve_hydrostatic(
@@ -258,6 +262,7 @@ def solve_at(
 def bisect_at(
     settings: CompiledSettings,
     wellbores: CompiledWellbores,
+    tubing_fluids: CompiledTubingFluidTables,
     row: Integer,
     workspace: PerforationWorkspace,
     reference_depth: Number,
@@ -276,6 +281,7 @@ def bisect_at(
 
     :param settings: Numbers shared by every well.
     :param wellbores: The correlation of every well.
+    :param tubing_fluids: The tubing fluid table of every well.
     :param row: The well's row.
     :param workspace: The well's perforation workspace.
     :param reference_depth: The well's bottom-hole pressure datum.
@@ -290,6 +296,11 @@ def bisect_at(
     :returns: The `BisectionResult`.
     """
     tag = wellbores.tags[row]
+    table = (
+        get_tubing_fluid_table(tables=tubing_fluids, index=tubing_fluids.well_indices[row])
+        if tubing_fluids.pressures_from_table[row] == 1
+        else None
+    )
     if tag >= 0:
         index = wellbores.indices[row]
         scale = wellbores.unit_scales[row]
@@ -312,7 +323,7 @@ def bisect_at(
                 reservoir_condition=reservoir_condition,
                 max_bisections=settings.max_bisections,
                 rate_tolerance=settings.tolerance,
-                tubing_fluid_table=None,
+                tubing_fluid_table=table,
             )
         if tag == BEGGS_AND_BRILL:
             return bisect_beggs_and_brill(
@@ -333,7 +344,7 @@ def bisect_at(
                 reservoir_condition=reservoir_condition,
                 max_bisections=settings.max_bisections,
                 rate_tolerance=settings.tolerance,
-                tubing_fluid_table=None,
+                tubing_fluid_table=table,
             )
         if tag == HAGEDORN_BROWN:
             return bisect_hagedorn_brown(
@@ -354,7 +365,7 @@ def bisect_at(
                 reservoir_condition=reservoir_condition,
                 max_bisections=settings.max_bisections,
                 rate_tolerance=settings.tolerance,
-                tubing_fluid_table=None,
+                tubing_fluid_table=table,
             )
         if tag == GRAY:
             return bisect_gray(
@@ -375,7 +386,7 @@ def bisect_at(
                 reservoir_condition=reservoir_condition,
                 max_bisections=settings.max_bisections,
                 rate_tolerance=settings.tolerance,
-                tubing_fluid_table=None,
+                tubing_fluid_table=table,
             )
         return bisect_woldesemayat_ghajar(
             model=wellbores.woldesemayat_ghajar[index],  # type: ignore[arg-type]
@@ -395,7 +406,7 @@ def bisect_at(
             reservoir_condition=reservoir_condition,
             max_bisections=settings.max_bisections,
             rate_tolerance=settings.tolerance,
-            tubing_fluid_table=None,
+            tubing_fluid_table=table,
         )
     if settings.pressure_kind == HYDROSTATIC_PRESSURE:
         return bisect_hydrostatic(
@@ -435,108 +446,12 @@ def bisect_at(
 
 
 @numba.njit(cache=True)
-def get_surface_sample(samples: CompiledSurfaceSamples, row: Integer) -> SurfaceSample:
-    """
-    Returns the surface sample of one well.
-
-    :param samples: The surface samples of every well.
-    :param row: The well's row.
-    :returns: Its `SurfaceSample`.
-    """
-    return SurfaceSample(
-        density=samples.density[row],
-        viscosity=samples.viscosity[row],
-        densities=PhaseValues(
-            oil=samples.oil_density[row],
-            water=samples.water_density[row],
-            gas=samples.gas_density[row],
-        ),
-        viscosities=PhaseValues(
-            oil=samples.oil_viscosity[row],
-            water=samples.water_viscosity[row],
-            gas=samples.gas_viscosity[row],
-        ),
-        gas_liquid_surface_tension=samples.gas_liquid_surface_tension[row],
-    )
-
-
-@numba.njit(cache=True)
-def thp_at(
-    wellbores: CompiledWellbores,
-    surface_samples: CompiledSurfaceSamples,
-    row: Integer,
-    reference_depth: Number,
-    reference_pressure: Number,
-    rates: PhaseValues,
-    is_injector: Boolean,
-) -> Number:
-    """
-    Returns the tubing head pressure of a well whose bottom-hole pressure is `reference_pressure`,
-    using the correlation the well has.
-
-    :param wellbores: The correlation of every well.
-    :param surface_samples: The surface samples of every well.
-    :param row: The well's row. It must have a wellbore model.
-    :param reference_depth: The well's bottom-hole pressure datum.
-    :param reference_pressure: The bottom-hole pressure at that datum.
-    :param rates: The well's reservoir-condition phase rates.
-    :param is_injector: Whether the well is an injector.
-    :returns: The tubing head pressure.
-    """
-    tag = wellbores.tags[row]
-    index = wellbores.indices[row]
-    sample = get_surface_sample(samples=surface_samples, row=row)
-    if tag == HOMOGENEOUS:
-        return thp_homogeneous(
-            model=wellbores.homogeneous[index],  # type: ignore[arg-type]
-            reference_depth=reference_depth,
-            reference_pressure=reference_pressure,
-            rates=rates,
-            surface_sample=sample,
-            is_injector=is_injector,
-        )
-    if tag == BEGGS_AND_BRILL:
-        return thp_beggs_and_brill(
-            model=wellbores.beggs_and_brill[index],  # type: ignore[arg-type]
-            reference_depth=reference_depth,
-            reference_pressure=reference_pressure,
-            rates=rates,
-            surface_sample=sample,
-            is_injector=is_injector,
-        )
-    if tag == HAGEDORN_BROWN:
-        return thp_hagedorn_brown(
-            model=wellbores.hagedorn_brown[index],  # type: ignore[arg-type]
-            reference_depth=reference_depth,
-            reference_pressure=reference_pressure,
-            rates=rates,
-            surface_sample=sample,
-            is_injector=is_injector,
-        )
-    if tag == GRAY:
-        return thp_gray(
-            model=wellbores.gray[index],  # type: ignore[arg-type]
-            reference_depth=reference_depth,
-            reference_pressure=reference_pressure,
-            rates=rates,
-            surface_sample=sample,
-            is_injector=is_injector,
-        )
-    return thp_woldesemayat_ghajar(
-        model=wellbores.woldesemayat_ghajar[index],  # type: ignore[arg-type]
-        reference_depth=reference_depth,
-        reference_pressure=reference_pressure,
-        rates=rates,
-        surface_sample=sample,
-        is_injector=is_injector,
-    )
-
-
-@numba.njit(cache=True)
 def bisect_thp(
     settings: CompiledSettings,
     wellbores: CompiledWellbores,
     surface_samples: CompiledSurfaceSamples,
+    vfps: CompiledVFPTables,
+    tubing_fluids: CompiledTubingFluidTables,
     row: Integer,
     workspace: PerforationWorkspace,
     reference_depth: Number,
@@ -547,16 +462,25 @@ def bisect_thp(
     target: Number,
     low: Number,
     high: Number,
+    zero_flow_density: Number,
 ) -> tuple[bool, Number]:
     """
     Finds the bottom-hole pressure that gives a well a target tubing head pressure. Like its
     counterpart for a single well it stops at the iteration limit with the last pressure it
     tried, but reports a solve that did not converge.
 
+    A trial far from the answer can flow at a rate well outside a VFP table, where its
+    extrapolated pressure no longer rises with the tubing head pressure. That is a rate too high
+    for the pressure, which a producer answers with a higher pressure and an injector with a
+    lower one. An answer that stays outside the table is reported as not converged.
+
     :param settings: Numbers shared by every well.
     :param wellbores: The correlation of every well.
     :param surface_samples: The surface samples of every well.
-    :param row: The well's row. It must have a wellbore model.
+    :param vfps: The VFP table of every well.
+    :param tubing_fluids: The tubing fluid table of every well.
+    :param row: The well's row. It must have a VFP table or a way to evaluate a tubing head
+        pressure.
     :param workspace: The well's perforation workspace.
     :param reference_depth: The well's bottom-hole pressure datum.
     :param relevant_oil: Whether oil counts toward the solves' total rate.
@@ -566,15 +490,19 @@ def bisect_thp(
     :param target: The target tubing head pressure.
     :param low: Lowest bottom-hole pressure to search.
     :param high: Highest bottom-hole pressure to search.
+    :param zero_flow_density: Density of the column when nothing flows, for a VFP table or a
+        tubing fluid table.
     :returns: Whether every solve converged, and the bottom-hole pressure.
     """
     bracket = make_bracket(low=low, high=high)
     pressure = 0.5 * (low + high)
+    is_outside_table = False
     for _ in range(settings.max_bisections):
         pressure = get_trial_pressure(bracket=bracket)
         result = solve_at(
             settings=settings,
             wellbores=wellbores,
+            tubing_fluids=tubing_fluids,
             row=row,
             workspace=workspace,
             reference_depth=reference_depth,
@@ -586,9 +514,11 @@ def bisect_thp(
         )
         if not result.converged:
             return False, pressure
-        value = thp_at(
+        value = compute_thp(
             wellbores=wellbores,
             surface_samples=surface_samples,
+            vfps=vfps,
+            tubing_fluids=tubing_fluids,
             row=row,
             reference_depth=reference_depth,
             reference_pressure=pressure,
@@ -597,15 +527,30 @@ def bisect_thp(
                 water=float(result.water_rate),
                 gas=float(result.gas_rate),
             ),
+            surface_rates=PhaseValues(
+                oil=float(result.surface_oil_rate),
+                water=float(result.surface_water_rate),
+                gas=float(result.surface_gas_rate),
+            ),
             is_injector=is_injector,
+            fluids=workspace.connection_fluids,
+            connection_oil_rates=workspace.connection_oil_rates,
+            connection_water_rates=workspace.connection_water_rates,
+            connection_gas_rates=workspace.connection_gas_rates,
+            zero_flow_density=zero_flow_density,
         )
-        gap = value - target
-        if abs(gap) <= settings.tolerance * max(abs(target), 1.0):
-            break
+        if math.isnan(value) and wellbores.tags[row] < 0:
+            is_outside_table = True
+            gap = 1.0 if is_injector else -1.0
+        else:
+            is_outside_table = False
+            gap = value - target
+            if abs(gap) <= settings.tolerance * max(abs(target), 1.0):
+                break
         bracket = narrow_bracket(
             bracket=bracket, trial=pressure, gap=gap, increases_with_pressure=True
         )
-    return True, pressure
+    return not is_outside_table, pressure
 
 
 @numba.njit(cache=True)
@@ -614,6 +559,8 @@ def resolve_well(
     inputs: CompiledWellInputs,
     wellbores: CompiledWellbores,
     surface_samples: CompiledSurfaceSamples,
+    vfps: CompiledVFPTables,
+    tubing_fluids: CompiledTubingFluidTables,
     fluids: ConnectionFluids,
     outputs: CompiledWellOutputs,
     settings: CompiledSettings,
@@ -626,6 +573,8 @@ def resolve_well(
     :param inputs: What is read about every well.
     :param wellbores: The correlation of every well.
     :param surface_samples: The surface samples of every well.
+    :param vfps: The VFP table of every well.
+    :param tubing_fluids: The tubing fluid table of every well.
     :param fluids: Stacked reservoir conditions at the connections of every well in the pass.
     :param outputs: Where the result is written.
     :param settings: Numbers shared by every well.
@@ -704,6 +653,17 @@ def resolve_well(
         max_pressure = highest_pressure
         relevant_oil, relevant_water, relevant_gas = True, True, True
 
+    # The column of a well whose tubing is a VFP table or has tubing fluid tables is weighed with
+    # what its connections hold, before any solve changes its well indices
+    zero_flow_density = 0.0
+    if vfps.well_indices[row] >= 0 or tubing_fluids.well_indices[row] >= 0:
+        zero_flow_density = compute_well_zero_flow_density(
+            workspace=workspace,
+            relevant_oil=relevant_oil,
+            relevant_water=relevant_water,
+            relevant_gas=relevant_gas,
+        )
+
     # The phases the well is solved for once its BHP is known, which are the ones its limits are
     # applied under too.
     if is_injector and mode != INJECTOR_BHP:
@@ -718,6 +678,21 @@ def resolve_well(
         )
         reservoir_target = mode == PRODUCER_RESERVOIR_RATE
 
+    # An injector held to a rate takes the solve its search ended on as the well's solution: it is
+    # the one the target was matched with, and a fresh solve at a pressure on a jump in the rate
+    # need not settle.
+    searched = FixedPointResult(
+        converged=False,
+        previous_total_rate=0.0,
+        total_rate=0.0,
+        oil_rate=0.0,
+        water_rate=0.0,
+        gas_rate=0.0,
+        surface_oil_rate=0.0,
+        surface_water_rate=0.0,
+        surface_gas_rate=0.0,
+    )
+    takes_search = False
     if (is_injector and mode == INJECTOR_BHP) or (not is_injector and mode == PRODUCER_BHP):
         bhp = inputs.target_bhps[row]
     elif (is_injector and mode == INJECTOR_THP) or (not is_injector and mode == PRODUCER_THP):
@@ -725,6 +700,8 @@ def resolve_well(
             settings=settings,
             wellbores=wellbores,
             surface_samples=surface_samples,
+            vfps=vfps,
+            tubing_fluids=tubing_fluids,
             row=row,
             workspace=workspace,
             reference_depth=reference_depth,
@@ -735,6 +712,7 @@ def resolve_well(
             target=inputs.target_thps[row],
             low=min_pressure,
             high=max_pressure,
+            zero_flow_density=zero_flow_density,
         )
         if not thp_converged:
             return FAILED
@@ -742,6 +720,7 @@ def resolve_well(
         bisected = bisect_at(
             settings=settings,
             wellbores=wellbores,
+            tubing_fluids=tubing_fluids,
             row=row,
             workspace=workspace,
             reference_depth=reference_depth,
@@ -757,19 +736,25 @@ def resolve_well(
         if not bisected.result.converged:
             return FAILED
         bhp = bisected.bhp
+        searched = bisected.result
+        takes_search = is_injector
 
-    result = solve_at(
-        settings=settings,
-        wellbores=wellbores,
-        row=row,
-        workspace=workspace,
-        reference_depth=reference_depth,
-        reference_pressure=bhp,
-        relevant_oil=relevant_oil,
-        relevant_water=relevant_water,
-        relevant_gas=relevant_gas,
-        is_injector=is_injector,
-    )
+    if takes_search:
+        result = searched
+    else:
+        result = solve_at(
+            settings=settings,
+            wellbores=wellbores,
+            tubing_fluids=tubing_fluids,
+            row=row,
+            workspace=workspace,
+            reference_depth=reference_depth,
+            reference_pressure=bhp,
+            relevant_oil=relevant_oil,
+            relevant_water=relevant_water,
+            relevant_gas=relevant_gas,
+            is_injector=is_injector,
+        )
     if not result.converged:
         return FAILED
 
@@ -832,17 +817,31 @@ def resolve_well(
                 is_injector=is_injector,
             )
         elif kind == LIMIT_THP:
-            current_thp = thp_at(
+            current_thp = compute_thp(
                 wellbores=wellbores,
                 surface_samples=surface_samples,
+                vfps=vfps,
+                tubing_fluids=tubing_fluids,
                 row=row,
                 reference_depth=reference_depth,
                 reference_pressure=bhp,
                 rates=PhaseValues(
                     oil=float(rates.oil), water=float(rates.water), gas=float(rates.gas)
                 ),
+                surface_rates=PhaseValues(
+                    oil=float(surface_rates.oil),
+                    water=float(surface_rates.water),
+                    gas=float(surface_rates.gas),
+                ),
                 is_injector=is_injector,
+                fluids=cell,
+                connection_oil_rates=nominal_oil,  # type: ignore[arg-type]
+                connection_water_rates=nominal_water,  # type: ignore[arg-type]
+                connection_gas_rates=nominal_gas,  # type: ignore[arg-type]
+                zero_flow_density=zero_flow_density,
             )
+            if math.isnan(current_thp):
+                return FAILED
             if is_injector:
                 limit_value = limits.max_values[limit_row]
                 violated = (not math.isnan(limit_value)) and current_thp > limit_value
@@ -854,6 +853,8 @@ def resolve_well(
                     settings=settings,
                     wellbores=wellbores,
                     surface_samples=surface_samples,
+                    vfps=vfps,
+                    tubing_fluids=tubing_fluids,
                     row=row,
                     workspace=workspace,
                     reference_depth=reference_depth,
@@ -864,6 +865,7 @@ def resolve_well(
                     target=limit_value,
                     low=min_pressure,
                     high=max_pressure,
+                    zero_flow_density=zero_flow_density,
                 )
                 if not thp_converged:
                     return FAILED
@@ -876,6 +878,7 @@ def resolve_well(
             probe = solve_at(
                 settings=settings,
                 wellbores=wellbores,
+                tubing_fluids=tubing_fluids,
                 row=row,
                 workspace=workspace,
                 reference_depth=reference_depth,
@@ -899,6 +902,7 @@ def resolve_well(
                 bisected = bisect_at(
                     settings=settings,
                     wellbores=wellbores,
+                    tubing_fluids=tubing_fluids,
                     row=row,
                     workspace=workspace,
                     reference_depth=reference_depth,
@@ -935,6 +939,7 @@ def resolve_well(
         result = solve_at(
             settings=settings,
             wellbores=wellbores,
+            tubing_fluids=tubing_fluids,
             row=row,
             workspace=workspace,
             reference_depth=reference_depth,
@@ -990,23 +995,46 @@ def resolve_well(
             reported_surface_gas = summed_surface.gas
 
     if inputs.reports_thp[row] == 1:
+        # What the tubing carries: nothing, if an economic limit shut the well in
+        thp_connection_oil = workspace.connection_oil_rates
+        thp_connection_water = workspace.connection_water_rates
+        thp_connection_gas = workspace.connection_gas_rates
         if shut_in:
             thp_oil, thp_water, thp_gas = 0.0, 0.0, 0.0
+            thp_surface_oil, thp_surface_water, thp_surface_gas = 0.0, 0.0, 0.0
+            thp_connection_oil = np.zeros(count, dtype=result_dtype)
+            thp_connection_water = np.zeros(count, dtype=result_dtype)
+            thp_connection_gas = np.zeros(count, dtype=result_dtype)
         else:
             thp_oil, thp_water, thp_gas = rates.oil, rates.water, rates.gas
+            thp_surface_oil = surface_rates.oil
+            thp_surface_water = surface_rates.water
+            thp_surface_gas = surface_rates.gas
 
+        # With no flow, the fluid in a correlation's tubing is unknown unless the sample says
         no_flow = not (thp_oil + thp_water + thp_gas)
-        if no_flow and math.isnan(surface_samples.density[row]):
+        needs_sample = wellbores.tags[row] >= 0 and tubing_fluids.well_indices[row] < 0
+        if needs_sample and no_flow and math.isnan(surface_samples.density[row]):
             outputs.thps[row] = math.nan
         else:
-            outputs.thps[row] = thp_at(
+            outputs.thps[row] = compute_thp(
                 wellbores=wellbores,
                 surface_samples=surface_samples,
+                vfps=vfps,
+                tubing_fluids=tubing_fluids,
                 row=row,
                 reference_depth=reference_depth,
                 reference_pressure=bhp,
                 rates=PhaseValues(oil=thp_oil, water=thp_water, gas=thp_gas),
+                surface_rates=PhaseValues(
+                    oil=thp_surface_oil, water=thp_surface_water, gas=thp_surface_gas
+                ),
                 is_injector=is_injector,
+                fluids=cell,
+                connection_oil_rates=thp_connection_oil,  # type: ignore[arg-type]
+                connection_water_rates=thp_connection_water,  # type: ignore[arg-type]
+                connection_gas_rates=thp_connection_gas,  # type: ignore[arg-type]
+                zero_flow_density=zero_flow_density,
             )
     outputs.bhps[row] = bhp
     outputs.oil_rates[row] = reported_oil
@@ -1044,6 +1072,8 @@ def resolve_wells_kernel(
     inputs: CompiledWellInputs,
     wellbores: CompiledWellbores,
     surface_samples: CompiledSurfaceSamples,
+    vfps: CompiledVFPTables,
+    tubing_fluids: CompiledTubingFluidTables,
     fluids: ConnectionFluids,
     outputs: CompiledWellOutputs,
     settings: CompiledSettings,
@@ -1056,6 +1086,8 @@ def resolve_wells_kernel(
     :param inputs: What is read about every well.
     :param wellbores: The correlation of every well.
     :param surface_samples: The surface samples of every well.
+    :param vfps: The VFP table of every well.
+    :param tubing_fluids: The tubing fluid table of every well.
     :param fluids: Stacked reservoir conditions at the connections of those wells.
     :param outputs: Where the results are written.
     :param settings: Numbers shared by every well.
@@ -1067,6 +1099,8 @@ def resolve_wells_kernel(
             inputs=inputs,
             wellbores=wellbores,
             surface_samples=surface_samples,
+            vfps=vfps,
+            tubing_fluids=tubing_fluids,
             fluids=fluids,
             outputs=outputs,
             settings=settings,
@@ -1088,11 +1122,13 @@ def resolve_wells(
     Resolves every well it can take in one compiled pass over all of them, in parallel, and
     reports the rows of the rest.
 
-    A well is taken if it is in effect, open with at least one flowing connection, under BHP, rate
-    or THP control, and has no VFP table or tubing fluid table. A well under THP control or with
-    a THP limit is taken only if it has a wellbore model and a surface sample. Wells that are
-    stopped, or whose solve does not converge, are left for `resolve_well_control`, which also
-    raises the error of one that does not converge.
+    A well is taken if it is in effect, open with at least one flowing connection, and under BHP,
+    rate or THP control, whatever its tubing: a correlation, a tubing fluid table or a VFP table.
+    A well under THP control or with a THP limit is taken only if it can evaluate a tubing head
+    pressure from what it has: a VFP table, a tubing fluid table, or a wellbore model with a
+    surface sample. Wells that are stopped, or whose solve does not converge, or whose VFP table
+    cannot be looked up in compiled code, are left for `resolve_well_control`, which also raises
+    the error of one that does not converge.
 
     :param compiled_system: The compiled well system.
     :param workspace: This run's `WellsWorkspace`, updated in place for the wells taken.
@@ -1198,6 +1234,8 @@ def resolve_wells(
             inputs=inputs,
             wellbores=wellbores,
             surface_samples=surface_samples,
+            vfps=get_compiled_vfps(selection=selection, compiled_system=compiled_system),
+            tubing_fluids=get_compiled_tubing_fluids(selection=selection),
             fluids=kernel_fluids,
             outputs=outputs,
             settings=settings,

@@ -25,7 +25,7 @@ from bores.wells.hydraulics.base import (
     SurfaceSample,
     WellBoreModel,
 )
-from bores.wells.hydraulics.vfp import VFPTables
+from bores.wells.hydraulics.vfp import VFPTable, VFPTables
 from bores.wells.resolution.compiled.common import (
     CORRELATION_TAGS,
     INJECTOR_CONTROLLABLE,
@@ -36,8 +36,12 @@ from bores.wells.resolution.compiled.common import (
     is_mode_in,
 )
 from bores.wells.resolution.compiled.inputs import (
+    CompiledTubingFluidTables,
+    CompiledVFPTables,
     CompiledWellbores,
     CompiledWellInputs,
+    build_compiled_fluid_tables,
+    build_compiled_vfp_tables,
     build_compiled_wellbores,
 )
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
@@ -89,6 +93,9 @@ class WellSelection(typing.NamedTuple):
     wellbore_models: list[WellBoreModel | None]
     """Per well, its correlation, `None` for a well with none or one that is not taken."""
 
+    vfp_tables: list[VFPTable | None]
+    """Per well, its VFP table, `None` for a well with none or one that is not taken."""
+
     surface_sample_by_well: list[SurfaceSample | None]
     """Per well, its surface sample, `None` for one with none or one that is not taken."""
 
@@ -123,9 +130,11 @@ def select_wells(
     """
     Chooses the wells the compiled pass takes.
 
-    A well is taken if it is in effect, open with at least one flowing connection, under BHP, rate
-    or THP control, and has no VFP table or tubing fluid table. A well under THP control or with
-    a THP limit is taken only if it has a wellbore model and a surface sample.
+    A well is taken if it is in effect, open with at least one flowing connection, and under BHP,
+    rate or THP control. A VFP table or a tubing fluid table does not keep it out. A well under THP
+    control or with a THP limit is taken only if it can evaluate a tubing head pressure without
+    anything it does not have: a VFP table, a tubing fluid table, or a wellbore model with a
+    surface sample.
 
     :param compiled_system: The compiled well system.
     :param workspace: This run's `WellsWorkspace`, whose group allocation is read.
@@ -199,18 +208,25 @@ def select_wells(
 
     taken: list[int] = []
     wellbore_models: list[WellBoreModel | None] = [None] * n_wells
+    vfp_tables: list[VFPTable | None] = [None] * n_wells
     surface_sample_by_well: list[SurfaceSample | None] = [None] * n_wells
-    for row, wellbore in plan.eligible:
+    for row, wellbore, vfp_table in plan.eligible:
         surface_sample = get_surface_sample(row) if get_surface_sample is not None else None
-        if plan.needs_thp[row] and (wellbore is None or surface_sample is None):
+        if plan.needs_thp[row] and not (
+            vfp_table is not None
+            or (wellbore is not None and wellbore.tubing_fluid_table is not None)
+            or (wellbore is not None and surface_sample is not None)
+        ):
             continue
         taken.append(row)
         surface_sample_by_well[row] = surface_sample
         wellbore_models[row] = wellbore
+        vfp_tables[row] = vfp_table
     return WellSelection(
         in_effect=in_effect,  # type: ignore[arg-type]
         taken=taken,
         wellbore_models=wellbore_models,
+        vfp_tables=vfp_tables,
         surface_sample_by_well=surface_sample_by_well,
         control_modes=plan.control_modes,
         target_rates=target_rates,
@@ -242,8 +258,8 @@ class WellPlan(typing.NamedTuple):
     candidates: list[int]
     """The wells that are in effect, open with a flowing connection, and under a control a pass takes."""
 
-    eligible: list[tuple[int, WellBoreModel | None]]
-    """The candidates without a VFP table or tubing fluid table, with their correlation."""
+    eligible: list[tuple[int, WellBoreModel | None, VFPTable | None]]
+    """The candidates a compiled pass can take, with their correlation and VFP table."""
 
     control_modes: IntArray[OneDimension]
     """Per well, its control mode with a group's allocation in place."""
@@ -262,6 +278,12 @@ class WellPlan(typing.NamedTuple):
 
     wellbores: dict[tuple[int, ...], CompiledWellbores]
     """The compiled correlations of the wells a call took, by which models they are."""
+
+    tubing_fluids: dict[tuple[int, ...], CompiledTubingFluidTables]
+    """The compiled tubing fluid tables of the wells a call took, by which models they are."""
+
+    vfps: dict[tuple[int, ...], CompiledVFPTables]
+    """The compiled VFP tables of the wells a call took, by which tables they are."""
 
 
 def plan_wells(
@@ -323,7 +345,7 @@ def plan_wells(
     ).tolist()
 
     tubings: list[typing.Any] = []
-    eligible: list[tuple[int, WellBoreModel | None]] = []
+    eligible: list[tuple[int, WellBoreModel | None, VFPTable | None]] = []
     for row in candidates:
         performance = get_tubing_performance(row)
         tubings.append(performance)
@@ -331,13 +353,14 @@ def plan_wells(
             tubing_performance=performance, compiled_system=compiled_system, well_row=row
         )
         wellbore = tubing.wellbore
-        if tubing.vfp_table is not None or tubing.uses_tubing_fluid_table:
-            continue
+        vfp_table = tubing.vfp_table
         if wellbore is None and spec.connection_pressure_mode == ConnectionPressureMode.HYDRAULIC:
             continue
         if wellbore is not None and wellbore.name not in CORRELATION_TAGS:
             continue
-        eligible.append((row, wellbore))
+        if vfp_table is not None and not can_compile_vfp_table(table=vfp_table):
+            continue
+        eligible.append((row, wellbore, vfp_table))
     return WellPlan(
         inputs=tuple(array.copy() for array in inputs_now),
         tubings=tubings,
@@ -351,7 +374,21 @@ def plan_wells(
         thp_mode=thp_mode,  # type: ignore[arg-type]
         has_thp_limit=has_thp_limit,  # type: ignore[arg-type]
         wellbores={},
+        tubing_fluids={},
+        vfps={},
     )
+
+
+def can_compile_vfp_table(*, table: VFPTable) -> bool:
+    """
+    Checks whether a compiled pass can look a VFP table up. It cannot if the table logs a warning
+    when a lookup falls outside it, which compiled code cannot do, or if it has too few tubing
+    head pressures to find one from a bottom-hole pressure, which is an error to report.
+
+    :param table: The VFP table.
+    :returns: Whether a compiled pass can use it.
+    """
+    return not table.warn_on_extrapolation and len(table.grid.thps) >= 2
 
 
 def get_compiled_wellbores(*, selection: WellSelection) -> CompiledWellbores:
@@ -369,6 +406,51 @@ def get_compiled_wellbores(*, selection: WellSelection) -> CompiledWellbores:
         selection.plan.wellbores.clear()
         selection.plan.wellbores[key] = kept
     return kept
+
+
+def get_compiled_tubing_fluids(*, selection: WellSelection) -> CompiledTubingFluidTables:
+    """
+    Gives the compiled tubing fluid tables of the wells a selection took, built once for as long
+    as the same plan holds and the same wells are taken.
+
+    :param selection: The wells taken.
+    :returns: The tables as arrays, and which well uses which.
+    """
+    key = tuple(id(model) for model in selection.wellbore_models)
+    kept = selection.plan.tubing_fluids.get(key)
+    if kept is None:
+        kept = build_compiled_fluid_tables(wellbore_models=selection.wellbore_models)
+        selection.plan.tubing_fluids.clear()
+        selection.plan.tubing_fluids[key] = kept
+    return kept
+
+
+def get_compiled_vfps(
+    *, selection: WellSelection, compiled_system: CompiledWellSystem
+) -> CompiledVFPTables:
+    """
+    Gives the compiled VFP tables of the wells a selection took, built once for as long as the
+    same plan holds and the same tables are used, with the artificial lift quantities as they are
+    now.
+
+    :param selection: The wells taken.
+    :param compiled_system: The compiled well system, whose artificial lift quantities are read.
+    :returns: The tables, which well uses which, and the lift quantity of each well.
+    """
+    key = tuple(id(table) for table in selection.vfp_tables)
+    kept = selection.plan.vfps.get(key)
+    if kept is None:
+        kept = build_compiled_vfp_tables(
+            vfp_tables=selection.vfp_tables,
+            artificial_lift_quantities=compiled_system.controls.artificial_lift_quantities,
+        )
+        selection.plan.vfps.clear()
+        selection.plan.vfps[key] = kept
+    return kept._replace(
+        well_artificial_lift_quantities=np.asarray(
+            compiled_system.controls.artificial_lift_quantities, dtype=np.float64
+        )  # type: ignore[arg-type]
+    )
 
 
 def get_flowing_layout(
@@ -468,9 +550,13 @@ def build_well_inputs(
             "IntArray[OneDimension]",
             np.array(
                 [
-                    int(wellbore is not None and sample is not None)
-                    for wellbore, sample in zip(
-                        wellbore_models, surface_sample_by_well, strict=True
+                    int(
+                        table is not None
+                        or (wellbore is not None and wellbore.tubing_fluid_table is not None)
+                        or (wellbore is not None and sample is not None)
+                    )
+                    for wellbore, sample, table in zip(
+                        wellbore_models, surface_sample_by_well, selection.vfp_tables, strict=True
                     )
                 ],
                 dtype=np.int64,

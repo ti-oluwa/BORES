@@ -24,9 +24,11 @@ from bores.wells.hydraulics.base import (
     ConnectionFluids,
     SurfaceSample,
     WellBoreModel,
+    get_gravitational_acceleration,
     get_hydrostatic_divisor,
 )
-from bores.wells.hydraulics.tubing_fluids import get_stb_to_volume_factor
+from bores.wells.hydraulics.tubing_fluids import TubingFluidTable, get_stb_to_volume_factor
+from bores.wells.hydraulics.vfp import VFPGrid, VFPTable
 from bores.wells.resolution.compiled.common import (
     BEGGS_AND_BRILL,
     CORRELATION_CLASSES,
@@ -110,6 +112,160 @@ class CompiledSurfaceSamples(typing.NamedTuple):
 
     gas_liquid_surface_tension: NumberArray[OneDimension]
     """Per well, the gas-liquid surface tension at surface conditions."""
+
+
+class CompiledTubingFluidTables(typing.NamedTuple):
+    """
+    The tubing fluid tables in use, one after another, and which well uses which. Each array field
+    of `TubingFluidTable` is joined across the tables, so that the table `index` is the slice
+    `offsets[index]` up to `offsets[index + 1]` of every one of them. The fields are flat, not
+    tuples of tuples, because a parallel kernel cannot take those.
+    """
+
+    well_indices: IntArray[OneDimension]
+    """Per well, the position of its table among them, or `-1` for a well whose tubing has none."""
+
+    pressures_from_table: IntArray[OneDimension]
+    """Per well, `1` if its connection pressures are found with the fluids of its table."""
+
+    offsets: IntArray[OneDimension]
+    """Per table, where its pressures start in the joined arrays. One extra entry."""
+
+    pressures: NumberArray[OneDimension]
+    """The pressures of the tables, joined."""
+
+    oil_formation_volume_factors: NumberArray[OneDimension]
+    """The saturated oil formation volume factors of the tables, joined."""
+
+    water_formation_volume_factors: NumberArray[OneDimension]
+    """The water formation volume factors of the tables, joined."""
+
+    gas_formation_volume_factors: NumberArray[OneDimension]
+    """The gas formation volume factors of the tables, joined."""
+
+    solution_gas_oil_ratios: NumberArray[OneDimension]
+    """The saturated solution gas-oil ratios of the tables, joined."""
+
+    oil_densities: NumberArray[OneDimension]
+    """The saturated oil densities of the tables, joined."""
+
+    water_densities: NumberArray[OneDimension]
+    """The water densities of the tables, joined."""
+
+    gas_densities: NumberArray[OneDimension]
+    """The gas densities of the tables, joined."""
+
+    oil_viscosities: NumberArray[OneDimension]
+    """The saturated oil viscosities of the tables, joined."""
+
+    water_viscosities: NumberArray[OneDimension]
+    """The water viscosities of the tables, joined."""
+
+    gas_viscosities: NumberArray[OneDimension]
+    """The gas viscosities of the tables, joined."""
+
+    gas_liquid_surface_tensions: NumberArray[OneDimension]
+    """The gas-liquid surface tensions of the tables, joined."""
+
+    vaporized_oil_gas_ratios: NumberArray[OneDimension]
+    """The saturated vaporized oil-gas ratios of the tables, joined."""
+
+    solution_gas_water_ratios: NumberArray[OneDimension]
+    """The gas solubilities in water of the tables, joined."""
+
+    oil_density_compressibilities: NumberArray[OneDimension]
+    """The oil density compressibilities of the tables, joined."""
+
+    oil_formation_volume_factor_compressibilities: NumberArray[OneDimension]
+    """The oil formation volume factor compressibilities of the tables, joined."""
+
+    oil_viscosity_pressure_coefficients: NumberArray[OneDimension]
+    """The oil viscosity pressure coefficients of the tables, joined."""
+
+    highest_bubble_point_pressures: NumberArray[OneDimension]
+    """Per table, the highest bubble point pressure its saturated oil columns reach."""
+
+    oil_surface_densities: NumberArray[OneDimension]
+    """Per table, the density of the oil at surface conditions."""
+
+    gas_surface_densities: NumberArray[OneDimension]
+    """Per table, the density of the gas at surface conditions."""
+
+    stb_to_volume_factors: NumberArray[OneDimension]
+    """Per table, the volume of one stock-tank barrel in the volume unit of wellbore rates."""
+
+    segment_counts: IntArray[OneDimension]
+    """Per table, the number of equal segments the tubing is divided into."""
+
+    unit_system_tags: IntArray[OneDimension]
+    """Per table, the tag of its unit system."""
+
+
+class CompiledVFPTables(typing.NamedTuple):
+    """
+    The VFP tables in use, one after another, and which well uses which. The axes of every table
+    are joined, and so are their bottom-hole pressures, so that table `index` is the slice
+    `axis_offsets[index, axis]` up to `axis_offsets[index + 1, axis]` of an axis, and its
+    bottom-hole pressures are the slice of `bhps` from `bhp_offsets[index]`, in the shape its axes
+    give.
+    """
+
+    well_indices: IntArray[OneDimension]
+    """Per well, the position of its table among them, or `-1` for a well with none."""
+
+    well_artificial_lift_quantities: NumberArray[OneDimension]
+    """Per well, the artificial lift quantity it operates at."""
+
+    flow_rates: NumberArray[OneDimension]
+    """The flow rate axes, joined."""
+
+    thps: NumberArray[OneDimension]
+    """The tubing head pressure axes, joined."""
+
+    water_fractions: NumberArray[OneDimension]
+    """The water fraction axes, joined."""
+
+    gas_fractions: NumberArray[OneDimension]
+    """The gas fraction axes, joined."""
+
+    artificial_lift_quantities: NumberArray[OneDimension]
+    """The artificial lift quantity axes, joined."""
+
+    axis_offsets: IntArray[TwoDimensions]
+    """
+    Shape `(tables + 1, 5)`. Where each table's axes start in the joined axes, in the order
+    flow rate, tubing head pressure, water fraction, gas fraction and artificial lift quantity.
+    """
+
+    bhps: NumberArray[OneDimension]
+    """The bottom-hole pressures of the tables, each flattened as `VFPGrid.bhps` is shaped, joined."""
+
+    bhp_offsets: IntArray[OneDimension]
+    """Per table, where its bottom-hole pressures start in `bhps`. One extra entry."""
+
+    in_single_precision: IntArray[OneDimension]
+    """Per table, `1` if it is in single precision."""
+
+    is_injector: IntArray[OneDimension]
+    """Per table, `1` if it is an injector table."""
+
+    flow_type_codes: IntArray[OneDimension]
+    """Per table, what its flow axis measures."""
+
+    water_fraction_type_codes: IntArray[OneDimension]
+    """Per table, what its water axis measures."""
+
+    gas_fraction_type_codes: IntArray[OneDimension]
+    """Per table, what its gas axis measures."""
+
+    datum_depths: NumberArray[OneDimension]
+    """Per table, the depth its bottom-hole pressures refer to."""
+
+    gravities: NumberArray[OneDimension]
+    """Per table, standard gravity in the table's length and time units."""
+
+    hydrostatic_divisors: NumberArray[OneDimension]
+    """Per table, the divisor that turns density times gravity times length into its pressure unit."""
 
 
 class CompiledWellbores(typing.NamedTuple):
@@ -334,6 +490,158 @@ def slice_connection_fluids(
         solution_gas_oil_ratios=fluids.solution_gas_oil_ratios[start:stop],  # type: ignore[arg-type]
         vaporized_oil_gas_ratios=fluids.vaporized_oil_gas_ratios[start:stop],  # type: ignore[arg-type]
         solution_gas_water_ratios=fluids.solution_gas_water_ratios[start:stop],  # type: ignore[arg-type]
+    )
+
+
+def build_compiled_fluid_tables(
+    *, wellbore_models: typing.Sequence[WellBoreModel | None]
+) -> CompiledTubingFluidTables:
+    """
+    Joins the tubing fluid tables of wells into the arrays a compiled pass indexes.
+
+    :param wellbore_models: Per well, its `WellBoreModel`, or `None` for a well with none.
+    :returns: The tables, each once, and which well uses which.
+    """
+    n_wells = len(wellbore_models)
+    tables: list[TubingFluidTable] = []
+    well_indices = np.full(n_wells, -1, dtype=np.int64)
+    pressures_from_table = np.zeros(n_wells, dtype=np.int64)
+    position_by_id: dict[int, int] = {}
+    for row, model in enumerate(wellbore_models):
+        if model is None or model.tubing_fluid_table is None:
+            continue
+        table = model.tubing_fluid_table
+        if id(table) not in position_by_id:
+            position_by_id[id(table)] = len(tables)
+            tables.append(table)
+        well_indices[row] = position_by_id[id(table)]
+        pressures_from_table[row] = int(model.use_tubing_fluid_table)
+
+    offsets = np.concatenate(([0], np.cumsum([len(table.pressures) for table in tables]))).astype(
+        np.int64
+    )
+
+    def join(name: str) -> NumberArray[OneDimension]:
+        if not tables:
+            return np.empty(0, dtype=np.float64)  # type: ignore[return-value]
+        return np.concatenate([
+            np.asarray(getattr(table, name), dtype=np.float64) for table in tables
+        ])  # type: ignore[return-value]
+
+    def column(name: str, dtype: type) -> NumberArray[OneDimension]:
+        return np.array([getattr(table, name) for table in tables], dtype=dtype)  # type: ignore[return-value]
+
+    return CompiledTubingFluidTables(
+        well_indices=well_indices,  # type: ignore[arg-type]
+        pressures_from_table=pressures_from_table,  # type: ignore[arg-type]
+        offsets=offsets,  # type: ignore[arg-type]
+        pressures=join("pressures"),
+        oil_formation_volume_factors=join("oil_formation_volume_factors"),
+        water_formation_volume_factors=join("water_formation_volume_factors"),
+        gas_formation_volume_factors=join("gas_formation_volume_factors"),
+        solution_gas_oil_ratios=join("solution_gas_oil_ratios"),
+        oil_densities=join("oil_densities"),
+        water_densities=join("water_densities"),
+        gas_densities=join("gas_densities"),
+        oil_viscosities=join("oil_viscosities"),
+        water_viscosities=join("water_viscosities"),
+        gas_viscosities=join("gas_viscosities"),
+        gas_liquid_surface_tensions=join("gas_liquid_surface_tensions"),
+        vaporized_oil_gas_ratios=join("vaporized_oil_gas_ratios"),
+        solution_gas_water_ratios=join("solution_gas_water_ratios"),
+        oil_density_compressibilities=join("oil_density_compressibilities"),
+        oil_formation_volume_factor_compressibilities=join(
+            "oil_formation_volume_factor_compressibilities"
+        ),
+        oil_viscosity_pressure_coefficients=join("oil_viscosity_pressure_coefficients"),
+        highest_bubble_point_pressures=column("highest_bubble_point_pressure", np.float64),
+        oil_surface_densities=column("oil_surface_density", np.float64),
+        gas_surface_densities=column("gas_surface_density", np.float64),
+        stb_to_volume_factors=column("stb_to_volume_factor", np.float64),
+        segment_counts=column("segment_count", np.int64),  # type: ignore[arg-type]
+        unit_system_tags=column("unit_system_tag", np.int64),  # type: ignore[arg-type]
+    )
+
+
+def build_compiled_vfp_tables(
+    *,
+    vfp_tables: typing.Sequence[VFPTable | None],
+    artificial_lift_quantities: NumberArray[OneDimension],
+) -> CompiledVFPTables:
+    """
+    Joins the VFP tables of wells into the arrays a compiled pass indexes.
+
+    :param vfp_tables: Per well, its `VFPTable`, or `None` for a well with none.
+    :param artificial_lift_quantities: Per well, the artificial lift quantity it operates at.
+    :returns: The tables, each once, which well uses which, and the lift quantity of each well.
+    """
+    tables: list[VFPTable] = []
+    position_by_id: dict[int, int] = {}
+    well_indices = np.full(len(vfp_tables), -1, dtype=np.int64)
+    for row, table in enumerate(vfp_tables):
+        if table is None:
+            continue
+        if id(table) not in position_by_id:
+            position_by_id[id(table)] = len(tables)
+            tables.append(table)
+        well_indices[row] = position_by_id[id(table)]
+    grids: list[VFPGrid] = [table.grid for table in tables]
+    axis_names = (
+        "flow_rates",
+        "thps",
+        "water_fractions",
+        "gas_fractions",
+        "artificial_lift_quantities",
+    )
+    axis_lengths = np.array(
+        [[len(getattr(grid, name)) for name in axis_names] for grid in grids], dtype=np.int64
+    ).reshape(len(grids), 5)
+    axis_offsets = np.zeros((len(grids) + 1, 5), dtype=np.int64)
+    axis_offsets[1:] = np.cumsum(axis_lengths, axis=0)
+    bhp_sizes = [grid.bhps.size for grid in grids]
+    bhp_offsets = np.concatenate(([0], np.cumsum(bhp_sizes))).astype(np.int64)
+
+    def join(name: str) -> NumberArray[OneDimension]:
+        if not grids:
+            return np.empty(0, dtype=np.float64)  # type: ignore[return-value]
+        return np.concatenate([np.ravel(getattr(grid, name)) for grid in grids]).astype(  # type: ignore[return-value]
+            np.float64, copy=False
+        )
+
+    gravity_by_unit_system: dict[UnitSystem, Number] = {}
+    divisor_by_unit_system: dict[UnitSystem, Number] = {}
+    for table in tables:
+        unit_system = table.unit_system
+        if unit_system not in gravity_by_unit_system:
+            gravity_by_unit_system[unit_system] = get_gravitational_acceleration(unit_system)
+            divisor_by_unit_system[unit_system] = get_hydrostatic_divisor(unit_system)
+    return CompiledVFPTables(
+        well_indices=well_indices,  # type: ignore[arg-type]
+        well_artificial_lift_quantities=np.asarray(artificial_lift_quantities, dtype=np.float64),  # type: ignore[arg-type]
+        flow_rates=join("flow_rates"),
+        thps=join("thps"),
+        water_fractions=join("water_fractions"),
+        gas_fractions=join("gas_fractions"),
+        artificial_lift_quantities=join("artificial_lift_quantities"),
+        axis_offsets=axis_offsets,  # type: ignore[arg-type]
+        bhps=join("bhps"),
+        bhp_offsets=bhp_offsets,  # type: ignore[arg-type]
+        in_single_precision=np.array([grid.in_single_precision for grid in grids], dtype=np.int64),  # type: ignore[arg-type]
+        is_injector=np.array([grid.is_injector for grid in grids], dtype=np.int64),  # type: ignore[arg-type]
+        flow_type_codes=np.array([grid.flow_type_code for grid in grids], dtype=np.int64),  # type: ignore[arg-type]
+        water_fraction_type_codes=np.array(
+            [grid.water_fraction_type_code for grid in grids], dtype=np.int64
+        ),  # type: ignore[arg-type]
+        gas_fraction_type_codes=np.array(
+            [grid.gas_fraction_type_code for grid in grids], dtype=np.int64
+        ),  # type: ignore[arg-type]
+        datum_depths=np.array([table.datum_depth for table in tables], dtype=np.float64),  # type: ignore[arg-type]
+        gravities=np.array(
+            [gravity_by_unit_system[table.unit_system] for table in tables], dtype=np.float64
+        ),  # type: ignore[arg-type]
+        hydrostatic_divisors=np.array(
+            [divisor_by_unit_system[table.unit_system] for table in tables], dtype=np.float64
+        ),  # type: ignore[arg-type]
     )
 
 

@@ -29,7 +29,7 @@ from bores.wells.hydraulics.dispatch import (
 from bores.wells.hydraulics.dispatch import (
     compute_tubing_head_pressure_from_table as compute_hydraulic_tubing_head_pressure_from_table,
 )
-from bores.wells.hydraulics.vfp import VFPTable, VFPTables
+from bores.wells.hydraulics.vfp import VFPGrid, VFPTable, VFPTables
 from bores.wells.workspace import ConnectionRates, PerforationWorkspace
 
 __all__ = [
@@ -78,6 +78,11 @@ class WellTubing(typing.NamedTuple):
     The fluid the well flows. Needed to move a VFP table's BHP between its datum depth
     and the well's reference depth, when they differ.
     """
+
+    @property
+    def vfp_grid(self) -> VFPGrid | None:
+        """The grid of the well's VFP table, in the form compiled lookups read, if it has one."""
+        return self.vfp_table.grid if self.vfp_table is not None else None
 
     @property
     def uses_tubing_fluid_table(self) -> bool:

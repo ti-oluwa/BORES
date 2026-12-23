@@ -34,7 +34,14 @@ from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.resolution.system import resolve_wells
 from bores.wells.trajectory import TrajectoryStation, WellLateral, WellTrajectory
 from bores.wells.workspace import WellsWorkspace, build_wells_workspace
-from tests.wells.factories import CROSSFLOW, NORMAL, SURFACE, WELLBORES, make_samples
+from tests.wells.factories import (
+    CROSSFLOW,
+    NORMAL,
+    SURFACE,
+    WELLBORES,
+    make_samples,
+    make_vfp_tables,
+)
 
 pytestmark = [pytest.mark.usefixtures("double_precision"), pytest.mark.slow]
 
@@ -52,6 +59,22 @@ DERIVATIVE_FIELDS = (
 )
 
 CORRELATIONS = [*sorted(WELLBORES), "hydrostatic", "uniform"]
+
+
+@pytest.fixture(scope="module")
+def tubing_fluids() -> typing.Any:
+    from bores.deck import DeckFile
+    from bores.simulation.case import load_case
+    from bores.wells.hydraulics.tubing_fluids import build_tubing_fluid_table
+
+    case = load_case(
+        DeckFile.from_file("data/SPE1CASE1.DATA", encoding="utf-8"), temperature=200.0
+    )
+    return build_tubing_fluid_table(
+        pvt_tables=case.model.fluid.pvt.regions[1].tables,
+        temperature=200.0,
+        gas_liquid_surface_tension=20.0,
+    )
 
 
 class Scenario(typing.NamedTuple):
@@ -260,23 +283,39 @@ def read_response(
     return response
 
 
-def assert_same_as_one_at_a_time(scenario: Scenario, *, taken: int) -> None:
+def assert_same_as_one_at_a_time(
+    scenario: Scenario, *, taken: int, tolerance: float | None = None
+) -> None:
     """
-    The compiled pass gives the derivatives of each well a well at a time gives, bit for bit,
-    and takes `taken` of the wells.
+    The compiled pass gives the derivatives of each well a well at a time gives, bit for bit
+    (to `tolerance` if given, for derivatives of a tubing head pressure, which sums in another
+    order), and takes `taken` of the wells.
     """
     reference, _, _ = run(scenario, stacked=False)
     workspace, response, left = run(scenario, stacked=True)
     assert len(scenario.system.names) - len(left) == taken
     for field in DERIVATIVE_FIELDS:
-        np.testing.assert_array_equal(
-            getattr(workspace, field), getattr(reference, field), err_msg=field
-        )
+        if tolerance is not None and field.startswith("dthp"):
+            np.testing.assert_allclose(
+                getattr(workspace, field),
+                getattr(reference, field),
+                rtol=tolerance,
+                atol=tolerance,
+                equal_nan=True,
+                err_msg=field,
+            )
+        else:
+            np.testing.assert_array_equal(
+                getattr(workspace, field), getattr(reference, field), err_msg=field
+            )
     expected = read_response(
         system=scenario.system, workspace=reference, rows=np.arange(len(scenario.system.names))
     )
     left_over = read_response(system=scenario.system, workspace=workspace, rows=left)
-    np.testing.assert_array_equal(response + left_over, expected)
+    if tolerance is None:
+        np.testing.assert_array_equal(response + left_over, expected)
+    else:
+        np.testing.assert_allclose(response + left_over, expected, rtol=tolerance, atol=tolerance)
 
 
 class TestCompiledDerivatives:
@@ -331,13 +370,99 @@ class TestCompiledDerivatives:
         perforations.completion_statuses[perforations.well_offsets[0] + shut_connection] = 0
         assert_same_as_one_at_a_time(scenario, taken=2)
 
-    def test_a_well_held_to_its_tubing_head_pressure_is_left_to_the_well_at_a_time_path(
-        self,
+    @pytest.mark.parametrize("correlation", ["homogeneous", "beggs_brill", "gray"])
+    def test_a_well_held_to_its_tubing_head_pressure_matches_and_moves_its_bhp(
+        self, correlation: str
     ) -> None:
         scenario = make_scenario(
-            correlation="beggs_brill",
+            correlation=correlation,
+            kinds=("producer", "producer", "injector"),
+            modes=(
+                ProducerControlModeTag.THP,
+                ProducerControlModeTag.BHP,
+                InjectorControlModeTag.THP,
+            ),
+        )
+        scenario.system.controls.target_thps[0] = 800.0
+        scenario.system.controls.target_thps[2] = 3500.0
+        assert_same_as_one_at_a_time(scenario, taken=3, tolerance=1e-8)
+        _, response, _ = run(scenario, stacked=True)
+        assert response[: scenario.system.perforations.well_offsets[1]].any()
+
+
+def make_vfp_scenario(
+    *, datum_depth: float, modes: tuple[typing.Any, ...] | None = None
+) -> Scenario:
+    """A producer and an injector whose tubing is a VFP table."""
+    scenario = make_scenario(correlation="hydrostatic", modes=modes)
+    tables = make_vfp_tables(datum_depth=datum_depth)
+    scenario.system.controls.vfp_table_numbers[:] = [3, 4]
+    return scenario._replace(tubing=dict.fromkeys(range(2), tables))
+
+
+class TestCompiledDerivativesOfWellsWithTubingTables:
+    """Wells with a VFP table or a tubing fluid table are taken by the compiled pass."""
+
+    @pytest.mark.parametrize("datum_depth", [75.0, 2000.0])
+    def test_wells_with_a_vfp_table_under_bhp_and_rate_control_match(
+        self, datum_depth: float
+    ) -> None:
+        assert_same_as_one_at_a_time(make_vfp_scenario(datum_depth=datum_depth), taken=2)
+        rates = make_vfp_scenario(
+            datum_depth=datum_depth,
+            modes=(ProducerControlModeTag.OIL_RATE, InjectorControlModeTag.RATE),
+        )
+        assert_same_as_one_at_a_time(rates, taken=2)
+
+    @pytest.mark.parametrize("datum_depth", [75.0, 2000.0])
+    def test_wells_with_a_vfp_table_held_to_their_tubing_head_pressure_match(
+        self, datum_depth: float
+    ) -> None:
+        scenario = make_vfp_scenario(
+            datum_depth=datum_depth,
+            modes=(ProducerControlModeTag.THP, InjectorControlModeTag.THP),
+        )
+        reference, _, _ = run(make_vfp_scenario(datum_depth=datum_depth), stacked=False)
+        scenario.system.controls.target_thps[:] = reference.thps
+        assert_same_as_one_at_a_time(scenario, taken=2, tolerance=1e-8)
+        workspace, response, _ = run(scenario, stacked=True)
+        assert np.isfinite(workspace.dthp_dbhp).all()
+        assert response.any()
+
+    @pytest.mark.parametrize("use_tubing_fluid_table", [False, True])
+    @pytest.mark.parametrize("correlation", ["gray", "beggs_brill"])
+    def test_wells_whose_correlation_has_a_tubing_fluid_table_match(
+        self, correlation: str, use_tubing_fluid_table: bool, tubing_fluids: typing.Any
+    ) -> None:
+        scenario = make_scenario(
+            correlation=correlation,
+            modes=(ProducerControlModeTag.OIL_RATE, InjectorControlModeTag.RATE),
+        )
+        tubing = {
+            row: WELLBORES[correlation](
+                tubing_inner_diameter=0.25,
+                tubing_fluid_table=tubing_fluids,
+                use_tubing_fluid_table=use_tubing_fluid_table,
+            )
+            for row in range(2)
+        }
+        assert_same_as_one_at_a_time(scenario._replace(tubing=tubing), taken=2)
+
+    def test_wells_whose_correlation_has_a_tubing_fluid_table_held_to_their_thp_match(
+        self, tubing_fluids: typing.Any
+    ) -> None:
+        scenario = make_scenario(
+            correlation="gray",
             kinds=("producer", "producer"),
             modes=(ProducerControlModeTag.THP, ProducerControlModeTag.BHP),
         )
         scenario.system.controls.target_thps[0] = 800.0
-        assert_same_as_one_at_a_time(scenario, taken=1)
+        tubing = {
+            row: WELLBORES["gray"](
+                tubing_inner_diameter=0.25,
+                tubing_fluid_table=tubing_fluids,
+                use_tubing_fluid_table=True,
+            )
+            for row in range(2)
+        }
+        assert_same_as_one_at_a_time(scenario._replace(tubing=tubing), taken=2, tolerance=1e-8)

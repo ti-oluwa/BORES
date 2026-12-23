@@ -26,6 +26,8 @@ from tests.wells.factories import (
     SURFACE,
     make_connection_fluids,
     make_mixed_wells,
+    make_vfp_table,
+    make_vfp_tables,
 )
 
 
@@ -241,3 +243,71 @@ class TestWellPlan:
                 )
             results.append(np.concatenate([getattr(workspace, field) for field in FIELDS]))
         np.testing.assert_array_equal(results[0], results[1])
+
+
+class TestSelectionByTubing:
+    """A VFP table or a tubing fluid table does not keep a well out of the compiled pass."""
+
+    @staticmethod
+    def select(
+        system: CompiledWellSystem,
+        workspace: WellsWorkspace,
+        *,
+        tubing: typing.Any,
+        surface_sample: bool = True,
+        mode: ConnectionPressureMode = ConnectionPressureMode.HYDROSTATIC,
+    ) -> WellSelection:
+        selection = select_wells(
+            compiled_system=system,
+            workspace=workspace,
+            spec=WellControlSpec(connection_pressure_mode=mode),
+            get_tubing_performance=lambda row: tubing,
+            get_surface_sample=(lambda row: SURFACE) if surface_sample else None,
+        )
+        assert selection is not None
+        return selection
+
+    def test_wells_with_a_vfp_table_are_taken_and_carry_their_table(self) -> None:
+        system, workspace = make_mixed_wells(n_wells=3)
+        system.controls.vfp_table_numbers[:] = 3
+        tables = make_vfp_tables()
+        selection = self.select(system, workspace, tubing=tables, surface_sample=False)
+        assert selection.taken == [0, 1, 2]
+        assert all(table is tables.producers[3] for table in selection.vfp_tables)
+
+    def test_a_well_held_to_thp_with_a_vfp_table_needs_no_surface_sample(self) -> None:
+        system, workspace = make_mixed_wells(n_wells=3)
+        system.controls.vfp_table_numbers[:] = 3
+        system.controls.control_modes[1] = ProducerControlModeTag.THP
+        system.controls.target_thps[1] = 500.0
+        selection = self.select(system, workspace, tubing=make_vfp_tables(), surface_sample=False)
+        assert selection.taken == [0, 1, 2]
+
+    def test_a_well_held_to_thp_with_only_a_wellbore_and_no_surface_sample_is_left_out(
+        self,
+    ) -> None:
+        system, workspace = make_mixed_wells(n_wells=3)
+        system.controls.control_modes[1] = ProducerControlModeTag.THP
+        system.controls.target_thps[1] = 500.0
+        selection = self.select(
+            system,
+            workspace,
+            tubing=beggs_and_brill_wellbore(tubing_inner_diameter=0.25),
+            surface_sample=False,
+            mode=ConnectionPressureMode.HYDRAULIC,
+        )
+        assert selection.taken == [0, 2]
+
+    def test_a_vfp_table_that_warns_on_extrapolation_is_left_out(self) -> None:
+        system, workspace = make_mixed_wells(n_wells=3)
+        system.controls.vfp_table_numbers[:] = 3
+        tables = type(make_vfp_tables())(producers={3: make_vfp_table(warn_on_extrapolation=True)})
+        assert self.select(system, workspace, tubing=tables).taken == []
+
+    def test_a_well_with_no_wellbore_under_hydraulic_pressures_is_left_out(self) -> None:
+        system, workspace = make_mixed_wells(n_wells=3)
+        system.controls.vfp_table_numbers[:] = 3
+        selection = self.select(
+            system, workspace, tubing=make_vfp_tables(), mode=ConnectionPressureMode.HYDRAULIC
+        )
+        assert selection.taken == []

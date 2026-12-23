@@ -24,6 +24,7 @@ from bores.wells.controls import (
     WorkoverAction,
 )
 from bores.wells.hydraulics.beggs_and_brill import beggs_and_brill_wellbore
+from bores.wells.hydraulics.tubing_fluids import TubingFluidTable, build_tubing_fluid_table
 from bores.wells.resolution import system as system_module
 from bores.wells.resolution.compiled.resolve import resolve_wells as resolve_compiled_wells
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
@@ -36,6 +37,8 @@ from tests.wells.factories import (
     Well,
     make_connection_fluids,
     make_mixed_wells,
+    make_vfp_table,
+    make_vfp_tables,
     resolve_well_workspace,
 )
 
@@ -659,3 +662,343 @@ class TestReferenceDepthBelowTheConnections:
         set_control(expected_well, ProducerControlModeTag.OIL_RATE, target)
         expected = resolve_well_workspace(expected_well, compiled=False)
         assert_same(resolve_well_workspace(well, compiled=compiled), expected)
+
+
+@pytest.fixture(scope="module")
+def tubing_fluids() -> TubingFluidTable:
+    from bores.deck import DeckFile
+    from bores.simulation.case import load_case
+
+    case = load_case(
+        DeckFile.from_file("data/SPE1CASE1.DATA", encoding="utf-8"), temperature=200.0
+    )
+    return build_tubing_fluid_table(
+        pvt_tables=case.model.fluid.pvt.regions[1].tables,
+        temperature=200.0,
+        gas_liquid_surface_tension=20.0,
+    )
+
+
+def make_vfp_well(
+    *,
+    kind: str,
+    datum_depth: Number = 75.0,
+    artificial_lift_quantity: Number = 0.0,
+    lifts: tuple[Number, ...] = (0.0,),
+    **options: typing.Any,
+) -> Well:
+    """A well whose tubing is a VFP table, with the table's datum depth as chosen."""
+    well = Well(
+        kind=kind,
+        n=3,
+        bhp=options.pop("bhp", 1000.0 if kind == "producer" else 4500.0),
+        mode=ConnectionPressureMode.HYDROSTATIC,
+        tubing=make_vfp_tables(datum_depth=datum_depth, artificial_lift_quantities=lifts),
+        dtype=get_compute_dtype(),
+        **options,
+    )
+    well.system.controls.vfp_table_numbers[0] = 3 if kind == "producer" else 4
+    well.system.controls.artificial_lift_quantities[0] = artificial_lift_quantity
+    return well
+
+
+def make_table_well(
+    *,
+    kind: str,
+    correlation: str,
+    tubing_fluids: TubingFluidTable,
+    use_tubing_fluid_table: bool,
+    **options: typing.Any,
+) -> Well:
+    """A well whose correlation has a tubing fluid table, and no surface sample."""
+    well = make_well(kind=kind, correlation=correlation, **options)
+    well.tubing = CORRELATIONS[correlation](
+        tubing_inner_diameter=0.25,
+        tubing_fluid_table=tubing_fluids,
+        use_tubing_fluid_table=use_tubing_fluid_table,
+    )
+    return well
+
+
+def set_thp_control(well: Well, *, kind: str, target_thp: Number) -> Well:
+    tag = ProducerControlModeTag.THP if kind == "producer" else InjectorControlModeTag.THP
+    well.system.controls.control_modes[0] = tag
+    well.system.controls.target_thps[0] = target_thp
+    return well
+
+
+class TestCompiledVfpWells:
+    """A well with a VFP table is resolved in the compiled pass as one at a time resolves it."""
+
+    DATUMS: typing.ClassVar[list[float]] = [75.0, 2000.0, 30.0]
+    """A datum depth equal to the reference depth, below it and above it."""
+
+    @pytest.mark.parametrize("datum_depth", DATUMS)
+    @pytest.mark.parametrize("kind", ["producer", "injector"])
+    def test_a_well_under_bhp_control_matches_and_reports_its_thp(
+        self, kind: str, datum_depth: Number, spy: list
+    ) -> None:
+        taken_by_python = check_same_as_one_at_a_time(
+            lambda: make_vfp_well(kind=kind, datum_depth=datum_depth), spy
+        )
+        assert taken_by_python == []
+        thp = resolve_well_workspace(
+            make_vfp_well(kind=kind, datum_depth=datum_depth), compiled=True
+        ).thps[0]
+        assert np.isfinite(thp)
+
+    @pytest.mark.parametrize("artificial_lift_quantity", [0.0, 30.0])
+    def test_the_artificial_lift_quantity_of_the_well_is_read(
+        self, artificial_lift_quantity: Number, spy: list
+    ) -> None:
+        def build() -> Well:
+            return make_vfp_well(
+                kind="producer",
+                lifts=(0.0, 50.0),
+                artificial_lift_quantity=artificial_lift_quantity,
+            )
+
+        assert check_same_as_one_at_a_time(build, spy) == []
+        assert (
+            resolve_well_workspace(build(), compiled=True).thps[0]
+            != resolve_well_workspace(
+                make_vfp_well(kind="producer", lifts=(0.0, 50.0), artificial_lift_quantity=50.0),
+                compiled=True,
+            ).thps[0]
+            or artificial_lift_quantity == 50.0
+        )
+
+    @pytest.mark.parametrize("datum_depth", DATUMS)
+    @pytest.mark.parametrize(
+        ("kind", "mode", "field"),
+        [
+            ("producer", ProducerControlModeTag.OIL_RATE, "surface_oil_rates"),
+            ("producer", ProducerControlModeTag.LIQUID_RATE, "surface_oil_rates"),
+            ("injector", InjectorControlModeTag.RATE, "surface_water_rates"),
+        ],
+    )
+    def test_a_well_under_rate_control_matches_and_hits_its_target(
+        self,
+        kind: str,
+        mode: ProducerControlModeTag | InjectorControlModeTag,
+        field: str,
+        datum_depth: Number,
+        spy: list,
+    ) -> None:
+        reference = make_vfp_well(kind=kind, datum_depth=datum_depth)
+        target = 0.9 * float(getattr(resolve_well_workspace(reference, compiled=False), field)[0])
+
+        def build() -> Well:
+            well = make_vfp_well(kind=kind, datum_depth=datum_depth)
+            set_control(well, mode, target_rate=target)
+            return well
+
+        assert check_same_as_one_at_a_time(build, spy) == []
+
+    @pytest.mark.parametrize("datum_depth", DATUMS)
+    @pytest.mark.parametrize("kind", ["producer", "injector"])
+    def test_a_well_held_to_its_thp_matches_and_a_producer_recovers_its_bhp(
+        self, kind: str, datum_depth: Number, spy: list
+    ) -> None:
+        reached = resolve_well_workspace(
+            make_vfp_well(kind=kind, datum_depth=datum_depth), compiled=False
+        )
+        target = float(reached.thps[0])
+
+        def build() -> Well:
+            return set_thp_control(
+                make_vfp_well(kind=kind, datum_depth=datum_depth), kind=kind, target_thp=target
+            )
+
+        assert check_same_as_one_at_a_time(build, spy) == []
+        if kind == "producer":
+            # An injector's tubing head pressure falls as its rate rises with the pressure, so
+            # many pressures give one tubing head pressure and only the match is checked
+            assert float(resolve_well_workspace(build(), compiled=True).bhps[0]) == pytest.approx(
+                float(reached.bhps[0]), rel=5e-3
+            )
+
+    @pytest.mark.parametrize("datum_depth", [75.0, 2000.0])
+    @pytest.mark.parametrize(
+        "case", ["producer_floor_binds", "producer_floor_loose", "injector_cap_binds"]
+    )
+    def test_a_well_with_a_thp_limit_matches(
+        self, case: str, datum_depth: Number, spy: list
+    ) -> None:
+        kind = "producer" if case.startswith("producer") else "injector"
+        nominal = float(
+            resolve_well_workspace(
+                make_vfp_well(kind=kind, datum_depth=datum_depth), compiled=False
+            ).thps[0]
+        )
+        limit = {
+            "producer_floor_binds": THPLimit(min_value=nominal + 150.0),
+            "producer_floor_loose": THPLimit(min_value=nominal - 150.0),
+            "injector_cap_binds": THPLimit(max_value=nominal - 150.0),
+        }[case]
+        assert (
+            check_same_as_one_at_a_time(
+                lambda: make_vfp_well(kind=kind, datum_depth=datum_depth, limits=[limit]), spy
+            )
+            == []
+        )
+
+    def test_a_table_that_warns_on_extrapolation_is_left_to_the_python_path(
+        self, spy: list
+    ) -> None:
+        def build() -> Well:
+            well = make_vfp_well(kind="producer")
+            well.tubing = type(well.tubing)(
+                producers={3: make_vfp_table(warn_on_extrapolation=True)}
+            )
+            return well
+
+        assert check_same_as_one_at_a_time(build, spy) == [0]
+
+
+class TestCompiledTubingFluidTableWells:
+    """A correlation with a tubing fluid table is resolved in the compiled pass."""
+
+    @pytest.mark.parametrize("use_tubing_fluid_table", [False, True])
+    @pytest.mark.parametrize("correlation", ["beggs_and_brill", "gray", "homogeneous"])
+    @pytest.mark.parametrize("kind", ["producer", "injector"])
+    def test_a_well_under_bhp_control_matches_with_no_surface_sample(
+        self,
+        kind: str,
+        correlation: str,
+        use_tubing_fluid_table: bool,
+        tubing_fluids: TubingFluidTable,
+        spy: list,
+    ) -> None:
+        def build() -> Well:
+            return make_table_well(
+                kind=kind,
+                correlation=correlation,
+                tubing_fluids=tubing_fluids,
+                use_tubing_fluid_table=use_tubing_fluid_table,
+            )
+
+        assert check_same_as_one_at_a_time(build, spy) == []
+        assert np.isfinite(resolve_well_workspace(build(), compiled=True).thps[0])
+
+    @pytest.mark.parametrize("use_tubing_fluid_table", [False, True])
+    @pytest.mark.parametrize("correlation", ["hagedorn_brown", "woldesemayat_ghajar"])
+    def test_a_well_under_rate_control_matches(
+        self,
+        correlation: str,
+        use_tubing_fluid_table: bool,
+        tubing_fluids: TubingFluidTable,
+        spy: list,
+    ) -> None:
+        def build() -> Well:
+            well = make_table_well(
+                kind="producer",
+                correlation=correlation,
+                tubing_fluids=tubing_fluids,
+                use_tubing_fluid_table=use_tubing_fluid_table,
+            )
+            return well
+
+        target = 0.9 * float(resolve_well_workspace(build(), compiled=False).surface_oil_rates[0])
+
+        def build_with_target() -> Well:
+            well = build()
+            set_control(well, ProducerControlModeTag.OIL_RATE, target_rate=target)
+            return well
+
+        assert check_same_as_one_at_a_time(build_with_target, spy) == []
+
+    @pytest.mark.parametrize("use_tubing_fluid_table", [False, True])
+    @pytest.mark.parametrize("kind", ["producer", "injector"])
+    def test_a_well_held_to_its_thp_matches_with_no_surface_sample(
+        self, kind: str, use_tubing_fluid_table: bool, tubing_fluids: TubingFluidTable, spy: list
+    ) -> None:
+        def build() -> Well:
+            return make_table_well(
+                kind=kind,
+                correlation="beggs_and_brill",
+                tubing_fluids=tubing_fluids,
+                use_tubing_fluid_table=use_tubing_fluid_table,
+            )
+
+        target = float(resolve_well_workspace(build(), compiled=False).thps[0])
+        assert (
+            check_same_as_one_at_a_time(
+                lambda: set_thp_control(build(), kind=kind, target_thp=target), spy
+            )
+            == []
+        )
+
+    def test_a_well_with_a_thp_limit_matches(
+        self, tubing_fluids: TubingFluidTable, spy: list
+    ) -> None:
+        def build(limits: typing.Any = None) -> Well:
+            return make_table_well(
+                kind="producer",
+                correlation="gray",
+                tubing_fluids=tubing_fluids,
+                use_tubing_fluid_table=True,
+                limits=limits,
+            )
+
+        nominal = float(resolve_well_workspace(build(), compiled=False).thps[0])
+        assert (
+            check_same_as_one_at_a_time(
+                lambda: build(limits=[THPLimit(min_value=nominal + 100.0)]), spy
+            )
+            == []
+        )
+
+
+class TestCompiledMixedTubing:
+    """Wells with every kind of tubing are resolved together in one compiled pass."""
+
+    def test_wells_with_a_correlation_a_vfp_table_a_tubing_fluid_table_and_a_fallback_match(
+        self, tubing_fluids: TubingFluidTable, spy: list
+    ) -> None:
+        system, _ = make_mixed_wells(n_wells=4)
+        n_wells = len(system.names)
+        correlation = beggs_and_brill_wellbore(tubing_inner_diameter=0.25)
+        with_table = beggs_and_brill_wellbore(
+            tubing_inner_diameter=0.25,
+            tubing_fluid_table=tubing_fluids,
+            use_tubing_fluid_table=True,
+        )
+        tables = make_vfp_tables(datum_depth=2000.0)
+        controls = system.controls
+        controls.vfp_table_numbers[1] = 3
+        controls.control_modes[0] = ProducerControlModeTag.OIL_RATE
+        controls.target_rates[0] = 500.0
+        tubing = {0: correlation, 1: tables, 2: with_table, 3: tables}
+        # The last well's table warns, so it is left to the Python path
+        tables_that_warn = type(tables)(producers={3: make_vfp_table(warn_on_extrapolation=True)})
+        tubing[3] = tables_that_warn
+        controls.vfp_table_numbers[3] = 3
+
+        def resolve(*, compiled: bool) -> WellsWorkspace:
+            from bores.wells.workspace import build_wells_workspace
+
+            fresh = build_wells_workspace(
+                n_wells=n_wells,
+                n_connections=len(system.perforations.well_indices),
+                well_offsets=system.perforations.well_offsets,
+            )
+            spec = WellControlSpec(
+                connection_pressure_mode=ConnectionPressureMode.HYDROSTATIC,
+                use_compiled_resolution=compiled,
+            )
+            resolve_wells(
+                compiled_system=system,
+                workspace=fresh,
+                spec=spec,
+                get_tubing_performance=lambda row: tubing[row],
+                get_connection_fluids=lambda row: make_connection_fluids(count=3),
+                get_surface_sample=lambda row: SURFACE,
+            )
+            return fresh
+
+        expected = resolve(compiled=False)
+        spy.clear()
+        actual = resolve(compiled=True)
+        assert spy == [3]
+        assert_same(actual, expected)
