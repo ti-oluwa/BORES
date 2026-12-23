@@ -19,7 +19,7 @@ simulation/
     results/        files.py (names, ResultFiles, EnsembleOutput, JSON helpers), history.py (HistoryWriter, read_history),
                     base.py (MemberFailure, MemberResult, EnsembleSummary, EnsembleEvent, EnsembleUpdate), directory.py (ResultsDirectory)
     executors/      base.py (MemberJob, member events, Executor), attempts.py (execute_member, AttemptHandle, describe_error), serial.py,
-                    process.py (ProcessExecutor), worker_process.py (parent's side of a worker), worker.py (the worker's side),
+                    process.py (ProcessExecutor), worker.py (the worker's side, then the parent's: WorkerProcess, classify_exit),
                     interrupts.py, cache_lock.py (the lock on numba's on-disk cache)
     resources/      cgroups.py, system.py (SystemInfo), planning.py (plan_execution, memory defaults), threads.py
 ```

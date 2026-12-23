@@ -1,9 +1,8 @@
 """
-What a worker process of an ensemble does: it runs the members it is sent, one after another.
+A worker process of an ensemble, seen from both of its ends.
 
-This is the worker's side. The parent's is in `bores.simulation.ensemble.executors.worker_process`,
-which starts `run_worker` in a spawned process for `ProcessExecutor` and talks to it over two
-one-way pipes:
+`WorkerProcess` starts `run_worker` in a spawned process for `ProcessExecutor` and talks to it over
+two one-way pipes:
 
 - **in**: a `RunAssignment` for each member and a `StopRequest` to end the one that runs. The end of
   the pipe means that there is no more work. It is how the parent dismisses a worker, and what a
@@ -11,10 +10,14 @@ one-way pipes:
 - **out**: one `WorkerReady`, then the `MemberEvent`s of each member. The `MemberEnded` comes in a
   `MemberReport`, sent after the worker has let go of the member's case, so it is free again.
 
-Three threads share the work. The main one runs the members. `AssignmentReceiver` reads the pipe, so
-a stop reaches a member in the middle of a step. `EventSender` writes the events, so a parent that
-is slow to read never holds up a step: while the pipe is full it keeps only the member's latest
+**The first half runs in the worker.** It runs the members it is sent, one after another. Three
+threads share the work. The main one runs the members. `AssignmentReceiver` reads the pipe, so a
+stop reaches a member in the middle of a step. `EventSender` writes the events, so a parent that is
+slow to read never holds up a step: while the pipe is full it keeps only the member's latest
 progress.
+
+**The second half runs in the parent.** `WorkerProcess` is its handle on one worker, `classify_exit`
+says why one died and `exceeds_baseline` whether one has grown too large to be used again.
 
 A spawned process imports BORES before it reaches the first line of `run_worker`, since that is
 where the function lives. The parent therefore keeps Ctrl-C from the process until `run_worker`
@@ -24,6 +27,7 @@ says that it ignores it (see `hold_interrupts`).
 import collections
 import ctypes
 import gc
+import multiprocessing
 import os
 import pickle
 import queue
@@ -38,6 +42,7 @@ from pathlib import Path
 import attrs
 import psutil
 
+from bores.simulation.ensemble.base import GROWTH_LIMIT, LOW_MEMORY
 from bores.simulation.ensemble.executors.attempts import (
     AttemptHandle,
     describe_error,
@@ -50,10 +55,15 @@ from bores.simulation.ensemble.executors.base import (
     MemberProgressed,
 )
 from bores.simulation.ensemble.executors.cache_lock import install_numba_cache_lock
-from bores.simulation.ensemble.resources.threads import set_numba_thread_count
+from bores.simulation.ensemble.executors.interrupts import hold_interrupts
+from bores.simulation.ensemble.resources.planning import MEBIBYTE
+from bores.simulation.ensemble.resources.threads import (
+    set_numba_thread_count,
+    thread_budget_environment,
+)
 from bores.simulation.ensemble.results.base import MemberFailure
 from bores.simulation.ensemble.scheduler import FailureKind, MemberState
-from bores.types import Integer, Number
+from bores.types import Boolean, Integer, Number
 
 __all__ = [
     "AssignmentReceiver",
@@ -62,8 +72,11 @@ __all__ = [
     "RunAssignment",
     "StopRequest",
     "WorkerMessage",
+    "WorkerProcess",
     "WorkerReady",
     "WorkerSettings",
+    "classify_exit",
+    "exceeds_baseline",
     "release_memory",
     "run_worker",
 ]
@@ -80,6 +93,7 @@ MISSING_GUARD = (
 )
 """What to tell the user when a worker runs the parent's ensemble as it starts. It is a message, so
 it is fixed on purpose."""
+
 
 KEEP_CORE_DUMPS_VARIABLE = "BORES_KEEP_CORE_DUMPS"
 """Environment variable that, if set, lets a crashed worker leave a core dump, to debug it."""
@@ -385,3 +399,158 @@ def run_worker(*, inbox: Connection, outbox: Connection, settings: WorkerSetting
         del handle, work
         sender.post(MemberReport(ended=ended, memory=release_memory()))
     sender.close()
+
+
+MEMORY_EXIT_SIGNALS = ("SIGKILL", "SIGABRT", "SIGSEGV")
+"""Signals that end a process short of memory: the system's killer, and native code that fails to
+allocate, which is by far the most common. What ends a process short of memory is knowledge, not a
+tuning knob, so it is fixed on purpose."""
+
+WINDOWS_NO_MEMORY = 0xC0000017
+"""Windows exit code (`STATUS_NO_MEMORY`) of a process that could not allocate."""
+
+WINDOWS_CRASHES = frozenset({
+    3,  # `abort`
+    0xC0000005,  # access violation
+    0xC0000409,  # fail fast
+})
+"""Windows exit codes that native code short of memory can end with."""
+
+
+def classify_exit(
+    *,
+    exit_code: Integer | None,
+    memory_available: Integer,
+    platform: str = sys.platform,
+    low_memory: Integer = LOW_MEMORY,
+) -> tuple[FailureKind, str]:
+    """
+    Decides why a worker process died.
+
+    :param exit_code: Its exit code, negative for a signal on POSIX. `None` if it is not known.
+    :param memory_available: Bytes that were free while it lived, as far as is known.
+    :param platform: `sys.platform` of the machine.
+    :param low_memory: Free bytes below which a crash is put down to the memory.
+    :returns: `OUT_OF_MEMORY` or `CRASHED`, and a sentence that says what happened.
+    """
+    text = f"The worker process ended unexpectedly with exit code {exit_code}"
+    is_suspect = False
+    is_certain = False
+    if platform == "win32":
+        is_certain = exit_code == WINDOWS_NO_MEMORY
+        is_suspect = exit_code in WINDOWS_CRASHES
+    elif exit_code is not None and exit_code < 0:
+        try:
+            name = signal.Signals(-int(exit_code)).name
+        except ValueError:
+            name = f"signal {-int(exit_code)}"
+        text += f" ({name})"
+        is_suspect = name in MEMORY_EXIT_SIGNALS
+
+    if is_certain or (is_suspect and memory_available < low_memory):
+        free = max(0, int(memory_available)) // MEBIBYTE
+        return FailureKind.OUT_OF_MEMORY, f"{text}, with about {free} MiB of memory free."
+    return FailureKind.CRASHED, f"{text}."
+
+
+def exceeds_baseline(
+    *, memory: Integer, baseline: Integer | None, growth_limit: Number = GROWTH_LIMIT
+) -> Boolean:
+    """
+    Decides whether a worker kept too much memory of its members to go on.
+
+    :param memory: Resident bytes it has between two members.
+    :param baseline: Resident bytes it had after its first member, `None` if this was the first.
+        The level after the imports says nothing, since the first member adds the kernels.
+    :param growth_limit: How many times the baseline the memory may reach.
+    :returns: Whether to replace it.
+    """
+    return baseline is not None and memory > growth_limit * baseline
+
+
+class WorkerProcess:
+    """The parent's side of one worker."""
+
+    def __init__(self, *, settings: WorkerSettings) -> None:
+        """
+        Starts the process.
+
+        :param settings: Its settings.
+        :raises OSError: If it cannot be started.
+        """
+        # Always this one: see the module docstring
+        context = multiprocessing.get_context("spawn")
+        inbox, self.inbox = context.Pipe(duplex=False)
+        self.outbox, outbox = context.Pipe(duplex=False)
+        self.process = context.Process(
+            target=run_worker,
+            kwargs={"inbox": inbox, "outbox": outbox, "settings": settings},
+            name="bores-worker",
+            daemon=True,
+        )
+        self.assignment: RunAssignment | None = None
+        """The member it runs."""
+        self.has_ended = False
+        """Whether its pipe has come to its end, so there is nothing more to read."""
+        self.baseline: int | None = None
+        """Bytes it had after its first member."""
+        self.memory = 0
+        """Bytes it had when it last said."""
+
+        try:
+            with thread_budget_environment(thread_count=settings.thread_count), hold_interrupts():
+                os.environ[WORKER_MARKER] = str(os.getpid())
+                try:
+                    self.process.start()
+                finally:
+                    del os.environ[WORKER_MARKER]
+        except BaseException:
+            self.inbox.close()
+            self.outbox.close()
+            raise
+        finally:
+            # The worker has its own copies. With these open, the end of a pipe would never show
+            inbox.close()
+            outbox.close()
+
+    def send(self, message: RunAssignment | StopRequest) -> None:
+        """
+        :param message: What to tell the worker.
+        :raises OSError: If it is gone.
+        """
+        self.inbox.send(message)
+
+    def read(self) -> list[WorkerMessage]:
+        """
+        :returns: What has come in, without waiting. `has_ended` is set at the end of the pipe.
+        """
+        messages: list[WorkerMessage] = []
+        try:
+            while self.outbox.poll():
+                messages.append(self.outbox.recv())
+        except (EOFError, OSError):
+            self.has_ended = True
+        return messages
+
+    def dismiss(self) -> None:
+        """Tells the worker that there is no more work. It stops its member, if it has one, and
+        exits."""
+        self.inbox.close()
+
+    def end(self, *, timeout: Number) -> int | None:
+        """
+        Waits for the process to exit, and kills it if it does not. No zombie is left.
+
+        :param timeout: Seconds to wait.
+        :returns: Its exit code.
+        """
+        self.inbox.close()
+        self.process.join(timeout=float(timeout))
+        if self.process.is_alive():
+            self.process.kill()
+            self.process.join()
+
+        exit_code = self.process.exitcode
+        self.outbox.close()
+        self.process.close()
+        return exit_code

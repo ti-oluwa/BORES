@@ -3,8 +3,8 @@ Runs the members of an ensemble in worker processes, several at once.
 
 `ProcessExecutor` is the `Executor` behind `Ensemble(executor="process")`. It starts workers as
 members need them, reuses them, listens to all of them with one `wait`, and notices when one dies.
-`worker_process` is the parent's side of one worker, `worker` what the process itself does, and
-`interrupts` how Ctrl-C ends an ensemble. Everything here happens in the thread that iterates over
+`worker` has both sides of one worker, the process and the parent's handle on it, and `interrupts`
+is how Ctrl-C ends an ensemble. Everything here happens in the thread that iterates over
 the ensemble, except `wake`.
 
 **Starting.** Workers are always spawned, on every platform. Forking copies numba's threading layer
@@ -60,11 +60,9 @@ from bores.simulation.ensemble.executors.worker import (
     RunAssignment,
     StopRequest,
     WorkerMessage,
+    WorkerProcess,
     WorkerReady,
     WorkerSettings,
-)
-from bores.simulation.ensemble.executors.worker_process import (
-    WorkerProcess,
     classify_exit,
     exceeds_baseline,
 )
