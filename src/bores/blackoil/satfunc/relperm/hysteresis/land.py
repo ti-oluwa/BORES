@@ -5,10 +5,8 @@ Land (1968) trapping of the non-wetting phase for relative permeability hysteres
   Flow from Rock Properties". SPE 1942.
 """
 
-import attrs
 import numba
 import numpy as np
-from typing_extensions import Self
 
 from bores.blackoil.satfunc.utils import element_at, value_at
 from bores.constants import c
@@ -23,7 +21,6 @@ from bores.types import (
 )
 
 __all__ = [
-    "LandTrapping",
     "compute_land_residual_for_cells",
     "compute_land_residual_from_reversal",
     "compute_land_residual_saturation",
@@ -396,6 +393,7 @@ def trap_scanning_saturation(
             initial = max(0.0, 1.0 - reversal - element_at(array=other_saturation, index=i))
         else:
             initial = reversal
+
         trapped = compute_land_residual_saturation_scalar(
             initial_non_wetting_saturation=initial,
             maximum_residual_saturation=most_trapped,
@@ -423,79 +421,3 @@ def trap_scanning_saturation(
         else:
             out_saturation[i] = current
             out_scale[i] = 1.0
-
-
-@attrs.frozen(slots=True)
-class LandTrapping:
-    """
-    Land's (1968) trapping of the non-wetting phase for one displacement.
-
-    It answers the question of how much of the non-wetting phase is left behind when imbibition
-    starts from a given saturation. The answer rises with the starting saturation and reaches
-    `maximum_trapped_saturation` when imbibition starts from `maximum_saturation`:
-
-        S_t = S_i / (1 + C * S_i),    C = 1 / S_t_max - 1 / S_max
-    """
-
-    maximum_trapped_saturation: Number
-    """The most that can be trapped, `S_t_max`, reached when imbibition starts from the maximum."""
-
-    maximum_saturation: Number
-    """The largest non-wetting saturation, `S_max`, that imbibition can start from."""
-
-    coefficient: Number
-    """Land's trapping coefficient `C`. Never negative."""
-
-    @classmethod
-    def from_endpoints(
-        cls,
-        *,
-        maximum_trapped_saturation: Number,
-        maximum_saturation: Number,
-        saturation_epsilon: Number | None = None,
-    ) -> Self:
-        """
-        Derives the coefficient from the two endpoints, which is how a deck's tables define it.
-
-        :param maximum_trapped_saturation: The imbibition table's critical non-wetting saturation.
-        :param maximum_saturation: The largest non-wetting saturation of the drainage table.
-        :param saturation_epsilon: Small value to guard against division by zero.
-            Defaults to the `LAND_EPSILON` constant.
-        :returns: The trapping model.
-        """
-        if saturation_epsilon is None:
-            saturation_epsilon = c.LAND_EPSILON
-        return cls(
-            maximum_trapped_saturation=maximum_trapped_saturation,
-            maximum_saturation=maximum_saturation,
-            coefficient=compute_land_trapping_coefficient(
-                maximum_residual_saturation=maximum_trapped_saturation,
-                maximum_non_wetting_saturation=maximum_saturation,
-                saturation_epsilon=saturation_epsilon,
-            ),
-        )
-
-    def get_trapped_saturation(
-        self,
-        initial_saturation: NumberOrArray[NDimension],
-        *,
-        saturation_epsilon: Number | None = None,
-    ) -> NumberOrArray[NDimension]:
-        """
-        Gets non-wetting saturation trapped when imbibition starts from `initial_saturation`.
-
-        It never exceeds the starting saturation or `maximum_trapped_saturation`.
-
-        :param initial_saturation: Non-wetting saturation at the reversal, scalar or array.
-        :param saturation_epsilon: Small value to guard against division by zero.
-            Defaults to the `LAND_EPSILON` constant.
-        :returns: The trapped saturation, shaped like the input.
-        """
-        if saturation_epsilon is None:
-            saturation_epsilon = c.LAND_EPSILON
-        return compute_land_residual_saturation(
-            initial_non_wetting_saturation=initial_saturation,
-            maximum_residual_saturation=self.maximum_trapped_saturation,
-            land_trapping_coefficient=self.coefficient,
-            saturation_epsilon=saturation_epsilon,
-        )

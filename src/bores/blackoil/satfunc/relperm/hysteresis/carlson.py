@@ -42,7 +42,7 @@ from bores.blackoil.satfunc.relperm.tables import (
     ThreePhaseRelPermTable,
     TwoPhaseRelPermTable,
 )
-from bores.blackoil.satfunc.scaling import kernels
+from bores.blackoil.satfunc.scaling import common as scaling_common
 from bores.blackoil.satfunc.scaling.endpoints import CellEndpoints, TableAxisBuffers, TableCurve
 from bores.blackoil.satfunc.utils import element_at
 from bores.errors import ValidationError
@@ -204,7 +204,7 @@ def compute_scaled_translation_shift(
     reversal and lifted onto the drainage value by the factor returned.
 
     :param size: Number of cells.
-    :param curve: `kernels.GAS`, or `kernels.OIL_WATER` for oil scanning over water.
+    :param curve: `scaling_common.GAS_RELPERM`, or `scaling_common.OIL_WATER_RELPERM` for oil scanning over water.
     :param reversal_saturation: Each cell's peak gas, or minimum water, saturation.
     :param reversal_relperm: The non-wetting phase's drainage relative permeability at the
         reversal, scaled to the cell.
@@ -229,7 +229,7 @@ def compute_scaled_translation_shift(
             reversal = 1.0 - reversal
         target = reversal_relperm[i]
 
-        if curve == kernels.GAS:
+        if curve == scaling_common.GAS_RELPERM:
             maximum = element_at(array=endpoints.maximum_gas_relperm, index=i)
             middle = element_at(array=endpoints.gas_relperm_at_critical_oil, index=i)
         else:
@@ -274,10 +274,10 @@ def compute_scaled_translation_shift(
             value=table_value, levels=levels, points=level_saturation
         )
 
-        low, cell_middle, high, _ = kernels.get_curve_points(
+        low, cell_middle, high, _ = scaling_common.get_curve_points(
             curve=curve, endpoints=endpoints, index=i
         )
-        reached = kernels.unmap_saturation(
+        reached = scaling_common.unmap_saturation(
             table_saturation=table_saturation,
             low=low,
             middle=cell_middle,
@@ -634,6 +634,44 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
         :returns: The translated gas, or water, saturation, and the vertical factor, which is
             shared with later calls, so not to be written to.
         """
+        shift, factor = self.get_translation(
+            frame=frame, size=size, reversal_saturation=reversal_saturation, gas=gas
+        )
+
+        translated = np.empty(size, dtype=np.float64)
+        move = (
+            apply_translation_shift_parallel
+            if size >= scaling_common.PARALLEL_CELLS
+            else apply_translation_shift
+        )
+        move(
+            size=size,
+            saturation=saturation,
+            shift=shift,
+            reflect=not gas,
+            out_saturation=translated,
+        )
+        return translated, factor
+
+    def get_translation(
+        self,
+        *,
+        frame: ScaledFrame,
+        size: Integer,
+        reversal_saturation: NumberArray[OneDimension],
+        gas: Boolean,
+    ) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension]]:
+        """
+        Returns how far each cell's saturation is translated and the vertical factor, worked out
+        again only when the cells' reversals have changed since the last call.
+
+        :param frame: The cells' end-points.
+        :param size: Number of cells.
+        :param reversal_saturation: Each cell's peak gas, or minimum water, saturation.
+        :param gas: Whether gas scans, rather than oil over water.
+        :returns: The translation and the factor, which are shared with later calls, so not to be
+            written to.
+        """
         entry = self.remember(
             key="gas_translation" if gas else "oil_translation",
             frame=frame,
@@ -645,22 +683,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
                 frame=frame, size=size, reversal_saturation=reversal_saturation, gas=gas
             )
             entry[:] = [np.array(reversal, dtype=np.float64), shift, factor]
-        _, shift, factor = entry
-
-        translated = np.empty(size, dtype=np.float64)
-        move = (
-            apply_translation_shift_parallel
-            if size >= kernels.PARALLEL_CELLS
-            else apply_translation_shift
-        )
-        move(
-            size=size,
-            saturation=saturation,
-            shift=shift,
-            reflect=not gas,
-            out_saturation=translated,
-        )
-        return translated, factor
+        return entry[1], entry[2]
 
     def compute_translation(
         self,
@@ -718,7 +741,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
         curve = envelope.curve
         compute_scaled_translation_shift(
             size=size,
-            curve=kernels.GAS if gas else kernels.OIL_WATER,
+            curve=scaling_common.GAS_RELPERM if gas else scaling_common.OIL_WATER_RELPERM,
             reversal_saturation=reversal_saturation,
             reversal_relperm=typing.cast(
                 "NumberArray[OneDimension]",
@@ -733,7 +756,7 @@ class CarlsonRelPermTable(HysteresisRelPermTable):
             table_maximum=curve.maximum,
             levels=envelope.levels,
             level_saturation=envelope.saturation,
-            epsilon=kernels.RANGE_EPSILON,
+            epsilon=scaling_common.RANGE_EPSILON,
             out_shift=shift,
             out_vertical_scale=factor,
         )

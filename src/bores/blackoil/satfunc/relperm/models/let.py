@@ -13,17 +13,8 @@ from bores.blackoil.satfunc.relperm.mixing_rules import (
     get_mixing_rule,
     require_own_saturation_curves,
 )
-from bores.blackoil.satfunc.relperm.models.derivatives import (
-    WettabilitySystem,
-    apply_oil_wet_mixing_rule,
-    apply_water_wet_mixing_rule,
-    broadcast_saturations,
-    finalize_mixed_wet_derivatives,
-    finalize_oil_wet_derivatives,
-    finalize_water_wet_derivatives,
-    validate_and_normalize_saturations,
-)
-from bores.blackoil.satfunc.relperm.models.kernels import (
+from bores.blackoil.satfunc.relperm.models.common import (
+    SERIAL_CELLS,
     CellRelPerm,
     RelPermMaximum,
     blend_cells,
@@ -38,6 +29,16 @@ from bores.blackoil.satfunc.relperm.models.kernels import (
     rule_value,
     to_kernel_maximum,
     to_kernel_minimum,
+)
+from bores.blackoil.satfunc.relperm.models.derivatives import (
+    WettabilitySystem,
+    apply_oil_wet_mixing_rule,
+    apply_water_wet_mixing_rule,
+    broadcast_saturations,
+    finalize_mixed_wet_derivatives,
+    finalize_oil_wet_derivatives,
+    finalize_water_wet_derivatives,
+    validate_and_normalize_saturations,
 )
 from bores.blackoil.satfunc.relperm.models.validation import (
     validate_analytical_relperm_parameters,
@@ -1542,6 +1543,91 @@ def compute_let_values_and_derivatives_loop(
         dkrg_dsg[i] = r[11]
 
 
+@numba.njit(cache=True, error_model="numpy")
+def compute_let_values_and_derivatives_serial_loop(
+    water_saturation: NumberArray[OneDimension],
+    oil_saturation: NumberArray[OneDimension],
+    gas_saturation: NumberArray[OneDimension],
+    irreducible_water_saturation: NumberArray[OneDimension],
+    residual_oil_saturation_water: NumberArray[OneDimension],
+    residual_oil_saturation_gas: NumberArray[OneDimension],
+    residual_gas_saturation: NumberArray[OneDimension],
+    water: tuple[Number, Number, Number],
+    oil_water: tuple[Number, Number, Number],
+    gas_oil: tuple[Number, Number, Number],
+    gas: tuple[Number, Number, Number],
+    maximum_water_relperm: RelPermMaximum,
+    maximum_oil_relperm: RelPermMaximum,
+    maximum_gas_relperm: RelPermMaximum,
+    wettability: Wettability,
+    mixed_wet_water_fraction: Number,
+    rule_id: Integer,
+    saturation_epsilon: Number,
+    minimum_mobile_pore_space: Number,
+    rule_minimum_mobile_pore_space: Number,
+    minimum_water_relperm: Number,
+    minimum_oil_relperm: Number,
+    minimum_gas_relperm: Number,
+    size: Integer,
+    water_relperm: NumberArray[OneDimension],
+    oil_relperm: NumberArray[OneDimension],
+    gas_relperm: NumberArray[OneDimension],
+    dkrw_dsw: NumberArray[OneDimension],
+    dkro_dsw: NumberArray[OneDimension],
+    dkrg_dsw: NumberArray[OneDimension],
+    dkrw_dso: NumberArray[OneDimension],
+    dkro_dso: NumberArray[OneDimension],
+    dkrg_dso: NumberArray[OneDimension],
+    dkrw_dsg: NumberArray[OneDimension],
+    dkro_dsg: NumberArray[OneDimension],
+    dkrg_dsg: NumberArray[OneDimension],
+) -> None:
+    """
+    Computes the LET relative permeabilities and all nine derivatives of `size` cells in
+    parallel and write them to the output arrays.
+
+    Per-cell inputs are flat arrays, or a single value shared by every cell.
+    """
+    for i in range(size):
+        r = compute_let_values_and_derivatives_cell(
+            sw=np.float64(element_at(array=water_saturation, index=i)),
+            so=np.float64(element_at(array=oil_saturation, index=i)),
+            sg=np.float64(element_at(array=gas_saturation, index=i)),
+            swc=np.float64(element_at(array=irreducible_water_saturation, index=i)),
+            sorw=np.float64(element_at(array=residual_oil_saturation_water, index=i)),
+            sorg=np.float64(element_at(array=residual_oil_saturation_gas, index=i)),
+            sgr=np.float64(element_at(array=residual_gas_saturation, index=i)),
+            water=water,
+            oil_water=oil_water,
+            gas_oil=gas_oil,
+            gas=gas,
+            maximum_water_relperm=value_at(value=maximum_water_relperm, index=i),
+            maximum_oil_relperm=value_at(value=maximum_oil_relperm, index=i),
+            maximum_gas_relperm=value_at(value=maximum_gas_relperm, index=i),
+            wettability=wettability,
+            mixed_wet_water_fraction=mixed_wet_water_fraction,
+            rule_id=rule_id,
+            saturation_epsilon=saturation_epsilon,
+            minimum_mobile_pore_space=minimum_mobile_pore_space,
+            rule_minimum_mobile_pore_space=rule_minimum_mobile_pore_space,
+            minimum_water_relperm=minimum_water_relperm,
+            minimum_oil_relperm=minimum_oil_relperm,
+            minimum_gas_relperm=minimum_gas_relperm,
+        )
+        water_relperm[i] = r[0]
+        oil_relperm[i] = r[1]
+        gas_relperm[i] = r[2]
+        dkrw_dsw[i] = r[3]
+        dkro_dsw[i] = r[4]
+        dkrg_dsw[i] = r[5]
+        dkrw_dso[i] = r[6]
+        dkro_dso[i] = r[7]
+        dkrg_dso[i] = r[8]
+        dkrw_dsg[i] = r[9]
+        dkro_dsg[i] = r[10]
+        dkrg_dsg[i] = r[11]
+
+
 def compute_let_relative_permeabilities_and_derivatives_compiled(
     water_saturation: NumberOrArray[NDimension],
     oil_saturation: NumberOrArray[NDimension],
@@ -1565,6 +1651,7 @@ def compute_let_relative_permeabilities_and_derivatives_compiled(
     minimum_water_relperm: Number | None = None,
     minimum_oil_relperm: Number | None = None,
     minimum_gas_relperm: Number | None = None,
+    out: typing.Sequence[NumberArray[OneDimension]] | None = None,
 ) -> tuple[RelativePermeabilities, RelativePermeabilityDerivatives]:
     """
     Returns LET relative permeabilities and derivatives computed together by the compiled
@@ -1574,6 +1661,8 @@ def compute_let_relative_permeabilities_and_derivatives_compiled(
     results are the same as calling the separate relative permeability and derivative functions,
     at roughly the cost of the derivative call alone.
 
+    :param out: The twelve outputs to write to, as the loop gives them, each `size` long and of the
+        saturations' dtype, or `None` to allocate them. Only for arrays, not scalars.
     :return: Tuple of the `RelativePermeabilities` and `RelativePermeabilityDerivatives`
         dictionaries, with scalars when every saturation and endpoint is a scalar.
     """
@@ -1602,19 +1691,41 @@ def compute_let_relative_permeabilities_and_derivatives_compiled(
         residual_gas_saturation=residual_gas_saturation,
     )
     dtype = get_floating_dtype(water_saturation)
-    water_relperm = np.empty(size, dtype=dtype)
-    oil_relperm = np.empty(size, dtype=dtype)
-    gas_relperm = np.empty(size, dtype=dtype)
-    dkrw_dsw = np.empty(size, dtype=dtype)
-    dkro_dsw = np.empty(size, dtype=dtype)
-    dkrg_dsw = np.empty(size, dtype=dtype)
-    dkrw_dso = np.empty(size, dtype=dtype)
-    dkro_dso = np.empty(size, dtype=dtype)
-    dkrg_dso = np.empty(size, dtype=dtype)
-    dkrw_dsg = np.empty(size, dtype=dtype)
-    dkro_dsg = np.empty(size, dtype=dtype)
-    dkrg_dsg = np.empty(size, dtype=dtype)
-    compute_let_values_and_derivatives_loop(
+    if out is not None:
+        (
+            water_relperm,
+            oil_relperm,
+            gas_relperm,
+            dkrw_dsw,
+            dkro_dsw,
+            dkrg_dsw,
+            dkrw_dso,
+            dkro_dso,
+            dkrg_dso,
+            dkrw_dsg,
+            dkro_dsg,
+            dkrg_dsg,
+        ) = out
+    else:
+        water_relperm = np.empty(size, dtype=dtype)
+        oil_relperm = np.empty(size, dtype=dtype)
+        gas_relperm = np.empty(size, dtype=dtype)
+        dkrw_dsw = np.empty(size, dtype=dtype)
+        dkro_dsw = np.empty(size, dtype=dtype)
+        dkrg_dsw = np.empty(size, dtype=dtype)
+        dkrw_dso = np.empty(size, dtype=dtype)
+        dkro_dso = np.empty(size, dtype=dtype)
+        dkrg_dso = np.empty(size, dtype=dtype)
+        dkrw_dsg = np.empty(size, dtype=dtype)
+        dkro_dsg = np.empty(size, dtype=dtype)
+        dkrg_dsg = np.empty(size, dtype=dtype)
+
+    run_loop = (
+        compute_let_values_and_derivatives_serial_loop
+        if size < SERIAL_CELLS
+        else compute_let_values_and_derivatives_loop
+    )
+    run_loop(
         water_saturation=flat.water_saturation,
         oil_saturation=flat.oil_saturation,
         gas_saturation=flat.gas_saturation,
@@ -2942,6 +3053,7 @@ class LETRelPermTable(RelativePermeabilityTable):
         maximum_water_relperm: RelPermMaximum | None = None,
         maximum_oil_relperm: RelPermMaximum | None = None,
         maximum_gas_relperm: RelPermMaximum | None = None,
+        out: typing.Sequence[NumberArray[OneDimension]] | None = None,
         **kwargs: typing.Any,
     ) -> tuple[RelativePermeabilities, RelativePermeabilityDerivatives]:
         """
@@ -2967,6 +3079,9 @@ class LETRelPermTable(RelativePermeabilityTable):
             cell, or `None` to use the model's value.
         :param maximum_oil_relperm: Same for oil.
         :param maximum_gas_relperm: Same for gas.
+        :param out: The twelve outputs to write to, in the order of the two dictionaries' entries
+            (the three relative permeabilities, then the nine derivatives by phase), or `None` to
+            allocate them. Written only for a built-in mixing rule and arrays.
         :param kwargs: Other key word arguments, which this model does not use.
         :return: Tuple of the `RelativePermeabilities` and `RelativePermeabilityDerivatives`
             dictionaries.
@@ -3033,6 +3148,7 @@ class LETRelPermTable(RelativePermeabilityTable):
             minimum_water_relperm=resolve_min_relperm(self.minimum_water_relperm),
             minimum_oil_relperm=resolve_min_relperm(self.minimum_oil_relperm),
             minimum_gas_relperm=resolve_min_relperm(self.minimum_gas_relperm),
+            out=out,
         )
 
     def evaluate(

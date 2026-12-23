@@ -502,30 +502,52 @@ def test_tabular_land_trapping_makes_oil_immobile_at_the_land_residual_on_the_wa
     assert land_residual > 0.0
 
 
-def test_the_land_model_traps_the_most_from_the_maximum_and_never_more_than_it_started_with() -> (
+def test_land_trapping_traps_the_most_from_the_maximum_and_never_more_than_it_started_with() -> (
     None
 ):
-    from bores.blackoil.satfunc.relperm.hysteresis import LandTrapping
+    from bores.blackoil.satfunc.relperm.hysteresis import (
+        compute_land_residual_saturation,
+        compute_land_trapping_coefficient,
+    )
 
-    model = LandTrapping.from_endpoints(maximum_trapped_saturation=0.25, maximum_saturation=0.8)
-    assert model.coefficient == pytest.approx(1.0 / 0.25 - 1.0 / 0.8)
-    assert model.get_trapped_saturation(0.8) == pytest.approx(0.25)
+    coefficient = compute_land_trapping_coefficient(
+        maximum_residual_saturation=0.25, maximum_non_wetting_saturation=0.8
+    )
+    assert coefficient == pytest.approx(1.0 / 0.25 - 1.0 / 0.8)
+
+    def trap(initial: object) -> object:
+        return compute_land_residual_saturation(
+            initial_non_wetting_saturation=initial,
+            maximum_residual_saturation=0.25,
+            land_trapping_coefficient=coefficient,
+        )
+
+    assert trap(0.8) == pytest.approx(0.25)
     starts = np.array([0.0, 0.05, 0.2, 0.5, 0.8])
-    trapped = model.get_trapped_saturation(starts)
+    trapped = trap(starts)
     assert np.all(trapped <= starts + 1e-12)
     assert np.all(trapped <= 0.25 + 1e-12)
     assert np.all(np.diff(trapped) >= 0.0)
     for start, value in zip(starts, trapped, strict=True):
-        assert model.get_trapped_saturation(float(start)) == pytest.approx(float(value))
+        assert trap(float(start)) == pytest.approx(float(value))
 
 
-def test_a_land_model_with_no_room_to_trap_traps_everything_it_can_up_to_the_maximum() -> None:
-    from bores.blackoil.satfunc.relperm.hysteresis import LandTrapping
+def test_land_trapping_with_no_room_to_trap_traps_everything_it_can_up_to_the_maximum() -> None:
+    from bores.blackoil.satfunc.relperm.hysteresis import (
+        compute_land_residual_saturation,
+        compute_land_trapping_coefficient,
+    )
 
-    model = LandTrapping.from_endpoints(maximum_trapped_saturation=0.5, maximum_saturation=0.5)
-    assert model.coefficient == pytest.approx(0.0)
-    assert model.get_trapped_saturation(0.3) == pytest.approx(0.3)
-    assert model.get_trapped_saturation(0.9) == pytest.approx(0.5)
+    coefficient = compute_land_trapping_coefficient(
+        maximum_residual_saturation=0.5, maximum_non_wetting_saturation=0.5
+    )
+    assert coefficient == pytest.approx(0.0)
+    for start, expected in ((0.3, 0.3), (0.9, 0.5)):
+        assert compute_land_residual_saturation(
+            initial_non_wetting_saturation=start,
+            maximum_residual_saturation=0.5,
+            land_trapping_coefficient=coefficient,
+        ) == pytest.approx(expected)
 
 
 class TestParametricImbibitionKeepsItsOwnEndpoints:

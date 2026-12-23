@@ -13,41 +13,45 @@ import numpy as np
 from bores.blackoil.interpolation import evaluate_hermite_point, evaluate_hermite_point_and_slope
 from bores.blackoil.satfunc.scaling.endpoints import CellEndpoints
 from bores.blackoil.satfunc.utils import element_at
-from bores.types import Boolean, Integer, Number, NumberArray, OneDimension
+from bores.types import Boolean, Integer, Number, NumberArray, OneDimension, TwoDimensions
 
 __all__ = [
-    "GAS",
     "GAS_OIL_PC",
-    "GAS_WATER_GAS",
+    "GAS_RELPERM",
+    "GAS_WATER_GAS_RELPERM",
     "GAS_WATER_PC",
-    "GAS_WATER_WATER",
-    "OIL_GAS",
-    "OIL_WATER",
+    "GAS_WATER_WATER_RELPERM",
+    "OIL_GAS_RELPERM",
     "OIL_WATER_PC",
+    "OIL_WATER_RELPERM",
     "RANGE_EPSILON",
-    "WATER",
+    "WATER_RELPERM",
+    "evaluate_scaled_curve_serial",
     "evaluate_scaled_relperm_parallel",
     "evaluate_scaled_relperm_serial",
+    "fill_points",
     "map_saturation",
     "map_to_table_axis",
+    "read_scaled_curve",
     "scale_capillary_pressure",
     "scale_relperm",
+    "spread",
     "unmap_saturation",
 ]
 
 RANGE_EPSILON = 1e-9
 """The width of a saturation range at or below which a curve is taken to have none."""
 
-WATER = 0
+WATER_RELPERM = 0
 """The water relative permeability, a function of water saturation."""
 
-OIL_WATER = 1
+OIL_WATER_RELPERM = 1
 """The oil relative permeability of the oil-water system, a function of oil saturation `1 - Sw`."""
 
-GAS = 2
+GAS_RELPERM = 2
 """The gas relative permeability, a function of gas saturation."""
 
-OIL_GAS = 3
+OIL_GAS_RELPERM = 3
 """The oil relative permeability of the gas-oil system, a function of oil saturation `1 - SWL - Sg`."""
 
 OIL_WATER_PC = 4
@@ -56,10 +60,10 @@ OIL_WATER_PC = 4
 GAS_OIL_PC = 5
 """The gas-oil capillary pressure, a function of gas saturation."""
 
-GAS_WATER_WATER = 6
+GAS_WATER_WATER_RELPERM = 6
 """The water relative permeability of a gas-water system, a function of water saturation."""
 
-GAS_WATER_GAS = 7
+GAS_WATER_GAS_RELPERM = 7
 """The gas relative permeability of a gas-water system, a function of gas saturation `1 - Sw`."""
 
 GAS_WATER_PC = 8
@@ -125,28 +129,28 @@ def get_curve_points(
     saturation frame, all read from the cell's end-points.
     """
     connate_water = element_at(array=endpoints.connate_water, index=index)
-    if curve == WATER:
+    if curve == WATER_RELPERM:
         return (
             element_at(array=endpoints.critical_water, index=index),
             1.0 - element_at(array=endpoints.critical_oil_water, index=index),
             element_at(array=endpoints.maximum_water, index=index),
             connate_water,
         )
-    if curve == OIL_WATER:
+    if curve == OIL_WATER_RELPERM:
         return (
             element_at(array=endpoints.critical_oil_water, index=index),
             1.0 - element_at(array=endpoints.critical_water, index=index),
             1.0 - connate_water,
             connate_water,
         )
-    if curve == GAS:
+    if curve == GAS_RELPERM:
         return (
             element_at(array=endpoints.critical_gas, index=index),
             1.0 - element_at(array=endpoints.critical_oil_gas, index=index) - connate_water,
             element_at(array=endpoints.maximum_gas, index=index),
             connate_water,
         )
-    if curve == OIL_GAS:
+    if curve == OIL_GAS_RELPERM:
         return (
             element_at(array=endpoints.critical_oil_gas, index=index),
             1.0 - element_at(array=endpoints.critical_gas, index=index) - connate_water,
@@ -160,14 +164,14 @@ def get_curve_points(
             element_at(array=endpoints.maximum_water, index=index),
             connate_water,
         )
-    if curve == GAS_WATER_WATER:
+    if curve == GAS_WATER_WATER_RELPERM:
         return (
             element_at(array=endpoints.critical_water, index=index),
             1.0 - element_at(array=endpoints.critical_gas, index=index),
             element_at(array=endpoints.maximum_water, index=index),
             connate_water,
         )
-    if curve == GAS_WATER_GAS:
+    if curve == GAS_WATER_GAS_RELPERM:
         return (
             element_at(array=endpoints.critical_gas, index=index),
             1.0 - element_at(array=endpoints.critical_water, index=index),
@@ -202,15 +206,17 @@ def map_cell_to_table_axis(
     out_slope: NumberArray[OneDimension],
 ) -> None:
     """Maps one cell's saturation onto the table's axis. See `map_to_table_axis`."""
-    flips_phase = curve == OIL_WATER or curve == OIL_GAS or curve == GAS_WATER_GAS
+    flips_phase = (
+        curve == OIL_WATER_RELPERM or curve == OIL_GAS_RELPERM or curve == GAS_WATER_GAS_RELPERM
+    )
     axis_sign = 1.0 if axis_is_own else -1.0
     query_sign = -1.0 if flips_phase else 1.0
     low, middle, high, connate_water = get_curve_points(
         curve=curve, endpoints=endpoints, index=cell
     )
-    if curve == OIL_WATER or curve == GAS_WATER_GAS:
+    if curve == OIL_WATER_RELPERM or curve == GAS_WATER_GAS_RELPERM:
         own = 1.0 - saturation[cell]
-    elif curve == OIL_GAS:
+    elif curve == OIL_GAS_RELPERM:
         own = 1.0 - connate_water - saturation[cell]
     else:
         own = saturation[cell]
@@ -338,13 +344,13 @@ def scale_relperm_cell(
     :returns: The scaled relative permeability and its scaled slope, which is `derivative`
         unchanged when `with_derivative` is false.
     """
-    if curve == WATER or curve == GAS_WATER_WATER:
+    if curve == WATER_RELPERM or curve == GAS_WATER_WATER_RELPERM:
         maximum = element_at(array=endpoints.maximum_water_relperm, index=i)
         middle = element_at(array=endpoints.water_relperm_at_critical_oil, index=i)
-    elif curve == OIL_WATER:
+    elif curve == OIL_WATER_RELPERM:
         maximum = element_at(array=endpoints.maximum_oil_relperm, index=i)
         middle = element_at(array=endpoints.oil_relperm_at_critical_water, index=i)
-    elif curve == GAS or curve == GAS_WATER_GAS:
+    elif curve == GAS_RELPERM or curve == GAS_WATER_GAS_RELPERM:
         maximum = element_at(array=endpoints.maximum_gas_relperm, index=i)
         middle = element_at(array=endpoints.gas_relperm_at_critical_oil, index=i)
     else:
@@ -710,3 +716,219 @@ def unmap_saturation(
             )
         return low + (table_saturation - table_low) * (middle - low) / (table_middle - table_low)
     return low + (table_saturation - table_low) * (high - low) / (table_high - table_low)
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def spread(
+    array: NumberArray[OneDimension], first: Integer, out: NumberArray[OneDimension]
+) -> None:
+    """
+    Copies a chunk of per-cell values into a buffer, or repeats the one value all cells share.
+
+    :param array: Values of every cell of the region, or one value for all of them.
+    :param first: Position in the region of the chunk's first cell.
+    :param out: The chunk's buffer.
+    """
+    if array.shape[0] == 1:
+        out[:] = array[0]
+    else:
+        for k in range(out.shape[0]):
+            out[k] = array[first + k]
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def fill_points(
+    curve_id: Integer,
+    first: Integer,
+    endpoints: CellEndpoints,
+    points: NumberArray[TwoDimensions],
+) -> None:
+    """
+    Picks a curve's end-points of the chunk's cells once, so the cell loop reads plain arrays.
+
+    :param curve_id: Which of the six curves.
+    :param first: Position in the region of the chunk's first cell.
+    :param endpoints: The region's end-points.
+    :param points: Six rows to fill: low, middle, high, connate water, maximum and the value at
+        the middle point.
+    """
+    low, mid, high, cw, mx, md = points[0], points[1], points[2], points[3], points[4], points[5]
+    e = endpoints
+    spread(e.connate_water, first, cw)
+    if curve_id == WATER_RELPERM:
+        spread(e.critical_water, first, low)
+        spread(e.critical_oil_water, first, mid)
+        mid[:] = 1.0 - mid
+        spread(e.maximum_water, first, high)
+        spread(e.maximum_water_relperm, first, mx)
+        spread(e.water_relperm_at_critical_oil, first, md)
+    elif curve_id == OIL_WATER_RELPERM:
+        spread(e.critical_oil_water, first, low)
+        spread(e.critical_water, first, mid)
+        mid[:] = 1.0 - mid
+        high[:] = 1.0 - cw
+        spread(e.maximum_oil_relperm, first, mx)
+        spread(e.oil_relperm_at_critical_water, first, md)
+    elif curve_id == GAS_RELPERM:
+        spread(e.critical_gas, first, low)
+        spread(e.critical_oil_gas, first, mid)
+        mid[:] = 1.0 - mid - cw
+        spread(e.maximum_gas, first, high)
+        spread(e.maximum_gas_relperm, first, mx)
+        spread(e.gas_relperm_at_critical_oil, first, md)
+    elif curve_id == OIL_GAS_RELPERM:
+        spread(e.critical_oil_gas, first, low)
+        spread(e.critical_gas, first, mid)
+        mid[:] = 1.0 - mid - cw
+        spread(e.connate_gas, first, high)
+        high[:] = 1.0 - cw - high
+        spread(e.maximum_oil_relperm, first, mx)
+        spread(e.oil_relperm_at_critical_gas, first, md)
+    elif curve_id == OIL_WATER_PC:
+        spread(e.capillary_connate_water, first, low)
+        mid[:] = np.nan
+        spread(e.maximum_water, first, high)
+        spread(e.maximum_oil_water_capillary_pressure, first, mx)
+        md[:] = np.nan
+    else:
+        spread(e.capillary_connate_gas, first, low)
+        mid[:] = np.nan
+        spread(e.maximum_gas, first, high)
+        spread(e.maximum_gas_oil_capillary_pressure, first, mx)
+        md[:] = np.nan
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def read_scaled_curve(
+    knots: NumberArray[OneDimension],
+    values: NumberArray[OneDimension],
+    slopes: NumberArray[OneDimension],
+    numbers: NumberArray[OneDimension],
+    curve_id: Integer,
+    points: NumberArray[TwoDimensions],
+    three_point: Boolean,
+    saturation: NumberArray[OneDimension],
+    value_out: NumberArray[OneDimension],
+    slope_out: NumberArray[OneDimension],
+) -> None:
+    """
+    Reads one curve over a chunk, each cell's curve scaled to its own end-points.
+
+    :param knots: Saturations of the curve's knots.
+    :param values: The curve at the knots.
+    :param slopes: Its slopes at the knots.
+    :param numbers: The curve's row of `PackedCurves.numbers`.
+    :param curve_id: Which of the six curves.
+    :param points: The chunk's end-points, from `fill_points`.
+    :param three_point: Whether the saturation is mapped through three points, not two.
+    :param saturation: The chunk's saturation of the phase the curve is read at.
+    :param value_out: Where the values go.
+    :param slope_out: Where the slopes with respect to that saturation go.
+    """
+    floor = numbers[0]
+    is_own = numbers[1] > 0.5
+    is_pc = curve_id == OIL_WATER_PC or curve_id == GAS_OIL_PC
+    t_low, t_mid, t_high = numbers[2], numbers[3], numbers[4]
+    t_mid_value, t_max, complement = numbers[5], numbers[6], numbers[7]
+    flips = curve_id == OIL_WATER_RELPERM or curve_id == OIL_GAS_RELPERM
+    sign = (1.0 if is_own else -1.0) * (-1.0 if flips else 1.0)
+    low, mid, high, cw, mx, md = points[0], points[1], points[2], points[3], points[4], points[5]
+    floored = not np.isnan(floor)
+    square = floor**2
+    for k in range(saturation.shape[0]):
+        own = saturation[k]
+        if curve_id == OIL_WATER_RELPERM:
+            own = 1.0 - own
+        elif curve_id == OIL_GAS_RELPERM:
+            own = 1.0 - cw[k] - own
+
+        mapped, m = map_saturation(
+            saturation=own,
+            low=low[k],
+            middle=mid[k],
+            high=high[k],
+            table_low=t_low,
+            table_middle=t_mid,
+            table_high=t_high,
+            three_point=three_point,
+            epsilon=RANGE_EPSILON,
+        )
+        axis = mapped if is_own else complement - mapped
+        value, slope = evaluate_hermite_point_and_slope(
+            knots=knots,
+            values=values,
+            slopes=slopes,
+            query=axis,
+            bounded=True,
+        )
+        if floored:
+            flat = np.sqrt(value**2 + square)
+            slope = slope * value / flat
+            value = flat
+
+        maximum, middle = mx[k], md[k]
+        factor = 1.0
+        if is_pc:
+            if not np.isnan(maximum) and t_max > 0.0:
+                factor = maximum / t_max
+                value = value * factor
+        elif not np.isnan(maximum) or not np.isnan(middle):
+            end = t_max if np.isnan(maximum) else maximum
+            if not np.isnan(middle) and t_mid_value > 0.0:
+                if (axis if is_own else complement - axis) <= t_mid:
+                    factor = middle / t_mid_value
+                    value = value * factor
+                else:
+                    span = t_max - t_mid_value
+                    factor = (end - middle) / span if span != 0.0 else 1.0
+                    value = middle + (value - t_mid_value) * factor
+            elif t_max > 0.0:
+                factor = end / t_max
+                value = value * factor
+        value_out[k] = value
+        slope_out[k] = slope * (sign * m) * factor
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def evaluate_scaled_curve_serial(
+    knots: NumberArray[OneDimension],
+    values: NumberArray[OneDimension],
+    slopes: NumberArray[OneDimension],
+    numbers: NumberArray[OneDimension],
+    curve_id: Integer,
+    endpoints: CellEndpoints,
+    saturation: NumberArray[OneDimension],
+    value_out: NumberArray[OneDimension],
+    slope_out: NumberArray[OneDimension],
+) -> None:
+    """
+    Reads and scales one curve for cells from the first, on one thread, from plain arrays.
+
+    The end-points are picked once for all the cells, so the cell loop reads no array of the
+    `CellEndpoints`, which is slow, and this is faster than `evaluate_scaled_relperm_serial`.
+
+    :param knots: Axis of the table's curve.
+    :param values: The curve's values at the knots.
+    :param slopes: The curve's slopes at the knots.
+    :param numbers: The curve's row of the packed numbers: floor, whether the axis is the
+        curve's own phase, low, middle, high, middle value, maximum and complement of the table.
+    :param curve_id: Which curve.
+    :param endpoints: The cells' end-points, one value for all or one for each.
+    :param saturation: The saturation each cell's curve is read at.
+    :param value_out: Where the scaled values go.
+    :param slope_out: Where the scaled slopes go.
+    """
+    points = np.empty((6, saturation.shape[0]))
+    fill_points(curve_id, 0, endpoints, points)
+    read_scaled_curve(
+        knots=knots,
+        values=values,
+        slopes=slopes,
+        numbers=numbers,
+        curve_id=curve_id,
+        points=points,
+        three_point=endpoints.three_point,
+        saturation=saturation,
+        value_out=value_out,
+        slope_out=slope_out,
+    )

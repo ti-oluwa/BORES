@@ -29,6 +29,7 @@ from bores.types import Integer, NDimension, Number, NumberArray, NumberOrArray,
 
 __all__ = [
     "NO_MINIMUM",
+    "SERIAL_CELLS",
     "CellRelPerm",
     "FlatRelPermInputs",
     "RelPermMaximum",
@@ -50,6 +51,9 @@ __all__ = [
 NO_MINIMUM = -1.0
 """Value that stands for "no minimum relative permeability" inside a compiled kernel."""
 
+SERIAL_CELLS = 1000
+"""Cells below which the models are read on one thread, as launching the threads costs more."""
+
 
 RelPermMaximum = Number | NumberArray[OneDimension]
 """A maximum relative permeability: one number for every cell, or one value per cell."""
@@ -65,7 +69,7 @@ def to_kernel_maximum(*, maximum: RelPermMaximum) -> RelPermMaximum:
     """
     if np.ndim(maximum) == 0:
         return float(maximum)  # type: ignore[arg-type]
-    return np.ascontiguousarray(np.asarray(maximum, dtype=np.float64).reshape(-1))
+    return np.ascontiguousarray(np.asarray(maximum, dtype=np.float64).reshape(-1))  # type: ignore[return-value]
 
 
 def to_kernel_minimum(minimum: Number | None) -> Number:

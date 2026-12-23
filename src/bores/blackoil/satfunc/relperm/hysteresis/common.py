@@ -5,7 +5,7 @@ import typing
 import numba
 import numpy as np
 
-from bores.blackoil.satfunc.relperm.models.kernels import rule_derivatives, rule_value
+from bores.blackoil.satfunc.relperm.models.common import rule_derivatives, rule_value
 from bores.blackoil.satfunc.utils import (
     compute_killough_scanning_weight,
     element_at,

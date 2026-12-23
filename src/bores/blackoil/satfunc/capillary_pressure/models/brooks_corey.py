@@ -1095,6 +1095,7 @@ def compute_brooks_corey_capillary_pressures_and_derivatives_array(
     mixed_wet_water_fraction: Number = 0.5,
     saturation_epsilon: Number | None = None,
     minimum_mobile_pore_space: Number | None = None,
+    out: typing.Sequence[NumberArray[OneDimension]] | None = None,
 ) -> tuple[
     tuple[NumberArray[NDimension], NumberArray[NDimension]],
     tuple[
@@ -1129,6 +1130,9 @@ def compute_brooks_corey_capillary_pressures_and_derivatives_array(
         Defaults to the `SATURATION_EPSILON` constant.
     :param minimum_mobile_pore_space: Minimum mobile pore space threshold below which Pc is set to zero.
         Defaults to the `MINIMUM_MOBILE_PORE_SPACE` constant.
+    :param out: The six outputs to write to (oil-water and gas-oil capillary pressure, `dpcow_dsw`,
+        `dpcow_dso`, `dpcgo_dsg`, `dpcgo_dso`), each as long as the cells, or `None` to allocate
+            them. Only for arrays.
     :return: Tuple of the (oil-water, gas-oil) capillary pressures and the (`dpcow_dsw`,
         `dpcow_dso`, `dpcgo_dsg`, `dpcgo_dso`) derivatives.
     """
@@ -1166,12 +1170,22 @@ def compute_brooks_corey_capillary_pressures_and_derivatives_array(
         raise ValidationError("Saturations must be between 0 and 1.")
 
     dtype = get_floating_dtype(water_saturation)
-    oil_water_capillary_pressure = np.empty(size, dtype=dtype)
-    gas_oil_capillary_pressure = np.empty(size, dtype=dtype)
-    dpcow_dsw = np.empty(size, dtype=dtype)
-    dpcow_dso = np.empty(size, dtype=dtype)
-    dpcgo_dsg = np.empty(size, dtype=dtype)
-    dpcgo_dso = np.empty(size, dtype=dtype)
+    if out is not None:
+        (
+            oil_water_capillary_pressure,
+            gas_oil_capillary_pressure,
+            dpcow_dsw,
+            dpcow_dso,
+            dpcgo_dsg,
+            dpcgo_dso,
+        ) = out
+    else:
+        oil_water_capillary_pressure = np.empty(size, dtype=dtype)
+        gas_oil_capillary_pressure = np.empty(size, dtype=dtype)
+        dpcow_dsw = np.empty(size, dtype=dtype)
+        dpcow_dso = np.empty(size, dtype=dtype)
+        dpcgo_dsg = np.empty(size, dtype=dtype)
+        dpcgo_dso = np.empty(size, dtype=dtype)
     compute_brooks_corey_capillary_pressures_and_derivatives_loop(
         water_saturation=water_saturation_flat,
         oil_saturation=oil_saturation_flat,
@@ -1227,6 +1241,7 @@ def compute_brooks_corey_capillary_pressures_and_derivatives(
     mixed_wet_water_fraction: Number = 0.5,
     saturation_epsilon: Number | None = None,
     minimum_mobile_pore_space: Number | None = None,
+    out: typing.Sequence[NumberArray[OneDimension]] | None = None,
 ) -> tuple[
     tuple[NumberOrArray[NDimension], NumberOrArray[NDimension]],
     tuple[
@@ -1243,6 +1258,9 @@ def compute_brooks_corey_capillary_pressures_and_derivatives(
     functions that both need once per cell. The results match `compute_brooks_corey_capillary_pressures` and the derivative function of this
     model. Scalar inputs give scalar results.
 
+    :param out: The six outputs to write to (oil-water and gas-oil capillary pressure, `dpcow_dsw`,
+        `dpcow_dso`, `dpcgo_dsg`, `dpcgo_dso`), each as long as the cells, or `None` to allocate
+            them. Only for arrays.
     :return: Tuple of the (oil-water, gas-oil) capillary pressures and the (`dpcow_dsw`,
         `dpcow_dso`, `dpcgo_dsg`, `dpcgo_dso`) derivatives.
     """
@@ -1260,6 +1278,7 @@ def compute_brooks_corey_capillary_pressures_and_derivatives(
         and np.isscalar(residual_gas_saturation)
     )
     pressures, derivatives = compute_brooks_corey_capillary_pressures_and_derivatives_array(
+        out=out,
         water_saturation=water_saturation,  # type: ignore[arg-type]
         oil_saturation=oil_saturation,  # type: ignore[arg-type]
         gas_saturation=gas_saturation,  # type: ignore[arg-type]
@@ -1440,6 +1459,7 @@ class BrooksCoreyCapillaryPressureTable(CapillaryPressureTable):
         residual_oil_saturation_water: NumberOrArray[NDimension] | None = None,
         residual_oil_saturation_gas: NumberOrArray[NDimension] | None = None,
         residual_gas_saturation: NumberOrArray[NDimension] | None = None,
+        out: typing.Sequence[NumberArray[OneDimension]] | None = None,
         **kwargs: typing.Any,
     ) -> tuple[CapillaryPressures, CapillaryPressureDerivatives]:
         """
@@ -1454,6 +1474,9 @@ class BrooksCoreyCapillaryPressureTable(CapillaryPressureTable):
         :param residual_oil_saturation_water: Optional override for sorw - scalar or array.
         :param residual_oil_saturation_gas: Optional override for sorg - scalar or array.
         :param residual_gas_saturation: Optional override for sgr - scalar or array.
+        :param out: The six outputs to write to (oil-water and gas-oil capillary pressure, `dpcow_dsw`,
+            `dpcow_dso`, `dpcgo_dsg`, `dpcgo_dso`), each as long as the cells, or `None` to allocate
+            them. Only for arrays.
         :return: `CapillaryPressures` dictionary.
         """
         swc, sorw, sorg, sgr = self.resolve_endpoint_saturations(
@@ -1465,6 +1488,7 @@ class BrooksCoreyCapillaryPressureTable(CapillaryPressureTable):
 
         (pcow, pcgo), (dpcow_dsw, dpcow_dso, dpcgo_dsg, dpcgo_dso) = (
             compute_brooks_corey_capillary_pressures_and_derivatives(
+                out=out,
                 water_saturation=water_saturation,
                 oil_saturation=oil_saturation,
                 gas_saturation=gas_saturation,

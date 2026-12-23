@@ -4,7 +4,7 @@ import typing
 
 import numpy as np
 
-from bores.blackoil.satfunc.scaling import kernels
+from bores.blackoil.satfunc.scaling import common as scaling_common
 from bores.blackoil.satfunc.scaling.endpoints import CellEndpoints, TableAxisBuffers, TableCurve
 from bores.types import Boolean, FluidPhase, Number, NumberArray, OneDimension
 
@@ -75,7 +75,12 @@ def make_table_curve(
     return table.remember(
         key=("curve", phase, low, middle, high, complement),
         compute=lambda: build_table_curve(
-            table=table, phase=phase, low=low, middle=middle, high=high, complement=complement
+            table=table,
+            phase=phase,
+            low=low,
+            middle=middle,
+            high=high,
+            complement=complement,
         ),
     )
 
@@ -100,8 +105,18 @@ def build_table_curve(
         complement=complement,
     )
     return curve._replace(
-        middle_value=read_table_at(table=table, phase=phase, own_saturation=middle, curve=curve),
-        maximum=read_table_at(table=table, phase=phase, own_saturation=high, curve=curve),
+        middle_value=read_table_at(
+            table=table,
+            phase=phase,
+            own_saturation=middle,
+            curve=curve,
+        ),
+        maximum=read_table_at(
+            table=table,
+            phase=phase,
+            own_saturation=high,
+            curve=curve,
+        ),
     )
 
 
@@ -130,15 +145,44 @@ def scale_phase(
             saturation=saturation,
             curve=curve,
             endpoints=endpoints,
-            axes=(axis, axis_slope),
+            axes=(axis, axis_slope),  # type: ignore[arg-type]
             derivative=derivative,
         )
+
     cubic, floor = table.get_phase_curve(phase)
+    if size < scaling_common.PARALLEL_CELLS and curve_id <= scaling_common.OIL_GAS_RELPERM:
+        # Few cells: the end-points are picked once, which is faster than reading them in the loop
+        read_values, read_slopes = np.empty(size), np.empty(size)
+        scaling_common.evaluate_scaled_curve_serial(
+            knots=cubic.x,  # type: ignore[arg-type]
+            values=cubic.values,  # type: ignore[arg-type]
+            slopes=cubic.slopes,  # type: ignore[arg-type]
+            numbers=np.array(  # type: ignore[arg-type]
+                [
+                    floor,
+                    float(curve.axis_is_own),
+                    curve.low,
+                    curve.middle,
+                    curve.high,
+                    curve.middle_value,
+                    curve.maximum,
+                    curve.complement,
+                ],
+                dtype=np.float64,
+            ),
+            curve_id=curve_id,
+            endpoints=endpoints,
+            saturation=np.asarray(saturation, dtype=np.float64),  # type: ignore[arg-type]
+            value_out=read_values,
+            slope_out=read_slopes,
+        )
+        return read_slopes if derivative else read_values
+
     values, slopes = np.empty(size), np.empty(size if derivative else 0)
     evaluate = (
-        kernels.evaluate_scaled_relperm_parallel
-        if size >= kernels.PARALLEL_CELLS
-        else kernels.evaluate_scaled_relperm_serial
+        scaling_common.evaluate_scaled_relperm_parallel
+        if size >= scaling_common.PARALLEL_CELLS
+        else scaling_common.evaluate_scaled_relperm_serial
     )
     evaluate(
         curve=curve_id,
@@ -151,7 +195,7 @@ def scale_phase(
         table_middle_value=curve.middle_value,
         complement=curve.complement,
         axis_is_own=curve.axis_is_own,
-        epsilon=kernels.RANGE_EPSILON,
+        epsilon=scaling_common.RANGE_EPSILON,
         knots=cubic.x,  # type: ignore[arg-type]
         values=cubic.values,  # type: ignore[arg-type]
         slopes=cubic.slopes,  # type: ignore[arg-type]
@@ -183,9 +227,9 @@ def scale_phase_by_parts(
     axis, slope = axes
     size = saturation.shape[0]
     map_to_axis = (
-        kernels.map_to_table_axis_parallel
-        if size >= kernels.PARALLEL_CELLS
-        else kernels.map_to_table_axis
+        scaling_common.map_to_table_axis_parallel
+        if size >= scaling_common.PARALLEL_CELLS
+        else scaling_common.map_to_table_axis
     )
     map_to_axis(
         curve=curve_id,
@@ -196,13 +240,13 @@ def scale_phase_by_parts(
         table_high=curve.high,
         complement=curve.complement,
         axis_is_own=curve.axis_is_own,
-        epsilon=kernels.RANGE_EPSILON,
+        epsilon=scaling_common.RANGE_EPSILON,
         out_axis=axis,  # type: ignore[arg-type]
         out_slope=slope,  # type: ignore[arg-type]
     )
     values = read_table(table, phase, axis, derivative=False)  # type: ignore[arg-type]
     slopes = read_table(table, phase, axis, derivative=True) if derivative else values  # type: ignore[arg-type]
-    kernels.scale_relperm(
+    scaling_common.scale_relperm(
         curve=curve_id,
         relperm=values,
         derivative=slopes,
@@ -266,7 +310,7 @@ def query_scaled_oil_water_system(
     krw = scale_phase(
         table=table,
         phase=FluidPhase.WATER,
-        curve_id=kernels.WATER,
+        curve_id=scaling_common.WATER_RELPERM,
         saturation=sw,
         curve=water,
         endpoints=endpoints,
@@ -276,7 +320,7 @@ def query_scaled_oil_water_system(
     kro = scale_phase(
         table=table,
         phase=FluidPhase.OIL,
-        curve_id=kernels.OIL_WATER,
+        curve_id=scaling_common.OIL_WATER_RELPERM,
         saturation=sw,
         curve=oil,
         endpoints=endpoints,
@@ -330,8 +374,8 @@ def find_gas_oil_table_points(
         stop = table.get_reference_saturation_where_relperm_stops(gas)
         critical_gas = connate_gas if stop is None else max(0.0, gas_saturation(stop))
         start = table.get_reference_saturation_where_relperm_starts(oil)
-        critical_oil = float(reference[0]) if start is None else start
-    return float(critical_gas), float(maximum_gas), float(connate_gas), float(critical_oil)
+        critical_oil = reference[0] if start is None else start
+    return critical_gas, maximum_gas, connate_gas, critical_oil
 
 
 def query_scaled_gas_oil_system(
@@ -380,7 +424,7 @@ def query_scaled_gas_oil_system(
     krg = scale_phase(
         table=table,
         phase=FluidPhase.GAS,
-        curve_id=kernels.GAS,
+        curve_id=scaling_common.GAS_RELPERM,
         saturation=sg,
         curve=gas,
         endpoints=endpoints,
@@ -390,7 +434,7 @@ def query_scaled_gas_oil_system(
     kro = scale_phase(
         table=table,
         phase=FluidPhase.OIL,
-        curve_id=kernels.OIL_GAS,
+        curve_id=scaling_common.OIL_GAS_RELPERM,
         saturation=sg,
         curve=oil,
         endpoints=endpoints,
@@ -444,7 +488,7 @@ def query_scaled_gas_water_system(
     krw = scale_phase(
         table=table,
         phase=FluidPhase.WATER,
-        curve_id=kernels.GAS_WATER_WATER,
+        curve_id=scaling_common.GAS_WATER_WATER_RELPERM,
         saturation=sw,
         curve=water,
         endpoints=endpoints,
@@ -454,7 +498,7 @@ def query_scaled_gas_water_system(
     krg = scale_phase(
         table=table,
         phase=FluidPhase.GAS,
-        curve_id=kernels.GAS_WATER_GAS,
+        curve_id=scaling_common.GAS_WATER_GAS_RELPERM,
         saturation=sw,
         curve=gas,
         endpoints=endpoints,

@@ -18,7 +18,6 @@ from bores.blackoil.satfunc.relperm.hysteresis.carlson import CarlsonRelPermTabl
 from bores.blackoil.satfunc.relperm.hysteresis.killough.blended import BlendedKilloughRelPermTable
 from bores.blackoil.satfunc.relperm.hysteresis.killough.scaled import KilloughRelPermTable
 from bores.blackoil.satfunc.relperm.hysteresis.land import (
-    LandTrapping,
     compute_land_residual_saturation,
     compute_land_trapping_coefficient,
 )
@@ -28,7 +27,6 @@ __all__ = [
     "CarlsonRelPermTable",
     "HysteresisRelPermTable",
     "KilloughRelPermTable",
-    "LandTrapping",
     "compute_land_residual_saturation",
     "compute_land_trapping_coefficient",
 ]

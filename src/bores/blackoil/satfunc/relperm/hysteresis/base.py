@@ -7,7 +7,7 @@ import attrs
 import numba
 import numpy as np
 
-from bores.blackoil.satfunc.relperm.hysteresis.kernels import (
+from bores.blackoil.satfunc.relperm.hysteresis.common import (
     CurveSet,
     HistoryArrays,
     ScanOutputs,
