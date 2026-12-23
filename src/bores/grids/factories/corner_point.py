@@ -2446,24 +2446,33 @@ def resolve_fault_face_indices(
 
         cell_a_active = is_active(kk, jj, ii)
         cells_a = ii + jj * nx + kk * layer_size
-        lateral = di != 0 or dj != 0
-        has_neighbour = np.zeros(len(kk), dtype=bool)
+        count = len(kk)
         found_faces: list[IntArray[OneDimension]] = []
-        for neighbour_offset in range(nz) if lateral else (None,):
-            neighbour_k = (
-                np.full(len(kk), neighbour_offset, dtype=np.int64)
-                if neighbour_offset is not None
-                else kk + dk
-            )
-            neighbour_active = is_active(neighbour_k, jj + dj, ii + di)
-            has_neighbour |= neighbour_active
+        if di != 0 or dj != 0:
+            # A lateral fault faces every layer of the adjacent column, so the neighbours of all
+            # layers are read in one pass: layer by layer, each in the order of the record's cells
+            neighbour_k = np.repeat(np.arange(nz, dtype=np.int64), count)
+            neighbour_j = np.tile(jj + dj, nz)  # type: ignore[call-arg]
+            neighbour_i = np.tile(ii + di, nz)  # type: ignore[call-arg]
+            neighbour_active = is_active(neighbour_k, neighbour_j, neighbour_i)  # type: ignore[arg-type]
+            has_neighbour = neighbour_active.reshape(nz, count).any(axis=0)
+            connected = np.tile(cell_a_active, nz) & neighbour_active  # type: ignore[call-arg]
+            if connected.any():
+                cells_b = neighbour_i + neighbour_j * nx + neighbour_k * layer_size
+                faces = face_of_pairs(
+                    np.tile(cells_a, nz)[connected],  # type: ignore[arg-type]
+                    cells_b[connected],  # type: ignore[arg-type]
+                )
+                found_faces.append(faces[faces >= 0])  # type: ignore[arg-type]
+        else:
+            neighbour_k = kk + dk
+            neighbour_active = is_active(neighbour_k, jj, ii)
+            has_neighbour = neighbour_active
             connected = cell_a_active & neighbour_active
-            if not connected.any():
-                continue
-
-            cells_b = (ii + di) + (jj + dj) * nx + neighbour_k * layer_size
-            faces = face_of_pairs(cells_a[connected], cells_b[connected])  # type: ignore[arg-type]
-            found_faces.append(faces[faces >= 0])  # type: ignore[arg-type]
+            if connected.any():
+                cells_b = ii + jj * nx + neighbour_k * layer_size
+                faces = face_of_pairs(cells_a[connected], cells_b[connected])  # type: ignore[arg-type]
+                found_faces.append(faces[faces >= 0])  # type: ignore[arg-type]
 
         # A fault touching inactive cells is valid: those pairs simply have no flow connection,
         # so they are dropped silently. A record whose active cells share no face is valid too:
