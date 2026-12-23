@@ -98,12 +98,9 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
     )
     if target_cnv is not None and 100.0 * np.finfo(np.float64).eps <= float(target_cnv) <= 1e-2:
         newton_settings["newton_tolerance"] = float(target_cnv)
-    # The target mass balance error is taken at its default too (1e-7): the deck's `TUNING` sets
-    # it, and leaving it out would hold the balance to the (looser) `CNV` target instead
-    target_mbe = convergence_items.get(
-        "target_material_balance_error",
-        TUNING_DEFAULTS["target_material_balance_error"] if tuning else None,
-    )
+    # The target mass balance error is taken when the deck sets it. At its default (1e-7) it is
+    # left to the options, because Norne stalls at 1e-5 and tighter on a step it solves at 1e-3.
+    target_mbe = customised(convergence_items, "target_material_balance_error")
     if target_mbe is not None and float(target_mbe) > 0.0:
         newton_settings["mass_balance_tolerance"] = float(target_mbe)
 
