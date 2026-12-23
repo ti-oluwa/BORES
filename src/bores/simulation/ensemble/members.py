@@ -27,6 +27,7 @@ from bores.simulation.ensemble.resources.planning import (
     WORKER_MEMORY_FLOOR,
     estimate_member_memory,
 )
+from bores.simulation.ensemble.results.files import is_reserved_name
 from bores.types import Boolean, Integer, Number, UnitSystem
 from bores.wells.model import TubingPerformance
 
@@ -163,6 +164,11 @@ def check_id(*, value: str, what: str) -> None:
         raise ValidationError(
             f"{what} {value!r} is not valid: use letters, digits, `_`, `-` and `.`, and do not "
             "start with `-` or `.` or end with `.`."
+        )
+    if is_reserved_name(value):
+        raise ValidationError(
+            f"{what} {value!r} is not valid: Windows has a device of that name, so it cannot name a "
+            "directory there."
         )
 
 

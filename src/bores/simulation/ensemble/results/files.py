@@ -2,6 +2,9 @@
 
 import enum
 import os
+import re
+import sys
+import time as clock
 import types
 import typing
 from pathlib import Path
@@ -12,7 +15,19 @@ import numpy as np
 from bores.errors import ValidationError
 from bores.types import Boolean
 
-__all__ = ["EnsembleOutput", "ResultFiles"]
+__all__ = ["EnsembleOutput", "ResultFiles", "is_reserved_name", "retry_while_open"]
+
+T = typing.TypeVar("T")
+
+RESERVED_CHARACTERS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+"""Characters Windows does not allow in a file name. A colon would write to a hidden stream."""
+
+RESERVED_NAMES = re.compile(r"(con|prn|aux|nul|(com|lpt)[0-9\u00b9\u00b2\u00b3])", re.IGNORECASE)
+"""Names of devices on Windows, which are no files, with any extension or none."""
+
+OPEN_FILE_DELAYS = (0.01, 0.02, 0.05, 0.1, 0.2, 0.5)
+"""Seconds between the tries of `retry_while_open`. A virus scanner or an indexer that looks at a new
+file is done with it in less."""
 
 MANIFEST_FILE = "manifest.json"
 """Default of `EnsembleOutput.manifest_file`: the file that marks a directory as holding the results
@@ -30,12 +45,25 @@ HISTORY_FILE = "history.jsonl"
 JSON object on each line."""
 
 
+def is_reserved_name(name: str) -> Boolean:
+    """
+    Says whether a name means a device on Windows. It is checked on every platform, so results can be
+    copied from one to another.
+
+    :param name: The name of a file or directory.
+    :returns: Whether it does, such as `"NUL"` or `"con.json"`.
+    """
+    return RESERVED_NAMES.fullmatch(name.split(".")[0].rstrip()) is not None
+
+
 def _check_file_name(*, name: str, setting: str) -> None:
-    """Checks that a setting is the name of a file, not a path."""
+    """Checks that a setting is the name of a file on every platform, not a path."""
     if not isinstance(name, str) or not name or name in (".", "..") or "\0" in name:
         raise ValidationError(f"`{setting}` must be a file name, but is {name!r}.")
     if "/" in name or "\\" in name:
         raise ValidationError(f"`{setting}` must be a file name without a path, but is {name!r}.")
+    if RESERVED_CHARACTERS.search(name) or name[-1] in ". " or is_reserved_name(name):
+        raise ValidationError(f"`{setting}` must be a file name Windows allows, but is {name!r}.")
 
 
 @attrs.frozen(kw_only=True)
@@ -58,7 +86,8 @@ class ResultFiles:
         names = {field.name: getattr(self, field.name) for field in attrs.fields(type(self))}
         for setting, name in names.items():
             _check_file_name(name=name, setting=f"{setting}_file")
-        if len(set(names.values())) != len(names):
+        # File systems that ignore case would put two of them in one file
+        if len({name.casefold() for name in names.values()}) != len(names):
             raise ValidationError(f"The file names must all differ, but are {names}.")
 
 
@@ -134,11 +163,30 @@ def to_plain(value: typing.Any) -> typing.Any:
     return f"<{type(value).__module__}.{getattr(value, '__qualname__', type(value).__qualname__)}>"
 
 
+def retry_while_open(action: typing.Callable[[], T], *, platform: str = sys.platform) -> T:
+    """
+    Replaces or removes a file that another program may have open. Windows refuses that, where other
+    systems do not mind, so there it is tried for about a second.
+
+    :param action: What to do.
+    :param platform: `sys.platform` of the machine.
+    :returns: What `action` returns.
+    :raises PermissionError: If the file is still open.
+    """
+    if platform == "win32":
+        for delay in OPEN_FILE_DELAYS:
+            try:
+                return action()
+            except PermissionError:
+                clock.sleep(delay)
+    return action()
+
+
 def write_file(*, path: Path, content: bytes) -> None:
     """Writes a file whole or not at all: under a temporary name first, then renamed."""
     temporary = path.with_name(f"{path.name}.partial")
     temporary.write_bytes(content)
-    os.replace(temporary, path)
+    retry_while_open(lambda: os.replace(temporary, path))
 
 
 def to_tuples(fields: typing.Mapping[str, typing.Any]) -> dict[str, typing.Any]:

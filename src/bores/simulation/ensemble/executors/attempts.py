@@ -4,6 +4,7 @@ Everything that happens where a member runs, in this process or in a worker.
 `execute_member` turns a `MemberJob` into `MemberEvent`s, and is the same for every executor.
 """
 
+import functools
 import time as clock
 import traceback
 import typing
@@ -26,7 +27,7 @@ from bores.simulation.ensemble.executors.base import (
 from bores.simulation.ensemble.observers import MemberProgress
 from bores.simulation.ensemble.resources.planning import MEBIBYTE
 from bores.simulation.ensemble.results.base import MemberFailure
-from bores.simulation.ensemble.results.files import write_file
+from bores.simulation.ensemble.results.files import retry_while_open, write_file
 from bores.simulation.ensemble.results.history import HistoryWriter
 from bores.simulation.ensemble.scheduler import FailureKind, MemberState
 from bores.simulation.monitoring.metrics import read_peak_rss, read_process_rss
@@ -235,7 +236,7 @@ def execute_member(
         job.directory.mkdir(parents=True, exist_ok=True)
         for name in (job.files.result, job.files.report, job.files.history):
             # An earlier attempt may have left its own
-            (job.directory / name).unlink(missing_ok=True)
+            retry_while_open(functools.partial((job.directory / name).unlink, missing_ok=True))
 
         observers: list[RunObserver] = [relay]
         if job.history:

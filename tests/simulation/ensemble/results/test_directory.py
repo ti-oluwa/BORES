@@ -15,6 +15,7 @@ from bores.simulation.ensemble.results.files import (
     REPORT_FILE,
     RESULT_FILE,
     EnsembleOutput,
+    retry_while_open,
 )
 from bores.simulation.monitoring.history import HistoryObserver
 from bores.simulation.monitoring.metrics import Metric
@@ -123,6 +124,41 @@ class TestResults:
             summary.results["1"].load_report()
 
 
+class TestRetryWhileOpen:
+    """Windows refuses to replace or remove a file another program has open."""
+
+    @staticmethod
+    def make_action(*, refusals: Number) -> tuple[typing.Callable[[], str], list[int]]:
+        """An action that is refused some times, and its calls."""
+        calls: list[int] = []
+
+        def act() -> str:
+            calls.append(1)
+            if len(calls) <= refusals:
+                raise PermissionError("in use")
+            return "done"
+
+        return act, calls
+
+    def test_it_is_tried_again_on_windows(self) -> None:
+        act, calls = self.make_action(refusals=2)
+        assert retry_while_open(act, platform="win32") == "done"
+        assert len(calls) == 3
+
+    def test_a_file_that_stays_open_is_an_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("bores.simulation.ensemble.results.files.OPEN_FILE_DELAYS", (0.0,))
+        act, calls = self.make_action(refusals=100)
+        with pytest.raises(PermissionError):
+            retry_while_open(act, platform="win32")
+        assert len(calls) == 2
+
+    def test_a_refusal_elsewhere_is_final(self) -> None:
+        act, calls = self.make_action(refusals=1)
+        with pytest.raises(PermissionError):
+            retry_while_open(act, platform="linux")
+        assert len(calls) == 1
+
+
 @pytest.mark.integration
 class TestResultFileNames:
     """The names of the files of a results directory are settings, kept in the manifest."""
@@ -182,6 +218,14 @@ class TestResultFileNames:
             ("result_file", ".."),
             ("report_file", MANIFEST_FILE),
             ("history_file", RESULT_FILE),
+            # Names that Windows, or a file system that ignores case, cannot keep apart
+            ("report_file", "NUL.json"),
+            ("report_file", "com1"),
+            ("report_file", "a:b.json"),
+            ("report_file", "what?.json"),
+            ("report_file", "report.json "),
+            ("report_file", "report."),
+            ("report_file", RESULT_FILE.upper()),
         ],
     )
     def test_a_name_that_is_not_a_file_name_or_is_taken_is_refused(

@@ -105,7 +105,9 @@ class TestEnsembleChecks:
         with pytest.raises(ValidationError, match=message):
             Ensemble(members)
 
-    @pytest.mark.parametrize("id", ["", "a/b", "..", ".hidden", "-x", "a b", "end."])
+    @pytest.mark.parametrize(
+        "id", ["", "a/b", "..", ".hidden", "-x", "a b", "end.", "NUL", "con.1"]
+    )
     def test_an_id_that_cannot_name_a_directory_is_refused(self, id: str) -> None:
         with pytest.raises(ValidationError, match="not valid"):
             Member(id=id, case=build_case)
