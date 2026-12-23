@@ -580,41 +580,21 @@ def walk_segment_through_grid(
     end: tuple[Number, Number, Number],
     start_md: Number,
     end_md: Number,
-    search_radius: Number,
 ) -> list[tuple[Integer, Number, Number]]:
     """
-    Walks the straight 3-D segment from `start` to `end` through `grid`,
-    cell by cell.
+    Finds the cells the straight segment from `start` to `end` passes through, and the measured
+    depths at which it enters and leaves each of them.
 
-    Locates the cell containing `start`, then repeatedly finds the nearest
-    face (in walk order) the segment exits the current cell through and
-    crosses to that face's neighbor (`face_cell_indices`), accumulating
-    `(cell_index, entry_md, exit_md)` for each cell entered, until the
-    segment reaches `end` or exits the grid through a boundary face (no
-    neighbor so the trajectory leaves the active domain; the walk simply
-    stops there rather than guessing where it re-enters).
-
-    :param grid: Grid to walk.
+    :param grid: The grid.
     :param start: Segment start point.
     :param end: Segment end point.
     :param start_md: Measured depth at `start`.
     :param end_md: Measured depth at `end`.
-    :param search_radius: Forwarded to `locate_cell` for the initial cell.
-    :returns: Ordered list of `(cell_index, entry_md, exit_md)`. Empty if
-        `start` isn't inside any active cell (outside the grid, or inside an
-        inactive or pinched-out cell).
+    :returns: Ordered list of `(cell_index, entry_md, exit_md)`. The stretches of the segment
+        outside the grid, or in inactive or pinched-out cells, are not in it, so there may be
+        gaps, and it is empty if the segment enters no active cell.
     """
-    direction = (end[0] - start[0], end[1] - start[1], end[2] - start[2])
-    if math.sqrt(sum(component**2 for component in direction)) == 0:
-        return []
-
-    first_cell = locate_cell(grid, start, search_radius)
-    if first_cell is None:
-        return []
-
-    cells, entry_fractions, exit_fractions = walk_segment_cells(
-        grid, start=start, end=end, first_cell=first_cell
-    )
+    cells, entry_fractions, exit_fractions = walk_segment_cells(grid=grid, start=start, end=end)
     md_span = end_md - start_md
     return list(
         zip(
@@ -630,7 +610,6 @@ def resolve_md_perforations_indices(
     grid: Grid,
     well: Well,
     *,
-    search_radius: Number | None = None,
     perforations: typing.Sequence[Perforation] | None = None,
 ) -> tuple[PerforationIndex, ...]:
     """
@@ -643,13 +622,11 @@ def resolve_md_perforations_indices(
     then walks each leg of that polyline through `grid`
     (`walk_segment_through_grid`) to find every cell it passes through,
     the measured-depth sub-range within each, and (from the leg's
-    direction) the local inclination from vertical.
+    direction) the local inclination from vertical. A part of the interval outside the active
+    grid is not connected, and the parts on either side of it are.
 
     :param grid: Grid to resolve against.
     :param well: `Well` whose perforations are resolved. Not modified.
-    :param search_radius: Forwarded to `locate_cell` for each leg's
-        starting-cell search. `None` derives a default from the grid's
-        local cell size at `well.surface_location`.
     :param perforations: Perforations to resolve, open or shut. Defaults to
         `well.open_perforations`.
     :returns: Tuple of `PerforationIndex`, one per (perforation, cell) the
@@ -671,13 +648,6 @@ def resolve_md_perforations_indices(
             f"Grid `unit_system` ({grid.unit_system.value}) != well "
             f"{well.name!r}'s `unit_system` ({well.unit_system.value})."
         )
-
-    x, y = well.surface_location
-    radius = (
-        search_radius
-        if search_radius is not None
-        else get_default_horizontal_tolerance(grid, x, y)
-    )
 
     results: list[PerforationIndex] = []
     for perforation in well.open_perforations if perforations is None else perforations:
@@ -721,7 +691,6 @@ def resolve_md_perforations_indices(
                 end=end,
                 start_md=previous.measured_depth,
                 end_md=current.measured_depth,
-                search_radius=radius,
             )
             for cell_index, entry_md, exit_md in crossings:
                 sub_length = exit_md - entry_md

@@ -615,7 +615,7 @@ def build_well_index(
     :param net_to_gross: Forwarded to `resolve_connection_terms`.
     :param horizontal_tolerance: Forwarded to `resolve_perforations_indices`.
     :param intersection_method: Forwarded to `resolve_perforations_indices`.
-    :param search_radius: Forwarded to `resolve_md_perforations_indices`.
+    :param search_radius: Has no effect. The cells along a trajectory are found without a search.
     :param perforations: Perforations to resolve, open or shut. Defaults to
         `well.open_perforations`.
     :returns: The well's `WellIndex`.
@@ -637,7 +637,7 @@ def build_well_index(
         )
     else:
         perforation_indices = resolve_md_perforations_indices(
-            grid=grid, well=well, search_radius=search_radius, perforations=targets
+            grid=grid, well=well, perforations=targets
         )
 
     cell_indices = np.fromiter(

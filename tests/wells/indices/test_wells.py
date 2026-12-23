@@ -253,12 +253,12 @@ class TestCellsWithoutFaces:
             assert perforations.locate_cell(grid, point, search_radius(grid, point)) == cell
         assert checked > 250
 
-    def test_a_leg_starting_in_an_inactive_cell_gets_no_connections(self) -> None:
+    def test_a_leg_inside_an_inactive_cell_gets_no_connections(self) -> None:
         grid = load("Johansen")
         cell = int(np.flatnonzero(grid.cell_statuses == 0)[10000])
         x, y, z = grid.cell_centroids[cell]
         legs = perforations.walk_segment_through_grid(
-            grid, (x, y, z), (x, y, z + 400.0), 0.0, 400.0, search_radius(grid, (x, y, z))
+            grid=grid, start=(x, y, z), end=(x, y, z + 0.5), start_md=0.0, end_md=0.5
         )
         assert legs == []
 
@@ -275,15 +275,13 @@ class TestCellsWithoutFaces:
                 np.cbrt(grid.cell_volumes[cell])
             )
             legs = perforations.walk_segment_through_grid(
-                grid, tuple(start), tuple(end), 0.0, 100.0, search_radius(grid, start)
+                grid=grid, start=tuple(start), end=tuple(end), start_md=0.0, end_md=100.0
             )
             previous_exit = 0.0
             for leg_cell, entry_md, exit_md in legs:
                 assert len(grid.get_cell_face_indices(int(leg_cell))) > 0
-                assert entry_md == pytest.approx(previous_exit) and exit_md >= entry_md
+                assert previous_exit <= entry_md < exit_md <= 100.0
                 previous_exit = exit_md
-            if legs:
-                assert perforations.check_cell_contains_point(grid, int(legs[0][0]), tuple(start))
 
 
 class TestLocateCellCandidates:

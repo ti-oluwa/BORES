@@ -1,12 +1,13 @@
-"""Walking a straight segment through a grid, cell by cell, using each cell's own faces."""
+"""Finding the cells a straight segment passes through, using each cell's own faces."""
 
 import math
-import typing
 
 import numba
 import numpy as np
 
+from bores.constants import c
 from bores.grids.base import Grid
+from bores.grids.containment import contains_point, geometry_arrays
 from bores.types import (
     Boolean,
     IntArray,
@@ -21,24 +22,26 @@ __all__ = [
     "check_point_in_polygon_2d",
     "check_point_in_polygon_3d",
     "check_point_on_segment",
-    "get_segment_face_intersection",
     "walk_segment_cells",
 ]
 
 PARALLEL_TOLERANCE = 1e-12
 """
-A segment whose direction has a component along a face's normal smaller than this is treated as
-parallel to the face and never crosses it.
+A segment is parallel to a triangle, and never crosses it, if the sine of the angle between them is
+no more than this.
 """
 
-CROSSING_TOLERANCE = 1e-9
+EDGE_TOLERANCE = 1e-9
 """
-Fraction of the segment's length within which a crossing counts as the current position, or as
-the segment's end.
+Fraction of a triangle's size by which a crossing may fall outside it and still count, so that a
+segment through an edge or a corner does not slip between the triangles that meet there.
 """
 
-INITIAL_CELL_CAPACITY = 32
-"""Number of cells the walk reserves room for before it has to grow its results."""
+LONGEST_IGNORED_FRACTION = 1e-3
+"""
+Most of a segment's length that a stretch inside a cell may be and still be ignored as roundoff.
+Only a segment of nearly no length, such as that of a point completion, comes near it.
+"""
 
 
 @numba.njit(cache=True)
@@ -191,131 +194,20 @@ def check_point_in_polygon_3d(
 
 
 @numba.njit(cache=True)
-def get_face_plane_crossing(
+def get_triangle_crossing(
     sx: Number,
     sy: Number,
     sz: Number,
     dx: Number,
     dy: Number,
     dz: Number,
-    face: Integer,
-    cell: Integer,
-    face_cell_indices: IntArray[TwoDimensions],
-    face_unit_normals: NumberArray[TwoDimensions],
-    face_centroids: NumberArray[TwoDimensions],
+    first: Integer,
+    second: Integer,
+    third: Integer,
+    vertex_coordinates: NumberArray[TwoDimensions],
 ) -> Number:
     """
-    Returns where a segment crosses a face's plane.
-
-    :param sx: x coordinate of the segment's start.
-    :param sy: y coordinate of the segment's start.
-    :param sz: z coordinate of the segment's start.
-    :param dx: x component of the segment's direction.
-    :param dy: y component of the segment's direction.
-    :param dz: z component of the segment's direction.
-    :param face: Face whose plane is crossed.
-    :param cell: Cell the face belongs to, which sets the face's outward normal.
-    :param face_cell_indices: Shape `(n_faces, 2)` owner and neighbour of every face.
-    :param face_unit_normals: Shape `(n_faces, 3)` unit normals pointing out of the owner.
-    :param face_centroids: Shape `(n_faces, 3)` face centres.
-    :returns: The parameter `t` of the crossing (`start + t * direction`), or `nan` if the
-        segment is parallel to the face.
-    """
-    outward = 1.0 if face_cell_indices[face, 0] == cell else -1.0
-    nx = outward * face_unit_normals[face, 0]
-    ny = outward * face_unit_normals[face, 1]
-    nz = outward * face_unit_normals[face, 2]
-    denominator = nx * dx + ny * dy + nz * dz
-    if abs(denominator) < PARALLEL_TOLERANCE:
-        return np.nan
-    numerator = (
-        nx * (face_centroids[face, 0] - sx)
-        + ny * (face_centroids[face, 1] - sy)
-        + nz * (face_centroids[face, 2] - sz)
-    )
-    return numerator / denominator
-
-
-@numba.njit(cache=True)
-def crossing_is_inside_face(
-    sx: Number,
-    sy: Number,
-    sz: Number,
-    dx: Number,
-    dy: Number,
-    dz: Number,
-    t: Number,
-    face: Integer,
-    face_vertex_offsets: IntArray[OneDimension],
-    face_vertex_indices: IntArray[OneDimension],
-    vertex_coordinates: NumberArray[TwoDimensions],
-    face_unit_normals: NumberArray[TwoDimensions],
-) -> Boolean:
-    """
-    Checks whether the point a segment reaches at `t` lies within a face's polygon.
-
-    :param sx: x coordinate of the segment's start.
-    :param sy: y coordinate of the segment's start.
-    :param sz: z coordinate of the segment's start.
-    :param dx: x component of the segment's direction.
-    :param dy: y component of the segment's direction.
-    :param dz: z component of the segment's direction.
-    :param t: Parameter of the crossing of the face's plane (`start + t * direction`).
-    :param face: The face.
-    :param face_vertex_offsets: Offsets into `face_vertex_indices` for each face.
-    :param face_vertex_indices: The vertices of every face, one face after another.
-    :param vertex_coordinates: Shape `(n_vertices, 3)` vertex positions.
-    :param face_unit_normals: Shape `(n_faces, 3)` unit normals.
-    :returns: `True` if the crossing is inside or on the boundary of the face.
-    """
-    dominant = get_dominant_axis_of(
-        nx=face_unit_normals[face, 0],
-        ny=face_unit_normals[face, 1],
-        nz=face_unit_normals[face, 2],
-    )
-    u_axis = 1 if dominant == 0 else 0
-    v_axis = 1 if dominant == 2 else 2
-    start = (sx, sy, sz)
-    direction = (dx, dy, dz)
-    return check_point_in_indexed_polygon(
-        x=start[u_axis] + t * direction[u_axis],
-        y=start[v_axis] + t * direction[v_axis],
-        u_axis=u_axis,
-        v_axis=v_axis,
-        vertex_indices=face_vertex_indices[  # type: ignore[arg-type]
-            face_vertex_offsets[face] : face_vertex_offsets[face + 1]
-        ],
-        vertex_coordinates=vertex_coordinates,
-        tolerance=1e-9,
-    )
-
-
-@numba.njit(cache=True)
-def walk_cells(
-    sx: Number,
-    sy: Number,
-    sz: Number,
-    dx: Number,
-    dy: Number,
-    dz: Number,
-    first_cell: Integer,
-    max_visits: Integer,
-    cell_face_offsets: IntArray[OneDimension],
-    cell_face_indices: IntArray[OneDimension],
-    face_vertex_offsets: IntArray[OneDimension],
-    face_vertex_indices: IntArray[OneDimension],
-    vertex_coordinates: NumberArray[TwoDimensions],
-    face_cell_indices: IntArray[TwoDimensions],
-    face_unit_normals: NumberArray[TwoDimensions],
-    face_centroids: NumberArray[TwoDimensions],
-) -> tuple[IntArray[OneDimension], NumberArray[OneDimension], NumberArray[OneDimension]]:
-    """
-    Walks a segment through the grid from `first_cell`, crossing from cell to cell through the face
-    it leaves each one by, until it ends or leaves the active grid.
-
-    A face is only checked against its polygon if the segment crosses its plane ahead of the
-    current position and no later than the segment's end, since no other crossing can be where the
-    segment leaves the cell.
+    Returns where a segment crosses a triangle.
 
     :param sx: x coordinate of the segment's start.
     :param sy: y coordinate of the segment's start.
@@ -323,8 +215,88 @@ def walk_cells(
     :param dx: x component of the segment's direction (end minus start).
     :param dy: y component of the segment's direction (end minus start).
     :param dz: z component of the segment's direction (end minus start).
-    :param first_cell: Cell containing the segment's start.
-    :param max_visits: Most cells the walk may visit before it gives up.
+    :param first: Row of `vertex_coordinates` of the triangle's first corner.
+    :param second: Row of the second corner.
+    :param third: Row of the third corner.
+    :param vertex_coordinates: Shape `(n_vertices, 3)` vertex positions.
+    :returns: The parameter `t` of the crossing (`start + t * direction`), or `nan` if the segment
+        is parallel to the triangle, passes beside it, or does not reach it.
+    """
+    ax = vertex_coordinates[first, 0]
+    ay = vertex_coordinates[first, 1]
+    az = vertex_coordinates[first, 2]
+    bx = vertex_coordinates[second, 0] - ax
+    by = vertex_coordinates[second, 1] - ay
+    bz = vertex_coordinates[second, 2] - az
+    cx = vertex_coordinates[third, 0] - ax
+    cy = vertex_coordinates[third, 1] - ay
+    cz = vertex_coordinates[third, 2] - az
+    nx = by * cz - bz * cy
+    ny = bz * cx - bx * cz
+    nz = bx * cy - by * cx
+    approach = -(nx * dx + ny * dy + nz * dz)
+    scale = math.sqrt((nx * nx + ny * ny + nz * nz) * (dx * dx + dy * dy + dz * dz))
+    if abs(approach) <= PARALLEL_TOLERANCE * scale:
+        return np.nan
+
+    ox = sx - ax
+    oy = sy - ay
+    oz = sz - az
+    t = (nx * ox + ny * oy + nz * oz) / approach
+    if t <= 0.0 or t >= 1.0:
+        return np.nan
+
+    # How far along the triangle's two sides from its first corner the crossing is
+    ex = oy * dz - oz * dy
+    ey = oz * dx - ox * dz
+    ez = ox * dy - oy * dx
+    u = (cx * ex + cy * ey + cz * ez) / approach
+    v = -(bx * ex + by * ey + bz * ez) / approach
+    if u < -EDGE_TOLERANCE or v < -EDGE_TOLERANCE or u + v > 1.0 + EDGE_TOLERANCE:
+        return np.nan
+    return t
+
+
+@numba.njit(cache=True)
+def clip_segment_to_cells(
+    sx: Number,
+    sy: Number,
+    sz: Number,
+    dx: Number,
+    dy: Number,
+    dz: Number,
+    candidates: IntArray[OneDimension],
+    shortest_stretch: Number,
+    tolerance: Number,
+    cell_face_offsets: IntArray[OneDimension],
+    cell_face_indices: IntArray[OneDimension],
+    face_vertex_offsets: IntArray[OneDimension],
+    face_vertex_indices: IntArray[OneDimension],
+    vertex_coordinates: NumberArray[TwoDimensions],
+    face_cell_indices: IntArray[TwoDimensions],
+    face_unit_normals: NumberArray[TwoDimensions],
+    cell_min_xyz: NumberArray[TwoDimensions],
+    cell_max_xyz: NumberArray[TwoDimensions],
+) -> tuple[IntArray[OneDimension], NumberArray[OneDimension], NumberArray[OneDimension]]:
+    """
+    Finds the stretches of a segment that lie inside each of a set of cells.
+
+    The segment is cut wherever it crosses a cell's surface, and a piece belongs to the cell if
+    its middle is inside. An extra cut, such as the second one where the segment passes through
+    an edge that two faces share, only splits a piece in two, and the parts are joined again.
+
+    The surface is every face split into triangles that fan out from the face's first vertex, as
+    in `bores.grids.containment`. The average plane of a warped face can be far from the face.
+
+    :param sx: x coordinate of the segment's start.
+    :param sy: y coordinate of the segment's start.
+    :param sz: z coordinate of the segment's start.
+    :param dx: x component of the segment's direction (end minus start).
+    :param dy: y component of the segment's direction (end minus start).
+    :param dz: z component of the segment's direction (end minus start).
+    :param candidates: The cells to test.
+    :param shortest_stretch: Pieces no longer than this are left out, as a fraction of the segment.
+    :param tolerance: Distance from a cell's surface up to which a point counts as inside.
     :param cell_face_offsets: Offsets into `cell_face_indices` for each cell.
     :param cell_face_indices: The faces of every cell, one cell after another.
     :param face_vertex_offsets: Offsets into `face_vertex_indices` for each face.
@@ -332,189 +304,162 @@ def walk_cells(
     :param vertex_coordinates: Shape `(n_vertices, 3)` vertex positions.
     :param face_cell_indices: Shape `(n_faces, 2)` owner and neighbour of every face.
     :param face_unit_normals: Shape `(n_faces, 3)` unit normals pointing out of the owner.
-    :param face_centroids: Shape `(n_faces, 3)` face centres.
-    :returns: The cells visited, in order, with the parameter `t` (`start + t * direction`) at
-        which the segment enters and leaves each of them.
+    :param cell_min_xyz: Shape `(n_cells, 3)` lower corner of each cell's bounding box.
+    :param cell_max_xyz: Shape `(n_cells, 3)` upper corner of each cell's bounding box.
+    :returns: The cell of every stretch, in the order of `candidates`, with the parameter `t`
+        (`start + t * direction`) at which the segment enters and leaves it.
     """
-    capacity = INITIAL_CELL_CAPACITY
-    cells = np.empty(capacity, dtype=np.int64)
-    entry_t = np.empty(capacity, dtype=np.float64)
-    exit_t = np.empty(capacity, dtype=np.float64)
-    count = 0
-
-    current_cell = first_cell
-    current_t = 0.0
-    for _ in range(max_visits):
-        best_t = np.nan
-        best_face = -1
-        for slot in range(cell_face_offsets[current_cell], cell_face_offsets[current_cell + 1]):
+    cells = []
+    entries = []
+    exits = []
+    for cell in candidates:
+        cuts = [1.0]
+        for slot in range(cell_face_offsets[cell], cell_face_offsets[cell + 1]):
             face = cell_face_indices[slot]
-            t = get_face_plane_crossing(
-                sx=sx,
-                sy=sy,
-                sz=sz,
-                dx=dx,
-                dy=dy,
-                dz=dz,
-                face=face,
-                cell=current_cell,
-                face_cell_indices=face_cell_indices,
-                face_unit_normals=face_unit_normals,
-                face_centroids=face_centroids,
-            )
-            if np.isnan(t) or t <= current_t + CROSSING_TOLERANCE or t > 1.0 + CROSSING_TOLERANCE:
+            first = face_vertex_offsets[face]
+            for position in range(first + 1, face_vertex_offsets[face + 1] - 1):
+                t = get_triangle_crossing(
+                    sx=sx,
+                    sy=sy,
+                    sz=sz,
+                    dx=dx,
+                    dy=dy,
+                    dz=dz,
+                    first=face_vertex_indices[first],  # type: ignore[arg-type]
+                    second=face_vertex_indices[position],  # type: ignore[arg-type]
+                    third=face_vertex_indices[position + 1],  # type: ignore[arg-type]
+                    vertex_coordinates=vertex_coordinates,
+                )
+                if not np.isnan(t):
+                    cuts.append(t)  # type: ignore[arg-type]
+
+        cuts.sort()
+        previous = 0.0
+        is_inside = False
+        for cut in cuts:
+            if cut - previous <= shortest_stretch:
                 continue
-            if best_face >= 0 and t >= best_t:
-                continue
-            if crossing_is_inside_face(
-                sx=sx,
-                sy=sy,
-                sz=sz,
-                dx=dx,
-                dy=dy,
-                dz=dz,
-                t=t,
-                face=face,
+            middle = 0.5 * (previous + cut)
+            was_inside = is_inside
+            is_inside = contains_point(
+                x=sx + middle * dx,
+                y=sy + middle * dy,
+                z=sz + middle * dz,
+                cell=cell,
+                tolerance=tolerance,
+                cell_face_offsets=cell_face_offsets,
+                cell_face_indices=cell_face_indices,
                 face_vertex_offsets=face_vertex_offsets,
                 face_vertex_indices=face_vertex_indices,
                 vertex_coordinates=vertex_coordinates,
+                face_cell_indices=face_cell_indices,
                 face_unit_normals=face_unit_normals,
-            ):
-                best_t = t
-                best_face = face
-
-        if count == capacity:
-            capacity *= 2
-            grown_cells = np.empty(capacity, dtype=np.int64)
-            grown_entry = np.empty(capacity, dtype=np.float64)
-            grown_exit = np.empty(capacity, dtype=np.float64)
-            grown_cells[:count] = cells[:count]
-            grown_entry[:count] = entry_t[:count]
-            grown_exit[:count] = exit_t[:count]
-            cells, entry_t, exit_t = grown_cells, grown_entry, grown_exit
-
-        cells[count] = current_cell
-        entry_t[count] = current_t
-        if best_face < 0:
-            # The segment ends inside this cell without crossing another face.
-            exit_t[count] = 1.0
-            count += 1
-            break
-
-        exit_t[count] = min(best_t, 1.0)
-        count += 1
-        if best_t >= 1.0 - CROSSING_TOLERANCE:
-            break
-
-        owner = face_cell_indices[best_face, 0]
-        neighbour = face_cell_indices[best_face, 1]
-        next_cell = neighbour if owner == current_cell else owner
-        if next_cell < 0:
-            break  # a boundary face, so the segment leaves the active grid
-        current_cell = next_cell
-        current_t = best_t
-
-    return cells[:count].copy(), entry_t[:count].copy(), exit_t[:count].copy()  # type: ignore[return-value]
+                cell_min_xyz=cell_min_xyz,
+                cell_max_xyz=cell_max_xyz,
+            )
+            if is_inside and was_inside:
+                exits[-1] = cut
+            elif is_inside:
+                cells.append(cell)
+                entries.append(previous)
+                exits.append(cut)
+            previous = cut
+    return (  # type: ignore[return-value]
+        np.array(cells, dtype=np.int64),
+        np.array(entries, dtype=np.float64),
+        np.array(exits, dtype=np.float64),
+    )
 
 
-def traversal_arrays(grid: Grid) -> dict[str, IntArray | NumberArray]:
-    """Returns the grid arrays the walk reads."""
-    return {
-        "cell_face_offsets": grid.cell_face_offsets,
-        "cell_face_indices": grid.cell_face_indices,
-        "face_vertex_offsets": grid.face_vertex_offsets,
-        "face_vertex_indices": grid.face_vertex_indices,
-        "vertex_coordinates": grid.vertex_coordinates,
-        "face_cell_indices": grid.face_cell_indices,
-        "face_unit_normals": grid.face_unit_normals,
-        "face_centroids": grid.face_centroids,
-    }
+def order_stretches(
+    cells: IntArray[OneDimension],
+    entries: NumberArray[OneDimension],
+    exits: NumberArray[OneDimension],
+    shortest_stretch: Number,
+) -> list[tuple[int, float, float]]:
+    """
+    Puts the stretches of a segment inside its cells in order along it, with no overlaps.
+
+    Two cells both claim a stretch that runs along the face between them, or is too short to say
+    which side of it it is on. The one with the lower index gets it, so the answer does not depend on which way the segment runs.
+
+    :param cells: The cell of every stretch.
+    :param entries: Where the segment enters each of them.
+    :param exits: Where it leaves them.
+    :param shortest_stretch: Stretches no longer than this are left out.
+    :returns: The cell, entry and exit of every stretch, in order along the segment.
+    """
+    ordered: list[tuple[int, float, float]] = []
+    cuts = np.unique(np.concatenate((entries, exits))).tolist()
+    previous = cuts[0] if cuts else 0.0
+    for cut in cuts[1:]:
+        if cut - previous <= shortest_stretch:
+            continue
+        middle = 0.5 * (previous + cut)
+        claiming = cells[(entries < middle) & (exits > middle)]
+        if len(claiming) > 0:
+            cell = int(claiming.min())
+            if ordered and ordered[-1][0] == cell and ordered[-1][2] == previous:
+                ordered[-1] = (cell, ordered[-1][1], cut)
+            else:
+                ordered.append((cell, previous, cut))
+        previous = cut
+    return ordered
 
 
 def walk_segment_cells(
     grid: Grid,
     start: tuple[Number, Number, Number],
     end: tuple[Number, Number, Number],
-    first_cell: Integer,
 ) -> tuple[IntArray[OneDimension], NumberArray[OneDimension], NumberArray[OneDimension]]:
     """
-    Walks the straight segment from `start` to `end` through `grid`, cell by cell.
+    Finds the cells the straight segment from `start` to `end` passes through, in order.
 
-    The walk crosses from each cell to its neighbour through the face the segment leaves it by,
-    until it reaches `end` or leaves the active grid through a boundary face. It stops there
-    rather than guessing where the segment re-enters.
+    Every active cell whose bounding box the segment's own box touches is tested on its own, not
+    reached from the cell before. So the segment may start outside the grid or on a face, pass
+    exactly through an edge or a corner, and leave the active grid and enter it again. The
+    stretches outside every active cell are left out.
 
-    :param grid: Grid to walk.
+    :param grid: The grid.
     :param start: Segment start point.
     :param end: Segment end point.
-    :param first_cell: Cell containing `start`.
-    :returns: The cells visited, in order, with the fraction of the segment (`0` at `start`, `1`
-        at `end`) at which it enters and leaves each of them. Empty if the segment has no length.
+    :returns: The cells passed through, in order, with the fraction of the segment (`0` at
+        `start`, `1` at `end`) at which it enters and leaves each of them. A cell the segment
+        comes back to is there once for each time.
     """
-    dx, dy, dz = end[0] - start[0], end[1] - start[1], end[2] - start[2]
-    if math.sqrt(dx * dx + dy * dy + dz * dz) == 0:
-        empty = np.empty(0, dtype=np.float64)
+    origin = np.array(start, dtype=np.float64)
+    direction = np.array(end, dtype=np.float64) - origin
+    length = float(np.linalg.norm(direction))
+    empty = np.empty(0, dtype=np.float64)
+    if length == 0:
         return np.empty(0, dtype=np.int64), empty, empty.copy()
-    return walk_cells(
-        sx=start[0],
-        sy=start[1],
-        sz=start[2],
-        dx=dx,
-        dy=dy,
-        dz=dz,
-        first_cell=first_cell,
-        max_visits=4 * grid.n_cells + 64,
-        **traversal_arrays(grid),  # type: ignore[arg-type]
+
+    tolerance = c.CELL_CONTAINMENT_TOLERANCE
+    lower = np.minimum(origin, origin + direction) - tolerance
+    upper = np.maximum(origin, origin + direction) + tolerance
+    candidates = np.flatnonzero(
+        (np.diff(grid.cell_face_offsets) > 0)
+        & (grid.cell_min_xyz <= upper).all(axis=1)
+        & (grid.cell_max_xyz >= lower).all(axis=1)
     )
-
-
-def get_segment_face_intersection(
-    start: tuple[Number, Number, Number],
-    direction: tuple[Number, Number, Number],
-    grid: Grid,
-    face_index: Integer,
-    cell_index: Integer,
-) -> Number | None:
-    """
-    Computes and returns where a ray from `start` along `direction` crosses a face and lands within its polygon.
-
-    :param start: Ray origin.
-    :param direction: Ray direction, of any length. `t` is in units of its length, so `t = 1`
-        reaches `start + direction`.
-    :param grid: Grid providing face geometry.
-    :param face_index: Face to test.
-    :param cell_index: Cell the face belongs to, which sets the face's outward normal.
-    :returns: The parameter `t` (`point = start + t * direction`), or `None` if the ray is parallel
-        to the face's plane or crosses it outside the face's polygon.
-    """
-    arrays = traversal_arrays(grid)
-    t = get_face_plane_crossing(
-        sx=start[0],
-        sy=start[1],
-        sz=start[2],
+    shortest_stretch = min(tolerance / length, LONGEST_IGNORED_FRACTION)
+    cells, entries, exits = clip_segment_to_cells(
+        sx=origin[0],
+        sy=origin[1],
+        sz=origin[2],
         dx=direction[0],
         dy=direction[1],
         dz=direction[2],
-        face=face_index,
-        cell=cell_index,
-        face_cell_indices=typing.cast("IntArray[TwoDimensions]", arrays["face_cell_indices"]),
-        face_unit_normals=arrays["face_unit_normals"],
-        face_centroids=arrays["face_centroids"],
+        candidates=candidates,  # type: ignore[arg-type]
+        shortest_stretch=shortest_stretch,
+        tolerance=tolerance,
+        **geometry_arrays(grid),  # type: ignore[arg-type]
     )
-    if np.isnan(t):
-        return None
-    inside = crossing_is_inside_face(
-        sx=start[0],
-        sy=start[1],
-        sz=start[2],
-        dx=direction[0],
-        dy=direction[1],
-        dz=direction[2],
-        t=t,
-        face=face_index,
-        face_vertex_offsets=typing.cast("IntArray[OneDimension]", arrays["face_vertex_offsets"]),
-        face_vertex_indices=typing.cast("IntArray[OneDimension]", arrays["face_vertex_indices"]),
-        vertex_coordinates=arrays["vertex_coordinates"],
-        face_unit_normals=arrays["face_unit_normals"],
+    ordered = order_stretches(
+        cells=cells, entries=entries, exits=exits, shortest_stretch=shortest_stretch
     )
-    return t if inside else None
+    return (  # type: ignore[return-value]
+        np.array([cell for cell, _, _ in ordered], dtype=np.int64),
+        np.array([entry for _, entry, _ in ordered], dtype=np.float64),
+        np.array([exit_ for _, _, exit_ in ordered], dtype=np.float64),
+    )

@@ -15,7 +15,7 @@ Sub-maps: [wells/hydraulics.md](wells/hydraulics.md) (wellbore correlations, VFP
 | `mappings.py` | small name↔index mapping helpers |
 
 ## Connection (well index) resolution — `indices/`
-- `perforations.py`: resolve `Perforation`s to grid cells: vertical-column search (`get_vertical_column_candidates`, aabb vs exact vertical extent), MD perforations by walking the trajectory (`walk_segment_through_grid` → `grids/traversal`), `locate_cell`, `PerforationIndex(perforation, cell_index, partial_penetration_fraction, representative_depth/MD, inclination, well_index, conductivity)`.
+- `perforations.py`: resolve `Perforation`s to grid cells: vertical-column search (`get_vertical_column_candidates`, aabb vs exact vertical extent), MD perforations by finding the cells each leg of the trajectory passes through (`walk_segment_through_grid` → `grids/traversal`), `locate_cell`, `PerforationIndex(perforation, cell_index, partial_penetration_fraction, representative_depth/MD, inclination, well_index, conductivity)`.
 - `wells.py`: Peaceman WI (`compute_peaceman_well_index`, effective drainage radius 2D/3D, geometric-mean k_eff, equivalent-radius fallback for non-Cartesian cells via `is_locally_cartesian`), `WellIndex`, `build_well_index(s)`, `resolve_connection_factor/terms`. Honors connection factor override, kh override, net-to-gross (regime constant 0: Peaceman's r0 is the steady-state radius; `PerforationIndex.partial_penetration_fraction` is the overlap over the cell's vertical extent on the TVD path and over the perforation's own length on the measured-depth path) (tests/wells/test_well_index_conventions.py).
 
 ## Compiled (SoA) form — `compile.py` (2458L)
