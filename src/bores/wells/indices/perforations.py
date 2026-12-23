@@ -635,7 +635,7 @@ def resolve_md_perforations_indices(
         along-hole order. A perforation crossing several cells yields
         several entries.
     :raises ValidationError: If `well.trajectory` is `None` (use
-        `resolve_perforations_indices` instead), or a perforation's MD
+        `resolve_perforations_indices` instead) or has no horizontal position, or a perforation's MD
         range doesn't intersect any grid cell at all (trajectory passes
         entirely outside the active grid over that range).
     """
@@ -661,6 +661,12 @@ def resolve_md_perforations_indices(
     for perforation in well.open_perforations if perforations is None else perforations:
         assert perforation.top_md is not None and perforation.bottom_md is not None
         trajectory = well.get_trajectory(perforation.branch)
+        if not trajectory.has_horizontal_position:
+            raise ValidationError(
+                f"Perforation [{perforation.top_md}, {perforation.bottom_md}] on well "
+                f"{well.name!r} has no `cell_index`, and the well's path comes from deck segments, "
+                "which do not say where it is horizontally, so its cells cannot be found."
+            )
         top_md = perforation.top_md
         true_bottom_md = perforation.bottom_md
         bottom_md = max(true_bottom_md, top_md + 1e-9)

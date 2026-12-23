@@ -10,6 +10,7 @@ import attrs
 import numpy as np
 
 from bores.constants import c
+from bores.datastructures import GridDimensions
 from bores.deck.core import DeckParseError
 from bores.deck.file import DeckFile
 from bores.errors import NotSupportedError, ValidationError
@@ -20,7 +21,7 @@ from bores.schedule.events import AllOf, AnyOf, ComparisonOperator, TimeEvent, T
 from bores.schedule.summary import Summary, build_summary_schedule
 from bores.timestep.deck import get_tuning_at_start
 from bores.timestep.targets import TimeTargets
-from bores.types import FluidPhase, Number, UnitSystem
+from bores.types import FluidPhase, Integer, Number, UnitSystem
 from bores.units import get_conversion_factors
 from bores.wells import summary as ws
 from bores.wells.base import CompletionStatus, Perforation, Well, Wells, WellStatus, WellType
@@ -77,7 +78,7 @@ from bores.wells.schedule import (
     WaterCutThreshold,
     match_connection_target,
 )
-from bores.wells.segments import MAIN_BORE, build_well_segments
+from bores.wells.segments import MAIN_BORE, WellSegments, build_well_segments
 from bores.wells.trajectory import WellLateral
 
 # NOTE: Future Self, All imports from `wells.deck` in other modules
@@ -216,7 +217,8 @@ def load_well_from_records(
     """
     Builds one well from its `WELSPECS` record and its `COMPDAT` records.
 
-    Every `COMPDAT` record for the well is included, no matter when in the
+    A `COMPDAT` record that covers several layers gives one perforation in each of them, tied to
+    its own grid cell. Every `COMPDAT` record for the well is included, no matter when in the
     schedule it takes effect. A completion whose scheduled time has not
     been reached yet is included but marked as not yet active, so a
     workover completion added later in the schedule is already part of the
@@ -292,17 +294,9 @@ def load_well_from_records(
             f"{connection_k2[bad]}, which is not within the {dims.nx} x {dims.ny} x {dims.nz} "
             "grid (indices start at 1 and `k1` must not exceed `k2`)."
         )
-    # Minus 1, to move from 1-based to 0-based indexing used internally
-    top_cells = dims.flat_index(connection_i - 1, connection_j - 1, connection_k1 - 1)
-    bottom_cells = dims.flat_index(connection_i - 1, connection_j - 1, connection_k2 - 1)
 
-    for position, record in enumerate(compdat_records):
+    for record in compdat_records:
         i, j = record["i"], record["j"]
-        k1, k2 = record["k1"], record["k2"]
-        top_cell = int(top_cells[position])
-        bottom_cell = int(bottom_cells[position])
-        top_depth = grid.cell_min_xyz[top_cell, 2]
-        bottom_depth = grid.cell_max_xyz[bottom_cell, 2]
         direction = record.get("direction")
         saturation_region = record.get("saturation_table") or None  # 0 should map to None too
         radius = get_connection_radius(record.get("diameter"), unit_system=unit_system)
@@ -312,50 +306,40 @@ def load_well_from_records(
             if record.get("status", "OPEN") == "OPEN"
             else CompletionStatus.SHUT
         )
-        perforation_specs.append({
-            "i": i,
-            "j": j,
-            "k1": k1,
-            "k2": k2,
-            "top_depth": top_depth,
-            "bottom_depth": bottom_depth,
-            "cell_index": top_cell if k1 == k2 else None,
-            "skin": skin,
-            "wellbore_radius": radius,
-            "status": status,
-            "saturation_region": saturation_region,
-            "connection_factor_override": get_connection_factor_well_index(
-                record.get("connection_factor"), unit_system=unit_system
-            ),
-            # A deck leaves these to be worked out by writing nothing, zero or a negative number
-            "permeability_thickness": positive_or_none(record.get("kh")),
-            "pressure_equivalent_radius": positive_or_none(
-                record.get("pressure_equivalent_radius")
-            ),
-            "connection_factor_multiplier": None,
-            "direction": DIRECTION_MAP.get(direction) if direction else None,
-            "start_time": record.get("schedule_time", 0.0),
-            "end_time": float("inf"),
-        })
+        # A record for a range of layers gives one connection in each layer, all with its values.
+        # Minus 1, to move from 1-based to 0-based indexing used internally.
+        for k in range(record["k1"], record["k2"] + 1):
+            cell = int(dims.flat_index(i - 1, j - 1, k - 1))
+            perforation_specs.append({
+                "i": i,
+                "j": j,
+                "k": k,
+                "top_depth": grid.cell_min_xyz[cell, 2],
+                "bottom_depth": grid.cell_max_xyz[cell, 2],
+                "cell_index": cell,
+                "skin": skin,
+                "wellbore_radius": radius,
+                "status": status,
+                "saturation_region": saturation_region,
+                "connection_factor_override": get_connection_factor_well_index(
+                    record.get("connection_factor"), unit_system=unit_system
+                ),
+                # A deck leaves these to be worked out by writing nothing, zero or a negative number
+                "permeability_thickness": positive_or_none(record.get("kh")),
+                "pressure_equivalent_radius": positive_or_none(
+                    record.get("pressure_equivalent_radius")
+                ),
+                "connection_factor_multiplier": None,
+                "direction": DIRECTION_MAP.get(direction) if direction else None,
+                "start_time": record.get("schedule_time", 0.0),
+                "end_time": float("inf"),
+            })
 
     # A `COMPDAT` for a connection the well already has replaces it, so each connection can
     # have several versions, each in effect from its own start until the next one starts.
-    # Overlapping layer ranges that are not identical would need an existing completion split
-    # in two, which is not supported.
-    versions: dict[tuple[int, int, int, int], list[dict[str, typing.Any]]] = {}
-    ranges_by_column: dict[tuple[int, int], set[tuple[int, int]]] = {}
+    versions: dict[tuple[int, int, int], list[dict[str, typing.Any]]] = {}
     for spec in perforation_specs:
-        versions.setdefault((spec["i"], spec["j"], spec["k1"], spec["k2"]), []).append(spec)
-        ranges_by_column.setdefault((spec["i"], spec["j"]), set()).add((spec["k1"], spec["k2"]))
-
-    for (column_i, column_j), ranges in ranges_by_column.items():
-        for first, second in itertools.combinations(sorted(ranges), 2):
-            if first[0] <= second[1] and second[0] <= first[1]:
-                raise NotSupportedError(
-                    f"Well {welspecs_record['well']!r} has `COMPDAT` records at i={column_i}, "
-                    f"j={column_j} for the layers {first} and {second}, which overlap without "
-                    "being the same range. Re-enter a connection with its original layer range."
-                )
+        versions.setdefault((spec["i"], spec["j"], spec["k"]), []).append(spec)
     for group in versions.values():
         for earlier, later in itertools.pairwise(group):
             earlier["end_time"] = later["start_time"]
@@ -385,8 +369,8 @@ def load_well_from_records(
                 k2=k2,
                 connection_i=spec["i"],
                 connection_j=spec["j"],
-                connection_k1=spec["k1"],
-                connection_k2=spec["k2"],
+                connection_k1=spec["k"],
+                connection_k2=spec["k"],
             )
         ]
         if not matched:
@@ -413,7 +397,7 @@ def load_well_from_records(
     if welopen_records:
         # Open/shut events that name connections, replayed in schedule order up to
         # `current_time`. Each only touches connections in effect at its time whose own
-        # (i, j) column and k-layer range contain the event's k layer. An event that names
+        # (i, j) column and layer the event names. An event that names
         # no connection is the well's own flag, which is found by `replay_open_status`.
         for record in sorted(
             (
@@ -575,17 +559,22 @@ def load_well_segments(
 
     :param deck_file: The deck to read from.
     :param wells: An already-built `Wells`, from `load_wells`.
-    :param compdat_records: Every `COMPDAT` record in the deck, in the
-        same order `wells` was built from. Defaults to `deck_file.get_shared("COMPDAT")`.
+    :param compdat_records: Every `COMPDAT` record in the deck. Defaults to
+        `deck_file.get_shared("COMPDAT")`.
     :param current_time: The point on the schedule clock `wells` was built for, in the deck's
         time unit.
     :returns: `wells`, with every well named in a `WELSEGS` record
         updated; a well `WELSEGS` doesn't mention is returned unchanged.
+    :raises ValidationError: If the deck has no grid dimensions.
     """
     welsegs_records = deck_file.get_shared("WELSEGS")
     compsegs_records = deck_file.get_shared("COMPSEGS")
     if not welsegs_records or not compsegs_records:
         return wells
+    if deck_file.dimensions is None:
+        raise ValidationError(
+            "Deck has no `SPECGRID`/`DIMENS`; `COMPSEGS` (I, J, K) can't be resolved."
+        )
 
     resolved_compdat_records: typing.Sequence[typing.Mapping[str, typing.Any]] = (
         compdat_records if compdat_records is not None else (deck_file.get_shared("COMPDAT") or [])
@@ -595,7 +584,101 @@ def load_well_segments(
         welsegs_records=welsegs_records,
         compsegs_records=compsegs_records,
         compdat_records=resolved_compdat_records,
+        dimensions=deck_file.dimensions,
         current_time=current_time,
+    )
+
+
+def attach_perforations_to_segments(
+    *,
+    perforations: typing.Sequence[Perforation],
+    segments: WellSegments,
+    occurrences: typing.Iterable[typing.Mapping[str, typing.Any]],
+    dimensions: GridDimensions,
+    fixed_after: Number,
+) -> tuple[Perforation, ...]:
+    """
+    Gives a well's perforations their branch and measured depths from its `COMPSEGS` keywords.
+
+    The keywords are read in schedule order, each against the well's whole set of segments.
+
+    :param perforations: The well's perforations, each tied to its grid cell.
+    :param segments: The well's segments.
+    :param occurrences: The well's `COMPSEGS` occurrences.
+    :param dimensions: The deck's grid dimensions.
+    :param fixed_after: Time after which a connection cannot move, in the deck's time unit.
+    :returns: The perforations, in the same order.
+    :raises NotSupportedError: If a connection moves after `fixed_after`.
+    :raises ValidationError: If a record names a branch or a connection the well does not have, or
+        gives no lengths, or a perforation is left without a measured depth.
+    """
+    well_name = segments.well_name
+    branches = {MAIN_BORE, *segments.entries}
+    cells = {perforation.cell_index for perforation in perforations}
+    attached: dict[Integer | None, dict[str, typing.Any]] = {}
+    for occurrence in sorted(occurrences, key=lambda record: record.get("schedule_time", 0.0)):
+        time = occurrence.get("schedule_time", 0.0)
+        for completion in occurrence["details"]:
+            i, j, k = completion["i"], completion["j"], completion["k"]
+            branch = completion["branch"]
+            if branch not in branches:
+                raise ValidationError(
+                    f"`COMPSEGS` on well {well_name!r} targets branch {branch!r}, which "
+                    "`WELSEGS` never defines."
+                )
+
+            start_length, end_length = completion["start_length"], completion["end_length"]
+            if start_length is None or end_length is None:
+                raise ValidationError(
+                    f"`COMPSEGS` on well {well_name!r}, connection ({i}, {j}, {k}), needs an "
+                    "explicit `start_length`/`end_length`; deriving them from the connection's "
+                    "own grid-block geometry (deck `1*`) is not supported."
+                )
+
+            inside = (
+                1 <= i <= dimensions.nx and 1 <= j <= dimensions.ny and 1 <= k <= dimensions.nz
+            )
+            cell = int(dimensions.flat_index(i - 1, j - 1, k - 1)) if inside else None
+            if cell is None or cell not in cells:
+                raise ValidationError(
+                    f"`COMPSEGS` on well {well_name!r} names connection ({i}, {j}, {k}), but no "
+                    "`COMPDAT` connection there was found."
+                )
+
+            position = {
+                "branch": branch,
+                "top_md": min(start_length, end_length),
+                "bottom_md": max(start_length, end_length),
+            }
+            if time > fixed_after and attached.get(cell, position) != position:
+                raise NotSupportedError(
+                    f"`COMPSEGS` at time {time} moves connection ({i}, {j}, {k}) of well "
+                    f"{well_name!r} along the wellbore. A connection cannot move during a run."
+                )
+            attached[cell] = position
+
+    missing = sorted(cell for cell in cells if cell is not None and cell not in attached)
+    if missing:
+        connections = [
+            tuple(index + 1 for index in dimensions.ijk_index(cell)) for cell in missing
+        ]
+        raise ValidationError(
+            f"Well {well_name!r} has segments, but `COMPSEGS` never gave a measured depth to its "
+            f"`COMPDAT` connection(s) {connections}. Every connection on a multi-segment well "
+            "needs its own `COMPSEGS` entry."
+        )
+    return tuple(
+        attrs.evolve(
+            perforation,
+            **attached[perforation.cell_index],
+            # A completion direction only means something for a TVD-based
+            # perforation resolved via Peaceman's formula; a measured-depth
+            # one always resolves through the isotropic equivalent-radius
+            # well index instead, and `Perforation` itself rejects the two
+            # together (see its own validation).
+            direction=None,
+        )
+        for perforation in perforations
     )
 
 
@@ -605,6 +688,7 @@ def apply_well_segments(
     welsegs_records: typing.Sequence[typing.Mapping[str, typing.Any]],
     compsegs_records: typing.Sequence[typing.Mapping[str, typing.Any]],
     compdat_records: typing.Sequence[typing.Mapping[str, typing.Any]],
+    dimensions: GridDimensions,
     current_time: Number = 0.0,
 ) -> Wells:
     """
@@ -621,12 +705,9 @@ def apply_well_segments(
     from a survey the way `bores`'s own `WellTrajectory` does for
     a hand-built deviated well elsewhere.
 
-    Each `COMPSEGS` connection is matched back to a perforation by its
-    own `(i, j, k)` against `compdat_records`, not by true vertical
-    depth. Several completions on a horizontal or deviated well often
-    share the same true vertical depth, so depth alone cannot tell them
-    apart. Grid location can htough, since `compdat_records` is what `wells`'
-    own perforations were built from, in the same order.
+    Each `COMPSEGS` connection is matched to the perforations in its grid cell. A connection
+    that a later `COMPDAT` gives again has one perforation for each version of it, and they all
+    take the connection's measured depth, as re-entering a connection does not move it.
 
     A well's segment tree gives a measured depth to true vertical depth
     profile with no horizontal position in it (`WELSEGS` carries
@@ -639,30 +720,23 @@ def apply_well_segments(
         `DeckFile.get("WELSEGS")`.
     :param compsegs_records: Every `COMPSEGS` occurrence in the deck, from
         `DeckFile.get("COMPSEGS")`.
-    :param compdat_records: Every `COMPDAT` record in the deck, the same
-        set `wells` was built from, in the same order.
+    :param compdat_records: Every `COMPDAT` record in the deck, which tell when each well starts.
+    :param dimensions: The deck's grid dimensions.
     :param current_time: The point on the schedule clock the wells were built for, in the deck's
         time unit. Everything up to it is history, so segments may change until then.
     :returns: `wells`, with every well named in `welsegs_records` updated;
         a well not named there is returned unchanged.
-    :raises NotSupportedError: If a `WELSEGS` moves a segment of a well after the well and the run
-        have started.
+    :raises NotSupportedError: If a `WELSEGS` moves a segment of a well, or a `COMPSEGS` moves one
+        of its connections, after the well and the run have started.
     :raises ValidationError: If the segments of a well do not form a tree (see
         `build_well_segments`), a `COMPSEGS` record names a branch `WELSEGS` does not define, or a
         `COMPSEGS` record has no explicit `start_length`/`end_length`, names a connection with no matching
         `COMPDAT` perforation, or leaves some of a well's perforations
         without a measured depth.
     """
-    connections_by_well: dict[str, list[tuple[int, int, int, int]]] = {}
     start_times: dict[str, Number] = {}
     for record in compdat_records:
         well_name = record["well"]
-        connections_by_well.setdefault(well_name, []).append((
-            record["i"],
-            record["j"],
-            record["k1"],
-            record["k2"],
-        ))
         time = record.get("schedule_time", 0.0)
         start_times[well_name] = min(start_times.get(well_name, time), time)
 
@@ -680,92 +754,22 @@ def apply_well_segments(
         if well_name not in updated_wells or not occurrences:
             continue
         well = updated_wells[well_name]
-        connections = connections_by_well.get(well_name, [])
-        if len(connections) != len(well.perforations):
-            raise ValidationError(
-                f"Well {well_name!r} has {len(well.perforations)} perforation(s) but "
-                f"{len(connections)} `COMPDAT` connection(s) were found for it. "
-                "`compdat_records` must be the same set `wells` was built from, so "
-                "`COMPSEGS` connections can be matched back to perforations by position."
-            )
-
-        # The segments may still change at the time the well gets its first connection, but not
-        # once the run or the well has started
+        # The path may still change at the time the well gets its first connection, but not once
+        # the run or the well has started
+        fixed_after = max(current_time, start_times.get(well_name, current_time))
         segments = build_well_segments(
-            well_name=well_name,
-            headers=headers,
-            fixed_after=max(current_time, start_times.get(well_name, current_time)),
+            well_name=well_name, headers=headers, fixed_after=fixed_after
+        )
+        perforations = attach_perforations_to_segments(
+            perforations=well.perforations,
+            segments=segments,
+            occurrences=occurrences,
+            dimensions=dimensions,
+            fixed_after=fixed_after,
         )
 
-        branches = {MAIN_BORE, *segments.entries}
-        new_perforations = list(well.perforations)
-        matched_indices: set[int] = set()
-        for occurrence in occurrences:
-            for completion in occurrence["details"]:
-                if completion["branch"] not in branches:
-                    raise ValidationError(
-                        f"`COMPSEGS` on well {well_name!r} targets branch "
-                        f"{completion['branch']!r}, which `WELSEGS` never defines."
-                    )
-
-                start_length = completion.get("start_length")
-                end_length = completion.get("end_length")
-                if start_length is None or end_length is None:
-                    raise ValidationError(
-                        f"`COMPSEGS` on well {well_name!r}, connection "
-                        f"({completion['i']}, {completion['j']}, {completion['k']}), needs "
-                        "an explicit `start_length`/`end_length`; deriving them from the "
-                        "connection's own grid-block geometry (deck `1*`) is not supported."
-                    )
-
-                i, j, k = completion["i"], completion["j"], completion["k"]
-                match_index = next(
-                    (
-                        index
-                        for index, (ci, cj, ck1, ck2) in enumerate(connections)
-                        if ci == i and cj == j and ck1 <= k <= ck2
-                    ),
-                    None,
-                )
-                if match_index is None:
-                    raise ValidationError(
-                        f"`COMPSEGS` on well {well_name!r} names connection "
-                        f"({i}, {j}, {k}), but no `COMPDAT` connection there was found."
-                    )
-
-                top_md = start_length
-                bottom_md = end_length
-                new_perforations[match_index] = attrs.evolve(
-                    new_perforations[match_index],
-                    branch=completion["branch"],
-                    top_md=min(top_md, bottom_md),
-                    bottom_md=max(top_md, bottom_md),
-                    # A completion direction only means something for a TVD-based
-                    # perforation resolved via Peaceman's formula; a measured-depth
-                    # one always resolves through the isotropic equivalent-radius
-                    # well index instead, and `Perforation` itself rejects the two
-                    # together (see its own validation).
-                    direction=None,
-                )
-                matched_indices.add(match_index)
-
-        if not matched_indices:
-            continue
-
-        unmatched = [
-            index for index in range(len(new_perforations)) if index not in matched_indices
-        ]
-        if unmatched:
-            raise ValidationError(
-                f"Well {well_name!r} has a `WELSEGS`/`COMPSEGS` trajectory, but "
-                f"{len(unmatched)} of its {len(new_perforations)} `COMPDAT` connection(s) "
-                f"were never given a measured depth by `COMPSEGS`: "
-                f"{[connections[index] for index in unmatched]}. Every connection on a "
-                "multi-segment well needs its own `COMPSEGS` entry."
-            )
-
         # A lateral is kept when a perforation is on it or on a lateral that leaves it
-        used = {new_perforations[index].branch for index in matched_indices} - {MAIN_BORE}
+        used = {perforation.branch for perforation in perforations} - {MAIN_BORE}
         for branch in tuple(used):
             parent = segments.get_junction(branch).branch
             while parent != MAIN_BORE and parent not in used:
@@ -775,7 +779,7 @@ def apply_well_segments(
             well,
             # The pressure of a multi-segment well is that of its top segment's node
             reference_depth=segments.top.depth,
-            perforations=tuple(new_perforations),
+            perforations=perforations,
             trajectory=segments.get_trajectory(MAIN_BORE),
             laterals=tuple(
                 WellLateral(

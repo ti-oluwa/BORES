@@ -15,7 +15,7 @@ from bores.deck import keywords as k
 from bores.errors import NotSupportedError, ValidationError
 from bores.grids.base import Grid
 from bores.grids.factories.cartesian import make_cartesian_grid
-from bores.types import FluidPhase, Number, UnitSystem
+from bores.types import FluidPhase, Number, Orientation, UnitSystem
 from bores.units import get_conversion_factors
 from bores.wells.base import Perforation, Well, convert_perforation
 from bores.wells.controls import (
@@ -49,6 +49,8 @@ from bores.wells.hydraulics.vfp import (
     VFPTables,
 )
 from bores.wells.indices.wells import (
+    WellIndex,
+    build_well_index,
     compute_equivalent_radius_well_index,
     compute_peaceman_well_index,
     resolve_connection_terms,
@@ -832,16 +834,18 @@ class TestReenteredConnections:
         with pytest.raises(ValidationError, match="in effect"):
             load_reentered_well(current_time=6.0, compdat=compdat, wpimult=wpimult)
 
-    def test_overlapping_but_different_layer_ranges_cannot_be_reentered(self) -> None:
-        from bores.errors import NotSupportedError
-
+    def test_reentering_part_of_a_layer_range_replaces_only_those_layers(self) -> None:
         base = reentry_records()[0]
         compdat = [
             {**base, "k1": 1, "k2": 3, "schedule_time": 0.0},
-            {**base, "k1": 2, "k2": 2, "schedule_time": 10.0},
+            {**base, "k1": 2, "k2": 2, "skin": 5.0, "schedule_time": 10.0},
         ]
-        with pytest.raises(NotSupportedError, match="overlap"):
-            load_reentered_well(current_time=0.0, compdat=compdat)
+        after = load_reentered_well(current_time=10.0, compdat=compdat)
+        assert [(p.top_depth, p.skin) for p in after.perforations] == [
+            (4.0, 0.0),
+            (22.0, 0.0),
+            (13.0, 5.0),
+        ]
 
     def test_activating_a_reentered_connection_swaps_versions_in_order(self) -> None:
         from bores.schedule.base import ScheduleContext
@@ -1622,6 +1626,79 @@ class TestRepeatedSegmentKeywords:
     def test_a_well_drilled_later_gets_its_segments_with_its_connections(self) -> None:
         text = self.START.replace("SCHEDULE\n", "SCHEDULE\nTSTEP\n 30 /\n")
         assert load_segmented_well(text).reference_depth == 8000.0
+
+
+def load_connections(schedule: str, *, permeability_z: Number = 10.0) -> WellIndex:
+    """Loads the well P of a deck and resolves its connections."""
+    deck = DeckFile(DECK + "SCHEDULE\n" + schedule)
+    deck_grid = Grid.from_deck(deck)
+    return build_well_index(
+        grid=deck_grid,
+        well=load_wells(deck, grid=deck_grid)["P"],
+        permeabilities={
+            Orientation.X: np.full(18, 100.0),
+            Orientation.Y: np.full(18, 100.0),
+            Orientation.Z: np.full(18, permeability_z),
+        },
+    )
+
+
+class TestLayerRanges:
+    """A `COMPDAT` record for several layers gives one connection in each."""
+
+    WELSPECS = "WELSPECS\n 'P' 'G' 2 2 1* OIL /\n/\n"
+    RANGE = WELSPECS + "COMPDAT\n 'P' 2 2 1 2 OPEN /\n/\n"
+    SEGMENTS = (
+        "WELSEGS\n 'P' 7990 7990 1* INC /\n 2 3 1 1 30 30 0.5 /\n/\n"
+        "COMPSEGS\n 'P' /\n 2 2 1 1 8000 8020 /\n 2 2 2 1 8020 8040 /\n/\n"
+    )
+
+    def test_a_segmented_well_connects_to_every_layer(self) -> None:
+        connections = load_connections(self.RANGE + self.SEGMENTS).perforations
+        assert [connection.cell_index for connection in connections] == [4, 13]
+        assert [connection.representative_measured_depth for connection in connections] == [
+            8010.0,
+            8030.0,
+        ]
+
+    def test_a_connection_away_from_the_wellhead_is_in_its_own_column(self) -> None:
+        head_elsewhere = self.RANGE.replace("'G' 2 2", "'G' 1 1")
+        connections = load_connections(head_elsewhere).perforations
+        assert [connection.cell_index for connection in connections] == [4, 13]
+
+    def test_a_range_is_the_same_as_a_record_for_each_layer(self) -> None:
+        single = self.WELSPECS + "COMPDAT\n 'P' 2 2 1 1 OPEN /\n 'P' 2 2 2 2 OPEN /\n/\n"
+        assert load_connections(self.RANGE) == load_connections(single)
+
+
+class TestReenteredSegmentConnections:
+    """A connection of a segmented well that a later `COMPDAT` gives again."""
+
+    WELL = (
+        TestLayerRanges.WELSPECS
+        + "COMPDAT\n 'P' 2 2 1 1 OPEN /\n 'P' 2 2 2 2 OPEN /\n/\n"
+        + TestLayerRanges.SEGMENTS
+    )
+    REENTRY = "TSTEP\n 10 /\nCOMPDAT\n 'P' 2 2 2 2 SHUT /\n/\n"
+
+    @pytest.mark.parametrize(
+        ("current_time", "expected"),
+        [(0.0, [8000.0, 8020.0, 8020.0]), (10.0, [8000.0, 8020.0])],
+    )
+    def test_a_reentered_connection_keeps_its_measured_depth(
+        self, current_time: Number, expected: list[Number]
+    ) -> None:
+        well = load_segmented_well(
+            DECK + "SCHEDULE\n" + self.WELL + self.REENTRY, current_time=current_time
+        )
+        assert [perforation.top_md for perforation in well.perforations] == expected
+
+    def test_moving_a_connection_during_the_run_is_not_supported(self) -> None:
+        moved = "TSTEP\n 10 /\nCOMPSEGS\n 'P' /\n 2 2 2 1 8020 8035 /\n/\n"
+        text = DECK + "SCHEDULE\n" + self.WELL + moved
+        with pytest.raises(NotSupportedError, match=r"\(2, 2, 2\)"):
+            load_segmented_well(text)
+        assert load_segmented_well(text, current_time=10.0).perforations[1].bottom_md == 8035.0
 
 
 class TestDeckLateralsCompile:

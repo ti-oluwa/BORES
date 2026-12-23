@@ -146,7 +146,8 @@ class WellSegments:
             stations=tuple(
                 TrajectoryStation(measured_depth=node.measured_depth, x=0.0, y=0.0, z=node.depth)
                 for node in nodes
-            )
+            ),
+            has_horizontal_position=False,
         )
 
 

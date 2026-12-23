@@ -12,7 +12,7 @@ import math
 import attrs
 
 from bores.errors import ValidationError
-from bores.types import Number
+from bores.types import Boolean, Number
 
 __all__ = ["TrajectoryStation", "WellLateral", "WellTrajectory"]
 
@@ -48,6 +48,12 @@ class WellTrajectory:
     """
 
     stations: tuple[TrajectoryStation, ...] = attrs.field(converter=tuple)
+
+    has_horizontal_position: Boolean = True
+    """
+    Whether the stations say where the path is horizontally. A path built from the segments of a
+    deck gives only measured depths and depths, so it cannot be walked through a grid.
+    """
 
     def __attrs_post_init__(self) -> None:
         if len(self.stations) < 2:
@@ -211,7 +217,8 @@ class WellTrajectory:
                     z=station.z * length_factor,
                 )
                 for station in self.stations
-            )
+            ),
+            has_horizontal_position=self.has_horizontal_position,
         )
 
 
