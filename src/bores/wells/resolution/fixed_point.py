@@ -1514,8 +1514,6 @@ def bisect_homogeneous(
             tubing_fluid_table=tubing_fluid_table,
             warm_start=step > 0,
         )
-        if not result.converged:
-            return BisectionResult(bhp=trial, result=result)
         if reservoir_condition:
             value = result.oil_rate + result.water_rate + result.gas_rate
         else:
@@ -1525,7 +1523,21 @@ def bisect_homogeneous(
                 + weights[1] * result.surface_water_rate
                 + weights[2] * result.surface_gas_rate
             )
+
         gap = value - target
+        if not result.converged:
+            # A trial that does not settle still shows which side of the target it is on, so the
+            # bracket narrows on it, and only a converged trial is accepted as the answer
+            if step == max_bisections - 1 or not math.isfinite(gap):
+                return BisectionResult(bhp=trial, result=result)
+            bracket = narrow_bracket(
+                bracket=bracket,
+                trial=trial,
+                gap=gap,
+                increases_with_pressure=is_injector,
+            )
+            continue
+
         if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
             break
         bracket = narrow_bracket(
@@ -1623,8 +1635,6 @@ def bisect_beggs_and_brill(
             tubing_fluid_table=tubing_fluid_table,
             warm_start=step > 0,
         )
-        if not result.converged:
-            return BisectionResult(bhp=trial, result=result)
         if reservoir_condition:
             value = result.oil_rate + result.water_rate + result.gas_rate
         else:
@@ -1634,7 +1644,21 @@ def bisect_beggs_and_brill(
                 + weights[1] * result.surface_water_rate
                 + weights[2] * result.surface_gas_rate
             )
+
         gap = value - target
+        if not result.converged:
+            # A trial that does not settle still shows which side of the target it is on, so the
+            # bracket narrows on it, and only a converged trial is accepted as the answer
+            if step == max_bisections - 1 or not math.isfinite(gap):
+                return BisectionResult(bhp=trial, result=result)
+            bracket = narrow_bracket(
+                bracket=bracket,
+                trial=trial,
+                gap=gap,
+                increases_with_pressure=is_injector,
+            )
+            continue
+
         if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
             break
         bracket = narrow_bracket(
@@ -1732,8 +1756,6 @@ def bisect_hagedorn_brown(
             tubing_fluid_table=tubing_fluid_table,
             warm_start=step > 0,
         )
-        if not result.converged:
-            return BisectionResult(bhp=trial, result=result)
         if reservoir_condition:
             value = result.oil_rate + result.water_rate + result.gas_rate
         else:
@@ -1743,7 +1765,21 @@ def bisect_hagedorn_brown(
                 + weights[1] * result.surface_water_rate
                 + weights[2] * result.surface_gas_rate
             )
+
         gap = value - target
+        if not result.converged:
+            # A trial that does not settle still shows which side of the target it is on, so the
+            # bracket narrows on it, and only a converged trial is accepted as the answer
+            if step == max_bisections - 1 or not math.isfinite(gap):
+                return BisectionResult(bhp=trial, result=result)
+            bracket = narrow_bracket(
+                bracket=bracket,
+                trial=trial,
+                gap=gap,
+                increases_with_pressure=is_injector,
+            )
+            continue
+
         if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
             break
         bracket = narrow_bracket(
@@ -1841,8 +1877,6 @@ def bisect_gray(
             tubing_fluid_table=tubing_fluid_table,
             warm_start=step > 0,
         )
-        if not result.converged:
-            return BisectionResult(bhp=trial, result=result)
         if reservoir_condition:
             value = result.oil_rate + result.water_rate + result.gas_rate
         else:
@@ -1852,7 +1886,21 @@ def bisect_gray(
                 + weights[1] * result.surface_water_rate
                 + weights[2] * result.surface_gas_rate
             )
+
         gap = value - target
+        if not result.converged:
+            # A trial that does not settle still shows which side of the target it is on, so the
+            # bracket narrows on it, and only a converged trial is accepted as the answer
+            if step == max_bisections - 1 or not math.isfinite(gap):
+                return BisectionResult(bhp=trial, result=result)
+            bracket = narrow_bracket(
+                bracket=bracket,
+                trial=trial,
+                gap=gap,
+                increases_with_pressure=is_injector,
+            )
+            continue
+
         if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
             break
         bracket = narrow_bracket(
@@ -1950,8 +1998,6 @@ def bisect_woldesemayat_ghajar(
             tubing_fluid_table=tubing_fluid_table,
             warm_start=step > 0,
         )
-        if not result.converged:
-            return BisectionResult(bhp=trial, result=result)
         if reservoir_condition:
             value = result.oil_rate + result.water_rate + result.gas_rate
         else:
@@ -1961,7 +2007,21 @@ def bisect_woldesemayat_ghajar(
                 + weights[1] * result.surface_water_rate
                 + weights[2] * result.surface_gas_rate
             )
+
         gap = value - target
+        if not result.converged:
+            # A trial that does not settle still shows which side of the target it is on, so the
+            # bracket narrows on it, and only a converged trial is accepted as the answer
+            if step == max_bisections - 1 or not math.isfinite(gap):
+                return BisectionResult(bhp=trial, result=result)
+            bracket = narrow_bracket(
+                bracket=bracket,
+                trial=trial,
+                gap=gap,
+                increases_with_pressure=is_injector,
+            )
+            continue
+
         if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
             break
         bracket = narrow_bracket(
@@ -2048,8 +2108,6 @@ def bisect_hydrostatic(
             tolerance=tolerance,
             warm_start=step > 0,
         )
-        if not result.converged:
-            return BisectionResult(bhp=trial, result=result)
         if reservoir_condition:
             value = result.oil_rate + result.water_rate + result.gas_rate
         else:
@@ -2059,7 +2117,21 @@ def bisect_hydrostatic(
                 + weights[1] * result.surface_water_rate
                 + weights[2] * result.surface_gas_rate
             )
+
         gap = value - target
+        if not result.converged:
+            # A trial that does not settle still shows which side of the target it is on, so the
+            # bracket narrows on it, and only a converged trial is accepted as the answer
+            if step == max_bisections - 1 or not math.isfinite(gap):
+                return BisectionResult(bhp=trial, result=result)
+            bracket = narrow_bracket(
+                bracket=bracket,
+                trial=trial,
+                gap=gap,
+                increases_with_pressure=is_injector,
+            )
+            continue
+
         if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
             break
         bracket = narrow_bracket(
@@ -2126,7 +2198,7 @@ def bisect_uniform(
         surface_water_rate=0.0,
         surface_gas_rate=0.0,
     )
-    for _ in range(max_bisections):
+    for step in range(max_bisections):
         trial = get_trial_pressure(bracket=bracket)
         result = solve_uniform(
             reference_pressure=trial,
@@ -2139,8 +2211,6 @@ def bisect_uniform(
             max_iterations=max_iterations,
             tolerance=tolerance,
         )
-        if not result.converged:
-            return BisectionResult(bhp=trial, result=result)
         if reservoir_condition:
             value = result.oil_rate + result.water_rate + result.gas_rate
         else:
@@ -2150,7 +2220,21 @@ def bisect_uniform(
                 + weights[1] * result.surface_water_rate
                 + weights[2] * result.surface_gas_rate
             )
+
         gap = value - target
+        if not result.converged:
+            # A trial that does not settle still shows which side of the target it is on, so the
+            # bracket narrows on it, and only a converged trial is accepted as the answer
+            if step == max_bisections - 1 or not math.isfinite(gap):
+                return BisectionResult(bhp=trial, result=result)
+            bracket = narrow_bracket(
+                bracket=bracket,
+                trial=trial,
+                gap=gap,
+                increases_with_pressure=is_injector,
+            )
+            continue
+
         if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
             break
         bracket = narrow_bracket(
