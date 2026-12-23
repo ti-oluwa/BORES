@@ -129,9 +129,9 @@ Arrays are flat, one value per cell of the grid. To draw one on the grid:
 
 ```python
 import pyvista as pv
-from bores.grids.utils import make_pyvista_grid
+from bores.grids.utils import make_pyvista_mesh
 
-mesh = make_pyvista_grid(
+mesh = make_pyvista_mesh(
     case.model.reservoir.grid,
     cell_data={"So": reservoir.oil_saturation},
     use_hexahedra=True,

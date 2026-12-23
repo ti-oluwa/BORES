@@ -23,7 +23,7 @@ Point-in-cell tests from a cell's own face polygons (solid-angle fraction, trian
 
 ## utils.py (1025L)
 `classify_boundary_faces/cells` into the six `Side`s, `resolve_side`, `resolve_boundary_faces_for_box` (AQUANCON-style IJK box + face dir), `get_cells_on_side`,
-`make_pyvista_grid` (+ exposed-cell filtering, VTK hexahedron ordering) — PyVista is an optional extra.
+`make_pyvista_mesh` (+ exposed-cell filtering, VTK hexahedron ordering) — PyVista is an optional extra.
 
 ## factories/
 | file | function | notes |
