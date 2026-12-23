@@ -89,7 +89,7 @@ def run_case(
 def run_case(
     case: SimulationCase,
     *,
-    yield_states: typing.Collection[int] | typing.Callable[[StepReport], bool],
+    yield_states: typing.Collection[int] | typing.Callable[[StepReport], Boolean],
     newton_options: NewtonOptions | None = None,
     observers: typing.Sequence[RunObserver] = (),
     metrics: typing.Sequence[Metric] = (),

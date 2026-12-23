@@ -249,7 +249,7 @@ class SimulationCase:
     def run(
         self,
         *,
-        yield_states: "typing.Collection[int] | typing.Callable[[StepReport], bool]",
+        yield_states: "typing.Collection[int] | typing.Callable[[StepReport], Boolean]",
         newton_options: "NewtonOptions | None" = None,
         observers: "typing.Sequence[RunObserver]" = (),
         metrics: "typing.Sequence[Metric]" = (),
