@@ -6,7 +6,15 @@ import typing
 import attrs
 
 from bores.errors import ValidationError, WellConvergenceError
-from bores.types import Boolean, IntArray, Integer, OneDimension
+from bores.types import (
+    Boolean,
+    BooleanArray,
+    FloatArray,
+    IntArray,
+    Integer,
+    OneDimension,
+    TwoDimensions,
+)
 from bores.wells.compile import UNSET_INT, CompiledWellSystem
 from bores.wells.hydraulics.base import (
     ConnectionDerivatives,
@@ -16,6 +24,7 @@ from bores.wells.hydraulics.base import (
 )
 from bores.wells.hydraulics.vfp import VFPTables
 from bores.wells.resolution import compiled
+from bores.wells.resolution.compiled import compute_wells_derivatives
 from bores.wells.resolution.derivatives import compute_well_derivatives
 from bores.wells.resolution.engine import resolve_well_control
 from bores.wells.resolution.groups.allocation import (
@@ -44,6 +53,10 @@ def resolve_wells(
     enforce_economic_limits: Boolean | None = None,
     only_binding_thp: Boolean = False,
     stacked_fluids: tuple[ConnectionFluids, IntArray[OneDimension]] | None = None,
+    stacked_derivatives: ConnectionDerivatives | None = None,
+    bhp_response: FloatArray[TwoDimensions] | None = None,
+    response_done: BooleanArray[OneDimension] | None = None,
+    plan_cache: dict[str, typing.Any] | None = None,
 ) -> dict[str, GroupEconomicLimitOutcome]:
     """
     Resolves every well in `compiled_system` for one timestep, in the
@@ -90,6 +103,15 @@ def resolve_wells(
         already stacked, with where each well's begin.
     :param only_binding_thp: Passed to `compute_well_derivatives`: skip the tubing head pressure
         derivatives of a well that is not held to its tubing head pressure.
+    :param stacked_derivatives: How `stacked_fluids` change with the cells' unknowns, in the same
+        order. With it, `bhp_response` and `only_binding_thp`, the wells that
+        `compute_wells_derivatives` can take get their derivatives in one compiled pass.
+    :param bhp_response: Shape `(n_perforations, 3)`. How each well's bottom-hole pressure
+        changes with its cells, written for the wells that one compiled pass takes.
+    :param plan_cache: Where the plan of the compiled passes is kept between calls, passed to
+        `select_wells`.
+    :param response_done: Shape `(n_wells,)`, written. Whether `bhp_response` has the row of
+        each well.
     :returns: Each group's own `enforce_group_economic_limits` outcome,
         keyed by group name. Empty if `compiled_system.group_controls` is `None`.
     """
@@ -124,6 +146,7 @@ def resolve_wells(
         get_connection_fluids=get_connection_fluids,
         get_surface_sample=get_surface_sample,
         stacked_fluids=stacked_fluids,
+        plan_cache=plan_cache,
     ):
         try:
             resolve_well_control(
@@ -172,7 +195,32 @@ def resolve_wells(
             )
 
     if get_connection_derivatives is not None:
-        for well_row in range(len(compiled_system.names)):
+        rows: typing.Iterable[Integer] = range(len(compiled_system.names))
+        if response_done is not None:
+            response_done[:] = False
+
+        if (
+            only_binding_thp
+            and stacked_fluids is not None
+            and stacked_derivatives is not None
+            and bhp_response is not None
+        ):
+            rows = compute_wells_derivatives(
+                compiled_system=compiled_system,
+                workspace=workspace,
+                spec=spec,
+                get_tubing_performance=get_tubing_performance,
+                get_surface_sample=get_surface_sample,
+                stacked_fluids=stacked_fluids,
+                stacked_derivatives=stacked_derivatives,
+                bhp_response=bhp_response,
+                plan_cache=plan_cache,
+            ).tolist()
+            if response_done is not None:
+                response_done[:] = True
+                response_done[rows] = False
+
+        for well_row in rows:
             compute_well_derivatives(
                 compiled_system=compiled_system,
                 well_row=well_row,

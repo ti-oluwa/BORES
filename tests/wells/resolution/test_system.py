@@ -6,9 +6,8 @@ import pytest
 
 from bores.wells.controls import EconomicLimit, EconomicQuantity, WorkoverAction
 from bores.wells.resolution.system import resolve_wells
-from tests.wells.factories import NORMAL, Well
+from tests.wells.factories import NORMAL, Well, resolve_well_workspace
 from tests.wells.resolution.groups.test_allocation import build_group_system
-from tests.wells.resolution.test_compiled import resolve
 from tests.wells.resolution.test_limits import make_well
 
 IMPOSSIBLE_MINIMUM_RATE = 1e15
@@ -104,5 +103,5 @@ class TestWellEconomicLimitSwitch:
     def test_both_resolution_paths_follow_the_switch(self, compiled: bool, enforce: bool) -> None:
         well = self.make_violating_well()
         well.spec = attrs.evolve(well.spec, enforce_economic_limits=enforce)
-        resolve(well, compiled=compiled)
+        resolve_well_workspace(well, compiled=compiled)
         assert well.workspace.economic_shutins[0] == (1 if enforce else 0)

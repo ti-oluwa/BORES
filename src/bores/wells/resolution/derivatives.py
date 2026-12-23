@@ -1293,7 +1293,6 @@ def solve_system(
 
 @numba.njit(cache=True)
 def solve_rate_derivatives(
-    *,
     count: Integer,
     dq_dpc: NumberArray[OneDimension],
     dq_dx_direct_buffer: NumberArray[OneDimension],
@@ -1365,7 +1364,6 @@ def solve_rate_derivatives(
 
 @numba.njit(cache=True)
 def solve_rate_derivatives_by_pressure(
-    *,
     count: Integer,
     dq_dpc_buffer: NumberArray[OneDimension],
     dq_dx_direct_buffer: NumberArray[OneDimension],
@@ -1453,7 +1451,6 @@ def solve_rate_derivatives_by_pressure(
 
 @numba.njit(cache=True)
 def convert_to_surface(
-    *,
     workspace: PerforationWorkspace,
     derivatives: ConnectionDerivatives,
     count: Integer,
@@ -1568,7 +1565,6 @@ def convert_to_surface(
 
 @numba.njit(cache=True)
 def write_well_derivatives(
-    *,
     count: Integer,
     active_rows: NumberArray[OneDimension],
     start: Integer,

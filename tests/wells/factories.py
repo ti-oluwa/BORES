@@ -1,14 +1,23 @@
 import typing
 
+import attrs
 import numpy as np
 
 from bores.constants import c
 from bores.grids.factories.cartesian import make_cartesian_grid
+from bores.precision import get_compute_dtype
 from bores.types import FloatArray, Number, OneDimension, Orientation, PhaseValues, TwoDimensions
 from bores.wells.base import FluidPhase
-from bores.wells.compile import InjectorControlModeTag, ProducerControlModeTag, compile_well_system
+from bores.wells.compile import (
+    CompiledWellSystem,
+    InjectorControlModeTag,
+    ProducerControlModeTag,
+    compile_well_system,
+)
+from bores.wells.controls import BHPLimit
 from bores.wells.factories import make_injector, make_producer, make_well_controls, make_wells
 from bores.wells.hydraulics.base import (
+    ConnectionFluids,
     SurfaceSample,
     WellBoreModel,
     compile_connection_derivatives,
@@ -25,8 +34,9 @@ from bores.wells.resolution.derivatives import (
 )
 from bores.wells.resolution.engine import resolve_well_control
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
+from bores.wells.resolution.system import resolve_wells
 from bores.wells.state import ConnectionSample, ConnectionSampleDerivatives
-from bores.wells.workspace import build_wells_workspace
+from bores.wells.workspace import WellsWorkspace, build_wells_workspace
 
 F64 = np.float64
 
@@ -420,3 +430,84 @@ CORRELATIONS = {
     "gray": gray_wellbore,
     "woldesemayat_ghajar": woldesemayat_ghajar_wellbore,
 }
+
+
+FIELDS = (
+    "bhps",
+    "oil_rates",
+    "water_rates",
+    "gas_rates",
+    "surface_oil_rates",
+    "surface_water_rates",
+    "surface_gas_rates",
+    "thps",
+    "active_limit_rows",
+    "economic_shutins",
+    "connection_pressures",
+    "connection_oil_rates",
+    "connection_water_rates",
+    "connection_gas_rates",
+)
+"""The `WellsWorkspace` arrays a well pass writes."""
+
+
+def make_connection_fluids(*, count: int = 3, dtype: np.dtype | None = None) -> ConnectionFluids:
+    """The first `count` of the `NORMAL` connection conditions, in the compute precision."""
+    dtype = np.dtype(get_compute_dtype()) if dtype is None else dtype
+    pressures, water, gas = (values[:count] for values in NORMAL)
+    return compile_connection_fluids(
+        connection_samples=make_samples(pressures, water, gas), dtype=dtype
+    )
+
+
+def make_mixed_wells(
+    *, n_wells: int = 12, n_connections: int = 3
+) -> tuple[CompiledWellSystem, WellsWorkspace]:
+    """
+    Wells under BHP control, then oil rate control, then THP control, the last third each held
+    by a BHP limit that binds, with one well that has a shut connection.
+    """
+    grid = make_cartesian_grid(nx=n_wells, ny=1, nz=n_connections, dx=50.0, dy=50.0, dz=50.0)
+    wells, controls = [], {}
+    for index in range(n_wells):
+        name = f"W{index}"
+        limits = [BHPLimit(min_value=1500.0)] if index >= 2 * n_wells // 3 else None
+        well, control = make_producer(
+            name,
+            surface_location=(50.0 * index + 25.0, 25.0),
+            perforation_depths=(0.0, 50.0 * n_connections),
+            reference_depth=25.0 * n_connections,
+            target_bhp=1000.0,
+            limits=limits,
+        )
+        wells.append(well)
+        controls[name] = control
+    system = compile_well_system(
+        make_wells(*wells),
+        make_well_controls(**controls),
+        grid,
+        permeabilities={
+            orientation: np.full(n_wells * n_connections, 100.0) for orientation in Orientation
+        },
+    )
+    workspace = build_wells_workspace(
+        n_wells=n_wells,
+        n_connections=len(system.perforations.well_indices),
+        well_offsets=system.perforations.well_offsets,
+    )
+    return system, workspace
+
+
+def resolve_well_workspace(well: Well, *, compiled: bool) -> WellsWorkspace:
+    """Resolves a `Well` once, with the compiled pass or one well at a time."""
+    spec = attrs.evolve(well.spec, use_compiled_resolution=compiled)
+    fluids = make_connection_fluids(count=well.n)
+    resolve_wells(
+        compiled_system=well.system,
+        workspace=well.workspace,
+        spec=spec,
+        get_tubing_performance=lambda row: well.tubing,
+        get_connection_fluids=lambda row: fluids,
+        get_surface_sample=(lambda row: well.surface_sample) if well.surface_sample else None,
+    )
+    return well.workspace

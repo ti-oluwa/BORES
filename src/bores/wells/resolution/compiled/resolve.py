@@ -1,10 +1,5 @@
 """
-Resolution of many wells in one compiled pass, spread across threads.
-
-`resolve_well_control` resolves one well, in Python, and spends most of its time on Python
-around the compiled solvers it calls. `resolve_wells` resolves every well it can take
-in a single compiled call that works well by well in parallel, and leaves the rest to
-`resolve_well_control`. The two give the same result for a well they both take.
+The compiled resolution of many wells, spread across threads.
 """
 
 import math
@@ -17,52 +12,77 @@ from bores.errors import StopSimulation, ValidationError
 from bores.precision import get_compute_dtype
 from bores.types import (
     Boolean,
-    BooleanArray,
     IntArray,
     Integer,
     Number,
-    NumberArray,
     OneDimension,
     PhaseValues,
-    TwoDimensions,
-    UnitSystem,
 )
 from bores.wells.compile import (
     UNSET_INT,
     CompiledLimits,
     CompiledWellSystem,
-    InjectorControlModeTag,
-    LimitKind,
-    ProducerControlModeTag,
-    WellKind,
 )
 from bores.wells.hydraulics.base import (
     BranchTree,
     ConnectionFluids,
     SurfaceSample,
     WellBoreModel,
-    get_hydrostatic_divisor,
 )
-from bores.wells.hydraulics.beggs_and_brill import BeggsAndBrillWellbore
 from bores.wells.hydraulics.beggs_and_brill import (
     compute_tubing_head_pressure as thp_beggs_and_brill,
 )
-from bores.wells.hydraulics.gray import GrayWellbore
 from bores.wells.hydraulics.gray import compute_tubing_head_pressure as thp_gray
-from bores.wells.hydraulics.hagedorn_brown import HagedornBrownWellbore
 from bores.wells.hydraulics.hagedorn_brown import (
     compute_tubing_head_pressure as thp_hagedorn_brown,
 )
-from bores.wells.hydraulics.homogeneous import HomogeneousWellbore
 from bores.wells.hydraulics.homogeneous import (
     compute_tubing_head_pressure as thp_homogeneous,
 )
-from bores.wells.hydraulics.hydrostatic import get_pressure_per_density_and_depth
-from bores.wells.hydraulics.tubing_fluids import get_stb_to_volume_factor
 from bores.wells.hydraulics.vfp import VFPTables
-from bores.wells.hydraulics.woldesemayat_ghajar import WoldesemayatGhajarWellbore
 from bores.wells.hydraulics.woldesemayat_ghajar import (
     compute_tubing_head_pressure as thp_woldesemayat_ghajar,
+)
+from bores.wells.resolution.compiled.common import (
+    BEGGS_AND_BRILL,
+    FAILED,
+    GRAY,
+    HAGEDORN_BROWN,
+    HOMOGENEOUS,
+    HYDROSTATIC_PRESSURE,
+    INJECTOR_BHP,
+    INJECTOR_KIND,
+    INJECTOR_RESERVOIR_RATE,
+    INJECTOR_THP,
+    LIMIT_BHP,
+    LIMIT_ECONOMIC,
+    LIMIT_RATE,
+    LIMIT_THP,
+    PRODUCER_BHP,
+    PRODUCER_RESERVOIR_RATE,
+    PRODUCER_THP,
+    RESERVOIR_QUANTITY,
+    RESOLVED,
+    get_injected_phases,
+    get_quantity_phases,
+)
+from bores.wells.resolution.compiled.inputs import (
+    CompiledSettings,
+    CompiledSurfaceSamples,
+    CompiledWellbores,
+    CompiledWellInputs,
+    CompiledWellOutputs,
+    build_compiled_surface_samples,
+    build_settings,
+    build_well_outputs,
+    slice_connection_fluids,
+    stack_connection_fluids,
+)
+from bores.wells.resolution.compiled.plan import (
+    build_well_inputs,
+    get_compiled_wellbores,
+    order_wells_for_threads,
+    select_wells,
 )
 from bores.wells.resolution.fixed_point import (
     bisect_beggs_and_brill,
@@ -84,410 +104,12 @@ from bores.wells.resolution.fixed_point import (
     solve_woldesemayat_ghajar,
 )
 from bores.wells.resolution.limits import check_economic_violation, find_bhp_bound
-from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
-from bores.wells.resolution.tubing import resolve_well_tubing
+from bores.wells.resolution.spec import WellControlSpec
 from bores.wells.workspace import (
     PerforationWorkspace,
     WellsWorkspace,
     sum_connection_rates,
 )
-
-__all__ = [
-    "CompiledSettings",
-    "CompiledSurfaceSamples",
-    "CompiledWellInputs",
-    "CompiledWellOutputs",
-    "CompiledWellbores",
-    "order_wells_for_threads",
-    "resolve_wells",
-]
-
-
-NOT_ATTEMPTED = 0
-"""`resolutions` entry of a well the compiled pass did not take."""
-
-RESOLVED = 1
-"""`resolutions` entry of a well the compiled pass resolved."""
-
-FAILED = 2
-"""
-`resolutions` entry of a well whose solve did not converge. Resolving it
-one at a time gives the error.
-"""
-
-
-PRESSURE_HYDROSTATIC = 1
-PRESSURE_UNIFORM = 2
-
-HOMOGENEOUS = 0
-BEGGS_AND_BRILL = 1
-HAGEDORN_BROWN = 2
-GRAY = 3
-WOLDESEMAYAT_GHAJAR = 4
-
-CORRELATION_TAGS: dict[str, int] = {
-    "homogeneous": HOMOGENEOUS,
-    "beggs_brill": BEGGS_AND_BRILL,
-    "beggs_and_brill": BEGGS_AND_BRILL,
-    "hagedorn_brown": HAGEDORN_BROWN,
-    "gray": GRAY,
-    "woldesemayat_ghajar": WOLDESEMAYAT_GHAJAR,
-}
-"""The tag of each hydraulics correlation, by the name of its `WellBoreModel`."""
-
-CORRELATION_CLASSES: tuple[type, ...] = (
-    HomogeneousWellbore,
-    BeggsAndBrillWellbore,
-    HagedornBrownWellbore,
-    GrayWellbore,
-    WoldesemayatGhajarWellbore,
-)
-"""The options type of each correlation, indexed by its tag."""
-
-PRODUCER_BHP = int(ProducerControlModeTag.BHP)
-PRODUCER_RATE_MODES = (
-    int(ProducerControlModeTag.OIL_RATE),
-    int(ProducerControlModeTag.WATER_RATE),
-    int(ProducerControlModeTag.GAS_RATE),
-    int(ProducerControlModeTag.LIQUID_RATE),
-    int(ProducerControlModeTag.RESERVOIR_VOLUME_RATE),
-    int(ProducerControlModeTag.HISTORY_RESERVOIR_VOLUME_RATE),
-)
-PRODUCER_RESERVOIR_RATE = int(ProducerControlModeTag.RESERVOIR_VOLUME_RATE)
-PRODUCER_THP = int(ProducerControlModeTag.THP)
-INJECTOR_BHP = int(InjectorControlModeTag.BHP)
-INJECTOR_THP = int(InjectorControlModeTag.THP)
-INJECTOR_RATE = int(InjectorControlModeTag.RATE)
-INJECTOR_RESERVOIR_RATE = int(InjectorControlModeTag.RESERVOIR_VOLUME_RATE)
-
-
-def make_mode_table(modes: typing.Iterable[int]) -> BooleanArray[OneDimension]:
-    """
-    Builds the lookup table of a set of control mode tags, `table[tag]` being whether `tag` is
-    one of them.
-
-    :param modes: The tags in the set.
-    :returns: A boolean array that is long enough for every tag of either control mode enumeration.
-    """
-    table = np.zeros(max(len(InjectorControlModeTag), len(ProducerControlModeTag)) + 8, dtype=bool)
-    table[list(modes)] = True
-    return table  # type: ignore[return-value]
-
-
-INJECTOR_CONTROLLABLE = make_mode_table((
-    INJECTOR_RATE,
-    INJECTOR_RESERVOIR_RATE,
-    INJECTOR_BHP,
-    INJECTOR_THP,
-))
-"""Injector modes the compiled resolution takes."""
-
-PRODUCER_CONTROLLABLE = make_mode_table((*PRODUCER_RATE_MODES, PRODUCER_BHP, PRODUCER_THP))
-"""Producer modes the compiled resolution takes."""
-
-
-def is_mode_in(
-    table: BooleanArray[OneDimension], modes: IntArray[OneDimension]
-) -> BooleanArray[OneDimension]:
-    """
-    Looks up which of `modes` a table holds, as `np.isin` would for the set it was built from.
-
-    :param table: A table from `make_mode_table`.
-    :param modes: Control mode tags, of which one that is `UNSET` or outside the table is in no set.
-    :returns: Whether each of `modes` is in the set.
-    """
-    inside = (modes >= 0) & (modes < table.shape[0])
-    return table[np.where(inside, modes, 0)] & inside  # type: ignore[return-value]
-
-
-INJECTOR_KIND = int(WellKind.INJECTOR)
-LIMIT_BHP = int(LimitKind.BHP)
-LIMIT_RATE = int(LimitKind.RATE)
-LIMIT_THP = int(LimitKind.THP)
-LIMIT_ECONOMIC = int(LimitKind.ECONOMIC)
-RESERVOIR_QUANTITY = 4
-"""`RateQuantityTag.RESERVOIR`."""
-
-
-class CompiledSettings(typing.NamedTuple):
-    """Numbers shared by every well in a compiled pass."""
-
-    pressure_kind: int
-    """
-    How a well with no wellbore model of its own distributes pressure across its connections:
-    `PRESSURE_HYDROSTATIC` or `PRESSURE_UNIFORM`.
-    """
-
-    radial_flow_constant: Number
-    """Multiplies a well index, a mobility and a drawdown to give a reservoir-condition rate."""
-
-    hydrostatic_scale: Number
-    """Pressure of a unit column of unit density, for hydrostatic connection pressures."""
-
-    max_iterations: Integer
-    """Iteration limit of the connection pressure and rate solve."""
-
-    tolerance: Number
-    """Relative tolerance of that solve."""
-
-    max_bisections: Integer
-    """Iteration limit of the search for the pressure that meets a rate target."""
-
-    producer_bhp_floor: Number
-    """Lowest bottom-hole pressure a producer is searched down to."""
-
-    injector_bracket_multiplier: Number
-    """How far above the highest cell pressure an injector is searched."""
-
-    stb_to_volume_factor: Number
-    """Volume of one stock-tank barrel in the volume unit of reservoir rates."""
-
-    enforce_economic_limits: bool
-    """Whether `WECON` limits are checked. When not, `economic_shutins` is left as it is."""
-
-
-class CompiledSurfaceSamples(typing.NamedTuple):
-    """The fluid properties at surface conditions of every well, one array per property."""
-
-    density: NumberArray[OneDimension]
-    """Per well, the density of the fluid in the tubing when nothing flows, `NaN` if unknown."""
-
-    viscosity: NumberArray[OneDimension]
-    """Per well, the viscosity of that fluid."""
-
-    oil_density: NumberArray[OneDimension]
-    """Per well, the oil density at surface conditions."""
-
-    water_density: NumberArray[OneDimension]
-    """Per well, the water density at surface conditions."""
-
-    gas_density: NumberArray[OneDimension]
-    """Per well, the gas density at surface conditions."""
-
-    oil_viscosity: NumberArray[OneDimension]
-    """Per well, the oil viscosity at surface conditions."""
-
-    water_viscosity: NumberArray[OneDimension]
-    """Per well, the water viscosity at surface conditions."""
-
-    gas_viscosity: NumberArray[OneDimension]
-    """Per well, the gas viscosity at surface conditions."""
-
-    gas_liquid_surface_tension: NumberArray[OneDimension]
-    """Per well, the gas-liquid surface tension at surface conditions."""
-
-
-class CompiledWellbores(typing.NamedTuple):
-    """The hydraulics correlation of every well, as arrays a compiled pass can index."""
-
-    tags: IntArray[OneDimension]
-    """Per well, the tag of its correlation, or `-1` for a well with none."""
-
-    indices: IntArray[OneDimension]
-    """Per well, the position of its options in the array of its own correlation."""
-
-    unit_scales: NumberArray[OneDimension]
-    """Per well, the divisor that turns density times gravity times length into a pressure."""
-
-    homogeneous: np.ndarray
-    """Options of the wells using the homogeneous correlation, one record each."""
-
-    beggs_and_brill: np.ndarray
-    """Options of the wells using Beggs and Brill, one record each."""
-
-    hagedorn_brown: np.ndarray
-    """Options of the wells using Hagedorn and Brown, one record each."""
-
-    gray: np.ndarray
-    """Options of the wells using Gray, one record each."""
-
-    woldesemayat_ghajar: np.ndarray
-    """Options of the wells using Woldesemayat and Ghajar, one record each."""
-
-
-class CompiledWellInputs(typing.NamedTuple):
-    """What a compiled pass reads about every well, as arrays."""
-
-    surface_rate_weights: NumberArray[TwoDimensions]
-    """Per well, what a unit of each phase's surface rate counts toward a rate target."""
-
-    perforation_offsets: IntArray[OneDimension]
-    """Per well, where its connections start in the per-connection arrays. One extra entry."""
-
-    well_indices: NumberArray[OneDimension]
-    """Per connection, its well index."""
-
-    representative_depths: NumberArray[OneDimension]
-    """Per connection, its true vertical depth."""
-
-    representative_measured_depths: NumberArray[OneDimension]
-    """Per connection, its measured depth."""
-
-    inclinations_from_vertical: NumberArray[OneDimension]
-    """Per connection, the inclination of the wellbore from vertical there."""
-
-    connection_conductivities: NumberArray[OneDimension]
-    """Per connection, the part of its well index that skin and non-Darcy flow do not change."""
-
-    branch_indices: IntArray[OneDimension]
-    """Per connection, the branch it is on, `1` for the main bore."""
-
-    branch_offsets: IntArray[OneDimension]
-    """Per well, where its laterals start in the per-lateral arrays. One extra entry."""
-
-    branch_numbers: IntArray[OneDimension]
-    """Per lateral, its deck branch number."""
-
-    branch_parents: IntArray[OneDimension]
-    """Per lateral, the branch it leaves."""
-
-    junction_measured_depths: NumberArray[OneDimension]
-    """Per lateral, the measured depth on its parent at which it leaves."""
-
-    junction_depths: NumberArray[OneDimension]
-    """Per lateral, the true vertical depth at which it leaves its parent."""
-
-    reference_depths: NumberArray[OneDimension]
-    """Per well, its bottom-hole pressure datum."""
-
-    reference_measured_depths: NumberArray[OneDimension]
-    """Per well, the measured depth of that datum."""
-
-    d_factors: NumberArray[OneDimension]
-    """Per well, its non-Darcy factor, `NaN` for none."""
-
-    crossflow_flags: IntArray[OneDimension]
-    """Per well, `1` if it allows crossflow."""
-
-    well_kinds: IntArray[OneDimension]
-    """Per well, `WellKind`."""
-
-    injected_phases: IntArray[OneDimension]
-    """Per well, the phase an injector injects."""
-
-    control_modes: IntArray[OneDimension]
-    """Per well, the control mode tag it is resolved under now."""
-
-    target_rates: NumberArray[OneDimension]
-    """Per well, the rate target it is resolved under now."""
-
-    target_bhps: NumberArray[OneDimension]
-    """Per well, its bottom-hole pressure target."""
-
-    target_thps: NumberArray[OneDimension]
-    """Per well, its tubing head pressure target."""
-
-    reports_thp: IntArray[OneDimension]
-    """Per well, `1` if it has a wellbore model and surface sample to report its THP with."""
-
-    limit_well_offsets: IntArray[OneDimension]
-    """Per well, where its limits start in the per-limit arrays. One extra entry."""
-
-    limit_kinds: IntArray[OneDimension]
-    """Per limit, `LimitKind`."""
-
-    limit_quantities: IntArray[OneDimension]
-    """Per limit, the quantity it applies to."""
-
-    limit_min_values: NumberArray[OneDimension]
-    """Per limit, its lower bound."""
-
-    limit_max_values: NumberArray[OneDimension]
-    """Per limit, its upper bound."""
-
-    limit_workover_actions: IntArray[OneDimension]
-    """Per limit, what to do when it is breached."""
-
-    limit_end_run_flags: IntArray[OneDimension]
-    """Per limit, whether breaching it ends the run."""
-
-    fluid_starts: IntArray[OneDimension]
-    """Per well, where its connections start in the stacked connection fluids."""
-
-
-class CompiledWellOutputs(typing.NamedTuple):
-    """What a compiled pass writes, which are the arrays of a `WellsWorkspace`."""
-
-    bhps: NumberArray[OneDimension]
-    """Per well, its bottom-hole pressure."""
-
-    oil_rates: NumberArray[OneDimension]
-    """Per well, its reservoir-condition oil rate."""
-
-    water_rates: NumberArray[OneDimension]
-    """Per well, its reservoir-condition water rate."""
-
-    gas_rates: NumberArray[OneDimension]
-    """Per well, its reservoir-condition gas rate."""
-
-    surface_oil_rates: NumberArray[OneDimension]
-    """Per well, its surface-condition oil rate."""
-
-    surface_water_rates: NumberArray[OneDimension]
-    """Per well, its surface-condition water rate."""
-
-    surface_gas_rates: NumberArray[OneDimension]
-    """Per well, its surface-condition gas rate."""
-
-    thps: NumberArray[OneDimension]
-    """Per well, its tubing head pressure, left as it was for a well that does not report one."""
-
-    active_limit_rows: IntArray[OneDimension]
-    """Per well, the limit row that governs it, or `UNSET_INT`."""
-
-    economic_shutins: IntArray[OneDimension]
-    """Per well, `1` if an economic limit shut it in."""
-
-    connection_pressures: NumberArray[OneDimension]
-    """Per connection, its flowing pressure."""
-
-    connection_oil_rates: NumberArray[OneDimension]
-    """Per connection, its reservoir-condition oil rate."""
-
-    connection_water_rates: NumberArray[OneDimension]
-    """Per connection, its reservoir-condition water rate."""
-
-    connection_gas_rates: NumberArray[OneDimension]
-    """Per connection, its reservoir-condition gas rate."""
-
-    well_index_scratch: NumberArray[OneDimension]
-    """Per connection, room for the well index a solve changes as it iterates."""
-
-
-@numba.njit(cache=True)
-def slice_connection_fluids(
-    fluids: ConnectionFluids, start: Integer, stop: Integer
-) -> ConnectionFluids:
-    """
-    Returns the connections `start` up to `stop` of stacked connection fluids, as views.
-
-    :param fluids: Connection fluids of many wells, one after another.
-    :param start: First connection.
-    :param stop: One past the last connection.
-    :returns: The fluids of those connections. Nothing is copied.
-    """
-    return ConnectionFluids(
-        pressures=fluids.pressures[start:stop],  # type: ignore[arg-type]
-        gas_liquid_surface_tensions=fluids.gas_liquid_surface_tensions[start:stop],  # type: ignore[arg-type]
-        oil_densities=fluids.oil_densities[start:stop],  # type: ignore[arg-type]
-        water_densities=fluids.water_densities[start:stop],  # type: ignore[arg-type]
-        gas_densities=fluids.gas_densities[start:stop],  # type: ignore[arg-type]
-        oil_viscosities=fluids.oil_viscosities[start:stop],  # type: ignore[arg-type]
-        water_viscosities=fluids.water_viscosities[start:stop],  # type: ignore[arg-type]
-        gas_viscosities=fluids.gas_viscosities[start:stop],  # type: ignore[arg-type]
-        oil_saturations=fluids.oil_saturations[start:stop],  # type: ignore[arg-type]
-        water_saturations=fluids.water_saturations[start:stop],  # type: ignore[arg-type]
-        gas_saturations=fluids.gas_saturations[start:stop],  # type: ignore[arg-type]
-        oil_mobilities=fluids.oil_mobilities[start:stop],  # type: ignore[arg-type]
-        water_mobilities=fluids.water_mobilities[start:stop],  # type: ignore[arg-type]
-        gas_mobilities=fluids.gas_mobilities[start:stop],  # type: ignore[arg-type]
-        oil_formation_volume_factors=fluids.oil_formation_volume_factors[start:stop],  # type: ignore[arg-type]
-        water_formation_volume_factors=fluids.water_formation_volume_factors[start:stop],  # type: ignore[arg-type]
-        gas_formation_volume_factors=fluids.gas_formation_volume_factors[start:stop],  # type: ignore[arg-type]
-        solution_gas_oil_ratios=fluids.solution_gas_oil_ratios[start:stop],  # type: ignore[arg-type]
-        vaporized_oil_gas_ratios=fluids.vaporized_oil_gas_ratios[start:stop],  # type: ignore[arg-type]
-        solution_gas_water_ratios=fluids.solution_gas_water_ratios[start:stop],  # type: ignore[arg-type]
-    )
 
 
 @numba.njit(cache=True)
@@ -602,7 +224,7 @@ def solve_at(
             tolerance=settings.tolerance,
             tubing_fluid_table=None,
         )
-    if settings.pressure_kind == PRESSURE_HYDROSTATIC:
+    if settings.pressure_kind == HYDROSTATIC_PRESSURE:
         return solve_hydrostatic(
             reference_depth=reference_depth,
             reference_pressure=reference_pressure,
@@ -772,7 +394,7 @@ def bisect_at(
             rate_tolerance=settings.tolerance,
             tubing_fluid_table=None,
         )
-    if settings.pressure_kind == PRESSURE_HYDROSTATIC:
+    if settings.pressure_kind == HYDROSTATIC_PRESSURE:
         return bisect_hydrostatic(
             reference_depth=reference_depth,
             workspace=workspace,
@@ -843,7 +465,7 @@ def thp_at(
     reference_depth: Number,
     reference_pressure: Number,
     rates: PhaseValues,
-    is_injector: bool,
+    is_injector: Boolean,
 ) -> Number:
     """
     Returns the tubing head pressure of a well whose bottom-hole pressure is `reference_pressure`,
@@ -915,10 +537,10 @@ def bisect_thp(
     row: Integer,
     workspace: PerforationWorkspace,
     reference_depth: Number,
-    relevant_oil: bool,
-    relevant_water: bool,
-    relevant_gas: bool,
-    is_injector: bool,
+    relevant_oil: Boolean,
+    relevant_water: Boolean,
+    relevant_gas: Boolean,
+    is_injector: Boolean,
     target: Number,
     low: Number,
     high: Number,
@@ -981,36 +603,6 @@ def bisect_thp(
             bracket=bracket, trial=pressure, gap=gap, increases_with_pressure=True
         )
     return True, pressure
-
-
-@numba.njit(cache=True)
-def get_quantity_phases(quantity: Integer) -> tuple[bool, bool, bool]:
-    """
-    Returns which phases a rate quantity or a producer's rate control mode sums over.
-
-    :param quantity: `RateQuantityTag` or `ProducerControlModeTag` rate mode, which share values.
-    :returns: Whether oil, water and gas count.
-    """
-    if quantity == 0:
-        return True, False, False
-    if quantity == 1:
-        return False, True, False
-    if quantity == 2:
-        return False, False, True
-    if quantity == 3:
-        return True, True, False
-    return True, True, True
-
-
-@numba.njit(cache=True)
-def get_injected_phases(phase: Integer) -> tuple[bool, bool, bool]:
-    """
-    Returns which phase an injector's rate counts.
-
-    :param phase: `FluidPhaseTag` of the injected phase.
-    :returns: Whether oil, water and gas count.
-    """
-    return phase == 0, phase == 1, phase == 2
 
 
 @numba.njit(cache=True)
@@ -1452,132 +1044,6 @@ def resolve_wells_kernel(
         )
 
 
-def order_wells_for_threads(
-    *,
-    rows: IntArray[OneDimension],
-    relative_costs: NumberArray[OneDimension],
-    thread_count: Integer,
-    chunk_size: Integer,
-) -> IntArray[OneDimension]:
-    """
-    Orders wells so the threads that resolve them finish at about the same time.
-
-    With dynamic scheduling a thread that finishes takes the next well, so the costliest wells go
-    first. With static scheduling each thread gets one block of consecutive wells, so the wells
-    are dealt out from costliest to cheapest, one to each block in turn, which gives every block
-    the same mix of costs.
-
-    :param rows: The rows of the wells to resolve.
-    :param relative_costs: What resolving each of those wells costs, in any one unit.
-    :param thread_count: How many threads resolve the wells.
-    :param chunk_size: Wells a thread takes at a time, `0` for one block of wells per thread.
-    :returns: The same rows, in the order to resolve them.
-    """
-    costliest_first = rows[np.argsort(-relative_costs, kind="stable")]
-    if chunk_size > 0:
-        return typing.cast("IntArray[OneDimension]", costliest_first)
-    return typing.cast(
-        "IntArray[OneDimension]",
-        np.concatenate([costliest_first[block::thread_count] for block in range(thread_count)]),
-    )
-
-
-def build_compiled_wellbores(
-    *, wellbore_models: typing.Sequence[WellBoreModel | None]
-) -> CompiledWellbores:
-    """
-    Puts the hydraulics correlation of every well into arrays a compiled pass can index.
-
-    :param wellbore_models: Per well, its `WellBoreModel`, or `None` for a well with none.
-    :returns: The correlations as arrays.
-    """
-    n_wells = len(wellbore_models)
-    tags = np.full(n_wells, -1, dtype=np.int64)
-    indices = np.zeros(n_wells, dtype=np.int64)
-    unit_scales = np.ones(n_wells, dtype=np.float64)
-    options: list[list[tuple]] = [[] for _ in CORRELATION_CLASSES]
-    scale_by_unit_system: dict[UnitSystem, Number] = {}
-    for row, model in enumerate(wellbore_models):
-        if model is None:
-            continue
-        tag = CORRELATION_TAGS[model.name]
-        tags[row] = tag
-        indices[row] = len(options[tag])
-        options[tag].append(tuple(model.options))
-        unit_system = model.options.unit_system
-        if unit_system not in scale_by_unit_system:
-            scale_by_unit_system[unit_system] = get_hydrostatic_divisor(unit_system)
-        unit_scales[row] = scale_by_unit_system[unit_system]
-
-    records = []
-    for tag, correlation in enumerate(CORRELATION_CLASSES):
-        annotations = correlation.__annotations__
-        dtype = np.dtype([
-            (name, np.int64 if annotations[name] in (int, "int") else np.float64)
-            for name in correlation._fields  # type: ignore[attr-defined]
-        ])
-        records.append(np.array(options[tag], dtype=dtype))
-    return CompiledWellbores(
-        tags=tags,
-        indices=indices,
-        unit_scales=unit_scales,
-        homogeneous=records[HOMOGENEOUS],
-        beggs_and_brill=records[BEGGS_AND_BRILL],
-        hagedorn_brown=records[HAGEDORN_BROWN],
-        gray=records[GRAY],
-        woldesemayat_ghajar=records[WOLDESEMAYAT_GHAJAR],
-    )
-
-
-def build_compiled_surface_samples(
-    *, samples: typing.Sequence[SurfaceSample | None]
-) -> CompiledSurfaceSamples:
-    """
-    Puts the surface sample of every well into arrays a compiled pass can index.
-
-    :param samples: Per well, its `SurfaceSample`, or `None` for a well with none.
-    :returns: The samples as arrays, `NaN` for a well with none.
-    """
-    n_wells = len(samples)
-    columns = np.full((9, n_wells), np.nan, dtype=np.float64)
-    for row, sample in enumerate(samples):
-        if sample is None:
-            continue
-        columns[:, row] = (
-            sample.density,
-            sample.viscosity,
-            sample.densities.oil,
-            sample.densities.water,
-            sample.densities.gas,
-            sample.viscosities.oil,
-            sample.viscosities.water,
-            sample.viscosities.gas,
-            sample.gas_liquid_surface_tension,
-        )
-    return CompiledSurfaceSamples(*columns)  # type: ignore[arg-type]
-
-
-def stack_connection_fluids(
-    *, fluids: typing.Sequence[ConnectionFluids], dtype: np.dtype
-) -> ConnectionFluids:
-    """
-    Joins the connection fluids of several wells into one, one well after another.
-
-    :param fluids: The connection fluids of each well.
-    :param dtype: Data type of the result.
-    :returns: Connection fluids of every connection of every well.
-    """
-    return ConnectionFluids(
-        *(
-            typing.cast(
-                "NumberArray[OneDimension]",
-                np.concatenate([field[index] for field in fluids]).astype(dtype, copy=False),
-            )
-            for index in range(len(ConnectionFluids._fields))
-        )
-    )
-
-
 def resolve_wells(
     *,
     compiled_system: CompiledWellSystem,
@@ -1587,6 +1053,7 @@ def resolve_wells(
     get_connection_fluids: typing.Callable[[Integer], ConnectionFluids],
     get_surface_sample: typing.Callable[[Integer], SurfaceSample | None] | None = None,
     stacked_fluids: tuple[ConnectionFluids, IntArray[OneDimension]] | None = None,
+    plan_cache: dict[str, typing.Any] | None = None,
 ) -> IntArray[OneDimension]:
     """
     Resolves every well it can take in one compiled pass over all of them, in parallel, and
@@ -1614,89 +1081,38 @@ def resolve_wells(
     """
     n_wells = len(compiled_system.names)
     dtype = np.dtype(get_compute_dtype())
-    in_effect = compiled_system.schedule_statuses != 0
-    if not spec.use_compiled_resolution or workspace.bhps.dtype != dtype:
-        return typing.cast("IntArray[OneDimension]", np.flatnonzero(in_effect))
+    selection = select_wells(
+        compiled_system=compiled_system,
+        workspace=workspace,
+        spec=spec,
+        get_tubing_performance=get_tubing_performance,
+        get_surface_sample=get_surface_sample,
+        plan_cache=plan_cache,
+    )
+    if selection is None:
+        return typing.cast(
+            "IntArray[OneDimension]", np.flatnonzero(compiled_system.schedule_statuses != 0)
+        )
 
     controls = compiled_system.controls
-    perforations = compiled_system.perforations
     limits = controls.limits
-    offsets = perforations.well_offsets
-    is_injector = controls.well_kinds == INJECTOR_KIND
-
-    control_modes = controls.control_modes.copy()
-    target_rates = controls.target_rates.copy()
-    group_modes = workspace.group_control_modes
-    group_substituted = (group_modes != UNSET_INT) & (
-        control_modes
-        == np.where(
-            is_injector, int(InjectorControlModeTag.GROUP), int(ProducerControlModeTag.GROUP)
-        )
-    )
-    control_modes[group_substituted] = group_modes[group_substituted]
-    target_rates[group_substituted] = workspace.group_target_rates[group_substituted]
-
-    controllable = np.where(
-        is_injector,
-        is_mode_in(INJECTOR_CONTROLLABLE, control_modes),
-        is_mode_in(PRODUCER_CONTROLLABLE, control_modes),
-    )
-    flowing = (perforations.completion_statuses == 1) & (perforations.schedule_statuses == 1)
-    flowing_total = np.concatenate(([0], np.cumsum(flowing)))
-    flowing_counts = flowing_total[offsets[1:]] - flowing_total[offsets[:-1]]
-    all_flowing = (flowing_counts == np.diff(offsets)) & (flowing_counts > 0)
-    thp_total = np.concatenate((
-        [0],
-        np.cumsum(
-            (limits.kinds == int(LimitKind.THP))
-            & ~(np.isnan(limits.min_values) & np.isnan(limits.max_values))
-        ),
-    ))
-    has_thp_limit = thp_total[limits.well_offsets[1:]] != thp_total[limits.well_offsets[:-1]]
-    thp_mode = (is_injector & (control_modes == INJECTOR_THP)) | (
-        ~is_injector & (control_modes == PRODUCER_THP)
-    )
-    needs_thp = has_thp_limit | thp_mode
-    candidates = np.flatnonzero(
-        in_effect & (compiled_system.open_statuses == 1) & controllable & all_flowing
-    )
-
+    offsets = compiled_system.perforations.well_offsets
     counts = np.diff(offsets)
+    taken = selection.taken
     use_stacked = stacked_fluids is not None and stacked_fluids[0].pressures.dtype == dtype
-    taken: list[int] = []
-    wellbore_models: list[WellBoreModel | None] = [None] * n_wells
     fluids_by_well: list[ConnectionFluids] = []
-    surface_sample_by_well: list[SurfaceSample | None] = [None] * n_wells
-    for row in candidates.tolist():
-        tubing = resolve_well_tubing(
-            tubing_performance=get_tubing_performance(row),
-            compiled_system=compiled_system,
-            well_row=row,
-        )
-        wellbore = tubing.wellbore
-        if tubing.vfp_table is not None or tubing.uses_tubing_fluid_table:
-            continue
-        if wellbore is None and spec.connection_pressure_mode == ConnectionPressureMode.HYDRAULIC:
-            continue
-        if wellbore is not None and wellbore.name not in CORRELATION_TAGS:
-            continue
-        surface_sample = get_surface_sample(row) if get_surface_sample is not None else None
-        if needs_thp[row] and (wellbore is None or surface_sample is None):
-            continue
-        taken.append(row)
-        surface_sample_by_well[row] = surface_sample
-        wellbore_models[row] = wellbore
-        if use_stacked:
-            continue
-        fluids = get_connection_fluids(row)
-        if len(fluids.pressures) != counts[row]:
-            raise ValidationError(
-                f"`resolve_wells`: `well_row` {row} has {counts[row]} flowing "
-                f"connections but was given {len(fluids.pressures)} connections in "
-                "`connection_fluids`. These must match 1:1."
-            )
-        fluids_by_well.append(fluids)
-    pending = in_effect.copy()
+    if not use_stacked:
+        for row in taken:
+            fluids = get_connection_fluids(row)
+            if len(fluids.pressures) != counts[row]:
+                raise ValidationError(
+                    f"`resolve_wells`: `well_row` {row} has {counts[row]} flowing "
+                    f"connections but was given {len(fluids.pressures)} connections in "
+                    "`connection_fluids`. These must match 1:1."
+                )
+            fluids_by_well.append(fluids)
+
+    pending = selection.in_effect.copy()
     pending[taken] = False
     not_taken = np.flatnonzero(pending)
     if not taken:
@@ -1707,104 +1123,21 @@ def resolve_wells(
         fluid_starts[taken] = stacked_fluids[1][taken]  # type: ignore[index]
     else:
         fluid_starts[taken] = np.concatenate(([0], np.cumsum(counts[taken])[:-1]))
-    inputs = CompiledWellInputs(
-        perforation_offsets=offsets,
-        well_indices=typing.cast(
-            "NumberArray[OneDimension]", np.asarray(perforations.well_indices, dtype=dtype)
-        ),
-        representative_depths=typing.cast(
-            "NumberArray[OneDimension]",
-            np.asarray(perforations.representative_depths, dtype=dtype),
-        ),
-        representative_measured_depths=typing.cast(
-            "NumberArray[OneDimension]",
-            np.asarray(perforations.representative_measured_depths, dtype=dtype),
-        ),
-        inclinations_from_vertical=typing.cast(
-            "NumberArray[OneDimension]",
-            np.asarray(perforations.inclinations_from_vertical, dtype=dtype),
-        ),
-        connection_conductivities=typing.cast(
-            "NumberArray[OneDimension]",
-            np.asarray(perforations.connection_conductivities, dtype=dtype),
-        ),
-        branch_indices=perforations.branch_indices,
-        branch_offsets=compiled_system.branch_offsets,
-        branch_numbers=compiled_system.branch_numbers,
-        branch_parents=compiled_system.branch_parents,
-        junction_measured_depths=typing.cast(
-            "NumberArray[OneDimension]",
-            np.asarray(compiled_system.junction_measured_depths, dtype=dtype),
-        ),
-        junction_depths=typing.cast(
-            "NumberArray[OneDimension]", np.asarray(compiled_system.junction_depths, dtype=dtype)
-        ),
-        reference_depths=compiled_system.reference_depths,
-        reference_measured_depths=compiled_system.reference_measured_depths,
-        d_factors=compiled_system.d_factors,
-        crossflow_flags=compiled_system.crossflow_flags,
-        well_kinds=controls.well_kinds,
-        injected_phases=controls.injected_phases,
-        control_modes=control_modes,
-        target_rates=target_rates,
-        surface_rate_weights=controls.surface_rate_weights,
-        target_bhps=controls.target_bhps,
-        target_thps=controls.target_thps,
-        reports_thp=typing.cast(
-            "IntArray[OneDimension]",
-            np.array(
-                [
-                    int(wellbore is not None and sample is not None)
-                    for wellbore, sample in zip(
-                        wellbore_models, surface_sample_by_well, strict=True
-                    )
-                ],
-                dtype=np.int64,
-            ),
-        ),
-        limit_well_offsets=limits.well_offsets,
-        limit_kinds=limits.kinds,
-        limit_quantities=limits.quantities,
-        limit_min_values=limits.min_values,
-        limit_max_values=limits.max_values,
-        limit_workover_actions=limits.workover_actions,
-        limit_end_run_flags=limits.end_run_flags,
+
+    inputs = build_well_inputs(
+        compiled_system=compiled_system,
+        selection=selection,
         fluid_starts=fluid_starts,
+        dtype=dtype,
     )
-    outputs = CompiledWellOutputs(
-        bhps=workspace.bhps,
-        oil_rates=workspace.oil_rates,
-        water_rates=workspace.water_rates,
-        gas_rates=workspace.gas_rates,
-        surface_oil_rates=workspace.surface_oil_rates,
-        surface_water_rates=workspace.surface_water_rates,
-        surface_gas_rates=workspace.surface_gas_rates,
-        thps=workspace.thps,
-        active_limit_rows=workspace.active_limit_rows,
-        economic_shutins=workspace.economic_shutins,
-        connection_pressures=workspace.connection_pressures,
-        connection_oil_rates=workspace.connection_oil_rates,
-        connection_water_rates=workspace.connection_water_rates,
-        connection_gas_rates=workspace.connection_gas_rates,
-        well_index_scratch=workspace.well_index_scratch,
-    )
+    outputs = build_well_outputs(workspace=workspace)
     resolutions = np.zeros(n_wells, dtype=np.int64)
-    settings = CompiledSettings(
-        pressure_kind=PRESSURE_HYDROSTATIC
-        if spec.connection_pressure_mode == ConnectionPressureMode.HYDROSTATIC
-        else PRESSURE_UNIFORM,
-        radial_flow_constant=spec.radial_flow_constant,
-        hydrostatic_scale=get_pressure_per_density_and_depth(spec.unit_system),
-        max_iterations=spec.max_fixed_point_iterations,
-        tolerance=spec.rate_convergence_tolerance,
-        max_bisections=spec.max_bisection_iterations,
-        producer_bhp_floor=spec.producer_bhp_floor,
-        injector_bracket_multiplier=typing.cast(
-            Number, np.asarray(spec.injector_bhp_bracket_multiplier, dtype=dtype)[()]
-        ),
-        stb_to_volume_factor=get_stb_to_volume_factor(compiled_system.unit_system),
-        enforce_economic_limits=spec.enforce_economic_limits,
-    )
+    settings = build_settings(compiled_system=compiled_system, spec=spec, dtype=dtype)
+    is_injector = selection.is_injector
+    control_modes = selection.control_modes
+    surface_sample_by_well = selection.surface_sample_by_well
+    thp_mode = selection.thp_mode
+    has_thp_limit = selection.has_thp_limit
     # Wells cost very different amounts: measured per well, one under BHP control takes about
     # a quarter of what one under oil rate control takes, which takes about two thirds of what one
     # under THP control takes.
@@ -1818,11 +1151,11 @@ def resolve_wells(
     taken_rows = np.asarray(taken, dtype=np.int64)
     kernel_rows = order_wells_for_threads(
         rows=taken_rows,  # type: ignore[arg-type]
-        relative_costs=relative_cost[taken_rows],
+        relative_costs=relative_cost[taken_rows],  # type: ignore[arg-type]
         thread_count=numba.get_num_threads(),
         chunk_size=spec.parallel_chunk_size,
     )
-    wellbores = build_compiled_wellbores(wellbore_models=wellbore_models)
+    wellbores = get_compiled_wellbores(selection=selection)
     surface_samples = build_compiled_surface_samples(samples=surface_sample_by_well)
     kernel_fluids = (
         stacked_fluids[0]  # type: ignore[index]

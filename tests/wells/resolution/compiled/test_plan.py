@@ -1,0 +1,220 @@
+"""Tests for `bores.wells.resolution.compiled.plan`."""
+
+import typing
+from collections.abc import Callable, Iterator
+
+import numpy as np
+import pytest
+
+from bores.precision import with_precision
+from bores.wells.compile import (
+    CompiledWellSystem,
+    ProducerControlModeTag,
+)
+from bores.wells.hydraulics.beggs_and_brill import beggs_and_brill_wellbore
+from bores.wells.resolution.compiled.plan import (
+    WellSelection,
+    order_wells_for_threads,
+    select_wells,
+)
+from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
+from bores.wells.resolution.system import resolve_wells
+from bores.wells.workspace import WellsWorkspace
+from tests.wells.factories import (
+    FIELDS,
+    SURFACE,
+    make_connection_fluids,
+    make_mixed_wells,
+)
+
+
+def precision(request: pytest.FixtureRequest) -> Iterator[type[np.floating]]:
+    with with_precision(request.param):
+        yield request.param
+
+
+class TestOrderWellsForThreads:
+    COSTS = np.array([2] * 6 + [7] * 6 + [11] * 6)
+
+    @pytest.mark.parametrize("chunk_size", [0, 1, 4])
+    @pytest.mark.parametrize("thread_count", [1, 3, 4, 8])
+    def test_every_well_appears_once(self, chunk_size: int, thread_count: int) -> None:
+        rows = np.arange(18)
+        ordered = order_wells_for_threads(
+            rows=rows,
+            relative_costs=self.COSTS,
+            thread_count=thread_count,
+            chunk_size=chunk_size,
+        )
+        assert sorted(ordered.tolist()) == rows.tolist()
+
+    def test_dynamic_scheduling_takes_the_costliest_wells_first(self) -> None:
+        ordered = order_wells_for_threads(
+            rows=np.arange(18), relative_costs=self.COSTS, thread_count=4, chunk_size=1
+        )
+        assert self.COSTS[ordered].tolist() == sorted(self.COSTS.tolist(), reverse=True)
+
+    def test_static_scheduling_gives_every_block_a_similar_cost(self) -> None:
+        rows = np.arange(18)
+        ordered = order_wells_for_threads(
+            rows=rows, relative_costs=self.COSTS, thread_count=4, chunk_size=0
+        )
+        dealt = [int(block.sum()) for block in np.array_split(self.COSTS[ordered], 4)]
+        natural = [int(block.sum()) for block in np.array_split(self.COSTS, 4)]
+        assert max(dealt) - min(dealt) < max(natural) - min(natural)
+        assert max(dealt) <= 33
+
+    def test_the_rows_keep_their_own_costs(self) -> None:
+        rows = np.array([40, 10, 30, 20])
+        ordered = order_wells_for_threads(
+            rows=rows,
+            relative_costs=np.array([1, 4, 2, 3]),
+            thread_count=2,
+            chunk_size=1,
+        )
+        assert ordered.tolist() == [10, 20, 30, 40]
+
+    def test_one_thread_keeps_the_costliest_first_order(self) -> None:
+        ordered = order_wells_for_threads(
+            rows=np.arange(6),
+            relative_costs=np.array([1, 5, 3, 5, 2, 4]),
+            thread_count=1,
+            chunk_size=0,
+        )
+        assert ordered.tolist() == [1, 3, 5, 2, 4, 0]
+
+
+class TestWellPlan:
+    """The plan of the wells is kept while what it was made from stays equal, and only then."""
+
+    @staticmethod
+    def select(
+        cache: dict[str, typing.Any],
+        system: CompiledWellSystem,
+        workspace: WellsWorkspace,
+        *,
+        tubing: typing.Any,
+        spec: WellControlSpec | None = None,
+    ) -> WellSelection:
+        selection = select_wells(
+            compiled_system=system,
+            workspace=workspace,
+            spec=spec
+            or WellControlSpec(connection_pressure_mode=ConnectionPressureMode.HYDRAULIC),
+            get_tubing_performance=lambda row: tubing,
+            get_surface_sample=lambda row: SURFACE,
+            plan_cache=cache,
+        )
+        assert selection is not None
+        return selection
+
+    def test_an_unchanged_system_keeps_its_plan(self) -> None:
+        system, workspace = make_mixed_wells()
+        tubing = beggs_and_brill_wellbore(tubing_inner_diameter=0.25)
+        cache: dict[str, typing.Any] = {}
+        first = self.select(cache, system, workspace, tubing=tubing)
+        kept = cache["plan"]
+        second = self.select(cache, system, workspace, tubing=tubing)
+        assert cache["plan"] is kept
+        assert second.taken == first.taken
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            lambda system, workspace: system.schedule_statuses.__setitem__(0, 0),
+            lambda system, workspace: system.open_statuses.__setitem__(0, 0),
+            lambda system, workspace: system.perforations.completion_statuses.__setitem__(0, 0),
+            lambda system, workspace: system.perforations.schedule_statuses.__setitem__(0, 0),
+            lambda system, workspace: system.controls.control_modes.__setitem__(
+                0, ProducerControlModeTag.OIL_RATE
+            ),
+            lambda system, workspace: system.controls.vfp_table_numbers.__setitem__(0, 3),
+            lambda system, workspace: workspace.group_control_modes.__setitem__(
+                0, ProducerControlModeTag.OIL_RATE
+            ),
+            lambda system, workspace: system.controls.limits.min_values.__setitem__(
+                slice(None), 123.0
+            ),
+        ],
+        ids=[
+            "schedule_status",
+            "open_status",
+            "completion_status",
+            "connection_schedule_status",
+            "control_mode",
+            "vfp_table_number",
+            "group_control_mode",
+            "limit_value",
+        ],
+    )
+    def test_a_change_in_place_of_what_it_was_made_from_makes_a_new_plan(
+        self, change: Callable[[CompiledWellSystem, WellsWorkspace], typing.Any]
+    ) -> None:
+        system, workspace = make_mixed_wells()
+        tubing = beggs_and_brill_wellbore(tubing_inner_diameter=0.25)
+        cache: dict[str, typing.Any] = {}
+        self.select(cache, system, workspace, tubing=tubing)
+        kept = cache["plan"]
+        change(system, workspace)
+        self.select(cache, system, workspace, tubing=tubing)
+        assert cache["plan"] is not kept
+
+    def test_another_tubing_object_makes_a_new_plan(self) -> None:
+        system, workspace = make_mixed_wells()
+        cache: dict[str, typing.Any] = {}
+        self.select(
+            cache, system, workspace, tubing=beggs_and_brill_wellbore(tubing_inner_diameter=0.25)
+        )
+        kept = cache["plan"]
+        self.select(
+            cache, system, workspace, tubing=beggs_and_brill_wellbore(tubing_inner_diameter=0.25)
+        )
+        assert cache["plan"] is not kept
+
+    def test_other_tunables_make_a_new_plan(self) -> None:
+        system, workspace = make_mixed_wells()
+        tubing = beggs_and_brill_wellbore(tubing_inner_diameter=0.25)
+        cache: dict[str, typing.Any] = {}
+        self.select(cache, system, workspace, tubing=tubing)
+        kept = cache["plan"]
+        self.select(
+            cache,
+            system,
+            workspace,
+            tubing=tubing,
+            spec=WellControlSpec(connection_pressure_mode=ConnectionPressureMode.HYDROSTATIC),
+        )
+        assert cache["plan"] is not kept
+
+    def test_a_group_allocation_changes_the_targets_without_a_new_plan(self) -> None:
+        system, workspace = make_mixed_wells()
+        tubing = beggs_and_brill_wellbore(tubing_inner_diameter=0.25)
+        cache: dict[str, typing.Any] = {}
+        before = self.select(cache, system, workspace, tubing=tubing)
+        kept = cache["plan"]
+        system.controls.target_rates[:] = 55.0
+        after = self.select(cache, system, workspace, tubing=tubing)
+        assert cache["plan"] is kept
+        assert not np.array_equal(before.target_rates, after.target_rates)
+        assert (after.target_rates == 55.0).all()
+
+    def test_resolving_with_a_kept_plan_gives_the_same_bits_as_a_new_plan_each_time(self) -> None:
+        results = []
+        tubing = beggs_and_brill_wellbore(tubing_inner_diameter=0.25)
+        for keep in (False, True):
+            system, workspace = make_mixed_wells()
+            spec = WellControlSpec(connection_pressure_mode=ConnectionPressureMode.HYDRAULIC)
+            cache: dict[str, typing.Any] = {}
+            for target in (900.0, 800.0, 700.0):
+                system.controls.target_bhps[:] = target
+                resolve_wells(
+                    compiled_system=system,
+                    workspace=workspace,
+                    spec=spec,
+                    get_tubing_performance=lambda row: tubing,
+                    get_connection_fluids=lambda row: make_connection_fluids(count=3),
+                    get_surface_sample=lambda row: SURFACE,
+                    plan_cache=cache if keep else None,
+                )
+            results.append(np.concatenate([getattr(workspace, field) for field in FIELDS]))
+        np.testing.assert_array_equal(results[0], results[1])

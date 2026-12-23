@@ -186,6 +186,12 @@ class WellTerms(typing.NamedTuple):
     cross_count: IntArray[OneDimension]
     """Shape `(1,)`. How many entries of the `cross_*` arrays are in use."""
 
+    matrix_cache: dict[str, typing.Any]
+    """What `linear.merge` keeps between assemblies: the merged block pattern of the matrix."""
+
+    plan_cache: dict[str, typing.Any]
+    """What the compiled well passes keep between iterations: which wells they take and how."""
+
     cell_center_depths: FloatArray[OneDimension] | None = None
     """Depth of every cell centre, to lay the flowing connections out again when a well is shut."""
 
@@ -244,6 +250,8 @@ def build_well_terms(
         cross_columns=np.zeros(capacity, dtype=np.int64),
         cross_values=np.zeros(capacity, dtype=np.float64),
         cross_count=np.zeros(1, dtype=np.int64),
+        matrix_cache={},
+        plan_cache={},
         cell_center_depths=cell_center_depths,  # type: ignore[arg-type]
         step_start=tuple(getattr(workspace, name).copy() for name in PERSISTENT_ARRAYS),
     )
@@ -577,6 +585,7 @@ def couple_wells(
             )
         return samples_of[well_row]
 
+    response_done = np.zeros(len(terms.compiled.names), dtype=bool)
     resolve_wells(
         compiled_system=terms.compiled,
         workspace=terms.workspace,
@@ -588,10 +597,14 @@ def couple_wells(
         enforce_economic_limits=enforce_economic_limits,
         only_binding_thp=True,
         stacked_fluids=(coupling.fluids, coupling.flowing_offsets[:-1].astype(np.int64)),  # type: ignore[arg-type]
+        stacked_derivatives=coupling.derivatives,
+        bhp_response=terms.bhp_response,
+        response_done=response_done,
+        plan_cache=terms.plan_cache,
     )
     wells = terms.workspace
     perforations = terms.compiled.perforations
-    compute_bhp_response(terms=terms)
+    compute_bhp_response(terms=terms, rows=np.flatnonzero(~response_done))  # type: ignore[arg-type]
     compute_group_response(terms=terms)
     terms.cross_count[0] = scatter_well_rates(
         pairs=system.pairs,
@@ -800,7 +813,7 @@ def get_cross_entries(
     return terms.cross_rows[:count], terms.cross_columns[:count], terms.cross_values[:count]  # type: ignore[return-value]
 
 
-def compute_bhp_response(*, terms: WellTerms) -> None:
+def compute_bhp_response(*, terms: WellTerms, rows: IntArray[OneDimension] | None = None) -> None:
     """
     Fills `terms.bhp_response` from the derivatives of each well's control.
 
@@ -809,12 +822,18 @@ def compute_bhp_response(*, terms: WellTerms) -> None:
     control, does not move.
 
     :param terms: The well terms, whose wells have been resolved with derivatives.
+    :param rows: The wells to fill, all of them if not given. The response of the others is left
+        as it is.
     """
     compiled = terms.compiled
     offsets = compiled.perforations.well_offsets
     response = terms.bhp_response
-    response[:] = 0.0
-    for well_row in range(len(compiled.names)):
+    if rows is None:
+        rows = np.arange(len(compiled.names))
+
+    for well_row in rows.tolist():
+        start, stop = offsets[well_row], offsets[well_row + 1]
+        response[start:stop] = 0.0
         control = get_control_derivatives(
             compiled_system=compiled,
             workspace=terms.workspace,
@@ -822,7 +841,6 @@ def compute_bhp_response(*, terms: WellTerms) -> None:
         )
         if control.quantity in ("none", "bhp") or not control.dr_dbhp:
             continue
-        start, stop = offsets[well_row], offsets[well_row + 1]
         values = -np.asarray(control.dr_dx, dtype=np.float64) / control.dr_dbhp
         response[start:stop] = np.where(np.isfinite(values), values, 0.0)
 
@@ -878,6 +896,7 @@ def compute_group_response(*, terms: WellTerms) -> None:
                     # A member held by a rate limit of its own delivers that rate, whatever the
                     # group asks, so what the others make up for does not reach it
                     headroom.append(member)
+
             if not held or not headroom:
                 continue
 
@@ -897,6 +916,7 @@ def compute_group_response(*, terms: WellTerms) -> None:
                     rate.dr_dbhp * terms.bhp_response[start:stop]
                 )
                 held_derivatives.append((start, np.where(np.isfinite(total), total, 0.0)))  # type: ignore[arg-type]
+
             for member, weight in zip(headroom, weights, strict=True):
                 control = get_control_derivatives(
                     compiled_system=compiled, workspace=workspace, well_row=member
