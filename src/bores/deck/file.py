@@ -639,7 +639,7 @@ def find_source_path(source: TextOrPath) -> Path | None:
         return None
     if isinstance(source, os.PathLike):
         return Path(source).resolve()
-    if "\n" not in source:
+    if isinstance(source, str) and "\n" not in source:
         try:
             candidate = Path(source)
             if candidate.is_file():

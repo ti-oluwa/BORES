@@ -64,6 +64,18 @@ class TestDefaultMetrics:
         assert seconds_per_newton_iteration(context) is None
 
 
+class TestPickling:
+    """A built-in metric pickles, so a case's run options can be sent to another process."""
+
+    @pytest.mark.parametrize("metric_", DEFAULT_METRICS, ids=lambda item: item.name)
+    def test_a_built_in_metric_comes_back_equal(self, metric_: Metric) -> None:
+        import pickle
+
+        copy = pickle.loads(pickle.dumps(metric_, protocol=5))
+        assert copy == metric_
+        assert copy.name == metric_.name
+
+
 @pytest.mark.integration
 class TestMetricsOfARun:
     def test_a_user_metric_is_a_column_of_the_steps_table(self) -> None:

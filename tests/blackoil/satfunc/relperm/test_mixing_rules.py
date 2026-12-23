@@ -480,3 +480,53 @@ def test_hysteresis_scanning_between_identical_curves_reproduces_the_curves(
     expected = base.evaluate(sw, so, sg)
     for phase in ("water", "oil", "gas"):
         np.testing.assert_allclose(result[phase], expected[phase], atol=1e-9)
+
+
+class TestPickling:
+    """A registered rule pickles by its name, so the copy is the rule the compiled kernels know."""
+
+    @pytest.mark.parametrize(
+        "rule_name",
+        ["min_rule", "baker_linear_rule", "stone_II_rule", "stone_I_rule", "eclipse_rule"],
+    )
+    def test_a_built_in_rule_comes_back_as_the_same_rule_with_its_kernel_id(
+        self, rule_name: str
+    ) -> None:
+        import pickle
+
+        from bores.blackoil.satfunc.relperm.mixing_rules import get_builtin_rule_id
+
+        rule = get_mixing_rule(rule_name)
+        copy = pickle.loads(pickle.dumps(rule, protocol=5))
+        assert copy is rule
+        assert get_builtin_rule_id(copy) is not None
+
+    def test_a_registered_custom_rule_comes_back_as_the_registered_one(self) -> None:
+        import pickle
+
+        from bores.blackoil.satfunc.relperm.mixing_rules import MIXING_RULES
+
+        @mixing_rule(name="pickled_custom_rule", override=True)
+        def custom(**kwargs: Number) -> Number:
+            return kwargs["kro_w"]
+
+        try:
+            assert pickle.loads(pickle.dumps(custom, protocol=5)) is custom
+        finally:
+            MIXING_RULES.pop("pickled_custom_rule", None)
+
+    def test_an_unregistered_rule_of_a_module_level_function_pickles_with_its_function(
+        self,
+    ) -> None:
+        import pickle
+
+        rule = MixingRule(func=unregistered_rule, reads_at_oil_saturation=True)
+        copy = pickle.loads(pickle.dumps(rule, protocol=5))
+        assert copy is not rule
+        assert copy.func is unregistered_rule
+        assert copy.reads_at_oil_saturation
+
+
+def unregistered_rule(**kwargs: Number) -> Number:
+    """A rule that is not registered, for the pickling tests."""
+    return kwargs["kro_w"]

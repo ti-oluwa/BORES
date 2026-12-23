@@ -241,19 +241,21 @@ def run(
         validate=validate,
     )
     failure: BaseException | None = None
-    logs.reset_warn_once()
+    warned = logs.new_warn_once_scope()
     try:
         while True:
             # The constants and log fields are in force only while the run itself computes, never
             # while the consumer holds the generator between items, or another run would see them
             make_current(handle)
             fields_token = logs.set_log_fields(**fields)
+            warned_token = logs.enter_warn_once_scope(warned)
             try:
                 with constants:
                     item = next(stepper)
             except StopIteration:
                 break
             finally:
+                logs.leave_warn_once_scope(warned_token)
                 logs.reset_log_fields(fields_token)
             yield item
     except BaseException as error:

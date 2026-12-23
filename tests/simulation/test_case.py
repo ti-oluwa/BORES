@@ -16,6 +16,7 @@ from bores.errors import CaseLoadError, ValidationError
 from bores.simulation.case import SimulationCase, load_summary_schedule
 from bores.types import Boolean
 from tests.factories import SPE1_DECK
+from tests.solvers.factories import make_case_with_tubing_limit, make_tiny_case
 
 
 @pytest.fixture(scope="module")
@@ -285,3 +286,87 @@ class TestMultregtDeck:
         np.testing.assert_array_equal(
             horizontal.transmissibilities.interior, plain.transmissibilities.interior
         )
+
+
+PICKLED_CASES = [
+    "dead_oil_water",
+    "three_phase",
+    "three_phase_capillary",
+    "three_phase_scaled",
+    "three_phase_hysteresis",
+    "gas_water",
+    "buckley_leverett",
+    "five_spot",
+    "faulted",
+    "wet_gas",
+    "dissolved_gas_in_water",
+    "vaporized_water",
+]
+
+
+@pytest.mark.integration
+class TestPickling:
+    """A case pickles and comes back as an equal, working case, to be sent to another process."""
+
+    @staticmethod
+    def arrays_of(case: SimulationCase) -> dict[str, np.ndarray]:
+        state = case.initial_state
+        return {
+            "pressure": state.pressure,
+            "water_saturation": state.water_saturation,
+            "oil_saturation": state.oil_saturation,
+            "gas_saturation": state.gas_saturation,
+            "cell_volumes": case.model.reservoir.grid.cell_volumes,
+        }
+
+    @pytest.mark.parametrize("name", PICKLED_CASES)
+    def test_the_copy_holds_the_same_arrays_with_the_same_layout(self, name: str) -> None:
+        import pickle
+
+        case, _, _ = make_tiny_case.__wrapped__(name=name)
+        copy = pickle.loads(pickle.dumps(case, protocol=5))
+        expected, actual = self.arrays_of(case), self.arrays_of(copy)
+        for key, array in expected.items():
+            assert actual[key].dtype == array.dtype
+            assert actual[key].flags.c_contiguous == array.flags.c_contiguous
+            assert np.array_equal(actual[key], array, equal_nan=True)
+        assert copy.title == case.title
+        assert copy.runspec.timer.simulation_time == case.runspec.timer.simulation_time
+
+    def test_a_case_pickles_to_a_few_hundred_kilobytes_with_each_array_once(self) -> None:
+        import pickle
+
+        case, _, _ = make_tiny_case.__wrapped__(name="three_phase")
+        assert len(pickle.dumps(case, protocol=5)) < 600_000
+
+    def test_a_case_whose_workspace_is_built_still_pickles(self) -> None:
+        import pickle
+
+        case, _, _ = make_tiny_case.__wrapped__(name="three_phase")
+        assert case.workspace is not None
+        copy = pickle.loads(pickle.dumps(case, protocol=5))
+        assert np.array_equal(copy.initial_state.pressure, case.initial_state.pressure)
+
+    @pytest.mark.parametrize("name", ["three_phase", "wet_gas"])
+    def test_the_copy_runs_to_the_same_final_state(self, name: str) -> None:
+        import pickle
+
+        case, _, _ = make_tiny_case.__wrapped__(name=name)
+        copy = pickle.loads(pickle.dumps(case, protocol=5))
+        final = [
+            list(each.run(display="none", yield_states=True))[-1].state for each in (case, copy)
+        ]
+        for field in ("pressure", "water_saturation", "gas_saturation", "oil_saturation"):
+            assert np.array_equal(
+                getattr(final[0].reservoir, field), getattr(final[1].reservoir, field)
+            )
+
+    def test_a_case_with_tubing_performance_runs_to_the_same_final_pressure(self) -> None:
+        import pickle
+
+        case = make_case_with_tubing_limit(thp=500.0)
+        copy = pickle.loads(pickle.dumps(case, protocol=5))
+        final = [
+            list(each.run(display="none", yield_states=True))[-1].state for each in (case, copy)
+        ]
+        assert np.array_equal(final[0].reservoir.pressure, final[1].reservoir.pressure)

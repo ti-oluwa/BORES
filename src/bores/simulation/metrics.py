@@ -199,9 +199,24 @@ def get_minimum_bottom_hole_pressure(context: MetricContext) -> Number | None:
     return min(pressures) if pressures else None
 
 
+def get_process_rss(context: MetricContext) -> Number | None:
+    """Resident memory of this process in MiB, `None` where it cannot be read."""
+    return read_process_rss()
+
+
+def get_peak_rss(context: MetricContext) -> Number | None:
+    """Largest resident memory this process has had, in MiB, `None` where it cannot be read."""
+    return read_peak_rss()
+
+
+def get_pressure_spread(context: MetricContext) -> Number | None:
+    """Highest cell pressure less the lowest."""
+    return context.report.maximum_pressure - context.report.minimum_pressure
+
+
 process_rss = Metric(
     name="process RSS",
-    compute=lambda context: read_process_rss(),
+    compute=get_process_rss,
     unit="MiB",
     format="{:,.0f}",
 )
@@ -209,7 +224,7 @@ process_rss = Metric(
 
 peak_rss = Metric(
     name="peak RSS",
-    compute=lambda context: read_peak_rss(),
+    compute=get_peak_rss,
     unit="MiB",
     format="{:,.0f}",
 )
@@ -225,7 +240,7 @@ maximum_mass_balance_error = Metric(
 
 pressure_spread = Metric(
     name="pressure spread",
-    compute=lambda context: context.report.maximum_pressure - context.report.minimum_pressure,
+    compute=get_pressure_spread,
 )
 """Highest cell pressure less the lowest, in the pressure unit of the case."""
 

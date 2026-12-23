@@ -4,7 +4,14 @@ import logging
 
 import pytest
 
-from bores.logs import format_duration, timed
+from bores.logs import (
+    enter_warn_once_scope,
+    format_duration,
+    leave_warn_once_scope,
+    new_warn_once_scope,
+    timed,
+    warn_once,
+)
 
 
 class TestFormatDuration:
@@ -57,3 +64,42 @@ class TestTimed:
         (message,) = [record.getMessage() for record in caplog.records]
         assert message.startswith("assembly took ")
         assert message.endswith(("µs", "ms", " s"))
+
+
+class TestWarnOnceScopes:
+    """Runs that interleave keep their own `warn_once` keys."""
+
+    def test_a_scope_warns_each_key_once_and_another_scope_warns_again(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        logger = logging.getLogger("bores.tests.scopes")
+        first, second = new_warn_once_scope(), new_warn_once_scope()
+        outcome = []
+        with caplog.at_level(logging.WARNING, logger=logger.name):
+            for keys in (first, second, first, second):
+                token = enter_warn_once_scope(keys)
+                try:
+                    outcome.append(warn_once(logger, "fallback", "careful"))
+                finally:
+                    leave_warn_once_scope(token)
+        assert outcome == [True, True, False, False]
+        assert len(caplog.records) == 2
+
+    def test_leaving_a_scope_puts_back_the_keys_of_the_context_it_entered_from(self) -> None:
+        logger = logging.getLogger("bores.tests.scopes_outer")
+        warn_once(logger, "outer", "careful")
+        token = enter_warn_once_scope(new_warn_once_scope())
+        assert warn_once(logger, "outer", "careful")
+        leave_warn_once_scope(token)
+        assert not warn_once(logger, "outer", "careful")
+
+    def test_a_thread_keeps_keys_apart_from_the_thread_that_started_it(self) -> None:
+        import threading
+
+        logger = logging.getLogger("bores.tests.scopes_thread")
+        warn_once(logger, "key", "careful")
+        seen: list[bool] = []
+        thread = threading.Thread(target=lambda: seen.append(warn_once(logger, "key", "careful")))
+        thread.start()
+        thread.join()
+        assert seen == [True]

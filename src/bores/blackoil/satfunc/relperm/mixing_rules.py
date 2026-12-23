@@ -298,6 +298,19 @@ class MixingRule:
             epsilon=epsilon,
         )
 
+    def __reduce__(self) -> tuple[typing.Any, tuple[typing.Any, ...]]:
+        """
+        Pickles a registered rule by its name, so the copy is the registered rule of the process
+        that loads it (and a built-in stays recognised by the compiled kernels). Other rules
+        pickle their functions, which must then be importable module-level functions.
+
+        :returns: What `pickle` needs to rebuild the rule.
+        """
+        name = _registered_name(self)
+        if name is not None:
+            return (get_mixing_rule, (name,))
+        return (_rebuild_mixing_rule, (self.func, self._dfunc, self.reads_at_oil_saturation))
+
     def __str__(self) -> str:
         return (
             str(self.func.__name__)  # type: ignore[attr-defined]
@@ -499,6 +512,38 @@ def mixing_rule(
     if func is None:
         return register
     return register(func)
+
+
+def _registered_name(rule: MixingRule) -> str | None:
+    """
+    Returns the name `rule` is registered under, or `None` if it is not registered or is a
+    built-in whose function or derivative has been replaced since (a registered copy would differ).
+
+    :param rule: The rule to look up.
+    :returns: The registry name.
+    """
+    with _lock:
+        names = [name for name, registered in MIXING_RULES.items() if registered is rule]
+    if not names:
+        return None
+    for builtin, _, func, dfunc in BUILTIN_RULES:
+        if builtin is rule and not (rule.func is func and rule._dfunc is dfunc):
+            return None
+    return names[0]
+
+
+def _rebuild_mixing_rule(
+    func: typing.Any, dfunc: typing.Any, reads_at_oil_saturation: bool
+) -> MixingRule:
+    """
+    Rebuilds an unregistered rule from its pickled parts.
+
+    :param func: The mixing function.
+    :param dfunc: The analytical partial derivatives, or `None`.
+    :param reads_at_oil_saturation: Whether the rule reads the oil curves at the oil saturation.
+    :returns: The rule.
+    """
+    return MixingRule(func=func, dfunc=dfunc, reads_at_oil_saturation=reads_at_oil_saturation)
 
 
 def list_mixing_rules() -> list[str]:

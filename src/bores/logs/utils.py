@@ -1,12 +1,16 @@
 """Helpers for call sites: a warning once per run, a timed block, a readable duration."""
 
+import contextvars
 import logging
 import time as clock
 import typing
 
 from bores.types import Number
 
-_warned: set[tuple[str, str]] = set()
+_warned: contextvars.ContextVar[set[tuple[str, str]] | None] = contextvars.ContextVar(
+    "bores_warned", default=None
+)
+"""The keys `warn_once` has seen in this context, `None` until the context first warns."""
 
 
 def format_duration(seconds: Number) -> str:
@@ -50,7 +54,8 @@ def warn_once(logger: logging.Logger, key: str, message: str, *args: typing.Any)
     Logs a warning the first time `key` is seen for this logger, and nothing after.
 
     For a condition that holds for a whole run (a fallback, a clamp) and would otherwise repeat
-    every step. A run forgets the keys when it starts, so each run warns again.
+    every step. The keys belong to the current context, which a run enters for each step it
+    computes, so a run warns again on its own and runs that interleave do not reset each other.
 
     :param logger: The logger.
     :param key: What identifies the condition.
@@ -58,18 +63,57 @@ def warn_once(logger: logging.Logger, key: str, message: str, *args: typing.Any)
     :param args: Values for the placeholders.
     :returns: Whether it was logged.
     """
+    warned = _warned.get()
+    if warned is None:
+        warned = set()
+        _warned.set(warned)
     token = (logger.name, key)
-    if token in _warned:
+    if token in warned:
         return False
 
-    _warned.add(token)
+    warned.add(token)
     logger.warning(message, *args, stacklevel=2)
     return True
 
 
 def reset_warn_once() -> None:
-    """Forgets every `warn_once` key, so each warns again. A run calls it when it starts."""
-    _warned.clear()
+    """Forgets every `warn_once` key of the current context, so each warns again."""
+    _warned.set(set())
+
+
+def new_warn_once_scope() -> set[tuple[str, str]]:
+    """
+    Makes an empty set of `warn_once` keys that a run keeps for its whole life.
+
+    :returns: The keys, to give `enter_warn_once_scope` each time the run computes.
+    """
+    return set()
+
+
+def enter_warn_once_scope(
+    keys: set[tuple[str, str]],
+) -> contextvars.Token[set[tuple[str, str]] | None]:
+    """
+    Makes `keys` the `warn_once` keys of the current context, until `leave_warn_once_scope`.
+
+    :param keys: What `new_warn_once_scope` gave.
+    :returns: The token for `leave_warn_once_scope`.
+    """
+    return _warned.set(keys)
+
+
+def leave_warn_once_scope(token: contextvars.Token[set[tuple[str, str]] | None]) -> None:
+    """
+    Puts the `warn_once` keys back as they were before the `enter_warn_once_scope` that gave
+    `token`.
+
+    :param token: The token. If it belongs to another context (a generator closed elsewhere) the
+        keys of the current context are dropped instead.
+    """
+    try:
+        _warned.reset(token)
+    except ValueError:
+        _warned.set(None)
 
 
 class _Timer:

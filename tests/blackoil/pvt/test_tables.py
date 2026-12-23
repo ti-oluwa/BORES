@@ -468,3 +468,65 @@ class TestDtypeSpelling:
         assert isinstance(table.dtype, np.dtype)
         assert float(table.density(1500.0, 150.0)) == pytest.approx(5.0)
         assert float(table.density(np.array([1500.0]), np.array([150.0]))) == pytest.approx(5.0)
+
+
+class TestPickling:
+    """A pickled table is rebuilt from its data and reads the same values."""
+
+    @pytest.fixture(params=["oil", "oil-with-undersaturated-tables", "gas", "gas-in-water"])
+    def table(self, request: pytest.FixtureRequest) -> PVTTable:
+        dtype = np.dtype("float64")
+        if request.param == "oil":
+            return build_oil_table(with_undersaturated_tables=False, dtype=dtype)
+        if request.param == "oil-with-undersaturated-tables":
+            return build_oil_table(with_undersaturated_tables=True, dtype=dtype)
+        return build_gas_table(
+            dtype=dtype, with_solubility_in_water=request.param == "gas-in-water"
+        )
+
+    def test_the_copy_reads_the_same_values_bit_for_bit(self, table: PVTTable) -> None:
+        import pickle
+
+        copy = pickle.loads(pickle.dumps(table, protocol=5))
+        pressure = np.linspace(600.0, 5900.0, 17)
+        temperature = np.full(17, 200.0)
+        state: dict[str, typing.Any] = {}
+        if table.phase == FluidPhase.OIL:
+            gor = np.full(17, 400.0)
+            state = {
+                "solution_gor": gor,
+                "bubble_point_pressure": table.bubble_point_pressure(
+                    temperature=temperature, solution_gor=gor
+                ),
+            }
+        elif table.phase == FluidPhase.GAS:
+            state = {"vaporized_oil_ratio": np.full(17, 1e-4)}
+        for name in ("viscosity", "formation_volume_factor", "compressibility"):
+            original = getattr(table, name)(pressure, temperature, **state)
+            restored = getattr(copy, name)(pressure, temperature, **state)
+            assert original is not None
+            assert np.array_equal(original, restored, equal_nan=True)
+
+    def test_the_interpolators_and_caches_are_not_pickled(self, table: PVTTable) -> None:
+        state = table.__getstate__()
+        assert "_interpolatants" not in state
+        assert "_derivative_interpolatants" not in state
+        assert "_gas_water_tables" not in state
+
+    def test_the_copy_has_an_interpolator_for_every_property_of_the_original(
+        self, table: PVTTable
+    ) -> None:
+        import pickle
+
+        copy = pickle.loads(pickle.dumps(table, protocol=5))
+        assert set(copy._interpolatants) == set(table._interpolatants)
+        assert set(copy._derivative_interpolatants) == set(table._derivative_interpolatants)
+
+    def test_the_fused_tables_are_found_again_after_the_copy_is_made_from_a_used_table(
+        self, table: PVTTable
+    ) -> None:
+        import pickle
+
+        table.get_fused_tables()
+        copy = pickle.loads(pickle.dumps(table, protocol=5))
+        assert (copy.get_fused_tables() is None) == (table.get_fused_tables() is None)

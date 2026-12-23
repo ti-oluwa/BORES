@@ -608,6 +608,19 @@ def select_saturated_states(
     )
 
 
+_REBUILT_ON_LOAD = (
+    "_interpolatants",
+    "_derivative_interpolatants",
+    "_third_derivative_interpolatants",
+    "_split_tables",
+    "_fused_tables",
+    "_fused_tables_built",
+    "_gas_water_tables",
+    "_warned_outside_range",
+)
+"""The attributes of a `PVTTable` that a pickle leaves out and `__setstate__` builds again."""
+
+
 class PVTTable(StoreSerializable):
     """
     Phase-aware PVT property lookup with pre-built interpolators.
@@ -1072,6 +1085,38 @@ class PVTTable(StoreSerializable):
         if phase == FluidPhase.WATER:
             register_3d("bubble_point_pressure", data.bubble_point_pressure_table)
             register_2d("gas_free_fvf", data.gas_free_water_fvf_table)
+
+    def __getstate__(self) -> dict[str, typing.Any]:
+        """
+        Returns what a pickle keeps: the table's data and settings, without its interpolators.
+
+        The interpolators are closures, which cannot be pickled, and the fused tables are keyed by
+        the `id` of another table, which means nothing in another process. `__setstate__` builds
+        them again from the data, which gives the same values bit for bit.
+
+        :returns: The instance state without the built interpolators and caches.
+        """
+        state = dict(self.__dict__)
+        for name in _REBUILT_ON_LOAD:
+            state.pop(name, None)
+        return state
+
+    def __setstate__(self, state: dict[str, typing.Any]) -> None:
+        """
+        Restores a pickled table and builds its interpolators again from its data.
+
+        :param state: What `__getstate__` returned.
+        """
+        self.__dict__.update(state)
+        self._interpolatants = {}
+        self._derivative_interpolatants = {}
+        self._third_derivative_interpolatants = {}
+        self._split_tables = {}
+        self._fused_tables = None
+        self._fused_tables_built = False
+        self._gas_water_tables = {}
+        self._warned_outside_range = False
+        self.build_interpolants(self._data)
 
     def __dump__(self) -> dict[str, typing.Any]:
         dumped: dict[str, typing.Any] = {
