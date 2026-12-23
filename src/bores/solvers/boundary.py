@@ -403,7 +403,7 @@ def get_aquifer_low_rank(*, workspace: "SolverWorkspace") -> AquiferLowRank | No
             u_values.append(owner[used])
             v_rows.append(rows[v_row] * n_variables + v_column)  # type: ignore[arg-type]
             v_columns.append(np.full(v_row.size, term, dtype=np.int64))
-            v_values.append(v_entries[v_row, v_column])
+            v_values.append(v_entries[v_row, v_column])  # type: ignore[arg-type]
             # A cell's own entries `u_i v_i,c` are in the block Jacobian
             for index in used:
                 own = np.flatnonzero(v_row == index)
@@ -428,7 +428,7 @@ def get_aquifer_low_rank(*, workspace: "SolverWorkspace") -> AquiferLowRank | No
         v_rows=join(v_rows, np.int64),
         v_columns=join(v_columns, np.int64),
         v_values=join(v_values, np.float64),
-        rate_derivatives=np.asarray(rate_derivatives, dtype=np.float64),
+        rate_derivatives=np.asarray(rate_derivatives, dtype=np.float64),  # type: ignore[arg-type]
         diagonal_rows=join(diagonal_rows, np.int64),
         diagonal_columns=join(diagonal_columns, np.int64),
         diagonal_values=join(diagonal_values, np.float64),

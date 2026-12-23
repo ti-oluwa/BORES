@@ -220,6 +220,7 @@ def apply_newton_update(
     switch_count: IntArray[OneDimension],
     maximum_switches: Integer,
     switch_tolerance: Number,
+    can_leave_saturated: Boolean,
     out_applied: FloatArray[TwoDimensions],
 ) -> None:
     """
@@ -242,7 +243,9 @@ def apply_newton_update(
       sees the crossing. Without this, the other unknowns of the row take the full step of a
       linearization that no longer holds once the regime has changed, and the pressure of a cell
       that is about to change regime swings by tens of bars. A row that has used its switches is
-      not chopped.
+      not chopped. A row with free gas is chopped only when it can switch (`can_leave_saturated`):
+      one that cannot has nowhere to go at the edge, and cutting its pressure change with the gas
+      would freeze its pressure, so it takes the full pressure change and its gas stops at zero.
 
     A gas saturation that goes negative, or leaves no room for oil, is for
     `apply_variable_switching` to settle.
@@ -265,6 +268,8 @@ def apply_newton_update(
     :param switch_count: Shape `(n_rows,)` switches each row has made this step.
     :param maximum_switches: Switches after which a row is no longer chopped at its regime edge.
     :param switch_tolerance: How far a row must pass the edge of its regime to switch.
+    :param can_leave_saturated: Whether a row with free gas has a regime to switch to when its gas
+        runs out (undersaturated oil, or undersaturated water without oil).
     :param out_applied: Shape `(n_rows, n_variables)`, written with the change actually applied.
     """
     applied = out_applied
@@ -280,7 +285,7 @@ def apply_newton_update(
             start = x[row, switch_column]
             raw = relaxation * update[row, switch_column]
             if has_gas_saturation:
-                if raw < 0.0 and start + raw < 0.0 and start > -margin:
+                if can_leave_saturated and raw < 0.0 and start + raw < 0.0 and start > -margin:
                     fraction = (start + margin) / -raw
             elif row_tag != SATURATED:
                 edge = ratio_scale[row] * (1.0 + margin)

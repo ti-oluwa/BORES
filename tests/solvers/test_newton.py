@@ -1,9 +1,12 @@
 """Tests for `bores.solvers.newton`."""
 
+import types
+
 import numpy as np
 import pytest
 
 from bores.simulation.options import NewtonOptions
+from bores.solvers import newton
 from bores.solvers.assembly import begin_step
 from bores.solvers.newton import NewtonFailure, _rings, run_newton
 from tests.solvers.factories import make_case_with_bhp_wells, make_case_with_wells
@@ -166,3 +169,43 @@ class TestPropertiesReuse:
         properties.evaluate_properties(workspace=workspace)
         for before, after in zip(kept, workspace.properties, strict=True):
             np.testing.assert_array_equal(before, np.asarray(after))
+
+
+class TestRelaxation:
+    def test_one_rise_lowers_the_relaxation_only_until_the_residual_falls_again(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _, workspace = make_case_with_wells(name="three_phase")
+        begin_step(workspace=workspace)
+        worst_cnv = iter([1.0, 2.0, 0.4, 0.2, 0.1])
+        relaxations: list[float] = []
+
+        def convergence(**_: object) -> types.SimpleNamespace:
+            return types.SimpleNamespace(
+                finite=True,
+                cnv=np.array([next(worst_cnv)]),
+                mass_balance=np.array([1.0]),
+                pore_volume_fraction_over=np.array([0.0]),
+            )
+
+        def update(*, relaxation: float, **_: object) -> types.SimpleNamespace:
+            relaxations.append(relaxation)
+            return types.SimpleNamespace(
+                switches=0, maximum_pressure_change=0.0, maximum_saturation_change=0.0
+            )
+
+        monkeypatch.setattr(newton, "assemble_system", lambda **_: None)
+        monkeypatch.setattr(newton, "compute_convergence", convergence)
+        monkeypatch.setattr(newton, "solve_linear_system", lambda **_: None)
+        monkeypatch.setattr(newton, "compute_forcing_term", lambda **_: 0.1)
+        monkeypatch.setattr(newton, "update_variables", update)
+        result = run_newton(
+            workspace=workspace,
+            time_step_size=0.5,
+            time=0.5,
+            newton_options=NewtonOptions(
+                maximum_newton_iterations=4, newton_tolerance=1e-12, newton_stagnation_patience=9
+            ),
+        )
+        assert result.reason is NewtonFailure.MAX_ITERATIONS
+        assert relaxations == pytest.approx([1.0, 0.9, 1.0, 1.0])

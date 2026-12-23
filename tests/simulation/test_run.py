@@ -408,7 +408,9 @@ class TestStepSizeControl:
 
         case, _, _ = make_fresh_case(name="wet_gas")
         history = HistoryObserver()
-        list(case.run(observers=[history]))
+        # Few enough iterations that the larger steps fail and have to be cut
+        options = NewtonOptions(maximum_newton_iterations=2)
+        list(case.run(observers=[history], newton_options=options))
         return history, case
 
     def test_the_step_grows_far_beyond_the_initial_step(self, history) -> None:

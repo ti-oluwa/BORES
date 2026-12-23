@@ -203,6 +203,10 @@ def run_newton(
 
             if worst > previous[-1] or _rings(previous, worst):
                 relaxation = max(relaxation - RELAXATION_STEP, MINIMUM_RELAXATION)
+            else:
+                # An iteration that neither grew nor rang gives the full step back, as one rise
+                # should not cost the quadratic convergence for the rest of the step
+                relaxation = 1.0
 
         if stagnant >= newton_options.newton_stagnation_patience:
             return finish(False, NewtonFailure.STAGNATED)

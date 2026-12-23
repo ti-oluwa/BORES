@@ -85,6 +85,11 @@ def update_variables(
         switch_count=state.switch_count,
         maximum_switches=newton_options.maximum_switches_per_step,
         switch_tolerance=newton_options.switch_tolerance,
+        can_leave_saturated=(
+            VariableTag.UNDERSATURATED_OIL in system.allowed_tags
+            if system.component_row[0] >= 0
+            else VariableTag.UNDERSATURATED_WATER in system.allowed_tags
+        ),
         out_applied=state.applied_update,
     )
     applied = state.applied_update

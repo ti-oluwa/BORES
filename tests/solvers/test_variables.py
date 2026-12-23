@@ -178,6 +178,7 @@ UPDATE_DEFAULTS = dict(
     minimum_pressure=14.7,
     maximum_switches=3,
     switch_tolerance=1e-6,
+    can_leave_saturated=True,
 )
 
 
@@ -249,6 +250,14 @@ class TestChopAtTheRegimeEdge:
     ) -> None:
         _, applied = update_one_row(x=x, dx=dx, tag=tag, ratio_scale=ratio_scale)
         assert applied == pytest.approx(dx)
+
+    def test_a_row_with_no_regime_to_switch_to_keeps_its_full_pressure_change(self) -> None:
+        # Sg 0 asks to go to -0.05 and nothing can take the cell: its pressure must still move
+        x, applied = update_one_row(
+            x=[1000.0, 0.3, 0.0], dx=[100.0, 0.0, -0.05], can_leave_saturated=False
+        )
+        assert applied[0] == pytest.approx(100.0)
+        assert x[2] == pytest.approx(-0.05)
 
     def test_a_row_that_used_its_switches_is_not_chopped(self) -> None:
         _, applied = update_one_row(x=[1000.0, 0.3, 0.05], dx=[40.0, 0.04, -0.1], switches=3)

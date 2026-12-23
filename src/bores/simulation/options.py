@@ -595,7 +595,7 @@ class NewtonOptions:
     """How far a cell must pass the edge of its regime before its primary variable switches."""
 
     maximum_switches_per_step: Integer = attrs.field(
-        default=3,
+        default=8,
         validator=attrs.validators.and_(
             attrs.validators.ge(1),  # type: ignore[arg-type]
             attrs.validators.le(100),  # type: ignore[arg-type]
