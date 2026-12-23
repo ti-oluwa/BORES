@@ -1,10 +1,12 @@
 """Tests for `bores.simulation.ensemble.executors.cache_lock`."""
 
+import errno
 import importlib
 import logging
 import multiprocessing
 import os
 import sys
+import types
 import typing
 from multiprocessing.synchronize import Barrier
 from pathlib import Path
@@ -13,6 +15,7 @@ import numba
 import pytest
 from numba.core import caching
 
+from bores.simulation.ensemble.executors import cache_lock
 from bores.simulation.ensemble.executors.cache_lock import (
     install_numba_cache_lock,
     lock_cache_directory,
@@ -31,8 +34,9 @@ def scale(value):
 
 @pytest.fixture
 def unpatched_save(monkeypatch: pytest.MonkeyPatch) -> typing.Callable[..., None]:
-    """Numba's own save method, put back after the test."""
+    """Numba's own save method, put back after the test, as is its load method."""
     save = caching.IndexDataCacheFile.save
+    monkeypatch.setattr(caching.IndexDataCacheFile, "load", caching.IndexDataCacheFile.load)
     monkeypatch.setattr(caching.IndexDataCacheFile, "save", save)
     return save
 
@@ -114,6 +118,119 @@ class TestLockCacheDirectory:
             assert [path.suffix for path in tmp_path.iterdir()] == [".lock"]
 
 
+class FakeMsvcrt:
+    """The `msvcrt.locking` of Windows, with an owner that lets go after some tries."""
+
+    LK_NBLCK = 2
+    LK_UNLCK = 0
+
+    def __init__(self, *, refusals: int = 0, error: int = errno.EACCES) -> None:
+        self.refusals = refusals
+        self.error = error
+        self.is_locked = False
+        self.calls: list[tuple[int, int, int]] = []
+        """The mode, the position in the file and the byte count of each call."""
+
+    def locking(self, descriptor: int, mode: int, count: int) -> None:
+        self.calls.append((mode, os.lseek(descriptor, 0, os.SEEK_CUR), count))
+        if mode == self.LK_UNLCK:
+            assert self.is_locked
+            self.is_locked = False
+        elif self.is_locked or self.refusals > 0:
+            self.refusals -= 1
+            raise OSError(self.error, "refused")
+        else:
+            self.is_locked = True
+
+
+class TestLockOnWindows:
+    """The lock as it is taken on Windows, with a stand-in for its `msvcrt`."""
+
+    @staticmethod
+    def install(monkeypatch: pytest.MonkeyPatch, **options: int) -> FakeMsvcrt:
+        fake = FakeMsvcrt(**options)
+        monkeypatch.setitem(sys.modules, "msvcrt", typing.cast("types.ModuleType", fake))
+        return fake
+
+    def test_it_is_tried_for_until_the_owner_lets_go(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Longer than the ten tries of the call that waits by itself
+        fake = self.install(monkeypatch, refusals=15)
+        # The byte that is locked and unlocked has to be the same whatever the file holds
+        (tmp_path / cache_lock.LOCK_FILE_NAME).write_bytes(b"content")
+        with lock_cache_directory(directory=tmp_path, platform="win32"):
+            assert fake.is_locked
+        assert not fake.is_locked
+        assert fake.calls == [(fake.LK_NBLCK, 0, 1)] * 16 + [(fake.LK_UNLCK, 0, 1)]
+
+    def test_an_exception_inside_releases_it(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake = self.install(monkeypatch)
+        with (
+            pytest.raises(RuntimeError, match="inside"),
+            lock_cache_directory(directory=tmp_path, platform="win32"),
+        ):
+            raise RuntimeError("inside")
+        assert not fake.is_locked
+
+    @pytest.mark.parametrize(
+        ("error", "expected"), [(errno.EACCES, TimeoutError), (errno.EBADF, OSError)]
+    )
+    def test_a_lock_that_is_not_to_be_had_is_an_error(
+        self,
+        error: int,
+        expected: type[OSError],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        fake = self.install(monkeypatch, refusals=10**9, error=error)
+        monkeypatch.setattr(cache_lock, "WINDOWS_LOCK_TIMEOUT", 0.05)
+        with (
+            pytest.raises(expected),
+            lock_cache_directory(directory=tmp_path, platform="win32"),
+        ):
+            raise AssertionError("not locked")
+        assert (len(fake.calls) > 1) == (error == errno.EACCES)
+
+    def test_saves_and_loads_hold_it_and_may_be_nested(
+        self, tmp_path: Path, unpatched_save, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake = self.install(monkeypatch)
+        during: list[bool] = []
+
+        def load(self: typing.Any, key: typing.Any) -> typing.Any:
+            during.append(fake.is_locked)
+            if key == "outer":
+                return self.load("inner")
+            return key
+
+        monkeypatch.setattr(caching.IndexDataCacheFile, "load", load)
+        assert install_numba_cache_lock(platform="win32")
+        file = caching.IndexDataCacheFile(
+            cache_path=str(tmp_path), filename_base="kernel", source_stamp=1
+        )
+        file.save("key", "data")
+        assert len(fake.calls) == 2
+        assert file.load("outer") == "inner"
+        assert during == [True, True]
+        assert len(fake.calls) == 4
+        assert not fake.is_locked
+
+    def test_a_load_goes_on_without_a_lock_and_a_save_does_not(
+        self, tmp_path: Path, unpatched_save, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        file = caching.IndexDataCacheFile(
+            cache_path=str(tmp_path), filename_base="kernel", source_stamp=1
+        )
+        file.save("old", "data")
+        self.install(monkeypatch, refusals=10**9, error=errno.EBADF)
+        assert install_numba_cache_lock(platform="win32")
+        file.save("new", "data")
+        assert (file.load("old"), file.load("new")) == ("data", None)
+
+
 class TestInstallNumbaCacheLock:
     """The patch goes on once, and only on the numba it is meant for."""
 
@@ -137,6 +254,11 @@ class TestInstallNumbaCacheLock:
             assert not install_numba_cache_lock()
         assert caching.IndexDataCacheFile.save is unpatched_save
         assert version in caplog.text
+
+    def test_only_windows_locks_the_loads(self, unpatched_save) -> None:
+        load = caching.IndexDataCacheFile.load
+        assert install_numba_cache_lock(platform="darwin")
+        assert caching.IndexDataCacheFile.load is load
 
     @pytest.mark.parametrize("missing", ["class", "method", "argument"])
     def test_a_numba_without_the_expected_class_is_left_alone_with_a_warning(

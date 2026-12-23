@@ -12,17 +12,24 @@ Each worker process calls it before it runs a kernel. Importing this module chan
 The lock covers saves, not loads. A load that meets a half-made save finds no data file and
 compiles again, except just after the source of a kernel was edited, when a stale file may still
 have the name. Do not edit the kernels while an ensemble runs.
+
+On Windows the lock covers loads too. A file that another process reads cannot be replaced there.
+Numba writes the index first and drops the error of the data file, so the index would go on pointing
+at the stale file for good.
 """
 
 import contextlib
 import errno
 import functools
 import hashlib
+import importlib
 import inspect
 import logging
 import re
 import sys
 import tempfile
+import threading
+import time as clock
 import typing
 from pathlib import Path
 
@@ -44,35 +51,50 @@ OLDEST_NUMBA_VERSION = (0, 63)
 UNSUPPORTED_NUMBA_VERSION = (1, 0)
 """First numba version the patch is not applied to, since its private classes may differ."""
 
+WINDOWS_LOCK_INTERVAL = 0.01
+"""Seconds between two tries for the lock on Windows, which has no call here that waits for it. The
+one that looks as if it did tries once a second, ten times. A save takes milliseconds."""
+
+WINDOWS_LOCK_TIMEOUT = 60.0
+"""Seconds to try for the lock on Windows, where a file that may not be locked at all gives the same
+error as one that is locked. Far longer than all workers take to save one after another."""
+
 _INSTALLED_MARK = "_bores_cache_lock"
 """Attribute that marks numba's save method as already wrapped."""
 
+_held = threading.local()
+"""The cache directories this thread holds the lock of, as `directories`."""
 
-def _lock_file(file: typing.IO[bytes]) -> None:
+
+def _lock_file(file: typing.IO[bytes], *, platform: str = sys.platform) -> None:
     """Waits for the exclusive lock of an open file. Closing the file releases it."""
-    if sys.platform == "win32":
-        import msvcrt
-
+    if platform == "win32":
+        msvcrt: typing.Any = importlib.import_module("msvcrt")
+        deadline = clock.monotonic() + WINDOWS_LOCK_TIMEOUT
+        # The lock is on the byte at the file's position, which may be past the end of the file
         file.seek(0)
         while True:
             try:
-                # Tries for about ten seconds, then raises
-                msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)
+                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
                 return
             except OSError as error:
-                if error.errno not in (errno.EACCES, errno.EDEADLK):
+                if error.errno != errno.EACCES:
                     raise
+                if clock.monotonic() >= deadline:
+                    raise TimeoutError(
+                        f"no lock on {file.name} within {WINDOWS_LOCK_TIMEOUT:g} s"
+                    ) from error
+            clock.sleep(WINDOWS_LOCK_INTERVAL)
     else:
         import fcntl
 
         fcntl.flock(file.fileno(), fcntl.LOCK_EX)
 
 
-def _unlock_file(file: typing.IO[bytes]) -> None:
+def _unlock_file(file: typing.IO[bytes], *, platform: str = sys.platform) -> None:
     """Releases the lock of an open file."""
-    if sys.platform == "win32":
-        import msvcrt
-
+    if platform == "win32":
+        msvcrt: typing.Any = importlib.import_module("msvcrt")
         file.seek(0)
         msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
     else:
@@ -92,7 +114,9 @@ def _open_lock_file(*, directory: Path) -> typing.IO[bytes]:
 
 
 @contextlib.contextmanager
-def lock_cache_directory(*, directory: Path) -> typing.Iterator[None]:
+def lock_cache_directory(
+    *, directory: Path, platform: str = sys.platform
+) -> typing.Iterator[None]:
     """
     Holds the lock of a cache directory, waiting for whoever has it.
 
@@ -101,15 +125,33 @@ def lock_cache_directory(*, directory: Path) -> typing.Iterator[None]:
     entered twice by one thread.
 
     :param directory: The cache directory.
+    :param platform: `sys.platform` of the machine.
     :returns: A context manager.
-    :raises OSError: If no lock file can be opened, in the directory or the temporary one.
+    :raises OSError: If no lock file can be opened, in the directory or the temporary one, or on
+        Windows if the lock is not to be had within `WINDOWS_LOCK_TIMEOUT`.
     """
     with _open_lock_file(directory=directory) as file:
-        _lock_file(file)
+        _lock_file(file, platform=platform)
         try:
             yield
         finally:
-            _unlock_file(file)
+            _unlock_file(file, platform=platform)
+
+
+@contextlib.contextmanager
+def _enter_lock(*, directory: Path, platform: str) -> typing.Iterator[None]:
+    """`lock_cache_directory`, but a thread that has the lock may enter again: loading a kernel can
+    import a module, which can load another."""
+    held: frozenset[Path] = getattr(_held, "directories", frozenset())
+    if directory in held:
+        yield
+        return
+    with lock_cache_directory(directory=directory, platform=platform):
+        _held.directories = held | {directory}
+        try:
+            yield
+        finally:
+            _held.directories = held
 
 
 def _get_numba_version() -> tuple[int, int] | None:
@@ -119,33 +161,39 @@ def _get_numba_version() -> tuple[int, int] | None:
 
 
 def _find_cache_file_class() -> typing.Any | None:
-    """Numba's private class that saves a cache entry, `None` if it is not the one expected."""
+    """Numba's private class that saves and loads a cache entry, `None` if it is not the one
+    expected."""
     from numba.core import caching
 
     cache_file = getattr(caching, "IndexDataCacheFile", None)
     save = getattr(cache_file, "save", None)
-    if cache_file is None or save is None:
+    load = getattr(cache_file, "load", None)
+    if cache_file is None or save is None or load is None:
         return None
     if list(inspect.signature(save).parameters) != ["self", "key", "data"]:
+        return None
+    if list(inspect.signature(load).parameters) != ["self", "key"]:
         return None
     if "cache_path" not in inspect.signature(cache_file).parameters:
         return None
     return cache_file
 
 
-def install_numba_cache_lock() -> Boolean:
+def install_numba_cache_lock(*, platform: str = sys.platform) -> Boolean:
     """
-    Makes every numba cache save in this process hold the lock of its cache directory.
+    Makes every numba cache save in this process hold the lock of its cache directory, and on
+    Windows every load.
 
     Call it in each worker process before it runs a BORES kernel. Calling it again does nothing.
     It affects this process only, and every numba function in it, not just those of BORES.
 
     Numba has no public way to do this, so the `save` method of its private class
-    `numba.core.caching.IndexDataCacheFile` is replaced. A numba release may rename or change that
+    `numba.core.caching.IndexDataCacheFile` is replaced, on Windows `load` as well. A numba release may rename or change that
     class. The numba version, the class and its signatures are therefore checked first. If they are
     not the ones expected, nothing is replaced and a warning is logged: kernels still compile and
     are cached, but without protection from two processes saving at once.
 
+    :param platform: `sys.platform` of the machine.
     :returns: Whether the lock is in place.
     """
     version = _get_numba_version()
@@ -175,7 +223,9 @@ def install_numba_cache_lock() -> Boolean:
     def save_with_lock(self: typing.Any, key: typing.Any, data: typing.Any) -> None:
         with contextlib.ExitStack() as stack:
             try:
-                stack.enter_context(lock_cache_directory(directory=Path(self._cache_path)))
+                stack.enter_context(
+                    _enter_lock(directory=Path(self._cache_path), platform=platform)
+                )
             except OSError as error:
                 # An unlocked save could damage the cache. Without the entry, it only compiles again
                 logger.warning("A compiled kernel is not cached: no lock on the cache: %s", error)
@@ -184,4 +234,21 @@ def install_numba_cache_lock() -> Boolean:
 
     setattr(save_with_lock, _INSTALLED_MARK, True)
     cache_file.save = save_with_lock
+    if platform != "win32":
+        return True
+
+    original_load = cache_file.load
+
+    @functools.wraps(original_load)
+    def load_with_lock(self: typing.Any, key: typing.Any) -> typing.Any:
+        directory = Path(self._cache_path)
+        if not directory.is_dir():
+            return original_load(self, key)
+        with contextlib.ExitStack() as stack:
+            # Without the lock a load is as safe as it is elsewhere
+            with contextlib.suppress(OSError):
+                stack.enter_context(_enter_lock(directory=directory, platform=platform))
+            return original_load(self, key)
+
+    cache_file.load = load_with_lock
     return True
