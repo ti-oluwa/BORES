@@ -187,10 +187,13 @@ class TestPanelRendering:
             "oil",
             "water",
             "gas",
-            "Wells",
+            "Producers (",
             "PROD",
         ):
             assert part in text
+        assert "Injectors (" in text
+        # Each well sits in the table of its own kind
+        assert text.index("Producers (") < text.index("PROD") < text.index("Injectors (")
 
     def test_the_header_carries_the_case_title(self, drawn) -> None:
         draw, _ = drawn
@@ -200,6 +203,17 @@ class TestPanelRendering:
         draw, summary = drawn
         assert "finished in" in draw(summary=summary)
         assert "failed: ValueError" in draw(error=ValueError("boom"))
+
+
+class TestFormatWellVolume:
+    @pytest.mark.parametrize(
+        ("value", "red"), [(-5.0, True), (0.0, False), (7.0, False), (float("nan"), False)]
+    )
+    def test_only_a_volume_against_the_well_is_red(self, value: float, red: bool) -> None:
+        from bores.simulation.observers import format_well_volume
+
+        shown = format_well_volume(value, ",.1f")
+        assert (getattr(shown, "style", "") == "red") is red
 
 
 class TestFormatOrDash:

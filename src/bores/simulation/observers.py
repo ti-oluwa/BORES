@@ -21,6 +21,7 @@ and `LivePanelObserver` is a live terminal panel with the solver's health and th
 from __future__ import annotations
 
 import logging
+import math
 import time as clock
 import typing
 
@@ -30,10 +31,11 @@ import numpy as np
 from bores.errors import ValidationError
 from bores.logs.utils import format_duration
 from bores.simulation.metrics import render_metrics
-from bores.types import Integer, Number
+from bores.types import Boolean, Integer, Number
 
 if typing.TYPE_CHECKING:
     import pandas as pd
+    from rich.text import Text
 
     from bores.simulation.metrics import Metric
     from bores.simulation.run import RunSummary
@@ -145,6 +147,10 @@ class WellReport:
 
     cumulative_gas: Number
     """Surface gas volume since the run started."""
+
+    is_injector: Boolean = False
+    """Whether the well is an injector. A negative rate or volume is then fluid that came out of
+    the reservoir through an injector (crossflow), and for a producer, fluid that went in."""
 
 
 @attrs.frozen
@@ -280,6 +286,23 @@ def format_or_dash(value: Number, spec: str) -> str:
     :returns: The formatted number, or `"-"` for `NaN`.
     """
     return "-" if value != value else format(value, spec)
+
+
+def format_well_volume(value: Number, spec: str) -> Text | str:
+    """
+    Formats a well's rate or volume for the live panel, red where it runs against the well.
+
+    A producer's volumes are positive when it produces and an injector's when it injects. A
+    negative one is the well's connections flowing the other way (crossflow), so it is shown red.
+
+    :param value: The rate or volume.
+    :param spec: Format specification for a number.
+    :returns: The text, a dash for `NaN`, in red when negative.
+    """
+    from rich.text import Text
+
+    shown = format_or_dash(value, spec)
+    return Text(shown, style="red") if value < 0 else shown
 
 
 def build_display_observer(display: Display, *, every: Integer = 1) -> RunObserver | None:
@@ -784,22 +807,41 @@ class LivePanelObserver(RunObserver):
             parts += ["", metrics]
 
         if self.show_wells and report.wells:
-            wells = Table(title="Wells", title_justify="left", box=None, pad_edge=False)
-            wells.add_column("well", style="bold")
-            for column in ("BHP", "oil", "water", "gas", "cum oil", "cum water", "cum gas"):
-                wells.add_column(column, justify="right")
-            for well in report.wells:
-                wells.add_row(
-                    well.name,
-                    format_or_dash(well.bottom_hole_pressure, ".1f"),
-                    format_or_dash(well.oil_rate, ",.1f"),
-                    format_or_dash(well.water_rate, ",.1f"),
-                    format_or_dash(well.gas_rate, ",.0f"),
-                    format_or_dash(well.cumulative_oil, ",.0f"),
-                    format_or_dash(well.cumulative_water, ",.0f"),
-                    format_or_dash(well.cumulative_gas, ",.0f"),
+            for title, style, injectors in (
+                ("Producers", "green", False),
+                ("Injectors", "blue", True),
+            ):
+                group = [well for well in report.wells if well.is_injector == injectors]
+                if not group:
+                    continue
+                # Wells that are flowing come first, in the deck's order
+                group.sort(key=lambda well: math.isnan(well.bottom_hole_pressure))
+                wells = Table(
+                    title=Text(f"{title} ({len(group)})", style=f"bold {style}"),
+                    title_justify="left",
+                    box=None,
+                    pad_edge=False,
                 )
-            parts += ["", wells]
+                wells.add_column("well", style=f"bold {style}")
+                for column in ("BHP", "oil", "water", "gas", "cum oil", "cum water", "cum gas"):
+                    wells.add_column(column, justify="right")
+                for well in group:
+                    wells.add_row(
+                        well.name,
+                        format_or_dash(well.bottom_hole_pressure, ".1f"),
+                        *(
+                            format_well_volume(value, spec)
+                            for value, spec in (
+                                (well.oil_rate, ",.1f"),
+                                (well.water_rate, ",.1f"),
+                                (well.gas_rate, ",.0f"),
+                                (well.cumulative_oil, ",.0f"),
+                                (well.cumulative_water, ",.0f"),
+                                (well.cumulative_gas, ",.0f"),
+                            )
+                        ),
+                    )
+                parts += ["", wells]
 
         if self.last_cut is not None:
             parts += [

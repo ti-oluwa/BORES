@@ -48,6 +48,7 @@ from bores.solvers.wells import refresh_well_layout
 from bores.solvers.workspace import SolverWorkspace, build_solver_workspace
 from bores.timestep.control import Time, Timer
 from bores.types import Boolean, FluidPhase, Integer, Number, UnitSystem
+from bores.wells.compile import WellKind
 
 __all__ = ["RunSummary", "RunUpdate", "run", "states_of"]
 
@@ -769,6 +770,7 @@ def build_step_report(
                 cumulative_oil=float(wells_workspace.cumulative_oil_volumes[row]),
                 cumulative_water=float(wells_workspace.cumulative_water_volumes[row]),
                 cumulative_gas=float(wells_workspace.cumulative_gas_volumes[row]),
+                is_injector=bool(terms.compiled.well_kinds[row] == WellKind.INJECTOR),
             )
             for row, name in enumerate(terms.compiled.names)
         )
