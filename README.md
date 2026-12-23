@@ -185,6 +185,17 @@ for state in stream.replay(indices=[0, 10, 20]):  # or `predicate=` on the entry
     print(state.time)
 ```
 
+Read one field, or a few cells of it, without the rest of the state with `store.load_array(("reservoir", "pressure"), index=10, selection=slice(0, 100))`. Code that has to keep control of its own loop can leave out `source` and call `stream.put(state)`.
+
+HDF5 (`.h5`) and Zarr (`.zarr`) both compress the arrays without loss. A state with 113,000 cells, 21 MB in memory, takes about 270 ms to write and 7.3 MB on disk with HDF5, and 130 ms and 7.2 MB with Zarr. HDF5 makes one file that most tools can open. Zarr makes a directory with about 50 files for such a state, can be read while the run still writes, and loses nothing but the last state if the run is killed. The options of each store go to `open_store`, or to `to_file(..., store_options={...})`:
+
+```python
+open_store("spe1.h5", compression="gzip", compression_opts=6)  # smaller, slower; None for no compression
+open_store("spe1.zarr", compressor="lz4")  # half the time, files about 15% larger
+```
+
+JSON and YAML are for small, readable files: they hold everything in memory and store arrays as text.
+
 Keep every tenth state with `save=lambda state: ...`, stop on a condition with `stream.until(...)`, or checkpoint with `checkpoint_store=` and `checkpoint_interval=` so a crash costs minutes, not the run.
 
 ## Run an ensemble
