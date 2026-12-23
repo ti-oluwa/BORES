@@ -5,8 +5,9 @@ The readers take directories (`proc_root`, `cgroup_root`) as arguments, so a tes
 a made-up tree. `detect_system_info` is the one function that asks the real machine, and the
 planners take a `SystemInfo`, which a test can build by hand. `plan_execution` turns it and a
 request into an `ExecutionPlan`: how many worker processes, how many threads each, and the memory
-the ensemble may use. `workers x threads <= cores` holds for
-every automatic choice.
+the ensemble may use. `workers x threads <= cores` holds for every automatic choice, where the
+cores are the physical ones unless the logical ones are asked for: a step's kernels keep a core
+busy, so a second thread on it gains nothing (measured).
 
 Threads: BLAS and OpenMP read their budget when a worker starts, so `thread_budget_environment`
 sets those variables around `Process.start()`. `NUMBA_NUM_THREADS` is never changed here, since
@@ -115,6 +116,9 @@ class SystemInfo:
 
     logical_core_count: Integer
     """Logical cores of the machine (`os.cpu_count`)."""
+
+    physical_core_count: Integer | None = None
+    """Physical cores of the machine (the host's, in a container), `None` where it is unknown."""
 
     affinity_core_count: Integer | None = None
     """Cores this process may run on (`os.sched_getaffinity`), `None` where there is no such call."""
@@ -342,6 +346,7 @@ def detect_system_info(
     limit, usage = read_cgroup_memory(proc_root=proc_root, cgroup_root=cgroup_root)
     info = SystemInfo(
         logical_core_count=os.cpu_count() or 1,
+        physical_core_count=psutil.cpu_count(logical=False) or None,
         affinity_core_count=affinity,
         cpuset_core_count=read_cpuset_core_count(proc_root=proc_root, cgroup_root=cgroup_root),
         cgroup_cpu_limit=read_cgroup_cpu_limit(proc_root=proc_root, cgroup_root=cgroup_root),
@@ -355,9 +360,10 @@ def detect_system_info(
         platform=sys.platform,
     )
     logger.debug(
-        "System: %d logical cores (affinity %s, cpuset %s, cpu limit %s), memory %d available of "
+        "System: %d logical cores (%s physical, affinity %s, cpuset %s, cpu limit %s), memory %d available of "
         "%d total (container limit %s, in use %s), container %s, platform %s.",
         info.logical_core_count,
+        info.physical_core_count,
         info.affinity_core_count,
         info.cpuset_core_count,
         info.cgroup_cpu_limit,
@@ -371,18 +377,23 @@ def detect_system_info(
     return info
 
 
-def available_core_count(*, info: SystemInfo) -> int:
+def available_core_count(*, info: SystemInfo, use_logical_cores: Boolean = False) -> int:
     """
     Cores the ensemble may use.
 
-    The smallest of the logical count, the CPU affinity and the cpuset size, then held down by
-    the container's CPU quota. A fractional quota is rounded up (as the JVM does), so 1.5 cores
-    gives 2, but never above the logical, affinity or cpuset count; the result is at least one.
+    The smallest of the physical core count, the CPU affinity and the cpuset size, then held down
+    by the container's CPU quota. A fractional quota is rounded up (as the JVM does), so 1.5 cores
+    gives 2, but never above the other counts; the result is at least one. The affinity and the
+    cpuset count logical cores, and nothing here says which of them share a physical one.
 
     :param info: What the machine reports.
+    :param use_logical_cores: Count the logical cores instead of the physical ones. The logical
+        count is also used when the physical one is unknown.
     :returns: At least one.
     """
     count = info.logical_core_count
+    if info.physical_core_count is not None and not use_logical_cores:
+        count = min(count, info.physical_core_count)
     if info.affinity_core_count is not None:
         count = min(count, info.affinity_core_count)
     if info.cpuset_core_count is not None:
@@ -459,6 +470,7 @@ def plan_execution(
     thread_count: Integer | None = None,
     memory_budget: Integer | None = None,
     serial_row_limit: Integer = SERIAL_ROW_LIMIT,
+    use_logical_cores: Boolean = False,
 ) -> ExecutionPlan:
     """
     Choose how many workers and threads to use.
@@ -477,6 +489,7 @@ def plan_execution(
     :param thread_count: Requested threads per worker, `None` to choose.
     :param memory_budget: Bytes for all workers, `None` for 80% of the available memory.
     :param serial_row_limit: Cells up to which a step uses one thread.
+    :param use_logical_cores: Plan for the logical cores instead of the physical ones.
     :returns: The plan.
     :raises ValidationError: If a count or the memory is not positive.
     """
@@ -491,7 +504,7 @@ def plan_execution(
     if member_count < 0:
         raise ValidationError(f"`member_count` must not be negative, got {member_count}.")
 
-    cores = available_core_count(info=info)
+    cores = available_core_count(info=info, use_logical_cores=use_logical_cores)
     budget = (
         int(memory_budget)
         if memory_budget is not None

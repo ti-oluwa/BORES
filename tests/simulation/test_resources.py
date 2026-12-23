@@ -398,6 +398,26 @@ class TestAvailableCoreCount:
     ) -> None:
         assert available_core_count(info=make_info(**changes)) == expected
 
+    @pytest.mark.parametrize(
+        ("changes", "expected"),
+        [
+            ({"physical_core_count": 4}, 4),
+            ({"physical_core_count": None}, 8),
+            ({"physical_core_count": 4, "affinity_core_count": 2}, 2),
+            ({"physical_core_count": 4, "affinity_core_count": 6}, 4),
+            ({"physical_core_count": 4, "cgroup_cpu_limit": 1.5}, 2),
+            ({"physical_core_count": 4, "cgroup_cpu_limit": 6.0}, 4),
+        ],
+    )
+    def test_physical_cores_hold_down_the_logical_ones_where_they_are_known(
+        self, changes: dict, expected: int
+    ) -> None:
+        assert available_core_count(info=make_info(**changes)) == expected
+
+    def test_logical_cores_are_counted_when_asked_for(self) -> None:
+        info = make_info(physical_core_count=4)
+        assert available_core_count(info=info, use_logical_cores=True) == 8
+
 
 class TestAvailableMemory:
     """Container room holds down the memory the system reports free."""
@@ -522,6 +542,20 @@ class TestPlanExecution:
         arguments = {"member_count": 1, **arguments}
         with pytest.raises(ValidationError):
             plan_execution(info=make_info(), **arguments)
+
+    @pytest.mark.parametrize(
+        ("use_logical_cores", "expected"), [(False, (4, 1, 4)), (True, (8, 1, 8))]
+    )
+    def test_the_plan_is_made_for_physical_cores_unless_asked_otherwise(
+        self, use_logical_cores: bool, expected: tuple[int, int, int]
+    ) -> None:
+        plan = plan_execution(
+            member_count=100,
+            info=make_info(physical_core_count=4),
+            member_memory=GIB // 4,
+            use_logical_cores=use_logical_cores,
+        )
+        assert (plan.worker_count, plan.thread_count, plan.core_count) == expected
 
     @pytest.mark.parametrize("cores", [1, 2, 6, 16])
     def test_automatic_workers_times_threads_never_exceed_cores(self, cores: int) -> None:

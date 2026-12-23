@@ -172,6 +172,46 @@ for state in stream.replay(indices=[0, 10, 20]):  # or `predicate=` on the entry
 
 Keep every tenth state with `save=lambda state: ...`, stop on a condition with `stream.until(...)`, or checkpoint with `checkpoint_store=` and `checkpoint_interval=` so a crash costs minutes, not the run.
 
+## Run an ensemble
+
+`bores.run` also takes several cases, or an `Ensemble` with names and policies. A member is a case, a deck with the changes that make it differ (`DeckMember`), or a function that builds the case from the member's parameters:
+
+```python
+base = bores.DeckFile("path/to/MODEL.DATA", encoding="utf-8")
+
+
+def with_vertical_permeability(factor):
+    case = bores.SimulationCase.from_deck(base, temperature=200.0)
+    return change_permeability(case, factor)  # your own function, returning case.update(...)
+
+
+samples = bores.sample_latin_hypercube({"factor": (0.1, 2.0)}, count=20, seed=7)
+ensemble = bores.Ensemble(
+    [
+        bores.Member(id=f"kv-{number}", case=with_vertical_permeability, parameters=sample)
+        for number, sample in enumerate(samples)
+    ],
+    name="kv",
+    output=bores.EnsembleOutput(directory="results/kv", history=True),
+)
+
+for update in bores.run(ensemble, display="bar"):
+    if update.result is not None:  # a member ended
+        print(update.member, update.result.status.value)
+
+summary = update.summary
+summary.as_dataframe()  # one row per member: status, parameters, steps, failure
+summary.results["kv-3"].load_report().as_dataframe()  # the deck's SUMMARY vectors of one member
+summary.results["kv-3"].load_history().steps_table()  # its steps, kept because of history=True
+```
+
+The members run one after another in this process. Running them in worker processes is planned (`executor="process"` is not available yet). A deck or a function is the light way to give a member: its case is built just before it runs and dropped when it ends, and the summary vectors go to disk instead of memory.
+
+- **Failures**: a member that fails does not raise or stop the others. Its result has the error and its traceback, and `summary.raise_for_failures()` raises if you need all of them. `Ensemble(..., maximum_failures=0)` stops at the first failure and raises `EnsembleError`; `member_timeout=3600` ends members that take too long.
+- **Stopping**: `bores.stop()` in the loop stops the ensemble. Each member's run id is `"<ensemble>/<member>"`, so `bores.stop(target="kv/kv-3")` stops a running one. Pass `group=bores.RunGroup(name="kv")` to `run` to hold all the handles: `group.stop()`, or `group.members()["kv-3"].stop()` also before its turn.
+- **Results and resuming**: without a `directory`, files go to a temporary one that is removed with the results. With one, `EnsembleOutput(directory=..., resume=True)` skips the members that finished in an earlier run. A member is known by its id and parameters, so a change of its case is not noticed.
+- **Watching**: `display` is `"bar"`, `"log"` or `"panel"` (a table of the members). `observers` takes `EnsembleObserver`s, which hear of each member's start, end and latest step, at most four times a second. `member_observers=lambda member: [...]` gives each member's run ordinary observers of its own, which see every step, and `metrics` are recorded for every member.
+
 ## Edit a case without rebuilding it
 
 Cases and their parts are frozen. `update` returns a changed copy that shares everything you did not touch, so it is cheap even on a large grid.

@@ -1,11 +1,17 @@
 """BORES-specific error classes."""
 
+import typing
+
+if typing.TYPE_CHECKING:
+    from bores.simulation.ensemble import EnsembleSummary
+
 __all__ = [
     "ActionError",
     "BORESError",
     "CompilationError",
     "ComputationError",
     "DeserializationError",
+    "EnsembleError",
     "EventError",
     "ModelCompilationError",
     "PreconditionerError",
@@ -97,6 +103,21 @@ class TimingError(SimulationError):
     """Raised when there is an error related to simulation timing."""
 
     pass
+
+
+class EnsembleError(SimulationError):
+    """
+    Raised when members of an ensemble failed: more of them than its `maximum_failures`, or any when
+    `EnsembleSummary.raise_for_failures` is called.
+    """
+
+    def __init__(self, message: str, *, summary: "EnsembleSummary | None" = None) -> None:
+        """
+        :param message: Which members failed.
+        :param summary: What the ensemble did, with the result of every member that ended.
+        """
+        super().__init__(message)
+        self.summary = summary
 
 
 class StopSimulation(Exception):

@@ -1,7 +1,9 @@
 """Tests for `bores.simulation.metrics`: user metrics recorded at every accepted step."""
 
 import logging
+import pickle
 
+import attrs
 import numpy as np
 import pytest
 
@@ -27,6 +29,16 @@ from tests.simulation.test_run import make_fresh_case
 @metric(name="double_pressure", unit="psi")
 def double_pressure(context) -> float:
     return 2.0 * context.report.average_pressure
+
+
+def compute_plain(context) -> float:
+    return 1.0
+
+
+class Decorated:
+    @metric(name="half_pressure")
+    def half_pressure(context) -> float:  # type: ignore[misc]
+        return 0.5 * context.report.average_pressure
 
 
 def run_with_metrics(metrics: list[Metric], *observers) -> HistoryObserver:
@@ -65,15 +77,29 @@ class TestDefaultMetrics:
 
 
 class TestPickling:
-    """A built-in metric pickles, so a case's run options can be sent to another process."""
+    """A metric pickles, so it can be sent to another process."""
 
     @pytest.mark.parametrize("metric_", DEFAULT_METRICS, ids=lambda item: item.name)
     def test_a_built_in_metric_comes_back_equal(self, metric_: Metric) -> None:
-        import pickle
+        assert pickle.loads(pickle.dumps(metric_, protocol=5)) == metric_
 
-        copy = pickle.loads(pickle.dumps(metric_, protocol=5))
-        assert copy == metric_
-        assert copy.name == metric_.name
+    @pytest.mark.parametrize(
+        "metric_",
+        [
+            double_pressure,
+            Decorated.half_pressure,
+            attrs.evolve(double_pressure, name="renamed", every=7, format="{:.1f}"),
+            Metric(name="plain", compute=compute_plain, unit="bar", every=2),
+        ],
+        ids=["decorated", "decorated in a class", "changed after decorating", "plain function"],
+    )
+    def test_a_user_metric_of_a_module_comes_back_equal(self, metric_: Metric) -> None:
+        assert pickle.loads(pickle.dumps(metric_, protocol=5)) == metric_
+
+    def test_a_metric_whose_function_no_module_holds_is_refused(self) -> None:
+        local = metric(name="local")(lambda context: 1.0)
+        with pytest.raises((pickle.PicklingError, AttributeError), match="lambda"):
+            pickle.dumps(local)
 
 
 @pytest.mark.integration
@@ -147,8 +173,6 @@ class TestMetricRecorder:
 
 class TestCountBytes:
     def test_it_sums_arrays_once_through_containers_and_views(self) -> None:
-        import attrs
-
         @attrs.define
         class Holder:
             first: np.ndarray

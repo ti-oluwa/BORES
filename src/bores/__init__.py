@@ -14,25 +14,46 @@ from .simulation.control import RunStatus as RunStatus
 from .simulation.control import active_runs as active_runs
 from .simulation.control import is_running as is_running
 from .simulation.control import stop as stop
+from .simulation.ensemble import DeckMember as DeckMember
+from .simulation.ensemble import Ensemble as Ensemble
+from .simulation.ensemble import EnsembleEvent as EnsembleEvent
+from .simulation.ensemble import EnsembleOutput as EnsembleOutput
+from .simulation.ensemble import EnsembleSummary as EnsembleSummary
+from .simulation.ensemble import EnsembleUpdate as EnsembleUpdate
+from .simulation.ensemble import Member as Member
+from .simulation.ensemble import MemberResult as MemberResult
 from .simulation.metrics import DEFAULT_METRICS as DEFAULT_METRICS
 from .simulation.metrics import Metric as Metric
 from .simulation.metrics import metric as metric
 from .simulation.metrics import peak_rss as peak_rss
 from .simulation.metrics import process_rss as process_rss
+from .simulation.observers import EnsembleObserver as EnsembleObserver
 from .simulation.observers import HistoryObserver as HistoryObserver
 from .simulation.observers import LogObserver as LogObserver
 from .simulation.observers import RunObserver as RunObserver
 from .simulation.options import NewtonOptions as NewtonOptions
 from .simulation.run import run as run
 from .simulation.run import states_of as states_of
+from .simulation.sampling import sample_grid as sample_grid
+from .simulation.sampling import sample_latin_hypercube as sample_latin_hypercube
+from .simulation.sampling import sample_uniform as sample_uniform
 from .types import UnitSystem as UnitSystem
 from .updates import update as update
 
 __all__ = [
     "DEFAULT_METRICS",
     "DeckFile",
+    "DeckMember",
+    "Ensemble",
+    "EnsembleEvent",
+    "EnsembleObserver",
+    "EnsembleOutput",
+    "EnsembleSummary",
+    "EnsembleUpdate",
     "HistoryObserver",
     "LogObserver",
+    "Member",
+    "MemberResult",
     "Metric",
     "NewtonOptions",
     "RunGroup",
@@ -50,6 +71,9 @@ __all__ = [
     "peak_rss",
     "process_rss",
     "run",
+    "sample_grid",
+    "sample_latin_hypercube",
+    "sample_uniform",
     "states_of",
     "stop",
     "update",

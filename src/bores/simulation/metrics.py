@@ -42,6 +42,8 @@ history.steps_table()
 
 from __future__ import annotations
 
+import functools
+import importlib
 import os
 import sys
 import typing
@@ -123,6 +125,54 @@ class Metric:
         :returns: The value, or `None` for no value at this step.
         """
         return self.compute(context)
+
+    def __reduce__(self) -> tuple[typing.Callable[..., Metric], tuple[typing.Any, ...]]:
+        """
+        Pickles the function by its module and name. Under `@metric` that name holds the `Metric`,
+        not the function, which a plain pickle refuses, so the function is then found through it.
+        """
+        settings = (self.name, self.unit, self.format, self.every)
+        module = getattr(self.compute, "__module__", None)
+        qualified_name = getattr(self.compute, "__qualname__", None)
+        if module is not None and qualified_name is not None:
+            try:
+                named = find_by_name(module=module, qualified_name=qualified_name)
+            except (ImportError, AttributeError):
+                named = None
+            if isinstance(named, Metric) and named.compute is self.compute:
+                return load_decorated_metric, (module, qualified_name, *settings)
+        return Metric, (self.name, self.compute, *settings[1:])
+
+
+def find_by_name(*, module: str, qualified_name: str) -> typing.Any:
+    """
+    Imports a module and looks up what a dotted name in it holds.
+
+    :param module: Name of the module.
+    :param qualified_name: The `__qualname__` of what to find.
+    :returns: What the name holds.
+    :raises ImportError: If the module cannot be imported.
+    :raises AttributeError: If it has no such name, as for a function made inside another.
+    """
+    return functools.reduce(getattr, qualified_name.split("."), importlib.import_module(module))
+
+
+def load_decorated_metric(
+    module: str, qualified_name: str, name: str, unit: str, format: str, every: Integer
+) -> Metric:
+    """
+    Rebuilds a pickled metric whose function was decorated with `@metric`.
+
+    :param module: Module the function is in.
+    :param qualified_name: The function's name, which holds the decorated `Metric`.
+    :param name: Name of the metric.
+    :param unit: Unit the value is shown with.
+    :param format: Format of the value.
+    :param every: Evaluated at every this many accepted steps.
+    :returns: The metric.
+    """
+    decorated = find_by_name(module=module, qualified_name=qualified_name)
+    return Metric(name=name, compute=decorated.compute, unit=unit, format=format, every=every)
 
 
 def metric(
