@@ -52,8 +52,8 @@ from bores.simulation.ensemble.executors.base import (
     MemberJob,
     MemberProgressed,
 )
+from bores.simulation.ensemble.executors.cache_lock import install_numba_cache_lock
 from bores.simulation.ensemble.executors.interrupts import InterruptWatch
-from bores.simulation.ensemble.executors.numba_cache import install_numba_cache_lock
 from bores.simulation.ensemble.executors.worker import (
     MISSING_GUARD,
     MemberReport,

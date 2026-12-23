@@ -49,7 +49,7 @@ from bores.simulation.ensemble.executors.base import (
     MemberJob,
     MemberProgressed,
 )
-from bores.simulation.ensemble.executors.numba_cache import install_numba_cache_lock
+from bores.simulation.ensemble.executors.cache_lock import install_numba_cache_lock
 from bores.simulation.ensemble.resources.threads import set_numba_thread_count
 from bores.simulation.ensemble.results.base import MemberFailure
 from bores.simulation.ensemble.scheduler import FailureKind, MemberState
