@@ -10,14 +10,8 @@ import pytest
 
 import bores
 from bores.errors import ValidationError
-from bores.simulation.control import (
-    RunGroup,
-    RunHandle,
-    RunStatus,
-    leave_current,
-    make_current,
-)
-from bores.simulation.run import RunSummary
+from bores.simulation.control import RunGroup, RunHandle, RunStatus, leave_current, make_current
+from bores.simulation.results import RunSummary
 
 
 @pytest.fixture

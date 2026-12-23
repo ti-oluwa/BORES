@@ -104,7 +104,8 @@ from bores.simulation.resources import (
     WORKER_MEMORY_FLOOR,
     estimate_member_memory,
 )
-from bores.simulation.run import RunSummary, _run_case
+from bores.simulation.results import RunSummary
+from bores.simulation.run import run_case
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.simulation.scheduler import (
     TERMINAL_STATES,
@@ -1511,7 +1512,7 @@ def execute_member(
             observers.extend(job.member_observers(job.member_id))
 
         # The case is held by the run alone, so it goes when the run ends
-        stepper = _run_case(
+        stepper = run_case(
             job.member.build_case(),
             newton_options=job.newton_options,
             observers=observers,

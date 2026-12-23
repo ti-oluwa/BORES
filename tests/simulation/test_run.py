@@ -22,7 +22,8 @@ from bores.simulation.control import RunHandle, RunStatus
 from bores.simulation.monitoring.history import HistoryObserver
 from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport
-from bores.simulation.run import RunSummary, run, states_of
+from bores.simulation.results import RunSummary
+from bores.simulation.run import run, states_of
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 from tests.factories import CO2STORE_GAS_WATER_DECK

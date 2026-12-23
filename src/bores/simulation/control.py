@@ -27,17 +27,9 @@ from bores.errors import ValidationError
 from bores.types import Boolean, Integer
 
 if typing.TYPE_CHECKING:
-    from bores.simulation.run import RunSummary
+    from bores.simulation.results import RunSummary
 
-__all__ = [
-    "RunGroup",
-    "RunHandle",
-    "RunStatus",
-    "RunTarget",
-    "active_runs",
-    "is_running",
-    "stop",
-]
+__all__ = ["RunGroup", "RunHandle", "RunStatus", "RunTarget", "active_runs", "is_running", "stop"]
 
 logger = logging.getLogger(__name__)
 

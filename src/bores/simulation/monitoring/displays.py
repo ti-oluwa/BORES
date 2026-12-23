@@ -15,7 +15,7 @@ from bores.types import Integer
 
 if typing.TYPE_CHECKING:
     from bores.simulation.monitoring.metrics import Metric
-    from bores.simulation.run import RunSummary
+    from bores.simulation.results import RunSummary
 
 __all__ = ["Display", "LogObserver", "ProgressObserver", "build_display_observer"]
 

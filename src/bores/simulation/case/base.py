@@ -50,7 +50,8 @@ if typing.TYPE_CHECKING:
     from bores.simulation.monitoring.metrics import Metric
     from bores.simulation.monitoring.observers import RunObserver
     from bores.simulation.monitoring.reports import StepReport
-    from bores.simulation.run import RunSummary, RunUpdate, YieldStates
+    from bores.simulation.results import RunSummary, RunUpdate
+    from bores.simulation.run import YieldStates
     from bores.simulation.runspec.options.newton import NewtonOptions
 
 __all__ = ["SimulationCase"]

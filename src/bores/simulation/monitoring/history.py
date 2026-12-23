@@ -15,7 +15,7 @@ from bores.types import Number
 if typing.TYPE_CHECKING:
     import pandas as pd
 
-    from bores.simulation.run import RunSummary
+    from bores.simulation.results import RunSummary
 
 __all__ = ["HistoryObserver"]
 

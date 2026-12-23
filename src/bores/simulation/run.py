@@ -1,8 +1,8 @@
 """
-The main run loop of the simulation.
+Running a simulation: `run`, and the loop that drives one case.
 
-`run` is a generator. By default, it builds no states and yields the `RunSummary` alone after every
-accepted step, which is all a caller needs who only wants the summary report. With
+`run` returns a generator. By default, it builds no states and yields the `RunSummary` alone after
+every accepted step, which is all a caller needs who only wants the summary report. With
 `yield_states=True` it yields a `RunUpdate`, the model state with the `RunSummary` so far, first
 for the initial state, then after every `output_frequency` accepted steps and after the last
 one.
@@ -10,7 +10,7 @@ one.
 The summary is one live object, so the last item yielded is the finished summary.
 It owns the clock and the schedule. The solver (`bores.solvers`) owns the step.
 
-`run` only picks the runner: `_run_case` for one case, `bores.simulation.ensemble` for several.
+`run` only picks the runner: `run_case` for one case, `bores.simulation.ensemble` for several.
 """
 
 import logging
@@ -26,7 +26,6 @@ from bores.constants import ConstantsContext
 from bores.errors import StopSimulation, ValidationError
 from bores.reservoir.workspace import load_reservoir_state
 from bores.schedule.base import Firings
-from bores.schedule.summary import SummaryReport
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.control import RunGroup, RunHandle, RunStatus, leave_current, make_current
 from bores.simulation.monitoring.displays import Display, build_display_observer
@@ -34,9 +33,10 @@ from bores.simulation.monitoring.ensemble import EnsembleObserver
 from bores.simulation.monitoring.metrics import Metric, MetricContext, MetricRecorder, count_bytes
 from bores.simulation.monitoring.observers import RunObserver, notify
 from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport, WellReport
+from bores.simulation.results import RunSummary, RunUpdate
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.convergence import ConvergenceReport
-from bores.solvers.ledger import MaterialBalanceLedger, build_ledger, compute_in_place_volumes
+from bores.solvers.ledger import build_ledger, compute_in_place_volumes
 from bores.solvers.newton import NewtonFailure, NewtonResult
 from bores.solvers.quiescence import compute_quiescent_source
 from bores.solvers.step import solve_timestep
@@ -46,7 +46,7 @@ from bores.timestep.control import Time, Timer
 from bores.types import Boolean, FluidPhase, Integer, Number, UnitSystem
 from bores.wells.compile import WellKind
 
-__all__ = ["RunSummary", "RunUpdate", "run", "states_of"]
+__all__ = ["YieldStates", "run", "run_case", "states_of"]
 
 if typing.TYPE_CHECKING:
     from bores.simulation.ensemble import (
@@ -67,68 +67,8 @@ PRESSURE_UNITS: dict[UnitSystem, str] = {
 """The unit pressures are shown in, by unit system."""
 
 
-@attrs.define(slots=True)
-class RunSummary:
-    """What a run did, returned by `run` when it finishes."""
-
-    steps: Integer = 0
-    """Accepted steps."""
-
-    rejections: Integer = 0
-    """Steps that were cut and retried."""
-
-    newton_iterations: Integer = 0
-    """Newton iterations over the accepted steps."""
-
-    time: Number = 0.0
-    """Simulation time reached, in the model's time unit as the timer counts it, so nothing is
-    converted away from the compiled case. The reports observers get are in days."""
-
-    wall_time: Number = 0.0
-    """Seconds spent in the loop."""
-
-    stopped_by_schedule: Boolean = False
-    """Whether an `EndRun` action ended the run."""
-
-    stop_reason: str | None = None
-    """Why the run ended early: the reason given to `stop`, or the `EndRun` action's. `None` if the
-    run reached the end of its timer, even if a stop came during its last step."""
-
-    cumulative_mass_balance_error: tuple[Number, ...] = ()
-    """
-    Per component, the sum over the accepted steps of the converged step's `dt |sum R| / sum PV`:
-    what the run lost or made up, as a fraction of the pore volume, counting the wells and the
-    boundaries as inflow and outflow. Zero for a run that conserves mass.
-    """
-
-    maximum_mass_balance_error: Number = 0.0
-    """The largest `dt |sum R| / sum PV` of any accepted step, over the components."""
-
-    ledger: MaterialBalanceLedger | None = None
-    """
-    The material balance of the run by component, in surface volumes: what was in the grid, what
-    the injectors and the boundaries put in, what the producers took out and what was left.
-    """
-
-    report: SummaryReport | None = None
-    """
-    The summary vectors the case's schedule recorded during the run: `case.summary`, which the
-    `SUMMARY` section of a deck fills. `report.as_dataframe()` is the table of them.
-    """
-
-
 YieldStates = bool | typing.Collection[int] | typing.Callable[[StepReport], bool]
 """What `yield_states` takes: a switch, the accepted step numbers wanted, or a predicate."""
-
-
-class RunUpdate(typing.NamedTuple):
-    """What `run` yields when it yields states."""
-
-    state: BlackOilModelState
-    """The model state, with the case's precision."""
-
-    summary: RunSummary
-    """What the run has done so far. The same object every time, so it is final after the last."""
 
 
 @typing.overload
@@ -261,7 +201,7 @@ def run(
             )
         if any(isinstance(observer, EnsembleObserver) for observer in observers):
             raise ValidationError("An `EnsembleObserver` cannot watch the run of one case.")
-        return _run_case(
+        return run_case(
             case,
             yield_states=yield_states,
             newton_options=newton_options,
@@ -298,7 +238,7 @@ def run(
     )
 
 
-def _run_case(
+def run_case(
     case: SimulationCase,
     *,
     yield_states: YieldStates = False,
@@ -417,7 +357,7 @@ def _run(
     validate: Boolean = True,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]:
     """
-    Main simulation run loop. `_run_case` drives it one item at a time and holds the constants and the
+    Main simulation run loop. `run_case` drives it one item at a time and holds the constants and the
     log fields (`log_fields`, updated here) only while it computes.
     """
     runspec = case.runspec

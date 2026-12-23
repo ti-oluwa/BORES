@@ -14,7 +14,7 @@ from bores.types import Integer, Number
 if typing.TYPE_CHECKING:
     from rich.text import Text
 
-    from bores.simulation.run import RunSummary
+    from bores.simulation.results import RunSummary
 
 __all__ = ["LivePanelObserver"]
 

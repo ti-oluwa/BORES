@@ -61,7 +61,8 @@ from bores.simulation.resources import (
     WORKER_MEMORY_FLOOR,
     estimate_member_memory,
 )
-from bores.simulation.run import RunSummary, run
+from bores.simulation.results import RunSummary
+from bores.simulation.run import run
 from bores.simulation.scheduler import FailureKind, MemberState, SchedulerOptions
 from bores.types import Integer, Number, UnitSystem
 from tests.factories import SPE1_DECK
