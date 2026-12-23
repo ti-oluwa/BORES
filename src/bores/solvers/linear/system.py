@@ -11,6 +11,7 @@ three-dimensional models. An aquifer's coupling between its cells is still left 
 
 import typing
 
+import attrs
 import numpy as np
 import scipy.sparse as sparse
 from scipy.sparse.linalg import LinearOperator
@@ -18,7 +19,12 @@ from scipy.sparse.linalg import LinearOperator
 from bores.errors import PreconditionerError, SimulationError, SolverError
 from bores.simulation.options import NewtonOptions
 from bores.solvers.boundary import AquiferLowRank, get_aquifer_coupling, get_aquifer_low_rank
-from bores.solvers.linear.krylov import KRYLOV_METHODS, solve_krylov_system
+from bores.solvers.linear.krylov import (
+    KRYLOV_METHODS,
+    BlockFactorization,
+    KrylovSolution,
+    solve_krylov_system,
+)
 from bores.solvers.linear.merge import build_merged_matrices
 from bores.solvers.linear.preconditioners import build_preconditioner
 from bores.solvers.linear.scaling import scale_system
@@ -28,6 +34,7 @@ from bores.solvers.workspace import SolverWorkspace
 from bores.types import Boolean, Integer, Number
 
 __all__ = [
+    "LinearSolveMemory",
     "LinearSolveResult",
     "build_aquifer_border",
     "build_bordered_matrix",
@@ -36,6 +43,17 @@ __all__ = [
     "build_system_matrices",
     "solve_linear_system",
 ]
+
+
+@attrs.define
+class LinearSolveMemory:
+    """What the linear solves of one Newton loop keep, so a later solve can reuse the preconditioner."""
+
+    factorization: BlockFactorization | None = None
+    """The block ILU(0) of the last compiled solve, `None` before the first."""
+
+    iterations: Integer = 0
+    """Iterations the last compiled solve took."""
 
 
 class LinearSolveResult(typing.NamedTuple):
@@ -270,11 +288,62 @@ def compiled_solvers(*, solver: typing.Any) -> tuple[str, ...]:
     return tuple(compiled)
 
 
+def solve_compiled(
+    *,
+    blocked: sparse.bsr_array,
+    rhs: typing.Any,
+    name: str,
+    tolerance: Number,
+    newton_options: NewtonOptions,
+    memory: LinearSolveMemory | None,
+) -> KrylovSolution | None:
+    """
+    Solves with a compiled Krylov solver, on the preconditioner of the last solve when
+    `newton_options.reuse_factorization` allows it, and on a fresh one when that fails.
+
+    :param blocked: The matrix as blocks of three.
+    :param rhs: The right-hand side.
+    :param name: The solver, `"bicgstab"`, `"gmres"`, `"lgmres"` or `"gcrotmk"`.
+    :param tolerance: The relative residual to reach.
+    :param newton_options: The Newton settings.
+    :param memory: What the earlier solves of this Newton loop left, updated with this solve.
+    :returns: The solution, or `None` if it did not reach ten times the tolerance, which the
+        caller solves another way.
+    """
+    kept = None
+    if (
+        memory is not None
+        and newton_options.reuse_factorization
+        and memory.factorization is not None
+        and memory.iterations <= newton_options.factorization_refresh_iterations
+        and memory.factorization.factors.shape[0] == blocked.indices.shape[0]
+    ):
+        kept = memory.factorization
+
+    limit = 10.0 * tolerance
+    for factorization in (kept, None) if kept is not None else (None,):
+        result = solve_krylov_system(
+            blocked=blocked,
+            rhs=rhs,
+            solver=name,
+            tolerance=tolerance,
+            maximum_iterations=newton_options.maximum_linear_iterations,
+            factorization=factorization,
+        )
+        if result is not None and result.residual_norm <= limit:
+            if memory is not None:
+                memory.factorization = result.factorization
+                memory.iterations = result.iterations
+            return result
+    return None
+
+
 def solve_linear_system(
     *,
     workspace: SolverWorkspace,
     newton_options: NewtonOptions,
     tolerance: Number | None = None,
+    memory: LinearSolveMemory | None = None,
 ) -> LinearSolveResult:
     """
     Solves `J dx = -R` with the solver the options name, into `system.update`.
@@ -288,6 +357,8 @@ def solve_linear_system(
     :param newton_options: The Newton settings, which carry the linear solver settings.
     :param tolerance: The relative residual an iterative solve must reach, `linear_tolerance`
         without it.
+    :param memory: What the earlier solves of this Newton loop left, which
+        `newton_options.reuse_factorization` lets this solve reuse. It is updated.
     :returns: The relative residual and the number of Krylov iterations of the solve.
     :raises SimulationError: If the system cannot be solved.
     """
@@ -336,6 +407,7 @@ def solve_linear_system(
         )
 
     solution = None
+    compiled: KrylovSolution | None = None
     if (
         newton_options.use_compiled_solvers
         and block_size == 3
@@ -344,19 +416,19 @@ def solve_linear_system(
         and (small_system or newton_options.linear_preconditioner == "block_ilu")
     ):
         compiled_tolerance = newton_options.small_system_tolerance if small_system else tolerance
-        for name in compiled_solvers(solver=("bicgstab",) if small_system else solver):
-            solution = solve_krylov_system(
+        for name in compiled_solvers(
+            solver=("bicgstab", "gmres", "lgmres", "gcrotmk") if small_system else solver
+        ):
+            compiled = solve_compiled(
                 blocked=blocked,
                 rhs=rhs,
-                solver=name,
+                name=name,
                 tolerance=compiled_tolerance,
-                maximum_iterations=newton_options.maximum_linear_iterations,
+                newton_options=newton_options,
+                memory=memory,
             )
-            if solution is not None and np.linalg.norm(matrix @ solution - rhs) > (
-                10.0 * compiled_tolerance * np.linalg.norm(rhs)
-            ):
-                solution = None
-            if solution is not None:
+            if compiled is not None:
+                solution = compiled.solution
                 break
 
     try:
@@ -386,6 +458,10 @@ def solve_linear_system(
 
     system.update[:] = solution.reshape(system.update.shape)
     norm = np.linalg.norm(rhs)
+    if compiled is not None and solution is compiled.solution:
+        return LinearSolveResult(
+            residual_norm=compiled.residual_norm, iterations=compiled.iterations
+        )
     if border is not None:
         # The matrix without the cells' own entries of the coupling, with the coupling
         applied = (matrix - border.diagonal) @ solution + border.u @ (

@@ -263,10 +263,11 @@ class TestCompiledSmallSolve:
             )
             is None
         )
-        solution = solve_krylov_system(
+        result = solve_krylov_system(
             blocked=matrix, rhs=rhs, solver="bicgstab", tolerance=1e-6, maximum_iterations=100
         )
-        assert solution is not None
+        assert result is not None
+        solution = result.solution
         assert np.linalg.norm(matrix @ solution - rhs) <= 1e-5 * np.linalg.norm(rhs)
 
     def test_the_option_turns_it_off(self, monkeypatch: pytest.MonkeyPatch, assembled) -> None:
@@ -309,13 +310,40 @@ class TestCompiledSolvers:
         from bores.solvers.linear.krylov import solve_krylov_system
 
         matrix, rhs = make_slowly_converging_system()
-        solution = solve_krylov_system(
+        result = solve_krylov_system(
             blocked=matrix, rhs=rhs, solver=solver, tolerance=1e-9, maximum_iterations=100
         )
-        assert solution is not None
+        assert result is not None
+        solution = result.solution
         assert np.linalg.norm(matrix @ solution - rhs) <= 1e-8 * np.linalg.norm(rhs)
         exact = sparse.linalg.spsolve(matrix.tocsc(), rhs)
         assert np.linalg.norm(solution - exact) <= 1e-6 * np.linalg.norm(exact)
+
+    @pytest.mark.parametrize("solver", COMPILED_SOLVERS)
+    def test_the_iterations_and_the_true_residual_are_reported(self, solver: str) -> None:
+        from bores.solvers.linear.krylov import solve_krylov_system
+
+        matrix, rhs = make_slowly_converging_system()
+        result = solve_krylov_system(
+            blocked=matrix, rhs=rhs, solver=solver, tolerance=1e-9, maximum_iterations=100
+        )
+        assert result is not None
+        assert result.iterations > 0
+        expected = np.linalg.norm(matrix @ result.solution - rhs) / np.linalg.norm(rhs)
+        assert result.residual_norm == pytest.approx(expected, rel=1e-6)
+
+    @pytest.mark.parametrize("solver", COMPILED_SOLVERS)
+    def test_a_given_factorization_gives_the_same_solve_as_a_fresh_one(self, solver: str) -> None:
+        from bores.solvers.linear.krylov import solve_krylov_system
+
+        matrix, rhs = make_slowly_converging_system()
+        arguments = {"rhs": rhs, "solver": solver, "tolerance": 1e-9, "maximum_iterations": 100}
+        fresh = solve_krylov_system(blocked=matrix, **arguments)
+        reused = solve_krylov_system(
+            blocked=matrix, factorization=fresh.factorization, **arguments
+        )
+        assert reused.iterations == fresh.iterations
+        assert np.array_equal(reused.solution, fresh.solution)
 
     @pytest.mark.parametrize("solver", COMPILED_SOLVERS)
     def test_a_system_that_does_not_converge_in_the_cycles_given_is_returned_as_none(
@@ -336,14 +364,15 @@ class TestCompiledSolvers:
         from bores.solvers.linear.krylov import solve_krylov_system
 
         matrix, _ = make_slowly_converging_system()
-        solution = solve_krylov_system(
+        result = solve_krylov_system(
             blocked=matrix,
             rhs=np.zeros(matrix.shape[0]),
             solver=solver,
             tolerance=1e-6,
             maximum_iterations=10,
         )
-        assert solution is not None and not solution.any()
+        assert result is not None and not result.solution.any()
+        assert result.iterations == 0 and result.residual_norm == 0.0
 
     @pytest.mark.parametrize("solver", ["gmres", "lgmres", "gcrotmk"])
     def test_a_named_solver_runs_compiled_with_the_forcing_tolerance(
@@ -389,6 +418,26 @@ class TestCompiledSolvers:
             tolerance=1e-7,
         )
         assert seen == [("bicgstab", 1e-7)]
+
+    def test_a_small_system_tries_gmres_when_bicgstab_gives_up_before_the_direct_solve(
+        self, monkeypatch: pytest.MonkeyPatch, assembled: SolverWorkspace
+    ) -> None:
+        import bores.solvers.linear.system as system
+
+        if assembled.system.update.shape[1] != 3:
+            pytest.skip("The compiled solve is for three unknowns per cell")
+        real = system.solve_krylov_system
+        seen: list[tuple[str, float]] = []
+
+        def spy(**kwargs: object):
+            seen.append((kwargs["solver"], kwargs["tolerance"]))
+            return None if kwargs["solver"] == "bicgstab" else real(**kwargs)
+
+        monkeypatch.setattr(system, "solve_krylov_system", spy)
+        options = NewtonOptions(linear_solver="auto", small_system_tolerance=1e-7)
+        result = solve_linear_system(workspace=assembled, newton_options=options)
+        assert seen == [("bicgstab", 1e-7), ("gmres", 1e-7)]
+        assert result.residual_norm < 1e-6 and result.iterations > 0
 
     def test_another_preconditioner_leaves_a_large_system_to_scipy(
         self, monkeypatch: pytest.MonkeyPatch, assembled: SolverWorkspace
@@ -512,9 +561,81 @@ class TestParallelProduct:
                 )
         finally:
             numba.set_num_threads(threads)
-        assert all(solution is not None for solution in solutions)
-        assert np.linalg.norm(matrix @ solutions[0] - rhs) <= 1e-7 * np.linalg.norm(rhs)
-        assert np.array_equal(solutions[0], solutions[1])
+        assert all(result is not None for result in solutions)
+        assert np.linalg.norm(matrix @ solutions[0].solution - rhs) <= 1e-7 * np.linalg.norm(rhs)
+        assert np.array_equal(solutions[0].solution, solutions[1].solution)
+
+
+class TestLinearIterations:
+    """A solve reports the Krylov iterations it made."""
+
+    def test_a_compiled_solve_reports_a_positive_count(self, assembled: SolverWorkspace) -> None:
+        if assembled.system.update.shape[1] != 3:
+            pytest.skip("The compiled solve is for three unknowns per cell")
+        options = NewtonOptions(linear_solver="bicgstab", linear_preconditioner="block_ilu")
+        result = solve_linear_system(workspace=assembled, newton_options=options, tolerance=1e-10)
+        assert result.iterations > 0
+
+    def test_a_direct_solve_reports_none(self, assembled: SolverWorkspace) -> None:
+        options = NewtonOptions(linear_solver="direct")
+        assert solve_linear_system(workspace=assembled, newton_options=options).iterations == 0
+
+
+class TestFactorizationReuse:
+    """With `reuse_factorization` a Newton loop's later solves precondition with the first's factors."""
+
+    @staticmethod
+    def factorizations_used(
+        monkeypatch: pytest.MonkeyPatch, workspace: SolverWorkspace, options: NewtonOptions
+    ) -> list[object]:
+        import bores.solvers.linear.system as system
+        from bores.solvers.linear import LinearSolveMemory
+
+        real = system.solve_krylov_system
+        seen: list[object] = []
+
+        def spy(**kwargs: object):
+            seen.append(kwargs["factorization"])
+            return real(**kwargs)
+
+        monkeypatch.setattr(system, "solve_krylov_system", spy)
+        memory = LinearSolveMemory()
+        for _ in range(2):
+            solve_linear_system(
+                workspace=workspace, newton_options=options, tolerance=1e-7, memory=memory
+            )
+        return seen
+
+    def test_the_second_solve_uses_the_first_ones_factors(
+        self, monkeypatch: pytest.MonkeyPatch, assembled: SolverWorkspace
+    ) -> None:
+        if assembled.system.update.shape[1] != 3:
+            pytest.skip("The compiled solve is for three unknowns per cell")
+        options = NewtonOptions(
+            linear_solver="bicgstab",
+            linear_preconditioner="block_ilu",
+            reuse_factorization=True,
+            factorization_refresh_iterations=1000,
+        )
+        first, second = self.factorizations_used(monkeypatch, assembled, options)
+        assert first is None and second is not None
+
+    @pytest.mark.parametrize("reuse", [False, True])
+    def test_a_solve_after_a_long_one_or_without_the_option_factors_again(
+        self, monkeypatch: pytest.MonkeyPatch, assembled: SolverWorkspace, reuse: bool
+    ) -> None:
+        if assembled.system.update.shape[1] != 3:
+            pytest.skip("The compiled solve is for three unknowns per cell")
+        options = NewtonOptions(
+            linear_solver="bicgstab",
+            linear_preconditioner="block_ilu",
+            reuse_factorization=reuse,
+            factorization_refresh_iterations=0,
+        )
+        assert all(
+            factorization is None
+            for factorization in self.factorizations_used(monkeypatch, assembled, options)
+        )
 
 
 class TestAutoSolver:

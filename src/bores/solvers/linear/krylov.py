@@ -1,5 +1,7 @@
 """Krylov solves with block ILU(0) written as compiled functions, for systems of 3x3 blocks."""
 
+import typing
+
 import numba
 import numpy as np
 import numpy.typing as npt
@@ -28,18 +30,23 @@ def solve_bicgstab_block_ilu_3x3(
     indptr: npt.NDArray,
     indices: npt.NDArray,
     data: npt.NDArray,
+    factors: npt.NDArray,
+    inverses: npt.NDArray,
     rhs: npt.NDArray,
     tolerance: Number,
     maximum_iterations: Integer,
     parallel: Boolean,
 ) -> tuple[npt.NDArray, Integer]:
     """
-    Solves `A x = rhs` by right-preconditioned BiCGSTAB with the block ILU(0) of `A`, for a matrix
-    of 3x3 blocks.
+    Solves `A x = rhs` by right-preconditioned BiCGSTAB with a block ILU(0), for a matrix of 3x3
+    blocks.
 
     :param indptr: Row pointers of `A` as blocks, columns sorted within a row.
     :param indices: Block columns of `A`.
     :param data: Shape `(n_blocks, 3, 3)` the blocks of `A`, left unchanged.
+    :param factors: The factored blocks of the preconditioner (`factorize_for_solve`), which may
+        come from an earlier matrix.
+    :param inverses: The inverted diagonal blocks of the preconditioner.
     :param rhs: Shape `(3 * n_block_rows,)` right-hand side.
     :param tolerance: The relative residual to reach.
     :param maximum_iterations: The most iterations to make.
@@ -48,12 +55,6 @@ def solve_bicgstab_block_ilu_3x3(
         went non-finite or did not reach the tolerance.
     """
     n = rhs.shape[0]
-    factors = data.copy()
-    inverses = np.zeros((n // 3, 3, 3))
-    factorize_block_ilu0_3x3(
-        indptr=indptr, indices=indices, data=factors, diagonal_inverse=inverses
-    )
-
     x = np.zeros(n)
     r = rhs.copy()
     shadow = r.copy()
@@ -82,9 +83,21 @@ def solve_bicgstab_block_ilu_3x3(
             p[i] = r[i] + beta * (p[i] - omega * v[i])
 
         solve_block_ilu0_3x3(
-            indptr=indptr, indices=indices, data=factors, diagonal_inverse=inverses, rhs=p, out=y
+            indptr=indptr,
+            indices=indices,
+            data=factors,
+            diagonal_inverse=inverses,
+            rhs=p,
+            out=y,
         )
-        multiply_blocks(indptr=indptr, indices=indices, data=data, x=y, out=v, parallel=parallel)
+        multiply_blocks(
+            indptr=indptr,
+            indices=indices,
+            data=data,
+            x=y,
+            out=v,
+            parallel=parallel,
+        )
         denominator = dot_product(shadow, v)
         if denominator == 0.0 or not np.isfinite(denominator):
             return x, -1
@@ -94,9 +107,21 @@ def solve_bicgstab_block_ilu_3x3(
             r[i] -= alpha * v[i]
 
         solve_block_ilu0_3x3(
-            indptr=indptr, indices=indices, data=factors, diagonal_inverse=inverses, rhs=r, out=z
+            indptr=indptr,
+            indices=indices,
+            data=factors,
+            diagonal_inverse=inverses,
+            rhs=r,
+            out=z,
         )
-        multiply_blocks(indptr=indptr, indices=indices, data=data, x=z, out=t, parallel=parallel)
+        multiply_blocks(
+            indptr=indptr,
+            indices=indices,
+            data=data,
+            x=z,
+            out=t,
+            parallel=parallel,
+        )
         t_dot_t = dot_product(t, t)
         if t_dot_t == 0.0 or not np.isfinite(t_dot_t):
             return x, -1
@@ -140,10 +165,20 @@ def apply_preconditioned_operator(
     :param parallel: Whether the product runs on all the numba threads.
     """
     solve_block_ilu0_3x3(
-        indptr=indptr, indices=indices, data=factors, diagonal_inverse=inverses, rhs=x, out=scratch
+        indptr=indptr,
+        indices=indices,
+        data=factors,
+        diagonal_inverse=inverses,
+        rhs=x,
+        out=scratch,
     )
     multiply_blocks(
-        indptr=indptr, indices=indices, data=data, x=scratch, out=out, parallel=parallel
+        indptr=indptr,
+        indices=indices,
+        data=data,
+        x=scratch,
+        out=out,
+        parallel=parallel,
     )
 
 
@@ -221,23 +256,35 @@ def arnoldi_least_squares(
             # The Krylov steps start from the first vector again, after the augmentation ones
             source = 0 if j == augment_count else j
             apply_preconditioned_operator(
-                indptr, indices, data, factors, inverses, basis[source], w, scratch, parallel
+                indptr=indptr,
+                indices=indices,
+                data=data,
+                factors=factors,
+                inverses=inverses,
+                x=basis[source],
+                out=w,
+                scratch=scratch,
+                parallel=parallel,
             )
+
         w_norm = np.sqrt(dot_product(w, w))
         for i in range(projection_count):
             alpha = dot_product(projections[i], w)
             coefficients[i, j] = alpha
             for k in range(n):
                 w[k] -= alpha * projections[i, k]
+
         for i in range(j + 1):
             alpha = dot_product(basis[i], w)
             hessenberg[i, j] = alpha
             for k in range(n):
                 w[k] -= alpha * basis[i, k]
+
         norm = np.sqrt(dot_product(w, w))
         hessenberg[j + 1, j] = norm
         if not np.isfinite(norm):
             return -1
+
         if norm > 0.0:
             for k in range(n):
                 basis[j + 1, k] = w[k] / norm
@@ -247,19 +294,23 @@ def arnoldi_least_squares(
 
         for i in range(j + 2):
             column[i] = hessenberg[i, j]
+
         for i in range(j):
             upper = cosines[i] * column[i] + sines[i] * column[i + 1]
             column[i + 1] = -sines[i] * column[i] + cosines[i] * column[i + 1]
             column[i] = upper
+
         radius = np.sqrt(column[j] * column[j] + column[j + 1] * column[j + 1])
         if radius == 0.0 or not np.isfinite(radius):
             return -1
+
         cosines[j] = column[j] / radius
         sines[j] = column[j + 1] / radius
         column[j] = radius
         column[j + 1] = 0.0
         for i in range(j + 1):
             triangular[i, j] = column[i]
+
         rotated[j + 1] = -sines[j] * rotated[j]
         rotated[j] = cosines[j] * rotated[j]
         if abs(rotated[j + 1]) < tolerance or not (norm > epsilon * w_norm):
@@ -270,6 +321,7 @@ def arnoldi_least_squares(
         total_i = rotated[i]
         for k in range(i + 1, made):
             total_i -= triangular[i, k] * solution[k]
+
         if triangular[i, i] == 0.0:
             return -1
         solution[i] = total_i / triangular[i, i]
@@ -284,7 +336,10 @@ def factorize_for_solve(
     factors = data.copy()
     inverses = np.zeros((indptr.shape[0] - 1, 3, 3))
     factorize_block_ilu0_3x3(
-        indptr=indptr, indices=indices, data=factors, diagonal_inverse=inverses
+        indptr=indptr,
+        indices=indices,
+        data=factors,
+        diagonal_inverse=inverses,
     )
     return factors, inverses
 
@@ -332,6 +387,8 @@ def solve_krylov_block_ilu_3x3(
     indptr: npt.NDArray,
     indices: npt.NDArray,
     data: npt.NDArray,
+    factors: npt.NDArray,
+    inverses: npt.NDArray,
     rhs: npt.NDArray,
     method: Integer,
     tolerance: Number,
@@ -347,6 +404,9 @@ def solve_krylov_block_ilu_3x3(
     :param indptr: Row pointers of `A` as blocks, columns sorted within a row.
     :param indices: Block columns of `A`.
     :param data: Shape `(n_blocks, 3, 3)` the blocks of `A`, left unchanged.
+    :param factors: The factored blocks of the preconditioner (`factorize_for_solve`), which may
+        come from an earlier matrix.
+    :param inverses: The inverted diagonal blocks of the preconditioner.
     :param rhs: Shape `(3 * n_block_rows,)` right-hand side.
     :param method: 0 for GMRES, 1 for LGMRES, 2 for GCROT.
     :param tolerance: The relative residual to reach.
@@ -358,7 +418,6 @@ def solve_krylov_block_ilu_3x3(
         went non-finite or did not reach the tolerance.
     """
     n = rhs.shape[0]
-    factors, inverses = factorize_for_solve(indptr, indices, data)
     capacity = recycled if method > 0 else 0
     total = inner_steps + capacity
     basis = np.zeros((total + 1, n))
@@ -386,11 +445,20 @@ def solve_krylov_block_ilu_3x3(
         beta = np.sqrt(dot_product(r, r))
         if cycle > 0 and (method != 2 or beta <= target):
             apply_preconditioned_operator(
-                indptr, indices, data, factors, inverses, u, product, scratch, parallel
+                indptr=indptr,
+                indices=indices,
+                data=data,
+                factors=factors,
+                inverses=inverses,
+                x=u,
+                out=product,
+                scratch=scratch,
+                parallel=parallel,
             )
             for i in range(n):
                 r[i] = rhs[i] - product[i]
             beta = np.sqrt(dot_product(r, r))
+
         if not np.isfinite(beta):
             return x, -1
         if beta <= target:
@@ -403,6 +471,7 @@ def solve_krylov_block_ilu_3x3(
                 out=x,
             )
             return x, steps_made
+
         if cycle == maximum_iterations:
             break
         for i in range(n):
@@ -411,52 +480,54 @@ def solve_krylov_block_ilu_3x3(
         if method == 2:
             steps = inner_steps + max(capacity - held, 0)
             made = arnoldi_least_squares(
-                indptr,
-                indices,
-                data,
-                factors,
-                inverses,
-                steps,
-                target / beta,
-                z_store,
-                held,
-                z_store,
-                w_store,
-                0,
-                basis,
-                hessenberg,
-                coefficients,
-                solution,
-                scratch,
-                work,
-                parallel,
+                indptr=indptr,
+                indices=indices,
+                data=data,
+                factors=factors,
+                inverses=inverses,
+                steps=steps,
+                tolerance=target / beta,
+                projections=z_store,
+                projection_count=held,
+                augment_z=z_store,
+                augment_w=w_store,
+                augment_count=0,
+                basis=basis,
+                hessenberg=hessenberg,
+                coefficients=coefficients,
+                solution=solution,
+                scratch=scratch,
+                work=work,
+                parallel=parallel,
             )
             augmented = 0
         else:
-            made = arnoldi_least_squares(
-                indptr,
-                indices,
-                data,
-                factors,
-                inverses,
-                inner_steps,
-                target / beta,
-                z_store,
-                0,
-                z_store,
-                w_store,
-                held if method == 1 else 0,
-                basis,
-                hessenberg,
-                coefficients,
-                solution,
-                scratch,
-                work,
-                parallel,
-            )
             augmented = held if method == 1 else 0
+            made = arnoldi_least_squares(
+                indptr=indptr,
+                indices=indices,
+                data=data,
+                factors=factors,
+                inverses=inverses,
+                steps=inner_steps,
+                tolerance=target / beta,
+                projections=z_store,
+                projection_count=0,
+                augment_z=z_store,
+                augment_w=w_store,
+                augment_count=augmented,
+                basis=basis,
+                hessenberg=hessenberg,
+                coefficients=coefficients,
+                solution=solution,
+                scratch=scratch,
+                work=work,
+                parallel=parallel,
+            )
+
         if made < 0:
             return x, -1
+
         steps_made += made
         for j in range(made):
             solution[j] *= beta
@@ -468,6 +539,7 @@ def solve_krylov_block_ilu_3x3(
         elif method == 1:
             for i in range(n):
                 u[i] += direction[i]
+
             combine_basis(hessenberg, solution, made, basis, product)
             norm = np.sqrt(dot_product(direction, direction))
             if norm > 0.0 and np.isfinite(norm):
@@ -476,6 +548,7 @@ def solve_krylov_block_ilu_3x3(
                         z_store[k] = z_store[k + 1]
                         w_store[k] = w_store[k + 1]
                     held -= 1
+
                 for i in range(n):
                     z_store[held, i] = direction[i] / norm
                     w_store[held, i] = product[i] / norm
@@ -487,19 +560,23 @@ def solve_krylov_block_ilu_3x3(
                     weight += coefficients[row, j] * solution[j]
                 for i in range(n):
                     direction[i] -= weight * w_store[row, i]
+
             combine_basis(hessenberg, solution, made, basis, product)
             norm = np.sqrt(dot_product(product, product))
             if norm == 0.0 or not np.isfinite(norm):
                 continue
+
             gamma = dot_product(product, r) / norm
             for i in range(n):
                 r[i] -= gamma * product[i] / norm
                 u[i] += gamma * direction[i] / norm
+
             if held >= capacity and held > 0:
                 for k in range(capacity - 1):
                     z_store[k] = z_store[k + 1]
                     w_store[k] = w_store[k + 1]
                 held = capacity - 1
+
             for i in range(n):
                 z_store[held, i] = product[i] / norm
                 w_store[held, i] = direction[i] / norm
@@ -514,6 +591,32 @@ KRYLOV_SETTINGS = {"gmres": (30, 0), "lgmres": (30, 3), "gcrotmk": (20, 20)}
 """The Krylov steps of a cycle and the vectors recycled between cycles, for each solver."""
 
 
+class BlockFactorization(typing.NamedTuple):
+    """A block ILU(0) of a matrix of 3x3 blocks, as the compiled solvers apply it."""
+
+    factors: npt.NDArray
+    """Shape `(n_blocks, 3, 3)`. The factored blocks."""
+
+    inverses: npt.NDArray
+    """Shape `(n_block_rows, 3, 3)`. The inverted diagonal blocks."""
+
+
+class KrylovSolution(typing.NamedTuple):
+    """What a compiled Krylov solve returns."""
+
+    solution: npt.NDArray
+    """Shape `(blocked.shape[0],)`. The solution."""
+
+    iterations: Integer
+    """Iterations of BiCGSTAB, or restart cycles of the other solvers' Krylov steps."""
+
+    residual_norm: Number
+    """`|A x - rhs|` relative to `|rhs|`, computed from the solution and not recurred."""
+
+    factorization: BlockFactorization
+    """The preconditioner the solve used, for a later solve to reuse."""
+
+
 def solve_krylov_system(
     *,
     blocked: bsr_array | bsr_matrix,
@@ -521,7 +624,8 @@ def solve_krylov_system(
     solver: str,
     tolerance: Number,
     maximum_iterations: Integer,
-) -> npt.NDArray | None:
+    factorization: BlockFactorization | None = None,
+) -> KrylovSolution | None:
     """
     Solves a system of 3x3 blocks with a compiled Krylov solver and block ILU(0).
 
@@ -531,6 +635,8 @@ def solve_krylov_system(
     :param tolerance: The relative residual to reach.
     :param maximum_iterations: The most iterations to make: of BiCGSTAB, or restart cycles of the
         others.
+    :param factorization: A block ILU(0) to precondition with, which may be of an earlier matrix
+        of the same pattern. The matrix is factored when it is `None`.
     :returns: The solution, or `None` if the solve broke down or did not converge, which the caller
         should then solve another way.
     """
@@ -540,14 +646,22 @@ def solve_krylov_system(
     data = np.ascontiguousarray(blocked.data, dtype=np.float64)
     rhs = np.ascontiguousarray(rhs, dtype=np.float64)
     parallel = indptr.shape[0] > PARALLEL_BLOCK_ROWS and numba.get_num_threads() > 1
+    if factorization is None:
+        factorization = BlockFactorization(
+            *factorize_for_solve(indptr=indptr, indices=indices, data=data)
+        )
+
+    factors, inverses = factorization
     if solver == "bicgstab":
         solution, iterations = solve_bicgstab_block_ilu_3x3(
             indptr=indptr,
             indices=indices,
             data=data,
+            factors=factors,
+            inverses=inverses,
             rhs=rhs,
-            tolerance=float(tolerance),
-            maximum_iterations=int(maximum_iterations),
+            tolerance=tolerance,
+            maximum_iterations=maximum_iterations,
             parallel=parallel,
         )
     else:
@@ -556,14 +670,33 @@ def solve_krylov_system(
             indptr=indptr,
             indices=indices,
             data=data,
+            factors=factors,
+            inverses=inverses,
             rhs=rhs,
             method=KRYLOV_METHODS[solver],
-            tolerance=float(tolerance),
-            maximum_iterations=int(maximum_iterations),
+            tolerance=tolerance,
+            maximum_iterations=maximum_iterations,
             inner_steps=inner_steps,
             recycled=recycled,
             parallel=parallel,
         )
     if iterations < 0 or not np.all(np.isfinite(solution)):
         return None
-    return solution
+
+    applied = np.empty_like(solution)
+    multiply_blocks(
+        indptr=indptr,
+        indices=indices,
+        data=data,
+        x=solution,
+        out=applied,
+        parallel=parallel,
+    )
+    norm = np.linalg.norm(rhs)
+    residual_norm = np.linalg.norm(applied - rhs) / norm if norm > 0.0 else 0.0
+    return KrylovSolution(
+        solution=solution,
+        iterations=iterations,
+        residual_norm=residual_norm,
+        factorization=factorization,
+    )

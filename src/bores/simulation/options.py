@@ -552,6 +552,20 @@ class NewtonOptions:
     saves in the solve itself.
     """
 
+    reuse_factorization: Boolean = False
+    """
+    Whether the compiled solves of one Newton loop keep the block ILU(0) of an iteration and
+    precondition the next iterations' matrices with it, instead of factoring each. The first solve
+    of a step always factors, and so does one that follows a solve of more than
+    `factorization_refresh_iterations` iterations. A reused factorization that fails to converge is
+    replaced by a fresh one before the solve is given up.
+    """
+
+    factorization_refresh_iterations: Integer = attrs.field(
+        default=6, validator=attrs.validators.ge(0)
+    )
+    """The most iterations a solve may take for the next one to reuse its factorization."""
+
     linear_preconditioner: PreconditionerStr | None = "block_ilu"
     """Preconditioner of the iterative linear solvers, ignored by `"direct"`."""
 

@@ -22,7 +22,7 @@ from bores.logs import log_event
 from bores.simulation.options import NewtonOptions
 from bores.solvers.assembly import assemble_system, release_misaligned_upwind
 from bores.solvers.convergence import ConvergenceReport, compute_convergence
-from bores.solvers.linear import compute_forcing_term, solve_linear_system
+from bores.solvers.linear import LinearSolveMemory, compute_forcing_term, solve_linear_system
 from bores.solvers.update import update_variables
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import Boolean, Integer, Number
@@ -109,6 +109,7 @@ def run_newton(
     switched_last = 0
     report: ConvergenceReport | None = None
     pore_volumes = workspace.static.reference_pore_volumes
+    memory = LinearSolveMemory()
 
     def finish(converged: Boolean, reason: NewtonFailure | None) -> NewtonResult:
         return NewtonResult(
@@ -123,11 +124,7 @@ def run_newton(
 
     for iteration in range(newton_options.maximum_newton_iterations + 1):
         try:
-            assemble_system(
-                workspace=workspace,
-                time_step_size=time_step_size,
-                time=time,
-            )
+            assemble_system(workspace=workspace, time_step_size=time_step_size, time=time)
         except WellConvergenceError as exc:
             log_event(
                 logger,
@@ -219,8 +216,11 @@ def run_newton(
                 previous=previous[-2] if len(previous) > 1 else None,
                 last_term=forcing,
             )
-            solve_linear_system(
-                workspace=workspace, newton_options=newton_options, tolerance=forcing
+            solved = solve_linear_system(
+                workspace=workspace,
+                newton_options=newton_options,
+                tolerance=forcing,
+                memory=memory,
             )
         except SimulationError as exc:
             log_event(
@@ -232,6 +232,22 @@ def run_newton(
                 iteration=iteration,
             )
             return finish(False, NewtonFailure.LINEAR_SOLVE)
+
+        if logger.isEnabledFor(logging.DEBUG):
+            log_event(
+                logger,
+                logging.DEBUG,
+                "linear_solve",
+                "Linear solve of iteration %d: %d Krylov iteration(s), relative residual %.2e "
+                "(asked %.1e).",
+                iteration,
+                solved.iterations,
+                solved.residual_norm,
+                forcing,
+                iteration=iteration,
+                linear_iterations=solved.iterations,
+                residual_norm=solved.residual_norm,
+            )
 
         iterations += 1
         update = update_variables(
