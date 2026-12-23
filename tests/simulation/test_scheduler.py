@@ -167,6 +167,12 @@ class TestMemoryBudget:
         assert scheduler2.memory_in_use() == 95
         assert pool2.launched_ids == ["a"]
 
+    def test_a_default_stands_in_for_members_that_give_no_memory(self) -> None:
+        scheduler, pool, _ = build(["a", "b", "c"], worker_count=3, memory_budget=100)
+        scheduler.set_default_memory(memory=40)
+        scheduler.advance()
+        assert pool.launched_ids == ["a", "b"]
+
 
 class TestPilot:
     """With a pilot, the first member runs alone until it reports progress."""
@@ -179,19 +185,31 @@ class TestPilot:
         scheduler.advance()
         assert pool.launched_ids == ["a", "b", "c"]
 
-    def test_a_pilot_that_ends_without_progress_also_releases_the_others(self) -> None:
-        scheduler, pool, _ = build(["a", "b"], worker_count=2, pilot=True)
+    def test_a_pilot_that_ends_without_progress_hands_over_to_the_next(self) -> None:
+        scheduler, pool, _ = build(["a", "b", "c"], worker_count=2, pilot=True)
         scheduler.advance()
         scheduler.report_failure(member_id="a", kind=FailureKind.SIMULATION, message="x")
         scheduler.advance()
         assert pool.launched_ids == ["a", "b"]
+        scheduler.report_progress(member_id="b")
+        scheduler.advance()
+        assert pool.launched_ids == ["a", "b", "c"]
+
+    def test_it_counts_as_compiling_in_the_memory_until_its_first_progress(self) -> None:
+        scheduler, _, _ = build(["a", "b"], memory=40, pilot=True, pilot_memory=100)
+        scheduler.advance()
+        assert scheduler.memory_in_use() == 100
+        scheduler.report_progress(member_id="a")
+        assert scheduler.memory_in_use() == 40
 
 
 class TestTimeout:
     """A member that runs too long is asked to stop, then killed."""
 
     def test_an_overdue_member_is_asked_to_stop_at_its_deadline(self) -> None:
-        scheduler, pool, clock = build(["a"], timeout=100.0, grace=10.0, retries=0)
+        scheduler, pool, clock = build(
+            ["a"], timeout=100.0, timeout_from_first_step=False, grace=10.0, retries=0
+        )
         scheduler.advance()
         clock.now = 99.0
         scheduler.advance()
@@ -201,7 +219,9 @@ class TestTimeout:
         assert pool.stops == [("a", "Timed out.")]
 
     def test_a_member_that_stops_within_grace_is_a_timeout_failure(self) -> None:
-        scheduler, pool, clock = build(["a"], timeout=100.0, grace=10.0, retries=0)
+        scheduler, pool, clock = build(
+            ["a"], timeout=100.0, timeout_from_first_step=False, grace=10.0, retries=0
+        )
         scheduler.advance()
         clock.now = 101.0
         scheduler.advance()
@@ -211,7 +231,9 @@ class TestTimeout:
         assert pool.kills == []
 
     def test_a_timeout_is_not_retried_unless_asked_for(self) -> None:
-        scheduler, _, clock = build(["a"], timeout=100.0, grace=10.0, retries=2)
+        scheduler, _, clock = build(
+            ["a"], timeout=100.0, timeout_from_first_step=False, grace=10.0, retries=2
+        )
         scheduler.advance()
         clock.now = 100.0
         scheduler.advance()
@@ -220,7 +242,9 @@ class TestTimeout:
         assert scheduler.record("a").attempts == 1
 
     def test_a_member_that_ignores_the_stop_is_killed_after_grace(self) -> None:
-        scheduler, pool, clock = build(["a"], timeout=100.0, grace=10.0, retries=0)
+        scheduler, pool, clock = build(
+            ["a"], timeout=100.0, timeout_from_first_step=False, grace=10.0, retries=0
+        )
         scheduler.advance()
         clock.now = 100.0
         scheduler.advance()
@@ -234,7 +258,7 @@ class TestTimeout:
         assert scheduler.is_done
 
     def test_a_member_that_finishes_before_its_deadline_is_not_touched(self) -> None:
-        scheduler, pool, clock = build(["a"], timeout=100.0)
+        scheduler, pool, clock = build(["a"], timeout=100.0, timeout_from_first_step=False)
         scheduler.advance()
         scheduler.report_completed(member_id="a")
         clock.now = 500.0
@@ -242,13 +266,42 @@ class TestTimeout:
         assert pool.stops == []
 
     def test_next_wakeup_names_the_nearest_timed_event(self) -> None:
-        scheduler, _, clock = build(["a", "b"], timeout=100.0, grace=10.0, worker_count=1)
+        scheduler, _, clock = build(
+            ["a", "b"], timeout=100.0, timeout_from_first_step=False, grace=10.0, worker_count=1
+        )
         assert scheduler.next_wakeup() is None
         scheduler.advance()
         assert scheduler.next_wakeup() == 100.0
         clock.now = 100.0
         scheduler.advance()
         assert scheduler.next_wakeup() == 110.0
+
+
+class TestTimeoutFromTheFirstStep:
+    """A member that has not taken a step may be compiling, so its time does not count yet."""
+
+    def test_the_time_counts_from_the_first_progress_of_the_attempt(self) -> None:
+        scheduler, pool, clock = build(["a"], timeout=100.0)
+        scheduler.advance()
+        clock.now = 1000.0
+        assert scheduler.next_wakeup() is None
+        scheduler.report_progress(member_id="a")
+        clock.now = 1050.0
+        scheduler.report_progress(member_id="a")
+        assert scheduler.next_wakeup() == 1100.0
+        clock.now = 1100.0
+        scheduler.advance()
+        assert pool.stops == [("a", "Timed out.")]
+
+    def test_a_retry_gets_its_own_time(self) -> None:
+        scheduler, pool, clock = build(["a"], timeout=100.0, backoff=0.0)
+        scheduler.advance()
+        scheduler.report_progress(member_id="a")
+        scheduler.report_failure(member_id="a", kind=FailureKind.CRASHED)
+        clock.now = 500.0
+        scheduler.advance()
+        assert pool.launched == [("a", 1), ("a", 2)]
+        assert pool.stops == []
 
 
 class TestRetries:
@@ -302,6 +355,7 @@ class TestRetries:
         scheduler, pool, clock = build(
             ["a"],
             timeout=10.0,
+            timeout_from_first_step=False,
             retries=1,
             backoff=0.0,
             retry_kinds=frozenset({FailureKind.CRASHED, FailureKind.TIMEOUT}),
@@ -315,7 +369,11 @@ class TestRetries:
 
     def test_a_timeout_is_final_if_it_is_not_a_retry_kind(self) -> None:
         scheduler, _, clock = build(
-            ["a"], timeout=10.0, retries=1, retry_kinds=frozenset({FailureKind.CRASHED})
+            ["a"],
+            timeout=10.0,
+            timeout_from_first_step=False,
+            retries=1,
+            retry_kinds=frozenset({FailureKind.CRASHED}),
         )
         scheduler.advance()
         clock.now = 10.0

@@ -1,24 +1,23 @@
 """Tests for `bores.simulation.ensemble`."""
 
 import collections
+import contextlib
 import functools
 import pickle
 import typing
 import weakref
 from pathlib import Path
 
+import attrs
 import numpy as np
 import pytest
 
 import bores
 import bores.simulation.ensemble as ensemble_module
-from bores.blackoil.compile import CompiledBlackOilModel
 from bores.deck import DeckFile
 from bores.deck.keywords.base import ArrayKeyword
 from bores.errors import EnsembleError, ValidationError
 from bores.schedule.actions import EndRun
-from bores.schedule.base import Schedule, ScheduleContext
-from bores.schedule.utils import at
 from bores.simulation.case import SimulationCase
 from bores.simulation.control import RunGroup, RunHandle, RunStatus
 from bores.simulation.ensemble import (
@@ -33,10 +32,12 @@ from bores.simulation.ensemble import (
     MemberEvent,
     MemberFailure,
     MemberJob,
+    MemberProgressed,
     MemberResult,
     MemberStarted,
+    describe_error,
 )
-from bores.simulation.metrics import Metric, MetricContext
+from bores.simulation.metrics import Metric
 from bores.simulation.observers import (
     EnsembleInfo,
     EnsembleObserver,
@@ -46,53 +47,21 @@ from bores.simulation.observers import (
     RunObserver,
     StepReport,
 )
+from bores.simulation.resources import MEBIBYTE
 from bores.simulation.run import RunSummary, run
 from bores.simulation.scheduler import FailureKind, MemberState, SchedulerOptions
 from bores.types import Integer, Number, UnitSystem
 from tests.factories import SPE1_DECK
+from tests.simulation.factories import (
+    DAYS,
+    build_case,
+    build_failing_case,
+    compute_step,
+    drain,
+    fail_to_build,
+    with_action,
+)
 from tests.solvers.factories import make_tiny_case
-
-DAYS = 35.0
-"""Days the members simulate: a handful of steps, and the first monthly report."""
-
-
-def build_case(*, days: Number = DAYS, title: str = "member") -> SimulationCase:
-    """SPE1 cut short."""
-    case, _, _ = make_tiny_case(name="three_phase")
-    return case.update(
-        title=title,
-        runspec=lambda runspec: runspec.update(
-            timer=lambda timer: timer.update(simulation_time=days)
-        ),
-    )
-
-
-def with_action(*, case: SimulationCase, action: typing.Any) -> SimulationCase:
-    """`case` with an action at day 5."""
-    return case.update(
-        schedule=Schedule(items=(*case.schedule.items, at(time=5.0, action=action)))
-    )
-
-
-def fail_to_build() -> SimulationCase:
-    raise RuntimeError("no such case")
-
-
-def raise_in_the_schedule(
-    model: CompiledBlackOilModel, context: ScheduleContext
-) -> CompiledBlackOilModel:
-    raise RuntimeError("the schedule broke")
-
-
-def build_failing_case() -> SimulationCase:
-    return with_action(case=build_case(), action=raise_in_the_schedule)
-
-
-def drain(
-    ensemble: Ensemble | typing.Iterable[typing.Any], **options: typing.Any
-) -> tuple[list[EnsembleUpdate], EnsembleSummary]:
-    updates = list(run(ensemble, **options))
-    return updates, updates[-1].summary
 
 
 def make_ensemble(*ids: str, **options: typing.Any) -> Ensemble:
@@ -107,8 +76,11 @@ def make_info() -> RunInfo:
     )
 
 
-def compute_step(context: MetricContext) -> Number:
-    return context.report.step
+def make_progress(*, member: str, memory: Integer) -> MemberProgressed:
+    fields = {field.name: 0 for field in attrs.fields(StepReport)}
+    report = StepReport(**{**fields, "step": 1, "wells": (), "metrics": {}})
+    progress = MemberProgress(member=member, report=report)
+    return MemberProgressed(member_id=member, attempt=1, progress=progress, memory=memory)
 
 
 class Recorder(EnsembleObserver):
@@ -546,18 +518,26 @@ class ScriptedExecutor:
     worker_count: Integer = 2
     thread_count: Integer | None = 1
     memory_budget: Integer | None = None
+    uses_pilot = False
 
     def __init__(self, script: dict[tuple[str, Integer], list[MemberEvent]]) -> None:
         self.script = script
         self.events: list[MemberEvent] = []
         self.launched: list[tuple[str, Integer]] = []
+        self.launched_after: dict[str, Integer] = {}
+        """How many events had been handed over when each member was launched."""
+        self.event_count = 0
         self.is_closed = False
+
+    def guard(self) -> typing.ContextManager[None]:
+        return contextlib.nullcontext()
 
     def open(self, *, jobs: typing.Mapping[str, MemberJob]) -> None:
         self.jobs = jobs
 
     def launch(self, *, member_id: str, attempt: Integer) -> None:
         self.launched.append((member_id, attempt))
+        self.launched_after[member_id] = self.event_count
         self.events.extend(self.script[member_id, attempt])
 
     def request_stop(self, *, member_id: str, reason: str | None) -> None: ...
@@ -566,12 +546,14 @@ class ScriptedExecutor:
 
     def wait(self, *, timeout: Number | None) -> list[MemberEvent]:
         assert self.events or timeout is not None, "nothing would ever happen"
+        self.event_count += bool(self.events)
         return [self.events.pop(0)] if self.events else []
 
     def wake(self) -> None: ...
 
-    def close(self) -> None:
+    def close(self) -> list[MemberEvent]:
         self.is_closed = True
+        return []
 
 
 class TestExecutorEvents:
@@ -581,12 +563,13 @@ class TestExecutorEvents:
     def play(
         monkeypatch: pytest.MonkeyPatch,
         script: dict[tuple[str, Integer], list[MemberEvent]],
+        pilot: bool = False,
         **options: typing.Any,
     ) -> tuple[ScriptedExecutor, list[EnsembleUpdate]]:
         executor = ScriptedExecutor(script)
         monkeypatch.setattr(ensemble_module, "build_executor", lambda ensemble: executor)
         ids = dict.fromkeys(member for member, _ in script)
-        scheduler_options = SchedulerOptions(retries=1, backoff=0.0)
+        scheduler_options = SchedulerOptions(retries=1, backoff=0.0, pilot=pilot)
         updates = list(run(make_ensemble(*ids, scheduler_options=scheduler_options), **options))
         return executor, updates
 
@@ -635,6 +618,47 @@ class TestExecutorEvents:
             (EnsembleEvent.MEMBER_ENDED, "b"),
             (EnsembleEvent.ENSEMBLE_ENDED, None),
         ]
+
+    def test_an_unknown_size_is_learned_from_the_first_member_that_starts(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Room for one large member at a time, or for several small ones
+        monkeypatch.setattr(ScriptedExecutor, "memory_budget", 1000 * MEBIBYTE)
+        info = attrs.evolve(make_info(), n_active_cells=50_000)
+        end = {"status": MemberState.FINISHED, "attempt": 1}
+        executor, _ = self.play(
+            monkeypatch,
+            {
+                ("a", 1): [
+                    MemberStarted(member_id="a", attempt=1, info=info),
+                    make_progress(member="a", memory=700 * MEBIBYTE),
+                    MemberEnded(member_id="a", **end),
+                ],
+                ("b", 1): [MemberEnded(member_id="b", **end)],
+                ("c", 1): [MemberEnded(member_id="c", **end)],
+            },
+            pilot=True,
+        )
+        assert executor.launched_after == {"a": 0, "b": 3, "c": 4}
+
+
+class TestErrorChain:
+    """What an error comes down to is found however it is linked."""
+
+    @pytest.mark.parametrize("is_named", [True, False], ids=["cause", "context"])
+    def test_a_lack_of_memory_two_errors_deep_decides_the_kind(self, is_named: bool) -> None:
+        try:
+            try:
+                try:
+                    raise MemoryError
+                except MemoryError:
+                    raise ValueError("while cleaning up") from (KeyError() if is_named else None)
+            except ValueError as error:
+                raise RuntimeError("cannot load") from (error if is_named else None)
+        except RuntimeError as error:
+            failure = describe_error(error=error, kind=FailureKind.BUILD)
+        assert failure.kind is FailureKind.OUT_OF_MEMORY
+        assert failure.error_type == "RuntimeError"
 
 
 @pytest.mark.integration
@@ -768,10 +792,6 @@ class TestEnsembleChecks:
         case, _, _ = make_tiny_case(name="three_phase")
         with pytest.raises(ValidationError):
             run(case, **options)
-
-    def test_worker_processes_are_not_available_yet(self) -> None:
-        with pytest.raises(NotImplementedError, match="process executor"):
-            run(Ensemble([build_case], executor="process"))
 
 
 class TestEnsembleSummary:

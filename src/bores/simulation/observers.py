@@ -925,6 +925,10 @@ class EnsembleInfo:
     metrics: tuple[Metric, ...] = ()
     """The metrics recorded for every member, for their units and formats."""
 
+    pilot: bool = False
+    """Whether the first member runs alone until its first step. It may be compiling kernels until
+    then, which takes many minutes with an empty cache."""
+
     directory: Path | None = None
     """The results directory, `None` for a temporary one."""
 
@@ -1071,9 +1075,12 @@ class EnsembleLogObserver(EnsembleObserver):
         self.metrics: tuple[Metric, ...] = ()
         self.logged_steps: dict[str, Integer] = {}
         """The step each running member was last logged at."""
+        self.is_compiling = False
+        """Whether the pilot has not taken a step yet."""
 
     def on_ensemble_start(self, info: EnsembleInfo) -> None:
         self.metrics = info.metrics
+        self.is_compiling = info.pilot
         resumed = f", {len(info.resumed_ids)} finished earlier" if info.resumed_ids else ""
         self.logger.log(
             self.level,
@@ -1085,10 +1092,16 @@ class EnsembleLogObserver(EnsembleObserver):
         self.logged_steps[member] = 0
         self.logger.log(
             self.level,
-            f"{member}: starts, {info.n_active_cells} cells, {info.simulation_time:g} days",
+            f"{member}: starts, {info.n_active_cells} cells, {info.simulation_time:g} days"
+            + (
+                ", compiling kernels if they are not cached (this can take minutes)"
+                if self.is_compiling
+                else ""
+            ),
         )
 
     def on_member_progress(self, progress: MemberProgress) -> None:
+        self.is_compiling = False
         report = progress.report
         if report.step - self.logged_steps.get(progress.member, 0) < self.every:
             return
@@ -1136,18 +1149,25 @@ class EnsembleProgressObserver(EnsembleObserver):
         """Days each running member simulates."""
         self.fractions: dict[str, float] = {}
         """Share of its simulated time each running member has done."""
+        self.is_compiling = False
+        """Whether the pilot has not taken a step yet."""
 
     def draw(self) -> None:
         """Moves the bar to where the members are."""
         if self.bar is None:
             return
         self.bar.update(self.ended + sum(self.fractions.values()) - self.bar.n)
-        self.bar.set_postfix(running=len(self.simulation_times), failed=self.failed, refresh=False)
+        postfix = f"running={len(self.simulation_times)}, failed={self.failed}"
+        if self.is_compiling:
+            postfix += ", compiling"
+        # Nothing else redraws the bar while the pilot compiles
+        self.bar.set_postfix_str(postfix, refresh=self.is_compiling)
 
     def on_ensemble_start(self, info: EnsembleInfo) -> None:
         from tqdm import tqdm
 
         self.ended = len(info.resumed_ids)
+        self.is_compiling = info.pilot
         self.bar = tqdm(
             total=len(info.member_ids),
             desc=info.name,
@@ -1163,6 +1183,7 @@ class EnsembleProgressObserver(EnsembleObserver):
         self.draw()
 
     def on_member_progress(self, progress: MemberProgress) -> None:
+        self.is_compiling = False
         total = self.simulation_times.get(progress.member) or 1.0
         self.fractions[progress.member] = min(1.0, float(progress.report.time / total))
         self.draw()
@@ -1216,6 +1237,8 @@ class EnsemblePanelObserver(EnsembleObserver):
         """The latest value of each metric of each running member."""
         self.results: dict[str, MemberResult] = {}
         """The members that ended, in the order they did."""
+        self.is_compiling = False
+        """Whether the pilot has not taken a step yet."""
 
     def draw(self) -> None:
         """Hands the panel its new content, which it draws at its next refresh."""
@@ -1226,6 +1249,7 @@ class EnsemblePanelObserver(EnsembleObserver):
         from rich.live import Live
 
         self.info = info
+        self.is_compiling = info.pilot
         self.started = clock.perf_counter()
         self.live = Live(
             self.render(), refresh_per_second=self.REFRESH_PER_SECOND, transient=False
@@ -1239,6 +1263,7 @@ class EnsemblePanelObserver(EnsembleObserver):
         self.draw()
 
     def on_member_progress(self, progress: MemberProgress) -> None:
+        self.is_compiling = False
         self.progress[progress.member] = progress
         self.metric_values.setdefault(progress.member, {}).update(progress.report.metrics)
         self.draw()
@@ -1267,7 +1292,11 @@ class EnsemblePanelObserver(EnsembleObserver):
 
         progress = self.progress.get(member)
         if progress is None:
-            return [member, "starting", *[""] * (5 + len(metrics))]
+            return [
+                member,
+                "compiling" if self.is_compiling else "starting",
+                *[""] * (5 + len(metrics)),
+            ]
         report = progress.report
         total = float(self.running[member].simulation_time or 1.0)
         values = self.metric_values.get(member, {})
@@ -1332,10 +1361,12 @@ class EnsemblePanelObserver(EnsembleObserver):
             for result in self.results.values()
             if result.failure is not None
         ]
+        # The case of the pilot is built before it counts as running
+        waiting = ", compiling" if self.is_compiling and summary is None else ""
         parts: list[typing.Any] = [
             Text(
                 f"{ended} of {total} ended, {len(self.running)} running, {len(failures)} failed, "
-                f"{format_duration(clock.perf_counter() - self.started)}",
+                f"{format_duration(clock.perf_counter() - self.started)}{waiting}",
                 style="bold",
             ),
             "",

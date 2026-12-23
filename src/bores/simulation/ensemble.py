@@ -25,7 +25,8 @@ How the parts fit together:
 - `Scheduler` (`bores.simulation.scheduler`) decides which member starts when, and what a failure
   or a stop means.
 - An `Executor` carries that out. `SerialExecutor` runs the members in this process, one after
-  another. Worker processes will be another `Executor`, with nothing else to change.
+  another. `ProcessExecutor` (`bores.simulation.process_executor`) runs them in worker processes,
+  several at once.
 - `execute_member` is everything that happens where a member runs. It turns one `MemberJob` into
   `MemberEvent`s, and is the same for every executor.
 - `run_ensemble` connects them: it feeds the events to the scheduler, the observers, the members'
@@ -42,7 +43,7 @@ picklable, makes an `AttemptHandle`, and sends on every event of
 The events are small. The summary vectors and the step history go to files in `MemberJob.directory`
 and never travel. A stop request calls `AttemptHandle.stop(reason)`. A worker that dies sends no
 `MemberEnded`, so the executor makes one, with `FailureKind.CRASHED` or `OUT_OF_MEMORY`. An event of
-an attempt that is over is ignored.
+an attempt that is over is ignored. `bores.simulation.worker` is that worker.
 """
 
 import collections
@@ -71,6 +72,7 @@ import numpy as np
 from bores.deck.file import DEFAULT_KEYWORDS, DeckFile
 from bores.deck.keywords.solution import tvdpf_tracer
 from bores.errors import EnsembleError, SimulationError, ValidationError
+from bores.grids.base import CellStatus
 from bores.reservoir.temperature import Temperature
 from bores.schedule.summary import SummaryReport
 from bores.serde.utils import safe_json_dumps
@@ -82,7 +84,7 @@ from bores.simulation.control import (
     leave_current,
     make_current,
 )
-from bores.simulation.metrics import Metric, MetricRecorder
+from bores.simulation.metrics import Metric, MetricRecorder, read_peak_rss, read_process_rss
 from bores.simulation.observers import (
     Display,
     EnsembleInfo,
@@ -99,6 +101,7 @@ from bores.simulation.observers import (
     notify,
 )
 from bores.simulation.options import NewtonOptions
+from bores.simulation.resources import MEBIBYTE, estimate_member_memory
 from bores.simulation.run import RunSummary, _run_case
 from bores.simulation.scheduler import (
     TERMINAL_STATES,
@@ -138,6 +141,9 @@ __all__ = [
     "MemberSource",
     "MemberStarted",
     "SerialExecutor",
+    "count_active_cells",
+    "describe_error",
+    "estimate_memory",
     "execute_member",
     "run_ensemble",
 ]
@@ -147,9 +153,19 @@ logger = logging.getLogger(__name__)
 PROGRESS_INTERVAL = 0.25
 """Seconds between two progress reports of a member, unless the ensemble says otherwise."""
 
-STOP_GRACE = 10.0
-"""Seconds a member has to stop before it is killed. A stop waits for the step, or the case being
-built, to finish."""
+MEMORY_TOLERANCE = 1.25
+"""How far a member may go over the memory assumed for it before the measurement counts instead."""
+
+WORKER_MARKER = "BORES_ENSEMBLE_WORKER"
+"""Environment variable with the parent's process id that a worker process has until it is up. An
+ensemble started there is the parent's own, run again as the worker imports the main module."""
+
+MISSING_GUARD = (
+    'The script that runs the ensemble has to start it under `if __name__ == "__main__":`, or in '
+    "a function called from there. A worker process imports the script to find its functions, and "
+    "without the guard that starts the ensemble again."
+)
+"""What to tell the user when a worker runs the parent's ensemble as it starts."""
 
 MESSAGE_CAUSES = 5
 """Errors of a chain of causes a failure message takes in, at most."""
@@ -440,8 +456,11 @@ class Ensemble:
     """Name of the ensemble. A member's run id is `"<name>/<member id>"`. Random if not given."""
 
     executor: ExecutorName = attrs.field(default="serial", kw_only=True)
-    """`"serial"` runs the members in this process, one after another. `"process"` (worker
-    processes) is not available yet."""
+    """
+    `"serial"` runs the members in this process, one after another. `"process"` runs several at
+    once, each in a worker process. A script that uses it needs `if __name__ == "__main__":` around
+    what it runs, and members given as a function need a module-level one.
+    """
 
     worker_count: Integer | None = attrs.field(default=None, kw_only=True)
     """Worker processes at once, chosen from the cores and the memory if not given. The serial
@@ -459,12 +478,10 @@ class Ensemble:
     stops at the first failure. `None` never gives up."""
 
     member_timeout: Number | None = attrs.field(default=None, kw_only=True)
-    """Seconds a member may take from its launch, building its case included. One that takes longer
-    is stopped and counts as failed. `None` for no limit."""
+    """Seconds a member may take from its first step (see `SchedulerOptions.timeout_from_first_step`).
+    One that takes longer is stopped and counts as failed. `None` for no limit."""
 
-    scheduler_options: SchedulerOptions = attrs.field(
-        factory=functools.partial(SchedulerOptions, grace=STOP_GRACE), kw_only=True
-    )
+    scheduler_options: SchedulerOptions = attrs.field(factory=SchedulerOptions, kw_only=True)
     """Retries and the other policies. Its `maximum_failures` and `timeout` give way to the two
     fields above when those are set, and its `worker_count` and `memory_budget` always do."""
 
@@ -475,7 +492,8 @@ class Ensemble:
         default=PROGRESS_INTERVAL, kw_only=True, validator=attrs.validators.ge(0)
     )
     """Seconds between two progress reports of a member, at least. The steps in between are only
-    seen by member observers and the history. `0` reports every step."""
+    seen by member observers and the history. `0` reports every step, except that with worker
+    processes a loop that is slower than the members gets only the latest."""
 
     def __attrs_post_init__(self) -> None:
         _check_id(value=self.name, what="The ensemble name")
@@ -547,6 +565,13 @@ class MemberResult:
 
     wall_time: Number = 0.0
     """Seconds its last attempt took, building the case included."""
+
+    peak_memory: Integer | None = None
+    """
+    Most resident memory, in bytes, seen in its process while the member ran, `None` if it was not
+    measured. It is the memory of the whole process, so with the serial executor it takes in what
+    the caller holds.
+    """
 
     resumed: Boolean = False
     """Whether it finished in an earlier run and was not run again."""
@@ -677,6 +702,7 @@ class EnsembleSummary:
                 "time": summary.time,
                 "maximum_mass_balance_error": summary.maximum_mass_balance_error,
                 "wall_time": result.wall_time,
+                "peak_memory": result.peak_memory,
                 "attempts": result.attempts,
                 "failure": failure.kind.value if failure is not None else None,
                 "message": failure.message if failure is not None else result.reason,
@@ -836,6 +862,7 @@ class ResultsDirectory:
             "reason": result.reason,
             "attempts": result.attempts,
             "wall_time": result.wall_time,
+            "peak_memory": result.peak_memory,
             "parameters": dict(result.parameters),
             "summary": None if summary is None else attrs.asdict(summary),
             "failure": None if result.failure is None else attrs.asdict(result.failure),
@@ -886,6 +913,7 @@ class ResultsDirectory:
             reason=content["reason"],
             attempts=content["attempts"],
             wall_time=content["wall_time"],
+            peak_memory=content["peak_memory"],
             resumed=True,
             directory=directory,
             metrics=metrics,
@@ -1036,6 +1064,9 @@ class MemberProgressed:
     progress: MemberProgress
     """Its latest step."""
 
+    memory: Integer | None = None
+    """Bytes of resident memory its process has, `None` where that cannot be read."""
+
 
 @attrs.frozen(kw_only=True)
 class MemberEnded:
@@ -1061,6 +1092,9 @@ class MemberEnded:
 
     wall_time: Number = 0.0
     """Seconds it took, building the case included."""
+
+    peak_memory: Integer | None = None
+    """Most resident memory seen in its process, in bytes."""
 
 
 MemberEvent: typing.TypeAlias = MemberStarted | MemberProgressed | MemberEnded
@@ -1089,6 +1123,45 @@ class AttemptHandle(RunHandle):
             self._status = RunStatus.RUNNING
 
 
+def _read_bytes(read: typing.Callable[[], Number | None]) -> int | None:
+    """Calls a reader of MiB and gives bytes."""
+    value = read()
+    return None if value is None else int(value * MEBIBYTE)
+
+
+class MemoryWatch:
+    """
+    Follows the resident memory of the process while one member runs.
+
+    The operating system only keeps the peak of the whole process, which an earlier member may have
+    set. So the memory is read at every step, and the system's peak counts if it rose meanwhile.
+    """
+
+    def __init__(self) -> None:
+        self.initial_peak = _read_bytes(read_peak_rss)
+        self.current: int | None = None
+        """Bytes at the last reading."""
+        self.highest: int | None = None
+        """The largest reading."""
+        self.sample()
+
+    def sample(self) -> None:
+        """Reads the memory."""
+        self.current = _read_bytes(read_process_rss)
+        if self.current is not None:
+            self.highest = max(self.current, self.highest or 0)
+
+    def get_peak(self) -> int | None:
+        """
+        :returns: Most bytes seen since the start, `None` if nothing could be read.
+        """
+        self.sample()
+        peak = _read_bytes(read_peak_rss)
+        if peak is not None and self.initial_peak is not None and peak > self.initial_peak:
+            return max(peak, self.highest or 0)
+        return self.highest
+
+
 class ProgressRelay(RunObserver):
     """Turns what a run tells its observers into events, keeping only the latest step between two
     progress events."""
@@ -1107,6 +1180,7 @@ class ProgressRelay(RunObserver):
         self.pending: StepReport | None = None
         """The latest step, if no event has told of it."""
         self.reported_at: float | None = None
+        self.memory = MemoryWatch()
 
     def report_pending(self) -> None:
         """Makes the event of the latest step, if there is none yet."""
@@ -1119,7 +1193,12 @@ class ProgressRelay(RunObserver):
             last_rejection=self.last_rejection,
         )
         self.events.append(
-            MemberProgressed(member_id=self.job.member_id, attempt=self.attempt, progress=progress)
+            MemberProgressed(
+                member_id=self.job.member_id,
+                attempt=self.attempt,
+                progress=progress,
+                memory=self.memory.current,
+            )
         )
         self.pending = None
         self.reported_at = clock.monotonic()
@@ -1143,6 +1222,7 @@ class ProgressRelay(RunObserver):
 
     def on_step_accepted(self, report: StepReport) -> None:
         self.pending = report
+        self.memory.sample()
         if (
             self.reported_at is None
             or clock.monotonic() - self.reported_at >= self.job.progress_interval
@@ -1155,18 +1235,27 @@ class ProgressRelay(RunObserver):
 
 
 def _get_error_chain(error: BaseException) -> list[BaseException]:
-    """Lists an error and everything that led to it, the error first."""
+    """Lists an error and everything that led to it, the error first: the causes it names and the
+    errors that were being handled when it was raised."""
     chain: list[BaseException] = []
-    link: BaseException | None = error
-    while link is not None and all(link is not known for known in chain):
-        chain.append(link)
-        link = link.__cause__ or link.__context__
+    links: list[BaseException | None] = [error]
+    while links:
+        link = links.pop()
+        if link is not None and all(link is not known for known in chain):
+            chain.append(link)
+            links.extend((link.__context__, link.__cause__))
     return chain
 
 
-def _describe_error(*, error: Exception, kind: FailureKind) -> MemberFailure:
-    """Puts an exception into text, as `OUT_OF_MEMORY` if that is what it comes down to. The message
-    has those of its causes too, which say what broke inside a schedule action or a deck load."""
+def describe_error(*, error: Exception, kind: FailureKind) -> MemberFailure:
+    """
+    Puts an exception into text. The message has those of its causes too, which say what broke
+    inside a schedule action or a deck load.
+
+    :param error: The exception.
+    :param kind: What kind of failure it is, unless a `MemoryError` is among what led to it.
+    :returns: The failure.
+    """
     messages = [str(error) or type(error).__name__]
     cause = error.__cause__
     while cause is not None and len(messages) < MESSAGE_CAUSES:
@@ -1228,7 +1317,7 @@ def execute_member(
         for _ in stepper:
             yield relay.take()
     except Exception as error:
-        failure = _describe_error(error=error, kind=kind)
+        failure = describe_error(error=error, kind=kind)
         # Whoever keeps the error, such as a log handler or an observer, would keep the case too,
         # through the variables of the functions it passed
         for link in _get_error_chain(error):
@@ -1248,7 +1337,7 @@ def execute_member(
                 )
             except OSError as error:
                 if failure is None:
-                    failure = _describe_error(error=error, kind=FailureKind.SIMULATION)
+                    failure = describe_error(error=error, kind=FailureKind.SIMULATION)
         summary = attrs.evolve(summary, report=None)
 
     reason = handle.reason
@@ -1270,8 +1359,36 @@ def execute_member(
         failure=failure,
         reason=reason if status is MemberState.STOPPED else None,
         wall_time=clock.monotonic() - started,
+        peak_memory=relay.memory.get_peak(),
     )
     yield (*relay.take(), ended)
+
+
+def estimate_memory(member: Member) -> int | None:
+    """
+    Says how much memory a member is expected to use.
+
+    :param member: The member.
+    :returns: Bytes: what the member says, or an estimate from the cells of its case. `None` if the
+        case is not built yet, so nothing is known.
+    """
+    if member.memory is not None:
+        return int(member.memory)
+    if isinstance(member.case, SimulationCase):
+        return estimate_member_memory(cell_count=count_active_cells(member.case))
+    return None
+
+
+def count_active_cells(case: SimulationCase) -> int:
+    """
+    :param case: A case.
+    :returns: The cells its grid marks active. The run may leave out more, such as those with
+        almost no pore volume.
+    """
+    grid = case.model.reservoir.grid
+    if grid.cell_statuses is None:
+        return int(grid.n_cells)
+    return int(np.count_nonzero(grid.cell_statuses == CellStatus.ACTIVE))
 
 
 class Executor(WorkerPool, typing.Protocol):
@@ -1292,6 +1409,14 @@ class Executor(WorkerPool, typing.Protocol):
     memory_budget: Integer | None
     """Bytes the running members may use together, `None` for no limit."""
 
+    uses_pilot: Boolean
+    """Whether one member is best run alone first, to fill the kernel cache."""
+
+    def guard(self) -> typing.ContextManager[None]:
+        """Held while the ensemble's own code runs, and never while the caller's does. An executor
+        that has to end its members in order when the user interrupts them does so here."""
+        ...
+
     def open(self, *, jobs: typing.Mapping[str, MemberJob]) -> None:
         """Take the jobs of every member that may be launched, by member id. Called once."""
         ...
@@ -1305,8 +1430,9 @@ class Executor(WorkerPool, typing.Protocol):
         """Make a `wait` return, the next one if none is going. Called from any thread."""
         ...
 
-    def close(self) -> None:
-        """End every member that still runs and let go of everything. May be called twice."""
+    def close(self) -> typing.Sequence[MemberEvent]:
+        """End every member that still runs, let go of everything and return the last events. The
+        members have been asked to stop before. May be called twice."""
         ...
 
 
@@ -1328,12 +1454,21 @@ class SerialExecutor:
     memory_budget: Integer | None = None
     """There is no limit, since one member may always run."""
 
+    uses_pilot: Boolean = False
+    """There is never more than one member to compile for."""
+
     def __init__(self) -> None:
         self._jobs: typing.Mapping[str, MemberJob] = {}
         self._active_id: str | None = None
         self._handle: AttemptHandle | None = None
         self._events: typing.Generator[tuple[MemberEvent, ...], None, None] | None = None
         self._woken = threading.Event()
+
+    def guard(self) -> typing.ContextManager[None]:
+        """
+        :returns: A context manager that does nothing, so Ctrl-C raises in the member's step.
+        """
+        return contextlib.nullcontext()
 
     def open(self, *, jobs: typing.Mapping[str, MemberJob]) -> None:
         """
@@ -1396,9 +1531,14 @@ class SerialExecutor:
         """Ends a wait for a retry early."""
         self._woken.set()
 
-    def close(self) -> None:
-        """Ends the active member's run, if there is one."""
+    def close(self) -> typing.Sequence[MemberEvent]:
+        """
+        Ends the active member's run, if there is one.
+
+        :returns: No events.
+        """
         self._release()
+        return ()
 
     def _release(self) -> None:
         """Ends the active run and frees its case, which the run's own closures keep in cycles."""
@@ -1417,10 +1557,12 @@ def build_executor(*, ensemble: Ensemble) -> Executor:
 
     :param ensemble: The ensemble.
     :returns: The executor, not opened yet.
-    :raises NotImplementedError: For `"process"`.
+    :raises ValidationError: For `"process"`, in a process that may not start others.
     """
     if ensemble.executor == "process":
-        raise NotImplementedError("process executor arrives in stage C")
+        from bores.simulation.process_executor import ProcessExecutor
+
+        return ProcessExecutor(ensemble=ensemble)
     return SerialExecutor()
 
 
@@ -1498,7 +1640,9 @@ class EnsembleRun:
         }
         self.scheduler = Scheduler(
             members=[
-                SchedulerMember(id=member_id, memory=member.memory or 0, priority=member.priority)
+                SchedulerMember(
+                    id=member_id, memory=estimate_memory(member) or 0, priority=member.priority
+                )
                 for member_id, member in self.members.items()
             ],
             pool=executor,
@@ -1506,6 +1650,10 @@ class EnsembleRun:
             options=self.build_scheduler_options(),
             finished_ids=self.resumed_ids,
         )
+        self.default_memory = estimate_member_memory(cell_count=0)
+        """Bytes assumed for a member whose size is not known: that of the largest one of those
+        that has started."""
+        self.scheduler.set_default_memory(memory=self.default_memory)
 
         self.started = clock.monotonic()
         self.is_closed = False
@@ -1515,6 +1663,8 @@ class EnsembleRun:
         """How far each running member got, which is all there is if its worker dies."""
         self.started_at: dict[str, float] = {}
         """When each running member started."""
+        self.live_memory: dict[str, int] = {}
+        """Most memory each running member was seen to use."""
         self.last_events: dict[str, MemberEnded] = {}
         """How the last attempt at a member ended, until its result is made."""
 
@@ -1538,6 +1688,8 @@ class EnsembleRun:
             changes["maximum_failures"] = ensemble.maximum_failures
         if ensemble.member_timeout is not None:
             changes["timeout"] = ensemble.member_timeout
+        if ensemble.scheduler_options.pilot is None:
+            changes["pilot"] = self.executor.uses_pilot
         return attrs.evolve(ensemble.scheduler_options, **changes)
 
     def request_stop(self, member_id: str, reason: str) -> None:
@@ -1560,7 +1712,12 @@ class EnsembleRun:
         """
         error: BaseException | None = None
         try:
-            for update in self.advance():
+            updates = self.advance()
+            while True:
+                with self.executor.guard():
+                    update = next(updates, None)
+                if update is None:
+                    break
                 self.summary.wall_time = clock.monotonic() - self.started
                 # A member's run makes itself the current one, but `stop()` in the caller's loop
                 # is meant for the ensemble
@@ -1594,6 +1751,7 @@ class EnsembleRun:
             worker_count=self.executor.worker_count,
             thread_count=self.executor.thread_count,
             metrics=self.metrics,
+            pilot=bool(self.scheduler.options.pilot) and bool(self.jobs),
             directory=self.summary.directory,
         )
         notify(self.observers, "on_ensemble_start", info)
@@ -1643,6 +1801,11 @@ class EnsembleRun:
                     setattr(summary, field.name, field.default)
             self.live_summaries[member_id] = summary
             self.started_at[member_id] = clock.monotonic()
+            if estimate_memory(self.members[member_id]) is None:
+                # The others like it are likely as large
+                estimate = estimate_member_memory(cell_count=event.info.n_active_cells)
+                self.default_memory = max(self.default_memory, estimate)
+                self.scheduler.set_default_memory(memory=self.default_memory)
             notify(
                 self.observers,
                 "on_member_start",
@@ -1652,6 +1815,7 @@ class EnsembleRun:
             yield self.build_update(event=EnsembleEvent.MEMBER_STARTED, member=member_id)
         elif isinstance(event, MemberProgressed):
             self.scheduler.report_progress(member_id=member_id)
+            self.report_memory(member_id=member_id, memory=event.memory)
             progress = event.progress
             summary = self.live_summaries[member_id]
             summary.steps = progress.report.step
@@ -1681,6 +1845,20 @@ class EnsembleRun:
                     failure.message if failure is not None else "no reason given",
                 )
             yield from self.collect_ended()
+
+    def report_memory(self, *, member_id: str, memory: Integer | None) -> None:
+        """
+        Notes what a member uses, and corrects what the scheduler assumes if it is clearly more.
+
+        :param member_id: Id of the member.
+        :param memory: Bytes its process has, `None` if that is not known.
+        """
+        if memory is None:
+            return
+        self.live_memory[member_id] = max(int(memory), self.live_memory.get(member_id, 0))
+        estimate = estimate_memory(self.members[member_id]) or self.default_memory
+        if memory > MEMORY_TOLERANCE * estimate:
+            self.scheduler.report_memory(member_id=member_id, memory=memory)
 
     def build_update(
         self,
@@ -1735,6 +1913,9 @@ class EnsembleRun:
             ended = None
         live = self.live_summaries.pop(member_id, None)
         started_at = self.started_at.pop(member_id, None)
+        peak_memory = self.live_memory.pop(member_id, None)
+        if ended is not None and ended.peak_memory is not None:
+            peak_memory = int(ended.peak_memory)
         failure: MemberFailure | None = None
         if record.state is MemberState.FAILED and record.failure_kind is not None:
             failure = MemberFailure(kind=record.failure_kind, message=record.message or "")
@@ -1756,6 +1937,7 @@ class EnsembleRun:
             reason=record.reason,
             attempts=record.attempts,
             wall_time=wall_time,
+            peak_memory=peak_memory,
             directory=self.storage.get_member_directory(member_id),
             metrics=self.metrics,
             storage=self.storage,
@@ -1789,9 +1971,24 @@ class EnsembleRun:
             return
         self.is_closed = True
         reason = "The ensemble was closed."
+        with self.executor.guard():
+            if isinstance(error, (KeyboardInterrupt, SystemExit)):
+                reason = "Interrupted."
+                self.group.stop(reason)
+            self.finish(reason=reason, error=error)
+
+    def finish(self, *, reason: str, error: BaseException | None) -> None:
+        """
+        Does the work of `close`.
+
+        :param reason: Why the members that still run are stopped.
+        :param error: What ended the ensemble early, if anything did.
+        """
         try:
             self.scheduler.stop_all(reason=reason)
-            self.executor.close()
+            for event in self.executor.close():
+                for _ in self.handle_event(event):
+                    pass
             for member_id in self.scheduler.running_ids:
                 self.scheduler.report_stopped(member_id=member_id, reason=reason)
             for _ in self.collect_ended():
@@ -1822,8 +2019,10 @@ def run_ensemble(
     :returns: A generator of `EnsembleUpdate`.
     :raises ValidationError: If an observer is not an `EnsembleObserver`, two metrics share a name,
         `display` is unknown, or the results directory cannot be used.
-    :raises NotImplementedError: If the ensemble asks for worker processes.
+    :raises EnsembleError: If this is a worker process that runs its parent's script again.
     """
+    if os.environ.get(WORKER_MARKER, str(os.getpid())) != str(os.getpid()):
+        raise EnsembleError(MISSING_GUARD)
     for observer in observers:
         if not isinstance(observer, EnsembleObserver):
             raise ValidationError(

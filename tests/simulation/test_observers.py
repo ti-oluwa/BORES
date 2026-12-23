@@ -4,6 +4,7 @@ import io
 import typing
 from pathlib import Path
 
+import attrs
 import numpy as np
 import pytest
 
@@ -23,6 +24,7 @@ from bores.simulation.observers import (
     RunInfo,
     RunObserver,
     StepReport,
+    build_ensemble_display_observer,
     notify,
 )
 from bores.simulation.scheduler import FailureKind, MemberState
@@ -401,6 +403,35 @@ class TestEnsembleDisplays:
         text = console.export_text()
         observer.on_ensemble_end(EnsembleSummary(name="sweep", member_ids=("a", "b", "c")), None)
         assert " a " in text and " b " not in text
+
+    @pytest.mark.parametrize("display", ["bar", "log", "panel"])
+    def test_a_pilot_is_shown_as_compiling_until_its_first_step(
+        self,
+        display: typing.Any,
+        caplog: pytest.LogCaptureFixture,
+        capfd: pytest.CaptureFixture[str],
+    ) -> None:
+        from rich.console import Console
+
+        def show() -> str:
+            if isinstance(observer, EnsemblePanelObserver):
+                console = Console(width=140, record=True, file=io.StringIO())
+                console.print(observer.render())
+                return console.export_text()
+            return capfd.readouterr().err + caplog.text
+
+        observer = build_ensemble_display_observer(display)
+        assert observer is not None
+        with caplog.at_level("INFO"):
+            observer.on_ensemble_start(attrs.evolve(self.INFO, pilot=True))
+            observer.on_member_start("a", self.RUN)
+            assert "compiling" in show()
+            caplog.clear()
+            observer.on_member_progress(make_progress(member="a", step=1, days=1.0))
+            show()
+            observer.on_member_progress(make_progress(member="a", step=2, days=2.0))
+            assert "compiling" not in show()
+            observer.on_ensemble_end(EnsembleSummary(name="sweep", member_ids=("a",)), None)
 
     def test_the_log_names_the_member_and_waits_for_enough_steps(
         self, caplog: pytest.LogCaptureFixture

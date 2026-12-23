@@ -29,7 +29,7 @@ import typing
 import attrs
 
 from bores.errors import ValidationError
-from bores.simulation.resources import memory_allows_launch
+from bores.simulation.resources import MEBIBYTE, memory_allows_launch
 from bores.types import Boolean, Integer, Number
 
 __all__ = [
@@ -46,6 +46,9 @@ logger = logging.getLogger(__name__)
 
 MESSAGE_LIMIT = 500
 """Characters of a failure message a record keeps. The full text belongs in the member's log."""
+
+PILOT_MEMORY = 1536 * MEBIBYTE
+"""Bytes a worker can reach while it compiles the kernels, with nothing in the cache (measured)."""
 
 
 class MemberState(enum.Enum):
@@ -124,7 +127,7 @@ class SchedulerMember:
     """Unique id of the member."""
 
     memory: Integer = 0
-    """Bytes the member is assumed to use while it runs."""
+    """Bytes the member is assumed to use while it runs, `0` if that is not known."""
 
     priority: Integer = 0
     """Members with a higher priority start first."""
@@ -141,10 +144,18 @@ class SchedulerOptions:
     """Bytes all running members may use together, `None` for no limit. One member always runs."""
 
     timeout: Number | None = None
-    """Seconds a member may run, from its launch, before it is asked to stop. `None` for no limit."""
+    """Seconds a member may run before it is asked to stop. `None` for no limit."""
 
-    grace: Number = 30.0
-    """Seconds between asking a member to stop and killing its worker."""
+    timeout_from_first_step: Boolean = True
+    """
+    Whether `timeout` counts from the member's first step instead of its launch. Before its first
+    step a member may be compiling kernels, which can take many minutes with an empty cache and
+    says nothing about the member. A member that never takes a step then has no limit.
+    """
+
+    grace: Number = 10.0
+    """Seconds between asking a member to stop and killing its worker. A stop waits for the step, or
+    the case being built, to finish."""
 
     retries: Integer = 1
     """Times a member is started again after an infrastructure failure."""
@@ -171,8 +182,16 @@ class SchedulerOptions:
     maximum_failures: Integer | None = None
     """Final failures tolerated. `None` never gives up, `0` stops at the first one."""
 
-    pilot: Boolean = False
-    """Run the first member alone until its first progress report, then let the others start."""
+    pilot: Boolean | None = None
+    """
+    Run the first member alone until its first progress report, then let the others start. It
+    compiles what the kernel cache is missing, which the others would each compile again. If it ends
+    without a step, the next member takes its place. `None` leaves the choice to the ensemble: yes
+    with worker processes, no without. A `Scheduler` of its own takes it as no.
+    """
+
+    pilot_memory: Integer = PILOT_MEMORY
+    """Bytes the pilot is assumed to use until its first progress report."""
 
     def __attrs_post_init__(self) -> None:
         if self.worker_count < 1:
@@ -282,19 +301,22 @@ class Scheduler:
             if member.id in self._entries:
                 raise ValidationError(f"Member id {member.id!r} is used more than once.")
             self._entries[member.id] = _Entry(member=member, index=index)
+
         for member_id in finished_ids:
             entry = self._entries.get(member_id)
             if entry is not None:
                 entry.state = MemberState.FINISHED
                 entry.resumed = True
+
         self._order = sorted(
             self._entries.values(), key=lambda entry: (-entry.member.priority, entry.index)
         )
-        self._worker_limit = self._options.worker_count
+        self._worker_limit = int(self._options.worker_count)
         self._failure_count = 0
         self._halt_reason: str | None = None
         self._pilot_id: str | None = None
         self._pilot_done = not self._options.pilot
+        self._default_memory = 0
 
     @property
     def options(self) -> SchedulerOptions:
@@ -354,7 +376,11 @@ class Scheduler:
         """
         :returns: Bytes the running members are assumed to use.
         """
-        return sum(e.memory for e in self._entries.values() if e.state is MemberState.RUNNING)
+        return sum(
+            int(entry.memory)
+            for entry in self._entries.values()
+            if entry.state is MemberState.RUNNING
+        )
 
     def next_wakeup(self) -> Number | None:
         """
@@ -379,6 +405,7 @@ class Scheduler:
         for entry in self._order:
             if entry.state is not MemberState.RUNNING:
                 continue
+
             if (
                 entry.timeout_at is not None
                 and not entry.stop_requested
@@ -388,19 +415,35 @@ class Scheduler:
                 self._ask_to_stop(entry=entry, reason="Timed out.", now=now)
             elif entry.stop_deadline is not None and now >= entry.stop_deadline:
                 self._kill(entry=entry, now=now)
+
         if self._halt_reason is None:
             self._launch_pending(now=now)
 
     def report_progress(self, *, member_id: str) -> None:
         """
-        Tell the scheduler a member took a step. The first report of the pilot lets the others
+        Tell the scheduler a member took a step. The first report of an attempt starts its timeout,
+        if that counts from the first step, and the first report of the pilot lets the others
         start.
 
         :param member_id: Id of the member.
         """
         entry = self._entry(member_id)
-        if entry.state is MemberState.RUNNING and member_id == self._pilot_id:
+        if entry.state is not MemberState.RUNNING:
+            return
+        if entry.timeout_at is None and self._options.timeout is not None:
+            entry.timeout_at = self._clock() + self._options.timeout
+        if member_id == self._pilot_id and not self._pilot_done:
             self._pilot_done = True
+            entry.memory = self._assumed_memory(entry)
+
+    def set_default_memory(self, *, memory: Integer) -> None:
+        """
+        Sets what is assumed for the members that say nothing about their memory. Members that run
+        already are left as they are.
+
+        :param memory: Bytes such a member is assumed to use.
+        """
+        self._default_memory = int(memory)
 
     def report_memory(self, *, member_id: str, memory: Integer) -> None:
         """
@@ -493,6 +536,9 @@ class Scheduler:
         except KeyError:
             raise KeyError(f"No member with id {member_id!r}.") from None
 
+    def _assumed_memory(self, entry: _Entry) -> int:
+        return int(entry.member.memory or self._default_memory)
+
     def _halt(self, *, reason: str, pending_state: MemberState) -> None:
         now = self._clock()
         for entry in self._order:
@@ -528,8 +574,9 @@ class Scheduler:
         entry.memory = 0
         entry.timeout_at = None
         entry.stop_deadline = None
-        if entry.member.id == self._pilot_id:
-            self._pilot_done = True
+        if entry.member.id == self._pilot_id and not self._pilot_done:
+            # It says nothing about the kernels, so the next member to start is the pilot
+            self._pilot_id = None
 
     def _fail(self, *, entry: _Entry, kind: FailureKind, message: str) -> None:
         entry.failure_kind = kind
@@ -538,6 +585,7 @@ class Scheduler:
         retries_used = entry.attempts - 1
         if kind is FailureKind.OUT_OF_MEMORY and self._worker_limit > 1:
             self._worker_limit -= 1
+
         retry = (
             kind in self._options.retry_kinds
             and retries_used < self._options.retries
@@ -554,11 +602,13 @@ class Scheduler:
             )
             entry.not_before = self._clock() + delay
             return
+
         if was_stopping:
             # The user asked for the stop, so the failure is how it ended, not a policy matter.
             entry.reason = entry.stop_reason
             entry.state = MemberState.STOPPED
             return
+
         self._failure_count += 1
         limit = self._options.maximum_failures
         if limit is not None and self._failure_count > limit and self._halt_reason is None:
@@ -569,18 +619,22 @@ class Scheduler:
         for entry in self._order:
             if entry.state is not MemberState.PENDING or entry.not_before > now:
                 continue
-            running = [e for e in self._entries.values() if e.state is MemberState.RUNNING]
+
+            running = [
+                entry for entry in self._entries.values() if entry.state is MemberState.RUNNING
+            ]
             if len(running) >= self._worker_limit:
                 return
             if not self._pilot_done and running:
                 return
             if not memory_allows_launch(
-                memory_in_use=sum(e.memory for e in running),
-                member_memory=entry.member.memory,
+                memory_in_use=sum(entry.memory for entry in running),
+                member_memory=self._assumed_memory(entry),
                 memory_budget=self._options.memory_budget,
                 running_count=len(running),
             ):
                 return
+
             self._launch(entry=entry, now=now)
             if self._halt_reason is not None:
                 return
@@ -589,12 +643,14 @@ class Scheduler:
         entry.state = MemberState.RUNNING
         entry.attempts += 1
         entry.started_at = now
-        entry.memory = int(entry.member.memory)
+        entry.memory = self._assumed_memory(entry)
         entry.not_before = 0.0
-        timeout = self._options.timeout
-        entry.timeout_at = None if timeout is None else now + timeout
+        entry.timeout_at = None
+        if self._options.timeout is not None and not self._options.timeout_from_first_step:
+            entry.timeout_at = now + self._options.timeout
         if not self._pilot_done and self._pilot_id is None:
             self._pilot_id = entry.member.id
+            entry.memory = max(entry.memory, int(self._options.pilot_memory))
         try:
             self._pool.launch(member_id=entry.member.id, attempt=entry.attempts)
         except Exception as error:

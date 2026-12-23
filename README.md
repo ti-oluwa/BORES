@@ -205,9 +205,26 @@ summary.results["kv-3"].load_report().as_dataframe()  # the deck's SUMMARY vecto
 summary.results["kv-3"].load_history().steps_table()  # its steps, kept because of history=True
 ```
 
-The members run one after another in this process. Running them in worker processes is planned (`executor="process"` is not available yet). A deck or a function is the light way to give a member: its case is built just before it runs and dropped when it ends, and the summary vectors go to disk instead of memory.
+The members run one after another in this process. With `executor="process"` several run at once, each in a worker process. A deck or a function is the light way to give a member: its case is built just before it runs and dropped when it ends, and the summary vectors go to disk instead of memory.
 
-- **Failures**: a member that fails does not raise or stop the others. Its result has the error and its traceback, and `summary.raise_for_failures()` raises if you need all of them. `Ensemble(..., maximum_failures=0)` stops at the first failure and raises `EnsembleError`; `member_timeout=3600` ends members that take too long.
+```python
+def main():
+    ensemble = bores.Ensemble(members, name="kv", executor="process")
+    for update in bores.run(ensemble, display="panel"):
+        ...
+
+
+if __name__ == "__main__":
+    main()
+```
+
+- **The main guard is required** with worker processes, on every platform. A worker imports your script to find its functions. Without `if __name__ == "__main__":` that would start the ensemble again, so the run ends with an `EnsembleError` that says so. Functions, metrics and `member_observers` have to be at the top level of a module or of the script: a lambda or a function in a notebook cell cannot be sent to a worker.
+- **Workers and threads** are chosen so that workers times threads stays within the physical cores, and the members within 80% of the free memory (a container's limits count). `worker_count`, `thread_count` and `memory_budget` override that. Many small cases gain the most. Two large ones, which each keep all cores busy already, finished only 1.3 times faster than one after the other.
+- **The first member runs alone until its first step**, since it compiles the kernels that are not in numba's cache yet. With an empty cache that can take more than 15 minutes and 1.5 GB, and the display says `compiling` meanwhile. `scheduler_options=SchedulerOptions(pilot=False)`, from `bores.simulation.scheduler`, turns it off.
+- **Ctrl-C** stops the members after their current step and then raises `KeyboardInterrupt`. Members that take longer than `SchedulerOptions.grace` (ten seconds) are killed, and a second Ctrl-C kills them at once.
+- **A worker that crashes** or runs out of memory fails only its own member, which is tried once more in a new worker. `MemberResult.peak_memory` is the most memory a member's process had.
+
+- **Failures**: a member that fails does not raise or stop the others. Its result has the error and its traceback, and `summary.raise_for_failures()` raises if you need all of them. `Ensemble(..., maximum_failures=0)` stops at the first failure and raises `EnsembleError`; `member_timeout=3600` ends members that take longer than that from their first step.
 - **Stopping**: `bores.stop()` in the loop stops the ensemble. Each member's run id is `"<ensemble>/<member>"`, so `bores.stop(target="kv/kv-3")` stops a running one. Pass `group=bores.RunGroup(name="kv")` to `run` to hold all the handles: `group.stop()`, or `group.members()["kv-3"].stop()` also before its turn.
 - **Results and resuming**: without a `directory`, files go to a temporary one that is removed with the results. With one, `EnsembleOutput(directory=..., resume=True)` skips the members that finished in an earlier run. A member is known by its id and parameters, so a change of its case is not noticed.
 - **Watching**: `display` is `"bar"`, `"log"` or `"panel"` (a table of the members). `observers` takes `EnsembleObserver`s, which hear of each member's start, end and latest step, at most four times a second. `member_observers=lambda member: [...]` gives each member's run ordinary observers of its own, which see every step, and `metrics` are recorded for every member.

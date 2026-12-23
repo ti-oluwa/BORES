@@ -1,0 +1,163 @@
+"""
+Members and helpers for the ensemble tests.
+
+A worker process finds a function by importing its module, so what a member needs is defined here at
+the top level. `tests` is a package and the test run's `sys.path` is passed to the workers.
+"""
+
+import os
+import signal
+import threading
+import typing
+from multiprocessing.connection import Client
+from pathlib import Path
+
+import attrs
+import numba
+import numpy as np
+import psutil
+
+import bores
+from bores.blackoil.compile import CompiledBlackOilModel
+from bores.schedule.base import Schedule, ScheduleContext
+from bores.schedule.utils import at
+from bores.simulation.case import SimulationCase
+from bores.simulation.control import RunHandle, get_current
+from bores.simulation.ensemble import Ensemble, EnsembleSummary, EnsembleUpdate
+from bores.simulation.metrics import MetricContext
+from bores.simulation.observers import RunObserver, StepReport
+from bores.simulation.resources import MEBIBYTE
+from bores.types import Integer, Number
+from tests.solvers.factories import make_tiny_case
+
+DAYS = 35.0
+"""Days the members simulate: a handful of steps, and the first monthly report."""
+
+
+def build_case(*, days: Number = DAYS, title: str = "member") -> SimulationCase:
+    """SPE1 cut short."""
+    case, _, _ = make_tiny_case(name="three_phase")
+    return case.update(
+        title=title,
+        runspec=lambda runspec: runspec.update(
+            timer=lambda timer: timer.update(simulation_time=days)
+        ),
+    )
+
+
+def with_action(*, case: SimulationCase, action: typing.Any) -> SimulationCase:
+    """`case` with an action at day 5."""
+    return case.update(
+        schedule=Schedule(items=(*case.schedule.items, at(time=5.0, action=action)))
+    )
+
+
+def fail_to_build() -> SimulationCase:
+    raise RuntimeError("no such case")
+
+
+def raise_in_the_schedule(
+    model: CompiledBlackOilModel, context: ScheduleContext
+) -> CompiledBlackOilModel:
+    raise RuntimeError("the schedule broke")
+
+
+def build_failing_case() -> SimulationCase:
+    return with_action(case=build_case(), action=raise_in_the_schedule)
+
+
+def compute_step(context: MetricContext) -> Number:
+    return context.report.step
+
+
+def drain(
+    ensemble: Ensemble | typing.Iterable[typing.Any], **options: typing.Any
+) -> tuple[list[EnsembleUpdate], EnsembleSummary]:
+    """Runs an ensemble to its end."""
+    updates = list(bores.run(ensemble, **options))
+    return updates, updates[-1].summary
+
+
+def exit_at_once() -> SimulationCase:
+    os._exit(3)
+
+
+def kill_own_process() -> SimulationCase:
+    os.kill(os.getpid(), signal.SIGKILL)
+    raise AssertionError("still alive")
+
+
+def run_out_of_memory() -> SimulationCase:
+    """Meets a real `MemoryError`. The limit stays on the process, so it is of no more use."""
+    import resource
+
+    used = psutil.Process().memory_info().vms
+    resource.setrlimit(resource.RLIMIT_AS, (used + 64 * MEBIBYTE, resource.RLIM_INFINITY))
+    np.ones(2**30)
+    raise AssertionError("the limit does not hold")
+
+
+def crash_the_first_time(*, marker: str) -> SimulationCase:
+    """Ends its process unless `marker`, a file it makes, is there."""
+    if not Path(marker).exists():
+        Path(marker).touch()
+        os._exit(3)
+    return build_case()
+
+
+def start_an_ensemble() -> SimulationCase:
+    drain(Ensemble([build_case], executor="process"))
+    return build_case()
+
+
+def read_process_id(context: MetricContext) -> Number:
+    return os.getpid()
+
+
+def read_thread_count(context: MetricContext) -> Number:
+    return numba.get_num_threads()
+
+
+def sum_pressure(context: MetricContext) -> Number:
+    """Every bit of the pressures counts, so it tells two states apart."""
+    return float(context.state().reservoir.pressure.sum(dtype=np.float64))
+
+
+def sum_gas_saturation(context: MetricContext) -> Number:
+    return float(context.state().reservoir.gas_saturation.sum(dtype=np.float64))
+
+
+@attrs.define
+class StopWaiter(RunObserver):
+    """Holds its run in one step until somebody asks the run to stop."""
+
+    step: Integer
+    """The step."""
+
+    address: str | None = None
+    """Where a `multiprocessing.connection.Listener` hears that the run is held."""
+
+    ignores_stop: bool = False
+    """Whether to go on holding the run, and print `stopping` when the stop comes."""
+
+    def on_step_accepted(self, report: StepReport) -> None:
+        if report.step != self.step:
+            return
+        stopped = threading.Event()
+        handle = get_current()
+        assert isinstance(handle, RunHandle)
+        handle.set_stop_callback(lambda reason: stopped.set())
+        if self.address is not None:
+            with Client(self.address) as connection:
+                connection.send("held")
+        assert stopped.wait(timeout=60.0)
+        if self.ignores_stop:
+            print("stopping", flush=True)
+            threading.Event().wait()
+
+
+def make_stop_waiter(
+    member: str, *, members: typing.Collection[str] | None = None, **options: typing.Any
+) -> list[RunObserver]:
+    """A `member_observers` that gives a `StopWaiter` to some members, or all of them."""
+    return [StopWaiter(**options)] if members is None or member in members else []
