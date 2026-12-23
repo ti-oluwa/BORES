@@ -27,7 +27,7 @@ from bores.reservoir.workspace import (
     HysteresisWorkspace,
     ReservoirWorkspace,
 )
-from bores.simulation.spec import RunSpec
+from bores.simulation.runspec.spec import RunSpec
 from bores.types import (
     Boolean,
     CellArray,

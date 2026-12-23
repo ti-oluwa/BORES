@@ -6,7 +6,7 @@ import typing
 
 import numpy as np
 
-from bores.simulation.options import NewtonOptions
+from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.formulation import VariableTag
 from bores.solvers.properties import evaluate_properties
 from bores.solvers.ratio_limits import effective_curves

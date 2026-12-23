@@ -17,7 +17,7 @@ import scipy.sparse as sparse
 from scipy.sparse.linalg import LinearOperator
 
 from bores.errors import PreconditionerError, SimulationError, SolverError
-from bores.simulation.options import NewtonOptions
+from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.boundary import AquiferLowRank, get_aquifer_coupling, get_aquifer_low_rank
 from bores.solvers.linear.krylov import (
     KRYLOV_METHODS,

@@ -543,7 +543,7 @@ class TestAquiferBorder:
         self, solver: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         import bores.solvers.linear.system as linear_system
-        from bores.simulation.options import NewtonOptions
+        from bores.simulation.runspec.options.newton import NewtonOptions
 
         _, workspace = make_bounded_case(
             name="dead_oil_water", sides={"west": TestAquiferCoupling.AQUIFER}

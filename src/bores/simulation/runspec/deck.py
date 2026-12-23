@@ -1,30 +1,266 @@
-"""Building a `RunSpec` from a deck."""
+"""Building a `RunSpec` and its groups of options from a deck."""
 
 import typing
+import warnings
 
 import attrs
 import numpy as np
 
+from bores.constants import c
 from bores.deck.file import DeckFile
 from bores.deck.phases import declares_phases, read_deck_phases
-from bores.simulation.options import (
-    NewtonOptions,
-    PhysicsOptions,
-    StepLimitOptions,
-    load_dissolution_limits,
-    load_equilibration_options,
-    load_minimum_pore_volume,
-    load_model_dimensions,
-    load_output_options,
-    load_saturation_options,
+from bores.simulation.runspec.options.model import (
+    EquilibrationOptions,
+    ModelDimensions,
+    SaturationOptions,
 )
-from bores.simulation.spec import RunSpec
+from bores.simulation.runspec.options.newton import NewtonOptions, StepLimitOptions
+from bores.simulation.runspec.options.output import MessageLimits, OutputOptions, ReportRequest
+from bores.simulation.runspec.options.physics import PhysicsOptions
+from bores.simulation.runspec.spec import RunSpec
 from bores.timestep.deck import TUNING_DEFAULTS, get_tuning_at_start, load_timer
-from bores.types import UnitSystem
+from bores.types import (
+    Number,
+    UnitSystem,
+)
 from bores.units import get_conversion_factors
 from bores.wells.deck import load_well_control_spec
 
-__all__ = ["load_run_spec"]
+__all__ = [
+    "get_scheduled_at_start",
+    "load_dissolution_limits",
+    "load_equilibration_options",
+    "load_minimum_pore_volume",
+    "load_model_dimensions",
+    "load_output_options",
+    "load_run_spec",
+    "load_saturation_options",
+]
+
+DIMENSION_SOURCES: tuple[tuple[str, str, str], ...] = (
+    ("TABDIMS", "num_saturation_tables", "saturation_tables"),
+    ("TABDIMS", "num_pvt_tables", "pvt_tables"),
+    ("TABDIMS", "max_saturation_table_nodes", "saturation_table_nodes"),
+    ("TABDIMS", "max_pvt_pressure_nodes", "pvt_pressure_nodes"),
+    ("TABDIMS", "max_dissolved_gas_ratio_nodes", "dissolved_gas_ratio_nodes"),
+    ("TABDIMS", "max_vaporized_oil_ratio_nodes", "vaporized_oil_ratio_nodes"),
+    ("EQLDIMS", "max_equilibration_regions", "equilibration_regions"),
+    ("EQLDIMS", "max_pressure_depth_nodes", "pressure_depth_nodes"),
+    ("EQLDIMS", "max_rs_rv_depth_nodes", "ratio_depth_nodes"),
+    ("REGDIMS", "max_fluid_in_place_regions", "fluid_in_place_regions"),
+    ("REGDIMS", "max_fluid_in_place_region_sets", "fluid_in_place_region_sets"),
+    ("REGDIMS", "max_reservoir_regions", "reservoir_regions"),
+    ("REGDIMS", "max_flux_regions", "flux_regions"),
+    ("WELLDIMS", "max_wells", "wells"),
+    ("WELLDIMS", "max_connections_per_well", "connections_per_well"),
+    ("WELLDIMS", "max_groups", "groups"),
+    ("WELLDIMS", "max_wells_per_group", "wells_per_group"),
+    ("ENDSCALE", "num_endpoint_depth_tables", "endpoint_depth_tables"),
+    ("ENDSCALE", "num_endpoint_depth_nodes", "endpoint_depth_nodes"),
+    ("FAULTDIM", "max_fault_segments", "fault_segments"),
+    ("PIMTDIMS", "max_multiplier_tables", "multiplier_tables"),
+    ("PIMTDIMS", "max_multiplier_table_rows", "multiplier_table_rows"),
+    ("VFPPDIMS", "max_flow_rate_values", "vfp_flow_rate_values"),
+    ("VFPPDIMS", "max_tubing_head_pressure_values", "vfp_tubing_head_pressure_values"),
+    ("VFPPDIMS", "max_water_fraction_values", "vfp_water_fraction_values"),
+    ("VFPPDIMS", "max_gas_fraction_values", "vfp_gas_fraction_values"),
+    ("VFPPDIMS", "max_artificial_lift_values", "vfp_artificial_lift_values"),
+    ("VFPPDIMS", "max_production_vfp_tables", "production_vfp_tables"),
+    ("VFPIDIMS", "max_injection_vfp_tables", "injection_vfp_tables"),
+)
+"""Where each `ModelDimensions` field comes from: the keyword, the item in its record, and the field."""
+
+
+def load_saturation_options(deck_file: DeckFile) -> SaturationOptions:
+    """
+    Reads `SATOPTS`, `ENDSCALE` and `SCALECRS`.
+
+    :param deck_file: The deck to read.
+    :returns: The options, all off for whichever of the keywords the deck does not have.
+    """
+    listed = frozenset(str(option).upper() for option in deck_file.get("SATOPTS") or ())
+    endpoint_scaling = deck_file.get_shared("ENDSCALE")
+    critical_scaling = deck_file.get_shared("SCALECRS")
+    return SaturationOptions(
+        endpoint_scaling_enabled=endpoint_scaling is not None,
+        directional_endpoint_scaling=bool(endpoint_scaling)
+        and endpoint_scaling["directional"] == "DIRECT",
+        irreversible_endpoint_scaling=bool(endpoint_scaling)
+        and endpoint_scaling["reversibility"] == "IRREVERS",
+        scale_critical_saturations=bool(critical_scaling) and bool(critical_scaling["enabled"]),
+        hysteresis_enabled="HYSTER" in listed,
+        directional_relative_permeability="DIRECT" in listed,
+        irreversible_directional_relative_permeability="IRREVERS" in listed,
+        surface_tension_dependence="SURFTENS" in listed,
+        unrecognized=listed - {"HYSTER", "DIRECT", "IRREVERS", "SURFTENS"},
+    )
+
+
+def load_equilibration_options(deck_file: DeckFile) -> EquilibrationOptions:
+    """
+    Reads `EQLOPTS`.
+
+    :param deck_file: The deck to read.
+    :returns: The options, all off if the deck has no `EQLOPTS`.
+    """
+    listed = frozenset(str(option).upper() for option in deck_file.get("EQLOPTS") or ())
+    return EquilibrationOptions(
+        threshold_pressures="THPRES" in listed,
+        irreversible_threshold_pressures="IRREVERS" in listed,
+        quiescent_start="QUIESC" in listed,
+        mobile_fluid_endpoint_correction="MOBILE" in listed,
+        unrecognized=listed - {"THPRES", "IRREVERS", "QUIESC", "MOBILE"},
+    )
+
+
+def load_model_dimensions(deck_file: DeckFile) -> ModelDimensions | None:
+    """
+    Reads the deck's dimension keywords.
+
+    :param deck_file: The deck to read.
+    :returns: The dimensions, or `None` if the deck has none of the dimension keywords.
+    """
+    keywords = {keyword for keyword, _, _ in DIMENSION_SOURCES}
+    if not deck_file.has_any(*keywords):
+        return None
+    records = {keyword: deck_file.get_shared(keyword) for keyword in keywords}
+    values: dict[str, typing.Any] = {}
+    for keyword, item, field in DIMENSION_SOURCES:
+        record = records[keyword]
+        if record is not None and record.get(item) is not None:
+            values[field] = int(record[item])
+    return ModelDimensions(**values)
+
+
+def load_minimum_pore_volume(deck_file: DeckFile) -> Number | None:
+    """
+    Reads `MINPV`, the pore volume below which a cell takes no part in the flow.
+
+    The deck gives it in reservoir volume: cubic metres (`METRIC`), reservoir barrels (`FIELD`) or
+    cubic centimetres (`LAB`). It is returned in the volume unit pore volumes have here (m³, ft³
+    or cm³), so the two can be compared directly.
+
+    :param deck_file: The deck to read.
+    :returns: The minimum pore volume, or `None` if the deck has no `MINPV` (the simulator's own
+        default then applies).
+    """
+    record = deck_file.get("MINPV")
+    if record is None:
+        return None
+
+    minimum = float(record["minpv"])
+    if deck_file.unit_system == UnitSystem.FIELD:
+        minimum *= c.BARRELS_TO_CUBIC_FEET
+    return minimum
+
+
+def get_scheduled_at_start(deck_file: DeckFile, keyword: str) -> dict[str, typing.Any] | None:
+    """
+    Returns the record of a scheduled keyword that applies from the start of the run.
+
+    A scheduled keyword changes its setting from the time it appears at. This is the one in effect
+    at time zero. The later ones are warned about, as a setting held for the whole run cannot
+    follow them.
+
+    :param deck_file: The deck to read.
+    :param keyword: The scheduled keyword, such as `DRSDT`.
+    :returns: The record (the last written if several are at time zero), or `None` if there is none
+        at time zero.
+    """
+    occurrences = deck_file.get_shared(keyword) or []
+    later = sorted({item["schedule_time"] for item in occurrences if item["schedule_time"] != 0})
+    if later:
+        warnings.warn(
+            f"`{keyword}` appears again at {', '.join(f'{time:g}' for time in later)} "
+            f"({deck_file.unit_system.name} time unit); only the one in effect at the start of the "
+            "run is used.",
+            stacklevel=2,
+        )
+    at_start = [item for item in occurrences if item["schedule_time"] == 0]
+    return at_start[-1] if at_start else None
+
+
+def load_dissolution_limits(deck_file: DeckFile) -> dict[str, typing.Any]:
+    """
+    Reads how fast gas may dissolve in oil and oil vaporize in gas, from `DRSDT` and `DRVDT`.
+
+    :param deck_file: The deck to read.
+    :returns: Settings for `PhysicsOptions`, holding only what the deck sets.
+    """
+    settings: dict[str, typing.Any] = {}
+    # A FIELD deck gives gas volumes in Mscf, while this codebase works in scf
+    in_field_units = deck_file.unit_system == UnitSystem.FIELD
+    gor_factor = c.MSCF_TO_SCF if in_field_units else 1.0
+    ogr_factor = c.SCF_TO_MSCF if in_field_units else 1.0
+    solution = get_scheduled_at_start(deck_file, "DRSDT")
+    if solution is not None:
+        if solution["max_rate"] is not None:
+            settings["maximum_solution_gor_increase_rate"] = (
+                float(solution["max_rate"]) * gor_factor
+            )
+        settings["solution_gor_limit_applies_to_all_cells"] = (
+            str(solution["option"]).upper() == "ALL"
+        )
+
+    vaporized = get_scheduled_at_start(deck_file, "DRVDT")
+    if vaporized is not None and vaporized["max_rate"] is not None:
+        settings["maximum_vaporized_oil_gas_ratio_increase_rate"] = (
+            float(vaporized["max_rate"]) * ogr_factor
+        )
+    return settings
+
+
+def load_output_options(deck_file: DeckFile) -> OutputOptions:
+    """
+    Reads the keywords that decide what a run writes and reports.
+
+    These are `NOECHO`, `FMTIN`, `FMTOUT`, `UNIFIN`, `UNIFOUT`, `INIT`, `GRIDFILE`, `RUNSUM`,
+    `MESSAGES` and the report requests `RPTPROPS`, `RPTSOL`, `RPTRST` and `RPTSCHED`. They are
+    carried, and nothing reads them yet. The other output settings have no deck keyword and keep
+    their defaults.
+
+    :param deck_file: The deck to read.
+    :returns: The output options.
+    """
+    present = deck_file.has_many(
+        "NOECHO", "FMTIN", "FMTOUT", "UNIFIN", "UNIFOUT", "INIT", "RUNSUM"
+    )
+    settings: dict[str, typing.Any] = {
+        "echo_input": not present["NOECHO"],
+        "formatted_input": present["FMTIN"],
+        "formatted_output": present["FMTOUT"],
+        "unified_input": present["UNIFIN"],
+        "unified_output": present["UNIFOUT"],
+        "write_initial_file": present["INIT"],
+        "write_run_summary": present["RUNSUM"],
+    }
+    grid_file = deck_file.get_shared("GRIDFILE")
+    if grid_file is not None:
+        settings["write_grid_file"] = bool(grid_file["grid"])
+        settings["write_extended_grid_file"] = bool(grid_file["egrid"])
+
+    messages = deck_file.get_shared("MESSAGES")
+    if messages is not None:
+        settings["message_limits"] = MessageLimits(**{
+            name: int(value) for name, value in messages.items()
+        })
+
+    requests: list[ReportRequest] = []
+    for keyword in ("RPTPROPS", "RPTSOL", "RPTRST", "RPTSCHED"):
+        for record in deck_file.get_shared(keyword) or []:
+            requests.append(
+                ReportRequest(
+                    keyword=keyword,
+                    time=float(record.get("schedule_time", 0.0)),
+                    mnemonics=tuple(
+                        (name, None if level is None else float(level))
+                        for name, level in record["mnemonics"].items()
+                    ),
+                    flags=tuple(record["flags"]),
+                )
+            )
+    settings["report_requests"] = tuple(sorted(requests, key=lambda request: request.time))
+    return OutputOptions(**settings)
 
 
 def load_run_spec(deck_file: DeckFile) -> RunSpec:

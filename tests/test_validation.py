@@ -257,12 +257,8 @@ def test_capillary_pressure_rising_with_wetting_saturation_is_a_warning() -> Non
 
 
 def test_option_classes_flag_what_they_can_see() -> None:
-    from bores.simulation.options import (
-        EquilibrationOptions,
-        MessageLimits,
-        OutputOptions,
-        SaturationOptions,
-    )
+    from bores.simulation.runspec.options.model import EquilibrationOptions, SaturationOptions
+    from bores.simulation.runspec.options.output import MessageLimits, OutputOptions
 
     report = ValidationReport()
     SaturationOptions(unrecognized=frozenset({"FOO"})).validate(report)

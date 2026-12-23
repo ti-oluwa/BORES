@@ -47,7 +47,7 @@ from bores.simulation.observers import (
     build_display_observer,
     notify,
 )
-from bores.simulation.options import NewtonOptions
+from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.convergence import ConvergenceReport
 from bores.solvers.ledger import MaterialBalanceLedger, build_ledger, compute_in_place_volumes
 from bores.solvers.newton import NewtonFailure, NewtonResult
@@ -450,6 +450,7 @@ def _run(
         # its own copy of those arrays, so the case (and every copy made from it) is left as it was
         # and a second run starts from the same controls. Geometry stays shared.
         case = attrs.evolve(case, model=case.model._replace(wells=wells.copy_mutable()))
+
     # The solve is in double precision whatever the case's precision: the workspace is built from
     # the case's arrays once, upcast, and nothing is rounded back between steps.
     with logs.timed(logger, "Building the simulation and solver workspaces", level=logging.INFO):
@@ -760,6 +761,7 @@ def _run(
     if not timer.done():
         # Only a run that ended early has a reason. A stop during the last step changes nothing
         summary.stop_reason = handle.reason if handle.stop_requested else end_reason
+
     summary.ledger = build_ledger(workspace=workspace, initial=initial_volumes)
     summary.wall_time = clock.perf_counter() - started
     if yield_states is not False and yielded_step != summary.steps:

@@ -2,8 +2,8 @@
 
 import pytest
 
-from bores.simulation.options import PhysicsOptions
-from bores.simulation.spec import RunSpec
+from bores.simulation.runspec.options.physics import PhysicsOptions
+from bores.simulation.runspec.spec import RunSpec
 from bores.types import UnitSystem
 from bores.units import get_conversion_factors, get_minimum_valid_pressure
 from bores.wells.resolution.spec import WellControlSpec

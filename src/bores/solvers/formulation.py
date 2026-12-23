@@ -22,7 +22,7 @@ import numba
 import numpy as np
 
 from bores.errors import ValidationError
-from bores.simulation.options import PhysicsOptions
+from bores.simulation.runspec.options.physics import PhysicsOptions
 from bores.types import (
     BooleanArray,
     FluidPhase,

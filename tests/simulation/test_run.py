@@ -26,8 +26,8 @@ from bores.simulation.observers import (
     RunObserver,
     StepReport,
 )
-from bores.simulation.options import NewtonOptions
 from bores.simulation.run import RunSummary, run, states_of
+from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 from tests.factories import CO2STORE_GAS_WATER_DECK
 from tests.solvers.factories import make_case_with_tubing_limit, make_tiny_case

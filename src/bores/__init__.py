@@ -31,9 +31,9 @@ from .simulation.observers import EnsembleObserver as EnsembleObserver
 from .simulation.observers import HistoryObserver as HistoryObserver
 from .simulation.observers import LogObserver as LogObserver
 from .simulation.observers import RunObserver as RunObserver
-from .simulation.options import NewtonOptions as NewtonOptions
 from .simulation.run import run as run
 from .simulation.run import states_of as states_of
+from .simulation.runspec.options.newton import NewtonOptions as NewtonOptions
 from .simulation.sampling import sample_grid as sample_grid
 from .simulation.sampling import sample_latin_hypercube as sample_latin_hypercube
 from .simulation.sampling import sample_uniform as sample_uniform

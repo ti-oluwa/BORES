@@ -19,7 +19,7 @@ import typing
 
 from bores.errors import SimulationError, WellConvergenceError
 from bores.logs import log_event
-from bores.simulation.options import NewtonOptions
+from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.assembly import assemble_system, release_misaligned_upwind
 from bores.solvers.convergence import ConvergenceReport, compute_convergence
 from bores.solvers.linear import LinearSolveMemory, compute_forcing_term, solve_linear_system

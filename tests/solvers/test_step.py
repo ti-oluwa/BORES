@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from bores.simulation.options import NewtonOptions
+from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.assembly import begin_step
 from bores.solvers.newton import NewtonFailure
 from bores.solvers.properties import evaluate_properties

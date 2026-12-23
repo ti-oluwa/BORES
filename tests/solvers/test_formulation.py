@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from bores.errors import ValidationError
-from bores.simulation.options import PhysicsOptions
+from bores.simulation.runspec.options.physics import PhysicsOptions
 from bores.solvers.formulation import (
     PhaseSystem,
     VariableTag,

@@ -101,7 +101,6 @@ from bores.simulation.observers import (
     describe_counts,
     notify,
 )
-from bores.simulation.options import NewtonOptions
 from bores.simulation.resources import (
     DEFAULT_MEMORY_FRACTION,
     MEBIBYTE,
@@ -111,6 +110,7 @@ from bores.simulation.resources import (
     estimate_member_memory,
 )
 from bores.simulation.run import RunSummary, _run_case
+from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.simulation.scheduler import (
     TERMINAL_STATES,
     FailureKind,

@@ -46,8 +46,8 @@ from bores.reservoir.state import Hysteresis, ReservoirState
 from bores.reservoir.temperature import TEMPERATURE_KEYWORDS, Temperature
 from bores.schedule.base import Schedule
 from bores.schedule.summary import Summary, SummaryReport, build_summary_schedule
-from bores.simulation.deck import load_run_spec
-from bores.simulation.spec import RunSpec
+from bores.simulation.runspec.deck import load_run_spec
+from bores.simulation.runspec.spec import RunSpec
 from bores.simulation.workspace import SimulationWorkspace, build_simulation_workspace
 from bores.timestep import TimeTargets, TimeTargetSource, build_time_targets
 from bores.timestep.deck import load_summary_quantities as load_timestep_summary_quantities
@@ -81,8 +81,8 @@ if typing.TYPE_CHECKING:
     from bores.simulation.control import RunHandle
     from bores.simulation.metrics import Metric
     from bores.simulation.observers import Display, RunObserver, StepReport
-    from bores.simulation.options import NewtonOptions
     from bores.simulation.run import RunSummary, RunUpdate, YieldStates
+    from bores.simulation.runspec.options.newton import NewtonOptions
 
 __all__ = ["SimulationCase", "load_case", "load_summary_schedule"]
 

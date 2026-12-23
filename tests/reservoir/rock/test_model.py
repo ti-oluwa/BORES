@@ -8,7 +8,7 @@ import pytest
 from bores.deck import DeckFile
 from bores.errors import ValidationError
 from bores.reservoir.rock.model import ENDPOINT_SCALING_KEYWORDS, Rock
-from bores.simulation.options import load_saturation_options
+from bores.simulation.runspec.deck import load_saturation_options
 
 BASE = "METRIC\nSPECGRID\n 2 1 1 1 F /\nPORO\n 0.2 0.2 /\nPERMX\n 100 100 /\n"
 
@@ -82,7 +82,7 @@ class TestGate:
             is True
         )
         assert load_saturation_options(DeckFile(BASE)).endpoint_scaling_enabled is False
-        from bores.simulation.options import SaturationOptions
+        from bores.simulation.runspec.options.model import SaturationOptions
 
         assert SaturationOptions().endpoint_scaling_enabled is None
 

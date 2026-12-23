@@ -5,7 +5,7 @@ import pytest
 from scipy import sparse
 
 from bores.reservoir.boundary.aquifers import FetkovichAquifer
-from bores.simulation.options import NewtonOptions
+from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.assembly import assemble_system, begin_step
 from bores.solvers.linear import (
     build_coupling_matrix,

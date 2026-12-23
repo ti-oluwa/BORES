@@ -1,0 +1,174 @@
+"""What a run writes and reports."""
+
+import typing
+
+import attrs
+from typing_extensions import Self
+
+from bores.types import (
+    Boolean,
+    Integer,
+    Number,
+)
+from bores.updates import update
+from bores.validation import ValidationReport, validator
+
+__all__ = [
+    "MessageLimits",
+    "OutputOptions",
+    "ReportRequest",
+]
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class MessageLimits:
+    """How many messages of each kind are printed, and how many of each stop the run (`MESSAGES`)."""
+
+    message_print_limit: Integer = 1_000_000
+    """Most ordinary messages printed."""
+    comment_print_limit: Integer = 1_000_000
+    """Most comments printed."""
+    warning_print_limit: Integer = 10_000
+    """Most warnings printed."""
+    problem_print_limit: Integer = 100
+    """Most problems printed."""
+    error_print_limit: Integer = 100
+    """Most errors printed."""
+    bug_print_limit: Integer = 100
+    """Most bugs printed."""
+    message_stop_limit: Integer = 1_000_000
+    """Ordinary messages after which the run stops."""
+    comment_stop_limit: Integer = 1_000_000
+    """Comments after which the run stops."""
+    warning_stop_limit: Integer = 10_000
+    """Warnings after which the run stops."""
+    problem_stop_limit: Integer = 100
+    """Problems after which the run stops."""
+    error_stop_limit: Integer = 10
+    """Errors after which the run stops."""
+    bug_stop_limit: Integer = 1
+    """Bugs after which the run stops."""
+    group_print_limit: Integer = 10
+    """Most messages of one group printed."""
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Checks that no message limit is negative.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        for field in attrs.fields(type(self)):
+            value = getattr(self, field.name)
+            report.require(
+                condition=value >= 0, source=self, message=f"`{field.name}` cannot be negative."
+            )
+
+    def update(self, **changes: typing.Any) -> Self:
+        """
+        Returns a copy with the fields given changed, each as a new value or a function of the
+        current one. See `bores.update`.
+
+        :param changes: The fields to change, by name.
+        :returns: The new object, or this one if nothing changes.
+        :raises ValidationError: If a name is not a field that can be updated, or the result is
+            not valid.
+        """
+        return update(self, **changes)
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class ReportRequest:
+    """One request in the deck for something to be reported, and from when it applies."""
+
+    keyword: str
+    """The keyword that made the request (`RPTPROPS`, `RPTSOL`, `RPTRST` or `RPTSCHED`)."""
+
+    time: Number
+    """When the request takes effect, in the time unit of the unit system (0 for the start)."""
+
+    mnemonics: tuple[tuple[str, Number | None], ...]
+    """The mnemonics asked for with their level, `None` where the mnemonic has no level, in the order written."""
+
+    flags: tuple[str, ...] = ()
+    """Bare flags written alongside the mnemonics."""
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class OutputOptions:
+    """
+    What a run reports while it advances.
+
+    Held on `RunSpec.output_options`.
+
+    The echo, file and format flags, the message limits and the report requests are loaded from
+    the deck or kept as settings, and nothing reads them yet, as the API they configure is not
+    built.
+    """
+
+    output_frequency: Integer = attrs.field(default=1, validator=attrs.validators.ge(1))
+    """How many accepted time steps pass between the model states a run yields."""
+
+    output_at_report_times: Boolean = True
+    """
+    Whether a state is also output at every report time of the case (a `TSTEP` or `DATES`
+
+    boundary of a deck), whatever `output_frequency` says. The timer lands on each of them.
+    """
+
+    echo_input: Boolean = True
+    """Whether the input is echoed to the log as it is read (`NOECHO` turns it off)."""
+
+    formatted_input: Boolean = False
+    """Whether input files are formatted rather than binary (`FMTIN`)."""
+
+    formatted_output: Boolean = False
+    """Whether output files are formatted rather than binary (`FMTOUT`)."""
+
+    unified_input: Boolean = False
+    """Whether restart input comes from one unified file (`UNIFIN`)."""
+
+    unified_output: Boolean = False
+    """Whether restart output goes to one unified file (`UNIFOUT`)."""
+
+    write_initial_file: Boolean = False
+    """Whether the initial file of static properties is written (`INIT`)."""
+
+    write_grid_file: Boolean = False
+    """Whether the grid geometry file is written (`GRIDFILE` with its first item set)."""
+
+    write_extended_grid_file: Boolean = False
+    """Whether the extended grid geometry file is written (`GRIDFILE` with its second item set)."""
+
+    write_run_summary: Boolean = False
+    """Whether a run summary is written (`RUNSUM`)."""
+
+    message_limits: MessageLimits | None = None
+    """How many of each kind of message are printed and how many stop the run (`MESSAGES`). `None` when the deck sets none."""
+
+    report_requests: tuple[ReportRequest, ...] = ()
+    """What the deck asks to have reported and when (`RPTPROPS`, `RPTSOL`, `RPTRST`, `RPTSCHED`), ordered by the time they take effect."""
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Validates the message limits, if any.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        if self.message_limits is not None:
+            self.message_limits.validate(report=report)
+
+    def update(self, **changes: typing.Any) -> Self:
+        """
+        Returns a copy with the fields given changed, each as a new value or a function of the
+        current one. See `bores.update`.
+
+        :param changes: The fields to change, by name.
+        :returns: The new object, or this one if nothing changes.
+        :raises ValidationError: If a name is not a field that can be updated, or the result is
+            not valid.
+        """
+        return update(self, **changes)

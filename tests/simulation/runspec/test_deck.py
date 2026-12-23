@@ -1,4 +1,4 @@
-"""Tests for `bores.simulation.deck`: loading run settings from a deck."""
+"""Tests for `bores.simulation.runspec.deck`: loading run settings from a deck."""
 
 import warnings
 
@@ -18,19 +18,17 @@ from bores.initialization import (
     initial_state_needs_equilibration,
 )
 from bores.reservoir.rock.model import Rock
-from bores.simulation.deck import load_run_spec
-from bores.simulation.options import (
-    NewtonOptions,
-    OutputOptions,
-    PhaseOptions,
-    PhysicsOptions,
-    StepLimitOptions,
+from bores.simulation.runspec.deck import (
     get_scheduled_at_start,
     load_dissolution_limits,
     load_equilibration_options,
     load_model_dimensions,
+    load_run_spec,
     load_saturation_options,
 )
+from bores.simulation.runspec.options.newton import NewtonOptions, StepLimitOptions
+from bores.simulation.runspec.options.output import OutputOptions
+from bores.simulation.runspec.options.physics import PhaseOptions, PhysicsOptions
 from bores.types import Phases, UnitSystem
 from bores.units import get_conversion_factors
 from bores.wells.deck import load_well_control_spec

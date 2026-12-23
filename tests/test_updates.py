@@ -14,8 +14,8 @@ from bores.reservoir.model import Reservoir
 from bores.reservoir.rock import Rock
 from bores.simulation.case import SimulationCase
 from bores.simulation.metrics import Metric
-from bores.simulation.options import NewtonOptions
-from bores.simulation.spec import RunSpec
+from bores.simulation.runspec.options.newton import NewtonOptions
+from bores.simulation.runspec.spec import RunSpec
 from bores.timestep.control import Timer
 from bores.types import UnitSystem
 from bores.updates import get_updatable_fields

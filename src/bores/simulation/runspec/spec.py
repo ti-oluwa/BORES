@@ -6,16 +6,14 @@ import attrs
 from typing_extensions import Self
 
 from bores.constants import Constants
-from bores.simulation.options import (
+from bores.simulation.runspec.options.model import (
     EquilibrationOptions,
     ModelDimensions,
-    NewtonOptions,
-    OutputOptions,
-    PhaseOptions,
-    PhysicsOptions,
     SaturationOptions,
-    StepLimitOptions,
 )
+from bores.simulation.runspec.options.newton import NewtonOptions, StepLimitOptions
+from bores.simulation.runspec.options.output import OutputOptions
+from bores.simulation.runspec.options.physics import PhaseOptions, PhysicsOptions
 from bores.timestep.control import Timer
 from bores.types import (
     Boolean,

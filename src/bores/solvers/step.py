@@ -12,7 +12,7 @@ import numpy as np
 
 from bores.errors import SimulationError
 from bores.reservoir.boundary.cache import commit_boundary_conditions
-from bores.simulation.options import NewtonOptions
+from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.assembly import begin_step
 from bores.solvers.formulation import (
     COMPONENT_GAS,
