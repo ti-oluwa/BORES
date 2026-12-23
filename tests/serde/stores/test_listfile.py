@@ -52,8 +52,30 @@ class TestOpenSession:
         with file_store(mode="a"):
             with file_store(mode="a"):
                 file_store.append(make_sample(step=0))
-            assert file_store.filepath.stat().st_size == 0
+            assert not file_store.filepath.exists()
         assert file_store.count() == 1
+
+
+class TestReadMode:
+    """A store opened to be read leaves its file alone."""
+
+    def test_the_file_is_not_written_on_close(self, file_store: ListFileStore) -> None:
+        file_store.dump([make_sample(step=0)])
+        before = file_store.filepath.stat()
+        with file_store(mode="r"):
+            assert file_store.count() == 1
+        after = file_store.filepath.stat()
+        assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+
+    def test_changes_are_refused(self, file_store: ListFileStore) -> None:
+        file_store.dump([make_sample(step=0)])
+        with file_store(mode="r"):
+            with pytest.raises(StorageError, match="read mode"):
+                file_store.append(make_sample(step=1))
+            with pytest.raises(StorageError, match="read mode"):
+                file_store.dump([])
+        file_store.append(make_sample(step=1))  # the next session is not bound by it
+        assert file_store.count() == 2
 
 
 class TestAppendWithoutASession:

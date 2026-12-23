@@ -1,5 +1,6 @@
 """JSON storage backend."""
 
+import typing
 from os import PathLike
 
 import orjson
@@ -67,6 +68,10 @@ class JSONStore(ListFileStore[SerializableT]):
             )
         return items
 
-    def _write_items(self, items: list[EntryRecord]) -> None:
+    def _write_items(self, items: typing.Iterable[EntryRecord]) -> None:
         with atomic_write(self.filepath) as file:
-            file.write(safe_json_dumps(items))
+            file.write(b"[")
+            for position, item in enumerate(items):
+                file.write(b",\n" if position else b"\n")
+                file.write(safe_json_dumps(item))
+            file.write(b"\n]\n")

@@ -2,16 +2,15 @@
 
 import logging
 import typing
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from contextlib import contextmanager
 from os import PathLike
 
 import h5py  # type: ignore[import-untyped]
 import numpy as np
-import numpy.typing as npt
 import orjson
 
-from bores.errors import StorageError
+from bores.errors import StorageError, ValidationError
 from bores.serde.base import SerializableT
 from bores.serde.stores.base import (
     DataStore,
@@ -23,50 +22,86 @@ from bores.serde.stores.base import (
     validate_path,
 )
 from bores.serde.stores.utils import (
+    DEFAULT_CHUNK_BYTES,
+    DOCUMENT_NAME,
     LAYOUT_VERSION,
+    NATIVE_ARRAY_MIN_SIZE,
+    SEQUENCE_LAYOUT,
+    build_document,
+    check_layout,
     denormalize_from_storage,
+    find_in_document,
+    follow_path,
     from_storable,
-    normalize_for_storage,
+    get_chunk_shape,
+    load_document,
     normalize_loaded_value,
-    sequence_to_ndarray,
-    to_storable,
+    select_from_array,
 )
-from bores.serde.utils import NDARRAY_SENTINEL, native_ndarrays
+from bores.serde.utils import AnyArray, native_ndarrays
+from bores.types import Boolean, Integer
 
-__all__ = ["HDF5Store"]
+__all__ = [
+    "DEFAULT_HDF5_COMPRESSION",
+    "DEFAULT_HDF5_COMPRESSION_LEVEL",
+    "DEFAULT_HDF5_FLUSH_INTERVAL",
+    "DEFAULT_HDF5_SHUFFLE",
+    "HDF5Store",
+]
 
 logger = logging.getLogger(__name__)
 
 
-def _hdf5_string_array(value: typing.Sequence[str]) -> npt.NDArray:
-    """
-    Returns HDF5's native variable-length string representation
-    (`h5py.string_dtype`), falling back to fixed-width unicode (`'U'`) on
-    older `h5py` that lacks it.
-    """
-    if hasattr(h5py, "string_dtype"):
-        return np.asarray(value, dtype=h5py.string_dtype(encoding="utf-8"))
-    return np.asarray(value, dtype="U")
+HDF5Compression = typing.Literal["gzip", "lzf", "szip"]
+"""Compression filters HDF5 has without a plugin."""
 
+DEFAULT_HDF5_COMPRESSION: HDF5Compression | None = "gzip"
+"""
+Compression filter of `HDF5Store`. Every HDF5 tool reads `gzip`, and on the fields of a run it is as
+fast as `lzf` with files 5 to 15% smaller.
+"""
 
-def _sequence_to_ndarray(value: Sequence, path: str) -> npt.NDArray:
-    return sequence_to_ndarray(value, path, string_array_factory=_hdf5_string_array)
+DEFAULT_HDF5_COMPRESSION_LEVEL: Integer = 1
+"""
+Level of the `gzip` filter. On the fields of a run, level 6 takes 1.5 to 2 times as long to write as
+level 1 for files that are 3 to 5% smaller, because the last digits of a field do not compress.
+"""
 
+DEFAULT_HDF5_SHUFFLE: Boolean = True
+"""
+Whether to group the bytes of the numbers by significance before compressing. It takes no longer and
+makes files 10 to 20% smaller.
+"""
+
+DEFAULT_HDF5_FLUSH_INTERVAL: Integer = 1
+"""Entries appended to an open `HDF5Store` between flushes. One flushes each entry."""
 
 _SEQUENCE_ATTR = "_sequence"
-"""Attribute that marks a group as a sequence of mappings (its children are named `0`, `1`, ...)."""
+"""Layout 2: marks a group as a sequence of mappings (its children are named `0`, `1`, ...)."""
 
 _JSON_KEYS_ATTR = "_json_keys"
-"""Group attribute listing the attributes that hold JSON text, for values no dataset can hold."""
+"""Layout 2: lists the attributes of a group that hold JSON text."""
 
 _LIST_ATTR = "_list"
-"""Dataset attribute marking an array that was a Python list, so it comes back as one."""
+"""Layout 2: marks an array that was a Python list, so it comes back as one."""
 
 _ENTRY_ATTRS = ("_meta", "_index", "_group_name", "_layout")
 """Attributes the store adds to every entry group. They never reach the deserialiser."""
 
-_COMPRESSION_MIN_ELEMENTS = 1024
-"""Datasets with fewer elements stay contiguous and uncompressed; filters would only add overhead."""
+_COMPRESSION_MIN_BYTES = 1024
+"""Smaller datasets stay contiguous and uncompressed; filters would only add overhead."""
+
+
+def _read_dataset(group: h5py.Group, name: str, *, selection: typing.Any = ()) -> AnyArray:
+    """
+    Reads a dataset of a group, or part of it, straight into a new array.
+
+    :param group: The group that holds the dataset.
+    :param name: Name of the dataset, relative to the group.
+    :param selection: The cells to read. All of them by default.
+    :returns: The selected cells.
+    """
+    return np.asarray(typing.cast(h5py.Dataset, group[name])[selection])
 
 
 def _normalize_loaded_mapping_sequence(value: typing.Any) -> typing.Any:
@@ -104,11 +139,10 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
     ```mermaid
     <file.h5>
         /entry_0000000000      <- one group per item
-            <field>            <- dataset  (large dense numpy arrays, chunked and compressed)
-            <small array>/     <- group whose attrs hold a small or compactly encoded array
-            <nested>/          <- subgroup (mappings / sequences of mappings)
-                                    attrs hold scalars, strings, None sentinels
-            attrs: _meta, _group_name, _layout, _index
+            _document          <- everything but the large arrays, as JSON text in one dataset
+            <field>            <- dataset for each large dense array, chunked and compressed
+            <nested>/<field>   <- the same for an array inside a nested object
+            attrs: _meta, _layout, _index
         /entry_0000000001
         ...
         (file attrs: count)
@@ -122,8 +156,12 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
 
     Dense arrays with at least `native_array_min_size` cells are written as native HDF5
     datasets: no base64 text, no extra copy, chunked, compressed and readable by any HDF5
-    tool. Arrays that are uniform, layered or sparse keep their compact encoding, and small
-    arrays stay inline, because both are smaller than a dataset would be.
+    tool. Arrays that are uniform, layered or sparse keep their compact encoding in the document,
+    and small arrays go there too, because both are smaller than a dataset would be. `load_array`
+    reads one array, or part of it, without the rest of the entry.
+
+    Files written with the older layouts, which had a group or an attribute for every value, can
+    still be read and appended to.
 
     **Persistent-handle notes**
 
@@ -151,47 +189,64 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
     def __init__(
         self,
         filepath: PathLike | str,
-        compression: typing.Literal["gzip", "lzf", "szip"] | None = "gzip",
-        compression_opts: int = 3,
+        compression: HDF5Compression | Mapping[str, typing.Any] | None = DEFAULT_HDF5_COMPRESSION,
+        compression_opts: Integer = DEFAULT_HDF5_COMPRESSION_LEVEL,
         chunks: tuple[int, ...] | None = None,
         *,
-        shuffle: bool = True,
-        native_arrays: bool = True,
-        native_array_min_size: int = 4096,
+        shuffle: Boolean = DEFAULT_HDF5_SHUFFLE,
+        chunk_bytes: Integer = DEFAULT_CHUNK_BYTES,
+        native_arrays: Boolean = True,
+        native_array_min_size: Integer = NATIVE_ARRAY_MIN_SIZE,
+        flush_interval: Integer = DEFAULT_HDF5_FLUSH_INTERVAL,
     ):
         """
-        Initializes the store
+        Initializes the store. No file is created until something is written.
+
+        `"gzip"`, `"lzf"` and `"szip"` are lossless.
 
         :param filepath: Path to the HDF5 file
-        :param compression: Compression algorithm - 'gzip', 'lzf', 'szip', or `None` for none.
-            Writing a 9 MB array takes roughly 8 ms uncompressed, 60 ms with `lzf` and
-            100-190 ms with `gzip`, for 0-70% smaller files depending on the data.
+        :param compression: Compression filter: `"gzip"`, `"lzf"`, `"szip"`, or `None` for none. A
+            filter of the `hdf5plugin` package is taken too, such as `hdf5plugin.Blosc(cname="zstd",
+            clevel=1)`, which writes about 2.5 times as fast as `gzip` with files of the same size.
+            Whoever reads such a file has to install and import `hdf5plugin` as well.
         :param compression_opts: Compression level (1-9). Only used for gzip.
         :param chunks: Custom chunk shape for datasets. Only used for datasets of the same
-            rank; every other dataset gets a chunk shape chosen by HDF5.
-        :param shuffle: Apply the HDF5 shuffle filter before compressing. On by default: it halves
-            the time and size for floating point fields (about 2.7 s to 1.3 s for a 1.5M-cell state).
+            rank; every other dataset gets a chunk shape that keeps within `chunk_bytes`.
+        :param shuffle: Apply the HDF5 shuffle filter before compressing. A plugin filter has a
+            shuffle of its own, so this does not apply to it.
+        :param chunk_bytes: Largest chunk, in bytes before compression.
         :param native_arrays: Write large dense arrays as HDF5 datasets. If `False` every array
-            is written in the base64 wire format, as the first versions of this store did.
+            is written as base64 text in the entry's document.
         :param native_array_min_size: Smallest number of cells for an array to become a dataset.
+        :param flush_interval: Entries appended to the open store between flushes. A process that
+            is killed can lose the whole file, not only the entries since the last flush, if it
+            dies while HDF5 has written part of its changes, so raise this only for data that
+            can be made again.
         :raises StorageError: If filepath is invalid or has wrong extension
+        :raises ValidationError: If `chunk_bytes` or `flush_interval` is less than one.
         """
+        if chunk_bytes < 1 or flush_interval < 1:
+            raise ValidationError(
+                "`chunk_bytes` and `flush_interval` must be at least 1; got "
+                f"{chunk_bytes} and {flush_interval}."
+            )
         super().__init__()
-        self.filepath = validate_path(
-            filepath, expected_extension=".h5", create_if_not_exists=True
-        )
+        self.filepath = validate_path(filepath, expected_extension=".h5")
         self.compression = compression
         self.compression_opts = compression_opts
         self.chunks = chunks
         self.shuffle = shuffle
+        self.chunk_bytes = chunk_bytes
+        self.flush_interval = flush_interval
         self.native_arrays = native_arrays
         self.native_array_min_size = native_array_min_size
         # Index the next appended entry gets. Seeded when a handle is opened and kept in memory
         # so appends do not have to look at the file.
         self._pending_count: int = 0
+        self._unflushed_count: int = 0
 
     def _is_blank_file(self) -> bool:
-        """True if the file is missing or empty (the constructor creates an empty file)."""
+        """True if the file is missing or empty (older versions created an empty file)."""
         return not self.filepath.exists() or self.filepath.stat().st_size == 0
 
     @staticmethod
@@ -210,6 +265,12 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
             index -= 1
         return index
 
+    def _open_file(self, mode: str, **kwargs: typing.Any) -> h5py.File:
+        """Opens the file, creating its directory first if the mode can create the file."""
+        if mode not in ("r", "r+"):
+            self.filepath.parent.mkdir(parents=True, exist_ok=True)
+        return h5py.File(str(self.filepath), mode=mode, **kwargs)
+
     def open(self, mode: str = "a", **kwargs: typing.Any) -> None:
         """
         Opens the HDF5 file and attaches the `h5py.File` to `self._handle`.
@@ -225,7 +286,7 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
             return
 
         try:
-            handle = h5py.File(str(self.filepath), mode=mode, **kwargs)
+            handle = self._open_file(mode, **kwargs)
         except Exception as exc:
             raise StorageError(f"Failed to open {self.__class__.__name__}: {exc}") from exc
 
@@ -235,6 +296,7 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
             handle.close()
             raise StorageError(f"Failed to open {self.__class__.__name__}: {exc}") from exc
         self._handle = handle
+        self._unflushed_count = 0
         logger.debug(f"{self.__class__.__name__} opened (mode={mode!r}): {self.filepath!r}")
 
     def close(self) -> None:
@@ -273,7 +335,7 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
             yield self._handle
             return  # Caller owns the handle, hence we must not close it
         else:
-            f = h5py.File(str(self.filepath), mode=mode)
+            f = self._open_file(mode)
             try:
                 yield f
             finally:
@@ -291,117 +353,40 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
             if had_open_handle:
                 self.open(mode="a")
 
-    def _get_chunks(self, shape: tuple[int, ...]) -> tuple[int, ...] | bool:
-        """The configured chunk shape if it fits this rank, otherwise `True` (HDF5 decides)."""
-        if self.chunks and len(self.chunks) == len(shape):
+    def _get_chunks(self, data: AnyArray) -> tuple[int, ...]:
+        """The configured chunk shape if it fits this rank, otherwise one within `chunk_bytes`."""
+        if self.chunks and len(self.chunks) == data.ndim:
             return tuple(
-                max(1, min(chunk, size)) for chunk, size in zip(self.chunks, shape, strict=True)
+                max(1, min(chunk, size))
+                for chunk, size in zip(self.chunks, data.shape, strict=True)
             )
-        return True
+        return get_chunk_shape(
+            data.shape, item_size=data.dtype.itemsize, chunk_bytes=self.chunk_bytes
+        )
 
-    def _create_dataset(self, group: h5py.Group, name: str, data: np.ndarray):
-        if name in group:
-            del group[name]
-        if data.ndim == 0 or data.size < _COMPRESSION_MIN_ELEMENTS:
-            return group.create_dataset(name=name, data=data)
+    def _create_dataset(self, group: h5py.Group, name: str, data: AnyArray) -> None:
+        # Without a filter the dataset is stored contiguously, which is smaller and faster to
+        # write and read, unless chunks were asked for
+        is_small = data.nbytes < _COMPRESSION_MIN_BYTES or data.ndim == 0
+        if is_small or (self.compression is None and not self.chunks):
+            group.create_dataset(name=name, data=data)
+            return
 
         filters: dict[str, typing.Any] = {}
         if self.compression is not None:
             filters["compression"] = self.compression
-            filters["shuffle"] = self.shuffle
+            is_builtin = isinstance(self.compression, str)
+            filters["shuffle"] = is_builtin and self.shuffle and data.dtype.itemsize > 1
             if self.compression == "gzip":
                 # `lzf` takes no options and `szip` takes a tuple, so only gzip gets the level
                 filters["compression_opts"] = self.compression_opts
-
-        # Chunking only pays for filters or when asked for. Without either the dataset is stored
-        # contiguously, which is smaller (HDF5 pads the edge chunks) and faster to write and read.
-        chunks = self._get_chunks(data.shape)
-        wants_chunks = self.compression is not None or isinstance(chunks, tuple)
-        return group.create_dataset(
-            name=name,
-            data=data,
-            chunks=chunks if wants_chunks else None,
-            **filters,
-        )
-
-    @staticmethod
-    def _write_array_payload(group: h5py.Group, key: str, payload: Mapping[str, typing.Any]):
-        """Writes the wire format of an array as the attributes of its own group."""
-        array_group = group.create_group(key)
-        for field, field_value in payload.items():
-            if field == "shape":
-                field_value = np.asarray(field_value, dtype=np.int64)
-            array_group.attrs[field] = field_value
-
-    @staticmethod
-    def _write_json_value(group: h5py.Group, key: str, value: typing.Any) -> None:
-        """Stores a value no dataset can hold (bytes, mixed lists, non-string keys) as JSON text."""
-        group.attrs[key] = orjson.dumps(
-            to_storable(value), option=orjson.OPT_SERIALIZE_NUMPY
-        ).decode()
-        keys = orjson.loads(group.attrs.get(_JSON_KEYS_ATTR, "[]"))
-        group.attrs[_JSON_KEYS_ATTR] = orjson.dumps([*keys, key]).decode()
-
-    def _write_data(self, group: h5py.Group, data: Mapping[str, typing.Any]) -> None:
-        """Writes `data`, which must already be normalized by `normalize_for_storage`."""
-        for key, value in data.items():
-            if "/" in key:
-                raise ValueError(f"HDF5 cannot store the key {key!r}: '/' is reserved")
-
-            if isinstance(value, Mapping):
-                if NDARRAY_SENTINEL in value:
-                    self._write_array_payload(group=group, key=key, payload=value)
-                elif not all(isinstance(name, str) for name in value):
-                    self._write_json_value(group=group, key=key, value=value)
-                else:
-                    self._write_data(group=group.create_group(key), data=value)
-
-            elif isinstance(value, np.ndarray):
-                if value.dtype == object:
-                    raise TypeError(f"HDF5 cannot store object-dtype arrays: {group.name}/{key}")
-                self._create_dataset(group=group, name=key, data=value)
-
-            elif isinstance(value, (np.integer, np.floating)):
-                group.attrs[key] = value.item()
-            elif isinstance(value, np.bool_):
-                group.attrs[key] = bool(value)
-            elif isinstance(value, bytes):
-                self._write_json_value(group=group, key=key, value=value)
-
-            elif isinstance(value, Sequence) and not isinstance(value, str):
-                if not value:
-                    dataset = self._create_dataset(
-                        group=group, name=key, data=np.empty((0,), dtype=np.int8)
-                    )
-                    dataset.attrs[_LIST_ATTR] = True
-                    continue
-                if any(isinstance(element, (Mapping, np.ndarray)) for element in value):
-                    # Each element is written as its own child, so an array in a list is still a
-                    # native, compressed dataset and a mapping is still a group
-                    sequence_group = group.create_group(key)
-                    sequence_group.attrs[_SEQUENCE_ATTR] = True
-                    self._write_data(
-                        group=sequence_group,
-                        data={str(position): element for position, element in enumerate(value)},
-                    )
-                    continue
-                try:
-                    array = _sequence_to_ndarray(value=value, path=f"{group.name}/{key}")
-                except TypeError:
-                    self._write_json_value(group=group, key=key, value=value)
-                    continue
-                dataset = self._create_dataset(group=group, name=key, data=array)
-                dataset.attrs[_LIST_ATTR] = True
-
-            else:
-                group.attrs[key] = value
+        group.create_dataset(name=name, data=data, chunks=self._get_chunks(data), **filters)
 
     def _dump_item(self, item: SerializableT) -> Mapping[str, typing.Any]:
         if not self.native_arrays:
-            return normalize_for_storage(item.dump())
+            return item.dump()
         with native_ndarrays(min_size=self.native_array_min_size):
-            dumped = item.dump()
-        return normalize_for_storage(dumped)
+            return item.dump()
 
     def _write_entry(
         self,
@@ -413,17 +398,24 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
         group_name = _get_group_name(index)
         if group_name in f:
             del f[group_name]  # Left over from a crashed write; never merge with new data
+        document, arrays = build_document(
+            self._dump_item(item),
+            separator="/",
+            native_array_min_size=self.native_array_min_size if self.native_arrays else None,
+        )
         item_group = f.create_group(group_name)
-        self._write_data(group=item_group, data=self._dump_item(item))
+        for name, array in arrays.items():
+            self._create_dataset(group=item_group, name=name, data=array)
+        self._create_dataset(group=item_group, name=DOCUMENT_NAME, data=document)
         entry_meta = meta(item) if meta is not None else {}
         item_group.attrs["_meta"] = orjson.dumps(entry_meta)
-        item_group.attrs["_group_name"] = group_name
         item_group.attrs["_layout"] = LAYOUT_VERSION
         # Written last: this is what makes the entry exist for readers
         item_group.attrs["_index"] = index
         return EntryMeta(idx=index, group_name=group_name, meta=entry_meta)
 
     def _read_group(self, group: h5py.Group, layout: int, *, is_entry: bool = False) -> typing.Any:
+        """Reads a group of an entry written with layout 1 or 2, one object for each value."""
         data: dict[str, typing.Any] = {}
         for key in group:
             item = group[key]
@@ -437,30 +429,35 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
                 value = normalize_loaded_value(values)
                 if isinstance(value, np.ndarray) and item.attrs.get(_LIST_ATTR, False):
                     value = value.tolist()
-                data[key] = value
+                data[key] = value  # type: ignore[arg-type]
             elif isinstance(item, h5py.Group):
-                data[key] = self._read_group(group=item, layout=layout)
+                data[key] = self._read_group(group=item, layout=layout)  # type: ignore[arg-type]
 
-        is_sequence = layout >= LAYOUT_VERSION and bool(group.attrs.get(_SEQUENCE_ATTR, False))
+        is_sequence = layout >= SEQUENCE_LAYOUT and bool(group.attrs.get(_SEQUENCE_ATTR, False))
         json_keys = frozenset(orjson.loads(group.attrs.get(_JSON_KEYS_ATTR, "[]")))
         for attr_name in group.attrs:
             if attr_name in (_SEQUENCE_ATTR, _JSON_KEYS_ATTR):
                 continue
             if attr_name in json_keys:
                 data[attr_name] = denormalize_from_storage(
-                    from_storable(orjson.loads(group.attrs[attr_name]))
+                    from_storable(orjson.loads(group.attrs[attr_name]))  # type: ignore[arg-type]
                 )
                 continue
             data[attr_name] = denormalize_from_storage(group.attrs[attr_name])
 
         if is_sequence:
             return [data[str(position)] for position in range(len(data))]
-        if layout < LAYOUT_VERSION and not is_entry:
+        if layout < SEQUENCE_LAYOUT and not is_entry:
             return _normalize_loaded_mapping_sequence(data)
         return data
 
     def _read_entry(self, group: h5py.Group) -> dict[str, typing.Any]:
-        layout = int(group.attrs.get("_layout", 1))
+        layout = check_layout(int(group.attrs.get("_layout", 1)))
+        if layout > SEQUENCE_LAYOUT:
+            return load_document(
+                _read_dataset(group, DOCUMENT_NAME),
+                read_array=lambda name: _read_dataset(group, name),
+            )
         data = self._read_group(group=group, layout=layout, is_entry=True)
         for name in _ENTRY_ATTRS:
             data.pop(name, None)
@@ -487,7 +484,7 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
     ) -> None:
         # `dump` always truncates, so it uses a dedicated truncating file and never reuses
         # a persistent append handle
-        with self._released_handle(), h5py.File(str(self.filepath), mode="w") as f:
+        with self._released_handle(), self._open_file("w") as f:
             count = 0
             for index, item in enumerate(data):
                 if validator is not None:
@@ -519,7 +516,10 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
                 self._pending_count = index + 1  # Written to disk on `close()`
                 # An HDF5 file whose handle is killed unflushed cannot be opened at all, which
                 # would lose every entry written so far, so each entry is flushed as it lands
-                f.flush()
+                self._unflushed_count += 1
+                if self._unflushed_count >= self.flush_interval:
+                    f.flush()
+                    self._unflushed_count = 0
             else:
                 f.attrs["count"] = index + 1
 
@@ -534,7 +534,7 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
         metas = []
         with self._get_file("r") as f:
             for name in sorted(f.keys()):
-                entry_meta = self._entry_meta(group=f[name], name=name)
+                entry_meta = self._entry_meta(group=f[name], name=name)  # type: ignore[arg-type]
                 if entry_meta is not None:
                     metas.append(entry_meta)
         return metas
@@ -563,7 +563,7 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
             else:
                 names = []
                 for name in sorted(f.keys()):
-                    entry_meta = self._entry_meta(group=f[name], name=name)
+                    entry_meta = self._entry_meta(group=f[name], name=name)  # type: ignore[arg-type]
                     if entry_meta is None:
                         continue
                     if predicate is None or predicate(entry_meta):
@@ -574,8 +574,68 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
                 loaded = typ.load(self._read_entry(typing.cast(h5py.Group, f[name])))
                 yield validator(loaded) if validator is not None else loaded
 
+    def _get_committed_names(self) -> list[str]:
+        """
+        Names of the finished entries, in order.
+
+        Only the last entries can be unfinished, because the next `append` rewrites them, so the
+        others are not looked at.
+        """
+        if self._handle is None and self._is_blank_file():
+            return []
+        with self._get_file("r") as f:
+            names = sorted(name for name in f if _get_index_from_group_name(name) is not None)  # type: ignore[arg-type]
+            while names and "_index" not in f[names[-1]].attrs:
+                names.pop()
+        return names
+
+    @reraise_storage_error
+    def count(self) -> int:
+        return len(self._get_committed_names())
+
+    @reraise_storage_error
+    def max_index(self) -> int | None:
+        names = self._get_committed_names()
+        return _get_index_from_group_name(names[-1]) if names else None
+
+    @reraise_storage_error
+    def load_array(
+        self,
+        path: typing.Sequence[str | Integer],
+        *,
+        index: Integer,
+        selection: typing.Any = (),
+    ) -> AnyArray:
+        """
+        Reads one array of an entry, or part of it, without reading the rest of the entry.
+
+        Only the chunks that hold the selected cells are read from the disk.
+
+        :param path: The fields, keys and positions that lead to the array, such as
+            `("reservoir", "pressure")`.
+        :param index: Index of the entry.
+        :param selection: The cells to read, as slices or integers. The whole array by default.
+        :returns: The selected cells.
+        :raises IndexError: If there is no such entry.
+        :raises StorageError: If the entry has no array at `path`.
+        """
+        name = _get_group_name(int(index))
+        if self._handle is None and self._is_blank_file():
+            raise IndexError(f"Entry index {index} is out of range")
+        with self._get_file("r") as f:
+            if index < 0 or name not in f or "_index" not in f[name].attrs:
+                raise IndexError(f"Entry index {index} is out of range")
+            group = typing.cast(h5py.Group, f[name])
+            if check_layout(int(group.attrs.get("_layout", 1))) <= SEQUENCE_LAYOUT:
+                value = follow_path(self._read_entry(group), path=path)
+            else:
+                dataset, value = find_in_document(_read_dataset(group, DOCUMENT_NAME), path=path)
+                if dataset is not None:
+                    return _read_dataset(group, dataset, selection=selection)
+            return select_from_array(value, path=path, selection=selection)
+
     def flush(self) -> None:
-        with self._released_handle(), h5py.File(str(self.filepath), mode="w"):
+        with self._released_handle(), self._open_file("w"):
             pass
 
     def __repr__(self) -> str:

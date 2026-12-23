@@ -8,8 +8,9 @@ import attrs
 import numpy as np
 import pytest
 import zarr
+from numcodecs import LZMA, blosc
 
-from bores.errors import StorageError
+from bores.errors import StorageError, ValidationError
 from bores.serde import Serializable
 from bores.serde.stores.zarr import ZarrStore
 from bores.types import FloatArray, OneDimension, TwoDimensions
@@ -30,20 +31,65 @@ class TestArrays:
 
     def test_a_large_dense_array_is_a_zarr_array(self, store: ZarrStore) -> None:
         store.dump([make_sample(step=0, shape=LARGE_GRID)])
-        payload = _entry(store)["payload"]
-        assert "pressure" in set(payload.array_keys())
-        assert payload["pressure"].shape == LARGE_GRID
+        assert _entry(store)["pressure"].shape == LARGE_GRID
+
+    def test_an_array_smaller_than_a_chunk_takes_two_files(self, store: ZarrStore) -> None:
+        store.dump([make_sample(step=0, shape=LARGE_GRID)])
+        assert len(list((store.store / "entry_0000000000" / "pressure").iterdir())) == 2
+
+    @pytest.mark.parametrize(
+        "options",
+        [
+            {"compressor": "lz4", "shuffle": "bit"},
+            {"compressor": "zlib", "shuffle": "none", "compression_level": 3},
+            {"compressor": LZMA(preset=1)},
+            {"compressor": None},
+            {"compression_threads": 2, "chunk_bytes": 4096},
+        ],
+        ids=["lz4_bit", "zlib_none", "numcodecs", "none", "threads"],
+    )
+    def test_every_compression_option_round_trips(
+        self, tmp_path: Path, options: dict[str, typing.Any]
+    ) -> None:
+        store = ZarrStore(tmp_path / "data.zarr", **options)
+        sample = make_sample(step=0, shape=LARGE_GRID)
+        store.dump([sample])
+        assert_samples_equal(actual=next(store.load(Sample)), expected=sample)
+
+    def test_the_threads_of_blosc_are_restored(self, tmp_path: Path) -> None:
+        previous = blosc.set_nthreads(3)
+        try:
+            store = ZarrStore(tmp_path / "data.zarr", compression_threads=1)
+            store.dump([make_sample(step=0, shape=LARGE_GRID)])
+            list(store.load(Sample))
+            assert blosc.get_nthreads() == 3
+        finally:
+            blosc.set_nthreads(previous)
+
+    def test_an_unknown_shuffle_is_rejected(self, tmp_path: Path) -> None:
+        with pytest.raises(ValidationError, match="shuffle"):
+            ZarrStore(tmp_path / "data.zarr", shuffle="bits")  # type: ignore[arg-type]
+
+    def test_a_zip_file_can_hold_the_store(self, tmp_path: Path) -> None:
+        archive = zarr.ZipStore(str(tmp_path / "data.zip"), mode="w")
+        writer = ZarrStore(archive)
+        with writer(mode="a"):
+            for step in range(2):
+                writer.append(make_sample(step=step, shape=LARGE_GRID))
+        archive.close()
+        reader = ZarrStore(zarr.ZipStore(str(tmp_path / "data.zip"), mode="r"))
+        assert [sample.step for sample in reader.load(Sample)] == [0, 1]
 
     def test_a_uniform_array_keeps_its_compact_encoding(self, store: ZarrStore) -> None:
         store.dump([make_sample(step=0, shape=LARGE_GRID)])
-        assert "saturation" not in set(_entry(store)["payload"].array_keys())
+        assert "saturation" not in set(_entry(store).array_keys())
 
     def test_the_base64_format_can_be_kept(self, tmp_path: Path) -> None:
         store = ZarrStore(tmp_path / "data.zarr", native_arrays=False)
         sample = make_sample(step=0, shape=LARGE_GRID)
         store.dump([sample])
         assert_samples_equal(actual=next(store.load(Sample)), expected=sample)
-        assert "pressure" not in set(_entry(store)["payload"].array_keys())
+        assert "pressure" not in set(_entry(store).array_keys())
 
     def test_chunks_of_another_rank_are_ignored(self, tmp_path: Path) -> None:
         @attrs.define
@@ -110,10 +156,10 @@ class TestCrashRecovery:
         store.dump([make_sample(step=0, shape=LARGE_GRID)])
         entry = _entry(store)
         del entry.attrs["_index"]
-        entry["payload"].create_dataset("stale_leftover", data=np.arange(3))
+        entry.create_dataset("stale_leftover", data=np.arange(3))
 
         store.append(make_sample(step=1))
-        assert "stale_leftover" not in set(_entry(store)["payload"].array_keys())
+        assert "stale_leftover" not in set(_entry(store).array_keys())
         assert next(store.load(Sample)).step == 1
 
 

@@ -1,11 +1,10 @@
 """Zarr storage backend"""
 
 import logging
-import sys
+import threading
 import typing
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from contextlib import contextmanager
-from importlib.metadata import version
 from os import PathLike
 from pathlib import Path
 
@@ -14,11 +13,11 @@ import numpy.typing as npt
 import orjson
 import zarr  # type: ignore[import-untyped]
 import zarr.errors  # type: ignore[import-untyped]
-from numcodecs.vlen import VLenUTF8
-from packaging.version import Version
+from numcodecs import Blosc, blosc  # type: ignore[attr-defined]
+from numcodecs.abc import Codec
 from zarr.storage import StoreLike  # type: ignore[import-untyped]
 
-from bores.errors import StorageError
+from bores.errors import StorageError, ValidationError
 from bores.serde.base import SerializableT
 from bores.serde.stores.base import (
     DataStore,
@@ -30,21 +29,32 @@ from bores.serde.stores.base import (
     validate_path,
 )
 from bores.serde.stores.utils import (
+    DEFAULT_CHUNK_BYTES,
+    DOCUMENT_NAME,
     LAYOUT_VERSION,
+    NATIVE_ARRAY_MIN_SIZE,
+    SEQUENCE_LAYOUT,
+    build_document,
+    check_layout,
     denormalize_from_storage,
+    find_in_document,
+    follow_path,
     from_storable,
+    get_chunk_shape,
+    load_document,
     normalize_loaded_value,
-    sequence_to_ndarray,
-    to_storable,
-    wire_encode_arrays,
+    select_from_array,
 )
-from bores.serde.utils import NDARRAY_SENTINEL, native_ndarrays
+from bores.serde.utils import AnyArray, native_ndarrays
+from bores.types import Boolean, Integer
 
-__all__ = ["ZarrStore"]
-
-IS_PYTHON_310_OR_LOWER = sys.version_info < (3, 11)
-ZARR_VERSION_GTE_3 = Version(version("zarr")) >= Version("3.0.0")
-
+__all__ = [
+    "DEFAULT_ZARR_COMPRESSION_LEVEL",
+    "DEFAULT_ZARR_COMPRESSION_THREADS",
+    "DEFAULT_ZARR_COMPRESSOR",
+    "DEFAULT_ZARR_SHUFFLE",
+    "ZarrStore",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -58,63 +68,48 @@ _MISSING_GROUP_ERRORS: tuple[type[Exception], ...] = tuple(
 _PAYLOAD_GROUP = "payload"
 """Group inside an entry that holds the item's datasets and scalar attributes (layout 2)."""
 
-_COMPRESSION_MIN_ELEMENTS = 1024
-"""Arrays with fewer elements are stored uncompressed; a codec would only add overhead."""
+_COMPRESSION_MIN_BYTES = 1024
+"""Smaller arrays are stored uncompressed; a codec would only add overhead."""
 
+ZarrCompressor = typing.Literal["zstd", "lz4", "lz4hc", "blosclz", "zlib"]
+"""Compression algorithms that Blosc offers."""
+
+ZarrShuffle = typing.Literal["bit", "byte", "none"]
+"""How Blosc regroups the numbers of an array before it compresses them."""
+
+DEFAULT_ZARR_COMPRESSOR: ZarrCompressor = "zstd"
+"""
+Compression algorithm of `ZarrStore`. On the 17 fields of a Norne-size state (15.4 MB) `zstd` takes
+77 ms for files of 34% of the data and `lz4` 27 ms for 40%. Pick `lz4` where the time matters more.
+"""
+
+DEFAULT_ZARR_COMPRESSION_LEVEL: Integer = 1
+"""Level of the algorithm. With `zstd`, level 3 takes twice as long as 1 for files 2% smaller."""
+
+DEFAULT_ZARR_SHUFFLE: ZarrShuffle = "byte"
+"""
+Regroup by byte. On the fields of a run the files are a fifth to a third smaller than with `"bit"`,
+and reading them is faster.
+"""
+
+DEFAULT_ZARR_COMPRESSION_THREADS: Integer = 1
+"""
+Threads that compress one array. More would take cores from the solver, or from the other workers of
+an ensemble. Four make writing about 1.7 times as fast.
+"""
+
+_BLOSC_SHUFFLES: dict[ZarrShuffle, int] = {
+    "bit": Blosc.BITSHUFFLE,
+    "byte": Blosc.SHUFFLE,
+    "none": Blosc.NOSHUFFLE,
+}
 
 # Sentinel for None values to avoid object dtype issues
 _NONE_SENTINEL = "__NONE_SENTINEL__"
 
-
-def _zarr_string_array(value: typing.Sequence[str]) -> npt.NDArray:
-    """
-    Returns Zarr's native variable-length string representation: plain
-    `dtype=object`. No `h5py` dependency - `_create_dataset` recognizes
-    `dtype=object` and routes it to `zarr`'s own string handling per
-    version: `dtype=str` (zarr's own `StringDType` resolution) on Zarr 3,
-    `object_codec=numcodecs.VLenUTF8()` (already a direct dependency via
-    `Blosc`) on Zarr 2. Confirmed working on both, verified by testing -
-    `h5py` was never actually required for this, it was carried over from
-    sharing code with `hdf5.py`.
-    """
-    return np.asarray(value, dtype=object)
-
-
-def _sequence_to_ndarray(value: Sequence, path: str) -> npt.NDArray:
-    return sequence_to_ndarray(value, path, string_array_factory=_zarr_string_array)
-
-
-"""
-`DataStore` with flattened entry layout.
-
-**Encoding contract**
-Path segments are percent-encoded so that the separator character (``->``,
-U+2192) and the escape character (``%``) can never appear unescaped in a
-segment. This makes path encoding injective: two distinct nested paths can
-never produce the same flat key.
-
-    encode: "%" -> "%25",  "->" -> "%E2%86%92"
-    decode: reverse of above
-
-**Special value types**
-The following non-array leaf types need extra round-trip help and are tagged
-in a ``_vtypes`` attr dict stored once per entry group:
-
-    "json" - list/dict that is not a numpy array (serialised via orjson)
-    "none" - Python None  (stored as sentinel string, tagged for safety)
-    "bool" - Python bool  (JSON round-trips fine but we tag for clarity)
-
-Untagged scalars are int, float, or str and survive attrs round-trips natively.
-
-**Empty sequences**
-Written as a zero-length int8 dataset (same as the nested layout) so the
-array-vs-scalar distinction is preserved.
-
-**Collision detection**
-A debug-mode assertion checks that no two source paths produce the same
-encoded flat key. This is a safeguard; in practice attrs field names cannot
-collide after encoding.
-"""
+# Layout 2 had no document. Every value was an attribute or an array of one flat `payload` group,
+# named by the keys that lead to it. The keys are joined by an arrow, and percent-encoded where they
+# hold the arrow or `%`. The `_vtypes` attribute says how to read the values that need it.
 
 
 _SEP = "\u2192"  # -> U+2192  RIGHTWARDS ARROW - path segment separator
@@ -124,18 +119,9 @@ _SEP_ENCODED = "%E2%86%92"
 _ESC_ENCODED = "%25"
 
 
-def _encode_segment(s: str) -> str:
-    """Percent-encodes `%` and `->` so neither can appear raw in a segment."""
-    return s.replace(_ESC, _ESC_ENCODED).replace(_SEP, _SEP_ENCODED)
-
-
 def _decode_segment(s: str) -> str:
-    """Reverses of `_encode_segment`."""
+    """Undoes the percent-encoding of one key."""
     return s.replace(_SEP_ENCODED, _SEP).replace(_ESC_ENCODED, _ESC)
-
-
-def _join_path(*segments: str) -> str:
-    return _SEP.join(_encode_segment(s) for s in segments)
 
 
 def _split_path(flat_key: str) -> list[str]:
@@ -154,152 +140,13 @@ _LEGACY_INTERNAL = {*_INTERNAL, "count", "version"}
 """Attributes that layout 1 entries kept apart from the data. Those entries sit directly in the entry group."""
 
 
-def _dumps_json(value: typing.Any) -> str:
-    """JSON text for a value that has no array or attribute form, with what JSON lacks tagged."""
-    return orjson.dumps(
-        to_storable(wire_encode_arrays(value)), option=orjson.OPT_SERIALIZE_NUMPY
-    ).decode()
-
-
-def _holds_array(value: typing.Any) -> bool:
-    """Whether a native array sits anywhere inside this mapping or sequence."""
-    if isinstance(value, np.ndarray):
-        return True
-    if isinstance(value, Mapping):
-        return any(_holds_array(item) for item in value.values())
-    if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
-        return any(_holds_array(item) for item in value)
-    return False
-
-
-def _flatten(
-    data: typing.Mapping[str, typing.Any],
-    prefix: tuple[str, ...] = (),
-    out_arrays: dict[str, npt.NDArray] | None = None,
-    out_scalars: dict[str, typing.Any] | None = None,
-    out_vtypes: dict[str, str] | None = None,
-) -> tuple[
-    dict[str, np.ndarray],
-    dict[str, typing.Any],
-    dict[str, str],
-]:
-    """
-    Recursively flattens *data* into three parallel flat dicts.
-
-    :param data: Nested mapping to flatten.
-    :param prefix: Current path prefix as a tuple of raw (unencoded) segments.
-    :param out_arrays: Accumulator for `{flat_key: ndarray}` pairs.
-    :param out_scalars: Accumulator for `{flat_key: scalar}` pairs.
-    :param out_vtypes: Accumulator for `{flat_key: vtype_tag}` pairs
-        (only entries that need a tag are included).
-    :returns: `(arrays, scalars, vtypes)` flat dicts.
-    """
-    if out_arrays is None:
-        out_arrays = {}
-    if out_scalars is None:
-        out_scalars = {}
-    if out_vtypes is None:
-        out_vtypes = {}
-
-    for key, value in data.items():
-        path = (*prefix, key)
-        flat_key = _join_path(*path)
-
-        if value is None:
-            out_scalars[flat_key] = _NONE_SENTINEL
-            out_vtypes[flat_key] = _VTYPE_NONE
-            continue
-
-        if isinstance(value, Mapping):
-            if NDARRAY_SENTINEL in value:
-                # An array in wire format is one opaque value, not a nest of tiny fields
-                out_scalars[flat_key] = orjson.dumps(dict(value)).decode()
-                out_vtypes[flat_key] = _VTYPE_NDARRAY
-                continue
-            if not all(isinstance(name, str) for name in value):
-                out_scalars[flat_key] = _dumps_json(value)
-                out_vtypes[flat_key] = _VTYPE_JSON
-                continue
-            _flatten(value, path, out_arrays, out_scalars, out_vtypes)
-            continue
-
-        if isinstance(value, np.ndarray):
-            if value.dtype == object:
-                raise TypeError(f"Cannot store object-dtype array at path {flat_key!r}")
-            out_arrays[flat_key] = value
-            continue
-
-        # Convert numpy scalars to Python native
-        if isinstance(value, (np.integer, np.floating)):
-            out_scalars[flat_key] = value.item()
-            continue
-
-        if isinstance(value, np.bool_):
-            out_scalars[flat_key] = bool(value)
-            out_vtypes[flat_key] = _VTYPE_BOOL
-            continue
-
-        if isinstance(value, bytes):
-            out_scalars[flat_key] = _dumps_json(value)
-            out_vtypes[flat_key] = _VTYPE_JSON
-            continue
-
-        if isinstance(value, Sequence) and not isinstance(value, str):
-            if not value:
-                # Empty sequence -> zero-length dataset
-                out_arrays[flat_key] = np.empty((0,), dtype=np.int8)
-                out_vtypes[flat_key] = _VTYPE_LIST
-                continue
-
-            if _holds_array(value):
-                # An array in a list stays a native, compressed array: each element is stored
-                # as a child of the list's own path
-                out_vtypes[flat_key] = _VTYPE_SEQUENCE
-                _flatten(
-                    {str(position): element for position, element in enumerate(value)},
-                    path,
-                    out_arrays,
-                    out_scalars,
-                    out_vtypes,
-                )
-                continue
-
-            if any(isinstance(element, Mapping) for element in value):
-                # Lists of small mappings (well perforations, schedule entries, ...) are one
-                # JSON value rather than a nest of tiny attributes
-                out_scalars[flat_key] = _dumps_json([dict(item) for item in value])
-                out_vtypes[flat_key] = _VTYPE_JSON
-                continue
-
-            # Homogeneous sequence of scalars -> ndarray; anything else is JSON
-            try:
-                array = _sequence_to_ndarray(value, path=flat_key)
-            except TypeError:
-                out_scalars[flat_key] = _dumps_json(value)
-                out_vtypes[flat_key] = _VTYPE_JSON
-                continue
-            out_arrays[flat_key] = array
-            out_vtypes[flat_key] = _VTYPE_LIST
-            continue
-
-        if isinstance(value, bool):
-            out_scalars[flat_key] = value
-            out_vtypes[flat_key] = _VTYPE_BOOL
-            continue
-
-        # other scalars, int, float, str, etc.
-        out_scalars[flat_key] = value
-
-    return out_arrays, out_scalars, out_vtypes
-
-
 def _unflatten(
     arrays: dict[str, npt.NDArray],
     scalars: dict[str, typing.Any],
     vtypes: dict[str, str],
 ) -> dict[str, typing.Any]:
     """
-    Reconstructs a nested dict from the three flat dicts produced by `_flatten`.
+    Reconstructs a nested dict from the three flat dicts of a layout 1 or 2 entry.
 
     :param arrays: `{flat_key: ndarray}` - from zarr array datasets.
     :param scalars: `{flat_key: scalar}` - from zarr group attrs.
@@ -362,7 +209,7 @@ def _unflatten(
     return result
 
 
-def _read_complete_array(array: zarr.Array, *, name: str) -> np.ndarray:
+def _read_complete_array(array: zarr.Array, *, name: str, selection: typing.Any = ()) -> AnyArray:
     """
     Reads a Zarr array, refusing one with chunks missing from the store.
 
@@ -371,6 +218,7 @@ def _read_complete_array(array: zarr.Array, *, name: str) -> np.ndarray:
 
     :param array: The array to read.
     :param name: Its name, for the error message.
+    :param selection: The cells to read. All of them by default.
     :returns: The array's data.
     :raises StorageError: If any chunk is missing.
     """
@@ -379,7 +227,7 @@ def _read_complete_array(array: zarr.Array, *, name: str) -> np.ndarray:
             f"Array '{name}' is missing {array.nchunks - array.nchunks_initialized} of "
             f"{array.nchunks} chunks; the store is incomplete or damaged."
         )
-    return array[:]
+    return typing.cast(AnyArray, np.asarray(array[selection]))
 
 
 class ZarrStore(DataStore[SerializableT, zarr.Group]):
@@ -396,45 +244,44 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         entry_0000000000/          <- one group per item
             attrs:
                 _meta:             <- user metadata
-                _index:            <- insertion index, written last (commits the entry)
-                _group_name:       <- group name
                 _layout:           <- layout version
-            payload/               <- the item's data, apart from the metadata
-                <encoded->path>     <- zarr dataset  (large dense numpy arrays)
-                attrs:
-                    <encoded->path> <- scalar values, small or compactly encoded arrays (JSON)
-                    _vtypes:       <- type tags for non-trivial scalars
+                _index:            <- insertion index, written last (commits the entry)
+            _document              <- everything but the large arrays, as JSON text in one array
+            <path.to.field>        <- zarr array for each large dense numpy array
         entry_0000000001/
         ...
         attrs:
             count: N
     ```
 
-    All nesting from the original `Serializable.dump()` dict is
-    encoded into flat dataset/attr names using `->`-separated percent-encoded
-    path segments. No sub-groups are created inside the payload, so every
-    `append` performs exactly `(number of arrays)` `create_dataset` calls
-    plus two `attrs.update` calls.
+    Arrays inside nested objects are named by the keys that lead to them, joined by dots, so an
+    entry has no groups below it and each array costs two files: its description and one chunk
+    (more if it is larger than `chunk_bytes`).
 
-    Keeping the metadata apart from the payload means `entries()` and predicate filtering
-    only read a few bytes per entry, however much data the entry holds.
+    `entries()` and predicate filtering read the attributes only, a few bytes per entry, however
+    much data the entry holds.
 
     An entry only exists once its `_index` attribute is written, which is the last thing
     `append` does. A crash halfway through an entry leaves a group that is ignored when
-    reading and rewritten by the next `append`.
+    reading and rewritten by the next `append`. Zarr writes each file under a temporary name and
+    then renames it, so a file is never half there either.
 
     **Arrays**
 
     Dense arrays with at least `native_array_min_size` cells are written as chunked, compressed
-    zarr arrays. Arrays that are uniform, layered or sparse keep their compact encoding, and
-    small arrays stay inline, because both are smaller than a zarr array would be.
+    zarr arrays. Arrays that are uniform, layered or sparse keep their compact encoding in the
+    document, and small arrays go there too, because both are smaller than a zarr array would be.
+    `load_array` reads one array, or part of it, without the rest of the entry.
+
+    Stores written with the older layouts can still be read and appended to.
 
     **Persistent-handle notes**
 
-    Same as the nested layout. `open(mode="a")` stores the root group in
+    `open(mode="a")` stores the root group in
     `self._handle`; `close()` flushes `_pending_count` and releases it.
     `consolidate` defaults to `False`; pass `close(consolidate=True)`
-    when you want fast subsequent reads.
+    once a store on a slow or remote file system is complete. On a local disk it saves only about
+    2 ms per entry read.
     """
 
     can_append: bool = True
@@ -442,55 +289,86 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
     def __init__(
         self,
         store: StoreLike | PathLike | str,
-        compressor: typing.Literal["zstd", "lz4", "blosclz"] = "lz4",
-        compression_level: int = 1,
+        compressor: ZarrCompressor | Codec | None = DEFAULT_ZARR_COMPRESSOR,
+        compression_level: Integer = DEFAULT_ZARR_COMPRESSION_LEVEL,
         chunks: tuple[int, ...] | None = None,
         *,
-        native_arrays: bool = True,
-        native_array_min_size: int = 4096,
+        shuffle: ZarrShuffle = DEFAULT_ZARR_SHUFFLE,
+        compression_threads: Integer = DEFAULT_ZARR_COMPRESSION_THREADS,
+        chunk_bytes: Integer = DEFAULT_CHUNK_BYTES,
+        native_arrays: Boolean = True,
+        native_array_min_size: Integer = NATIVE_ARRAY_MIN_SIZE,
     ) -> None:
         """
-        Initialises the store.
+        Initialises the store. Nothing is created until something is written.
 
         :param store: Zarr store (file path, directory, or `Store` object).
-        :param compressor: Compression algorithm - `'lz4'`, `'zstd'`, or
-            `'blosclz'`.
+        :param compressor: Compression algorithm: `"zstd"`, `"lz4"`, `"lz4hc"`, `"zlib"` or
+            `"blosclz"`, all lossless and all run by Blosc, or `None` for no compression. Any
+            `numcodecs` codec is taken too, as it is; whether it is lossless is up to you.
         :param compression_level: Compression level (1-9).
         :param chunks: Optional explicit chunk shape. Only used for arrays of the same rank;
-            every other array gets a chunk shape chosen by zarr.
+            every other array gets a chunk shape that keeps within `chunk_bytes`.
+        :param shuffle: Regroup the numbers before compressing: by `"bit"`, by `"byte"`, or
+            `"none"`.
+        :param compression_threads: Threads Blosc may use for one array. Only calls from the main
+            thread use more than one, so a background writer always compresses with one.
+        :param chunk_bytes: Largest chunk, in bytes before compression.
         :param native_arrays: Write large dense arrays as zarr arrays. If `False` every array
-            is written in the base64 wire format, as the first versions of this store did.
+            is written as base64 text in the entry's document.
         :param native_array_min_size: Smallest number of cells for an array to become a zarr array.
         :raises StorageError: If the path is invalid or has an incompatible
             extension.
+        :raises ValidationError: If `chunk_bytes` or `compression_threads` is less than one, or
+            `shuffle` is none of the choices.
         """
+        if chunk_bytes < 1 or compression_threads < 1:
+            raise ValidationError(
+                "`chunk_bytes` and `compression_threads` must be at least 1; got "
+                f"{chunk_bytes} and {compression_threads}."
+            )
+        if shuffle not in _BLOSC_SHUFFLES:
+            raise ValidationError(
+                f"`shuffle` must be one of {sorted(_BLOSC_SHUFFLES)}; got {shuffle!r}."
+            )
         super().__init__()
         self.store = (
-            validate_path(store, is_directory=True, create_if_not_exists=True)
+            validate_path(store, is_directory=True)
             if isinstance(store, (str, PathLike))
             else store
         )
         self.chunks = chunks
+        self.chunk_bytes = chunk_bytes
+        self.compression_threads = compression_threads
         self.native_arrays = native_arrays
         self.native_array_min_size = native_array_min_size
         # Index the next appended entry gets. Seeded when a handle is opened and kept in memory
         # so appends do not have to look at the store.
         self._pending_count: int = 0
 
-        # if IS_PYTHON_310_OR_LOWER:
-        from numcodecs import Blosc
-
-        self.compressor = Blosc(
-            cname=compressor, clevel=compression_level, shuffle=Blosc.BITSHUFFLE
+        self.compressor: Codec | None = (
+            Blosc(cname=compressor, clevel=compression_level, shuffle=_BLOSC_SHUFFLES[shuffle])
+            if isinstance(compressor, str)
+            else compressor
         )
-        # else:
-        #     from zarr.codecs import BloscCodec, BloscShuffle  # type: ignore[import]
 
-        #     self.compressor = BloscCodec(
-        #         cname=compressor,
-        #         clevel=compression_level,
-        #         shuffle=BloscShuffle.bitshuffle,
-        #     )
+    @contextmanager
+    def _codec_threads(self) -> typing.Generator[None, None, None]:
+        """
+        Limits Blosc to `compression_threads` for the block.
+
+        Blosc has one setting for the whole process and starts with a thread for each core, which
+        would take cores from the other workers of an ensemble. Outside the main thread the codec
+        always uses one, so the setting is left alone there.
+        """
+        if threading.current_thread() is not threading.main_thread():
+            yield
+            return
+        previous = blosc.set_nthreads(int(self.compression_threads))
+        try:
+            yield
+        finally:
+            blosc.set_nthreads(previous)
 
     @staticmethod
     def _next_index(root: zarr.Group) -> int:
@@ -572,46 +450,27 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             if had_open_handle:
                 self.open(mode="a")
 
-    def _get_chunks(self, shape: tuple[int, ...]) -> tuple[int, ...] | bool:
-        """The configured chunk shape if it fits this rank, otherwise `True` (zarr decides)."""
-        if 0 in shape:
-            # A chunk can not be empty, even for an array that has no elements along an axis.
-            return tuple(max(1, size) for size in shape)
-        if self.chunks and len(self.chunks) == len(shape):
+    def _get_chunks(self, data: AnyArray) -> tuple[int, ...]:
+        """The configured chunk shape if it fits this rank, otherwise one within `chunk_bytes`."""
+        if self.chunks and len(self.chunks) == data.ndim:
             return tuple(
-                max(1, min(chunk, size)) for chunk, size in zip(self.chunks, shape, strict=True)
+                max(1, min(chunk, size))
+                for chunk, size in zip(self.chunks, data.shape, strict=True)
             )
-        return True
+        return get_chunk_shape(
+            data.shape, item_size=data.dtype.itemsize, chunk_bytes=self.chunk_bytes
+        )
 
-    def _create_dataset(self, group: zarr.Group, name: str, data: np.ndarray) -> zarr.Array:
-        chunks = self._get_chunks(data.shape)
-        is_string_array = data.dtype == object
-        compressor = self.compressor if data.size >= _COMPRESSION_MIN_ELEMENTS else None
-        # `_sequence_to_ndarray`/`_zarr_string_array` only ever produce
-        # `dtype=object` for the "sequence of str" case (every other path
-        # raises rather than falling back to `object`), so this is an
-        # unambiguous signal, not a heuristic.
-        if ZARR_VERSION_GTE_3:
-            return group.create_array(  # type: ignore
-                name=name,
-                data=data,
-                dtype=str if is_string_array else data.dtype,
-                chunks="auto" if chunks is True else chunks,
-                compressor=compressor,
-                # No fill value, so a chunk that was never written cannot pass for zeros
-                fill_value=None,
-                overwrite=True,
-            )
-        return group.create_dataset(
+    def _create_dataset(self, group: zarr.Group, name: str, data: AnyArray) -> None:
+        group.create_dataset(
             name=name,
             data=data,
             shape=data.shape,
-            dtype=object if is_string_array else data.dtype,
-            object_codec=VLenUTF8() if is_string_array else None,
-            chunks=chunks,
-            compressor=compressor,
+            dtype=data.dtype,
+            chunks=self._get_chunks(data),
+            compressor=self.compressor if data.nbytes >= _COMPRESSION_MIN_BYTES else None,
+            # No fill value, so a chunk that was never written cannot pass for zeros
             fill_value=None,
-            overwrite=True,
         )
 
     def _open_root(self, mode: str) -> zarr.Group:
@@ -646,47 +505,43 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         item: SerializableT,
         meta: typing.Callable[[SerializableT], dict[str, typing.Any]] | None = None,
     ) -> EntryMeta:
-        """
-        Writes one `Serializable` into *root* at position *index*.
-
-        The payload group contains only flat datasets and one `attrs.update` call for all
-        scalar values (keyed by encoded path). No sub-groups are created below it.
-        """
+        """Writes one `Serializable` into *root* at position *index*."""
+        document, arrays = build_document(
+            self._dump_item(item),
+            separator=".",
+            native_array_min_size=self.native_array_min_size if self.native_arrays else None,
+        )
         group_name = _get_group_name(index)
         # `overwrite` clears whatever a crashed write left behind under this name
         item_group = root.create_group(group_name, overwrite=True)
-        payload_group = item_group.create_group(_PAYLOAD_GROUP)
-
-        arrays, scalars, vtypes = _flatten(self._dump_item(item))
-
-        # Collision guard. Two paths must never produce the same key
-        assert len(arrays) + len(scalars) == len(set(list(arrays) + list(scalars))), (
-            "Flat key collision detected in entry. Field names contain the "
-            "separator character after encoding. This is a bug."
-        )
-
-        # Write all arrays as flat datasets
-        for flat_key, array in arrays.items():
-            self._create_dataset(payload_group, name=flat_key, data=array)
-        payload_group.attrs.update({**scalars, "_vtypes": vtypes})
+        with self._codec_threads():
+            for name, array in arrays.items():
+                self._create_dataset(group=item_group, name=name, data=array)
+            self._create_dataset(group=item_group, name=DOCUMENT_NAME, data=document)
 
         entry_meta = meta(item) if meta is not None else {}
         item_group.attrs.update({
             "_meta": entry_meta,
-            "_group_name": group_name,
             "_layout": LAYOUT_VERSION,
             "_index": index,  # Written last: this is what makes the entry exist for readers
         })
         return EntryMeta(idx=index, group_name=group_name, meta=entry_meta)
 
     def _read_entry(self, item_group: zarr.Group) -> dict[str, typing.Any]:
-        """
-        Reconstructs a nested dict from a flat entry group.
+        """The dumped item an entry holds, without the metadata the store adds."""
+        layout = check_layout(int(item_group.attrs.get("_layout", 1)))  # type: ignore[arg-type]
+        with self._codec_threads():
+            if layout > SEQUENCE_LAYOUT:
+                return load_document(
+                    _read_complete_array(item_group[DOCUMENT_NAME], name=DOCUMENT_NAME),  # type: ignore[arg-type]
+                    read_array=lambda name: _read_complete_array(item_group[name], name=name),  # type: ignore[arg-type]
+                )
+            return self._read_flat_entry(item_group=item_group, layout=layout)
 
-        Strips internal metadata keys before returning.
-        """
-        layout = int(item_group.attrs.get("_layout", 1))  # type: ignore[arg-type]
-        if layout >= LAYOUT_VERSION:
+    @staticmethod
+    def _read_flat_entry(item_group: zarr.Group, layout: int) -> dict[str, typing.Any]:
+        """Reads an entry written with layout 1 or 2, one attribute or array for each value."""
+        if layout >= SEQUENCE_LAYOUT:
             source, internal = item_group[_PAYLOAD_GROUP], _INTERNAL  # type: ignore[index]
         else:
             source, internal = item_group, _LEGACY_INTERNAL
@@ -836,6 +691,74 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         for name in names:
             loaded = typ.load(self._read_entry(root[name]))  # type: ignore[arg-type,index]
             yield validator(loaded) if validator is not None else loaded
+
+    def _get_committed_names(self) -> list[str]:
+        """
+        Names of the finished entries, in order.
+
+        Only the last entries can be unfinished, because the next `append` rewrites them, so the
+        others are not looked at.
+        """
+        root = self._existing_root()
+        if root is None:
+            return []
+        names = sorted(
+            name
+            for name in root.store.listdir(root.path)  # type: ignore[attr-defined]
+            if _get_index_from_group_name(name) is not None
+        )
+        while names and "_index" not in root[names[-1]].attrs:
+            names.pop()
+        return names
+
+    @reraise_storage_error
+    def count(self) -> int:
+        return len(self._get_committed_names())
+
+    @reraise_storage_error
+    def max_index(self) -> int | None:
+        names = self._get_committed_names()
+        return _get_index_from_group_name(names[-1]) if names else None
+
+    @reraise_storage_error
+    def load_array(
+        self,
+        path: typing.Sequence[str | Integer],
+        *,
+        index: Integer,
+        selection: typing.Any = (),
+    ) -> AnyArray:
+        """
+        Reads one array of an entry, or part of it, without reading the rest of the entry.
+
+        Only the chunks that hold the selected cells are read from the disk.
+
+        :param path: The fields, keys and positions that lead to the array, such as
+            `("reservoir", "pressure")`.
+        :param index: Index of the entry.
+        :param selection: The cells to read, as slices or integers. The whole array by default.
+        :returns: The selected cells.
+        :raises IndexError: If there is no such entry.
+        :raises StorageError: If the entry has no array at `path`.
+        """
+        root = self._existing_root()
+        name = _get_group_name(int(index))
+        if root is None or index < 0 or name not in root or "_index" not in root[name].attrs:  # type: ignore[index]
+            raise IndexError(f"Entry index {index} is out of range")
+        group = typing.cast(zarr.Group, root[name])
+        if check_layout(int(group.attrs.get("_layout", 1))) <= SEQUENCE_LAYOUT:  # type: ignore[arg-type]
+            value = follow_path(self._read_entry(group), path=path)
+        else:
+            document = _read_complete_array(group[DOCUMENT_NAME], name=DOCUMENT_NAME)  # type: ignore[arg-type]
+            dataset, value = find_in_document(document, path=path)
+            if dataset is not None:
+                with self._codec_threads():
+                    return _read_complete_array(
+                        group[dataset],  # type: ignore[arg-type]
+                        name=dataset,
+                        selection=selection,
+                    )
+        return select_from_array(value, path=path, selection=selection)
 
     def flush(self) -> None:
         """Clears every data item stored (destructive)."""

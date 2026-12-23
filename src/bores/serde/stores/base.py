@@ -298,17 +298,15 @@ def validate_path(
     filepath: PathLike | str,
     expected_extension: str | None = None,
     is_directory: bool = False,
-    create_if_not_exists: bool = False,
 ) -> Path:
     """
-    Validates and normalizes a filepath for state storage.
+    Validates and normalizes a filepath for state storage. Nothing is created.
 
     :param filepath: Path to validate
     :param expected_extension: Expected file extension (e.g., '.pkl', '.h5', '.npz')
         If None, no extension validation is performed
     :param is_directory: If True, validates that the path is suitable for a directory
         (no extension or matches expected extension for directory-based stores)
-    :param create_if_not_exists: If True, creates the file/directory if it does not exist
     :return: Validated Path object
     :raises StorageError: If filepath is invalid or has wrong extension
     """
@@ -344,24 +342,6 @@ def validate_path(
                 f"Use '{path.with_suffix(expected_extension)}' instead."
             )
 
-    if create_if_not_exists:
-        is_file = path.suffix != ""
-        directory = path.parent if is_file else path
-        if not directory.exists():
-            try:
-                directory.mkdir(parents=True, exist_ok=True)
-                logger.debug(f"Created parent directory: {directory}")
-            except Exception as exc:
-                raise StorageError(
-                    f"Failed to create parent directory '{directory}': {exc}"
-                ) from exc
-
-        if is_file and not path.exists():
-            try:
-                path.touch(exist_ok=True)
-                logger.debug(f"Created file: {path}")
-            except Exception as exc:
-                raise StorageError(f"Failed to create file '{path}': {exc}") from exc
     return path
 
 
@@ -395,12 +375,14 @@ def atomic_write(
     The content goes to a temporary file in the same directory, is flushed to disk and then
     moved over `path` in one atomic step. If the body raises, `path` is left untouched and the
     temporary file is removed. A crash halfway through a write therefore never destroys the
-    previous contents, which a plain `open(path, "wb")` would.
+    previous contents, which a plain `open(path, "wb")` would. The directory is created if it does
+    not exist.
 
     :param path: Destination file.
     :param mode: Open mode of the temporary file (`"wb"` or `"w"`).
     :param encoding: Text encoding, for text modes.
     """
+    path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary_name = tempfile.mkstemp(
         dir=path.parent, prefix=f".{path.name}.", suffix=".tmp"
     )

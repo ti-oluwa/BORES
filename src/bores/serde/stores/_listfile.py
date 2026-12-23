@@ -60,9 +60,8 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
 
     def __init__(self, filepath: PathLike | str, *, expected_extension: str) -> None:
         super().__init__()
-        self.filepath = validate_path(
-            filepath, expected_extension=expected_extension, create_if_not_exists=True
-        )
+        self.filepath = validate_path(filepath, expected_extension=expected_extension)
+        self._read_only: bool = False
 
     @abstractmethod
     def _read_items(self) -> list[EntryRecord]:
@@ -70,8 +69,12 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
         ...
 
     @abstractmethod
-    def _write_items(self, items: list[EntryRecord]) -> None:
-        """Writes `items` to the file. Must leave the old file intact if writing fails."""
+    def _write_items(self, items: typing.Iterable[EntryRecord]) -> None:
+        """
+        Writes `items` to the file, one at a time, so that only one has to be held as text.
+
+        Must leave the old file intact if writing, or making the next item, fails.
+        """
         ...
 
     def open(self, mode: str = "a", **kwargs: typing.Any) -> None:
@@ -79,7 +82,8 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
         Loads the file into memory as `self._handle` (a list).
 
         :param mode: `"a"` to load existing contents for appending (default),
-            `"w"` to start with an empty list (discard existing data).
+            `"w"` to start with an empty list (discard existing data), `"r"` to only read:
+            nothing can be changed and `close()` does not write the file.
         :raises StorageError: If the file cannot be read.
         """
         if self._handle is not None:
@@ -89,6 +93,7 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
             return
         try:
             self._handle = [] if mode == "w" else self._read_items()
+            self._read_only = mode == "r"
             logger.debug(f"{self.__class__.__name__} opened (mode={mode!r}): {self.filepath}")
         except Exception as exc:
             self._handle = None
@@ -105,7 +110,11 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
         """
         if self._handle is None:
             return
+
         items = self._handle
+        if self._read_only:
+            self._handle, self._read_only = None, False
+            return
         try:
             self._write_items(items)
         except Exception as exc:
@@ -132,6 +141,11 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
             "data": to_storable(item.dump()),
         }
 
+    def _check_writable(self) -> None:
+        """Raises `StorageError` if the store was opened to be read only."""
+        if self._read_only:
+            raise StorageError(f"{self!r} is open in read mode, so it cannot be changed")
+
     def _items(self) -> list[EntryRecord]:
         """The open handle if there is one, otherwise a fresh read of the file."""
         return self._handle if self._handle is not None else self._read_items()
@@ -143,10 +157,11 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
         validator: DataValidator[SerializableT] | None = None,
         meta: typing.Callable[[SerializableT], dict[str, typing.Any]] | None = None,
     ) -> None:
-        items = [
+        self._check_writable()
+        items = (
             self._build_record(index=index, item=item, validator=validator, meta=meta)
             for index, item in enumerate(data)
-        ]
+        )
         if self._handle is not None:
             # Replace in-memory list; file written on close()
             self._handle[:] = items
@@ -160,6 +175,7 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
         validator: DataValidator[SerializableT] | None = None,
         meta: typing.Callable[[SerializableT], dict[str, typing.Any]] | None = None,
     ) -> EntryMeta:
+        self._check_writable()
         items = self._items()
         index = items[-1]["_index"] + 1 if items else 0
         record = self._build_record(index=index, item=item, validator=validator, meta=meta)

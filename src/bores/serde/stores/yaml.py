@@ -91,12 +91,26 @@ def _np_scalar_constructor(
     return dtype.type(mapping["value"])
 
 
-class StoreLoader(yaml.SafeLoader):
+_BaseLoader: typing.Any = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_BaseDumper: typing.Any = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+"""The versions written in C are several times faster, but PyYAML can be built without them."""
+
+
+class StoreLoader(_BaseLoader):
     """Loads what `StoreDumper` writes, and nothing that runs code: no Python tags are accepted."""
 
 
-class StoreDumper(yaml.SafeDumper):
+class StoreDumper(_BaseDumper):
     """Writes numpy arrays and scalars as tagged mappings. Private, so the global YAML state is untouched."""
+
+    def ignore_aliases(self, data: typing.Any) -> bool:
+        """
+        Writes a value that occurs twice out in full both times.
+
+        Entries are written one by one, and references to earlier values are numbered from one
+        in each, so two entries with references could not be read from the same file.
+        """
+        return True
 
 
 StoreLoader.add_constructor("!np_scalar", _np_scalar_constructor)
@@ -147,6 +161,12 @@ class YAMLStore(ListFileStore[SerializableT]):
             )
         return items
 
-    def _write_items(self, items: list[EntryRecord]) -> None:
+    def _write_items(self, items: typing.Iterable[EntryRecord]) -> None:
+        is_empty = True
         with atomic_write(self.filepath, mode="w", encoding="utf-8") as file:
-            yaml.dump(items, file, Dumper=StoreDumper, sort_keys=False)
+            for item in items:
+                # A list of one entry each time, which adds up to one list in the file
+                yaml.dump([item], file, Dumper=StoreDumper, sort_keys=False)
+                is_empty = False
+            if is_empty:
+                file.write("[]\n")

@@ -20,6 +20,7 @@ from bores.serde.stores.factory import open_store
 from bores.serde.utils import AnyArray
 from bores.types import FloatArray, OneDimension, ThreeDimensions
 from tests.serde.factories import LARGE_GRID, Inner, Sample, assert_samples_equal, make_sample
+from tests.serde.stores.conftest import StoreKind, build_store
 
 
 class TestResolveIndices:
@@ -171,6 +172,19 @@ class TestEveryStore:
         assert store.max_index() is None
         with pytest.raises(IndexError):
             list(store.load(Sample, indices=[0]))
+
+    def test_reading_does_not_create_the_store(self, store: DataStore, tmp_path: Path) -> None:
+        store.entries()
+        store.count()
+        list(store.load(Sample))
+        assert list(tmp_path.iterdir()) == []
+
+    def test_the_first_write_creates_missing_directories(
+        self, store_kind: StoreKind, tmp_path: Path
+    ) -> None:
+        nested = build_store(kind=store_kind, directory=tmp_path / "a" / "b")
+        nested.append(make_sample(step=0))
+        assert nested.count() == 1
 
     def test_dump_replaces_what_was_stored(self, store: DataStore) -> None:
         store.dump([make_sample(step=0), make_sample(step=1)])
@@ -357,17 +371,36 @@ class TestArrays:
             lambda rng: np.broadcast_to(rng.random(10), (40, 40, 10)).copy(),
             lambda rng: np.full((40, 40, 10), np.inf),
             lambda rng: np.zeros((40, 40, 10)),
+            lambda rng: np.where(rng.random((40, 40, 10)) < 0.5, -0.0, 0.0),
+            lambda rng: rng.choice([np.nan, np.inf, -np.inf, -0.0, 1.0], size=(40, 40, 10)),
+            lambda rng: rng.random((40, 40, 10, 2))[..., 0],
+            lambda rng: np.append(np.zeros(9999), -0.0),
+            lambda rng: np.empty((0, 3)),
+            lambda rng: np.array(-0.0),
         ],
-        ids=["nan_masked", "layered", "infinite", "zero"],
+        ids=[
+            "nan_masked",
+            "layered",
+            "infinite",
+            "zero",
+            "signed_zeros",
+            "special_values",
+            "not_contiguous",
+            "one_signed_zero",
+            "empty",
+            "no_axes",
+        ],
     )
-    def test_compactly_encoded_arrays_are_bit_exact(
+    def test_arrays_are_bit_exact(
         self,
         store: DataStore,
         make_array: typing.Callable[[np.random.Generator], FloatArray[ThreeDimensions]],
     ) -> None:
         array = make_array(np.random.default_rng(8))
         store.dump([Field(values=array)])
-        assert next(store.load(Field)).values.tobytes() == array.tobytes()
+        loaded = next(store.load(Field)).values
+        assert loaded.shape == array.shape
+        assert loaded.tobytes() == array.tobytes()
 
 
 @attrs.define
@@ -424,6 +457,79 @@ class TestValuesRoundTrip:
 
 
 @attrs.define
+class Untyped(Serializable):
+    """Values with no declared type, which a store has to describe by itself."""
+
+    extras: dict[str, typing.Any]
+
+
+class TestUntypedValues:
+    """What is in an untyped container comes back as what it was, whatever it looks like."""
+
+    @pytest.mark.parametrize(
+        "extras",
+        [
+            {"oil/water": 1.0, "a.b": {"c:d": 2}, "": 3},
+            {"__nonfinite__": "nan"},
+            {"inner": {"__dataset__": "pressure"}, "list": [{"__bytes__": "AA=="}]},
+        ],
+        ids=["separators", "like_a_tag", "nested_like_a_tag"],
+    )
+    def test_keys_can_be_any_text(self, store: DataStore, extras: dict[str, typing.Any]) -> None:
+        store.dump([Untyped(extras=extras)])
+        assert next(store.load(Untyped)).extras == extras
+
+    @pytest.mark.parametrize("size", [3, 5000], ids=["small", "large"])
+    def test_arrays_stay_arrays_whatever_their_keys(
+        self, array_store: DataStore, size: int
+    ) -> None:
+        keys = ("a/b", "a.b", "A.b", "a%2Eb", "..", "_document", "WBHP:PROD1")
+        extras = {key: np.sqrt(np.arange(size) + i) for i, key in enumerate(keys)}
+        array_store.dump([Untyped(extras=extras)])
+        loaded = next(array_store.load(Untyped)).extras
+        assert list(loaded) == list(extras)
+        for key, expected in extras.items():
+            np.testing.assert_array_equal(loaded[key], expected)
+
+
+class TestLoadArray:
+    """One array of an entry can be read by itself, whole or in part."""
+
+    @pytest.mark.parametrize(
+        ("path", "selection"),
+        [
+            (("pressure",), ()),
+            (("pressure",), (slice(None), 3, slice(2, 5))),
+            (("saturation",), (0,)),
+            (("regions", "2", "profile"), slice(1, 4)),
+        ],
+        ids=["whole", "part_of_a_dataset", "part_of_a_uniform_array", "nested"],
+    )
+    def test_the_selected_cells_are_returned(
+        self,
+        array_store: DataStore,
+        path: tuple[str, ...],
+        selection: typing.Any,
+    ) -> None:
+        samples = [make_sample(step=step, shape=LARGE_GRID) for step in range(2)]
+        array_store.dump(samples)
+        expected: typing.Any = samples[1]
+        for key in path:
+            expected = expected[key] if isinstance(expected, dict) else getattr(expected, key)
+        actual = array_store.load_array(path, index=1, selection=selection)  # type: ignore[attr-defined]
+        np.testing.assert_array_equal(actual, expected[selection])
+
+    def test_what_is_not_there_is_an_error(self, array_store: DataStore) -> None:
+        array_store.dump([make_sample(step=0)])
+        with pytest.raises(StorageError, match=r"regions\.9"):
+            array_store.load_array(("regions", "9", "profile"), index=0)  # type: ignore[attr-defined]
+        with pytest.raises(StorageError, match="not an array"):
+            array_store.load_array(("label",), index=0)  # type: ignore[attr-defined]
+        with pytest.raises(IndexError):
+            array_store.load_array(("pressure",), index=1)  # type: ignore[attr-defined]
+
+
+@attrs.define
 class ManyArrays(Serializable):
     """A list of large arrays, which must stay compressed datasets in the array stores."""
 
@@ -443,8 +549,6 @@ class TestArraysInListsKeepTheirCompression:
     def test_an_array_with_few_distinct_values_in_a_list_is_smaller_than_its_data(
         self, tmp_path: Path
     ) -> None:
-        from tests.serde.stores.conftest import build_store
-
         layers = [np.round(np.random.default_rng(i).random(LARGE_GRID), 1) for i in range(4)]
         sizes = {}
         for kind in ("hdf5", "zarr"):
@@ -487,3 +591,7 @@ class TestFiles:
     def test_store_options_reach_the_backend(self, tmp_path: Path) -> None:
         store = open_store(tmp_path / "doc.h5", compression="lzf")
         assert store.compression == "lzf"
+
+    def test_an_option_the_backend_does_not_have_is_an_error(self, tmp_path: Path) -> None:
+        with pytest.raises(TypeError, match="compressor"):
+            open_store(tmp_path / "doc.h5", compressor="lz4")

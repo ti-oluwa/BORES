@@ -2,111 +2,80 @@
 
 import base64
 import math
+import re
 import typing
 from collections.abc import Mapping, Sequence
 
 import numpy as np
-import numpy.typing as npt
+import orjson
 
-from bores.serde.utils import serialize_ndarray
+from bores.errors import StorageError
+from bores.serde.utils import (
+    NDARRAY_SENTINEL,
+    AnyArray,
+    deserialize_ndarray,
+    serialize_ndarray,
+)
+from bores.types import Integer
 
 __all__ = [
+    "DEFAULT_CHUNK_BYTES",
+    "DOCUMENT_NAME",
     "LAYOUT_VERSION",
+    "NATIVE_ARRAY_MIN_SIZE",
     "NONE_SENTINEL",
+    "SEQUENCE_LAYOUT",
+    "build_document",
+    "check_layout",
     "denormalize_from_storage",
+    "find_in_document",
+    "follow_path",
     "from_storable",
+    "get_chunk_shape",
     "is_none_sentinel",
-    "normalize_for_storage",
+    "load_document",
     "normalize_loaded_value",
-    "sequence_to_ndarray",
+    "select_from_array",
     "to_storable",
-    "wire_encode_arrays",
-    "wire_encode_sequence_arrays",
 ]
 
-LAYOUT_VERSION = 2
+LAYOUT_VERSION = 3
 """
 Version of the on-disk entry layout, written to every entry by the array-backed stores.
 
-Version 2 keeps large arrays as native datasets, tags groups that hold a sequence of
-mappings, and stores each entry's bulk data apart from its metadata. Entries without the
-marker were written by version 1 and are read with the original rules.
+- Version 3 keeps an entry as one JSON document plus one dataset for each large array.
+- Version 2 kept large arrays as datasets, and every other value as an attribute of its own.
+- Entries without the marker are version 1, which kept arrays as text.
+
+Entries of every version can be read. Only the newest is written.
+"""
+
+SEQUENCE_LAYOUT = 2
+"""First layout that marks which groups hold a sequence."""
+
+DOCUMENT_NAME = "_document"
+"""Name of the dataset that holds an entry's JSON document. No array can be given this name."""
+
+NATIVE_ARRAY_MIN_SIZE: Integer = 4096
+"""
+Smallest number of cells for an array to be stored as a dataset of its own. A smaller one goes in
+the entry's document, because a dataset costs about as much as thousands of cells.
+"""
+
+DEFAULT_CHUNK_BYTES: Integer = 4 * 1024 * 1024
+"""
+Largest chunk an array is split into, in bytes before compression. A chunk is the least that can be
+read or written, and what has to be held in memory to compress it. Smaller chunks mean more files in
+a Zarr store and more overhead in both. The arrays of a grid with half a million cells fit in one.
 """
 
 # Sentinel for None values to avoid object dtype issues
 NONE_SENTINEL = "__NONE_SENTINEL__"
 
-StringArrayFactory = typing.Callable[[typing.Sequence[str]], npt.NDArray]
-
 
 def is_none_sentinel(value: typing.Any) -> bool:
     """Checks if value is the None sentinel."""
     return isinstance(value, str) and value == NONE_SENTINEL
-
-
-def sequence_to_ndarray(
-    value: Sequence,
-    path: str,
-    string_array_factory: StringArrayFactory,
-) -> npt.NDArray:
-    """
-    Converts a (possibly nested) sequence into a NumPy array safe for the
-    calling backend's storage.
-
-    Raises if the sequence would produce dtype=object for anything other
-    than the string case (`string_array_factory` is the one sanctioned
-    object-dtype exception, and only the caller's factory decides how that's
-    represented on disk).
-
-    :param value: Sequence to convert.
-    :param path: Dotted/encoded path, for error messages only.
-    :param string_array_factory: Builds the array for an all-`str` sequence.
-        HDF5 and Zarr each have a different "correct" native representation
-        for variable-length strings, so this is supplied by the caller
-        rather than hardcoded here.
-    """
-    if not value:
-        return np.empty((0,), dtype=np.int8)
-
-    if any(isinstance(v, Mapping) for v in value):
-        raise TypeError(f"Sequence of mappings must be stored as groups, not datasets: {path}")
-
-    if isinstance(value[0], Sequence) and not isinstance(value[0], (str, bytes)):
-        arrays = [sequence_to_ndarray(v, path, string_array_factory) for v in value]
-        try:
-            array = np.stack(arrays)
-        except ValueError as exc:
-            raise TypeError(f"Inconsistent nested sequence shapes at {path}") from exc
-        return array
-
-    if all(isinstance(v, (bool, np.bool_)) for v in value):
-        return np.asarray(value, dtype=bool)
-
-    if all(
-        isinstance(v, (int, np.integer)) and not isinstance(v, (bool, np.bool_)) for v in value
-    ):
-        return np.asarray(value)
-
-    if all(isinstance(v, (int, float, np.integer, np.floating)) for v in value):
-        return np.asarray(value)
-
-    if all(isinstance(v, str) for v in value):
-        return string_array_factory(value)
-
-    raise TypeError(
-        f"Unsupported or mixed sequence contents at {path}: {set(type(v).__name__ for v in value)}"
-    )
-
-
-def normalize_for_storage(value: typing.Any) -> typing.Any:
-    """Normalizes Python values for storage (replace None with sentinel)."""
-    if value is None:
-        return NONE_SENTINEL
-    elif isinstance(value, Sequence) and not isinstance(value, (str, bytes, np.ndarray)):
-        return [normalize_for_storage(v) for v in value]
-    elif isinstance(value, Mapping):
-        return {k: normalize_for_storage(v) for k, v in value.items()}
-    return value
 
 
 def denormalize_from_storage(value: typing.Any) -> typing.Any:
@@ -134,86 +103,96 @@ def normalize_loaded_value(value: typing.Any) -> typing.Any:
     return denormalize_from_storage(value)
 
 
-def wire_encode_arrays(value: typing.Any) -> typing.Any:
-    """
-    Replaces every numpy array inside `value` (mappings and sequences are searched) with its
-    wire format, so the result can be written as JSON without losing dtype or shape.
-    """
-    if isinstance(value, np.ndarray):
-        return serialize_ndarray(value)
-    if isinstance(value, Mapping):
-        return {key: wire_encode_arrays(item) for key, item in value.items()}
-    if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
-        return [wire_encode_arrays(item) for item in value]
-    return value
-
-
-def wire_encode_sequence_arrays(data: Mapping[str, typing.Any]) -> dict[str, typing.Any]:
-    """
-    Returns `data` with the arrays that sit inside sequences replaced by their wire format.
-
-    Arrays that are direct values of a mapping can become native datasets, but a list of arrays
-    has no dataset to live in, so those travel as wire-format entries of the sequence instead.
-    """
-    result: dict[str, typing.Any] = {}
-    for key, value in data.items():
-        if isinstance(value, Mapping):
-            result[key] = wire_encode_sequence_arrays(value)
-        elif isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
-            result[key] = wire_encode_arrays(value)
-        else:
-            result[key] = value
-    return result
-
-
 _NONFINITE_TAG = "__nonfinite__"
 _BYTES_TAG = "__bytes__"
 _MAPPING_TAG = "__mapping__"
+_ARRAY_TAG = "__array__"
+"""Marks an array that is written in the document itself, in the wire format."""
+_DATASET_TAG = "__dataset__"
+"""Marks an array that is stored apart from the document, under the name that follows."""
+_TAGS = frozenset({_NONFINITE_TAG, _BYTES_TAG, _MAPPING_TAG, _ARRAY_TAG, _DATASET_TAG})
+
+ArrayHandler = typing.Callable[[AnyArray, tuple[str, ...]], typing.Any]
+"""Replaces an array, found at a path of keys and positions, by what the document will hold."""
 
 
-def to_storable(value: typing.Any) -> typing.Any:
+def to_storable(
+    value: typing.Any,
+    *,
+    path: tuple[str, ...] = (),
+    replace_array: ArrayHandler | None = None,
+) -> typing.Any:
     """
     Returns `value` with everything JSON cannot hold tagged, so a JSON round trip is exact.
 
     Non-finite floats (JSON writes them as `null`), `bytes`, and mappings whose keys are not all
     strings are replaced by single-key tagged mappings, numpy scalars become Python scalars, and
-    tuples become lists. Numpy arrays pass through untouched, so a backend can still store them
-    natively (and compressed) instead of as text. Plain values are returned as they are, so data
-    that needs no tags is not changed. `from_storable` undoes it.
+    tuples become lists. A mapping that looks like a tag itself is tagged too, so it is not taken
+    for one. `from_storable` undoes it.
 
     :param value: A value made of mappings, sequences, scalars and arrays.
+    :param path: The keys and positions that lead to `value`.
+    :param replace_array: What to put in the place of a numpy array. Arrays pass through untouched
+        if it is not given.
     :returns: The same value with the tags applied.
     """
-    if isinstance(value, np.generic):
-        value = value.item()
-    if value is None or isinstance(value, (str, bool, int, np.ndarray)):
-        return value
-    if isinstance(value, float):
+    kind = type(value)
+    if kind is float:
         if math.isfinite(value):
             return value
         return {_NONFINITE_TAG: "nan" if math.isnan(value) else ("inf" if value > 0 else "-inf")}
+    if value is None or kind is str or kind is int or kind is bool:
+        return value
+    if isinstance(value, np.ndarray):
+        return value if replace_array is None else replace_array(value, path)
+    if isinstance(value, np.generic):
+        return to_storable(value.item()) if kind is not type(value.item()) else value
+    if isinstance(value, float):
+        return to_storable(float(value))
+    if isinstance(value, (str, int)):
+        return value
     if isinstance(value, bytes):
         return {_BYTES_TAG: base64.b64encode(value).decode("ascii")}
     if isinstance(value, Mapping):
-        if all(isinstance(key, str) for key in value):
-            return {key: to_storable(item) for key, item in value.items()}
+        if NDARRAY_SENTINEL in value:
+            return value  # the wire format of an array, which holds nothing JSON cannot
+        if all(isinstance(key, str) for key in value) and not (
+            len(value) == 1 and next(iter(value)) in _TAGS
+        ):
+            return {
+                key: to_storable(item, path=(*path, key), replace_array=replace_array)
+                for key, item in value.items()
+            }
         return {
-            _MAPPING_TAG: [[to_storable(key), to_storable(item)] for key, item in value.items()]
+            _MAPPING_TAG: [
+                [
+                    to_storable(key),
+                    to_storable(item, path=(*path, str(key)), replace_array=replace_array),
+                ]
+                for key, item in value.items()
+            ]
         }
     if isinstance(value, Sequence):
-        return [to_storable(item) for item in value]
+        return [
+            to_storable(item, path=(*path, str(position)), replace_array=replace_array)
+            for position, item in enumerate(value)
+        ]
     return value
 
 
-def from_storable(value: typing.Any) -> typing.Any:
+def from_storable(
+    value: typing.Any, *, read_array: typing.Callable[[str], AnyArray] | None = None
+) -> typing.Any:
     """
     Undoes `to_storable`: tagged mappings become the floats, bytes and mappings they stand for.
 
     :param value: A value read back from JSON or YAML.
+    :param read_array: Reads the array stored under a name, for a document that refers to arrays
+        stored apart from it.
     :returns: The original value, with sequence keys turned back into tuples.
     """
     if isinstance(value, list):
-        return [from_storable(item) for item in value]
+        return [from_storable(item, read_array=read_array) for item in value]
     if not isinstance(value, dict):
         return value
     if len(value) == 1:
@@ -223,10 +202,201 @@ def from_storable(value: typing.Any) -> typing.Any:
         if tag == _BYTES_TAG:
             return base64.b64decode(payload)
         if tag == _MAPPING_TAG:
-            return {_hashable(from_storable(key)): from_storable(item) for key, item in payload}
-    return {key: from_storable(item) for key, item in value.items()}
+            return {
+                _hashable(from_storable(key)): from_storable(item, read_array=read_array)
+                for key, item in payload
+            }
+        if tag == _ARRAY_TAG:
+            return deserialize_ndarray(payload)
+        if tag == _DATASET_TAG and read_array is not None:
+            return read_array(payload)
+    return {key: from_storable(item, read_array=read_array) for key, item in value.items()}
 
 
 def _hashable(key: typing.Any) -> typing.Any:
     """A mapping key read back from a list, as the tuple it was."""
     return tuple(_hashable(item) for item in key) if isinstance(key, list) else key
+
+
+_UNSAFE_CHARACTERS = re.compile(r'[%./\\:*?"<>|\x00-\x1f\u2192]')
+"""Characters that separate the parts of a name, or that a file name cannot have on every system."""
+
+
+def build_array_name(
+    path: tuple[str, ...], *, separator: str, taken: typing.Container[str]
+) -> str:
+    """
+    Builds the name an array is stored under.
+
+    :param path: The keys and positions that lead to the array.
+    :param separator: What goes between them.
+    :param taken: Names in use, in lower case. File systems that ignore case would otherwise keep
+        only one of two arrays whose keys differ by case.
+    :returns: A name that is not taken and that every file system accepts.
+    """
+    name = separator.join(
+        _UNSAFE_CHARACTERS.sub(lambda match: f"%{ord(match.group()):02X}", key) or "%"
+        for key in path
+    )
+    candidate, attempt = name, 0
+    while candidate.casefold() in taken:
+        attempt += 1
+        candidate = f"{name}%-{attempt}"
+    return candidate
+
+
+def build_document(
+    data: Mapping[str, typing.Any],
+    *,
+    separator: str,
+    native_array_min_size: Integer | None,
+) -> tuple[AnyArray, dict[str, AnyArray]]:
+    """
+    Splits a dumped item into one JSON document and the arrays that are stored apart from it.
+
+    :param data: The dumped item.
+    :param separator: What goes between the parts of an array's name.
+    :param native_array_min_size: Smallest number of cells for an array to be stored on its own,
+        or `None` to keep every array in the document.
+    :returns: The document's bytes, and the arrays by name.
+    :raises TypeError: If an array holds Python objects or the data something JSON cannot.
+    """
+    arrays: dict[str, AnyArray] = {}
+    taken = {DOCUMENT_NAME.casefold()}
+
+    def replace_array(array: AnyArray, path: tuple[str, ...]) -> dict[str, typing.Any]:
+        if (
+            native_array_min_size is None
+            or array.size < native_array_min_size
+            or array.dtype.kind not in "biuf"
+        ):
+            return {_ARRAY_TAG: serialize_ndarray(array)}
+        name = build_array_name(path, separator=separator, taken=taken)
+        taken.add(name.casefold())
+        arrays[name] = array
+        return {_DATASET_TAG: name}
+
+    text = orjson.dumps(to_storable(data, replace_array=replace_array))
+    return np.frombuffer(text, dtype=np.uint8), arrays
+
+
+def load_document(
+    document: AnyArray, *, read_array: typing.Callable[[str], AnyArray]
+) -> dict[str, typing.Any]:
+    """
+    Puts a dumped item back together from its document and the arrays stored apart from it.
+
+    :param document: The document's bytes.
+    :param read_array: Reads the array stored under a name.
+    :returns: The dumped item.
+    """
+    return from_storable(
+        orjson.loads(typing.cast(typing.Any, document).data), read_array=read_array
+    )
+
+
+def select_from_array(
+    value: typing.Any, *, path: typing.Sequence[str | Integer], selection: typing.Any
+) -> AnyArray:
+    """
+    Takes part of an array that was read back whole, whatever form it was stored in.
+
+    :param value: The array, or its wire format.
+    :param path: The keys that led to it, for the error message.
+    :param selection: Anything that indexes a numpy array.
+    :returns: The selected cells.
+    :raises KeyError: If `value` is not an array.
+    """
+    if isinstance(value, Mapping) and NDARRAY_SENTINEL in value:
+        value = deserialize_ndarray(value)
+    if not isinstance(value, np.ndarray):
+        raise KeyError(f"{'.'.join(map(str, path))} is not an array")
+    return value[selection]
+
+
+def find_in_document(
+    document: AnyArray, *, path: typing.Sequence[str | Integer]
+) -> tuple[str | None, typing.Any]:
+    """
+    Looks up one value of a document without reading any array.
+
+    :param document: The document's bytes.
+    :param path: The keys and positions that lead to the value.
+    :returns: The name the array is stored under and `None`, or `None` and the value itself if it
+        is in the document.
+    :raises KeyError: If there is nothing at `path`.
+    """
+    # Only what the path leads to is converted, which is a small part of a document
+    value = orjson.loads(typing.cast(typing.Any, document).data)
+    for position, key in enumerate(path):
+        if isinstance(value, dict) and len(value) == 1 and _MAPPING_TAG in value:
+            value = {_hashable(from_storable(name)): item for name, item in value[_MAPPING_TAG]}
+        value = follow_path(value, path=(key,), parents=path[:position])
+    if isinstance(value, dict) and len(value) == 1 and _DATASET_TAG in value:
+        return value[_DATASET_TAG], None
+    return None, from_storable(value)
+
+
+def follow_path(
+    value: typing.Any,
+    *,
+    path: typing.Sequence[str | Integer],
+    parents: typing.Sequence[str | Integer] = (),
+) -> typing.Any:
+    """
+    Follows keys and positions into nested mappings and lists.
+
+    :param value: The outermost mapping.
+    :param path: The keys and positions to follow.
+    :param parents: Those that led to `value`, for the error message.
+    :returns: What is there.
+    :raises KeyError: If there is nothing at `path`.
+    """
+    for position, key in enumerate(path):
+        try:
+            value = value[key]
+        except (KeyError, IndexError, TypeError):
+            missing = ".".join(map(str, (*parents, *path[: position + 1])))
+            raise KeyError(f"The entry holds nothing at {missing!r}") from None
+    return value
+
+
+def get_chunk_shape(
+    shape: tuple[int, ...], *, item_size: Integer, chunk_bytes: Integer
+) -> tuple[int, ...]:
+    """
+    Chooses the chunks an array is stored in.
+
+    The array is split along its first axis into equal parts that are no larger than
+    `chunk_bytes`, and along the next axis only if one row of the first is still too large. So a
+    layer of a grid is read from as few chunks as possible, and no chunk is mostly padding.
+
+    :param shape: Shape of the array.
+    :param item_size: Bytes in one cell.
+    :param chunk_bytes: Largest chunk, in bytes before compression.
+    :returns: Shape of a chunk.
+    """
+    chunks = [max(1, size) for size in shape]
+    for axis, size in enumerate(chunks):
+        total = math.prod(chunks) * item_size
+        if total <= chunk_bytes:
+            break
+        parts = min(size, math.ceil(total / chunk_bytes))
+        chunks[axis] = math.ceil(size / parts)
+    return tuple(chunks)
+
+
+def check_layout(layout: int) -> int:
+    """
+    Refuses an entry that a newer version of BORES wrote.
+
+    :param layout: Layout version of the entry.
+    :returns: The same version.
+    :raises StorageError: If this version of BORES cannot read it.
+    """
+    if layout > LAYOUT_VERSION:
+        raise StorageError(
+            f"The entry has layout {layout}, but this version of BORES reads layouts up to "
+            f"{LAYOUT_VERSION}. Update BORES to read it."
+        )
+    return layout

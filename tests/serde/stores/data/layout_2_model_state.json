@@ -1,0 +1,475 @@
+[
+  {
+    "_index": 0,
+    "_group_name": "entry_0000000000",
+    "_meta": {
+      "step": 7
+    },
+    "data": {
+      "reservoir": {
+        "pressure": {
+          "__ndarray__": true,
+          "dtype": "<f8",
+          "shape": [
+            12
+          ],
+          "encoding": "dense",
+          "data": "AAAAAABwp0AAAAAAAHKnQAAAAAAAdKdAAAAAAAB2p0AAAAAAAHinQAAAAAAAeqdAAAAAAAB8p0AAAAAAAH6nQAAAAAAAgKdAAAAAAACCp0AAAAAAAISnQAAAAAAAhqdA"
+        },
+        "temperature": {
+          "__ndarray__": true,
+          "dtype": "<f8",
+          "shape": [
+            12
+          ],
+          "encoding": "scalar",
+          "value": 180.0
+        },
+        "oil_saturation": {
+          "__ndarray__": true,
+          "dtype": "<f8",
+          "shape": [
+            12
+          ],
+          "encoding": "dense",
+          "data": "AAAAAAAA6D9q37D2DWvnP9a+Ye0b1uY/QJ4S5ClB5j+sfcPaN6zlPxZddNFFF+U/gjwlyFOC5D/tG9a+Ye3jP1j7hrVvWOM/w9o3rH3D4j8uuuiiiy7iP5mZmZmZmeE/"
+        },
+        "water_saturation": {
+          "__ndarray__": true,
+          "dtype": "<f8",
+          "shape": [
+            12
+          ],
+          "encoding": "dense",
+          "data": "mpmZmZmZyT/uG9a+Ye3LP0KeEuQpQc4/S5CnBHlK0D910UUXXXTRP58S5ClBntI/yFOCPCXI0z/ylCBPCfLUPxzWvmHtG9Y/RhdddNFF1z9wWPuGtW/YP5qZmZmZmdk/"
+        },
+        "gas_saturation": {
+          "__ndarray__": true,
+          "dtype": "<f8",
+          "shape": [
+            12
+          ],
+          "encoding": "scalar",
+          "value": 0.05
+        },
+        "solution_gor": {
+          "__ndarray__": true,
+          "dtype": "<f8",
+          "shape": [
+            12
+          ],
+          "encoding": "scalar",
+          "value": 500.0
+        },
+        "oil_bubble_point_pressure": {
+          "__ndarray__": true,
+          "dtype": "<f8",
+          "shape": [
+            12
+          ],
+          "encoding": "scalar",
+          "value": 2500.0
+        },
+        "vaporized_oil_gas_ratio": {
+          "__ndarray__": true,
+          "dtype": "<f8",
+          "shape": [
+            12
+          ],
+          "encoding": "scalar",
+          "value": 0.0
+        },
+        "gas_dew_point_pressure": {
+          "__ndarray__": true,
+          "dtype": "<f8",
+          "shape": [
+            12
+          ],
+          "encoding": "scalar",
+          "value": 0.0
+        },
+        "gas_solubility_in_water": {
+          "__ndarray__": true,
+          "dtype": "<f8",
+          "shape": [
+            12
+          ],
+          "encoding": "scalar",
+          "value": 0.0
+        },
+        "water_bubble_point_pressure": {
+          "__ndarray__": true,
+          "dtype": "<f8",
+          "shape": [
+            12
+          ],
+          "encoding": "scalar",
+          "value": 0.0
+        },
+        "oil_mass": {
+          "__ndarray__": true,
+          "dtype": "<f8",
+          "shape": [
+            12
+          ],
+          "encoding": "scalar",
+          "value": 1000.0
+        },
+        "water_mass": {
+          "__ndarray__": true,
+          "dtype": "<f8",
+          "shape": [
+            12
+          ],
+          "encoding": "scalar",
+          "value": 2000.0
+        },
+        "free_gas_mass": {
+          "__ndarray__": true,
+          "dtype": "<f8",
+          "shape": [
+            12
+          ],
+          "encoding": "scalar",
+          "value": 10.0
+        },
+        "dissolved_gas_mass_in_oil": {
+          "__ndarray__": true,
+          "dtype": "<f8",
+          "shape": [
+            12
+          ],
+          "encoding": "scalar",
+          "value": 5.0
+        },
+        "dissolved_gas_mass_in_water": {
+          "__ndarray__": true,
+          "dtype": "<f8",
+          "shape": [
+            12
+          ],
+          "encoding": "scalar",
+          "value": 0.0
+        },
+        "vaporized_oil_mass_in_gas": {
+          "__ndarray__": true,
+          "dtype": "<f8",
+          "shape": [
+            12
+          ],
+          "encoding": "scalar",
+          "value": 0.0
+        },
+        "solvent_concentration": {
+          "__ndarray__": true,
+          "dtype": "<f8",
+          "shape": [
+            0
+          ],
+          "encoding": "empty"
+        },
+        "hysteresis": {
+          "max_water_saturation": {
+            "__ndarray__": true,
+            "dtype": "<f8",
+            "shape": [
+              12
+            ],
+            "encoding": "dense",
+            "data": "mpmZmZmZyT/uG9a+Ye3LP0KeEuQpQc4/S5CnBHlK0D910UUXXXTRP58S5ClBntI/yFOCPCXI0z/ylCBPCfLUPxzWvmHtG9Y/RhdddNFF1z9wWPuGtW/YP5qZmZmZmdk/"
+          },
+          "max_gas_saturation": {
+            "__ndarray__": true,
+            "dtype": "<f8",
+            "shape": [
+              12
+            ],
+            "encoding": "scalar",
+            "value": 0.05
+          },
+          "min_water_saturation": {
+            "__ndarray__": true,
+            "dtype": "<f8",
+            "shape": [
+              12
+            ],
+            "encoding": "dense",
+            "data": "mpmZmZmZyT/uG9a+Ye3LP0KeEuQpQc4/S5CnBHlK0D910UUXXXTRP58S5ClBntI/yFOCPCXI0z/ylCBPCfLUPxzWvmHtG9Y/RhdddNFF1z9wWPuGtW/YP5qZmZmZmdk/"
+          },
+          "min_gas_saturation": {
+            "__ndarray__": true,
+            "dtype": "<f8",
+            "shape": [
+              12
+            ],
+            "encoding": "scalar",
+            "value": 0.05
+          },
+          "water_imbibition_flag": {
+            "__ndarray__": true,
+            "dtype": "|b1",
+            "shape": [
+              12
+            ],
+            "encoding": "scalar",
+            "value": false
+          },
+          "gas_imbibition_flag": {
+            "__ndarray__": true,
+            "dtype": "|b1",
+            "shape": [
+              12
+            ],
+            "encoding": "scalar",
+            "value": false
+          },
+          "water_reversal_saturation": {
+            "__ndarray__": true,
+            "dtype": "<f8",
+            "shape": [
+              12
+            ],
+            "encoding": "dense",
+            "data": "mpmZmZmZyT/uG9a+Ye3LP0KeEuQpQc4/S5CnBHlK0D910UUXXXTRP58S5ClBntI/yFOCPCXI0z/ylCBPCfLUPxzWvmHtG9Y/RhdddNFF1z9wWPuGtW/YP5qZmZmZmdk/"
+          },
+          "gas_reversal_saturation": {
+            "__ndarray__": true,
+            "dtype": "<f8",
+            "shape": [
+              12
+            ],
+            "encoding": "scalar",
+            "value": 0.05
+          }
+        },
+        "unit_system": "field"
+      },
+      "wells": {
+        "states": {
+          "PROD1": {
+            "well_name": "PROD1",
+            "is_open": true,
+            "active_control": {
+              "producer": {
+                "limits": [
+                  {
+                    "bhp": {
+                      "unit_system": "field",
+                      "min_value": 1000.0,
+                      "max_value": null
+                    }
+                  }
+                ],
+                "efficiency_factor": 1.0,
+                "guide_rate": null,
+                "unit_system": "field",
+                "mode": "oil_rate",
+                "target_rate": 500.0,
+                "target_bhp": null,
+                "target_thp": null,
+                "vfp_table": null,
+                "artificial_lift_quantity": 0.0,
+                "observed_oil_rate": null,
+                "observed_water_rate": null,
+                "observed_gas_rate": null
+              }
+            },
+            "bhp": 2000.0,
+            "perforation_states": [
+              {
+                "perforation": {
+                  "top_depth": 1000.0,
+                  "bottom_depth": 1010.0,
+                  "center_depth": null,
+                  "top_md": null,
+                  "bottom_md": null,
+                  "branch": 1,
+                  "skin": 0.0,
+                  "wellbore_radius": 0.25,
+                  "status": "open",
+                  "schedule_status": "active",
+                  "saturation_region": null,
+                  "connection_factor_override": null,
+                  "permeability_thickness": null,
+                  "pressure_equivalent_radius": null,
+                  "connection_factor_multiplier": null,
+                  "direction": null,
+                  "partial_penetration_fraction": null,
+                  "cell_index": null
+                },
+                "cell_index": 3,
+                "flowing_pressure": 2100.0,
+                "rates": {
+                  "oil": 100.0,
+                  "water": 5.0,
+                  "gas": 50.0
+                },
+                "unit_system": "field"
+              },
+              {
+                "perforation": {
+                  "top_depth": 1000.0,
+                  "bottom_depth": 1010.0,
+                  "center_depth": null,
+                  "top_md": null,
+                  "bottom_md": null,
+                  "branch": 1,
+                  "skin": 0.0,
+                  "wellbore_radius": 0.25,
+                  "status": "open",
+                  "schedule_status": "active",
+                  "saturation_region": null,
+                  "connection_factor_override": null,
+                  "permeability_thickness": null,
+                  "pressure_equivalent_radius": null,
+                  "connection_factor_multiplier": null,
+                  "direction": null,
+                  "partial_penetration_fraction": null,
+                  "cell_index": null
+                },
+                "cell_index": 9,
+                "flowing_pressure": 2200.0,
+                "rates": {
+                  "oil": 150.0,
+                  "water": 6.0,
+                  "gas": 60.0
+                },
+                "unit_system": "field"
+              }
+            ],
+            "rates": {
+              "oil": 250.0,
+              "water": 11.0,
+              "gas": 110.0
+            },
+            "surface_rates": {
+              "oil": 240.0,
+              "water": 11.0,
+              "gas": 100.0
+            },
+            "active_limit": {
+              "rate": {
+                "unit_system": "field",
+                "quantity": "liquid",
+                "max_value": 900.0
+              }
+            },
+            "thp": 300.0,
+            "unit_system": "field"
+          },
+          "INJ1": {
+            "well_name": "INJ1",
+            "is_open": true,
+            "active_control": {
+              "injector": {
+                "limits": [],
+                "efficiency_factor": 1.0,
+                "guide_rate": null,
+                "unit_system": "field",
+                "injected_phase": "water",
+                "mode": "bhp",
+                "target_rate": null,
+                "target_bhp": 4500.0,
+                "target_thp": null,
+                "vfp_table": null
+              }
+            },
+            "bhp": 4400.0,
+            "perforation_states": [
+              {
+                "perforation": {
+                  "top_depth": 1000.0,
+                  "bottom_depth": 1010.0,
+                  "center_depth": null,
+                  "top_md": null,
+                  "bottom_md": null,
+                  "branch": 1,
+                  "skin": 0.0,
+                  "wellbore_radius": 0.25,
+                  "status": "open",
+                  "schedule_status": "active",
+                  "saturation_region": null,
+                  "connection_factor_override": null,
+                  "permeability_thickness": null,
+                  "pressure_equivalent_radius": null,
+                  "connection_factor_multiplier": null,
+                  "direction": null,
+                  "partial_penetration_fraction": null,
+                  "cell_index": null
+                },
+                "cell_index": 1,
+                "flowing_pressure": 4300.0,
+                "rates": {
+                  "oil": 0.0,
+                  "water": -800.0,
+                  "gas": 0.0
+                },
+                "unit_system": "field"
+              }
+            ],
+            "rates": {
+              "oil": 0.0,
+              "water": -800.0,
+              "gas": 0.0
+            },
+            "surface_rates": {
+              "oil": 0.0,
+              "water": -790.0,
+              "gas": 0.0
+            },
+            "active_limit": null,
+            "thp": null,
+            "unit_system": "field"
+          },
+          "PROD2": {
+            "well_name": "PROD2",
+            "is_open": false,
+            "active_control": {
+              "producer": {
+                "limits": [],
+                "efficiency_factor": 1.0,
+                "guide_rate": null,
+                "unit_system": "field",
+                "mode": "bhp",
+                "target_rate": null,
+                "target_bhp": 1500.0,
+                "target_thp": null,
+                "vfp_table": null,
+                "artificial_lift_quantity": 0.0,
+                "observed_oil_rate": null,
+                "observed_water_rate": null,
+                "observed_gas_rate": null
+              }
+            },
+            "bhp": 1500.0,
+            "perforation_states": [],
+            "rates": {
+              "oil": 0.0,
+              "water": 0.0,
+              "gas": 0.0
+            },
+            "surface_rates": {
+              "oil": 0.0,
+              "water": 0.0,
+              "gas": 0.0
+            },
+            "active_limit": {
+              "economic": {
+                "unit_system": "field",
+                "quantity": "water_cut",
+                "min_value": null,
+                "max_value": 0.9,
+                "workover_action": "well",
+                "end_run": false
+              }
+            },
+            "thp": null,
+            "unit_system": "field"
+          }
+        },
+        "unit_system": "field"
+      },
+      "time": 30.0
+    }
+  }
+]

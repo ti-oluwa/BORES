@@ -13,6 +13,7 @@ import attrs
 import h5py
 import numpy as np
 import pytest
+from h5py._hl.filters import FilterRefBase
 
 from bores.errors import StorageError
 from bores.serde import Serializable
@@ -45,13 +46,13 @@ class TestDatasets:
     def test_a_uniform_array_keeps_its_compact_encoding(self, store: HDF5Store) -> None:
         store.dump([make_sample(step=0, shape=LARGE_GRID)])
         with h5py.File(store.filepath) as file:
-            assert isinstance(file["entry_0000000000"]["saturation"], h5py.Group)
+            assert "saturation" not in file["entry_0000000000"]
 
     def test_without_compression_the_file_is_as_small_as_the_data(self, tmp_path: Path) -> None:
         array = np.random.default_rng(1).random((60, 60, 30))
         store = HDF5Store(tmp_path / "data.h5", compression=None)
         store.dump([Field(values=array)])
-        assert os.path.getsize(store.filepath) < array.nbytes * 1.02  # base64 would add a third
+        assert store.filepath.stat().st_size < array.nbytes * 1.02  # base64 would add a third
         with h5py.File(store.filepath) as file:
             assert file["entry_0000000000"]["values"].chunks is None
 
@@ -61,7 +62,7 @@ class TestDatasets:
         store.dump([sample])
         assert_samples_equal(actual=next(store.load(Sample)), expected=sample)
         with h5py.File(store.filepath) as file:
-            assert isinstance(file["entry_0000000000"]["pressure"], h5py.Group)
+            assert "pressure" not in file["entry_0000000000"]
 
     @pytest.mark.parametrize(
         "options",
@@ -82,17 +83,37 @@ class TestDatasets:
         store.dump([Field(values=flat)])
         np.testing.assert_array_equal(next(store.load(Field)).values, flat)
 
+    def test_a_plugin_filter_is_passed_on_without_the_shuffle_filter(self, tmp_path: Path) -> None:
+        class Deflate(FilterRefBase):  # stands for a filter of `hdf5plugin`, which subclasses it
+            filter_id = h5py.h5z.FILTER_DEFLATE
+            filter_options = (4,)
 
-class TestKeys:
-    """HDF5 reserves `/` in names."""
+        store = HDF5Store(tmp_path / "data.h5", compression=Deflate())
+        sample = make_sample(step=0, shape=LARGE_GRID)
+        store.dump([sample])
+        assert_samples_equal(actual=next(store.load(Sample)), expected=sample)
+        with h5py.File(store.filepath) as file:
+            dataset = file["entry_0000000000"]["pressure"]
+            assert (dataset.compression_opts, dataset.shuffle) == (4, False)
 
-    def test_a_key_with_a_slash_is_rejected_by_name(self, store: HDF5Store) -> None:
-        @attrs.define
-        class Slashed(Serializable):
-            table: dict[str, float]
 
-        with pytest.raises(StorageError, match="'/'"):
-            store.dump([Slashed(table={"oil/water": 1.0})])
+class TestFlushInterval:
+    """How often an open store pushes its entries to the file."""
+
+    @pytest.mark.parametrize(("interval", "visible"), [(1, 5), (3, 3)])
+    def test_the_file_holds_the_entries_of_the_last_flush(
+        self, tmp_path: Path, interval: int, visible: int
+    ) -> None:
+        store = HDF5Store(tmp_path / "data.h5", flush_interval=interval)
+        with store(mode="a"):
+            for step in range(5):
+                store.append(make_sample(step=step))
+                if (step + 1) % interval == 0:
+                    snapshot = store.filepath.read_bytes()
+        copy = tmp_path / "copy.h5"
+        copy.write_bytes(snapshot)
+        assert HDF5Store(copy).count() == visible
+        assert store.count() == 5
 
 
 class TestCrashRecovery:
