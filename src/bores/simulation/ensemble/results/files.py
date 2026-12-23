@@ -1,0 +1,148 @@
+"""The files of a results directory: which ones, their names, and writing and reading their JSON."""
+
+import enum
+import os
+import types
+import typing
+from pathlib import Path
+
+import attrs
+import numpy as np
+
+from bores.errors import ValidationError
+from bores.types import Boolean
+
+__all__ = ["EnsembleOutput", "ResultFiles"]
+
+MANIFEST_FILE = "manifest.json"
+"""Default of `EnsembleOutput.manifest_file`: the file that marks a directory as holding the results
+of an ensemble."""
+
+RESULT_FILE = "summary.json"
+"""Default of `EnsembleOutput.result_file`: the file with how a member ended. It is written last, so
+a member without one has not ended."""
+
+REPORT_FILE = "report.json"
+"""Default of `EnsembleOutput.report_file`: the file with a member's summary vectors."""
+
+HISTORY_FILE = "history.jsonl"
+"""Default of `EnsembleOutput.history_file`: the file with a member's step and rejection reports, one
+JSON object on each line."""
+
+
+def _check_file_name(*, name: str, setting: str) -> None:
+    """Checks that a setting is the name of a file, not a path."""
+    if not isinstance(name, str) or not name or name in (".", "..") or "\0" in name:
+        raise ValidationError(f"`{setting}` must be a file name, but is {name!r}.")
+    if "/" in name or "\\" in name:
+        raise ValidationError(f"`{setting}` must be a file name without a path, but is {name!r}.")
+
+
+@attrs.frozen(kw_only=True)
+class ResultFiles:
+    """The names of the files of a results directory."""
+
+    manifest: str = MANIFEST_FILE
+    """File of the directory that marks it as holding the results of an ensemble."""
+
+    result: str = RESULT_FILE
+    """File of a member with how it ended."""
+
+    report: str = REPORT_FILE
+    """File of a member with its summary vectors."""
+
+    history: str = HISTORY_FILE
+    """File of a member with its steps."""
+
+    def __attrs_post_init__(self) -> None:
+        names = {field.name: getattr(self, field.name) for field in attrs.fields(type(self))}
+        for setting, name in names.items():
+            _check_file_name(name=name, setting=f"{setting}_file")
+        if len(set(names.values())) != len(names):
+            raise ValidationError(f"The file names must all differ, but are {names}.")
+
+
+@attrs.frozen(kw_only=True)
+class EnsembleOutput:
+    """
+    What an ensemble writes to disk, and where.
+
+    A results directory holds `manifest.json` and, in `members/<id>`, `summary.json` (how the member
+    ended), `report.json` (its summary vectors) and `history.jsonl` (its steps). The names are the
+    defaults of the four `..._file` settings. The manifest records the other three, so a directory
+    is read with the names it was written with.
+    """
+
+    directory: Path | None = attrs.field(
+        default=None, converter=attrs.converters.optional(lambda value: Path(value).absolute())
+    )
+    """
+    The results directory, made if it is missing. `None` for a temporary one, removed when the
+    ensemble's results are no longer used.
+    """
+
+    resume: Boolean = False
+    """
+    Skip the members that finished in an earlier run into `directory` and take their results from
+    it. The others, failed and stopped ones included, are run. A member is known by its id and
+    parameters only: a change of its case is not noticed.
+    """
+
+    history: Boolean = False
+    """Whether to write every step of every member, for `MemberResult.load_history`."""
+
+    manifest_file: str = MANIFEST_FILE
+    """Name of the file that marks the directory as holding results. A resume has to give the same."""
+
+    result_file: str = RESULT_FILE
+    """Name of the file of a member with how it ended. A resume takes the name the directory has."""
+
+    report_file: str = REPORT_FILE
+    """Name of the file of a member with its summary vectors. A resume takes the name the directory
+    has."""
+
+    history_file: str = HISTORY_FILE
+    """Name of the file of a member with its steps. A resume takes the name the directory has."""
+
+    @property
+    def files(self) -> ResultFiles:
+        """The four file names."""
+        return ResultFiles(
+            manifest=self.manifest_file,
+            result=self.result_file,
+            report=self.report_file,
+            history=self.history_file,
+        )
+
+    def __attrs_post_init__(self) -> None:
+        self.files  # noqa: B018 - checks the names
+        if self.resume and self.directory is None:
+            raise ValidationError("`resume` needs the `directory` of the earlier run.")
+
+
+def to_plain(value: typing.Any) -> typing.Any:
+    """Turns what JSON has no form for into something it has. Used as a `json` default."""
+    if isinstance(value, (np.generic, np.ndarray)):
+        return value.tolist()
+    if isinstance(value, enum.Enum):
+        return value.value
+    if isinstance(value, os.PathLike):
+        return os.fspath(value)
+    if isinstance(value, types.MappingProxyType):
+        return dict(value)
+    # A `repr` may hold an address, which differs on every run
+    return f"<{type(value).__module__}.{getattr(value, '__qualname__', type(value).__qualname__)}>"
+
+
+def write_file(*, path: Path, content: bytes) -> None:
+    """Writes a file whole or not at all: under a temporary name first, then renamed."""
+    temporary = path.with_name(f"{path.name}.partial")
+    temporary.write_bytes(content)
+    os.replace(temporary, path)
+
+
+def to_tuples(fields: typing.Mapping[str, typing.Any]) -> dict[str, typing.Any]:
+    """Turns the lists of a JSON object back into tuples."""
+    return {
+        name: tuple(value) if isinstance(value, list) else value for name, value in fields.items()
+    }

@@ -10,7 +10,8 @@ import attrs
 import pytest
 
 from bores.simulation.control import DEFAULT_STOP_REASON
-from bores.simulation.ensemble.displays import MemberProgress
+from bores.simulation.ensemble.executors.attempts import AttemptHandle
+from bores.simulation.ensemble.executors.base import MemberEnded, MemberProgressed, MemberStarted
 from bores.simulation.ensemble.executors.worker import (
     AssignmentReceiver,
     EventSender,
@@ -20,12 +21,7 @@ from bores.simulation.ensemble.executors.worker import (
     WorkerMessage,
     run_assignment,
 )
-from bores.simulation.ensemble.run import (
-    AttemptHandle,
-    MemberEnded,
-    MemberProgressed,
-    MemberStarted,
-)
+from bores.simulation.ensemble.observers import MemberProgress
 from bores.simulation.ensemble.scheduler import FailureKind, MemberState
 from bores.simulation.monitoring.reports import RunInfo, StepReport
 from bores.types import Integer

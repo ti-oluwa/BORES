@@ -1,7 +1,7 @@
 import typing
 
 if typing.TYPE_CHECKING:
-    from bores.simulation.ensemble.run import EnsembleSummary
+    from bores.simulation.ensemble.results.base import EnsembleSummary
 
 __all__ = [
     "ActionError",

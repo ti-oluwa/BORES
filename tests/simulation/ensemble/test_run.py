@@ -1,73 +1,43 @@
 """Tests for `bores.simulation.ensemble.run`."""
 
-import collections
 import contextlib
-import functools
-import pickle
 import typing
 import weakref
-from pathlib import Path
 
 import attrs
-import numpy as np
 import pytest
 
 import bores
 import bores.simulation.ensemble.run as ensemble_run
-from bores.deck import DeckFile
-from bores.deck.keywords.base import ArrayKeyword
 from bores.errors import EnsembleError, ValidationError
 from bores.schedule.actions import EndRun
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.results import RunSummary
-from bores.simulation.control import RunGroup, RunHandle, RunStatus
-from bores.simulation.ensemble.displays import EnsembleInfo, EnsembleObserver, MemberProgress
-from bores.simulation.ensemble.resources.planning import (
-    DEFAULT_MEMORY_FRACTION,
-    MEBIBYTE,
-    MEMORY_PER_CELL,
-    SERIAL_ROW_LIMIT,
-    WORKER_MEMORY_FLOOR,
-    estimate_member_memory,
-)
-from bores.simulation.ensemble.run import (
-    EXIT_TIMEOUT,
-    GROWTH_LIMIT,
-    HISTORY_FILE,
-    LOW_MEMORY,
-    MANIFEST_FILE,
-    MEMORY_TOLERANCE,
-    MESSAGE_CAUSES,
-    REPORT_FILE,
-    RESULT_FILE,
-    DeckMember,
-    Ensemble,
-    EnsembleEvent,
-    EnsembleOutput,
-    EnsembleSummary,
-    EnsembleUpdate,
-    Member,
+from bores.simulation.control import RunGroup, RunStatus
+from bores.simulation.ensemble.base import MEMORY_TOLERANCE, Ensemble
+from bores.simulation.ensemble.executors.base import (
     MemberEnded,
     MemberEvent,
-    MemberFailure,
     MemberJob,
-    MemberProgressed,
-    MemberResult,
     MemberStarted,
-    count_active_cells,
-    describe_error,
-    estimate_memory,
+)
+from bores.simulation.ensemble.members import Member
+from bores.simulation.ensemble.resources.planning import MEBIBYTE, estimate_member_memory
+from bores.simulation.ensemble.results.base import (
+    EnsembleEvent,
+    EnsembleSummary,
+    EnsembleUpdate,
+    MemberFailure,
 )
 from bores.simulation.ensemble.scheduler import FailureKind, MemberState, SchedulerOptions
 from bores.simulation.monitoring.history import HistoryObserver
 from bores.simulation.monitoring.metrics import Metric
 from bores.simulation.monitoring.observers import RunObserver
-from bores.simulation.monitoring.reports import RunInfo, StepReport
+from bores.simulation.monitoring.reports import RunInfo
 from bores.simulation.run import run
-from bores.types import Integer, Number, UnitSystem
-from tests.factories import SPE1_DECK
+from bores.types import Integer, Number
+from tests.simulation.ensemble.factories import Recorder, make_ensemble, make_info, make_progress
 from tests.simulation.factories import (
-    DAYS,
     build_case,
     build_failing_case,
     compute_step,
@@ -75,54 +45,6 @@ from tests.simulation.factories import (
     fail_to_build,
     with_action,
 )
-from tests.solvers.factories import make_tiny_case
-
-
-def make_ensemble(*ids: str, **options: typing.Any) -> Ensemble:
-    """An ensemble of like members that reports every step."""
-    options.setdefault("progress_interval", 0)
-    return Ensemble([Member(id=id, case=build_case) for id in ids], **options)
-
-
-def make_info() -> RunInfo:
-    return RunInfo(
-        simulation_time=DAYS, n_cells=1, n_active_cells=1, components=("oil",), precision="float64"
-    )
-
-
-def make_progress(*, member: str, memory: Integer) -> MemberProgressed:
-    fields = {field.name: 0 for field in attrs.fields(StepReport)}
-    report = StepReport(**{**fields, "step": 1, "wells": (), "metrics": {}})
-    progress = MemberProgress(member=member, report=report)
-    return MemberProgressed(member_id=member, attempt=1, progress=progress, memory=memory)
-
-
-class Recorder(EnsembleObserver):
-    """Keeps what it is told."""
-
-    def __init__(self) -> None:
-        self.info: EnsembleInfo | None = None
-        self.events: list[tuple[str, str]] = []
-        self.infos: dict[str, RunInfo] = {}
-        self.steps: dict[str, list[StepReport]] = collections.defaultdict(list)
-        self.ends: list[tuple[EnsembleSummary, BaseException | None]] = []
-
-    def on_ensemble_start(self, info: EnsembleInfo) -> None:
-        self.info = info
-
-    def on_member_start(self, member: str, info: RunInfo) -> None:
-        self.events.append((member, "start"))
-        self.infos[member] = info
-
-    def on_member_progress(self, progress: MemberProgress) -> None:
-        self.events.append((progress.member, "progress"))
-        self.steps[progress.member].append(progress.report)
-
-    def on_member_end(self, result: MemberResult) -> None:
-        self.events.append((result.id, "end"))
-
-    def on_ensemble_end(self, summary: EnsembleSummary, error: BaseException | None) -> None:
-        self.ends.append((summary, error))
 
 
 @pytest.mark.integration
@@ -376,99 +298,6 @@ class TestMemory:
 
 
 @pytest.mark.integration
-class TestResults:
-    """What an ensemble leaves on disk, and going on from it."""
-
-    def test_a_second_run_takes_finished_members_from_the_directory(self, tmp_path: Path) -> None:
-        built = []
-
-        def build(*, name: str) -> SimulationCase:
-            built.append(name)
-            if name == "b" and len(built) < 4:
-                raise RuntimeError("not the first time")
-            return build_case()
-
-        def make(*, resume: bool) -> Ensemble:
-            return Ensemble(
-                [Member(id=id, case=build, parameters={"name": id}) for id in ("a", "b", "c")],
-                output=EnsembleOutput(directory=tmp_path / "results", resume=resume),
-            )
-
-        _, first = drain(make(resume=False))
-        assert (first.finished, first.failed) == (("a", "c"), ("b",))
-        recorder = Recorder()
-        updates, second = drain(make(resume=True), observers=[recorder])
-        assert built == ["a", "b", "c", "b"]
-        assert second.finished == ("a", "b", "c")
-        assert {update.member for update in updates} == {"b", None}
-        assert recorder.info is not None and recorder.info.resumed_ids == ("a", "c")
-        assert {id for id, result in second.results.items() if result.resumed} == {"a", "c"}
-        assert second.results["a"].summary == first.results["a"].summary
-        assert len(second.results["a"].load_report().records) > 0
-
-    def test_a_finished_member_with_other_parameters_is_not_resumed(self, tmp_path: Path) -> None:
-        def make(*, days: Number) -> Ensemble:
-            return Ensemble(
-                [Member(id="a", case=build_case, parameters={"days": days})],
-                output=EnsembleOutput(directory=tmp_path, resume=True),
-            )
-
-        drain(make(days=5.0))
-        with pytest.raises(ValidationError, match="other parameters"):
-            drain(make(days=6.0))
-
-    def test_a_directory_with_results_is_not_written_over(self, tmp_path: Path) -> None:
-        output = EnsembleOutput(directory=tmp_path)
-        drain(Ensemble([fail_to_build], output=output))
-        with pytest.raises(ValidationError, match="resume=True"):
-            drain(Ensemble([fail_to_build], output=output))
-
-    def test_a_damaged_result_is_run_again(self, tmp_path: Path) -> None:
-        output = EnsembleOutput(directory=tmp_path, resume=True)
-        drain(make_ensemble("a", output=output))
-        (tmp_path / "members" / "a" / "summary.json").write_text('{"format": 1, ')
-        _, summary = drain(make_ensemble("a", output=output))
-        assert summary.finished == ("a",)
-        assert not summary.results["a"].resumed
-
-    def test_temporary_files_last_as_long_as_a_result(self) -> None:
-        result = drain([build_case])[1].results["0"]
-        assert len(result.load_report().records) > 0
-        directory = result.directory
-        del result
-        assert not directory.exists()
-
-    def test_the_history_is_that_of_an_observer_of_the_run(self) -> None:
-        metric = Metric(name="twice", compute=compute_step, every=2)
-        expected = HistoryObserver()
-        list(run(build_case(), observers=[expected], metrics=[metric]))
-        ensemble = Ensemble([build_case], output=EnsembleOutput(history=True))
-        _, summary = drain(ensemble, metrics=[metric])
-        history = summary.results["0"].load_history()
-        for table in ("steps_table", "wells_table"):
-            frame, other = getattr(history, table)(), getattr(expected, table)()
-            columns = other.columns.difference(["wall_time"])
-            assert frame[columns].equals(other[columns])
-        assert "twice" in history.steps_table()
-        assert history.info is not None and history.info.metrics == (metric,)
-        assert history.summary_table().equals(expected.summary_table())
-
-    def test_the_history_of_a_failed_member_has_its_steps_and_its_error(self) -> None:
-        ensemble = Ensemble([build_failing_case], output=EnsembleOutput(history=True))
-        _, summary = drain(ensemble)
-        history = summary.results["0"].load_history()
-        assert len(history.steps) == summary.results["0"].summary.steps > 0
-        assert "the schedule broke" in str(history.error)
-
-    def test_what_was_not_kept_is_an_error_that_says_so(self) -> None:
-        _, summary = drain([build_case, fail_to_build])
-        with pytest.raises(ValidationError, match="history=True"):
-            summary.results["0"].load_history()
-        with pytest.raises(ValidationError, match="no summary vectors"):
-            summary.results["1"].load_report()
-
-
-@pytest.mark.integration
 class TestObservers:
     """Ensemble observers hear of every member, and members can have observers of their own."""
 
@@ -701,353 +530,3 @@ class TestMemoryTolerance:
     def test_less_than_one_is_refused(self, value: float) -> None:
         with pytest.raises(ValidationError):
             make_ensemble("a", memory_tolerance=value)
-
-
-class TestWorkerSettings:
-    """The limits of worker processes are settings of the ensemble."""
-
-    def test_they_default_to_the_constants(self) -> None:
-        ensemble = make_ensemble("a")
-        assert (ensemble.growth_limit, ensemble.low_memory, ensemble.exit_timeout) == (
-            GROWTH_LIMIT,
-            LOW_MEMORY,
-            EXIT_TIMEOUT,
-        )
-
-    def test_the_memory_settings_default_to_the_constants(self) -> None:
-        ensemble = make_ensemble("a")
-        assert (
-            ensemble.worker_memory_floor,
-            ensemble.memory_per_cell,
-            ensemble.serial_row_limit,
-            ensemble.memory_fraction,
-        ) == (WORKER_MEMORY_FLOOR, MEMORY_PER_CELL, SERIAL_ROW_LIMIT, DEFAULT_MEMORY_FRACTION)
-
-    def test_the_estimate_of_a_member_follows_the_settings(self) -> None:
-        member = Member(id="a", case=build_case())
-        cells = count_active_cells(member.case)
-        assert estimate_memory(member) == WORKER_MEMORY_FLOOR + MEMORY_PER_CELL * cells
-        assert estimate_memory(member, worker_floor=10, memory_per_cell=2) == 10 + 2 * cells
-
-    def test_the_scheduler_gets_the_estimates_of_the_ensembles_settings(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        seen: list[Integer] = []
-        monkeypatch.setattr(
-            ensemble_run.Scheduler,
-            "set_default_memory",
-            lambda self, *, memory: seen.append(memory),
-        )
-        drain(make_ensemble("a", worker_memory_floor=12345, memory_per_cell=0))
-        assert seen[0] == 12345
-
-    @pytest.mark.parametrize(
-        ("setting", "value"),
-        [
-            ("worker_memory_floor", 0),
-            ("memory_per_cell", -1),
-            ("serial_row_limit", -1),
-            ("memory_fraction", 0),
-            ("memory_fraction", 1.1),
-            ("growth_limit", 0.9),
-            ("low_memory", -1),
-            ("exit_timeout", 0),
-            ("exit_timeout", -1.0),
-        ],
-    )
-    def test_a_value_out_of_range_is_refused(self, setting: str, value: Number) -> None:
-        with pytest.raises(ValidationError, match=setting):
-            make_ensemble("a", **{setting: value})
-
-
-class TestMessageCauses:
-    """How many causes a failure message takes in is a setting."""
-
-    @staticmethod
-    def chain(*, length: int) -> Exception:
-        error: Exception | None = None
-        for index in range(length):
-            try:
-                raise ValueError(f"error {index}") from error
-            except ValueError as raised:
-                error = raised
-        assert error is not None
-        return error
-
-    def test_it_defaults_to_the_constant(self) -> None:
-        assert make_ensemble("a").message_causes == MESSAGE_CAUSES
-
-    @pytest.mark.parametrize("causes", [1, 2, MESSAGE_CAUSES, 8])
-    def test_it_limits_the_errors_in_the_message(self, causes: int) -> None:
-        error = self.chain(length=10)
-        failure = describe_error(error=error, kind=FailureKind.SIMULATION, message_causes=causes)
-        assert failure.message.count("Caused by") == causes - 1
-
-    def test_the_default_is_the_constant(self) -> None:
-        failure = describe_error(error=self.chain(length=10), kind=FailureKind.SIMULATION)
-        assert failure.message.count("Caused by") == MESSAGE_CAUSES - 1
-
-    def test_a_member_fails_with_the_ensembles_limit(self) -> None:
-        ensemble = make_ensemble("a", message_causes=1)
-        ensemble = attrs.evolve(ensemble, members=(Member(id="a", case=fail_to_build),))
-        _, summary = drain(ensemble)
-        failure = summary.results["a"].failure
-        assert failure is not None and "Caused by" not in failure.message
-
-    def test_zero_is_refused(self) -> None:
-        with pytest.raises(ValidationError):
-            make_ensemble("a", message_causes=0)
-
-
-@pytest.mark.integration
-class TestResultFileNames:
-    """The names of the files of a results directory are settings, kept in the manifest."""
-
-    NAMES: typing.ClassVar[dict[str, str]] = {
-        "manifest_file": "index.json",
-        "result_file": "ended.json",
-        "report_file": "vectors.json",
-        "history_file": "steps.jsonl",
-    }
-
-    def test_they_default_to_the_constants(self) -> None:
-        output = EnsembleOutput()
-        assert (
-            output.manifest_file,
-            output.result_file,
-            output.report_file,
-            output.history_file,
-        ) == (MANIFEST_FILE, RESULT_FILE, REPORT_FILE, HISTORY_FILE)
-
-    def test_the_files_have_the_names_and_are_read_back(self, tmp_path: Path) -> None:
-        output = EnsembleOutput(directory=tmp_path, history=True, **self.NAMES)
-        _, summary = drain(make_ensemble("a", output=output))
-        member = tmp_path / "members" / "a"
-        assert (tmp_path / "index.json").exists()
-        assert {path.name for path in member.iterdir()} == {
-            "ended.json",
-            "vectors.json",
-            "steps.jsonl",
-        }
-        result = summary.results["a"]
-        assert len(result.load_report().records) > 0
-        assert len(result.load_history().steps_table()) > 0
-
-    def test_a_directory_written_with_other_names_resumes(self, tmp_path: Path) -> None:
-        written = EnsembleOutput(directory=tmp_path, history=True, **self.NAMES)
-        drain(make_ensemble("a", output=written))
-        # The resume names the manifest only: the rest is in it
-        resumed = EnsembleOutput(
-            directory=tmp_path, resume=True, history=True, manifest_file="index.json"
-        )
-        _, summary = drain(make_ensemble("a", "b", output=resumed))
-        assert summary.results["a"].resumed
-        assert not summary.results["b"].resumed
-        assert len(summary.results["a"].load_report().records) > 0
-        assert len(summary.results["a"].load_history().steps_table()) > 0
-        assert (tmp_path / "members" / "b" / "ended.json").exists()
-        assert not (tmp_path / "members" / "b" / RESULT_FILE).exists()
-
-    @pytest.mark.parametrize(
-        ("setting", "name"),
-        [
-            ("manifest_file", ""),
-            ("result_file", ""),
-            ("report_file", "sub/report.json"),
-            ("history_file", "sub\\history.jsonl"),
-            ("result_file", ".."),
-            ("report_file", MANIFEST_FILE),
-            ("history_file", RESULT_FILE),
-        ],
-    )
-    def test_a_name_that_is_not_a_file_name_or_is_taken_is_refused(
-        self, setting: str, name: str
-    ) -> None:
-        with pytest.raises(ValidationError):
-            EnsembleOutput(**{setting: name})
-
-    @pytest.mark.parametrize(
-        "executor", ["serial", pytest.param("process", marks=pytest.mark.slow)]
-    )
-    def test_both_executors_write_the_names(self, executor: str, tmp_path: Path) -> None:
-        output = EnsembleOutput(directory=tmp_path, history=True, **self.NAMES)
-        _, summary = drain(make_ensemble("a", output=output, executor=executor, worker_count=1))
-        assert summary.finished == ("a",)
-        assert (tmp_path / "members" / "a" / "steps.jsonl").exists()
-        assert len(summary.results["a"].load_report().records) > 0
-
-
-class TestErrorChain:
-    """What an error comes down to is found however it is linked."""
-
-    @pytest.mark.parametrize("is_named", [True, False], ids=["cause", "context"])
-    def test_a_lack_of_memory_two_errors_deep_decides_the_kind(self, is_named: bool) -> None:
-        try:
-            try:
-                try:
-                    raise MemoryError
-                except MemoryError:
-                    raise ValueError("while cleaning up") from (KeyError() if is_named else None)
-            except ValueError as error:
-                raise RuntimeError("cannot load") from (error if is_named else None)
-        except RuntimeError as error:
-            failure = describe_error(error=error, kind=FailureKind.BUILD)
-        assert failure.kind is FailureKind.OUT_OF_MEMORY
-        assert failure.error_type == "RuntimeError"
-
-
-@pytest.mark.integration
-class TestDeckMember:
-    """A member as a deck and changes to it."""
-
-    @pytest.fixture(scope="class")
-    def deck_file(self) -> DeckFile:
-        return DeckFile(SPE1_DECK, encoding="utf-8", unit_system=UnitSystem.FIELD)
-
-    @pytest.mark.parametrize("source", ["path", "text", "deck file"])
-    def test_it_builds_the_case_of_the_deck_with_the_changes(
-        self, source: str, deck_file: DeckFile
-    ) -> None:
-        sources = {"path": SPE1_DECK, "text": SPE1_DECK.read_text(), "deck file": deck_file}
-        member = DeckMember(
-            deck=sources[source],
-            encoding="utf-8" if source == "path" else None,
-            title="from the deck",
-            temperature=200.0,
-            options={"load_summary": False},
-            changes={"output_dtype": np.float32},
-        )
-        case = member.build()
-        assert case.title == "from the deck"
-        assert case.output_dtype == np.float32
-        expected = SimulationCase.from_deck(deck_file, temperature=200.0)
-        np.testing.assert_array_equal(case.initial_state.pressure, expected.initial_state.pressure)
-
-    def test_a_pickle_of_a_parsed_deck_names_its_file(self, deck_file: DeckFile) -> None:
-        member = DeckMember(deck=deck_file, temperature=200.0, changes={"title": "changed"})
-        copy = pickle.loads(pickle.dumps(member))
-        assert copy.deck == SPE1_DECK.resolve()
-        assert (copy.encoding, copy.unit_system) == ("utf-8", UnitSystem.FIELD)
-        assert (copy.temperature, copy.changes) == (200.0, {"title": "changed"})
-
-    def test_a_parsed_deck_that_could_not_be_read_again_is_not_pickled(self) -> None:
-        text = DeckFile(SPE1_DECK.read_text(), unit_system=UnitSystem.FIELD)
-        with pytest.raises(ValidationError, match="parsed from text"):
-            pickle.dumps(DeckMember(deck=text))
-        custom = DeckFile(SPE1_DECK, encoding="utf-8")
-        custom.add_keywords(ArrayKeyword("MYARRAY"))
-        with pytest.raises(ValidationError, match="MYARRAY"):
-            pickle.dumps(DeckMember(deck=custom))
-
-    def test_settings_of_the_parser_are_refused_for_a_parsed_deck(
-        self, deck_file: DeckFile
-    ) -> None:
-        with pytest.raises(ValidationError, match="encoding, strict"):
-            DeckMember(deck=deck_file, encoding="utf-8", strict=True)
-
-
-class TestMemberJobPickles:
-    """A job can be sent to a worker process."""
-
-    def test_a_job_with_a_function_and_metrics_comes_back(self, tmp_path: Path) -> None:
-        job = MemberJob(
-            member_id="a",
-            run_id="sweep/a",
-            member=Member(id="a", case=build_case, parameters={"days": 3.0}),
-            directory=tmp_path,
-            metrics=(bores.process_rss, Metric(name="step", compute=compute_step)),
-        )
-        copy = pickle.loads(pickle.dumps(job))
-        assert copy.metrics == job.metrics
-        assert (copy.member.case, copy.member.parameters) == (build_case, {"days": 3.0})
-        assert (copy.run_id, copy.directory) == (job.run_id, job.directory)
-
-
-class TestEnsembleChecks:
-    """What makes no sense is refused before anything runs."""
-
-    def test_members_without_an_id_are_numbered(self) -> None:
-        ensemble = Ensemble([build_case, Member(id="named", case=build_case), "deck.DATA"])
-        assert ensemble.member_ids == ("0", "named", "2")
-
-    @pytest.mark.parametrize(
-        ("members", "message"),
-        [
-            ([], "at least one"),
-            ("deck.DATA", "Put it in a list"),
-            (4, "Put it in a list"),
-            ([4], "must be a `SimulationCase`"),
-            ([Member(id="a", case=build_case), Member(id="A", case=build_case)], "unique"),
-            ([Member(id="1", case=build_case), build_case], "unique"),
-        ],
-    )
-    def test_wrong_members_are_refused(self, members: typing.Any, message: str) -> None:
-        with pytest.raises(ValidationError, match=message):
-            Ensemble(members)
-
-    @pytest.mark.parametrize("id", ["", "a/b", "..", ".hidden", "-x", "a b", "end."])
-    def test_an_id_that_cannot_name_a_directory_is_refused(self, id: str) -> None:
-        with pytest.raises(ValidationError, match="not valid"):
-            Member(id=id, case=build_case)
-
-    def test_resuming_needs_a_directory(self) -> None:
-        with pytest.raises(ValidationError, match="directory"):
-            EnsembleOutput(resume=True)
-
-    @pytest.mark.parametrize(
-        ("options", "message"),
-        [
-            ({"yield_states": True}, "yields no states"),
-            ({"handle": RunHandle()}, "group"),
-            ({"observers": [HistoryObserver()]}, "member_observers"),
-            ({"display": "chart"}, "display"),
-            (
-                {"metrics": [Metric(name="same", compute=compute_step)] * 2},
-                "Metric names must be unique",
-            ),
-        ],
-    )
-    def test_arguments_an_ensemble_cannot_use_are_refused(
-        self, options: dict[str, typing.Any], message: str
-    ) -> None:
-        with pytest.raises(ValidationError, match=message):
-            run([build_case], **options)
-
-    @pytest.mark.parametrize(
-        "options",
-        [
-            {"group": RunGroup()},
-            {"member_observers": functools.partial(list)},
-            {"observers": [EnsembleObserver()]},
-        ],
-    )
-    def test_arguments_for_an_ensemble_are_refused_for_one_case(
-        self, options: dict[str, typing.Any]
-    ) -> None:
-        case, _, _ = make_tiny_case(name="three_phase")
-        with pytest.raises(ValidationError):
-            run(case, **options)
-
-
-class TestEnsembleSummary:
-    def test_a_parameter_named_like_a_column_is_prefixed(self, tmp_path: Path) -> None:
-        result = MemberResult(
-            id="a",
-            status=MemberState.FINISHED,
-            parameters={"time": 3, "rate": 4},
-            directory=tmp_path,
-        )
-        summary = EnsembleSummary(name="e", member_ids=("a",), results_by_id={"a": result})
-        (row,) = summary.as_dataframe().to_dict(orient="records")
-        assert (row["parameter_time"], row["rate"], row["time"]) == (3, 4, 0.0)
-
-    def test_results_are_in_the_order_of_the_members_whatever_ended_first(
-        self, tmp_path: Path
-    ) -> None:
-        results = {
-            id: MemberResult(id=id, status=MemberState.FINISHED, directory=tmp_path)
-            for id in ("b", "a")
-        }
-        summary = EnsembleSummary(name="e", member_ids=("a", "b"), results_by_id=results)
-        assert list(summary.results) == ["a", "b"]
-        assert summary.finished == ("a", "b")

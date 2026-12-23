@@ -1,0 +1,201 @@
+"""Tests for `bores.simulation.ensemble.results.directory`."""
+
+import typing
+from pathlib import Path
+
+import pytest
+
+from bores.errors import ValidationError
+from bores.simulation.case.base import SimulationCase
+from bores.simulation.ensemble.base import Ensemble
+from bores.simulation.ensemble.members import Member
+from bores.simulation.ensemble.results.files import (
+    HISTORY_FILE,
+    MANIFEST_FILE,
+    REPORT_FILE,
+    RESULT_FILE,
+    EnsembleOutput,
+)
+from bores.simulation.monitoring.history import HistoryObserver
+from bores.simulation.monitoring.metrics import Metric
+from bores.simulation.run import run
+from bores.types import Number
+from tests.simulation.ensemble.factories import Recorder, make_ensemble
+from tests.simulation.factories import (
+    build_case,
+    build_failing_case,
+    compute_step,
+    drain,
+    fail_to_build,
+)
+
+
+@pytest.mark.integration
+class TestResults:
+    """What an ensemble leaves on disk, and going on from it."""
+
+    def test_a_second_run_takes_finished_members_from_the_directory(self, tmp_path: Path) -> None:
+        built = []
+
+        def build(*, name: str) -> SimulationCase:
+            built.append(name)
+            if name == "b" and len(built) < 4:
+                raise RuntimeError("not the first time")
+            return build_case()
+
+        def make(*, resume: bool) -> Ensemble:
+            return Ensemble(
+                [Member(id=id, case=build, parameters={"name": id}) for id in ("a", "b", "c")],
+                output=EnsembleOutput(directory=tmp_path / "results", resume=resume),
+            )
+
+        _, first = drain(make(resume=False))
+        assert (first.finished, first.failed) == (("a", "c"), ("b",))
+        recorder = Recorder()
+        updates, second = drain(make(resume=True), observers=[recorder])
+        assert built == ["a", "b", "c", "b"]
+        assert second.finished == ("a", "b", "c")
+        assert {update.member for update in updates} == {"b", None}
+        assert recorder.info is not None and recorder.info.resumed_ids == ("a", "c")
+        assert {id for id, result in second.results.items() if result.resumed} == {"a", "c"}
+        assert second.results["a"].summary == first.results["a"].summary
+        assert len(second.results["a"].load_report().records) > 0
+
+    def test_a_finished_member_with_other_parameters_is_not_resumed(self, tmp_path: Path) -> None:
+        def make(*, days: Number) -> Ensemble:
+            return Ensemble(
+                [Member(id="a", case=build_case, parameters={"days": days})],
+                output=EnsembleOutput(directory=tmp_path, resume=True),
+            )
+
+        drain(make(days=5.0))
+        with pytest.raises(ValidationError, match="other parameters"):
+            drain(make(days=6.0))
+
+    def test_a_directory_with_results_is_not_written_over(self, tmp_path: Path) -> None:
+        output = EnsembleOutput(directory=tmp_path)
+        drain(Ensemble([fail_to_build], output=output))
+        with pytest.raises(ValidationError, match="resume=True"):
+            drain(Ensemble([fail_to_build], output=output))
+
+    def test_a_damaged_result_is_run_again(self, tmp_path: Path) -> None:
+        output = EnsembleOutput(directory=tmp_path, resume=True)
+        drain(make_ensemble("a", output=output))
+        (tmp_path / "members" / "a" / "summary.json").write_text('{"format": 1, ')
+        _, summary = drain(make_ensemble("a", output=output))
+        assert summary.finished == ("a",)
+        assert not summary.results["a"].resumed
+
+    def test_temporary_files_last_as_long_as_a_result(self) -> None:
+        result = drain([build_case])[1].results["0"]
+        assert len(result.load_report().records) > 0
+        directory = result.directory
+        del result
+        assert not directory.exists()
+
+    def test_the_history_is_that_of_an_observer_of_the_run(self) -> None:
+        metric = Metric(name="twice", compute=compute_step, every=2)
+        expected = HistoryObserver()
+        list(run(build_case(), observers=[expected], metrics=[metric]))
+        ensemble = Ensemble([build_case], output=EnsembleOutput(history=True))
+        _, summary = drain(ensemble, metrics=[metric])
+        history = summary.results["0"].load_history()
+        for table in ("steps_table", "wells_table"):
+            frame, other = getattr(history, table)(), getattr(expected, table)()
+            columns = other.columns.difference(["wall_time"])
+            assert frame[columns].equals(other[columns])
+        assert "twice" in history.steps_table()
+        assert history.info is not None and history.info.metrics == (metric,)
+        assert history.summary_table().equals(expected.summary_table())
+
+    def test_the_history_of_a_failed_member_has_its_steps_and_its_error(self) -> None:
+        ensemble = Ensemble([build_failing_case], output=EnsembleOutput(history=True))
+        _, summary = drain(ensemble)
+        history = summary.results["0"].load_history()
+        assert len(history.steps) == summary.results["0"].summary.steps > 0
+        assert "the schedule broke" in str(history.error)
+
+    def test_what_was_not_kept_is_an_error_that_says_so(self) -> None:
+        _, summary = drain([build_case, fail_to_build])
+        with pytest.raises(ValidationError, match="history=True"):
+            summary.results["0"].load_history()
+        with pytest.raises(ValidationError, match="no summary vectors"):
+            summary.results["1"].load_report()
+
+
+@pytest.mark.integration
+class TestResultFileNames:
+    """The names of the files of a results directory are settings, kept in the manifest."""
+
+    NAMES: typing.ClassVar[dict[str, str]] = {
+        "manifest_file": "index.json",
+        "result_file": "ended.json",
+        "report_file": "vectors.json",
+        "history_file": "steps.jsonl",
+    }
+
+    def test_they_default_to_the_constants(self) -> None:
+        output = EnsembleOutput()
+        assert (
+            output.manifest_file,
+            output.result_file,
+            output.report_file,
+            output.history_file,
+        ) == (MANIFEST_FILE, RESULT_FILE, REPORT_FILE, HISTORY_FILE)
+
+    def test_the_files_have_the_names_and_are_read_back(self, tmp_path: Path) -> None:
+        output = EnsembleOutput(directory=tmp_path, history=True, **self.NAMES)
+        _, summary = drain(make_ensemble("a", output=output))
+        member = tmp_path / "members" / "a"
+        assert (tmp_path / "index.json").exists()
+        assert {path.name for path in member.iterdir()} == {
+            "ended.json",
+            "vectors.json",
+            "steps.jsonl",
+        }
+        result = summary.results["a"]
+        assert len(result.load_report().records) > 0
+        assert len(result.load_history().steps_table()) > 0
+
+    def test_a_directory_written_with_other_names_resumes(self, tmp_path: Path) -> None:
+        written = EnsembleOutput(directory=tmp_path, history=True, **self.NAMES)
+        drain(make_ensemble("a", output=written))
+        # The resume names the manifest only: the rest is in it
+        resumed = EnsembleOutput(
+            directory=tmp_path, resume=True, history=True, manifest_file="index.json"
+        )
+        _, summary = drain(make_ensemble("a", "b", output=resumed))
+        assert summary.results["a"].resumed
+        assert not summary.results["b"].resumed
+        assert len(summary.results["a"].load_report().records) > 0
+        assert len(summary.results["a"].load_history().steps_table()) > 0
+        assert (tmp_path / "members" / "b" / "ended.json").exists()
+        assert not (tmp_path / "members" / "b" / RESULT_FILE).exists()
+
+    @pytest.mark.parametrize(
+        ("setting", "name"),
+        [
+            ("manifest_file", ""),
+            ("result_file", ""),
+            ("report_file", "sub/report.json"),
+            ("history_file", "sub\\history.jsonl"),
+            ("result_file", ".."),
+            ("report_file", MANIFEST_FILE),
+            ("history_file", RESULT_FILE),
+        ],
+    )
+    def test_a_name_that_is_not_a_file_name_or_is_taken_is_refused(
+        self, setting: str, name: str
+    ) -> None:
+        with pytest.raises(ValidationError):
+            EnsembleOutput(**{setting: name})
+
+    @pytest.mark.parametrize(
+        "executor", ["serial", pytest.param("process", marks=pytest.mark.slow)]
+    )
+    def test_both_executors_write_the_names(self, executor: str, tmp_path: Path) -> None:
+        output = EnsembleOutput(directory=tmp_path, history=True, **self.NAMES)
+        _, summary = drain(make_ensemble("a", output=output, executor=executor, worker_count=1))
+        assert summary.finished == ("a",)
+        assert (tmp_path / "members" / "a" / "steps.jsonl").exists()
+        assert len(summary.results["a"].load_report().records) > 0

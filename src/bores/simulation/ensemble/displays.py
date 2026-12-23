@@ -1,4 +1,4 @@
-"""Watching an ensemble: its observers and its own log, bar and panel."""
+"""The displays of an ensemble: its log lines, its progress bar and its panel."""
 
 from __future__ import annotations
 
@@ -6,122 +6,27 @@ import logging
 import time as clock
 import typing
 
-import attrs
-
 from bores.errors import ValidationError
 from bores.logs.utils import format_duration
+from bores.simulation.ensemble.observers import EnsembleInfo, EnsembleObserver, MemberProgress
 from bores.simulation.monitoring.displays import Display, progress_logger
 from bores.simulation.monitoring.metrics import render_metrics
 from bores.simulation.monitoring.panel import PANEL_PADDING
-from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport
+from bores.simulation.monitoring.reports import RunInfo
 from bores.types import Integer, Number
 
 if typing.TYPE_CHECKING:
-    from pathlib import Path
-
-    from bores.simulation.ensemble.run import EnsembleSummary, MemberResult
+    from bores.simulation.ensemble.results.base import EnsembleSummary, MemberResult
     from bores.simulation.monitoring.metrics import Metric
 
 __all__ = [
-    "EnsembleInfo",
     "EnsembleLogObserver",
-    "EnsembleObserver",
     "EnsemblePanelObserver",
     "EnsembleProgressObserver",
-    "MemberProgress",
     "build_ensemble_display_observer",
     "describe_counts",
     "describe_result",
 ]
-
-logger = logging.getLogger(__name__)
-
-
-@attrs.frozen(kw_only=True)
-class EnsembleInfo:
-    """Describes an ensemble to an observer when it starts."""
-
-    name: str
-    """The ensemble's name, the first part of every member's run id."""
-
-    member_ids: tuple[str, ...]
-    """Ids of the members, in the order they were given."""
-
-    resumed_ids: tuple[str, ...] = ()
-    """Ids of the members an earlier run of the ensemble finished, which are not run again."""
-
-    executor: str = "serial"
-    """What runs the members, `"serial"` or `"process"`."""
-
-    worker_count: Integer = 1
-    """Members that may run at once."""
-
-    thread_count: Integer | None = None
-    """Threads each member may use, `None` for no limit of the ensemble's own."""
-
-    metrics: tuple[Metric, ...] = ()
-    """The metrics recorded for every member, for their units and formats."""
-
-    pilot: bool = False
-    """Whether the first member runs alone until its first step. It may be compiling kernels until
-    then, which takes many minutes with an empty cache."""
-
-    directory: Path | None = None
-    """The results directory, `None` for a temporary one."""
-
-
-@attrs.frozen(kw_only=True)
-class MemberProgress:
-    """The latest accepted step of a running member."""
-
-    member: str
-    """Id of the member."""
-
-    report: StepReport
-    """The step, with the metrics due at it."""
-
-    rejections: Integer = 0
-    """Steps cut so far, counting those between two progress reports."""
-
-    last_rejection: RejectionReport | None = None
-    """The last cut step, `None` if none was."""
-
-
-class EnsembleObserver:
-    """Base class for watching an ensemble. Override the hooks of interest.
-
-    An observer lives in the process that iterates over the ensemble, whatever runs the members, so
-    it is never pickled. A member's hooks come in the order start, progress, end, but members are
-    not ordered among each other. A member that is tried again after a failure starts again. If a
-    hook raises, the error is logged and the observer is dropped.
-    """
-
-    def on_ensemble_start(self, info: EnsembleInfo) -> None:
-        """Called once before the first member."""
-
-    def on_member_start(self, member: str, info: RunInfo) -> None:
-        """
-        Called when a member's case is built and its run starts.
-
-        :param member: Id of the member.
-        :param info: What its run is about.
-        """
-
-    def on_member_progress(self, progress: MemberProgress) -> None:
-        """Called with a member's latest step, at most once per `Ensemble.progress_interval`. The
-        steps in between are left out. Its last step always arrives before its end."""
-
-    def on_member_end(self, result: MemberResult) -> None:
-        """Called once for every member that ends, also for one that failed or never started. Not
-        called for a member that an earlier run finished."""
-
-    def on_ensemble_end(self, summary: EnsembleSummary, error: BaseException | None) -> None:
-        """
-        Called once when the ensemble ends.
-
-        :param summary: What the members did.
-        :param error: The exception that ended the ensemble early, `None` if none did.
-        """
 
 
 def build_ensemble_display_observer(

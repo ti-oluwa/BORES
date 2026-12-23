@@ -37,19 +37,20 @@ from pathlib import Path
 import attrs
 import psutil
 
-from bores.simulation.ensemble.executors.numba_cache import install_numba_cache_lock
-from bores.simulation.ensemble.resources.threads import set_numba_thread_count
-from bores.simulation.ensemble.run import (
-    WORKER_MARKER,
+from bores.simulation.ensemble.executors.attempts import (
     AttemptHandle,
-    MemberEnded,
-    MemberEvent,
-    MemberFailure,
-    MemberJob,
-    MemberProgressed,
     describe_error,
     execute_member,
 )
+from bores.simulation.ensemble.executors.base import (
+    MemberEnded,
+    MemberEvent,
+    MemberJob,
+    MemberProgressed,
+)
+from bores.simulation.ensemble.executors.numba_cache import install_numba_cache_lock
+from bores.simulation.ensemble.resources.threads import set_numba_thread_count
+from bores.simulation.ensemble.results.base import MemberFailure
 from bores.simulation.ensemble.scheduler import FailureKind, MemberState
 from bores.types import Integer, Number
 
@@ -65,6 +66,19 @@ __all__ = [
     "release_memory",
     "run_worker",
 ]
+
+WORKER_MARKER = "BORES_ENSEMBLE_WORKER"
+"""Environment variable with the parent's process id that a worker process has until it is up. An
+ensemble started there is the parent's own, run again as the worker imports the main module. It is
+fixed on purpose: the parent and its workers have to agree on it, so it is not a setting."""
+
+MISSING_GUARD = (
+    'The script that runs the ensemble has to start it under `if __name__ == "__main__":`, or in '
+    "a function called from there. A worker process imports the script to find its functions, and "
+    "without the guard that starts the ensemble again."
+)
+"""What to tell the user when a worker runs the parent's ensemble as it starts. It is a message, so
+it is fixed on purpose."""
 
 KEEP_CORE_DUMPS_VARIABLE = "BORES_KEEP_CORE_DUMPS"
 """Environment variable that, if set, lets a crashed worker leave a core dump, to debug it."""

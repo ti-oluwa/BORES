@@ -13,14 +13,12 @@ from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.results import RunSummary, RunUpdate, YieldStates
 from bores.simulation.case.run import run_case
 from bores.simulation.control import RunGroup, RunHandle
-from bores.simulation.ensemble.displays import EnsembleObserver
-from bores.simulation.ensemble.run import (
-    Ensemble,
-    EnsembleUpdate,
-    MemberObserverFactory,
-    MemberSource,
-    run_ensemble,
-)
+from bores.simulation.ensemble.base import Ensemble
+from bores.simulation.ensemble.executors.base import MemberObserverFactory
+from bores.simulation.ensemble.members import MemberSource
+from bores.simulation.ensemble.observers import EnsembleObserver
+from bores.simulation.ensemble.results.base import EnsembleUpdate
+from bores.simulation.ensemble.run import run_ensemble
 from bores.simulation.monitoring.displays import Display
 from bores.simulation.monitoring.metrics import Metric
 from bores.simulation.monitoring.observers import RunObserver

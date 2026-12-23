@@ -1,0 +1,304 @@
+"""
+Everything that happens where a member runs, in this process or in a worker.
+
+`execute_member` turns a `MemberJob` into `MemberEvent`s, and is the same for every executor.
+"""
+
+import time as clock
+import traceback
+import typing
+
+import attrs
+
+from bores.serde.utils import safe_json_dumps
+from bores.simulation.case.results import RunSummary
+from bores.simulation.case.run import run_case
+from bores.simulation.control import RunHandle, RunStatus
+from bores.simulation.ensemble.base import MESSAGE_CAUSES
+from bores.simulation.ensemble.executors.base import (
+    MemberEnded,
+    MemberEvent,
+    MemberJob,
+    MemberProgressed,
+    MemberStarted,
+)
+from bores.simulation.ensemble.observers import MemberProgress
+from bores.simulation.ensemble.resources.planning import MEBIBYTE
+from bores.simulation.ensemble.results.base import MemberFailure
+from bores.simulation.ensemble.results.files import write_file
+from bores.simulation.ensemble.results.history import HistoryWriter
+from bores.simulation.ensemble.scheduler import FailureKind, MemberState
+from bores.simulation.monitoring.metrics import read_peak_rss, read_process_rss
+from bores.simulation.monitoring.observers import RunObserver
+from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport
+from bores.types import Integer, Number
+
+__all__ = ["AttemptHandle", "MemoryWatch", "ProgressRelay", "describe_error", "execute_member"]
+
+
+class AttemptHandle(RunHandle):
+    """
+    The handle of one attempt at a member, held by whatever runs it.
+
+    The member's own handle, the one in the `RunGroup`, has the same id and is the one
+    `bores.stop(target=...)` finds, so this one stays out of the list of runs going. A new attempt
+    gets a new one.
+    """
+
+    __slots__ = ()
+
+    def start(self, *, summary: RunSummary) -> None:
+        """
+        Marks the attempt as started.
+
+        :param summary: The run's live summary.
+        """
+        with self._lock:
+            self._summary = summary
+            self._status = RunStatus.RUNNING
+
+
+def _read_bytes(read: typing.Callable[[], Number | None]) -> int | None:
+    """Calls a reader of MiB and gives bytes."""
+    value = read()
+    return None if value is None else int(value * MEBIBYTE)
+
+
+class MemoryWatch:
+    """
+    Follows the resident memory of the process while one member runs.
+
+    The operating system only keeps the peak of the whole process, which an earlier member may have
+    set. So the memory is read at every step, and the system's peak counts if it rose meanwhile.
+    """
+
+    def __init__(self) -> None:
+        self.initial_peak = _read_bytes(read_peak_rss)
+        self.current: int | None = None
+        """Bytes at the last reading."""
+        self.highest: int | None = None
+        """The largest reading."""
+        self.sample()
+
+    def sample(self) -> None:
+        """Reads the memory."""
+        self.current = _read_bytes(read_process_rss)
+        if self.current is not None:
+            self.highest = max(self.current, self.highest or 0)
+
+    def get_peak(self) -> int | None:
+        """
+        :returns: Most bytes seen since the start, `None` if nothing could be read.
+        """
+        self.sample()
+        peak = _read_bytes(read_peak_rss)
+        if peak is not None and self.initial_peak is not None and peak > self.initial_peak:
+            return max(peak, self.highest or 0)
+        return self.highest
+
+
+class ProgressRelay(RunObserver):
+    """Turns what a run tells its observers into events, keeping only the latest step between two
+    progress events."""
+
+    def __init__(self, *, job: MemberJob, attempt: Integer) -> None:
+        """
+        :param job: The member's job.
+        :param attempt: Which attempt it is.
+        """
+        self.job = job
+        self.attempt = attempt
+        self.events: list[MemberEvent] = []
+        """Events not taken yet."""
+        self.rejections = 0
+        self.last_rejection: RejectionReport | None = None
+        self.pending: StepReport | None = None
+        """The latest step, if no event has told of it."""
+        self.reported_at: float | None = None
+        self.memory = MemoryWatch()
+
+    def report_pending(self) -> None:
+        """Makes the event of the latest step, if there is none yet."""
+        if self.pending is None:
+            return
+        progress = MemberProgress(
+            member=self.job.member_id,
+            report=self.pending,
+            rejections=self.rejections,
+            last_rejection=self.last_rejection,
+        )
+        self.events.append(
+            MemberProgressed(
+                member_id=self.job.member_id,
+                attempt=self.attempt,
+                progress=progress,
+                memory=self.memory.current,
+            )
+        )
+        self.pending = None
+        self.reported_at = clock.monotonic()
+
+    def take(self) -> tuple[MemberEvent, ...]:
+        """
+        :returns: The events since the last call.
+        """
+        events = tuple(self.events)
+        self.events.clear()
+        return events
+
+    def on_run_start(self, info: RunInfo) -> None:
+        self.events.append(
+            MemberStarted(
+                member_id=self.job.member_id,
+                attempt=self.attempt,
+                info=attrs.evolve(info, metrics=()),
+            )
+        )
+
+    def on_step_accepted(self, report: StepReport) -> None:
+        self.pending = report
+        self.memory.sample()
+        if (
+            self.reported_at is None
+            or clock.monotonic() - self.reported_at >= self.job.progress_interval
+        ):
+            self.report_pending()
+
+    def on_step_rejected(self, report: RejectionReport) -> None:
+        self.rejections += 1
+        self.last_rejection = report
+
+
+def _get_error_chain(error: BaseException) -> list[BaseException]:
+    """Lists an error and everything that led to it, the error first: the causes it names and the
+    errors that were being handled when it was raised."""
+    chain: list[BaseException] = []
+    links: list[BaseException | None] = [error]
+    while links:
+        link = links.pop()
+        if link is not None and all(link is not known for known in chain):
+            chain.append(link)
+            links.extend((link.__context__, link.__cause__))
+    return chain
+
+
+def describe_error(
+    *, error: Exception, kind: FailureKind, message_causes: Integer = MESSAGE_CAUSES
+) -> MemberFailure:
+    """
+    Puts an exception into text. The message has those of its causes too, which say what broke
+    inside a schedule action or a deck load.
+
+    :param error: The exception.
+    :param kind: What kind of failure it is, unless a `MemoryError` is among what led to it.
+    :param message_causes: Errors of the chain of causes the message takes in, at most.
+    :returns: The failure.
+    """
+    messages = [str(error) or type(error).__name__]
+    cause = error.__cause__
+    while cause is not None and len(messages) < message_causes:
+        messages.append(f"{type(cause).__name__}: {cause}")
+        cause = cause.__cause__
+    # A failed load wraps the `MemoryError` that made it fail
+    out_of_memory = any(isinstance(link, MemoryError) for link in _get_error_chain(error))
+    return MemberFailure(
+        kind=FailureKind.OUT_OF_MEMORY if out_of_memory else kind,
+        error_type=type(error).__name__,
+        message=" Caused by ".join(messages),
+        traceback="".join(traceback.format_exception(type(error), error, error.__traceback__)),
+    )
+
+
+def execute_member(
+    *, job: MemberJob, attempt: Integer, handle: AttemptHandle
+) -> typing.Generator[tuple[MemberEvent, ...], None, None]:
+    """
+    Runs one member where it is called: builds its case, runs it and writes its files.
+
+    It yields the events of each part of the work, often none: after the case is built, after every
+    accepted step, and at the end, when the last of them is a `MemberEnded`. The caller can do
+    something else in between, such as pass on a stop. An error of the member is an event and is
+    not raised. Closing the generator ends the run without a `MemberEnded`.
+
+    :param job: The member's job.
+    :param attempt: Which attempt it is, from 1.
+    :param handle: A new handle, whose `stop` ends the run after its current step.
+    :returns: A generator of tuples of events.
+    """
+    started = clock.monotonic()
+    relay = ProgressRelay(job=job, attempt=attempt)
+    failure: MemberFailure | None = None
+    kind = FailureKind.BUILD
+    stepper: typing.Generator[typing.Any, None, None] | None = None
+    try:
+        job.directory.mkdir(parents=True, exist_ok=True)
+        for name in (job.files.result, job.files.report, job.files.history):
+            # An earlier attempt may have left its own
+            (job.directory / name).unlink(missing_ok=True)
+
+        observers: list[RunObserver] = [relay]
+        if job.history:
+            observers.append(HistoryWriter(path=job.directory / job.files.history))
+        if job.member_observers is not None:
+            observers.extend(job.member_observers(job.member_id))
+
+        # The case is held by the run alone, so it goes when the run ends
+        stepper = run_case(
+            job.member.build_case(),
+            newton_options=job.newton_options,
+            observers=observers,
+            metrics=job.metrics,
+            validate=job.validate,
+            handle=handle,
+        )
+        kind = FailureKind.SIMULATION
+        for _ in stepper:
+            yield relay.take()
+    except Exception as error:
+        failure = describe_error(error=error, kind=kind, message_causes=job.message_causes)
+        # Whoever keeps the error, such as a log handler or an observer, would keep the case too,
+        # through the variables of the functions it passed
+        for link in _get_error_chain(error):
+            traceback.clear_frames(link.__traceback__)
+    finally:
+        if stepper is not None:
+            stepper.close()
+        stepper = None
+
+    summary = handle.summary
+    if summary is not None:
+        if summary.report is not None:
+            try:
+                write_file(
+                    path=job.directory / job.files.report,
+                    content=safe_json_dumps(summary.report.dump()),
+                )
+            except OSError as error:
+                if failure is None:
+                    failure = describe_error(
+                        error=error, kind=FailureKind.SIMULATION, message_causes=job.message_causes
+                    )
+        summary = attrs.evolve(summary, report=None)
+
+    reason = handle.reason
+    if failure is not None:
+        status = MemberState.FAILED
+    elif handle.status is RunStatus.STOPPED and not (
+        summary is not None and summary.stopped_by_schedule
+    ):
+        status = MemberState.STOPPED
+    else:
+        status = MemberState.FINISHED
+
+    relay.report_pending()
+    ended = MemberEnded(
+        member_id=job.member_id,
+        attempt=attempt,
+        status=status,
+        summary=summary,
+        failure=failure,
+        reason=reason if status is MemberState.STOPPED else None,
+        wall_time=clock.monotonic() - started,
+        peak_memory=relay.memory.get_peak(),
+    )
+    yield (*relay.take(), ended)

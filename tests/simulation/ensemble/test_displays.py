@@ -8,15 +8,13 @@ import attrs
 import pytest
 
 from bores.simulation.ensemble.displays import (
-    EnsembleInfo,
     EnsembleLogObserver,
-    EnsembleObserver,
     EnsemblePanelObserver,
     EnsembleProgressObserver,
-    MemberProgress,
     build_ensemble_display_observer,
 )
-from bores.simulation.ensemble.run import EnsembleSummary, MemberFailure, MemberResult
+from bores.simulation.ensemble.observers import EnsembleInfo, EnsembleObserver, MemberProgress
+from bores.simulation.ensemble.results.base import EnsembleSummary, MemberFailure, MemberResult
 from bores.simulation.ensemble.scheduler import FailureKind, MemberState
 from bores.simulation.monitoring.metrics import Metric
 from bores.simulation.monitoring.reports import RunInfo, StepReport

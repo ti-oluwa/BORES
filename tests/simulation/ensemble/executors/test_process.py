@@ -17,9 +17,10 @@ import psutil
 import pytest
 
 import bores
-import bores.simulation.ensemble.executors.process as process
+import bores.simulation.ensemble.executors.process as process_executor
 from bores.errors import EnsembleError, ValidationError
 from bores.simulation.control import RunGroup
+from bores.simulation.ensemble.base import LOW_MEMORY, Ensemble
 from bores.simulation.ensemble.executors.process import (
     InterruptWatch,
     ProcessExecutor,
@@ -27,15 +28,10 @@ from bores.simulation.ensemble.executors.process import (
     exceeds_baseline,
     hold_interrupts,
 )
+from bores.simulation.ensemble.members import Member
 from bores.simulation.ensemble.resources.planning import MEBIBYTE
-from bores.simulation.ensemble.run import (
-    LOW_MEMORY,
-    Ensemble,
-    EnsembleEvent,
-    EnsembleOutput,
-    EnsembleSummary,
-    Member,
-)
+from bores.simulation.ensemble.results.base import EnsembleEvent, EnsembleSummary
+from bores.simulation.ensemble.results.files import EnsembleOutput
 from bores.simulation.ensemble.scheduler import FailureKind, SchedulerOptions
 from bores.simulation.monitoring.metrics import Metric
 from bores.types import Integer
@@ -354,7 +350,7 @@ class TestCrashes:
     @pytest.fixture(autouse=True)
     def enough_memory(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """So that a kill counts as a crash on a machine that is short of memory too."""
-        monkeypatch.setattr(process, "available_memory", lambda info: PLENTY)
+        monkeypatch.setattr(process_executor, "available_memory", lambda info: PLENTY)
 
     @posix_only
     def test_the_others_run_and_the_failure_has_the_exit_code(self) -> None:

@@ -1,0 +1,293 @@
+"""What an ensemble gives back: how each member ended, the whole so far, and what happened last."""
+
+import enum
+import json
+import typing
+from pathlib import Path
+
+import attrs
+
+from bores.errors import EnsembleError, SimulationError, ValidationError
+from bores.schedule.summary import SummaryReport
+from bores.simulation.case.results import RunSummary
+from bores.simulation.ensemble.results.files import ResultFiles
+from bores.simulation.ensemble.results.history import read_history
+from bores.simulation.ensemble.scheduler import FailureKind, MemberState
+from bores.simulation.monitoring.history import HistoryObserver
+from bores.simulation.monitoring.metrics import Metric
+from bores.simulation.monitoring.reports import StepReport
+from bores.types import Boolean, Integer, Number
+
+if typing.TYPE_CHECKING:
+    import pandas as pd
+
+    from bores.simulation.ensemble.results.directory import ResultsDirectory
+
+__all__ = ["EnsembleEvent", "EnsembleSummary", "EnsembleUpdate", "MemberFailure", "MemberResult"]
+
+
+@attrs.frozen(kw_only=True)
+class MemberFailure:
+    """Why a member failed, as text, so it can be sent and stored whatever was raised."""
+
+    kind: FailureKind
+    """What went wrong: the simulation, building the case, the worker, the memory or the time."""
+
+    message: str
+    """The error's message, followed by those of its causes."""
+
+    error_type: str | None = None
+    """Name of the exception's class, `None` if none was raised, as for a timeout."""
+
+    traceback: str | None = None
+    """The formatted traceback, if there was one."""
+
+
+@attrs.frozen(kw_only=True, eq=False)
+class MemberResult:
+    """How a member ended. It is small: the summary vectors and the steps stay on disk."""
+
+    id: str
+    """Id of the member."""
+
+    status: MemberState
+    """`FINISHED`, `FAILED`, `STOPPED` or `SKIPPED` (not started, as too many others failed). A run
+    ended by its own schedule is finished, and its summary has `stopped_by_schedule` set."""
+
+    parameters: typing.Mapping[str, typing.Any] = attrs.field(factory=dict)
+    """The member's parameters."""
+
+    summary: RunSummary | None = None
+    """
+    What the run did, with `report=None` (see `load_report`), and how far it got if it did not
+    finish. `None` if it never started.
+    """
+
+    failure: MemberFailure | None = None
+    """Why it failed, `None` if it did not."""
+
+    reason: str | None = None
+    """Why it was stopped or skipped."""
+
+    attempts: Integer = 0
+    """Times it was started."""
+
+    wall_time: Number = 0.0
+    """Seconds its last attempt took, building the case included."""
+
+    peak_memory: Integer | None = None
+    """
+    Most resident memory, in bytes, seen in its process while the member ran, `None` if it was not
+    measured. It is the memory of the whole process, so with the serial executor it takes in what
+    the caller holds.
+    """
+
+    resumed: Boolean = False
+    """Whether it finished in an earlier run and was not run again."""
+
+    directory: Path
+    """Directory of its files. A temporary one is removed with the last result that uses it."""
+
+    metrics: tuple[Metric, ...] = attrs.field(default=(), repr=False)
+    """The metrics of the run, for the history."""
+
+    storage: "ResultsDirectory | None" = attrs.field(default=None, repr=False)
+    """What keeps a temporary directory in place."""
+
+    files: ResultFiles = attrs.field(default=ResultFiles(), repr=False)
+    """The names of the files in `directory`."""
+
+    def load_report(self) -> SummaryReport:
+        """
+        Reads the summary vectors the run recorded, as `RunSummary.report` holds them after the run
+        of one case. A failed or stopped member has those recorded until then.
+
+        :returns: The report. `as_dataframe()` is the table of it.
+        :raises ValidationError: If the member has none, since its run never started.
+        """
+        path = self.directory / self.files.report
+        if not path.exists():
+            raise ValidationError(
+                f"Member {self.id!r} ({self.status.value}) wrote no summary vectors."
+            )
+        return SummaryReport.load(json.loads(path.read_bytes()))
+
+    def load_history(self) -> HistoryObserver:
+        """
+        Reads every step of the run back.
+
+        :returns: An observer as if it had watched the run. The `error` of a failed one has the
+            message of the original, not its type.
+        :raises ValidationError: If the run never started, or its history was not kept.
+        """
+        path = self.directory / self.files.history
+        if not path.exists():
+            raise ValidationError(
+                f"Member {self.id!r} ({self.status.value}) has no history. Pass "
+                "`output=EnsembleOutput(history=True)` to the ensemble to keep it."
+            )
+
+        history = read_history(path=path, metrics=self.metrics)
+        if self.summary is not None:
+            has_report = (self.directory / self.files.report).exists()
+            history.summary = attrs.evolve(
+                self.summary, report=self.load_report() if has_report else None
+            )
+        if self.failure is not None:
+            history.error = SimulationError(self.failure.message)
+        return history
+
+
+@attrs.define(kw_only=True, eq=False)
+class EnsembleSummary:
+    """What an ensemble has done so far. It is one live object, final after the last update."""
+
+    name: str
+    """The ensemble's name."""
+
+    member_ids: tuple[str, ...]
+    """Ids of all members, in the order they were given."""
+
+    directory: Path | None = None
+    """The results directory, `None` for a temporary one."""
+
+    wall_time: Number = 0.0
+    """Seconds since the ensemble started."""
+
+    results_by_id: dict[str, MemberResult] = attrs.field(factory=dict, repr=False)
+    """The results in the order the members ended. Read `results` for the members' order."""
+
+    @property
+    def results(self) -> dict[str, MemberResult]:
+        """The result of every member that has ended, by id, in the order of the members."""
+        return {
+            member_id: self.results_by_id[member_id]
+            for member_id in self.member_ids
+            if member_id in self.results_by_id
+        }
+
+    def get_ids(self, status: MemberState) -> tuple[str, ...]:
+        """
+        Lists the members that ended in one way.
+
+        :param status: How they ended.
+        :returns: Their ids, in the order of the members.
+        """
+        return tuple(id for id, result in self.results.items() if result.status is status)
+
+    @property
+    def finished(self) -> tuple[str, ...]:
+        """Ids of the members that ran to their end, in this run or an earlier one."""
+        return self.get_ids(MemberState.FINISHED)
+
+    @property
+    def failed(self) -> tuple[str, ...]:
+        """Ids of the members that failed."""
+        return self.get_ids(MemberState.FAILED)
+
+    @property
+    def stopped(self) -> tuple[str, ...]:
+        """Ids of the members that were stopped, before or during their run."""
+        return self.get_ids(MemberState.STOPPED)
+
+    @property
+    def skipped(self) -> tuple[str, ...]:
+        """Ids of the members that never started because too many others failed."""
+        return self.get_ids(MemberState.SKIPPED)
+
+    def as_dataframe(self) -> "pd.DataFrame":
+        """
+        Tabulates the members that have ended.
+
+        :returns: One row per member: its id, status, parameters, the numbers of its run and its
+            failure. A parameter named like another column is prefixed with `parameter_`.
+        """
+        import pandas as pd
+
+        rows = []
+        for result in self.results.values():
+            summary = result.summary if result.summary is not None else RunSummary()
+            failure = result.failure
+            numbers = {
+                "steps": summary.steps,
+                "rejections": summary.rejections,
+                "newton_iterations": summary.newton_iterations,
+                "time": summary.time,
+                "maximum_mass_balance_error": summary.maximum_mass_balance_error,
+                "wall_time": result.wall_time,
+                "peak_memory": result.peak_memory,
+                "attempts": result.attempts,
+                "failure": failure.kind.value if failure is not None else None,
+                "message": failure.message if failure is not None else result.reason,
+            }
+            taken = {"member", "status", *numbers}
+            parameters = {
+                f"parameter_{name}" if name in taken else name: value
+                for name, value in result.parameters.items()
+            }
+            rows.append({
+                "member": result.id,
+                "status": result.status.value,
+                **parameters,
+                **numbers,
+            })
+        return pd.DataFrame(rows)
+
+    def raise_for_failures(self) -> None:
+        """
+        Raises if a member failed, for a script that needs all of them.
+
+        :raises EnsembleError: If a member failed, naming each with its message.
+        """
+        if self.failed:
+            raise EnsembleError(self.describe_failures(), summary=self)
+
+    def describe_failures(self) -> str:
+        """
+        Says which members failed and why.
+
+        :returns: One line for each failed member under a heading.
+        """
+        lines = [
+            f"{id}: {result.failure.kind.value}: {result.failure.message}"
+            for id, result in self.results.items()
+            if result.failure is not None
+        ]
+        heading = f"{len(lines)} of {len(self.member_ids)} members of {self.name!r} failed:"
+        return "\n  ".join([heading, *lines])
+
+
+class EnsembleEvent(enum.Enum):
+    """What an `EnsembleUpdate` is about."""
+
+    MEMBER_STARTED = "member_started"
+    """A member's case is built and its run starts."""
+
+    MEMBER_PROGRESS = "member_progress"
+    """A running member moved on."""
+
+    MEMBER_ENDED = "member_ended"
+    """A member finished, failed, was stopped or was skipped."""
+
+    ENSEMBLE_ENDED = "ensemble_ended"
+    """Every member has ended. The last update, and the only one if there was nothing to run."""
+
+
+@attrs.frozen(kw_only=True)
+class EnsembleUpdate:
+    """What `run` yields for an ensemble."""
+
+    event: EnsembleEvent
+    """What happened."""
+
+    member: str | None = None
+    """Id of the member it happened to, `None` when the ensemble ended."""
+
+    report: StepReport | None = None
+    """The member's latest accepted step, for `MEMBER_PROGRESS`."""
+
+    result: MemberResult | None = None
+    """How the member ended, for `MEMBER_ENDED`. `result.summary` is its `RunSummary`."""
+
+    summary: EnsembleSummary
+    """The ensemble so far. The same object every time."""

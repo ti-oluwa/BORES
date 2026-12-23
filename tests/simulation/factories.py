@@ -23,8 +23,9 @@ from bores.schedule.base import Schedule, ScheduleContext
 from bores.schedule.utils import at
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.control import RunHandle, get_current
+from bores.simulation.ensemble.base import Ensemble
 from bores.simulation.ensemble.resources.planning import MEBIBYTE
-from bores.simulation.ensemble.run import Ensemble, EnsembleSummary, EnsembleUpdate
+from bores.simulation.ensemble.results.base import EnsembleSummary, EnsembleUpdate
 from bores.simulation.monitoring.metrics import MetricContext
 from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.reports import StepReport

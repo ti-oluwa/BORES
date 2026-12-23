@@ -48,8 +48,17 @@ from pathlib import Path
 
 from bores.errors import EnsembleError, ValidationError
 from bores.simulation.case.base import SimulationCase
+from bores.simulation.ensemble.base import GROWTH_LIMIT, LOW_MEMORY, Ensemble
+from bores.simulation.ensemble.executors.base import (
+    MemberEnded,
+    MemberEvent,
+    MemberJob,
+    MemberProgressed,
+)
 from bores.simulation.ensemble.executors.numba_cache import install_numba_cache_lock
 from bores.simulation.ensemble.executors.worker import (
+    MISSING_GUARD,
+    WORKER_MARKER,
     MemberReport,
     RunAssignment,
     StopRequest,
@@ -58,6 +67,7 @@ from bores.simulation.ensemble.executors.worker import (
     WorkerSettings,
     run_worker,
 )
+from bores.simulation.ensemble.members import count_active_cells, estimate_memory
 from bores.simulation.ensemble.resources.planning import (
     MEBIBYTE,
     estimate_member_memory,
@@ -65,20 +75,7 @@ from bores.simulation.ensemble.resources.planning import (
 )
 from bores.simulation.ensemble.resources.system import available_memory, detect_system_info
 from bores.simulation.ensemble.resources.threads import thread_budget_environment
-from bores.simulation.ensemble.run import (
-    GROWTH_LIMIT,
-    LOW_MEMORY,
-    MISSING_GUARD,
-    WORKER_MARKER,
-    Ensemble,
-    MemberEnded,
-    MemberEvent,
-    MemberFailure,
-    MemberJob,
-    MemberProgressed,
-    count_active_cells,
-    estimate_memory,
-)
+from bores.simulation.ensemble.results.base import MemberFailure
 from bores.simulation.ensemble.scheduler import PILOT_MEMORY, FailureKind, MemberState
 from bores.types import Boolean, Integer, Number
 
