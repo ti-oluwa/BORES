@@ -850,7 +850,9 @@ def solve_rate_injector(
         is_injector=True,
         spec=spec,
     )
-    bhp, searched_pressures, searched_rates, searched_surface_rates = bisect_rate_bhp(
+    # The solve the search ended on is the answer: a fresh one at a pressure on a jump in the rate
+    # need not settle, and the search matched the target with this one.
+    bhp, connection_pressures, rates, surface_rates = bisect_rate_bhp(
         tubing=tubing,
         reference_depth=reference_depth,
         workspace=workspace,
@@ -864,21 +866,6 @@ def solve_rate_injector(
         if control_mode == InjectorControlModeTag.RESERVOIR_VOLUME_RATE
         else "surface",
     )
-    searched_pressures = searched_pressures.copy()
-    try:
-        connection_pressures, rates, surface_rates = solve_connection_pressures_and_rates(
-            tubing=tubing,
-            reference_depth=reference_depth,
-            workspace=workspace,
-            reference_pressure=bhp,
-            relevant_phases=relevant_phases,
-            is_injector=True,
-            spec=spec,
-        )
-    except WellConvergenceError:
-        # A search that ended at a jump in the rate settled there from the rates of the trials
-        # before it, which a fresh start may not, so its own solve stands
-        return bhp, searched_pressures, searched_rates, searched_surface_rates
     return bhp, connection_pressures, rates, surface_rates
 
 

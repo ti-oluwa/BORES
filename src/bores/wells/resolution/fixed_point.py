@@ -1529,6 +1529,23 @@ def restore_connection_rates(
 
 
 @numba.njit(cache=True)
+def get_rate_band(rate_tolerance: Number, target: Number, scale: Number) -> Number:
+    """
+    Gives how far a rate may be from its target and still match it. The band is relative to the
+    target, or to the largest rate the search has seen when the target is zero, since a rate
+    cannot be a fraction of nothing.
+
+    :param rate_tolerance: Relative tolerance on the match.
+    :param target: The total rate to match.
+    :param scale: The largest rate magnitude the search has solved so far.
+    :returns: The widest gap that counts as a match.
+    """
+    if target == 0.0:
+        return rate_tolerance * max(scale, 1.0)
+    return rate_tolerance * max(abs(target), 1.0)
+
+
+@numba.njit(cache=True)
 def is_bracket_closed(bracket: Bracket) -> Boolean:
     """
     Tells whether a bracket is too narrow to hold a pressure worth solving at.
@@ -1654,6 +1671,7 @@ def bisect_homogeneous(
         surface_gas_rate=0.0,
     )
     closest = make_closest()
+    scale = 0.0
     saved = save_connection_rates(workspace=workspace)
     target_hit = False
     is_finishing = False
@@ -1693,6 +1711,8 @@ def bisect_homogeneous(
             )
 
         gap = value - target
+        if result.converged and math.isfinite(value):
+            scale = max(scale, abs(value))
         # A producer that flows nothing is past the pressure that stops it, whatever the other
         # phases do there, not a match for a rate target of zero
         is_idle = (not is_injector) and target == 0.0 and value == 0.0
@@ -1703,7 +1723,9 @@ def bisect_homogeneous(
                 closest = update_closest(closest=closest, trial=trial, value=value, target=target)
                 if closest.bhp == trial:
                     saved = save_connection_rates(workspace=workspace)
-            if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
+            if not is_idle and abs(gap) <= get_rate_band(
+                rate_tolerance=rate_tolerance, target=target, scale=scale
+            ):
                 target_hit = True
                 break
         elif not math.isfinite(gap):
@@ -1798,6 +1820,7 @@ def bisect_beggs_and_brill(
         surface_gas_rate=0.0,
     )
     closest = make_closest()
+    scale = 0.0
     saved = save_connection_rates(workspace=workspace)
     target_hit = False
     is_finishing = False
@@ -1837,6 +1860,8 @@ def bisect_beggs_and_brill(
             )
 
         gap = value - target
+        if result.converged and math.isfinite(value):
+            scale = max(scale, abs(value))
         # A producer that flows nothing is past the pressure that stops it, whatever the other
         # phases do there, not a match for a rate target of zero
         is_idle = (not is_injector) and target == 0.0 and value == 0.0
@@ -1847,7 +1872,9 @@ def bisect_beggs_and_brill(
                 closest = update_closest(closest=closest, trial=trial, value=value, target=target)
                 if closest.bhp == trial:
                     saved = save_connection_rates(workspace=workspace)
-            if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
+            if not is_idle and abs(gap) <= get_rate_band(
+                rate_tolerance=rate_tolerance, target=target, scale=scale
+            ):
                 target_hit = True
                 break
         elif not math.isfinite(gap):
@@ -1942,6 +1969,7 @@ def bisect_hagedorn_brown(
         surface_gas_rate=0.0,
     )
     closest = make_closest()
+    scale = 0.0
     saved = save_connection_rates(workspace=workspace)
     target_hit = False
     is_finishing = False
@@ -1981,6 +2009,8 @@ def bisect_hagedorn_brown(
             )
 
         gap = value - target
+        if result.converged and math.isfinite(value):
+            scale = max(scale, abs(value))
         # A producer that flows nothing is past the pressure that stops it, whatever the other
         # phases do there, not a match for a rate target of zero
         is_idle = (not is_injector) and target == 0.0 and value == 0.0
@@ -1991,7 +2021,9 @@ def bisect_hagedorn_brown(
                 closest = update_closest(closest=closest, trial=trial, value=value, target=target)
                 if closest.bhp == trial:
                     saved = save_connection_rates(workspace=workspace)
-            if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
+            if not is_idle and abs(gap) <= get_rate_band(
+                rate_tolerance=rate_tolerance, target=target, scale=scale
+            ):
                 target_hit = True
                 break
         elif not math.isfinite(gap):
@@ -2086,6 +2118,7 @@ def bisect_gray(
         surface_gas_rate=0.0,
     )
     closest = make_closest()
+    scale = 0.0
     saved = save_connection_rates(workspace=workspace)
     target_hit = False
     is_finishing = False
@@ -2125,6 +2158,8 @@ def bisect_gray(
             )
 
         gap = value - target
+        if result.converged and math.isfinite(value):
+            scale = max(scale, abs(value))
         # A producer that flows nothing is past the pressure that stops it, whatever the other
         # phases do there, not a match for a rate target of zero
         is_idle = (not is_injector) and target == 0.0 and value == 0.0
@@ -2135,7 +2170,9 @@ def bisect_gray(
                 closest = update_closest(closest=closest, trial=trial, value=value, target=target)
                 if closest.bhp == trial:
                     saved = save_connection_rates(workspace=workspace)
-            if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
+            if not is_idle and abs(gap) <= get_rate_band(
+                rate_tolerance=rate_tolerance, target=target, scale=scale
+            ):
                 target_hit = True
                 break
         elif not math.isfinite(gap):
@@ -2230,6 +2267,7 @@ def bisect_woldesemayat_ghajar(
         surface_gas_rate=0.0,
     )
     closest = make_closest()
+    scale = 0.0
     saved = save_connection_rates(workspace=workspace)
     target_hit = False
     is_finishing = False
@@ -2269,6 +2307,8 @@ def bisect_woldesemayat_ghajar(
             )
 
         gap = value - target
+        if result.converged and math.isfinite(value):
+            scale = max(scale, abs(value))
         # A producer that flows nothing is past the pressure that stops it, whatever the other
         # phases do there, not a match for a rate target of zero
         is_idle = (not is_injector) and target == 0.0 and value == 0.0
@@ -2279,7 +2319,9 @@ def bisect_woldesemayat_ghajar(
                 closest = update_closest(closest=closest, trial=trial, value=value, target=target)
                 if closest.bhp == trial:
                     saved = save_connection_rates(workspace=workspace)
-            if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
+            if not is_idle and abs(gap) <= get_rate_band(
+                rate_tolerance=rate_tolerance, target=target, scale=scale
+            ):
                 target_hit = True
                 break
         elif not math.isfinite(gap):
@@ -2365,6 +2407,7 @@ def bisect_hydrostatic(
         surface_gas_rate=0.0,
     )
     closest = make_closest()
+    scale = 0.0
     saved = save_connection_rates(workspace=workspace)
     target_hit = False
     is_finishing = False
@@ -2402,6 +2445,8 @@ def bisect_hydrostatic(
             )
 
         gap = value - target
+        if result.converged and math.isfinite(value):
+            scale = max(scale, abs(value))
         # A producer that flows nothing is past the pressure that stops it, whatever the other
         # phases do there, not a match for a rate target of zero
         is_idle = (not is_injector) and target == 0.0 and value == 0.0
@@ -2412,7 +2457,9 @@ def bisect_hydrostatic(
                 closest = update_closest(closest=closest, trial=trial, value=value, target=target)
                 if closest.bhp == trial:
                     saved = save_connection_rates(workspace=workspace)
-            if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
+            if not is_idle and abs(gap) <= get_rate_band(
+                rate_tolerance=rate_tolerance, target=target, scale=scale
+            ):
                 target_hit = True
                 break
         elif not math.isfinite(gap):
@@ -2494,6 +2541,7 @@ def bisect_uniform(
         surface_gas_rate=0.0,
     )
     closest = make_closest()
+    scale = 0.0
     saved = save_connection_rates(workspace=workspace)
     target_hit = False
     is_finishing = False
@@ -2528,6 +2576,8 @@ def bisect_uniform(
             )
 
         gap = value - target
+        if result.converged and math.isfinite(value):
+            scale = max(scale, abs(value))
         # A producer that flows nothing is past the pressure that stops it, whatever the other
         # phases do there, not a match for a rate target of zero
         is_idle = (not is_injector) and target == 0.0 and value == 0.0
@@ -2538,7 +2588,9 @@ def bisect_uniform(
                 closest = update_closest(closest=closest, trial=trial, value=value, target=target)
                 if closest.bhp == trial:
                     saved = save_connection_rates(workspace=workspace)
-            if abs(gap) <= rate_tolerance * max(abs(target), 1.0):
+            if not is_idle and abs(gap) <= get_rate_band(
+                rate_tolerance=rate_tolerance, target=target, scale=scale
+            ):
                 target_hit = True
                 break
         elif not math.isfinite(gap):

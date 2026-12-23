@@ -216,6 +216,19 @@ class TestFormatWellVolume:
         assert (getattr(shown, "style", "") == "red") is red
 
 
+class TestFormatWellVolumeRoundOff:
+    @pytest.mark.parametrize("value", [-1e-17, -0.04, -0.0])
+    def test_a_volume_that_shows_as_zero_is_a_plain_zero(self, value: float) -> None:
+        from bores.simulation.observers import format_well_volume
+
+        assert format_well_volume(value, ",.1f") == "0.0"
+
+    def test_a_missing_volume_stays_a_dash(self) -> None:
+        from bores.simulation.observers import format_well_volume
+
+        assert format_well_volume(float("nan"), ",.1f") == "-"
+
+
 class TestFormatOrDash:
     @pytest.mark.parametrize(
         ("value", "spec", "expected"),

@@ -297,11 +297,16 @@ def format_well_volume(value: Number, spec: str) -> Text | str:
 
     :param value: The rate or volume.
     :param spec: Format specification for a number.
-    :returns: The text, a dash for `NaN`, in red when negative.
+    :returns: The text, a dash for `NaN`, in red when negative. A value that shows as zero is
+        shown as a plain zero, so round-off such as `-1e-17` does not read as `-0.0` in red.
     """
     from rich.text import Text
 
     shown = format_or_dash(value, spec)
+    if value != value:
+        return shown
+    if float(shown.replace(",", "")) == 0.0:
+        return shown.lstrip("-")
     return Text(shown, style="red") if value < 0 else shown
 
 

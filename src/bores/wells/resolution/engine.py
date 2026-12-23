@@ -269,12 +269,14 @@ def warn_if_rate_target_missed(
     lowest bottom-hole pressure it is searched down to, or when its rate jumps with the
     bottom-hole pressure, as a connection turns from taking fluid to giving it, so that no
     pressure gives the target. The solve returns the nearest bottom-hole pressure it found.
+    A target of zero is never warned about: how near to nothing is near enough depends on how
+    much the well flows, which the search judges, and a well held to no rate is shut in effect.
 
     :param well_name: Name of the well, for the message.
     :param target_rate: The rate the well was asked to reach.
     :param achieved_rate: The rate at the bottom-hole pressure the solve returned.
     """
-    if not (math.isfinite(achieved_rate) and math.isfinite(target_rate)):
+    if not (math.isfinite(achieved_rate) and math.isfinite(target_rate)) or target_rate == 0.0:
         return
 
     miss = abs(achieved_rate - target_rate) / max(abs(target_rate), 1.0)
