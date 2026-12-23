@@ -215,7 +215,14 @@ def read_peak_rss() -> Number | None:
     try:
         import resource
     except ImportError:
-        return None
+        # Windows has no `resource`, but keeps the peak itself
+        try:
+            import psutil
+
+            peak = getattr(psutil.Process().memory_info(), "peak_wset", None)
+        except ImportError:
+            return None
+        return None if peak is None else peak / 2**20
 
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     # Bytes on macOS, KiB elsewhere

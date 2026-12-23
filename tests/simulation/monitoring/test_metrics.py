@@ -2,9 +2,12 @@
 
 import logging
 import pickle
+import sys
+import types
 
 import attrs
 import numpy as np
+import psutil
 import pytest
 
 from bores.errors import ValidationError
@@ -21,6 +24,7 @@ from bores.simulation.monitoring.metrics import (
     peak_rss,
     pressure_spread,
     process_rss,
+    read_peak_rss,
     render_metrics,
     seconds_per_newton_iteration,
 )
@@ -141,6 +145,19 @@ class TestMetricsOfARun:
             pytest.skip("memory cannot be read here")
         assert (table["process_rss"] > 0).all()
         assert (table["peak_rss"] >= table["process_rss"] * 0.99).all()
+
+    def test_the_peak_comes_from_the_system_where_there_is_no_resource_module(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # As on Windows
+        monkeypatch.setitem(sys.modules, "resource", None)
+        memory = types.SimpleNamespace(rss=1, peak_wset=3 * 2**20)
+        monkeypatch.setattr(
+            psutil, "Process", lambda: types.SimpleNamespace(memory_info=lambda: memory)
+        )
+        assert read_peak_rss() == 3.0
+        del memory.peak_wset
+        assert read_peak_rss() is None
 
     def test_the_run_info_has_the_bytes_of_the_solver_workspace(self) -> None:
         history = run_with_metrics([])
