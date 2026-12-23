@@ -28,6 +28,7 @@ import attrs
 import numpy as np
 
 from bores.errors import ValidationError
+from bores.logs.utils import format_duration
 from bores.simulation.metrics import render_metrics
 from bores.types import Integer, Number
 
@@ -38,6 +39,9 @@ if typing.TYPE_CHECKING:
     from bores.simulation.run import RunSummary
 
 logger = logging.getLogger(__name__)
+PANEL_PADDING = (1, 3)
+"""Blank lines above and below, and blank columns either side, of the live panel's content."""
+
 progress_logger = logging.getLogger("bores.simulation.progress")
 """Where `LogObserver` writes, so a route can take the progress lines apart from the rest."""
 
@@ -438,11 +442,11 @@ class HistoryObserver(RunObserver):
 
         cuts = ", ".join(f"{name} x{count}" for name, count in sorted(reasons.items())) or "none"
         return (
-            f"{len(self.steps)} steps to day {self.steps[-1].time:g} in {total_wall:.1f} s\n"
+            f"{len(self.steps)} steps to day {self.steps[-1].time:g} in {format_duration(total_wall)}\n"
             f"cut steps: {len(self.rejections)} ({cuts})\n"
             f"Newton iterations per step: mean {np.mean(np.asarray(iterations)):.1f}, max {max(iterations)}\n"
-            f"wall time per step: median {self.wall_time_percentile(50) * 1e3:.0f} ms, "
-            f"95th percentile {self.wall_time_percentile(95) * 1e3:.0f} ms\n"
+            f"wall time per step: median {format_duration(self.wall_time_percentile(50))}, "
+            f"95th percentile {format_duration(self.wall_time_percentile(95))}\n"
             f"step size: min {min(r.step_size for r in self.steps):g}, "
             f"max {max(r.step_size for r in self.steps):g} days"
         )
@@ -483,7 +487,7 @@ class LogObserver(RunObserver):
             f"step {report.step} day {report.time:g} dt {report.step_size:g} "
             f"newton {report.newton_iterations} cuts {report.cuts} "
             f"p {report.average_pressure:.1f} ({report.minimum_pressure:.1f}"
-            f"-{report.maximum_pressure:.1f}) {report.wall_time * 1e3:.0f} ms"
+            f"-{report.maximum_pressure:.1f}) {format_duration(report.wall_time)}"
             + (f" {render_metrics(self.metrics, report.metrics)}" if report.metrics else ""),
         )
 
@@ -502,7 +506,7 @@ class LogObserver(RunObserver):
             self.logger.log(
                 self.level,
                 f"Run done: {summary.steps} steps, {summary.rejections} cuts, "
-                f"{summary.newton_iterations} Newton iterations, {summary.wall_time:.1f} s.",
+                f"{summary.newton_iterations} Newton iterations, {format_duration(summary.wall_time)}.",
             )
 
 
@@ -570,7 +574,7 @@ class ProgressObserver(RunObserver):
             print(
                 f"{summary.steps} steps, {summary.rejections} cut, "
                 f"{summary.newton_iterations} Newton iterations, "
-                f"{summary.wall_time:.1f} s{reason}"
+                f"{format_duration(summary.wall_time)}{reason}"
             )
         self.bar = None
 
@@ -628,24 +632,6 @@ class LivePanelObserver(RunObserver):
             self.live.stop()
             self.live = None
 
-    @staticmethod
-    def format_duration(seconds: Number) -> str:
-        """`seconds` as `1h 02m 03s`, `2m 03s`, `4.25s` or `312.5ms`."""
-        seconds = max(0.0, float(seconds))
-        if seconds < 1.0:
-            return f"{seconds * 1000.0:.1f}ms"
-        if seconds < 60.0:
-            return f"{seconds:.2f}s"
-
-        seconds = int(seconds)
-        hours, remainder = divmod(seconds, 3600)
-        minutes, seconds = divmod(remainder, 60)
-        if hours:
-            return f"{hours}h {minutes:02d}m {seconds:02d}s"
-        if minutes:
-            return f"{minutes}m {seconds:02d}s"
-        return f"{seconds}s"
-
     def build_metrics_table(self, *, info: RunInfo, step: Integer) -> typing.Any | None:
         """
         Builds the table of the run's metrics, in the order they were configured.
@@ -696,7 +682,12 @@ class LivePanelObserver(RunObserver):
         info = self.info
         elapsed = clock.perf_counter() - self.started
         if report is None or info is None:
-            return Panel(Text("starting", style="dim"), title="BORES", border_style="cyan")
+            return Panel(
+                Text("starting", style="dim"),
+                title="BORES",
+                border_style="cyan",
+                padding=PANEL_PADDING,
+            )
 
         total = info.simulation_time or 1.0
         fraction = min(1.0, report.time / total)
@@ -709,8 +700,8 @@ class LivePanelObserver(RunObserver):
             bar,
             Text(
                 f"{fraction:.0%}  day {report.time:g} of {total:g}  "
-                f"elapsed {self.format_duration(elapsed)}  "
-                f"left {self.format_duration(remaining)}",
+                f"elapsed {format_duration(elapsed)}  "
+                f"left {format_duration(remaining)}",
                 style="bold",
             ),
         )
@@ -744,7 +735,7 @@ class LivePanelObserver(RunObserver):
             f"{self.newton_total / max(report.step, 1):.1f}",
             f"{report.switches}",
             Text(f"{self.cuts}", style="yellow" if self.cuts else "dim"),
-            f"{report.wall_time * 1e3:.0f} ms",
+            format_duration(report.wall_time),
         )
 
         tolerance = info.newton_tolerance
@@ -829,12 +820,13 @@ class LivePanelObserver(RunObserver):
             else:
                 border, subtitle = (
                     "green",
-                    f"finished in {self.format_duration(summary.wall_time)}",
+                    f"finished in {format_duration(summary.wall_time)}",
                 )
         return Panel(
             Group(*parts),
             title=f"BORES · {info.title}" if info.title else "BORES",
             subtitle=subtitle,
             border_style=border,
+            padding=PANEL_PADDING,
             expand=False,
         )

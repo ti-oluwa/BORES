@@ -149,8 +149,6 @@ class TestPanelRendering:
     def drawn(self):
         from rich.console import Console
 
-        from bores.simulation.observers import LivePanelObserver
-
         class Capture(RunObserver):
             def __init__(self) -> None:
                 self.info = None
@@ -226,7 +224,6 @@ class TestPanelMetrics:
         from rich.console import Console
 
         from bores.simulation.metrics import Metric
-        from bores.simulation.observers import LivePanelObserver
 
         class Capture(RunObserver):
             def on_run_start(self, info) -> None:
@@ -276,22 +273,3 @@ class TestPanelMetrics:
     def test_there_is_no_table_before_any_metric_has_a_value(self, shown) -> None:
         draw, _ = shown
         assert "Metrics" not in draw({})
-
-
-class TestFormatDuration:
-    """The panel shows short times in milliseconds and seconds, and long ones in clock units."""
-
-    @pytest.mark.parametrize(
-        ("seconds", "expected"),
-        [
-            (0.0, "0.0ms"),
-            (0.3125, "312.5ms"),
-            (3.482, "3.48s"),
-            (59.994, "59.99s"),
-            (75.9, "1m 15s"),
-            (3723.0, "1h 02m 03s"),
-            (-1.0, "0.0ms"),
-        ],
-    )
-    def test_unit_follows_the_size(self, seconds: float, expected: str) -> None:
-        assert LivePanelObserver.format_duration(seconds) == expected

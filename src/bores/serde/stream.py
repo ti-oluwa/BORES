@@ -15,6 +15,7 @@ import numpy as np
 from typing_extensions import Self
 
 from bores.errors import StorageError, StreamError
+from bores.logs.utils import format_duration
 from bores.serde.base import SerializableT
 from bores.serde.stores.base import DataStore, EntryMeta
 from bores.serde.utils import close_iterator
@@ -452,7 +453,8 @@ class DataStream(typing.Generic[SerializableT]):
         with work_queue.all_tasks_done:
             while work_queue.unfinished_tasks and worker.is_alive():
                 work_queue.all_tasks_done.wait(timeout=self.queue_timeout)
-        logger.debug(f"Queue drain took {time.perf_counter() - t0:.2f}s")
+
+        logger.debug("Queue drain took %s", format_duration(time.perf_counter() - t0))
 
         # Check for errors that occurred during drain
         self._check_io_error()

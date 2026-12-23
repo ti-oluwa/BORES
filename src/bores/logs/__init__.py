@@ -79,6 +79,7 @@ from bores.logs.sinks import MemorySink as MemorySink
 from bores.logs.sinks import StderrSink as StderrSink
 from bores.logs.sinks import StdoutSink as StdoutSink
 from bores.logs.sinks import resolve_sink as resolve_sink
+from bores.logs.utils import format_duration as format_duration
 from bores.logs.utils import reset_warn_once as reset_warn_once
 from bores.logs.utils import timed as timed
 from bores.logs.utils import warn_once as warn_once

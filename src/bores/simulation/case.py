@@ -31,6 +31,7 @@ from bores.initialization import (
     initial_state_needs_equilibration,
     initialize_state_and_rock,
 )
+from bores.logs.utils import format_duration
 from bores.precision import get_compute_dtype, get_dtype
 from bores.reservoir.boundary.aquifers.numerical import NumericalAquifers
 from bores.reservoir.boundary.conditions import BoundaryConditions
@@ -1056,7 +1057,9 @@ def load_case(
         try:
             stage_started = clock.perf_counter()
             grid = Grid.from_deck(deck_file, on_inverted_cells=on_inverted_cells)
-            logger.info("Loaded grid in %.2f s.", clock.perf_counter() - stage_started)
+            logger.info(
+                "Loaded grid in %s.", format_duration(clock.perf_counter() - stage_started)
+            )
         except Exception as exc:
             raise CaseLoadError(f"Failed to load grid from deck file: {title!r}.") from exc
     else:
@@ -1090,7 +1093,9 @@ def load_case(
                 use_default=True,
                 active=active,
             )
-            logger.info("Loaded regions in %.2f s.", clock.perf_counter() - stage_started)
+            logger.info(
+                "Loaded regions in %s.", format_duration(clock.perf_counter() - stage_started)
+            )
         except Exception as exc:
             raise CaseLoadError(f"Failed to load regions from deck file: {title!r}.") from exc
 
@@ -1108,7 +1113,9 @@ def load_case(
                 phases=phases,
                 dtype=dtype,
             )
-            logger.info("Loaded satfunc in %.2f s.", clock.perf_counter() - stage_started)
+            logger.info(
+                "Loaded satfunc in %s.", format_duration(clock.perf_counter() - stage_started)
+            )
         except Exception as exc:
             raise CaseLoadError(
                 f"Failed to load saturation functions from deck file: {title!r}."
@@ -1149,7 +1156,9 @@ def load_case(
                 endpoint_scaling=runspec.saturation_options.endpoint_scaling_enabled,
                 scale_critical_saturations=runspec.saturation_options.scale_critical_saturations,
             )
-            logger.info("Loaded rock in %.2f s.", clock.perf_counter() - stage_started)
+            logger.info(
+                "Loaded rock in %s.", format_duration(clock.perf_counter() - stage_started)
+            )
         except Exception as exc:
             raise CaseLoadError(
                 f"Failed to load rock properties from deck file: {title!r}."
@@ -1212,7 +1221,7 @@ def load_case(
                 phases=phases,
                 salinity=resolved_salinity,
             )
-            logger.info("Loaded PVT in %.2f s.", clock.perf_counter() - stage_started)
+            logger.info("Loaded PVT in %s.", format_duration(clock.perf_counter() - stage_started))
         except Exception as exc:
             raise CaseLoadError(f"Failed to load PVT tables from deck file: {title!r}.") from exc
     else:
@@ -1254,7 +1263,9 @@ def load_case(
                 # `SWATINIT` scaled the capillary pressure curves, which the simulator must use
                 rock = equilibrated_rock
                 reservoir = Reservoir(grid=grid, rock=rock, regions=regions)
-            logger.info("Loaded state in %.2f s.", clock.perf_counter() - stage_started)
+            logger.info(
+                "Loaded state in %s.", format_duration(clock.perf_counter() - stage_started)
+            )
         except Exception as exc:
             raise CaseLoadError(
                 f"Failed to initialize reservoir state from deck file: {title!r}."
@@ -1268,7 +1279,9 @@ def load_case(
                 grid=grid,
                 tubing_performance=tubing_performance,
             )
-            logger.info("Loaded wells in %.2f s.", clock.perf_counter() - stage_started)
+            logger.info(
+                "Loaded wells in %s.", format_duration(clock.perf_counter() - stage_started)
+            )
         except Exception as exc:
             raise CaseLoadError(f"Failed to load wells from deck file: {title!r}.") from exc
 
