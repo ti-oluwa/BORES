@@ -14,7 +14,7 @@ from bores.grids.factories.cartesian import (
 from bores.grids.io.grdecl import load_grdecl
 from bores.grids.utils import (
     FACE_DIRECTION_AXIS_SIGN,
-    make_pyvista_grid,
+    make_pyvista_mesh,
     resolve_boundary_faces_for_box,
 )
 from bores.types import IntArray, OneDimension, UnitSystem
@@ -146,10 +146,10 @@ class TestResolveBoundaryFacesForBox:
 
 
 class TestMakePyvistaGrid:
-    """`make_pyvista_grid` converts a grid to PyVista polyhedra or hexahedra."""
+    """`make_pyvista_mesh` converts a grid to PyVista polyhedra or hexahedra."""
 
     def test_default_cells_are_all_polyhedra(self, cartesian_grid: Grid) -> None:
-        mesh = make_pyvista_grid(cartesian_grid)
+        mesh = make_pyvista_mesh(cartesian_grid)
         assert mesh.n_cells == cartesian_grid.n_cells
         assert (mesh.celltypes == VTK_POLYHEDRON).all()
 
@@ -157,8 +157,8 @@ class TestMakePyvistaGrid:
         self, cartesian_grid: Grid
     ) -> None:
         data = {"index": np.arange(cartesian_grid.n_cells, dtype=float)}
-        polyhedra = make_pyvista_grid(cartesian_grid, cell_data=data)
-        hexahedra = make_pyvista_grid(cartesian_grid, cell_data=data, use_hexahedra=True)
+        polyhedra = make_pyvista_mesh(cartesian_grid, cell_data=data)
+        hexahedra = make_pyvista_mesh(cartesian_grid, cell_data=data, use_hexahedra=True)
         assert (hexahedra.celltypes == VTK_HEXAHEDRON).all()
         assert np.array_equal(hexahedra.cell_data["index"], polyhedra.cell_data["index"])
         volumes = hexahedra.compute_cell_sizes(length=False, area=False)["Volume"]
@@ -213,8 +213,8 @@ class TestMakePyvistaGrid:
         self, corner_point_grid: Grid
     ) -> None:
         data = {"index": np.arange(corner_point_grid.n_cells, dtype=float)}
-        plain = make_pyvista_grid(corner_point_grid, cell_data=data)
-        hexahedra = make_pyvista_grid(corner_point_grid, cell_data=data, use_hexahedra=True)
+        plain = make_pyvista_mesh(corner_point_grid, cell_data=data)
+        hexahedra = make_pyvista_mesh(corner_point_grid, cell_data=data, use_hexahedra=True)
         assert hexahedra.n_cells == plain.n_cells
         assert (hexahedra.celltypes == VTK_HEXAHEDRON).any()
         assert np.array_equal(hexahedra.cell_data["index"], plain.cell_data["index"])
@@ -223,7 +223,7 @@ class TestMakePyvistaGrid:
 
     def test_hollow_keeps_exactly_the_shell_of_a_box(self, cartesian_grid: Grid) -> None:
         data = {"index": np.arange(cartesian_grid.n_cells, dtype=float)}
-        shell = make_pyvista_grid(cartesian_grid, cell_data=data, hollow=True)
+        shell = make_pyvista_mesh(cartesian_grid, cell_data=data, hollow=True)
         nx, ny, nz = cartesian_grid.dimensions
         assert shell.n_cells == nx * ny * nz - (nx - 2) * (ny - 2) * (nz - 2)
         index = np.arange(cartesian_grid.n_cells).reshape(nz, ny, nx)
@@ -231,11 +231,11 @@ class TestMakePyvistaGrid:
         assert not np.isin(shell.cell_data["index"], interior).any()
 
     def test_hollow_with_hexahedra_matches_either_option_alone(self, cartesian_grid: Grid) -> None:
-        both = make_pyvista_grid(cartesian_grid, hollow=True, use_hexahedra=True)
-        shell = make_pyvista_grid(cartesian_grid, hollow=True)
+        both = make_pyvista_mesh(cartesian_grid, hollow=True, use_hexahedra=True)
+        shell = make_pyvista_mesh(cartesian_grid, hollow=True)
         assert both.n_cells == shell.n_cells
         assert (both.celltypes == VTK_HEXAHEDRON).all()
 
     def test_wrong_cell_data_length_raises(self, cartesian_grid: Grid) -> None:
         with pytest.raises(ValueError):
-            make_pyvista_grid(cartesian_grid, cell_data={"bad": np.zeros(3)})
+            make_pyvista_mesh(cartesian_grid, cell_data={"bad": np.zeros(3)})

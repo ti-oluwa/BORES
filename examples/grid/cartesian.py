@@ -24,7 +24,7 @@ import numpy as np
 import pyvista as pv
 
 from bores.grids.io.grdecl import load_grdecl
-from bores.grids.utils import make_pyvista_grid
+from bores.grids.utils import make_pyvista_mesh
 from bores.units import UNIT_SYSTEM
 
 # Load
@@ -91,7 +91,7 @@ if grid.fault_face_indices:
 
 # Convert to PyVista grid
 print("\nConverting to PyVista ...")
-pore_volume_grid = make_pyvista_grid(
+pore_volume_grid = make_pyvista_mesh(
     grid,
     cell_data={
         "porosity": porosity,

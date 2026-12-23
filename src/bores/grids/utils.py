@@ -21,7 +21,7 @@ from bores.types import (
     TwoDimensions,
 )
 
-__all__ = ["make_pyvista_grid", "resolve_boundary_faces_for_box"]
+__all__ = ["make_pyvista_mesh", "resolve_boundary_faces_for_box"]
 
 
 SIDE_ALIASES: dict[str, Side] = {
@@ -862,7 +862,7 @@ def fill_cell_entries(
         out[first] = position - first - np.int64(1)
 
 
-def make_pyvista_grid(
+def make_pyvista_mesh(
     grid: Grid,
     *,
     cell_data: Mapping[str, NumberArray[OneDimension]] | None = None,
@@ -870,7 +870,7 @@ def make_pyvista_grid(
     use_hexahedra: bool = False,
 ) -> typing.Any:
     """
-    Converts a `bores.grids.base.Grid` to a `pyvista.UnstructuredGrid`.
+    Converts a `bores.grids.base.Grid` to a `pyvista.UnstructuredGrid` mesh.
 
     Each grid cell is represented as a **VTK polyhedron (type 42)** built
     from the cell's actual face and vertex geometry. This is geometrically
@@ -924,11 +924,11 @@ def make_pyvista_grid(
     Example:
 
     ```python
-    from bores.grids.utils import make_pyvista_grid
+    from bores.grids.utils import make_pyvista_mesh
     import pyvista as pv
 
     pressure = np.zeros((n_cells,))
-    pv_grid = make_pyvista_grid(
+    pv_grid = make_pyvista_mesh(
         grid,
         cell_data={"pressure": pressure},
         hollow=True,
