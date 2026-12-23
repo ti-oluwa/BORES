@@ -5,7 +5,7 @@ import typing
 
 import attrs
 
-from bores.errors import ValidationError
+from bores.errors import ValidationError, WellConvergenceError
 from bores.types import Boolean, IntArray, Integer, OneDimension
 from bores.wells.compile import UNSET_INT, CompiledWellSystem
 from bores.wells.hydraulics.base import (
@@ -125,15 +125,18 @@ def resolve_wells(
         get_surface_sample=get_surface_sample,
         stacked_fluids=stacked_fluids,
     ):
-        resolve_well_control(
-            compiled_system=compiled_system,
-            well_row=well_row,
-            tubing_performance=get_tubing_performance(well_row),
-            connection_fluids=get_connection_fluids(well_row),
-            workspace=workspace,
-            spec=spec,
-            surface_sample=(get_surface_sample(well_row) if get_surface_sample else None),
-        )
+        try:
+            resolve_well_control(
+                compiled_system=compiled_system,
+                well_row=well_row,
+                tubing_performance=get_tubing_performance(well_row),
+                connection_fluids=get_connection_fluids(well_row),
+                workspace=workspace,
+                spec=spec,
+                surface_sample=(get_surface_sample(well_row) if get_surface_sample else None),
+            )
+        except WellConvergenceError as exc:
+            raise WellConvergenceError(f"Well {compiled_system.names[well_row]!r}: {exc}") from exc
 
     outcomes: dict[str, GroupEconomicLimitOutcome] = {}
     if group_controls is not None:

@@ -10,7 +10,7 @@ import typing
 import numba
 import numpy as np
 
-from bores.errors import StopSimulation, ValidationError
+from bores.errors import StopSimulation, ValidationError, WellConvergenceError
 from bores.types import Boolean, IntArray, Integer, NumberArray, OneDimension, PhaseValues
 from bores.wells.compile import (
     UNSET_INT,
@@ -152,6 +152,7 @@ def find_lowest_guide_rate_member(
     best_weight = guide_rates[members[0]]
     if math.isnan(best_weight):
         best_weight = 1.0
+
     for position in range(1, members.shape[0]):
         weight = guide_rates[members[position]]
         if math.isnan(weight):
@@ -230,15 +231,18 @@ def reallocate_and_reresolve(
     ]
     for name in reresolved:
         well_row = well_system.well_row(name=name)
-        resolve_well_control(
-            compiled_system=well_system,
-            well_row=well_row,
-            tubing_performance=get_tubing_performance(well_row),
-            connection_fluids=get_connection_fluids(well_row),
-            workspace=workspace,
-            spec=spec,
-            surface_sample=get_surface_sample(well_row),
-        )
+        try:
+            resolve_well_control(
+                compiled_system=well_system,
+                well_row=well_row,
+                tubing_performance=get_tubing_performance(well_row),
+                connection_fluids=get_connection_fluids(well_row),
+                workspace=workspace,
+                spec=spec,
+                surface_sample=get_surface_sample(well_row),
+            )
+        except WellConvergenceError as exc:
+            raise WellConvergenceError(f"Well {name!r}: {exc}") from exc
     redistribute_group_shortfall(
         group_name=group_name,
         allocated_wells=reresolved,

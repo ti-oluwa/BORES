@@ -1,6 +1,5 @@
 """Top-level well-control resolution. One well's row per call."""
 
-import functools
 import logging
 import math
 import typing
@@ -10,16 +9,14 @@ import numpy.typing as npt
 
 from bores.blackoil.pvt.data import get_stb_to_volume_factor
 from bores.constants import c
-from bores.errors import StopSimulation, ValidationError, WellConvergenceError
+from bores.errors import StopSimulation, ValidationError
 from bores.types import (
     IntArray,
     Integer,
     Number,
     NumberArray,
     OneDimension,
-    P,
     PhaseValues,
-    R,
 )
 from bores.wells.compile import (
     STOPPED_WELL_TAG,
@@ -184,26 +181,6 @@ def build_well_perforation_workspace(
     )
 
 
-def name_well_in_convergence_errors(func: typing.Callable[P, R]) -> typing.Callable[P, R]:
-    """
-    Wraps a keyword-only well resolution function so that a `WellConvergenceError` it raises
-    names the well it was resolving.
-
-    :param func: A function taking `compiled_system` and `well_row` as keyword arguments.
-    :returns: The wrapped function.
-    """
-
-    @functools.wraps(func)
-    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-        try:
-            return func(*args, **kwargs)
-        except WellConvergenceError as exc:
-            name = kwargs["compiled_system"].names[kwargs["well_row"]]  # type: ignore[attr-defined]
-            raise WellConvergenceError(f"Well {name!r}: {exc}") from exc
-
-    return wrapper
-
-
 def warn_if_thp_target_missed(*, well_name: str, target_thp: Number, achieved_thp: Number) -> None:
     """
     Logs a warning if a well under THP control did not reach its target.
@@ -268,6 +245,7 @@ def report_tubing_head_pressure(
         or (tubing.wellbore is not None and surface_sample is not None)
     ):
         return None
+
     total_rate = rates.oil + rates.water + rates.gas
     if (
         tubing.needs_surface_sample
@@ -291,7 +269,6 @@ def report_tubing_head_pressure(
     return None
 
 
-@name_well_in_convergence_errors
 def resolve_well_control(
     *,
     compiled_system: CompiledWellSystem,
@@ -357,8 +334,8 @@ def resolve_well_control(
     ):
         control_mode = group_mode
         target_rate = workspace.group_target_rates[well_row]
-    reference_depth = compiled_system.reference_depths[well_row]
 
+    reference_depth = compiled_system.reference_depths[well_row]
     perforations = compiled_system.perforations
     perforation_start, perforation_end = (
         perforations.well_offsets[well_row],

@@ -12,7 +12,7 @@ import numba
 import numpy as np
 import numpy.typing as npt
 
-from bores.errors import ValidationError
+from bores.errors import ValidationError, WellConvergenceError
 from bores.types import Integer, Number
 from bores.wells.compile import (
     GROUP_TO_INJECTOR_MODE_TAG,
@@ -401,15 +401,18 @@ def redistribute_group_shortfall(
             total_shortfall=total_shortfall,
         )
         for idx in headroom_members[:n_headroom]:
-            resolve_well_control(
-                compiled_system=well_system,
-                well_row=idx,
-                tubing_performance=get_tubing_performance(idx),
-                connection_fluids=get_connection_fluids(idx),
-                workspace=workspace,
-                spec=spec,
-                surface_sample=resolved_get_surface_sample(idx),
-            )
+            try:
+                resolve_well_control(
+                    compiled_system=well_system,
+                    well_row=idx,
+                    tubing_performance=get_tubing_performance(idx),
+                    connection_fluids=get_connection_fluids(idx),
+                    workspace=workspace,
+                    spec=spec,
+                    surface_sample=resolved_get_surface_sample(idx),
+                )
+            except WellConvergenceError as exc:
+                raise WellConvergenceError(f"Well {well_system.names[idx]!r}: {exc}") from exc
             name = well_system.names[idx]
             if name in reresolved:
                 reresolved.remove(name)
