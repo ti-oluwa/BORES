@@ -1,4 +1,4 @@
-"""Building a `SimulationCase` from a deck: the checks of the deck first, then every part in turn."""
+"""Building a `SimulationCase` from a deck, with the checks of what the deck has to give."""
 
 import logging
 import time as clock
@@ -72,12 +72,7 @@ from bores.wells.deck import load_summary_quantities as load_well_summary_quanti
 from bores.wells.model import TubingPerformance, WellSystem
 from bores.wells.schedule import check_vfp_references
 
-__all__ = [
-    "check_cell_counts",
-    "check_deck_requirements",
-    "load_case",
-    "load_summary_schedule",
-]
+__all__ = ["check_cell_counts", "check_deck_requirements", "load_case", "load_summary_schedule"]
 
 logger = logging.getLogger(__name__)
 

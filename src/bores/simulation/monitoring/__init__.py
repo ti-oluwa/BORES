@@ -1,7 +1,7 @@
 """
 Watching a run: what each step did, as data, and ready-made ways to look at it.
 
-The run loop (`bores.simulation.run.run`) reports to *observers* (`RunObserver`). It never draws
+The run loop (`bores.simulation.case.run`) reports to *observers* (`RunObserver`). It never draws
 anything itself, so a headless run, a notebook, a terminal and a test all watch the same events. A
 report is frozen data (numbers, tuples, names), so an observer can keep it, send it elsewhere or
 write it out.

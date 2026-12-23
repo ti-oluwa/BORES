@@ -1,4 +1,9 @@
-"""What the run of a case gives back: `RunSummary`, and `RunUpdate`, which adds a state."""
+"""
+What the run of a case gives back: `RunSummary`, and `RunUpdate`, which adds a state.
+
+It does not import the loop (`bores.simulation.case.run`), so the run control, the observers and
+the ensemble can use it alone.
+"""
 
 import typing
 
@@ -6,10 +11,11 @@ import attrs
 
 from bores.blackoil.state import BlackOilModelState
 from bores.schedule.summary import SummaryReport
+from bores.simulation.monitoring.reports import StepReport
 from bores.solvers.ledger import MaterialBalanceLedger
 from bores.types import Boolean, Integer, Number
 
-__all__ = ["RunSummary", "RunUpdate"]
+__all__ = ["RunSummary", "RunUpdate", "YieldStates"]
 
 
 @attrs.define(slots=True)
@@ -60,6 +66,10 @@ class RunSummary:
     The summary vectors the case's schedule recorded during the run: `case.summary`, which the
     `SUMMARY` section of a deck fills. `report.as_dataframe()` is the table of them.
     """
+
+
+YieldStates = bool | typing.Collection[int] | typing.Callable[[StepReport], bool]
+"""What `yield_states` takes: a switch, the accepted step numbers wanted, or a predicate."""
 
 
 class RunUpdate(typing.NamedTuple):

@@ -14,8 +14,8 @@ from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepRe
 from bores.types import Integer
 
 if typing.TYPE_CHECKING:
+    from bores.simulation.case.results import RunSummary
     from bores.simulation.monitoring.metrics import Metric
-    from bores.simulation.results import RunSummary
 
 __all__ = ["Display", "LogObserver", "ProgressObserver", "build_display_observer"]
 

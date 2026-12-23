@@ -78,6 +78,8 @@ from bores.reservoir.temperature import Temperature
 from bores.schedule.summary import SummaryReport
 from bores.serde.utils import safe_json_dumps
 from bores.simulation.case.base import SimulationCase
+from bores.simulation.case.results import RunSummary
+from bores.simulation.case.run import run_case
 from bores.simulation.control import RunGroup, RunHandle, RunStatus, leave_current, make_current
 from bores.simulation.ensemble.displays import (
     EnsembleInfo,
@@ -114,8 +116,6 @@ from bores.simulation.monitoring.metrics import (
 )
 from bores.simulation.monitoring.observers import RunObserver, notify
 from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport, WellReport
-from bores.simulation.results import RunSummary
-from bores.simulation.run import run_case
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.ledger import MaterialBalanceLedger
 from bores.types import Boolean, Integer, Number, UnitSystem
@@ -2236,8 +2236,10 @@ class EnsembleRun:
             for event in self.executor.close():
                 for _ in self.handle_event(event):
                     pass
+
             for member_id in self.scheduler.running_ids:
                 self.scheduler.report_stopped(member_id=member_id, reason=reason)
+
             for _ in self.collect_ended():
                 pass
         finally:
@@ -2260,13 +2262,41 @@ def run_ensemble(
     group: RunGroup | None = None,
 ) -> typing.Generator[EnsembleUpdate, None, None]:
     """
-    Runs an ensemble. `bores.run` documents the arguments. Arguments that make no sense are refused
-    here, before the first member runs.
+    Runs the members of an ensemble, one after another or in worker processes, yielding progress.
 
-    :returns: A generator of `EnsembleUpdate`.
+    Arguments that make no sense are refused here, before the first member runs. The members run as
+    the generator is iterated over. Each works on a copy of its case, so an ensemble can be run
+    again. A member that fails does not raise: its `MemberResult` says why.
+
+    :param ensemble: The ensemble: its members, the executor that runs them, the limits on workers,
+        memory, time and failures, and what to write to disk.
+    :param newton_options: Newton options that take the place of those of every member's case.
+        `None` (the default) uses each case's own.
+    :param observers: `EnsembleObserver`s told of the start and the end of the ensemble and of its
+        members, and of the latest step of each running one. One that raises is logged and dropped.
+        None by default.
+    :param member_observers: A function that is given a member's id and returns the `RunObserver`s
+        of its run. They hear of every step, and live in the process the member runs in, so with
+        worker processes it has to pickle. `None` (the default) for no such observers.
+    :param metrics: `Metric`s evaluated in every member's run, each as often as its `every` says.
+        One that raises is recorded as `NaN`. None by default.
+    :param display: How to show progress, one display for all members: `"panel"` for a live
+        terminal panel, `"bar"` for a progress bar, `"log"` for lines in the log, or `"none"` (the
+        default).
+    :param every: Accepted steps of a member between two lines of the log, 1 by default. The bar
+        and the panel ignore it.
+    :param validate: Whether to check each member's case with `SimulationCase.validate` before it
+        runs. `True` by default.
+    :param group: The `RunGroup` to add a handle to for each member, to stop them together or one
+        by one. Its name takes the place of the ensemble's in the run ids. `None` (the default)
+        makes one with the ensemble's name for the time of the run.
+    :returns: A generator of `EnsembleUpdate`: one when a member starts, moves on or ends, and a
+        last one when the ensemble ends. Its `summary` is one live object with every member's
+        result so far.
     :raises ValidationError: If an observer is not an `EnsembleObserver`, two metrics share a name,
         `display` is unknown, or the results directory cannot be used.
-    :raises EnsembleError: If this is a worker process that runs its parent's script again.
+    :raises EnsembleError: If this is a worker process that runs its parent's script again. While
+        iterating, after the last update, if more members failed than `Ensemble.maximum_failures`.
     """
     if os.environ.get(WORKER_MARKER, str(os.getpid())) != str(os.getpid()):
         raise EnsembleError(MISSING_GUARD)
@@ -2279,6 +2309,7 @@ def run_ensemble(
                 "pass `output=EnsembleOutput(history=True)` to the ensemble and call "
                 "`MemberResult.load_history()`."
             )
+
     # Refuses repeated names, which would otherwise fail every member
     MetricRecorder(metrics)
     live = list(observers)

@@ -1,16 +1,13 @@
 """
-Running a simulation: `run`, and the loop that drives one case.
+Running one case: `run_case`, and the loop it drives.
 
-`run` returns a generator. By default, it builds no states and yields the `RunSummary` alone after
-every accepted step, which is all a caller needs who only wants the summary report. With
-`yield_states=True` it yields a `RunUpdate`, the model state with the `RunSummary` so far, first
-for the initial state, then after every `output_frequency` accepted steps and after the last
-one.
+By default, the generator builds no states and yields the `RunSummary` alone after every accepted
+step, which is all a caller needs who only wants the summary report. With `yield_states=True` it
+yields a `RunUpdate`, the model state with the `RunSummary` so far, first for the initial state,
+then after every `output_frequency` accepted steps and after the last one.
 
 The summary is one live object, so the last item yielded is the finished summary.
-It owns the clock and the schedule. The solver (`bores.solvers`) owns the step.
-
-`run` only picks the runner: `run_case` for one case, `bores.simulation.ensemble` for several.
+The loop owns the clock and the schedule. The solver (`bores.solvers`) owns the step.
 """
 
 import logging
@@ -23,16 +20,16 @@ import numpy as np
 from bores import logs
 from bores.blackoil.state import BlackOilModelState, load_model_state
 from bores.constants import ConstantsContext
-from bores.errors import StopSimulation, ValidationError
+from bores.errors import StopSimulation
 from bores.reservoir.workspace import load_reservoir_state
 from bores.schedule.base import Firings
 from bores.simulation.case.base import SimulationCase
-from bores.simulation.control import RunGroup, RunHandle, RunStatus, leave_current, make_current
+from bores.simulation.case.results import RunSummary, RunUpdate, YieldStates
+from bores.simulation.control import RunHandle, RunStatus, leave_current, make_current
 from bores.simulation.monitoring.displays import Display, build_display_observer
 from bores.simulation.monitoring.metrics import Metric, MetricContext, MetricRecorder, count_bytes
 from bores.simulation.monitoring.observers import RunObserver, notify
 from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport, WellReport
-from bores.simulation.results import RunSummary, RunUpdate
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.convergence import ConvergenceReport
 from bores.solvers.ledger import build_ledger, compute_in_place_volumes
@@ -45,16 +42,7 @@ from bores.timestep.control import Time, Timer
 from bores.types import Boolean, FluidPhase, Integer, Number, UnitSystem
 from bores.wells.compile import WellKind
 
-__all__ = ["YieldStates", "run", "run_case", "states_of"]
-
-if typing.TYPE_CHECKING:
-    from bores.simulation.ensemble.displays import EnsembleObserver
-    from bores.simulation.ensemble.run import (
-        Ensemble,
-        EnsembleUpdate,
-        MemberObserverFactory,
-        MemberSource,
-    )
+__all__ = ["run_case"]
 
 logger = logging.getLogger(__name__)
 
@@ -65,178 +53,6 @@ PRESSURE_UNITS: dict[UnitSystem, str] = {
     UnitSystem.SI: "Pa",
 }
 """The unit pressures are shown in, by unit system."""
-
-
-YieldStates = bool | typing.Collection[int] | typing.Callable[[StepReport], bool]
-"""What `yield_states` takes: a switch, the accepted step numbers wanted, or a predicate."""
-
-
-@typing.overload
-def run(
-    case: SimulationCase,
-    *,
-    yield_states: typing.Literal[False] = False,
-    newton_options: NewtonOptions | None = None,
-    observers: typing.Sequence[RunObserver] = (),
-    metrics: typing.Sequence[Metric] = (),
-    display: Display = "none",
-    every: Integer = 1,
-    validate: Boolean = True,
-    handle: RunHandle | None = None,
-) -> typing.Generator[RunSummary, None, None]: ...
-@typing.overload
-def run(
-    case: SimulationCase,
-    *,
-    yield_states: typing.Literal[True],
-    newton_options: NewtonOptions | None = None,
-    observers: typing.Sequence[RunObserver] = (),
-    metrics: typing.Sequence[Metric] = (),
-    display: Display = "none",
-    every: Integer = 1,
-    validate: Boolean = True,
-    handle: RunHandle | None = None,
-) -> typing.Generator[RunUpdate, None, None]: ...
-@typing.overload
-def run(
-    case: SimulationCase,
-    *,
-    yield_states: YieldStates,
-    newton_options: NewtonOptions | None = None,
-    observers: typing.Sequence[RunObserver] = (),
-    metrics: typing.Sequence[Metric] = (),
-    display: Display = "none",
-    every: Integer = 1,
-    validate: Boolean = True,
-    handle: RunHandle | None = None,
-) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
-
-
-@typing.overload
-def run(
-    case: "Ensemble | typing.Iterable[MemberSource]",
-    *,
-    newton_options: NewtonOptions | None = None,
-    observers: "typing.Sequence[EnsembleObserver]" = (),
-    metrics: typing.Sequence[Metric] = (),
-    display: Display = "none",
-    every: Integer = 1,
-    validate: Boolean = True,
-    member_observers: "MemberObserverFactory | None" = None,
-    group: RunGroup | None = None,
-) -> "typing.Generator[EnsembleUpdate, None, None]": ...
-
-
-def run(
-    case: "SimulationCase | Ensemble | typing.Iterable[MemberSource]",
-    *,
-    yield_states: YieldStates = False,
-    newton_options: NewtonOptions | None = None,
-    observers: "typing.Sequence[RunObserver] | typing.Sequence[EnsembleObserver]" = (),
-    metrics: typing.Sequence[Metric] = (),
-    display: Display = "none",
-    every: Integer = 1,
-    validate: Boolean = True,
-    handle: RunHandle | None = None,
-    member_observers: "MemberObserverFactory | None" = None,
-    group: RunGroup | None = None,
-) -> "typing.Generator[RunUpdate | RunSummary | EnsembleUpdate, None, None]":
-    """
-    Runs one case, or every member of an ensemble, yielding progress along the way.
-
-    One case runs to the end of its timer. The run's constants (`case.runspec.constants`) are in
-    force while it runs, and the arrays of the states it yields have the case's precision
-    (`case.output_dtype`). The solve itself is in double precision.
-
-    An ensemble, or several cases or decks, yields an `EnsembleUpdate` when a member starts, moves
-    on and ends, and one at the end whose `summary` holds every member's result:
-
-    ```python
-    *_, last = bores.run([case, other_case])
-    last.summary.as_dataframe()
-    ```
-
-    :param case: The case, whose timer is advanced, so it is run once. Or an `Ensemble`, or several
-        cases, decks, `DeckMember`s or `Member`s, which become an `Ensemble` with its defaults. An
-        ensemble works on copies, so its cases can be run again.
-    :param yield_states: `False` (the default) builds no states and yields the `RunSummary` after
-        every accepted step. `True` yields a `RunUpdate` of the state and the summary at the
-        initial state, at every `output_frequency`-th accepted step, at report times and at the
-        end. To choose the states, give the accepted step numbers wanted (`{0, 10, 50}`, with 0
-        for the initial state) or a predicate of the accepted step's `StepReport`
-        (`lambda report: report.time >= 365`). Those yield a `RunUpdate` only at the steps chosen
-        and at the last one, so the final state and summary are never missed. One case only.
-    :param newton_options: Overrides `case.runspec.newton_options`, of every member.
-    :param observers: Observers of the run (`bores.simulation.monitoring`), told of the start, of
-        every accepted and cut step and of the end. One that raises is dropped from the run. For
-        an ensemble, `EnsembleObserver`s.
-    :param metrics: Metrics (`bores.simulation.monitoring`) evaluated at every accepted step and
-        handed to the observers in `StepReport.metrics`. One that raises is recorded as `NaN`.
-    :param display: How to show progress: `"panel"` for a live terminal panel, `"bar"` for a
-        progress bar, `"log"` for a line per step in the log, or `"none"` (the default). An
-        ensemble has one display for all its members.
-    :param every: Refreshes the panel or writes a log line every this many accepted steps.
-    :param validate: Whether to validate the case (`SimulationCase.validate`) before the run
-        starts, logging its time. Turn it off for a case that is already known to be valid.
-    :param handle: The run's `RunHandle`, to stop it from another thread or by id. Made if not
-        given. A handle serves one run, and its id must differ from every run going. One case only.
-    :param member_observers: For an ensemble, a function that is given a member's id and returns
-        the `RunObserver`s of its run. They see every step, and live where the member runs.
-    :param group: For an ensemble, the `RunGroup` to add a handle to for each member, to stop them
-        together or one by one. Its name then takes the place of the ensemble's in the run ids.
-    :returns: A generator of `RunUpdate` or of `RunSummary`, by `yield_states`. For an ensemble, of
-        `EnsembleUpdate`.
-    :raises SimulationError: If a step of the one case cannot be solved at the smallest step the
-        timer allows. A member that fails does not raise.
-    :raises EnsembleError: If more members failed than `Ensemble.maximum_failures`.
-    :raises ValidationError: If `display` is not one of the names above, if `handle` was used
-        already, if a run with its id is going, or if an argument is not for this kind of run.
-    :raises CaseValidationError: If `validate` is set and the one case is not valid.
-    """
-    # The ensemble package builds on this module
-    from bores.simulation.ensemble.displays import EnsembleObserver
-    from bores.simulation.ensemble.run import Ensemble, run_ensemble
-
-    if isinstance(case, SimulationCase):
-        if member_observers is not None or group is not None:
-            raise ValidationError(
-                "`member_observers` and `group` are for an ensemble. For one case, pass "
-                "`observers` and `handle`."
-            )
-        if any(isinstance(observer, EnsembleObserver) for observer in observers):
-            raise ValidationError("An `EnsembleObserver` cannot watch the run of one case.")
-        return run_case(
-            case,
-            yield_states=yield_states,
-            newton_options=newton_options,
-            observers=typing.cast("typing.Sequence[RunObserver]", observers),
-            metrics=metrics,
-            display=display,
-            every=every,
-            validate=validate,
-            handle=handle,
-        )
-
-    if yield_states is not False:
-        raise ValidationError(
-            "An ensemble yields no states. Pass `member_observers`, or a metric that reads "
-            "`context.state()`, to use the states where the member runs."
-        )
-    if handle is not None:
-        raise ValidationError(
-            "A `RunHandle` serves one run. Pass `group=RunGroup(...)` to control an ensemble."
-        )
-    return run_ensemble(
-        case if isinstance(case, Ensemble) else Ensemble(case),
-        newton_options=newton_options,
-        observers=typing.cast("typing.Sequence[EnsembleObserver]", observers),
-        member_observers=member_observers,
-        metrics=metrics,
-        display=display,
-        every=every,
-        validate=validate,
-        group=group,
-    )
 
 
 def run_case(
@@ -252,9 +68,46 @@ def run_case(
     handle: RunHandle | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]:
     """
-    Runs one case. Takes the arguments of `run`, which documents them.
+    Runs one case to the end of its timer with the fully implicit solver, yielding progress.
 
-    :returns: A generator of `RunUpdate` or of `RunSummary`, by `yield_states`.
+    The run's constants (`case.runspec.constants`) are in force while it computes, and only then.
+    The solve is in double precision, and the states have the case's precision
+    (`case.output_dtype`). The run ends early when its handle is stopped or an `EndRun` action of
+    the schedule applies, which is not an error: `RunSummary.stop_reason` says why.
+
+    :param case: The case. Its timer is advanced and its summary report filled, so it is run once.
+        Use `SimulationCase.update` for a copy to run again. Its wells are left as they are.
+    :param yield_states: Whether, and when, to build model states. `False` (the default) builds
+        none and yields the `RunSummary` after every accepted step. `True` yields a `RunUpdate`
+        (state and summary) for the initial state, at every `output_frequency`-th accepted step, at
+        the report times and at the end. A collection of accepted step numbers, such as `{0, 10,
+        50}` with 0 for the initial state, or a predicate of the accepted step's `StepReport`, such
+        as `lambda report: report.time >= 365` (days), yields a `RunUpdate` at the steps chosen and
+        at the last one.
+    :param newton_options: Newton options that take the place of `case.runspec.newton_options` for
+        this run. `None` (the default) uses the case's.
+    :param observers: `RunObserver`s told of the start of the run, of every accepted and every cut
+        step and of the end. One that raises is logged and dropped, and the run goes on. None by
+        default.
+    :param metrics: `Metric`s evaluated at accepted steps, each as often as its `every` says, and
+        handed to the observers in `StepReport.metrics`. One that raises is recorded as `NaN`. None
+        by default.
+    :param display: How to show progress: `"panel"` for a live terminal panel, `"bar"` for a
+        progress bar, `"log"` for a line per step in the log, or `"none"` (the default).
+    :param every: Accepted steps between two refreshes of the panel or two lines of the log, 1 by
+        default. The bar ignores it.
+    :param validate: Whether to check the case with `SimulationCase.validate` before it runs.
+        `True` by default. Turn it off for a case that is already known to be valid.
+    :param handle: The `RunHandle` of the run, to stop it from another thread or by its id. It
+        serves one run, and its id must differ from that of every run going. `None` (the default)
+        makes one.
+    :returns: A generator that runs the case as it is iterated over: of `RunSummary` if
+        `yield_states` is `False`, else of `RunUpdate`. The summary is one object, updated in
+        place, so it is final after the last item.
+    :raises SimulationError: If a step cannot be solved at the smallest step the timer allows.
+    :raises CaseValidationError: If `validate` is set and the case is not valid.
+    :raises ValidationError: If `display` is not one of the names above, two metrics share a name,
+        `handle` was used already, or a run with its id is going.
     """
     handle = handle if handle is not None else RunHandle()
     live = list(observers)
@@ -358,8 +211,21 @@ def _run(
     validate: Boolean = True,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]:
     """
-    Main simulation run loop. `run_case` drives it one item at a time and holds the constants and the
-    log fields (`log_fields`, updated here) only while it computes.
+    Main simulation run loop. `run_case` drives it one item at a time and holds the constants and
+    the log fields only while it computes.
+
+    :param case: The case to run.
+    :param summary: The live summary of the run, updated in place.
+    :param handle: The handle of the run, asked for a stop between steps.
+    :param log_fields: The fields every log record of the run carries, updated here at each step.
+    :param yield_states: `False` to yield the summary at every accepted step, `True` to yield
+        states at the output steps, or the step numbers or the predicate that choose them.
+    :param newton_options: Newton options that take the place of the case's, `None` for the case's.
+    :param observers: The live observers. One that raises is taken out.
+    :param metrics: Metrics to evaluate at accepted steps.
+    :param validate: Whether to validate the case first.
+    :returns: A generator of `RunSummary` if `yield_states` is `False`, else of `RunUpdate`.
+    :raises CaseValidationError: If `validate` is set and the case is not valid.
     """
     runspec = case.runspec
     timer = runspec.timer
@@ -781,35 +647,6 @@ def build_step_report(
         wall_time=wall_time,
         wells=wells,
     )
-
-
-def states_of(
-    updates: typing.Iterable[RunUpdate | RunSummary],
-) -> typing.Generator[BlackOilModelState, None, None]:
-    """
-    Adapts an iterable of `RunUpdate` to one that yields just the model state of each, mostly for
-    use as the source of a `DataStream`, which streams and stores serializable items. Items that
-    carry no state (a `RunSummary`) are skipped, and the source is closed with the adapter.
-
-    ```python
-    stream = DataStream(
-        BlackOilModelState,
-        source=states_of(run(case, yield_states=True)),
-        store=store,
-    )
-    ```
-
-    :param updates: What `run` or `SimulationCase.run` returns.
-    :returns: A generator of the state of every `RunUpdate`, in order.
-    """
-    try:
-        for update in updates:
-            if isinstance(update, RunUpdate):
-                yield update.state
-    finally:
-        close = getattr(updates, "close", None)
-        if close is not None:
-            close()
 
 
 def with_timer_balance_limits(*, options: NewtonOptions, timer: Timer) -> NewtonOptions:

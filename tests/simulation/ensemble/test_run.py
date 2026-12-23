@@ -19,6 +19,7 @@ from bores.deck.keywords.base import ArrayKeyword
 from bores.errors import EnsembleError, ValidationError
 from bores.schedule.actions import EndRun
 from bores.simulation.case.base import SimulationCase
+from bores.simulation.case.results import RunSummary
 from bores.simulation.control import RunGroup, RunHandle, RunStatus
 from bores.simulation.ensemble.displays import EnsembleInfo, EnsembleObserver, MemberProgress
 from bores.simulation.ensemble.resources.planning import (
@@ -62,7 +63,6 @@ from bores.simulation.monitoring.history import HistoryObserver
 from bores.simulation.monitoring.metrics import Metric
 from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.reports import RunInfo, StepReport
-from bores.simulation.results import RunSummary
 from bores.simulation.run import run
 from bores.types import Integer, Number, UnitSystem
 from tests.factories import SPE1_DECK

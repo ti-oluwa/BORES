@@ -31,7 +31,7 @@ class TextFormatter(logging.Formatter):
     The default line: a dim time, the level, the channel, the message, then the fields.
 
     ```
-    12:03:41.512  INFO     simulation.run      Run ended: 9 steps, 1 cut, 31 Newton iterations.
+    12:03:41.512  INFO     simulation.case.run  Run ended: 9 steps, 1 cut, 31 Newton iterations.
     12:03:41.518  WARNING  solvers.wells       Well INJ-1 shut in by an economic limit.  step=9 elapsed_time_days=41.5 well=INJ-1
     ```
 

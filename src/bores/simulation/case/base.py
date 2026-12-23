@@ -45,13 +45,12 @@ from bores.validation import ValidationReport, validator
 from bores.wells.model import TubingPerformance, WellSystem
 
 if typing.TYPE_CHECKING:
+    from bores.simulation.case.results import RunSummary, RunUpdate, YieldStates
     from bores.simulation.control import RunHandle
     from bores.simulation.monitoring.displays import Display
     from bores.simulation.monitoring.metrics import Metric
     from bores.simulation.monitoring.observers import RunObserver
     from bores.simulation.monitoring.reports import StepReport
-    from bores.simulation.results import RunSummary, RunUpdate
-    from bores.simulation.run import YieldStates
     from bores.simulation.runspec.options.newton import NewtonOptions
 
 __all__ = ["SimulationCase"]
@@ -286,27 +285,40 @@ class SimulationCase:
         """
         Runs the case to the end of its timer with the fully implicit solver, yielding progress.
 
-        Takes the arguments of `bores.simulation.run.run`. The case's timer is advanced, so a case
-        is run once.
+        The case's timer is advanced and its summary report filled, so a case is run once. Use
+        `update` for a copy to run again.
 
-        :param yield_states: `False` (the default) builds no states and yields the `RunSummary`
-            after every accepted step. `True` yields a `RunUpdate` (state and summary so far)
-            every `output_frequency` accepted steps and at report times. A collection of accepted
-            step numbers (0 is the initial state) or a predicate of the step's `StepReport` yields
-            only the states chosen, and the last.
-        :param newton_options: Overrides `runspec.newton_options`.
-        :param observers: Observers of the run, see `bores.simulation.monitoring`.
-        :param metrics: Metrics recorded at every accepted step, see `bores.simulation.monitoring`.
+        :param yield_states: Whether, and when, to build model states. `False` (the default) builds
+            none and yields the `RunSummary` after every accepted step. `True` yields a `RunUpdate`
+            (state and summary) for the initial state, at every `output_frequency`-th accepted
+            step, at the report times and at the end. A collection of accepted step numbers, such
+            as `{0, 10, 50}` with 0 for the initial state, or a predicate of the accepted step's
+            `StepReport`, such as `lambda report: report.time >= 365` (days), yields a `RunUpdate`
+            at the steps chosen and at the last one.
+        :param newton_options: Newton options that take the place of `runspec.newton_options` for
+            this run. `None` (the default) uses the case's.
+        :param observers: `RunObserver`s told of the start of the run, of every accepted and every
+            cut step and of the end. One that raises is logged and dropped, and the run goes on.
+            None by default.
+        :param metrics: `Metric`s evaluated at accepted steps, each as often as its `every` says,
+            and handed to the observers in `StepReport.metrics`. One that raises is recorded as
+            `NaN`. None by default.
         :param display: How to show progress: `"panel"` for a live terminal panel, `"bar"` for a
             progress bar, `"log"` for a line per step in the log, or `"none"` (the default).
-        :param every: Refreshes the panel or writes a log line every this many accepted steps.
-        :param validate: Whether to validate the case (`validate`) before the run starts, which is
-            logged with its time. Turn it off for a case that is already known to be valid.
-        :param handle: The run's `RunHandle`, to stop it from elsewhere. Made if not given.
-        :returns: A generator of `RunUpdate` or `RunSummary`, by `yield_states`. The summary is one
-            live object, final after the last item.
+        :param every: Accepted steps between two refreshes of the panel or two lines of the log, 1
+            by default. The bar ignores it.
+        :param validate: Whether to check the case with `validate` before it runs. `True` by
+            default. Turn it off for a case that is already known to be valid.
+        :param handle: The `RunHandle` of the run, to stop it from another thread or by its id. It
+            serves one run, and its id must differ from that of every run going. `None` (the
+            default) makes one.
+        :returns: A generator that runs the case as it is iterated over: of `RunSummary` if
+            `yield_states` is `False`, else of `RunUpdate`. The summary is one object, updated in
+            place, so it is final after the last item.
         :raises SimulationError: If a step cannot be solved at the smallest step the timer allows.
         :raises CaseValidationError: If `validate` is set and the case is not valid.
+        :raises ValidationError: If `display` is not one of the names above, two metrics share a
+            name, `handle` was used already, or a run with its id is going.
         """
         from bores.simulation.run import run
 
@@ -494,7 +506,7 @@ class SimulationCase:
         output_dtype: npt.DTypeLike = None,
     ) -> Self:
         """
-        Loads a `SimulationCase` from a deck. See `load_case`.
+        Loads a `SimulationCase` from a deck.
 
         :param deck_file: The deck to load from.
         :param title: A label for the case. The deck's `TITLE` is used if not given. Required
