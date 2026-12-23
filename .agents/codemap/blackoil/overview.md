@@ -32,5 +32,5 @@ Convention: every `compute_*_cache(..., out=None)` allocates when `out is None`,
 - `mobility.py` `MobilityCache` (built only with `diagnostics=True`; `PhysicsCache.mobility` is `None` otherwise): phase mobilities, fractional flows, total mobility and derivatives w.r.t. P, Rs, Rv, Sw, So, Sg (`dʎw_dP`, …; Greek letters appear in field names!). Pure arithmetic in njit `update_mobility_cache`.
 - `physics.py` `PhysicsCache(pvt, satfunc, mobility)`; `compute_physics_cache(...)` orders: satfunc → pvt (uses satfunc's Pc for phase pressures) → mobility.
 - `transmissibility.py` `TransmissibilityCache` (built only with `diagnostics=True`): per interior connection upstream cell per phase, potential difference, face density/viscosity, phase transmissibilities (+derivatives); njit `update_transmissibility_cache`; the gravity term uses `utils.get_hydrostatic_gradient_factor(unit_system)` (pressure per density times length), not the raw acceleration due to gravity.
-Consumers: `simulation/workspace.py` (holds one of each, refreshed every timestep), `initialization.py`, `wells` (connection samples).
+Consumers: `simulation/case/workspace.py` (holds one of each, refreshed every timestep), `initialization.py`, `wells` (connection samples).
 Tests: `tests/satfunc/test_satfunc_cache_regions.py`, `tests/pvt/…`.

@@ -40,4 +40,4 @@ Point-in-cell tests from a cell's own face polygons (solid-angle fraction, trian
 - `meshio.py` (`load_mesh/dump_mesh`, optional dep), `gmsh.py` (`load_msh` MSH 2.2 ASCII), `vtu.py` (`dump_polyhedral/load_polyhedral` VTK XML).
 
 ## Used by
-`reservoir/` (transmissibility, boundary resolve, faults), `wells/indices` (perforation→cell), `initialization.py`, `deck`, `simulation/case.py`. Tests: `tests/grids/` (19 files).
+`reservoir/` (transmissibility, boundary resolve, faults), `wells/indices` (perforation→cell), `initialization.py`, `deck`, `simulation/case/deck.py`. Tests: `tests/grids/` (19 files).

@@ -25,7 +25,7 @@ numba-compiled hot paths. The legacy `*.old` modules are gone.
 | Reservoir, rock, regions, faults, boundary conds (Carter-Tracy, Fetkovich, flux, PI), initialization/EQUIL | working |
 | Wells: model, deck, compile, resolution (compiled numba path), hydraulics (5 correlations) + VFP | working / being wrapped up |
 | `SimulationCase.from_deck` -> compiled model + initial state + schedule | working |
-| **Solver kernel (fully implicit)** | working: `solvers/` + `simulation/run.py` (see `solvers.md`, `simulation.md`); Norne runs but converges slowly |
+| **Solver kernel (fully implicit)** | working: `solvers/` + `simulation/case/run.py` (see `solvers.md`, `simulation.md`); Norne runs but converges slowly |
 | Units consolidation (`units` replacing overlaps in `constants`) | planned |
 | Visualization / post-sim analysis / miscible (Todd-Longstaff) | planned |
 
@@ -38,7 +38,7 @@ DeckFile (deck/)  ──parse──►  keywords ──►  loaders (*.from_deck
       ├─► PVT + SatFunc (blackoil/pvt, blackoil/satfunc) ─► BlackOil (fluid)
       ├─► Wells (wells/) ─► WellSystem
       ├─► BoundaryConditions (reservoir/boundary/)
-      └─► RunSpec (simulation/options,spec,deck), Timer (timestep/), Schedule (schedule/ + wells/schedule)
+      └─► RunSpec (simulation/runspec/), Timer (timestep/), Schedule (schedule/ + wells/schedule)
 BlackOilModel(reservoir, fluid, wells, boundary_conditions)  --compile_model-->  CompiledBlackOilModel
    (wells -> CompiledWellSystem SoA arrays; BCs -> CompiledBoundaryConditions arrays)
 initialize_reservoir_state (initialization.py) ─► ReservoirState (initial)
@@ -66,7 +66,7 @@ residual/delta/accumulation/flux/mobility/transmissibility/jacobian arrays.
 | [wells/hydraulics.md](wells/hydraulics.md) | `wells/hydraulics/` |
 | [wells/resolution.md](wells/resolution.md) | `wells/resolution/` |
 | [deck.md](deck.md) | `deck/` |
-| [simulation.md](simulation.md) | `simulation/` (case, options, spec, workspace, run) |
+| [simulation.md](simulation.md) | `simulation/` (runspec, case, monitoring, control, ensemble, run) |
 | [schedule-timestep.md](schedule-timestep.md) | `schedule/`, `timestep/` |
 | [serde.md](serde.md) | `serde/` |
 | [solvers.md](solvers.md) | `solvers/` (the implicit solver kernel, built in stages per `.agents/plans/implicit-solver.md`) |
@@ -82,7 +82,7 @@ residual/delta/accumulation/flux/mobility/transmissibility/jacobian arrays.
 - **Every model has `convert(target: UnitSystem, /, *, table=None) -> Self`** and most have `validate(report)` via the
   `@validator` decorator (returns/raises through `ValidationReport`; `report.scope(label)`, `.error/.warn/.require/.conclude`).
 - **Deck loading**: `X.from_deck(deck_file, …)` classmethods and module-level `load_*` functions; deck-specific code
-  often lives in sibling `deck.py` (wells/deck.py, timestep/deck.py, simulation/deck.py, reservoir/deck.py, reservoir/boundary/deck.py).
+  often lives in sibling `deck.py` (wells/deck.py, timestep/deck.py, simulation/runspec/deck.py, simulation/case/deck.py, reservoir/deck.py, reservoir/boundary/deck.py).
 - **Persistence**: `Serializable` (cattrs-based) / `StoreSerializable` (adds `.save/.read` to HDF5/Zarr/JSON/YAML stores).
 - **Constants**: read via the context-aware proxy `from bores.constants import c` -> `c.SATURATION_EPSILON` (dtype-aware factories). Don't hardcode epsilons; recent commits moved them into constants.
 - **Units**: four systems `FIELD, METRIC, LAB, SI` (`types.UnitSystem`), converted with `build_unit_conversion_table()` / `UnitConversionTable`; `get_unit_system()` context var; most objects carry `unit_system`.

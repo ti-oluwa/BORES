@@ -22,6 +22,6 @@ Per-section files:
 - `summary.py`: field/well/region/block mnemonics (FOPR…, WBHP, BPR, ROIP, …), report requests RPTRST/RPTSCHED/RPTPROPS/RPTSOL, NEWTON, TIMESTEP, MLINEARS, RUNSUM
 
 ## Who reads what
-Grid → `grids/io/grdecl.py`; rock/regions → `reservoir/rock/model.py`, `reservoir/regions.py`; PVT → `blackoil/pvt/regions.py`; sat funcs → `blackoil/satfunc/{regions,tables…}`; EQUIL/state → `reservoir/equilibrium.py`, `initialization.py`; wells/schedule → `wells/deck.py`; run options → `simulation/options.py`,`simulation/deck.py`; TUNING → `timestep/deck.py`; aquifers → `reservoir/boundary/deck.py`; SUMMARY → each package's `deck.py` (`load_summary_quantities`).
+Grid → `grids/io/grdecl.py`; rock/regions → `reservoir/rock/model.py`, `reservoir/regions.py`; PVT → `blackoil/pvt/regions.py`; sat funcs → `blackoil/satfunc/{regions,tables…}`; EQUIL/state → `reservoir/equilibrium.py`, `initialization.py`; wells/schedule → `wells/deck.py`; run options → `simulation/runspec/deck.py`; TUNING → `timestep/deck.py`; aquifers → `reservoir/boundary/deck.py`; SUMMARY → each package's `deck.py` (`load_summary_quantities`).
 Unsupported-but-recognised keywords are listed in `docs/deck-keyword-map.md` ("feature not built" notes). Test data decks in `data/` (Norne, SPE1, SPE10b, assorted GRDECL).
 Tests: `tests/deck/` (19 files; includes Norne keyword coverage, OPM alignment, strictness, table defaults).
