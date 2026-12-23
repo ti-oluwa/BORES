@@ -1070,7 +1070,7 @@ def differentiate_pressures_by_segment(
             step = int(parent_step[step])
 
 
-@numba.njit(cache=True, parallel=True)
+@numba.njit(cache=True)
 def compute_connection_partials(
     workspace: PerforationWorkspace,
     derivatives: ConnectionDerivatives,
@@ -1169,7 +1169,7 @@ def compute_connection_partials(
         else (0.0, 0.0, 0.0)
     )
 
-    for index in numba.prange(count):
+    for index in range(count):
         signed = sign * (cell_pressures[index] - connection_pressures[index])
         if signed == 0:
             continue
@@ -1291,7 +1291,7 @@ def solve_system(
     return solution
 
 
-@numba.njit(cache=True, parallel=True)
+@numba.njit(cache=True)
 def solve_rate_derivatives(
     *,
     count: Integer,
@@ -1339,7 +1339,7 @@ def solve_rate_derivatives(
     system = system_buffer[: size * size].reshape(size, size)
     right_hand_side = right_hand_side_buffer[: size * (size + 1)].reshape(size, size + 1)
 
-    for row in numba.prange(size):
+    for row in range(size):
         index = row // 3
         dq_dpc_row = dq_dpc[row]
         for column in range(size):
@@ -1357,7 +1357,7 @@ def solve_rate_derivatives(
     solution = solve_system(system=system, right_hand_side=right_hand_side)
 
     dq_dx = dq_dx_buffer[: size * size].reshape(size, size)
-    for row in numba.prange(size):
+    for row in range(size):
         for column in range(size):
             dq_dx[row, column] = solution[row, column]
         dq_dbhp[row] = solution[row, size]
@@ -1451,7 +1451,7 @@ def solve_rate_derivatives_by_pressure(
             dq_dbhp[row] = dq_dpc[index, phase] * solution[index, size]
 
 
-@numba.njit(cache=True, parallel=True)
+@numba.njit(cache=True)
 def convert_to_surface(
     *,
     workspace: PerforationWorkspace,
@@ -1501,7 +1501,7 @@ def convert_to_surface(
     dq_dx = dq_dx_buffer[: size * size].reshape(size, size)
     dqs_dx = dqs_dx_buffer[: size * size].reshape(size, size)
 
-    for index in numba.prange(count):
+    for index in range(count):
         oil_rate = oil_rates[index]
         water_rate = water_rates[index]
         gas_rate = gas_rates[index]
@@ -1566,7 +1566,7 @@ def convert_to_surface(
         )
 
 
-@numba.njit(cache=True, parallel=True)
+@numba.njit(cache=True)
 def write_well_derivatives(
     *,
     count: Integer,
@@ -1626,7 +1626,7 @@ def write_well_derivatives(
     dq_dx_well[start : start + n_compiled] = 0.0
     dqs_dx_well[start : start + n_compiled] = 0.0
 
-    for index in numba.prange(count):
+    for index in range(count):
         local_row = active_rows[index] - start
         for phase in range(3):
             row = 3 * index + phase
@@ -1639,7 +1639,7 @@ def write_well_derivatives(
             dq_dbhp_connection[active_rows[index], phase] = dq_dbhp[row]
             dqs_dbhp_connection[active_rows[index], phase] = dqs_dbhp[row]
 
-    for other in numba.prange(count):
+    for other in range(count):
         for phase in range(3):
             for unknown in range(3):
                 total = 0.0
