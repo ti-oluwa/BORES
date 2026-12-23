@@ -1548,6 +1548,23 @@ class TestDeckLaterals:
         )
         assert self.apply(reordered).laterals == self.apply(self.INCREMENTAL).laterals
 
+    def test_a_lateral_numbered_from_its_toe_gives_the_same_branches(self) -> None:
+        header = "WELSEGS\n 'P' 8000 100 1* INC /\n 2 3 1 1 50 20 0.5 /\n"
+        from_heel = header + " 4 4 2 2 20 5 0.5 /\n 5 5 2 4 20 5 0.5 /\n 6 6 3 5 30 5 0.5 /\n/\n"
+        from_toe = header + " 5 5 2 2 20 5 0.5 /\n 4 4 2 5 20 5 0.5 /\n 6 6 3 4 30 5 0.5 /\n/\n"
+        assert self.apply(from_toe).laterals == self.apply(from_heel).laterals
+
+    @pytest.mark.parametrize(
+        "record",
+        [
+            pytest.param(" 6 6 2 3 40 10 0.5 /\n", id="lateral"),
+            pytest.param(" 6 6 1 4 40 10 0.5 /\n", id="main bore"),
+        ],
+    )
+    def test_a_branch_joined_to_the_well_in_two_places_is_rejected(self, record: str) -> None:
+        with pytest.raises(ValidationError, match="more than one place"):
+            self.apply(self.INCREMENTAL.removesuffix("/\n") + record + "/\n")
+
     def test_a_perforation_beyond_the_end_of_its_branch_is_rejected(self) -> None:
         compsegs = self.COMPSEGS.replace("3 1 1 3 190 220", "3 1 1 2 190 220")
         with pytest.raises(ValidationError, match="outside branch 2"):

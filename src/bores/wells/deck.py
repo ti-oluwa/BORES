@@ -756,17 +756,27 @@ def apply_well_segments(
         if len(node_md) <= 1:
             continue  # no main-bore segment resolved; nothing to attach
 
-        # Where each lateral leaves: the node its first segment starts from, on the branch that
-        # node belongs to.
+        # A branch is joined to the rest of the well by the one segment whose outlet is on another
+        # branch, whatever number that segment has. A lateral may be numbered from its toe.
         first_segments: dict[int, int] = {}
         outlets: dict[int, int] = {}
         for detail in header["details"]:
-            branch = detail["branch"]
-            if branch != 1 and (
-                branch not in first_segments or detail["first_segment"] < first_segments[branch]
-            ):
-                first_segments[branch] = detail["first_segment"]
-                outlets[branch] = detail["outlet_segment"]
+            branch, segment, outlet = (
+                detail["branch"],
+                detail["first_segment"],
+                detail["outlet_segment"],
+            )
+            if branch_of[outlet] == branch:
+                continue
+            if branch == 1 or first_segments.get(branch, segment) != segment:
+                raise ValidationError(
+                    f"`WELSEGS` on well {well_name!r} joins branch {branch} to the rest of the "
+                    f"well in more than one place, segment {segment} being one of them. A branch "
+                    "is a single chain of segments with one segment whose outlet is on another "
+                    "branch, and the main bore starts at the top segment."
+                )
+            first_segments[branch] = segment
+            outlets[branch] = outlet
         parent_of = {branch: branch_of[outlet] for branch, outlet in outlets.items()}
 
         new_perforations = list(well.perforations)
@@ -838,9 +848,10 @@ def apply_well_segments(
         # A lateral is kept when a perforation is on it or on a lateral that leaves it
         used = {new_perforations[index].branch for index in matched_indices} - {1}
         for branch in tuple(used):
-            while parent_of[branch] != 1:
-                branch = parent_of[branch]
-                used.add(branch)
+            parent = parent_of[branch]
+            while parent != 1 and parent not in used:
+                used.add(parent)
+                parent = parent_of[parent]
         laterals = tuple(
             WellLateral(
                 branch=branch,
