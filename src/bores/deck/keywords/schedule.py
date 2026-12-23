@@ -247,6 +247,7 @@ Fields:
 
 COMPDAT = ScheduledRecordKeyword[str | float](
     "COMPDAT",
+    expands_well_patterns=True,
     fields=[
         Field("well", str),
         Field("i", int),
@@ -478,6 +479,7 @@ Detail fields:
 
 WCONPROD = ScheduledRecordKeyword[str | float](
     "WCONPROD",
+    expands_well_patterns=True,
     fields=[
         Field("well", str),
         Field(
@@ -539,6 +541,7 @@ Fields:
 
 WCONINJE = ScheduledRecordKeyword[str | float](
     "WCONINJE",
+    expands_well_patterns=True,
     fields=[
         Field("well", str),
         Field(
@@ -611,6 +614,7 @@ Fields:
 
 WELOPEN = ScheduledRecordKeyword[str | int](
     "WELOPEN",
+    expands_well_patterns=True,
     fields=[
         Field("well", str),
         Field(
@@ -647,6 +651,7 @@ to the whole well; when given, it applies only to the connection(s) that match.
 
 WELTARG = ScheduledRecordKeyword[str | float](
     "WELTARG",
+    expands_well_patterns=True,
     fields=[
         Field("well", str),
         Field(
@@ -724,6 +729,7 @@ Each occurrence takes effect from its `schedule_time` onwards.
 
 WPIMULT = ScheduledRecordKeyword[str | float](
     "WPIMULT",
+    expands_well_patterns=True,
     fields=[
         Field("well", str),
         Field("multiplier", np.float64, required=False, default=1.0),
@@ -925,6 +931,7 @@ Fields:
 
 WECON = ScheduledRecordKeyword[str | float | bool](
     "WECON",
+    expands_well_patterns=True,
     fields=[
         Field("well", str),
         Field("min_oil_rate", np.float64, required=False, default=0.0),
@@ -1190,6 +1197,7 @@ Fields:
 
 WCONHIST = ScheduledRecordKeyword[str | float](
     "WCONHIST",
+    expands_well_patterns=True,
     fields=[
         Field(name="well", type=str),
         Field(
@@ -1242,6 +1250,7 @@ Fields:
 
 WCONINJH = ScheduledRecordKeyword[str | float](
     "WCONINJH",
+    expands_well_patterns=True,
     fields=[
         Field(name="well", type=str),
         Field(
@@ -1326,6 +1335,7 @@ Fields:
 
 WLIFT = ScheduledRecordKeyword[str | float](
     "WLIFT",
+    expands_well_patterns=True,
     fields=[
         Field("well", str),
         Field("trigger_limit", np.float64, required=False, default=0.0),

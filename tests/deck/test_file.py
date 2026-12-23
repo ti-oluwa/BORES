@@ -4,6 +4,8 @@ import collections
 import typing
 from unittest import mock
 
+import pytest
+
 from bores.blackoil.satfunc.regions import SatFunc
 from bores.deck import DeckFile
 from bores.deck.file import DEFAULT_KEYWORDS
@@ -145,3 +147,37 @@ class TestGetShared:
         assert deck._shared, "nothing was shared"
         for keyword, value in deck._shared.items():
             assert value == deck.get(keyword), keyword
+
+
+class TestWellNamePatterns:
+    """A well keyword whose name is a pattern stands for every well the pattern fits."""
+
+    @staticmethod
+    def spe1_with_producer_pattern(pattern: str) -> DeckFile:
+        text = (DATA_DIR / "SPE1CASE1.DATA").read_text(encoding="utf-8")
+        assert "'PROD'   'OPEN'" in text
+        return DeckFile(
+            text.replace("'PROD'   'OPEN'", f"'{pattern}'   'OPEN'", 1),
+            unit_system=UnitSystem.FIELD,
+        )
+
+    @pytest.mark.parametrize(
+        ("pattern", "fitted"),
+        [("PRO*", {"PROD"}), ("P???", {"PROD"}), ("*", {"INJ", "PROD"})],
+    )
+    def test_a_pattern_becomes_a_record_for_each_well_it_fits(
+        self, pattern: str, fitted: set[str]
+    ) -> None:
+        deck = self.spe1_with_producer_pattern(pattern)
+        names = [record["well"] for record in deck.get_shared("WCONPROD")]
+        assert sorted(names) == sorted(fitted)
+
+    def test_a_plain_name_is_left_alone(self) -> None:
+        deck = DeckFile(
+            DATA_DIR / "SPE1CASE1.DATA", encoding="utf-8", unit_system=UnitSystem.FIELD
+        )
+        assert [record["well"] for record in deck.get_shared("WCONPROD")] == ["PROD"]
+
+    def test_a_pattern_that_fits_no_well_is_dropped(self) -> None:
+        deck = self.spe1_with_producer_pattern("NOSUCH*")
+        assert deck.get_shared("WCONPROD") is None

@@ -5,7 +5,9 @@ for various common keyword patterns.
 
 import abc
 import datetime
+import fnmatch
 import itertools
+import logging
 import typing
 from collections.abc import Collection
 
@@ -42,6 +44,8 @@ __all__ = [
     "ScheduledRecordKeyword",
     "TableKeyword",
 ]
+
+logger = logging.getLogger(__name__)
 
 T = typing.TypeVar("T")
 
@@ -1326,7 +1330,23 @@ class ScheduledRecordKeyword(RepeatedRecordKeyword[T | float]):
     file, same lifecycle as `operations`) to be passed in by the caller.
     Falls back to computing it fresh from `deck` if called directly without
     one, so this still works standalone, just less efficiently.
+
+    A keyword made with `expands_well_patterns` has a first field that names a well, which may be
+    a pattern (`PRODU*`, `?-1H`). Each such record becomes one record per well it fits, among the
+    wells `WELSPECS` had defined by the record's time, as in a deck run by OPM.
     """
+
+    __slots__ = ("expands_well_patterns",)
+
+    def __init__(
+        self,
+        name: str,
+        fields: typing.Sequence[Field[T]],
+        *,
+        expands_well_patterns: bool = False,
+    ) -> None:
+        super().__init__(name, fields)  # type: ignore[arg-type]
+        self.expands_well_patterns = expands_well_patterns
 
     def parse(
         self,
@@ -1355,7 +1375,73 @@ class ScheduledRecordKeyword(RepeatedRecordKeyword[T | float]):
                 parsed = self.parse_tokens(tokens)
                 parsed["schedule_time"] = schedule_time
                 results.append(parsed)
+        if self.expands_well_patterns:
+            results = expand_well_patterns(
+                results, keyword=self.name, defined_wells=get_defined_wells(deck, times)
+            )
         return results or None
+
+
+def get_defined_wells(deck: Deck, schedule_times: dict[int, float]) -> list[tuple[str, float]]:
+    """
+    Reads the wells `WELSPECS` defines and when, from the first item of each of its records.
+
+    :param deck: The deck to read.
+    :param schedule_times: Schedule time of each record, by where it starts.
+    :returns: `(well name, schedule time)` for each record, in deck order.
+    """
+    wells: list[tuple[str, float]] = []
+    for record in deck.get_records_for("WELSPECS") or []:
+        schedule_time = schedule_times.get(record.start, 0.0)
+        for line in split_segments(record.body):
+            tokens = tokenize(line, expand_repeats=True)
+            if tokens:
+                wells.append((tokens[0], schedule_time))
+    return wells
+
+
+def expand_well_patterns(
+    records: list[dict[str, typing.Any]],
+    *,
+    keyword: str,
+    defined_wells: typing.Sequence[tuple[str, float]],
+) -> list[dict[str, typing.Any]]:
+    """
+    Replaces each record whose well name is a pattern by one record for every well it fits.
+
+    A pattern that fits no well defined by the record's time is dropped with a warning, since it
+    would otherwise fail the lookup of a well that does not exist.
+
+    :param records: The keyword's parsed records, in deck order.
+    :param keyword: The keyword's name, for the warning.
+    :param defined_wells: `(well name, schedule time)` of each well, from `get_defined_wells`.
+    :returns: The records, with each pattern expanded in place.
+    """
+    expanded: list[dict[str, typing.Any]] = []
+    for record in records:
+        name = record.get("well")
+        if not (isinstance(name, str) and ("*" in name or "?" in name)):
+            expanded.append(record)
+            continue
+
+        time = record["schedule_time"]
+        fitted = [
+            well
+            for well in dict.fromkeys(
+                well for well, defined_at in defined_wells if defined_at <= time
+            )
+            if fnmatch.fnmatchcase(well, name)
+        ]
+        if not fitted:
+            logger.warning(
+                "The well name pattern '%s' of %s fits no well defined by day %g, so its record "
+                "is ignored.",
+                name,
+                keyword,
+                time,
+            )
+        expanded.extend({**record, "well": well} for well in fitted)
+    return expanded
 
 
 class HeaderedScheduledRecordKeyword(Keyword[list[dict[str, typing.Any]]]):
