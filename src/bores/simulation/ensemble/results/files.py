@@ -1,13 +1,17 @@
 """The files of a results directory: which ones, their names, and writing and reading their JSON."""
 
+import contextlib
+import datetime
+import decimal
 import enum
+import json
 import os
 import re
 import sys
 import time as clock
-import types
 import typing
 from pathlib import Path
+from uuid import uuid4
 
 import attrs
 import numpy as np
@@ -43,6 +47,20 @@ REPORT_FILE = "report.json"
 HISTORY_FILE = "history.jsonl"
 """Default of `EnsembleOutput.history_file`: the file with a member's step and rejection reports, one
 JSON object on each line."""
+
+LOCK_FILE = "ensemble.lock"
+"""The file whose lock an ensemble holds while it writes to a results directory. It is fixed on
+purpose: two ensembles have to agree on it."""
+
+MEMBERS_DIRECTORY = "members"
+"""The directory with a directory for each member. It is part of the format, so it is not a setting."""
+
+LOCKS_DIRECTORY = "locks"
+"""The directory with a lock file for each member. It is fixed for the same reason as `LOCK_FILE`."""
+
+PARTIAL_SUFFIX = ".partial"
+"""What the name of a file ends with until it is whole. It is fixed, so that what a killed process
+left can be found."""
 
 
 def is_reserved_name(name: str) -> Boolean:
@@ -89,6 +107,10 @@ class ResultFiles:
         # File systems that ignore case would put two of them in one file
         if len({name.casefold() for name in names.values()}) != len(names):
             raise ValidationError(f"The file names must all differ, but are {names}.")
+        if self.manifest.casefold() in (LOCK_FILE, MEMBERS_DIRECTORY, LOCKS_DIRECTORY):
+            raise ValidationError(
+                f"`manifest_file` must not be {self.manifest!r}, which is taken."
+            )
 
 
 @attrs.frozen(kw_only=True)
@@ -99,7 +121,8 @@ class EnsembleOutput:
     A results directory holds `manifest.json` and, in `members/<id>`, `summary.json` (how the member
     ended), `report.json` (its summary vectors) and `history.jsonl` (its steps). The names are the
     defaults of the four `..._file` settings. The manifest records the other three, so a directory
-    is read with the names it was written with.
+    is read with the names it was written with. One ensemble at a time can use it: it holds the lock
+    of `ensemble.lock`, and each member that of its file in `locks`.
     """
 
     directory: Path | None = attrs.field(
@@ -113,8 +136,10 @@ class EnsembleOutput:
     resume: Boolean = False
     """
     Skip the members that finished in an earlier run into `directory` and take their results from
-    it. The others, failed and stopped ones included, are run. A member is known by its id and
-    parameters only: a change of its case is not noticed.
+    it. The others, failed and stopped ones included, are run. A member is known by its id, its
+    parameters and what its case is made from: the path of the deck with its options and changes, the
+    name of the function, or the values of a case that is built. If one of them differs, the resume
+    is refused. A change inside a deck's files or a function is not noticed.
     """
 
     history: Boolean = False
@@ -157,8 +182,14 @@ def to_plain(value: typing.Any) -> typing.Any:
         return value.value
     if isinstance(value, os.PathLike):
         return os.fspath(value)
-    if isinstance(value, types.MappingProxyType):
+    if isinstance(value, typing.Mapping):
         return dict(value)
+    if isinstance(value, (set, frozenset)):
+        return sorted(value, key=lambda item: json.dumps(item, default=to_plain))
+    if isinstance(value, (datetime.date, datetime.time)):
+        return value.isoformat()
+    if isinstance(value, (datetime.timedelta, decimal.Decimal)):
+        return str(value)
     # A `repr` may hold an address, which differs on every run
     return f"<{type(value).__module__}.{getattr(value, '__qualname__', type(value).__qualname__)}>"
 
@@ -183,10 +214,22 @@ def retry_while_open(action: typing.Callable[[], T], *, platform: str = sys.plat
 
 
 def write_file(*, path: Path, content: bytes) -> None:
-    """Writes a file whole or not at all: under a temporary name first, then renamed."""
-    temporary = path.with_name(f"{path.name}.partial")
-    temporary.write_bytes(content)
-    retry_while_open(lambda: os.replace(temporary, path))
+    """
+    Writes a file whole or not at all: under a temporary name first, which no other writer has, then
+    renamed.
+
+    :param path: The file. One that is there is replaced.
+    :param content: What to write.
+    :raises OSError: If it cannot be written. Nothing is left of it then.
+    """
+    temporary = path.with_name(f"{path.name}.{os.getpid()}-{uuid4().hex[:8]}{PARTIAL_SUFFIX}")
+    try:
+        temporary.write_bytes(content)
+        retry_while_open(lambda: os.replace(temporary, path))
+    except BaseException:
+        with contextlib.suppress(OSError):
+            temporary.unlink()
+        raise
 
 
 def to_tuples(fields: typing.Mapping[str, typing.Any]) -> dict[str, typing.Any]:

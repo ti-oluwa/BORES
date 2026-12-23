@@ -1,14 +1,21 @@
 """Tests for `bores.simulation.ensemble.results.directory`."""
 
+import json
 import typing
 from pathlib import Path
 
+import attrs
 import pytest
 
 from bores.errors import ValidationError
 from bores.simulation.case.base import SimulationCase
+from bores.simulation.case.results import RunSummary
 from bores.simulation.ensemble.base import Ensemble
-from bores.simulation.ensemble.members import Member
+from bores.simulation.ensemble.executors.attempts import AttemptHandle, execute_member
+from bores.simulation.ensemble.executors.base import MemberEnded, MemberJob
+from bores.simulation.ensemble.members import DeckMember, Member
+from bores.simulation.ensemble.results.base import MemberResult
+from bores.simulation.ensemble.results.directory import ResultsDirectory
 from bores.simulation.ensemble.results.files import (
     HISTORY_FILE,
     MANIFEST_FILE,
@@ -17,6 +24,8 @@ from bores.simulation.ensemble.results.files import (
     EnsembleOutput,
     retry_while_open,
 )
+from bores.simulation.ensemble.results.locks import FileLock
+from bores.simulation.ensemble.scheduler import MemberState
 from bores.simulation.monitoring.history import HistoryObserver
 from bores.simulation.monitoring.metrics import Metric
 from bores.simulation.run import run
@@ -29,6 +38,109 @@ from tests.simulation.factories import (
     drain,
     fail_to_build,
 )
+
+
+def build_another_case() -> SimulationCase:
+    return build_case(days=5.0, title="another")
+
+
+class TestResultsDirectory:
+    """One ensemble at a time writes to a directory, and marks it when it starts."""
+
+    @staticmethod
+    def make(path: Path, *, resume: bool = False) -> ResultsDirectory:
+        return ResultsDirectory(
+            output=EnsembleOutput(directory=path, resume=resume), ensemble=make_ensemble("a")
+        )
+
+    @pytest.mark.parametrize("resume", [False, True])
+    def test_a_directory_in_use_is_refused_until_it_is_released(
+        self, resume: bool, tmp_path: Path
+    ) -> None:
+        first = self.make(tmp_path)
+        with pytest.raises(ValidationError, match="Another ensemble"):
+            self.make(tmp_path, resume=resume)
+        first.release()
+        self.make(tmp_path, resume=resume).release()
+
+    def test_it_counts_as_used_only_once_the_manifest_is_written(self, tmp_path: Path) -> None:
+        self.make(tmp_path).release()
+        storage = self.make(tmp_path)
+        storage.write_manifest()
+        storage.release()
+        with pytest.raises(ValidationError, match="resume=True"):
+            self.make(tmp_path)
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"deck": "other.DATA"},
+            {"title": "other"},
+            {"options": {"compiled_at": 1.0}},
+            {"changes": {"title": "other"}},
+        ],
+        ids=lambda change: next(iter(change)),
+    )
+    def test_a_member_from_another_deck_or_with_other_changes_is_not_resumed(
+        self, change: dict[str, typing.Any], tmp_path: Path
+    ) -> None:
+        def make(deck: DeckMember) -> tuple[ResultsDirectory, Member]:
+            ensemble = Ensemble([deck], output=EnsembleOutput(directory=tmp_path, resume=True))
+            return ResultsDirectory(output=ensemble.output, ensemble=ensemble), ensemble.members[0]
+
+        recipe = DeckMember(deck="first.DATA", changes={"title": "a"})
+        storage, member = make(recipe)
+        directory = storage.get_member_directory("0")
+        storage.write_result(
+            result=MemberResult(
+                id="0", status=MemberState.FINISHED, summary=RunSummary(), directory=directory
+            )
+        )
+        storage.release()
+        storage, member = make(recipe)
+        assert storage.read_finished(member=member, metrics=()) is not None
+        storage.release()
+        storage, member = make(attrs.evolve(recipe, **change))
+        with pytest.raises(ValidationError, match="another case"):
+            storage.read_finished(member=member, metrics=())
+        storage.release()
+
+
+@pytest.mark.integration
+class TestMemberFiles:
+    """A member's own files, which a worker of a killed run may still write to."""
+
+    @staticmethod
+    def execute(*, directory: Path, lock: Path | None = None) -> MemberEnded:
+        job = MemberJob(
+            member_id="a",
+            run_id="e/a",
+            member=Member(id="a", case=build_another_case),
+            directory=directory,
+            lock=lock,
+        )
+        *_, events = execute_member(job=job, attempt=1, handle=AttemptHandle(id="e/a"))
+        ended = events[-1]
+        assert isinstance(ended, MemberEnded)
+        return ended
+
+    def test_a_member_another_process_writes_to_is_left_alone(self, tmp_path: Path) -> None:
+        report = tmp_path / "a" / REPORT_FILE
+        report.parent.mkdir()
+        report.write_text("theirs")
+        lock = FileLock(path=tmp_path / "a.lock")
+        ended = self.execute(directory=tmp_path / "a", lock=lock.path)
+        assert ended.failure is not None and "held by another process" in ended.failure.message
+        assert report.read_text() == "theirs"
+        lock.release()
+        assert self.execute(directory=tmp_path / "a", lock=lock.path).failure is None
+        # Free again, and the unfinished files are gone
+        FileLock(path=lock.path).release()
+
+    def test_what_a_killed_attempt_left_unfinished_is_removed(self, tmp_path: Path) -> None:
+        (tmp_path / f"{REPORT_FILE}.123-abc.partial").touch()
+        self.execute(directory=tmp_path)
+        assert [path.name for path in tmp_path.iterdir()] == [REPORT_FILE]
 
 
 @pytest.mark.integration
@@ -72,6 +184,62 @@ class TestResults:
         drain(make(days=5.0))
         with pytest.raises(ValidationError, match="other parameters"):
             drain(make(days=6.0))
+
+    def test_a_member_put_in_front_does_not_get_the_result_of_another(
+        self, tmp_path: Path
+    ) -> None:
+        output = EnsembleOutput(directory=tmp_path, resume=True)
+        drain(Ensemble([build_another_case, build_case], output=output))
+        with pytest.raises(ValidationError, match="another case"):
+            drain(Ensemble([build_case, build_another_case, build_case], output=output))
+        # The refused ensemble has let go of the directory
+        _, summary = drain(Ensemble([build_another_case, build_case], output=output))
+        assert all(result.resumed for result in summary.results.values())
+
+    def test_a_built_case_is_resumed_only_if_it_is_the_same(self, tmp_path: Path) -> None:
+        output = EnsembleOutput(directory=tmp_path, resume=True)
+        case = build_another_case()
+        drain(Ensemble([case], output=output))
+        # What is computed from a case while it is used does not make it another
+        assert case.workspace is not None
+        _, summary = drain(Ensemble([case], output=output))
+        assert summary.results["0"].resumed
+        with pytest.raises(ValidationError, match="another case"):
+            drain(Ensemble([case.update(title="changed")], output=output))
+
+    def test_a_local_function_is_resumed_only_with_an_id(self, tmp_path: Path) -> None:
+        output = EnsembleOutput(directory=tmp_path / "ids", resume=True)
+        for resumed in (False, True):
+            member = Member(id="a", case=lambda: build_another_case())
+            _, summary = drain(Ensemble([member], output=output))
+            assert summary.results["a"].resumed is resumed
+
+        output = EnsembleOutput(directory=tmp_path / "positions", resume=True)
+        drain(Ensemble([lambda: build_another_case()], output=output))
+        with pytest.raises(ValidationError, match="Give the members ids"):
+            drain(Ensemble([lambda: build_another_case()], output=output))
+
+    def test_parameters_that_cannot_be_compared_are_run_again_with_a_warning(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        def make() -> Ensemble:
+            member = Member(id="a", case=build_another_case(), parameters={"f": lambda: 1})
+            return Ensemble([member], output=EnsembleOutput(directory=tmp_path, resume=True))
+
+        drain(make())
+        _, summary = drain(make())
+        assert summary.finished == ("a",) and not summary.results["a"].resumed
+        assert "run again" in caplog.text
+
+    def test_a_result_of_before_the_sources_were_kept_is_resumed(self, tmp_path: Path) -> None:
+        output = EnsembleOutput(directory=tmp_path, resume=True)
+        drain(make_ensemble("a", output=output))
+        path = tmp_path / "members" / "a" / RESULT_FILE
+        content = json.loads(path.read_text())
+        del content["source"], content["warnings"]
+        path.write_text(json.dumps(content))
+        _, summary = drain(make_ensemble("a", output=output))
+        assert summary.results["a"].resumed
 
     def test_a_directory_with_results_is_not_written_over(self, tmp_path: Path) -> None:
         output = EnsembleOutput(directory=tmp_path)

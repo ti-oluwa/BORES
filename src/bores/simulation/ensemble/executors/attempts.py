@@ -4,10 +4,12 @@ Everything that happens where a member runs, in this process or in a worker.
 `execute_member` turns a `MemberJob` into `MemberEvent`s, and is the same for every executor.
 """
 
+import contextlib
 import functools
 import time as clock
 import traceback
 import typing
+from pathlib import Path
 
 import attrs
 
@@ -27,8 +29,14 @@ from bores.simulation.ensemble.executors.base import (
 from bores.simulation.ensemble.observers import MemberProgress
 from bores.simulation.ensemble.resources.planning import MEBIBYTE
 from bores.simulation.ensemble.results.base import MemberFailure
-from bores.simulation.ensemble.results.files import retry_while_open, write_file
+from bores.simulation.ensemble.results.files import (
+    PARTIAL_SUFFIX,
+    ResultFiles,
+    retry_while_open,
+    write_file,
+)
 from bores.simulation.ensemble.results.history import HistoryWriter
+from bores.simulation.ensemble.results.locks import FileLock
 from bores.simulation.ensemble.scheduler import FailureKind, MemberState
 from bores.simulation.monitoring.metrics import read_peak_rss, read_process_rss
 from bores.simulation.monitoring.observers import RunObserver
@@ -216,6 +224,19 @@ def describe_error(
     )
 
 
+def clear_member_directory(*, directory: Path, files: ResultFiles) -> None:
+    """
+    Removes what an earlier attempt at a member left, unfinished files of a killed one included.
+
+    :param directory: The member's directory.
+    :param files: The names of its files.
+    :raises OSError: If a file cannot be removed.
+    """
+    names = (files.result, files.report, files.history)
+    for path in (*(directory / name for name in names), *directory.glob(f"*{PARTIAL_SUFFIX}")):
+        retry_while_open(functools.partial(path.unlink, missing_ok=True))
+
+
 def execute_member(
     *, job: MemberJob, attempt: Integer, handle: AttemptHandle
 ) -> typing.Generator[tuple[MemberEvent, ...], None, None]:
@@ -232,20 +253,30 @@ def execute_member(
     :param handle: A new handle, whose `stop` ends the run after its current step.
     :returns: A generator of tuples of events.
     """
+    with contextlib.ExitStack() as stack:
+        yield from _execute_member(job=job, attempt=attempt, handle=handle, stack=stack)
+
+
+def _execute_member(
+    *, job: MemberJob, attempt: Integer, handle: AttemptHandle, stack: contextlib.ExitStack
+) -> typing.Generator[tuple[MemberEvent, ...], None, None]:
+    """`execute_member`, with what is to be released at the end put on `stack`."""
     started = clock.monotonic()
     relay = ProgressRelay(job=job, attempt=attempt)
     failure: MemberFailure | None = None
     kind = FailureKind.BUILD
     stepper: typing.Generator[typing.Any, None, None] | None = None
+    history: HistoryWriter | None = None
     try:
+        if job.lock is not None:
+            stack.callback(FileLock(path=job.lock, timeout=job.lock_timeout).release)
         job.directory.mkdir(parents=True, exist_ok=True)
-        for name in (job.files.result, job.files.report, job.files.history):
-            # An earlier attempt may have left its own
-            retry_while_open(functools.partial((job.directory / name).unlink, missing_ok=True))
+        clear_member_directory(directory=job.directory, files=job.files)
 
         observers: list[RunObserver] = [relay]
         if job.history:
-            observers.append(HistoryWriter(path=job.directory / job.files.history))
+            history = HistoryWriter(path=job.directory / job.files.history)
+            observers.append(history)
         if job.member_observers is not None:
             observers.extend(job.member_observers(job.member_id))
 
@@ -312,6 +343,7 @@ def execute_member(
     # The last progress event may have been before the
     # last step, so make sure it is reported along with the end event.
     relay.report_pending()
+    warning = history.describe_error() if history is not None else None
     ended = MemberEnded(
         member_id=job.member_id,
         attempt=attempt,
@@ -320,6 +352,7 @@ def execute_member(
         failure=failure,
         reason=reason if status is MemberState.STOPPED else None,
         wall_time=clock.monotonic() - started,
+        warnings=() if warning is None else (warning,),
         peak_memory=relay.memory.get_peak(),
     )
     yield (*relay.take(), ended)

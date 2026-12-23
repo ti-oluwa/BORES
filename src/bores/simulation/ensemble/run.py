@@ -10,6 +10,7 @@ import contextlib
 import functools
 import logging
 import os
+import threading
 import time as clock
 import typing
 
@@ -17,7 +18,13 @@ import attrs
 
 from bores.errors import EnsembleError, ValidationError
 from bores.simulation.case.results import RunSummary
-from bores.simulation.control import RunGroup, RunStatus, leave_current, make_current
+from bores.simulation.control import (
+    RunGroup,
+    RunStatus,
+    active_runs,
+    leave_current,
+    make_current,
+)
 from bores.simulation.ensemble.base import Ensemble
 from bores.simulation.ensemble.displays import build_ensemble_display_observer, describe_counts
 from bores.simulation.ensemble.executors.base import (
@@ -69,16 +76,21 @@ __all__ = ["run_ensemble"]
 logger = logging.getLogger(__name__)
 
 
-def build_executor(*, ensemble: Ensemble) -> Executor:
+def build_executor(
+    *, ensemble: Ensemble, shared: typing.Mapping[str, typing.Any] | None = None
+) -> Executor:
     """
     Makes the executor an ensemble asks for.
 
     :param ensemble: The ensemble.
+    :param shared: What every member gets besides its own case, by the name of the argument of `run`
+        it came from.
     :returns: The executor, not opened yet.
-    :raises ValidationError: For `"process"`, in a process that may not start others.
+    :raises ValidationError: For `"process"`, in a process that may not start others, or if what the
+        members share cannot be sent to one.
     """
     if ensemble.executor == "process":
-        return ProcessExecutor(ensemble=ensemble)
+        return ProcessExecutor(ensemble=ensemble, shared=shared)
     return SerialExecutor()
 
 
@@ -91,6 +103,40 @@ HANDLE_STATUSES: dict[MemberState, RunStatus] = {
 """What a member's handle says after each way it can end."""
 
 
+_going_names: set[str] = set()
+"""The names of the ensembles going in this process, whose members have not all started."""
+_going_lock = threading.Lock()
+
+
+@contextlib.contextmanager
+def reserve_run_ids(*, name: str, member_ids: typing.Sequence[str]) -> typing.Iterator[None]:
+    """
+    Makes sure the runs of an ensemble's members can have their ids until the ensemble is over, so
+    that a clash is an error at the start and not a member that fails on the way.
+
+    :param name: The first part of the ids.
+    :param member_ids: Ids of the members.
+    :returns: A context manager.
+    :raises ValidationError: If an ensemble of that name, or a run with one of the ids, is going.
+    """
+    active = {handle.id for handle in active_runs()}
+    clash = next((id for id in member_ids if f"{name}/{id}" in active), None)
+    if clash is not None:
+        raise ValidationError(f"A run with the id {f'{name}/{clash}'!r} is already going.")
+
+    with _going_lock:
+        if name in _going_names:
+            raise ValidationError(
+                f"An ensemble named {name!r} is already going. Give this one another name."
+            )
+        _going_names.add(name)
+    try:
+        yield
+    finally:
+        with _going_lock:
+            _going_names.discard(name)
+
+
 class EnsembleRun:
     """One run of an ensemble: it moves events from the executor to everyone who needs them."""
 
@@ -99,6 +145,7 @@ class EnsembleRun:
         *,
         ensemble: Ensemble,
         executor: Executor,
+        storage: ResultsDirectory,
         group: RunGroup,
         observers: list[EnsembleObserver],
         metrics: tuple[Metric, ...],
@@ -109,6 +156,7 @@ class EnsembleRun:
         """
         :param ensemble: The ensemble.
         :param executor: What runs its members.
+        :param storage: Where its results go. It is released when the ensemble ends.
         :param group: Gets a handle for each member.
         :param observers: The live observers. One that raises is taken out.
         :param metrics: Metrics of every member.
@@ -122,7 +170,7 @@ class EnsembleRun:
         self.observers = observers
         self.metrics = metrics
         self.members = {str(member.id): member for member in ensemble.members}
-        self.storage = ResultsDirectory(output=ensemble.output, ensemble=ensemble)
+        self.storage = storage
         self.summary = EnsembleSummary(
             name=ensemble.name,
             member_ids=ensemble.member_ids,
@@ -141,6 +189,9 @@ class EnsembleRun:
                 run_id=f"{group.name}/{member_id}",
                 member=member,
                 directory=self.storage.get_member_directory(member_id),
+                lock=self.storage.get_member_lock(member_id),
+                # As long as a worker whose parent was killed can still be there
+                lock_timeout=ensemble.scheduler_options.grace + ensemble.exit_timeout,
                 history=ensemble.output.history,
                 progress_interval=ensemble.progress_interval,
                 files=self.storage.files,
@@ -283,6 +334,8 @@ class EnsembleRun:
             info.executor,
         )
         self.executor.open(jobs=self.jobs)
+        # Last, so an ensemble that cannot start leaves the directory unused
+        self.storage.write_manifest()
         while True:
             while self.stop_requests:
                 member_id, reason = self.stop_requests.popleft()
@@ -446,6 +499,8 @@ class EnsembleRun:
                 except (OSError, TypeError, ValueError):
                     logger.exception("The result of member %s could not be written.", record.id)
 
+                for warning in result.warnings:
+                    logger.warning("Member %s: %s", record.id, warning)
                 self.finish_handle(result=result)
                 notify(self.observers, "on_member_end", result, summary=self.summary)
                 yield self.build_update(
@@ -490,6 +545,7 @@ class EnsembleRun:
             reason=record.reason,
             attempts=record.attempts,
             wall_time=wall_time,
+            warnings=ended.warnings if ended is not None else (),
             peak_memory=peak_memory,
             directory=self.storage.get_member_directory(member_id),
             metrics=self.metrics,
@@ -559,6 +615,7 @@ class EnsembleRun:
                 pass
         finally:
             leave_current(self.group)
+            self.storage.release()
             self.summary.wall_time = clock.monotonic() - self.started
             logger.info("Ensemble %s ended: %s.", self.summary.name, describe_counts(self.summary))
             notify(self.observers, "on_ensemble_end", self.summary, error)
@@ -640,7 +697,9 @@ def run_ensemble(
         last one when the ensemble ends. Its `summary` is one live object with every member's
         result so far.
     :raises ValidationError: If an observer has none of the hooks of an `EnsembleObserver`, two metrics share a name,
-        `display` is unknown, or the results directory cannot be used.
+        `display` is unknown, or what the members share cannot be sent to a worker process. While
+        iterating, at the first item, if the results directory cannot be used or an ensemble of the
+        same name is going.
     :raises EnsembleError: If this is a worker process that runs its parent's script again. While
         iterating, after the last update, if more members failed than `Ensemble.maximum_failures`.
     """
@@ -665,7 +724,14 @@ def run_ensemble(
     shown = build_ensemble_display_observer(display, every=every)
     if shown is not None:
         live.insert(0, shown)
-    executor = build_executor(ensemble=ensemble)
+    executor = build_executor(
+        ensemble=ensemble,
+        shared={
+            "metrics": tuple(metrics),
+            "member_observers": member_observers,
+            "newton_options": newton_options,
+        },
+    )
 
     def drive() -> typing.Generator[EnsembleUpdate, None, None]:
         # Made at the first item, so a generator that is never used leaves no files or handles
@@ -673,9 +739,13 @@ def run_ensemble(
             members = (
                 group if group is not None else stack.enter_context(RunGroup(name=ensemble.name))
             )
+            stack.enter_context(reserve_run_ids(name=members.name, member_ids=ensemble.member_ids))
+            storage = ResultsDirectory(output=ensemble.output, ensemble=ensemble)
+            stack.callback(storage.release)
             yield from EnsembleRun(
                 ensemble=ensemble,
                 executor=executor,
+                storage=storage,
                 group=members,
                 observers=live,
                 metrics=tuple(metrics),

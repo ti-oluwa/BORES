@@ -121,18 +121,29 @@ class ProcessExecutor:
     uses_pilot: Boolean = True
     """Several workers with an empty kernel cache would each compile the same kernels."""
 
-    def __init__(self, *, ensemble: Ensemble) -> None:
+    def __init__(
+        self, *, ensemble: Ensemble, shared: typing.Mapping[str, typing.Any] | None = None
+    ) -> None:
         """
         Plans the workers. None is started.
 
         :param ensemble: The ensemble, for its members and limits.
-        :raises ValidationError: If this is a worker process itself, or a limit is not positive.
+        :param shared: What every member gets besides its own case, by name. It is only checked.
+        :raises ValidationError: If this is a worker process itself, a limit is not positive, or
+            something in `shared` cannot be sent to a worker.
         """
         if multiprocessing.current_process().daemon:
             raise ValidationError(
                 "An ensemble cannot use worker processes inside a worker process. Use "
                 "`executor='serial'` there."
             )
+        for name, value in (shared or {}).items():
+            try:
+                pickle.dumps(value)
+            except Exception as error:
+                raise ValidationError(
+                    _describe_unpicklable(what=f"`{name}`", error=error)
+                ) from error
 
         self.info = detect_system_info()
         cases = [
@@ -216,19 +227,7 @@ class ProcessExecutor:
     def open(self, *, jobs: typing.Mapping[str, MemberJob]) -> None:
         """
         :param jobs: The jobs, by member id.
-        :raises ValidationError: If what the members share cannot be sent to a worker.
         """
-        for job in jobs.values():
-            for name in ("metrics", "member_observers", "newton_options"):
-                try:
-                    pickle.dumps(getattr(job, name))
-                except Exception as error:
-                    raise ValidationError(
-                        _describe_unpicklable(what=f"`{name}`", error=error)
-                    ) from error
-            # They are the same for every member
-            break
-
         self._jobs = jobs
         self._wake_reader, self._wake_writer = multiprocessing.Pipe(duplex=False)
         self._directory = Path(tempfile.mkdtemp(prefix="bores-jobs-"))

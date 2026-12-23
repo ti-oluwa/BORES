@@ -376,9 +376,12 @@ class TestUnpicklable:
         assert "executor='serial'" in failure.message
         assert summary.results["0"].attempts == 1
 
-    def test_a_local_function_for_all_members_is_an_error(self) -> None:
+    def test_a_local_function_for_all_members_is_an_error(self, tmp_path: Path) -> None:
+        ensemble = make_ensemble(build_case, output=EnsembleOutput(directory=tmp_path / "kv"))
         with pytest.raises(ValidationError, match="member_observers"):
-            drain(make_ensemble(build_case), member_observers=lambda member: [])
+            bores.run(ensemble, member_observers=lambda member: [])
+        # The directory can be used once that is put right
+        assert not (tmp_path / "kv").exists()
 
 
 @pytest.mark.integration

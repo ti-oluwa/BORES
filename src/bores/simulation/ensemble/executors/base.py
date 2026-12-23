@@ -63,6 +63,13 @@ class MemberJob:
     directory: Path
     """Directory for its files."""
 
+    lock: Path | None = None
+    """File whose lock is held while the member writes to `directory`, `None` for a directory that
+    no other process can know of."""
+
+    lock_timeout: Number = 0
+    """Seconds to wait for a worker of a run that was killed to let go of the lock."""
+
     history: Boolean = False
     """Whether to write every step."""
 
@@ -143,6 +150,9 @@ class MemberEnded:
 
     wall_time: Number = 0.0
     """Seconds it took, building the case included."""
+
+    warnings: tuple[str, ...] = ()
+    """What is not as it should be though the run went on."""
 
     peak_memory: Integer | None = None
     """Most resident memory seen in its process, in bytes."""

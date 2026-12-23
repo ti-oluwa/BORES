@@ -290,6 +290,21 @@ class TestStop:
         assert isinstance(error, GeneratorExit)
 
 
+class TestReservedNames:
+    """Two ensembles of one name would give their members the same run ids."""
+
+    def test_a_second_ensemble_of_a_name_is_refused_before_a_member_runs(self) -> None:
+        first = run(make_ensemble("a", name="kv"))
+        next(first)
+        with pytest.raises(ValidationError, match="'kv"):
+            next(run(make_ensemble("a", name="kv")))
+        with pytest.raises(ValidationError, match="'kv' is already going"):
+            next(run(make_ensemble("b", name="kv")))
+        first.close()
+        _, summary = drain(make_ensemble("a", name="kv"))
+        assert summary.finished == ("a",)
+
+
 @pytest.mark.integration
 class TestMemory:
     def test_a_case_is_built_when_its_member_starts_and_dropped_when_it_ends(
@@ -479,7 +494,9 @@ class TestLeavingTheLoop:
                 ),
             ],
         }
-        monkeypatch.setattr(ensemble_run, "build_executor", lambda ensemble: BatchExecutor(script))
+        monkeypatch.setattr(
+            ensemble_run, "build_executor", lambda **options: BatchExecutor(script)
+        )
         ensemble = make_ensemble("a", "b", scheduler_options=SchedulerOptions(pilot=False))
         updates = run(ensemble)
         update = next(update for update in updates if update.report is not None)
@@ -502,7 +519,7 @@ class TestExecutorEvents:
         **options: typing.Any,
     ) -> tuple[ScriptedExecutor, list[EnsembleUpdate]]:
         executor = ScriptedExecutor(script)
-        monkeypatch.setattr(ensemble_run, "build_executor", lambda ensemble: executor)
+        monkeypatch.setattr(ensemble_run, "build_executor", lambda **options: executor)
         ids = dict.fromkeys(member for member, _ in script)
         scheduler_options = SchedulerOptions(retries=1, backoff=0.0, pilot=pilot)
         updates = list(

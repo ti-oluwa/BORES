@@ -82,6 +82,10 @@ class MemberResult:
     the caller holds.
     """
 
+    warnings: tuple[str, ...] = ()
+    """What is not as it should be though the run went on, such as a history cut short by a full
+    disk."""
+
     resumed: Boolean = False
     """Whether it finished in an earlier run and was not run again."""
 
@@ -200,7 +204,7 @@ class EnsembleSummary:
         Tabulates the members that have ended.
 
         :returns: One row per member: its id, status, parameters, the numbers of its run and its
-            failure. A parameter named like another column is prefixed with `parameter_`.
+            failure, its reason to stop or its warnings. A parameter named like another column is prefixed with `parameter_`.
         """
         import pandas as pd
 
@@ -218,7 +222,11 @@ class EnsembleSummary:
                 "peak_memory": result.peak_memory,
                 "attempts": result.attempts,
                 "failure": failure.kind.value if failure is not None else None,
-                "message": failure.message if failure is not None else result.reason,
+                "message": (
+                    failure.message
+                    if failure is not None
+                    else result.reason or " ".join(result.warnings) or None
+                ),
             }
             taken = {"member", "status", *numbers}
             parameters = {

@@ -12,13 +12,15 @@ from bores.simulation.monitoring.history import HistoryObserver
 from bores.simulation.monitoring.metrics import Metric
 from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport, WellReport
+from bores.types import Integer
 
 __all__ = ["HistoryWriter"]
 
 
 class HistoryWriter(RunObserver):
     """Writes each report of a run to a file as it comes, so a run that is killed keeps the steps
-    it took. `read_history` reads it."""
+    it took. `read_history` reads it. A line that cannot be written, as on a full disk, ends the
+    file and not the run: `error` says so."""
 
     def __init__(self, *, path: Path) -> None:
         """
@@ -26,6 +28,10 @@ class HistoryWriter(RunObserver):
         """
         self.path = path
         self.file: typing.TextIO | None = None
+        self.last_step: Integer = 0
+        """The last accepted step that was written."""
+        self.error: Exception | None = None
+        """Why the file ends before the run did, `None` if it does not."""
 
     def write(self, *, kind: str, report: RunInfo | StepReport | RejectionReport) -> None:
         """
@@ -34,23 +40,49 @@ class HistoryWriter(RunObserver):
         :param kind: `"info"`, `"step"` or `"rejection"`.
         :param report: What to write.
         """
-        if self.file is not None:
+        if self.file is None:
+            return
+        try:
             line = {"kind": kind, **attrs.asdict(report)}
             self.file.write(json.dumps(line, default=to_plain) + "\n")
+        except (OSError, TypeError, ValueError) as error:
+            self.error = error
+            self.close()
 
     def close(self) -> None:
         """Closes the file, if it is open."""
-        if self.file is not None:
-            self.file.close()
-            self.file = None
+        file, self.file = self.file, None
+        if file is None:
+            return
+        try:
+            file.close()
+        except OSError as error:
+            # What the disk had no room for before is tried again here
+            self.error = self.error or error
+
+    def describe_error(self) -> str | None:
+        """
+        :returns: What is missing from the file and why, `None` if it is whole.
+        """
+        if self.error is None:
+            return None
+        return (
+            f"The history ends at step {self.last_step}, since it could not be written: "
+            f"{type(self.error).__name__}: {self.error}"
+        )
 
     def on_run_start(self, info: RunInfo) -> None:
-        # Line buffered, so what was written survives the process
-        self.file = open(self.path, "w", buffering=1, encoding="utf-8")
+        try:
+            # Line buffered, so what was written survives the process
+            self.file = open(self.path, "w", buffering=1, encoding="utf-8")
+        except OSError as error:
+            self.error = error
         self.write(kind="info", report=attrs.evolve(info, metrics=()))
 
     def on_step_accepted(self, report: StepReport) -> None:
         self.write(kind="step", report=report)
+        if self.error is None:
+            self.last_step = report.step
 
     def on_step_rejected(self, report: RejectionReport) -> None:
         self.write(kind="rejection", report=report)

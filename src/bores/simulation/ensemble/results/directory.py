@@ -16,15 +16,27 @@ from bores.simulation.ensemble.base import Ensemble
 from bores.simulation.ensemble.members import Member
 from bores.simulation.ensemble.results.base import MemberResult
 from bores.simulation.ensemble.results.files import (
+    LOCK_FILE,
+    LOCKS_DIRECTORY,
+    MEMBERS_DIRECTORY,
     EnsembleOutput,
     ResultFiles,
     to_plain,
     to_tuples,
     write_file,
 )
+from bores.simulation.ensemble.results.identity import (
+    Digester,
+    describe_source,
+    dump_parameters,
+    is_opaque,
+    make_plain,
+)
+from bores.simulation.ensemble.results.locks import FileLock
 from bores.simulation.ensemble.scheduler import MemberState
 from bores.simulation.monitoring.metrics import Metric
 from bores.solvers.ledger import MaterialBalanceLedger
+from bores.types import Boolean
 
 __all__ = ["ResultsDirectory"]
 
@@ -35,50 +47,97 @@ RESULTS_FORMAT = 1
 it is not a setting."""
 
 
-def _dump_parameters(parameters: typing.Mapping[str, typing.Any]) -> str:
-    """Writes parameters as text that is the same for equal ones, to compare them on a resume."""
-    return json.dumps(dict(parameters), default=to_plain, sort_keys=True)
-
-
 class ResultsDirectory:
-    """Where an ensemble keeps its files. A temporary one is removed when nothing refers to it."""
+    """
+    Where an ensemble keeps its files. A temporary one is removed when nothing refers to it.
+
+    Making one takes the lock of the directory, so no other ensemble writes to it until `release`.
+    """
 
     def __init__(self, *, output: EnsembleOutput, ensemble: Ensemble) -> None:
         """
         :param output: Where to write, and whether to go on from what is there.
         :param ensemble: The ensemble, for its name and members.
-        :raises ValidationError: If the directory holds results and they are not to be resumed.
+        :raises ValidationError: If the directory holds results and they are not to be resumed, or
+            another ensemble is writing to it.
         """
         self.is_temporary = output.directory is None
         self.files = output.files
-        if output.directory is None:
-            self.path = Path(tempfile.mkdtemp(prefix="bores-ensemble-"))
-            weakref.finalize(self, shutil.rmtree, self.path, ignore_errors=True)
-        else:
-            self.path = output.directory
-            if (self.path / self.files.manifest).exists() and not output.resume:
-                raise ValidationError(
-                    f"{self.path} has the results of an ensemble already. Pass `resume=True` to "
-                    "go on from them, or choose another directory."
-                )
-            self.path.mkdir(parents=True, exist_ok=True)
-            if output.resume:
-                self.files = self._read_files(default=self.files)
-
-        manifest = {
+        self.lock: FileLock | None = None
+        """Keeps other ensembles out, `None` for a temporary directory."""
+        self.sources: dict[str, str] = {}
+        """What each member's case is made from, by id. Empty for a temporary directory, which is
+        never resumed."""
+        self.positional_ids = frozenset(
+            str(index) for index, member in enumerate(ensemble.members) if member.id == str(index)
+        )
+        """Ids that say no more than where a member is in the list."""
+        self._manifest = {
             "format": RESULTS_FORMAT,
             "name": ensemble.name,
             "members": ensemble.member_ids,
-            "files": {
-                "result": self.files.result,
-                "report": self.files.report,
-                "history": self.files.history,
-            },
+        }
+        if output.directory is None:
+            self.path = Path(tempfile.mkdtemp(prefix="bores-ensemble-"))
+            weakref.finalize(self, shutil.rmtree, self.path, ignore_errors=True)
+            return
+
+        self.path = output.directory
+        self._check_unused(resume=output.resume)
+        self.path.mkdir(parents=True, exist_ok=True)
+        try:
+            self.lock = FileLock(path=self.path / LOCK_FILE)
+        except TimeoutError as error:
+            raise ValidationError(
+                f"Another ensemble is writing to {self.path}. Wait for it to end, or choose "
+                "another directory."
+            ) from error
+        try:
+            # It may have been used while the lock was not held
+            self._check_unused(resume=output.resume)
+            if output.resume:
+                self.files = self._read_files(default=self.files)
+            digester = Digester()
+            self.sources = {
+                str(member.id): describe_source(member=member, digester=digester)
+                for member in ensemble.members
+            }
+        except BaseException:
+            self.release()
+            raise
+
+    def _check_unused(self, *, resume: Boolean) -> None:
+        """
+        :param resume: Whether results that are there are to be resumed.
+        :raises ValidationError: If there are some and they are not.
+        """
+        if not resume and (self.path / self.files.manifest).exists():
+            raise ValidationError(
+                f"{self.path} has the results of an ensemble already. Pass `resume=True` to "
+                "go on from them, or choose another directory."
+            )
+
+    def write_manifest(self) -> None:
+        """
+        Marks the directory as holding the results of the ensemble. Until then it can still be
+        given to another one.
+
+        :raises OSError: If it cannot be written.
+        """
+        names = {
+            "result": self.files.result,
+            "report": self.files.report,
+            "history": self.files.history,
         }
         write_file(
             path=self.path / self.files.manifest,
-            content=json.dumps(manifest, indent=2).encode(),
+            content=json.dumps({**self._manifest, "files": names}, indent=2).encode(),
         )
+
+    def release(self) -> None:
+        """Lets other ensembles write to the directory. Its files can still be read."""
+        if self.lock is not None:
+            self.lock.release()
 
     def _read_files(self, *, default: ResultFiles) -> ResultFiles:
         """
@@ -109,7 +168,17 @@ class ResultsDirectory:
         :param member_id: Id of a member.
         :returns: The directory of its files, which may not exist yet.
         """
-        return self.path / "members" / member_id
+        return self.path / MEMBERS_DIRECTORY / member_id
+
+    def get_member_lock(self, member_id: str) -> Path | None:
+        """
+        :param member_id: Id of a member.
+        :returns: The file whose lock its worker holds, `None` for a temporary directory. A worker
+            can outlive a killed parent for a moment, when the next ensemble has the directory.
+        """
+        if self.is_temporary:
+            return None
+        return self.path / LOCKS_DIRECTORY / f"{member_id}.lock"
 
     def write_result(self, *, result: MemberResult) -> None:
         """
@@ -127,7 +196,9 @@ class ResultsDirectory:
             "attempts": result.attempts,
             "wall_time": result.wall_time,
             "peak_memory": result.peak_memory,
-            "parameters": dict(result.parameters),
+            "parameters": make_plain(result.parameters),
+            "source": self.sources.get(result.id),
+            "warnings": result.warnings,
             "summary": None if summary is None else attrs.asdict(summary),
             "failure": None if result.failure is None else attrs.asdict(result.failure),
         }
@@ -143,8 +214,10 @@ class ResultsDirectory:
 
         :param member: The member.
         :param metrics: The metrics of this run, for the result's history.
-        :returns: The result, `None` if the member did not finish or its file cannot be read.
-        :raises ValidationError: If the member had other parameters then.
+        :returns: The result, `None` if the member did not finish, its file cannot be read or its
+            parameters cannot be compared.
+        :raises ValidationError: If the member had other parameters or another source then, or
+            nothing but its position tells which member it is.
         """
         member_id = str(member.id)
         directory = self.get_member_directory(member_id)
@@ -156,7 +229,7 @@ class ResultsDirectory:
                 return None
 
             summary = _load_run_summary(content["summary"])
-            stored = _dump_parameters(content["parameters"])
+            stored = dump_parameters(content["parameters"])
         except FileNotFoundError:
             return None
         except (OSError, ValueError, KeyError, TypeError) as error:
@@ -165,10 +238,36 @@ class ResultsDirectory:
             )
             return None
 
-        if stored != _dump_parameters(member.parameters):
+        parameters = dump_parameters(member.parameters)
+        if stored != parameters:
             raise ValidationError(
                 f"Member {member_id!r} finished earlier with other parameters ({stored}). Give it "
                 "another id, or use another directory."
+            )
+        if is_opaque(parameters):
+            logger.warning(
+                "Member %r is run again: its parameters may differ from those of its earlier "
+                "result (%s).",
+                member_id,
+                parameters,
+            )
+            return None
+
+        source, earlier = self.sources[member_id], content.get("source")
+        if earlier is not None and earlier != source:
+            raise ValidationError(
+                f"Member {member_id!r} finished earlier with another case: {earlier}, and now "
+                f"{source}. Give it another id, or use another directory."
+            )
+        if (
+            (earlier is None or is_opaque(source))
+            and member_id in self.positional_ids
+            and not member.parameters
+        ):
+            raise ValidationError(
+                f"Member {member_id!r} finished earlier, but it only has its position for an id, "
+                f"and nothing tells whether it still is the same ({source}). Give the members ids "
+                "to resume them."
             )
         return MemberResult(
             id=member_id,
@@ -179,6 +278,7 @@ class ResultsDirectory:
             attempts=content["attempts"],
             wall_time=content["wall_time"],
             peak_memory=content["peak_memory"],
+            warnings=tuple(content.get("warnings", ())),
             resumed=True,
             directory=directory,
             metrics=metrics,
