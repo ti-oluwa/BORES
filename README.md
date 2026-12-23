@@ -97,6 +97,22 @@ df = summary.report.as_dataframe()  # the deck's SUMMARY vectors, FOPR, WBHP, ..
 
 `summary.report` holds the vectors the deck's `SUMMARY` section asked for. `as_dataframe()` gives a pandas table (polars is also supported), one column per vector.
 
+### Stop a run from elsewhere
+
+`bores.stop("why")` ends the run of the current context after the step it is on. To stop a run from another thread, or to stop one of several, give it a handle:
+
+```python
+handle = bores.RunHandle(id="base")
+worker = threading.Thread(target=lambda: [None for _ in case.run(handle=handle)])
+worker.start()
+
+handle.stop("Out of time.")          # the run ends after its current step
+bores.stop("Out of time.", target="base")  # the same, by id
+bores.is_running(target="base")      # whether it is still going
+```
+
+A `RunGroup` holds the handles of several runs: `group.stop("why")` stops all of them, and `group.stop("why", members=["a"])` stops some. A handle serves one run, and its id has to differ from every run going. The run ends with `RunSummary.stop_reason` set, and yields its last state first when states were asked for.
+
 ### The state
 
 `update.state` holds the reservoir's and wells' states at that time, in the case's `output_dtype` (float64 unless you choose float32, which halves the memory of every state you keep; the solve itself always runs in float64):
