@@ -153,7 +153,6 @@ def allocate_group_targets(
     return tuple(well_system.names[idx] for idx in eligible_member_indices)
 
 
-@numba.njit(cache=True)
 def get_group_controlled_rate(
     *, well_system: CompiledWellSystem, workspace: WellsWorkspace, well_row: Integer
 ) -> Number:
