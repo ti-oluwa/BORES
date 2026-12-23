@@ -5,18 +5,11 @@ import typing
 import attrs
 from typing_extensions import Self
 
-from bores.types import (
-    Boolean,
-    Integer,
-)
+from bores.types import Boolean, Integer
 from bores.updates import update
 from bores.validation import ValidationReport, validator
 
-__all__ = [
-    "EquilibrationOptions",
-    "ModelDimensions",
-    "SaturationOptions",
-]
+__all__ = ["EquilibrationOptions", "ModelDimensions", "SaturationOptions"]
 
 
 @attrs.frozen(kw_only=True, slots=True)

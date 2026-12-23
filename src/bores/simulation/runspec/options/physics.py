@@ -5,19 +5,12 @@ import typing
 import attrs
 from typing_extensions import Self
 
-from bores.types import (
-    Boolean,
-    MiscibilityModel,
-    Number,
-)
+from bores.types import Boolean, MiscibilityModel, Number
 from bores.updates import update
 from bores.utils import scale
 from bores.validation import ValidationReport, validator
 
-__all__ = [
-    "PhaseOptions",
-    "PhysicsOptions",
-]
+__all__ = ["PhaseOptions", "PhysicsOptions"]
 
 
 @attrs.frozen(kw_only=True, slots=True)

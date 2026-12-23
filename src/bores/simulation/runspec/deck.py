@@ -19,10 +19,7 @@ from bores.simulation.runspec.options.output import MessageLimits, OutputOptions
 from bores.simulation.runspec.options.physics import PhysicsOptions
 from bores.simulation.runspec.spec import RunSpec
 from bores.timestep.deck import TUNING_DEFAULTS, get_tuning_at_start, load_timer
-from bores.types import (
-    Number,
-    UnitSystem,
-)
+from bores.types import Number, UnitSystem
 from bores.units import get_conversion_factors
 from bores.wells.deck import load_well_control_spec
 

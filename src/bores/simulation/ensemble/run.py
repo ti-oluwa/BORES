@@ -279,6 +279,7 @@ class EnsembleRun:
             while self.stop_requests:
                 member_id, reason = self.stop_requests.popleft()
                 self.scheduler.stop_member(member_id=member_id, reason=reason)
+
             self.scheduler.advance()
             yield from self.collect_ended()
             if self.scheduler.is_done:
@@ -311,6 +312,7 @@ class EnsembleRun:
                 summary = handle.summary or summary
                 for field in attrs.fields(RunSummary):
                     setattr(summary, field.name, field.default)
+
             self.live_summaries[member_id] = summary
             self.started_at[member_id] = clock.monotonic()
             if self.estimate(self.members[member_id]) is None:
@@ -318,6 +320,7 @@ class EnsembleRun:
                 estimate = self.estimate_cells(cell_count=event.info.n_active_cells)
                 self.default_memory = max(self.default_memory, estimate)
                 self.scheduler.set_default_memory(memory=self.default_memory)
+
             notify(
                 self.observers,
                 "on_member_start",
@@ -595,6 +598,7 @@ def run_ensemble(
     """
     if os.environ.get(WORKER_MARKER, str(os.getpid())) != str(os.getpid()):
         raise EnsembleError(MISSING_GUARD)
+
     for observer in observers:
         if not isinstance(observer, EnsembleObserver):
             raise ValidationError(

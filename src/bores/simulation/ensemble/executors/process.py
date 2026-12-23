@@ -3,8 +3,9 @@ Runs the members of an ensemble in worker processes, several at once.
 
 `ProcessExecutor` is the `Executor` behind `Ensemble(executor="process")`. It starts workers as
 members need them, reuses them, listens to all of them with one `wait`, and notices when one dies.
-What a worker does is in `bores.simulation.ensemble.executors.worker`. Everything here happens in the thread that
-iterates over the ensemble, except `wake`.
+`worker_process` is the parent's side of one worker, `worker` what the process itself does, and
+`interrupts` how Ctrl-C ends an ensemble. Everything here happens in the thread that iterates over
+the ensemble, except `wake`.
 
 **Starting.** Workers are always spawned, on every platform. Forking copies numba's threading layer
 in a state it cannot continue from, and a fork server would not see a worker's thread budget.
@@ -32,15 +33,11 @@ import collections
 import contextlib
 import logging
 import multiprocessing
-import os
 import pickle
 import shutil
-import signal
-import sys
 import tempfile
 import threading
 import time as clock
-import types
 import typing
 from multiprocessing.connection import Connection
 from multiprocessing.connection import wait as wait_for_any
@@ -48,24 +45,28 @@ from pathlib import Path
 
 from bores.errors import EnsembleError, ValidationError
 from bores.simulation.case.base import SimulationCase
-from bores.simulation.ensemble.base import GROWTH_LIMIT, LOW_MEMORY, Ensemble
+from bores.simulation.ensemble.base import Ensemble
 from bores.simulation.ensemble.executors.base import (
     MemberEnded,
     MemberEvent,
     MemberJob,
     MemberProgressed,
 )
+from bores.simulation.ensemble.executors.interrupts import InterruptWatch
 from bores.simulation.ensemble.executors.numba_cache import install_numba_cache_lock
 from bores.simulation.ensemble.executors.worker import (
     MISSING_GUARD,
-    WORKER_MARKER,
     MemberReport,
     RunAssignment,
     StopRequest,
     WorkerMessage,
     WorkerReady,
     WorkerSettings,
-    run_worker,
+)
+from bores.simulation.ensemble.executors.worker_process import (
+    WorkerProcess,
+    classify_exit,
+    exceeds_baseline,
 )
 from bores.simulation.ensemble.members import count_active_cells, estimate_memory
 from bores.simulation.ensemble.resources.planning import (
@@ -74,271 +75,13 @@ from bores.simulation.ensemble.resources.planning import (
     plan_execution,
 )
 from bores.simulation.ensemble.resources.system import available_memory, detect_system_info
-from bores.simulation.ensemble.resources.threads import thread_budget_environment
 from bores.simulation.ensemble.results.base import MemberFailure
 from bores.simulation.ensemble.scheduler import PILOT_MEMORY, FailureKind, MemberState
 from bores.types import Boolean, Integer, Number
 
-__all__ = [
-    "InterruptWatch",
-    "ProcessExecutor",
-    "classify_exit",
-    "exceeds_baseline",
-    "hold_interrupts",
-]
+__all__ = ["ProcessExecutor"]
 
 logger = logging.getLogger(__name__)
-
-TERMINATED_EXIT_CODE = 128 + int(signal.SIGTERM)
-"""Exit code after a SIGTERM, as a shell reports it. It is a convention, so it is fixed on purpose."""
-
-MEMORY_EXIT_SIGNALS = ("SIGKILL", "SIGABRT", "SIGSEGV")
-"""Signals that end a process short of memory: the system's killer, and native code that fails to
-allocate, which is by far the most common. What ends a process short of memory is knowledge, not a
-tuning knob, so it is fixed on purpose."""
-
-WINDOWS_NO_MEMORY = 0xC0000017
-"""Windows exit code (`STATUS_NO_MEMORY`) of a process that could not allocate."""
-
-WINDOWS_CRASHES = frozenset({
-    3,  # `abort`
-    0xC0000005,  # access violation
-    0xC0000409,  # fail fast
-})
-"""Windows exit codes that native code short of memory can end with."""
-
-
-def classify_exit(
-    *,
-    exit_code: Integer | None,
-    memory_available: Integer,
-    platform: str = sys.platform,
-    low_memory: Integer = LOW_MEMORY,
-) -> tuple[FailureKind, str]:
-    """
-    Decides why a worker process died.
-
-    :param exit_code: Its exit code, negative for a signal on POSIX. `None` if it is not known.
-    :param memory_available: Bytes that were free while it lived, as far as is known.
-    :param platform: `sys.platform` of the machine.
-    :param low_memory: Free bytes below which a crash is put down to the memory.
-    :returns: `OUT_OF_MEMORY` or `CRASHED`, and a sentence that says what happened.
-    """
-    text = f"The worker process ended unexpectedly with exit code {exit_code}"
-    is_suspect = False
-    is_certain = False
-    if platform == "win32":
-        is_certain = exit_code == WINDOWS_NO_MEMORY
-        is_suspect = exit_code in WINDOWS_CRASHES
-    elif exit_code is not None and exit_code < 0:
-        try:
-            name = signal.Signals(-int(exit_code)).name
-        except ValueError:
-            name = f"signal {-int(exit_code)}"
-        text += f" ({name})"
-        is_suspect = name in MEMORY_EXIT_SIGNALS
-
-    if is_certain or (is_suspect and memory_available < low_memory):
-        free = max(0, int(memory_available)) // MEBIBYTE
-        return FailureKind.OUT_OF_MEMORY, f"{text}, with about {free} MiB of memory free."
-    return FailureKind.CRASHED, f"{text}."
-
-
-def exceeds_baseline(
-    *, memory: Integer, baseline: Integer | None, growth_limit: Number = GROWTH_LIMIT
-) -> Boolean:
-    """
-    Decides whether a worker kept too much memory of its members to go on.
-
-    :param memory: Resident bytes it has between two members.
-    :param baseline: Resident bytes it had after its first member, `None` if this was the first.
-        The level after the imports says nothing, since the first member adds the kernels.
-    :param growth_limit: How many times the baseline the memory may reach.
-    :returns: Whether to replace it.
-    """
-    return baseline is not None and memory > growth_limit * baseline
-
-
-@contextlib.contextmanager
-def hold_interrupts() -> typing.Iterator[None]:
-    """
-    Keeps Ctrl-C from a process started in the block, until the process says that it ignores it.
-
-    On POSIX the new process inherits the blocked signal, and a press during the block reaches this
-    one right after. On Windows it inherits that Ctrl-C is ignored, and such a press is lost (not
-    tested).
-
-    :returns: A context manager.
-    """
-    if sys.platform == "win32":
-        import ctypes
-
-        kernel = ctypes.windll.kernel32
-        kernel.SetConsoleCtrlHandler(None, True)
-        try:
-            yield
-        finally:
-            kernel.SetConsoleCtrlHandler(None, False)
-        return
-
-    # The first start of a process also starts this helper, which unblocks the signal again
-    from multiprocessing import resource_tracker
-
-    resource_tracker.ensure_running()
-    before = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
-    try:
-        yield
-    finally:
-        signal.pthread_sigmask(signal.SIG_SETMASK, before)
-
-
-class InterruptWatch:
-    """
-    Counts the times the user or the system asks this process to end, instead of ending at once.
-
-    `guard` puts it in place. Python lets only the main thread do that, so elsewhere it does
-    nothing. A SIGINT that is ignored stays so, and a SIGTERM handler of the caller's is kept.
-    """
-
-    def __init__(self, *, wake: typing.Callable[[], None]) -> None:
-        """
-        :param wake: Called at every signal, to end a wait.
-        """
-        self.count = 0
-        """Signals so far."""
-        self._wake = wake
-        self._exception: BaseException | None = None
-
-    @contextlib.contextmanager
-    def guard(self) -> typing.Iterator[None]:
-        """
-        Counts signals while the block runs, then puts the earlier handlers back. If one came and
-        nobody has been told, it raises at the end.
-
-        :returns: A context manager.
-        :raises KeyboardInterrupt: After a Ctrl-C.
-        :raises SystemExit: After a SIGTERM.
-        """
-        earlier: dict[int, typing.Any] = {}
-        if threading.current_thread() is threading.main_thread():
-            if signal.getsignal(signal.SIGINT) not in (signal.SIG_IGN, None):
-                earlier[signal.SIGINT] = signal.signal(signal.SIGINT, self._on_signal)
-            # Windows has a SIGTERM that nothing but this process can send, so this is harmless
-            if signal.getsignal(signal.SIGTERM) is signal.SIG_DFL:
-                earlier[signal.SIGTERM] = signal.signal(signal.SIGTERM, self._on_signal)
-        try:
-            yield
-        finally:
-            for number, handler in earlier.items():
-                signal.signal(number, handler)
-        self.raise_pending()
-
-    def raise_pending(self) -> None:
-        """
-        Raises for the first signal, once.
-
-        :raises KeyboardInterrupt: If it was a Ctrl-C.
-        :raises SystemExit: If it was a SIGTERM.
-        """
-        exception, self._exception = self._exception, None
-        if exception is not None:
-            raise exception
-
-    def _on_signal(self, number: int, frame: types.FrameType | None) -> None:
-        self.count += 1
-        if self.count == 1:
-            self._exception = (
-                SystemExit(TERMINATED_EXIT_CODE)
-                if number == signal.SIGTERM
-                else KeyboardInterrupt()
-            )
-        self._wake()
-
-
-class WorkerProcess:
-    """The parent's side of one worker."""
-
-    def __init__(self, *, settings: WorkerSettings) -> None:
-        """
-        Starts the process.
-
-        :param settings: Its settings.
-        :raises OSError: If it cannot be started.
-        """
-        # Always this one: see the module docstring
-        context = multiprocessing.get_context("spawn")
-        inbox, self.inbox = context.Pipe(duplex=False)
-        self.outbox, outbox = context.Pipe(duplex=False)
-        self.process = context.Process(
-            target=run_worker,
-            kwargs={"inbox": inbox, "outbox": outbox, "settings": settings},
-            name="bores-worker",
-            daemon=True,
-        )
-        self.assignment: RunAssignment | None = None
-        """The member it runs."""
-        self.has_ended = False
-        """Whether its pipe has come to its end, so there is nothing more to read."""
-        self.baseline: int | None = None
-        """Bytes it had after its first member."""
-        self.memory = 0
-        """Bytes it had when it last said."""
-        try:
-            with thread_budget_environment(thread_count=settings.thread_count), hold_interrupts():
-                os.environ[WORKER_MARKER] = str(os.getpid())
-                try:
-                    self.process.start()
-                finally:
-                    del os.environ[WORKER_MARKER]
-        except BaseException:
-            self.inbox.close()
-            self.outbox.close()
-            raise
-        finally:
-            # The worker has its own copies. With these open, the end of a pipe would never show
-            inbox.close()
-            outbox.close()
-
-    def send(self, message: RunAssignment | StopRequest) -> None:
-        """
-        :param message: What to tell the worker.
-        :raises OSError: If it is gone.
-        """
-        self.inbox.send(message)
-
-    def read(self) -> list[WorkerMessage]:
-        """
-        :returns: What has come in, without waiting. `has_ended` is set at the end of the pipe.
-        """
-        messages: list[WorkerMessage] = []
-        try:
-            while self.outbox.poll():
-                messages.append(self.outbox.recv())
-        except (EOFError, OSError):
-            self.has_ended = True
-        return messages
-
-    def dismiss(self) -> None:
-        """Tells the worker that there is no more work. It stops its member, if it has one, and
-        exits."""
-        self.inbox.close()
-
-    def end(self, *, timeout: Number) -> int | None:
-        """
-        Waits for the process to exit, and kills it if it does not. No zombie is left.
-
-        :param timeout: Seconds to wait.
-        :returns: Its exit code.
-        """
-        self.inbox.close()
-        self.process.join(timeout=float(timeout))
-        if self.process.is_alive():
-            self.process.kill()
-            self.process.join()
-        exit_code = self.process.exitcode
-        self.outbox.close()
-        self.process.close()
-        return exit_code
 
 
 def _describe_unpicklable(*, what: str, error: Exception) -> str:

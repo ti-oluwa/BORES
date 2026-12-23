@@ -15,12 +15,7 @@ from bores.simulation.runspec.options.newton import NewtonOptions, StepLimitOpti
 from bores.simulation.runspec.options.output import OutputOptions
 from bores.simulation.runspec.options.physics import PhaseOptions, PhysicsOptions
 from bores.timestep.control import Timer
-from bores.types import (
-    Boolean,
-    Phases,
-    UnitConversionTable,
-    UnitSystem,
-)
+from bores.types import Boolean, Phases, UnitConversionTable, UnitSystem
 from bores.units import get_conversion_factors, resolve_unit_conversion_table
 from bores.updates import UNSET, Change, Unset, collect_changes, update
 from bores.validation import ValidationReport, validator

@@ -5,19 +5,11 @@ import typing
 import attrs
 from typing_extensions import Self
 
-from bores.types import (
-    Boolean,
-    Integer,
-    Number,
-)
+from bores.types import Boolean, Integer, Number
 from bores.updates import update
 from bores.validation import ValidationReport, validator
 
-__all__ = [
-    "MessageLimits",
-    "OutputOptions",
-    "ReportRequest",
-]
+__all__ = ["MessageLimits", "OutputOptions", "ReportRequest"]
 
 
 @attrs.frozen(kw_only=True, slots=True)

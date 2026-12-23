@@ -7,13 +7,7 @@ import attrs
 import numpy as np
 from typing_extensions import Self
 
-from bores.types import (
-    Boolean,
-    Integer,
-    Number,
-    PreconditionerStr,
-    SolverStr,
-)
+from bores.types import Boolean, Integer, Number, PreconditionerStr, SolverStr
 from bores.updates import update
 from bores.utils import scale
 from bores.validation import ValidationReport, validator

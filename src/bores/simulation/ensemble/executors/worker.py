@@ -1,8 +1,9 @@
 """
 What a worker process of an ensemble does: it runs the members it is sent, one after another.
 
-`ProcessExecutor` (`bores.simulation.ensemble.executors.process`) starts `run_worker` in a spawned process and
-talks to it over two one-way pipes:
+This is the worker's side. The parent's is in `bores.simulation.ensemble.executors.worker_process`,
+which starts `run_worker` in a spawned process for `ProcessExecutor` and talks to it over two
+one-way pipes:
 
 - **in**: a `RunAssignment` for each member and a `StopRequest` to end the one that runs. The end of
   the pipe means that there is no more work. It is how the parent dismisses a worker, and what a
@@ -17,7 +18,7 @@ progress.
 
 A spawned process imports BORES before it reaches the first line of `run_worker`, since that is
 where the function lives. The parent therefore keeps Ctrl-C from the process until `run_worker`
-says that it ignores it (see `hold_interrupts` in the other module).
+says that it ignores it (see `hold_interrupts`).
 """
 
 import collections
