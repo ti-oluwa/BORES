@@ -1702,6 +1702,45 @@ class TestReenteredSegmentConnections:
         assert load_segmented_well(text, current_time=10.0).perforations[1].bottom_md == 8035.0
 
 
+class TestSegmentsAndWellIndex:
+    """`COMPSEGS` places a connection along the wellbore and leaves its well index alone."""
+
+    DECK = (
+        "FIELD\nSPECGRID\n 4 1 1 1 F /\nDX\n 4*100 /\nDY\n 4*100 /\nDZ\n 4*20 /\n"
+        "TOPS\n 4*8000 /\nSCHEDULE\nWELSPECS\n 'P' 'G' 1 1 1* OIL /\n/\n"
+        "COMPDAT\n 'P' 1 1 1 1 OPEN 2* 0.5 3* {direction} /\n"
+        " 'P' 2 1 1 1 OPEN 2* 0.5 3* {direction} /\n"
+        " 'P' 3 1 1 1 OPEN 2* 0.5 3* {direction} /\n/\n"
+    )
+    SEGMENTS = (
+        "WELSEGS\n 'P' 8002 8000 1* INC /\n 2 4 1 1 100 0 0.5 /\n/\n"
+        "COMPSEGS\n 'P' /\n 1 1 1 1 8000 8100 /\n 2 1 1 1 8140 8155 /\n"
+        " 3 1 1 1 8200 8300 /\n/\n"
+    )
+
+    def indices(self, text: str) -> list[Number | None]:
+        deck = DeckFile(text)
+        deck_grid = Grid.from_deck(deck)
+        well_index = build_well_index(
+            grid=deck_grid,
+            well=load_wells(deck, grid=deck_grid)["P"],
+            permeabilities={
+                Orientation.X: np.full(4, 100.0),
+                Orientation.Y: np.full(4, 100.0),
+                Orientation.Z: np.full(4, 10.0),
+            },
+        )
+        return [connection.well_index for connection in well_index]
+
+    @pytest.mark.parametrize("direction", ["X", "Y", "Z"])
+    def test_segments_do_not_change_a_connections_well_index(self, direction: str) -> None:
+        text = self.DECK.format(direction=direction)
+        without_segments = self.indices(text)
+        assert self.indices(text + self.SEGMENTS) == without_segments
+        if direction == "X":
+            assert without_segments == pytest.approx([913.775] * 3, rel=1e-6)
+
+
 class TestHorizontalLateralWell:
     """
     A vertical main bore with a long horizontal lateral, whose toe has a short branch of its own.

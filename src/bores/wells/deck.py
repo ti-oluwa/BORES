@@ -668,16 +668,7 @@ def attach_perforations_to_segments(
             "needs its own `COMPSEGS` entry."
         )
     return tuple(
-        attrs.evolve(
-            perforation,
-            **attached[perforation.cell_index],
-            # A completion direction only means something for a TVD-based
-            # perforation resolved via Peaceman's formula; a measured-depth
-            # one always resolves through the isotropic equivalent-radius
-            # well index instead, and `Perforation` itself rejects the two
-            # together (see its own validation).
-            direction=None,
-        )
+        attrs.evolve(perforation, **attached[perforation.cell_index])
         for perforation in perforations
     )
 

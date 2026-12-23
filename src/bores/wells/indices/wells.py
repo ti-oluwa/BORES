@@ -408,7 +408,8 @@ def resolve_connection_terms(
     The connection factor follows this order: `perforation.connection_factor_override`
     if set, scaled by `connection_factor_multiplier` if that is set too; otherwise
     Peaceman (`compute_peaceman_well_index`) if `is_locally_cartesian`; otherwise the
-    equivalent-radius fallback (`compute_equivalent_radius_well_index`). In the last two,
+    equivalent-radius fallback (`compute_equivalent_radius_well_index`), which a connection found
+    by walking a survey through the grid always takes. In the last two,
     `perforation.pressure_equivalent_radius` replaces the equivalent radius that would be worked
     out from the cell, and `perforation.permeability_thickness` replaces permeability times
     thickness.
@@ -431,6 +432,8 @@ def resolve_connection_terms(
     :param net_to_gross: Net-to-gross ratio of the interval. It scales the permeability thickness
         in both index calculations, unless the perforation gives its own.
     :returns: `(connection factor, conductivity)` for this (perforation, cell) pair.
+    :raises ValidationError: If the wellbore is so wide for the cell that the index would not be
+        positive.
     """
     multiplier = perforation.connection_factor_multiplier
     if perforation.connection_factor_override is not None:
@@ -442,8 +445,9 @@ def resolve_connection_terms(
     regime_constant = typing.cast(
         "Number", c.WELL_INDEX_REGIME_CONSTANT if regime_constant is None else regime_constant
     )
-    if perforation.top_md is not None:
-        # No discrete axis to run Peaceman against so we always use isotropic
+    if perforation.top_md is not None and perforation.cell_index is None:
+        # The path was walked through the grid, so the connection crosses the cell at any angle and
+        # over part of it. There is no discrete axis to run Peaceman against so we use isotropic
         # equivalent-radius, using the geometric-mean permeability and this
         # connection's true (MD-fraction-scaled) length within the cell.
         effective_permeability = compute_geometric_mean((kx, ky, kz))
@@ -464,7 +468,9 @@ def resolve_connection_terms(
             else effective_permeability * completion_length * net_to_gross
         )
     else:
-        # Perforation (TVD, axis-aligned).
+        # A connection along one axis of a cell: one found by depth, or one a deck gives its cell.
+        # Deck segments only place such a connection along the wellbore, its index stays that of
+        # `COMPDAT`, whose record knows the direction and completes the whole cell.
         length_x = grid.cell_length_x[cell_index]
         length_y = grid.cell_length_y[cell_index]
         direction = resolve_well_index_direction(perforation, grid, cell_index)
@@ -527,6 +533,13 @@ def resolve_connection_terms(
                 else effective_permeability * completion_length * net_to_gross
             )
 
+    if well_index < 0.0:
+        raise ValidationError(
+            f"The wellbore of the connection in cell {cell_index}, of radius {wellbore_radius}, is "
+            "too wide for the cell: with its skin, there is no pressure drop left between the "
+            "radius at which the cell's pressure holds and the wellbore, so the connection has no "
+            "well index. Use larger cells or a narrower wellbore, or give the connection factor."
+        )
     if multiplier is not None:
         well_index *= multiplier
         conductivity *= multiplier

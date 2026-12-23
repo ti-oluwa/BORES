@@ -8,6 +8,7 @@ import pytest
 
 from bores.constants import Constants, ConstantsContext, c
 from bores.deck import DeckFile
+from bores.errors import ValidationError
 from bores.grids.base import Grid
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.grids.factories.corner_point import make_corner_point_grid
@@ -678,3 +679,50 @@ class TestEquivalentRadiusAgreesWithPeaceman:
             skin=0.0,
         )
         assert equivalent == pytest.approx(peaceman)
+
+
+class TestWellboreAsWideAsItsCell:
+    """A wellbore no narrower than the radius the cell's pressure stands for has no index."""
+
+    @pytest.mark.parametrize(
+        "perforation",
+        [
+            pytest.param(
+                Perforation(
+                    top_depth=0.0,
+                    bottom_depth=25.0,
+                    wellbore_radius=0.5,
+                    direction=Orientation.Z,
+                ),
+                id="depth",
+            ),
+            pytest.param(Perforation(top_md=0.0, bottom_md=200.0, wellbore_radius=0.5), id="path"),
+        ],
+    )
+    def test_it_is_rejected_rather_than_given_a_negative_index(
+        self, perforation: Perforation
+    ) -> None:
+        with pytest.raises(ValidationError, match="too wide"):
+            resolve_connection_terms(
+                perforation=perforation,
+                grid=make_cartesian_grid(nx=1, ny=1, nz=1, dx=1.0, dy=1.0, dz=25.0),
+                cell_index=0,
+                partial_penetration_fraction=1.0,
+                wellbore_radius=perforation.wellbore_radius,
+                kx=1.0,
+                ky=1.0,
+                kz=1.0,
+            )
+
+    def test_a_cell_that_nothing_flows_through_has_no_index(self) -> None:
+        well_index, conductivity = resolve_connection_terms(
+            perforation=Perforation(top_depth=0.0, bottom_depth=25.0, wellbore_radius=0.5),
+            grid=make_cartesian_grid(nx=1, ny=1, nz=1, dx=100.0, dy=100.0, dz=25.0),
+            cell_index=0,
+            partial_penetration_fraction=1.0,
+            wellbore_radius=0.5,
+            kx=0.0,
+            ky=0.0,
+            kz=0.0,
+        )
+        assert (well_index, conductivity) == (0.0, 0.0)

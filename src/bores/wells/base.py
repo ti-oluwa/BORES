@@ -236,13 +236,12 @@ class Perforation:
     direction: Orientation | None = None
     """
     `bores.typing.Orientation` (`X`/`Y`/`Z`/`UNSET`). `None` means
-    `wells.indices` resolves a direction. Only meaningful when
-    `top_md`/`bottom_md` aren't given: Peaceman's formula assumes a
+    `wells.indices` resolves a direction. Peaceman's formula assumes a
     wellbore aligned with a principal permeability axis, which an
-    arbitrary trajectory azimuth generally isn't, so a completion with
-    `top_md`/`bottom_md` set always resolves through the isotropic
-    equivalent-radius well index instead, never Peaceman's formula,
-    regardless of `direction`.
+    arbitrary trajectory azimuth generally isn't, so a completion given
+    by `top_md`/`bottom_md`, whose cells are found along the trajectory,
+    resolves through the isotropic equivalent-radius well index and
+    cannot have a direction. One whose `cell_index` a deck gives can.
     """
 
     partial_penetration_fraction: Number | None = None
@@ -288,10 +287,10 @@ class Perforation:
             raise ValidationError(
                 f"`bottom_md` ({self.bottom_md}) must be >= `top_md` ({self.top_md})."
             )
-        if self.direction is not None and has_md:
+        if self.direction is not None and has_md and self.cell_index is None:
             raise ValidationError(
-                "`direction` only applies to a TVD-based completion; it has no effect once "
-                "`top_md`/`bottom_md` are given, since that always resolves through the "
+                "`direction` has no effect on a completion given by `top_md`/`bottom_md`, whose "
+                "cells are found along the trajectory. That always resolves through the "
                 "isotropic equivalent-radius well index instead of Peaceman's formula."
             )
         if self.branch < 1:
