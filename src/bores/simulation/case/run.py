@@ -55,6 +55,60 @@ PRESSURE_UNITS: dict[UnitSystem, str] = {
 """The unit pressures are shown in, by unit system."""
 
 
+@typing.overload
+def run_case(
+    case: SimulationCase,
+    *,
+    yield_states: typing.Literal[False] = False,
+    newton_options: NewtonOptions | None = None,
+    observers: typing.Sequence[RunObserver] = (),
+    metrics: typing.Sequence[Metric] = (),
+    display: Display = "none",
+    every: Integer = 1,
+    validate: Boolean = True,
+    handle: RunHandle | None = None,
+) -> typing.Generator[RunSummary, None, None]: ...
+@typing.overload
+def run_case(
+    case: SimulationCase,
+    *,
+    yield_states: typing.Literal[True],
+    newton_options: NewtonOptions | None = None,
+    observers: typing.Sequence[RunObserver] = (),
+    metrics: typing.Sequence[Metric] = (),
+    display: Display = "none",
+    every: Integer = 1,
+    validate: Boolean = True,
+    handle: RunHandle | None = None,
+) -> typing.Generator[RunUpdate, None, None]: ...
+@typing.overload
+def run_case(
+    case: SimulationCase,
+    *,
+    yield_states: typing.Collection[int] | typing.Callable[[StepReport], bool],
+    newton_options: NewtonOptions | None = None,
+    observers: typing.Sequence[RunObserver] = (),
+    metrics: typing.Sequence[Metric] = (),
+    display: Display = "none",
+    every: Integer = 1,
+    validate: Boolean = True,
+    handle: RunHandle | None = None,
+) -> typing.Generator[RunUpdate, None, None]: ...
+@typing.overload
+def run_case(
+    case: SimulationCase,
+    *,
+    yield_states: Boolean,
+    newton_options: NewtonOptions | None = None,
+    observers: typing.Sequence[RunObserver] = (),
+    metrics: typing.Sequence[Metric] = (),
+    display: Display = "none",
+    every: Integer = 1,
+    validate: Boolean = True,
+    handle: RunHandle | None = None,
+) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
+
+
 def run_case(
     case: SimulationCase,
     *,

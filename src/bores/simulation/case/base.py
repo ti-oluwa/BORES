@@ -260,7 +260,7 @@ class SimulationCase:
     def run(
         self,
         *,
-        yield_states: "YieldStates",
+        yield_states: "Boolean",
         newton_options: "NewtonOptions | None" = None,
         observers: "typing.Sequence[RunObserver]" = (),
         metrics: "typing.Sequence[Metric]" = (),

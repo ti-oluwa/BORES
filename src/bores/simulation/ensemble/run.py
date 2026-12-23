@@ -32,7 +32,7 @@ from bores.simulation.ensemble.executors.base import (
 from bores.simulation.ensemble.executors.process import ProcessExecutor
 from bores.simulation.ensemble.executors.serial import SerialExecutor
 from bores.simulation.ensemble.executors.worker import MISSING_GUARD, WORKER_MARKER
-from bores.simulation.ensemble.members import Member, estimate_memory
+from bores.simulation.ensemble.members import Member, MemberSource, estimate_memory
 from bores.simulation.ensemble.observers import EnsembleInfo, EnsembleObserver
 from bores.simulation.ensemble.resources.planning import estimate_member_memory
 from bores.simulation.ensemble.results.base import (
@@ -547,8 +547,36 @@ class EnsembleRun:
             notify(self.observers, "on_ensemble_end", self.summary, error)
 
 
+@typing.overload
 def run_ensemble(
     ensemble: Ensemble,
+    *,
+    newton_options: NewtonOptions | None = None,
+    observers: typing.Sequence[EnsembleObserver] = (),
+    member_observers: MemberObserverFactory | None = None,
+    metrics: typing.Sequence[Metric] = (),
+    display: Display = "none",
+    every: Integer = 1,
+    validate: Boolean = True,
+    group: RunGroup | None = None,
+) -> typing.Generator[EnsembleUpdate, None, None]: ...
+@typing.overload
+def run_ensemble(
+    ensemble: typing.Iterable[MemberSource],
+    *,
+    newton_options: NewtonOptions | None = None,
+    observers: typing.Sequence[EnsembleObserver] = (),
+    member_observers: MemberObserverFactory | None = None,
+    metrics: typing.Sequence[Metric] = (),
+    display: Display = "none",
+    every: Integer = 1,
+    validate: Boolean = True,
+    group: RunGroup | None = None,
+) -> typing.Generator[EnsembleUpdate, None, None]: ...
+
+
+def run_ensemble(
+    ensemble: Ensemble | typing.Iterable[MemberSource],
     *,
     newton_options: NewtonOptions | None = None,
     observers: typing.Sequence[EnsembleObserver] = (),
@@ -567,7 +595,8 @@ def run_ensemble(
     again. A member that fails does not raise: its `MemberResult` says why.
 
     :param ensemble: The ensemble: its members, the executor that runs them, the limits on workers,
-        memory, time and failures, and what to write to disk.
+        memory, time and failures, and what to write to disk. Or several cases, decks,
+        `DeckMember`s or `Member`s, which become an `Ensemble` with its defaults.
     :param newton_options: Newton options that take the place of those of every member's case.
         `None` (the default) uses each case's own.
     :param observers: `EnsembleObserver`s told of the start and the end of the ensemble and of its
@@ -599,6 +628,7 @@ def run_ensemble(
     if os.environ.get(WORKER_MARKER, str(os.getpid())) != str(os.getpid()):
         raise EnsembleError(MISSING_GUARD)
 
+    ensemble = ensemble if isinstance(ensemble, Ensemble) else Ensemble(ensemble)
     for observer in observers:
         if not isinstance(observer, EnsembleObserver):
             raise ValidationError(

@@ -22,6 +22,7 @@ from bores.simulation.ensemble.run import run_ensemble
 from bores.simulation.monitoring.displays import Display
 from bores.simulation.monitoring.metrics import Metric
 from bores.simulation.monitoring.observers import RunObserver
+from bores.simulation.monitoring.reports import StepReport
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.types import Boolean, Integer
 
@@ -58,7 +59,20 @@ def run(
 def run(
     case: SimulationCase,
     *,
-    yield_states: YieldStates,
+    yield_states: typing.Collection[int] | typing.Callable[[StepReport], bool],
+    newton_options: NewtonOptions | None = None,
+    observers: typing.Sequence[RunObserver] = (),
+    metrics: typing.Sequence[Metric] = (),
+    display: Display = "none",
+    every: Integer = 1,
+    validate: Boolean = True,
+    handle: RunHandle | None = None,
+) -> typing.Generator[RunUpdate, None, None]: ...
+@typing.overload
+def run(
+    case: SimulationCase,
+    *,
+    yield_states: Boolean,
     newton_options: NewtonOptions | None = None,
     observers: typing.Sequence[RunObserver] = (),
     metrics: typing.Sequence[Metric] = (),
@@ -194,7 +208,7 @@ def run(
             "A `RunHandle` serves one run. Pass `group=RunGroup(...)` to control an ensemble."
         )
     return run_ensemble(
-        case if isinstance(case, Ensemble) else Ensemble(case),
+        case,
         newton_options=newton_options,
         observers=typing.cast("typing.Sequence[EnsembleObserver]", observers),
         member_observers=member_observers,

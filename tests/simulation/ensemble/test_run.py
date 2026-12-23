@@ -29,6 +29,7 @@ from bores.simulation.ensemble.results.base import (
     EnsembleUpdate,
     MemberFailure,
 )
+from bores.simulation.ensemble.run import run_ensemble
 from bores.simulation.ensemble.scheduler import FailureKind, MemberState, SchedulerOptions
 from bores.simulation.monitoring.history import HistoryObserver
 from bores.simulation.monitoring.metrics import Metric
@@ -91,6 +92,10 @@ class TestMembersRunLikeCases:
         assert case.runspec.timer is not None and case.runspec.timer.elapsed_time == 0.0
         assert len(case.summary.records) == 0
         assert first.results["0"].summary.ledger == second.results["0"].summary.ledger
+
+    def test_several_cases_run_as_an_ensemble_with_its_defaults(self) -> None:
+        *_, last = run_ensemble([build_case, build_case])
+        assert last.summary.finished == ("0", "1")
 
     def test_newton_options_reach_every_member(self) -> None:
         options = bores.NewtonOptions(maximum_newton_iterations=1)
