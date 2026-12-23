@@ -1,0 +1,45 @@
+"""
+Watching a run: what each step did, as data, and ready-made ways to look at it.
+
+The run loop (`bores.simulation.run.run`) reports to *observers* (`RunObserver`). It never draws
+anything itself, so a headless run, a notebook, a terminal and a test all watch the same events. A
+report is frozen data (numbers, tuples, names), so an observer can keep it, send it elsewhere or
+write it out.
+
+Ready-made observers: `HistoryObserver` keeps every report and turns them into tables,
+`LogObserver` writes a line per step, `ProgressObserver` is a progress bar over the simulated time
+and `LivePanelObserver` is a live terminal panel with the solver's health and the wells.
+
+A `Metric` is a calculation of the user's own, recorded with the reports. An ensemble is watched
+through an `EnsembleObserver`, which builds on this package.
+"""
+
+from bores.simulation.monitoring.displays import (
+    Display,
+    LogObserver,
+    ProgressObserver,
+    build_display_observer,
+)
+from bores.simulation.monitoring.history import HistoryObserver
+from bores.simulation.monitoring.metrics import DEFAULT_METRICS, Metric, MetricContext, metric
+from bores.simulation.monitoring.observers import RunObserver
+from bores.simulation.monitoring.panel import LivePanelObserver
+from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport, WellReport
+
+__all__ = [
+    "DEFAULT_METRICS",
+    "Display",
+    "HistoryObserver",
+    "LivePanelObserver",
+    "LogObserver",
+    "Metric",
+    "MetricContext",
+    "ProgressObserver",
+    "RejectionReport",
+    "RunInfo",
+    "RunObserver",
+    "StepReport",
+    "WellReport",
+    "build_display_observer",
+    "metric",
+]

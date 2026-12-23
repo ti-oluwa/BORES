@@ -1,7 +1,7 @@
 import bores
 from bores.deck import DeckFile
 from bores.simulation.case import SimulationCase
-from bores.simulation.observers import HistoryObserver
+from bores.simulation.monitoring.history import HistoryObserver
 from bores.types import UnitSystem
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 

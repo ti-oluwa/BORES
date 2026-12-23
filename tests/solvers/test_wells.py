@@ -631,3 +631,32 @@ class TestStackedFluidsForTheCompiledPass:
         )
         for stacked, gathered in zip(*results, strict=True):
             np.testing.assert_array_equal(stacked, gathered)
+
+
+class TestComputeVoidageWeights:
+    def test_free_gas_and_oil_are_each_counted_once(self) -> None:
+        weights = compute_voidage_weights(
+            observed_rates=np.array([100.0, 50.0, 80000.0]),
+            oil_volume_factor=1.5,
+            water_volume_factor=1.0,
+            gas_volume_factor=0.005,
+            solution_gas_oil_ratio=500.0,
+            vaporized_oil_gas_ratio=0.0,
+            stb_to_volume_factor=1.0,
+        )
+
+        volume = np.dot(weights, [100.0, 50.0, 80000.0])
+        assert volume == pytest.approx(100 * 1.5 + 50 * 1.0 + (80000 - 500 * 100) * 0.005)
+
+    def test_a_well_with_too_little_gas_has_no_free_gas(self) -> None:
+        weights = compute_voidage_weights(
+            observed_rates=np.array([100.0, 0.0, 20000.0]),
+            oil_volume_factor=1.5,
+            water_volume_factor=1.0,
+            gas_volume_factor=0.005,
+            solution_gas_oil_ratio=500.0,
+            vaporized_oil_gas_ratio=0.0,
+            stb_to_volume_factor=1.0,
+        )
+
+        assert np.dot(weights, [100.0, 0.0, 20000.0]) == pytest.approx(100 * 1.5)

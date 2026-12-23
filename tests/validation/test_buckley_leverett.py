@@ -3,10 +3,8 @@
 import numpy as np
 import pytest
 
-from bores.simulation.observers import HistoryObserver
-from tests.solvers.factories import make_tiny_case
-
-make_fresh_case = make_tiny_case.__wrapped__
+from bores.simulation.monitoring.history import HistoryObserver
+from tests.solvers.factories import make_fresh_case
 
 CONNATE_WATER = 0.1
 MOBILITY_RATIO = 0.5 / 2.0

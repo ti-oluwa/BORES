@@ -11,9 +11,9 @@ from bores.solvers.step import advance_hysteresis, solve_timestep
 from bores.solvers.wells import WellTerms, couple_wells, refresh_well_layout
 from bores.wells.base import CompletionStatus
 from bores.wells.compile import get_well_open_status_tag
-from tests.simulation.test_run import make_fresh_case
 from tests.solvers.factories import (
     make_case_with_wells,
+    make_fresh_case,
     make_hysteresis_workspace,
     make_limited_workspace,
     make_tiny_case,

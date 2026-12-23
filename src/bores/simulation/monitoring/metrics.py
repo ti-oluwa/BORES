@@ -19,7 +19,7 @@ them.
 
 ```python
 import bores
-from bores.simulation.metrics import MetricContext
+from bores.simulation.monitoring import MetricContext
 
 
 @bores.metric(name="mean_pressure", every=5)
@@ -56,7 +56,7 @@ from bores.errors import ValidationError
 from bores.types import Integer, Number
 
 if typing.TYPE_CHECKING:
-    from bores.simulation.observers import RunInfo, StepReport
+    from bores.simulation.monitoring.reports import RunInfo, StepReport
 
 __all__ = [
     "DEFAULT_METRICS",

@@ -13,15 +13,13 @@ from bores.errors import ValidationError
 from bores.reservoir.model import Reservoir
 from bores.reservoir.rock import Rock
 from bores.simulation.case.base import SimulationCase
-from bores.simulation.metrics import Metric
+from bores.simulation.monitoring.metrics import Metric
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.simulation.runspec.spec import RunSpec
 from bores.timestep.control import Timer
 from bores.types import UnitSystem
 from bores.updates import get_updatable_fields
-from tests.solvers.factories import make_tiny_case
-
-make_fresh_case = make_tiny_case.__wrapped__
+from tests.solvers.factories import make_fresh_case
 
 
 @pytest.fixture

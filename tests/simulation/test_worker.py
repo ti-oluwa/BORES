@@ -10,13 +10,9 @@ import attrs
 import pytest
 
 from bores.simulation.control import DEFAULT_STOP_REASON
-from bores.simulation.ensemble import (
-    AttemptHandle,
-    MemberEnded,
-    MemberProgressed,
-    MemberStarted,
-)
-from bores.simulation.observers import MemberProgress, RunInfo, StepReport
+from bores.simulation.ensemble import AttemptHandle, MemberEnded, MemberProgressed, MemberStarted
+from bores.simulation.monitoring.ensemble import MemberProgress
+from bores.simulation.monitoring.reports import RunInfo, StepReport
 from bores.simulation.scheduler import FailureKind, MemberState
 from bores.simulation.worker import (
     AssignmentReceiver,

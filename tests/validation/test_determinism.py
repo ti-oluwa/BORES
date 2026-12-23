@@ -4,9 +4,7 @@ import numba
 import numpy as np
 import pytest
 
-from tests.solvers.factories import make_tiny_case
-
-make_fresh_case = make_tiny_case.__wrapped__
+from tests.solvers.factories import make_fresh_case
 
 pytestmark = pytest.mark.integration
 

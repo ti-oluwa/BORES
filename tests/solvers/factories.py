@@ -280,6 +280,10 @@ def make_tiny_case(*, name: str) -> tuple[SimulationCase, SimulationWorkspace, S
     return case, simulation_workspace, solver_workspace
 
 
+make_fresh_case = make_tiny_case.__wrapped__
+"""Like `make_tiny_case`, but builds a new case each time, for a test that runs or changes it."""
+
+
 def make_case_with_tubing_limit(*, thp: float, with_tubing: bool = True) -> SimulationCase:
     """
     SPE1 whose producer `PROD` has a tubing head pressure limit of `thp`, with a homogeneous

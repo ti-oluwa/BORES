@@ -28,7 +28,7 @@ from bores.simulation.ensemble import (
     EnsembleSummary,
     Member,
 )
-from bores.simulation.metrics import Metric
+from bores.simulation.monitoring.metrics import Metric
 from bores.simulation.process_executor import (
     InterruptWatch,
     ProcessExecutor,

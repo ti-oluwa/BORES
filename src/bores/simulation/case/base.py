@@ -1,6 +1,5 @@
 """A black-oil simulation case: a model, its initial state, and everything needed to run it."""
 
-import logging
 import typing
 import warnings
 
@@ -47,16 +46,14 @@ from bores.wells.model import TubingPerformance, WellSystem
 
 if typing.TYPE_CHECKING:
     from bores.simulation.control import RunHandle
-    from bores.simulation.metrics import Metric
-    from bores.simulation.observers import Display, RunObserver, StepReport
+    from bores.simulation.monitoring.displays import Display
+    from bores.simulation.monitoring.metrics import Metric
+    from bores.simulation.monitoring.observers import RunObserver
+    from bores.simulation.monitoring.reports import StepReport
     from bores.simulation.run import RunSummary, RunUpdate, YieldStates
     from bores.simulation.runspec.options.newton import NewtonOptions
 
-__all__ = [
-    "SimulationCase",
-]
-
-logger = logging.getLogger(__name__)
+__all__ = ["SimulationCase"]
 
 
 def check_output_dtype(dtype: npt.DTypeLike) -> None:
@@ -297,8 +294,8 @@ class SimulationCase:
             step numbers (0 is the initial state) or a predicate of the step's `StepReport` yields
             only the states chosen, and the last.
         :param newton_options: Overrides `runspec.newton_options`.
-        :param observers: Observers of the run, see `bores.simulation.observers`.
-        :param metrics: Metrics recorded at every accepted step, see `bores.simulation.metrics`.
+        :param observers: Observers of the run, see `bores.simulation.monitoring`.
+        :param metrics: Metrics recorded at every accepted step, see `bores.simulation.monitoring`.
         :param display: How to show progress: `"panel"` for a live terminal panel, `"bar"` for a
             progress bar, `"log"` for a line per step in the log, or `"none"` (the default).
         :param every: Refreshes the panel or writes a log line every this many accepted steps.

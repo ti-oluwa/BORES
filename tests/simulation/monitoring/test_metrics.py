@@ -1,4 +1,4 @@
-"""Tests for `bores.simulation.metrics`: user metrics recorded at every accepted step."""
+"""Tests for `bores.simulation.monitoring.metrics`: user metrics recorded at every accepted step."""
 
 import logging
 import pickle
@@ -8,7 +8,9 @@ import numpy as np
 import pytest
 
 from bores.errors import ValidationError
-from bores.simulation.metrics import (
+from bores.simulation.monitoring.displays import LogObserver
+from bores.simulation.monitoring.history import HistoryObserver
+from bores.simulation.monitoring.metrics import (
     DEFAULT_METRICS,
     Metric,
     MetricRecorder,
@@ -22,8 +24,7 @@ from bores.simulation.metrics import (
     render_metrics,
     seconds_per_newton_iteration,
 )
-from bores.simulation.observers import HistoryObserver, LogObserver
-from tests.simulation.test_run import make_fresh_case
+from tests.solvers.factories import make_fresh_case
 
 
 @metric(name="double_pressure", unit="psi")

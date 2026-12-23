@@ -19,20 +19,14 @@ from bores.schedule.base import Schedule
 from bores.schedule.utils import at
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.control import RunHandle, RunStatus
-from bores.simulation.observers import (
-    HistoryObserver,
-    RejectionReport,
-    RunInfo,
-    RunObserver,
-    StepReport,
-)
+from bores.simulation.monitoring.history import HistoryObserver
+from bores.simulation.monitoring.observers import RunObserver
+from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport
 from bores.simulation.run import RunSummary, run, states_of
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 from tests.factories import CO2STORE_GAS_WATER_DECK
-from tests.solvers.factories import make_case_with_tubing_limit, make_tiny_case
-
-make_fresh_case = make_tiny_case.__wrapped__
+from tests.solvers.factories import make_case_with_tubing_limit, make_fresh_case
 
 
 def drain(
@@ -686,7 +680,7 @@ class TestStepSizeControl:
 
     @pytest.fixture(scope="class")
     def history(self):
-        from bores.simulation.observers import HistoryObserver
+        from bores.simulation.monitoring.history import HistoryObserver
 
         case, _, _ = make_fresh_case(name="wet_gas")
         history = HistoryObserver()

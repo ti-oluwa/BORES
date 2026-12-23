@@ -2,7 +2,7 @@
 
 import pytest
 
-from bores.simulation.observers import HistoryObserver
+from bores.simulation.monitoring.history import HistoryObserver
 from tests.solvers.factories import make_case_with_nnc, make_tiny_case
 
 pytestmark = pytest.mark.integration

@@ -1,0 +1,167 @@
+"""Tests for `bores.simulation.monitoring.panel`."""
+
+import pytest
+
+from bores.simulation.monitoring.observers import RunObserver
+from bores.simulation.monitoring.panel import LivePanelObserver
+from tests.simulation.monitoring.factories import run_with
+
+
+class TestPanelRendering:
+    """What the live panel shows, drawn without a terminal."""
+
+    @pytest.fixture(scope="class")
+    def drawn(self):
+        from rich.console import Console
+
+        class Capture(RunObserver):
+            def __init__(self) -> None:
+                self.info = None
+                self.report = None
+
+            def on_run_start(self, info) -> None:
+                self.info = info
+
+            def on_step_accepted(self, report) -> None:
+                self.report = report
+
+        capture = Capture()
+        _, summary = run_with(capture)
+        panel = LivePanelObserver()
+        panel.info = capture.info
+
+        def draw(**options) -> str:
+            console = Console(record=True, width=110, force_terminal=False)
+            console.print(panel.render(capture.report, **options))
+            return console.export_text()
+
+        return draw, summary
+
+    def test_it_shows_every_section_and_the_wells(self, drawn) -> None:
+        draw, _ = drawn
+        text = draw()
+        for part in (
+            "Run",
+            "Solver",
+            "Convergence",
+            "Reservoir (psi)",
+            "mean P",
+            "max dP",
+            "newton total",
+            "field",
+            "oil",
+            "water",
+            "gas",
+            "Producers (",
+            "PROD",
+        ):
+            assert part in text
+        assert "Injectors (" in text
+        # Each well sits in the table of its own kind
+        assert text.index("Producers (") < text.index("PROD") < text.index("Injectors (")
+
+    def test_the_header_carries_the_case_title(self, drawn) -> None:
+        draw, _ = drawn
+        assert "BORES · " in draw()
+
+    def test_a_finished_run_says_so_and_a_failed_one_names_the_error(self, drawn) -> None:
+        draw, summary = drawn
+        assert "finished in" in draw(summary=summary)
+        assert "failed: ValueError" in draw(error=ValueError("boom"))
+
+
+class TestFormatWellVolume:
+    @pytest.mark.parametrize(
+        ("value", "red"), [(-5.0, True), (0.0, False), (7.0, False), (float("nan"), False)]
+    )
+    def test_only_a_volume_against_the_well_is_red(self, value: float, red: bool) -> None:
+        from bores.simulation.monitoring.panel import format_well_volume
+
+        shown = format_well_volume(value, ",.1f")
+        assert (getattr(shown, "style", "") == "red") is red
+
+
+class TestFormatWellVolumeRoundOff:
+    @pytest.mark.parametrize("value", [-1e-17, -0.04, -0.0])
+    def test_a_volume_that_shows_as_zero_is_a_plain_zero(self, value: float) -> None:
+        from bores.simulation.monitoring.panel import format_well_volume
+
+        assert format_well_volume(value, ",.1f") == "0.0"
+
+    def test_a_missing_volume_stays_a_dash(self) -> None:
+        from bores.simulation.monitoring.panel import format_well_volume
+
+        assert format_well_volume(float("nan"), ",.1f") == "-"
+
+
+class TestFormatOrDash:
+    @pytest.mark.parametrize(
+        ("value", "spec", "expected"),
+        [(1234.5, ",.1f", "1,234.5"), (float("nan"), ",.1f", "-"), (0.0, ",.0f", "0")],
+    )
+    def test_a_missing_number_is_a_dash_and_a_present_one_is_formatted(
+        self, value: float, spec: str, expected: str
+    ) -> None:
+        from bores.simulation.monitoring.panel import format_or_dash
+
+        assert format_or_dash(value, spec) == expected
+
+
+class TestPanelMetrics:
+    """The live panel gives the metrics a table of their own."""
+
+    @pytest.fixture(scope="class")
+    def shown(self):
+        import attrs
+        from rich.console import Console
+
+        from bores.simulation.monitoring.metrics import Metric
+
+        class Capture(RunObserver):
+            def on_run_start(self, info) -> None:
+                self.info = info
+
+            def on_step_accepted(self, report) -> None:
+                self.report = report
+
+        capture = Capture()
+        run_with(capture)
+        info = attrs.evolve(
+            capture.info,
+            metrics=(
+                Metric(name="Fast", compute=lambda context: 1.0, unit="rb"),
+                Metric(name="Slow", compute=lambda context: 2.0, every=5),
+            ),
+        )
+        step = capture.report.step
+
+        def draw(values: dict) -> str:
+            panel = LivePanelObserver()
+            panel.info = info
+            panel.metric_values = values
+            console = Console(record=True, width=110, force_terminal=False)
+            console.print(panel.render(attrs.evolve(capture.report, metrics={}), **{}))
+            return console.export_text()
+
+        return draw, step
+
+    def test_the_metrics_have_their_own_titled_table_with_units(self, shown) -> None:
+        draw, step = shown
+        text = draw({"Fast": (step, 1.5), "Slow": (step, 2.5)})
+        assert "Metrics" in text
+        assert "Fast" in text
+        assert "1.5 rb" in text
+        assert "at step" not in text
+
+    def test_a_metric_that_was_not_evaluated_this_step_keeps_its_value_and_says_when(
+        self, shown
+    ) -> None:
+        draw, step = shown
+        text = draw({"Fast": (step, 1.5), "Slow": (step - 4, 2.5)})
+        assert "2.5" in text
+        assert "at step" in text
+        assert f"{step - 4}" in text
+
+    def test_there_is_no_table_before_any_metric_has_a_value(self, shown) -> None:
+        draw, _ = shown
+        assert "Metrics" not in draw({})

@@ -29,18 +29,11 @@ from bores.schedule.base import Firings
 from bores.schedule.summary import SummaryReport
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.control import RunGroup, RunHandle, RunStatus, leave_current, make_current
-from bores.simulation.metrics import Metric, MetricContext, MetricRecorder, count_bytes
-from bores.simulation.observers import (
-    Display,
-    EnsembleObserver,
-    RejectionReport,
-    RunInfo,
-    RunObserver,
-    StepReport,
-    WellReport,
-    build_display_observer,
-    notify,
-)
+from bores.simulation.monitoring.displays import Display, build_display_observer
+from bores.simulation.monitoring.ensemble import EnsembleObserver
+from bores.simulation.monitoring.metrics import Metric, MetricContext, MetricRecorder, count_bytes
+from bores.simulation.monitoring.observers import RunObserver, notify
+from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport, WellReport
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.convergence import ConvergenceReport
 from bores.solvers.ledger import MaterialBalanceLedger, build_ledger, compute_in_place_volumes
@@ -234,10 +227,10 @@ def run(
         (`lambda report: report.time >= 365`). Those yield a `RunUpdate` only at the steps chosen
         and at the last one, so the final state and summary are never missed. One case only.
     :param newton_options: Overrides `case.runspec.newton_options`, of every member.
-    :param observers: Observers of the run (`bores.simulation.observers`), told of the start, of
+    :param observers: Observers of the run (`bores.simulation.monitoring`), told of the start, of
         every accepted and cut step and of the end. One that raises is dropped from the run. For
         an ensemble, `EnsembleObserver`s.
-    :param metrics: Metrics (`bores.simulation.metrics`) evaluated at every accepted step and
+    :param metrics: Metrics (`bores.simulation.monitoring`) evaluated at every accepted step and
         handed to the observers in `StepReport.metrics`. One that raises is recorded as `NaN`.
     :param display: How to show progress: `"panel"` for a live terminal panel, `"bar"` for a
         progress bar, `"log"` for a line per step in the log, or `"none"` (the default). An

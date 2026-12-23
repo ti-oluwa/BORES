@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from bores.simulation.observers import HistoryObserver
+from bores.simulation.monitoring.history import HistoryObserver
 from tests.factories import DATA_DIR
 from tests.solvers.factories import make_tiny_case
 

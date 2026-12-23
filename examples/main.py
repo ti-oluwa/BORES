@@ -4,7 +4,7 @@ import bores
 from bores.deck import DeckFile
 from bores.grids.utils import make_pyvista_mesh
 from bores.simulation.case import SimulationCase
-from bores.simulation.observers import HistoryObserver
+from bores.simulation.monitoring.history import HistoryObserver
 
 # Logging is off until asked for. Everything goes to stderr, the wells' channel also to a file, and
 # warnings and errors to a file of their own.

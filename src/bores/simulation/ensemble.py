@@ -79,22 +79,23 @@ from bores.schedule.summary import SummaryReport
 from bores.serde.utils import safe_json_dumps
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.control import RunGroup, RunHandle, RunStatus, leave_current, make_current
-from bores.simulation.metrics import Metric, MetricRecorder, read_peak_rss, read_process_rss
-from bores.simulation.observers import (
-    Display,
+from bores.simulation.monitoring.displays import Display
+from bores.simulation.monitoring.ensemble import (
     EnsembleInfo,
     EnsembleObserver,
-    HistoryObserver,
     MemberProgress,
-    RejectionReport,
-    RunInfo,
-    RunObserver,
-    StepReport,
-    WellReport,
     build_ensemble_display_observer,
     describe_counts,
-    notify,
 )
+from bores.simulation.monitoring.history import HistoryObserver
+from bores.simulation.monitoring.metrics import (
+    Metric,
+    MetricRecorder,
+    read_peak_rss,
+    read_process_rss,
+)
+from bores.simulation.monitoring.observers import RunObserver, notify
+from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport, WellReport
 from bores.simulation.resources import (
     DEFAULT_MEMORY_FRACTION,
     MEBIBYTE,

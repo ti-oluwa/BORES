@@ -24,8 +24,9 @@ from bores.schedule.utils import at
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.control import RunHandle, get_current
 from bores.simulation.ensemble import Ensemble, EnsembleSummary, EnsembleUpdate
-from bores.simulation.metrics import MetricContext
-from bores.simulation.observers import RunObserver, StepReport
+from bores.simulation.monitoring.metrics import MetricContext
+from bores.simulation.monitoring.observers import RunObserver
+from bores.simulation.monitoring.reports import StepReport
 from bores.simulation.resources import MEBIBYTE
 from bores.types import Integer, Number
 from tests.solvers.factories import make_tiny_case

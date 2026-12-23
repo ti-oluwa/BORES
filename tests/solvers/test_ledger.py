@@ -4,11 +4,9 @@ import pytest
 
 from bores.reservoir.boundary import ConstantPressureBoundary
 from bores.solvers.ledger import MaterialBalanceLedger
-from tests.solvers.factories import make_bounded_case, make_tiny_case
+from tests.solvers.factories import make_bounded_case, make_fresh_case
 
 pytestmark = pytest.mark.integration
-
-make_fresh_case = make_tiny_case.__wrapped__
 
 
 def run_ledger(case) -> MaterialBalanceLedger:

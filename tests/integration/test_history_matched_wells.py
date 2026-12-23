@@ -1,13 +1,13 @@
+"""Wells held to their measured rates, by `WCONHIST` and `WCONINJH`."""
+
 import warnings
 from pathlib import Path
 
-import numpy as np
 import pytest
 
 from bores.deck import DeckFile
 from bores.simulation.case.base import SimulationCase
-from bores.simulation.observers import HistoryObserver
-from bores.solvers.wells import compute_voidage_weights
+from bores.simulation.monitoring.history import HistoryObserver
 from tests.factories import SPE1_DECK
 
 OIL_RATE = 10000.0
@@ -15,35 +15,6 @@ OIL_RATE = 10000.0
 
 GAS_RATE = 12700.0
 """Measured gas rate of the history well, in Mscf/day, which is all dissolved gas."""
-
-
-class TestComputeVoidageWeights:
-    def test_free_gas_and_oil_are_each_counted_once(self) -> None:
-        weights = compute_voidage_weights(
-            observed_rates=np.array([100.0, 50.0, 80000.0]),
-            oil_volume_factor=1.5,
-            water_volume_factor=1.0,
-            gas_volume_factor=0.005,
-            solution_gas_oil_ratio=500.0,
-            vaporized_oil_gas_ratio=0.0,
-            stb_to_volume_factor=1.0,
-        )
-
-        volume = np.dot(weights, [100.0, 50.0, 80000.0])
-        assert volume == pytest.approx(100 * 1.5 + 50 * 1.0 + (80000 - 500 * 100) * 0.005)
-
-    def test_a_well_with_too_little_gas_has_no_free_gas(self) -> None:
-        weights = compute_voidage_weights(
-            observed_rates=np.array([100.0, 0.0, 20000.0]),
-            oil_volume_factor=1.5,
-            water_volume_factor=1.0,
-            gas_volume_factor=0.005,
-            solution_gas_oil_ratio=500.0,
-            vaporized_oil_gas_ratio=0.0,
-            stb_to_volume_factor=1.0,
-        )
-
-        assert np.dot(weights, [100.0, 0.0, 20000.0]) == pytest.approx(100 * 1.5)
 
 
 @pytest.mark.parametrize("mode", ["ORAT", "RESV"])

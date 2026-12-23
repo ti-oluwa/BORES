@@ -1,0 +1,154 @@
+"""Tests for `bores.simulation.monitoring.ensemble`."""
+
+import io
+import typing
+from pathlib import Path
+
+import attrs
+import pytest
+
+from bores.simulation.ensemble import EnsembleSummary, MemberFailure, MemberResult
+from bores.simulation.monitoring.ensemble import (
+    EnsembleInfo,
+    EnsembleLogObserver,
+    EnsembleObserver,
+    EnsemblePanelObserver,
+    EnsembleProgressObserver,
+    MemberProgress,
+    build_ensemble_display_observer,
+)
+from bores.simulation.monitoring.metrics import Metric
+from bores.simulation.monitoring.reports import RunInfo, StepReport
+from bores.simulation.scheduler import FailureKind, MemberState
+
+
+def make_progress(*, member: str, step: int, days: float) -> MemberProgress:
+    report = StepReport(
+        step=step,
+        time=days,
+        step_size=1.0,
+        cuts=0,
+        newton_iterations=3,
+        switches=0,
+        maximum_pressure_change=0.0,
+        maximum_saturation_change=0.0,
+        cnv=(),
+        mass_balance=(),
+        worst_cell=None,
+        average_pressure=4000.0,
+        minimum_pressure=3000.0,
+        maximum_pressure=5000.0,
+        wall_time=0.1,
+        metrics={"load": 2.0},
+    )
+    return MemberProgress(member=member, report=report, rejections=4)
+
+
+class TestEnsembleDisplays:
+    """The ensemble's own displays, driven by hand with two members running at once."""
+
+    METRIC = Metric(name="load", compute=lambda context: 2.0, unit="kW")
+    INFO = EnsembleInfo(
+        name="sweep", member_ids=("a", "b", "c"), resumed_ids=("c",), metrics=(METRIC,)
+    )
+    RUN = RunInfo(
+        simulation_time=100.0, n_cells=1, n_active_cells=1, components=(), precision="float64"
+    )
+
+    def start(self, observer: EnsembleObserver) -> None:
+        observer.on_ensemble_start(self.INFO)
+        for member, days in (("a", 25.0), ("b", 50.0)):
+            observer.on_member_start(member, self.RUN)
+            observer.on_member_progress(make_progress(member=member, step=5, days=days))
+
+    @staticmethod
+    def make_failure(directory: Path) -> MemberResult:
+        failure = MemberFailure(kind=FailureKind.SIMULATION, message="it diverged")
+        return MemberResult(
+            id="a", status=MemberState.FAILED, failure=failure, directory=directory
+        )
+
+    def test_the_bar_counts_each_running_member_for_its_share_of_the_time(
+        self, tmp_path: Path
+    ) -> None:
+        observer = EnsembleProgressObserver()
+        self.start(observer)
+        assert observer.bar is not None
+        assert observer.bar.n == pytest.approx(1.75)
+        observer.on_member_end(self.make_failure(tmp_path))
+        assert observer.bar.n == pytest.approx(2.5)
+        assert observer.bar.colour == "yellow"
+        observer.on_ensemble_end(EnsembleSummary(name="sweep", member_ids=("a", "b", "c")), None)
+        assert observer.bar is None
+
+    def test_the_panel_shows_running_members_with_metrics_and_the_last_failure(
+        self, tmp_path: Path
+    ) -> None:
+        from rich.console import Console
+
+        observer = EnsemblePanelObserver()
+        self.start(observer)
+        observer.on_member_end(self.make_failure(tmp_path))
+        console = Console(width=140, record=True, file=io.StringIO())
+        console.print(observer.render())
+        text = console.export_text()
+        observer.on_ensemble_end(EnsembleSummary(name="sweep", member_ids=("a", "b", "c")), None)
+        assert "2 of 3 ended, 1 running, 1 failed" in text
+        assert "a: it diverged" in text
+        (row,) = [line for line in text.splitlines() if " b " in line]
+        assert "2 kW" in row and "50" in row
+
+    def test_the_panel_shows_no_more_members_than_it_has_rows_for(self) -> None:
+        from rich.console import Console
+
+        observer = EnsemblePanelObserver(maximum_rows=1)
+        self.start(observer)
+        console = Console(width=140, record=True, file=io.StringIO())
+        console.print(observer.render())
+        text = console.export_text()
+        observer.on_ensemble_end(EnsembleSummary(name="sweep", member_ids=("a", "b", "c")), None)
+        assert " a " in text and " b " not in text
+
+    @pytest.mark.parametrize("display", ["bar", "log", "panel"])
+    def test_a_pilot_is_shown_as_compiling_until_its_first_step(
+        self,
+        display: typing.Any,
+        caplog: pytest.LogCaptureFixture,
+        capfd: pytest.CaptureFixture[str],
+    ) -> None:
+        from rich.console import Console
+
+        def show() -> str:
+            if isinstance(observer, EnsemblePanelObserver):
+                console = Console(width=140, record=True, file=io.StringIO())
+                console.print(observer.render())
+                return console.export_text()
+            return capfd.readouterr().err + caplog.text
+
+        observer = build_ensemble_display_observer(display)
+        assert observer is not None
+        with caplog.at_level("INFO"):
+            observer.on_ensemble_start(attrs.evolve(self.INFO, pilot=True))
+            observer.on_member_start("a", self.RUN)
+            assert "compiling" in show()
+            caplog.clear()
+            observer.on_member_progress(make_progress(member="a", step=1, days=1.0))
+            show()
+            observer.on_member_progress(make_progress(member="a", step=2, days=2.0))
+            assert "compiling" not in show()
+            observer.on_ensemble_end(EnsembleSummary(name="sweep", member_ids=("a",)), None)
+
+    def test_the_log_names_the_member_and_waits_for_enough_steps(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        observer = EnsembleLogObserver(every=5)
+        with caplog.at_level("INFO"):
+            self.start(observer)
+            caplog.clear()
+            for step in (6, 9, 10, 14, 15):
+                observer.on_member_progress(make_progress(member="a", step=step, days=30.0))
+        assert [message.split(" day")[0] for message in caplog.messages] == [
+            "a: step 10",
+            "a: step 15",
+        ]
+        assert "cuts 4" in caplog.messages[0] and "load=2 kW" in caplog.messages[0]

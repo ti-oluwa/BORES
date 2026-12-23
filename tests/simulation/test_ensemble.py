@@ -48,16 +48,11 @@ from bores.simulation.ensemble import (
     describe_error,
     estimate_memory,
 )
-from bores.simulation.metrics import Metric
-from bores.simulation.observers import (
-    EnsembleInfo,
-    EnsembleObserver,
-    HistoryObserver,
-    MemberProgress,
-    RunInfo,
-    RunObserver,
-    StepReport,
-)
+from bores.simulation.monitoring.ensemble import EnsembleInfo, EnsembleObserver, MemberProgress
+from bores.simulation.monitoring.history import HistoryObserver
+from bores.simulation.monitoring.metrics import Metric
+from bores.simulation.monitoring.observers import RunObserver
+from bores.simulation.monitoring.reports import RunInfo, StepReport
 from bores.simulation.resources import (
     DEFAULT_MEMORY_FRACTION,
     MEBIBYTE,
