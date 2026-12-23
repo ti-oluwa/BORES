@@ -80,7 +80,7 @@ def compute_physics_cache(
     pvt_region_groups: RegionGroups | None = None,
     out: PhysicsCache | None = None,
     dtype: npt.DTypeLike = None,
-    diagnostics: bool = False,
+    diagnostics: Boolean = False,
 ) -> PhysicsCache:
     """
     Builds (or refresh, in place) a `PhysicsCache` from the current cell

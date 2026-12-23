@@ -300,7 +300,7 @@ INERT_GAS: dict[str, Number] = {
 """Properties of the gas in a region with no gas table."""
 
 
-def make_new_cache(n_cells: int, dtype: npt.DTypeLike, diagnostics: bool = True) -> PVTCache:
+def make_new_cache(n_cells: int, dtype: npt.DTypeLike, diagnostics: Boolean = True) -> PVTCache:
     fields = {
         name: (
             None
@@ -700,7 +700,7 @@ def compute_pvt_cache(
     phases: frozenset[FluidPhase] | None = None,
     solution_gor_ceiling: CellArray | None = None,
     vaporized_oil_ratio_ceiling: CellArray | None = None,
-    diagnostics: bool | None = None,
+    diagnostics: Boolean | None = None,
     switching_only: Boolean = False,
 ) -> PVTCache:
     """
