@@ -1,9 +1,11 @@
 """Tests for `bores.simulation.ensemble.resources.system`."""
 
+import os
 from pathlib import Path
 
 import pytest
 
+from bores.simulation.ensemble.resources import system
 from bores.simulation.ensemble.resources.system import (
     available_core_count,
     available_memory,
@@ -92,6 +94,23 @@ class TestDetectSystemInfo:
         assert info.cgroup_memory_limit is None
         assert info.cpuset_core_count is None
         assert info.container is None
+
+    @pytest.mark.parametrize("platform", ["win32", "darwin"])
+    def test_a_system_without_proc_cgroups_or_affinity_gives_its_cores_and_memory(
+        self, platform: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(system.sys, "platform", platform)
+        monkeypatch.delattr(os, "sched_getaffinity", raising=False)
+        info = detect_system_info(
+            proc_root=tmp_path / "p",
+            cgroup_root=tmp_path / "c",
+            filesystem_root=tmp_path,
+            environment={},
+        )
+        assert info.platform == platform
+        assert info.affinity_core_count is None
+        assert 1 <= available_core_count(info=info) <= info.logical_core_count
+        assert available_memory(info=info) == info.memory_available > 0
 
     def test_the_detection_is_logged_at_debug(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
