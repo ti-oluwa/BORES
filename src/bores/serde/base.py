@@ -1,6 +1,7 @@
 """`Serializable` base API"""
 
 import datetime
+import functools
 import sys
 import threading
 import types
@@ -186,7 +187,7 @@ def get_registered_handler(
     if not isinstance(origin, type):
         return registry.get(origin)
 
-    for base in origin.__mro__:
+    for base in origin.__mro__:  # type: ignore[arg-type]
         handler = registry.get(base)
         if handler is not None:
             return handler
@@ -301,9 +302,22 @@ converter.register_structure_hook_func(is_serializable_type, structure_serializa
 converter.register_unstructure_hook_func(is_serializable_type, unstructure_serializable)
 
 
+@functools.cache
+def get_field_hints(typ: type[typing.Any]) -> Mapping[str, typing.Any]:
+    """
+    Resolves the type hints of a named tuple class.
+
+    Resolving them takes longer than converting the tuple, and a state holds thousands of tuples of
+    a few classes, so the result is kept for each class.
+
+    :param typ: The named tuple class.
+    :returns: The type of each field, by name. It is shared, so it cannot be changed.
+    """
+    return types.MappingProxyType(typing.get_type_hints(typ, include_extras=False))
+
+
 def unstructure_namedtuple(value: typing.Any) -> dict[str, typing.Any]:
-    typ = type(value)
-    hints = typing.get_type_hints(typ, include_extras=False)
+    hints = get_field_hints(type(value))
     return {
         field: converter.unstructure(
             getattr(value, field),
@@ -316,7 +330,7 @@ def unstructure_namedtuple(value: typing.Any) -> dict[str, typing.Any]:
 def structure_namedtuple(data: typing.Any, typ: type[typing.Any]) -> typing.Any:
     if not isinstance(data, Mapping):
         return typ(*data)
-    hints = typing.get_type_hints(typ, include_extras=False)
+    hints = get_field_hints(typ)
     return typ(**{
         field: converter.structure(data[field], hints[field])
         for field in getattr(typ, "_fields", ())
@@ -545,6 +559,110 @@ def find_optional_element_handler(
     return None
 
 
+FieldConverter = typing.Callable[[typing.Any], typing.Any]
+"""Dumps or loads the value of one field."""
+
+
+def find_field_converter(
+    field: str, typ: typing.Any, active: typing.Mapping[typing.Any, typing.Any]
+) -> FieldConverter | None:
+    """
+    Finds what the registered handlers do with a field: the handler of its name, of its type, or of
+    the type of the elements it contains.
+
+    :param field: Name of the field.
+    :param typ: Declared type of the field.
+    :param active: Handlers by field name and by type.
+    :returns: The converter for the field's values, or `None` if no handler applies.
+    """
+    by_name = active.get(field)
+    if by_name is not None:
+        return by_name
+
+    by_type = active.get(typ)
+    if by_type is not None:
+        return by_type
+
+    container_match = find_container_element_handler(typ, active)
+    if container_match is not None:
+        kind, origin, handler = container_match
+        if kind == "mapping":
+            return lambda value: {key: handler(item) for key, item in value.items()}
+        if origin is tuple:
+            return lambda value: tuple([handler(item) for item in value])
+        return lambda value: [handler(item) for item in value]
+
+    optional_handler = find_optional_element_handler(typ, active)
+    if optional_handler is not None:
+        return lambda value: optional_handler(value) if value is not None else None
+    return None
+
+
+def build_field_dumper(
+    field: str, typ: typing.Any, active: typing.Mapping[typing.Any, typing.Any]
+) -> FieldConverter:
+    """
+    Builds the function that dumps the values of one field.
+
+    :param field: Name of the field.
+    :param typ: Declared type of the field.
+    :param active: Serializers by field name and by type.
+    :returns: The function.
+    """
+    registered = find_field_converter(field=field, typ=typ, active=active)
+    if registered is not None:
+        return registered
+
+    nested = is_serializable_type(typ)
+
+    def dump_value(value: typing.Any) -> typing.Any:
+        if nested and value is not None:
+            return value.dump()
+        try:
+            return converter.unstructure(value, unstructure_as=typ)
+        except Exception as exc:
+            raise SerializationError(f"Failed to dump field {field!r} of type {typ!r}") from exc
+
+    return dump_value
+
+
+def build_field_loader(
+    field: str, typ: typing.Any, active: typing.Mapping[typing.Any, typing.Any]
+) -> FieldConverter:
+    """
+    Builds the function that loads the values of one field.
+
+    :param field: Name of the field.
+    :param typ: Declared type of the field.
+    :param active: Deserializers by field name and by type.
+    :returns: The function.
+    """
+    registered = find_field_converter(field=field, typ=typ, active=active)
+    if registered is not None:
+        return registered
+
+    if is_serializable_type(typ):
+        origin_cls = typing.cast(type["Serializable"], get_origin_class(typ))
+
+        def load_nested(value: typing.Any) -> typing.Any:
+            try:
+                return origin_cls.load(value)
+            except Exception as exc:
+                raise DeserializationError(
+                    f"Failed to load nested `Serializable` field {field!r} of type {typ!r}"
+                ) from exc
+
+        return load_nested
+
+    def load_value(value: typing.Any) -> typing.Any:
+        try:
+            return converter.structure(value, typ)
+        except Exception as exc:
+            raise DeserializationError(f"Failed to load field {field!r} of type {typ!r}") from exc
+
+    return load_value
+
+
 def build_serializer(
     fields: typing.Mapping[str, typing.Any],
     exclude: typing.Iterable[str] | None = None,
@@ -553,56 +671,20 @@ def build_serializer(
 ) -> typing.Callable[["Serializable"], dict[str, typing.Any]]:
     exclude_set = set(exclude) if exclude else set()
     explicit = dict(serializers or {})
-    discovered: dict[typing.Any, typing.Any] | None = None
+    dumpers: dict[str, FieldConverter] | None = None
 
     def serializer(self) -> dict[str, typing.Any]:
-        nonlocal discovered
-        if discovered is None:
-            discovered = discover_type_serializers(fields)
-        active = {**discovered, **explicit}
-
-        result: dict[str, typing.Any] = {}
-        for field, typ in fields.items():
-            if field in exclude_set:
-                continue
-            value = getattr(self, field)
-
-            by_name = active.get(field)
-            if by_name is not None:
-                result[field] = by_name(value)
-                continue
-
-            by_type = active.get(typ)
-            if by_type is not None:
-                result[field] = by_type(value)
-                continue
-
-            container_match = find_container_element_handler(typ, active)
-            if container_match is not None:
-                kind, origin, handler = container_match
-                if kind == "sequence":
-                    mapped = [handler(value) for value in value]
-                    result[field] = tuple(mapped) if origin is tuple else mapped
-                else:
-                    result[field] = {key: handler(value) for key, value in value.items()}
-                continue
-
-            optional_handler = find_optional_element_handler(typ, active)
-            if optional_handler is not None:
-                result[field] = optional_handler(value) if value is not None else None
-                continue
-
-            if is_serializable_type(typ) and value is not None:
-                result[field] = value.dump()
-                continue
-
-            try:
-                result[field] = converter.unstructure(value, unstructure_as=typ)
-            except Exception as exc:
-                raise SerializationError(
-                    f"Failed to dump field {field!r} of type {typ!r}"
-                ) from exc
-        return result
+        # The handlers of the fields are looked up once, on the first dump, when every type has
+        # been registered
+        nonlocal dumpers
+        if dumpers is None:
+            active = {**discover_type_serializers(fields), **explicit}
+            dumpers = {
+                field: build_field_dumper(field=field, typ=typ, active=active)
+                for field, typ in fields.items()
+                if field not in exclude_set
+            }
+        return {field: dump_value(getattr(self, field)) for field, dump_value in dumpers.items()}
 
     return serializer
 
@@ -615,73 +697,43 @@ def build_deserializer(
 ) -> typing.Callable[..., "Serializable"]:
     exclude_set = set(exclude) if exclude else set()
     explicit = dict(deserializers or {})
-    discovered: dict[typing.Any, typing.Any] | None = None
+    loaders: dict[str, FieldConverter] | None = None
 
     @classmethod
     def deserializer(
         cls: type[SerializableT],
         data: typing.Mapping[str, typing.Any],
     ) -> SerializableT:
-        nonlocal discovered
-        if discovered is None:
-            discovered = discover_type_deserializers(fields)
-        active = {**discovered, **explicit}
+        nonlocal loaders
+        if loaders is None:
+            active = {**discover_type_deserializers(fields), **explicit}
+            loaders = {
+                field: build_field_loader(field=field, typ=typ, active=active)
+                for field, typ in fields.items()
+                if field not in exclude_set
+            }
 
-        # Fields the class computes itself (`init=False`) are dumped but cannot be passed back
-        derived = (
-            {item.name for item in attrs.fields(cls) if not item.init} if attrs.has(cls) else set()
-        )
-        init_kwargs: dict[str, typing.Any] = {}
-        for field, typ in fields.items():
-            if field in exclude_set or field in derived or field not in data:
-                continue
-            value = data[field]
-
-            by_name = active.get(field)
-            if by_name is not None:
-                init_kwargs[field] = by_name(value)
-                continue
-
-            by_type = active.get(typ)
-            if by_type is not None:
-                init_kwargs[field] = by_type(value)
-                continue
-
-            container_match = find_container_element_handler(typ, active)
-            if container_match is not None:
-                kind, origin, handler = container_match
-                if kind == "sequence":
-                    mapped = [handler(value) for value in value]
-                    init_kwargs[field] = tuple(mapped) if origin is tuple else mapped
-                else:
-                    init_kwargs[field] = {key: handler(value) for key, value in value.items()}
-                continue
-
-            optional_handler = find_optional_element_handler(typ, active)
-            if optional_handler is not None:
-                init_kwargs[field] = optional_handler(value) if value is not None else None
-                continue
-
-            if is_serializable_type(typ):
-                origin_cls = get_origin_class(typ)
-                try:
-                    init_kwargs[field] = origin_cls.load(value)  # type: ignore[union-attr]
-                except Exception as exc:
-                    raise DeserializationError(
-                        f"Failed to load nested `Serializable` field {field!r} of type {typ!r}"
-                    ) from exc
-                continue
-
-            try:
-                init_kwargs[field] = converter.structure(value, typ)
-            except Exception as exc:
-                raise DeserializationError(
-                    f"Failed to load field {field!r} of type {typ!r}"
-                ) from exc
-
-        return cls(**init_kwargs)
+        derived = get_derived_fields(cls)
+        return cls(**{
+            field: load_value(data[field])
+            for field, load_value in loaders.items()
+            if field in data and field not in derived
+        })
 
     return deserializer
+
+
+@functools.cache
+def get_derived_fields(cls: type[typing.Any]) -> frozenset[str]:
+    """
+    Finds the fields a class computes itself. They are dumped but cannot be passed back.
+
+    :param cls: The class.
+    :returns: Names of its attrs fields that are declared with `init=False`.
+    """
+    if not attrs.has(cls):
+        return frozenset()
+    return frozenset(item.name for item in attrs.fields(cls) if not item.init)
 
 
 def normalize_optional(typ: typing.Any) -> typing.Any:

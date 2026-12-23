@@ -1,6 +1,7 @@
 import base64
 import binascii
 import contextvars
+import functools
 import logging
 import typing
 from contextlib import contextmanager
@@ -23,8 +24,14 @@ MIN_SPARSE_CELLS = 10  # Do not bother with sparse on tiny arrays
 NDARRAY_SENTINEL = "__ndarray__"
 """Key that marks a mapping as the wire format of a serialized numpy array."""
 
-_BLOCK_ELEMENTS = 1 << 20
-"""Number of elements examined per pass. Bounds temporary memory (one boolean per element) and lets every check stop at the first block that disproves it."""
+_BLOCK_ELEMENTS = 1 << 17
+"""Largest number of elements examined per pass. Bounds temporary memory (one boolean per element)."""
+
+_FIRST_BLOCK_ELEMENTS = 1 << 10
+"""Number of elements in the first pass. The next ones grow, so an array that is not uniform or layered, which the first cells nearly always show, costs next to nothing to check."""
+
+_BLOCK_GROWTH = 8
+"""How many times larger each pass is than the one before it."""
 
 _SPARSE_PROBE_COUNT = 4096
 """Number of randomly picked elements used to guess the fill value of a sparse array."""
@@ -48,7 +55,7 @@ logger = logging.getLogger(__name__)
 def _b64_encode(array: AnyArray) -> str:
     """Encodes the raw bytes of `array` (C order) as base64 without copying the array."""
     contiguous = np.ascontiguousarray(array).reshape(-1)
-    return base64.b64encode(contiguous.view(np.uint8)).decode("ascii")
+    return base64.b64encode(contiguous.view(np.uint8)).decode("ascii")  # type: ignore[arg-type]
 
 
 def _b64_decode_flat(text: str, dtype: npt.DTypeLike) -> AnyArray:
@@ -61,7 +68,7 @@ def _b64_decode_flat(text: str, dtype: npt.DTypeLike) -> AnyArray:
         raise ValueError(
             f"Byte-length {len(raw)} is not a multiple of the item size {stored_dtype.itemsize}"
         )
-    return np.frombuffer(raw, dtype=stored_dtype)
+    return np.frombuffer(raw, dtype=stored_dtype)  # type: ignore[return-value]
 
 
 def _b64_decode(text: str, dtype: npt.DTypeLike, shape: tuple[int, ...]) -> AnyArray:
@@ -90,12 +97,28 @@ def _as_bits(array: AnyArray) -> BitArray | None:
     return array.view(unsigned)
 
 
+def _split_blocks(count: int, *, item_size: int = 1) -> typing.Iterator[slice]:
+    """
+    Splits `count` items into consecutive blocks that start small and grow up to the largest size.
+
+    :param count: Number of items, such as cells or rows.
+    :param item_size: Number of elements in one item.
+    :returns: The blocks, as slices of the items.
+    """
+    start, elements = 0, _FIRST_BLOCK_ELEMENTS
+    while start < count:
+        stop = min(start + max(1, elements // item_size), count)
+        yield slice(start, stop)
+        start = stop
+        elements = min(elements * _BLOCK_GROWTH, _BLOCK_ELEMENTS)
+
+
 def _is_uniform(flat_bits: BitArray, value: Integer) -> bool:
     """Returns True if every element of `flat_bits` equals `value`. Stops at the first mismatch."""
-    for start in range(0, flat_bits.size, _BLOCK_ELEMENTS):
-        if not (flat_bits[start : start + _BLOCK_ELEMENTS] == value).all():
-            return False
-    return True
+    # The inactive cells of a grid are often its first, so look elsewhere before scanning them
+    if flat_bits[-1] != value or flat_bits[flat_bits.size // 2] != value:
+        return False
+    return all((flat_bits[block] == value).all() for block in _split_blocks(flat_bits.size))
 
 
 def _matches_reference(bits: BitArray, reference: BitArray, *, axis: int) -> bool:
@@ -106,11 +129,9 @@ def _matches_reference(bits: BitArray, reference: BitArray, *, axis: int) -> boo
     walk ends at the first block that disagrees.
     """
     rows = bits.shape[0]
-    rows_per_block = max(1, _BLOCK_ELEMENTS // (bits.size // rows))
-    for start in range(0, rows, rows_per_block):
-        stop = min(start + rows_per_block, rows)
-        block_reference = reference[start:stop] if axis == 0 else reference
-        if not (bits[start:stop] == block_reference).all():
+    for block in _split_blocks(rows, item_size=bits.size // rows):
+        block_reference = reference[block] if axis == 0 else reference
+        if not (bits[block] == block_reference).all():
             return False
     return True
 
@@ -136,8 +157,22 @@ def _sniff_layered(array: AnyArray, bits: BitArray) -> tuple[int, AnyArray] | No
         broadcast_shape = tuple(layer_count if dim == axis else 1 for dim in range(array.ndim))
         reference = bits[first_of_each_layer].reshape(broadcast_shape)
         if _matches_reference(bits=bits, reference=reference, axis=axis):
-            return axis, np.ascontiguousarray(array[first_of_each_layer])
+            return axis, np.ascontiguousarray(array[first_of_each_layer])  # type: ignore[return-value]
     return None
+
+
+@functools.lru_cache(maxsize=8)
+def _get_probe_positions(size: int) -> IntArray[OneDimension]:
+    """
+    Picks the cells that tell whether an array of `size` cells may be sparse.
+
+    They are random, because evenly spaced ones could follow the layout of the grid, but the same
+    for each array of a size, which keeps the output reproducible and saves drawing them again for
+    every array of a state.
+    """
+    positions = np.random.default_rng(0).integers(low=0, high=size, size=_SPARSE_PROBE_COUNT)
+    positions.flags.writeable = False
+    return typing.cast(IntArray[OneDimension], positions)
 
 
 def _sniff_sparse(
@@ -160,19 +195,13 @@ def _sniff_sparse(
         return None
 
     flat_bits = bits.reshape(-1)
-    if size <= _SPARSE_PROBE_COUNT:
-        probes = flat_bits
-    else:
-        # Fixed seed keeps the output reproducible. Random positions cannot alias with the
-        # layout of the grid the way evenly spaced ones can.
-        probe_positions = np.random.default_rng(0).integers(0, size, size=_SPARSE_PROBE_COUNT)
-        probes = flat_bits[probe_positions]
+    probes = flat_bits if size <= _SPARSE_PROBE_COUNT else flat_bits[_get_probe_positions(size)]
 
-    candidates, counts = np.unique(probes, return_counts=True)
-    most_common = int(counts.argmax())
-    if counts[most_common] < _SPARSE_MIN_PROBE_FILL_FRACTION * probes.size:
+    # A value that more than half of the probes have is their median, which takes no full sort
+    middle = probes.size // 2
+    fill_bits = np.partition(probes, middle)[middle]
+    if np.count_nonzero(probes == fill_bits) < _SPARSE_MIN_PROBE_FILL_FRACTION * probes.size:
         return None
-    fill_bits = candidates[most_common]
 
     max_non_fill = int(size * sparse_density_threshold)
     index_blocks: list[IntArray[OneDimension]] = []
@@ -184,12 +213,12 @@ def _sniff_sparse(
         non_fill_count += local.size
         if non_fill_count > max_non_fill:
             return None
-        index_blocks.append((local + start).astype(np.int32))
+        index_blocks.append((local + start).astype(np.int32))  # type: ignore[arg-type]
 
     indices = np.concatenate(index_blocks)
     values = array.reshape(-1)[indices]
     fill_value = fill_bits.reshape(1).view(array.dtype)[0]
-    return fill_value, indices, values
+    return fill_value, indices, values  # type: ignore[return-value]
 
 
 def _put_scalar(payload: dict[str, typing.Any], key: str, value: np.generic) -> None:
@@ -204,7 +233,7 @@ def _put_scalar(payload: dict[str, typing.Any], key: str, value: np.generic) -> 
     if dtype.kind in "biu" or (dtype.kind == "f" and dtype.itemsize <= 8 and np.isfinite(value)):
         payload[key] = value.item()
     else:
-        payload[f"{key}_b64"] = _b64_encode(np.asarray(value).reshape(1))
+        payload[f"{key}_b64"] = _b64_encode(np.asarray(value).reshape(1))  # type: ignore[arg-type]
 
 
 def _get_scalar(data: typing.Mapping[str, typing.Any], key: str, dtype: np.dtype) -> np.generic:
@@ -324,7 +353,7 @@ def serialize_ndarray(
     }
 
 
-_native_array_min_size: contextvars.ContextVar[int | None] = contextvars.ContextVar(
+_native_array_min_size: contextvars.ContextVar[Integer | None] = contextvars.ContextVar(
     "bores_serde_native_array_min_size", default=None
 )
 
@@ -333,7 +362,7 @@ _NATIVE_DTYPE_KINDS = "biuf"
 
 
 @contextmanager
-def native_ndarrays(*, min_size: int) -> typing.Generator[None, None, None]:
+def native_ndarrays(*, min_size: Integer) -> typing.Generator[None, None, None]:
     """
     Within this context `dump_ndarray` hands large dense arrays over as numpy arrays.
 
@@ -444,7 +473,7 @@ def deserialize_ndarray(
         if indices.size and (indices.min() < 0 or indices.max() >= size):
             raise ValueError("Sparse payload has indices outside of the array")
         array = np.full(shape, fill_value=fill_value, dtype=stored_dtype)
-        array.reshape(-1)[indices] = values
+        array.reshape(-1)[indices] = values  # type: ignore[call-arg]
 
     elif encoding == "dense":
         array = _b64_decode(text=data["data"], dtype=stored_dtype, shape=shape)  # type: ignore
