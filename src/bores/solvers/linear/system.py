@@ -19,6 +19,7 @@ from bores.errors import PreconditionerError, SimulationError, SolverError
 from bores.simulation.options import NewtonOptions
 from bores.solvers.boundary import AquiferLowRank, get_aquifer_coupling, get_aquifer_low_rank
 from bores.solvers.linear.krylov import KRYLOV_METHODS, solve_krylov_system
+from bores.solvers.linear.merge import build_merged_matrices
 from bores.solvers.linear.preconditioners import build_preconditioner
 from bores.solvers.linear.scaling import scale_system
 from bores.solvers.linear.solvers import solve_system
@@ -107,13 +108,19 @@ def build_system_matrices(
     """
     Builds the matrix of `J dx = -R` with the wells' cross entries, in the two forms the solve
     reads: CSR for the Krylov products and solvers, and BSR for the block preconditioners. The
-    sum is made once, in blocks, and the CSR matrix is converted from it.
+    wells' cross entries and the aquifers' coupling, if it is in the matrix, are written into a kept
+    merged block pattern (`build_merged_matrices`). SciPy sums them in only when the pattern is too
+    large.
 
     :param workspace: The solver workspace, assembled.
     :param aquifers: Whether the aquifers' coupling is in the matrix, as `build_coupling_matrix`.
     :returns: The CSR matrix, and the same matrix as blocks of the system's unknowns per cell. The
         blocks may share memory with the workspace, so they are read, not changed.
     """
+    merged = build_merged_matrices(workspace=workspace, aquifers=aquifers)
+    if merged is not None:
+        return merged
+
     blocked = build_jacobian_matrix(workspace=workspace)
     coupling = build_coupling_matrix(workspace=workspace, aquifers=aquifers)
     if coupling is None:

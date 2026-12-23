@@ -108,6 +108,9 @@ class BoundaryTerms(typing.NamedTuple):
     accumulated_inflow: FloatArray[OneDimension]
     """Shape `(3,)` - `inflow` times the step size, summed over the accepted steps."""
 
+    matrix_cache: dict[str, typing.Any]
+    """What `linear.merge` keeps between assemblies of a model without wells: its block patterns."""
+
 
 def build_boundary_terms(
     *,
@@ -147,6 +150,7 @@ def build_boundary_terms(
         cell_phase_pressures=np.repeat(pressures[:, np.newaxis], 3, axis=1),  # type: ignore[arg-type]
         inflow=np.zeros(3, dtype=np.float64),  # type: ignore[arg-type]
         accumulated_inflow=np.zeros(3, dtype=np.float64),  # type: ignore[arg-type]
+        matrix_cache={},
     )
 
 

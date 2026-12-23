@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from scipy import sparse
 
+from bores.reservoir.boundary.aquifers import FetkovichAquifer
 from bores.simulation.options import NewtonOptions
 from bores.solvers.assembly import assemble_system, begin_step
 from bores.solvers.linear import (
@@ -25,6 +26,7 @@ from bores.solvers.linear.preconditioners import (
 )
 from bores.solvers.update import update_variables
 from bores.solvers.workspace import SolverWorkspace
+from tests.solvers.factories import make_bounded_case
 from tests.solvers.scenarios import SCENARIOS, prepare_workspace, restore_workspace
 from tests.solvers.test_assembly import dense_jacobian
 
@@ -753,6 +755,209 @@ class TestSystemMatrices:
         self, assembled: SolverWorkspace
     ) -> None:
         self.assert_same_preconditioner(assembled)
+
+
+@pytest.fixture
+def layered(monkeypatch: pytest.MonkeyPatch) -> SolverWorkspace:
+    """A five-spot of three layers, whose wells connect several cells, assembled."""
+    from tests.factories import build_five_spot_text
+    from tests.solvers.factories import DECKS, make_case_with_wells
+
+    monkeypatch.setitem(DECKS, "_layered", lambda: build_five_spot_text(size=5, layers=3))
+    _, workspace = make_case_with_wells(name="_layered")
+    begin_step(workspace=workspace)
+    assemble_system(workspace=workspace, time_step_size=TIME_STEP)
+    return workspace
+
+
+def sum_with_scipy(*, workspace: SolverWorkspace) -> tuple[sparse.csr_array, sparse.bsr_array]:
+    """The matrix as SciPy sums it: blocks plus coupling, zero blocks and entries dropped."""
+    blocked = build_jacobian_matrix(workspace=workspace)
+    coupling = build_coupling_matrix(workspace=workspace)
+    assert coupling is not None
+    size = blocked.blocksize[0]
+    summed = sparse.bsr_array(blocked + sparse.bsr_array(coupling, blocksize=(size, size)))
+    matrix = sparse.csr_array(summed.tocsr())
+    matrix.eliminate_zeros()
+    return matrix, summed
+
+
+def sort_matrix(matrix: sparse.csr_array | sparse.bsr_array) -> None:
+    """Puts the entries of each row in column order, in place."""
+    matrix.sort_indices()
+
+
+AQUIFER = FetkovichAquifer(
+    initial_pressure=9000.0,
+    aquifer_productivity_index=50.0,
+    initial_aquifer_water_volume=1e9,
+    aquifer_compressibility=3e-6,
+)
+
+
+@pytest.fixture
+def aquifer_workspace() -> SolverWorkspace:
+    """A case with an aquifer along its west side and no wells, assembled."""
+    _, workspace = make_bounded_case(name="dead_oil_water", sides={"west": AQUIFER})
+    begin_step(workspace=workspace)
+    assemble_system(workspace=workspace, time_step_size=2.0, time=2.0)
+    return workspace
+
+
+class TestMergedMatrices:
+    """The matrix built on the kept block pattern is the one SciPy sums."""
+
+    def test_it_is_the_matrix_scipy_sums(self, layered: SolverWorkspace) -> None:
+        from bores.solvers.linear import build_system_matrices
+
+        matrix, blocked = build_system_matrices(workspace=layered)
+        reference, summed = sum_with_scipy(workspace=layered)
+        for built, expected in ((matrix, reference), (blocked, summed)):
+            sort_matrix(built)
+            sort_matrix(expected)
+            np.testing.assert_array_equal(built.indptr, expected.indptr)
+            np.testing.assert_array_equal(built.indices, expected.indices)
+            np.testing.assert_allclose(built.data, expected.data, rtol=1e-14, atol=0.0)
+
+    def test_it_holds_no_all_zero_block_and_no_zero_entry(self, layered: SolverWorkspace) -> None:
+        from bores.solvers.linear import build_system_matrices
+
+        matrix, blocked = build_system_matrices(workspace=layered)
+        assert blocked.data.any(axis=(1, 2)).all()
+        assert (matrix.data != 0.0).all()
+
+    def test_the_pattern_is_kept_between_assemblies(self, layered: SolverWorkspace) -> None:
+        from bores.solvers.linear import build_system_matrices
+
+        assert layered.wells is not None
+        build_system_matrices(workspace=layered)
+        kept = layered.wells.matrix_cache["pattern"]
+        assemble_system(workspace=layered, time_step_size=TIME_STEP)
+        build_system_matrices(workspace=layered)
+        assert layered.wells.matrix_cache["pattern"] is kept
+
+    def test_a_pattern_without_a_cross_entry_is_rebuilt_with_it(
+        self, layered: SolverWorkspace, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from bores.solvers.linear import build_system_matrices, merge
+
+        assert layered.wells is not None
+        empty = np.zeros(0, dtype=np.int64)
+        with monkeypatch.context() as patch:
+            patch.setattr(merge, "collect_coupled_pairs", lambda **_: (empty, empty))
+            narrow = merge.get_merged_pattern(workspace=layered, terms=layered.wells)
+        assert narrow is not None
+        assert narrow.indices.shape[0] == layered.topology.pattern.indices.shape[0]
+        matrix, _ = build_system_matrices(workspace=layered)
+        reference, _ = sum_with_scipy(workspace=layered)
+        sort_matrix(matrix)
+        sort_matrix(reference)
+        np.testing.assert_array_equal(matrix.indices, reference.indices)
+        np.testing.assert_allclose(matrix.data, reference.data, rtol=1e-14, atol=0.0)
+        assert layered.wells.matrix_cache["pattern"].indices.shape[0] > narrow.indices.shape[0]
+
+    def test_the_pattern_is_rebuilt_when_a_wells_connections_change(
+        self, layered: SolverWorkspace
+    ) -> None:
+        from bores.solvers.linear import build_system_matrices
+
+        assert layered.wells is not None
+        build_system_matrices(workspace=layered)
+        kept = layered.wells.matrix_cache["pattern"]
+        cells = layered.wells.compiled.perforations.cell_indices
+        original = cells.copy()
+        cells[:] = cells[::-1]
+        try:
+            build_system_matrices(workspace=layered)
+            assert layered.wells.matrix_cache["pattern"] is not kept
+        finally:
+            cells[:] = original
+
+    def test_a_group_couples_the_cells_of_its_members(self) -> None:
+        from bores.solvers.linear import merge
+        from tests.solvers.factories import make_case_with_wells
+
+        _, workspace = make_case_with_wells(name="three_phase_group_shortfall")
+        assert workspace.wells is not None
+        compiled = workspace.wells.compiled
+        rows, columns = merge.collect_coupled_pairs(workspace=workspace, terms=workspace.wells)  # type: ignore[misc]
+        coupled = set(zip(rows.tolist(), columns.tolist(), strict=True))
+        cell_to_row = workspace.topology.active.cell_to_row
+        offsets = compiled.perforations.well_offsets
+        first, second = (
+            int(cell_to_row[compiled.perforations.cell_indices[offsets[well]]])
+            for well in (compiled.names.index("PROD"), compiled.names.index("PROD2"))
+        )
+        assert (first, second) in coupled and (second, first) in coupled
+
+    def test_it_is_the_matrix_scipy_sums_with_the_coupling_of_an_aquifer(
+        self, aquifer_workspace: SolverWorkspace
+    ) -> None:
+        from bores.solvers.linear import build_system_matrices, merge
+
+        matrix, blocked = build_system_matrices(workspace=aquifer_workspace, aquifers=True)
+        assert aquifer_workspace.boundary is not None
+        assert merge.get_pattern_key(aquifers=True) in aquifer_workspace.boundary.matrix_cache
+        reference, summed = sum_with_scipy(workspace=aquifer_workspace)
+        for built, expected in ((matrix, reference), (blocked, summed)):
+            sort_matrix(built)
+            sort_matrix(expected)
+            np.testing.assert_array_equal(built.indptr, expected.indptr)
+            np.testing.assert_array_equal(built.indices, expected.indices)
+            np.testing.assert_allclose(built.data, expected.data, rtol=1e-14, atol=0.0)
+        assert (matrix.data != 0.0).all()
+
+    def test_a_pattern_with_the_aquifers_is_kept_between_assemblies(
+        self, aquifer_workspace: SolverWorkspace
+    ) -> None:
+        from bores.solvers.linear import build_system_matrices
+
+        assert aquifer_workspace.boundary is not None
+        build_system_matrices(workspace=aquifer_workspace, aquifers=True)
+        kept = aquifer_workspace.boundary.matrix_cache["aquifer_pattern"]
+        assemble_system(workspace=aquifer_workspace, time_step_size=2.0, time=2.0)
+        build_system_matrices(workspace=aquifer_workspace, aquifers=True)
+        assert aquifer_workspace.boundary.matrix_cache["aquifer_pattern"] is kept
+
+    def test_the_pattern_is_rebuilt_when_the_faces_of_an_aquifer_change(
+        self, aquifer_workspace: SolverWorkspace
+    ) -> None:
+        from bores.solvers.linear import build_system_matrices
+
+        boundary = aquifer_workspace.boundary
+        assert boundary is not None
+        build_system_matrices(workspace=aquifer_workspace, aquifers=True)
+        kept = boundary.matrix_cache["aquifer_pattern"]
+        positions = boundary.compiled.aquifers.face_positions
+        original = positions.copy()
+        positions[:] = positions[::-1]
+        try:
+            build_system_matrices(workspace=aquifer_workspace, aquifers=True)
+            assert boundary.matrix_cache["aquifer_pattern"] is not kept
+        finally:
+            positions[:] = original
+
+    def test_more_coupled_pairs_than_the_budget_are_summed_with_scipy(
+        self, aquifer_workspace: SolverWorkspace, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from bores.solvers.linear import build_system_matrices, merge
+
+        monkeypatch.setattr(merge, "MAXIMUM_EXTRA_PAIRS", 1)
+        assert merge.build_merged_matrices(workspace=aquifer_workspace, aquifers=True) is None
+        matrix, blocked = build_system_matrices(workspace=aquifer_workspace, aquifers=True)
+        reference, summed = sum_with_scipy(workspace=aquifer_workspace)
+        for built, expected in ((matrix, reference), (blocked, summed)):
+            sort_matrix(built)
+            sort_matrix(expected)
+            np.testing.assert_array_equal(built.indices, expected.indices)
+            np.testing.assert_allclose(built.data, expected.data, rtol=1e-14, atol=0.0)
+
+    def test_a_matrix_without_the_aquifers_has_no_cross_entries_to_merge(
+        self, aquifer_workspace: SolverWorkspace
+    ) -> None:
+        from bores.solvers.linear import merge
+
+        assert merge.build_merged_matrices(workspace=aquifer_workspace, aquifers=False) is None
 
 
 class TestAmgPreconditioner:
