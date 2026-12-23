@@ -138,15 +138,18 @@ class RunHandle:
         :returns: `False` if the run has already ended, `True` otherwise.
         """
         callback: StopCallback | None = None
+        kept: str | None = None
         with self._lock:
             if self._status in _ENDED:
                 return False
+
             if not self._event.is_set():
                 self._reason = reason if reason is not None else DEFAULT_STOP_REASON
                 self._event.set()
                 callback = self._on_stop
                 self._on_stop = None
                 kept = self._reason
+
         if callback is not None:
             _notify(callback, kept)
         return True
@@ -186,6 +189,7 @@ class RunHandle:
                 raise ValidationError(
                     f"A run with the id {self._id!r} is already going. Give this run another id."
                 )
+
             with self._lock:
                 self._summary = summary
                 self._status = RunStatus.RUNNING
@@ -206,6 +210,7 @@ class RunHandle:
             self._on_stop = None
             if self._reason is None:
                 self._reason = reason
+
         with _registry_lock:
             if _registry.get(self._id) is self:
                 del _registry[self._id]
@@ -324,6 +329,7 @@ def stop(reason: str | None = None, *, target: "RunTarget | None" = None) -> Int
         if isinstance(current, RunGroup):
             return current.stop(reason)
         return int(current.stop(reason))
+
     groups, handles = _split(target)
     for group in groups:
         handles.extend(group._claim(reason=reason, members=None))
@@ -423,13 +429,16 @@ class RunGroup:
         with self._lock:
             if self._closed:
                 raise ValidationError(f"The group {self._name!r} is closed.")
+
             member = id if id is not None else str(self._count)
             if member in self._handles:
                 raise ValidationError(f"The group {self._name!r} already has a member {member!r}.")
+
             handle = RunHandle(id=f"{self._name}/{member}")
             self._handles[member] = handle
             self._count += 1
             reason = self._stopped_reason
+
         if reason is not None:
             handle.stop(reason)
         return handle
@@ -446,6 +455,7 @@ class RunGroup:
                 if self._stopped_reason is None and not self._closed:
                     self._stopped_reason = reason if reason is not None else DEFAULT_STOP_REASON
                 return list(self._handles.values())
+
             chosen: list[RunHandle] = []
             for member in members:
                 if member not in self._handles:

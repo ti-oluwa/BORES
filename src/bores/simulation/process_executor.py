@@ -559,6 +559,7 @@ class ProcessExecutor:
         with self._wake_lock:
             if self._is_woken or self._wake_writer is None:
                 return
+
             self._is_woken = True
             with contextlib.suppress(OSError):
                 self._wake_writer.send_bytes(b"x")
@@ -572,6 +573,7 @@ class ProcessExecutor:
         """
         if self._is_closed:
             return ()
+
         self._is_closed = True
         earlier = self.interrupts.count
         deadline = clock.monotonic() + float(self.grace)
@@ -587,8 +589,10 @@ class ProcessExecutor:
             for worker in self._workers:
                 if worker.assignment is not None:
                     worker.process.kill()
+
             for worker in (*self._workers, *self._dismissed):
                 worker.end(timeout=EXIT_TIMEOUT)
+
             self._workers.clear()
             self._dismissed.clear()
             with self._wake_lock:
@@ -598,6 +602,7 @@ class ProcessExecutor:
                 self._wake_reader = self._wake_writer = None
             if self._directory is not None:
                 shutil.rmtree(self._directory, ignore_errors=True)
+
         events = tuple(self._events)
         self._events.clear()
         return events
@@ -615,11 +620,13 @@ class ProcessExecutor:
         sources: list[typing.Any] = [self._wake_reader]
         for worker in self._workers:
             sources.extend((worker.outbox, worker.process.sentinel))
+
         ready = wait_for_any(sources, timeout=None if timeout is None else float(timeout))
         if self._wake_reader in ready:
             with self._wake_lock:
                 self._wake_reader.recv_bytes()
                 self._is_woken = False
+
         for worker in list(self._workers):
             if worker.outbox in ready or worker.process.sentinel in ready:
                 # Looked at before the pipe is read, so nothing it sent is missed
