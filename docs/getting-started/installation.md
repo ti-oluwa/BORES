@@ -217,9 +217,9 @@ BORES uses [Numba](https://numba.readthedocs.io/) for JIT-compiled numerical ker
 
 Numba supports three threading layers in order of preference:
 
-1. **TBB (Intel Threading Building Blocks)** - Best performance, cross-platform support
-2. **OMP (OpenMP)** - Good performance, widely available
-3. **Workqueue** - Fallback, available on all platforms
+1. **TBB (Intel Threading Building Blocks)** - Good performance, version 2021.6 or newer
+2. **OMP (OpenMP)** - Good performance, there already on most Linux and Windows systems
+3. **Workqueue** - Fallback, available on all platforms. Slower with small models, and it ends the process if two Python threads run parallel kernels at once
 
 **Important**: BORES does not require TBB and will work correctly with any available threading layer. By default, Numba automatically selects the best available option: `tbb -> omp -> workqueue`.
 
@@ -232,10 +232,8 @@ import numba
 
 
 def get_threading_backend():
-    try:
-        return numba.threading_layer()
-    except Exception:
-        return "unknown"
+    numba.get_num_threads()  # numba picks its layer the first time it needs threads
+    return numba.threading_layer()
 
 
 print(f"Numba threading layer: {get_threading_backend()}")
@@ -265,23 +263,24 @@ Expected output (one of):
     numba.set_num_threads(4)
     ```
 
-### Optional: Install TBB for Better Performance
+### Optional: Install TBB
 
-If you want to ensure **TBB** (the fastest threading layer) is used, install it on your platform:
+TBB and OpenMP were equally fast for small models in our measurements, so TBB is mostly of use where OpenMP is missing. To use it, install it on your platform:
 
 === "Linux / WSL"
 
-    First, install the system TBB library:
+    Install the system's TBB library, version 2021.6 or newer:
 
     ```bash
-    sudo apt-get install libtbb-dev
+    sudo apt-get install libtbb12  # Debian and Ubuntu
+    sudo dnf install tbb           # Fedora
     ```
 
-    Then install the Python packages:
+    Or install the Python package and tell the system where it is. Numba does not find the TBB of a virtual environment by itself:
 
     ```bash
-    pip install tbb tbb4py
-    uv add tbb tbb4py  # or with uv
+    pip install tbb  # or: uv add tbb
+    export LD_LIBRARY_PATH="$VIRTUAL_ENV/lib:$LD_LIBRARY_PATH"
     ```
 
     Verify TBB is enabled:
@@ -289,39 +288,20 @@ If you want to ensure **TBB** (the fastest threading layer) is used, install it 
     ```python
     import numba
 
+    numba.get_num_threads()  # makes numba pick its layer
     print(numba.threading_layer())  # Should print: tbb
     ```
 
 === "macOS"
 
-    Install TBB via Homebrew:
-
-    ```bash
-    brew install tbb
-    ```
-
-    Then install the Python packages:
-
-    ```bash
-    pip install tbb tbb4py
-    uv add tbb tbb4py  # or with uv
-    ```
-
-    Verify TBB is enabled:
-
-    ```python
-    import numba
-
-    print(numba.threading_layer())  # Should print: tbb
-    ```
+    The numba packages on PyPI have no TBB support for macOS, so numba uses OpenMP if it finds `libomp.dylib` and `workqueue` otherwise. With conda, `conda install llvm-openmp` provides OpenMP.
 
 === "Windows"
 
-    Install the Python packages directly (Windows wheels include TBB binaries):
+    Install the Python package directly (Windows wheels include TBB binaries):
 
     ```bash
-    pip install tbb tbb4py
-    uv add tbb tbb4py  # or with uv
+    pip install tbb  # or: uv add tbb
     ```
 
     Verify TBB is enabled:
@@ -329,6 +309,7 @@ If you want to ensure **TBB** (the fastest threading layer) is used, install it 
     ```python
     import numba
 
+    numba.get_num_threads()  # makes numba pick its layer
     print(numba.threading_layer())  # Should print: tbb
     ```
 
@@ -349,6 +330,7 @@ BORES is designed to work reliably with any threading layer. If you want to expl
     os.environ.setdefault("NUMBA_THREADING_LAYER", "default")
 
     # Print what's available
+    numba.get_num_threads()  # makes numba pick its layer
     print(f"Numba threading layer: {numba.threading_layer()}")
 
     import bores  # Now import BORES
