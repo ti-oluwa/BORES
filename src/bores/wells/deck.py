@@ -2352,8 +2352,14 @@ def load_well_schedule(
         ("wconhist", load_history_producer_control_from_record, record)
         for record in deck_file.get_shared("WCONHIST") or empty
     )
+    # A well that takes an injection control anywhere in the deck is an injector for its whole life
+    # (see `load_wells_from_records`). A deck often gives such a well a placeholder producer record
+    # (a zero rate `WCONHIST`) when it defines it, which cannot apply to an injector.
+    injector_names = {record["well"] for record in get_injector_records(deck_file)}
     for prefix, load_control, record in producer_records:
         if not is_due(record):
+            continue
+        if record["well"] in injector_names:
             continue
         schedule_time = record["schedule_time"]
         if prefix == "wconprod" and is_status_only_producer_record(record):
