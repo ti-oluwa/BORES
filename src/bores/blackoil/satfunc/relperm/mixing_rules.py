@@ -14,7 +14,8 @@ Every registered rule honors the two-phase limits, for any oil endpoint `kr_max`
 
 | Rule                  | Character          | Notes                                           |
 |-----------------------|--------------------|-------------------------------------------------|
-| `baker_linear_rule`   | Moderate (default) | Saturation-weighted interpolation (Baker, 1988). |
+| `baker_linear_rule`   | Moderate | Saturation-weighted interpolation (Baker, 1988), the two oil curves read at their own phase's saturation. |
+| `eclipse_rule`        | Moderate (default for decks) | Baker's weights with both oil curves read at the cell's oil saturation, as ECLIPSE and OPM do. Tabular relative permeability only. |
 | `stone_I_rule`        | Moderate           | Stone's first model, Aziz-Settari normalization, Fayers-Matthews `Som`. |
 | `stone_II_rule`       | Moderate           | Stone's second model, normalized.              |
 | `min_rule`            | Very conservative  | Lower bound: `min(kro_w, kro_g)`.              |
@@ -82,6 +83,7 @@ __all__ = [
     "MixingRule",
     "baker_linear_rule",
     "compute_central_difference_partial_derivatives",
+    "eclipse_rule",
     "get_builtin_rule_id",
     "get_mixing_rule",
     "get_mixing_rule_partial_derivatives",
@@ -103,6 +105,12 @@ STONE_II_RULE = 2
 
 STONE_I_RULE = 3
 """Identifier of `stone_I_rule` in the compiled kernels."""
+
+ECLIPSE_RULE = 4
+"""
+Identifier of `eclipse_rule`. It mixes with Baker's functions, so a kernel reads it as
+`BAKER_LINEAR_RULE` once it has read the oil curves at the oil saturation.
+"""
 
 
 @typing.final
@@ -151,6 +159,13 @@ class MixingRule:
 
     func: typing.Union[MixingRuleFunc, "MixingRule"]
     _dfunc: MixingRuleDFunc | None = attrs.field(default=None, alias="dfunc")
+    reads_at_oil_saturation: bool = False
+    """
+    Whether the rule takes the two oil curves read at the cell's oil saturation, `kro_w` at
+    `Sw + Sg` and `kro_g` at `Sg + Sw - swc`, instead of each at its own phase's saturation, as
+    ECLIPSE and OPM do by default. The tables read the curves there and add the chain-rule terms
+    that follow from it.
+    """
 
     def __attrs_post_init__(self) -> None:
         # If the wrapped callable advertises its own partial_derivatives,
@@ -1176,6 +1191,42 @@ def _(
     )
 
 
+eclipse_rule = mixing_rule(
+    MixingRule(
+        func=baker_linear_rule.func,
+        dfunc=baker_linear_rule._dfunc,
+        reads_at_oil_saturation=True,
+    ),
+    name="eclipse_rule",
+)
+"""
+Baker's weights `kro = (Sg * kro_g + (Sw - swc) * kro_w) / (Sg + Sw - swc)` with `kro_w` read at
+`Sw + Sg` and `kro_g` at `Sg + Sw - swc`, which is the default oil model of ECLIPSE and OPM. Both
+curves are then read where the oil saturation puts them, so the oil mobility falls with both
+phases at once. It agrees with `baker_linear_rule` only where `Sw = swc` or `Sg = 0`.
+
+The rule's own partials are those of Baker's. The tables, which read the curves, add the terms
+for the curves' own slopes along both saturations.
+"""
+
+
+def require_own_saturation_curves(rule: typing.Any, *, owner: str) -> None:
+    """
+    Raises if a rule reads the oil curves at the oil saturation, for a model that cannot.
+
+    :param rule: The mixing rule.
+    :param owner: What is being built, for the message.
+    :raises ValidationError: If `rule.reads_at_oil_saturation`.
+    """
+    if getattr(rule, "reads_at_oil_saturation", False):
+        name = next((name for name, known in MIXING_RULES.items() if known is rule), str(rule))
+        raise ValidationError(
+            f"{owner} cannot use `{name}`, which reads the two oil curves at the oil saturation "
+            "and so needs tabular relative permeability without hysteresis. "
+            "Use `baker_linear_rule`, or a tabular table."
+        )
+
+
 @numba.njit(cache=True, inline="always", error_model="numpy")
 def _stone_II_value(
     kro_w: Number,
@@ -1854,6 +1905,7 @@ BUILTIN_RULES = tuple(
         (baker_linear_rule, BAKER_LINEAR_RULE),
         (stone_II_rule, STONE_II_RULE),
         (stone_I_rule, STONE_I_RULE),
+        (eclipse_rule, ECLIPSE_RULE),
     )
 )
 

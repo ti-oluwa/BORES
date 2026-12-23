@@ -271,8 +271,8 @@ class SatFunc:
         number_of_base_points: int = 200,
         number_of_endpoint_extra_points: int = 30,
         spacing: Spacing = "cosine",
-        min_wetting_relperm: MinimumRelPerm = None,
-        min_non_wetting_relperm: MinimumRelPerm = None,
+        minimum_wetting_relperm: MinimumRelPerm = None,
+        minimum_non_wetting_relperm: MinimumRelPerm = None,
         include_capillary_pressure: Boolean = True,
         allow_two_phase: Boolean = False,
         phases: DeckPhases | None = None,
@@ -293,15 +293,17 @@ class SatFunc:
 
         :param deck_file: Parsed `DeckFile` containing PROPS-section keywords.
         :param mixing_rule: Three-phase oil mixing rule (name or callable),
-            applied to every region's relative permeability table.
+            applied to every region's relative permeability table. By default `eclipse_rule`, the
+            oil model of ECLIPSE and OPM, or `baker_linear_rule` when the deck has hysteresis,
+            whose tables cannot read the oil curves at the oil saturation yet.
         :param keyword_family: `"first"`, `"second"`, or `"auto"` (default).
         :param number_of_base_points: Passed to relperm PCHIP grid scaling.
         :param number_of_endpoint_extra_points: Passed to relperm/capillay pressure PCHIP endpoint
             enrichment.
         :param spacing: Grid spacing mode for PCHIP scaling.
-        :param min_wetting_relperm: Min-value sentinel for wetting phase kr in
+        :param minimum_wetting_relperm: Min-value sentinel for wetting phase kr in
             every region's relperm sub-tables.
-        :param min_non_wetting_relperm: Min-value sentinel for non-wetting phase
+        :param minimum_non_wetting_relperm: Min-value sentinel for non-wetting phase
             kr in every region's relperm sub-tables.
         :param include_capillary_pressure: When `True` (default), also build
             the capillary pressure table for each region. When `False`, skip
@@ -327,6 +329,11 @@ class SatFunc:
             are found.
         """
         dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
+        hysteresis = HysteresisOptions.from_deck(deck_file, relperm_model=relperm_model)
+        if mixing_rule is None:
+            # The default oil model of ECLIPSE and OPM, which the tables with hysteresis cannot
+            # read yet, so they keep Baker's
+            mixing_rule = "baker_linear_rule" if hysteresis is not None else "eclipse_rule"
 
         if not deck_file.has_any(*SATFUNC_KEYWORDS):
             raise ValidationError(
@@ -421,8 +428,8 @@ class SatFunc:
                     number_of_base_points=number_of_base_points,
                     number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                     spacing=spacing,
-                    min_wetting_relperm=min_wetting_relperm,
-                    min_non_wetting_relperm=min_non_wetting_relperm,
+                    minimum_wetting_relperm=minimum_wetting_relperm,
+                    minimum_non_wetting_relperm=minimum_non_wetting_relperm,
                     dtype=dtype,
                 )
                 if include_capillary_pressure:
@@ -446,8 +453,8 @@ class SatFunc:
                     number_of_base_points=number_of_base_points,
                     number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                     spacing=spacing,
-                    min_wetting_relperm=min_wetting_relperm,
-                    min_non_wetting_relperm=min_non_wetting_relperm,
+                    minimum_wetting_relperm=minimum_wetting_relperm,
+                    minimum_non_wetting_relperm=minimum_non_wetting_relperm,
                     dtype=dtype,
                 )
                 if include_capillary_pressure:
@@ -470,10 +477,7 @@ class SatFunc:
                 satnum,
                 include_capillary_pressure,
             )
-        return cls(
-            tables=tables,
-            hysteresis=HysteresisOptions.from_deck(deck_file, relperm_model=relperm_model),
-        )
+        return cls(tables=tables, hysteresis=hysteresis)
 
     def __getitem__(self, key: Integer) -> SatFuncTables:
         return self.region(key)

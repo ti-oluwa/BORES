@@ -1,3 +1,4 @@
+import difflib
 import typing
 
 import numba
@@ -958,3 +959,43 @@ def compute_killough_scanning_curve_derivative(
         numerical_epsilon=numerical_epsilon,  # type: ignore[arg-type]
     )
     return result.astype(get_floating_dtype(drainage_curve_derivative), copy=False)  # type: ignore[return-value]
+
+
+KNOWN_SATURATION_FUNCTION_KEYWORDS = (
+    "irreducible_water_saturation",
+    "residual_oil_saturation_water",
+    "residual_oil_saturation_gas",
+    "residual_gas_saturation",
+    "maximum_water_relperm",
+    "maximum_oil_relperm",
+    "maximum_gas_relperm",
+    "minimum_water_relperm",
+    "minimum_oil_relperm",
+    "minimum_gas_relperm",
+    "endpoints",
+    "axis_buffers",
+)
+"""Keywords the saturation function tables take, which a misspelled one is compared to."""
+
+
+def reject_unknown_keywords(keywords: typing.Mapping[str, typing.Any], *, owner: str) -> None:
+    """
+    Raises for a keyword a table does not take, so a typo is not silently ignored.
+
+    Where the keyword is close to one that tables do take, the message says which.
+
+    :param keywords: The keywords the call gave beyond those the method names.
+    :param owner: What was called, for the message.
+    :raises ValidationError: If there is any keyword.
+    """
+    if not keywords:
+        return
+
+    parts = []
+    for name in keywords:
+        close = difflib.get_close_matches(name, KNOWN_SATURATION_FUNCTION_KEYWORDS, n=1)
+        parts.append(f"`{name}` (did you mean `{close[0]}`?)" if close else f"`{name}`")
+    raise ValidationError(
+        f"{owner} does not take {', '.join(parts)}. End-points come from the table, or from "
+        "`endpoints=` for a table scaled per cell."
+    )

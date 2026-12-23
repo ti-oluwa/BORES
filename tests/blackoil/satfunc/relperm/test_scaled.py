@@ -622,7 +622,9 @@ class TestFusedScaledRead:
 
         table = make_oil_water(axis)
         if floored:
-            table = attrs.evolve(table, min_wetting_relperm=1e-3, min_non_wetting_relperm=2e-3)
+            table = attrs.evolve(
+                table, minimum_wetting_relperm=1e-3, minimum_non_wetting_relperm=2e-3
+            )
         endpoints = make_endpoints(
             table, make_gas_oil("gas"), three_point=three_point, **self.SCALED
         )

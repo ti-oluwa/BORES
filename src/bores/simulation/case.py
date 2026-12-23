@@ -475,7 +475,7 @@ class SimulationCase:
         | typing.Mapping[str, TubingPerformance | None]
         | None = None,
         temperature: Temperature | Number | None = None,
-        mixing_rule: str = "baker_linear_rule",
+        mixing_rule: str | None = None,
         compiled_at: float = 0.0,
         load_summary: Boolean = True,
         spacing: Spacing = "cosine",
@@ -494,8 +494,8 @@ class SimulationCase:
         schedule: Schedule[CompiledBlackOilModel] | None = None,
         runspec: RunSpec | None = None,
         summary: SummaryReport | None = None,
-        min_wetting_relperm: MinimumRelPerm = None,
-        min_non_wetting_relperm: MinimumRelPerm = None,
+        minimum_wetting_relperm: MinimumRelPerm = None,
+        minimum_non_wetting_relperm: MinimumRelPerm = None,
         include_capillary_pressure: Boolean = True,
         allow_two_phase_satfunc: Boolean = False,
         hysteresis_enabled: Boolean | None = None,
@@ -521,7 +521,7 @@ class SimulationCase:
             any. See `WellSystem.from_deck`.
         :param temperature: Reservoir temperature, either a `Temperature` or
             a constant value in the deck's own unit system.
-        :param mixing_rule: Three-phase relative permeability mixing rule for `SatFunc.from_deck`.
+        :param mixing_rule: Three-phase relative permeability mixing rule for `SatFunc.from_deck`, `eclipse_rule` (or `baker_linear_rule` with hysteresis) when not given.
         :param compiled_at: The point on the schedule clock this case's
             model reflects. Forwarded to `bores.wells.deck.load_well_schedule`.
             Only schedule events strictly after this remain as actions.
@@ -541,8 +541,8 @@ class SimulationCase:
         :param regions: The region assignments to use in place of the deck's. Each array must have one
             entry per grid cell.
         :param satfunc: The saturation functions to use in place of the deck's. `mixing_rule`, `spacing`,
-            `include_capillary_pressure`, and `allow_two_phase_satfunc` are then not used, and `min_wetting_relperm` and
-            `min_non_wetting_relperm` must not be given. Converted to the deck's unit system.
+            `include_capillary_pressure`, and `allow_two_phase_satfunc` are then not used, and `minimum_wetting_relperm` and
+            `minimum_non_wetting_relperm` must not be given. Converted to the deck's unit system.
         :param rock: The rock properties to use in place of the deck's. They must have one value per
             grid cell, and must have been built against the same saturation functions and saturation
             regions that the case uses. `interpolation_method` is then not used for the rock. Converted
@@ -564,8 +564,8 @@ class SimulationCase:
             `start_date`, the deck's `START` is used. If it has a timer, the timer is set up to land
             on the deck's report times, the schedule's events and `extra_time_targets`.
         :param summary: Summary-vector reports for the run. Empty if not given.
-        :param min_wetting_relperm: Minimum wetting-phase relative permeability for `SatFunc.from_deck`.
-        :param min_non_wetting_relperm: Minimum non-wetting-phase relative permeability for `SatFunc.from_deck`.
+        :param minimum_wetting_relperm: Minimum wetting-phase relative permeability for `SatFunc.from_deck`.
+        :param minimum_non_wetting_relperm: Minimum non-wetting-phase relative permeability for `SatFunc.from_deck`.
         :param include_capillary_pressure: Whether to include capillary pressure in the saturation functions.
             Forwarded to `SatFunc.from_deck`.
         :param allow_two_phase_satfunc: Whether a saturation region whose deck defines only one of the
@@ -627,8 +627,8 @@ class SimulationCase:
             schedule=schedule,
             runspec=runspec,
             summary=summary,
-            min_wetting_relperm=min_wetting_relperm,
-            min_non_wetting_relperm=min_non_wetting_relperm,
+            minimum_wetting_relperm=minimum_wetting_relperm,
+            minimum_non_wetting_relperm=minimum_non_wetting_relperm,
             include_capillary_pressure=include_capillary_pressure,
             allow_two_phase_satfunc=allow_two_phase_satfunc,
             hysteresis_enabled=hysteresis_enabled,
@@ -833,7 +833,7 @@ def load_case(
     | typing.Mapping[str, TubingPerformance | None]
     | None = None,
     temperature: Temperature | Number | None = None,
-    mixing_rule: str = "baker_linear_rule",
+    mixing_rule: str | None = None,
     compiled_at: float = 0.0,
     load_summary: Boolean = True,
     spacing: Spacing = "cosine",
@@ -852,8 +852,8 @@ def load_case(
     schedule: Schedule[CompiledBlackOilModel] | None = None,
     runspec: RunSpec | None = None,
     summary: SummaryReport | None = None,
-    min_wetting_relperm: MinimumRelPerm = None,
-    min_non_wetting_relperm: MinimumRelPerm = None,
+    minimum_wetting_relperm: MinimumRelPerm = None,
+    minimum_non_wetting_relperm: MinimumRelPerm = None,
     include_capillary_pressure: Boolean = True,
     allow_two_phase_satfunc: Boolean = False,
     hysteresis_enabled: Boolean | None = None,
@@ -880,7 +880,7 @@ def load_case(
         See `WellSystem.from_deck`.
     :param temperature: Reservoir temperature, either a `Temperature` or
         a constant value in the deck's own unit system.
-    :param mixing_rule: Three-phase relative permeability mixing rule for `SatFunc.from_deck`.
+    :param mixing_rule: Three-phase relative permeability mixing rule for `SatFunc.from_deck`, `eclipse_rule` (or `baker_linear_rule` with hysteresis) when not given.
     :param compiled_at: The point on the schedule clock this case's
         model reflects. Forwarded to `bores.wells.deck.load_well_schedule`.
         Only schedule events strictly after this remain as actions.
@@ -900,8 +900,8 @@ def load_case(
     :param regions: The region assignments to use in place of the deck's. Each array must have one
         entry per grid cell.
     :param satfunc: The saturation functions to use in place of the deck's. `mixing_rule`, `spacing`,
-        `include_capillary_pressure`, and `allow_two_phase_satfunc` are then not used, and `min_wetting_relperm` and
-        `min_non_wetting_relperm` must not be given. Converted to the deck's unit system.
+        `include_capillary_pressure`, and `allow_two_phase_satfunc` are then not used, and `minimum_wetting_relperm` and
+        `minimum_non_wetting_relperm` must not be given. Converted to the deck's unit system.
     :param rock: The rock properties to use in place of the deck's. They must have one value per
         grid cell, and must have been built against the same saturation functions and saturation
         regions that the case uses. `interpolation_method` is then not used for the rock. Converted
@@ -921,8 +921,8 @@ def load_case(
         and `load_summary` are then not used. It must already be expressed in the case's unit system.
     :param runspec: Run configuration. `RunSpec`'s own defaults if not given.
     :param summary: Summary-vector reports for the run. Empty if not given.
-    :param min_wetting_relperm: Minimum wetting-phase relative permeability for `SatFunc.from_deck`.
-    :param min_non_wetting_relperm: Minimum non-wetting-phase relative permeability for `SatFunc.from_deck`.
+    :param minimum_wetting_relperm: Minimum wetting-phase relative permeability for `SatFunc.from_deck`.
+    :param minimum_non_wetting_relperm: Minimum non-wetting-phase relative permeability for `SatFunc.from_deck`.
     :param include_capillary_pressure: Whether to include capillary pressure in the saturation functions.
         Forwarded to `SatFunc.from_deck`.
     :param allow_two_phase_satfunc: Whether a saturation region whose deck defines only one of the
@@ -985,10 +985,10 @@ def load_case(
         )
 
     if satfunc is not None and (
-        min_wetting_relperm is not None or min_non_wetting_relperm is not None
+        minimum_wetting_relperm is not None or minimum_non_wetting_relperm is not None
     ):
         raise CaseLoadError(
-            "`min_wetting_relperm` and `min_non_wetting_relperm` only apply to saturation "
+            "`minimum_wetting_relperm` and `minimum_non_wetting_relperm` only apply to saturation "
             "functions loaded from the deck, so they cannot be given together with `satfunc`."
         )
     if wells is not None and tubing_performance is not None:
@@ -1106,8 +1106,8 @@ def load_case(
                 deck_file,
                 mixing_rule=mixing_rule,
                 spacing=spacing,
-                min_wetting_relperm=min_wetting_relperm,
-                min_non_wetting_relperm=min_non_wetting_relperm,
+                minimum_wetting_relperm=minimum_wetting_relperm,
+                minimum_non_wetting_relperm=minimum_non_wetting_relperm,
                 include_capillary_pressure=include_capillary_pressure,
                 allow_two_phase=allow_two_phase_satfunc,
                 phases=phases,

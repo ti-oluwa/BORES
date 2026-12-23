@@ -12,6 +12,7 @@ from bores.blackoil.satfunc.capillary_pressure.hysteresis.base import (
     HysteresisCapillaryPressureTable,
 )
 from bores.blackoil.satfunc.capillary_pressure.tables import CapillaryPressureTable
+from bores.blackoil.satfunc.fused import evaluate_fused
 from bores.blackoil.satfunc.regions import SatFunc
 from bores.blackoil.satfunc.relperm.hysteresis.base import HysteresisRelPermTable
 from bores.blackoil.satfunc.relperm.tables import RelativePermeabilityTable
@@ -290,6 +291,23 @@ def compute_satfunc_cache(
         # assignment replace the gather and scatter that several regions need.
         cells = region_groups.cell_indices[group]
         mask = slice(None) if cells is None else cells
+
+        # Plain tabular tables are read in one compiled pass over the group's cells
+        if endpoints is None or (
+            endpoints.relperm_overrides[group] is None
+            and endpoints.capillary_overrides[group] is None
+        ):
+            if evaluate_fused(
+                tables=tables,
+                cells=cells,
+                water_saturation=water_saturation,
+                oil_saturation=oil_saturation,
+                gas_saturation=gas_saturation,
+                endpoints=endpoints.drainage[group] if endpoints is not None else None,
+                fields=cache,
+                capillary_effects_enabled=capillary_effects_enabled,
+            ):
+                continue
 
         sw = water_saturation[mask]
         so = oil_saturation[mask]

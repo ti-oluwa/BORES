@@ -22,7 +22,7 @@ from bores.blackoil.satfunc.relperm.mixing_rules import (
 from bores.blackoil.satfunc.relperm.models import (
     BrooksCoreyRelPermTable,
     LETParameters,
-    LETThreePhaseRelPermTable,
+    LETRelPermTable,
 )
 from bores.errors import ValidationError
 from bores.types import FloatArray, Number, OneDimension, UnitSystem, Wettability
@@ -38,12 +38,12 @@ RULES = [min_rule, baker_linear_rule, stone_II_rule, stone_I_rule]
 
 def make_table(
     model: str, **kwargs: Callable[..., typing.Any] | Wettability | Number
-) -> BrooksCoreyRelPermTable | LETThreePhaseRelPermTable:
+) -> BrooksCoreyRelPermTable | LETRelPermTable:
     if model == "brooks_corey":
         return BrooksCoreyRelPermTable(
             water_exponent=2.3, oil_exponent=1.7, gas_exponent=3.1, **ENDPOINTS, **kwargs
         )
-    return LETThreePhaseRelPermTable(
+    return LETRelPermTable(
         water=LETParameters(L=2.1, E=1.3, T=2.4),
         oil_water=LETParameters(L=3.0, E=0.9, T=1.8),
         gas_oil=LETParameters(L=1.6, E=1.7, T=2.9),
@@ -135,6 +135,13 @@ def test_builtin_rules_are_identified_and_modified_ones_are_not() -> None:
     assert get_builtin_rule_id(stone_II_rule) is not None
 
 
+def test_eclipse_rule_has_an_identifier_of_its_own() -> None:
+    from bores.blackoil.satfunc.relperm.mixing_rules import ECLIPSE_RULE, eclipse_rule
+
+    assert get_builtin_rule_id(eclipse_rule) == ECLIPSE_RULE
+    assert ECLIPSE_RULE != get_builtin_rule_id(baker_linear_rule)
+
+
 @pytest.mark.parametrize("model", ["brooks_corey", "let"])
 def test_custom_rule_takes_the_python_path_and_agrees_on_values(
     model: str,
@@ -215,8 +222,8 @@ def test_degenerate_mobile_range_is_consistent_between_value_and_derivative(mode
             },
         )
     else:
-        table = LETThreePhaseRelPermTable(**kwargs)
-        python_table = LETThreePhaseRelPermTable(**{
+        table = LETRelPermTable(**kwargs)
+        python_table = LETRelPermTable(**{
             **kwargs,
             "mixing_rule": MixingRule(func=baker_linear_rule.func, dfunc=baker_linear_rule._dfunc),
         })
@@ -245,7 +252,7 @@ def test_invalid_table_parameters_are_rejected(
         if model == "brooks_corey":
             BrooksCoreyRelPermTable(**overrides)
         else:
-            LETThreePhaseRelPermTable(**overrides)
+            LETRelPermTable(**overrides)
 
 
 @pytest.mark.parametrize("name", ["water_exponent", "oil_exponent", "gas_exponent"])
@@ -526,3 +533,9 @@ class TestPerCellRelpermMaxima:
         )
         for phase in ("water", "oil", "gas"):
             np.testing.assert_allclose(custom[phase], builtin[phase], rtol=1e-12)
+
+
+def test_the_former_name_of_the_let_table_is_the_same_class() -> None:
+    from bores.blackoil.satfunc.relperm.models import LETRelPermTable, LETThreePhaseRelPermTable
+
+    assert LETThreePhaseRelPermTable is LETRelPermTable

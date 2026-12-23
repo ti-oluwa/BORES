@@ -787,8 +787,8 @@ def _resample_three_phase_relperm_table(
             "NumberArray[OneDimension]", oil_water_non_wetting_kr
         ),
         reference_phase=oil_water_reference,
-        min_wetting_relperm=oil_water_source.min_wetting_relperm,
-        min_non_wetting_relperm=oil_water_source.min_non_wetting_relperm,
+        minimum_wetting_relperm=oil_water_source.minimum_wetting_relperm,
+        minimum_non_wetting_relperm=oil_water_source.minimum_non_wetting_relperm,
         dtype=dtype,
     )
     gas_oil_table = TwoPhaseRelPermTable(
@@ -802,8 +802,8 @@ def _resample_three_phase_relperm_table(
             "NumberArray[OneDimension]", gas_oil_non_wetting_kr
         ),
         reference_phase=gas_oil_reference,
-        min_wetting_relperm=gas_oil_source.min_wetting_relperm,
-        min_non_wetting_relperm=gas_oil_source.min_non_wetting_relperm,
+        minimum_wetting_relperm=gas_oil_source.minimum_wetting_relperm,
+        minimum_non_wetting_relperm=gas_oil_source.minimum_non_wetting_relperm,
         dtype=dtype,
     )
     return ThreePhaseRelPermTable(

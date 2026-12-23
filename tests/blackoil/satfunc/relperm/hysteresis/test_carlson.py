@@ -28,7 +28,7 @@ def _imbibition_table(
     imbibition data does, so a translated curve can pass through any reversal point.
     """
     return as_three_phase_relperm_table(
-        mixing.LETThreePhaseRelPermTable(
+        mixing.LETRelPermTable(
             **{
                 **mixing.ENDPOINTS,
                 "residual_gas_saturation": 0.15,

@@ -11,14 +11,17 @@ from bores.blackoil.satfunc.relperm.mixing_rules import (
 )
 from bores.blackoil.satfunc.relperm.models import (
     BrooksCoreyRelPermTable,
-    LETThreePhaseRelPermTable,
+    LETRelPermTable,
 )
 from bores.blackoil.satfunc.relperm.tables import ThreePhaseRelPermTable
 from bores.blackoil.satfunc.tables import as_three_phase_relperm_table
 from bores.errors import ValidationError
 from bores.types import Number, Wettability
 
-RULES = ["baker_linear_rule", "stone_I_rule", "stone_II_rule", "min_rule"]
+RULES = ["baker_linear_rule", "eclipse_rule", "stone_I_rule", "stone_II_rule", "min_rule"]
+
+OWN_SATURATION_RULES = [name for name in RULES if name != "eclipse_rule"]
+"""The rules a model or a table with hysteresis can use, which read each curve at its own saturation."""
 
 ENDPOINTS = {
     "irreducible_water_saturation": 0.2,
@@ -65,7 +68,7 @@ def _rule_inputs(sw: Number, sg: Number, krocw: Number) -> dict:
 
 def _model(
     kind: str, wettability: Wettability, rule_name: str
-) -> BrooksCoreyRelPermTable | LETThreePhaseRelPermTable:
+) -> BrooksCoreyRelPermTable | LETRelPermTable:
     options = dict(
         **ENDPOINTS,
         **NO_FLOORS,
@@ -75,9 +78,7 @@ def _model(
         maximum_water_relperm=0.7,
         maximum_gas_relperm=0.9,
     )
-    return (BrooksCoreyRelPermTable if kind == "brooks_corey" else LETThreePhaseRelPermTable)(
-        **options
-    )
+    return (BrooksCoreyRelPermTable if kind == "brooks_corey" else LETRelPermTable)(**options)
 
 
 def _points(count: int = 25, seed: int = 3) -> list[tuple[Number, Number, Number]]:
@@ -93,7 +94,7 @@ def _points(count: int = 25, seed: int = 3) -> list[tuple[Number, Number, Number
 def _values(
     table: BlendedKilloughRelPermTable
     | BrooksCoreyRelPermTable
-    | LETThreePhaseRelPermTable
+    | LETRelPermTable
     | ThreePhaseRelPermTable,
     sw: Number,
     so: Number,
@@ -106,7 +107,7 @@ def _values(
 def _assert_derivatives_match_finite_differences(
     table: BlendedKilloughRelPermTable
     | BrooksCoreyRelPermTable
-    | LETThreePhaseRelPermTable
+    | LETRelPermTable
     | ThreePhaseRelPermTable,
     points: list[tuple[Number, Number, Number]],
     step: Number = 1e-6,
@@ -358,7 +359,7 @@ class TestRuleFormulas:
 # --------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("rule_name", RULES)
+@pytest.mark.parametrize("rule_name", OWN_SATURATION_RULES)
 @pytest.mark.parametrize("wettability", list(Wettability), ids=lambda w: w.name)
 @pytest.mark.parametrize("kind", ["brooks_corey", "let"])
 def test_model_derivatives_match_finite_differences(
@@ -367,7 +368,7 @@ def test_model_derivatives_match_finite_differences(
     _assert_derivatives_match_finite_differences(_model(kind, wettability, rule_name), _points())
 
 
-@pytest.mark.parametrize("rule_name", RULES)
+@pytest.mark.parametrize("rule_name", OWN_SATURATION_RULES)
 @pytest.mark.parametrize("kind", ["brooks_corey", "let"])
 def test_water_wet_model_matches_its_tabular_conversion(kind: str, rule_name: str) -> None:
     """Same two-phase curves and same rule, so the two representations must agree."""
@@ -392,7 +393,7 @@ def test_pure_oil_gives_the_oil_endpoint(kind: str) -> None:
 # --------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("rule_name", RULES)
+@pytest.mark.parametrize("rule_name", OWN_SATURATION_RULES)
 def test_tabular_derivatives_match_finite_differences(rule_name: str) -> None:
     table = as_three_phase_relperm_table(
         _model("brooks_corey", Wettability.WATER_WET, rule_name),
@@ -437,7 +438,7 @@ def test_tabular_orientation_does_not_change_three_phase_results(rule_name: str)
 # --------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("rule_name", RULES)
+@pytest.mark.parametrize("rule_name", OWN_SATURATION_RULES)
 def test_hysteresis_drainage_matches_the_tabular_table(rule_name: str) -> None:
     base, table = _hysteresis_pair(rule_name)
     for point in _points():

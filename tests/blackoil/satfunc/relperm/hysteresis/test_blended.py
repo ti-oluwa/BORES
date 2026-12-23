@@ -12,7 +12,12 @@ from bores.blackoil.satfunc.relperm.tables import ThreePhaseRelPermTable
 from bores.blackoil.satfunc.tables import as_three_phase_relperm_table
 from bores.blackoil.satfunc.utils import compute_killough_scanning_weight
 from bores.types import BooleanArray, FloatArray, Number, OneDimension, Wettability
-from tests.blackoil.satfunc.relperm.test_mixing_rules import RULES, _model, _points, _values
+from tests.blackoil.satfunc.relperm.test_mixing_rules import (
+    OWN_SATURATION_RULES,
+    _model,
+    _points,
+    _values,
+)
 
 
 def _tabular(rule_name: str, **options: str) -> ThreePhaseRelPermTable:
@@ -58,7 +63,7 @@ def _history(
     )
 
 
-@pytest.mark.parametrize("rule_name", RULES)
+@pytest.mark.parametrize("rule_name", OWN_SATURATION_RULES)
 def test_evaluate_with_derivatives_equals_the_separate_calls(rule_name: str) -> None:
     base = _tabular(rule_name)
     other = _tabular(rule_name, oil_water_reference_phase="wetting")
@@ -254,12 +259,12 @@ def _gas_scanning_table(
     from tests.blackoil.satfunc.relperm.test_mixing_rules import (
         ENDPOINTS,
         NO_FLOORS,
-        LETThreePhaseRelPermTable,
+        LETRelPermTable,
     )
 
     base = _tabular("baker_linear_rule")
     imbibition = as_three_phase_relperm_table(
-        LETThreePhaseRelPermTable(
+        LETRelPermTable(
             **ENDPOINTS,
             **NO_FLOORS,
             wettability=Wettability.WATER_WET,

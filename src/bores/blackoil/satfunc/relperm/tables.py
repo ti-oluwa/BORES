@@ -23,7 +23,11 @@ from bores.blackoil.satfunc.relperm.scaled import (
     query_scaled_oil_water_system,
 )
 from bores.blackoil.satfunc.scaling.endpoints import CellEndpoints, TableAxisBuffers
-from bores.blackoil.satfunc.utils import build_pchip_interpolant, validate_strictly_increasing
+from bores.blackoil.satfunc.utils import (
+    build_pchip_interpolant,
+    reject_unknown_keywords,
+    validate_strictly_increasing,
+)
 from bores.constants import c
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
@@ -102,6 +106,26 @@ def resolve_min_relperm(min_value: MinimumRelPerm) -> Number | None:
     if min_value < 0.0:
         raise ValidationError(f"`min_*_relperm` min_value must be non-negative. Got {min_value}.")
     return min_value
+
+
+def validate_saturation_range(
+    sw: NumberArray[NDimension], so: NumberArray[NDimension], sg: NumberArray[NDimension]
+) -> None:
+    """
+    Raises if a saturation is outside `[0, 1]`, the same check for values and for derivatives.
+
+    :param sw: Water saturation.
+    :param so: Oil saturation.
+    :param sg: Gas saturation.
+    :raises ValidationError: If any saturation is below 0 or above 1.
+    """
+    if np.any((sw < 0) | (sw > 1) | (so < 0) | (so > 1) | (sg < 0) | (sg > 1)):
+        raise ValidationError(
+            f"Saturations must be between 0 and 1. "
+            f"Sw: {show_invalid_saturation(sw)}, "
+            f"So: {show_invalid_saturation(so)}, "
+            f"Sg: {show_invalid_saturation(sg)}"
+        )
 
 
 def _match_float_dtype(result: typing.Any, reference: typing.Any) -> typing.Any:
@@ -541,7 +565,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
     the caller to pre-supply a dense grid. Pass `number_of_base_points=0` to
     disable scaling entirely and use the raw knots directly.
 
-    **Minimum relperm min_values** (`min_wetting_relperm` / `min_non_wetting_relperm`):
+    **Minimum relperm min_values** (`minimum_wetting_relperm` / `minimum_non_wetting_relperm`):
 
     When non-`None`, a min_value is applied to the interpolated kr value and
     the derivative is zeroed out wherever the raw (pre-min_value) kr is at or
@@ -595,7 +619,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
     correct saturation grid without hard-coding assumptions.
     """
 
-    min_wetting_relperm: MinimumRelPerm = None
+    minimum_wetting_relperm: MinimumRelPerm = None
     """
     Minimum min_value for the wetting-phase relative permeability.
 
@@ -608,11 +632,11 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
     the kr value (no MBE from mismatched kr/derivative pairs).
     """
 
-    min_non_wetting_relperm: MinimumRelPerm = None
+    minimum_non_wetting_relperm: MinimumRelPerm = None
     """
     Minimum min_value for the non-wetting-phase relative permeability.
 
-    Same semantics as `min_wetting_relperm`.
+    Same semantics as `minimum_wetting_relperm`.
     """
 
     number_of_base_points: int = attrs.field(default=200)
@@ -625,7 +649,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
     Pass `0` to disable grid scaling entirely.
     """
 
-    number_of_endpoint_extra_points: int = attrs.field(default=20)
+    number_of_endpoint_extra_points: int = attrs.field(default=30)
     """
     Number of extra knots injected into the first and last 10 % of the
     saturation range during grid expansion (see `number_of_base_points`).
@@ -708,8 +732,8 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         )
 
         # Validate `min_value` sentinels eagerly so errors surface at construction time
-        resolve_min_relperm(self.min_wetting_relperm)
-        resolve_min_relperm(self.min_non_wetting_relperm)
+        resolve_min_relperm(self.minimum_wetting_relperm)
+        resolve_min_relperm(self.minimum_non_wetting_relperm)
 
         # Build interpolants
         wetting_interp, wetting_d_interp = build_pchip_interpolant(
@@ -808,7 +832,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         When `reference_phase="wetting"`, only `wetting_saturation` is
         needed. When `reference_phase="non_wetting"`, `non_wetting_saturation` must be supplied.
 
-        The `min_wetting_relperm` min_value (if set) is applied to the result.
+        The `minimum_wetting_relperm` min_value (if set) is applied to the result.
         The returned value is always cast to `self.dtype`.
 
         :param wetting_saturation: Wetting phase saturation (scalar or array).
@@ -821,7 +845,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
             non_wetting_saturation if non_wetting_saturation is not None else wetting_saturation,
         )
         kr = self._query(self._wetting_interp, ref)
-        min_value = resolve_min_relperm(self.min_wetting_relperm)
+        min_value = resolve_min_relperm(self.minimum_wetting_relperm)
         return clamp_relperm(kr, min_value)
 
     def get_non_wetting_phase_relative_permeability(
@@ -835,7 +859,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         When `reference_phase="wetting"`, only `wetting_saturation` is
         needed. When `reference_phase="non_wetting"`, `non_wetting_saturation` must be supplied.
 
-        The `min_non_wetting_relperm` min_value (if set) is applied to the result.
+        The `minimum_non_wetting_relperm` min_value (if set) is applied to the result.
         The returned value is always cast to `self.dtype`.
 
         :param wetting_saturation: Wetting phase saturation (scalar or array).
@@ -848,7 +872,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
             non_wetting_saturation if non_wetting_saturation is not None else wetting_saturation,
         )
         kr = self._query(self._non_wetting_interp, ref)
-        min_value = resolve_min_relperm(self.min_non_wetting_relperm)
+        min_value = resolve_min_relperm(self.minimum_non_wetting_relperm)
         return clamp_relperm(kr, min_value)
 
     def remember(
@@ -875,11 +899,11 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
             floor `clamp_relperm` applies to it, `NaN` for none.
         """
         if self.wetting_phase == phase:
-            curve, floor = self._wetting_interp, resolve_min_relperm(self.min_wetting_relperm)
+            curve, floor = self._wetting_interp, resolve_min_relperm(self.minimum_wetting_relperm)
         else:
             curve, floor = (
                 self._non_wetting_interp,
-                resolve_min_relperm(self.min_non_wetting_relperm),
+                resolve_min_relperm(self.minimum_non_wetting_relperm),
             )
         return curve, np.nan if floor is None else floor
 
@@ -917,7 +941,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         The derivative is zero (in `self.dtype`) outside the tabulated saturation
         range (constant extrapolation = zero slope).
 
-        Where the `min_wetting_relperm` min_value is active (raw kr ≤ min_value),
+        Where the `minimum_wetting_relperm` min_value is active (raw kr ≤ min_value),
         the derivative is zeroed out to be consistent with the min_value
         (constant) kr value, preventing Jacobian-residual mismatches.
 
@@ -931,7 +955,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
             non_wetting_saturation if non_wetting_saturation is not None else wetting_saturation,
         )
         dkr = self._d_query(self._wetting_d_interp, ref)
-        min_value = resolve_min_relperm(self.min_wetting_relperm)
+        min_value = resolve_min_relperm(self.minimum_wetting_relperm)
         if min_value is None:
             return dkr
 
@@ -951,7 +975,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         The derivative is zero (in `self.dtype`) outside the tabulated saturation
         range (constant extrapolation = zero slope).
 
-        Where the `min_non_wetting_relperm` min_value is active (raw kr ≤
+        Where the `minimum_non_wetting_relperm` min_value is active (raw kr ≤
         min_value), the derivative is zeroed out to be consistent with the min_value
         (constant) kr value, preventing Jacobian-residual mismatches.
 
@@ -965,7 +989,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
             non_wetting_saturation if non_wetting_saturation is not None else wetting_saturation,
         )
         dkr = self._d_query(self._non_wetting_d_interp, ref)
-        min_value = resolve_min_relperm(self.min_non_wetting_relperm)
+        min_value = resolve_min_relperm(self.minimum_non_wetting_relperm)
         if min_value is None:
             return dkr
 
@@ -1219,6 +1243,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         :param gas_saturation: Gas saturation (fraction) - scalar or array.
         :return: `RelativePermeabilities` dict with keys `"water"`, `"oil"`, `"gas"`.
         """
+        reject_unknown_keywords(kwargs, owner="TwoPhaseRelPermTable.evaluate")
         dtype = self.dtype
         is_scalar = (
             np.isscalar(water_saturation)
@@ -1329,6 +1354,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         :param gas_saturation: Gas saturation (fraction, 0 to 1).
         :return: `RelativePermeabilityDerivatives` dictionary with all values in `self.dtype`.
         """
+        reject_unknown_keywords(kwargs, owner="TwoPhaseRelPermTable.derivatives")
         dtype = self.dtype
         sw = np.atleast_1d(water_saturation)
         so = np.atleast_1d(oil_saturation)
@@ -1659,10 +1685,10 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         keyword_family: typing.Literal["first", "second"] = "first",
         aqueous_slot: typing.Literal["oil", "water"] = "water",
         number_of_base_points: int = 200,
-        number_of_endpoint_extra_points: int = 20,
+        number_of_endpoint_extra_points: int = 30,
         spacing: Spacing = "cosine",
-        min_wetting_relperm: MinimumRelPerm = None,
-        min_non_wetting_relperm: MinimumRelPerm = None,
+        minimum_wetting_relperm: MinimumRelPerm = None,
+        minimum_non_wetting_relperm: MinimumRelPerm = None,
         dtype: npt.DTypeLike = None,
     ) -> Self:
         """
@@ -1715,8 +1741,8 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         :param number_of_base_points: Passed to PCHIP grid scaling.
         :param number_of_endpoint_extra_points: Passed to PCHIP endpoint enrichment.
         :param spacing: Grid spacing mode for PCHIP scaling.
-        :param min_wetting_relperm: Min-value sentinel for wetting phase kr.
-        :param min_non_wetting_relperm: Min-value sentinel for non-wetting phase kr.
+        :param minimum_wetting_relperm: Min-value sentinel for wetting phase kr.
+        :param minimum_non_wetting_relperm: Min-value sentinel for non-wetting phase kr.
         :param dtype: Array dtype for all stored arrays and query returns.
         :returns: `TwoPhaseRelPermTable` for the specified region and system.
         :raises ValidationError: When required keywords are missing or the region
@@ -1757,8 +1783,8 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                     wetting_phase_relative_permeability=krw,  # type: ignore[arg-type]
                     non_wetting_phase_relative_permeability=krow,  # type: ignore[arg-type]
                     reference_phase="wetting",
-                    min_wetting_relperm=min_wetting_relperm,
-                    min_non_wetting_relperm=min_non_wetting_relperm,
+                    minimum_wetting_relperm=minimum_wetting_relperm,
+                    minimum_non_wetting_relperm=minimum_non_wetting_relperm,
                     number_of_base_points=number_of_base_points,
                     number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                     spacing=spacing,
@@ -1800,8 +1826,8 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                     wetting_phase_relative_permeability=krw,  # type: ignore[arg-type]
                     non_wetting_phase_relative_permeability=krow_interp,  # type: ignore[arg-type]
                     reference_phase="wetting",
-                    min_wetting_relperm=min_wetting_relperm,
-                    min_non_wetting_relperm=min_non_wetting_relperm,
+                    minimum_wetting_relperm=minimum_wetting_relperm,
+                    minimum_non_wetting_relperm=minimum_non_wetting_relperm,
                     number_of_base_points=number_of_base_points,
                     number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                     spacing=spacing,
@@ -1824,8 +1850,8 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                     wetting_phase_relative_permeability=krog,  # type: ignore[arg-type]
                     non_wetting_phase_relative_permeability=krg,  # type: ignore[arg-type]
                     reference_phase="non_wetting",
-                    min_wetting_relperm=min_wetting_relperm,
-                    min_non_wetting_relperm=min_non_wetting_relperm,
+                    minimum_wetting_relperm=minimum_wetting_relperm,
+                    minimum_non_wetting_relperm=minimum_non_wetting_relperm,
                     number_of_base_points=number_of_base_points,
                     number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                     spacing=spacing,
@@ -1885,8 +1911,8 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                     wetting_phase_relative_permeability=krog_interp,  # type: ignore[arg-type]
                     non_wetting_phase_relative_permeability=krg,  # type: ignore[arg-type]
                     reference_phase="non_wetting",
-                    min_wetting_relperm=min_wetting_relperm,
-                    min_non_wetting_relperm=min_non_wetting_relperm,
+                    minimum_wetting_relperm=minimum_wetting_relperm,
+                    minimum_non_wetting_relperm=minimum_non_wetting_relperm,
                     number_of_base_points=number_of_base_points,
                     number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                     spacing=spacing,
@@ -1931,8 +1957,8 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                 wetting_phase_relative_permeability=krw,  # type: ignore[arg-type]
                 non_wetting_phase_relative_permeability=krg,  # type: ignore[arg-type]
                 reference_phase="non_wetting",
-                min_wetting_relperm=min_wetting_relperm,
-                min_non_wetting_relperm=min_non_wetting_relperm,
+                minimum_wetting_relperm=minimum_wetting_relperm,
+                minimum_non_wetting_relperm=minimum_non_wetting_relperm,
                 number_of_base_points=number_of_base_points,
                 number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                 spacing=spacing,
@@ -2435,6 +2461,36 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
             residual_oil_saturation_gas=endpoints.critical_oil_gas,
         )
 
+    def reads_oil_curves_at_oil_saturation(self) -> bool:
+        """Whether the mixing rule takes the two oil curves read at the cell's oil saturation."""
+        return bool(getattr(self.mixing_rule, "reads_at_oil_saturation", False))
+
+    def get_oil_curve_saturations(
+        self,
+        water_saturation: NumberArray[NDimension],
+        gas_saturation: NumberArray[NDimension],
+        endpoints: CellEndpoints | None,
+    ) -> tuple[NumberArray[NDimension], NumberArray[NDimension], NumberArray[NDimension]]:
+        """
+        The saturations a rule that reads the oil curves at the oil saturation reads them at.
+
+        `kro_w` is read at `Sw + Sg` (one minus the oil saturation) and `kro_g` at `Sg + Sw - swc`,
+        with `Sw` held at `swc` where it is below, as there is no water to move.
+
+        :param water_saturation: Water saturation of the cells.
+        :param gas_saturation: Gas saturation of the cells.
+        :param endpoints: End-points of the cells, or `None` for those of the table.
+        :returns: The saturation of the oil-water curve, of the gas-oil curve, and `1.0` where the
+            water saturation is above connate and `0.0` where it is not, which is where `kro_w`
+            and `kro_g` move with it.
+        """
+        connate = (
+            self.get_connate_water_saturation() if endpoints is None else endpoints.connate_water
+        )
+        above = np.maximum(water_saturation, connate)
+        moves = (water_saturation > connate).astype(np.float64)
+        return above + gas_saturation, gas_saturation + above - connate, moves  # type: ignore[return-value]
+
     @staticmethod
     def _normalize_saturations(
         water_saturation: NumberArray[NDimension],
@@ -2514,6 +2570,7 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
         :param gas_saturation: Gas saturation (fraction) - scalar or array.
         :return: `RelativePermeabilities` dict with keys `"water"`, `"oil"`, `"gas"` in `self.dtype`.
         """
+        reject_unknown_keywords(kwargs, owner="ThreePhaseRelPermTable.evaluate")
         dtype = self.dtype
         sw = np.atleast_1d(water_saturation)
         so = np.atleast_1d(oil_saturation)
@@ -2525,13 +2582,7 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
             and np.isscalar(gas_saturation)
         )
 
-        if np.any((sw < 0) | (sw > 1) | (so < 0) | (so > 1) | (sg < 0) | (sg > 1)):
-            raise ValidationError(
-                f"Saturations must be between 0 and 1. "
-                f"Sw: {show_invalid_saturation(sw)}, "
-                f"So: {show_invalid_saturation(so)}, "
-                f"Sg: {show_invalid_saturation(sg)}"
-            )
+        validate_saturation_range(sw, so, sg)
 
         sw, so, sg, _ = self._normalize_saturations(
             water_saturation=sw,
@@ -2551,6 +2602,23 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
             endpoints=endpoints,
             axis_buffers=axis_buffers,
         )
+        if self.reads_oil_curves_at_oil_saturation():
+            # What the scaled reads above may share with the next read, so the values are kept
+            krw, krg = np.array(krw), np.array(krg)
+            oil_water_axis, gas_oil_axis, _ = self.get_oil_curve_saturations(sw, sg, endpoints)
+            _, kro_w = query_oil_water_system(
+                self.oil_water_table,
+                oil_water_axis,
+                endpoints=endpoints,
+                axis_buffers=axis_buffers,
+            )
+            _, kro_g = query_gas_oil_system(
+                self.gas_oil_table,
+                gas_oil_axis,
+                connate_water_saturation,
+                endpoints=endpoints,
+                axis_buffers=axis_buffers,
+            )
 
         if self.mixing_rule is not None:
             kro = self.mixing_rule(  # type: ignore
@@ -2631,6 +2699,7 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
         :param gas_saturation: Gas saturation (fraction, 0 to 1).
         :return: `RelativePermeabilityDerivatives` dictionary with all values in `self.dtype`.
         """
+        reject_unknown_keywords(kwargs, owner="ThreePhaseRelPermTable.derivatives")
         dtype = self.dtype
         is_scalar = (
             np.isscalar(water_saturation)
@@ -2641,6 +2710,7 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
         so = np.atleast_1d(oil_saturation)
         sg = np.atleast_1d(gas_saturation)
         sw, so, sg = np.broadcast_arrays(sw, so, sg)
+        validate_saturation_range(sw, so, sg)
         sw, so, sg, normalization_scale = self._normalize_saturations(
             water_saturation=sw,
             oil_saturation=so,
@@ -2681,6 +2751,41 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
             endpoints=endpoints,
             axis_buffers=axis_buffers,
         )
+
+        if self.reads_oil_curves_at_oil_saturation():
+            # The oil curves are read at the oil saturation, where they move with both `Sw`
+            # and `Sg` by their own slope
+            dkrw_dsw, dkrg_dsg = np.array(dkrw_dsw), np.array(dkrg_dsg)
+            krw, krg = np.array(krw), np.array(krg)
+            oil_water_axis, gas_oil_axis, moves = self.get_oil_curve_saturations(sw, sg, endpoints)
+            _, dkro_w_dsw = query_oil_water_system(
+                oil_water_table,
+                oil_water_axis,
+                derivative=True,
+                endpoints=endpoints,
+                axis_buffers=axis_buffers,
+            )
+            _, dkro_g_dsg = query_gas_oil_system(
+                gas_oil_table,
+                gas_oil_axis,
+                connate_water_saturation,
+                derivative=True,
+                endpoints=endpoints,
+                axis_buffers=axis_buffers,
+            )
+            _, kro_w = query_oil_water_system(
+                oil_water_table, oil_water_axis, endpoints=endpoints, axis_buffers=axis_buffers
+            )
+            _, kro_g = query_gas_oil_system(
+                gas_oil_table,
+                gas_oil_axis,
+                connate_water_saturation,
+                endpoints=endpoints,
+                axis_buffers=axis_buffers,
+            )
+            dkro_w_dsg = np.array(dkro_w_dsw)
+            dkro_g_dsw = np.array(dkro_g_dsg) * moves
+            dkro_w_dsw = dkro_w_dsg * moves
 
         # Mixing rule partial derivatives
         mixing_rule = typing.cast("MixingRule | None", self.mixing_rule)
@@ -2790,10 +2895,10 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
         mixing_rule: MixingRule | str | None = None,
         keyword_family: typing.Literal["first", "second", "auto"] = "auto",
         number_of_base_points: int = 200,
-        number_of_endpoint_extra_points: int = 20,
+        number_of_endpoint_extra_points: int = 30,
         spacing: Spacing = "cosine",
-        min_wetting_relperm: MinimumRelPerm = None,
-        min_non_wetting_relperm: MinimumRelPerm = None,
+        minimum_wetting_relperm: MinimumRelPerm = None,
+        minimum_non_wetting_relperm: MinimumRelPerm = None,
         dtype: npt.DTypeLike = None,
     ) -> "ThreePhaseRelPermTable":
         """
@@ -2838,9 +2943,9 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
         :param number_of_base_points: Passed to PCHIP grid scaling.
         :param number_of_endpoint_extra_points: Passed to PCHIP endpoint enrichment.
         :param spacing: Grid spacing mode for PCHIP scaling.
-        :param min_wetting_relperm: Min-value sentinel for wetting phase kr in
+        :param minimum_wetting_relperm: Min-value sentinel for wetting phase kr in
             both sub-tables.
-        :param min_non_wetting_relperm: Min-value sentinel for non-wetting phase kr
+        :param minimum_non_wetting_relperm: Min-value sentinel for non-wetting phase kr
             in both sub-tables.
         :param dtype: Array dtype shared by both sub-tables and all query returns.
         :returns: `ThreePhaseRelPermTable` for the specified region.
@@ -2852,8 +2957,8 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
             number_of_base_points=number_of_base_points,
             number_of_endpoint_extra_points=number_of_endpoint_extra_points,
             spacing=spacing,
-            min_wetting_relperm=min_wetting_relperm,
-            min_non_wetting_relperm=min_non_wetting_relperm,
+            minimum_wetting_relperm=minimum_wetting_relperm,
+            minimum_non_wetting_relperm=minimum_non_wetting_relperm,
             dtype=dtype,
         )
 

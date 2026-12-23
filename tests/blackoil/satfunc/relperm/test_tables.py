@@ -208,3 +208,120 @@ class TestSaturationAxisEndpoints:
         # water of 0.2 leaves gas between 0 and 1 - 0.2 - 0.
         assert endpoints.connate_gas == pytest.approx(0.0)
         assert endpoints.maximum_gas == pytest.approx(0.8)
+
+
+class TestEclipseRule:
+    """`eclipse_rule` reads both oil curves at the oil saturation, as ECLIPSE and OPM do."""
+
+    CONNATE_WATER = 0.2
+
+    @classmethod
+    def build(cls, rule: str) -> ThreePhaseRelPermTable:
+        sw = np.linspace(cls.CONNATE_WATER, 1.0, 17)
+        oil_water = TwoPhaseRelPermTable(
+            wetting_phase="water",
+            non_wetting_phase="oil",
+            reference_saturation=sw,
+            wetting_phase_relative_permeability=0.8 * np.clip((sw - 0.2) / 0.55, 0.0, 1.0) ** 2,
+            non_wetting_phase_relative_permeability=np.clip((0.75 - sw) / 0.55, 0.0, 1.0) ** 2,
+            reference_phase="wetting",
+        )
+        sg = np.linspace(0.0, 0.8, 17)
+        gas_oil = TwoPhaseRelPermTable(
+            wetting_phase="oil",
+            non_wetting_phase="gas",
+            reference_saturation=sg,
+            wetting_phase_relative_permeability=np.clip((0.7 - sg) / 0.7, 0.0, 1.0) ** 2,
+            non_wetting_phase_relative_permeability=np.clip((sg - 0.05) / 0.75, 0.0, 1.0) ** 2,
+            reference_phase="non_wetting",
+        )
+        return ThreePhaseRelPermTable(
+            oil_water_table=oil_water, gas_oil_table=gas_oil, mixing_rule=rule
+        )
+
+    @staticmethod
+    def states(count: int = 40) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        rng = np.random.default_rng(7)
+        sw = rng.uniform(0.25, 0.6, count)
+        sg = rng.uniform(0.02, 0.9 - sw)
+        return sw, 1.0 - sw - sg, sg
+
+    def test_oil_follows_the_weighted_curves_read_at_the_oil_saturation(self) -> None:
+        table = self.build("eclipse_rule")
+        sw, so, sg = self.states()
+        from bores.blackoil.satfunc.relperm.tables import (
+            query_gas_oil_system,
+            query_oil_water_system,
+        )
+
+        _, kro_w = query_oil_water_system(table.oil_water_table, sw + sg)
+        _, kro_g = query_gas_oil_system(
+            table.gas_oil_table, sg + sw - self.CONNATE_WATER, self.CONNATE_WATER
+        )
+        weight = sg + sw - self.CONNATE_WATER
+        expected = (sg * kro_g + (sw - self.CONNATE_WATER) * kro_w) / weight
+        np.testing.assert_allclose(
+            table.evaluate(water_saturation=sw, oil_saturation=so, gas_saturation=sg)["oil"],
+            expected,
+            rtol=1e-12,
+        )
+
+    def test_it_gives_less_oil_than_baker_between_the_two_phase_limits(self) -> None:
+        sw, so, sg = self.states()
+        eclipse = self.build("eclipse_rule").evaluate(
+            water_saturation=sw, oil_saturation=so, gas_saturation=sg
+        )["oil"]
+        baker = self.build("baker_linear_rule").evaluate(
+            water_saturation=sw, oil_saturation=so, gas_saturation=sg
+        )["oil"]
+        assert np.all(eclipse <= baker + 1e-12)
+        assert np.any(eclipse < baker - 1e-3)
+
+    @pytest.mark.parametrize(
+        ("water", "gas"), [(CONNATE_WATER, 0.3), (0.45, 0.0)], ids=["no_mobile_water", "no_gas"]
+    )
+    def test_it_agrees_with_baker_at_the_two_phase_limits(self, water: float, gas: float) -> None:
+        values = [
+            self.build(rule).evaluate(
+                water_saturation=np.array([water]),
+                oil_saturation=np.array([1.0 - water - gas]),
+                gas_saturation=np.array([gas]),
+            )["oil"]
+            for rule in ("eclipse_rule", "baker_linear_rule")
+        ]
+        np.testing.assert_allclose(values[0], values[1], rtol=1e-12)
+
+    @pytest.mark.parametrize("direction", ["water", "gas"])
+    def test_the_derivatives_match_finite_differences_along_the_oil_saturation(
+        self, direction: str
+    ) -> None:
+        table = self.build("eclipse_rule")
+        sw, so, sg = self.states()
+        step = 1e-6
+        shift = (step, 0.0) if direction == "water" else (0.0, step)
+        up = table.evaluate(
+            water_saturation=sw + shift[0], oil_saturation=so - step, gas_saturation=sg + shift[1]
+        )["oil"]
+        down = table.evaluate(
+            water_saturation=sw - shift[0], oil_saturation=so + step, gas_saturation=sg - shift[1]
+        )["oil"]
+        derivatives = table.derivatives(water_saturation=sw, oil_saturation=so, gas_saturation=sg)
+        analytic = (
+            derivatives["dkro_dsw"] - derivatives["dkro_dso"]
+            if direction == "water"
+            else derivatives["dkro_dsg"] - derivatives["dkro_dso"]
+        )
+        np.testing.assert_allclose(analytic, (up - down) / (2.0 * step), rtol=1e-5, atol=1e-7)
+
+    def test_a_model_that_reads_its_curves_at_their_own_saturation_refuses_it(self) -> None:
+        from bores.blackoil.satfunc.relperm.models import BrooksCoreyRelPermTable
+        from bores.errors import ValidationError
+
+        with pytest.raises(ValidationError, match="eclipse_rule"):
+            BrooksCoreyRelPermTable(
+                irreducible_water_saturation=0.2,
+                residual_oil_saturation_water=0.2,
+                residual_oil_saturation_gas=0.1,
+                residual_gas_saturation=0.05,
+                mixing_rule="eclipse_rule",
+            )

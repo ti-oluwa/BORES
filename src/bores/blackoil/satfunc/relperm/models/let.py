@@ -11,6 +11,7 @@ from bores.blackoil.satfunc.relperm.mixing_rules import (
     baker_linear_rule,
     get_builtin_rule_id,
     get_mixing_rule,
+    require_own_saturation_curves,
 )
 from bores.blackoil.satfunc.relperm.models.derivatives import (
     WettabilitySystem,
@@ -48,7 +49,12 @@ from bores.blackoil.satfunc.relperm.tables import (
     resolve_min_relperm,
     show_invalid_saturation,
 )
-from bores.blackoil.satfunc.utils import element_at, get_floating_dtype, value_at
+from bores.blackoil.satfunc.utils import (
+    element_at,
+    get_floating_dtype,
+    reject_unknown_keywords,
+    value_at,
+)
 from bores.constants import c
 from bores.errors import ValidationError
 from bores.types import (
@@ -67,6 +73,7 @@ from bores.types import (
 
 __all__ = [
     "LETParameters",
+    "LETRelPermTable",
     "LETThreePhaseRelPermTable",
     "compute_let_relative_permeabilities",
     "compute_let_relative_permeability_derivatives",
@@ -2292,7 +2299,7 @@ def compute_let_water_wet_system(
         lower_saturation=swc,
         mobile_range=1.0 - swc - sorw,  # type: ignore[operator]
         parameters=water,
-        maximum_relperm=maximum_water_relperm,
+        maximum_relperm=maximum_water_relperm,  # type: ignore[arg-type]
         minimum_mobile_pore_space=minimum_mobile_pore_space,
         zeros=zeros,
     )
@@ -2301,7 +2308,7 @@ def compute_let_water_wet_system(
         lower_saturation=sgr,
         mobile_range=1.0 - swc - sgr - sorg,  # type: ignore[operator]
         parameters=gas,
-        maximum_relperm=maximum_gas_relperm,
+        maximum_relperm=maximum_gas_relperm,  # type: ignore[arg-type]
         minimum_mobile_pore_space=minimum_mobile_pore_space,
         zeros=zeros,
     )
@@ -2419,7 +2426,7 @@ def compute_let_oil_wet_system(
         lower_saturation=np.minimum(sorw, sorg),
         mobile_range=1.0 - sorw - sorg,  # type: ignore[operator]
         parameters=oil_water,
-        maximum_relperm=maximum_oil_relperm,
+        maximum_relperm=maximum_oil_relperm,  # type: ignore[arg-type]
         minimum_mobile_pore_space=minimum_mobile_pore_space,
         zeros=zeros,
     )
@@ -2428,7 +2435,7 @@ def compute_let_oil_wet_system(
         lower_saturation=sgr,
         mobile_range=1.0 - sgr - swc,  # type: ignore[operator]
         parameters=gas,
-        maximum_relperm=maximum_gas_relperm,
+        maximum_relperm=maximum_gas_relperm,  # type: ignore[arg-type]
         minimum_mobile_pore_space=minimum_mobile_pore_space,
         zeros=zeros,
     )
@@ -2675,7 +2682,7 @@ def compute_let_relative_permeability_derivatives(
 
 
 @attrs.frozen(slots=True)
-class LETThreePhaseRelPermTable(RelativePermeabilityTable):
+class LETRelPermTable(RelativePermeabilityTable):
     """
     Implements the LET (Lomeland-Ebeltoft-Thomas) three-phase relative permeability model.
 
@@ -2773,6 +2780,7 @@ class LETThreePhaseRelPermTable(RelativePermeabilityTable):
         mixing_rule = self.mixing_rule
         if isinstance(mixing_rule, str):
             object.__setattr__(self, "mixing_rule", get_mixing_rule(mixing_rule))
+        require_own_saturation_curves(self.mixing_rule, owner="LET relative permeability")
 
         validate_analytical_relperm_parameters(
             irreducible_water_saturation=self.irreducible_water_saturation,
@@ -2877,16 +2885,17 @@ class LETThreePhaseRelPermTable(RelativePermeabilityTable):
         )
         params_missing = []
         if swc is None:
-            params_missing.append("swc")
+            params_missing.append("irreducible_water_saturation")
         if sorw is None:
-            params_missing.append("sorw")
+            params_missing.append("residual_oil_saturation_water")
         if sorg is None:
-            params_missing.append("sorg")
+            params_missing.append("residual_oil_saturation_gas")
         if sgr is None:
-            params_missing.append("sgr")
+            params_missing.append("residual_gas_saturation")
         if params_missing:
             raise ValidationError(
-                f"Residual saturations must be provided either as arguments or set in the model instance. "
+                "The model has no end-points to read its curves with. Give them when building "
+                "it, or as keywords to each call. "
                 f"Missing: {', '.join(params_missing)}"
             )
         return swc, sorw, sorg, sgr  # type: ignore[return-value]
@@ -3059,6 +3068,7 @@ class LETThreePhaseRelPermTable(RelativePermeabilityTable):
         :param maximum_gas_relperm: Same for gas.
         :return: `RelativePermeabilities` dictionary.
         """
+        reject_unknown_keywords(kwargs, owner="LETRelPermTable.evaluate")
         krw_max, kro_max, krg_max = self.resolve_endpoint_relperms(
             maximum_water_relperm=maximum_water_relperm,
             maximum_oil_relperm=maximum_oil_relperm,
@@ -3166,6 +3176,7 @@ class LETThreePhaseRelPermTable(RelativePermeabilityTable):
         :param maximum_gas_relperm: Same for gas.
         :return: `RelativePermeabilityDerivatives` dictionary.
         """
+        reject_unknown_keywords(kwargs, owner="LETRelPermTable.derivatives")
         krw_max, kro_max, krg_max = self.resolve_endpoint_relperms(
             maximum_water_relperm=maximum_water_relperm,
             maximum_oil_relperm=maximum_oil_relperm,
@@ -3203,3 +3214,7 @@ class LETThreePhaseRelPermTable(RelativePermeabilityTable):
             minimum_oil_relperm=resolve_min_relperm(self.minimum_oil_relperm),
             minimum_gas_relperm=resolve_min_relperm(self.minimum_gas_relperm),
         )
+
+
+LETThreePhaseRelPermTable = LETRelPermTable
+"""Former alias of `LETRelPermTable`."""

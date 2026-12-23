@@ -27,7 +27,7 @@ WATER_MINIMUM = 0.3
 def _imbibition_table() -> ThreePhaseRelPermTable:
     """A table with larger critical gas and residual oil, so it traps more than drainage."""
     return as_three_phase_relperm_table(
-        mixing.LETThreePhaseRelPermTable(
+        mixing.LETRelPermTable(
             **{
                 **mixing.ENDPOINTS,
                 "residual_gas_saturation": 0.15,

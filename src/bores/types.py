@@ -537,7 +537,22 @@ class PhaseValues(typing.NamedTuple):
     """The value for the gas phase."""
 
 
-class RelativePermeabilities(TypedDict):
+class FieldDict(dict[str, typing.Any]):
+    """
+    A dictionary that also gives its keys as attributes, so a result reads `result.oil` as well as
+    `result["oil"]`. It is a plain `dict` otherwise.
+    """
+
+    __slots__ = ()
+
+    def __getattr__(self, name: str) -> typing.Any:
+        try:
+            return self[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+
+class RelativePermeabilities(FieldDict):
     """Dictionary holding relative permeabilities for different phases."""
 
     water: NumberOrArray
@@ -549,8 +564,17 @@ class RelativePermeabilities(TypedDict):
     gas: NumberOrArray
     """Relative permeability of the gas phase."""
 
+    def __init__(
+        self,
+        *,
+        water: NumberOrArray[AnyDimension],
+        oil: NumberOrArray[AnyDimension],
+        gas: NumberOrArray[AnyDimension],
+    ) -> None:
+        super().__init__(water=water, oil=oil, gas=gas)
 
-class RelativePermeabilityDerivatives(TypedDict):
+
+class RelativePermeabilityDerivatives(FieldDict):
     """Dictionary holding derivatives of relative permeabilities with respect to saturation."""
 
     # w.r.t water
@@ -583,8 +607,33 @@ class RelativePermeabilityDerivatives(TypedDict):
     dkrg_dsg: NumberOrArray[AnyDimension]
     """Derivative of gas relative permeability with respect to gas saturation."""
 
+    def __init__(
+        self,
+        *,
+        dkrw_dsw: NumberOrArray[AnyDimension],
+        dkro_dsw: NumberOrArray[AnyDimension],
+        dkrg_dsw: NumberOrArray[AnyDimension],
+        dkrw_dso: NumberOrArray[AnyDimension],
+        dkro_dso: NumberOrArray[AnyDimension],
+        dkrg_dso: NumberOrArray[AnyDimension],
+        dkrw_dsg: NumberOrArray[AnyDimension],
+        dkro_dsg: NumberOrArray[AnyDimension],
+        dkrg_dsg: NumberOrArray[AnyDimension],
+    ) -> None:
+        super().__init__(
+            dkrw_dsw=dkrw_dsw,
+            dkro_dsw=dkro_dsw,
+            dkrg_dsw=dkrg_dsw,
+            dkrw_dso=dkrw_dso,
+            dkro_dso=dkro_dso,
+            dkrg_dso=dkrg_dso,
+            dkrw_dsg=dkrw_dsg,
+            dkro_dsg=dkro_dsg,
+            dkrg_dsg=dkrg_dsg,
+        )
 
-class CapillaryPressures(TypedDict):
+
+class CapillaryPressures(FieldDict):
     """
     Capillary pressures of the phase pairs.
 
@@ -601,8 +650,17 @@ class CapillaryPressures(TypedDict):
     gas_water: NumberOrArray[AnyDimension]
     """Gas-water capillary pressure, Pcgw = Pg - Pw, for a model with no oil. Zero otherwise."""
 
+    def __init__(
+        self,
+        *,
+        oil_water: NumberOrArray[AnyDimension],
+        gas_oil: NumberOrArray[AnyDimension],
+        gas_water: NumberOrArray[AnyDimension],
+    ) -> None:
+        super().__init__(oil_water=oil_water, gas_oil=gas_oil, gas_water=gas_water)
 
-class CapillaryPressureDerivatives(TypedDict):
+
+class CapillaryPressureDerivatives(FieldDict):
     """Derivatives of the capillary pressures of the phase pairs with respect to saturation."""
 
     dpcow_dsw: NumberOrArray[AnyDimension]
@@ -622,6 +680,23 @@ class CapillaryPressureDerivatives(TypedDict):
     Total derivative of the gas-water capillary pressure with respect to gas saturation along
     `Sw = 1 - Sg`, for a model with no oil, so `dPcgw/dSw = -dpcgw_dsg`. Zero otherwise.
     """
+
+    def __init__(
+        self,
+        *,
+        dpcow_dsw: NumberOrArray[AnyDimension],
+        dpcow_dso: NumberOrArray[AnyDimension],
+        dpcgo_dsg: NumberOrArray[AnyDimension],
+        dpcgo_dso: NumberOrArray[AnyDimension],
+        dpcgw_dsg: NumberOrArray[AnyDimension],
+    ) -> None:
+        super().__init__(
+            dpcow_dsw=dpcow_dsw,
+            dpcow_dso=dpcow_dso,
+            dpcgo_dsg=dpcgo_dsg,
+            dpcgo_dso=dpcgo_dso,
+            dpcgw_dsg=dpcgw_dsg,
+        )
 
 
 class Wettability(enum.Enum):

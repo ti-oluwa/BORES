@@ -21,7 +21,10 @@ from bores.blackoil.satfunc.relperm.hysteresis.land import (
     compute_land_residual_for_cells,
     compute_land_residual_from_reversal,
 )
-from bores.blackoil.satfunc.relperm.mixing_rules import get_builtin_rule_id
+from bores.blackoil.satfunc.relperm.mixing_rules import (
+    get_builtin_rule_id,
+    require_own_saturation_curves,
+)
 from bores.blackoil.satfunc.relperm.tables import (
     MixingRule,
     RelativePermeabilityTable,
@@ -579,6 +582,7 @@ class HysteresisRelPermTable(RelativePermeabilityTable):
     def __attrs_post_init__(self) -> None:
         if isinstance(self.mixing_rule, str):
             object.__setattr__(self, "mixing_rule", get_mixing_rule(name=self.mixing_rule))
+        require_own_saturation_curves(self.mixing_rule, owner="Hysteresis relative permeability")
 
         for name, table, phases in (
             (

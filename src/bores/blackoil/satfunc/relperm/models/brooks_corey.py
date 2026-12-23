@@ -11,6 +11,7 @@ from bores.blackoil.satfunc.relperm.mixing_rules import (
     baker_linear_rule,
     get_builtin_rule_id,
     get_mixing_rule,
+    require_own_saturation_curves,
 )
 from bores.blackoil.satfunc.relperm.models.derivatives import (
     WettabilitySystem,
@@ -48,7 +49,12 @@ from bores.blackoil.satfunc.relperm.tables import (
     resolve_min_relperm,
     show_invalid_saturation,
 )
-from bores.blackoil.satfunc.utils import element_at, get_floating_dtype, value_at
+from bores.blackoil.satfunc.utils import (
+    element_at,
+    get_floating_dtype,
+    reject_unknown_keywords,
+    value_at,
+)
 from bores.constants import c
 from bores.errors import ValidationError
 from bores.types import (
@@ -1960,7 +1966,7 @@ def compute_brooks_corey_water_wet_system(
         saturation=sw,
         lower_saturation=swc,
         mobile_range=1.0 - swc - sorw,  # type: ignore[operator]
-        maximum_relperm=maximum_water_relperm,
+        maximum_relperm=maximum_water_relperm,  # type: ignore[arg-type]
         exponent=water_exponent,
         minimum_mobile_pore_space=minimum_mobile_pore_space,
         zeros=zeros,
@@ -1969,21 +1975,21 @@ def compute_brooks_corey_water_wet_system(
         saturation=sg,
         lower_saturation=sgr,
         mobile_range=1.0 - swc - sgr - sorg,  # type: ignore[operator]
-        maximum_relperm=maximum_gas_relperm,
+        maximum_relperm=maximum_gas_relperm,  # type: ignore[arg-type]
         exponent=gas_exponent,
         minimum_mobile_pore_space=minimum_mobile_pore_space,
         zeros=zeros,
     )
     kro_w, dkro_w_dsw = compute_brooks_corey_complement_curve(
         relperm=krw,
-        maximum_relperm=maximum_water_relperm,
+        maximum_relperm=maximum_water_relperm,  # type: ignore[arg-type]
         relperm_slope=dkrw_dsw,
         exponent=oil_exponent,
         zeros=zeros,
     )
     kro_g, dkro_g_dsg = compute_brooks_corey_complement_curve(
         relperm=krg,
-        maximum_relperm=maximum_gas_relperm,
+        maximum_relperm=maximum_gas_relperm,  # type: ignore[arg-type]
         relperm_slope=dkrg_dsg,
         exponent=oil_exponent,
         zeros=zeros,
@@ -2085,7 +2091,7 @@ def compute_brooks_corey_oil_wet_system(
         saturation=so,
         lower_saturation=np.minimum(sorw, sorg),
         mobile_range=1.0 - sorw - sorg,  # type: ignore[operator]
-        maximum_relperm=maximum_oil_relperm,
+        maximum_relperm=maximum_oil_relperm,  # type: ignore[arg-type]
         exponent=oil_exponent,
         minimum_mobile_pore_space=minimum_mobile_pore_space,
         zeros=zeros,
@@ -2094,21 +2100,21 @@ def compute_brooks_corey_oil_wet_system(
         saturation=sg,
         lower_saturation=sgr,
         mobile_range=1.0 - sgr - swc,  # type: ignore[operator]
-        maximum_relperm=maximum_gas_relperm,
+        maximum_relperm=maximum_gas_relperm,  # type: ignore[arg-type]
         exponent=gas_exponent,
         minimum_mobile_pore_space=minimum_mobile_pore_space,
         zeros=zeros,
     )
     krw_oil_water, dkrw_oil_water_dso = compute_brooks_corey_complement_curve(
         relperm=kro,
-        maximum_relperm=maximum_oil_relperm,
+        maximum_relperm=maximum_oil_relperm,  # type: ignore[arg-type]
         relperm_slope=dkro_dso,
         exponent=water_exponent,
         zeros=zeros,
     )
     krw_gas_water, dkrw_gas_water_dsg = compute_brooks_corey_complement_curve(
         relperm=krg,
-        maximum_relperm=maximum_gas_relperm,
+        maximum_relperm=maximum_gas_relperm,  # type: ignore[arg-type]
         relperm_slope=dkrg_dsg,
         exponent=water_exponent,
         zeros=zeros,
@@ -2424,6 +2430,7 @@ class BrooksCoreyRelPermTable(RelativePermeabilityTable):
         mixing_rule = self.mixing_rule
         if isinstance(mixing_rule, str):
             object.__setattr__(self, "mixing_rule", get_mixing_rule(mixing_rule))
+        require_own_saturation_curves(self.mixing_rule, owner="Brooks-Corey relative permeability")
 
         validate_analytical_relperm_parameters(
             irreducible_water_saturation=self.irreducible_water_saturation,
@@ -2534,16 +2541,17 @@ class BrooksCoreyRelPermTable(RelativePermeabilityTable):
         )
         params_missing = []
         if swc is None:
-            params_missing.append("swc")
+            params_missing.append("irreducible_water_saturation")
         if sorw is None:
-            params_missing.append("sorw")
+            params_missing.append("residual_oil_saturation_water")
         if sorg is None:
-            params_missing.append("sorg")
+            params_missing.append("residual_oil_saturation_gas")
         if sgr is None:
-            params_missing.append("sgr")
+            params_missing.append("residual_gas_saturation")
         if params_missing:
             raise ValidationError(
-                f"Residual saturations must be provided either as arguments or set in the model instance. "
+                "The model has no end-points to read its curves with. Give them when building "
+                "it, or as keywords to each call. "
                 f"Missing: {', '.join(params_missing)}"
             )
         return swc, sorw, sorg, sgr  # type: ignore[return-value]
@@ -2714,6 +2722,7 @@ class BrooksCoreyRelPermTable(RelativePermeabilityTable):
         :param maximum_gas_relperm: Same for gas.
         :return: `RelativePermeabilities` dictionary.
         """
+        reject_unknown_keywords(kwargs, owner="BrooksCoreyRelPermTable.evaluate")
         krw_max, kro_max, krg_max = self.resolve_endpoint_relperms(
             maximum_water_relperm=maximum_water_relperm,
             maximum_oil_relperm=maximum_oil_relperm,
@@ -2809,6 +2818,7 @@ class BrooksCoreyRelPermTable(RelativePermeabilityTable):
         :param maximum_gas_relperm: Same for gas.
         :return: `RelativePermeabilityDerivatives` dictionary.
         """
+        reject_unknown_keywords(kwargs, owner="BrooksCoreyRelPermTable.derivatives")
         krw_max, kro_max, krg_max = self.resolve_endpoint_relperms(
             maximum_water_relperm=maximum_water_relperm,
             maximum_oil_relperm=maximum_oil_relperm,

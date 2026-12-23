@@ -179,12 +179,12 @@ class TestTabularRelPerm:
     def test_minimum_relperm_floors_are_carried_over(self) -> None:
         source = _relperm_source()
         floored_oil_water = attrs.evolve(
-            source.oil_water_table, min_wetting_relperm=1e-3, min_non_wetting_relperm=2e-3
+            source.oil_water_table, minimum_wetting_relperm=1e-3, minimum_non_wetting_relperm=2e-3
         )
         floored = attrs.evolve(source, oil_water_table=floored_oil_water)
         result = as_three_phase_relperm_table(floored, n_points=80, n_endpoint_extra=0)
-        assert result.oil_water_table.min_wetting_relperm == pytest.approx(1e-3)
-        assert result.oil_water_table.min_non_wetting_relperm == pytest.approx(2e-3)
+        assert result.oil_water_table.minimum_wetting_relperm == pytest.approx(1e-3)
+        assert result.oil_water_table.minimum_non_wetting_relperm == pytest.approx(2e-3)
         residual = result.oil_water_table.reference_saturation[0]
         assert (
             float(result.oil_water_table.get_wetting_phase_relative_permeability(residual)) >= 1e-3

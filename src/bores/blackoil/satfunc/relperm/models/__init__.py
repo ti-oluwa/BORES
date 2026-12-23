@@ -7,6 +7,7 @@ from .brooks_corey import (
 )
 from .let import (
     LETParameters,
+    LETRelPermTable,
     LETThreePhaseRelPermTable,
     compute_let_relative_permeabilities,
     compute_let_relative_permeability_derivatives,
@@ -15,6 +16,7 @@ from .let import (
 __all__ = [
     "BrooksCoreyRelPermTable",
     "LETParameters",
+    "LETRelPermTable",
     "LETThreePhaseRelPermTable",
     "compute_brooks_corey_relative_permeabilities",
     "compute_brooks_corey_relative_permeability_derivatives",
