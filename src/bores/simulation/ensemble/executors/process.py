@@ -60,12 +60,11 @@ from bores.simulation.ensemble.executors.worker import (
 )
 from bores.simulation.ensemble.resources.planning import (
     MEBIBYTE,
-    available_memory,
-    detect_system_info,
     estimate_member_memory,
     plan_execution,
-    thread_budget_environment,
 )
+from bores.simulation.ensemble.resources.system import available_memory, detect_system_info
+from bores.simulation.ensemble.resources.threads import thread_budget_environment
 from bores.simulation.ensemble.run import (
     GROWTH_LIMIT,
     LOW_MEMORY,

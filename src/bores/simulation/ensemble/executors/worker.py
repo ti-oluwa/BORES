@@ -38,7 +38,7 @@ import attrs
 import psutil
 
 from bores.simulation.ensemble.executors.numba_cache import install_numba_cache_lock
-from bores.simulation.ensemble.resources.planning import set_numba_thread_count
+from bores.simulation.ensemble.resources.threads import set_numba_thread_count
 from bores.simulation.ensemble.run import (
     WORKER_MARKER,
     AttemptHandle,

@@ -2122,7 +2122,11 @@ class EnsembleRun:
         :returns: The update.
         """
         return EnsembleUpdate(
-            event=event, member=member, report=report, result=result, summary=self.summary
+            event=event,
+            member=member,
+            report=report,
+            result=result,
+            summary=self.summary,
         )
 
     def collect_ended(self) -> typing.Iterator[EnsembleUpdate]:
@@ -2140,6 +2144,7 @@ class EnsembleRun:
                     self.storage.write_result(result=result)
                 except (OSError, TypeError, ValueError):
                     logger.exception("The result of member %s could not be written.", record.id)
+
                 self.finish_handle(result=result)
                 notify(self.observers, "on_member_end", result)
                 yield self.build_update(
@@ -2162,6 +2167,7 @@ class EnsembleRun:
         peak_memory = self.live_memory.pop(member_id, None)
         if ended is not None and ended.peak_memory is not None:
             peak_memory = int(ended.peak_memory)
+
         failure: MemberFailure | None = None
         if record.state is MemberState.FAILED and record.failure_kind is not None:
             failure = MemberFailure(kind=record.failure_kind, message=record.message or "")
@@ -2201,6 +2207,7 @@ class EnsembleRun:
         if summary is not None and live is not None and live is not summary:
             for field in attrs.fields(RunSummary):
                 setattr(live, field.name, getattr(summary, field.name))
+
         status = HANDLE_STATUSES[result.status]
         reason = result.reason
         if summary is not None and summary.stopped_by_schedule and result.failure is None:
