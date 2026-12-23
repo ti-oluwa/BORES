@@ -22,12 +22,14 @@ from bores.simulation.ensemble.executors.base import (
     MemberStarted,
 )
 from bores.simulation.ensemble.members import Member
+from bores.simulation.ensemble.observers import ENSEMBLE_HOOKS, EnsembleObserver
 from bores.simulation.ensemble.resources.planning import MEBIBYTE, estimate_member_memory
 from bores.simulation.ensemble.results.base import (
     EnsembleEvent,
     EnsembleSummary,
     EnsembleUpdate,
     MemberFailure,
+    MemberResult,
 )
 from bores.simulation.ensemble.run import run_ensemble
 from bores.simulation.ensemble.scheduler import FailureKind, MemberState, SchedulerOptions
@@ -331,6 +333,31 @@ class TestObservers:
             assert recorder.infos[member].metrics == (metric,)
             assert recorder.infos[member].run_id == f"watched/{member}"
         assert recorder.ends == [(summary, None)]
+
+    def test_a_class_with_one_hook_needs_no_inheritance(self) -> None:
+        class Ended:
+            def __init__(self) -> None:
+                self.members: list[str] = []
+
+            def on_member_end(self, result: MemberResult) -> None:
+                self.members.append(result.id)
+
+        ended = Ended()
+        drain(make_ensemble("a", "b"), observers=[ended])
+        assert ended.members == ["a", "b"]
+
+    def test_an_object_without_a_hook_is_refused_and_told_the_hooks(self) -> None:
+        with pytest.raises(ValidationError, match="on_member_end"):
+            run(make_ensemble("a"), observers=[HistoryObserver()])
+
+    def test_a_class_with_every_hook_is_one(self) -> None:
+        def ignore(*arguments: typing.Any) -> None:
+            pass
+
+        whole = type("Whole", (), dict.fromkeys(ENSEMBLE_HOOKS, ignore))
+        part = type("Part", (), {"on_member_end": ignore})
+        assert isinstance(whole(), EnsembleObserver)
+        assert not isinstance(part(), EnsembleObserver)
 
     def test_one_that_raises_is_dropped_and_the_members_go_on(self) -> None:
         class Broken(Recorder):

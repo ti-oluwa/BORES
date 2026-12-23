@@ -33,7 +33,12 @@ from bores.simulation.ensemble.executors.process import ProcessExecutor
 from bores.simulation.ensemble.executors.serial import SerialExecutor
 from bores.simulation.ensemble.executors.worker import MISSING_GUARD, WORKER_MARKER
 from bores.simulation.ensemble.members import Member, MemberSource, estimate_memory
-from bores.simulation.ensemble.observers import EnsembleInfo, EnsembleObserver
+from bores.simulation.ensemble.observers import (
+    ENSEMBLE_HOOKS,
+    EnsembleInfo,
+    EnsembleObserver,
+    has_ensemble_hooks,
+)
 from bores.simulation.ensemble.resources.planning import estimate_member_memory
 from bores.simulation.ensemble.results.base import (
     EnsembleEvent,
@@ -622,7 +627,7 @@ def run_ensemble(
     :returns: A generator of `EnsembleUpdate`: one when a member starts, moves on or ends, and a
         last one when the ensemble ends. Its `summary` is one live object with every member's
         result so far.
-    :raises ValidationError: If an observer is not an `EnsembleObserver`, two metrics share a name,
+    :raises ValidationError: If an observer has none of the hooks of an `EnsembleObserver`, two metrics share a name,
         `display` is unknown, or the results directory cannot be used.
     :raises EnsembleError: If this is a worker process that runs its parent's script again. While
         iterating, after the last update, if more members failed than `Ensemble.maximum_failures`.
@@ -632,10 +637,11 @@ def run_ensemble(
 
     ensemble = ensemble if isinstance(ensemble, Ensemble) else Ensemble(ensemble)
     for observer in observers:
-        if not isinstance(observer, EnsembleObserver):
+        if not has_ensemble_hooks(observer):
+            hooks = ", ".join(f"`{hook}`" for hook in ENSEMBLE_HOOKS)
             raise ValidationError(
                 f"An ensemble is watched by `EnsembleObserver`s, not by a "
-                f"{type(observer).__name__}. To give each member's run its own observers, pass "
+                f"{type(observer).__name__}, which has none of the hooks {hooks}. To give each member's run its own observers, pass "
                 "`member_observers`, a function of the member's id. For the steps of every member, "
                 "pass `output=EnsembleOutput(history=True)` to the ensemble and call "
                 "`MemberResult.load_history()`."

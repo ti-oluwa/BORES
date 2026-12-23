@@ -18,7 +18,7 @@ from bores.simulation.control import RunGroup, RunHandle
 from bores.simulation.ensemble.base import Ensemble
 from bores.simulation.ensemble.executors.base import MemberObserverFactory
 from bores.simulation.ensemble.members import MemberSource
-from bores.simulation.ensemble.observers import EnsembleObserver
+from bores.simulation.ensemble.observers import EnsembleObserver, has_ensemble_hooks
 from bores.simulation.ensemble.results.base import EnsembleUpdate
 from bores.simulation.ensemble.run import run_ensemble
 from bores.simulation.monitoring.displays import Display
@@ -196,7 +196,10 @@ def run(
                 "`member_observers` and `group` are for an ensemble. For one case, pass "
                 "`observers` and `handle`."
             )
-        if any(isinstance(observer, EnsembleObserver) for observer in observers):
+        if any(
+            has_ensemble_hooks(observer) and not isinstance(observer, RunObserver)
+            for observer in observers
+        ):
             raise ValidationError("An `EnsembleObserver` cannot watch the run of one case.")
         return run_case(
             case,

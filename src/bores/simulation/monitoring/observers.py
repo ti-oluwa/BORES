@@ -60,7 +60,7 @@ def notify(
     raising: bool = False,
 ) -> None:
     """
-    Calls `hook` of every observer. An observer that raises is logged once and removed from
+    Calls `hook` of every observer that has it. An observer that raises is logged once and removed from
     `observers`, so the run goes on without it.
 
     :param observers: The live observers, edited in place.
@@ -69,8 +69,11 @@ def notify(
     :param raising: Let the error of an observer through, for a test of an observer.
     """
     for observer in tuple(observers):
+        called = getattr(observer, hook, None)
+        if called is None:
+            continue
         try:
-            getattr(observer, hook)(*arguments)
+            called(*arguments)
         except Exception:
             if raising:
                 raise

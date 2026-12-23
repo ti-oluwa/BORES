@@ -10,7 +10,6 @@ from bores.errors import ValidationError
 from bores.simulation.control import RunGroup, RunHandle
 from bores.simulation.ensemble.base import EXIT_TIMEOUT, GROWTH_LIMIT, LOW_MEMORY, Ensemble
 from bores.simulation.ensemble.members import Member, count_active_cells, estimate_memory
-from bores.simulation.ensemble.observers import EnsembleObserver
 from bores.simulation.ensemble.resources.planning import (
     DEFAULT_MEMORY_FRACTION,
     MEMORY_PER_CELL,
@@ -22,7 +21,7 @@ from bores.simulation.monitoring.history import HistoryObserver
 from bores.simulation.monitoring.metrics import Metric
 from bores.simulation.run import run
 from bores.types import Integer, Number
-from tests.simulation.ensemble.factories import make_ensemble
+from tests.simulation.ensemble.factories import Recorder, make_ensemble
 from tests.simulation.factories import build_case, compute_step, drain
 from tests.solvers.factories import make_tiny_case
 
@@ -139,7 +138,7 @@ class TestEnsembleChecks:
         [
             {"group": RunGroup()},
             {"member_observers": functools.partial(list)},
-            {"observers": [EnsembleObserver()]},
+            {"observers": [Recorder()]},
         ],
     )
     def test_arguments_for_an_ensemble_are_refused_for_one_case(
