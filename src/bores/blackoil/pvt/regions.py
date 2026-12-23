@@ -17,7 +17,7 @@ from bores.blackoil.pvt.co2_storage import (
     build_co2_storage_tables,
 )
 from bores.blackoil.pvt.data import PVTData, PVTDataSet, get_stb_to_volume_factor
-from bores.blackoil.pvt.live_oil import build_live_oil_branch_tables
+from bores.blackoil.pvt.live_oil import build_live_oil_branch_tables, linear_extrapolate
 from bores.blackoil.pvt.static import StaticPVT, load_density_records
 from bores.blackoil.pvt.tables import PVTTables, clip_compressibility
 from bores.constants import c
@@ -1242,20 +1242,17 @@ def build_gas_data_from_pvtg(
             gas_fvf_2d[i, :] = gas_fvf_array[0]
             gas_viscosity_2d[i, :] = gas_viscosity_array[0]
         else:
-            gas_fvf_2d[i, :] = interp1d(
-                rv_array,
-                gas_fvf_array,
-                kind="linear",
-                bounds_error=False,
-                fill_value=(gas_fvf_array[0], gas_fvf_array[-1]),
-            )(rv_values)
-            gas_viscosity_2d[i, :] = interp1d(
-                rv_array,
-                gas_viscosity_array,
-                kind="linear",
-                bounds_error=False,
-                fill_value=(gas_viscosity_array[0], gas_viscosity_array[-1]),
-            )(rv_values)
+            # Past the group's own Rv range the group's end slope continues, as a PVTO branch's does
+            # past its pressures: a value held flat there would meet the next group's table with a
+            # jump where a cell crosses the dew curve. Floored, so a far extrapolation stays positive.
+            gas_fvf_2d[i, :] = np.maximum(
+                linear_extrapolate(rv_values, rv_array, gas_fvf_array),
+                c.LIVE_OIL_FLOOR_FRACTION * gas_fvf_array.min(),
+            )
+            gas_viscosity_2d[i, :] = np.maximum(
+                linear_extrapolate(rv_values, rv_array, gas_viscosity_array),
+                c.LIVE_OIL_FLOOR_FRACTION * gas_viscosity_array.min(),
+            )
 
     if n_rv < 2:
         raise ValidationError(f"`PVTG` table requires at least 2 distinct Rv values; got {n_rv}.")

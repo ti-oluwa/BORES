@@ -95,6 +95,7 @@ def build_live_oil_branch_tables(
     """
     if floor_fraction is None:
         floor_fraction = c.LIVE_OIL_FLOOR_FRACTION
+
     rs_nodes = np.asarray(rs_nodes, dtype=np.float64)
     pressures = np.asarray(pressures, dtype=np.float64)
     n_p, n_rs = len(pressures), len(rs_nodes)

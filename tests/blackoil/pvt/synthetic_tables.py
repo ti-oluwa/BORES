@@ -9,9 +9,10 @@ from types import SimpleNamespace
 import numpy as np
 
 from bores.blackoil.pvt.data import PVTData
+from bores.blackoil.pvt.regions import build_oil_data_from_pvdo
 from bores.blackoil.pvt.static import StaticPVT
 from bores.blackoil.pvt.tables import PVTTable, PVTTables
-from bores.types import FloatArray, FluidPhase, Number, OneDimension, TwoDimensions
+from bores.types import FloatArray, FluidPhase, Number, OneDimension, TwoDimensions, UnitSystem
 
 PRESSURES = np.linspace(500.0, 6000.0, 23)
 TEMPERATURES = np.array([150.0, 200.0, 250.0])
@@ -228,6 +229,81 @@ def build_gas_table(
             gas_solubility_in_water(pressure_grid)[..., None], len(SALINITIES), axis=2
         )
     return PVTTable(data=PVTData(**data), pvt=_static_pvt(), validate=False)
+
+
+def build_dead_oil_table(dtype: np.dtype | None = None) -> PVTTable:
+    """An oil table with no dissolved gas: `Bo`, `μo` and `ρo` read off pressure and temperature."""
+    pressure_grid, temperature_grid = np.meshgrid(PRESSURES, TEMPERATURES, indexing="ij")
+    data = PVTData(
+        phase=FluidPhase.OIL,
+        pressures=PRESSURES,
+        temperatures=TEMPERATURES,
+        viscosity_table=_oil_viscosity_at_saturation(pressure_grid, temperature_grid),
+        formation_volume_factor_table=_oil_fvf_at_saturation(pressure_grid, temperature_grid),
+        density_table=_oil_density_at_saturation(pressure_grid, temperature_grid),
+        dtype=dtype,
+    )
+    return PVTTable(data=data, pvt=_static_pvt(), validate=False)
+
+
+def build_deck_dead_oil_table(dtype: np.dtype | None = None) -> PVTTable:
+    """A dead oil as a deck's `PVDO` builds it, with an `Rs` table of zeros."""
+    records = [
+        {
+            "pressure": float(pressure),
+            "fvf": 1.2 - 2e-5 * pressure,
+            "viscosity": 1.0 + 1e-4 * pressure,
+        }
+        for pressure in PRESSURES
+    ]
+    data = build_oil_data_from_pvdo(
+        pvdo_records=records,
+        density_record={"oil": 53.0},
+        temperature=200.0,
+        unit_system=UnitSystem.FIELD,
+        dtype=dtype,
+    )
+    return PVTTable(data=data, pvt=_static_pvt(), validate=False)
+
+
+def build_dry_gas_table(dtype: np.dtype | None = None) -> PVTTable:
+    """A gas table with no vaporized oil: `Bg`, `μg` and `ρg` read off pressure and temperature."""
+    pressure_grid, temperature_grid = np.meshgrid(PRESSURES, TEMPERATURES, indexing="ij")
+    data = PVTData(
+        phase=FluidPhase.GAS,
+        pressures=PRESSURES,
+        temperatures=TEMPERATURES,
+        viscosity_table=_gas_viscosity_dry(pressure_grid, temperature_grid),
+        formation_volume_factor_table=_gas_fvf_dry(pressure_grid, temperature_grid),
+        density_table=_gas_density_at_saturation(pressure_grid, temperature_grid),
+        compressibility_factor_table=0.95 - 4e-5 * pressure_grid,
+        dtype=dtype,
+    )
+    return PVTTable(data=data, pvt=_static_pvt(), validate=False)
+
+
+def build_constant_salinity_water_table(dtype: np.dtype | None = None) -> PVTTable:
+    """A water table of one salinity, with no dissolved gas to swell it."""
+    pressure_grid, _ = np.meshgrid(PRESSURES, TEMPERATURES, indexing="ij")
+    gas_free = 1.02 * np.exp(-3e-6 * (pressure_grid - 14.7))
+    shape = (len(PRESSURES), len(TEMPERATURES), 1)
+    data = PVTData(
+        phase=FluidPhase.WATER,
+        pressures=PRESSURES,
+        temperatures=TEMPERATURES,
+        salinities=SALINITIES[1:2],
+        viscosity_table=np.full(shape, 0.5),
+        formation_volume_factor_table=gas_free[..., None],
+        density_table=(WATER_STOCK_TANK_DENSITY / gas_free)[..., None],
+        compressibility_table=np.full(shape, 3e-6),
+        dtype=dtype,
+    )
+    static = StaticPVT(
+        stock_tank_oil_density=53.0,
+        stock_tank_gas_density=0.0494,
+        stock_tank_water_density=WATER_STOCK_TANK_DENSITY,
+    )
+    return PVTTable(data=data, pvt=static, validate=False)
 
 
 class SingleRegionPVT:

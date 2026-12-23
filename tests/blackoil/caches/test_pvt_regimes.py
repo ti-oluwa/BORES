@@ -5,11 +5,15 @@ import types
 import numpy as np
 import pytest
 
-from bores.blackoil.caches.pvt import PVTCache, compute_pvt_cache
+from bores.blackoil.caches.pvt import PVTCache, compute_pvt_cache, make_new_cache
 from bores.reservoir.regions import group_cells_by_region
 from bores.types import FloatArray, IntCellArray, OneDimension
 from tests.blackoil.pvt.synthetic_tables import (
     SingleRegionPVT,
+    build_constant_salinity_water_table,
+    build_dead_oil_table,
+    build_deck_dead_oil_table,
+    build_dry_gas_table,
     build_gas_table,
     build_oil_table,
     build_water_table,
@@ -715,3 +719,310 @@ class TestSwitchingOnlyEvaluation:
         for field in self.SKIPPED:
             assert not np.all(np.isnan(getattr(full, field))), field
             assert np.all(np.isnan(getattr(cheap, field))), field
+
+
+class MixedRegionPVT:
+    """Region 1 has fused tables, region 2 an oil on its compressibility branch, which has none."""
+
+    def __init__(self) -> None:
+        double = np.dtype(np.float64)
+        self.regions = {
+            1: SingleRegionPVT(oil=build_oil_table(with_undersaturated_tables=True, dtype=double)),
+            2: SingleRegionPVT(oil=build_oil_table(dtype=double)),
+        }
+
+    def __getitem__(self, key: int) -> types.SimpleNamespace:
+        return self.regions[key].region(key)
+
+
+class TestFusedEvaluation:
+    """
+    The compiled evaluation of a phase gives, bit for bit, what the general path gives.
+
+    The general path is the one a cache that holds diagnostics takes, the compiled one the cache
+    the solver builds without them. Cells sit on and off the table's knots, inside and outside
+    them, in both regimes, so that every branch of the kernels is read.
+    """
+
+    PRESSURES = np.array([
+        500.0,
+        250.0,
+        3000.0,
+        6000.0,
+        8000.0,
+        3125.0,
+        1500.0,
+        4800.0,
+        5500.0,
+        900.0,
+    ])
+    TEMPERATURES = np.array([200.0, 100.0, 250.0, 300.0, 225.0, 150.0, 175.0, 200.0, 260.0, 225.0])
+    SOLUTION_GORS = np.array([80.0, 140.0, 10.0, 900.0, 400.0, 20.0, 500.0, 60.0, 800.0, 300.0])
+    VAPORIZED_OIL_RATIOS = np.array([
+        1.25e-5,
+        0.0,
+        2e-4,
+        3e-5,
+        1e-5,
+        5e-5,
+        7.5e-5,
+        1e-4,
+        2.5e-5,
+        6e-6,
+    ])
+    OIL_REGIME = np.array([True, False, True, False, False, True, False, False, True, False])
+    N_CELLS = len(PRESSURES)
+
+    LIVE = "live"
+    FLAT = "flat"
+    DECK_FLAT = "deck_flat"
+
+    @staticmethod
+    def build_tables(kind: str) -> SingleRegionPVT:
+        double = np.dtype(np.float64)
+        if kind == TestFusedEvaluation.LIVE:
+            return SingleRegionPVT(
+                oil=build_oil_table(with_undersaturated_tables=True, dtype=double),
+                gas=build_gas_table(dtype=double),
+                water=build_constant_salinity_water_table(double),
+            )
+        return SingleRegionPVT(
+            oil=build_deck_dead_oil_table(double)
+            if kind == TestFusedEvaluation.DECK_FLAT
+            else build_dead_oil_table(double),
+            gas=build_dry_gas_table(double),
+            water=build_constant_salinity_water_table(double),
+        )
+
+    def arguments(self, pvt: object, **overrides: object) -> dict[str, object]:
+        arguments = {
+            "pressure": self.PRESSURES.copy(),
+            "temperature": self.TEMPERATURES.copy(),
+            "solution_gas_oil_ratio": self.SOLUTION_GORS.copy(),
+            "vaporized_oil_ratio": self.VAPORIZED_OIL_RATIOS.copy(),
+            "pvt_region": np.ones(self.N_CELLS, dtype=int),
+            "pvt": pvt,
+            "dtype": np.float64,
+            "oil_is_saturated": self.OIL_REGIME.copy(),
+            "gas_is_saturated": ~self.OIL_REGIME,
+            "water_is_saturated": self.OIL_REGIME.copy(),
+        }
+        arguments.update(overrides)
+        return arguments
+
+    def assert_equal_to_general_path(
+        self, arguments: dict[str, object], *, expect_finite: tuple[str, ...] = ()
+    ) -> PVTCache:
+        n_cells = len(arguments["pressure"])  # type: ignore[arg-type]
+        general = compute_pvt_cache(
+            **arguments,  # type: ignore[arg-type]
+            out=make_new_cache(n_cells, dtype=np.float64, diagnostics=True),
+            diagnostics=True,
+        )
+        fused = compute_pvt_cache(
+            **arguments,  # type: ignore[arg-type]
+            out=make_new_cache(n_cells, dtype=np.float64, diagnostics=False),
+        )
+        for field in PVTCache._fields:
+            produced = getattr(fused, field)
+            if produced is not None:
+                np.testing.assert_array_equal(produced, getattr(general, field), err_msg=field)
+        # A kernel that wrote nothing would leave the `NaN` the cache starts with
+        for field in expect_finite:
+            assert np.all(np.isfinite(getattr(fused, field))), field
+        return fused
+
+    @pytest.mark.parametrize("kind", [LIVE, FLAT, DECK_FLAT])
+    def test_the_tables_of_every_phase_have_a_fused_form(self, kind: str) -> None:
+        tables = self.build_tables(kind).region(1).tables
+        for table in (tables.oil, tables.gas, tables.water):
+            assert table.get_fused_tables() is not None
+
+    @pytest.mark.parametrize("kind", [LIVE, FLAT, DECK_FLAT])
+    @pytest.mark.parametrize("ceilings", [False, True], ids=["no_ceilings", "ceilings"])
+    @pytest.mark.parametrize("switching_only", [False, True], ids=["full", "switching_only"])
+    def test_every_field_equals_the_general_path(
+        self, kind: str, ceilings: bool, switching_only: bool
+    ) -> None:
+        extra: dict[str, object] = {"switching_only": switching_only}
+        if ceilings:
+            index = np.arange(self.N_CELLS)
+            extra["solution_gor_ceiling"] = np.where(index % 3 == 0, 50.0, np.inf)
+            extra["vaporized_oil_ratio_ceiling"] = np.where(index % 2 == 0, 1e-5, np.inf)
+        fused = self.assert_equal_to_general_path(
+            self.arguments(self.build_tables(kind), **extra),
+            expect_finite=(
+                "oil_formation_volume_factor",
+                "gas_formation_volume_factor",
+                "water_formation_volume_factor",
+            )
+            + (
+                ()
+                if switching_only
+                else ("oil_viscosity", "oil_density", "gas_viscosity", "gas_density", "dbo_dp")
+            ),
+        )
+        assert fused.oil_compressibility is None
+
+    def test_a_dry_gas_without_rv_has_no_state_derivatives(self) -> None:
+        self.assert_equal_to_general_path(
+            self.arguments(self.build_tables(self.FLAT), vaporized_oil_ratio=None),
+            expect_finite=("gas_density", "dbg_dp"),
+        )
+
+    def test_a_nan_pressure_gives_nan_in_that_cell_only(self) -> None:
+        pressure = self.PRESSURES.copy()
+        pressure[3] = np.nan
+        fused = self.assert_equal_to_general_path(
+            self.arguments(self.build_tables(self.LIVE), pressure=pressure)
+        )
+        others = np.arange(self.N_CELLS) != 3
+        for field in ("oil_formation_volume_factor", "gas_density", "water_viscosity"):
+            values = getattr(fused, field)
+            assert np.isnan(values[3]), field
+            assert np.all(np.isfinite(values[others])), field
+
+    def test_cells_in_two_regions_equal_the_general_path_by_group_and_by_search(self) -> None:
+        regions = np.array([2, 1, 1, 2, 1, 2, 2, 1, 1, 2])
+        live = self.build_tables(self.LIVE)
+        flat = self.build_tables(self.FLAT)
+
+        class Regions:
+            def __getitem__(self, key: int) -> types.SimpleNamespace:
+                return (live if key == 1 else flat).region(key)
+
+        for groups in (None, group_cells_by_region(saturation_region=regions)):
+            extra = {} if groups is None else {"pvt_region_groups": groups}
+            self.assert_equal_to_general_path(
+                self.arguments(Regions(), pvt_region=regions, **extra),
+                expect_finite=("oil_formation_volume_factor", "gas_density", "water_density"),
+            )
+
+    def test_a_region_with_fused_tables_beside_one_without_equals_the_general_path(self) -> None:
+        regions = np.array([2, 1, 1, 2, 1, 2, 2, 1, 1, 2])
+        self.assert_equal_to_general_path(
+            {
+                **self.arguments(MixedRegionPVT(), pvt_region=regions),
+                "vaporized_oil_ratio": None,
+                "gas_is_saturated": None,
+                "water_is_saturated": None,
+            },
+            expect_finite=("oil_formation_volume_factor", "oil_viscosity"),
+        )
+
+    @pytest.mark.parametrize("kind", [LIVE, FLAT, DECK_FLAT])
+    def test_a_nan_rs_or_rv_gives_nan_derivatives_as_the_query_does(self, kind: str) -> None:
+        rs = self.SOLUTION_GORS.copy()
+        rv = self.VAPORIZED_OIL_RATIOS.copy()
+        rs[1] = rs[4] = np.nan
+        rv[2] = rv[3] = np.nan
+        self.assert_equal_to_general_path(
+            self.arguments(
+                self.build_tables(kind), solution_gas_oil_ratio=rs, vaporized_oil_ratio=rv
+            )
+        )
+
+    def test_a_dead_oil_from_a_deck_fills_its_ratio_fields_like_the_general_path(self) -> None:
+        fused = self.assert_equal_to_general_path(
+            self.arguments(self.build_tables(self.DECK_FLAT)),
+            expect_finite=("saturated_solution_gas_oil_ratio", "solution_gas_oil_ratio", "drs_dp"),
+        )
+        assert np.all(fused.saturated_solution_gas_oil_ratio == 0.0)
+
+
+class TestSaturatedDensityBetweenKnots:
+    """A saturated density is the one the cell's own `Rs` or `Rv` and `B` give, off the knots too."""
+
+    PRESSURES = np.array([1111.0, 3125.0, 4777.0])
+    TEMPERATURES = np.array([173.0, 225.0, 241.0])
+
+    def test_the_oil_density_follows_its_rs_and_bo(self) -> None:
+        table = build_oil_table(with_undersaturated_tables=True, dtype=np.dtype(np.float64))
+        rs = np.asarray(table.query("solution_gor", self.PRESSURES, self.TEMPERATURES))
+        bo = np.asarray(table.query("formation_volume_factor", self.PRESSURES, self.TEMPERATURES))
+        expected = (53.0 + rs * 0.0494 / table._stb_to_volume) / bo
+        density = table.density(
+            self.PRESSURES,
+            self.TEMPERATURES,
+            solution_gor=rs,
+            saturated=np.ones(3, dtype=bool),
+        )
+        np.testing.assert_allclose(density, expected, rtol=1e-12)
+
+    def test_the_gas_density_follows_its_rv_and_bg(self) -> None:
+        table = build_gas_table(dtype=np.dtype(np.float64))
+        rv = np.asarray(table.query("vaporized_oil_gas_ratio", self.PRESSURES, self.TEMPERATURES))
+        bg = np.asarray(table.query("formation_volume_factor", self.PRESSURES, self.TEMPERATURES))
+        expected = (0.0494 + rv * 53.0 * table._stb_to_volume) / bg
+        density = table.density(
+            self.PRESSURES,
+            self.TEMPERATURES,
+            vaporized_oil_ratio=rv,
+            saturated=np.ones(3, dtype=bool),
+        )
+        np.testing.assert_allclose(density, expected, rtol=1e-12)
+
+    def test_the_slope_along_the_curve_matches_a_difference_of_the_density(self) -> None:
+        table = build_oil_table(with_undersaturated_tables=True, dtype=np.dtype(np.float64))
+        step = 1.0
+        rs = np.asarray(table.query("solution_gor", self.PRESSURES, self.TEMPERATURES))
+        saturated = np.ones(3, dtype=bool)
+        slope = table.dρ_dp(
+            self.PRESSURES, self.TEMPERATURES, solution_gor=rs, saturated=saturated
+        )
+        above = table.density(
+            self.PRESSURES + step, self.TEMPERATURES, solution_gor=rs, saturated=saturated
+        )
+        below = table.density(
+            self.PRESSURES - step, self.TEMPERATURES, solution_gor=rs, saturated=saturated
+        )
+        np.testing.assert_allclose(slope, (above - below) / (2 * step), rtol=1e-5)
+
+
+class TestOutsideTheTable:
+    """Cells beyond the pressure knots are said once per table, as the tables hold their ends."""
+
+    def test_cells_beyond_the_pressure_knots_are_logged_once_per_table(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        double = np.dtype(np.float64)
+        pvt = SingleRegionPVT(
+            oil=build_oil_table(with_undersaturated_tables=True, dtype=double),
+            gas=build_gas_table(dtype=double),
+        )
+        pressure = np.array([3000.0, 9000.0, 100.0, 4000.0])
+        arguments = {
+            "pressure": pressure,
+            "temperature": np.full(4, TEMPERATURE),
+            "solution_gas_oil_ratio": np.full(4, 0.5 * RS_SAT),
+            "pvt_region": np.ones(4, dtype=int),
+            "pvt": pvt,
+            "dtype": np.float64,
+            "vaporized_oil_ratio": np.full(4, 3e-5),
+            "oil_is_saturated": np.zeros(4, dtype=bool),
+            "gas_is_saturated": np.zeros(4, dtype=bool),
+            "out": make_new_cache(4, dtype=np.float64, diagnostics=False),
+        }
+        with caplog.at_level("WARNING", logger="bores.blackoil.pvt.tables"):
+            compute_pvt_cache(**arguments)  # type: ignore[arg-type]
+            compute_pvt_cache(**arguments)  # type: ignore[arg-type]
+        messages = [record.getMessage() for record in caplog.records]
+        # One for the oil and one for the gas, however often the cache is evaluated
+        assert len(messages) == 2
+        assert all(message.startswith("2 cell(s)") for message in messages)
+
+    def test_cells_inside_the_knots_say_nothing(self, caplog: pytest.LogCaptureFixture) -> None:
+        double = np.dtype(np.float64)
+        pvt = SingleRegionPVT(oil=build_dead_oil_table(double))
+        with caplog.at_level("WARNING", logger="bores.blackoil.pvt.tables"):
+            compute_pvt_cache(
+                pressure=np.array([1500.0, 3000.0]),
+                temperature=np.full(2, TEMPERATURE),
+                solution_gas_oil_ratio=np.full(2, 100.0),
+                pvt_region=np.ones(2, dtype=int),
+                pvt=pvt,  # type: ignore[arg-type]
+                dtype=np.float64,
+                oil_is_saturated=np.zeros(2, dtype=bool),
+                out=make_new_cache(2, dtype=np.float64, diagnostics=False),
+            )
+        assert caplog.records == []

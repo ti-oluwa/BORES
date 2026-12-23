@@ -19,7 +19,16 @@ import numpy as np
 import numpy.typing as npt
 
 from bores.blackoil.pressure import compute_phase_pressures
+from bores.blackoil.pvt.fused import (
+    FlatFields,
+    FlatTables,
+    LiveFields,
+    LiveTables,
+    evaluate_flat_phase,
+    evaluate_live_phase,
+)
 from bores.blackoil.pvt.regions import PVT
+from bores.blackoil.pvt.tables import PVTTables
 from bores.precision import get_compute_dtype
 from bores.reservoir.regions import RegionGroups
 from bores.types import (
@@ -313,6 +322,292 @@ tables, which differ a little from the undersaturated tables at the same ratio.
 """
 
 
+def is_contiguous_float64(*arrays: npt.NDArray | None) -> bool:
+    """Whether every array given is double precision and contiguous, as the fused kernels read."""
+    return all(
+        array is not None and array.dtype == np.float64 and array.flags.c_contiguous
+        for array in arrays
+    )
+
+
+def get_pvt_region_cells(
+    cells: slice | npt.NDArray[np.integer] | npt.NDArray[np.bool_],
+) -> tuple[npt.NDArray[np.int64], bool]:
+    """
+    Reads a region's cells as the fused kernels take them.
+
+    :param cells: A `slice(None)` for every cell, indices, or a boolean mask.
+    :returns: The cell indices (empty for every cell) and whether every cell is meant.
+    """
+    if isinstance(cells, slice):
+        return np.empty(0, dtype=np.int64), True
+    if cells.dtype == np.bool_:
+        return np.flatnonzero(cells).astype(np.int64, copy=False), False
+    return np.asarray(cells, dtype=np.int64), False
+
+
+def get_oil_cache_fields(cache: PVTCache) -> LiveFields:
+    """The arrays of `cache` the oil's fused evaluation writes."""
+    return LiveFields(
+        fvf=cache.oil_formation_volume_factor,
+        dfvf_dp=cache.dbo_dp,
+        viscosity=cache.oil_viscosity,
+        dviscosity_dp=cache.dμo_dp,
+        density=cache.oil_density,
+        ddensity_dp=cache.dρo_dp,
+        dfvf_dstate=cache.dbo_drs,
+        dviscosity_dstate=cache.dμo_drs,
+        ddensity_dstate=cache.dρo_drs,
+        ratio=cache.solution_gas_oil_ratio,
+        saturated_ratio=cache.saturated_solution_gas_oil_ratio,
+        dratio_dp=cache.drs_dp,
+    )
+
+
+def get_gas_cache_fields(cache: PVTCache) -> LiveFields:
+    """The arrays of `cache` the gas's fused evaluation writes."""
+    return LiveFields(
+        fvf=cache.gas_formation_volume_factor,
+        dfvf_dp=cache.dbg_dp,
+        viscosity=cache.gas_viscosity,
+        dviscosity_dp=cache.dμg_dp,
+        density=cache.gas_density,
+        ddensity_dp=cache.dρg_dp,
+        dfvf_dstate=cache.dbg_drv,
+        dviscosity_dstate=cache.dμg_drv,
+        ddensity_dstate=cache.dρg_drv,
+        ratio=cache.vaporized_oil_gas_ratio,
+        saturated_ratio=cache.saturated_vaporized_oil_gas_ratio,
+        dratio_dp=cache.drv_dp,
+    )
+
+
+def get_flat_cache_fields(fields: LiveFields, *, with_ratio: Boolean) -> FlatFields:
+    """
+    The arrays a phase with no dissolved state writes: a live phase's, less its ratios unless
+    `with_ratio` (a deck's dead oil, whose `Rs` table of zeros fills them).
+    """
+    unused = np.empty(0, dtype=np.float64)
+    return FlatFields(
+        fvf=fields.fvf,
+        dfvf_dp=fields.dfvf_dp,
+        viscosity=fields.viscosity,
+        dviscosity_dp=fields.dviscosity_dp,
+        density=fields.density,
+        ddensity_dp=fields.ddensity_dp,
+        dfvf_dstate=fields.dfvf_dstate,
+        dviscosity_dstate=fields.dviscosity_dstate,
+        ddensity_dstate=fields.ddensity_dstate,
+        ratio=fields.ratio if with_ratio else unused,
+        saturated_ratio=fields.saturated_ratio if with_ratio else unused,
+        dratio_dp=fields.dratio_dp if with_ratio else unused,
+    )
+
+
+def get_water_cache_fields(cache: PVTCache) -> FlatFields:
+    """The arrays of `cache` the water's fused evaluation writes, which has no state variable."""
+    unused = np.empty(0, dtype=np.float64)
+    return FlatFields(
+        fvf=cache.water_formation_volume_factor,
+        dfvf_dp=cache.dbw_dp,
+        viscosity=cache.water_viscosity,
+        dviscosity_dp=cache.dμw_dp,
+        density=cache.water_density,
+        ddensity_dp=cache.dρw_dp,
+        dfvf_dstate=unused,
+        dviscosity_dstate=unused,
+        ddensity_dstate=unused,
+        ratio=unused,
+        saturated_ratio=unused,
+        dratio_dp=unused,
+    )
+
+
+def evaluate_fused_phases(
+    *,
+    cache: PVTCache,
+    tables: PVTTables,
+    cells: slice | npt.NDArray[np.integer] | npt.NDArray[np.bool_],
+    pressure: CellArray,
+    water_pressure: CellArray,
+    gas_pressure: CellArray,
+    temperature: CellArray,
+    solution_gas_oil_ratio: CellArray,
+    vaporized_oil_ratio: CellArray | None,
+    oil_is_saturated: BooleanCellArray | None,
+    gas_is_saturated: BooleanCellArray | None,
+    solution_gor_ceiling: CellArray | None,
+    vaporized_oil_ratio_ceiling: CellArray | None,
+    phases: tuple[bool, bool, bool],
+    switching_only: Boolean,
+) -> frozenset[FluidPhase]:
+    """
+    Evaluates the phases of one region that have a fused form, in compiled passes over its cells.
+
+    A phase has one when its tables do (`PVTTable.get_fused_tables`) and what its evaluation reads
+    is given: the oil and gas regimes, and the `Rv` of a wet gas. The phases that do not are left
+    for the general path, which gives the same values, only more slowly.
+
+    :param cache: The cache written to.
+    :param tables: The region's tables.
+    :param cells: The region's cells.
+    :param pressure: Oil pressure of every cell.
+    :param water_pressure: Water pressure of every cell.
+    :param gas_pressure: Gas pressure of every cell.
+    :param temperature: Temperature of every cell.
+    :param solution_gas_oil_ratio: `Rs` of every cell.
+    :param vaporized_oil_ratio: `Rv` of every cell, if given.
+    :param oil_is_saturated: Regime of the oil, if imposed.
+    :param gas_is_saturated: Regime of the gas, if imposed.
+    :param solution_gor_ceiling: The most `Rs` a cell may have, if limited.
+    :param vaporized_oil_ratio_ceiling: The most `Rv` a cell may have, if limited.
+    :param phases: Whether to evaluate the oil, the water and the gas.
+    :param switching_only: Whether to write only what the variable switching reads.
+    :returns: The phases evaluated.
+    """
+    run_oil, run_water, run_gas = phases
+    done: set[FluidPhase] = set()
+    region_cells, every_cell = get_pvt_region_cells(cells)
+    no_ceiling = np.empty(0, dtype=np.float64)
+    no_state = np.empty(0, dtype=np.float64)
+
+    oil_table = tables.oil
+    oil_tables = oil_table.get_fused_tables() if oil_table is not None else None
+    if (
+        run_oil
+        and oil_table is not None
+        and oil_tables is not None
+        and oil_is_saturated is not None
+    ):
+        oil_fields = get_oil_cache_fields(cache)
+        if isinstance(oil_tables, LiveTables):
+            ceiling = solution_gor_ceiling if solution_gor_ceiling is not None else no_ceiling
+            if is_contiguous_float64(
+                pressure, temperature, solution_gas_oil_ratio, ceiling, *oil_fields
+            ):
+                outside = evaluate_live_phase(
+                    cells=region_cells,  # type: ignore[arg-type]
+                    every_cell=every_cell,
+                    tables=oil_tables,
+                    pressure=pressure,
+                    temperature=temperature,
+                    state=solution_gas_oil_ratio,
+                    saturated=oil_is_saturated,  # type: ignore[arg-type]
+                    ceiling=ceiling,
+                    has_ceiling=solution_gor_ceiling is not None,
+                    ceiling_tolerance=CEILING_TOLERANCE,
+                    is_oil=True,
+                    switching_only=switching_only,
+                    write_regime=True,
+                    regime=cache.is_saturated,  # type: ignore[arg-type]
+                    fields=oil_fields,
+                )
+                oil_table.warn_outside_pressure_range(outside)
+                done.add(FluidPhase.OIL)
+        elif is_contiguous_float64(
+            pressure, temperature, solution_gas_oil_ratio, *oil_fields[:9]
+        ) and (not oil_tables.zero_ratio or is_contiguous_float64(*oil_fields[9:])):
+            # A dead oil holds no gas, so its regime is the one imposed
+            where = slice(None) if every_cell else region_cells
+            cache.is_saturated[where] = oil_is_saturated[where]
+            outside = evaluate_flat_phase(
+                cells=region_cells,  # type: ignore[arg-type]
+                every_cell=every_cell,
+                tables=oil_tables,
+                pressure=pressure,
+                temperature=temperature,
+                state=solution_gas_oil_ratio,
+                saturated=oil_is_saturated,  # type: ignore[arg-type]
+                has_state=True,
+                switching_only=switching_only,
+                fields=get_flat_cache_fields(oil_fields, with_ratio=oil_tables.zero_ratio),
+            )
+            oil_table.warn_outside_pressure_range(outside)
+            done.add(FluidPhase.OIL)
+
+    # Water that holds gas swells, and the gas table says how much gas it holds
+    water_table = tables.water
+    gas_table = tables.gas
+    gas_dissolves_in_water = gas_table is not None and gas_table.has_solubility_in_water
+    water_tables = (
+        water_table.get_fused_tables()
+        if water_table is not None and not gas_dissolves_in_water
+        else None
+    )
+    if run_water and water_table is not None and isinstance(water_tables, FlatTables):
+        water_fields = get_water_cache_fields(cache)
+        if is_contiguous_float64(water_pressure, temperature, *water_fields[:6]):
+            outside = evaluate_flat_phase(
+                cells=region_cells,  # type: ignore[arg-type]
+                every_cell=every_cell,
+                tables=water_tables,
+                pressure=water_pressure,
+                temperature=temperature,
+                state=no_state,
+                saturated=cache.is_saturated,  # type: ignore[arg-type]
+                has_state=False,
+                switching_only=switching_only,
+                fields=water_fields,
+            )
+            water_table.warn_outside_pressure_range(outside)
+            done.add(FluidPhase.WATER)
+
+    gas_tables = gas_table.get_fused_tables() if gas_table is not None else None
+    if (
+        run_gas
+        and gas_table is not None
+        and gas_tables is not None
+        and gas_is_saturated is not None
+    ):
+        gas_fields = get_gas_cache_fields(cache)
+        if isinstance(gas_tables, LiveTables):
+            ceiling = (
+                vaporized_oil_ratio_ceiling
+                if vaporized_oil_ratio_ceiling is not None
+                else no_ceiling
+            )
+            if vaporized_oil_ratio is not None and is_contiguous_float64(
+                gas_pressure, temperature, vaporized_oil_ratio, ceiling, *gas_fields
+            ):
+                outside = evaluate_live_phase(
+                    cells=region_cells,  # type: ignore[arg-type]
+                    every_cell=every_cell,
+                    tables=gas_tables,
+                    pressure=gas_pressure,
+                    temperature=temperature,
+                    state=vaporized_oil_ratio,
+                    saturated=gas_is_saturated,  # type: ignore[arg-type]
+                    ceiling=ceiling,
+                    has_ceiling=vaporized_oil_ratio_ceiling is not None,
+                    ceiling_tolerance=CEILING_TOLERANCE,
+                    is_oil=False,
+                    switching_only=switching_only,
+                    write_regime=False,
+                    regime=cache.is_saturated,  # type: ignore[arg-type]
+                    fields=gas_fields,
+                )
+                gas_table.warn_outside_pressure_range(outside)
+                done.add(FluidPhase.GAS)
+        elif is_contiguous_float64(gas_pressure, temperature, *gas_fields[:9]) and (
+            vaporized_oil_ratio is None or is_contiguous_float64(vaporized_oil_ratio)
+        ):
+            outside = evaluate_flat_phase(
+                cells=region_cells,  # type: ignore[arg-type]
+                every_cell=every_cell,
+                tables=gas_tables,
+                pressure=gas_pressure,
+                temperature=temperature,
+                state=vaporized_oil_ratio if vaporized_oil_ratio is not None else no_state,
+                saturated=gas_is_saturated,  # type: ignore[arg-type]
+                has_state=vaporized_oil_ratio is not None,
+                switching_only=switching_only,
+                fields=get_flat_cache_fields(gas_fields, with_ratio=False),
+            )
+            gas_table.warn_outside_pressure_range(outside)
+            done.add(FluidPhase.GAS)
+    return frozenset(done)
+
+
 def compute_pvt_cache(
     pressure: CellArray,
     temperature: CellArray,
@@ -349,11 +644,11 @@ def compute_pvt_cache(
     Groups cells by `pvt_region` (typically a handful of regions, not
     `n_cells` of them) and evaluates each region's `PVTTable`s once per
     property, vectorised over that region's cells - never a per-cell Python
-    loop. This function itself is not, and can't be, `@njit`-compiled: the
-    underlying tables interpolate via `scipy`, which numba can't call.
-    Derived, arithmetic-only quantities (mobility and its derivatives) belong
-    in `caches.mobility`'s jitted kernel instead, consuming this cache's
-    output as plain arrays.
+    loop. A phase whose tables are linear is evaluated in one compiled pass over the region's
+    cells instead (`evaluate_fused_phases`), to the same bits, when the saturation pressures are
+    not frozen, the cache holds no diagnostics and the regimes are imposed. Other phases take the
+    per-property queries below. Derived, arithmetic-only quantities (mobility and its derivatives)
+    belong in `caches.mobility`'s jitted kernel, consuming this cache's output as plain arrays.
 
     A region with no oil table holds inert oil properties instead of `NaN`: unit formation volume
     factor and viscosity, zero density, compressibility, solution gas-oil ratio and derivatives, a
@@ -497,6 +792,7 @@ def compute_pvt_cache(
         raise ValueError(
             "`diagnostics` needs a cache built with them: `make_new_cache(..., diagnostics=True)`."
         )
+
     diagnostics = holds_diagnostics if diagnostics is None else diagnostics
     if switching_only:
         diagnostics = False
@@ -526,8 +822,49 @@ def compute_pvt_cache(
     run_oil = phases is None or FluidPhase.OIL in phases
     run_water = phases is None or FluidPhase.WATER in phases
     run_gas = phases is None or FluidPhase.GAS in phases
+
+    # The compiled passes read what the solver imposes (regimes) and write the cache directly, so
+    # they stand in for the general path wherever the saturation pressures are not frozen and no
+    # diagnostic is asked for
+    fuse = not freeze_saturation_pressure and not diagnostics
+    water_pressure_all = gas_pressure_all = pressure
+    if fuse and has_capillary_pressure:
+        water_pressure_all, _, gas_pressure_all = compute_phase_pressures(
+            pressure=pressure,  # type: ignore[arg-type]
+            reference_phase=typing.cast("FluidPhase", reference_phase),
+            oil_water_capillary_pressure=oil_water_capillary_pressure,  # type: ignore[arg-type]
+            gas_oil_capillary_pressure=gas_oil_capillary_pressure,  # type: ignore[arg-type]
+            gas_water_capillary_pressure=gas_water_capillary_pressure,  # type: ignore[arg-type]
+        )
+
     for region, mask in groups:
         tables = pvt[int(region)].tables
+        fused = (
+            evaluate_fused_phases(
+                cache=cache,
+                tables=tables,
+                cells=mask,
+                pressure=pressure,
+                water_pressure=water_pressure_all,
+                gas_pressure=gas_pressure_all,
+                temperature=temperature,
+                solution_gas_oil_ratio=solution_gas_oil_ratio,
+                vaporized_oil_ratio=vaporized_oil_ratio,
+                oil_is_saturated=oil_is_saturated,
+                gas_is_saturated=gas_is_saturated,
+                solution_gor_ceiling=solution_gor_ceiling,
+                vaporized_oil_ratio_ceiling=vaporized_oil_ratio_ceiling,
+                phases=(run_oil, run_water, run_gas),
+                switching_only=switching_only,
+            )
+            if fuse
+            else frozenset()
+        )
+        evaluate_oil = run_oil and FluidPhase.OIL not in fused
+        evaluate_water = run_water and FluidPhase.WATER not in fused
+        evaluate_gas = run_gas and FluidPhase.GAS not in fused
+        if not (evaluate_oil or evaluate_water or evaluate_gas):
+            continue
 
         p = pressure[mask]
         p_water = p_gas = p
@@ -556,7 +893,7 @@ def compute_pvt_cache(
         s = salinity[mask] if salinity is not None else None
 
         oil = tables.oil
-        if run_oil and oil is not None:
+        if evaluate_oil and oil is not None:
             oil_regime = None
             capped_oil = None
             saturated_solution_gor = None
@@ -712,7 +1049,7 @@ def compute_pvt_cache(
                     )
                     if state_derivative is not None:
                         field[mask] = state_derivative
-        elif run_oil:
+        elif evaluate_oil:
             # A region with no oil holds inert oil properties, so that nothing built from them
             # (mobility, transmissibility) turns a zero oil saturation into `NaN`. The oil has no
             # volume (`Bo = 1`), no mass (`ρo = 0`) and no flow (`μo = 1` with a zero relative
@@ -737,7 +1074,7 @@ def compute_pvt_cache(
                 cache.dpb_drs[mask] = 0.0  # type: ignore[index]
 
         water = tables.water
-        if run_water and water is not None:
+        if evaluate_water and water is not None:
             # Water holding dissolved gas swells, when its table says by how much
             dissolved_gas = (
                 typing.cast(CellArray, gas_solubility_in_water[mask])
@@ -809,7 +1146,7 @@ def compute_pvt_cache(
                                 )
                     cache.dbw_drsw[mask] = np.where(water_regime, np.nan, cache.dbw_drsw[mask])
                     cache.dρw_drsw[mask] = np.where(water_regime, np.nan, cache.dρw_drsw[mask])
-        elif run_water:
+        elif evaluate_water:
             # A region with no water table holds inert water, as one with no oil table holds inert
             # oil: no volume (`Bw = 1`), no mass (`ρw = 0`) and no flow (`μw = 1` with a zero
             # relative permeability), so a zero water saturation does not turn into `NaN`.
@@ -818,7 +1155,7 @@ def compute_pvt_cache(
                     getattr(cache, name)[mask] = value
 
         gas = tables.gas
-        if run_gas and gas is not None:
+        if evaluate_gas and gas is not None:
             rv_state: CellArray | None
             if freeze_saturation_pressure:
                 # An undersaturated gas keeps the `Rv` of its frozen dew point
@@ -956,7 +1293,7 @@ def compute_pvt_cache(
                 if vaporized_water is not None:
                     cache.vaporized_water_gas_ratio[mask] = vaporized_water
                     cache.drvw_dp[mask] = gas.drvw_dp(p_gas, t)  # type: ignore[assignment]
-        elif run_gas:
+        elif evaluate_gas:
             # A region with no gas table holds inert gas: no volume (`Bg = 1`), no mass
             # (`ρg = 0`), no flow (`μg = 1` with a zero relative permeability) and no vaporized
             # oil. Its dew point is the pressure, as the saturation pressure of the inert oil is.

@@ -20,6 +20,7 @@ import numpy.typing as npt
 
 from bores.errors import ValidationError
 from bores.types import (
+    AnyDimension,
     Boolean,
     Integer,
     NDimension,
@@ -55,7 +56,7 @@ enough that the scratch arrays of a run are made rarely."""
 
 
 @numba.njit(cache=True, inline="always", error_model="numpy")
-def end_slope(
+def compute_cubic_end_slope(
     near_spacing: Number,
     next_spacing: Number,
     near_secant: Number,
@@ -97,7 +98,7 @@ def end_slope(
 
 
 @numba.njit(cache=True, error_model="numpy")
-def fit_slopes(
+def fit_cubic_slopes(
     knots: NumberArray[OneDimension],
     values: NumberArray[OneDimension],
     value_rates: NumberArray[OneDimension],
@@ -164,7 +165,7 @@ def fit_slopes(
             second_spacing, second_secant, second_rate = spacing, secant, rate
         previous_spacing, previous_secant, previous_rate = spacing, secant, rate
 
-    slopes[0], slope_rates[0] = end_slope(
+    slopes[0], slope_rates[0] = compute_cubic_end_slope(
         near_spacing=first_spacing,
         next_spacing=second_spacing,
         near_secant=first_secant,
@@ -177,7 +178,7 @@ def fit_slopes(
     inner_rate = (
         (value_rates[count - 2] - value_rates[count - 3]) / inner_spacing if rates else 0.0
     )
-    slopes[count - 1], slope_rates[count - 1] = end_slope(
+    slopes[count - 1], slope_rates[count - 1] = compute_cubic_end_slope(
         near_spacing=previous_spacing,
         next_spacing=inner_spacing,
         near_secant=previous_secant,
@@ -188,7 +189,7 @@ def fit_slopes(
 
 
 @numba.njit(cache=True, error_model="numpy")
-def evaluate_stage(
+def evaluate_cubic_with_sensitivity(
     knots: NumberArray[OneDimension],
     values: NumberArray[OneDimension],
     value_rates: NumberArray[OneDimension],
@@ -216,7 +217,7 @@ def evaluate_stage(
         differentiated (zero when `rates` is false).
     """
     count = knots.shape[0]
-    fit_slopes(
+    fit_cubic_slopes(
         knots=knots,
         values=values,
         value_rates=value_rates,
@@ -256,7 +257,7 @@ def evaluate_stage(
 
 
 @numba.njit(cache=True, error_model="numpy")
-def fit_pressure_slopes(
+def fit_pressure_cubic_slopes(
     pressures: NumberArray[OneDimension], table: NumberArray[TwoDimensions]
 ) -> NumberArray[TwoDimensions]:
     """
@@ -273,7 +274,7 @@ def fit_pressure_slopes(
     slopes = np.empty(rows)
     slope_rates = np.empty(rows)
     for column in range(columns):
-        fit_slopes(
+        fit_cubic_slopes(
             knots=pressures,
             values=table[:, column],  # type: ignore[arg-type]
             value_rates=no_rates,
@@ -286,7 +287,7 @@ def fit_pressure_slopes(
 
 
 @numba.njit(cache=True, error_model="numpy")
-def pressure_stage(
+def evaluate_pressure_cubics(
     pressures: NumberArray[OneDimension],
     table: NumberArray[TwoDimensions],
     slopes: NumberArray[TwoDimensions],
@@ -303,7 +304,7 @@ def pressure_stage(
     :param table: The property, with one row per pressure and one column per combination of
         the other axes.
     :param slopes: The slope of each column's cubic at every pressure knot, from
-        `fit_pressure_slopes`.
+        `fit_pressure_cubic_slopes`.
     :param pressure: The pressure to evaluate at.
     :param values: Output. Receives the property in each column of the run.
     :param value_rates: Output. Receives the derivative of each value with respect to pressure.
@@ -349,7 +350,7 @@ def pressure_stage(
 
 
 @numba.njit(cache=True, error_model="numpy")
-def evaluate_2d_chunk(
+def evaluate_cubic_2d_chunk(
     pressures: NumberArray[OneDimension],
     temperatures: NumberArray[OneDimension],
     table: NumberArray[TwoDimensions],
@@ -371,7 +372,7 @@ def evaluate_2d_chunk(
     :param temperatures: Temperature knots, strictly increasing.
     :param table: The property, with shape `(n_pressures, n_temperatures)`.
     :param slopes: The slope of each temperature column's cubic at every pressure knot, from
-        `fit_pressure_slopes`.
+        `fit_pressure_cubic_slopes`.
     :param query_pressures: Pressure of each point.
     :param query_temperatures: Temperature of each point, one per entry of `query_pressures`.
     :param start: Index of the first point of the run.
@@ -387,7 +388,7 @@ def evaluate_2d_chunk(
     fit = np.empty(n_temperatures)
     fit_rate = np.empty(n_temperatures)
     for query in range(start, stop):
-        pressure_stage(
+        evaluate_pressure_cubics(
             pressures=pressures,
             table=table,
             slopes=slopes,
@@ -397,7 +398,7 @@ def evaluate_2d_chunk(
             first_column=0,
             rates=rates,
         )
-        value, rate = evaluate_stage(
+        value, rate = evaluate_cubic_with_sensitivity(
             knots=temperatures,
             values=over_pressure,
             value_rates=over_pressure_rate,
@@ -412,7 +413,7 @@ def evaluate_2d_chunk(
 
 
 @numba.njit(cache=True, error_model="numpy")
-def evaluate_2d_serial(
+def evaluate_cubic_2d_serial(
     pressures: NumberArray[OneDimension],
     temperatures: NumberArray[OneDimension],
     table: NumberArray[TwoDimensions],
@@ -423,8 +424,8 @@ def evaluate_2d_serial(
     out_values: NumberArray[OneDimension],
     out_rates: NumberArray[OneDimension],
 ) -> None:
-    """Interpolates at every point, on one thread. See `evaluate_2d_chunk`."""
-    evaluate_2d_chunk(
+    """Interpolates at every point, on one thread. See `evaluate_cubic_2d_chunk`."""
+    evaluate_cubic_2d_chunk(
         pressures=pressures,
         temperatures=temperatures,
         table=table,
@@ -440,7 +441,7 @@ def evaluate_2d_serial(
 
 
 @numba.njit(parallel=True, cache=True, error_model="numpy")
-def evaluate_2d_parallel(
+def evaluate_cubic_2d_parallel(
     pressures: NumberArray[OneDimension],
     temperatures: NumberArray[OneDimension],
     table: NumberArray[TwoDimensions],
@@ -456,7 +457,7 @@ def evaluate_2d_parallel(
     count = query_pressures.shape[0]
     chunk_size = (count + chunk_count - 1) // chunk_count
     for chunk in numba.prange(chunk_count):
-        evaluate_2d_chunk(
+        evaluate_cubic_2d_chunk(
             pressures=pressures,
             temperatures=temperatures,
             table=table,
@@ -472,7 +473,7 @@ def evaluate_2d_parallel(
 
 
 @numba.njit(cache=True, error_model="numpy")
-def evaluate_3d_chunk(
+def evaluate_cubic_3d_chunk(
     pressures: NumberArray[OneDimension],
     temperatures: NumberArray[OneDimension],
     third_axis: NumberArray[OneDimension],
@@ -497,7 +498,7 @@ def evaluate_3d_chunk(
     :param table: The property, with one row per pressure and one column per
         `(temperature, third axis)` node, temperature varying slowest.
     :param slopes: The slope of each column's cubic at every pressure knot, from
-        `fit_pressure_slopes`.
+        `fit_pressure_cubic_slopes`.
     :param points: The points to evaluate at, with shape `(n, 3)` and columns pressure,
         temperature and the third quantity.
     :param start: Index of the first point of the run.
@@ -519,7 +520,7 @@ def evaluate_3d_chunk(
     fit_temperature_rate = np.empty(n_temperatures)
     for query in range(start, stop):
         for temperature in range(n_temperatures):
-            pressure_stage(
+            evaluate_pressure_cubics(
                 pressures=pressures,
                 table=table,
                 slopes=slopes,
@@ -529,17 +530,19 @@ def evaluate_3d_chunk(
                 first_column=temperature * n_third,
                 rates=rates,
             )
-            over_third[temperature], over_third_rate[temperature] = evaluate_stage(
-                knots=third_axis,
-                values=over_pressure,
-                value_rates=over_pressure_rate,
-                query=points[query, 2],
-                slopes=fit,
-                slope_rates=fit_rate,
-                rates=rates,
+            over_third[temperature], over_third_rate[temperature] = (
+                evaluate_cubic_with_sensitivity(
+                    knots=third_axis,
+                    values=over_pressure,
+                    value_rates=over_pressure_rate,
+                    query=points[query, 2],
+                    slopes=fit,
+                    slope_rates=fit_rate,
+                    rates=rates,
+                )
             )
 
-        value, rate = evaluate_stage(
+        value, rate = evaluate_cubic_with_sensitivity(
             knots=temperatures,
             values=over_third,
             value_rates=over_third_rate,
@@ -554,7 +557,7 @@ def evaluate_3d_chunk(
 
 
 @numba.njit(cache=True, error_model="numpy")
-def evaluate_3d_serial(
+def evaluate_cubic_3d_serial(
     pressures: NumberArray[OneDimension],
     temperatures: NumberArray[OneDimension],
     third_axis: NumberArray[OneDimension],
@@ -565,8 +568,8 @@ def evaluate_3d_serial(
     out_values: NumberArray[OneDimension],
     out_rates: NumberArray[OneDimension],
 ) -> None:
-    """Interpolates at every point, on one thread. See `evaluate_3d_chunk`."""
-    evaluate_3d_chunk(
+    """Interpolates at every point, on one thread. See `evaluate_cubic_3d_chunk`."""
+    evaluate_cubic_3d_chunk(
         pressures=pressures,
         temperatures=temperatures,
         third_axis=third_axis,
@@ -582,7 +585,7 @@ def evaluate_3d_serial(
 
 
 @numba.njit(parallel=True, cache=True, error_model="numpy")
-def evaluate_3d_parallel(
+def evaluate_cubic_3d_parallel(
     pressures: NumberArray[OneDimension],
     temperatures: NumberArray[OneDimension],
     third_axis: NumberArray[OneDimension],
@@ -598,7 +601,7 @@ def evaluate_3d_parallel(
     count = points.shape[0]
     chunk_size = (count + chunk_count - 1) // chunk_count
     for chunk in numba.prange(chunk_count):
-        evaluate_3d_chunk(
+        evaluate_cubic_3d_chunk(
             pressures=pressures,
             temperatures=temperatures,
             third_axis=third_axis,
@@ -613,7 +616,7 @@ def evaluate_3d_parallel(
         )
 
 
-def run_cubic(
+def dispatch_cubic_evaluation(
     *,
     serial: typing.Any,
     parallel: typing.Any,
@@ -647,7 +650,7 @@ def run_cubic(
     return out_rates if rates else out_values
 
 
-def check_knots(*, name: str, knots: NumberArray[OneDimension]) -> None:
+def validate_knots(*, name: str, knots: NumberArray[OneDimension]) -> None:
     """
     Checks that an axis has at least two knots and that they strictly increase.
 
@@ -663,13 +666,13 @@ def check_knots(*, name: str, knots: NumberArray[OneDimension]) -> None:
 
 
 @numba.njit(cache=True, inline="always", error_model="numpy")
-def hermite_point(
+def evaluate_hermite_point(
     knots: NumberArray[OneDimension],
     values: NumberArray[OneDimension],
     slopes: NumberArray[OneDimension],
     query: Number,
-    derivative: bool,
-    bounded: bool,
+    derivative: Boolean,
+    bounded: Boolean,
 ) -> Number:
     """
     Evaluates a cubic Hermite curve, or its slope, at one position. Outside the knots the cubic
@@ -715,17 +718,17 @@ def hermite_point(
 
 
 @numba.njit(cache=True, inline="always", error_model="numpy")
-def hermite_point_with_slope(
+def evaluate_hermite_point_and_slope(
     knots: NumberArray[OneDimension],
     values: NumberArray[OneDimension],
     slopes: NumberArray[OneDimension],
     query: Number,
-    bounded: bool,
+    bounded: Boolean,
 ) -> tuple[Number, Number]:
     """
     Evaluates a cubic Hermite curve and its slope at one position, from one interval search.
 
-    Each is exactly what `hermite_point` returns for it.
+    Each is exactly what `evaluate_hermite_point` returns for it.
 
     :param knots: Positions of the data, strictly increasing.
     :param values: The data at each knot.
@@ -766,18 +769,18 @@ def hermite_point_with_slope(
 
 
 @numba.njit(cache=True, error_model="numpy")
-def evaluate_1d_serial(
+def evaluate_cubic_1d_serial(
     knots: NumberArray[OneDimension],
     values: NumberArray[OneDimension],
     slopes: NumberArray[OneDimension],
     queries: NumberArray[OneDimension],
-    derivative: bool,
-    bounded: bool,
+    derivative: Boolean,
+    bounded: Boolean,
     out: NumberArray[OneDimension],
 ) -> None:
     """Evaluates the curve or its slope at every query, on one thread."""
     for query in range(queries.shape[0]):
-        out[query] = hermite_point(
+        out[query] = evaluate_hermite_point(
             knots=knots,
             values=values,
             slopes=slopes,
@@ -788,18 +791,18 @@ def evaluate_1d_serial(
 
 
 @numba.njit(parallel=True, cache=True, error_model="numpy")
-def evaluate_1d_parallel(
+def evaluate_cubic_1d_parallel(
     knots: NumberArray[OneDimension],
     values: NumberArray[OneDimension],
     slopes: NumberArray[OneDimension],
     queries: NumberArray[OneDimension],
-    derivative: bool,
-    bounded: bool,
+    derivative: Boolean,
+    bounded: Boolean,
     out: NumberArray[OneDimension],
 ) -> None:
     """Evaluates the curve or its slope at every query, across the threads."""
     for query in numba.prange(queries.shape[0]):
-        out[query] = hermite_point(
+        out[query] = evaluate_hermite_point(
             knots=knots,
             values=values,
             slopes=slopes,
@@ -821,7 +824,7 @@ def invert_hermite_point(
 
     A target outside the range of the data gives the first or last knot. Inside, the interval is
     found from the data and the root is bracketed there and solved by Newton steps that fall
-    back to bisection, so it is the exact inverse of the curve that `hermite_point` evaluates.
+    back to bisection, so it is the exact inverse of the curve that `evaluate_hermite_point` evaluates.
 
     :param knots: Positions of the data, strictly increasing.
     :param values: The data at each knot, increasing.
@@ -874,7 +877,7 @@ def invert_hermite_point(
 
 
 @numba.njit(cache=True, error_model="numpy")
-def invert_1d_serial(
+def invert_cubic_1d_serial(
     knots: NumberArray[OneDimension],
     values: NumberArray[OneDimension],
     slopes: NumberArray[OneDimension],
@@ -889,7 +892,7 @@ def invert_1d_serial(
 
 
 @numba.njit(parallel=True, cache=True, error_model="numpy")
-def invert_1d_parallel(
+def invert_cubic_1d_parallel(
     knots: NumberArray[OneDimension],
     values: NumberArray[OneDimension],
     slopes: NumberArray[OneDimension],
@@ -903,7 +906,7 @@ def invert_1d_parallel(
         )
 
 
-def prepare_1d(
+def prepare_cubic_1d(
     *, knots: NumberArray[NDimension], values: NumberArray[NDimension]
 ) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension], NumberArray[OneDimension]]:
     """
@@ -917,13 +920,13 @@ def prepare_1d(
     """
     knot_array = np.ascontiguousarray(knots, dtype=np.float64)
     value_array = np.ascontiguousarray(values, dtype=np.float64)
-    check_knots(name="knots", knots=knot_array)  # type: ignore[arg-type]
+    validate_knots(name="knots", knots=knot_array)  # type: ignore[arg-type]
     if value_array.shape != knot_array.shape:
         raise ValidationError(
             f"values have shape {value_array.shape} but the knots have shape {knot_array.shape}"
         )
     slopes = np.empty_like(knot_array)
-    fit_slopes(
+    fit_cubic_slopes(
         knots=knot_array,  # type: ignore[arg-type]
         values=value_array,  # type: ignore[arg-type]
         value_rates=np.zeros_like(knot_array),  # type: ignore[arg-type]
@@ -945,8 +948,8 @@ class CubicCurve:
         knots: NumberArray[NDimension],
         values: NumberArray[NDimension],
         *,
-        derivative: bool = False,
-        bounded: bool = False,
+        derivative: Boolean = False,
+        bounded: Boolean = False,
         dtype: npt.DTypeLike = np.float64,
     ) -> None:
         """
@@ -959,7 +962,7 @@ class CubicCurve:
         :raises ValidationError: If the axis is too short or does not strictly increase, or the
             data does not match it.
         """
-        self.x, self.values, self.slopes = prepare_1d(knots=knots, values=values)
+        self.x, self.values, self.slopes = prepare_cubic_1d(knots=knots, values=values)
         """Knots, data and slope of the cubic at each knot."""
         self.derivative = derivative
         """Whether the curve is the slope of the cubic."""
@@ -979,7 +982,9 @@ class CubicCurve:
         flat = np.ascontiguousarray(queries.ravel())
         out = np.empty(flat.shape[0])
         kernel = (
-            evaluate_1d_parallel if flat.shape[0] >= PARALLEL_THRESHOLD else evaluate_1d_serial
+            evaluate_cubic_1d_parallel
+            if flat.shape[0] >= PARALLEL_THRESHOLD
+            else evaluate_cubic_1d_serial
         )
         kernel(
             knots=self.x,
@@ -1012,7 +1017,7 @@ def build_pchip_1d_inverse(
     :raises ValidationError: If the axis is too short or does not strictly increase, the data
         does not match it, or the data decreases.
     """
-    knot_array, value_array, slopes = prepare_1d(knots=knots, values=values)
+    knot_array, value_array, slopes = prepare_cubic_1d(knots=knots, values=values)
     if not np.all(np.diff(value_array) >= 0.0):
         raise ValidationError("values must not decrease to be inverted")
 
@@ -1026,7 +1031,11 @@ def build_pchip_1d_inverse(
         targets = np.asarray(y, dtype=np.float64)
         flat = np.ascontiguousarray(targets.ravel())
         out = np.empty(flat.shape[0])
-        kernel = invert_1d_parallel if flat.shape[0] >= PARALLEL_THRESHOLD else invert_1d_serial
+        kernel = (
+            invert_cubic_1d_parallel
+            if flat.shape[0] >= PARALLEL_THRESHOLD
+            else invert_cubic_1d_serial
+        )
         kernel(knots=knot_array, values=value_array, slopes=slopes, targets=flat, out=out)  # type: ignore[arg-type]
         return typing.cast(
             "NumberArray[NDimension]", out.astype(dtype, copy=False).reshape(targets.shape)
@@ -1035,7 +1044,7 @@ def build_pchip_1d_inverse(
     return inverse
 
 
-def prepare_2d(
+def prepare_cubic_2d(
     *,
     pressures: NumberArray[NDimension],
     temperatures: NumberArray[NDimension],
@@ -1060,14 +1069,14 @@ def prepare_2d(
     pressure_knots = np.ascontiguousarray(pressures, dtype=np.float64)
     temperature_knots = np.ascontiguousarray(temperatures, dtype=np.float64)
     values = np.ascontiguousarray(table, dtype=np.float64)
-    check_knots(name="pressures", knots=pressure_knots)  # type: ignore[arg-type]
-    check_knots(name="temperatures", knots=temperature_knots)  # type: ignore[arg-type]
+    validate_knots(name="pressures", knots=pressure_knots)  # type: ignore[arg-type]
+    validate_knots(name="temperatures", knots=temperature_knots)  # type: ignore[arg-type]
     if values.shape != (pressure_knots.size, temperature_knots.size):
         raise ValidationError(
             f"The table has shape {values.shape} but the axes give "
             f"({pressure_knots.size}, {temperature_knots.size})."
         )
-    slopes = fit_pressure_slopes(pressures=pressure_knots, table=values)  # type: ignore[arg-type]
+    slopes = fit_pressure_cubic_slopes(pressures=pressure_knots, table=values)  # type: ignore[arg-type]
     return pressure_knots, temperature_knots, values, slopes  # type: ignore[return-value]
 
 
@@ -1089,7 +1098,7 @@ def build_pchip_2d_interpolator(
     :raises ValidationError: If an axis is too short or does not strictly increase, or the
         table does not fit the axes.
     """
-    pressure_knots, temperature_knots, values, slopes = prepare_2d(
+    pressure_knots, temperature_knots, values, slopes = prepare_cubic_2d(
         pressures=pressures, temperatures=temperatures, table=table
     )
 
@@ -1107,9 +1116,9 @@ def build_pchip_2d_interpolator(
             np.asarray(pressure, dtype=np.float64),  # type: ignore[arg-type]
             np.asarray(temperature, dtype=np.float64),  # type: ignore[arg-type]
         )
-        result = run_cubic(
-            serial=evaluate_2d_serial,
-            parallel=evaluate_2d_parallel,
+        result = dispatch_cubic_evaluation(
+            serial=evaluate_cubic_2d_serial,
+            parallel=evaluate_cubic_2d_parallel,
             count=pressure.size,
             arrays=dict(
                 pressures=pressure_knots,
@@ -1149,7 +1158,7 @@ def build_pchip_2d_derivative_interpolator(
     :raises ValidationError: If an axis is too short or does not strictly increase, or the
         table does not fit the axes.
     """
-    pressure_knots, temperature_knots, values, slopes = prepare_2d(
+    pressure_knots, temperature_knots, values, slopes = prepare_cubic_2d(
         pressures=pressures, temperatures=temperatures, table=table
     )
 
@@ -1167,9 +1176,9 @@ def build_pchip_2d_derivative_interpolator(
             np.asarray(pressure, dtype=np.float64),  # type: ignore[arg-type]
             np.asarray(temperature, dtype=np.float64),  # type: ignore[arg-type]
         )
-        rate = run_cubic(
-            serial=evaluate_2d_serial,
-            parallel=evaluate_2d_parallel,
+        rate = dispatch_cubic_evaluation(
+            serial=evaluate_cubic_2d_serial,
+            parallel=evaluate_cubic_2d_parallel,
             count=pressure.size,
             arrays=dict(
                 pressures=pressure_knots,
@@ -1188,7 +1197,7 @@ def build_pchip_2d_derivative_interpolator(
     return derivative
 
 
-def prepare_3d(
+def prepare_cubic_3d(
     *,
     pressures: NumberArray[NDimension],
     temperatures: NumberArray[NDimension],
@@ -1218,14 +1227,14 @@ def prepare_3d(
     temperature_knots = np.ascontiguousarray(temperatures, dtype=np.float64)
     third_knots = np.ascontiguousarray(third_axis, dtype=np.float64)
     values = np.asarray(table, dtype=np.float64)
-    check_knots(name="pressures", knots=pressure_knots)  # type: ignore[arg-type]
-    check_knots(name="temperatures", knots=temperature_knots)  # type: ignore[arg-type]
-    check_knots(name="third axis", knots=third_knots)  # type: ignore[arg-type]
+    validate_knots(name="pressures", knots=pressure_knots)  # type: ignore[arg-type]
+    validate_knots(name="temperatures", knots=temperature_knots)  # type: ignore[arg-type]
+    validate_knots(name="third axis", knots=third_knots)  # type: ignore[arg-type]
     expected = (pressure_knots.size, temperature_knots.size, third_knots.size)
     if values.shape != expected:
         raise ValidationError(f"The table has shape {values.shape} but the axes give {expected}.")
     columns = np.ascontiguousarray(values.reshape(pressure_knots.size, -1))
-    slopes = fit_pressure_slopes(pressures=pressure_knots, table=columns)  # type: ignore[arg-type]
+    slopes = fit_pressure_cubic_slopes(pressures=pressure_knots, table=columns)  # type: ignore[arg-type]
     return pressure_knots, temperature_knots, third_knots, columns, slopes  # type: ignore[return-value]
 
 
@@ -1251,7 +1260,7 @@ def build_pchip_3d_interpolator(
     :raises ValidationError: If an axis is too short or does not strictly increase, or the
         table does not fit the axes.
     """
-    pressure_knots, temperature_knots, third_knots, columns, slopes = prepare_3d(
+    pressure_knots, temperature_knots, third_knots, columns, slopes = prepare_cubic_3d(
         pressures=pressures, temperatures=temperatures, third_axis=third_axis, table=table
     )
 
@@ -1264,9 +1273,9 @@ def build_pchip_3d_interpolator(
         :returns: The property at each point.
         """
         queries = np.ascontiguousarray(np.atleast_2d(points), dtype=np.float64)
-        result = run_cubic(
-            serial=evaluate_3d_serial,
-            parallel=evaluate_3d_parallel,
+        result = dispatch_cubic_evaluation(
+            serial=evaluate_cubic_3d_serial,
+            parallel=evaluate_cubic_3d_parallel,
             count=queries.shape[0],
             arrays=dict(
                 pressures=pressure_knots,
@@ -1305,7 +1314,7 @@ def build_pchip_3d_derivative_interpolator(
     :raises ValidationError: If an axis is too short or does not strictly increase, or the
         table does not fit the axes.
     """
-    pressure_knots, temperature_knots, third_knots, columns, slopes = prepare_3d(
+    pressure_knots, temperature_knots, third_knots, columns, slopes = prepare_cubic_3d(
         pressures=pressures, temperatures=temperatures, third_axis=third_axis, table=table
     )
 
@@ -1319,9 +1328,9 @@ def build_pchip_3d_derivative_interpolator(
         """
         points = np.ascontiguousarray(np.atleast_2d(np.asarray(points, dtype=np.float64)))  # type: ignore[arg-type]
         queries = np.ascontiguousarray(np.atleast_2d(points), dtype=np.float64)
-        rate = run_cubic(
-            serial=evaluate_3d_serial,
-            parallel=evaluate_3d_parallel,
+        rate = dispatch_cubic_evaluation(
+            serial=evaluate_cubic_3d_serial,
+            parallel=evaluate_cubic_3d_parallel,
             count=queries.shape[0],
             arrays=dict(
                 pressures=pressure_knots,
@@ -1339,7 +1348,7 @@ def build_pchip_3d_derivative_interpolator(
 
 
 @numba.njit(cache=True, inline="always", error_model="numpy")
-def find_cell(knots: NumberArray[OneDimension], x: Number) -> Integer:
+def find_knot_interval(knots: NumberArray[OneDimension], x: Number) -> Integer:
     """
     Finds the knot interval holding `x`: the largest `i` in `[0, n - 2]` with `knots[i] <= x`.
 
@@ -1375,26 +1384,26 @@ class LinearTable(typing.NamedTuple):
     thirds: NumberArray[OneDimension]
     """Knots of the third axis, empty for a 2-D table."""
 
-    values: NumberArray[NDimension]
+    values: NumberArray[AnyDimension]
     """The tabulated function, `1 / B` for a reciprocal table."""
 
-    slopes: NumberArray[NDimension]
+    slopes: NumberArray[AnyDimension]
     """`∂g/∂P` of every pressure interval."""
 
-    reciprocal: bool
+    reciprocal: Boolean
     """Whether `values` holds `g = 1 / B`."""
 
 
 @numba.njit(cache=True, inline="always", error_model="numpy")
-def linear_2d_point(
+def evaluate_bilinear_point(
     pressures: NumberArray[OneDimension],
     temperatures: NumberArray[OneDimension],
     table: NumberArray[TwoDimensions],
     slopes: NumberArray[TwoDimensions],
     pressure: Number,
     temperature: Number,
-    reciprocal: bool,
-    derivative: bool,
+    reciprocal: Boolean,
+    derivative: Boolean,
 ) -> float:
     """
     Evaluates a bilinear table at one point, or its slope along pressure.
@@ -1417,8 +1426,8 @@ def linear_2d_point(
     """
     if pressure != pressure or temperature != temperature:
         return np.nan
-    i = find_cell(knots=pressures, x=pressure)
-    j = find_cell(knots=temperatures, x=temperature)
+    i = find_knot_interval(knots=pressures, x=pressure)
+    j = find_knot_interval(knots=temperatures, x=temperature)
     clamped_temperature = min(max(temperature, temperatures[0]), temperatures[-1])
     toward_next_temperature = (clamped_temperature - temperatures[j]) / (
         temperatures[j + 1] - temperatures[j]
@@ -1455,13 +1464,13 @@ def evaluate_linear_2d_serial(
     slopes: NumberArray[TwoDimensions],
     query_pressures: NumberArray[OneDimension],
     query_temperatures: NumberArray[OneDimension],
-    reciprocal: bool,
-    derivative: bool,
+    reciprocal: Boolean,
+    derivative: Boolean,
     out: NumberArray[OneDimension],
 ) -> None:
-    """Fills `out` with `linear_2d_point` at every query, on one thread."""
+    """Fills `out` with `evaluate_bilinear_point` at every query, on one thread."""
     for query in range(query_pressures.shape[0]):
-        out[query] = linear_2d_point(
+        out[query] = evaluate_bilinear_point(
             pressures=pressures,
             temperatures=temperatures,
             table=table,
@@ -1481,13 +1490,13 @@ def evaluate_linear_2d_parallel(
     slopes: NumberArray[TwoDimensions],
     query_pressures: NumberArray[OneDimension],
     query_temperatures: NumberArray[OneDimension],
-    reciprocal: bool,
-    derivative: bool,
+    reciprocal: Boolean,
+    derivative: Boolean,
     out: NumberArray[OneDimension],
 ) -> None:
-    """Fills `out` with `linear_2d_point` at every query, across the threads."""
+    """Fills `out` with `evaluate_bilinear_point` at every query, across the threads."""
     for query in numba.prange(query_pressures.shape[0]):
-        out[query] = linear_2d_point(
+        out[query] = evaluate_bilinear_point(
             pressures=pressures,
             temperatures=temperatures,
             table=table,
@@ -1500,15 +1509,15 @@ def evaluate_linear_2d_parallel(
 
 
 @numba.njit(cache=True, inline="always", error_model="numpy")
-def third_interval_slope(
+def compute_third_axis_slope(
     table: NumberArray[NDimension],
     thirds: NumberArray[OneDimension],
-    i: int,
-    j: int,
-    k: int,
-    p1: float,
-    t1: float,
-) -> float:
+    i: Integer,
+    j: Integer,
+    k: Integer,
+    p1: Number,
+    t1: Number,
+) -> Number:
     """
     Returns the slope along the third axis of interval `k`, blended over the cell `(i, j)`.
 
@@ -1538,7 +1547,7 @@ def third_interval_slope(
 
 
 @numba.njit(cache=True, inline="always", error_model="numpy")
-def linear_3d_point(
+def evaluate_trilinear_point(
     pressures: NumberArray[OneDimension],
     temperatures: NumberArray[OneDimension],
     thirds: NumberArray[OneDimension],
@@ -1547,10 +1556,10 @@ def linear_3d_point(
     pressure: Number,
     temperature: Number,
     third: Number,
-    reciprocal: bool,
-    derivative: bool,
-    along_third: bool,
-) -> float:
+    reciprocal: Boolean,
+    derivative: Boolean,
+    along_third: Boolean,
+) -> Number:
     """
     Evaluates a trilinear table at one point, or its slope along pressure or the third axis.
 
@@ -1577,9 +1586,10 @@ def linear_3d_point(
     """
     if pressure != pressure or temperature != temperature or third != third:
         return np.nan
-    i = find_cell(knots=pressures, x=pressure)
-    j = find_cell(knots=temperatures, x=temperature)
-    k = find_cell(knots=thirds, x=third)
+
+    i = find_knot_interval(knots=pressures, x=pressure)
+    j = find_knot_interval(knots=temperatures, x=temperature)
+    k = find_knot_interval(knots=thirds, x=third)
     t1 = (temperature - temperatures[j]) / (temperatures[j + 1] - temperatures[j])
     t0 = 1.0 - t1
     s1 = (third - thirds[k]) / (thirds[k + 1] - thirds[k])
@@ -1603,12 +1613,14 @@ def linear_3d_point(
     ) * p1
 
     if derivative and along_third:
-        slope = third_interval_slope(table=table, thirds=thirds, i=i, j=j, k=k, p1=p1, t1=t1)
+        slope = compute_third_axis_slope(table=table, thirds=thirds, i=i, j=j, k=k, p1=p1, t1=t1)
         if k > 0 and third == thirds[k]:
             # On a knot the two intervals disagree; take their mean, as a central difference does
             slope = 0.5 * (
                 slope
-                + third_interval_slope(table=table, thirds=thirds, i=i, j=j, k=k - 1, p1=p1, t1=t1)
+                + compute_third_axis_slope(
+                    table=table, thirds=thirds, i=i, j=j, k=k - 1, p1=p1, t1=t1
+                )
             )
         return -slope / (value * value) if reciprocal else slope
 
@@ -1627,14 +1639,14 @@ def evaluate_linear_3d_serial(
     table: NumberArray[NDimension],
     slopes: NumberArray[NDimension],
     points: NumberArray[TwoDimensions],
-    reciprocal: bool,
-    derivative: bool,
-    along_third: bool,
+    reciprocal: Boolean,
+    derivative: Boolean,
+    along_third: Boolean,
     out: NumberArray[OneDimension],
 ) -> None:
-    """Fills `out` with `linear_3d_point` at every row of `points`, on one thread."""
+    """Fills `out` with `evaluate_trilinear_point` at every row of `points`, on one thread."""
     for query in range(points.shape[0]):
-        out[query] = linear_3d_point(
+        out[query] = evaluate_trilinear_point(
             pressures=pressures,
             temperatures=temperatures,
             thirds=thirds,
@@ -1657,14 +1669,14 @@ def evaluate_linear_3d_parallel(
     table: NumberArray[NDimension],
     slopes: NumberArray[NDimension],
     points: NumberArray[TwoDimensions],
-    reciprocal: bool,
-    derivative: bool,
-    along_third: bool,
+    reciprocal: Boolean,
+    derivative: Boolean,
+    along_third: Boolean,
     out: NumberArray[OneDimension],
 ) -> None:
-    """Fills `out` with `linear_3d_point` at every row of `points`, across the threads."""
+    """Fills `out` with `evaluate_trilinear_point` at every row of `points`, across the threads."""
     for query in numba.prange(points.shape[0]):
-        out[query] = linear_3d_point(
+        out[query] = evaluate_trilinear_point(
             pressures=pressures,
             temperatures=temperatures,
             thirds=thirds,
@@ -1685,20 +1697,20 @@ def evaluate_linear_split_serial(
     saturated_temperatures: NumberArray[OneDimension],
     saturated_table: NumberArray[TwoDimensions],
     saturated_slopes: NumberArray[TwoDimensions],
-    saturated_reciprocal: bool,
+    saturated_reciprocal: Boolean,
     branch_pressures: NumberArray[OneDimension],
     branch_temperatures: NumberArray[OneDimension],
     branch_thirds: NumberArray[OneDimension],
     branch_table: NumberArray[NDimension],
     branch_slopes: NumberArray[NDimension],
-    branch_reciprocal: bool,
+    branch_reciprocal: Boolean,
     pressure: NumberArray[OneDimension],
     temperature: NumberArray[OneDimension],
     state: NumberArray[OneDimension],
     saturation_pressure: NumberArray[OneDimension],
     regime: NumberArray[OneDimension],
-    use_regime: bool,
-    derivative: bool,
+    use_regime: Boolean,
+    derivative: Boolean,
     out: NumberArray[OneDimension],
 ) -> None:
     """
@@ -1710,7 +1722,7 @@ def evaluate_linear_split_serial(
     for i in range(pressure.shape[0]):
         saturated = regime[i] != 0 if use_regime else pressure[i] <= saturation_pressure[i]
         if saturated:
-            out[i] = linear_2d_point(
+            out[i] = evaluate_bilinear_point(
                 pressures=saturated_pressures,
                 temperatures=saturated_temperatures,
                 table=saturated_table,
@@ -1721,7 +1733,7 @@ def evaluate_linear_split_serial(
                 derivative=derivative,
             )
         else:
-            out[i] = linear_3d_point(
+            out[i] = evaluate_trilinear_point(
                 pressures=branch_pressures,
                 temperatures=branch_temperatures,
                 thirds=branch_thirds,
@@ -1742,27 +1754,27 @@ def evaluate_linear_split_parallel(
     saturated_temperatures: NumberArray[OneDimension],
     saturated_table: NumberArray[TwoDimensions],
     saturated_slopes: NumberArray[TwoDimensions],
-    saturated_reciprocal: bool,
+    saturated_reciprocal: Boolean,
     branch_pressures: NumberArray[OneDimension],
     branch_temperatures: NumberArray[OneDimension],
     branch_thirds: NumberArray[OneDimension],
     branch_table: NumberArray[NDimension],
     branch_slopes: NumberArray[NDimension],
-    branch_reciprocal: bool,
+    branch_reciprocal: Boolean,
     pressure: NumberArray[OneDimension],
     temperature: NumberArray[OneDimension],
     state: NumberArray[OneDimension],
     saturation_pressure: NumberArray[OneDimension],
     regime: NumberArray[OneDimension],
-    use_regime: bool,
-    derivative: bool,
+    use_regime: Boolean,
+    derivative: Boolean,
     out: NumberArray[OneDimension],
 ) -> None:
     """As `evaluate_linear_split_serial`, across the threads."""
     for i in numba.prange(pressure.shape[0]):
         saturated = regime[i] != 0 if use_regime else pressure[i] <= saturation_pressure[i]
         if saturated:
-            out[i] = linear_2d_point(
+            out[i] = evaluate_bilinear_point(
                 pressures=saturated_pressures,
                 temperatures=saturated_temperatures,
                 table=saturated_table,
@@ -1773,7 +1785,7 @@ def evaluate_linear_split_parallel(
                 derivative=derivative,
             )
         else:
-            out[i] = linear_3d_point(
+            out[i] = evaluate_trilinear_point(
                 pressures=branch_pressures,
                 temperatures=branch_temperatures,
                 thirds=branch_thirds,
@@ -1797,7 +1809,7 @@ def evaluate_linear_split(
     state: NumberArray[OneDimension],
     saturation_pressure: NumberArray[OneDimension],
     regime: NumberArray[OneDimension] | None,
-    derivative: bool,
+    derivative: Boolean,
 ) -> NumberArray[OneDimension]:
     """
     Reads a live phase's property, or its slope along pressure, at each point in one pass, from
@@ -1849,8 +1861,8 @@ def build_linear_2d_interpolator(
     temperatures: NumberArray[NDimension],
     table: NumberArray[NDimension],
     *,
-    reciprocal: bool = False,
-    derivative: bool = False,
+    reciprocal: Boolean = False,
+    derivative: Boolean = False,
     dtype: npt.DTypeLike = np.float64,
 ) -> typing.Callable[[NumberArray[NDimension], NumberArray[NDimension]], NumberArray[NDimension]]:
     """
@@ -1875,8 +1887,8 @@ def build_linear_2d_interpolator(
     pressure_knots = np.ascontiguousarray(pressures, dtype=np.float64)
     temperature_knots = np.ascontiguousarray(temperatures, dtype=np.float64)
     values = np.ascontiguousarray(table, dtype=np.float64)
-    check_knots(name="pressures", knots=pressure_knots)  # type: ignore[arg-type]
-    check_knots(name="temperatures", knots=temperature_knots)  # type: ignore[arg-type]
+    validate_knots(name="pressures", knots=pressure_knots)  # type: ignore[arg-type]
+    validate_knots(name="temperatures", knots=temperature_knots)  # type: ignore[arg-type]
     if values.shape != (pressure_knots.size, temperature_knots.size):
         raise ValidationError(
             f"The table has shape {values.shape} but the axes give "
@@ -1929,9 +1941,9 @@ def build_linear_3d_interpolator(
     thirds: NumberArray[NDimension],
     table: NumberArray[NDimension],
     *,
-    reciprocal: bool = False,
-    derivative: bool = False,
-    along_third: bool = False,
+    reciprocal: Boolean = False,
+    derivative: Boolean = False,
+    along_third: Boolean = False,
     dtype: npt.DTypeLike = np.float64,
 ) -> typing.Callable[[NumberArray[NDimension]], NumberArray[OneDimension]]:
     """
@@ -1959,9 +1971,9 @@ def build_linear_3d_interpolator(
     temperature_knots = np.ascontiguousarray(temperatures, dtype=np.float64)
     third_knots = np.ascontiguousarray(thirds, dtype=np.float64)
     values = np.ascontiguousarray(table, dtype=np.float64)
-    check_knots(name="pressures", knots=pressure_knots)  # type: ignore[arg-type]
-    check_knots(name="temperatures", knots=temperature_knots)  # type: ignore[arg-type]
-    check_knots(name="third axis", knots=third_knots)  # type: ignore[arg-type]
+    validate_knots(name="pressures", knots=pressure_knots)  # type: ignore[arg-type]
+    validate_knots(name="temperatures", knots=temperature_knots)  # type: ignore[arg-type]
+    validate_knots(name="third axis", knots=third_knots)  # type: ignore[arg-type]
     expected = (pressure_knots.size, temperature_knots.size, third_knots.size)
     if values.shape != expected:
         raise ValidationError(f"The table has shape {values.shape} but the axes give {expected}.")

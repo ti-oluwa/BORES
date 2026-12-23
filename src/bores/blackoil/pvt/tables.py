@@ -23,6 +23,12 @@ from bores.blackoil.interpolation import (
     evaluate_linear_split,
 )
 from bores.blackoil.pvt.data import PVTData, PVTDataSet, get_stb_to_volume_factor
+from bores.blackoil.pvt.fused import (
+    FlatTables,
+    LiveTables,
+    build_flat_tables,
+    build_live_tables,
+)
 from bores.blackoil.pvt.live_oil import invert_interpolators
 from bores.blackoil.pvt.static import StaticPVT
 from bores.constants import c
@@ -35,6 +41,7 @@ from bores.types import (
     Boolean,
     BooleanArray,
     FluidPhase,
+    Integer,
     InterpolationMethod,
     NDimension,
     Number,
@@ -552,6 +559,10 @@ def broadcast_query_arrays(
     :raises ValidationError: When the inputs cannot be broadcast to a common shape.
     """
     arrays = [np.atleast_1d(value) for value in inputs.values()]
+    first_shape = arrays[0].shape
+    if all(array.shape == first_shape for array in arrays):
+        # Already one shape, so there is nothing to broadcast and no views to make
+        return typing.cast("tuple[npt.NDArray[np.floating], ...]", tuple(arrays))
     try:
         return typing.cast(
             "tuple[npt.NDArray[np.floating], ...]", tuple(np.broadcast_arrays(*arrays))
@@ -767,6 +778,12 @@ class PVTTable(StoreSerializable):
         self._derivative_interpolatants: dict[str, typing.Any] = {}
         self._split_tables: dict[str, typing.Any] = {}
         """The linear tables of each live-phase property, found on first use."""
+        self._fused_tables: LiveTables | FlatTables | None = None
+        """The tables of the fused evaluation, found on first use (`None` if it has none)."""
+        self._fused_tables_built: bool = False
+        """Whether `_fused_tables` has been looked for."""
+        self._warned_outside_range: bool = False
+        """Whether the fused evaluation has said that cells left the pressure knots."""
         self._third_derivative_interpolatants: dict[str, typing.Any] = {}
         """Slopes of the undersaturated tables along their `Rs` or `Rv` axis, by table name."""
         self.build_interpolants(data)
@@ -1347,6 +1364,130 @@ class PVTTable(StoreSerializable):
             return solution_gor  # type: ignore[return-value]
         return self.query("solution_gor", bubble_point_pressure, temperature)
 
+    def warn_outside_pressure_range(self, count: Integer) -> None:
+        """
+        Logs, once per table, that cells hold a pressure outside the table's knots.
+
+        Outside them a 2-D curve holds its end value and a 3-D branch continues its end cell, so a
+        gas is incompressible above its last row and a cell can jump regime where the two differ.
+        The fused evaluation counts such cells for free; `warn_on_extrapolation` is the
+        per-query check, which the fused evaluation does not serve.
+
+        :param count: How many cells are outside, from the fused evaluation.
+        """
+        if count <= 0 or self._warned_outside_range:
+            return
+        self._warned_outside_range = True
+        low, high = self._extrapolation_bounds["pressure"]
+        logger.warning(
+            "%d cell(s) hold a %s pressure outside the PVT table's range [%.6g, %.6g]. Beyond it "
+            "the table holds its end values, so the fluid is taken as incompressible there "
+            "(gas above its last row) and its properties can jump where a cell changes regime. "
+            "Extend the table to cover the pressures reached. Said once per table.",
+            int(count),
+            self._phase.value if self._phase is not None else "fluid",  # type: ignore[union-attr]
+            float(low),
+            float(high),
+        )
+
+    def get_linear_table(self, name: str) -> LinearTable | None:
+        """
+        Returns the linear table behind a property's interpolator.
+
+        :param name: Property key, as `has` takes it.
+        :returns: The table, or `None` if there is no such property or it is not a linear table.
+        """
+        return getattr(self._interpolatants.get(name), "table", None)
+
+    def get_fused_tables(self) -> LiveTables | FlatTables | None:
+        """
+        Returns the tables the fused evaluation (`pvt.fused`) reads, built once.
+
+        The fused evaluation gives bitwise what the queries of this table give, from one compiled
+        pass, so it applies only where every query reads a linear table of double precision:
+        a live oil (`PVTO`) or wet gas (`PVTG`) with a saturation curve and undersaturated tables,
+        and a phase with nothing dissolved in it (dead oil, dry gas, water of one salinity).
+
+        :returns: `LiveTables` or `FlatTables`, or `None` for a table without a fused form (cubic
+            tables, an oil on its compressibility branch, gas that dissolves in or vaporizes
+            water, water of several salinities or one that swells with dissolved gas, a table
+            that warns on extrapolation).
+        """
+        if not self._fused_tables_built:
+            self._fused_tables = self._build_fused_tables()
+            self._fused_tables_built = True
+        return self._fused_tables
+
+    def _build_fused_tables(self) -> LiveTables | FlatTables | None:
+        """Builds the tables of `get_fused_tables`."""
+        fvf = self.get_linear_table("formation_volume_factor")
+        viscosity = self.get_linear_table("viscosity")
+        density = self.get_linear_table("density")
+        if (
+            self.warn_on_extrapolation
+            or fvf is None
+            or viscosity is None
+            or density is None
+            or self.dtype != np.float64
+        ):
+            return None
+
+        phase = self._phase
+        if phase == FluidPhase.WATER:
+            if not self._water_constant_salinity or self.has("dissolved_gas_volume"):
+                return None
+            return build_flat_tables(fvf=fvf, viscosity=viscosity, density=density)
+
+        ratio_name, saturation_pressure_name = (
+            ("solution_gor", "bubble_point_pressure")
+            if phase == FluidPhase.OIL
+            else ("vaporized_oil_gas_ratio", "dew_point_pressure")
+        )
+        branch_names = (
+            "undersaturated_formation_volume_factor",
+            "undersaturated_viscosity",
+        )
+        if phase == FluidPhase.GAS and (self.has_solubility_in_water or self.has_vaporized_water):
+            return None
+
+        live_names = (ratio_name, saturation_pressure_name, *branch_names)
+        if not any(self.has(name) for name in live_names):
+            return build_flat_tables(fvf=fvf, viscosity=viscosity, density=density)
+        if (
+            phase == FluidPhase.OIL
+            and self.has(ratio_name)
+            and not any(self.has(name) for name in (saturation_pressure_name, *branch_names))
+        ):
+            # A deck's dead oil carries an `Rs` table of zeros
+            ratio_table = self.get_linear_table(ratio_name)
+            if ratio_table is not None and not np.any(ratio_table.values):
+                return build_flat_tables(
+                    fvf=fvf, viscosity=viscosity, density=density, zero_ratio=True
+                )
+
+        ratio = self.get_linear_table(ratio_name)
+        branch_fvf = self.get_linear_table(branch_names[0])
+        branch_viscosity = self.get_linear_table(branch_names[1])
+        if (
+            ratio is None
+            or branch_fvf is None
+            or branch_viscosity is None
+            or not self.has(saturation_pressure_name)
+            or self._stock_tank_oil_density is None
+            or self._stock_tank_gas_density is None
+        ):
+            return None
+        return build_live_tables(
+            fvf=fvf,
+            viscosity=viscosity,
+            ratio=ratio,
+            branch_fvf=branch_fvf,
+            branch_viscosity=branch_viscosity,
+            stock_tank_oil_density=self._stock_tank_oil_density,
+            stock_tank_gas_density=self._stock_tank_gas_density,
+            stb_to_volume=self._stb_to_volume,
+        )
+
     def _get_split_tables(self, name: str) -> tuple[LinearTable, LinearTable] | None:
         """
         Returns the linear tables of a live phase's property, the saturation curve's and the
@@ -1366,6 +1507,47 @@ class PVTTable(StoreSerializable):
             )
             self._split_tables[name] = found
         return found
+
+    def finish_result(self, result: npt.NDArray[np.floating]) -> TableResult[NDimension]:
+        """
+        Gives a query result in the table's dtype: a scalar for a single value, an array
+        otherwise, without a copy when it is already in that dtype.
+
+        :param result: The result array.
+        :returns: The scalar or array.
+        """
+        dtype = self.dtype
+        return typing.cast(
+            "TableResult[NDimension]",
+            dtype.type(result.item())  # type: ignore[attr-defined]
+            if result.size == 1
+            else result.astype(dtype, copy=False),
+        )
+
+    def get_gas_saturation_pressure(
+        self,
+        pressure: TableQuery[NDimension],
+        temperature: TableQuery[NDimension],
+        vaporized_oil_ratio: TableQuery[NDimension],
+        saturated: BooleanArray[NDimension] | None,
+    ) -> TableResult[NDimension] | None:
+        """
+        Gets the saturation pressure a split query of a wet gas needs.
+
+        Where the regime is given, it decides which table each cell reads and the dew point is
+        never compared with the pressure, so the lookup (a table read and its temporaries) is
+        skipped and `pressure` stands in for it.
+
+        :param pressure: Pressure.
+        :param temperature: Temperature.
+        :param vaporized_oil_ratio: `Rv`.
+        :param saturated: The regime of each cell, if imposed.
+        :returns: The dew-point pressure, `pressure` where `saturated` is given, or `None` if the
+            table has no dew-point curve.
+        """
+        if saturated is not None and "dew_point_pressure" in self._interpolatants:
+            return typing.cast("TableResult[NDimension]", pressure)
+        return self.dew_point_pressure(temperature, vaporized_oil_ratio=vaporized_oil_ratio)
 
     def saturation_split_query(
         self,
@@ -1468,6 +1650,174 @@ class PVTTable(StoreSerializable):
             else result.astype(dtype, copy=False),
         )
 
+    def can_rebuild_density(self) -> bool:
+        """
+        Whether a live phase's density is built from its own ratio and formation volume factor,
+        which needs its ratio and saturation-pressure curves, `B`, and both stock-tank densities.
+        """
+        oil = self._phase == FluidPhase.OIL
+        return (
+            self.has("solution_gor" if oil else "vaporized_oil_gas_ratio")
+            and self.has("bubble_point_pressure" if oil else "dew_point_pressure")
+            and self.has("formation_volume_factor")
+            and self._stock_tank_oil_density is not None
+            and self._stock_tank_gas_density is not None
+        )
+
+    def live_density(
+        self,
+        pressure: npt.NDArray[np.floating],
+        temperature: npt.NDArray[np.floating],
+        held: npt.NDArray[np.floating] | None,
+        saturation_pressure: npt.NDArray[np.floating],
+        saturated: npt.NDArray[np.bool_],
+        *,
+        derivative: Boolean = False,
+    ) -> npt.NDArray[np.floating]:
+        """
+        Gets the density of a live oil or wet gas, or its `∂ρ/∂P`, from each cell's own `Rs` or
+        `Rv` and formation volume factor, in one pass over all the cells: `ρo = (ρo,SC + Rs·ρg,SC / f) / Bo`
+        and `ρg = (ρg,SC + Rv·ρo,SC · f) / Bg`. A saturated cell reads its ratio off the
+        saturation curve, an undersaturated one holds its own.
+
+        The inputs are arrays of one shape, and `can_rebuild_density` must hold.
+
+        :param pressure: Pressure.
+        :param temperature: Temperature.
+        :param held: The cells' own `Rs` or `Rv`, or `None` to hold the curve's value at the
+            saturation pressure (an oil with no `Rs` of its own).
+        :param saturation_pressure: The bubble-point or dew-point pressure.
+        :param saturated: Whether each cell is on the saturation curve.
+        :param derivative: Return the slope along the curve, or at fixed ratio when
+            undersaturated, instead.
+        :returns: The density or its slope.
+        """
+        oil = self._phase == FluidPhase.OIL
+        factor = self._stb_to_volume
+        own = self._stock_tank_oil_density if oil else self._stock_tank_gas_density
+        other = self._stock_tank_gas_density if oil else self._stock_tank_oil_density
+        ratio_name = "solution_gor" if oil else "vaporized_oil_gas_ratio"
+        arguments: dict[str, typing.Any] = (
+            {"solution_gor": held, "bubble_point_pressure": saturation_pressure}
+            if oil
+            else {"vaporized_oil_ratio": held}
+        )
+        volume_factor = np.asarray(
+            self.formation_volume_factor(pressure, temperature, saturated=saturated, **arguments)
+        )
+        if held is None:
+            ratio = np.asarray(
+                self.query(
+                    ratio_name, np.where(saturated, pressure, saturation_pressure), temperature
+                )
+            )
+        else:
+            ratio = np.where(saturated, self.query(ratio_name, pressure, temperature), held)
+        other_per_volume = other / factor if oil else other * factor
+        # Multiplied before the conversion, as `curve_density` and the undersaturated branch are
+        density = (
+            (own + ratio * other / factor) if oil else (own + ratio * other * factor)
+        ) / volume_factor
+        if not derivative:
+            return density
+        volume_factor_slope = np.asarray(
+            self.db_dp(pressure, temperature, saturated=saturated, **arguments)
+        )
+        ratio_slope = np.where(
+            saturated, self.query(ratio_name, pressure, temperature, derivative=True), 0.0
+        )
+        return (other_per_volume * ratio_slope - density * volume_factor_slope) / volume_factor
+
+    def curve_density(
+        self,
+        pressure: TableQuery[NDimension],
+        temperature: TableQuery[NDimension],
+        *,
+        derivative: bool = False,
+    ) -> TableResult[NDimension] | None:
+        """
+        Gets the density of a live phase on its saturation curve, rebuilt from the `Rs` (oil) or
+        `Rv` (gas) and the formation volume factor read at the same point: `ρo = (ρo,SC + Rs·ρg,SC / f) / Bo`,
+        `ρg = (ρg,SC + Rv·ρo,SC · f) / Bg`. Or its total slope along the curve,
+        `(∂R/∂P · ρ_other,SC · (1/f or f) - ρ · ∂B/∂P) / B`.
+
+        Reading the density table instead interpolates `ρ` linearly between knots while `1/B` is
+        interpolated, so the two are only consistent at the knots, by up to a few tenths of a
+        percent between them.
+
+        :param pressure: Pressure.
+        :param temperature: Temperature.
+        :param derivative: Return the total slope along the saturation curve instead.
+        :returns: The density, or `None` if the table is not a live oil or gas with its
+            saturation pressure, `Rs` or `Rv` curve and stock-tank densities, in which case the
+            density table is what to read.
+        """
+        oil = self._phase == FluidPhase.OIL
+        ratio_name = "solution_gor" if oil else "vaporized_oil_gas_ratio"
+        saturation_pressure_name = "bubble_point_pressure" if oil else "dew_point_pressure"
+        stock_tank_oil_density = self._stock_tank_oil_density
+        stock_tank_gas_density = self._stock_tank_gas_density
+        if (
+            not (
+                self.has(ratio_name)
+                and self.has(saturation_pressure_name)
+                and self.has("formation_volume_factor")
+            )
+            or stock_tank_oil_density is None
+            or stock_tank_gas_density is None
+        ):
+            return None
+
+        ratio = np.asarray(self.query(ratio_name, pressure, temperature))
+        volume_factor = np.asarray(self.query("formation_volume_factor", pressure, temperature))
+        if oil:
+            other_per_volume = stock_tank_gas_density / self._stb_to_volume
+            density = (
+                stock_tank_oil_density + ratio * stock_tank_gas_density / self._stb_to_volume
+            ) / volume_factor
+        else:
+            other_per_volume = stock_tank_oil_density * self._stb_to_volume
+            density = (
+                stock_tank_gas_density + ratio * stock_tank_oil_density * self._stb_to_volume
+            ) / volume_factor
+        if derivative:
+            ratio_slope = np.asarray(
+                self.query(ratio_name, pressure, temperature, derivative=True)
+            )
+            volume_factor_slope = np.asarray(
+                self.query("formation_volume_factor", pressure, temperature, derivative=True)
+            )
+            density = (other_per_volume * ratio_slope - density * volume_factor_slope) / (
+                volume_factor
+            )
+        dtype = self.dtype
+        return typing.cast(
+            "TableResult[NDimension]",
+            dtype.type(density.item())  # type: ignore[attr-defined]
+            if density.ndim == 0
+            else density.astype(dtype, copy=False),
+        )
+
+    def saturated_density(
+        self,
+        pressure: TableQuery[NDimension],
+        temperature: TableQuery[NDimension],
+        *,
+        derivative: bool = False,
+    ) -> TableResult[NDimension] | None:
+        """
+        Gets the density (or slope) of a phase on its saturation curve: `curve_density` where the
+        phase has one, the density table otherwise.
+
+        :param pressure: Pressure.
+        :param temperature: Temperature.
+        :param derivative: Return the slope along the curve instead.
+        """
+        rebuilt = self.curve_density(pressure, temperature, derivative=derivative)
+        if rebuilt is not None:
+            return rebuilt
+        return self.query("density", pressure, temperature, derivative=derivative)
+
     def wet_gas_density(
         self,
         pressure: TableQuery[NDimension],
@@ -1484,8 +1834,8 @@ class PVTTable(StoreSerializable):
         its own Rv, `ρg = (ρg,SC + Rv·ρo,SC · f) / Bg(P, T, Rv)` with `f` from
         `get_stb_to_volume_factor`, whose pressure derivative at fixed Rv is `-ρg·(∂Bg/∂P)/Bg`.
         """
-        dew_point_pressure = self.dew_point_pressure(
-            temperature, vaporized_oil_ratio=vaporized_oil_ratio
+        dew_point_pressure = self.get_gas_saturation_pressure(
+            pressure, temperature, vaporized_oil_ratio, saturated
         )
         stock_tank_gas_density = self._stock_tank_gas_density
         stock_tank_oil_density = self._stock_tank_oil_density
@@ -1503,6 +1853,22 @@ class PVTTable(StoreSerializable):
             state=np.atleast_1d(vaporized_oil_ratio),
             dew_point=np.atleast_1d(dew_point_pressure),
         )
+        if self.can_rebuild_density() and self.has("undersaturated_formation_volume_factor"):
+            return self.finish_result(
+                self.live_density(
+                    pressure_array,
+                    temperature_array,
+                    state_array,
+                    dew_point_array,
+                    select_saturated_states(
+                        pressure=pressure_array,  # type: ignore[arg-type]
+                        saturation_pressure=dew_point_array,  # type: ignore[arg-type]
+                        saturated=saturated,
+                    ),
+                    derivative=derivative,
+                )
+            )
+
         result = np.zeros_like(pressure_array, dtype=dtype)
         saturated = select_saturated_states(  # type: ignore[assignment]
             pressure=pressure_array,  # type: ignore[arg-type]
@@ -1512,8 +1878,7 @@ class PVTTable(StoreSerializable):
         undersaturated = ~saturated  # type: ignore[assignment]
 
         if np.any(saturated):  # type: ignore[arg-type]
-            result[saturated] = self.query(  # type: ignore[index]
-                "density",
+            result[saturated] = self.saturated_density(  # type: ignore[index]
                 pressure_array[saturated],
                 temperature_array[saturated],
                 derivative=derivative,
@@ -1805,7 +2170,9 @@ class PVTTable(StoreSerializable):
                     pressure,
                     temperature,
                     vaporized_oil_ratio,
-                    self.dew_point_pressure(temperature, vaporized_oil_ratio=vaporized_oil_ratio),
+                    self.get_gas_saturation_pressure(
+                        pressure, temperature, vaporized_oil_ratio, saturated
+                    ),
                     saturated=saturated,
                 )
             return self.query("formation_volume_factor", pressure, temperature)
@@ -1842,6 +2209,35 @@ class PVTTable(StoreSerializable):
         pressure_array, temperature_array, bubble_point_array = broadcast_query_arrays(
             pressure=pressure_array, temperature=temperature_array, bubble_point=bubble_point_array
         )
+
+        if "compressibility" in self._interpolatants:
+            # One read of the curve, at the cell's own pressure while saturated and at the
+            # bubble point above it, then the compressibility correction of the undersaturated
+            saturated = select_saturated_states(  # type: ignore[assignment]
+                pressure=pressure_array,  # type: ignore[arg-type]
+                saturation_pressure=bubble_point_array,  # type: ignore[arg-type]
+                saturated=saturated,
+            )
+            result = np.atleast_1d(  # type: ignore[call-arg]
+                self.query(  # type: ignore[arg-type]
+                    "formation_volume_factor",
+                    np.where(saturated, pressure_array, bubble_point_array),  # type: ignore[arg-type]
+                    temperature_array,
+                )
+            ).astype(dtype, copy=False)
+            undersaturated = ~saturated  # type: ignore[assignment]
+            if np.any(undersaturated):
+                p_undersaturated = pressure_array[undersaturated]
+                t_undersaturated = temperature_array[undersaturated]
+                pb_undersaturated = bubble_point_array[undersaturated]
+                average_compressibility = 0.5 * (
+                    np.asarray(self.query("compressibility", pb_undersaturated, t_undersaturated))
+                    + np.asarray(self.query("compressibility", p_undersaturated, t_undersaturated))
+                )
+                result[undersaturated] = result[undersaturated] * np.exp(
+                    -average_compressibility * (p_undersaturated - pb_undersaturated)
+                )
+            return self.finish_result(result)
 
         result = np.zeros_like(pressure_array, dtype=dtype)
         saturated = select_saturated_states(  # type: ignore[assignment]
@@ -1976,8 +2372,8 @@ class PVTTable(StoreSerializable):
                     pressure,
                     temperature,
                     state=vaporized_oil_ratio,
-                    saturation_pressure=self.dew_point_pressure(
-                        temperature, vaporized_oil_ratio=vaporized_oil_ratio
+                    saturation_pressure=self.get_gas_saturation_pressure(
+                        pressure, temperature, vaporized_oil_ratio, saturated
                     ),
                     derivative=True,
                     saturated=saturated,
@@ -2019,6 +2415,50 @@ class PVTTable(StoreSerializable):
         pressure_array, temperature_array, bubble_point_array = broadcast_query_arrays(
             pressure=pressure_array, temperature=temperature_array, bubble_point=bubble_point_array
         )
+
+        if "compressibility" in self._interpolatants:
+            saturated = select_saturated_states(  # type: ignore[assignment]
+                pressure=pressure_array,  # type: ignore[arg-type]
+                saturation_pressure=bubble_point_array,  # type: ignore[arg-type]
+                saturated=saturated,
+            )
+            result = np.atleast_1d(  # type: ignore[call-arg]
+                self.query(  # type: ignore[arg-type]
+                    "formation_volume_factor", pressure_array, temperature_array, derivative=True
+                )
+            ).astype(dtype, copy=False)
+            undersaturated = ~saturated  # type: ignore[assignment]
+            if np.any(undersaturated):
+                p_undersaturated = pressure_array[undersaturated]
+                t_undersaturated = temperature_array[undersaturated]
+                pb_undersaturated = bubble_point_array[undersaturated]
+                c_at_bubble_point = np.asarray(
+                    self.query("compressibility", pb_undersaturated, t_undersaturated)
+                )
+                c_at_pressure = np.asarray(
+                    self.query("compressibility", p_undersaturated, t_undersaturated)
+                )
+                average_compressibility = 0.5 * (c_at_bubble_point + c_at_pressure)
+                # `Bo` at the cell's pressure, from the value at the bubble point already read
+                bo_at_pressure = (
+                    np.asarray(
+                        self.query("formation_volume_factor", pb_undersaturated, t_undersaturated)
+                    )
+                    * np.exp(-average_compressibility * (p_undersaturated - pb_undersaturated))
+                ).astype(dtype, copy=False)
+                dc_dp_at_pressure = self.query(
+                    "compressibility", p_undersaturated, t_undersaturated, derivative=True
+                )
+                dc_dp_at_pressure = (
+                    np.zeros_like(p_undersaturated)
+                    if dc_dp_at_pressure is None
+                    else np.asarray(dc_dp_at_pressure)
+                )
+                result[undersaturated] = bo_at_pressure * (
+                    -0.5 * dc_dp_at_pressure * (p_undersaturated - pb_undersaturated)
+                    - average_compressibility
+                )
+            return self.finish_result(result)
 
         result = np.zeros_like(pressure_array, dtype=dtype)
         saturated = select_saturated_states(  # type: ignore[assignment]
@@ -2134,8 +2574,8 @@ class PVTTable(StoreSerializable):
                     pressure,
                     temperature,
                     state=vaporized_oil_ratio,
-                    saturation_pressure=self.dew_point_pressure(
-                        temperature, vaporized_oil_ratio=vaporized_oil_ratio
+                    saturation_pressure=self.get_gas_saturation_pressure(
+                        pressure, temperature, vaporized_oil_ratio, saturated
                     ),
                     saturated=saturated,
                 )
@@ -2274,8 +2714,8 @@ class PVTTable(StoreSerializable):
                     pressure,
                     temperature,
                     state=vaporized_oil_ratio,
-                    saturation_pressure=self.dew_point_pressure(
-                        temperature, vaporized_oil_ratio=vaporized_oil_ratio
+                    saturation_pressure=self.get_gas_saturation_pressure(
+                        pressure, temperature, vaporized_oil_ratio, saturated
                     ),
                     derivative=True,
                     saturated=saturated,
@@ -2444,7 +2884,7 @@ class PVTTable(StoreSerializable):
                 return self.wet_gas_density(
                     pressure, temperature, vaporized_oil_ratio, saturated=saturated
                 )
-            return self.query("density", pressure, temperature)
+            return self.saturated_density(pressure, temperature)
 
         # Mirror `formation_volume_factor`'s own saturated/undersaturated
         # split, recomputing live above the bubble point when possible.
@@ -2469,6 +2909,23 @@ class PVTTable(StoreSerializable):
             pressure=pressure_array, temperature=temperature_array, bubble_point=bubble_point_array
         )
 
+        if self.can_rebuild_density():
+            return self.finish_result(
+                self.live_density(
+                    pressure_array,
+                    temperature_array,
+                    None
+                    if solution_gor is None
+                    else np.broadcast_to(np.atleast_1d(solution_gor), pressure_array.shape),
+                    bubble_point_array,
+                    select_saturated_states(
+                        pressure=pressure_array,  # type: ignore[arg-type]
+                        saturation_pressure=bubble_point_array,  # type: ignore[arg-type]
+                        saturated=saturated,
+                    ),
+                )
+            )
+
         result = np.zeros_like(pressure_array, dtype=dtype)
         saturated = select_saturated_states(  # type: ignore[assignment]
             pressure=pressure_array,  # type: ignore[arg-type]
@@ -2478,8 +2935,8 @@ class PVTTable(StoreSerializable):
         undersaturated = ~saturated  # type: ignore[assignment]
 
         if np.any(saturated):  # type: ignore[operator]
-            result[saturated] = self.query(  # type: ignore[index]
-                "density", pressure_array[saturated], temperature_array[saturated]
+            result[saturated] = self.saturated_density(  # type: ignore[index]
+                pressure_array[saturated], temperature_array[saturated]
             )
         if np.any(undersaturated):
             p_undersaturated = pressure_array[undersaturated]
@@ -2593,7 +3050,7 @@ class PVTTable(StoreSerializable):
                     derivative=True,
                     saturated=saturated,
                 )
-            return self.query("density", pressure, temperature, derivative=True)
+            return self.saturated_density(pressure, temperature, derivative=True)
 
         if not self.has("density"):
             return None
@@ -2616,6 +3073,24 @@ class PVTTable(StoreSerializable):
             pressure=pressure_array, temperature=temperature_array, bubble_point=bubble_point_array
         )
 
+        if self.can_rebuild_density():
+            return self.finish_result(
+                self.live_density(
+                    pressure_array,
+                    temperature_array,
+                    None
+                    if solution_gor is None
+                    else np.broadcast_to(np.atleast_1d(solution_gor), pressure_array.shape),
+                    bubble_point_array,
+                    select_saturated_states(
+                        pressure=pressure_array,  # type: ignore[arg-type]
+                        saturation_pressure=bubble_point_array,  # type: ignore[arg-type]
+                        saturated=saturated,
+                    ),
+                    derivative=True,
+                )
+            )
+
         result = np.zeros_like(pressure_array, dtype=dtype)
         saturated = select_saturated_states(  # type: ignore[assignment]
             pressure=pressure_array,  # type: ignore[arg-type]
@@ -2625,8 +3100,7 @@ class PVTTable(StoreSerializable):
         undersaturated = ~saturated  # type: ignore[assignment]
 
         if np.any(saturated):  # type: ignore[arg-type]
-            result[saturated] = self.query(  # type: ignore[index]
-                "density",
+            result[saturated] = self.saturated_density(  # type: ignore[index]
                 pressure_array[saturated],
                 temperature_array[saturated],
                 derivative=True,
@@ -2760,12 +3234,41 @@ class PVTTable(StoreSerializable):
                     temperature=np.atleast_1d(temperature),
                     bubble_point=np.atleast_1d(bubble_point_array),
                 )
-                result = np.zeros_like(pressure_array, dtype=self.dtype)
                 saturated = select_saturated_states(  # type: ignore[assignment]
                     pressure=pressure_array,  # type: ignore[arg-type]
                     saturation_pressure=bubble_point_array,  # type: ignore[arg-type]
                     saturated=saturated,
                 )
+                if self.interpolation_method == "linear":
+                    # A linear read costs no more over all the cells than over a masked part of
+                    # them, so every cell is read for both regimes and the regime picks.
+                    # (A cubic read costs by the cell, so it keeps the masks below.)
+                    regime_arguments = dict(
+                        solution_gor=solution_gor,
+                        bubble_point_pressure=bubble_point_array,
+                        saturated=saturated,
+                    )
+                    return self.finish_result(
+                        np.where(
+                            saturated,  # type: ignore[arg-type]
+                            self.query("compressibility", pressure_array, temperature_array),  # type: ignore[arg-type]
+                            -np.asarray(
+                                self.db_dp(
+                                    pressure_array,
+                                    temperature_array,
+                                    **regime_arguments,  # type: ignore[arg-type]
+                                )
+                            )
+                            / np.asarray(
+                                self.formation_volume_factor(
+                                    pressure_array,
+                                    temperature_array,
+                                    **regime_arguments,  # type: ignore[arg-type]
+                                )
+                            ),
+                        )
+                    )
+                result = np.zeros_like(pressure_array, dtype=self.dtype)
                 undersaturated = ~saturated  # type: ignore[assignment]
                 if np.any(saturated):  # type: ignore[arg-type]
                     result[saturated] = self.query(  # type: ignore[index]
@@ -2894,9 +3397,13 @@ class PVTTable(StoreSerializable):
         temperature_array = np.atleast_1d(temperature)
         if solution_gor_array.shape != temperature_array.shape:
             if solution_gor_array.size == 1:
-                solution_gor_array = np.full_like(temperature_array, solution_gor_array[0])
+                solution_gor_array = np.full(
+                    temperature_array.shape, solution_gor_array[0], dtype=np.float64
+                )
             elif temperature_array.size == 1:
-                temperature_array = np.full_like(solution_gor_array, temperature_array[0])
+                temperature_array = np.full(
+                    solution_gor_array.shape, temperature_array[0], dtype=np.float64
+                )
             else:
                 raise ValidationError(
                     "`solution_gor` and `temperature` must have compatible shapes."
@@ -2964,6 +3471,15 @@ class PVTTable(StoreSerializable):
             if exact is not None:
                 return exact
 
+        if saturated is not None:
+            return self._imposed_regime_state_derivative(
+                value=value,
+                pressure=pressure,
+                state=state,
+                state_floor=state_floor,
+                saturated=saturated,
+            )
+
         pressure_array, state_array = broadcast_query_arrays(pressure=pressure, state=state)
         pressure_array = pressure_array.astype(np.float64)
         state_array = state_array.astype(np.float64)
@@ -3017,6 +3533,65 @@ class PVTTable(StoreSerializable):
             if result.size == 1
             else result.astype(dtype, copy=False),
         )
+
+    def _imposed_regime_state_derivative(
+        self,
+        *,
+        value: typing.Callable[[TableQuery[NDimension]], TableResult[NDimension] | None],
+        pressure: TableQuery[NDimension],
+        state: TableQuery[NDimension],
+        state_floor: Number,
+        saturated: BooleanArray[NDimension],
+    ) -> TableResult[NDimension] | None:
+        """
+        Returns `_undersaturated_state_derivative` for cells whose regime is imposed.
+
+        The regime is not decided from a saturation pressure, so neither is looked up, and a
+        central difference never has to step back: two values are read instead of three. A
+        table with no saturation curve or undersaturated branch gives a value that does not
+        depend on the state at all, which is read once.
+
+        :param value: The property as a function of the state.
+        :param pressure: Pressure.
+        :param state: The cell's `Rs` or `Rv`.
+        :param state_floor: The smallest state magnitude the step is scaled by.
+        :param saturated: Imposed regime, `True` for saturated cells.
+        :returns: The derivative, `NaN` for saturated cells, or `None` if there is no value.
+        """
+        pressure_array, state_array = broadcast_query_arrays(pressure=pressure, state=state)
+        undersaturated = ~np.broadcast_to(np.atleast_1d(saturated), pressure_array.shape)
+        if not undersaturated.any():
+            return self.finish_result(np.full(pressure_array.shape, np.nan))
+        state_array = state_array.astype(np.float64, copy=False)
+
+        has_branch = any(
+            self.has(name)
+            for name in (
+                "bubble_point_pressure",
+                "dew_point_pressure",
+                "undersaturated_formation_volume_factor",
+                "undersaturated_viscosity",
+            )
+        )
+        if not has_branch:
+            # Whatever the state, the value is the same: its derivative is 0, or NaN where the
+            # value or the state is
+            unchanged = value(state_array)
+            if unchanged is None:
+                return None
+            unchanged = np.asarray(unchanged, dtype=np.float64)
+            derivative = unchanged - unchanged + (state_array - state_array)
+            return self.finish_result(np.where(undersaturated, derivative, np.nan))
+
+        step = c.FINITE_DIFFERENCE_EPSILON * np.maximum(np.abs(state_array), state_floor)
+        lower = np.maximum(state_array - step, 0.0)
+        upper = state_array + step
+        values = value(np.stack((lower, upper)))  # type: ignore[arg-type]
+        if values is None:
+            return None
+        value_at_lower, value_at_upper = np.asarray(values, dtype=np.float64)
+        central = (value_at_upper - value_at_lower) / (upper - lower)
+        return self.finish_result(np.where(undersaturated, central, np.nan))
 
     def _state_floor(self, axis: NumberArray[OneDimension] | None, default: Number) -> Number:
         """
@@ -3496,7 +4071,6 @@ class PVTTable(StoreSerializable):
         if not self.has("solution_gor"):
             return None
 
-        dtype = self.dtype
         bubble_point_array = (
             bubble_point_pressure
             if bubble_point_pressure is not None
@@ -3513,31 +4087,16 @@ class PVTTable(StoreSerializable):
             pressure=pressure_array, temperature=temperature_array, bubble_point=bubble_point_array
         )
 
-        result = np.zeros_like(pressure_array, dtype=dtype)
         saturated = select_saturated_states(  # type: ignore[assignment]
             pressure=pressure_array,  # type: ignore[arg-type]
             saturation_pressure=bubble_point_array,  # type: ignore[arg-type]
             saturated=saturated,
         )
-        undersaturated = ~saturated  # type: ignore[assignment]
-
-        if np.any(saturated):  # type: ignore[arg-type]
-            result[saturated] = self.query(
-                "solution_gor", pressure_array[saturated], temperature_array[saturated]
-            )  # type: ignore[index]
-        if np.any(undersaturated):
-            # Rs is constant at Rsb above bubble point
-            result[undersaturated] = self.query(  # type: ignore[index]
-                "solution_gor",
-                bubble_point_array[undersaturated],
-                temperature_array[undersaturated],
-            )
-
-        return typing.cast(
-            "TableResult[NDimension]",
-            dtype.type(result.item())  # type: ignore[attr-defined]
-            if result.size == 1
-            else result.astype(dtype, copy=False),
+        # `Rs` follows the saturation curve while saturated and is held at its bubble-point value
+        # above it, which is the curve read at the bubble point: one read at the right pressure
+        read_at = np.where(saturated, pressure_array, bubble_point_array)  # type: ignore[arg-type]
+        return self.finish_result(
+            np.asarray(self.query("solution_gor", read_at, temperature_array))
         )
 
     rs = Rs = solution_gor = solution_gas_to_oil_ratio

@@ -141,6 +141,19 @@ class TestWetGas:
         )
         assert gas.viscosity(at(3000.0), T, vaporized_oil_ratio=rv) == pytest.approx(0.019)
 
+    def test_a_pressure_group_continues_its_end_slope_past_its_own_largest_rv(
+        self, pvt: PVT
+    ) -> None:
+        """Held flat there, the table would jump where a cell crosses the dew curve."""
+        gas = pvt.region(1).tables.gas
+        assert gas is not None
+        # The 1000 psi group ends at Rv 3e-4 (Bg 3.2) and falls 0.05 per 3e-4 toward Rv 0
+        beyond = at(6.0e-4 / 1000.0)
+        bg = gas.formation_volume_factor(
+            at(1000.0), T, vaporized_oil_ratio=beyond, saturated=np.array([False])
+        )
+        assert bg == pytest.approx(3.25 * RB_PER_MSCF_TO_FT3_PER_SCF, rel=1e-6)
+
     def test_the_dew_point_follows_the_rv(self, pvt: PVT) -> None:
         gas = pvt.region(1).tables.gas
         assert gas is not None

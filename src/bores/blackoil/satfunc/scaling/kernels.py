@@ -10,7 +10,7 @@ values the cell gives at its critical saturations.
 import numba
 import numpy as np
 
-from bores.blackoil.interpolation import hermite_point, hermite_point_with_slope
+from bores.blackoil.interpolation import evaluate_hermite_point, evaluate_hermite_point_and_slope
 from bores.blackoil.satfunc.scaling.endpoints import CellEndpoints
 from bores.blackoil.satfunc.utils import element_at
 from bores.types import Boolean, Integer, Number, NumberArray, OneDimension
@@ -487,12 +487,21 @@ def evaluate_scaled_relperm_cell(
     )
     axis = out_axis[cell]
     if with_derivative:
-        raw, raw_slope = hermite_point_with_slope(
-            knots=knots, values=values, slopes=slopes, query=axis, bounded=True
+        raw, raw_slope = evaluate_hermite_point_and_slope(
+            knots=knots,
+            values=values,
+            slopes=slopes,
+            query=axis,
+            bounded=True,
         )
     else:
-        raw = hermite_point(
-            knots=knots, values=values, slopes=slopes, query=axis, derivative=False, bounded=True
+        raw = evaluate_hermite_point(
+            knots=knots,
+            values=values,
+            slopes=slopes,
+            query=axis,
+            derivative=False,
+            bounded=True,
         )
         raw_slope = 0.0
 
