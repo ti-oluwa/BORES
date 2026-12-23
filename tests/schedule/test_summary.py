@@ -1,12 +1,14 @@
 """Tests for `bores.schedule.summary`."""
 
 import datetime
+import pickle
 import types
+import typing
 
 import numpy as np
 import pytest
 
-from bores.errors import SummaryError, ValidationError
+from bores.errors import DeserializationError, SummaryError, ValidationError
 from bores.schedule.base import Firings, Schedule, ScheduleContext
 from bores.schedule.summary import (
     RecordSummary,
@@ -322,10 +324,9 @@ class TestSummaryReportQueries:
         assert "NONE" not in report
         assert 3 not in report
 
-    def test_records_appended_directly_are_picked_up(self, report: SummaryReport) -> None:
-        report.records.append(SummaryRecord(key="NEW", time=1.0, value=1.0))
-        assert report.count("NEW") == 1
-        assert "NEW" in report
+    def test_the_records_view_cannot_be_added_to(self, report: SummaryReport) -> None:
+        with pytest.raises(AttributeError):
+            report.records.append(SummaryRecord(key="NEW", time=1.0, value=1.0))  # type: ignore[attr-defined]
 
     def test_it_survives_a_dump_and_load(self, report: SummaryReport) -> None:
         restored = SummaryReport.load(report.dump())
@@ -578,3 +579,163 @@ class TestSharedValues:
         reader = self.Reader("A", calls)
         context = ScheduleContext(time=1.0)
         assert [reader(None, context), reader(None, context)] == [1, 2]
+
+
+def stamp(day: int) -> datetime.datetime:
+    return datetime.datetime(2020, 1, 1) + datetime.timedelta(days=day)
+
+
+class TestSummaryReportRecordAll:
+    """Recording a set of vectors together gives what recording them one by one gives."""
+
+    KEYS: typing.ClassVar[list[str]] = ["FOPR", "WBHP:P1", "WWCT:P1"]
+
+    def test_a_set_matches_the_same_values_recorded_one_by_one(self) -> None:
+        together, apart = SummaryReport(), SummaryReport()
+        for step, time in enumerate([1.0, 2.5, 4.0]):
+            values = [10.0 * step, 3000.0 - step, 0.1 * step]
+            together.record_all(
+                keys=self.KEYS, values=values, time=time, time_step=step, date=stamp(step)
+            )
+            for key, value in zip(self.KEYS, values, strict=True):
+                apart.record(key=key, time=time, value=value, time_step=step, date=stamp(step))
+        assert together.records == apart.records
+        assert together == apart
+        for key in self.KEYS:
+            assert together.series(key)[1].tolist() == apart.series(key)[1].tolist()
+
+    def test_a_rejected_set_records_nothing(self) -> None:
+        report = recorded(("WBHP:P1", 2.0, 1.0))
+        with pytest.raises(SummaryError, match="strictly increasing"):
+            report.record_all(keys=self.KEYS, values=[1.0, 2.0, 3.0], time=2.0)
+        assert len(report) == 1
+        assert report.keys() == frozenset({"WBHP:P1"})
+
+    @pytest.mark.parametrize(
+        ("keys", "values"),
+        [(["A", "A"], [1.0, 2.0]), (["A", "B"], [1.0]), (["A", "B"], [1.0, None])],
+        ids=["repeated-key", "too-few-values", "non-numeric-value"],
+    )
+    def test_a_set_that_is_not_valid_records_nothing(
+        self, keys: list[str], values: list[typing.Any]
+    ) -> None:
+        report = SummaryReport()
+        with pytest.raises((SummaryError, TypeError)):
+            report.record_all(keys=keys, values=values, time=1.0)
+        assert len(report) == 0
+
+    def test_sets_and_single_records_interleave_in_recording_order(self) -> None:
+        report = SummaryReport()
+        report.record_all(keys=["A", "B"], values=[1.0, 2.0], time=1.0)
+        report.record(key="C", time=1.0, value=3.0)
+        report.record_all(keys=["B", "A"], values=[4.0, 5.0], time=2.0)
+        assert [(r.key, r.time, r.value) for r in report] == [
+            ("A", 1.0, 1.0),
+            ("B", 1.0, 2.0),
+            ("C", 1.0, 3.0),
+            ("B", 2.0, 4.0),
+            ("A", 2.0, 5.0),
+        ]
+        assert report.records[3].key == "B"
+        assert report.records[-1].value == 5.0
+        assert [r.value for r in report.records[1:4]] == [2.0, 3.0, 4.0]
+
+
+class TestSummaryReportDiscardThenRecord:
+    """Records can be redone after `discard_after`."""
+
+    def test_discarding_then_recording_again_keeps_every_query_right(self) -> None:
+        report = SummaryReport()
+        for step in range(4):
+            report.record_all(
+                keys=["A", "B"],
+                values=[float(step), 10.0 * step],
+                time=float(step + 1),
+                time_step=step,
+                date=stamp(step),
+            )
+        report.record(key="C", time=2.0, value=7.0)
+        assert report.discard_after(time=2.0) == 4
+        report.record_all(keys=["B", "A"], values=[-1.0, -2.0], time=2.5, time_step=9)
+        assert [(r.key, r.time, r.value, r.time_step) for r in report] == [
+            ("A", 1.0, 0.0, 0),
+            ("B", 1.0, 0.0, 0),
+            ("A", 2.0, 1.0, 1),
+            ("B", 2.0, 10.0, 1),
+            ("C", 2.0, 7.0, None),
+            ("B", 2.5, -1.0, 9),
+            ("A", 2.5, -2.0, 9),
+        ]
+        assert report.series("B")[1].tolist() == [0.0, 10.0, -1.0]
+        assert report.at("A", time=3.0).value == -2.0  # type: ignore[union-attr]
+
+    def test_a_vector_with_no_records_left_is_forgotten(self) -> None:
+        report = recorded(("A", 1.0, 1.0), ("B", 3.0, 2.0))
+        report.discard_after(time=2.0)
+        assert report.keys() == frozenset({"A"})
+        assert "B" not in report
+
+
+class TestSummaryReportStorage:
+    """A report keeps what it was given and gives it back, whole or in pieces."""
+
+    def make(self) -> SummaryReport:
+        report = make_summary_report()
+        report.record(key="NAN", time=1.0, value=float("nan"))
+        return report
+
+    def test_a_dump_and_load_restores_every_record(self) -> None:
+        report = self.make()
+        restored = SummaryReport.load(report.dump())
+        assert restored == report
+        assert [(r.key, r.time_step, r.date) for r in restored] == [
+            (r.key, r.time_step, r.date) for r in report
+        ]
+        assert np.isnan(restored.series("NAN")[1][0])
+
+    def test_a_pickle_restores_every_record_and_keeps_recording(self) -> None:
+        report = self.make()
+        report.series("FOPR")
+        restored = pickle.loads(pickle.dumps(report))
+        assert restored == report
+        restored.record(key="FOPR", time=9.0, value=1.0)
+        assert restored.series("FOPR")[0].tolist() == [1.0, 2.0, 3.0, 9.0]
+
+    def test_a_series_stays_valid_while_the_report_grows(self) -> None:
+        report = recorded(("A", 1.0, 1.0))
+        times, values = report.series("A")
+        report.record(key="A", time=2.0, value=2.0)
+        assert times.tolist() == [1.0] and values.tolist() == [1.0]
+        assert report.series("A")[0].tolist() == [1.0, 2.0]
+
+    def test_values_read_back_as_doubles(self) -> None:
+        report = recorded(("NEWTON", 1.0, 3))
+        record = report.records[0]
+        assert record.value == 3.0 and type(record.value) is float
+
+    def test_the_records_view_compares_with_a_list(self) -> None:
+        assert SummaryReport().records == []
+        report = recorded(("A", 1.0, 1.0))
+        assert report.records == [SummaryRecord(key="A", time=1.0, value=1.0)]
+        assert report.records != []
+
+    def test_a_dump_in_another_format_is_refused(self) -> None:
+        dumped = self.make().dump()
+        dumped["format"] = 1
+        with pytest.raises(DeserializationError):
+            SummaryReport.load(dumped)
+
+    def test_a_record_costs_a_few_bytes_not_an_object(self) -> None:
+        report = SummaryReport()
+        for step in range(200):
+            report.record_all(
+                keys=[f"V{n}" for n in range(50)],
+                values=[1.0] * 50,
+                time=float(step + 1),
+                time_step=step,
+            )
+        stored = sum(
+            column.buffer_info()[1] * column.itemsize
+            for column in [*report.key_values, *report.key_moments, report.sequence]
+        )
+        assert stored / len(report) <= 16.0

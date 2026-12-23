@@ -26,6 +26,7 @@ from bores.types import (
 from bores.units import get_conversion_factors
 from bores.wells.base import CompletionStatus, WellStatus
 from bores.wells.compile import (
+    INJECTOR_KIND,
     UNSET_INT,
     CompiledGroupLimits,
     CompiledLimits,
@@ -33,7 +34,6 @@ from bores.wells.compile import (
     CompiledWellControls,
     CompiledWellSystem,
     LimitKind,
-    WellKind,
     get_well_status_tag,
 )
 from bores.wells.controls import (
@@ -408,7 +408,7 @@ def check_control_mode_kind(
     :raises ValidationError: If a mode does not suit its well's kind. Nothing has been written.
     """
     for well_row, well_name, mode in zip(well_rows, well_names, modes, strict=True):
-        is_injector = controls.well_kinds[well_row] == WellKind.INJECTOR
+        is_injector = controls.well_kinds[well_row] == INJECTOR_KIND
         expected = InjectorControlMode if is_injector else ProducerControlMode
         if not isinstance(mode, expected):
             raise ValidationError(
@@ -927,7 +927,7 @@ class SetWellTargets(Action["CompiledBlackOilModel"]):
             zip(self.well_names, well_rows, strict=True)
         ):
             one_mode = control_modes[index] if per_well_mode else control_modes
-            is_injector = controls.well_kinds[well_row] == WellKind.INJECTOR
+            is_injector = controls.well_kinds[well_row] == INJECTOR_KIND
             mode_map = INJECTOR_CONTROL_MODE_MAP if is_injector else PRODUCER_CONTROL_MODE_MAP
             deck_mode = one_mode.value
             try:
@@ -1481,7 +1481,7 @@ class SetWellLift(Action["CompiledBlackOilModel"]):
         controls = wells.controls
         if (
             self.artificial_lift_quantity is not None
-            and controls.well_kinds[well_row] == WellKind.INJECTOR
+            and controls.well_kinds[well_row] == INJECTOR_KIND
         ):
             raise ValidationError(
                 f"{type(self).__name__}: well {self.well_name!r} is an injector, which has no "

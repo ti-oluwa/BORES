@@ -8,6 +8,7 @@ import pytest
 
 from bores.blackoil.pvt.tables import PVTTables
 from bores.blackoil.state import BlackOilModelState
+from bores.schedule.summary import SummaryReport
 from bores.serde import open_store
 from bores.wells.base import WellType
 from bores.wells.hydraulics.vfp import (
@@ -18,7 +19,7 @@ from bores.wells.hydraulics.vfp import (
     VFPWaterFractionType,
 )
 from tests.blackoil.pvt.synthetic_tables import build_gas_table, build_oil_table
-from tests.factories import make_reservoir_state, make_well_states
+from tests.factories import make_reservoir_state, make_summary_report, make_well_states
 
 EXTENSIONS = (".h5", ".zarr", ".json", ".yaml")
 
@@ -103,3 +104,16 @@ class TestTables:
         loaded = VFPTable.from_file(path)
         assert loaded is not None
         assert_same_dump(actual=loaded.dump(), expected=table.dump())
+
+
+class TestSummaryReport:
+    """A summary report keeps every record, including the missing and the not-a-number."""
+
+    def test_a_report_round_trips(self, path: Path) -> None:
+        report = make_summary_report()
+        report.record(key="NAN", time=1.0, value=float("nan"))
+        report.to_file(path)
+        loaded = SummaryReport.from_file(path)
+        assert loaded is not None
+        assert loaded == report
+        assert [(r.time_step, r.date) for r in loaded] == [(r.time_step, r.date) for r in report]

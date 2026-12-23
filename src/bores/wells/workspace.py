@@ -23,7 +23,12 @@ from bores.types import (
 from bores.utils import none_if_nan
 from bores.wells.base import Wells
 from bores.wells.compile import UNSET_INT, CompiledWellSystem
-from bores.wells.decompile import decompile_limit, decompile_perforations, decompile_well_control
+from bores.wells.decompile import (
+    decompile_limit,
+    decompile_perforations,
+    decompile_well_control,
+    has_decompilable_control,
+)
 from bores.wells.hydraulics.base import BranchTree, ConnectionFluids, make_single_bore_tree
 from bores.wells.state import (
     PerforationState,
@@ -1256,7 +1261,11 @@ def load_wells_states(
         states[well_name] = WellState(
             well_name=well_name,
             is_open=not is_shut and not workspace.economic_shutins[well_row],
-            active_control=decompile_well_control(controls, well_row, unit_system),
+            active_control=(
+                decompile_well_control(controls, well_row, unit_system)
+                if has_decompilable_control(controls, well_row)
+                else None
+            ),
             bhp=bhp,
             perforation_states=tuple(perforation_states),
             rates=PhaseValues(

@@ -25,8 +25,8 @@ import numpy as np
 from bores.constants import c
 from bores.errors import SummaryError
 from bores.schedule.base import ScheduleContext
-from bores.schedule.summary import Summary, get_shared_value, get_workspace
-from bores.types import BooleanCellArray, CellArray, IntCellArray, Integer, Number, UnitSystem
+from bores.schedule.summary import Summary, SummaryReport, get_shared_value, get_workspace
+from bores.types import CellArray, IntCellArray, Integer, Number, UnitSystem
 
 if typing.TYPE_CHECKING:
     from bores.blackoil.compile import CompiledBlackOilModel
@@ -171,85 +171,203 @@ def finite_or_zero(values: CellArray) -> CellArray:
     return typing.cast("CellArray", np.nan_to_num(values, nan=0.0))
 
 
+def get_shared_cells(
+    *,
+    context: ScheduleContext | None,
+    name: typing.Hashable,
+    compute: typing.Callable[[], CellArray],
+) -> CellArray:
+    """
+    Returns a per-cell array that the vectors recorded together can share.
+
+    :param context: The current moment's context, `None` to compute without sharing.
+    :param name: What identifies the array among those the call shares.
+    :param compute: Computes the array when it has not been computed in this call.
+    :returns: The array. Do not change it.
+    """
+    if context is None:
+        return compute()
+    return get_shared_value(context=context, key=("cells", name), compute=compute)
+
+
 def compute_cell_in_place(
     *,
     quantity: InPlaceQuantity,
     workspace: "SimulationWorkspace",
     pore_volumes: CellArray,
     unit_system: UnitSystem,
+    context: ScheduleContext | None = None,
 ) -> CellArray:
     """
     Computes the volume of one fluid in every cell, at the pressures the run holds now.
+
+    The terms that several quantities are built from (the oil in the oil phase, the free gas)
+    are shared between the vectors recorded in one `RecordSummary` call, so each is computed
+    once however many vectors need it.
 
     :param quantity: Which fluid volume to compute.
     :param workspace: The run's workspace.
     :param pore_volumes: Shape `(n_cells,)` pore volume of every cell at the current pressure.
     :param unit_system: The model's unit system.
+    :param context: The current moment's context, which says what may be shared. Nothing is
+        shared if not given.
     :returns: Shape `(n_cells,)` volume of `quantity` in every cell, in the model's volume unit.
     """
     state = workspace.reservoir
     pvt = workspace.physics.pvt
     barrels_per_volume = get_stock_tank_barrels_per_volume(unit_system)
 
-    if quantity is InPlaceQuantity.WATER:
-        return typing.cast(
-            "CellArray",
-            state.water_saturation * pore_volumes / pvt.water_formation_volume_factor,
+    def shared(name: str, compute: typing.Callable[[], CellArray]) -> CellArray:
+        return get_shared_cells(context=context, name=("term", name), compute=compute)
+
+    def water_volume() -> CellArray:
+        return shared(
+            "water",
+            lambda: typing.cast(
+                "CellArray",
+                state.water_saturation * pore_volumes / pvt.water_formation_volume_factor,
+            ),
         )
 
-    oil_in_oil_phase = state.oil_saturation * pore_volumes / pvt.oil_formation_volume_factor
+    def oil_in_oil_phase() -> CellArray:
+        return shared(
+            "oil",
+            lambda: typing.cast(
+                "CellArray",
+                state.oil_saturation * pore_volumes / pvt.oil_formation_volume_factor,
+            ),
+        )
+
+    def free_gas() -> CellArray:
+        return shared(
+            "free_gas",
+            lambda: typing.cast(
+                "CellArray",
+                state.gas_saturation * pore_volumes / pvt.gas_formation_volume_factor,
+            ),
+        )
+
+    def vaporized_oil() -> CellArray:
+        return shared(
+            "vaporized_oil",
+            lambda: typing.cast(
+                "CellArray",
+                finite_or_zero(pvt.vaporized_oil_gas_ratio) * free_gas() / barrels_per_volume,
+            ),
+        )
+
+    if quantity is InPlaceQuantity.WATER:
+        return water_volume()
     if quantity is InPlaceQuantity.OIL_IN_OIL_PHASE:
-        return typing.cast("CellArray", oil_in_oil_phase)
-
-    free_gas = state.gas_saturation * pore_volumes / pvt.gas_formation_volume_factor
+        return oil_in_oil_phase()
     if quantity is InPlaceQuantity.GAS_FREE:
-        return typing.cast("CellArray", free_gas)
-
+        return free_gas()
     if quantity is InPlaceQuantity.OIL_IN_GAS_PHASE:
-        vaporized_oil = finite_or_zero(pvt.vaporized_oil_gas_ratio) * free_gas / barrels_per_volume
-        return typing.cast("CellArray", vaporized_oil)
-
+        return vaporized_oil()
     if quantity is InPlaceQuantity.OIL:
-        vaporized_oil = finite_or_zero(pvt.vaporized_oil_gas_ratio) * free_gas / barrels_per_volume
-        return typing.cast("CellArray", oil_in_oil_phase + vaporized_oil)
+        return shared(
+            "total_oil",
+            lambda: typing.cast("CellArray", oil_in_oil_phase() + vaporized_oil()),
+        )
 
-    water_volume = state.water_saturation * pore_volumes / pvt.water_formation_volume_factor
-    gas_in_oil = state.solution_gor * oil_in_oil_phase * barrels_per_volume
-    gas_in_water = (
-        finite_or_zero(state.gas_solubility_in_water) * water_volume * barrels_per_volume
+    gas_in_oil = shared(
+        "gas_in_oil",
+        lambda: typing.cast(
+            "CellArray", state.solution_gor * oil_in_oil_phase() * barrels_per_volume
+        ),
+    )
+    gas_in_water = shared(
+        "gas_in_water",
+        lambda: typing.cast(
+            "CellArray",
+            finite_or_zero(state.gas_solubility_in_water) * water_volume() * barrels_per_volume,
+        ),
     )
     if quantity is InPlaceQuantity.GAS_IN_LIQUID:
-        return typing.cast("CellArray", gas_in_oil + gas_in_water)
-    return typing.cast("CellArray", free_gas + gas_in_oil + gas_in_water)
+        return shared("gas_in_liquid", lambda: typing.cast("CellArray", gas_in_oil + gas_in_water))
+    return shared(
+        "total_gas", lambda: typing.cast("CellArray", free_gas() + gas_in_oil + gas_in_water)
+    )
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class CellSelection:
+    """
+    The cells a vector reports on, and the per-cell arrays restricted to them.
+
+    A field vector covers every cell and reads each array whole. A region vector covers the
+    cells of one region, which sit together in a stable ordering of the grid's cells by region
+    number. Each array is put in that order once for all the vectors recorded together, and a
+    region reads a slice of it. A stable order keeps each region's cells in grid order, so a
+    sum over the slice adds the same numbers in the same sequence as a sum over a mask would,
+    and gives the same value to the last bit.
+    """
+
+    context: ScheduleContext | None
+    """The current moment's context, which holds what the vectors share. `None` shares nothing."""
+
+    ordering: IntCellArray | None = None
+    """The cells sorted by region number, `None` for a selection that covers every cell."""
+
+    start: Integer = 0
+    """Where the selection's cells start in `ordering`."""
+
+    stop: Integer = 0
+    """Where the selection's cells end in `ordering`."""
+
+    def cells(self, name: typing.Hashable, compute: typing.Callable[[], CellArray]) -> CellArray:
+        """
+        Returns one per-cell array restricted to the selection, in grid order.
+
+        :param name: What identifies the array among those shared in this call.
+        :param compute: Computes the array over every cell, when it is not already computed.
+        :returns: The array over the selection's cells. Do not change it.
+        """
+        everywhere = get_shared_cells(context=self.context, name=name, compute=compute)
+        ordering = self.ordering
+        if ordering is None:
+            return everywhere
+        ordered = get_shared_cells(
+            context=self.context,
+            name=("ordered", name),
+            compute=lambda: typing.cast("CellArray", everywhere[ordering]),
+        )
+        return typing.cast("CellArray", ordered[self.start : self.stop])
 
 
 def compute_average_pressure(
     *,
     weight: PressureWeight,
-    cell_mask: BooleanCellArray,
-    pore_volumes: CellArray,
+    selection: CellSelection,
     workspace: "SimulationWorkspace",
+    pore_volumes: CellArray,
 ) -> Number:
     """
     Computes the weighted average oil phase pressure over a set of cells.
 
     :param weight: What each cell's pressure is weighted by.
-    :param cell_mask: Shape `(n_cells,)` boolean mask of the cells to average over.
-    :param pore_volumes: Shape `(n_cells,)` pore volume of every cell at the current pressure.
+    :param selection: The cells to average over.
     :param workspace: The run's workspace.
+    :param pore_volumes: Shape `(n_cells,)` pore volume of every cell at the current pressure.
     :returns: The weighted average pressure, or `NaN` when the cells carry no weight (for example
         a hydrocarbon-weighted average over cells that hold no oil or gas).
     """
     state = workspace.reservoir
     if weight is PressureWeight.HYDROCARBON_PORE_VOLUME:
-        weights = (state.oil_saturation + state.gas_saturation) * pore_volumes
+        weights = selection.cells(
+            "hydrocarbon_pore_volume",
+            lambda: typing.cast(
+                "CellArray", (state.oil_saturation + state.gas_saturation) * pore_volumes
+            ),
+        )
     else:
-        weights = pore_volumes
+        weights = selection.cells("pore_volumes", lambda: pore_volumes)
 
-    total_weight = weights[cell_mask].sum()
+    total_weight = weights.sum()
     if total_weight <= 0.0:
         return float("nan")
-    return (state.pressure[cell_mask] * weights[cell_mask]).sum() / total_weight
+    pressure = selection.cells("pressure", lambda: state.pressure)
+    return (pressure * weights).sum() / total_weight
 
 
 def get_pore_volumes(
@@ -269,6 +387,55 @@ def get_pore_volumes(
         key="pore_volumes",
         compute=lambda: model.reservoir.compute_pore_volumes(workspace.reservoir.pressure),
     )
+
+
+REGION_ORDERING_KEY = "region_ordering"
+"""Key in `SummaryReport.run_cache` of the cells' ordering by fluid-in-place region."""
+
+
+def get_report(*, context: ScheduleContext | None) -> SummaryReport | None:
+    """
+    Finds the run's summary report in the context.
+
+    :param context: The current moment's context, which may be `None` outside a run.
+    :returns: The report, or `None` if the context has none.
+    """
+    report = getattr(context, "extra", {}).get("summary_report")
+    return report if isinstance(report, SummaryReport) else None
+
+
+def get_region_ordering(
+    *, regions: IntCellArray, context: ScheduleContext | None
+) -> tuple[IntCellArray, IntCellArray]:
+    """
+    Orders the cells by their fluid-in-place region number, once for the run.
+
+    The regions of a run do not change, so the ordering is kept with the run's summary report
+    when there is one, and built again for each recording otherwise. It is never kept on the
+    model, which a copy of the case shares.
+
+    :param regions: Shape `(n_cells,)` fluid-in-place region number of every cell.
+    :param context: The current moment's context.
+    :returns: `(ordering, ordered_regions)`: the cells sorted by region number, ties in grid
+        order, and their region numbers in that order.
+    """
+
+    def build() -> tuple[IntCellArray, IntCellArray]:
+        ordering = np.argsort(regions, kind="stable")
+        return typing.cast("IntCellArray", ordering), typing.cast(
+            "IntCellArray", regions[ordering]
+        )
+
+    report = get_report(context=context)
+    if report is None:
+        return get_shared_value(context=context, key=REGION_ORDERING_KEY, compute=build)
+
+    cached = report.run_cache.get(REGION_ORDERING_KEY)
+    if cached is not None and cached[0] is regions:
+        return cached[1]
+    ordered = build()
+    report.run_cache[REGION_ORDERING_KEY] = (regions, ordered)
+    return ordered
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -293,7 +460,7 @@ class FieldVector(Summary["CompiledBlackOilModel"]):
     def get_value(
         self,
         *,
-        cell_mask: BooleanCellArray,
+        selection: CellSelection,
         pore_volumes: CellArray,
         workspace: "SimulationWorkspace",
         unit_system: UnitSystem,
@@ -301,7 +468,7 @@ class FieldVector(Summary["CompiledBlackOilModel"]):
         """
         Computes this vector's value over a set of cells. Must be overridden.
 
-        :param cell_mask: Shape `(n_cells,)` boolean mask of the cells to report on.
+        :param selection: The cells to report on, here every cell.
         :param pore_volumes: Shape `(n_cells,)` pore volume of every cell at the current pressure.
         :param workspace: The run's workspace.
         :param unit_system: The model's unit system.
@@ -320,7 +487,7 @@ class FieldVector(Summary["CompiledBlackOilModel"]):
         workspace = get_workspace(context=context)
         pore_volumes = get_pore_volumes(model=model, workspace=workspace, context=context)
         return self.get_value(
-            cell_mask=np.ones(pore_volumes.shape, dtype=bool),
+            selection=CellSelection(context=context),
             pore_volumes=pore_volumes,
             workspace=workspace,
             unit_system=model.unit_system,
@@ -353,7 +520,7 @@ class RegionVector(Summary["CompiledBlackOilModel"]):
     def get_value(
         self,
         *,
-        cell_mask: BooleanCellArray,
+        selection: CellSelection,
         pore_volumes: CellArray,
         workspace: "SimulationWorkspace",
         unit_system: UnitSystem,
@@ -361,7 +528,7 @@ class RegionVector(Summary["CompiledBlackOilModel"]):
         """
         Computes this vector's value over the cells of the region. Must be overridden.
 
-        :param cell_mask: Shape `(n_cells,)` boolean mask of the region's cells.
+        :param selection: The region's cells.
         :param pore_volumes: Shape `(n_cells,)` pore volume of every cell at the current pressure.
         :param workspace: The run's workspace.
         :param unit_system: The model's unit system.
@@ -385,16 +552,24 @@ class RegionVector(Summary["CompiledBlackOilModel"]):
             reservoir.regions.fluid_in_place_region if reservoir.regions is not None else None
         )
         if fluid_in_place_regions is None:
-            cell_mask = np.full(pore_volumes.shape, self.region == 1)
+            # One region, number 1, covers every cell
+            selection = CellSelection(context=context)
+            has_cells = self.region == 1 and pore_volumes.size > 0
         else:
-            cell_mask = np.asarray(fluid_in_place_regions) == self.region
+            ordering, ordered_regions = get_region_ordering(
+                regions=fluid_in_place_regions, context=context
+            )
+            start = int(np.searchsorted(ordered_regions, self.region, side="left"))
+            stop = int(np.searchsorted(ordered_regions, self.region, side="right"))
+            selection = CellSelection(context=context, ordering=ordering, start=start, stop=stop)
+            has_cells = stop > start
 
-        if not cell_mask.any():
+        if not has_cells:
             raise SummaryError(
                 f"{self.mnemonic}: fluid-in-place region {self.region} has no cells."
             )
         return self.get_value(
-            cell_mask=cell_mask,
+            selection=selection,
             pore_volumes=pore_volumes,
             workspace=workspace,
             unit_system=model.unit_system,
@@ -410,18 +585,18 @@ class FieldInPlace(FieldVector):
     def get_value(
         self,
         *,
-        cell_mask: BooleanCellArray,
+        selection: CellSelection,
         pore_volumes: CellArray,
         workspace: "SimulationWorkspace",
         unit_system: UnitSystem,
     ) -> Number:
-        cell_volumes = compute_cell_in_place(
+        return get_in_place_volume(
             quantity=self.quantity,
-            workspace=workspace,
+            selection=selection,
             pore_volumes=pore_volumes,
+            workspace=workspace,
             unit_system=unit_system,
         )
-        return cell_volumes[cell_mask].sum()
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -433,18 +608,49 @@ class RegionInPlace(RegionVector):
     def get_value(
         self,
         *,
-        cell_mask: BooleanCellArray,
+        selection: CellSelection,
         pore_volumes: CellArray,
         workspace: "SimulationWorkspace",
         unit_system: UnitSystem,
     ) -> Number:
-        cell_volumes = compute_cell_in_place(
+        return get_in_place_volume(
             quantity=self.quantity,
+            selection=selection,
+            pore_volumes=pore_volumes,
+            workspace=workspace,
+            unit_system=unit_system,
+        )
+
+
+def get_in_place_volume(
+    *,
+    quantity: InPlaceQuantity,
+    selection: CellSelection,
+    pore_volumes: CellArray,
+    workspace: "SimulationWorkspace",
+    unit_system: UnitSystem,
+) -> Number:
+    """
+    Sums the volume of one fluid over a set of cells.
+
+    :param quantity: Which fluid volume to total.
+    :param selection: The cells to total over.
+    :param pore_volumes: Shape `(n_cells,)` pore volume of every cell at the current pressure.
+    :param workspace: The run's workspace.
+    :param unit_system: The model's unit system.
+    :returns: The volume of `quantity` in the selected cells.
+    """
+    volumes = selection.cells(
+        ("in_place", quantity),
+        lambda: compute_cell_in_place(
+            quantity=quantity,
             workspace=workspace,
             pore_volumes=pore_volumes,
             unit_system=unit_system,
-        )
-        return cell_volumes[cell_mask].sum()
+            context=selection.context,
+        ),
+    )
+    return volumes.sum()
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -457,14 +663,14 @@ class FieldAveragePressure(FieldVector):
     def get_value(
         self,
         *,
-        cell_mask: BooleanCellArray,
+        selection: CellSelection,
         pore_volumes: CellArray,
         workspace: "SimulationWorkspace",
         unit_system: UnitSystem,
     ) -> Number:
         return compute_average_pressure(
             weight=self.weight,
-            cell_mask=cell_mask,
+            selection=selection,
             pore_volumes=pore_volumes,
             workspace=workspace,
         )
@@ -488,14 +694,14 @@ class RegionAveragePressure(RegionVector):
     def get_value(
         self,
         *,
-        cell_mask: BooleanCellArray,
+        selection: CellSelection,
         pore_volumes: CellArray,
         workspace: "SimulationWorkspace",
         unit_system: UnitSystem,
     ) -> Number:
         return compute_average_pressure(
             weight=self.weight,
-            cell_mask=cell_mask,
+            selection=selection,
             pore_volumes=pore_volumes,
             workspace=workspace,
         )
@@ -521,12 +727,12 @@ class FieldPoreVolume(FieldVector):
     def get_value(
         self,
         *,
-        cell_mask: BooleanCellArray,
+        selection: CellSelection,
         pore_volumes: CellArray,
         workspace: "SimulationWorkspace",
         unit_system: UnitSystem,
     ) -> Number:
-        return pore_volumes[cell_mask].sum()
+        return selection.cells("pore_volumes", lambda: pore_volumes).sum()
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -538,12 +744,12 @@ class RegionPoreVolume(RegionVector):
     def get_value(
         self,
         *,
-        cell_mask: BooleanCellArray,
+        selection: CellSelection,
         pore_volumes: CellArray,
         workspace: "SimulationWorkspace",
         unit_system: UnitSystem,
     ) -> Number:
-        return pore_volumes[cell_mask].sum()
+        return selection.cells("pore_volumes", lambda: pore_volumes).sum()
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -696,7 +902,12 @@ class AquiferVector(Summary["CompiledBlackOilModel"]):
     """
 
     memory: dict[str, Number] = attrs.field(factory=dict, eq=False, repr=False)
-    """What the vector keeps between calls: the volume it started from, and the last call."""
+    """
+    What the vector keeps between calls when it is read outside a run (one with no summary
+    report in its context): the volume it started from, and the last call. In a run this is kept
+    with the run's `SummaryReport`, so a schedule that more than one run shares keeps nothing
+    from one run to the next.
+    """
 
     @property
     def key(self) -> str:
@@ -714,6 +925,7 @@ class AquiferVector(Summary["CompiledBlackOilModel"]):
         pore_volumes: CellArray,
         workspace: "SimulationWorkspace",
         time: Number,
+        memory: dict[str, Number],
     ) -> Number:
         """
         Computes this vector's value over the aquifer's cells. Must be overridden.
@@ -722,6 +934,7 @@ class AquiferVector(Summary["CompiledBlackOilModel"]):
         :param pore_volumes: Shape `(n_cells,)` pore volume of every cell at the current pressure.
         :param workspace: The run's workspace.
         :param time: The elapsed time.
+        :param memory: What this vector keeps from one call to the next in this run.
         :returns: The vector's value.
         """
         raise NotImplementedError
@@ -734,13 +947,18 @@ class AquiferVector(Summary["CompiledBlackOilModel"]):
         return (pore_volumes[cells] * saturation[cells]).sum()
 
     def get_influx(
-        self, *, cells: IntCellArray, pore_volumes: CellArray, workspace: "SimulationWorkspace"
+        self,
+        *,
+        cells: IntCellArray,
+        pore_volumes: CellArray,
+        workspace: "SimulationWorkspace",
+        memory: dict[str, Number],
     ) -> Number:
         """The water the aquifer has put into the reservoir so far, at reservoir conditions."""
         now = self.get_water_volume(cells=cells, pore_volumes=pore_volumes, workspace=workspace)
         initial = self.initial_water_volume
         if initial is None:
-            initial = self.memory.setdefault("initial", now)
+            initial = memory.setdefault("initial", now)
         return initial - now
 
     def __call__(self, model: "CompiledBlackOilModel", context: ScheduleContext) -> Number:
@@ -758,11 +976,14 @@ class AquiferVector(Summary["CompiledBlackOilModel"]):
         cells = np.flatnonzero(numbers == self.aquifer) if numbers is not None else np.empty(0)
         if cells.size == 0:
             raise SummaryError(f"{self.mnemonic}: there is no numerical aquifer {self.aquifer}.")
+        report = get_report(context=context)
+        memory = self.memory if report is None else report.run_memory.setdefault(self.key, {})
         return self.get_value(
             cells=cells,  # type: ignore[arg-type]
             pore_volumes=get_pore_volumes(model=model, workspace=workspace, context=context),
             workspace=workspace,
             time=context.time,
+            memory=memory,
         )
 
 
@@ -779,8 +1000,11 @@ class AquiferWaterInflux(AquiferVector):
         pore_volumes: CellArray,
         workspace: "SimulationWorkspace",
         time: Number,
+        memory: dict[str, Number],
     ) -> Number:
-        return self.get_influx(cells=cells, pore_volumes=pore_volumes, workspace=workspace)
+        return self.get_influx(
+            cells=cells, pore_volumes=pore_volumes, workspace=workspace, memory=memory
+        )
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -799,15 +1023,18 @@ class AquiferWaterRate(AquiferVector):
         pore_volumes: CellArray,
         workspace: "SimulationWorkspace",
         time: Number,
+        memory: dict[str, Number],
     ) -> Number:
-        influx = self.get_influx(cells=cells, pore_volumes=pore_volumes, workspace=workspace)
-        elapsed = time - self.memory.get("time", 0.0)
-        rate = (
-            (influx - self.memory.get("influx", 0.0)) / elapsed
-            if elapsed > 0.0
-            else self.memory.get("rate", 0.0)
+        influx = self.get_influx(
+            cells=cells, pore_volumes=pore_volumes, workspace=workspace, memory=memory
         )
-        self.memory.update(time=time, influx=influx, rate=rate)
+        elapsed = time - memory.get("time", 0.0)
+        rate = (
+            (influx - memory.get("influx", 0.0)) / elapsed
+            if elapsed > 0.0
+            else memory.get("rate", 0.0)
+        )
+        memory.update(time=time, influx=influx, rate=rate)
         return rate
 
 
@@ -824,6 +1051,7 @@ class AquiferAveragePressure(AquiferVector):
         pore_volumes: CellArray,
         workspace: "SimulationWorkspace",
         time: Number,
+        memory: dict[str, Number],
     ) -> Number:
         weights = pore_volumes[cells]
         return (workspace.reservoir.pressure[cells] * weights).sum() / weights.sum()
@@ -870,13 +1098,12 @@ class BlockVector(Summary["CompiledBlackOilModel"]):
         """
         raise NotImplementedError
 
-    def __call__(self, model: "CompiledBlackOilModel", context: ScheduleContext) -> Number:
+    def locate_cell(self, *, model: "CompiledBlackOilModel") -> Integer:
         """
-        Reads this vector's value for the cell at `i`, `j`, `k`.
+        Finds this vector's cell in the model's grid.
 
         :param model: The model to look the cell up in.
-        :param context: The current moment's context, carrying the workspace.
-        :returns: The cell's value.
+        :returns: The cell's flat index.
         :raises SummaryError: If the cell is outside the model's grid, or the grid has no
             `i`, `j`, `k` layout.
         """
@@ -893,8 +1120,20 @@ class BlockVector(Summary["CompiledBlackOilModel"]):
                 f"{self.key}: cell is outside the {dimensions.nx} x {dimensions.ny} x "
                 f"{dimensions.nz} grid."
             )
+        return dimensions.flat_index(self.i, self.j, self.k)
+
+    def __call__(self, model: "CompiledBlackOilModel", context: ScheduleContext) -> Number:
+        """
+        Reads this vector's value for the cell at `i`, `j`, `k`.
+
+        :param model: The model to look the cell up in.
+        :param context: The current moment's context, carrying the workspace.
+        :returns: The cell's value.
+        :raises SummaryError: If the cell is outside the model's grid, or the grid has no
+            `i`, `j`, `k` layout.
+        """
         return self.get_value(
-            cell_index=dimensions.flat_index(self.i, self.j, self.k),
+            cell_index=self.locate_cell(model=model),
             workspace=get_workspace(context=context),
             model=model,
         )
@@ -931,6 +1170,21 @@ class BlockPoreVolume(BlockVector):
     ) -> Number:
         pore_volumes = model.reservoir.compute_pore_volumes(workspace.reservoir.pressure)
         return pore_volumes[cell_index]
+
+    def __call__(self, model: "CompiledBlackOilModel", context: ScheduleContext) -> Number:
+        """
+        Reads the cell's pore volume from the pore volumes of every cell, which the vectors
+        recorded together compute once rather than once for each block.
+
+        :param model: The model to look the cell up in.
+        :param context: The current moment's context, carrying the workspace.
+        :returns: The cell's pore volume.
+        :raises SummaryError: If the cell is outside the model's grid, or the grid has no
+            `i`, `j`, `k` layout.
+        """
+        cell_index = self.locate_cell(model=model)
+        workspace = get_workspace(context=context)
+        return get_pore_volumes(model=model, workspace=workspace, context=context)[cell_index]
 
 
 @attrs.frozen(kw_only=True, slots=True)

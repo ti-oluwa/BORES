@@ -1057,6 +1057,27 @@ def oil_rates(case: SimulationCase) -> list[float]:
 
 
 @pytest.mark.integration
+class TestTimeStepEventInARun:
+    """An item that fires at a time step fires once, the step the run reaches it."""
+
+    def test_an_action_at_a_time_step_runs_once(self) -> None:
+        from bores.schedule.base import ScheduleContext, ScheduleItem
+        from bores.schedule.events import TimeStepEvent
+
+        steps: list[int | None] = []
+
+        def record_step(model: typing.Any, context: ScheduleContext) -> typing.Any:
+            steps.append(context.time_step)
+            return model
+
+        case, _, _ = make_fresh_case(name="three_phase")
+        item = ScheduleItem(event=TimeStepEvent(at=2), action=record_step)
+        case = attrs.evolve(case, schedule=Schedule(items=(*case.schedule.items, item)))
+        list(case.run())
+        assert steps == [2]
+
+
+@pytest.mark.integration
 class TestRunLeavesTheWellsAlone:
     def test_a_run_changes_no_array_of_the_cases_compiled_wells(self) -> None:
         case = edit_wells_case()

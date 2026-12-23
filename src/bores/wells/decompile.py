@@ -7,6 +7,7 @@ from bores.types import Boolean, FluidPhase, Integer, UnitSystem
 from bores.utils import none_if_nan
 from bores.wells.base import CompletionStatus, Perforation, Well, Wells, WellStatus, WellType
 from bores.wells.compile import (
+    INJECTOR_KIND,
     UNSET_INT,
     CompiledGroupControls,
     CompiledGroupLimits,
@@ -64,6 +65,7 @@ __all__ = [
     "decompile_well_perforations",
     "decompile_well_system",
     "decompile_wells",
+    "has_decompilable_control",
 ]
 
 PRODUCER_MODE_FROM_TAG = {
@@ -458,7 +460,7 @@ def decompile_control(
     guide_rate = none_if_nan(controls.guide_rates[well_row])
     vfp_table = controls.get_vfp_table_number(well_row=well_row)
 
-    if controls.well_kinds[well_row] == WellKind.INJECTOR:
+    if controls.well_kinds[well_row] == INJECTOR_KIND:
         return InjectorControl(
             injected_phase=FLUID_PHASE_FROM_TAG[controls.injected_phases[well_row]],
             mode=INJECTOR_MODE_FROM_TAG[controls.control_modes[well_row]],
@@ -521,6 +523,26 @@ def decompile_well_control(
     return decompile_control(controls, well_row, well_limits, unit_system)
 
 
+def has_decompilable_control(controls: CompiledWellControls, well_row: Integer) -> bool:
+    """
+    Checks whether a well has a control that a rich `WellControl` can describe.
+
+    A well with no control yet has an `UNSET` mode, which compiles from a well with no entry in
+    `WellControls`, so it decompiles to no entry. An injector that has not been given a phase to
+    inject has none to describe either, since `InjectorControl` needs one.
+
+    :param controls: `CompiledWellControls` for the whole system.
+    :param well_row: The well's row.
+    :returns: Whether the well's row holds a control.
+    """
+    if controls.well_kinds[well_row] == INJECTOR_KIND:
+        return bool(
+            controls.control_modes[well_row] != InjectorControlModeTag.UNSET
+            and controls.injected_phases[well_row] != UNSET_INT
+        )
+    return bool(controls.control_modes[well_row] != ProducerControlModeTag.UNSET)
+
+
 def decompile_well_controls(compiled_system: CompiledWellSystem) -> WellControls:
     """
     Rebuilds a rich `WellControls` from every well's row in a `CompiledWellSystem`.
@@ -534,6 +556,7 @@ def decompile_well_controls(compiled_system: CompiledWellSystem) -> WellControls
     result = {
         well_name: decompile_well_control(controls, well_row, unit_system)
         for well_row, well_name in enumerate(compiled_system.names)
+        if has_decompilable_control(controls, well_row)
     }
     return WellControls(controls=result, unit_system=unit_system)
 

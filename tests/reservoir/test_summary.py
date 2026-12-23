@@ -1,5 +1,6 @@
 """Tests for `bores.reservoir.summary`."""
 
+import pickle
 import types
 import typing
 from pathlib import Path
@@ -14,6 +15,8 @@ from bores.errors import SummaryError
 from bores.reservoir import summary as reservoir_summary
 from bores.reservoir import summary as rs
 from bores.reservoir.deck import get_fluid_in_place_regions
+from bores.schedule.base import ScheduleContext
+from bores.schedule.summary import SHARED_VALUES_KEY, SummaryReport
 from bores.simulation.case import load_summary_schedule
 from bores.types import FloatArray, Number, OneDimension, UnitSystem
 
@@ -509,3 +512,192 @@ class TestBlockMnemonics:
         model.reservoir.grid.dimensions = None
         with pytest.raises(SummaryError, match="no `i`, `j`, `k` layout"):
             rs.BPR(i=0, j=0, k=0)(model, None)
+
+
+def make_large_case(n_cells: int = 6000) -> tuple[SimpleNamespace, SimpleNamespace, np.ndarray]:
+    """A model and workspace of `n_cells` random cells in four regions, region 0 among them."""
+    generator = np.random.default_rng(7)
+    regions = generator.integers(0, 5, size=n_cells)
+    saturations = generator.dirichlet([2.0, 2.0, 1.0], size=n_cells)
+    state = types.SimpleNamespace(
+        pressure=generator.uniform(1000.0, 5000.0, n_cells),
+        oil_saturation=saturations[:, 0],
+        water_saturation=saturations[:, 1],
+        gas_saturation=saturations[:, 2],
+        solution_gor=generator.uniform(100.0, 900.0, n_cells),
+        gas_solubility_in_water=generator.uniform(1.0, 30.0, n_cells),
+    )
+    pvt = types.SimpleNamespace(
+        oil_formation_volume_factor=generator.uniform(1.1, 1.5, n_cells),
+        water_formation_volume_factor=generator.uniform(0.95, 1.05, n_cells),
+        gas_formation_volume_factor=generator.uniform(0.003, 0.01, n_cells),
+        vaporized_oil_gas_ratio=generator.uniform(0.0, 1e-3, n_cells),
+    )
+    workspace = types.SimpleNamespace(reservoir=state, physics=types.SimpleNamespace(pvt=pvt))
+    volumes = generator.uniform(500.0, 5000.0, n_cells)
+    reservoir = types.SimpleNamespace(
+        compute_pore_volumes=lambda pressure: volumes * (1.0 + 1e-5 * (pressure - 3000.0)),
+        regions=types.SimpleNamespace(fluid_in_place_region=regions),
+    )
+    model = types.SimpleNamespace(reservoir=reservoir, unit_system=UnitSystem.FIELD)
+    return model, workspace, regions
+
+
+REGION_VECTORS = [
+    (rs.RegionOilInPlace, rs.InPlaceQuantity.OIL),
+    (rs.RegionOilInPlaceInOil, rs.InPlaceQuantity.OIL_IN_OIL_PHASE),
+    (rs.RegionOilInPlaceInGas, rs.InPlaceQuantity.OIL_IN_GAS_PHASE),
+    (rs.RegionGasInPlace, rs.InPlaceQuantity.GAS),
+    (rs.RegionGasInPlaceDissolved, rs.InPlaceQuantity.GAS_IN_LIQUID),
+    (rs.RegionGasInPlaceFree, rs.InPlaceQuantity.GAS_FREE),
+    (rs.RegionWaterInPlace, rs.InPlaceQuantity.WATER),
+]
+
+
+class TestRegionVectorsShareTheirWork:
+    """Vectors read together share cell volumes and still give the value a mask would."""
+
+    @pytest.fixture(params=["alone", "shared"])
+    def context(self, request: pytest.FixtureRequest) -> ScheduleContext | None:
+        if request.param == "alone":
+            return None
+        return ScheduleContext(time=1.0, extra={SHARED_VALUES_KEY: {}})
+
+    @pytest.mark.parametrize(("vector", "quantity"), REGION_VECTORS)
+    def test_a_region_value_equals_the_masked_sum_exactly(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        context: ScheduleContext | None,
+        vector: typing.Any,
+        quantity: rs.InPlaceQuantity,
+    ) -> None:
+        model, workspace, regions = make_large_case()
+        monkeypatch.setattr(rs, "get_workspace", lambda *, context: workspace)
+        pore_volumes = model.reservoir.compute_pore_volumes(workspace.reservoir.pressure)
+        cells = rs.compute_cell_in_place(
+            quantity=quantity,
+            workspace=workspace,
+            pore_volumes=pore_volumes,
+            unit_system=model.unit_system,
+        )
+        for region in (1, 2, 3, 4):
+            assert vector(region=region)(model, context) == cells[regions == region].sum()
+
+    def test_the_regions_add_up_to_the_field_and_region_zero_is_left_out(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        model, workspace, regions = make_large_case()
+        monkeypatch.setattr(rs, "get_workspace", lambda *, context: workspace)
+        total = sum(rs.RegionOilInPlace(region=r)(model, None) for r in (0, 1, 2, 3, 4))
+        assert total == pytest.approx(rs.FieldOilInPlace()(model, None))
+        assert (regions == 0).any()
+
+    @pytest.mark.parametrize(
+        "vector", [rs.RegionAveragePressure, rs.RegionHydrocarbonAveragePressure]
+    )
+    def test_a_regions_average_pressure_equals_the_masked_average_exactly(
+        self, monkeypatch: pytest.MonkeyPatch, vector: typing.Any
+    ) -> None:
+        model, workspace, regions = make_large_case()
+        monkeypatch.setattr(rs, "get_workspace", lambda *, context: workspace)
+        state = workspace.reservoir
+        pore_volumes = model.reservoir.compute_pore_volumes(state.pressure)
+        weights = (
+            (state.oil_saturation + state.gas_saturation) * pore_volumes
+            if vector is rs.RegionHydrocarbonAveragePressure
+            else pore_volumes
+        )
+        context = ScheduleContext(time=1.0, extra={SHARED_VALUES_KEY: {}})
+        for region in (1, 4):
+            mask = regions == region
+            expected = (state.pressure[mask] * weights[mask]).sum() / weights[mask].sum()
+            assert vector(region=region)(model, context) == expected
+
+    def test_a_region_without_cells_is_still_an_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        model, workspace, _ = make_large_case()
+        monkeypatch.setattr(rs, "get_workspace", lambda *, context: workspace)
+        with pytest.raises(SummaryError, match="region 9 has no cells"):
+            rs.RegionOilInPlace(region=9)(model, ScheduleContext(time=1.0))
+
+    def test_the_ordering_is_kept_with_the_report_for_the_whole_run(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        model, workspace, _ = make_large_case()
+        monkeypatch.setattr(rs, "get_workspace", lambda *, context: workspace)
+        report = SummaryReport()
+        for time in (1.0, 2.0):
+            context = ScheduleContext(
+                time=time, extra={"summary_report": report, SHARED_VALUES_KEY: {}}
+            )
+            rs.RegionOilInPlace(region=1)(model, context)
+        assert len(report.run_cache) == 1
+        assert pickle.loads(pickle.dumps(report)).run_cache == {}
+
+
+class TestAquiferVectorsKeepTheirMemoryWithTheRun:
+    """A vector that two runs share starts afresh in the second."""
+
+    def make(self, monkeypatch: pytest.MonkeyPatch) -> tuple[SimpleNamespace, SimpleNamespace]:
+        workspace = make_workspace()
+        monkeypatch.setattr(rs, "get_workspace", lambda *, context: workspace)
+        model = make_model()
+        model.reservoir.regions = types.SimpleNamespace(
+            numerical_aquifer=np.array([0, 0, 1, 1]), fluid_in_place_region=None
+        )
+        return model, workspace
+
+    def run(
+        self, *, vector: rs.AquiferVector, model: SimpleNamespace, workspace: SimpleNamespace
+    ) -> list[float]:
+        """Reads the vector at two times in a new run, the water draining between them."""
+        report = SummaryReport()
+        values = []
+        for time, saturation in ((1.0, 0.3), (2.0, 0.2)):
+            workspace.reservoir.water_saturation = np.array([0.3, 0.3, saturation, saturation])
+            context = ScheduleContext(time=time, extra={"summary_report": report})
+            values.append(float(vector(model, context)))
+        return values
+
+    @pytest.mark.parametrize(
+        "vector", [rs.AquiferWaterRate(aquifer=1), rs.AquiferWaterInflux(aquifer=1)]
+    )
+    def test_a_second_run_gives_what_the_first_gave(
+        self, monkeypatch: pytest.MonkeyPatch, vector: rs.AquiferVector
+    ) -> None:
+        model, workspace = self.make(monkeypatch)
+        first = self.run(vector=vector, model=model, workspace=workspace)
+        second = self.run(vector=vector, model=model, workspace=workspace)
+        assert first == second
+        assert first[-1] != 0.0
+
+    def test_a_read_outside_a_run_keeps_its_memory_on_the_vector(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        model, workspace = self.make(monkeypatch)
+        vector = rs.AquiferWaterInflux(aquifer=1)
+        context = ScheduleContext(time=1.0)
+        vector(model, context)
+        workspace.reservoir.water_saturation = np.array([0.3, 0.3, 0.1, 0.1])
+        assert vector(model, context) > 0.0
+
+
+class TestBlockPoreVolumeSharesPoreVolumes:
+    """Several block vectors read the pore volumes of the grid once."""
+
+    def test_the_pore_volumes_are_computed_once_for_many_blocks(
+        self, monkeypatch: pytest.MonkeyPatch, workspace: SimpleNamespace
+    ) -> None:
+        model = make_model()
+        calls = []
+        original = model.reservoir.compute_pore_volumes
+        model.reservoir.compute_pore_volumes = lambda pressure: (
+            calls.append(1) or original(pressure)
+        )
+        context = ScheduleContext(time=1.0, extra={SHARED_VALUES_KEY: {}})
+        values = [
+            rs.BlockPoreVolume(i=i, j=j, k=0)(model, context) for j in (0, 1) for i in (0, 1)
+        ]
+        assert values == PORE_VOLUMES.tolist()
+        assert len(calls) == 1

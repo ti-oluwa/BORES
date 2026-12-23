@@ -205,3 +205,37 @@ class TestDecompile:
             2.0 * outer.connection_factor_override
         )
         assert all(row.connection_factor_multiplier is None for row in injector_rows)
+
+
+class TestWellsWithNoControl:
+    """A well that has no control to describe decompiles to no entry, not to an error."""
+
+    def system(self, controls: CompiledWellControls) -> types.SimpleNamespace:
+        return types.SimpleNamespace(
+            controls=controls, names=["P1", "I1", "P2"], unit_system=UnitSystem.FIELD
+        )
+
+    def test_a_producer_with_no_control_has_no_entry(self) -> None:
+        from bores.wells.decompile import decompile_well_controls
+
+        rebuilt = decompile_well_controls(self.system(build_compiled_controls()))
+        assert set(rebuilt.controls) == {"P1", "I1"}
+
+    def test_an_injector_with_no_injected_phase_has_no_entry(self) -> None:
+        from bores.wells.compile import UNSET_INT, InjectorControlModeTag
+        from bores.wells.decompile import decompile_well_controls, has_decompilable_control
+
+        controls = build_compiled_controls()
+        controls.injected_phases[1] = UNSET_INT
+        assert not has_decompilable_control(controls, 1)
+        rebuilt = decompile_well_controls(self.system(controls))
+        assert set(rebuilt.controls) == {"P1"}
+
+        controls.control_modes[1] = InjectorControlModeTag.UNSET
+        assert not has_decompilable_control(controls, 1)
+
+    def test_a_well_with_a_control_has_an_entry(self) -> None:
+        from bores.wells.decompile import has_decompilable_control
+
+        controls = build_compiled_controls()
+        assert [has_decompilable_control(controls, row) for row in range(3)] == [True, True, False]

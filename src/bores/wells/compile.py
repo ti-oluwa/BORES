@@ -106,6 +106,11 @@ class WellKind(enum.IntEnum):
     INJECTOR = 1
 
 
+INJECTOR_KIND = int(WellKind.INJECTOR)
+"""`WellKind.INJECTOR` as a plain integer. A NumPy scalar compares against this about thirty times
+faster than against the enum member."""
+
+
 class LimitKind(enum.IntEnum):
     """Tag value for `CompiledLimits.kinds`."""
 
@@ -722,10 +727,13 @@ class CompiledLimits(typing.NamedTuple):
         elif quantity is not None:
             return None
 
+        # Plain integers compare far faster against NumPy scalars than enum members do
+        kind_value = int(kind)
+        quantity_value = None if quantity_tag is None else int(quantity_tag)
         for row in self.limit_rows(well_row=well_row):
-            if self.kinds[row] != kind:
+            if self.kinds[row] != kind_value:
                 continue
-            if quantity_tag is None or self.quantities[row] == quantity_tag:
+            if quantity_value is None or self.quantities[row] == quantity_value:
                 return row
         return None
 
@@ -1017,7 +1025,7 @@ class CompiledWellControls(typing.NamedTuple):
         """
         if np.isscalar(well_row):
             well_row = typing.cast(Integer, well_row)
-            is_injector = self.well_kinds[well_row] == WellKind.INJECTOR
+            is_injector = self.well_kinds[well_row] == INJECTOR_KIND
             from_tag = INJECTOR_MODE_FROM_TAG if is_injector else PRODUCER_MODE_FROM_TAG
             return from_tag[self.control_modes[well_row]]
         return [
@@ -1398,7 +1406,7 @@ class CompiledGroupLimits(typing.NamedTuple):
         :param quantity: The quantity to find the limit for.
         :returns: The row, or `None` if this group has no limit for `quantity`.
         """
-        quantity_tag = ECONOMIC_QUANTITY_TAG[quantity]
+        quantity_tag = int(ECONOMIC_QUANTITY_TAG[quantity])
         for row in self.limit_rows(group_row=group_row):
             if self.quantities[row] == quantity_tag:
                 return row

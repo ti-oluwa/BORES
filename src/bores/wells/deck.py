@@ -2,6 +2,7 @@
 Utilities for building well model definition objects from parsed deck records.
 """
 
+import bisect
 import itertools
 import typing
 
@@ -2243,6 +2244,10 @@ def load_well_schedule(
             )
         )
 
+    # When each well's lift settings change, for the window a trigger stays live in. Built on first
+    # use, since most decks have no trigger.
+    lift_changes: dict[str, list[Number]] | None = None
+
     for record in deck_file.get_shared("WLIFT") or empty:
         if not is_due(record):
             continue
@@ -2321,17 +2326,20 @@ def load_well_schedule(
             # settings (a later `WLIFT` or `WCONPROD` for it). The new settings persist in the
             # compiled arrays once applied, and re-applying them while the trigger holds is
             # idempotent, so no one-shot state is needed.
-            later_changes = [
-                other["schedule_time"]
-                for keyword in ("WLIFT", "WCONPROD", "WCONHIST")
-                for other in deck_file.get_shared(keyword) or empty
-                if other["well"] == well_name and other["schedule_time"] > schedule_time
-            ]
+            if lift_changes is None:
+                lift_changes = {}
+                for keyword in ("WLIFT", "WCONPROD", "WCONHIST"):
+                    for other in deck_file.get_shared(keyword) or empty:
+                        lift_changes.setdefault(other["well"], []).append(other["schedule_time"])
+                for times in lift_changes.values():
+                    times.sort()
+            changes = lift_changes.get(well_name, [])
+            later = bisect.bisect_right(changes, schedule_time)
             event = AllOf(
                 events=(
                     TimeWindowEvent(
                         start=schedule_time * time_factor,
-                        end=min(later_changes) * time_factor if later_changes else None,
+                        end=changes[later] * time_factor if later < len(changes) else None,
                     ),
                     triggers[0] if len(triggers) == 1 else AnyOf(events=triggers),
                 )

@@ -12,12 +12,16 @@ an `Action` that evaluates one or more `Summary` quantities and records what the
 return in a `SummaryReport`.
 """
 
+import array
+import collections
+import collections.abc
 import datetime
 import fnmatch
 import typing
 
 import attrs
 import numpy as np
+from typing_extensions import Self
 
 from bores.dataframes import AnyDataFrame, Backend, Column, build_dataframe, resolve_backend
 from bores.errors import SummaryError, ValidationError
@@ -32,6 +36,7 @@ from bores.schedule.base import (
 from bores.schedule.events import IntervalEvent, TimeEvent, TimeStepEvent
 from bores.serde.base import Serializable
 from bores.serde.stores.base import StoreSerializable
+from bores.serde.utils import deserialize_ndarray, dump_ndarray
 from bores.types import Boolean, IntArray, Integer, Number, NumberArray, OneDimension, UnitSystem
 from bores.units import get_conversion_factors, get_current_date
 
@@ -107,12 +112,88 @@ class SummaryRecord(Serializable):
     """The calendar date this value was recorded at, if tracked."""
 
 
-@attrs.define(kw_only=True, slots=True)
-class SummaryReport(
-    StoreSerializable,
-    dump_exclude={"key_indices", "indexed_count", "series_cache"},
-    load_exclude={"key_indices", "indexed_count", "series_cache"},
-):
+NO_TIME_STEP = int(np.iinfo(np.int64).min)
+"""Stands in for a missing time-step index in the report's integer columns."""
+
+REPORT_FORMAT = 2
+"""Version of the flat-array layout `SummaryReport.dump` writes."""
+
+PICKLED_FIELDS = (
+    "key_names",
+    "key_ids",
+    "key_values",
+    "key_moments",
+    "sequence",
+    "moment_times",
+    "moment_steps",
+    "moment_dates",
+    "run_memory",
+)
+"""The fields a pickle keeps. The caches are rebuilt on demand."""
+
+
+def to_array(typecode: str, values: typing.Any) -> array.array:
+    """
+    Builds an `array.array` from the bytes of a NumPy array.
+
+    :param typecode: The `array` type code, matching the NumPy dtype of `values`.
+    :param values: A NumPy array of the matching dtype.
+    :returns: A new array holding the same values.
+    """
+    column = array.array(typecode)
+    column.frombytes(np.ascontiguousarray(values).tobytes())
+    return column
+
+
+class SummaryRecords(collections.abc.Sequence):
+    """
+    A read-only view of a report's records, in recording order.
+
+    Each `SummaryRecord` is built when asked for, since the report keeps its values in columns.
+    Add to a report with `SummaryReport.record`, not through this view.
+    """
+
+    __slots__ = ("report",)
+
+    def __init__(self, report: "SummaryReport") -> None:
+        self.report = report
+
+    def __len__(self) -> int:
+        return len(self.report.sequence)
+
+    @typing.overload
+    def __getitem__(self, index: int, /) -> SummaryRecord: ...
+    @typing.overload
+    def __getitem__(self, index: slice, /) -> list[SummaryRecord]: ...
+    def __getitem__(self, index: int | slice, /) -> SummaryRecord | list[SummaryRecord]:  # type: ignore[override]
+        report = self.report
+        size = len(report.sequence)
+        if isinstance(index, slice):
+            return [report.record_at_position(i) for i in range(*index.indices(size))]
+
+        position = index + size if index < 0 else index
+        if not 0 <= position < size:
+            raise IndexError("SummaryRecords index out of range")
+        return report.record_at_position(position)
+
+    def __iter__(self) -> typing.Iterator[SummaryRecord]:
+        return self.report.iter_records()
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, (SummaryRecords, list, tuple)):
+            return NotImplemented
+        if len(self) != len(other):
+            return False
+        return all(mine == theirs for mine, theirs in zip(self, other, strict=True))
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def __repr__(self) -> str:
+        return f"SummaryRecords(n={len(self)})"
+
+
+@attrs.define(kw_only=True, slots=True, eq=False)
+class SummaryReport(StoreSerializable):
     """
     A run's recorded summary vectors, in the order they were recorded.
 
@@ -124,34 +205,129 @@ class SummaryReport(
     record is an error, which also catches a report time recorded twice, for example by two
     items that record the same vector at the same time. To redo part of a run, such as after
     a restart or a rejected step, first remove the records that no longer apply with
-    `discard_after`. A record added by appending to `records` directly is not checked.
+    `discard_after`.
 
-    Keeps an index from each vector key to the positions of its records,
-    so per-vector queries cost time proportional to that vector's own
-    record count, not the whole report's. Records appended directly to
-    `records` instead of through `record(...)` are picked up on the next query.
+    The values are kept in columns, not as one object for each record. Each vector has an array
+    of values and an array that says which moment each was recorded at. A moment (a time, a
+    time-step index and a date) is stored once and shared by the vectors recorded together,
+    which makes a record about 16 bytes where an object would take a few hundred. `records`
+    builds `SummaryRecord` objects on demand and is read-only: add with `record` or
+    `record_all`.
+
+    NOTE: Values are kept in double precision, so an integer value reads back as a
+    float.
     """
 
-    records: list[SummaryRecord] = attrs.field(factory=list)
-    """Every value recorded so far, across every vector, in recording order."""
+    key_names: list[str] = attrs.field(init=False, factory=list, repr=False)
+    """Every recorded vector's key, in the order each was first recorded. The position is the vector's id."""
 
-    key_indices: dict[str, list[int]] = attrs.field(init=False, factory=dict, repr=False, eq=False)
-    """Positions in `records` of each vector's records, in recording order."""
+    key_ids: dict[str, int] = attrs.field(init=False, factory=dict, repr=False)
+    """The id of each vector key."""
 
-    indexed_count: int = attrs.field(init=False, default=0, repr=False, eq=False)
-    """How many leading entries of `records` `key_indices` already covers."""
+    key_values: list[array.array] = attrs.field(init=False, factory=list, repr=False)
+    """For each vector id, its values in recording order, as doubles."""
+
+    key_moments: list[array.array] = attrs.field(init=False, factory=list, repr=False)
+    """For each vector id, the moment each of its values was recorded at, as 32-bit integers."""
+
+    sequence: array.array = attrs.field(init=False, factory=lambda: array.array("i"), repr=False)
+    """The vector id of every record, in recording order."""
+
+    moment_times: array.array = attrs.field(
+        init=False, factory=lambda: array.array("d"), repr=False
+    )
+    """The elapsed time of each moment."""
+
+    moment_steps: array.array = attrs.field(
+        init=False, factory=lambda: array.array("q"), repr=False
+    )
+    """The time-step index of each moment, `NO_TIME_STEP` where none was tracked."""
+
+    moment_dates: list[datetime.datetime | None] = attrs.field(
+        init=False, factory=list, repr=False
+    )
+    """The calendar date of each moment, `None` where none was tracked."""
+
+    run_memory: dict[typing.Hashable, dict[str, Number]] = attrs.field(
+        init=False, factory=dict, repr=False
+    )
+    """What summary vectors keep from one call to the next in this run, by their key."""
+
+    run_cache: dict[typing.Hashable, typing.Any] = attrs.field(
+        init=False, factory=dict, repr=False
+    )
+    """Values that summary vectors work out once for the run and reuse. Not pickled or dumped."""
 
     series_cache: dict[str, tuple[int, NumberArray[OneDimension], NumberArray[OneDimension]]] = (
-        attrs.field(init=False, factory=dict, repr=False, eq=False)
+        attrs.field(init=False, factory=dict, repr=False)
     )
     """Each vector's last built `(record_count, times, values)`, reused while no new record arrives."""
 
-    def update_index(self) -> None:
-        """Indexes any records added since the last query or append."""
-        records = self.records
-        for position in range(self.indexed_count, len(records)):
-            self.key_indices.setdefault(records[position].key, []).append(position)
-        self.indexed_count = len(records)
+    moment_cache: tuple[int, NumberArray[OneDimension], IntArray[OneDimension]] | None = (
+        attrs.field(init=False, default=None, repr=False)
+    )
+    """The moments' times and steps as arrays, with the number of moments they cover."""
+
+    grouping_cache: tuple[int, IntArray[OneDimension], IntArray[OneDimension]] | None = (
+        attrs.field(init=False, default=None, repr=False)
+    )
+    """For the number of records counted, their positions grouped by vector and where each group starts."""
+
+    def __getstate__(self) -> dict[str, typing.Any]:
+        return {name: getattr(self, name) for name in PICKLED_FIELDS}
+
+    def __setstate__(self, state: dict[str, typing.Any]) -> None:
+        for name in PICKLED_FIELDS:
+            setattr(self, name, state[name])
+        self.series_cache = {}
+        self.run_cache = {}
+        self.moment_cache = None
+        self.grouping_cache = None
+
+    @property
+    def records(self) -> SummaryRecords:
+        """Every value recorded so far, across every vector, in recording order. Read-only."""
+        return SummaryRecords(self)
+
+    def record_all(
+        self,
+        *,
+        keys: typing.Sequence[str],
+        values: typing.Sequence[Number],
+        time: Number,
+        time_step: Integer | None = None,
+        date: datetime.datetime | None = None,
+    ) -> None:
+        """
+        Appends one value for each of several vectors, all at the same moment.
+
+        Every key is checked before anything is written, so a set that fails records nothing.
+
+        :param keys: The vectors, each at most once.
+        :param values: The value of each vector at `time`, in the order of `keys`.
+        :param time: Elapsed time the values were recorded at.
+        :param time_step: The time-step index the values were recorded at, if tracked.
+        :param date: The calendar date the values were recorded at, if tracked.
+        :raises SummaryError: If a key is repeated, a key already has a record at `time` or
+            later, or `keys` and `values` differ in length.
+        """
+        if len(keys) != len(values):
+            raise SummaryError(
+                f"Got {len(keys)} keys and {len(values)} values to record. Give one value for "
+                "each key."
+            )
+        floats = [float(value) for value in values]
+        if len(set(keys)) != len(keys):
+            repeated = sorted(key for key, count in collections.Counter(keys).items() if count > 1)
+            raise SummaryError(
+                f"Cannot record {repeated} more than once at time {time}. Give each key once."
+            )
+        for key in keys:
+            self.check_increasing(key=key, time=time)
+
+        moment = self.moment_for(time=time, time_step=time_step, date=date)
+        for key, value in zip(keys, floats, strict=True):
+            self.append_value(key=key, value=value, moment=moment)
 
     def record(
         self,
@@ -173,23 +349,197 @@ class SummaryReport(
         :returns: The `SummaryRecord` that was appended.
         :raises SummaryError: If `key` already has a record at `time` or later.
         """
-        previous = self.last(key)
-        if previous is not None and time <= previous.time:
+        floated = float(value)
+        self.check_increasing(key=key, time=time)
+        moment = self.moment_for(time=time, time_step=time_step, date=date)
+        self.append_value(key=key, value=floated, moment=moment)
+        return self.record_at_position(len(self.sequence) - 1)
+
+    def check_increasing(self, *, key: str, time: Number) -> None:
+        """
+        Checks that a vector has no record at `time` or later.
+
+        :param key: The vector.
+        :param time: The time about to be recorded.
+        :raises SummaryError: If the vector already has a record at `time` or later.
+        """
+        kid = self.key_ids.get(key)
+        if kid is None:
+            return
+        moments = self.key_moments[kid]
+        if not moments:
+            return
+        previous = self.moment_times[moments[-1]]
+        if time <= previous:
             raise SummaryError(
                 f"Cannot record {key!r} at time {time}: it already has a record at time "
-                f"{previous.time}. A vector's records must be at strictly increasing times. "
+                f"{previous}. A vector's records must be at strictly increasing times. "
                 "Use `discard_after` to remove records before recording them again."
             )
-        record = SummaryRecord(
-            key=key,
-            time=time,
-            value=value,
-            time_step=time_step,
-            date=date,
+
+    def moment_for(
+        self, *, time: Number, time_step: Integer | None, date: datetime.datetime | None
+    ) -> int:
+        """
+        Finds the moment to record at: the latest one if it is the same, a new one if not.
+
+        :param time: Elapsed time.
+        :param time_step: The time-step index, if tracked.
+        :param date: The calendar date, if tracked.
+        :returns: The moment's index.
+        """
+        step = NO_TIME_STEP if time_step is None else int(time_step)
+        times = self.moment_times
+        last = len(times) - 1
+        if (
+            last >= 0
+            and times[last] == time
+            and self.moment_steps[last] == step
+            and self.moment_dates[last] == date
+        ):
+            return last
+        times.append(time)
+        self.moment_steps.append(step)
+        self.moment_dates.append(date)
+        return last + 1
+
+    def append_value(self, *, key: str, value: float, moment: int) -> None:
+        """
+        Appends one value of a vector at a moment, without checking the time.
+
+        :param key: The vector.
+        :param value: The value.
+        :param moment: The moment's index.
+        """
+        kid = self.key_ids.get(key)
+        if kid is None:
+            kid = len(self.key_names)
+            self.key_ids[key] = kid
+            self.key_names.append(key)
+            self.key_values.append(array.array("d"))
+            self.key_moments.append(array.array("i"))
+        self.key_values[kid].append(value)
+        self.key_moments[kid].append(moment)
+        self.sequence.append(kid)
+
+    def moment_arrays(self) -> tuple[NumberArray[OneDimension], IntArray[OneDimension]]:
+        """
+        Returns the times and time-step indices of every moment as arrays.
+
+        :returns: `(times, steps)`, copies of the report's columns, so the report can keep
+            growing. Do not change them.
+        """
+        count = len(self.moment_times)
+        cached = self.moment_cache
+        if cached is None or cached[0] != count:
+            cached = (
+                count,
+                typing.cast(
+                    "NumberArray[OneDimension]",
+                    np.frombuffer(self.moment_times.tobytes(), dtype=np.float64),
+                ),
+                typing.cast(
+                    "IntArray[OneDimension]",
+                    np.frombuffer(self.moment_steps.tobytes(), dtype=np.int64),
+                ),
+            )
+            self.moment_cache = cached
+        return cached[1], cached[2]
+
+    def column_arrays(self, kid: int) -> tuple[NumberArray[OneDimension], IntArray[OneDimension]]:
+        """
+        Returns one vector's values and moments as arrays.
+
+        :param kid: The vector's id.
+        :returns: `(values, moments)`, copies of the report's columns, so the report can keep
+            growing. Do not change them.
+        """
+        return (
+            typing.cast(
+                "NumberArray[OneDimension]",
+                np.frombuffer(self.key_values[kid].tobytes(), dtype=np.float64),
+            ),
+            typing.cast(
+                "IntArray[OneDimension]",
+                np.frombuffer(self.key_moments[kid].tobytes(), dtype=np.int32),
+            ),
         )
-        self.records.append(record)
-        self.update_index()
-        return record
+
+    def sequence_array(self) -> IntArray[OneDimension]:
+        """
+        Returns the vector id of every record, in recording order, as an array.
+
+        :returns: A copy of the report's column.
+        """
+        return typing.cast(
+            "IntArray[OneDimension]", np.frombuffer(self.sequence.tobytes(), dtype=np.int32)
+        )
+
+    def grouping(self) -> tuple[IntArray[OneDimension], IntArray[OneDimension]]:
+        """
+        Groups the recording positions of the records by vector.
+
+        :returns: `(grouped, starts)`. `grouped[starts[k]:starts[k + 1]]` are the recording
+            positions of vector `k`'s records, in order.
+        """
+        count = len(self.sequence)
+        cached = self.grouping_cache
+        if cached is None or cached[0] != count:
+            sequence = self.sequence_array()
+            grouped = np.argsort(sequence, kind="stable")
+            counts = np.bincount(sequence, minlength=len(self.key_names))
+            starts = np.concatenate(([0], np.cumsum(counts))).astype(np.int64)
+            cached = (
+                count,
+                typing.cast("IntArray[OneDimension]", grouped),
+                typing.cast("IntArray[OneDimension]", starts),
+            )
+            self.grouping_cache = cached
+        return cached[1], cached[2]
+
+    def build_record(self, *, kid: int, index: int) -> SummaryRecord:
+        """
+        Builds the `SummaryRecord` of one vector's `index`-th value.
+
+        :param kid: The vector's id.
+        :param index: Which of the vector's values, counted from zero.
+        :returns: The record.
+        """
+        moment = self.key_moments[kid][index]
+        step = self.moment_steps[moment]
+        return SummaryRecord(
+            key=self.key_names[kid],
+            time=self.moment_times[moment],
+            value=self.key_values[kid][index],
+            time_step=None if step == NO_TIME_STEP else step,
+            date=self.moment_dates[moment],
+        )
+
+    def record_at_position(self, position: int) -> SummaryRecord:
+        """
+        Builds the record that was made `position`-th.
+
+        :param position: Where in recording order, counted from zero.
+        :returns: The record.
+        """
+        kid = self.sequence[position]
+        if position == len(self.sequence) - 1:
+            return self.build_record(kid=kid, index=len(self.key_values[kid]) - 1)
+
+        grouped, starts = self.grouping()
+        within = int(np.flatnonzero(grouped[starts[kid] : starts[kid + 1]] == position)[0])
+        return self.build_record(kid=kid, index=within)
+
+    def iter_records(self) -> typing.Iterator[SummaryRecord]:
+        """
+        Walks every record in recording order.
+
+        :returns: An iterator of records.
+        """
+        seen = [0] * len(self.key_names)
+        for kid in self.sequence.tolist():
+            yield self.build_record(kid=kid, index=seen[kid])
+            seen[kid] += 1
 
     def discard_after(self, *, time: Number) -> int:
         """
@@ -199,14 +549,54 @@ class SummaryReport(
         :param time: Elapsed time to keep records up to. A record at exactly `time` is kept.
         :returns: How many records were removed.
         """
-        kept = [record for record in self.records if record.time <= time]
-        removed = len(self.records) - len(kept)
-        if removed:
-            self.records[:] = kept
-            self.key_indices.clear()
-            self.series_cache.clear()
-            self.indexed_count = 0
-            self.update_index()
+        total = len(self.sequence)
+        if not total:
+            return 0
+
+        moment_times, moment_steps = self.moment_arrays()
+        moment_kept = moment_times <= time
+        grouped, starts = self.grouping()
+        columns = [self.column_arrays(kid) for kid in range(len(self.key_names))]
+        keep_position = np.ones(total, dtype=np.bool_)
+        for kid, (_, moments) in enumerate(columns):
+            keep_position[grouped[starts[kid] : starts[kid + 1]]] = moment_kept[moments]
+
+        removed = total - int(np.count_nonzero(keep_position))
+        if not removed:
+            return 0
+
+        sequence = self.sequence_array()[keep_position]
+        # Vectors that lost every record go, and the rest keep the order they first appear in
+        survivors, first_seen = np.unique(sequence, return_index=True)
+        old_ids = survivors[np.argsort(first_seen)]
+        new_ids = np.full(len(columns), -1, dtype=np.int64)
+        new_ids[old_ids] = np.arange(old_ids.shape[0])
+
+        kept_moments = [moments[moment_kept[moments]] for _, moments in columns]
+        used = (
+            np.unique(np.concatenate([kept_moments[int(old)] for old in old_ids]))
+            if old_ids.shape[0]
+            else np.empty(0, dtype=np.int32)
+        )
+        names = self.key_names
+        dates = self.moment_dates
+        self.key_names = [names[int(old)] for old in old_ids]
+        self.key_ids = {name: kid for kid, name in enumerate(self.key_names)}
+        self.key_values = [
+            to_array("d", columns[int(old)][0][moment_kept[columns[int(old)][1]]])
+            for old in old_ids
+        ]
+        self.key_moments = [
+            to_array("i", np.searchsorted(used, kept_moments[int(old)]).astype(np.int32))
+            for old in old_ids
+        ]
+        self.sequence = to_array("i", new_ids[sequence].astype(np.int32))
+        self.moment_times = to_array("d", moment_times[used])
+        self.moment_steps = to_array("q", moment_steps[used])
+        self.moment_dates = [dates[int(moment)] for moment in used]
+        self.series_cache.clear()
+        self.moment_cache = None
+        self.grouping_cache = None
         return removed
 
     def keys(self) -> frozenset[str]:
@@ -215,8 +605,7 @@ class SummaryReport(
 
         :returns: The set of recorded keys.
         """
-        self.update_index()
-        return frozenset(self.key_indices)
+        return frozenset(self.key_names)
 
     def count(self, key: str, /) -> int:
         """
@@ -225,8 +614,8 @@ class SummaryReport(
         :param key: The vector to count.
         :returns: The number of records for `key`, `0` if never recorded.
         """
-        self.update_index()
-        return len(self.key_indices.get(key, ()))
+        kid = self.key_ids.get(key)
+        return 0 if kid is None else len(self.key_values[kid])
 
     def get(self, key: str, /) -> list[SummaryRecord]:
         """
@@ -235,9 +624,12 @@ class SummaryReport(
         :param key: The vector to retrieve.
         :returns: The vector's records. Empty if `key` was never recorded.
         """
-        self.update_index()
-        records = self.records
-        return [records[position] for position in self.key_indices.get(key, ())]
+        kid = self.key_ids.get(key)
+        if kid is None:
+            return []
+        return [
+            self.build_record(kid=kid, index=index) for index in range(len(self.key_values[kid]))
+        ]
 
     def series(self, key: str, /) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension]]:
         """
@@ -250,22 +642,22 @@ class SummaryReport(
             `key` has gained records since the last call, so treat the
             returned arrays as read-only.
         """
-        self.update_index()
-        positions = self.key_indices.get(key, ())
+        kid = self.key_ids.get(key)
+        if kid is None:
+            empty = np.empty(0, dtype=np.float64)
+            return typing.cast("NumberArray[OneDimension]", empty), typing.cast(
+                "NumberArray[OneDimension]", empty.copy()
+            )
+
+        count = len(self.key_values[kid])
         cached = self.series_cache.get(key)
-        if cached is not None and cached[0] == len(positions):
+        if cached is not None and cached[0] == count:
             return cached[1], cached[2]
 
-        records = self.records
-        times = typing.cast(
-            "NumberArray[OneDimension]",
-            np.fromiter((records[position].time for position in positions), dtype=np.float64),
-        )
-        values = typing.cast(
-            "NumberArray[OneDimension]",
-            np.fromiter((records[position].value for position in positions), dtype=np.float64),
-        )
-        self.series_cache[key] = (len(positions), times, values)
+        values, moments = self.column_arrays(kid)
+        times = typing.cast("NumberArray[OneDimension]", self.moment_arrays()[0][moments])
+        values = typing.cast("NumberArray[OneDimension]", values.copy())
+        self.series_cache[key] = (count, times, values)
         return times, values
 
     def last(self, key: str, /) -> SummaryRecord | None:
@@ -275,11 +667,10 @@ class SummaryReport(
         :param key: The vector to retrieve.
         :returns: The last `SummaryRecord` for `key`, or `None` if never recorded.
         """
-        self.update_index()
-        positions = self.key_indices.get(key)
-        if not positions:
+        kid = self.key_ids.get(key)
+        if kid is None or not self.key_values[kid]:
             return None
-        return self.records[positions[-1]]
+        return self.build_record(kid=kid, index=len(self.key_values[kid]) - 1)
 
     def at(self, key: str, /, *, time: Number) -> SummaryRecord | None:
         """
@@ -290,23 +681,23 @@ class SummaryReport(
         :returns: The latest `SummaryRecord` for `key` with `record.time <= time`,
             or `None` if there is none.
         """
-        self.update_index()
-        positions = self.key_indices.get(key)
-        if not positions:
+        kid = self.key_ids.get(key)
+        if kid is None:
             return None
 
-        records = self.records
-        low, high = 0, len(positions)
+        moments = self.key_moments[kid]
+        times = self.moment_times
+        low, high = 0, len(moments)
         while low < high:
             middle = (low + high) // 2
-            if records[positions[middle]].time <= time:
+            if times[moments[middle]] <= time:
                 low = middle + 1
             else:
                 high = middle
 
         if low == 0:
             return None
-        return records[positions[low - 1]]
+        return self.build_record(kid=kid, index=low - 1)
 
     def between(
         self, key: str, /, *, start: Number, end: Number
@@ -326,16 +717,115 @@ class SummaryReport(
         )
 
     def __len__(self) -> int:
-        return len(self.records)
+        return len(self.sequence)
 
     def __iter__(self) -> typing.Iterator[SummaryRecord]:
-        return iter(self.records)
+        return self.iter_records()
 
     def __contains__(self, key: object, /) -> bool:
-        if not isinstance(key, str):
+        return isinstance(key, str) and key in self.key_ids
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, SummaryReport):
+            return NotImplemented
+        if self.key_names != other.key_names or self.sequence != other.sequence:
             return False
-        self.update_index()
-        return key in self.key_indices
+        for key in self.key_names:
+            if not np.array_equal(
+                self.series(key)[1], other.series(key)[1], equal_nan=True
+            ) or not np.array_equal(self.series(key)[0], other.series(key)[0]):
+                return False
+        return all(
+            a.time_step == b.time_step and a.date == b.date
+            for a, b in zip(self.iter_records(), other.iter_records(), strict=True)
+        )
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def __repr__(self) -> str:
+        return f"SummaryReport(n_records={len(self)}, n_keys={len(self.key_names)})"
+
+    def __dump__(self) -> dict[str, typing.Any]:
+        """
+        Dumps the report as a few flat arrays and the vector keys.
+
+        :returns: The vector keys, and for every record in recording order its vector, value and
+            moment, then for every moment its time, time-step index and date.
+        """
+        count = len(self.sequence)
+        values = np.empty(count, dtype=np.float64)
+        moments = np.empty(count, dtype=np.int32)
+        grouped, starts = self.grouping()
+        for kid in range(len(self.key_names)):
+            positions = grouped[starts[kid] : starts[kid + 1]]
+            values[positions], moments[positions] = self.column_arrays(kid)
+        times, steps = self.moment_arrays()
+        return {
+            "format": REPORT_FORMAT,
+            "keys": list(self.key_names),
+            "key_index": dump_ndarray(self.sequence_array()),
+            "values": dump_ndarray(values),
+            "moment_index": dump_ndarray(moments),
+            "times": dump_ndarray(times),
+            "time_steps": dump_ndarray(steps),
+            "dates": [date.isoformat() if date is not None else "" for date in self.moment_dates],
+        }
+
+    @classmethod
+    def __load__(cls, data: typing.Mapping[str, typing.Any]) -> Self:
+        """
+        Rebuilds a report from what `__dump__` wrote.
+
+        :param data: The dumped report.
+        :returns: The report.
+        :raises ValueError: If the data is not a report of the current format or its arrays do
+            not agree in length.
+        """
+        if data.get("format") != REPORT_FORMAT:
+            raise ValueError(
+                f"A summary report must be in format {REPORT_FORMAT}, but this one is in "
+                f"format {data.get('format')!r}."
+            )
+        names = [str(name) for name in data["keys"]]
+        sequence = deserialize_ndarray(data["key_index"], dtype=np.int32).ravel()
+        values = deserialize_ndarray(data["values"], dtype=np.float64).ravel()
+        moments = deserialize_ndarray(data["moment_index"], dtype=np.int32).ravel()
+        times = deserialize_ndarray(data["times"], dtype=np.float64).ravel()
+        steps = deserialize_ndarray(data["time_steps"], dtype=np.int64).ravel()
+        dates = [datetime.datetime.fromisoformat(text) if text else None for text in data["dates"]]
+
+        if not (sequence.shape == values.shape == moments.shape):
+            raise ValueError("The report's records disagree in length.")
+        if not (times.shape == steps.shape and times.shape[0] == len(dates)):
+            raise ValueError("The report's moments disagree in length.")
+
+        if sequence.size and (
+            sequence.min() < 0
+            or sequence.max() >= len(names)
+            or moments.min() < 0
+            or moments.max() >= times.shape[0]
+        ):
+            raise ValueError("The report refers to a vector or a moment it does not have.")
+
+        report = cls()
+        report.key_names = names
+        report.key_ids = {name: kid for kid, name in enumerate(names)}
+        grouped = np.argsort(sequence, kind="stable")
+        counts = np.bincount(sequence, minlength=len(names))
+        starts = np.concatenate(([0], np.cumsum(counts)))
+        report.key_values = [
+            to_array("d", values[grouped[starts[kid] : starts[kid + 1]]])
+            for kid in range(len(names))
+        ]
+        report.key_moments = [
+            to_array("i", moments[grouped[starts[kid] : starts[kid + 1]]])
+            for kid in range(len(names))
+        ]
+        report.sequence = to_array("i", sequence)
+        report.moment_times = to_array("d", times)
+        report.moment_steps = to_array("q", steps)
+        report.moment_dates = dates
+        return report
 
     @typing.overload
     def as_dataframe(
@@ -437,9 +927,13 @@ class RecordSummary(Action[ModelT]):
     edits_model: typing.ClassVar[bool] = False
     """Recording reads the model and never changes it."""
 
+    keys: tuple[str, ...] = attrs.field(init=False, repr=False, eq=False)
+    """The key of each of `quantities`, in the same order."""
+
     def __attrs_post_init__(self) -> None:
-        keys = [quantity.key for quantity in self.quantities]
-        repeated = sorted({key for key in keys if keys.count(key) > 1})
+        keys = tuple(quantity.key for quantity in self.quantities)
+        object.__setattr__(self, "keys", keys)
+        repeated = sorted(key for key, count in collections.Counter(keys).items() if count > 1)
         if repeated:
             raise ValidationError(
                 f"{type(self).__name__} would record {repeated} more than once at the same time. "
@@ -476,14 +970,13 @@ class RecordSummary(Action[ModelT]):
         # state does not change while they are read, so they share what each would recompute.
         shared = attrs.evolve(context, extra={**context.extra, SHARED_VALUES_KEY: {}})
         values = [quantity(model, shared) for quantity in self.quantities]
-        for quantity, value in zip(self.quantities, values, strict=True):
-            report.record(
-                key=quantity.key,
-                time=context.time,
-                value=value,
-                time_step=context.time_step,
-                date=date,
-            )
+        report.record_all(
+            keys=self.keys,
+            values=values,
+            time=context.time,
+            time_step=context.time_step,
+            date=date,
+        )
         return model
 
 
@@ -494,15 +987,15 @@ SHARED_VALUES_KEY = "shared_summary_values"
 
 
 def get_shared_value(
-    *, context: ScheduleContext, key: typing.Hashable, compute: typing.Callable[[], T]
+    *, context: ScheduleContext | None, key: typing.Hashable, compute: typing.Callable[[], T]
 ) -> T:
     """
     Returns a value that every vector read in one `RecordSummary` call can share.
 
-    Outside such a call there is nothing to share with, so the value is computed each time.
-    The shared value must not be changed by the caller.
+    Outside such a call, or with no context, there is nothing to share with, so the value is
+    computed each time. The shared value must not be changed by the caller.
 
-    :param context: The current moment's context.
+    :param context: The current moment's context, `None` when a vector is read on its own.
     :param key: What identifies the value among those the call shares.
     :param compute: Computes the value when it has not been computed in this call.
     :returns: The value.
@@ -677,19 +1170,18 @@ def select_summary_keys(
         order they were asked for otherwise, each once.
     :raises ValidationError: If a key was never recorded or a pattern matches nothing.
     """
-    report.update_index()
-    available = list(report.key_indices)
+    available = list(report.key_names)
     if keys is None:
         return available
 
     chosen: list[str] = []
     for pattern in [keys] if isinstance(keys, str) else list(keys):
-        if pattern in report.key_indices:
+        if pattern in report.key_ids:
             matches = [pattern]
         elif any(character in pattern for character in "*?["):
             matches = [key for key in available if fnmatch.fnmatchcase(key, pattern)]
         else:
-            matches = [pattern] if pattern in report.key_indices else []
+            matches = [pattern] if pattern in report.key_ids else []
 
         if not matches:
             shown = available[:20]
@@ -803,44 +1295,67 @@ def as_dataframe(
         raise ValidationError(f"`start` ({start}) must not be after `end` ({end}).")
 
     chosen = select_summary_keys(report, keys)
-    records = report.records
-    positions_by_key: dict[str, IntArray[OneDimension]] = {}
+    moment_times, moment_steps = report.moment_arrays()
+    has_date = np.array([date is not None for date in report.moment_dates], dtype=np.bool_)
+    dates_by_moment = np.empty(len(report.moment_dates), dtype=object)
+    dates_by_moment[:] = report.moment_dates
+
+    # For each chosen vector, the records inside the window
+    kept: dict[str, tuple[IntArray[OneDimension], IntArray[OneDimension]]] = {}
     for key in chosen:
-        positions = np.asarray(report.key_indices[key], dtype=np.int64)
-        times, _ = report.series(key)
+        values, moments = report.column_arrays(report.key_ids[key])
+        times = moment_times[moments]
         keep = np.ones(times.shape[0], dtype=np.bool_)
         if start is not None:
             keep &= times >= start
         if end is not None:
             keep &= times <= end
-        positions_by_key[key] = typing.cast("IntArray[OneDimension]", positions[keep])
-
-    all_positions = (
-        np.sort(np.concatenate(list(positions_by_key.values())))
-        if positions_by_key
-        else np.empty(0, dtype=np.int64)
-    )
-    if include_dates is None:
-        include_dates = any(records[position].date is not None for position in all_positions)
-    if include_time_steps is None:
-        include_time_steps = any(
-            records[position].time_step is not None for position in all_positions
+        kept[key] = (
+            typing.cast("IntArray[OneDimension]", np.flatnonzero(keep)),
+            typing.cast("IntArray[OneDimension]", moments[keep]),
         )
 
+    all_moments = (
+        np.concatenate([moments for _, moments in kept.values()])
+        if kept
+        else np.empty(0, dtype=np.int32)
+    )
+    if include_dates is None:
+        include_dates = bool(has_date[all_moments].any())
+    if include_time_steps is None:
+        include_time_steps = bool((moment_steps[all_moments] != NO_TIME_STEP).any())
+
     if layout == "long":
-        selected = [records[position] for position in all_positions]
-        columns = [
-            Column(
-                name="key",
-                values=[record.key for record in selected],
-                kind="str",
-                categorical=categorical,
-            )
-        ]
+        grouped, starts = report.grouping()
+        positions: list[IntArray[OneDimension]] = []
+        key_ids: list[IntArray[OneDimension]] = []
+        values_list: list[NumberArray[OneDimension]] = []
+        moment_list: list[IntArray[OneDimension]] = []
+        for key in chosen:
+            kid = report.key_ids[key]
+            indices, moments = kept[key]
+            positions.append(grouped[starts[kid] + indices])  # type: ignore[arg-type]
+            key_ids.append(np.full(indices.shape[0], kid, dtype=np.int64))
+            values_list.append(report.column_arrays(kid)[0][indices])  # type: ignore[arg-type]
+            moment_list.append(moments)
+        if positions:
+            order = np.argsort(np.concatenate(positions), kind="stable")
+            ids = np.concatenate(key_ids)[order]
+            selected_values = np.concatenate(values_list)[order]
+            selected_moments = np.concatenate(moment_list)[order]
+        else:
+            ids = np.empty(0, dtype=np.int64)
+            selected_values = np.empty(0, dtype=np.float64)
+            selected_moments = np.empty(0, dtype=np.int32)
+
+        names = np.empty(len(report.key_names), dtype=object)
+        names[:] = report.key_names
+        selected_keys: list[str] = names[ids].tolist()
+        columns = [Column(name="key", values=selected_keys, kind="str", categorical=categorical)]
         if split_keys:
             vectors, qualifiers = [], []
-            for record in selected:
-                vector, separator, qualifier = record.key.partition(":")
+            for selected_key in selected_keys:
+                vector, separator, qualifier = selected_key.partition(":")
                 vectors.append(vector)
                 qualifiers.append(qualifier if separator else None)
             columns += [
@@ -849,38 +1364,33 @@ def as_dataframe(
             ]
 
         columns += [
-            Column(
-                name="time",
-                values=np.fromiter((record.time for record in selected), dtype=np.float64),
-            ),
-            Column(
-                name="value",
-                values=np.fromiter((record.value for record in selected), dtype=np.float64),
-            ),
+            Column(name="time", values=moment_times[selected_moments]),
+            Column(name="value", values=selected_values),
         ]
         if include_time_steps:
+            steps = moment_steps[selected_moments]
             columns.append(
                 Column(
-                    name="time_step", values=[record.time_step for record in selected], kind="int"
+                    name="time_step",
+                    values=[None if step == NO_TIME_STEP else int(step) for step in steps],
+                    kind="int",
                 )
             )
         if include_dates:
             columns.append(
-                Column(name="date", values=[record.date for record in selected], kind="datetime")
+                Column(
+                    name="date", values=dates_by_moment[selected_moments].tolist(), kind="datetime"
+                )
             )
         return build_dataframe(columns, backend=backend)
 
     series: dict[str, tuple[NumberArray[OneDimension], NumberArray[OneDimension]]] = {}
     for key in chosen:
-        times, values = report.series(key)
-        keep = np.isin(
-            np.asarray(report.key_indices[key], dtype=np.int64),
-            positions_by_key[key],
-            assume_unique=True,
-        )
+        indices, moments = kept[key]
+        values = report.column_arrays(report.key_ids[key])[0]
         series[key] = typing.cast(
             "tuple[NumberArray[OneDimension], NumberArray[OneDimension]]",
-            (times[keep], values[keep]),
+            (moment_times[moments], values[indices]),
         )
 
     times_present = [times for times, _ in series.values() if times.size]
@@ -889,21 +1399,30 @@ def as_dataframe(
 
     columns = [Column(name="time", values=row_times)]
     if include_dates or include_time_steps:
-        dates: list[datetime.datetime | None] = [None] * n_rows
-        time_steps: list[Integer | None] = [None] * n_rows
+        # The first vector, in the order asked for, that has a date or a step at a time gives it
+        row_dates = np.empty(n_rows, dtype=object)
+        row_dates[:] = None
+        row_has_date = np.zeros(n_rows, dtype=np.bool_)
+        row_steps = np.full(n_rows, NO_TIME_STEP, dtype=np.int64)
         for key in chosen:
             rows = np.searchsorted(row_times, series[key][0])
-            for row, position in zip(rows, positions_by_key[key], strict=True):
-                record = records[position]
-                if record.date is not None and dates[row] is None:
-                    dates[row] = record.date
-                if record.time_step is not None and time_steps[row] is None:
-                    time_steps[row] = record.time_step
+            moments = kept[key][1]
+            new_dates = ~row_has_date[rows] & has_date[moments]
+            row_dates[rows[new_dates]] = dates_by_moment[moments[new_dates]]
+            row_has_date[rows[new_dates]] = True
+            new_steps = (row_steps[rows] == NO_TIME_STEP) & (moment_steps[moments] != NO_TIME_STEP)
+            row_steps[rows[new_steps]] = moment_steps[moments[new_steps]]
 
         if include_dates:
-            columns.append(Column(name="date", values=dates, kind="datetime"))
+            columns.append(Column(name="date", values=row_dates.tolist(), kind="datetime"))
         if include_time_steps:
-            columns.append(Column(name="time_step", values=time_steps, kind="int"))
+            columns.append(
+                Column(
+                    name="time_step",
+                    values=[None if step == NO_TIME_STEP else int(step) for step in row_steps],
+                    kind="int",
+                )
+            )
 
     for key in chosen:
         times, values = series[key]

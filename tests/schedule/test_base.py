@@ -1,14 +1,17 @@
 """Tests for `bores.schedule.base`."""
 
+import logging
 import math
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 
 from bores.errors import ActionError, EventError, ValidationError
 from bores.schedule.base import Firings, Schedule, ScheduleContext, ScheduleItem
-from bores.schedule.events import TimeEvent
+from bores.schedule.events import IntervalEvent, TimeEvent, TimeWindowEvent
 from bores.schedule.utils import at, item, schedule
+from bores.timestep.targets import TimeTargets
 from bores.types import Number
 
 Model = list[str]
@@ -348,3 +351,80 @@ class TestTimeEventsAreOnlyAskedWhenDue:
         assert pairs.advance([], time=2.0, previous_time=0.0, firings=firings) == ["a"]
         assert firings.count(pairs.items[0].name) == 1
         assert pairs.advance(["a"], time=3.0, previous_time=2.0, firings=firings) == ["a"]
+
+
+class TestTimeTargets:
+    """The times a stepper must land on come from every event that knows its time."""
+
+    def test_plain_time_events_give_their_time_and_other_events_give_their_own_targets(
+        self,
+    ) -> None:
+        plan = Schedule([
+            ScheduleItem(event=TimeEvent(at=30.0), action=append("a")),
+            ScheduleItem(event=TimeWindowEvent(start=10.0, end=20.0), action=append("b")),
+            ScheduleItem(event=IntervalEvent(every=7.0), action=append("c")),
+            ScheduleItem(event=always, action=append("d")),
+            ScheduleItem(event=TimeEvent(at=5.0), action=append("e"), max_firings=1),
+        ])
+        targets = plan.get_time_targets()
+        assert list(targets.times) == [5.0, 10.0, 20.0, 30.0]
+        assert [(p.every, p.start) for p in targets.periodic] == [(7.0, 0.0)]
+
+    def test_a_subclass_of_time_event_gives_its_own_targets(self) -> None:
+        class Shifted(TimeEvent):
+            def get_time_targets(self, **kwargs: Any) -> TimeTargets:
+                return TimeTargets(times=[self.at + 100.0])
+
+        plan = Schedule([ScheduleItem(event=Shifted(at=1.0), action=append("a"))])
+        assert list(plan.get_time_targets().times) == [101.0]
+
+
+class TestRepeatedLimitedNames:
+    """Items that limit how often they fire may not share a name, and every such name is listed."""
+
+    def test_every_repeated_name_is_listed(self) -> None:
+        items = [
+            ScheduleItem(event=Holds(), action=append("x"), name=name)
+            for name in ("one", "two", "one", "two", "three")
+        ]
+        with pytest.raises(ValidationError, match=r"\['one', 'two'\]"):
+            Schedule(items)
+
+    def test_unlimited_items_may_share_a_name(self) -> None:
+        items = [ScheduleItem(event=always, action=append("x"), name="same") for _ in range(3)]
+        assert len(Schedule(items).get_all("same")) == 3
+
+
+class TestScheduleLogging:
+    """One line at `INFO` says what fired at a time, and each item is at `DEBUG`."""
+
+    def build(self) -> Schedule[Model]:
+        return Schedule([
+            ScheduleItem(event=always, action=append("a"), name="first"),
+            ScheduleItem(event=always, action=append("b"), name="second"),
+            ScheduleItem(event=never, action=append("c"), name="third"),
+        ])
+
+    def test_each_item_is_logged_at_debug_and_one_line_at_info(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.DEBUG, logger="bores.schedule.base"):
+            self.build().advance([], time=1.0)
+        levels = [(record.levelno, record.getMessage()) for record in caplog.records]
+        assert levels == [
+            (logging.DEBUG, "Schedule item 'first' fired at 1."),
+            (logging.DEBUG, "Schedule item 'second' fired at 1."),
+            (logging.INFO, "Schedule fired 2 item(s) at 1."),
+        ]
+
+    def test_at_info_only_the_summary_line_appears(self, caplog: pytest.LogCaptureFixture) -> None:
+        with caplog.at_level(logging.INFO, logger="bores.schedule.base"):
+            self.build().advance([], time=1.0)
+        assert [record.getMessage() for record in caplog.records] == [
+            "Schedule fired 2 item(s) at 1."
+        ]
+
+    def test_nothing_is_logged_when_nothing_fires(self, caplog: pytest.LogCaptureFixture) -> None:
+        with caplog.at_level(logging.DEBUG, logger="bores.schedule.base"):
+            Schedule([ScheduleItem(event=never, action=append("a"))]).advance([], time=1.0)
+        assert caplog.records == []

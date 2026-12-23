@@ -354,6 +354,7 @@ def _run(
     initial_volumes = compute_in_place_volumes(workspace=workspace)
     started = clock.perf_counter()
     previous_time: Number | None = None
+    previous_time_step: Integer | None = None
     end_reason: str | None = None
     yielded_step = -1
 
@@ -389,7 +390,7 @@ def _run(
         )
 
     def advance_schedule(at: Number) -> Boolean:
-        nonlocal previous_time, end_reason
+        nonlocal previous_time, previous_time_step, end_reason
         applied_before = firings.applied
         try:
             case.schedule.advance(
@@ -398,6 +399,7 @@ def _run(
                 previous_time=previous_time,
                 unit_system=case.model.unit_system,
                 time_step=timer.step,
+                previous_time_step=previous_time_step,
                 step_size=timer.step_size,
                 start_date=runspec.start_date,
                 extra={
@@ -412,14 +414,19 @@ def _run(
             end_reason = str(ending) or None
             return True
 
+        first_advance = previous_time is None
         previous_time = at
-        if firings.applied != applied_before:
+        previous_time_step = timer.step
+        edited = firings.applied != applied_before
+        if edited:
             # An item may have edited what the cached properties were evaluated from
             workspace.state.evaluated[0] = False
-        refresh_well_layout(
-            workspace=workspace,
-            cell_center_depths=case.model.reservoir.grid.cell_center_depths,  # type: ignore[attr-defined]
-        )
+        if edited or first_advance:
+            # Only an item that edits the model can open or shut a completion
+            refresh_well_layout(
+                workspace=workspace,
+                cell_center_depths=case.model.reservoir.grid.cell_center_depths,  # type: ignore[attr-defined]
+            )
         return False
 
     recorder = MetricRecorder(metrics)

@@ -415,7 +415,7 @@ class SimulationCase:
 
         if "summary" not in resolved:
             # A run records into its summary, so the copy needs its own, empty one
-            resolved["summary"] = attrs.evolve(self.summary, records=[])
+            resolved["summary"] = SummaryReport()
 
         new_model = resolved.get("model", self.model)
         if new_model is self.model and new_model.wells is not None:

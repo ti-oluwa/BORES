@@ -31,6 +31,7 @@ from bores.schedule.base import ScheduleContext
 from bores.schedule.summary import Summary, get_workspace
 from bores.types import Boolean, Integer, Number
 from bores.wells.compile import (
+    INJECTOR_KIND,
     CompiledWellSystem,
     InjectorControlModeTag,
     ProducerControlModeTag,
@@ -136,7 +137,7 @@ def is_expected_to_flow(*, wells: CompiledWellSystem, well_row: Integer) -> bool
     """
     unset_mode = (
         InjectorControlModeTag.UNSET
-        if wells.well_kinds[well_row] == WellKind.INJECTOR
+        if wells.well_kinds[well_row] == INJECTOR_KIND
         else ProducerControlModeTag.UNSET
     )
     return bool(
@@ -455,7 +456,8 @@ class WellVector(Summary["CompiledBlackOilModel"]):
             control but has not been resolved.
         """
         well_row, wells = resolve_well(model=model, well_name=self.well_name)
-        if self.kind is not None and wells.well_kinds[well_row] != self.kind:
+        kind = self.kind
+        if kind is not None and wells.well_kinds[well_row] != kind.value:
             return 0.0
         value = self.get_value(well_row=well_row, workspace=get_workspace(context=context))
         if self.is_rate and np.isnan(value):

@@ -369,8 +369,8 @@ class WellState(StoreSerializable):
     is_open: Boolean
     """Whether the well is currently flowing."""
 
-    active_control: WellControl
-    """The control currently governing this well."""
+    active_control: WellControl | None
+    """The control currently governing this well. `None` for a well that has no control yet."""
 
     bhp: Number
     """Current bottomhole pressure."""
@@ -404,7 +404,7 @@ class WellState(StoreSerializable):
                 "have an empty tuple."
             )
 
-        if self.active_control.unit_system != self.unit_system:
+        if self.active_control is not None and self.active_control.unit_system != self.unit_system:
             raise ValidationError(
                 f"`active_control.unit_system` ({self.active_control.unit_system.value}) "
                 f"!= this {self.__class__.__name__}'s unit_system ({self.unit_system.value})."
@@ -481,7 +481,11 @@ class WellState(StoreSerializable):
                 perforation_state.convert(target, table=table)
                 for perforation_state in self.perforation_states
             ),
-            active_control=self.active_control.convert(target, table=table),
+            active_control=(
+                None
+                if self.active_control is None
+                else self.active_control.convert(target, table=table)
+            ),
             active_limit=self.active_limit.convert(target, table=table)
             if self.active_limit is not None
             else None,

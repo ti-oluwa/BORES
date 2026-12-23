@@ -1,5 +1,6 @@
 """Event-driven scheduling: `Event`/`Action` protocols, `ScheduleItem`, `Schedule`."""
 
+import collections
 import datetime
 import logging
 import math
@@ -334,7 +335,9 @@ class Schedule(typing.Generic[ModelT]):
             self, "_items_by_name", {name: tuple(items) for name, items in by_name.items()}
         )
         limited = [item.name for item in self.items if item.is_limited]
-        repeated = sorted({name for name in limited if limited.count(name) > 1})
+        repeated = sorted(
+            name for name, count in collections.Counter(limited).items() if count > 1
+        )
         if repeated:
             raise ValidationError(
                 f"Items that limit how often they fire must have distinct names, but {repeated} "
@@ -370,6 +373,7 @@ class Schedule(typing.Generic[ModelT]):
         """
         firings = context.firings
         items = self.items
+        fired = 0
         for position in self._time_index.candidates(
             time=context.time, previous_time=context.previous_time
         ):
@@ -402,9 +406,10 @@ class Schedule(typing.Generic[ModelT]):
             except Exception as exc:
                 raise ActionError(f"Action failed for schedule item {item.name!r}.") from exc
 
+            fired += 1
             log_event(
                 logger,
-                logging.INFO,
+                logging.DEBUG,
                 "schedule_fired",
                 "Schedule item %r fired at %g.",
                 item.name,
@@ -416,6 +421,18 @@ class Schedule(typing.Generic[ModelT]):
                 firings.applied += 1
             if limited:
                 firings.record(name=item.name, time=context.time)  # type: ignore[union-attr]
+
+        if fired:
+            log_event(
+                logger,
+                logging.INFO,
+                "schedule_advanced",
+                "Schedule fired %d item(s) at %g.",
+                fired,
+                context.time,
+                fired=fired,
+                time=context.time,
+            )
         return model
 
     def advance(
@@ -492,13 +509,20 @@ class Schedule(typing.Generic[ModelT]):
         :returns: The combined times of every event.
         :raises ValidationError: If an event needs `start_date` and none was given.
         """
+        from bores.schedule.events import TimeEvent
+
         times: list[Number] = []
         periodic: list[PeriodicTarget] = []
         for item in self.items:
-            if not isinstance(item.event, SupportsTimeTargets):
+            event = item.event
+            if type(event) is TimeEvent:
+                # The plain event's targets are just its `at`, which skips the protocol check
+                times.append(event.at)
+                continue
+            if not isinstance(event, SupportsTimeTargets):
                 continue
 
-            targets = item.event.get_time_targets(start_date=start_date, unit_system=unit_system)
+            targets = event.get_time_targets(start_date=start_date, unit_system=unit_system)
             times.extend(targets.times)
             periodic.extend(targets.periodic)
         return TimeTargets(times=times, periodic=periodic)
