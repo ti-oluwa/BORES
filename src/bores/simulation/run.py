@@ -39,6 +39,7 @@ def run(
     display: Display = "none",
     every: Integer = 1,
     validate: Boolean = True,
+    profile: Boolean | None = None,
     handle: RunHandle | None = None,
 ) -> typing.Generator[RunSummary, None, None]: ...
 @typing.overload
@@ -52,6 +53,7 @@ def run(
     display: Display = "none",
     every: Integer = 1,
     validate: Boolean = True,
+    profile: Boolean | None = None,
     handle: RunHandle | None = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
 @typing.overload
@@ -65,6 +67,7 @@ def run(
     display: Display = "none",
     every: Integer = 1,
     validate: Boolean = True,
+    profile: Boolean | None = None,
     handle: RunHandle | None = None,
 ) -> typing.Generator[RunUpdate, None, None]: ...
 @typing.overload
@@ -78,6 +81,7 @@ def run(
     display: Display = "none",
     every: Integer = 1,
     validate: Boolean = True,
+    profile: Boolean | None = None,
     handle: RunHandle | None = None,
 ) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
 @typing.overload
@@ -90,6 +94,7 @@ def run(
     display: Display = "none",
     every: Integer = 1,
     validate: Boolean = True,
+    profile: Boolean | None = None,
     member_observers: MemberObserverFactory | None = None,
     group: RunGroup | None = None,
 ) -> typing.Generator[EnsembleUpdate, None, None]: ...
@@ -105,6 +110,7 @@ def run(
     display: Display = "none",
     every: Integer = 1,
     validate: Boolean = True,
+    profile: Boolean | None = None,
     handle: RunHandle | None = None,
     member_observers: MemberObserverFactory | None = None,
     group: RunGroup | None = None,
@@ -157,6 +163,9 @@ def run(
         it.
     :param validate: Whether to check each case with `SimulationCase.validate` before it runs.
         `True` by default. Turn it off for a case that is already known to be valid.
+    :param profile: Whether the run times its phases and counts its work (`RunSummary.profile`,
+        `StepReport.profile`, the profile logged at the end). `None` (the default) takes
+        `output_options.profile` of the run spec, which `BORES_PROFILE` sets (on without it).
     :param handle: For one case only: the `RunHandle` of the run, to stop it from another thread or
         by its id. It serves one run, and its id must differ from that of every run going. `None`
         (the default) makes one.
@@ -197,6 +206,7 @@ def run(
             display=display,
             every=every,
             validate=validate,
+            profile=profile,
             handle=handle,
         )
 
@@ -220,6 +230,7 @@ def run(
         display=display,
         every=every,
         validate=validate,
+        profile=profile,
         group=group,
     )
 

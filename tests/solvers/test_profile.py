@@ -234,3 +234,130 @@ class TestProfileMemory:
 
 def test_a_profile_has_an_entry_for_every_phase_and_counter() -> None:
     assert len(new_profile()) == NUMBER_OF_ENTRIES
+
+
+class TestProfileSwitch:
+    """Whether a run is profiled: the run's argument, then its spec, then `BORES_PROFILE`, then on."""
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            ("1", True),
+            ("true", True),
+            ("ON", True),
+            (" Yes ", True),
+            ("0", False),
+            ("False", False),
+            ("off", False),
+            ("NO", False),
+        ],
+    )
+    def test_the_environment_variable_reads_a_switch_in_any_case(
+        self, monkeypatch: pytest.MonkeyPatch, value: str, expected: bool
+    ) -> None:
+        from bores.simulation.runspec.options.output import OutputOptions
+
+        monkeypatch.setenv("BORES_PROFILE", value)
+        assert OutputOptions().profile is expected
+
+    def test_a_run_is_profiled_when_the_variable_is_not_set(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from bores.simulation.runspec.options.output import OutputOptions
+
+        monkeypatch.delenv("BORES_PROFILE", raising=False)
+        assert OutputOptions().profile is True
+
+    def test_a_value_that_is_not_a_switch_is_refused_naming_the_variable(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from bores.errors import ValidationError
+        from bores.simulation.runspec.options.output import OutputOptions
+
+        monkeypatch.setenv("BORES_PROFILE", "maybe")
+        with pytest.raises(ValidationError, match="BORES_PROFILE"):
+            OutputOptions()
+
+    @pytest.mark.integration
+    @pytest.mark.parametrize(
+        ("argument", "spec", "expected"),
+        [
+            (None, True, True),
+            (None, False, False),
+            (True, False, True),
+            (False, True, False),
+            (True, True, True),
+            (False, False, False),
+        ],
+    )
+    def test_the_argument_of_the_run_takes_the_place_of_the_spec(
+        self, argument: bool | None, spec: bool, expected: bool
+    ) -> None:
+        handle = RunHandle()
+        handle.stop("not needed")
+        case, _, _ = make_fresh_case(name="three_phase")
+        case = case.update(
+            runspec=lambda runspec: runspec.update(
+                output_options=lambda options: options.update(profile=spec)
+            )
+        )
+        summary = list(case.run(profile=argument, handle=handle))[-1]
+        assert (summary.profile is not None) is expected
+
+    @pytest.mark.integration
+    def test_a_run_that_is_not_profiled_reads_no_clock_and_gives_the_same_states(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import time
+
+        import numpy as np
+
+        readings = []
+        real = time.perf_counter_ns
+
+        def counted() -> int:
+            readings.append(1)
+            return real()
+
+        def run_three_steps(profile: bool):
+            handle = RunHandle()
+
+            class StopAfterThree(RunObserver):
+                def on_step_accepted(self, report: StepReport) -> None:
+                    if report.step >= 3:
+                        handle.stop("enough")
+
+            case, _, _ = make_fresh_case(name="three_phase")
+            return list(
+                case.run(
+                    yield_states=True,
+                    profile=profile,
+                    handle=handle,
+                    observers=[StopAfterThree()],
+                )
+            )[-1]
+
+        monkeypatch.setattr(time, "perf_counter_ns", counted)
+        off = run_three_steps(False)
+        assert readings == []
+        assert off.summary.profile is None and off.summary.profile_totals() == {}
+        on = run_three_steps(True)
+        assert readings
+        assert on.summary.profile is not None
+        assert np.array_equal(
+            np.asarray(off.state.reservoir.pressure), np.asarray(on.state.reservoir.pressure)
+        )
+        assert off.summary.newton_iterations == on.summary.newton_iterations
+
+    @pytest.mark.integration
+    def test_a_step_report_of_a_run_that_is_not_profiled_has_no_profile(self) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        history = HistoryObserver()
+        handle = RunHandle()
+
+        class StopAfterOne(RunObserver):
+            def on_step_accepted(self, report: StepReport) -> None:
+                handle.stop("enough")
+
+        list(case.run(profile=False, handle=handle, observers=[history, StopAfterOne()]))
+        assert history.steps and history.steps[0].profile is None

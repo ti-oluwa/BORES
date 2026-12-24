@@ -254,6 +254,7 @@ class SimulationCase:
         display: "Display" = "none",
         every: "Integer" = 1,
         validate: "Boolean" = True,
+        profile: "Boolean | None" = None,
         handle: "RunHandle | None" = None,
     ) -> "typing.Generator[RunSummary, None, None]": ...
 
@@ -268,6 +269,7 @@ class SimulationCase:
         display: "Display" = "none",
         every: "Integer" = 1,
         validate: "Boolean" = True,
+        profile: "Boolean | None" = None,
         handle: "RunHandle | None" = None,
     ) -> "typing.Generator[RunUpdate, None, None]": ...
 
@@ -282,6 +284,7 @@ class SimulationCase:
         display: "Display" = "none",
         every: "Integer" = 1,
         validate: "Boolean" = True,
+        profile: "Boolean | None" = None,
         handle: "RunHandle | None" = None,
     ) -> "typing.Generator[RunUpdate, None, None]": ...
 
@@ -296,6 +299,7 @@ class SimulationCase:
         display: "Display" = "none",
         every: "Integer" = 1,
         validate: "Boolean" = True,
+        profile: "Boolean | None" = None,
         handle: "RunHandle | None" = None,
     ) -> "typing.Generator[RunUpdate | RunSummary, None, None]": ...
 
@@ -309,6 +313,7 @@ class SimulationCase:
         display: "Display" = "none",
         every: "Integer" = 1,
         validate: "Boolean" = True,
+        profile: "Boolean | None" = None,
         handle: "RunHandle | None" = None,
     ) -> "typing.Generator[RunUpdate | RunSummary, None, None]":
         """
@@ -339,6 +344,9 @@ class SimulationCase:
             by default. The bar ignores it.
         :param validate: Whether to check the case with `validate` before it runs. `True` by
             default. Turn it off for a case that is already known to be valid.
+        :param profile: Whether the run times its phases and counts its work (`RunSummary.profile`,
+            `StepReport.profile`). `None` (the default) takes `output_options.profile` of the run
+            spec, which the environment variable `BORES_PROFILE` sets (on without it).
         :param handle: The `RunHandle` of the run, to stop it from another thread or by its id. It
             serves one run, and its id must differ from that of every run going. `None` (the
             default) makes one.
@@ -367,6 +375,7 @@ class SimulationCase:
             display=display,
             every=every,
             validate=validate,
+            profile=profile,
             handle=handle,
         )
 

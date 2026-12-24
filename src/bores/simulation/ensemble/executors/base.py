@@ -100,6 +100,9 @@ class MemberJob:
     validate: Boolean = True
     """Whether to validate the case before it runs."""
 
+    profile: Boolean | None = None
+    """Whether the run is profiled, `None` for what its spec says."""
+
     states: StateOutput | None = None
     """The model states to write, `None` for none."""
 

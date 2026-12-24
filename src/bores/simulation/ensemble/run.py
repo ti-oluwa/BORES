@@ -153,6 +153,7 @@ class EnsembleRun:
         newton_options: NewtonOptions | None,
         member_observers: MemberObserverFactory | None,
         validate: Boolean,
+        profile: Boolean | None = None,
     ) -> None:
         """
         :param ensemble: The ensemble.
@@ -164,6 +165,7 @@ class EnsembleRun:
         :param newton_options: Newton options of every member.
         :param member_observers: Makes the observers of a member's run.
         :param validate: Whether to validate each case.
+        :param profile: Whether each member is profiled, `None` for what its spec says.
         """
         self.ensemble = ensemble
         self.executor = executor
@@ -201,6 +203,7 @@ class EnsembleRun:
                 newton_options=newton_options,
                 member_observers=member_observers,
                 validate=validate,
+                profile=profile,
                 states=ensemble.output.states,
             )
             for member_id, member in self.members.items()
@@ -724,6 +727,7 @@ def run_ensemble(
     display: Display = "none",
     every: Integer = 1,
     validate: Boolean = True,
+    profile: Boolean | None = None,
     group: RunGroup | None = None,
 ) -> typing.Generator[EnsembleUpdate, None, None]: ...
 
@@ -739,6 +743,7 @@ def run_ensemble(
     display: Display = "none",
     every: Integer = 1,
     validate: Boolean = True,
+    profile: Boolean | None = None,
     group: RunGroup | None = None,
 ) -> typing.Generator[EnsembleUpdate, None, None]: ...
 
@@ -753,6 +758,7 @@ def run_ensemble(
     display: Display = "none",
     every: Integer = 1,
     validate: Boolean = True,
+    profile: Boolean | None = None,
     group: RunGroup | None = None,
 ) -> typing.Generator[EnsembleUpdate, None, None]:
     """
@@ -794,6 +800,8 @@ def run_ensemble(
         and the panel ignore it.
     :param validate: Whether to check each member's case with `SimulationCase.validate` before it
         runs. `True` by default.
+    :param profile: Whether each member times its phases and counts its work. `None` (the
+        default) takes `output_options.profile` of the member's run spec.
     :param group: The `RunGroup` to add a handle to for each member, to stop them together or one
         by one. Its name takes the place of the ensemble's in the run ids. `None` (the default)
         makes one with the ensemble's name for the time of the run.
@@ -857,6 +865,7 @@ def run_ensemble(
                 newton_options=newton_options,
                 member_observers=member_observers,
                 validate=validate,
+                profile=profile,
             ).drive()
 
     return drive()

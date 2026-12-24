@@ -33,7 +33,6 @@ from bores.solvers.profile import (
     SWITCHES,
     UPDATE,
     WELLS,
-    new_profile,
 )
 from bores.solvers.update import update_variables
 from bores.solvers.wells import couple_wells
@@ -100,7 +99,7 @@ def assemble_iterate(
     time_step_size: Number,
     time: Number,
     relax_wells: Boolean,
-    profile: list[Integer],
+    profile: list[Integer] | None,
     started: Integer,
 ) -> Integer:
     """
@@ -116,15 +115,18 @@ def assemble_iterate(
     :param time: The time at the end of the step, which an aquifer reads.
     :param relax_wells: Whether the wells are solved to their relaxed tolerance.
     :param profile: The readings of the attempt, to which the time of both parts and the
-        linearization are added.
+        linearization are added. `None` takes no reading.
     :param started: The `time.perf_counter_ns()` reading at which the assembly began.
-    :returns: The `time.perf_counter_ns()` reading at which it ended.
+    :returns: The `time.perf_counter_ns()` reading at which it ended, 0 without a profile.
     """
     assemble_interior(workspace=workspace, time_step_size=time_step_size)
     if workspace.quiescent_source is not None:
         workspace.system.residual[:] -= workspace.quiescent_source
 
     assemble_boundary(workspace=workspace, time=time)
+    if profile is None:
+        couple_wells(workspace=workspace, relax_wells=relax_wells)
+        return 0
     assembled = clock.perf_counter_ns()
     profile[ASSEMBLY] += assembled - started
     couple_wells(workspace=workspace, relax_wells=relax_wells)
@@ -150,7 +152,7 @@ def run_newton(
     :param time: The time at the end of the step, which an aquifer reads.
     :param newton_options: Tolerance, iteration limit, update limits and stagnation settings.
     :param profile: Where the time of each phase and the counts of the loop are added, a list as
-        `bores.solvers.profile.new_profile` makes it. `None` keeps no account.
+        `bores.solvers.profile.new_profile` makes it. `None` takes no reading.
     :returns: How the loop ended. `workspace.state` holds the last iterate, converged or not.
     """
     tolerance = newton_options.newton_tolerance
@@ -170,14 +172,13 @@ def run_newton(
     report: ConvergenceReport | None = None
     pore_volumes = workspace.static.reference_pore_volumes
     memory = LinearSolveMemory()
-    if profile is None:
-        profile = new_profile()
-    mark = clock.perf_counter_ns()
+    mark = clock.perf_counter_ns() if profile is not None else 0
 
     def finish(
         converged: Boolean, reason: NewtonFailure | None, detail: str | None = None
     ) -> NewtonResult:
-        profile[CONVERGENCE] += clock.perf_counter_ns() - mark  # type: ignore[index]
+        if profile is not None:
+            profile[CONVERGENCE] += clock.perf_counter_ns() - mark
         return NewtonResult(
             converged=converged,
             iterations=iterations,
@@ -285,9 +286,10 @@ def run_newton(
         previous.append(worst)
 
         # The residual measured and judged: what follows is the linear solve's
-        solving = clock.perf_counter_ns()
-        profile[CONVERGENCE] += solving - mark
-        mark = solving
+        if profile is not None:
+            solving = clock.perf_counter_ns()
+            profile[CONVERGENCE] += solving - mark
+            mark = solving
         try:
             forcing = compute_forcing_term(
                 newton_options=newton_options,
@@ -330,15 +332,17 @@ def run_newton(
             )
 
         iterations += 1
-        profile[NEWTON_ITERATIONS] += 1
+        if profile is not None:
+            profile[NEWTON_ITERATIONS] += 1
         update = update_variables(
             workspace=workspace,
             relaxation=relaxation,
             newton_options=newton_options,
         )
-        mark = clock.perf_counter_ns()
-        profile[UPDATE] += mark - solved.finished
-        profile[SWITCHES] += update.switches
+        if profile is not None:
+            mark = clock.perf_counter_ns()
+            profile[UPDATE] += mark - solved.finished
+            profile[SWITCHES] += update.switches
         switched_last = update.switches
         switches += update.switches
         maximum_pressure_change = max(maximum_pressure_change, update.maximum_pressure_change)

@@ -5,6 +5,7 @@ import typing
 import attrs
 from typing_extensions import Self
 
+from bores.solvers.profile import default_profile
 from bores.types import Boolean, Integer, Number
 from bores.updates import update
 from bores.validation import ValidationReport, validator
@@ -108,6 +109,13 @@ class OutputOptions:
     Whether a state is also output at every report time of the case (a `TSTEP` or `DATES`
 
     boundary of a deck), whatever `output_frequency` says. The timer lands on each of them.
+    """
+
+    profile: Boolean = attrs.field(factory=default_profile)
+    """
+    Whether a run times its phases and counts its work (`RunSummary.profile`,
+    `StepReport.profile`). A run's own `profile` argument takes the place of it. Its default is
+    set by the environment variable `BORES_PROFILE` and is on without it.
     """
 
     echo_input: Boolean = True

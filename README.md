@@ -319,6 +319,10 @@ wells = history.wells_table()  # per-well values over the run
 
 `summary.describe_profile()` is a text block of where a run's time went (assembly, well resolution, convergence checks, linear setup and solve, update, step start and end, timestep control, schedule, output), each with its share of the run and the share that went into cut steps, then the linearizations, Newton and linear iterations. `summary.profile_totals()` is the same as numbers, every step report carries `report.profile`, and the run logs the block at its end.
 
+Profiling is on by default. Turn it off with `case.run(profile=False)`, with `output_options.profile=False` on the run spec, or for every run with the environment variable `BORES_PROFILE=0` (the run argument wins over the spec, and the spec over the variable). A run that is not profiled reads no clock for it, and `summary.profile` and `report.profile` are `None`.
+
+`LivePanelObserver(sections=[...])` shows only some sections of the live panel: `"run"`, `"setup"`, `"solver"`, `"convergence"`, `"reservoir"`, `"time"`, `"metrics"`, `"wells"` and `"cuts"` (all by default; `bores.simulation.monitoring.PANEL_SECTIONS` lists them). Pass the observer with `observers=[...]` instead of `display="panel"`.
+
 `display` is `"panel"` (a live panel with the step, Newton iterations and ETA), `"bar"` (a progress bar), `"log"` (one log line per step) or `"none"`. `every=10` shows or logs every tenth step. When the run does not need its states, `for _ in case.run(display="panel")` is enough.
 
 ### Write your own observer

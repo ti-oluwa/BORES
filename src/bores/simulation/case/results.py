@@ -69,17 +69,20 @@ class RunSummary:
     `SUMMARY` section of a deck fills. `report.as_dataframe()` is the table of them.
     """
 
-    profile: RunProfile = attrs.field(factory=RunProfile)
+    profile: RunProfile | None = None
     """Where the run's time went and how much work it did, summed over its attempts: the time of
-    each phase and the counters, for the accepted steps and for the attempts that were cut."""
+    each phase and the counters, for the accepted steps and for the attempts that were cut. `None`
+    for a run that was not profiled."""
 
     def describe_profile(self) -> str:
         """
         A text block of where the run's time went and how much work it did.
 
         :returns: One line for each phase with its time, its share of the run and its wasted
-            share, then the counters.
+            share, then the counters. A sentence saying so for a run that was not profiled.
         """
+        if self.profile is None:
+            return "The run was not profiled."
         return self.profile.describe(wall_time=self.wall_time)
 
     def profile_totals(self) -> dict[str, Number]:
@@ -87,8 +90,11 @@ class RunSummary:
         The run's profile as plain numbers.
 
         :returns: Seconds and wasted seconds of each phase, the counters and their wasted parts,
-            the setup time, the time in no phase and the wall time, by name.
+            the setup time, the time in no phase and the wall time, by name. Empty for a run that
+            was not profiled.
         """
+        if self.profile is None:
+            return {}
         return self.profile.as_dict(wall_time=self.wall_time)
 
 

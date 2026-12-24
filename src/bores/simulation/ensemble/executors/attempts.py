@@ -425,6 +425,7 @@ def _execute_member(
             observers=observers,
             metrics=job.metrics,
             validate=job.validate,
+            profile=job.profile,
             handle=handle,
         )
         for item in stepper:

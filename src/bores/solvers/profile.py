@@ -10,10 +10,12 @@ record a reading: a reading is a `time.perf_counter_ns()` call at a boundary bet
 and the nanoseconds between two readings are added to the phase that ended.
 """
 
+import os
 import typing
 
 import attrs
 
+from bores.errors import ValidationError
 from bores.types import Boolean, Integer, Number
 
 __all__ = [
@@ -33,13 +35,16 @@ __all__ = [
     "NUMBER_OF_SOLVER_PHASES",
     "OUTPUT",
     "PHASE_LABELS",
+    "PROFILE_ENVIRONMENT_VARIABLE",
     "SCHEDULE",
     "STEP_BOUNDARY",
     "SWITCHES",
     "UPDATE",
     "WELLS",
     "RunProfile",
+    "default_profile",
     "new_profile",
+    "parse_profile_flag",
 ]
 
 ASSEMBLY = 0
@@ -128,6 +133,16 @@ COUNTER_NAMES: tuple[str, ...] = (
     "attempts",
 )
 """The name of each counter, in order after the phases."""
+
+PROFILE_ENVIRONMENT_VARIABLE = "BORES_PROFILE"
+"""The environment variable that sets whether runs are profiled when neither the run nor its spec
+says. It reads `1`, `true`, `on`, `yes` or `0`, `false`, `off`, `no`, in any case."""
+
+PROFILE_TRUE_WORDS = frozenset({"1", "true", "on", "yes"})
+"""The values of `PROFILE_ENVIRONMENT_VARIABLE` that turn profiling on."""
+
+PROFILE_FALSE_WORDS = frozenset({"0", "false", "off", "no"})
+"""The values of `PROFILE_ENVIRONMENT_VARIABLE` that turn profiling off."""
 
 NANOSECONDS = 1e-9
 """Seconds in a nanosecond."""
@@ -293,3 +308,34 @@ class RunProfile:
             f"{'':>9}{share(self.wasted[ATTEMPTS], attempts):>9}"
         )
         return "\n".join(lines)
+
+
+def parse_profile_flag(value: str) -> Boolean:
+    """
+    Reads the value of `PROFILE_ENVIRONMENT_VARIABLE`.
+
+    :param value: The text, in any case and with or without surrounding blanks.
+    :returns: Whether profiling is on.
+    :raises ValidationError: If the text is none of `PROFILE_TRUE_WORDS` and `PROFILE_FALSE_WORDS`.
+    """
+    word = value.strip().lower()
+    if word in PROFILE_TRUE_WORDS:
+        return True
+    if word in PROFILE_FALSE_WORDS:
+        return False
+    raise ValidationError(
+        f"The environment variable {PROFILE_ENVIRONMENT_VARIABLE} is {value!r}, which is not a "
+        f"switch. Use one of {sorted(PROFILE_TRUE_WORDS)} to profile runs or "
+        f"{sorted(PROFILE_FALSE_WORDS)} to not."
+    )
+
+
+def default_profile() -> Boolean:
+    """
+    Whether runs are profiled unless a spec or a run says otherwise.
+
+    :returns: What `PROFILE_ENVIRONMENT_VARIABLE` says, `True` when it is not set.
+    :raises ValidationError: If it is set to something that is not a switch.
+    """
+    value = os.environ.get(PROFILE_ENVIRONMENT_VARIABLE)
+    return True if value is None else parse_profile_flag(value)

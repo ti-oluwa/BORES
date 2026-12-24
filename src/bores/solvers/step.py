@@ -23,7 +23,7 @@ from bores.solvers.formulation import (
     regime_flags_from_tag,
 )
 from bores.solvers.newton import NewtonFailure, NewtonResult, run_newton
-from bores.solvers.profile import NUMBER_OF_ENTRIES, STEP_BOUNDARY, new_profile
+from bores.solvers.profile import NUMBER_OF_ENTRIES, STEP_BOUNDARY
 from bores.solvers.ratio_limits import commit_ratios, limits_active
 from bores.solvers.wells import (
     couple_wells,
@@ -67,13 +67,12 @@ def solve_timestep(
     :param maximum_saturation_change: The most the saturation of any phase of a cell may change in
         the step, `None` or zero for no limit. A step that converges but moves further is refused.
     :param profile: Where the time of each phase and the counts of the attempt are written, a list
-        as `bores.solvers.profile.new_profile` makes it, set to zero first. `None` keeps no account.
+        as `bores.solvers.profile.new_profile` makes it, set to zero first. `None` takes no reading.
     :returns: The Newton result. If it did not converge or was refused, the state is back at the
         step's start and `reason` says why.
     """
-    if profile is None:
-        profile = new_profile()
-    profile[:] = ZERO_PROFILE
+    if profile is not None:
+        profile[:] = ZERO_PROFILE
     threads = numba.get_num_threads()
     serial = (
         threads > 1
@@ -104,7 +103,7 @@ def solve_step(
     newton_options: NewtonOptions,
     maximum_pressure_change: Number | None = None,
     maximum_saturation_change: Number | None = None,
-    profile: list[Integer],
+    profile: list[Integer] | None,
 ) -> NewtonResult:
     """
     Solves one step on however many threads numba has now. See `solve_timestep`.
@@ -117,15 +116,17 @@ def solve_step(
         or zero for no limit. A step that converges but moves further is refused.
     :param maximum_saturation_change: The most the saturation of any phase of a cell may change in
         the step, `None` or zero for no limit. A step that converges but moves further is refused.
-    :param profile: Where the time of each phase and the counts of the attempt are added.
+    :param profile: Where the time of each phase and the counts of the attempt are added, `None`
+        for none.
     :returns: The Newton result. If it did not converge or was refused, the state is back at the
         step's start and `reason` says why.
     """
-    started = clock.perf_counter_ns()
+    started = clock.perf_counter_ns() if profile is not None else 0
     reusable = begin_step(workspace=workspace, time_step_size=time_step_size)
     # The first assembly is at the iterate that was just evaluated, so it does not evaluate it again
     workspace.state.properties_current[0] = reusable
-    profile[STEP_BOUNDARY] += clock.perf_counter_ns() - started
+    if profile is not None:
+        profile[STEP_BOUNDARY] += clock.perf_counter_ns() - started
     result = run_newton(
         workspace=workspace,
         time_step_size=time_step_size,
@@ -133,7 +134,7 @@ def solve_step(
         newton_options=newton_options,
         profile=profile,
     )
-    newton_ended = clock.perf_counter_ns()
+    newton_ended = clock.perf_counter_ns() if profile is not None else 0
     result = _finish_step(
         workspace=workspace,
         result=result,
@@ -142,7 +143,8 @@ def solve_step(
         maximum_pressure_change=maximum_pressure_change,
         maximum_saturation_change=maximum_saturation_change,
     )
-    profile[STEP_BOUNDARY] += clock.perf_counter_ns() - newton_ended
+    if profile is not None:
+        profile[STEP_BOUNDARY] += clock.perf_counter_ns() - newton_ended
     return result
 
 
