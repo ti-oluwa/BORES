@@ -33,6 +33,7 @@ import attrs
 import numba
 import numpy as np
 
+from bores.errors import WellConvergenceError
 from bores.logs import log_event
 from bores.types import (
     Boolean,
@@ -100,6 +101,7 @@ __all__ = [
     "compute_group_response",
     "compute_voidage_weights",
     "couple_wells",
+    "find_invalid_well",
     "gather_slot_conditions",
     "get_cross_entries",
     "record_wells_step_start",
@@ -111,6 +113,12 @@ __all__ = [
 ]
 
 OIL, WATER, GAS = 0, 1, 2
+
+INVALID_RATE, INVALID_DERIVATIVE = 1, 2
+"""What `find_invalid_well` found not finite: a connection's rate, or one of its derivatives."""
+
+INVALID_QUANTITIES = {INVALID_RATE: "rate", INVALID_DERIVATIVE: "rate derivative"}
+"""The words that name `INVALID_RATE` and `INVALID_DERIVATIVE` in an error."""
 
 DEFAULT_GAS_LIQUID_SURFACE_TENSION = 25.0
 """Gas-liquid surface tension (dyn/cm) used when the oil has no usable gravity."""
@@ -787,6 +795,7 @@ def couple_wells(
     perforations = terms.compiled.perforations
     compute_bhp_response(terms=terms, rows=np.flatnonzero(~response_done))  # type: ignore[arg-type]
     compute_group_response(terms=terms)
+    raise_on_invalid_well(terms=terms)
     terms.cross_count[0] = scatter_well_rates(
         pairs=system.pairs,
         component_row=system.component_row,
@@ -815,6 +824,39 @@ def couple_wells(
         out_cross_rows=terms.cross_rows,
         out_cross_columns=terms.cross_columns,
         out_cross_values=terms.cross_values,
+    )
+
+
+def raise_on_invalid_well(*, terms: WellTerms) -> None:
+    """
+    Raises if a well's connection rates or their derivatives are not finite.
+
+    A rate or derivative that is not finite would enter the residual or the Jacobian and spoil
+    every row it reaches, so the wells are refused before they are scattered.
+
+    :param terms: The well terms, after the wells were solved and their responses computed.
+    :raises WellConvergenceError: Naming the first well whose values are not finite.
+    """
+    wells = terms.workspace
+    well, quantity = find_invalid_well(
+        flowing_offsets=terms.coupling.flowing_offsets,
+        flowing_perforations=terms.coupling.flowing_perforations,
+        well_offsets=terms.compiled.perforations.well_offsets,
+        derivative_offsets=wells.derivative_offsets,
+        oil_rates=wells.connection_oil_rates,  # type: ignore[arg-type]
+        water_rates=wells.connection_water_rates,  # type: ignore[arg-type]
+        gas_rates=wells.connection_gas_rates,  # type: ignore[arg-type]
+        rate_derivatives=wells.dq_dx_connection,  # type: ignore[arg-type]
+        rate_derivatives_by_bhp=wells.dq_dbhp_connection,  # type: ignore[arg-type]
+        bhp_response=terms.bhp_response,
+    )
+    if well < 0:
+        return
+
+    name = terms.compiled.names[well]
+    raise WellConvergenceError(
+        f"Well {name!r}: a connection {INVALID_QUANTITIES[quantity]} is not finite, so the well "
+        "cannot enter the equations."
     )
 
 
@@ -1308,6 +1350,66 @@ def gather_slot_conditions(
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def find_invalid_well(
+    *,
+    flowing_offsets: IntArray[OneDimension],
+    flowing_perforations: IntArray[OneDimension],
+    well_offsets: IntArray[OneDimension],
+    derivative_offsets: IntArray[OneDimension],
+    oil_rates: FloatArray[OneDimension],
+    water_rates: FloatArray[OneDimension],
+    gas_rates: FloatArray[OneDimension],
+    rate_derivatives: FloatArray[OneDimension],
+    rate_derivatives_by_bhp: FloatArray[TwoDimensions],
+    bhp_response: FloatArray[TwoDimensions],
+) -> tuple[Integer, Integer]:
+    """
+    Finds the first well with a flowing connection whose rate or derivative is not finite.
+
+    :param flowing_offsets: Shape `(n_wells + 1,)` where each well's flowing slots start.
+    :param flowing_perforations: Shape `(n_slots,)` the perforation of each flowing slot.
+    :param well_offsets: `CompiledPerforations.well_offsets`.
+    :param derivative_offsets: `WellsWorkspace.derivative_offsets`.
+    :param oil_rates: `WellsWorkspace.connection_oil_rates`.
+    :param water_rates: `WellsWorkspace.connection_water_rates`.
+    :param gas_rates: `WellsWorkspace.connection_gas_rates`.
+    :param rate_derivatives: `WellsWorkspace.dq_dx_connection`.
+    :param rate_derivatives_by_bhp: Shape `(n_perforations, 3)`, `WellsWorkspace.dq_dbhp_connection`.
+    :param bhp_response: Shape `(n_perforations, 3)`, `WellTerms.bhp_response`.
+    :returns: The well's row and what is not finite (`INVALID_RATE`, `INVALID_DERIVATIVE`), or
+        `(-1, 0)` when everything is finite.
+    """
+    for well in range(flowing_offsets.shape[0] - 1):
+        start = well_offsets[well]
+        size = 3 * (well_offsets[well + 1] - start)
+        block = derivative_offsets[well]
+        for slot in range(flowing_offsets[well], flowing_offsets[well + 1]):
+            perforation = flowing_perforations[slot]
+            local = perforation - start
+            if not (
+                np.isfinite(oil_rates[perforation])
+                and np.isfinite(water_rates[perforation])
+                and np.isfinite(gas_rates[perforation])
+            ):
+                return well, INVALID_RATE
+
+            for phase in range(3):
+                if not np.isfinite(rate_derivatives_by_bhp[perforation, phase]):
+                    return well, INVALID_DERIVATIVE
+
+                if not np.isfinite(bhp_response[perforation, phase]):
+                    return well, INVALID_DERIVATIVE
+
+                row = block + (3 * local + phase) * size
+                for other in range(flowing_offsets[well], flowing_offsets[well + 1]):
+                    column = 3 * (flowing_perforations[other] - start)
+                    for variable in range(3):
+                        if not np.isfinite(rate_derivatives[row + column + variable]):
+                            return well, INVALID_DERIVATIVE
+    return -1, 0
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
 def scatter_well_rates(
     *,
     pairs: IntArray[TwoDimensions],
@@ -1344,8 +1446,10 @@ def scatter_well_rates(
 
     A producer's rate is positive when the fluid leaves the reservoir, an injector's when it enters,
     so the residual gains `rate` of a producer and loses it for an injector. A negative rate is
-    the fluid going the other way, a crossflow. The loop is serial, because two connections can
-    share a cell.
+    the fluid going the other way, a crossflow. An injector's phase enters pure, so only the
+    component of that phase is added. A producer's reversed connection puts back what the
+    stream in the well holds, dissolved gas and vaporized oil included. The loop is serial,
+    because two connections can share a cell.
 
     :param pairs: Shape `(n_pairs, 2)` (component, phase) pairs, `PhaseSystem.pairs`.
     :param component_row: Shape `(3,)` equation of oil, water and gas, -1 if absent.
@@ -1412,7 +1516,7 @@ def scatter_well_rates(
                     if pairs[pair, 1] != phase:
                         continue
                     component = pairs[pair, 0]
-                    if outflow < 0.0 and component != phase:
+                    if outflow < 0.0 and direction < 0.0 and component != phase:
                         continue
 
                     equation = component_row[component]

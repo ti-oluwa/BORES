@@ -4,6 +4,7 @@ import attrs
 import numpy as np
 import pytest
 
+from bores.errors import WellConvergenceError
 from bores.solvers.assembly import assemble_system, begin_step
 from bores.solvers.wells import (
     DEFAULT_GAS_LIQUID_SURFACE_TENSION,
@@ -12,6 +13,7 @@ from bores.solvers.wells import (
     compute_gas_liquid_surface_tension,
     compute_mean_surface_tension,
     compute_voidage_weights,
+    raise_on_invalid_well,
     record_wells_step_start,
     restore_wells_step_start,
     scatter_well_rates,
@@ -321,8 +323,11 @@ class TestScatterOnClosedFormProperties:
         assert np.sign(residual[1]) == sign
 
     @pytest.mark.parametrize("kind", [WellKind.PRODUCER, WellKind.INJECTOR])
-    def test_the_block_matches_finite_differences_of_the_residual(self, kind: int) -> None:
-        _, analytic = self.run(self.STATE, kind=kind, pressure_difference=300.0)
+    @pytest.mark.parametrize("pressure_difference", [300.0, -300.0])
+    def test_the_block_matches_finite_differences_of_the_residual(
+        self, kind: int, pressure_difference: float
+    ) -> None:
+        _, analytic = self.run(self.STATE, kind=kind, pressure_difference=pressure_difference)
         numeric = np.zeros((2, 2))
         for variable in range(2):
             step = 1e-6 * (1500.0 if variable == 0 else 1.0)
@@ -330,10 +335,114 @@ class TestScatterOnClosedFormProperties:
             plus[0, variable] += step
             minus[0, variable] -= step
             numeric[:, variable] = (
-                self.run(plus, kind=kind, pressure_difference=300.0)[0]
-                - self.run(minus, kind=kind, pressure_difference=300.0)[0]
+                self.run(plus, kind=kind, pressure_difference=pressure_difference)[0]
+                - self.run(minus, kind=kind, pressure_difference=pressure_difference)[0]
             ) / (2.0 * step)
         np.testing.assert_allclose(analytic, numeric, rtol=1e-6, atol=1e-9 * np.abs(numeric).max())
+
+
+class TestReversedConnectionMass:
+    """What a reversed connection puts back in the grid is what its rate takes out of the well."""
+
+    GAS_PAIRS = np.array([[1, 1], [0, 0], [2, 0]], dtype=np.int8)  # ww, oo, and gas in the oil
+    GAS_COMPONENT_ROW = np.array([0, 1, 2], dtype=np.int8)
+
+    @classmethod
+    def run(cls, *, kind: int, oil_rate: float) -> np.ndarray:
+        """The residual of one connection with an oil rate and a gas dissolved in the oil."""
+        base = build_properties(np.array([[1500.0, 0.45]]))
+        properties = base._replace(
+            partial_densities=np.array([[0.0, 50.0, 4.0]]),
+            partial_density_derivatives=np.zeros((1, 3, 3)),
+        )
+        residual = np.zeros((1, 3))
+        scatter_well_rates(
+            pairs=cls.GAS_PAIRS,
+            component_row=cls.GAS_COMPONENT_ROW,
+            water_column=1,
+            switch_column=-1,
+            inverse_reference_densities=np.ones(3),
+            well_kinds=np.array([kind], dtype=np.int8),
+            injector_kind=int(WellKind.INJECTOR),
+            well_offsets=np.array([0, 1], dtype=np.int32),
+            perforation_cells=np.zeros(1, dtype=np.int32),
+            cell_to_row=np.zeros(1, dtype=np.int32),
+            derivative_offsets=np.array([0, 9], dtype=np.int32),
+            rate_derivatives=np.zeros(9),
+            rate_derivatives_by_bhp=np.zeros((1, 3)),
+            bhp_response=np.zeros((1, 3)),
+            partner_offsets=np.zeros(2, dtype=np.int64),
+            partner_perforations=np.zeros(0, dtype=np.int64),
+            partner_response=np.zeros((0, 3)),
+            oil_rates=np.array([oil_rate]),
+            water_rates=np.zeros(1),
+            gas_rates=np.zeros(1),
+            diagonal_slot=np.zeros(1, dtype=np.int32),
+            properties=properties,
+            out_residual=residual,
+            out_blocks=np.zeros((1, 3, 3)),
+            out_cross_rows=np.zeros(4, dtype=np.int64),
+            out_cross_columns=np.zeros(4, dtype=np.int64),
+            out_cross_values=np.zeros(4),
+        )
+        return residual[0]
+
+    def test_a_producers_reversed_connection_returns_its_dissolved_gas_too(self) -> None:
+        residual = self.run(kind=WellKind.PRODUCER, oil_rate=-5.0)
+        np.testing.assert_allclose(residual, [-5.0 * 50.0, 0.0, -5.0 * 4.0], rtol=1e-14)
+
+    def test_a_producers_forward_connection_takes_its_dissolved_gas_too(self) -> None:
+        residual = self.run(kind=WellKind.PRODUCER, oil_rate=5.0)
+        np.testing.assert_allclose(residual, [5.0 * 50.0, 0.0, 5.0 * 4.0], rtol=1e-14)
+
+    def test_an_injectors_phase_enters_pure(self) -> None:
+        residual = self.run(kind=WellKind.INJECTOR, oil_rate=5.0)
+        np.testing.assert_allclose(residual, [-5.0 * 50.0, 0.0, 0.0], rtol=1e-14)
+
+
+class TestInvalidWells:
+    """A rate or derivative that is not finite is refused, naming the well, before it is scattered."""
+
+    @staticmethod
+    def get_flowing_terms() -> tuple[WellTerms, int]:
+        _, workspace = make_case_with_bhp_wells(
+            name="three_phase", producer_bhp=1500.0, injector_bhp=7000.0
+        )
+        assemble(workspace)
+        terms = workspace.wells
+        assert terms is not None
+        return terms, int(terms.coupling.flowing_perforations[0])
+
+    def test_finite_wells_are_accepted(self) -> None:
+        terms, _ = self.get_flowing_terms()
+        raise_on_invalid_well(terms=terms)
+
+    @pytest.mark.parametrize(
+        "name", ["connection_oil_rates", "connection_water_rates", "connection_gas_rates"]
+    )
+    def test_a_rate_that_is_not_finite_names_the_well(self, name: str) -> None:
+        terms, perforation = self.get_flowing_terms()
+        getattr(terms.workspace, name)[perforation] = np.nan
+        with pytest.raises(WellConvergenceError, match=rf"{terms.compiled.names[0]!r}.*rate"):
+            raise_on_invalid_well(terms=terms)
+
+    def test_a_derivative_that_is_infinite_names_the_well(self) -> None:
+        terms, perforation = self.get_flowing_terms()
+        terms.workspace.dq_dbhp_connection[perforation, 1] = np.inf
+        with pytest.raises(WellConvergenceError, match=rf"{terms.compiled.names[0]!r}"):
+            raise_on_invalid_well(terms=terms)
+
+    def test_a_response_that_is_not_finite_is_refused(self) -> None:
+        terms, perforation = self.get_flowing_terms()
+        terms.bhp_response[perforation, 0] = np.nan
+        with pytest.raises(WellConvergenceError, match="derivative"):
+            raise_on_invalid_well(terms=terms)
+
+    def test_a_block_entry_that_is_not_finite_is_refused(self) -> None:
+        terms, _ = self.get_flowing_terms()
+        terms.workspace.dq_dx_connection[0] = np.nan
+        with pytest.raises(WellConvergenceError, match="derivative"):
+            raise_on_invalid_well(terms=terms)
 
 
 class TestBottomHolePressureResponse:
