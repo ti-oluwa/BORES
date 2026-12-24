@@ -14,6 +14,7 @@ import errno
 import importlib
 import logging
 import os
+import socket
 import sys
 import threading
 import time as clock
@@ -34,9 +35,24 @@ CHECK_INTERVAL = 0.01
 """Seconds between two tries for a lock that is held. It only decides how soon it is noticed that
 the lock is free, so it is not a setting."""
 
+NO_LOCK_ERRORS = tuple({
+    code
+    for code in (
+        getattr(errno, "ENOSYS", None),
+        getattr(errno, "EOPNOTSUPP", None),
+        getattr(errno, "ENOTSUP", None),
+        getattr(errno, "EINVAL", None),
+        getattr(errno, "ENOLCK", None),
+    )
+    if code is not None
+})
+"""What a file system that has no locks answers (not implemented, not supported, invalid, no locks
+available). Any other error is not a statement about the file system, so it is raised: with Wine's
+unset `errno` two processes both took the lock and only a warning was logged."""
+
 PROCESS_ID_OFFSET = 1
-"""Where the process id starts in the lock file. Windows locks the first byte, and a locked byte
-cannot be read, so the id is written after it."""
+"""Where the holder is written in the lock file, as `<process id>@<host name>`. Windows locks the
+first byte, and a locked byte cannot be read, so it is written after it."""
 
 
 class FileLock:
@@ -75,11 +91,30 @@ class FileLock:
     @property
     def holder(self) -> Integer | None:
         """The process id the current holder wrote into the file, `None` if it is not known."""
+        process_id, _ = self._read_holder()
+        return process_id
+
+    @property
+    def holder_host(self) -> str | None:
+        """The host name the current holder wrote into the file, `None` if it is not known."""
+        _, host = self._read_holder()
+        return host
+
+    def _read_holder(self) -> tuple[Integer | None, str | None]:
+        """
+        Reads the holder from after the locked byte. Opened unbuffered and seeked, not read from
+        the start, because Windows refuses a read that touches a locked byte.
+        """
         try:
-            content = self.path.read_bytes()[PROCESS_ID_OFFSET:].strip()
+            with open(self.path, "rb", buffering=0) as file:
+                file.seek(PROCESS_ID_OFFSET)
+                content = file.read().decode(errors="replace").strip()
         except OSError:
-            return None
-        return int(content) if content.isdigit() else None
+            return None, None
+        process_id, _, host = content.partition("@")
+        if not process_id.isdigit():
+            return None, None
+        return int(process_id), host or None
 
     def acquire(self, *, wait: Number | None = None) -> "FileLock":
         """
@@ -106,12 +141,11 @@ class FileLock:
             try:
                 while not self._try(file=file):
                     if clock.monotonic() >= deadline:
-                        holder = self.holder
-                        raise FileLockError(
-                            f"{self.path} is held by "
-                            f"{'another process' if holder is None else f'process {holder}'}.",
-                            holder=holder,
-                        )
+                        holder, host = self._read_holder()
+                        who = "another process" if holder is None else f"process {holder}"
+                        if host is not None and host != socket.gethostname():
+                            who += f" on {host}"
+                        raise FileLockError(f"{self.path} is held by {who}.", holder=holder)
                     clock.sleep(CHECK_INTERVAL)
                 self._write_process_id(file=file)
             except BaseException:
@@ -148,6 +182,8 @@ class FileLock:
         except OSError as error:
             if error.errno in HELD_ERRORS:
                 return False
+            if error.errno not in NO_LOCK_ERRORS:
+                raise
             logger.warning(
                 "%s cannot be locked, so nothing keeps others out: %s", self.path, error
             )
@@ -158,5 +194,5 @@ class FileLock:
         """Records who holds the lock, for the error of the next one."""
         file.seek(PROCESS_ID_OFFSET)
         file.truncate()
-        file.write(str(os.getpid()).encode())
+        file.write(f"{os.getpid()}@{socket.gethostname()}".encode())
         file.flush()

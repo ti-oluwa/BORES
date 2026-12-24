@@ -234,3 +234,85 @@ class TestWindows:
         patch_msvcrt(monkeypatch, types.SimpleNamespace(LK_NBLCK=2, locking=lock))
         FileLock(path=tmp_path / "a.lock", platform="win32").acquire(wait=60).release()
         assert len(asked) == refusals + 1
+
+
+class TestHolderIsReadAfterTheLockedByte:
+    """The holder is read from its offset with an unbuffered file, as a locked byte cannot be read."""
+
+    def test_the_process_id_is_found_with_a_host_name_after_it(self, tmp_path: Path) -> None:
+        path = tmp_path / "a.lock"
+        lock = FileLock(path=path).acquire()
+        assert path.read_bytes()[:1] == b"\x00"
+        assert path.read_bytes()[1:].decode().startswith(f"{os.getpid()}@")
+        assert lock.holder == os.getpid()
+        assert lock.holder_host is not None
+
+    def test_the_bytes_before_the_offset_are_never_read(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = tmp_path / "a.lock"
+        FileLock(path=path).acquire().release()
+        positions: list[int] = []
+        real_open = open
+
+        def spy(*args: typing.Any, **kwargs: typing.Any) -> typing.Any:
+            file = real_open(*args, **kwargs)
+            read = file.read
+
+            def read_from_offset(*size: typing.Any) -> typing.Any:
+                positions.append(file.tell())
+                return read(*size)
+
+            file.read = read_from_offset
+            return file
+
+        monkeypatch.setattr("builtins.open", spy)
+        assert FileLock(path=path).holder == os.getpid()
+        assert positions == [1]
+
+    def test_a_holder_on_another_host_is_named_with_it(self, tmp_path: Path) -> None:
+        path = tmp_path / "a.lock"
+        holder = start_holder(path)
+        try:
+            raw = path.read_bytes()
+            path.write_bytes(raw[:1] + f"{holder.pid}@other-host".encode())
+            with pytest.raises(FileLockError, match="on other-host"):
+                FileLock(path=path).acquire()
+        finally:
+            stop_holder(holder)
+
+
+class TestUnknownLockErrors:
+    """Only the answers of a file system without locks let the lock go on, with a warning."""
+
+    @pytest.mark.parametrize("code", [errno.ENOSYS, errno.EOPNOTSUPP, errno.EINVAL, errno.ENOLCK])
+    def test_a_file_system_without_locks_is_warned_about(
+        self,
+        code: int,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        import fcntl
+
+        def refuse(descriptor: int, operation: int) -> None:
+            raise OSError(code, "no locks here")
+
+        monkeypatch.setattr(fcntl, "flock", refuse)
+        assert FileLock(path=tmp_path / "a.lock").acquire().is_held
+        assert "cannot be locked" in caplog.text
+
+    @pytest.mark.parametrize("code", [0, None, errno.EIO, errno.ENOENT])
+    def test_any_other_error_is_raised_and_nothing_is_held(
+        self, code: int | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import fcntl
+
+        def fail(descriptor: int, operation: int) -> None:
+            raise OSError() if code is None else OSError(code, "odd")
+
+        monkeypatch.setattr(fcntl, "flock", fail)
+        lock = FileLock(path=tmp_path / "a.lock")
+        with pytest.raises(OSError):
+            lock.acquire()
+        assert not lock.is_held
