@@ -4,8 +4,15 @@
 @author - Daniel T. Afolayan (ti-oluwa)
 """
 
+from . import errors as errors
+from . import precision as precision
+from . import types as types
+from .constants import CONSTANTS as CONSTANTS
+from .constants import c as c
 from .deck import DeckFile as DeckFile
+from .errors import BORESError as BORESError
 from .logs import configure_logging as configure_logging
+from .precision import with_precision as with_precision
 from .simulation.case.base import SimulationCase as SimulationCase
 from .simulation.case.deck import load_case as load_case
 from .simulation.control import RunGroup as RunGroup
@@ -38,10 +45,15 @@ from .simulation.run import run as run
 from .simulation.run import states_of as states_of
 from .simulation.runspec.options.newton import NewtonOptions as NewtonOptions
 from .types import UnitSystem as UnitSystem
+from .units import UNIT_SYSTEM as UNIT_SYSTEM
+from .units import u as u
 from .updates import update as update
 
 __all__ = [
+    "CONSTANTS",
     "DEFAULT_METRICS",
+    "UNIT_SYSTEM",
+    "BORESError",
     "DeckFile",
     "DeckMember",
     "Ensemble",
@@ -64,11 +76,14 @@ __all__ = [
     "UnitSystem",
     "__version__",
     "active_runs",
+    "c",
     "configure_logging",
+    "errors",
     "is_running",
     "load_case",
     "metric",
     "peak_rss",
+    "precision",
     "process_rss",
     "run",
     "sample_grid",
@@ -76,7 +91,10 @@ __all__ = [
     "sample_uniform",
     "states_of",
     "stop",
+    "types",
+    "u",
     "update",
+    "with_precision",
 ]
 
 __version__ = "0.1.0"
