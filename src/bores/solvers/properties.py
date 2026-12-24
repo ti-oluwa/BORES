@@ -172,6 +172,9 @@ def evaluate_properties(
         water_is_saturated=water_is_saturated,
         pvt_region_groups=inputs.pvt_region_groups,
         switching_only=curves_only,
+        # A full evaluation writes every field it ever writes, over every cell, so the NaN fill
+        # is for the curves-only pass, which leaves most of them unwritten
+        reset_cache=curves_only,
     )
     pvt_arguments["solution_gor_ceiling"], pvt_arguments["vaporized_oil_ratio_ceiling"] = (
         scatter_ratio_ceilings(workspace=workspace)

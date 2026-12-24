@@ -1132,6 +1132,41 @@ class TestMergedMatrices:
         build_system_matrices(workspace=layered)
         assert layered.wells.matrix_cache["pattern"] is kept
 
+    def test_the_arrays_are_the_same_while_the_same_blocks_are_kept(
+        self, layered: SolverWorkspace
+    ) -> None:
+        from bores.solvers.linear import build_system_matrices
+
+        _, blocked = build_system_matrices(workspace=layered)
+        values, indices = blocked.data, blocked.indices
+        assemble_system(workspace=layered, time_step_size=TIME_STEP)
+        _, again = build_system_matrices(workspace=layered)
+        assert np.shares_memory(again.indices, indices)
+        assert np.shares_memory(again.data, values)
+
+    def test_the_layout_follows_the_blocks_that_are_not_all_zero(
+        self, layered: SolverWorkspace
+    ) -> None:
+        from bores.solvers.linear import build_system_matrices
+
+        _, blocked = build_system_matrices(workspace=layered)
+        kept = blocked.indices.shape[0]
+        # One cell block that holds something and is not a cross entry's, zeroed
+        base = layered.system.block_values
+        pattern = layered.topology.pattern
+        off_diagonal = np.setdiff1d(np.arange(base.shape[0]), pattern.diagonal_slot)
+        original = base[off_diagonal].copy()
+        base[off_diagonal] = 0.0
+        try:
+            _, thinner = build_system_matrices(workspace=layered)
+            _, summed = sum_with_scipy(workspace=layered)
+            assert thinner.indices.shape[0] < kept
+            sort_matrix(summed)
+            np.testing.assert_array_equal(thinner.indices, summed.indices)
+            np.testing.assert_allclose(thinner.data, summed.data, rtol=1e-14, atol=0.0)
+        finally:
+            base[off_diagonal] = original
+
     def test_a_pattern_without_a_cross_entry_is_rebuilt_with_it(
         self, layered: SolverWorkspace, monkeypatch: pytest.MonkeyPatch
     ) -> None:

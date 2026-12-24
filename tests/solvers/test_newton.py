@@ -2,6 +2,7 @@
 
 import types
 
+import attrs
 import numpy as np
 import pytest
 
@@ -257,12 +258,14 @@ class TestWellFailureDetail:
         _, workspace = make_case_with_wells(name="three_phase")
         terms = workspace.wells
         assert terms is not None
-        for name, value in (
-            ("maximum_well_iterations", 1),
-            ("well_convergence_tolerance", 1e-14),
-            ("relaxed_well_convergence_tolerance", 1e-14),
-        ):
-            object.__setattr__(terms.spec, name, value)
+        # A copy: the spec is shared with every case built from the same factory
+        spec = attrs.evolve(
+            terms.spec,
+            maximum_well_iterations=1,
+            well_convergence_tolerance=1e-14,
+            relaxed_well_convergence_tolerance=1e-14,
+        )
+        workspace = workspace._replace(wells=terms._replace(spec=spec))
         begin_step(workspace=workspace)
         result = run_newton(
             workspace=workspace, time_step_size=0.5, time=0.5, newton_options=NewtonOptions()
