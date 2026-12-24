@@ -15,6 +15,7 @@ from bores.types import (
     IntArray,
     Integer,
     Number,
+    NumberArray,
     OneDimension,
     PhaseValues,
 )
@@ -72,7 +73,6 @@ from bores.wells.resolution.compiled.plan import (
     get_compiled_tubing_fluids,
     get_compiled_vfps,
     get_compiled_wellbores,
-    get_flowing_layout,
     order_wells_for_threads,
     select_wells,
 )
@@ -91,6 +91,7 @@ from bores.wells.resolution.fixed_point import (
     bisect_hydrostatic,
     bisect_uniform,
     bisect_woldesemayat_ghajar,
+    get_rate_band,
     get_reference_pressure_range,
     get_trial_pressure,
     make_bracket,
@@ -553,6 +554,176 @@ def bisect_thp(
     return not is_outside_table, pressure
 
 
+WARM_RATE_TRIALS = 3
+"""The most solves a rate search that starts at the last pressure may make before it gives up."""
+
+WARM_RATE_TOLERANCE = 1e-6
+"""
+The widest relative band a rate found from the last pressure may be off its target. A looser
+tolerance of the wells lets such a search stop wherever the last pressure happened to lie, which
+moves the rate from one Newton iteration to the next by that much and stalls the iteration.
+"""
+
+
+@numba.njit(cache=True)
+def get_search_value(
+    result: FixedPointResult, weights: NumberArray[OneDimension], reservoir_condition: Boolean
+) -> Number:
+    """
+    Gives the quantity a rate search matches to its target, as the bisectors take it.
+
+    :param result: A solve of the well.
+    :param weights: The well's surface rate weights.
+    :param reservoir_condition: Whether the target is a reservoir-condition rate.
+    :returns: The reservoir-condition total, or the weighted surface-condition one.
+    """
+    if reservoir_condition:
+        return result.oil_rate + result.water_rate + result.gas_rate
+    return (
+        weights[0] * result.surface_oil_rate
+        + weights[1] * result.surface_water_rate
+        + weights[2] * result.surface_gas_rate
+    )
+
+
+@numba.njit(cache=True)
+def get_held_bhp_limit(
+    inputs: CompiledWellInputs, row: Integer, previous_row: Integer, is_injector: Boolean
+) -> tuple[Integer, Number]:
+    """
+    Finds the BHP limit a well was held to at its last solve, if it is the only bound it has.
+
+    :param inputs: What is read about every well.
+    :param row: The well's row.
+    :param previous_row: The limit row that governed the well at its last solve.
+    :param is_injector: Whether the well is an injector.
+    :returns: The limit row and the pressure it holds the well to, `UNSET_INT` and `NaN` when the
+        well was not held to a BHP limit or has another bound besides it.
+    """
+    start = inputs.limit_well_offsets[row]
+    stop = inputs.limit_well_offsets[row + 1]
+    if previous_row < start or previous_row >= stop:
+        return UNSET_INT, math.nan
+    if inputs.limit_kinds[previous_row] != LIMIT_BHP:
+        return UNSET_INT, math.nan
+    for limit_row in range(start, stop):
+        if limit_row != previous_row and inputs.limit_kinds[limit_row] != LIMIT_ECONOMIC:
+            return UNSET_INT, math.nan
+    bound = (
+        inputs.limit_max_values[previous_row]
+        if is_injector
+        else inputs.limit_min_values[previous_row]
+    )
+    if math.isnan(bound):
+        return UNSET_INT, math.nan
+    return previous_row, bound
+
+
+@numba.njit(cache=True)
+def search_rate_near(
+    settings: CompiledSettings,
+    wellbores: CompiledWellbores,
+    tubing_fluids: CompiledTubingFluidTables,
+    row: Integer,
+    workspace: PerforationWorkspace,
+    reference_depth: Number,
+    relevant_oil: Boolean,
+    relevant_water: Boolean,
+    relevant_gas: Boolean,
+    is_injector: Boolean,
+    target: Number,
+    low: Number,
+    high: Number,
+    reservoir_condition: Boolean,
+    start: Number,
+) -> tuple[Boolean, Number, FixedPointResult]:
+    """
+    Looks for the reference pressure that gives a well a target rate close to a pressure it was
+    at before, with a few solves, a step towards the target and then secant steps.
+
+    It matches to the band that `bisect_at` does, or `WARM_RATE_TOLERANCE` if that is wider. It gives up after `WARM_RATE_TRIALS` solves, on
+    a solve that does not settle, on a rate that is not finite, or on a pressure outside
+    `low` and `high`, and the caller then searches as `bisect_at` does. It does not search for a
+    target of zero.
+
+    :param settings: Numbers shared by every well.
+    :param wellbores: The correlation of every well.
+    :param tubing_fluids: The tubing fluid table of every well.
+    :param row: The well's row.
+    :param workspace: The well's perforation workspace.
+    :param reference_depth: The well's bottom-hole pressure datum.
+    :param relevant_oil: Whether oil counts toward the rate.
+    :param relevant_water: Whether water counts toward it.
+    :param relevant_gas: Whether gas counts toward it.
+    :param is_injector: Whether the well is an injector.
+    :param target: The target rate.
+    :param low: Lowest reference pressure to search.
+    :param high: Highest reference pressure to search.
+    :param reservoir_condition: Whether the target is a reservoir-condition rate.
+    :param start: The pressure to start from.
+    :returns: Whether a pressure matched, that pressure, and the solve at it.
+    """
+    result = FixedPointResult(
+        converged=False,
+        previous_total_rate=0.0,
+        total_rate=0.0,
+        oil_rate=0.0,
+        water_rate=0.0,
+        gas_rate=0.0,
+        surface_oil_rate=0.0,
+        surface_water_rate=0.0,
+        surface_gas_rate=0.0,
+    )
+    if target == 0.0 or not math.isfinite(start) or not (low < start < high):
+        return False, start, result
+    band = get_rate_band(
+        rate_tolerance=min(settings.tolerance, WARM_RATE_TOLERANCE), target=target, scale=0.0
+    )
+    trial = start
+    previous_trial = math.nan
+    previous_gap = math.nan
+    for attempt in range(WARM_RATE_TRIALS):
+        result = solve_at(
+            settings=settings,
+            wellbores=wellbores,
+            tubing_fluids=tubing_fluids,
+            row=row,
+            workspace=workspace,
+            reference_depth=reference_depth,
+            reference_pressure=trial,
+            relevant_oil=relevant_oil,
+            relevant_water=relevant_water,
+            relevant_gas=relevant_gas,
+            is_injector=is_injector,
+        )
+        if not result.converged:
+            return False, trial, result
+        value = get_search_value(
+            result=result,
+            weights=workspace.surface_rate_weights,
+            reservoir_condition=reservoir_condition,
+        )
+        if not math.isfinite(value):
+            return False, trial, result
+        gap = value - target
+        if abs(gap) <= band:
+            return True, trial, result
+        if attempt == WARM_RATE_TRIALS - 1:
+            break
+        if math.isfinite(previous_gap) and gap != previous_gap:
+            following = trial - gap * (trial - previous_trial) / (gap - previous_gap)
+        else:
+            # A rate rises with the pressure of an injector and falls with that of a producer
+            step = 0.01 * max(abs(trial), 1.0)
+            following = trial + step if (gap < 0.0) == is_injector else trial - step
+        if not (low < following < high):
+            return False, trial, result
+        previous_trial = trial
+        previous_gap = gap
+        trial = following
+    return False, trial, result
+
+
 @numba.njit(cache=True)
 def resolve_well(
     row: Integer,
@@ -692,6 +863,8 @@ def resolve_well(
         surface_gas_rate=0.0,
     )
     takes_search = False
+    held_at_limit = False
+    forced_row = UNSET_INT
     if (is_injector and mode == INJECTOR_BHP) or (not is_injector and mode == PRODUCER_BHP):
         bhp = inputs.target_bhps[row]
     elif (is_injector and mode == INJECTOR_THP) or (not is_injector and mode == PRODUCER_THP):
@@ -716,27 +889,95 @@ def resolve_well(
         if not thp_converged:
             return FAILED
     else:
-        bisected = bisect_at(
-            settings=settings,
-            wellbores=wellbores,
-            tubing_fluids=tubing_fluids,
+        # A well held to its only BHP limit at the last solve is tried at the limit first: if its
+        # target is out of reach there, the limit holds again and no search is needed. Otherwise
+        # the search starts from the last pressure, and is bisected as ever if that misses.
+        target_rate = inputs.target_rates[row]
+        held_row, held_bound = get_held_bhp_limit(
+            inputs=inputs,
             row=row,
-            workspace=workspace,
-            reference_depth=reference_depth,
-            relevant_oil=target_oil,
-            relevant_water=target_water,
-            relevant_gas=target_gas,
+            previous_row=outputs.active_limit_rows[row],
             is_injector=is_injector,
-            target=inputs.target_rates[row],
-            low=min_pressure,
-            high=max_pressure,
-            reservoir_condition=reservoir_target,
         )
-        if not bisected.result.converged:
-            return FAILED
-        bhp = bisected.bhp
-        searched = bisected.result
-        takes_search = is_injector
+        searched_near = False
+        if (
+            target_rate != 0.0
+            and held_row != UNSET_INT
+            and min_pressure < held_bound < max_pressure
+        ):
+            probe_at_limit = solve_at(
+                settings=settings,
+                wellbores=wellbores,
+                tubing_fluids=tubing_fluids,
+                row=row,
+                workspace=workspace,
+                reference_depth=reference_depth,
+                reference_pressure=held_bound,
+                relevant_oil=target_oil,
+                relevant_water=target_water,
+                relevant_gas=target_gas,
+                is_injector=is_injector,
+            )
+            if probe_at_limit.converged:
+                limit_value = get_search_value(
+                    result=probe_at_limit,
+                    weights=workspace.surface_rate_weights,
+                    reservoir_condition=reservoir_target,
+                )
+                limit_gap = limit_value - target_rate
+                if math.isfinite(limit_gap) and limit_gap < -get_rate_band(
+                    rate_tolerance=settings.tolerance, target=target_rate, scale=0.0
+                ):
+                    held_at_limit = True
+                    bhp = held_bound
+                    forced_row = held_row
+        if not held_at_limit:
+            searched_near, near_bhp, near_result = search_rate_near(
+                settings=settings,
+                wellbores=wellbores,
+                tubing_fluids=tubing_fluids,
+                row=row,
+                workspace=workspace,
+                reference_depth=reference_depth,
+                relevant_oil=target_oil,
+                relevant_water=target_water,
+                relevant_gas=target_gas,
+                is_injector=is_injector,
+                target=target_rate,
+                low=min_pressure,
+                high=max_pressure,
+                reservoir_condition=reservoir_target,
+                start=outputs.bhps[row],
+            )
+            if searched_near:
+                bhp = near_bhp
+                searched = near_result
+                takes_search = is_injector
+            else:
+                # The trials above must not shape the search that follows
+                workspace.well_indices[:] = workspace.static_well_indices
+        if not held_at_limit and not searched_near:
+            bisected = bisect_at(
+                settings=settings,
+                wellbores=wellbores,
+                tubing_fluids=tubing_fluids,
+                row=row,
+                workspace=workspace,
+                reference_depth=reference_depth,
+                relevant_oil=target_oil,
+                relevant_water=target_water,
+                relevant_gas=target_gas,
+                is_injector=is_injector,
+                target=target_rate,
+                low=min_pressure,
+                high=max_pressure,
+                reservoir_condition=reservoir_target,
+            )
+            if not bisected.result.converged:
+                return FAILED
+            bhp = bisected.bhp
+            searched = bisected.result
+            takes_search = is_injector
 
     if takes_search:
         result = searched
@@ -792,9 +1033,9 @@ def resolve_well(
         nominal_pressures[:] = workspace.connection_pressures
 
     governing_bhp = bhp
-    governing_row = UNSET_INT
-    found = False
-    for limit_row in range(limits_start, limits_end):
+    governing_row = forced_row
+    found = held_at_limit
+    for limit_row in range(limits_end if held_at_limit else limits_start, limits_end):
         kind = limits.kinds[limit_row]
         if kind == LIMIT_ECONOMIC:
             continue
@@ -1159,8 +1400,7 @@ def resolve_wells(
 
     controls = compiled_system.controls
     limits = controls.limits
-    _, flowing_offsets = get_flowing_layout(compiled_system=compiled_system)
-    counts = np.diff(flowing_offsets)
+    counts = np.diff(selection.plan.flowing_offsets)
     taken = selection.taken
     use_stacked = stacked_fluids is not None and stacked_fluids[0].pressures.dtype == dtype
     fluids_by_well: list[ConnectionFluids] = []

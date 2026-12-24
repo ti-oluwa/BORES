@@ -48,6 +48,7 @@ from bores.types import (
 )
 from bores.wells.base import CompletionStatus
 from bores.wells.compile import (
+    INJECTOR_KIND,
     UNSET_INT,
     CompiledWellSystem,
     GroupKind,
@@ -762,7 +763,7 @@ def couple_wells(
         switch_column=system.switch_column,
         inverse_reference_densities=workspace.static.inverse_reference_densities,
         well_kinds=terms.compiled.well_kinds,
-        injector_kind=WellKind.INJECTOR,
+        injector_kind=INJECTOR_KIND,
         well_offsets=perforations.well_offsets,
         perforation_cells=perforations.cell_indices,
         cell_to_row=topology.active.cell_to_row,

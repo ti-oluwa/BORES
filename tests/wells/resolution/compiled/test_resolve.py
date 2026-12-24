@@ -642,6 +642,128 @@ class TestCompiledResolution:
         assert rows.tolist() == ([0] if left_over else [])
 
 
+def pressure_mode(correlation: str | None) -> ConnectionPressureMode:
+    return ConnectionPressureMode.HYDRAULIC if correlation else ConnectionPressureMode.UNIFORM_BHP
+
+
+class TestRateSearchFromTheLastSolve:
+    """A well resolved again starts its rate search where it ended, and gets the same answer."""
+
+    @staticmethod
+    def resolve_again(build: Callable[[], Well], target: Number, mode: typing.Any) -> tuple:
+        """The well resolved at its first target, then at `target`, and the same well at `target` fresh."""
+        warm = build()
+        set_control(warm, mode, target_rate=1.3 * target)
+        resolve_well_workspace(warm, compiled=True)
+        set_control(warm, mode, target_rate=target)
+        resolve_well_workspace(warm, compiled=True)
+        fresh = build()
+        set_control(fresh, mode, target_rate=target)
+        resolve_well_workspace(fresh, compiled=False)
+        return warm.workspace, fresh.workspace
+
+    @pytest.mark.parametrize("correlation", ["beggs_and_brill", "homogeneous", None])
+    @pytest.mark.parametrize(("mode", "fields"), PRODUCER_MODES[:3])
+    def test_a_producer_whose_target_moved_gets_the_answer_of_a_fresh_search(
+        self,
+        mode: ProducerControlModeTag,
+        fields: tuple[str, ...],
+        correlation: str | None,
+    ) -> None:
+        def build() -> Well:
+            return make_well(
+                kind="producer", correlation=correlation, mode=pressure_mode(correlation)
+            )
+
+        reference = resolve_well_workspace(build(), compiled=False)
+        target = 0.9 * sum(float(getattr(reference, field)[0]) for field in fields)
+        warm, fresh = self.resolve_again(build, target, mode)
+        np.testing.assert_allclose(warm.bhps, fresh.bhps, rtol=1e-4)
+        for field in fields:
+            np.testing.assert_allclose(getattr(warm, field), getattr(fresh, field), rtol=1e-4)
+
+    @pytest.mark.parametrize("correlation", ["beggs_and_brill", None])
+    def test_an_injector_whose_target_moved_gets_the_answer_of_a_fresh_search(
+        self, correlation: str | None
+    ) -> None:
+        def build() -> Well:
+            return make_well(
+                kind="injector",
+                correlation=correlation,
+                mode=pressure_mode(correlation),
+                injected=FluidPhase.WATER,
+            )
+
+        mode = InjectorControlModeTag.RATE
+        reference = resolve_well_workspace(build(), compiled=False)
+        target = 0.8 * float(reference.surface_water_rates[0])
+        warm, fresh = self.resolve_again(build, target, mode)
+        np.testing.assert_allclose(warm.bhps, fresh.bhps, rtol=1e-4)
+        np.testing.assert_allclose(warm.surface_water_rates, fresh.surface_water_rates, rtol=1e-4)
+
+    @pytest.mark.parametrize("kind", ["producer", "injector"])
+    def test_a_well_held_to_its_only_bhp_limit_stays_there_when_its_target_is_out_of_reach(
+        self, kind: str
+    ) -> None:
+        if kind == "producer":
+            limits, mode, bound = (
+                [BHPLimit(min_value=1200.0)],
+                ProducerControlModeTag.OIL_RATE,
+                1200.0,
+            )
+        else:
+            limits, mode, bound = [BHPLimit(max_value=4200.0)], InjectorControlModeTag.RATE, 4200.0
+
+        def build() -> Well:
+            return make_well(
+                kind=kind,
+                correlation="beggs_and_brill",
+                injected=FluidPhase.WATER,
+                limits=limits,
+            )
+
+        warm = build()
+        set_control(warm, mode, target_rate=1e9)
+        resolve_well_workspace(warm, compiled=True)
+        held = int(warm.workspace.active_limit_rows[0])
+        resolve_well_workspace(warm, compiled=True)
+        fresh = build()
+        set_control(fresh, mode, target_rate=1e9)
+        resolve_well_workspace(fresh, compiled=False)
+        assert held >= 0
+        assert int(warm.workspace.active_limit_rows[0]) == held
+        assert float(warm.workspace.bhps[0]) == pytest.approx(bound)
+        assert_same(warm.workspace, fresh.workspace)
+
+    def test_a_well_held_to_its_limit_leaves_it_once_its_target_is_in_reach(self) -> None:
+        well = make_well(
+            kind="producer",
+            correlation=None,
+            mode=ConnectionPressureMode.UNIFORM_BHP,
+            limits=[BHPLimit(min_value=1200.0)],
+        )
+        set_control(well, ProducerControlModeTag.OIL_RATE, target_rate=1e9)
+        resolve_well_workspace(well, compiled=True)
+        assert int(well.workspace.active_limit_rows[0]) >= 0
+        reference = resolve_well_workspace(
+            make_well(
+                kind="producer",
+                correlation=None,
+                mode=ConnectionPressureMode.UNIFORM_BHP,
+                bhp=1300.0,
+            ),
+            compiled=False,
+        )
+        set_control(
+            well,
+            ProducerControlModeTag.OIL_RATE,
+            target_rate=float(reference.surface_oil_rates[0]),
+        )
+        resolve_well_workspace(well, compiled=True)
+        assert int(well.workspace.active_limit_rows[0]) < 0
+        assert float(well.workspace.bhps[0]) == pytest.approx(1300.0, rel=1e-4)
+
+
 class TestReferenceDepthBelowTheConnections:
     """A producer whose datum is below its connections needs a BHP above its cell pressures."""
 
