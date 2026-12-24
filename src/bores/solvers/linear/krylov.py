@@ -5,7 +5,7 @@ import typing
 import numba
 import numpy as np
 import numpy.typing as npt
-from scipy.sparse import bsr_array, bsr_matrix
+from scipy.sparse import bsr_array, bsr_matrix, csr_array
 
 from bores.solvers.linear.blocks import (
     PARALLEL_BLOCK_ROWS,
@@ -26,20 +26,136 @@ def dot_product(a: npt.NDArray, b: npt.NDArray) -> Number:
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def add_low_rank_product(border: tuple, x: npt.NDArray, out: npt.NDArray) -> None:
+    """
+    Adds `U (Λ (V^T x))`, the coupling of the border, to `out`. Nothing happens without terms.
+
+    :param border: The arrays of the border (`build_border`).
+    :param x: The vector.
+    :param out: The vector to add to.
+    """
+    rate_derivatives = border[6]
+    terms = rate_derivatives.shape[0]
+    if terms == 0:
+        return
+
+    coefficients = np.empty(terms)
+    transpose_indptr, transpose_indices, transpose_data = border[3], border[4], border[5]
+    for k in range(terms):
+        total = 0.0
+        for entry in range(transpose_indptr[k], transpose_indptr[k + 1]):
+            total += transpose_data[entry] * x[transpose_indices[entry]]
+        coefficients[k] = rate_derivatives[k] * total
+
+    u_indptr, u_indices, u_data = border[0], border[1], border[2]
+    for row in range(u_indptr.shape[0] - 1):
+        total = 0.0
+        for entry in range(u_indptr[row], u_indptr[row + 1]):
+            total += u_data[entry] * coefficients[u_indices[entry]]
+        out[row] += total
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def apply_system(
+    indptr: npt.NDArray,
+    indices: npt.NDArray,
+    data: npt.NDArray,
+    border: tuple,
+    x: npt.NDArray,
+    out: npt.NDArray,
+    parallel: Boolean,
+) -> None:
+    """
+    Writes the system's product with `x` into `out`: the blocks, and the border's low-rank
+    coupling `U (Λ (V^T x))` on top of them.
+
+    :param indptr: Row pointers of the blocks.
+    :param indices: Block columns of the blocks.
+    :param data: Shape `(n_blocks, 3, 3)` the blocks.
+    :param border: The arrays of the border (`build_border`).
+    :param x: The vector.
+    :param out: The product, written.
+    :param parallel: Whether the block product runs on all the numba threads.
+    """
+    multiply_blocks(
+        indptr=indptr,
+        indices=indices,
+        data=data,
+        x=x,
+        out=out,
+        parallel=parallel,
+    )
+    add_low_rank_product(border=border, x=x, out=out)
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def apply_preconditioner(
+    indptr: npt.NDArray,
+    indices: npt.NDArray,
+    factors: npt.NDArray,
+    inverses: npt.NDArray,
+    border: tuple,
+    rhs: npt.NDArray,
+    out: npt.NDArray,
+) -> None:
+    """
+    Writes `M^-1 rhs - Y S^-1 V^T M^-1 rhs` into `out`: the block ILU(0) `M` of the blocks with
+    the Woodbury correction of the border. Without terms it is the block ILU(0) alone.
+
+    :param indptr: Row pointers of the factored blocks.
+    :param indices: Block columns of the factored blocks.
+    :param factors: The factored blocks.
+    :param inverses: The inverted diagonal blocks of the factorization.
+    :param border: The arrays of the border (`build_border`).
+    :param rhs: The vector.
+    :param out: The result, written.
+    """
+    solve_block_ilu0_3x3(
+        indptr=indptr,
+        indices=indices,
+        data=factors,
+        diagonal_inverse=inverses,
+        rhs=rhs,
+        out=out,
+    )
+    terms = border[6].shape[0]
+    if terms == 0:
+        return
+
+    transpose_indptr, transpose_indices, transpose_data = border[3], border[4], border[5]
+    y_rows, schur_inverse = border[7], border[8]
+    projected = np.empty(terms)
+    for k in range(terms):
+        total = 0.0
+        for entry in range(transpose_indptr[k], transpose_indptr[k + 1]):
+            total += transpose_data[entry] * out[transpose_indices[entry]]
+        projected[k] = total
+
+    for k in range(terms):
+        weight = 0.0
+        for j in range(terms):
+            weight += schur_inverse[k, j] * projected[j]
+        for i in range(out.shape[0]):
+            out[i] -= weight * y_rows[k, i]
+
+
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
 def solve_bicgstab_block_ilu_3x3(
     indptr: npt.NDArray,
     indices: npt.NDArray,
     data: npt.NDArray,
     factors: npt.NDArray,
     inverses: npt.NDArray,
+    border: tuple,
     rhs: npt.NDArray,
     tolerance: Number,
     maximum_iterations: Integer,
     parallel: Boolean,
 ) -> tuple[npt.NDArray, Integer]:
     """
-    Solves `A x = rhs` by right-preconditioned BiCGSTAB with a block ILU(0), for a matrix of 3x3
-    blocks.
+    Solves `(A + U Λ V^T) x = rhs` by right-preconditioned BiCGSTAB with a block ILU(0) of `A`
+    and the Woodbury correction of the low-rank term, for a matrix of 3x3 blocks. Without terms in
+    `border` it is `A x = rhs`.
 
     :param indptr: Row pointers of `A` as blocks, columns sorted within a row.
     :param indices: Block columns of `A`.
@@ -47,6 +163,7 @@ def solve_bicgstab_block_ilu_3x3(
     :param factors: The factored blocks of the preconditioner (`factorize_for_solve`), which may
         come from an earlier matrix.
     :param inverses: The inverted diagonal blocks of the preconditioner.
+    :param border: The arrays of the low-rank coupling (`build_border`), empty for none.
     :param rhs: Shape `(3 * n_block_rows,)` right-hand side.
     :param tolerance: The relative residual to reach.
     :param maximum_iterations: The most iterations to make.
@@ -82,18 +199,20 @@ def solve_bicgstab_block_ilu_3x3(
         for i in range(n):
             p[i] = r[i] + beta * (p[i] - omega * v[i])
 
-        solve_block_ilu0_3x3(
+        apply_preconditioner(
             indptr=indptr,
             indices=indices,
-            data=factors,
-            diagonal_inverse=inverses,
+            factors=factors,
+            inverses=inverses,
+            border=border,
             rhs=p,
             out=y,
         )
-        multiply_blocks(
+        apply_system(
             indptr=indptr,
             indices=indices,
             data=data,
+            border=border,
             x=y,
             out=v,
             parallel=parallel,
@@ -106,18 +225,20 @@ def solve_bicgstab_block_ilu_3x3(
         for i in range(n):
             r[i] -= alpha * v[i]
 
-        solve_block_ilu0_3x3(
+        apply_preconditioner(
             indptr=indptr,
             indices=indices,
-            data=factors,
-            diagonal_inverse=inverses,
+            factors=factors,
+            inverses=inverses,
+            border=border,
             rhs=r,
             out=z,
         )
-        multiply_blocks(
+        apply_system(
             indptr=indptr,
             indices=indices,
             data=data,
+            border=border,
             x=z,
             out=t,
             parallel=parallel,
@@ -146,6 +267,7 @@ def apply_preconditioned_operator(
     data: npt.NDArray,
     factors: npt.NDArray,
     inverses: npt.NDArray,
+    border: tuple,
     x: npt.NDArray,
     out: npt.NDArray,
     scratch: npt.NDArray,
@@ -159,23 +281,26 @@ def apply_preconditioned_operator(
     :param data: Shape `(n_blocks, 3, 3)` the blocks of `A`.
     :param factors: The factored blocks.
     :param inverses: The inverted diagonal blocks of the factorization.
+    :param border: The arrays of the low-rank coupling (`build_border`), empty for none.
     :param x: The vector.
     :param out: The product, written.
     :param scratch: A work vector of the same size.
     :param parallel: Whether the product runs on all the numba threads.
     """
-    solve_block_ilu0_3x3(
+    apply_preconditioner(
         indptr=indptr,
         indices=indices,
-        data=factors,
-        diagonal_inverse=inverses,
+        factors=factors,
+        inverses=inverses,
+        border=border,
         rhs=x,
         out=scratch,
     )
-    multiply_blocks(
+    apply_system(
         indptr=indptr,
         indices=indices,
         data=data,
+        border=border,
         x=scratch,
         out=out,
         parallel=parallel,
@@ -189,6 +314,7 @@ def arnoldi_least_squares(
     data: npt.NDArray,
     factors: npt.NDArray,
     inverses: npt.NDArray,
+    border: tuple,
     steps: Integer,
     tolerance: Number,
     projections: npt.NDArray,
@@ -209,7 +335,7 @@ def arnoldi_least_squares(
     squares problem `min |e1 - H y|` of its Hessenberg matrix `H`.
 
     The process is the one of GMRES, with the extra vectors of LGMRES in front of the Krylov ones
-    (`augment_z`, with their products `augment_w`) and the projections of GCROT (`projections`,
+    (their products with the operator are `augment_w`) and the projections of GCROT (`projections`,
     whose rows are orthonormal) taken out of every new vector.
 
     :param indptr: Row pointers of `A` as blocks.
@@ -217,12 +343,13 @@ def arnoldi_least_squares(
     :param data: Shape `(n_blocks, 3, 3)` the blocks of `A`.
     :param factors: The factored blocks of the block ILU(0).
     :param inverses: The inverted diagonal blocks of the factorization.
+    :param border: The arrays of the low-rank coupling (`build_border`), empty for none.
     :param steps: The Krylov steps to make, on top of the augmentation vectors.
     :param tolerance: The residual of the least squares problem at which to stop.
     :param projections: Rows to project out, of which `projection_count` are used.
     :param projection_count: How many rows of `projections` are used.
     :param augment_z: Directions to try first, of which `augment_count` are used.
-    :param augment_w: The products of the directions with `A M^-1`.
+    :param augment_w: The products with `A M^-1` of the directions to try first.
     :param augment_count: How many augmentation vectors are used.
     :param basis: Shape `(steps + augment_count + 1, n)` the orthonormal basis, written.
     :param hessenberg: Shape `(steps + augment_count + 1, steps + augment_count)` the Hessenberg
@@ -261,6 +388,7 @@ def arnoldi_least_squares(
                 data=data,
                 factors=factors,
                 inverses=inverses,
+                border=border,
                 x=basis[source],
                 out=w,
                 scratch=scratch,
@@ -389,6 +517,7 @@ def solve_krylov_block_ilu_3x3(
     data: npt.NDArray,
     factors: npt.NDArray,
     inverses: npt.NDArray,
+    border: tuple,
     rhs: npt.NDArray,
     method: Integer,
     tolerance: Number,
@@ -398,8 +527,9 @@ def solve_krylov_block_ilu_3x3(
     parallel: Boolean,
 ) -> tuple[npt.NDArray, Integer]:
     """
-    Solves `A x = rhs` by restarted GMRES (`method` 0), LGMRES (1) or GCROT(m, k) (2), with the
-    block ILU(0) of `A` as a right preconditioner, for a matrix of 3x3 blocks.
+    Solves `(A + U Λ V^T) x = rhs` by restarted GMRES (`method` 0), LGMRES (1) or GCROT(m, k)
+    (2), with the block ILU(0) of `A` and the Woodbury correction of the low-rank term as a right
+    preconditioner, for a matrix of 3x3 blocks. Without terms in `border` it is `A x = rhs`.
 
     :param indptr: Row pointers of `A` as blocks, columns sorted within a row.
     :param indices: Block columns of `A`.
@@ -407,6 +537,7 @@ def solve_krylov_block_ilu_3x3(
     :param factors: The factored blocks of the preconditioner (`factorize_for_solve`), which may
         come from an earlier matrix.
     :param inverses: The inverted diagonal blocks of the preconditioner.
+    :param border: The arrays of the low-rank coupling (`build_border`), empty for none.
     :param rhs: Shape `(3 * n_block_rows,)` right-hand side.
     :param method: 0 for GMRES, 1 for LGMRES, 2 for GCROT.
     :param tolerance: The relative residual to reach.
@@ -450,6 +581,7 @@ def solve_krylov_block_ilu_3x3(
                 data=data,
                 factors=factors,
                 inverses=inverses,
+                border=border,
                 x=u,
                 out=product,
                 scratch=scratch,
@@ -462,11 +594,12 @@ def solve_krylov_block_ilu_3x3(
         if not np.isfinite(beta):
             return x, -1
         if beta <= target:
-            solve_block_ilu0_3x3(
+            apply_preconditioner(
                 indptr=indptr,
                 indices=indices,
-                data=factors,
-                diagonal_inverse=inverses,
+                factors=factors,
+                inverses=inverses,
+                border=border,
                 rhs=u,
                 out=x,
             )
@@ -485,6 +618,7 @@ def solve_krylov_block_ilu_3x3(
                 data=data,
                 factors=factors,
                 inverses=inverses,
+                border=border,
                 steps=steps,
                 tolerance=target / beta,
                 projections=z_store,
@@ -509,6 +643,7 @@ def solve_krylov_block_ilu_3x3(
                 data=data,
                 factors=factors,
                 inverses=inverses,
+                border=border,
                 steps=inner_steps,
                 tolerance=target / beta,
                 projections=z_store,
@@ -601,6 +736,88 @@ class BlockFactorization(typing.NamedTuple):
     """Shape `(n_block_rows, 3, 3)`. The inverted diagonal blocks."""
 
 
+class LowRankUpdate(typing.NamedTuple):
+    """A low-rank term `U Λ V^T` added to the blocks of a compiled solve."""
+
+    u: csr_array
+    """Shape `(n, m)`. Where each term enters the equations."""
+
+    v: csr_array
+    """Shape `(n, m)`. What each term reads of the unknowns."""
+
+    rate_derivatives: npt.NDArray
+    """Shape `(m,)`. The `Λ` of each term."""
+
+
+def build_border(
+    *,
+    update: LowRankUpdate | None,
+    size: Integer,
+    indptr: npt.NDArray,
+    indices: npt.NDArray,
+    factorization: BlockFactorization,
+) -> tuple | None:
+    """
+    Builds the arrays the kernels read for a low-rank term: `U` and `V^T` as sparse rows, `Λ`,
+    `Y = M^-1 U` (one block ILU solve for each term) and the inverse of `S = Λ^-1 + V^T Y`.
+    The correction follows the factorization it is given, so a reused one is as correct as a
+    fresh one.
+
+    :param update: The low-rank term, `None` for none.
+    :param size: The number of unknowns.
+    :param indptr: Row pointers of the factored blocks.
+    :param indices: Block columns of the factored blocks.
+    :param factorization: The block ILU(0) the solve preconditions with.
+    :returns: The nine arrays (`U` row pointers, indices and values, `V^T` row pointers, indices
+        and values, `Λ`, `Y` as `(m, n)` and `S^-1`), empty without terms, or `None` if `S` is
+        singular or not finite, which the caller solves another way.
+    """
+    if update is None:
+        terms = 0
+        u = csr_array((size, 0))
+        v_transpose = csr_array((0, size))
+        rates = np.zeros(0)
+    else:
+        u = csr_array(update.u)
+        v_transpose = csr_array(update.v.T)
+        rates = np.ascontiguousarray(update.rate_derivatives, dtype=np.float64)
+        terms = rates.shape[0]
+    u.sort_indices()
+    v_transpose.sort_indices()
+
+    y_rows = np.zeros((terms, size))
+    schur_inverse = np.zeros((terms, terms))
+    if terms:
+        dense_u = u.toarray()
+        for k in range(terms):
+            solve_block_ilu0_3x3(
+                indptr=indptr,
+                indices=indices,
+                data=factorization.factors,
+                diagonal_inverse=factorization.inverses,
+                rhs=np.ascontiguousarray(dense_u[:, k]),
+                out=y_rows[k],
+            )
+        schur = np.diag(1.0 / rates) + v_transpose @ y_rows.T
+        if not np.all(np.isfinite(schur)) or np.linalg.cond(schur) > 1.0 / np.finfo(float).eps:
+            return None
+        schur_inverse = np.linalg.inv(schur)
+        if not np.all(np.isfinite(schur_inverse)):
+            return None
+
+    return (
+        u.indptr.astype(np.int64),
+        u.indices.astype(np.int64),
+        np.ascontiguousarray(u.data, dtype=np.float64),
+        v_transpose.indptr.astype(np.int64),
+        v_transpose.indices.astype(np.int64),
+        np.ascontiguousarray(v_transpose.data, dtype=np.float64),
+        rates,
+        y_rows,
+        np.ascontiguousarray(schur_inverse),
+    )
+
+
 class KrylovSolution(typing.NamedTuple):
     """What a compiled Krylov solve returns."""
 
@@ -625,9 +842,11 @@ def solve_system(
     tolerance: Number,
     maximum_iterations: Integer,
     factorization: BlockFactorization | None = None,
+    update: LowRankUpdate | None = None,
 ) -> KrylovSolution | None:
     """
-    Solves a system of 3x3 blocks with a compiled Krylov solver and block ILU(0).
+    Solves a system of 3x3 blocks, with a low-rank term if given, with a compiled Krylov solver
+    and block ILU(0).
 
     :param blocked: The matrix as blocks of three. Its column indices are sorted in place.
     :param rhs: Shape `(blocked.shape[0],)` right-hand side.
@@ -637,6 +856,9 @@ def solve_system(
         others.
     :param factorization: A block ILU(0) to precondition with, which may be of an earlier matrix
         of the same pattern. The matrix is factored when it is `None`.
+    :param update: A low-rank term `U Λ V^T` to add to the blocks: the system solved is
+        `(A + U Λ V^T) x = rhs`. The block ILU(0) is of `A`, and the Woodbury correction of the
+        term is rebuilt on every call, from the factorization in use.
     :returns: The solution, or `None` if the solve broke down or did not converge, which the caller
         should then solve another way.
     """
@@ -652,6 +874,16 @@ def solve_system(
         )
 
     factors, inverses = factorization
+    border = build_border(
+        update=update,
+        size=rhs.shape[0],
+        indptr=indptr,
+        indices=indices,
+        factorization=factorization,
+    )
+    if border is None:
+        return None
+
     if solver == "bicgstab":
         solution, iterations = solve_bicgstab_block_ilu_3x3(
             indptr=indptr,
@@ -659,6 +891,7 @@ def solve_system(
             data=data,
             factors=factors,
             inverses=inverses,
+            border=border,
             rhs=rhs,
             tolerance=tolerance,
             maximum_iterations=maximum_iterations,
@@ -672,6 +905,7 @@ def solve_system(
             data=data,
             factors=factors,
             inverses=inverses,
+            border=border,
             rhs=rhs,
             method=KRYLOV_METHODS[solver],
             tolerance=tolerance,
@@ -692,6 +926,8 @@ def solve_system(
         out=applied,
         parallel=parallel,
     )
+    if update is not None:
+        applied += update.u @ (update.rate_derivatives * (update.v.T @ solution))
     norm = np.linalg.norm(rhs)
     residual_norm = np.linalg.norm(applied - rhs) / norm if norm > 0.0 else 0.0
     return KrylovSolution(

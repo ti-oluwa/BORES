@@ -9,6 +9,7 @@ from pathlib import Path
 
 import attrs
 import numpy as np
+from scipy import sparse
 
 from bores.deck import DeckFile
 from bores.reservoir.boundary.base import BoundaryCondition
@@ -16,6 +17,7 @@ from bores.reservoir.boundary.compile import compile_boundary_conditions
 from bores.reservoir.boundary.factories import make_boundary_conditions
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.workspace import SimulationWorkspace, build_simulation_workspace
+from bores.solvers.linear.system import AquiferBorder
 from bores.solvers.workspace import SolverWorkspace, build_solver_workspace
 from bores.types import UnitSystem
 from bores.wells.compile import InjectorControlModeTag, ProducerControlModeTag, WellKind
@@ -466,3 +468,98 @@ def make_hysteresis_workspace(*, name: str) -> SolverWorkspace:
         return build_solver_workspace(
             case=case, simulation_workspace=case.build_workspace(dtype=np.float64)
         )
+
+
+class BorderedSystem(typing.NamedTuple):
+    """A system of 3x3 blocks with an aquifer coupling, built without a simulation."""
+
+    sparse_part: sparse.bsr_array
+    """The blocks without the cells' own entries of the coupling."""
+
+    matrix: sparse.csr_array
+    """The blocks as the Jacobian holds them: with the cells' own entries."""
+
+    border: AquiferBorder
+    """The coupling."""
+
+    rhs: np.ndarray
+    """The right-hand side."""
+
+
+def make_bordered_system(
+    *, shape: tuple[int, int, int], aquifer_sides: int = 1, strength: float = 5.0, seed: int = 0
+) -> BorderedSystem:
+    """
+    Builds a non-symmetric block system on a grid of cells (a seven-point stencil of 3x3 blocks)
+    with aquifer coupling on the first `aquifer_sides` of its west and east faces: one term for
+    the first equation of each, over every cell of the face.
+
+    :param shape: Cells in `i`, `j` and `k`.
+    :param aquifer_sides: 1 for an aquifer on the west face, 2 for one on the east face too.
+    :param strength: The `Λ` of each term.
+    :param seed: Seed of the random generator.
+    :returns: The system.
+    """
+    generator = np.random.default_rng(seed)
+    nx, ny, nz = shape
+    cells = nx * ny * nz
+    size = 3 * cells
+
+    def chain(length: int) -> sparse.csr_array:
+        return sparse.diags_array(
+            [np.ones(length - 1), np.ones(length - 1)], offsets=[-1, 1], format="csr"
+        )
+
+    adjacency = (
+        sparse.kron(sparse.identity(nz * ny), chain(nx))
+        + sparse.kron(sparse.identity(nz), sparse.kron(chain(ny), sparse.identity(nx)))
+        + sparse.kron(chain(nz), sparse.identity(nx * ny))
+    )
+    off_block = -0.4 * (np.eye(3) + 0.3 * generator.standard_normal((3, 3)))
+    diagonal_block = 6.0 * np.eye(3) + 0.5 * generator.standard_normal((3, 3))
+    base = sparse.csr_array(
+        sparse.kron(adjacency, off_block) + sparse.kron(sparse.identity(cells), diagonal_block)
+    )
+
+    u_rows, u_columns, u_values = [], [], []
+    v_rows, v_columns, v_values = [], [], []
+    own_rows, own_columns, own_values = [], [], []
+    slopes = np.array([1.0, 0.1, 0.05])
+    index = np.arange(cells).reshape(nz, ny, nx)
+    for term, face in enumerate([0, nx - 1][:aquifer_sides]):
+        face_cells = index[:, :, face].ravel()
+        weights = -generator.uniform(0.5, 1.5, face_cells.size) / np.sqrt(face_cells.size)
+        u_rows.append(3 * face_cells)
+        u_columns.append(np.full(face_cells.size, term))
+        u_values.append(weights)
+        for column, slope in enumerate(slopes):
+            v_rows.append(3 * face_cells + column)
+            v_columns.append(np.full(face_cells.size, term))
+            v_values.append(-weights * slope)
+            own_rows.append(3 * face_cells)
+            own_columns.append(3 * face_cells + column)
+            own_values.append(strength * weights * (-weights * slope))
+
+    def stack(parts: list) -> np.ndarray:
+        return np.concatenate(parts)
+
+    terms = aquifer_sides
+    border = AquiferBorder(
+        u=sparse.csr_array(
+            (stack(u_values), (stack(u_rows), stack(u_columns))), shape=(size, terms)
+        ),
+        v=sparse.csr_array(
+            (stack(v_values), (stack(v_rows), stack(v_columns))), shape=(size, terms)
+        ),
+        rate_derivatives=np.full(terms, strength),
+        diagonal=sparse.csr_array(
+            (stack(own_values), (stack(own_rows), stack(own_columns))), shape=(size, size)
+        ),
+    )
+    matrix = sparse.csr_array(base + border.diagonal)
+    return BorderedSystem(
+        sparse_part=sparse.bsr_array(base, blocksize=(3, 3)),
+        matrix=matrix,
+        border=border,
+        rhs=generator.standard_normal(size),
+    )

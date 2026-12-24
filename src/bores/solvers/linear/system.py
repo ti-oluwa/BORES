@@ -23,6 +23,7 @@ from bores.solvers.linear.krylov import (
     KRYLOV_METHODS,
     BlockFactorization,
     KrylovSolution,
+    LowRankUpdate,
 )
 from bores.solvers.linear.krylov import (
     solve_system as krylov_solver,
@@ -324,20 +325,39 @@ def compiled_solve(
     tolerance: Number,
     newton_options: NewtonOptions,
     memory: LinearSolveMemory | None,
+    border: AquiferBorder | None = None,
 ) -> KrylovSolution | None:
     """
     Solves with a compiled Krylov solver, on the preconditioner of the last solve when
     `newton_options.reuse_factorization` allows it, and on a fresh one when that fails.
 
-    :param blocked: The matrix as blocks of three.
+    With an aquifer `border` the system is `K x = rhs` with `K = blocked + U Λ V^T`: the
+    unknowns of the border are eliminated, so the solve is of `n` unknowns, the block ILU(0) is of
+    `blocked` and the preconditioner has the Woodbury correction of the border, which is rebuilt
+    for every solve and every factorization, a reused one included. A border larger than
+    `newton_options.compiled_border_size_limit` (`n * m` entries of the dense `Y = M^-1 U`) is
+    left to the caller.
+
+    :param blocked: The matrix as blocks of three. With a border it is without the cells' own
+        entries of the coupling (`border.diagonal`), which `U Λ V^T` holds.
     :param rhs: The right-hand side.
     :param name: The solver, `"bicgstab"`, `"gmres"`, `"lgmres"` or `"gcrotmk"`.
     :param tolerance: The relative residual to reach.
     :param newton_options: The Newton settings.
     :param memory: What the earlier solves of this Newton loop left, updated with this solve.
-    :returns: The solution, or `None` if it did not reach ten times the tolerance, which the
-        caller solves another way.
+    :param border: The aquifers' coupling, `None` for none.
+    :returns: The solution, or `None` if it did not reach ten times the tolerance or the border is
+        too large, which the caller solves another way.
     """
+    update = None
+    if border is not None:
+        if (
+            blocked.shape[0] * border.rate_derivatives.shape[0]
+            > newton_options.compiled_border_size_limit
+        ):
+            return None
+        update = LowRankUpdate(u=border.u, v=border.v, rate_derivatives=border.rate_derivatives)
+
     kept = None
     if (
         memory is not None
@@ -357,6 +377,7 @@ def compiled_solve(
             tolerance=tolerance,
             maximum_iterations=newton_options.maximum_linear_iterations,
             factorization=factorization,
+            update=update,
         )
         if result is not None and result.residual_norm <= limit:
             if memory is not None:
@@ -381,12 +402,14 @@ def solve_linear_system(
     (CPR is built for the block size of the system). `"auto"` is `"direct"` up to
     `direct_solve_row_limit` unknowns and BiCGSTAB then GMRES above it.
 
-    When `newton_options.compiled_solver_enabled` and the system has 3x3 blocks and no aquifer
-    border, the leading solvers that have a compiled form (`COMPILED_SOLVERS`) run compiled, on
-    the blocks. A scaled system is put back into 3x3 blocks (the scales are diagonal, so the
-    block pattern is the same) and its solution is unscaled. A compiled solve that fails, and
-    the solvers after it, run in SciPy. If all fail and `fallback_to_direct` is set, the
-    iteration is solved directly.
+    When `newton_options.compiled_solver_enabled` and the system has 3x3 blocks, the leading
+    solvers that have a compiled form (`COMPILED_SOLVERS`) run compiled, on the blocks. An aquifer
+    coupling is carried as a low-rank term of the compiled solve (`compiled_solve`), up to
+    `compiled_border_size_limit`; the scaled system has none. A scaled system is put back into 3x3
+    blocks (the scales are diagonal, so the block pattern is the same) and its solution is
+    unscaled. A compiled solve that fails, and the solvers after it, run in SciPy, an aquifer
+    coupling as the bordered system `build_bordered_matrix` with its own preconditioner. If all
+    fail and `fallback_to_direct` is set, the iteration is solved directly.
 
     :param workspace: The solver workspace, assembled.
     :param newton_options: The Newton settings, which carry the linear solver settings.
@@ -425,7 +448,46 @@ def solve_linear_system(
     system_matrix: sparse.csr_array | None = None
     scaled_matrix: sparse.csr_array | None = None
     system_rhs, column_scale = rhs, None
-    if border is not None:
+    if newton_options.linear_scaling is not None:
+        scaled_matrix, system_rhs, column_scale = scale_system(
+            get_matrix(),  # type: ignore[arg-type]
+            rhs,
+            methods=newton_options.linear_scaling,
+        )
+        system_matrix = scaled_matrix
+
+    solution = None
+    compiled: KrylovSolution | None = None
+    if newton_options.compiled_solver_enabled and block_size == 3:
+        # Scaling keeps the 3x3 block pattern (each scale is diagonal), so the scaled matrix
+        # goes back to blocks, and the solution is unscaled below like any other.
+        compiled_blocked = (
+            blocked
+            if scaled_matrix is None
+            else scaled_matrix.tobsr(blocksize=(block_size, block_size))
+        )
+        if border is not None:
+            # The cells' own entries of the coupling are in the blocks and in `U Λ V^T`
+            compiled_blocked = sparse.bsr_array(
+                compiled_blocked - border.diagonal.tobsr(blocksize=(block_size, block_size))
+            )
+        for name in (solver,) if isinstance(solver, str) else solver:
+            if name not in COMPILED_SOLVERS:
+                break
+            compiled = compiled_solve(
+                blocked=compiled_blocked,
+                rhs=system_rhs,
+                name=name,
+                tolerance=tolerance,
+                newton_options=newton_options,
+                memory=memory,
+                border=border,
+            )
+            if compiled is not None:
+                solution = compiled.solution
+                break
+
+    if solution is None and border is not None:
         matrix = get_matrix()
         system_matrix = build_bordered_matrix(matrix=matrix, border=border)
         system_rhs = np.concatenate([rhs, np.zeros(border.u.shape[1])])  # type: ignore[arg-type]
@@ -439,39 +501,6 @@ def solve_linear_system(
                 ),
                 border=border,
             )
-
-    if newton_options.linear_scaling is not None:
-        scaled_matrix, system_rhs, column_scale = scale_system(
-            get_matrix(),  # type: ignore[arg-type]
-            rhs,
-            methods=newton_options.linear_scaling,
-        )
-        system_matrix = scaled_matrix
-
-    solution = None
-    compiled: KrylovSolution | None = None
-    if newton_options.compiled_solver_enabled and block_size == 3 and border is None:
-        # Scaling keeps the 3x3 block pattern (each scale is diagonal), so the scaled matrix
-        # goes back to blocks, and the solution is unscaled below like any other.
-        compiled_blocked = (
-            blocked
-            if scaled_matrix is None
-            else scaled_matrix.tobsr(blocksize=(block_size, block_size))
-        )
-        for name in (solver,) if isinstance(solver, str) else solver:
-            if name not in COMPILED_SOLVERS:
-                break
-            compiled = compiled_solve(
-                blocked=compiled_blocked,
-                rhs=system_rhs,
-                name=name,
-                tolerance=tolerance,
-                newton_options=newton_options,
-                memory=memory,
-            )
-            if compiled is not None:
-                solution = compiled.solution
-                break
 
     try:
         if solution is None:
@@ -493,8 +522,7 @@ def solve_linear_system(
     if column_scale is not None:
         solution = solution * column_scale
 
-    if border is not None:
-        solution = solution[: rhs.shape[0]]
+    solution = solution[: rhs.shape[0]]
 
     if not np.all(np.isfinite(solution)):
         raise SimulationError("The linear solve returned a value that is not finite.")

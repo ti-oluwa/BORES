@@ -1,5 +1,6 @@
 """Tests for `bores.solvers.linear`."""
 
+import attrs
 import numpy as np
 import pytest
 from scipy import sparse
@@ -8,6 +9,7 @@ from bores.reservoir.boundary.aquifers import FetkovichAquifer
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.assembly import assemble_system, begin_step
 from bores.solvers.linear import (
+    LinearSolveResult,
     build_coupling_matrix,
     build_jacobian_matrix,
     compute_forcing_term,
@@ -26,7 +28,12 @@ from bores.solvers.linear.preconditioners import (
 )
 from bores.solvers.update import update_variables
 from bores.solvers.workspace import SolverWorkspace
-from tests.solvers.factories import make_bounded_case
+from bores.types import SolverStr
+from tests.solvers.factories import (
+    BorderedSystem,
+    make_bordered_system,
+    make_bounded_case,
+)
 from tests.solvers.scenarios import SCENARIOS, prepare_workspace, restore_workspace
 from tests.solvers.test_assembly import dense_jacobian
 
@@ -1191,3 +1198,247 @@ class TestAmgPreconditioner:
         residual = np.ones(n)
         correction = preconditioner.matvec(residual)
         assert np.linalg.norm(residual - laplacian @ correction) < np.linalg.norm(residual)
+
+
+COMPILED_NAMES = ["bicgstab", "gmres", "lgmres", "gcrotmk"]
+
+
+def make_aquifer_workspace(*, sides: list[str]) -> SolverWorkspace:
+    """A three-phase case with an aquifer on each of `sides`, no wells, assembled."""
+    aquifers = {
+        side: attrs.evolve(AQUIFER, initial_pressure=AQUIFER.initial_pressure + 100.0 * index)
+        for index, side in enumerate(sides)
+    }
+    _, workspace = make_bounded_case(name="three_phase", sides=aquifers)
+    begin_step(workspace=workspace)
+    assemble_system(workspace=workspace, time_step_size=2.0, time=2.0)
+    return workspace
+
+
+def solve_update(
+    *, workspace: SolverWorkspace, options: NewtonOptions
+) -> tuple[np.ndarray, LinearSolveResult]:
+    """Solves the workspace's system and returns its update and the result."""
+    result = solve_linear_system(workspace=workspace, newton_options=options)
+    return workspace.system.update.copy(), result
+
+
+class TestCompiledSolveWithAquifer:
+    """A compiled solve carries the aquifer coupling as a low-rank term, and reaches the update
+    the bordered system has."""
+
+    @pytest.mark.parametrize("sides", [["west"], ["west", "east"]], ids=["one", "several"])
+    @pytest.mark.parametrize("name", COMPILED_NAMES)
+    def test_it_matches_the_bordered_solves_of_scipy_and_the_direct_solve(
+        self, monkeypatch: pytest.MonkeyPatch, name: SolverStr, sides: list[str]
+    ) -> None:
+        import bores.solvers.linear.system as system
+
+        workspace = make_aquifer_workspace(sides=sides)
+        terms = system.get_aquifer_low_rank(workspace=workspace)
+        assert terms is not None and terms.size >= len(sides)
+
+        direct, _ = solve_update(
+            workspace=workspace,
+            options=NewtonOptions(linear_solver="direct", linear_tolerance=1e-13),
+        )
+        scipy_update, _ = solve_update(
+            workspace=workspace,
+            options=NewtonOptions(
+                linear_solver=name, linear_tolerance=1e-12, use_compiled_solver=False
+            ),
+        )
+        seen: list[object] = []
+        real = system.krylov_solver
+
+        def spy(**kwargs: object):
+            seen.append(kwargs["update"])
+            return real(**kwargs)
+
+        monkeypatch.setattr(system, "krylov_solver", spy)
+        compiled, result = solve_update(
+            workspace=workspace, options=NewtonOptions(linear_solver=name, linear_tolerance=1e-12)
+        )
+        assert seen and all(update is not None for update in seen)
+        np.testing.assert_allclose(scipy_update, direct, rtol=1e-6, atol=1e-9)
+        np.testing.assert_allclose(compiled, direct, rtol=1e-6, atol=1e-9)
+        assert result.iterations > 0
+        assert result.residual_norm < 1e-10
+
+    def test_the_residual_is_the_one_of_the_system_with_the_coupling(self) -> None:
+        workspace = make_aquifer_workspace(sides=["west", "east"])
+        options = NewtonOptions(linear_solver="bicgstab", linear_tolerance=1e-9)
+        update, result = solve_update(workspace=workspace, options=options)
+        scipy_update, scipy_result = solve_update(
+            workspace=workspace,
+            options=NewtonOptions(
+                linear_solver="bicgstab", linear_tolerance=1e-9, use_compiled_solver=False
+            ),
+        )
+        assert 0.0 < result.residual_norm <= 1e-8
+        assert scipy_result.residual_norm <= 1e-8
+        np.testing.assert_allclose(update, scipy_update, rtol=1e-5, atol=1e-8)
+
+    def test_a_border_above_the_size_limit_is_solved_by_scipy(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import bores.solvers.linear.system as system
+
+        workspace = make_aquifer_workspace(sides=["west"])
+        direct, _ = solve_update(
+            workspace=workspace,
+            options=NewtonOptions(linear_solver="direct", linear_tolerance=1e-13),
+        )
+        real = system.krylov_solver
+        calls: list[object] = []
+
+        def spy(**kwargs: object):
+            calls.append(kwargs)
+            return real(**kwargs)
+
+        monkeypatch.setattr(system, "krylov_solver", spy)
+        limited, result = solve_update(
+            workspace=workspace,
+            options=NewtonOptions(
+                linear_solver="bicgstab", linear_tolerance=1e-12, compiled_border_size_limit=1
+            ),
+        )
+        assert not calls
+        np.testing.assert_allclose(limited, direct, rtol=1e-6, atol=1e-9)
+        assert result.residual_norm < 1e-10
+
+        solve_update(
+            workspace=workspace,
+            options=NewtonOptions(linear_solver="bicgstab", linear_tolerance=1e-12),
+        )
+        assert calls
+
+    @pytest.mark.parametrize("name", ["bicgstab", "gmres"])
+    def test_a_reused_factorization_gives_the_same_update_as_a_fresh_one(self, name: str) -> None:
+        import bores.solvers.linear.system as system
+
+        workspace = make_aquifer_workspace(sides=["west", "east"])
+        options = NewtonOptions(
+            linear_solver=name,
+            linear_tolerance=1e-12,
+            reuse_factorization=True,
+            factorization_refresh_iterations=100,
+        )
+        memory = system.LinearSolveMemory()
+        first = solve_linear_system(workspace=workspace, newton_options=options, memory=memory)
+        assert memory.factorization is not None
+        kept = memory.factorization
+        # The next iteration's matrix and coupling differ a little from the factored ones
+        workspace.state.x[:, 0] *= 1.002
+        assemble_system(workspace=workspace, time_step_size=2.0, time=2.0)
+        solve_linear_system(workspace=workspace, newton_options=options, memory=memory)
+        assert memory.factorization is kept
+        reused = workspace.system.update.copy()
+
+        direct, _ = solve_update(
+            workspace=workspace,
+            options=NewtonOptions(linear_solver="direct", linear_tolerance=1e-13),
+        )
+        np.testing.assert_allclose(reused, direct, rtol=1e-6, atol=1e-9)
+        assert first.residual_norm < 1e-10
+
+
+class TestCompiledSolveOfALargeSystemWithAquifer:
+    """The compiled solve of a large block system with dense aquifer coupling against SciPy's
+    bordered solve and the direct one."""
+
+    SHAPE = (50, 50, 10)
+
+    @pytest.fixture(scope="class")
+    def large(self) -> tuple[BorderedSystem, sparse.csr_array, np.ndarray, np.ndarray]:
+        """The system, its bordered matrix and right-hand side, and the direct solution."""
+        from scipy.sparse.linalg import spsolve
+
+        from bores.solvers.linear.system import build_bordered_matrix
+
+        system = make_bordered_system(shape=self.SHAPE, aquifer_sides=2)
+        bordered = build_bordered_matrix(matrix=system.matrix, border=system.border)
+        extended = np.concatenate([system.rhs, np.zeros(system.border.u.shape[1])])
+        direct = spsolve(bordered.tocsc(), extended)[: system.rhs.shape[0]]
+        return system, bordered, extended, direct
+
+    @pytest.mark.slow
+    @pytest.mark.parametrize("name", COMPILED_NAMES)
+    def test_it_agrees_with_the_bordered_solves_and_is_faster_than_scipy(
+        self,
+        name: SolverStr,
+        large: tuple[BorderedSystem, sparse.csr_array, np.ndarray, np.ndarray],
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        import time
+
+        from bores.solvers.linear.krylov import LowRankUpdate
+        from bores.solvers.linear.krylov import solve_system as solve_compiled
+        from bores.solvers.linear.preconditioners import build_preconditioner
+        from bores.solvers.linear.solvers import solve_system as solve_scipy
+        from bores.solvers.linear.system import make_bordered_preconditioner
+
+        system, bordered, extended, direct = large
+        border = system.border
+        size = system.rhs.shape[0]
+        tolerance = 1e-10
+
+        update = LowRankUpdate(u=border.u, v=border.v, rate_derivatives=border.rate_derivatives)
+        solve_compiled(
+            blocked=system.sparse_part,
+            rhs=system.rhs,
+            solver=name,
+            tolerance=1e-3,
+            maximum_iterations=50,
+            update=update,
+        )  # compiled before the clock starts
+        started = time.perf_counter()
+        compiled = solve_compiled(
+            blocked=system.sparse_part,
+            rhs=system.rhs,
+            solver=name,
+            tolerance=tolerance,
+            maximum_iterations=200,
+            update=update,
+        )
+        compiled_seconds = time.perf_counter() - started
+        assert compiled is not None
+
+        started = time.perf_counter()
+        preconditioner = make_bordered_preconditioner(
+            inner=build_preconditioner(
+                name="block_ilu",
+                matrix=system.matrix,
+                block_size=3,
+                blocked=sparse_bsr(system.matrix),
+            ),
+            border=border,
+        )
+        scipy_solution = solve_scipy(
+            bordered,
+            extended,
+            maximum_iterations=200,
+            rtol=tolerance,
+            atol=tolerance * float(np.linalg.norm(extended)),
+            solver=name,
+            preconditioner=preconditioner,
+            block_size=3,
+        )[:size]
+        scipy_seconds = time.perf_counter() - started
+
+        np.testing.assert_allclose(compiled.solution, direct, rtol=1e-6, atol=1e-8)
+        np.testing.assert_allclose(scipy_solution, direct, rtol=1e-6, atol=1e-8)
+        assert compiled.residual_norm <= 10 * tolerance
+        assert compiled.iterations < 200
+        with capsys.disabled():
+            print(
+                f"\n{name}: n={size} m={border.u.shape[1]} iterations={compiled.iterations} "
+                f"compiled={compiled_seconds:.2f}s scipy={scipy_seconds:.2f}s "
+                f"speedup={scipy_seconds / compiled_seconds:.1f}x"
+            )
+        assert compiled_seconds < scipy_seconds
+
+
+def sparse_bsr(matrix: sparse.csr_array) -> sparse.bsr_array:
+    """The matrix as 3x3 blocks."""
+    return sparse.bsr_array(matrix, blocksize=(3, 3))

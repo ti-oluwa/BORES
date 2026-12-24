@@ -12,7 +12,13 @@ from bores.updates import update
 from bores.utils import scale
 from bores.validation import ValidationReport, validator
 
-__all__ = ["NewtonOptions", "StepLimitOptions"]
+__all__ = ["COMPILED_BORDER_SIZE_LIMIT", "NewtonOptions", "StepLimitOptions"]
+
+COMPILED_BORDER_SIZE_LIMIT = 50_000_000
+"""
+The most entries `n * m` of the dense matrix `Y = M^-1 U` (`n` unknowns, `m` aquifer terms) a
+compiled solve holds for an aquifer coupling, 400 MB. A system above it is solved by SciPy.
+"""
 
 
 def convert_solver_names(
@@ -150,9 +156,10 @@ class NewtonOptions:
     (Norne), where the preconditioner dominates. It solves to `linear_tolerance` (or the forcing
     term) like every other solver. `linear_scaling` works with it: the scaled matrix is put back
     into blocks and the solution is unscaled. `linear_solver="auto"` still solves a small system
-    directly. A solve that does not converge in `maximum_linear_iterations` (restart cycles for
-    all but BiCGSTAB) is solved by SciPy, and so is a system with an unscaled aquifer coupling,
-    which is carried as a border that has no 3x3 block form.
+    directly. An unscaled aquifer coupling runs compiled too, as a low-rank term of the matrix
+    (`U Λ V^T`) with a Woodbury correction in the preconditioner, up to
+    `compiled_border_size_limit`. A solve that does not converge in `maximum_linear_iterations`
+    (restart cycles for all but BiCGSTAB) is solved by SciPy, and so is one above that limit.
     """
 
     reuse_factorization: Boolean = False
@@ -187,6 +194,15 @@ class NewtonOptions:
     Whether a Krylov solve of a system of 3x3 blocks runs compiled: `use_compiled_solver` with
     `linear_preconditioner="block_ilu"`. It is derived when the options are made, also by `update`
     and `attrs.evolve`, so it cannot be set.
+    """
+
+    compiled_border_size_limit: Integer = attrs.field(
+        default=COMPILED_BORDER_SIZE_LIMIT, validator=attrs.validators.ge(0)
+    )
+    """
+    The most entries `n * m` (unknowns times aquifer terms) of the dense `Y = M^-1 U` that a
+    compiled solve of a system with an aquifer coupling may hold, 8 bytes each. A system above it
+    is solved by SciPy. Zero sends every system with an aquifer to SciPy.
     """
 
     linear_scaling: (
