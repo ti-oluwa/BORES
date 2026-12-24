@@ -159,6 +159,19 @@ class SimulationCase:
                 "Simulation case's timer and runspec must share the same unit system."
             )
 
+    def __getstate__(self) -> dict[str, typing.Any]:
+        """
+        What a pickle of the case has: every field but the workspace, which can be larger than all
+        the rest and is built again when it is asked for.
+        """
+        state = {field.name: getattr(self, field.name) for field in attrs.fields(type(self))}
+        state["_workspace"] = None
+        return state
+
+    def __setstate__(self, state: typing.Mapping[str, typing.Any]) -> None:
+        for name, value in state.items():
+            object.__setattr__(self, name, value)
+
     @validator(error_type=CaseValidationError)
     def validate(self, report: ValidationReport) -> None:
         """
@@ -500,7 +513,6 @@ class SimulationCase:
         warn_on_extrapolation: bool = False,
         horizontal_tolerance: Number | None = None,
         intersection_method: GridIntersectionMethod = "aabb",
-        search_radius: Number | None = None,
         grid: Grid | None = None,
         regions: Regions | None = None,
         satfunc: SatFunc | None = None,
@@ -551,8 +563,6 @@ class SimulationCase:
         :param horizontal_tolerance: Optional horizontal tolerance for well-grid intersection.
             Forwarded to `compile_model`.
         :param intersection_method: Well-grid intersection strategy passed to `compile_model`.
-        :param search_radius: Optional search radius for well-grid intersection.
-            Forwarded to `compile_model`.
         :param grid: The grid to use in place of the deck's. Everything read from the deck that has one
             value per cell (rock properties, regions, the initial state) must have the same number of
             cells and the same cell ordering as this grid. Converted to the deck's unit system.
@@ -635,7 +645,6 @@ class SimulationCase:
             warn_on_extrapolation=warn_on_extrapolation,
             horizontal_tolerance=horizontal_tolerance,
             intersection_method=intersection_method,
-            search_radius=search_radius,
             grid=grid,
             regions=regions,
             satfunc=satfunc,

@@ -272,7 +272,6 @@ def load_case(
     warn_on_extrapolation: Boolean = False,
     horizontal_tolerance: Number | None = None,
     intersection_method: GridIntersectionMethod = "aabb",
-    search_radius: Number | None = None,
     grid: Grid | None = None,
     regions: Regions | None = None,
     satfunc: SatFunc | None = None,
@@ -324,8 +323,6 @@ def load_case(
     :param horizontal_tolerance: Optional horizontal tolerance for well-grid intersection.
         Forwarded to `compile_model`.
     :param intersection_method: Well-grid intersection strategy passed to `compile_model`.
-    :param search_radius: Optional search radius for well-grid intersection.
-        Forwarded to `compile_model`.
     :param grid: The grid to use in place of the deck's. Everything read from the deck that has one
         value per cell (rock properties, regions, the initial state) must have the same number of
         cells and the same cell ordering as this grid. Converted to the deck's unit system.
@@ -809,7 +806,6 @@ def load_case(
             model,
             horizontal_tolerance=horizontal_tolerance,
             intersection_method=intersection_method,
-            search_radius=search_radius,
             dtype=dtype,
         ),
         initial_state=initial_state.convert(unit_system),

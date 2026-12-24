@@ -51,6 +51,17 @@ class TestPickling:
         assert copy.title == case.title
         assert copy.runspec.timer.simulation_time == case.runspec.timer.simulation_time
 
+    def test_the_workspace_stays_behind_and_is_built_again(self) -> None:
+        import pickle
+
+        case, _, _ = make_tiny_case.__wrapped__(name="three_phase")
+        before = len(pickle.dumps(case))
+        workspace = case.workspace
+        content = pickle.dumps(case)
+        assert len(content) == before
+        assert case.workspace is workspace
+        assert pickle.loads(content).workspace is not None
+
     def test_a_case_pickles_to_a_few_hundred_kilobytes_with_each_array_once(self) -> None:
         import pickle
 
