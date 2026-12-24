@@ -10,7 +10,7 @@ from pathlib import Path
 
 import attrs
 
-from bores.errors import ValidationError
+from bores.errors import LocalLocksError, ValidationError
 from bores.filesystem.files import refresh_directory
 from bores.filesystem.locks import FileLock
 from bores.simulation.case.results import RunSummary
@@ -90,12 +90,14 @@ class ResultsDirectory:
         self._check_unused(resume=output.resume)
         self.path.mkdir(parents=True, exist_ok=True)
         try:
-            self.lock = FileLock(path=self.path / LOCK_FILE).acquire()
+            self.lock = FileLock(path=self.path / LOCK_FILE, refuse_local_locks=True).acquire()
         except TimeoutError as error:
             raise ValidationError(
                 f"Another ensemble is writing to {self.path}. Wait for it to end, or choose "
                 "another directory."
             ) from error
+        except LocalLocksError as error:
+            raise ValidationError(f"{self.path} cannot be shared by machines. {error}") from error
         try:
             # It may have been used while the lock was not held
             self._check_unused(resume=output.resume)

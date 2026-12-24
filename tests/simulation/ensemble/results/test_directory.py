@@ -466,3 +466,17 @@ class TestResultFileNames:
         assert summary.finished == ("a",)
         assert (tmp_path / "members" / "a" / "steps.jsonl").exists()
         assert len(summary.results["a"].load_report().records) > 0
+
+
+class TestResultsDirectoryOnAMountWithLocalLocks:
+    """Two machines could both hold the directory there, so it is refused."""
+
+    def test_a_directory_on_nfs_with_nolock_is_refused_and_names_the_mount(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from bores.filesystem import mounts
+
+        point = mounts.Mount(mountpoint=str(tmp_path), fstype="nfs", options=("nolock",))
+        monkeypatch.setattr(mounts, "list_mounts", lambda: [point])
+        with pytest.raises(ValidationError, match="nolock"):
+            drain(make_ensemble("a", output=EnsembleOutput(directory=tmp_path / "results")))

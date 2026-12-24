@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from bores.errors import FileLockError
+from bores.errors import FileLockError, LocalLocksError
 from bores.filesystem.locks import FileLock
 
 ROOT = Path(__file__).parents[1]
@@ -285,7 +285,7 @@ class TestHolderIsReadAfterTheLockedByte:
 class TestUnknownLockErrors:
     """Only the answers of a file system without locks let the lock go on, with a warning."""
 
-    @pytest.mark.parametrize("code", [errno.ENOSYS, errno.EOPNOTSUPP, errno.EINVAL, errno.ENOLCK])
+    @pytest.mark.parametrize("code", [errno.ENOSYS, errno.EOPNOTSUPP, errno.EINVAL])
     def test_a_file_system_without_locks_is_warned_about(
         self,
         code: int,
@@ -316,3 +316,51 @@ class TestUnknownLockErrors:
         with pytest.raises(OSError):
             lock.acquire()
         assert not lock.is_held
+
+
+class TestFileSystemWhereLocksStayOnOneMachine:
+    """A lock that keeps out only this machine is warned about, or refused when asked."""
+
+    @staticmethod
+    def make_local_only(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        from bores.filesystem import mounts
+
+        point = mounts.Mount(mountpoint=str(tmp_path), fstype="nfs", options=("nolock",))
+        monkeypatch.setattr(mounts, "list_mounts", lambda: [point])
+
+    def test_it_warns_once_for_each_directory(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        self.make_local_only(monkeypatch, tmp_path)
+        for _ in range(3):
+            lock = FileLock(path=tmp_path / "a.lock").acquire()
+            assert lock.is_held
+            lock.release()
+        assert caplog.text.count("cannot keep other machines out") == 1
+        assert "nolock" in caplog.text
+
+    def test_it_is_refused_when_asked_and_holds_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self.make_local_only(monkeypatch, tmp_path)
+        lock = FileLock(path=tmp_path / "a.lock", refuse_local_locks=True)
+        with pytest.raises(LocalLocksError, match="nolock"):
+            lock.acquire()
+        assert not lock.is_held
+        monkeypatch.undo()
+        assert FileLock(path=tmp_path / "a.lock").acquire().is_held
+
+    def test_a_server_without_a_lock_service_counts_as_one(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import fcntl
+
+        def refuse(descriptor: int, operation: int) -> None:
+            raise OSError(errno.ENOLCK, "No locks available")
+
+        monkeypatch.setattr(fcntl, "flock", refuse)
+        with pytest.raises(LocalLocksError, match="No locks available"):
+            FileLock(path=tmp_path / "a.lock", refuse_local_locks=True).acquire()

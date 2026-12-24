@@ -21,7 +21,8 @@ import time as clock
 import typing
 from pathlib import Path
 
-from bores.errors import FileLockError
+from bores.errors import FileLockError, LocalLocksError
+from bores.filesystem.mounts import get_local_locks_reason
 from bores.types import Boolean, Integer, Number
 
 __all__ = ["FileLock"]
@@ -50,6 +51,9 @@ NO_LOCK_ERRORS = tuple({
 available). Any other error is not a statement about the file system, so it is raised: with Wine's
 unset `errno` two processes both took the lock and only a warning was logged."""
 
+_WARNED: set[str] = set()
+"""The directories already warned about, so a store that is written 1,000 times warns once."""
+
 PROCESS_ID_OFFSET = 1
 """Where the holder is written in the lock file, as `<process id>@<host name>`. Windows locks the
 first byte, and a locked byte cannot be read, so it is written after it."""
@@ -69,18 +73,31 @@ class FileLock:
     It is also a context manager: entering acquires it, waiting `wait` seconds, leaving releases it.
     """
 
-    def __init__(self, *, path: Path, wait: Number = 0, platform: str = sys.platform) -> None:
+    def __init__(
+        self,
+        *,
+        path: Path,
+        wait: Number = 0,
+        platform: str = sys.platform,
+        refuse_local_locks: Boolean = False,
+    ) -> None:
         """
         :param path: The lock file, made if it is missing, as is its directory.
         :param wait: Seconds `acquire` waits for the holder when it is not told otherwise.
         :param platform: `sys.platform` of the machine.
+        :param refuse_local_locks: What to do on a file system whose locks keep out only this
+            machine (see `bores.filesystem.mounts`). `False` logs a warning, once for each
+            directory. `True` refuses with `LocalLocksError`.
         """
         self.path = path
         """The lock file."""
         self.wait = wait
         """Seconds `acquire` and entering the lock wait for the holder by default."""
         self._platform = platform
+        self.refuse_local_locks = refuse_local_locks
+        """Whether `acquire` refuses a file system whose locks stay on this machine."""
         self._file: typing.IO[bytes] | None = None
+        self._local_only: str | None = None
         self._state = threading.Lock()
 
     @property
@@ -126,7 +143,10 @@ class FileLock:
         :raises FileLockError: If another holder still has it after `wait` seconds, or this object
             already holds it. It is a `TimeoutError` too, and names the holder's process id when
             that is known.
-        :raises OSError: If the file cannot be made.
+        :raises LocalLocksError: If the lock refuses local locks and the file is on a file system
+            whose locks stay on this machine.
+        :raises OSError: If the file cannot be made or the system gives an error that does not say
+            the file system has no locks.
         """
         seconds = self.wait if wait is None else wait
         with self._state:
@@ -147,6 +167,7 @@ class FileLock:
                             who += f" on {host}"
                         raise FileLockError(f"{self.path} is held by {who}.", holder=holder)
                     clock.sleep(CHECK_INTERVAL)
+                self._check_shared()
                 self._write_process_id(file=file)
             except BaseException:
                 self._file = None
@@ -168,6 +189,26 @@ class FileLock:
     def __exit__(self, *exception: object) -> None:
         self.release()
 
+    def _check_shared(self) -> None:
+        """Warns or refuses if the locks of the file system stay on this machine."""
+        if self._local_only is None:
+            self._local_only = get_local_locks_reason(self.path, platform=self._platform)
+        reason = self._local_only
+        if reason is None:
+            return
+        message = (
+            f"The lock {self.path.name} cannot keep other machines out: {reason}, where locks "
+            "only keep out processes of this machine."
+        )
+        if self.refuse_local_locks:
+            raise LocalLocksError(
+                f"{message} Use a local disk, mount it with locks that go through the server "
+                "(NFS without nolock or local_lock, SMB without nobrl), or use one machine only."
+            )
+        if reason not in _WARNED:
+            _WARNED.add(reason)
+            logger.warning("%s Write from one machine only.", message)
+
     def _try(self, *, file: typing.IO[bytes]) -> Boolean:
         """Takes the lock if nobody holds it, and says whether that is settled."""
         try:
@@ -184,6 +225,10 @@ class FileLock:
                 return False
             if error.errno not in NO_LOCK_ERRORS:
                 raise
+            if error.errno == getattr(errno, "ENOLCK", None):
+                # An NFS 3 server without its lock service: locks cannot be shared
+                self._local_only = f"{self.path.parent} has no lock service ({error})"
+                return True
             logger.warning(
                 "%s cannot be locked, so nothing keeps others out: %s", self.path, error
             )

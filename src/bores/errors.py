@@ -185,6 +185,14 @@ class FileLockError(BORESError, TimeoutError):
         """The process id of the holder, `None` if it is not known."""
 
 
+class LocalLocksError(BORESError):
+    """
+    Raised when a `FileLock` was asked to refuse a file system whose locks keep out only the
+    processes of this machine (NFS mounted with `nolock` or `local_lock`, SMB with `nobrl`,
+    sshfs), since two machines could then hold it at once.
+    """
+
+
 # Gridding Errors
 class GridError(BORESError):
     """
