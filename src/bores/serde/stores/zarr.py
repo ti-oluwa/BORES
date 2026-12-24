@@ -2,9 +2,11 @@
 
 import logging
 import os
+import re
 import shutil
 import threading
 import typing
+import zlib
 from collections.abc import Mapping
 from contextlib import contextmanager
 from os import PathLike
@@ -230,6 +232,40 @@ def _unflatten(
     return result
 
 
+_CHUNK_NAME = re.compile(r"\d+(\.\d+)*")
+"""What the name of a chunk file looks like: its position, such as `0.0.0`. Zarr's own format."""
+
+
+def _count_chunks(array: zarr.Array) -> int:
+    """
+    Counts the chunks of an array that are in the store, by name.
+
+    Zarr counts every file in the array's directory, so a leftover `*.partial` file or any other
+    file would stand for a chunk that is not there.
+    """
+    names = array.store.listdir(array.path)  # type: ignore[attr-defined]
+    return sum(1 for name in names if _CHUNK_NAME.fullmatch(name))
+
+
+def get_checksum(array: AnyArray) -> int:
+    """The CRC-32 of the bytes of an array, as stored in an entry. It takes about 0.4 ms a MB."""
+    return zlib.crc32(memoryview(np.ascontiguousarray(array)).cast("B"))
+
+
+def _is_committed(group: zarr.Group) -> Boolean:
+    """
+    True if a group is a finished entry: its `_index` attribute is there.
+
+    Attributes that cannot be read (an empty `.zattrs` after a power cut) make the entry
+    unfinished, with a warning, so one damaged entry does not hide the rest of the store.
+    """
+    try:
+        return "_index" in group.attrs
+    except ValueError as exc:  # json.JSONDecodeError
+        logger.warning(f"Entry {group.path!r} has unreadable metadata and is skipped: {exc}")
+        return False
+
+
 def _read_complete_array(array: zarr.Array, *, name: str, selection: typing.Any = ()) -> AnyArray:
     """
     Reads a Zarr array, refusing one with chunks missing from the store.
@@ -243,12 +279,45 @@ def _read_complete_array(array: zarr.Array, *, name: str, selection: typing.Any 
     :returns: The array's data.
     :raises StorageError: If any chunk is missing.
     """
-    if array.nchunks_initialized != array.nchunks:
+    initialized = _count_chunks(array)
+    if initialized != array.nchunks:
         raise StorageError(
-            f"Array '{name}' is missing {array.nchunks - array.nchunks_initialized} of "
+            f"Array '{name}' is missing {array.nchunks - initialized} of "
             f"{array.nchunks} chunks; the store is incomplete or damaged."
         )
     return typing.cast(AnyArray, np.asarray(array[selection]))
+
+
+def _read_verified_array(
+    group: zarr.Group, name: str, *, checksums: typing.Mapping[str, int]
+) -> AnyArray:
+    """
+    Reads a whole array of an entry and compares it with the checksum written with the entry.
+
+    :param group: The entry.
+    :param name: Name of the array in the entry.
+    :param checksums: Checksums by array name. An entry written before they existed has none, and
+        its arrays are read as they are.
+    :returns: The array's data.
+    :raises StorageError: If a chunk is missing or the data does not match its checksum.
+    """
+    try:
+        array = _read_complete_array(group[name], name=name)  # type: ignore[arg-type]
+    except StorageError as exc:
+        raise StorageError(f"Entry {group.name!r} is damaged: {exc}") from exc
+    except Exception as exc:
+        # A chunk that cannot be decoded (cut off, zero-filled or overwritten)
+        raise StorageError(
+            f"Entry {group.name!r} is damaged: array '{name}' cannot be read "
+            f"({type(exc).__name__}: {exc})"
+        ) from exc
+    expected = checksums.get(name)
+    if expected is not None and get_checksum(array) != expected:
+        raise StorageError(
+            f"Entry {group.name!r} is damaged: array '{name}' does not match its checksum, so "
+            "the data changed after it was written. The other entries can still be read by index."
+        )
+    return array
 
 
 class ZarrStore(DataStore[SerializableT, zarr.Group]):
@@ -409,7 +478,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         index = int(root.attrs.get("count", 0))  # type: ignore[arg-type]
         while _get_group_name(index) in root:
             index += 1
-        if index > 0 and "_index" not in root[_get_group_name(index - 1)].attrs:  # type: ignore[index]
+        if index > 0 and not _is_committed(root[_get_group_name(index - 1)]):  # type: ignore[index,arg-type]
             index -= 1
         return index
 
@@ -544,6 +613,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             separator=".",
             native_array_min_size=self.native_array_min_size if self.native_arrays else None,
         )
+        checksums = {**arrays, DOCUMENT_NAME: document}
         group_name = _get_group_name(index)
         # `overwrite` clears whatever a crashed write left behind under this name
         item_group = root.create_group(group_name, overwrite=True)
@@ -556,6 +626,9 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         item_group.attrs.update({
             "_meta": entry_meta,
             "_layout": LAYOUT_VERSION,
+            # Taken from the arrays that were written, so a flipped bit or an empty file after a
+            # power cut is found when the entry is read
+            "_checksums": {name: get_checksum(array) for name, array in checksums.items()},
             "_index": index,  # Written last: this is what makes the entry exist for readers
         })
         return EntryMeta(idx=index, group_name=group_name, meta=entry_meta)
@@ -565,9 +638,14 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         layout = check_layout(int(item_group.attrs.get("_layout", 1)))  # type: ignore[arg-type]
         with self._codec_threads():
             if layout > SEQUENCE_LAYOUT:
+                checksums = typing.cast(
+                    typing.Mapping[str, int], item_group.attrs.get("_checksums", {})
+                )
                 return load_document(
-                    _read_complete_array(item_group[DOCUMENT_NAME], name=DOCUMENT_NAME),  # type: ignore[arg-type]
-                    read_array=lambda name: _read_complete_array(item_group[name], name=name),  # type: ignore[arg-type]
+                    _read_verified_array(item_group, DOCUMENT_NAME, checksums=checksums),
+                    read_array=lambda name: _read_verified_array(
+                        item_group, name, checksums=checksums
+                    ),
                 )
             return self._read_flat_entry(item_group=item_group, layout=layout)
 
@@ -596,7 +674,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
     def _entry_meta(group: zarr.Group, name: str) -> EntryMeta | None:
         """The metadata record of an entry group, or None if `name` is not a committed entry."""
         idx = _get_index_from_group_name(name)
-        if idx is None or "_index" not in group.attrs:
+        if idx is None or not _is_committed(group):
             return None
         return EntryMeta(idx=idx, group_name=name, meta=dict(group.attrs.get("_meta", {})))  # type: ignore[arg-type]
 
@@ -805,7 +883,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             names = []
             for index in indices:
                 name = _get_group_name(index)
-                if index < 0 or name not in root or "_index" not in root[name].attrs:  # type: ignore[index]
+                if index < 0 or name not in root or not _is_committed(root[name]):  # type: ignore[index,arg-type]
                     raise IndexError(f"Entry index {index} is out of range")
                 names.append(name)
         else:
@@ -836,7 +914,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             for name in root.store.listdir(root.path)  # type: ignore[attr-defined]
             if _get_index_from_group_name(name) is not None
         )
-        while names and "_index" not in root[names[-1]].attrs:
+        while names and not _is_committed(root[names[-1]]):  # type: ignore[arg-type]
             names.pop()
         return names
 
@@ -872,7 +950,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         """
         root = self._existing_root()
         name = _get_group_name(int(index))
-        if root is None or index < 0 or name not in root or "_index" not in root[name].attrs:  # type: ignore[index]
+        if root is None or index < 0 or name not in root or not _is_committed(root[name]):  # type: ignore[index,arg-type]
             raise IndexError(f"Entry index {index} is out of range")
         group = typing.cast(zarr.Group, root[name])
         if check_layout(int(group.attrs.get("_layout", 1))) <= SEQUENCE_LAYOUT:  # type: ignore[arg-type]

@@ -1,6 +1,7 @@
 """Tests for `bores.serde.stores.zarr`."""
 
 import base64
+import logging
 import typing
 from pathlib import Path
 
@@ -223,6 +224,79 @@ class TestMissingChunks:
         sample = make_sample(step=0, shape=LARGE_GRID)
         store.dump([sample])
         assert_samples_equal(actual=next(store.load(Sample)), expected=sample)
+
+
+def _chunk_files(store: ZarrStore, *, entry: int, array: str = "pressure") -> list[Path]:
+    """The files that hold the chunks of one array of an entry."""
+    directory = Path(str(store.store)) / f"entry_{entry:010d}" / array
+    return sorted(path for path in directory.iterdir() if not path.name.startswith("."))
+
+
+class TestDamagedData:
+    """Data that changed on the disk is an error that names the entry, not wrong numbers."""
+
+    @pytest.fixture
+    def filled(self, store: ZarrStore) -> ZarrStore:
+        store.dump([make_sample(step=step, shape=LARGE_GRID) for step in range(3)])
+        return store
+
+    def test_a_flipped_bit_in_a_chunk_is_an_error(self, filled: ZarrStore) -> None:
+        chunk = _chunk_files(filled, entry=1)[0]
+        content = bytearray(chunk.read_bytes())
+        content[len(content) // 2] ^= 0x01
+        chunk.write_bytes(bytes(content))
+        with pytest.raises(StorageError, match="entry_0000000001.*damaged"):
+            list(filled.load(Sample))
+
+    def test_the_other_entries_still_load_by_index(self, filled: ZarrStore) -> None:
+        chunk = _chunk_files(filled, entry=1)[0]
+        chunk.write_bytes(b"\x00" * chunk.stat().st_size)
+        assert [sample.step for sample in filled.load(Sample, indices=[0, 2])] == [0, 2]
+
+    def test_an_empty_chunk_after_a_power_cut_is_an_error(self, filled: ZarrStore) -> None:
+        _chunk_files(filled, entry=2)[0].write_bytes(b"")
+        with pytest.raises(StorageError):
+            list(filled.load(Sample, indices=[2]))
+
+    def test_a_leftover_partial_file_does_not_count_as_a_chunk(self, filled: ZarrStore) -> None:
+        chunk = _chunk_files(filled, entry=0)[0]
+        chunk.unlink()
+        (chunk.parent / "0.0.0.abcdef.partial").write_bytes(b"junk")
+        with pytest.raises(StorageError, match="missing"):
+            list(filled.load(Sample, indices=[0]))
+
+    def test_a_good_partial_file_next_to_the_chunks_changes_nothing(
+        self, filled: ZarrStore
+    ) -> None:
+        (_chunk_files(filled, entry=0)[0].parent / "0.0.0.abcdef.partial").write_bytes(b"junk")
+        assert [sample.step for sample in filled.load(Sample, indices=[0])] == [0]
+
+
+class TestUnreadableMetadata:
+    """Metadata a power cut left empty makes that entry unfinished, not the whole store unreadable."""
+
+    @pytest.fixture
+    def filled(self, store: ZarrStore) -> ZarrStore:
+        store.dump([make_sample(step=step) for step in range(3)])
+        (Path(str(store.store)) / "entry_0000000001" / ".zattrs").write_bytes(b"")
+        return store
+
+    def test_the_other_entries_are_listed_and_loaded(
+        self, filled: ZarrStore, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.WARNING, logger="bores.serde.stores.zarr"):
+            assert [entry.idx for entry in filled.entries()] == [0, 2]
+            assert [sample.step for sample in filled.load(Sample)] == [0, 2]
+        assert "entry_0000000001" in caplog.text
+
+    def test_the_damaged_entry_is_not_there_by_index(self, filled: ZarrStore) -> None:
+        with pytest.raises(IndexError):
+            list(filled.load(Sample, indices=[1]))
+
+    def test_the_next_append_rewrites_it(self, filled: ZarrStore) -> None:
+        # The entry before the last is damaged, and the last is fine: the new entry follows it
+        assert filled.append(make_sample(step=9)).idx == 3
+        assert [sample.step for sample in filled.load(Sample, indices=[0, 2, 3])] == [0, 2, 9]
 
 
 class TestForeignFiles:
