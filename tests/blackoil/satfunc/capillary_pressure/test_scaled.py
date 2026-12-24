@@ -1,5 +1,6 @@
 """Tests for `bores.blackoil.satfunc.capillary_pressure.scaled`: tables read through end-points."""
 
+import attrs
 import numpy as np
 import pytest
 
@@ -233,7 +234,8 @@ class TestThreePhaseTableScaling:
 
     def test_both_curves_reach_the_cells_maximum_and_the_slopes_are_consistent(self) -> None:
         table = ThreePhaseCapillaryPressureTable(
-            oil_water_table=make_oil_water("water"), gas_oil_table=make_gas_oil("gas")
+            oil_water_table=attrs.evolve(make_oil_water("water"), curve_interpolation="smooth"),
+            gas_oil_table=attrs.evolve(make_gas_oil("gas"), curve_interpolation="smooth"),
         )
         endpoints = make_endpoints(
             maximum_oil_water_capillary_pressure=22.0, maximum_gas_oil_capillary_pressure=3.0

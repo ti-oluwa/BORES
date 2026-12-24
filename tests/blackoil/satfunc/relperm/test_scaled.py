@@ -33,6 +33,7 @@ def make_oil_water(axis: str) -> TwoPhaseRelPermTable:
             non_wetting_phase_relative_permeability=kro,
             reference_phase="wetting",
             dtype=np.float64,
+            curve_interpolation="smooth",
         )
     return TwoPhaseRelPermTable(
         wetting_phase="water",
@@ -42,6 +43,7 @@ def make_oil_water(axis: str) -> TwoPhaseRelPermTable:
         non_wetting_phase_relative_permeability=kro[::-1],
         reference_phase="non_wetting",
         dtype=np.float64,
+        curve_interpolation="smooth",
     )
 
 
@@ -57,6 +59,7 @@ def make_gas_oil(axis: str) -> TwoPhaseRelPermTable:
             non_wetting_phase_relative_permeability=krg,
             reference_phase="non_wetting",
             dtype=np.float64,
+            curve_interpolation="smooth",
         )
     return TwoPhaseRelPermTable(
         wetting_phase="oil",
@@ -66,6 +69,7 @@ def make_gas_oil(axis: str) -> TwoPhaseRelPermTable:
         non_wetting_phase_relative_permeability=krg[::-1],
         reference_phase="wetting",
         dtype=np.float64,
+        curve_interpolation="smooth",
     )
 
 
@@ -425,6 +429,7 @@ def make_gas_water(axis: str) -> TwoPhaseRelPermTable:
             non_wetting_phase_relative_permeability=krg,
             reference_phase="wetting",
             dtype=np.float64,
+            curve_interpolation="smooth",
         )
     return TwoPhaseRelPermTable(
         wetting_phase="water",
@@ -434,6 +439,7 @@ def make_gas_water(axis: str) -> TwoPhaseRelPermTable:
         non_wetting_phase_relative_permeability=krg[::-1],
         reference_phase="non_wetting",
         dtype=np.float64,
+        curve_interpolation="smooth",
     )
 
 
@@ -466,6 +472,7 @@ def make_system_table(system: str, axis: str) -> TwoPhaseRelPermTable:
             ],
             reference_phase="wetting",
             dtype=np.float64,
+            curve_interpolation="smooth",
         )
     return {"oil_water": make_oil_water, "gas_oil": make_gas_oil, "gas_water": make_gas_water}[
         system

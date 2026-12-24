@@ -264,7 +264,9 @@ def make_tiny_case(*, name: str) -> tuple[SimulationCase, SimulationWorkspace, S
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         case = SimulationCase.from_deck(
-            DeckFile(str(path), encoding="utf-8", unit_system=UnitSystem.FIELD), temperature=200.0
+            DeckFile(str(path), encoding="utf-8", unit_system=UnitSystem.FIELD),
+            temperature=200.0,
+            curve_interpolation="smooth",
         )
         model = case.model
         simulation_workspace = build_simulation_workspace(

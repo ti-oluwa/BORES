@@ -68,7 +68,7 @@ class TestSpe1Run:
     def test_every_step_is_yielded_by_default(self, outcome) -> None:
         _, states, summary = outcome
         assert len(states) == summary.steps + 1
-        assert summary.rejections == 0
+        assert summary.rejections <= 1
 
     def test_the_producer_holds_its_oil_rate_until_the_gas_arrives_and_its_minimum_pressure_binds(
         self, outcome

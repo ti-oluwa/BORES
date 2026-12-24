@@ -11,6 +11,7 @@ from bores.blackoil.satfunc.capillary_pressure.tables import (
     ThreePhaseCapillaryPressureTable,
     TwoPhaseCapillaryPressureTable,
 )
+from bores.blackoil.satfunc.curves import CurveInterpolation
 from bores.blackoil.satfunc.relperm.mixing_rules import MixingRule
 from bores.blackoil.satfunc.relperm.tables import (
     RelativePermeabilityTable,
@@ -721,6 +722,7 @@ def _resample_three_phase_relperm_table(
     gas_oil_reference_saturation: npt.ArrayLike | None,
     mixing_rule: MixingRule | str | None,
     dtype: np.dtype,
+    curve_interpolation: CurveInterpolation,
 ) -> ThreePhaseRelPermTable:
     """
     Resamples a tabular `ThreePhaseRelPermTable` onto a new saturation field.
@@ -729,6 +731,7 @@ def _resample_three_phase_relperm_table(
     saturation range, with `n_endpoint_extra` extra knots in each end region, unless
     a custom axis is given. Orientation and the minimum kr floors are taken from the source.
 
+    :param curve_interpolation: How the new tables are interpolated between their points.
     :raises ValidationError: When an explicit orientation differs from the source's.
     """
     oil_water_source = table.oil_water_table
@@ -790,6 +793,7 @@ def _resample_three_phase_relperm_table(
         minimum_wetting_relperm=oil_water_source.minimum_wetting_relperm,
         minimum_non_wetting_relperm=oil_water_source.minimum_non_wetting_relperm,
         dtype=dtype,
+        curve_interpolation=curve_interpolation,
     )
     gas_oil_table = TwoPhaseRelPermTable(
         wetting_phase=gas_oil_wetting,
@@ -805,6 +809,7 @@ def _resample_three_phase_relperm_table(
         minimum_wetting_relperm=gas_oil_source.minimum_wetting_relperm,
         minimum_non_wetting_relperm=gas_oil_source.minimum_non_wetting_relperm,
         dtype=dtype,
+        curve_interpolation=curve_interpolation,
     )
     return ThreePhaseRelPermTable(
         oil_water_table=oil_water_table,
@@ -832,6 +837,7 @@ def as_three_phase_relperm_table(
     gas_oil_reference_saturation: npt.ArrayLike | None = None,
     mixing_rule: MixingRule | str | None = None,
     dtype: npt.DTypeLike = None,
+    curve_interpolation: CurveInterpolation = "smooth",
 ) -> ThreePhaseRelPermTable:
     """
     Converts any `RelativePermeabilityTable` to a `ThreePhaseRelPermTable`
@@ -873,6 +879,8 @@ def as_three_phase_relperm_table(
     :param mixing_rule: Three-phase oil relative permeability mixing rule.
     :param dtype: Floating-point dtype of the returned table. Defaults to the source
         table's dtype, else the global dtype.
+    :param curve_interpolation: How the sub-tables are interpolated between their points.
+        The sampled curves are dense, so `"smooth"` follows the source's own.
     :return: `ThreePhaseRelPermTable` with piecewise-linear sub-tables.
     """
     dtype = np.dtype(dtype if dtype is not None else getattr(table, "dtype", get_compute_dtype()))
@@ -890,6 +898,7 @@ def as_three_phase_relperm_table(
             gas_oil_reference_saturation=gas_oil_reference_saturation,
             mixing_rule=mixing_rule,
             dtype=dtype,
+            curve_interpolation=curve_interpolation,
         )
 
     resolved_irreducible_water_saturation = _resolve_saturation_endpoint(
@@ -1044,6 +1053,7 @@ def as_three_phase_relperm_table(
         ),
         reference_phase=oil_water_reference_phase,
         dtype=dtype,
+        curve_interpolation=curve_interpolation,
     )
     gas_oil_table = TwoPhaseRelPermTable(
         wetting_phase=gas_oil_wetting_phase_resolved,
@@ -1059,6 +1069,7 @@ def as_three_phase_relperm_table(
         ),
         reference_phase=gas_oil_reference_phase,
         dtype=dtype,
+        curve_interpolation=curve_interpolation,
     )
 
     if mixing_rule is None:

@@ -28,7 +28,7 @@ table gives, and `"smooth"` fits a monotone cubic through them, after adding poi
 CURVE_INTERPOLATIONS: tuple[CurveInterpolation, ...] = ("linear", "smooth")
 """Every `CurveInterpolation`."""
 
-DEFAULT_CURVE_INTERPOLATION: CurveInterpolation = "smooth"
+DEFAULT_CURVE_INTERPOLATION: CurveInterpolation = "linear"
 """The interpolation of a table that is not given one."""
 
 LINEAR_CURVE_KNOT_OFFSET = 1e-6
