@@ -29,12 +29,14 @@ matrix. A bottom-hole pressure control has no response, `dbhp/dx = 0`.
 import logging
 import typing
 
+import attrs
 import numba
 import numpy as np
 
 from bores.logs import log_event
 from bores.types import (
     Boolean,
+    BooleanArray,
     FloatArray,
     IntArray,
     Integer,
@@ -61,17 +63,24 @@ from bores.wells.coupling import (
     refresh_flowing_layout,
 )
 from bores.wells.hydraulics.base import (
+    BranchTree,
     ConnectionDerivatives,
     ConnectionFluids,
     PhaseValues,
     SurfaceSample,
+    WellBoreModel,
+    make_single_bore_tree,
+)
+from bores.wells.hydraulics.hydrostatic import (
+    get_pressure_per_density_and_depth,
+    walk_hydrostatic_pressures,
 )
 from bores.wells.resolution.derivatives import (
     get_control_derivatives,
     get_control_quantity,
     get_group_rate_derivatives,
 )
-from bores.wells.resolution.spec import WellControlSpec
+from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.resolution.system import resolve_wells
 from bores.wells.workspace import WellsWorkspace
 
@@ -85,6 +94,7 @@ __all__ = [
     "WellTerms",
     "build_well_terms",
     "compute_bhp_response",
+    "compute_connection_heads",
     "compute_gas_liquid_surface_tension",
     "compute_group_response",
     "compute_voidage_weights",
@@ -207,6 +217,17 @@ class WellTerms(typing.NamedTuple):
     plan_cache: dict[str, typing.Any]
     """What the compiled well passes keep between iterations: which wells they take and how."""
 
+    connection_heads: FloatArray[OneDimension]
+    """
+    Shape `(n_perforations,)`, indexed like the flowing slots of `coupling`. The weight of the
+    fluid between a well's reference depth and each of its connections, held over a time step.
+    A well whose tubing performance is a `WellBoreModel`, and every well with gravity off, has
+    zero.
+    """
+
+    heads_are_stale: BooleanArray[OneDimension]
+    """Shape `(1,)`. Whether the heads must be computed again, which every step start sets."""
+
     cell_center_depths: FloatArray[OneDimension] | None = None
     """Depth of every cell centre, to lay the flowing connections out again when a well is shut."""
 
@@ -267,6 +288,8 @@ def build_well_terms(
         cross_count=np.zeros(1, dtype=np.int64),
         matrix_cache={},
         plan_cache={},
+        connection_heads=np.zeros(compiled.perforations.cell_indices.shape[0], dtype=np.float64),
+        heads_are_stale=np.ones(1, dtype=np.bool_),
         cell_center_depths=cell_center_depths,  # type: ignore[arg-type]
         step_start=tuple(getattr(workspace, name).copy() for name in PERSISTENT_ARRAYS),
     )
@@ -555,6 +578,90 @@ def set_history_targets(*, workspace: "SolverWorkspace") -> None:
     )
 
 
+def holds_connection_heads(*, terms: WellTerms) -> Boolean:
+    """
+    Whether the wells' connection heads are held over a step.
+
+    :param terms: The well terms.
+    :returns: `True` when connection pressures follow the weight of the fluid between connections
+        (`ConnectionPressureMode.HYDROSTATIC`). The other modes have no such weight to hold.
+    """
+    return terms.spec.connection_pressure_mode == ConnectionPressureMode.HYDROSTATIC
+
+
+def compute_connection_heads(*, terms: WellTerms) -> None:
+    """
+    Computes the weight of the fluid between each well's reference depth and its connections, from
+    the connection rates and the fluids as they are now, into `terms.connection_heads`.
+
+    OPM Flow does the same once per time step: the column of a well is weighed with the mixture
+    it flowed at the start of the step, not with the rate of every iterate. A column that
+    followed the current rates would turn heavy or light with a connection that reverses, and the
+    well's rate would jump with its bottom-hole pressure, so that no pressure meets a target.
+
+    A well whose tubing performance is a `WellBoreModel` has no head: the model's own walk adds
+    the column. Every well has none with gravity off.
+
+    :param terms: The well terms, with the coupling buffers gathered at the current iterate.
+    """
+    coupling = terms.coupling
+    compiled = terms.compiled
+    perforations = compiled.perforations
+    workspace = terms.workspace
+    heads = terms.connection_heads
+    heads[:] = 0.0
+    if terms.hydrostatic_scale == 0:
+        return
+
+    scale = float(get_pressure_per_density_and_depth(terms.spec.unit_system))
+    single_bore = make_single_bore_tree(dtype=np.float64)
+    for well_row in range(len(compiled.names)):
+        start = int(coupling.flowing_offsets[well_row])
+        stop = int(coupling.flowing_offsets[well_row + 1])
+        if stop <= start or isinstance(terms.get_tubing_performance(well_row), WellBoreModel):
+            continue
+
+        rows = coupling.flowing_perforations[start:stop]
+        first = compiled.branch_offsets[well_row]
+        last = compiled.branch_offsets[well_row + 1]
+        branches = (
+            single_bore
+            if first == last
+            else BranchTree(
+                branch_indices=perforations.branch_indices[rows],  # type: ignore[arg-type]
+                branch_numbers=compiled.branch_numbers[first:last],  # type: ignore[arg-type]
+                branch_parents=compiled.branch_parents[first:last],  # type: ignore[arg-type]
+                junction_measured_depths=compiled.junction_measured_depths[first:last],  # type: ignore[arg-type]
+                junction_depths=compiled.junction_depths[first:last],  # type: ignore[arg-type]
+            )
+        )
+        # A connection that was never solved has no rate yet, which counts as none
+        walk_hydrostatic_pressures(
+            reference_depth=float(compiled.reference_depths[well_row]),
+            reference_measured_depth=float(compiled.reference_measured_depths[well_row]),
+            reference_pressure=0.0,
+            representative_depths=np.asarray(
+                perforations.representative_depths[rows], dtype=np.float64
+            ),
+            representative_measured_depths=np.asarray(
+                perforations.representative_measured_depths[rows], dtype=np.float64
+            ),
+            connection_fluids=get_well_connection_fluids(coupling, well_row=well_row),
+            connection_oil_rates=np.nan_to_num(
+                np.asarray(workspace.connection_oil_rates[rows], dtype=np.float64)
+            ),
+            connection_water_rates=np.nan_to_num(
+                np.asarray(workspace.connection_water_rates[rows], dtype=np.float64)
+            ),
+            connection_gas_rates=np.nan_to_num(
+                np.asarray(workspace.connection_gas_rates[rows], dtype=np.float64)
+            ),
+            branches=branches,
+            pressure_per_density_and_depth=scale,
+            pressures=heads[start:stop],
+        )
+
+
 def couple_wells(
     *, workspace: "SolverWorkspace", enforce_economic_limits: Boolean = False
 ) -> None:
@@ -577,6 +684,18 @@ def couple_wells(
     properties = workspace.properties
     refresh_slot_conditions(workspace=workspace)
     coupling = terms.coupling
+    spec = terms.spec
+    n_slots = int(coupling.flowing_offsets[-1])
+    holding_heads = holds_connection_heads(terms=terms)
+    if holding_heads:
+        # The wells see each connection's cell pressure less the held head, and resolve with the
+        # reference pressure applied unchanged: the same pressure drop, with a column that does not
+        # move with the iterate
+        if terms.heads_are_stale[0]:
+            compute_connection_heads(terms=terms)
+            terms.heads_are_stale[0] = False
+        coupling.fluids.pressures[:n_slots] -= terms.connection_heads[:n_slots]
+        spec = attrs.evolve(spec, connection_pressure_mode=ConnectionPressureMode.UNIFORM_BHP)
     # The fluids do not change while the wells resolve, and each well is asked for them by the
     # compiled pass, the one-at-a-time pass and the derivatives
     fluids_of: dict[Integer, ConnectionFluids] = {}
@@ -604,7 +723,7 @@ def couple_wells(
     resolve_wells(
         compiled_system=terms.compiled,
         workspace=terms.workspace,
-        spec=terms.spec,
+        spec=spec,
         get_tubing_performance=terms.get_tubing_performance,
         get_connection_fluids=get_fluids,
         get_connection_derivatives=get_derivatives,
@@ -618,6 +737,12 @@ def couple_wells(
         plan_cache=terms.plan_cache,
     )
     wells = terms.workspace
+    if holding_heads:
+        # The wells reported the reference pressure at every connection, and the pressure a
+        # connection flows at is that and its head
+        wells.connection_pressures[coupling.flowing_perforations[:n_slots]] += (
+            terms.connection_heads[:n_slots]
+        )
     perforations = terms.compiled.perforations
     compute_bhp_response(terms=terms, rows=np.flatnonzero(~response_done))  # type: ignore[arg-type]
     compute_group_response(terms=terms)
@@ -805,6 +930,9 @@ def record_wells_step_start(*, terms: WellTerms | None) -> None:
         return
     for name, saved in zip(PERSISTENT_ARRAYS, terms.step_start, strict=True):
         np.copyto(saved, getattr(terms.workspace, name))
+    # The connection heads are held from here to the end of the step, and a retry of a cut step
+    # starts from the rates of the last accepted one
+    terms.heads_are_stale[0] = True
 
 
 def restore_wells_step_start(*, terms: WellTerms | None) -> None:

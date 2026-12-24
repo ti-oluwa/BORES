@@ -25,3 +25,5 @@ Entry point **`system.resolve_wells(compiled_system, workspace: WellsWorkspace, 
 - `groups/`: `allocation.py`, `limits.py` (see above).
 
 Known pressure points (recent commits): thread scheduling & array reference counting in the parallel loop (reverted once), friction factor continuity, THP target warning tolerance `WELL_THP_TARGET_WARNING_TOLERANCE`.
+
+Held heads: the solver (`solvers/wells.py couple_wells`) does not leave the HYDROSTATIC column to `resolve_wells`: it hands the wells cell pressures less a head computed once per step and a spec evolved to `UNIFORM_BHP` (see `solvers.md`). A call of `resolve_wells` outside the solver, tests included, still weighs the column with the rates of its own solve.

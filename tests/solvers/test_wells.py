@@ -6,6 +6,7 @@ import pytest
 from bores.solvers.assembly import assemble_system, begin_step
 from bores.solvers.wells import (
     DEFAULT_GAS_LIQUID_SURFACE_TENSION,
+    WellTerms,
     _set_history_targets_kernel,
     compute_gas_liquid_surface_tension,
     compute_mean_surface_tension,
@@ -14,11 +15,16 @@ from bores.solvers.wells import (
     restore_wells_step_start,
     scatter_well_rates,
 )
-from bores.solvers.workspace import SolverWorkspace
+from bores.solvers.workspace import SolverWorkspace, build_solver_workspace
 from bores.types import UnitSystem
 from bores.units import get_conversion_factors
 from bores.wells.compile import WellKind
-from tests.solvers.factories import make_case_with_bhp_wells, make_case_with_wells, make_tiny_case
+from tests.solvers.factories import (
+    make_case_with_bhp_wells,
+    make_case_with_tubing_limit,
+    make_case_with_wells,
+    make_tiny_case,
+)
 from tests.solvers.scenarios import SINGLE_PRECISION_NOISE, step_sizes
 from tests.solvers.test_assembly_kernel import PAIRS
 from tests.solvers.test_boundary import (
@@ -137,6 +143,50 @@ class TestWellMassRates:
         assert not difference[others].any()
 
 
+def check_diagonal_blocks_against_finite_differences(workspace: SolverWorkspace) -> None:
+    """
+    Assembles the step once and compares the diagonal block of every well cell with central
+    differences of the residual, at three step sizes. The rows the differences do not settle on
+    are skipped, and most must settle.
+    """
+    terms = workspace.wells
+    assert terms is not None
+    assemble(workspace)
+    rows = workspace.topology.active.cell_to_row[terms.compiled.perforations.cell_indices]
+    x0 = workspace.state.x.copy()
+    steps = step_sizes(workspace)
+    magnitude = np.abs(workspace.system.residual).max()
+    diagonal = workspace.topology.pattern.diagonal_slot
+    compared = disagreeing = 0
+    for row in rows:
+        analytic = workspace.system.block_values[diagonal[row]].copy()
+        for variable in range(x0.shape[1]):
+            columns = []
+            for divisor in (4.0, 16.0, 64.0):
+                step = steps[variable] / divisor
+                plus, minus = x0.copy(), x0.copy()
+                plus[row, variable] += step
+                minus[row, variable] -= step
+                workspace.state.x[:] = plus
+                assemble_system(workspace=workspace, time_step_size=TIME_STEP)
+                upper = workspace.system.residual[row].copy()
+                workspace.state.x[:] = minus
+                assemble_system(workspace=workspace, time_step_size=TIME_STEP)
+                lower = workspace.system.residual[row].copy()
+                columns.append((upper - lower) / (2.0 * step))
+            workspace.state.x[:] = x0
+            noise = SINGLE_PRECISION_NOISE * magnitude / (steps[variable] / 64.0)
+            atol = max(1e-6 * np.abs(columns[-1]).max(), noise)
+            stable = np.isclose(columns[0], columns[-1], rtol=1e-2, atol=atol) & np.isclose(
+                columns[1], columns[-1], rtol=1e-2, atol=atol
+            )
+            agrees = np.isclose(analytic[:, variable], columns[-1], rtol=1e-2, atol=atol)
+            compared += stable.sum()
+            disagreeing += (stable & ~agrees).sum()
+    assert compared >= 0.5 * (len(rows) * x0.shape[1] * 3)
+    assert disagreeing == 0
+
+
 class TestOwnCellJacobian:
     """For wells held at a bottom-hole pressure, the diagonal block includes the well's derivative."""
 
@@ -144,42 +194,7 @@ class TestOwnCellJacobian:
         _, workspace = make_case_with_bhp_wells(
             name="three_phase", producer_bhp=1500.0, injector_bhp=7000.0
         )
-        terms = workspace.wells
-        assert terms is not None
-        assemble(workspace)
-        rows = workspace.topology.active.cell_to_row[terms.compiled.perforations.cell_indices]
-        x0 = workspace.state.x.copy()
-        steps = step_sizes(workspace)
-        magnitude = np.abs(workspace.system.residual).max()
-        diagonal = workspace.topology.pattern.diagonal_slot
-        compared = disagreeing = 0
-        for row in rows:
-            analytic = workspace.system.block_values[diagonal[row]].copy()
-            for variable in range(x0.shape[1]):
-                columns = []
-                for divisor in (4.0, 16.0, 64.0):
-                    step = steps[variable] / divisor
-                    plus, minus = x0.copy(), x0.copy()
-                    plus[row, variable] += step
-                    minus[row, variable] -= step
-                    workspace.state.x[:] = plus
-                    assemble_system(workspace=workspace, time_step_size=TIME_STEP)
-                    upper = workspace.system.residual[row].copy()
-                    workspace.state.x[:] = minus
-                    assemble_system(workspace=workspace, time_step_size=TIME_STEP)
-                    lower = workspace.system.residual[row].copy()
-                    columns.append((upper - lower) / (2.0 * step))
-                workspace.state.x[:] = x0
-                noise = SINGLE_PRECISION_NOISE * magnitude / (steps[variable] / 64.0)
-                atol = max(1e-6 * np.abs(columns[-1]).max(), noise)
-                stable = np.isclose(columns[0], columns[-1], rtol=1e-2, atol=atol) & np.isclose(
-                    columns[1], columns[-1], rtol=1e-2, atol=atol
-                )
-                agrees = np.isclose(analytic[:, variable], columns[-1], rtol=1e-2, atol=atol)
-                compared += stable.sum()
-                disagreeing += (stable & ~agrees).sum()
-        assert compared >= 0.5 * (len(rows) * x0.shape[1] * 3)
-        assert disagreeing == 0
+        check_diagonal_blocks_against_finite_differences(workspace)
 
 
 class TestGroupShortfallJacobian:
@@ -430,6 +445,123 @@ class TestWellsStepStart:
         restore_wells_step_start(terms=terms)
         for name in names:
             np.testing.assert_array_equal(getattr(terms.workspace, name), before[name])
+
+
+class TestFrozenConnectionHeads:
+    """The weight of the fluid between a well's datum and its connections is held over a step."""
+
+    @staticmethod
+    def get_producer_slots(terms: WellTerms) -> slice:
+        row = int(np.flatnonzero(terms.compiled.well_kinds == WellKind.PRODUCER)[0])
+        return slice(
+            int(terms.coupling.flowing_offsets[row]), int(terms.coupling.flowing_offsets[row + 1])
+        )
+
+    def test_the_heads_of_a_layered_producer_are_the_weight_of_the_column_to_each_layer(
+        self,
+    ) -> None:
+        _, workspace = make_case_with_wells(name="layered_five_spot")
+        terms = workspace.wells
+        assert terms is not None
+        assemble(workspace)
+        heads = terms.connection_heads[self.get_producer_slots(terms)]
+        assert heads.shape[0] == 3
+        # The datum is at the middle of the top layer, and each layer lies deeper than the last
+        assert heads[0] == pytest.approx(0.0, abs=1e-6)
+        assert np.all(np.diff(heads) > 0.0)
+
+    def test_the_heads_do_not_change_between_iterates_of_a_step_when_the_rates_do(self) -> None:
+        _, workspace = make_case_with_wells(name="layered_five_spot")
+        terms = workspace.wells
+        assert terms is not None
+        assemble(workspace)
+        held = terms.connection_heads.copy()
+        for rates in (
+            terms.workspace.connection_oil_rates,
+            terms.workspace.connection_water_rates,
+        ):
+            rates[:] = rates * 7.0 + 5.0
+        assemble_system(workspace=workspace, time_step_size=TIME_STEP)
+        np.testing.assert_array_equal(terms.connection_heads, held)
+
+    def test_the_heads_follow_the_rates_again_at_the_next_step(self) -> None:
+        _, workspace = make_case_with_wells(name="layered_five_spot")
+        terms = workspace.wells
+        assert terms is not None
+        assemble(workspace)
+        held = terms.connection_heads.copy()
+        # Only water flows, which is heavier than the oil it flowed with before
+        wells = terms.workspace
+        wells.connection_oil_rates[:] = 0.0
+        wells.connection_water_rates[:] = 100.0
+        assemble(workspace)
+        slots = self.get_producer_slots(terms)
+        assert np.all(terms.connection_heads[slots][1:] > held[slots][1:])
+
+    def test_a_retry_of_a_cut_step_weighs_the_column_with_the_rates_it_started_from(
+        self,
+    ) -> None:
+        _, workspace = make_case_with_wells(name="layered_five_spot")
+        terms = workspace.wells
+        assert terms is not None
+        begin_step(workspace=workspace)
+        assemble_system(workspace=workspace, time_step_size=TIME_STEP)
+        first_attempt = terms.connection_heads.copy()
+        assert np.any(terms.workspace.connection_oil_rates != 0.0)
+        # The attempt failed: its rates are thrown away
+        restore_wells_step_start(terms=terms)
+        begin_step(workspace=workspace)
+        assemble_system(workspace=workspace, time_step_size=TIME_STEP)
+        np.testing.assert_array_equal(terms.connection_heads, first_attempt)
+
+    def test_the_connection_pressures_reported_are_the_bottom_hole_pressure_plus_the_head(
+        self,
+    ) -> None:
+        _, workspace = make_case_with_bhp_wells(
+            name="layered_five_spot", producer_bhp=3000.0, injector_bhp=5000.0
+        )
+        terms = workspace.wells
+        assert terms is not None
+        assemble(workspace)
+        coupling = terms.coupling
+        for row in range(len(terms.compiled.names)):
+            start, stop = coupling.flowing_offsets[row], coupling.flowing_offsets[row + 1]
+            reported = terms.workspace.connection_pressures[
+                coupling.flowing_perforations[start:stop]
+            ]
+            np.testing.assert_allclose(
+                reported,
+                terms.workspace.bhps[row] + terms.connection_heads[start:stop],
+                rtol=1e-12,
+            )
+
+    def test_the_diagonal_blocks_match_finite_differences_with_the_heads_held(self) -> None:
+        _, workspace = make_case_with_bhp_wells(
+            name="layered_five_spot", producer_bhp=3000.0, injector_bhp=5000.0
+        )
+        # Away from the connate water saturation, where the relative permeabilities have a kink
+        workspace.state.x[:, 1] = 0.4
+        check_diagonal_blocks_against_finite_differences(workspace)
+
+    def test_a_well_with_a_wellbore_model_has_no_head(self) -> None:
+        case = make_case_with_tubing_limit(thp=500.0)
+        workspace = build_solver_workspace(
+            case=case, simulation_workspace=case.build_workspace(dtype=np.float64)
+        )
+        terms = workspace.wells
+        assert terms is not None
+        assemble(workspace)
+        slots = self.get_producer_slots(terms)
+        assert slots.stop > slots.start
+        assert not terms.connection_heads[slots].any()
+
+    def test_no_well_has_a_head_with_gravity_off(self) -> None:
+        _, workspace = make_case_with_wells(name="layered_five_spot")
+        terms = workspace.wells
+        assert terms is not None
+        gravity_off = terms._replace(hydrostatic_scale=0.0)
+        assemble(workspace._replace(wells=gravity_off))
+        assert not gravity_off.connection_heads.any()
 
 
 class TestTubingPerformanceOfTheSolverWells:
