@@ -44,8 +44,8 @@ from bores.simulation.ensemble.results.identity import (
 from bores.simulation.ensemble.results.states import estimate_state_bytes
 from bores.simulation.ensemble.scheduler import MemberState
 from bores.simulation.monitoring.metrics import Metric
+from bores.simulation.profile import RunProfile
 from bores.solvers.ledger import MaterialBalanceLedger
-from bores.solvers.profile import RunProfile
 from bores.types import Boolean
 
 __all__ = ["ResultsDirectory"]

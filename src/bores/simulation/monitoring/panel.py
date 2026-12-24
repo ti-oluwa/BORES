@@ -10,7 +10,8 @@ from bores.errors import ValidationError
 from bores.logs.utils import format_duration
 from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport
-from bores.solvers.profile import NUMBER_OF_SOLVER_PHASES, PHASE_LABELS
+from bores.simulation.profile import PHASE_LABELS
+from bores.solvers.profile import NUMBER_OF_SOLVER_PHASES
 from bores.types import Integer, Number
 
 if typing.TYPE_CHECKING:

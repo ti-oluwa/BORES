@@ -46,6 +46,7 @@ from bores.simulation.monitoring.reports import (
     StepReport,
     WellReport,
 )
+from bores.simulation.profile import RunProfile
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.convergence import ConvergenceReport
 from bores.solvers.ledger import build_ledger, compute_in_place_volumes
@@ -58,7 +59,6 @@ from bores.solvers.profile import (
     NUMBER_OF_SOLVER_PHASES,
     OUTPUT,
     SCHEDULE,
-    RunProfile,
     new_profile,
 )
 from bores.solvers.quiescence import compute_quiescent_source
