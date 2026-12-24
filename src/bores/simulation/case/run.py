@@ -39,11 +39,27 @@ from bores.simulation.control import RunHandle, RunStatus, leave_current, make_c
 from bores.simulation.monitoring.displays import Display, build_display_observer
 from bores.simulation.monitoring.metrics import Metric, MetricContext, MetricRecorder, count_bytes
 from bores.simulation.monitoring.observers import RunObserver, check_run_observers, notify
-from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport, WellReport
+from bores.simulation.monitoring.reports import (
+    RejectionReport,
+    RunInfo,
+    StepProfile,
+    StepReport,
+    WellReport,
+)
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.convergence import ConvergenceReport
 from bores.solvers.ledger import build_ledger, compute_in_place_volumes
 from bores.solvers.newton import NewtonFailure, NewtonResult
+from bores.solvers.profile import (
+    CONTROL,
+    LINEAR_ITERATIONS,
+    LINEARIZATIONS,
+    NANOSECONDS,
+    NUMBER_OF_SOLVER_PHASES,
+    OUTPUT,
+    SCHEDULE,
+    new_profile,
+)
 from bores.solvers.quiescence import compute_quiescent_source
 from bores.solvers.step import solve_timestep
 from bores.solvers.wells import refresh_well_layout
@@ -331,6 +347,16 @@ def run_case(
                 cuts=summary.rejections,
                 newton_iterations=summary.newton_iterations,
             )
+        if summary.steps:
+            logs.log_event(
+                logger,
+                logging.INFO,
+                "run_profile",
+                "Run profile:\n%s",
+                summary.describe_profile(),
+                run_id=handle.id,
+                **summary.profile_totals(),
+            )
         notify(all_observers, "on_run_end", summary, failure if failed else None)
 
 
@@ -367,6 +393,7 @@ def _run(
     :returns: A generator of `RunSummary` if `yield_states` is `False`, else of `RunUpdate`.
     :raises CaseValidationError: If `validate` is set and the case is not valid.
     """
+    setup_started = clock.perf_counter()
     runspec = attrs.evolve(case.runspec, timer=timer)
     base_options = newton_options or runspec.newton_options
     options = base_options
@@ -391,6 +418,7 @@ def _run(
         simulation_workspace = case.build_workspace()
         workspace = build_solver_workspace(case=case, simulation_workspace=simulation_workspace)
 
+    summary.profile.setup_seconds = clock.perf_counter() - setup_started
     # The timer counts in the unit system's time unit (days for FIELD and METRIC)
     days_per_unit = 1.0 / Time(days=1, unit_system=case.model.unit_system)
     summary.report = case.summary
@@ -404,8 +432,20 @@ def _run(
     previous_time_step: Integer | None = None
     end_reason: str | None = None
     yielded_step = -1
+    profile = summary.profile
+    accepted_totals = profile.accepted
+    # The readings of the attempt in progress, one list for the run
+    attempt = new_profile()
+    perf_counter_ns = clock.perf_counter_ns
 
     def build_state(at: Number) -> BlackOilModelState:
+        building = perf_counter_ns()
+        try:
+            return make_state(at)
+        finally:
+            accepted_totals[OUTPUT] += perf_counter_ns() - building
+
+    def make_state(at: Number) -> BlackOilModelState:
         simulation = workspace.inputs
         source = case.source_model
         if source is not None:
@@ -478,6 +518,7 @@ def _run(
         if edited:
             # An item may have edited what the cached properties were evaluated from
             workspace.state.evaluated[0] = False
+
         if edited or first_advance:
             # Only an item that edits the model can open or shut a completion
             refresh_well_layout(
@@ -538,14 +579,17 @@ def _run(
     stopped = advance_schedule(0.0)
     scheduled_stop = stopped
     interrupted = False
+    loop_mark = perf_counter_ns()
     while not stopped and not handle.stop_requested and not timer.done():
         step_size = timer.propose_step_size()
         log_fields.update(
             step=summary.steps + 1, elapsed_time_days=timer.elapsed_time * days_per_unit
         )
         logs.set_log_fields(**log_fields)
-        step_started = clock.perf_counter()
+        step_started = perf_counter_ns()
+        accepted_totals[CONTROL] += step_started - loop_mark
         cuts = 0
+        wasted_nanoseconds = 0
         while True:
             limit = runspec.step_limit_options.maximum_pressure_change
             saturation_limit = runspec.step_limit_options.maximum_saturation_change
@@ -559,10 +603,14 @@ def _run(
                 newton_options=options,
                 maximum_pressure_change=limit,
                 maximum_saturation_change=saturation_limit,
+                profile=attempt,
             )
+            solved = perf_counter_ns()
+            profile.add_attempt(profile=attempt, accepted=result.converged)
             if result.converged:
                 break
 
+            wasted_nanoseconds += sum(attempt[:NUMBER_OF_SOLVER_PHASES])
             summary.rejections += 1
             cuts += 1
             reason = result.reason.name if result.reason is not None else "STEP_LIMIT"
@@ -602,6 +650,8 @@ def _run(
                     + (f": {result.detail}" if result.detail else ".")
                 ) from exc
             step_size = min(cut_size, step_size * timer.backoff_factor)
+            cut_handled = perf_counter_ns()
+            accepted_totals[CONTROL] += cut_handled - solved
             if observers:
                 notify(
                     observers,
@@ -622,6 +672,7 @@ def _run(
                     ),
                     summary=summary,
                 )
+                accepted_totals[OUTPUT] += perf_counter_ns() - cut_handled
             if handle.stop_requested:
                 # The solver restored the state, so the run is as after the last accepted step
                 interrupted = True
@@ -666,8 +717,11 @@ def _run(
         )
         summary.maximum_mass_balance_error = max(summary.maximum_mass_balance_error, balance.max())
         summary.time = timer.elapsed_time
+        accepted = perf_counter_ns()
+        accepted_totals[CONTROL] += accepted - solved
         step_report: StepReport | None = None
         if observers or metrics or callable(yield_states):
+            states_before = accepted_totals[OUTPUT]
             step_report = attach_metrics(
                 build_step_report(
                     workspace=workspace,
@@ -676,16 +730,23 @@ def _run(
                     time=timer.elapsed_time,
                     step_size=step_size,
                     cuts=cuts,
-                    wall_time=clock.perf_counter() - step_started,
+                    wall_time=(accepted - step_started) * NANOSECONDS,
                     days_per_unit=days_per_unit,
+                    profile=build_step_profile(
+                        attempt=attempt, wasted_nanoseconds=wasted_nanoseconds
+                    ),
                 ),
                 recorder=recorder,
                 info=run_info,
                 build_state=lambda at=timer.elapsed_time: build_state(at),
             )
             notify(observers, "on_step_accepted", step_report, summary=summary)
-
+            # The states a metric built are inside this interval, so they are not added twice
+            accepted_totals[OUTPUT] = states_before + (perf_counter_ns() - accepted)
+        scheduling = perf_counter_ns()
         stopped = advance_schedule(timer.elapsed_time)
+        loop_mark = perf_counter_ns()
+        accepted_totals[SCHEDULE] += loop_mark - scheduling
         scheduled_stop = stopped
         stopped = stopped or handle.stop_requested
         summary.stopped_by_schedule = scheduled_stop
@@ -694,6 +755,7 @@ def _run(
             gave = clock.perf_counter()
             yield summary
             held += clock.perf_counter() - gave
+            loop_mark = perf_counter_ns()
             continue
 
         if yield_states is True:
@@ -712,12 +774,20 @@ def _run(
         if timer.done() or stopped or wanted:
             yielded_step = summary.steps
             gave = clock.perf_counter()
+            building = accepted_totals[OUTPUT]
             yield RunUpdate(state=build_state(timer.elapsed_time), summary=summary)
-            held += clock.perf_counter() - gave
+            # Building the state is the run's work, and the time the caller keeps it is not
+            held += (
+                clock.perf_counter() - gave - (accepted_totals[OUTPUT] - building) * NANOSECONDS
+            )
+            loop_mark = perf_counter_ns()
         elif yield_steps:
             gave = clock.perf_counter()
             yield summary
             held += clock.perf_counter() - gave
+            loop_mark = perf_counter_ns()
+        else:
+            loop_mark = perf_counter_ns()
 
     summary.stopped_by_schedule = scheduled_stop
     if not timer.done():
@@ -771,11 +841,13 @@ def build_step_report(
     cuts: Integer,
     wall_time: Number,
     days_per_unit: Number,
+    profile: StepProfile | None = None,
 ) -> StepReport:
     """
     What the observers are told about an accepted step.
 
     :param days_per_unit: Days in one unit of the model's time, which `time` and `step_size` are in.
+    :param profile: Where the step's time went, `None` for none.
     """
     assert result.report is not None, "An accepted step has its report"
     pressure = workspace.state.x[:, 0]
@@ -814,6 +886,26 @@ def build_step_report(
         maximum_pressure=float(pressure.max()),
         wall_time=wall_time,
         wells=wells,
+        profile=profile,
+    )
+
+
+def build_step_profile(
+    *, attempt: typing.Sequence[Integer], wasted_nanoseconds: Integer
+) -> StepProfile:
+    """
+    What a step report says of where the step's time went.
+
+    :param attempt: The readings of the accepted attempt.
+    :param wasted_nanoseconds: The time of the attempts that were cut before it, over the solver
+        phases.
+    :returns: The profile of the step.
+    """
+    return StepProfile(
+        seconds=tuple(value * NANOSECONDS for value in attempt[:NUMBER_OF_SOLVER_PHASES]),
+        wasted_seconds=wasted_nanoseconds * NANOSECONDS,
+        linearizations=attempt[LINEARIZATIONS],
+        linear_iterations=attempt[LINEAR_ITERATIONS],
     )
 
 

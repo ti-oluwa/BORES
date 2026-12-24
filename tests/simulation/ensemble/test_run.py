@@ -98,6 +98,21 @@ class TestMembersRunLikeCases:
         assert expected.report is not None
         assert result.load_report().as_dataframe().equals(expected.report.as_dataframe())
 
+    def test_each_member_summary_carries_the_profile_of_its_own_run(
+        self, days: dict[str, Number], summary: EnsembleSummary
+    ) -> None:
+        from bores.solvers.profile import ATTEMPTS, NEWTON_ITERATIONS
+
+        profiles = []
+        for name in days:
+            member = summary.results[name].summary
+            assert member is not None
+            assert member.profile.accepted[ATTEMPTS] == member.steps
+            assert member.profile.accepted[NEWTON_ITERATIONS] == member.newton_iterations
+            profiles.append(member.profile)
+        assert len({id(profile) for profile in profiles}) == len(profiles)
+        assert profiles[0].accepted[ATTEMPTS] < profiles[-1].accepted[ATTEMPTS]
+
     def test_the_table_has_a_row_for_each_member_with_its_parameters(
         self, days: dict[str, Number], summary: EnsembleSummary
     ) -> None:

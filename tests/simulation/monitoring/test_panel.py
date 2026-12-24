@@ -367,3 +367,47 @@ class TestPanelLimits:
         console = Console(record=True, width=200)
         console.print(panel.render(report))
         assert "6/10" in console.export_text()
+
+
+class TestSolverTime:
+    """The panel shows where the solver's time has gone so far."""
+
+    def make_report(self, *, seconds: tuple[float, ...]):
+        from bores.simulation.monitoring.reports import StepProfile, StepReport
+
+        return StepReport(
+            step=1,
+            time=1.0,
+            step_size=1.0,
+            cuts=0,
+            newton_iterations=2,
+            switches=0,
+            maximum_pressure_change=0.0,
+            maximum_saturation_change=0.0,
+            cnv=(0.0,),
+            mass_balance=(0.0,),
+            worst_cell=None,
+            average_pressure=1.0,
+            minimum_pressure=1.0,
+            maximum_pressure=1.0,
+            wall_time=0.1,
+            profile=StepProfile(
+                seconds=seconds, wasted_seconds=0.0, linearizations=3, linear_iterations=9
+            ),
+        )
+
+    def test_no_table_is_built_before_any_time_is_recorded(self) -> None:
+        assert LivePanelObserver().build_time_table() is None
+
+    def test_the_shares_are_those_of_the_steps_so_far(self) -> None:
+        from rich.console import Console
+
+        from bores.solvers.profile import NUMBER_OF_SOLVER_PHASES
+
+        panel = LivePanelObserver()
+        seconds = (3.0, 1.0, *(0.0,) * (NUMBER_OF_SOLVER_PHASES - 2))
+        panel.on_step_accepted(self.make_report(seconds=seconds))
+        console = Console(record=True, width=200)
+        console.print(panel.build_time_table())
+        text = console.export_text()
+        assert "75%" in text and "25%" in text

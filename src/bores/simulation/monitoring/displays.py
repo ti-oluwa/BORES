@@ -174,4 +174,6 @@ class ProgressObserver(RunObserver):
                 f"{summary.newton_iterations} Newton iterations, "
                 f"{format_duration(summary.wall_time)}{reason}"
             )
+            if summary.steps:
+                print(summary.describe_profile())
         self.bar = None

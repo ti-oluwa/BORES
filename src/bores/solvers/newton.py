@@ -15,19 +15,32 @@ iterations fails the step.
 
 import enum
 import logging
+import time as clock
 import typing
 
 from bores.errors import SimulationError, WellConvergenceError
 from bores.logs import log_event
 from bores.simulation.runspec.options.newton import NewtonOptions
-from bores.solvers.assembly import assemble_system, release_misaligned_upwind
+from bores.solvers.assembly import assemble_interior, release_misaligned_upwind
+from bores.solvers.boundary import assemble_boundary
 from bores.solvers.convergence import ConvergenceReport, compute_convergence
 from bores.solvers.linear import LinearSolveMemory, compute_forcing_term, solve_linear_system
+from bores.solvers.profile import (
+    ASSEMBLY,
+    CONVERGENCE,
+    LINEARIZATIONS,
+    NEWTON_ITERATIONS,
+    SWITCHES,
+    UPDATE,
+    WELLS,
+    new_profile,
+)
 from bores.solvers.update import update_variables
+from bores.solvers.wells import couple_wells
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import Boolean, Integer, Number
 
-__all__ = ["NewtonFailure", "NewtonResult", "run_newton"]
+__all__ = ["NewtonFailure", "NewtonResult", "assemble_iterate", "run_newton"]
 
 logger = logging.getLogger(__name__)
 
@@ -81,12 +94,53 @@ class NewtonResult(typing.NamedTuple):
     settle and why."""
 
 
+def assemble_iterate(
+    *,
+    workspace: SolverWorkspace,
+    time_step_size: Number,
+    time: Number,
+    relax_wells: Boolean,
+    profile: list[Integer],
+    started: Integer,
+) -> Integer:
+    """
+    Assembles the residual and Jacobian at the current iterate, and times the assembly apart from
+    the wells.
+
+    It does what `assemble_system` does, with a reading of the clock between the cells' terms and
+    the wells', which `assemble_system` does not take.
+
+    :param workspace: The solver workspace. Its `system.residual` and `system.block_values` are
+        overwritten.
+    :param time_step_size: The step size.
+    :param time: The time at the end of the step, which an aquifer reads.
+    :param relax_wells: Whether the wells are solved to their relaxed tolerance.
+    :param profile: The readings of the attempt, to which the time of both parts and the
+        linearization are added.
+    :param started: The `time.perf_counter_ns()` reading at which the assembly began.
+    :returns: The `time.perf_counter_ns()` reading at which it ended.
+    """
+    assemble_interior(workspace=workspace, time_step_size=time_step_size)
+    if workspace.quiescent_source is not None:
+        workspace.system.residual[:] -= workspace.quiescent_source
+
+    assemble_boundary(workspace=workspace, time=time)
+    assembled = clock.perf_counter_ns()
+    profile[ASSEMBLY] += assembled - started
+    couple_wells(workspace=workspace, relax_wells=relax_wells)
+    finished = clock.perf_counter_ns()
+    profile[WELLS] += finished - assembled
+    profile[LINEARIZATIONS] += 1
+    return finished
+
+
 def run_newton(
     *,
     workspace: SolverWorkspace,
     time_step_size: Number,
     time: Number,
     newton_options: NewtonOptions,
+    profile: list[Integer] | None = None,
 ) -> NewtonResult:
     """
     Iterates Newton's method on the current step.
@@ -95,6 +149,8 @@ def run_newton(
     :param time_step_size: The step size.
     :param time: The time at the end of the step, which an aquifer reads.
     :param newton_options: Tolerance, iteration limit, update limits and stagnation settings.
+    :param profile: Where the time of each phase and the counts of the loop are added, a list as
+        `bores.solvers.profile.new_profile` makes it. `None` keeps no account.
     :returns: How the loop ended. `workspace.state` holds the last iterate, converged or not.
     """
     tolerance = newton_options.newton_tolerance
@@ -114,10 +170,14 @@ def run_newton(
     report: ConvergenceReport | None = None
     pore_volumes = workspace.static.reference_pore_volumes
     memory = LinearSolveMemory()
+    if profile is None:
+        profile = new_profile()
+    mark = clock.perf_counter_ns()
 
     def finish(
         converged: Boolean, reason: NewtonFailure | None, detail: str | None = None
     ) -> NewtonResult:
+        profile[CONVERGENCE] += clock.perf_counter_ns() - mark  # type: ignore[index]
         return NewtonResult(
             converged=converged,
             iterations=iterations,
@@ -131,11 +191,13 @@ def run_newton(
 
     for iteration in range(newton_options.maximum_newton_iterations + 1):
         try:
-            assemble_system(
+            mark = assemble_iterate(
                 workspace=workspace,
                 time_step_size=time_step_size,
                 time=time,
                 relax_wells=iteration >= newton_options.strict_well_newton_iterations,
+                profile=profile,
+                started=mark,
             )
         except WellConvergenceError as exc:
             log_event(
@@ -222,6 +284,10 @@ def run_newton(
             return finish(False, NewtonFailure.STAGNATED)
         previous.append(worst)
 
+        # The residual measured and judged: what follows is the linear solve's
+        solving = clock.perf_counter_ns()
+        profile[CONVERGENCE] += solving - mark
+        mark = solving
         try:
             forcing = compute_forcing_term(
                 newton_options=newton_options,
@@ -234,6 +300,7 @@ def run_newton(
                 newton_options=newton_options,
                 tolerance=forcing,
                 memory=memory,
+                profile=profile,
             )
         except SimulationError as exc:
             log_event(
@@ -263,11 +330,15 @@ def run_newton(
             )
 
         iterations += 1
+        profile[NEWTON_ITERATIONS] += 1
         update = update_variables(
             workspace=workspace,
             relaxation=relaxation,
             newton_options=newton_options,
         )
+        mark = clock.perf_counter_ns()
+        profile[UPDATE] += mark - solved.finished
+        profile[SWITCHES] += update.switches
         switched_last = update.switches
         switches += update.switches
         maximum_pressure_change = max(maximum_pressure_change, update.maximum_pressure_change)

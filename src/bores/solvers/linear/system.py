@@ -9,6 +9,7 @@ LU: exact, and what every iterative solver is compared with. It fills in badly o
 three-dimensional models. An aquifer's coupling between its cells is still left out.
 """
 
+import time as clock
 import typing
 
 import attrs
@@ -32,6 +33,7 @@ from bores.solvers.linear.merge import build_merged_blocks, convert_blocks_to_ma
 from bores.solvers.linear.preconditioners import build_preconditioner
 from bores.solvers.linear.scaling import scale_system
 from bores.solvers.linear.solvers import solve_system
+from bores.solvers.profile import LINEAR_ITERATIONS, LINEAR_SETUP, LINEAR_SOLVE, new_profile
 from bores.solvers.wells import get_cross_entries
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import Boolean, Integer, Number
@@ -69,6 +71,10 @@ class LinearSolveResult(typing.NamedTuple):
 
     iterations: Integer
     """Krylov iterations, 0 for a direct solve and for a solver that does not report them."""
+
+    finished: Integer = 0
+    """The `time.perf_counter_ns()` reading taken when the solve ended, for the caller to start
+    its next phase from."""
 
 
 DIRECT_FALLBACK_ROW_LIMIT = 50_000
@@ -322,7 +328,7 @@ def compute_forcing_term(
     return min(max(term, tightest), loosest)
 
 
-COMPILED_SOLVERS = ("bicgstab", *KRYLOV_METHODS)
+COMPILED_SOLVERS = frozenset(("bicgstab", *KRYLOV_METHODS))
 """The solvers that have a compiled form."""
 
 
@@ -402,6 +408,7 @@ def solve_linear_system(
     newton_options: NewtonOptions,
     tolerance: Number | None = None,
     memory: LinearSolveMemory | None = None,
+    profile: list[Integer] | None = None,
 ) -> LinearSolveResult:
     """
     Solves `J dx = -R` with the solver the options name, into `system.update`.
@@ -431,9 +438,17 @@ def solve_linear_system(
         without it.
     :param memory: What the earlier solves of this Newton loop left, which
         `newton_options.reuse_factorization` lets this solve reuse. It is updated.
-    :returns: The relative residual and the number of Krylov iterations of the solve.
+    :param profile: Where the time of the matrix build (`LINEAR_SETUP`), of the solve
+        (`LINEAR_SOLVE`) and its iterations are added, a list as `bores.solvers.profile.new_profile`
+        makes it. `None` keeps no account.
+    :returns: The relative residual, the number of Krylov iterations of the solve and the clock
+        reading at its end.
     :raises SimulationError: If the system cannot be solved.
     """
+    started = clock.perf_counter_ns()
+    if profile is None:
+        profile = new_profile()
+
     system = workspace.system
     block_size = system.update.shape[1]
     # The aquifers' coupling is carried as a border of the system, not as dense blocks of its
@@ -478,6 +493,8 @@ def solve_linear_system(
         )
         system_matrix = scaled_matrix
 
+    prepared = clock.perf_counter_ns()
+    profile[LINEAR_SETUP] += prepared - started
     solution = None
     compiled: KrylovSolution | None = None
     if newton_options.compiled_solver_enabled and block_size == 3:
@@ -555,8 +572,13 @@ def solve_linear_system(
     system.update[:] = solution.reshape(system.update.shape)
     norm = np.linalg.norm(rhs)
     if compiled is not None and not scaled:
+        finished = clock.perf_counter_ns()
+        profile[LINEAR_SOLVE] += finished - prepared
+        profile[LINEAR_ITERATIONS] += compiled.iterations
         return LinearSolveResult(
-            residual_norm=compiled.residual_norm, iterations=compiled.iterations
+            residual_norm=compiled.residual_norm,
+            iterations=compiled.iterations,
+            finished=finished,
         )
 
     if border is not None:
@@ -566,8 +588,14 @@ def solve_linear_system(
         )
     else:
         applied = get_matrix() @ solution
+
     residual = np.linalg.norm(applied - rhs)
+    iterations = 0 if compiled is None else compiled.iterations
+    finished = clock.perf_counter_ns()
+    profile[LINEAR_SOLVE] += finished - prepared
+    profile[LINEAR_ITERATIONS] += iterations
     return LinearSolveResult(
         residual_norm=residual / norm if norm > 0.0 else 0.0,  # type: ignore[arg-type]
-        iterations=0 if compiled is None else compiled.iterations,
+        iterations=iterations,
+        finished=finished,
     )

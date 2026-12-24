@@ -899,7 +899,9 @@ class TestRunLogging:
         accepted = [line for line in sink.lines if "Step accepted" in line]
         assert len(accepted) == summary.steps
         assert f"step={summary.steps} " in accepted[-1] and "elapsed_time_days=" in accepted[-1]
-        assert "Run ended:" in sink.lines[-1] and "wall_time=" in sink.lines[-1]
+        ended = [line for line in sink.lines if "Run ended:" in line]
+        assert len(ended) == 1 and "wall_time=" in ended[0]
+        assert "Run profile" in sink.lines[-1] and "wall_time=" in sink.lines[-1]
         assert logs.get_log_context() == {}
 
     def test_every_record_of_a_run_carries_its_run_id(self) -> None:

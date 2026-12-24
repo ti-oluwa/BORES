@@ -1,0 +1,236 @@
+"""Tests for `bores.solvers.profile` and the run's use of it."""
+
+import logging
+import sys
+import tracemalloc
+
+import pytest
+
+from bores.simulation.control import RunHandle
+from bores.simulation.monitoring.history import HistoryObserver
+from bores.simulation.monitoring.observers import RunObserver
+from bores.simulation.monitoring.reports import RejectionReport, StepReport
+from bores.simulation.runspec.options.newton import NewtonOptions
+from bores.solvers.assembly import assemble_system, begin_step
+from bores.solvers.newton import assemble_iterate, run_newton
+from bores.solvers.profile import (
+    ASSEMBLY,
+    ATTEMPTS,
+    LINEAR_SOLVE,
+    LINEARIZATIONS,
+    NEWTON_ITERATIONS,
+    NUMBER_OF_ENTRIES,
+    NUMBER_OF_PHASES,
+    NUMBER_OF_SOLVER_PHASES,
+    PHASE_LABELS,
+    WELLS,
+    RunProfile,
+    new_profile,
+)
+from tests.solvers.factories import make_case_with_wells, make_fresh_case
+
+
+def make_attempt(*, assembly: int, newton_iterations: int) -> list[int]:
+    profile = new_profile()
+    profile[ASSEMBLY] = assembly
+    profile[NEWTON_ITERATIONS] = newton_iterations
+    return profile
+
+
+class TestRunProfile:
+    def test_an_accepted_attempt_adds_to_the_accepted_totals_only(self) -> None:
+        profile = RunProfile()
+        profile.add_attempt(profile=make_attempt(assembly=5, newton_iterations=2), accepted=True)
+        assert profile.accepted[ASSEMBLY] == 5
+        assert profile.wasted[ASSEMBLY] == 0
+        assert (profile.accepted[ATTEMPTS], profile.wasted[ATTEMPTS]) == (1, 0)
+
+    def test_a_cut_attempt_adds_to_the_wasted_totals_only(self) -> None:
+        profile = RunProfile()
+        profile.add_attempt(profile=make_attempt(assembly=7, newton_iterations=3), accepted=False)
+        assert profile.accepted[ASSEMBLY] == 0
+        assert profile.wasted[ASSEMBLY] == 7
+        assert profile.wasted[NEWTON_ITERATIONS] == 3
+        assert (profile.accepted[ATTEMPTS], profile.wasted[ATTEMPTS]) == (0, 1)
+
+    def test_the_whole_run_counts_both_kinds_of_attempt(self) -> None:
+        profile = RunProfile()
+        profile.add_attempt(
+            profile=make_attempt(assembly=1_000_000_000, newton_iterations=2), accepted=True
+        )
+        profile.add_attempt(
+            profile=make_attempt(assembly=500_000_000, newton_iterations=4), accepted=False
+        )
+        assert profile.seconds(ASSEMBLY) == pytest.approx(1.5)
+        assert profile.wasted_seconds(ASSEMBLY) == pytest.approx(0.5)
+        assert profile.count(NEWTON_ITERATIONS) == 6
+        assert profile.count(ATTEMPTS) == 2
+
+    def test_the_loops_own_time_goes_to_the_accepted_totals(self) -> None:
+        profile = RunProfile()
+        profile.add_time(phase=NUMBER_OF_SOLVER_PHASES, nanoseconds=9)
+        assert profile.accepted[NUMBER_OF_SOLVER_PHASES] == 9
+
+    def test_the_block_lists_every_phase_and_the_shares_sum_to_the_whole_run(self) -> None:
+        profile = RunProfile()
+        for index in range(NUMBER_OF_PHASES):
+            profile.accepted[index] = (index + 1) * 10_000_000
+        profile.wasted[ASSEMBLY] = 20_000_000
+        wall_time = profile.timed_seconds() + 0.3
+        block = profile.describe(wall_time=wall_time)
+        for label in PHASE_LABELS:
+            assert label in block
+        shares = [
+            float(line.split("%")[0].split()[-1])
+            for line in block.splitlines()
+            if line.split() and any(line.startswith(label) for label in (*PHASE_LABELS, "Other"))
+        ]
+        assert sum(shares) == pytest.approx(100.0, abs=0.6)
+
+    def test_the_totals_as_numbers_carry_every_phase_and_counter(self) -> None:
+        values = RunProfile().as_dict(wall_time=2.0)
+        assert values["assembly_seconds"] == 0.0
+        assert values["linearizations_wasted"] == 0
+        assert values["wall_time"] == 2.0
+        assert values["untimed_seconds"] == 2.0
+
+
+class TestAssembleIterate:
+    def test_it_assembles_what_assemble_system_does_and_times_both_parts(self) -> None:
+        _, workspace = make_case_with_wells(name="three_phase")
+        begin_step(workspace=workspace)
+        assemble_system(workspace=workspace, time_step_size=0.5, time=0.5)
+        expected = workspace.system.residual.copy()
+        workspace.system.residual[:] = 0.0
+        profile = new_profile()
+        import time
+
+        finished = assemble_iterate(
+            workspace=workspace,
+            time_step_size=0.5,
+            time=0.5,
+            relax_wells=False,
+            profile=profile,
+            started=time.perf_counter_ns(),
+        )
+        assert (workspace.system.residual == expected).all()
+        assert finished > 0
+        assert profile[ASSEMBLY] > 0 and profile[WELLS] > 0
+        assert profile[LINEARIZATIONS] == 1
+
+
+class TestNewtonProfile:
+    def test_the_counters_are_those_of_the_result(self) -> None:
+        _, workspace = make_case_with_wells(name="three_phase")
+        begin_step(workspace=workspace)
+        profile = new_profile()
+        result = run_newton(
+            workspace=workspace,
+            time_step_size=0.5,
+            time=0.5,
+            newton_options=NewtonOptions(),
+            profile=profile,
+        )
+        assert result.converged
+        assert profile[NEWTON_ITERATIONS] == result.iterations
+        assert profile[LINEARIZATIONS] == result.iterations + 1
+        assert profile[LINEAR_SOLVE] > 0
+
+
+@pytest.mark.integration
+class TestRunProfileOfARun:
+    @pytest.fixture(scope="class")
+    def outcome(self):
+        case, _, _ = make_fresh_case(name="three_phase")
+        history = HistoryObserver()
+        updates = list(case.run(yield_states=True, observers=[history]))
+        return history, updates[-1].summary
+
+    def test_the_counters_of_the_accepted_steps_are_the_runs(self, outcome) -> None:
+        history, summary = outcome
+        profile = summary.profile
+        assert profile.accepted[NEWTON_ITERATIONS] == summary.newton_iterations
+        assert profile.accepted[ATTEMPTS] == summary.steps
+        assert profile.wasted[ATTEMPTS] == summary.rejections
+        assert (
+            sum(step.profile.linearizations for step in history.steps)
+            == (profile.accepted[LINEARIZATIONS])
+        )
+
+    def test_the_phases_take_no_more_than_the_wall_time(self, outcome) -> None:
+        _, summary = outcome
+        assert 0.0 < summary.profile.timed_seconds() <= summary.wall_time
+        assert summary.profile.setup_seconds > 0.0
+
+    def test_the_summary_describes_the_profile(self, outcome) -> None:
+        _, summary = outcome
+        block = summary.describe_profile()
+        assert "Linear solve" in block and "Newton iterations" in block
+        assert summary.profile_totals()["newton_iterations"] == summary.newton_iterations
+
+    def test_a_step_report_keeps_a_few_numbers_of_its_profile(self, outcome) -> None:
+        history, _ = outcome
+        profile = history.steps[0].profile
+        assert profile is not None
+        assert len(profile.seconds) == NUMBER_OF_SOLVER_PHASES
+        size = sys.getsizeof(profile) + sys.getsizeof(profile.seconds)
+        size += sum(sys.getsizeof(value) for value in profile.seconds)
+        assert size < 600
+
+    def test_the_end_of_the_run_logs_the_profile(self, caplog: pytest.LogCaptureFixture) -> None:
+        case, _, _ = make_fresh_case(name="three_phase")
+        with caplog.at_level(logging.INFO):
+            for _ in case.run():
+                pass
+        assert "Run profile" in caplog.text and "Well resolution" in caplog.text
+
+
+@pytest.mark.integration
+class TestCutAttempts:
+    def test_a_cut_attempt_is_wasted_work(self) -> None:
+        handle = RunHandle()
+
+        class StopOnRejection(RunObserver):
+            def on_step_rejected(self, report: RejectionReport) -> None:
+                handle.stop("cut once")
+
+        case, _, _ = make_fresh_case(name="three_phase")
+        options = NewtonOptions(maximum_newton_iterations=1)
+        summary = list(
+            case.run(newton_options=options, handle=handle, observers=[StopOnRejection()])
+        )[-1]
+        profile = summary.profile
+        assert profile.wasted[ATTEMPTS] == 1
+        assert profile.accepted[ATTEMPTS] == 0
+        assert profile.wasted[LINEARIZATIONS] > 0
+        assert profile.accepted[LINEARIZATIONS] == 0
+        assert profile.wasted_seconds(ASSEMBLY) > 0.0
+
+
+@pytest.mark.integration
+class TestProfileMemory:
+    def test_what_the_profile_keeps_does_not_grow_with_the_steps(self) -> None:
+        def retained(stop_after: int) -> int:
+            handle = RunHandle()
+
+            class Stop(RunObserver):
+                def on_step_accepted(self, report: StepReport) -> None:
+                    if report.step >= stop_after:
+                        handle.stop("enough")
+
+            case, _, _ = make_fresh_case(name="three_phase")
+            tracemalloc.start()
+            try:
+                for _ in case.run(handle=handle, observers=[Stop()]):
+                    pass
+                snapshot = tracemalloc.take_snapshot()
+            finally:
+                tracemalloc.stop()
+            traces = snapshot.filter_traces([tracemalloc.Filter(True, "*solvers/profile.py")])
+            return sum(statistic.size for statistic in traces.statistics("filename"))
+
+        assert abs(retained(30) - retained(5)) < 1024
+
+
+def test_a_profile_has_an_entry_for_every_phase_and_counter() -> None:
+    assert len(new_profile()) == NUMBER_OF_ENTRIES

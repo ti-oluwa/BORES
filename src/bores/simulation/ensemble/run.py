@@ -380,7 +380,12 @@ class EnsembleRun:
                 # Tried again: the handle goes on with the summary it has
                 summary = handle.summary or summary
                 for field in attrs.fields(RunSummary):
-                    setattr(summary, field.name, field.default)
+                    default = field.default
+                    setattr(
+                        summary,
+                        field.name,
+                        default.factory() if isinstance(default, attrs.Factory) else default,  # type: ignore[arg-type]
+                    )
 
             self.live_summaries[member_id] = summary
             self.started_at[member_id] = clock.monotonic()

@@ -45,6 +45,7 @@ from bores.simulation.ensemble.results.states import estimate_state_bytes
 from bores.simulation.ensemble.scheduler import MemberState
 from bores.simulation.monitoring.metrics import Metric
 from bores.solvers.ledger import MaterialBalanceLedger
+from bores.solvers.profile import RunProfile
 from bores.types import Boolean
 
 __all__ = ["ResultsDirectory"]
@@ -431,7 +432,15 @@ class ResultsDirectory:
 
 def _load_run_summary(fields: typing.Mapping[str, typing.Any]) -> RunSummary:
     """Makes a `RunSummary` from its JSON object."""
-    summary = RunSummary(**to_tuples(fields))
+    rest = {name: value for name, value in fields.items() if name != "profile"}
+    summary = RunSummary(**to_tuples(rest))
+    profile = fields.get("profile")
+    if profile is not None:
+        summary.profile = RunProfile(
+            accepted=list(profile["accepted"]),
+            wasted=list(profile["wasted"]),
+            setup_seconds=profile["setup_seconds"],
+        )
     if fields["ledger"] is not None:
         summary.ledger = MaterialBalanceLedger(**to_tuples(fields["ledger"]))
     return summary

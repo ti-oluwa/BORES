@@ -13,6 +13,7 @@ from bores.blackoil.state import BlackOilModelState
 from bores.schedule.summary import SummaryReport
 from bores.simulation.monitoring.reports import StepReport
 from bores.solvers.ledger import MaterialBalanceLedger
+from bores.solvers.profile import RunProfile
 from bores.types import Boolean, Integer, Number
 
 __all__ = ["RunSummary", "RunUpdate", "YieldStates"]
@@ -67,6 +68,28 @@ class RunSummary:
     The summary vectors the case's schedule recorded during the run: `case.summary`, which the
     `SUMMARY` section of a deck fills. `report.as_dataframe()` is the table of them.
     """
+
+    profile: RunProfile = attrs.field(factory=RunProfile)
+    """Where the run's time went and how much work it did, summed over its attempts: the time of
+    each phase and the counters, for the accepted steps and for the attempts that were cut."""
+
+    def describe_profile(self) -> str:
+        """
+        A text block of where the run's time went and how much work it did.
+
+        :returns: One line for each phase with its time, its share of the run and its wasted
+            share, then the counters.
+        """
+        return self.profile.describe(wall_time=self.wall_time)
+
+    def profile_totals(self) -> dict[str, Number]:
+        """
+        The run's profile as plain numbers.
+
+        :returns: Seconds and wasted seconds of each phase, the counters and their wasted parts,
+            the setup time, the time in no phase and the wall time, by name.
+        """
+        return self.profile.as_dict(wall_time=self.wall_time)
 
 
 YieldStates = Boolean | typing.Collection[int] | typing.Callable[[StepReport], Boolean]

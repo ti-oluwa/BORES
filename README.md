@@ -317,6 +317,8 @@ cuts = history.rejections_table()  # one row per cut step, with the reason
 wells = history.wells_table()  # per-well values over the run
 ```
 
+`summary.describe_profile()` is a text block of where a run's time went (assembly, well resolution, convergence checks, linear setup and solve, update, step start and end, timestep control, schedule, output), each with its share of the run and the share that went into cut steps, then the linearizations, Newton and linear iterations. `summary.profile_totals()` is the same as numbers, every step report carries `report.profile`, and the run logs the block at its end.
+
 `display` is `"panel"` (a live panel with the step, Newton iterations and ETA), `"bar"` (a progress bar), `"log"` (one log line per step) or `"none"`. `every=10` shows or logs every tenth step. When the run does not need its states, `for _ in case.run(display="panel")` is enough.
 
 ### Write your own observer

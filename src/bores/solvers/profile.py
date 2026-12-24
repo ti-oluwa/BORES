@@ -1,0 +1,295 @@
+"""
+Where the time and the work of a run go: the phases that are timed, the counters, and the
+accumulator of their totals.
+
+A solve attempt writes its readings into one preallocated list of integers (`new_profile`), indexed
+by the constants below: nanoseconds for a phase, a count for a counter. The run adds the list to
+`RunProfile.accepted` or, when the attempt was cut, to `RunProfile.wasted`, so the totals are two
+lists of the same length however long the run is. Nothing is allocated, formatted or logged to
+record a reading: a reading is a `time.perf_counter_ns()` call at a boundary between two phases,
+and the nanoseconds between two readings are added to the phase that ended.
+"""
+
+import typing
+
+import attrs
+
+from bores.types import Boolean, Integer, Number
+
+__all__ = [
+    "ASSEMBLY",
+    "ATTEMPTS",
+    "CONTROL",
+    "CONVERGENCE",
+    "COUNTER_NAMES",
+    "LINEARIZATIONS",
+    "LINEAR_ITERATIONS",
+    "LINEAR_SETUP",
+    "LINEAR_SOLVE",
+    "NANOSECONDS",
+    "NEWTON_ITERATIONS",
+    "NUMBER_OF_ENTRIES",
+    "NUMBER_OF_PHASES",
+    "NUMBER_OF_SOLVER_PHASES",
+    "OUTPUT",
+    "PHASE_LABELS",
+    "SCHEDULE",
+    "STEP_BOUNDARY",
+    "SWITCHES",
+    "UPDATE",
+    "WELLS",
+    "RunProfile",
+    "new_profile",
+]
+
+ASSEMBLY = 0
+"""Evaluating the properties of the cells at the iterate, and assembling the accumulation and flow
+terms of the residual and Jacobian from them, with the boundary conditions and the quiescent
+source. The evaluation of the properties is part of it, as it is not timed apart."""
+
+WELLS = 1
+"""Resolving the wells at the iterate and adding their terms to the residual and Jacobian."""
+
+CONVERGENCE = 2
+"""Measuring the residual against the tolerances, and judging the iteration (stagnation,
+relaxation, the release of held upwind directions)."""
+
+LINEAR_SETUP = 3
+"""Building the block matrix of the linear system from the Jacobian, with its scaling. The
+preconditioner is factored inside the compiled solve and is part of `LINEAR_SOLVE`."""
+
+LINEAR_SOLVE = 4
+"""Factoring the preconditioner and iterating the linear system to its tolerance, with the check of
+the solution against the residual, and the unscaling of the solution."""
+
+UPDATE = 5
+"""Applying the solution of the linear system to the unknowns, with the limits on the update and
+the switches of primary variable."""
+
+STEP_BOUNDARY = 6
+"""What a step does once outside its iterations: recording the state it starts from, evaluating the
+start when needed, and committing the accepted state or restoring the step's start."""
+
+NUMBER_OF_SOLVER_PHASES = 7
+"""The phases the solver times, which are the first in the list. A step report carries these."""
+
+CONTROL = 7
+"""The run loop's decisions on a step: proposing its size, accepting or cutting it through the
+timer, and keeping the totals."""
+
+SCHEDULE = 8
+"""Advancing the schedule: the actions and the summary vectors recorded after a step."""
+
+OUTPUT = 9
+"""Building the step report and the states, evaluating the metrics and telling the observers.
+The time the caller holds the run between two yields is not the run's, so it is left out."""
+
+NUMBER_OF_PHASES = 10
+"""The phases that are timed. A run's wall time not in any is `RunProfile.untimed_seconds`."""
+
+PHASE_LABELS: tuple[str, ...] = (
+    "Assembly",
+    "Well resolution",
+    "Convergence check",
+    "Linear setup",
+    "Linear solve",
+    "Variable update",
+    "Step start and end",
+    "Timestep control",
+    "Schedule",
+    "Output and observers",
+)
+"""The name of each phase, in the order of the phases."""
+
+LINEARIZATIONS = NUMBER_OF_PHASES
+"""Assemblies of the residual and Jacobian."""
+
+NEWTON_ITERATIONS = NUMBER_OF_PHASES + 1
+"""Newton iterations, each of which solved a linear system."""
+
+LINEAR_ITERATIONS = NUMBER_OF_PHASES + 2
+"""Iterations of the linear solvers (restart cycles of the restarted Krylov solvers)."""
+
+SWITCHES = NUMBER_OF_PHASES + 3
+"""Cells that changed their primary variable."""
+
+ATTEMPTS = NUMBER_OF_PHASES + 4
+"""Solve attempts: the accepted steps in `RunProfile.accepted`, the cut attempts in
+`RunProfile.wasted`."""
+
+NUMBER_OF_ENTRIES = NUMBER_OF_PHASES + 5
+"""The length of a profile: the phases, then the counters."""
+
+COUNTER_NAMES: tuple[str, ...] = (
+    "linearizations",
+    "newton_iterations",
+    "linear_iterations",
+    "switches",
+    "attempts",
+)
+"""The name of each counter, in order after the phases."""
+
+NANOSECONDS = 1e-9
+"""Seconds in a nanosecond."""
+
+
+def new_profile() -> list[Integer]:
+    """
+    A profile with every phase and counter at zero.
+
+    :returns: A list of `NUMBER_OF_ENTRIES` zeros: the phases in nanoseconds, then the counters.
+    """
+    return [0] * NUMBER_OF_ENTRIES
+
+
+@attrs.define(slots=True)
+class RunProfile:
+    """
+    The time and work of a run, summed over its attempts.
+
+    Every list is indexed by the constants of this module. Time is held in nanoseconds, and
+    `seconds` and `wasted_seconds` give it in seconds.
+    """
+
+    accepted: list[Integer] = attrs.field(factory=new_profile)
+    """The sum of the profiles of the accepted attempts, and of the loop's own phases."""
+
+    wasted: list[Integer] = attrs.field(factory=new_profile)
+    """The sum of the profiles of the attempts that were cut: work whose result was discarded."""
+
+    setup_seconds: Number = 0.0
+    """Seconds spent before the first step: validating the case and building the workspaces."""
+
+    def add_attempt(self, *, profile: typing.Sequence[Integer], accepted: Boolean) -> None:
+        """
+        Adds the profile of one solve attempt to the accepted or the wasted totals.
+
+        :param profile: The attempt's profile, as `new_profile` made it.
+        :param accepted: Whether the attempt was accepted. A cut attempt is wasted work.
+        """
+        total = self.accepted if accepted else self.wasted
+        for index in range(NUMBER_OF_SOLVER_PHASES):
+            total[index] += profile[index]
+        for index in range(NUMBER_OF_PHASES, NUMBER_OF_ENTRIES):
+            total[index] += profile[index]
+        total[ATTEMPTS] += 1
+
+    def add_time(self, *, phase: Integer, nanoseconds: Integer) -> None:
+        """
+        Adds time to a phase of the accepted totals.
+
+        :param phase: The phase, one of the constants of this module.
+        :param nanoseconds: The time to add.
+        """
+        self.accepted[phase] += nanoseconds
+
+    def seconds(self, index: Integer) -> Number:
+        """
+        The time of a phase over the whole run, wasted time included.
+
+        :param index: The phase.
+        :returns: Seconds.
+        """
+        return (self.accepted[index] + self.wasted[index]) * NANOSECONDS
+
+    def wasted_seconds(self, index: Integer) -> Number:
+        """
+        The time of a phase that went into attempts that were cut.
+
+        :param index: The phase.
+        :returns: Seconds.
+        """
+        return self.wasted[index] * NANOSECONDS
+
+    def count(self, index: Integer) -> Integer:
+        """
+        A counter over the whole run, wasted work included.
+
+        :param index: The counter, one of `LINEARIZATIONS` to `ATTEMPTS`.
+        :returns: The count.
+        """
+        return self.accepted[index] + self.wasted[index]
+
+    def timed_seconds(self) -> Number:
+        """The sum of the time of every phase."""
+        return sum(self.accepted[:NUMBER_OF_PHASES]) * NANOSECONDS + (
+            sum(self.wasted[:NUMBER_OF_PHASES]) * NANOSECONDS
+        )
+
+    def untimed_seconds(self, *, wall_time: Number) -> Number:
+        """
+        The part of the wall time that is in no phase.
+
+        :param wall_time: The run's wall time in seconds.
+        :returns: Seconds, never negative.
+        """
+        return max(wall_time - self.timed_seconds(), 0.0)
+
+    def as_dict(self, *, wall_time: Number) -> dict[str, Number]:
+        """
+        The totals as plain numbers.
+
+        :param wall_time: The run's wall time in seconds.
+        :returns: Seconds of each phase (`"<label> seconds"` in `PHASE_LABELS` order, lower case
+            with underscores) with its wasted part (`"<label> wasted seconds"`), the counters and
+            their wasted parts, `setup_seconds`, `untimed_seconds` and `wall_time`.
+        """
+        values: dict[str, Number] = {}
+        for index, label in enumerate(PHASE_LABELS):
+            key = label.lower().replace(" ", "_")
+            values[f"{key}_seconds"] = self.seconds(index)
+            values[f"{key}_wasted_seconds"] = self.wasted_seconds(index)
+        for offset, name in enumerate(COUNTER_NAMES):
+            index = NUMBER_OF_PHASES + offset
+            values[name] = self.count(index)
+            values[f"{name}_wasted"] = self.wasted[index]
+        values["setup_seconds"] = self.setup_seconds
+        values["untimed_seconds"] = self.untimed_seconds(wall_time=wall_time)
+        values["wall_time"] = wall_time
+        return values
+
+    def describe(self, *, wall_time: Number) -> str:
+        """
+        A text block of where the time went and how much work was done.
+
+        Each phase is a line with its seconds, its share of the wall time and the share of it that
+        went into cut attempts, then the part of the wall time in no phase and the counters.
+
+        :param wall_time: The run's wall time in seconds.
+        :returns: The block, without a trailing newline.
+        """
+        from bores.logs.utils import format_duration
+
+        total = max(wall_time, self.timed_seconds())
+        lines = [
+            f"{'':<24}{'time':>10}{'of run':>9}{'wasted':>9}",
+        ]
+
+        def share(part: Number, whole: Number) -> str:
+            return f"{100.0 * part / whole:.1f}%" if whole > 0.0 else "-"
+
+        for index, label in enumerate(PHASE_LABELS):
+            seconds = self.seconds(index)
+            lines.append(
+                f"{label:<24}{format_duration(seconds):>10}"
+                f"{share(seconds, total):>9}{share(self.wasted_seconds(index), seconds):>9}"
+            )
+        untimed = max(total - self.timed_seconds(), 0.0)
+        lines.append(f"{'Other':<24}{format_duration(untimed):>10}{share(untimed, total):>9}")
+        lines.append(f"{'Run':<24}{format_duration(total):>10}{share(total, total):>9}")
+        lines.append(f"{'Setup':<24}{format_duration(self.setup_seconds):>10}")
+        for offset, label in enumerate((
+            "Linearizations",
+            "Newton iterations",
+            "Linear iterations",
+            "Variable switches",
+        )):
+            index = NUMBER_OF_PHASES + offset
+            count = self.count(index)
+            lines.append(f"{label:<24}{count:>10}{'':>9}{share(self.wasted[index], count):>9}")
+        attempts = self.count(ATTEMPTS)
+        lines.append(
+            f"{'Steps':<24}{self.accepted[ATTEMPTS]:>10}"
+            f"{'':>9}{share(self.wasted[ATTEMPTS], attempts):>9}"
+        )
+        return "\n".join(lines)

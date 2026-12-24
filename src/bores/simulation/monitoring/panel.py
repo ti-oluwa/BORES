@@ -10,6 +10,7 @@ from bores.errors import ValidationError
 from bores.logs.utils import format_duration
 from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport
+from bores.solvers.profile import NUMBER_OF_SOLVER_PHASES, PHASE_LABELS
 from bores.types import Boolean, Integer, Number
 
 if typing.TYPE_CHECKING:
@@ -40,6 +41,10 @@ green."""
 CUT_ALARM_FRACTION = 0.8
 """The share of `Timer.maximum_rejections` up to which the consecutive cuts of a step are shown
 yellow, and above which they are red."""
+
+MINIMUM_SHARE_SHOWN = 0.01
+"""The share of the solver's time below which a phase is left out of the live panel's time
+section."""
 
 PANEL_PADDING = (1, 3)
 """The default of `LivePanelObserver.padding`: blank lines above and below, and blank columns either
@@ -178,6 +183,8 @@ class LivePanelObserver(RunObserver):
         """The latest value of each metric and the step it was evaluated at."""
         self.newton_total = 0
         """Newton iterations of the accepted steps so far."""
+        self.phase_seconds = [0.0] * NUMBER_OF_SOLVER_PHASES
+        """Seconds of each solver phase over the accepted steps."""
         self.rendered_at: float | None = None
         """When a step was last rendered, `None` before the first."""
 
@@ -187,6 +194,7 @@ class LivePanelObserver(RunObserver):
         self.info = info
         self.metric_values = {}
         self.newton_total = 0
+        self.phase_seconds: list[Number] = [0.0] * NUMBER_OF_SOLVER_PHASES
         self.rendered_at = None
         self.started = clock.perf_counter()
         self.live = Live(
@@ -201,6 +209,9 @@ class LivePanelObserver(RunObserver):
     def on_step_accepted(self, report: StepReport) -> None:
         self.last_report = report
         self.newton_total += report.newton_iterations
+        if report.profile is not None:
+            for phase, seconds in enumerate(report.profile.seconds):
+                self.phase_seconds[phase] += seconds
         for name, value in report.metrics.items():
             self.metric_values[name] = (report.step, value)
 
@@ -254,6 +265,29 @@ class LivePanelObserver(RunObserver):
         for one, evaluated, value in known:
             shown = Text(one.render(value), style="dim" if evaluated != step else "")
             table.add_row(one.name, shown, *([f"{evaluated}"] if stale else []))
+        return table
+
+    def build_time_table(self) -> typing.Any | None:
+        """
+        Builds the table of where the solver's time has gone so far, as shares.
+
+        :returns: The table, or `None` before any time is recorded.
+        """
+        from rich.table import Table
+
+        total = sum(self.phase_seconds)
+        if total <= 0.0:
+            return None
+
+        table = Table(title="Solver time", title_justify="left", box=None, pad_edge=False)
+        shown = [
+            (label, seconds / total)
+            for label, seconds in zip(PHASE_LABELS, self.phase_seconds, strict=False)
+            if seconds / total >= MINIMUM_SHARE_SHOWN
+        ]
+        for label, _ in shown:
+            table.add_column(label.lower(), justify="right", style="cyan")
+        table.add_row(*(f"{share:.0%}" for _, share in shown))
         return table
 
     def render(
@@ -397,6 +431,10 @@ class LivePanelObserver(RunObserver):
         )
 
         parts: list[typing.Any] = [progress, "", setup, "", solver, "", convergence, "", reservoir]
+        time_table = self.build_time_table()
+        if time_table is not None:
+            parts += ["", time_table]
+
         metrics = self.build_metrics_table(info=info, step=report.step)
         if metrics is not None:
             parts += ["", metrics]
@@ -448,6 +486,9 @@ class LivePanelObserver(RunObserver):
                     style="yellow",
                 ),
             ]
+
+        if summary is not None and summary.steps:
+            parts += ["", Text(summary.describe_profile(), style="dim")]
 
         border, subtitle = "cyan", f"{info.n_active_cells} active cells, {info.precision}"
         if error is not None:

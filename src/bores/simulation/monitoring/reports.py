@@ -12,7 +12,7 @@ from bores.types import Boolean, Integer, Number
 if typing.TYPE_CHECKING:
     from bores.simulation.monitoring.metrics import Metric
 
-__all__ = ["RejectionReport", "RunInfo", "StepReport", "WellReport"]
+__all__ = ["RejectionReport", "RunInfo", "StepProfile", "StepReport", "WellReport"]
 
 COMPONENTS = ("oil", "water", "gas")
 """The order of the entries of `StepReport.cnv` and `mass_balance`, for the phases present."""
@@ -108,6 +108,29 @@ class WellReport:
 
 
 @attrs.frozen
+class StepProfile:
+    """Where the time and the work of one accepted step went, as a few numbers.
+
+    The phases are those of `bores.solvers.profile` that the solver times, in the order of its
+    constants (`PHASE_LABELS`). The step's own attempt, the one that was accepted, is what `seconds`
+    holds; the attempts that were cut before it are in `wasted_seconds`. A report keeps no more
+    than this, a tuple of floats and three numbers, whatever the size of the model.
+    """
+
+    seconds: tuple[Number, ...]
+    """Seconds of each solver phase in the accepted attempt."""
+
+    wasted_seconds: Number
+    """Seconds, over every phase, of the attempts that were cut before this one."""
+
+    linearizations: Integer
+    """Assemblies of the residual and Jacobian in the accepted attempt."""
+
+    linear_iterations: Integer
+    """Iterations of the linear solver in the accepted attempt."""
+
+
+@attrs.frozen
 class StepReport:
     """Summarizes one timestep accepted by the solver.
 
@@ -163,6 +186,9 @@ class StepReport:
 
     wells: tuple[WellReport, ...] = ()
     """The wells' bottom-hole pressures, empty without wells."""
+
+    profile: StepProfile | None = None
+    """Where the step's time went, `None` for a report that was not built by a run."""
 
     metrics: typing.Mapping[str, Number] = attrs.field(factory=dict)
     """The value of each metric due at this step (see `bores.simulation.monitoring`)."""
