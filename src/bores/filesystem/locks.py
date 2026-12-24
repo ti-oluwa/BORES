@@ -128,6 +128,7 @@ class FileLock:
                 content = file.read().decode(errors="replace").strip()
         except OSError:
             return None, None
+
         process_id, _, host = content.partition("@")
         if not process_id.isdigit():
             return None, None
@@ -167,6 +168,7 @@ class FileLock:
                             who += f" on {host}"
                         raise FileLockError(f"{self.path} is held by {who}.", holder=holder)
                     clock.sleep(CHECK_INTERVAL)
+
                 self._check_shared()
                 self._write_process_id(file=file)
             except BaseException:
