@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import typing
 from pathlib import Path
 
@@ -105,6 +106,86 @@ class TestResultsDirectory:
         with pytest.raises(ValidationError, match="another case"):
             storage.read_finished(member=member, metrics=())
         storage.release()
+
+
+class TestResumeOfADeckMovedElsewhere:
+    """A finished member of a deck file is found again at another mount point or drive."""
+
+    @staticmethod
+    def make(*, deck: Path, results: Path) -> tuple[ResultsDirectory, Member]:
+        recipe = DeckMember(deck=str(deck), changes={"title": "a"})
+        ensemble = Ensemble([recipe], output=EnsembleOutput(directory=results, resume=True))
+        return ResultsDirectory(output=ensemble.output, ensemble=ensemble), ensemble.members[0]
+
+    def finish(self, *, deck: Path, results: Path) -> None:
+        storage, _ = self.make(deck=deck, results=results)
+        storage.write_result(
+            result=MemberResult(
+                id="0",
+                status=MemberState.FINISHED,
+                summary=RunSummary(),
+                directory=storage.get_member_directory("0"),
+            )
+        )
+        storage.release()
+
+    def read(self, *, deck: Path, results: Path) -> MemberResult | None:
+        storage, member = self.make(deck=deck, results=results)
+        try:
+            return storage.read_finished(member=member, metrics=())
+        finally:
+            storage.release()
+
+    def test_a_project_copied_to_another_path_is_resumed(self, tmp_path: Path) -> None:
+        first = tmp_path / "first"
+        (first / "results").mkdir(parents=True)
+        (first / "x.DATA").write_text("METRIC\n")
+        self.finish(deck=first / "x.DATA", results=first / "results")
+        shutil.copytree(first, tmp_path / "second")
+        result = self.read(
+            deck=tmp_path / "second" / "x.DATA", results=tmp_path / "second" / "results"
+        )
+        assert result is not None and result.resumed
+
+    def test_a_deck_with_the_same_content_in_another_place_is_resumed(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "a").mkdir()
+        (tmp_path / "b" / "deep").mkdir(parents=True)
+        (tmp_path / "a" / "x.DATA").write_text("METRIC\n")
+        (tmp_path / "b" / "deep" / "y.DATA").write_text("METRIC\n")
+        self.finish(deck=tmp_path / "a" / "x.DATA", results=tmp_path / "a" / "results")
+        shutil.copytree(tmp_path / "a" / "results", tmp_path / "b" / "results")
+        result = self.read(
+            deck=tmp_path / "b" / "deep" / "y.DATA", results=tmp_path / "b" / "results"
+        )
+        assert result is not None and result.resumed
+
+    def test_another_deck_in_another_place_is_refused(self, tmp_path: Path) -> None:
+        (tmp_path / "a").mkdir()
+        (tmp_path / "b" / "deep").mkdir(parents=True)
+        (tmp_path / "a" / "x.DATA").write_text("METRIC\n")
+        (tmp_path / "b" / "deep" / "y.DATA").write_text("FIELD\n")
+        self.finish(deck=tmp_path / "a" / "x.DATA", results=tmp_path / "a" / "results")
+        shutil.copytree(tmp_path / "a" / "results", tmp_path / "b" / "results")
+        with pytest.raises(ValidationError, match="another case.*size and content"):
+            self.read(deck=tmp_path / "b" / "deep" / "y.DATA", results=tmp_path / "b" / "results")
+
+    def test_a_result_written_before_alternatives_were_kept_is_refused_at_another_path(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "a").mkdir()
+        (tmp_path / "b").mkdir()
+        (tmp_path / "a" / "x.DATA").write_text("METRIC\n")
+        (tmp_path / "b" / "x.DATA").write_text("METRIC\n")
+        self.finish(deck=tmp_path / "a" / "x.DATA", results=tmp_path / "a" / "results")
+        path = tmp_path / "a" / "results" / "members" / "0" / RESULT_FILE
+        content = json.loads(path.read_text())
+        del content["source_alternatives"]
+        path.write_text(json.dumps(content))
+        shutil.copytree(tmp_path / "a" / "results", tmp_path / "b" / "results")
+        with pytest.raises(ValidationError, match="another case"):
+            self.read(deck=tmp_path / "b" / "x.DATA", results=tmp_path / "b" / "results")
 
 
 @pytest.mark.integration

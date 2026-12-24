@@ -12,6 +12,7 @@ import functools
 import hashlib
 import inspect
 import json
+import os
 import pickle
 import typing
 from pathlib import Path
@@ -27,7 +28,14 @@ from bores.simulation.ensemble.members import DeckMember, Member
 from bores.simulation.ensemble.results.files import to_plain
 from bores.types import Boolean
 
-__all__ = ["Digester", "describe_source", "dump_parameters", "is_opaque", "make_plain"]
+__all__ = [
+    "Digester",
+    "describe_source",
+    "describe_source_alternatives",
+    "dump_parameters",
+    "is_opaque",
+    "make_plain",
+]
 
 OPAQUE = "cannot be told apart"
 """Mark in the text of a value that another value can have too. It is part of the files' format, so
@@ -215,6 +223,50 @@ def describe_source(*, member: Member, digester: Digester) -> str:
     :param digester: Makes the digests. One for all members of an ensemble reads shared arrays once.
     :returns: The text, with the `OPAQUE` mark if another source can have the same.
     """
+    return _describe_source(member=member, digester=digester, deck_label=None)
+
+
+def describe_source_alternatives(
+    *, member: Member, digester: Digester, directory: Path
+) -> list[str]:
+    """
+    Says what a member's case is made from in other ways than the absolute path of its deck, for a
+    deck that is a file: the path relative to `directory`, and the size and digest of the file's
+    bytes. A resume that finds the deck at another mount point or on another drive still matches by
+    these. Files that the deck includes are not read.
+
+    :param member: The member.
+    :param digester: Makes the digests.
+    :param directory: The results directory, which a relative path starts from.
+    :returns: The texts, in the form of `describe_source`; empty for a member whose case is not a
+        deck file, or whose file cannot be read.
+    """
+    deck = member.case.deck if isinstance(member.case, DeckMember) else None
+    if isinstance(deck, DeckFile):
+        deck = deck.path
+    if deck is None or (isinstance(deck, str) and "\n" in deck):
+        return []
+
+    path = Path(deck).resolve()
+    labels: list[str] = []
+    try:
+        # On Windows, a path on another drive has no relative form
+        relative = Path(os.path.relpath(path, Path(directory).resolve())).as_posix()
+        labels.append(f"deck at {relative}")
+    except ValueError:
+        pass
+    try:
+        content = hashlib.blake2b(path.read_bytes(), digest_size=DIGEST_BYTES)
+        labels.append(f"deck of {path.stat().st_size} bytes {content.hexdigest()}")
+    except OSError:
+        pass
+    return [
+        _describe_source(member=member, digester=digester, deck_label=label) for label in labels
+    ]
+
+
+def _describe_source(*, member: Member, digester: Digester, deck_label: str | None) -> str:
+    """`describe_source`, with `deck_label` in place of the deck's absolute path if it is given."""
     source = member.case
     if isinstance(source, SimulationCase):
         # Without what a run recorded in it, and the model it was compiled from, which only adds the
@@ -234,7 +286,7 @@ def describe_source(*, member: Member, digester: Digester) -> str:
         elif isinstance(deck, str) and "\n" in deck:
             kind = f"deck text {digester.compute(deck)[0]}"
         else:
-            kind = f"deck {Path(deck).resolve()}"
+            kind = deck_label or f"deck {Path(deck).resolve()}"
         # What is not given says nothing
         digested = {
             name: value

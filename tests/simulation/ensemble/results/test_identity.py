@@ -6,6 +6,7 @@ import fractions
 import functools
 import json
 import typing
+from pathlib import Path
 
 import attrs
 import numpy as np
@@ -15,6 +16,7 @@ from bores.simulation.ensemble.members import DeckMember, Member
 from bores.simulation.ensemble.results.identity import (
     Digester,
     describe_source,
+    describe_source_alternatives,
     dump_parameters,
     is_opaque,
     make_plain,
@@ -110,3 +112,28 @@ class TestDescribeSource:
     )
     def test_a_local_function_is_marked(self, source: typing.Any) -> None:
         assert is_opaque(self.describe(source))
+
+
+class TestDescribeSourceAlternatives:
+    @staticmethod
+    def describe(deck: typing.Any, directory: Path) -> list[str]:
+        return describe_source_alternatives(
+            member=Member(id="a", case=DeckMember(deck=deck)),
+            digester=Digester(),
+            directory=directory,
+        )
+
+    def test_a_deck_file_is_described_by_its_relative_path_and_its_content(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "x.DATA").write_text("METRIC\n")
+        by_path, by_content = self.describe(str(tmp_path / "x.DATA"), tmp_path / "results")
+        assert "../x.DATA" in by_path
+        assert "7 bytes" in by_content
+
+    @pytest.mark.parametrize("deck", ["METRIC\n/\n", "missing.DATA"], ids=["text", "no file"])
+    def test_a_deck_that_is_no_readable_file_has_no_content_text(
+        self, deck: str, tmp_path: Path
+    ) -> None:
+        texts = self.describe(deck, tmp_path)
+        assert not any("bytes" in text for text in texts)

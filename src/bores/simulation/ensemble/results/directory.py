@@ -34,6 +34,7 @@ from bores.simulation.ensemble.results.files import (
 from bores.simulation.ensemble.results.identity import (
     Digester,
     describe_source,
+    describe_source_alternatives,
     dump_parameters,
     is_opaque,
     make_plain,
@@ -74,6 +75,8 @@ class ResultsDirectory:
         self.lock: FileLock | None = None
         """Keeps other ensembles out, `None` for a temporary directory."""
         self.sources: dict[str, str] = {}
+        self.source_alternatives: dict[str, list[str]] = {}
+        """Other texts for a deck that is a file (relative path, size and digest), by member id."""
         """What each member's case is made from, by id. Empty for a temporary directory, which is
         never resumed."""
         self.positional_ids = frozenset(
@@ -111,6 +114,12 @@ class ResultsDirectory:
             digester = Digester()
             self.sources = {
                 str(member.id): describe_source(member=member, digester=digester)
+                for member in ensemble.members
+            }
+            self.source_alternatives = {
+                str(member.id): describe_source_alternatives(
+                    member=member, digester=digester, directory=self.path
+                )
                 for member in ensemble.members
             }
         except BaseException:
@@ -229,6 +238,7 @@ class ResultsDirectory:
             "peak_memory": result.peak_memory,
             "parameters": make_plain(result.parameters),
             "source": self.sources.get(result.id),
+            "source_alternatives": self.source_alternatives.get(result.id, []),
             "warnings": result.warnings,
             "has_report": (result.directory / self.files.report).exists(),
             "summary": None if summary is None else attrs.asdict(summary),
@@ -315,10 +325,15 @@ class ResultsDirectory:
             return None
 
         source, earlier = self.sources[member_id], content.get("source")
-        if earlier is not None and earlier != source:
+        # The same deck found by its relative path, or by its content, at another mount point
+        earlier_texts = {earlier, *content.get("source_alternatives", ())}
+        is_same_deck = bool(earlier_texts & set(self.source_alternatives.get(member_id, ())))
+        if earlier is not None and earlier != source and not is_same_deck:
             raise ValidationError(
                 f"Member {member_id!r} finished earlier with another case: {earlier}, and now "
-                f"{source}. Give it another id, or use another directory."
+                f"{source}. A deck counts as the same if its absolute path, its path relative to "
+                "the results directory, or its size and content match. Give it another id, or "
+                "use another directory."
             )
         if (
             (earlier is None or is_opaque(source))
