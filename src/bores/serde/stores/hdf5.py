@@ -183,6 +183,10 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
     `append` does. A crash halfway through an entry therefore leaves a group that is ignored
     when reading and rewritten by the next `append`, instead of a corrupt entry.
 
+    **Network drives.** HDF5 locks the file it has open. If a drive has no locks, opening can fail
+    with "unable to lock file". Write to a local disk and copy the file, or use Zarr. Setting
+    `HDF5_USE_FILE_LOCKING=FALSE` turns the check off and does not make shared writing safe.
+
     **Arrays**
 
     Dense arrays with at least `native_array_min_size` cells are written as native HDF5
