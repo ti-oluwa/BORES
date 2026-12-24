@@ -1,5 +1,6 @@
 """Tests for `bores.solvers.wells`."""
 
+import attrs
 import numpy as np
 import pytest
 
@@ -576,8 +577,10 @@ class TestWellToleranceOfTheSolverWells:
         _, workspace = make_case_with_wells(name="three_phase")
         terms = workspace.wells
         assert terms is not None
-        object.__setattr__(terms.spec, "well_convergence_tolerance", 1e-5)
-        object.__setattr__(terms.spec, "relaxed_well_convergence_tolerance", 1e-2)
+        spec = attrs.evolve(
+            terms.spec, well_convergence_tolerance=1e-5, relaxed_well_convergence_tolerance=1e-2
+        )
+        workspace = workspace._replace(wells=terms._replace(spec=spec))
         seen: list[float] = []
         real = wells_module.resolve_wells
 
