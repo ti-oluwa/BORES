@@ -135,5 +135,5 @@ class TestRelaxedRetry:
     @pytest.mark.parametrize("compiled", [False, True], ids=["one_at_a_time", "compiled"])
     def test_a_well_that_fails_both_tolerances_is_named_in_the_error(self, compiled: bool) -> None:
         well = self.make_hard_well(relaxed_tolerance=1e-14)
-        with pytest.raises(WellConvergenceError, match="Well 'W'"):
+        with pytest.raises(WellConvergenceError, match=r"Well 'W', under BHP control at 1000.0"):
             resolve_well_workspace(well, compiled=compiled)

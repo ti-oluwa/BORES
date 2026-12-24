@@ -15,7 +15,13 @@ from bores.types import (
     OneDimension,
     TwoDimensions,
 )
-from bores.wells.compile import UNSET_INT, CompiledWellSystem
+from bores.wells.compile import (
+    UNSET_INT,
+    CompiledWellSystem,
+    InjectorControlModeTag,
+    ProducerControlModeTag,
+    WellKind,
+)
 from bores.wells.hydraulics.base import (
     ConnectionDerivatives,
     ConnectionFluids,
@@ -39,6 +45,37 @@ from bores.wells.resolution.spec import UnitFactors, WellControlSpec
 from bores.wells.workspace import WellsWorkspace
 
 __all__ = ["resolve_wells"]
+
+
+def describe_well_control(
+    *, compiled_system: CompiledWellSystem, workspace: WellsWorkspace, well_row: Integer
+) -> str:
+    """
+    Describes the control a well is resolved under, for an error that names the well.
+
+    :param compiled_system: The compiled well system.
+    :param workspace: The wells workspace, whose group allocation is read.
+    :param well_row: The well's row.
+    :returns: The control mode and its target, such as `under OIL_RATE control with a target of
+        1500.0` or `under BHP control at 1000.0`.
+    """
+    controls = compiled_system.controls
+    is_injector = controls.well_kinds[well_row] == WellKind.INJECTOR
+    mode = controls.control_modes[well_row]
+    target_rate = controls.target_rates[well_row]
+    group_tag = InjectorControlModeTag.GROUP if is_injector else ProducerControlModeTag.GROUP
+    group_mode = workspace.group_control_modes[well_row]
+    if mode == group_tag and group_mode != UNSET_INT:
+        mode = group_mode
+        target_rate = workspace.group_target_rates[well_row]
+
+    tags = InjectorControlModeTag if is_injector else ProducerControlModeTag
+    name = tags(mode).name
+    if mode == tags.BHP:
+        return f"under {name} control at {controls.target_bhps[well_row]}"
+    if mode == tags.THP:
+        return f"under {name} control at {controls.target_thps[well_row]}"
+    return f"under {name} control with a target of {target_rate}"
 
 
 def resolve_well_with_relaxed_retry(
@@ -214,7 +251,10 @@ def resolve_wells(
                 surface_sample=(get_surface_sample(well_row) if get_surface_sample else None),
             )
         except WellConvergenceError as exc:
-            raise WellConvergenceError(f"Well {compiled_system.names[well_row]!r}: {exc}") from exc
+            raise WellConvergenceError(
+                f"Well {compiled_system.names[well_row]!r}, "
+                f"{describe_well_control(compiled_system=compiled_system, workspace=workspace, well_row=well_row)}: {exc}"
+            ) from exc
 
     outcomes: dict[str, GroupEconomicLimitOutcome] = {}
     if group_controls is not None:

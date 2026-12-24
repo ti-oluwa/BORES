@@ -24,6 +24,7 @@ from bores.errors import (
     CaseValidationError,
     SimulationCaseError,
     StopSimulation,
+    TimingError,
     ValidationError,
 )
 from bores.reservoir.workspace import load_reservoir_state
@@ -541,8 +542,8 @@ def _run(
             # step is
             refused = result.reason is NewtonFailure.STEP_LIMIT
             # The retry is cut by at least `backoff_factor`, whatever milder cut the timer suggests
-            step_size = min(
-                timer.reject_step(
+            try:
+                cut_size = timer.reject_step(
                     step_size,
                     newton_iterations=result.iterations,
                     maximum_pressure_change=result.maximum_pressure_change,
@@ -552,9 +553,14 @@ def _run(
                     else None,
                     maximum_allowed_saturation_change=saturation_limit if refused else None,
                     aggressive=result.reason is NewtonFailure.NOT_FINITE,
-                ),
-                step_size * timer.backoff_factor,
-            )
+                )
+            except TimingError as exc:
+                # The timer only knows the step was refused, not why
+                raise TimingError(
+                    f"{exc} The step was refused because of {reason}"
+                    + (f": {result.detail}" if result.detail else ".")
+                ) from exc
+            step_size = min(cut_size, step_size * timer.backoff_factor)
             if observers:
                 notify(
                     observers,

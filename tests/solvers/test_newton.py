@@ -248,3 +248,25 @@ class TestWellTolerancePerIteration:
         )
         assert len(asked) > strict_iterations
         assert asked == [False] * strict_iterations + [True] * (len(asked) - strict_iterations)
+
+
+class TestWellFailureDetail:
+    """A step that fails because a well does not settle says which one."""
+
+    def test_the_result_names_the_well_and_its_control(self) -> None:
+        _, workspace = make_case_with_wells(name="three_phase")
+        terms = workspace.wells
+        assert terms is not None
+        for name, value in (
+            ("maximum_well_iterations", 1),
+            ("well_convergence_tolerance", 1e-14),
+            ("relaxed_well_convergence_tolerance", 1e-14),
+        ):
+            object.__setattr__(terms.spec, name, value)
+        begin_step(workspace=workspace)
+        result = run_newton(
+            workspace=workspace, time_step_size=0.5, time=0.5, newton_options=NewtonOptions()
+        )
+        assert result.reason is NewtonFailure.WELL_SOLVE
+        assert result.detail is not None
+        assert "Well 'PROD', under OIL_RATE control with a target of 20000.0" in result.detail

@@ -76,6 +76,10 @@ class NewtonResult(typing.NamedTuple):
     switches: Integer
     """Rows that switched variable over the loop."""
 
+    detail: str | None = None
+    """What the failure was, when it says more than `reason`: for `WELL_SOLVE`, which well did not
+    settle and why."""
+
 
 def run_newton(
     *,
@@ -111,7 +115,9 @@ def run_newton(
     pore_volumes = workspace.static.reference_pore_volumes
     memory = LinearSolveMemory()
 
-    def finish(converged: Boolean, reason: NewtonFailure | None) -> NewtonResult:
+    def finish(
+        converged: Boolean, reason: NewtonFailure | None, detail: str | None = None
+    ) -> NewtonResult:
         return NewtonResult(
             converged=converged,
             iterations=iterations,
@@ -120,6 +126,7 @@ def run_newton(
             maximum_pressure_change=maximum_pressure_change,
             maximum_saturation_change=maximum_saturation_change,
             switches=switches,
+            detail=detail,
         )
 
     for iteration in range(newton_options.maximum_newton_iterations + 1):
@@ -139,7 +146,7 @@ def run_newton(
                 exc,
                 iteration=iteration,
             )
-            return finish(False, NewtonFailure.WELL_SOLVE)
+            return finish(False, NewtonFailure.WELL_SOLVE, detail=str(exc))
 
         report = compute_convergence(
             residual=workspace.system.residual,
