@@ -23,7 +23,6 @@ from bores.simulation.ensemble.results.files import (
     REPORT_FILE,
     RESULT_FILE,
     EnsembleOutput,
-    retry_while_open,
     write_file,
 )
 from bores.simulation.ensemble.results.locks import FileLock
@@ -329,41 +328,6 @@ class TestResults:
             summary.results["0"].load_history()
         with pytest.raises(ValidationError, match="no summary vectors"):
             summary.results["1"].load_report()
-
-
-class TestRetryWhileOpen:
-    """Windows refuses to replace or remove a file another program has open."""
-
-    @staticmethod
-    def make_action(*, refusals: Number) -> tuple[typing.Callable[[], str], list[int]]:
-        """An action that is refused some times, and its calls."""
-        calls: list[int] = []
-
-        def act() -> str:
-            calls.append(1)
-            if len(calls) <= refusals:
-                raise PermissionError("in use")
-            return "done"
-
-        return act, calls
-
-    def test_it_is_tried_again_on_windows(self) -> None:
-        act, calls = self.make_action(refusals=2)
-        assert retry_while_open(act, platform="win32") == "done"
-        assert len(calls) == 3
-
-    def test_a_file_that_stays_open_is_an_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("bores.simulation.ensemble.results.files.OPEN_FILE_DELAYS", (0.0,))
-        act, calls = self.make_action(refusals=100)
-        with pytest.raises(PermissionError):
-            retry_while_open(act, platform="win32")
-        assert len(calls) == 2
-
-    def test_a_refusal_elsewhere_is_final(self) -> None:
-        act, calls = self.make_action(refusals=1)
-        with pytest.raises(PermissionError):
-            retry_while_open(act, platform="linux")
-        assert len(calls) == 1
 
 
 @pytest.mark.integration

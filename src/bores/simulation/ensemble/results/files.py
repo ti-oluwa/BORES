@@ -7,8 +7,6 @@ import enum
 import json
 import os
 import re
-import sys
-import time as clock
 import typing
 from pathlib import Path
 from uuid import uuid4
@@ -17,9 +15,10 @@ import attrs
 import numpy as np
 
 from bores.errors import ValidationError
+from bores.files import retry_while_open
 from bores.types import Boolean
 
-__all__ = ["EnsembleOutput", "ResultFiles", "is_reserved_name", "retry_while_open"]
+__all__ = ["EnsembleOutput", "ResultFiles", "is_reserved_name"]
 
 T = typing.TypeVar("T")
 
@@ -28,10 +27,6 @@ RESERVED_CHARACTERS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 RESERVED_NAMES = re.compile(r"(con|prn|aux|nul|(com|lpt)[0-9\u00b9\u00b2\u00b3])", re.IGNORECASE)
 """Names of devices on Windows, which are no files, with any extension or none."""
-
-OPEN_FILE_DELAYS = (0.01, 0.02, 0.05, 0.1, 0.2, 0.5)
-"""Seconds between the tries of `retry_while_open`. A virus scanner or an indexer that looks at a new
-file is done with it in less."""
 
 MANIFEST_FILE = "manifest.json"
 """Default of `EnsembleOutput.manifest_file`: the file that marks a directory as holding the results
@@ -192,25 +187,6 @@ def to_plain(value: typing.Any) -> typing.Any:
         return str(value)
     # A `repr` may hold an address, which differs on every run
     return f"<{type(value).__module__}.{getattr(value, '__qualname__', type(value).__qualname__)}>"
-
-
-def retry_while_open(action: typing.Callable[[], T], *, platform: str = sys.platform) -> T:
-    """
-    Replaces or removes a file that another program may have open. Windows refuses that, where other
-    systems do not mind, so there it is tried for about a second.
-
-    :param action: What to do.
-    :param platform: `sys.platform` of the machine.
-    :returns: What `action` returns.
-    :raises PermissionError: If the file is still open.
-    """
-    if platform == "win32":
-        for delay in OPEN_FILE_DELAYS:
-            try:
-                return action()
-            except PermissionError:
-                clock.sleep(delay)
-    return action()
 
 
 def write_file(*, path: Path, content: bytes) -> None:

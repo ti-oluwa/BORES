@@ -15,6 +15,7 @@ from pathlib import Path
 import attrs
 
 from bores.errors import SimulationCaseError
+from bores.files import retry_while_open
 from bores.serde.utils import safe_json_dumps
 from bores.simulation.case.results import RunSummary
 from bores.simulation.case.run import run_case
@@ -33,7 +34,6 @@ from bores.simulation.ensemble.results.base import MemberFailure
 from bores.simulation.ensemble.results.files import (
     PARTIAL_SUFFIX,
     ResultFiles,
-    retry_while_open,
     write_file,
 )
 from bores.simulation.ensemble.results.history import HistoryWriter

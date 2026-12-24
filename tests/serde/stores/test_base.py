@@ -1,6 +1,9 @@
 """Tests for `bores.serde.stores.base`, and the behaviour every store shares."""
 
 import datetime
+import os
+import stat
+import sys
 import typing
 import uuid
 from pathlib import Path
@@ -73,6 +76,43 @@ class TestAtomicWrite:
         with atomic_write(path, mode="w", encoding="utf-8") as file:
             file.write("héllo")
         assert path.read_text(encoding="utf-8") == "héllo"
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="a directory cannot be opened on Windows")
+    def test_the_directory_is_synced_so_the_rename_survives_a_power_cut(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        synced_directories: list[int] = []
+        real_fsync = os.fsync
+
+        def recording_fsync(descriptor: int) -> None:
+            if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+                synced_directories.append(descriptor)
+            real_fsync(descriptor)
+
+        monkeypatch.setattr(os, "fsync", recording_fsync)
+        with atomic_write(tmp_path / "data.bin") as file:
+            file.write(b"new")
+        assert len(synced_directories) == 1
+
+    def test_a_replace_refused_while_a_reader_has_the_file_open_is_tried_again_on_windows(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("bores.files.OPEN_FILE_DELAYS", (0.0,))
+        real_replace = os.replace
+        refusals: list[int] = []
+
+        def refusing_once(source: typing.Any, destination: typing.Any) -> None:
+            if not refusals:
+                refusals.append(1)
+                raise PermissionError("in use")
+            real_replace(source, destination)
+
+        monkeypatch.setattr(os, "replace", refusing_once)
+        path = tmp_path / "data.bin"
+        with atomic_write(path, platform="win32") as file:
+            file.write(b"new")
+        assert path.read_bytes() == b"new"
+        assert len(refusals) == 1
 
 
 class TestReraiseStorageError:

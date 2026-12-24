@@ -1,0 +1,54 @@
+"""Helpers for files that both the serialization and the simulation packages write."""
+
+import contextlib
+import os
+import sys
+import time as clock
+import typing
+from pathlib import Path
+
+__all__ = ["OPEN_FILE_DELAYS", "retry_while_open", "sync_directory"]
+
+T = typing.TypeVar("T")
+
+OPEN_FILE_DELAYS = (0.01, 0.02, 0.05, 0.1, 0.2, 0.5)
+"""Seconds between the tries of `retry_while_open`. A virus scanner or an indexer that looks at a new
+file is done with it in less."""
+
+
+def retry_while_open(action: typing.Callable[[], T], *, platform: str = sys.platform) -> T:
+    """
+    Replaces or removes a file that another program may have open. Windows refuses that, where other
+    systems do not mind, so there it is tried for about a second.
+
+    :param action: What to do.
+    :param platform: `sys.platform` of the machine.
+    :returns: What `action` returns.
+    :raises PermissionError: If the file is still open.
+    """
+    if platform == "win32":
+        for delay in OPEN_FILE_DELAYS:
+            try:
+                return action()
+            except PermissionError:
+                clock.sleep(delay)
+    return action()
+
+
+def sync_directory(path: Path, *, platform: str = sys.platform) -> None:
+    """
+    Writes a directory's entries to disk, so that a file renamed or created in it stays there after
+    a power cut. Windows cannot open a directory, and a file system that cannot sync one is left
+    alone, so there this does nothing.
+
+    :param path: The directory.
+    :param platform: `sys.platform` of the machine.
+    """
+    if platform == "win32":
+        return
+    with contextlib.suppress(OSError):
+        descriptor = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
