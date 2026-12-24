@@ -105,7 +105,7 @@ class TestWellFailure:
         import bores.solvers.newton as newton
         from bores.errors import WellConvergenceError
 
-        real = newton.assemble_system
+        real = newton.assemble_iterate
         seen = {"calls": 0}
 
         def assemble(**kwargs):
@@ -114,7 +114,7 @@ class TestWellFailure:
                 raise WellConvergenceError("Well 'INJ': did not settle")
             return real(**kwargs)
 
-        monkeypatch.setattr(newton, "assemble_system", assemble)
+        monkeypatch.setattr(newton, "assemble_iterate", assemble)
 
     @pytest.mark.parametrize("calls", [0, 1])
     def test_it_is_a_failed_step_whether_or_not_an_iterate_was_measured(
@@ -202,7 +202,7 @@ class TestRelaxation:
                 switches=0, maximum_pressure_change=0.0, maximum_saturation_change=0.0
             )
 
-        monkeypatch.setattr(newton, "assemble_system", lambda **_: None)
+        monkeypatch.setattr(newton, "assemble_iterate", lambda **_: 0)
         monkeypatch.setattr(newton, "compute_convergence", convergence)
         monkeypatch.setattr(newton, "solve_linear_system", lambda **_: None)
         monkeypatch.setattr(newton, "compute_forcing_term", lambda **_: 0.1)
@@ -226,13 +226,13 @@ class TestWellTolerancePerIteration:
     def get_relaxed_iterations(*, strict_iterations: int, monkeypatch: pytest.MonkeyPatch) -> list:
         _, workspace = make_case_with_wells(name="three_phase")
         asked: list[bool] = []
-        real = newton.assemble_system
+        real = newton.assemble_iterate
 
-        def record(**kwargs: object) -> None:
+        def record(**kwargs: object) -> int:
             asked.append(bool(kwargs["relax_wells"]))
-            real(**kwargs)
+            return real(**kwargs)
 
-        monkeypatch.setattr(newton, "assemble_system", record)
+        monkeypatch.setattr(newton, "assemble_iterate", record)
         begin_step(workspace=workspace)
         run_newton(
             workspace=workspace,
