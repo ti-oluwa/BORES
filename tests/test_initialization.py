@@ -2509,3 +2509,103 @@ class TestMaximumWaterSaturation:
             n_cells=2,
         )
         np.testing.assert_allclose(largest, [1.0, 1.0])
+
+
+class TestCapillaryInversionAtTheTablePoints:
+    """The capillary pressure curves are sampled at the table's own saturations too."""
+
+    WATER = np.array([0.2, 0.3, 0.55, 0.9, 1.0])
+    PRESSURE = np.array([10.0, 6.0, 3.0, 0.5, 0.0])
+
+    def table(self, axis: str = "water") -> typing.Any:
+        from bores.blackoil.satfunc.capillary_pressure.tables import (
+            ThreePhaseCapillaryPressureTable,
+            TwoPhaseCapillaryPressureTable,
+        )
+
+        if axis == "water":
+            oil_water = TwoPhaseCapillaryPressureTable(
+                wetting_phase="water",
+                non_wetting_phase="oil",
+                reference_saturation=self.WATER,
+                capillary_pressure=self.PRESSURE,
+                reference_phase="wetting",
+                dtype=np.float64,
+            )
+        else:
+            oil_water = TwoPhaseCapillaryPressureTable(
+                wetting_phase="water",
+                non_wetting_phase="oil",
+                reference_saturation=(1.0 - self.WATER)[::-1],
+                capillary_pressure=self.PRESSURE[::-1],
+                reference_phase="non_wetting",
+                dtype=np.float64,
+            )
+        gas_oil = TwoPhaseCapillaryPressureTable(
+            wetting_phase="oil",
+            non_wetting_phase="gas",
+            reference_saturation=np.array([0.0, 0.35, 0.8]),
+            capillary_pressure=np.array([0.0, 1.0, 4.0]),
+            reference_phase="non_wetting",
+            dtype=np.float64,
+        )
+        return ThreePhaseCapillaryPressureTable(oil_water_table=oil_water, gas_oil_table=gas_oil)
+
+    def fractions(self, curve: str, axis: str = "water") -> np.ndarray:
+        return initialization.get_table_saturation_fractions(
+            capillary_pressure=self.table(axis),
+            curve=curve,  # type: ignore[arg-type]
+            connate_water_saturation=0.2,
+            fractions=np.linspace(0.0, 1.0, 5),
+        )
+
+    @pytest.mark.parametrize("axis", ["water", "oil"])
+    def test_the_water_curve_has_a_sample_at_each_table_saturation(self, axis: str) -> None:
+        fractions = self.fractions("water", axis)
+        sampled = 0.2 + fractions * (1.0 - 0.2)
+        for saturation in self.WATER:
+            assert np.min(np.abs(sampled - saturation)) < 1e-12
+
+    def test_the_gas_curve_has_a_sample_at_each_table_saturation(self) -> None:
+        sampled = self.fractions("gas") * (1.0 - 0.2)
+        for saturation in (0.0, 0.35, 0.8):
+            assert np.min(np.abs(sampled - saturation)) < 1e-12
+
+    def test_the_samples_increase_and_do_not_repeat(self) -> None:
+        fractions = self.fractions("water")
+        assert fractions[0] == 0.0
+        assert fractions[-1] == 1.0
+        assert np.all(np.diff(fractions) > 0.0)
+
+    def test_a_curve_that_is_not_tabulated_keeps_the_even_samples(self) -> None:
+        even = np.linspace(0.0, 1.0, 5)
+        result = initialization.get_table_saturation_fractions(
+            capillary_pressure=LinearCapillaryPressure(),  # type: ignore[arg-type]
+            curve="water",
+            connate_water_saturation=0.2,
+            fractions=even,
+        )
+        np.testing.assert_array_equal(result, even)
+
+    @pytest.mark.parametrize("target", [6.0, 3.0, 0.5])
+    def test_a_target_at_a_table_point_is_inverted_to_its_saturation_with_few_samples(
+        self, target: float
+    ) -> None:
+        depths = np.array([10.0])
+        water_profile = (np.array([0.0, 100.0]), np.array([1000.0, 1043.0]))
+        zeros = np.zeros(1)
+        result = initialization.get_saturations_from_capillary_pressure(
+            depths=depths,
+            oil_pressure=np.interp(depths, *water_profile) + target,
+            connate_water_saturation=np.full(1, 0.2),
+            residual_oil_saturation_water=zeros,
+            residual_oil_saturation_gas=zeros,
+            residual_gas_saturation=zeros,
+            capillary_pressure=self.table(),
+            water_profile=water_profile,
+            gas_profile=None,
+            dtype=np.float64,
+            saturation_samples=6,
+        )
+        expected = self.WATER[list(self.PRESSURE).index(target)]
+        assert result.water_saturation[0] == pytest.approx(expected, abs=1e-3)

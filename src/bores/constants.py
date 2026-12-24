@@ -1426,7 +1426,7 @@ DEFAULT_CONSTANTS: dict[str, typing.Any | Constant | ConstantFactory] = {
     "CAPILLARY_INVERSION_SATURATION_SAMPLES": Constant(
         value=100,
         description=(
-            "Sample count of the saturation grid used to invert capillary pressure curves during initialization."
+            "Number of evenly spaced samples on the saturation grid used to invert capillary pressure curves during initialization, to which the table's own saturation points are added."
         ),
         unit="dimensionless",
     ),
