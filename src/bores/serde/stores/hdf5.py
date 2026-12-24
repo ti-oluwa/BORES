@@ -651,6 +651,8 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
                 raise IndexError(f"Entry index {indices[0]} is out of range")
             return
 
+        # The file is open while the names are listed and while one entry is read, never while
+        # the caller holds an item, so a loop that stops early does not keep it locked
         with self._get_file("r") as f:
             if indices is not None:
                 names = []
@@ -668,10 +670,11 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
                     if predicate is None or predicate(entry_meta):
                         names.append(name)
 
-            for name in names:
-                logger.debug(f"{self.__class__.__name__}: loading entry {name}")
+        for name in names:
+            logger.debug(f"{self.__class__.__name__}: loading entry {name}")
+            with self._get_file("r") as f:
                 loaded = typ.load(self._read_entry(typing.cast(h5py.Group, f[name])))
-                yield validator(loaded) if validator is not None else loaded
+            yield validator(loaded) if validator is not None else loaded
 
     def _get_committed_names(self) -> list[str]:
         """

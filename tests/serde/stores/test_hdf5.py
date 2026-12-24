@@ -163,6 +163,25 @@ class TestCrashRecovery:
         assert next(store.load(Sample)).step == 1
 
 
+class TestHalfReadGenerator:
+    """A `load` that is not read to the end does not keep the file locked."""
+
+    def test_another_store_object_can_append_meanwhile(self, store: HDF5Store) -> None:
+        store.dump([make_sample(step=step) for step in range(3)])
+        loading = store.load(Sample)
+        assert next(loading).step == 0
+        HDF5Store(store.filepath).append(make_sample(step=3))
+        assert [sample.step for sample in loading] == [1, 2]
+        assert store.count() == 4
+
+    def test_entries_written_after_the_listing_are_not_seen(self, store: HDF5Store) -> None:
+        store.dump([make_sample(step=0), make_sample(step=1)])
+        loading = store.load(Sample)
+        assert next(loading).step == 0
+        store.append(make_sample(step=2))
+        assert [sample.step for sample in loading] == [1]
+
+
 class FreeSpace(typing.NamedTuple):
     total: int
     used: int
