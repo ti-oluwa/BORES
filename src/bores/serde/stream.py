@@ -649,7 +649,7 @@ class DataStream(typing.Generic[SerializableT]):
                         self.save_checkpoint(item=item)
             finally:
                 close_iterator(self.source)
-            self._consumed = True
+                self._consumed = True
             return
 
         io_mode = "async" if self.background_io else "sync"
@@ -672,6 +672,9 @@ class DataStream(typing.Generic[SerializableT]):
                 self._buffer(item, stopping=False)
         finally:
             close_iterator(self.source)
+            # Also when the consumer left early: the source is closed, so a second loop must not
+            # look like a fresh one that has nothing to give
+            self._consumed = True
 
         # Flush whatever is left
         if self._batch and self.auto_save:
@@ -867,6 +870,10 @@ class DataStream(typing.Generic[SerializableT]):
         entries have no I/O cost. When both `indices` and `predicate` are
         supplied, `indices` takes priority and `predicate` is ignored.
 
+        Items still in the batch are written first (unless `auto_save` is off), and with
+        `background_io` the call waits for the worker, so the replay holds everything handed to
+        the stream so far.
+
         Note: each call to `replay(...)` continues to increment `yield_count`.
         Replaying 100 items after streaming 100 items gives `yield_count == 200`.
 
@@ -891,6 +898,14 @@ class DataStream(typing.Generic[SerializableT]):
             raise StreamError("Cannot replay: no store provided")
 
         logger.debug(f"Replaying from {self.store}")
+
+        # What was handed over but is not in the store yet would be missing from the replay: the
+        # batch, and what the worker still has to write. With `auto_save` off the batch is the
+        # caller's to flush, so only the worker is waited for.
+        if self.auto_save:
+            self.flush(block=True)
+        elif self.background_io:
+            self._wait_for_queue()
 
         items = None
         try:

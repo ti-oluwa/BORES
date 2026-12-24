@@ -449,6 +449,63 @@ class TestInterpreterExit:
         assert abandoned_reference() is None
 
 
+class TestReplayAfterUnfinishedWrites:
+    """A replay or a second loop gives what the stream holds, or says why it cannot."""
+
+    def test_an_item_that_was_put_and_not_flushed_is_replayed(self, tmp_path: Path) -> None:
+        store = HDF5Store(tmp_path / "put.h5")
+        stream = DataStream(Sample, store=store, batch_size=10)
+        stream.put(make_sample(step=0))
+        assert [item.step for item in stream.replay()] == [0]
+        assert [item.step for item in stream] == [0]
+
+    def test_a_replay_waits_for_the_background_worker(self, tmp_path: Path) -> None:
+        store = HDF5Store(tmp_path / "background.h5")
+        with DataStream(Sample, store=store, batch_size=1, background_io=True) as stream:
+            for step in range(30):
+                stream.put(make_sample(step=step))
+            assert [item.step for item in stream.replay()] == list(range(30))
+
+    def test_an_item_left_in_the_batch_is_not_replayed_when_auto_save_is_off(
+        self, tmp_path: Path
+    ) -> None:
+        stream = DataStream(
+            Sample, store=HDF5Store(tmp_path / "manual.h5"), batch_size=10, auto_save=False
+        )
+        stream.put(make_sample(step=0))
+        assert list(stream.replay()) == []
+        stream.flush()
+        assert [item.step for item in stream.replay()] == [0]
+
+    def test_a_second_loop_after_an_early_exit_says_the_source_is_used(
+        self, tmp_path: Path
+    ) -> None:
+        stream = DataStream(
+            Sample,
+            source=produce(5),
+            store=HDF5Store(tmp_path / "break.h5"),
+            batch_size=1,
+            auto_replay=False,
+        )
+        iterator = iter(stream)
+        next(iterator)
+        iterator.close()
+        with pytest.raises(StreamError, match="consumed"):
+            list(stream)
+
+    def test_a_second_loop_after_an_early_exit_replays_what_was_saved(
+        self, tmp_path: Path
+    ) -> None:
+        stream = DataStream(
+            Sample, source=produce(5), store=HDF5Store(tmp_path / "break.h5"), batch_size=1
+        )
+        iterator = iter(stream)
+        next(iterator)
+        next(iterator)
+        iterator.close()
+        assert [item.step for item in stream] == [0, 1]
+
+
 class TestFailedWrites:
     """A write that fails is reported, and what was not written is not lost silently."""
 

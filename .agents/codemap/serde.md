@@ -20,4 +20,4 @@ Files: `stores/factory.py` `open_store(path, **options)` picks the backend from 
 
 Core fixes found by the domain round trips (`tests/serde/test_domain_round_trips.py`): the fallback unstructure hook turns enums into their values and dtypes into names; fields with `init=False` are dumped but skipped on load; `X | None` (PEP 604) counts as optional, and a union of array types (`Array[1D] | Array[2D] | None`) uses the array handler.
 
-`DataStream` applies `validator` only when writing (`store`, `checkpoint_store`); `replay(validator=...)` is the separate load-time hook.
+`DataStream.replay()` first writes the batch (unless `auto_save=False`) and waits for the background worker, so it holds everything put so far; a loop left early marks the stream consumed. `DataStream` applies `validator` only when writing (`store`, `checkpoint_store`); `replay(validator=...)` is the separate load-time hook.
