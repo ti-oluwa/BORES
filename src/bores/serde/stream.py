@@ -19,7 +19,7 @@ from bores.logs.utils import format_duration
 from bores.serde.base import SerializableT
 from bores.serde.stores.base import DataStore, EntryMeta
 from bores.serde.utils import close_iterator
-from bores.types import Integer, Number
+from bores.types import Boolean, Integer, Number
 
 __all__ = ["DataStream", "StreamProgress"]
 
@@ -176,14 +176,14 @@ class DataStream(typing.Generic[SerializableT]):
         batch_size: Integer = DEFAULT_BATCH_SIZE,
         validator: typing.Callable[[SerializableT], SerializableT] | None = None,
         meta: typing.Callable[[SerializableT], dict[str, typing.Any]] | None = None,
-        auto_save: bool = True,
-        auto_replay: bool = True,
-        save: typing.Callable[[SerializableT], bool] | bool = True,
+        auto_save: Boolean = True,
+        auto_replay: Boolean = True,
+        save: typing.Callable[[SerializableT], Boolean] | Boolean = True,
         checkpoint_store: DataStore[SerializableT, typing.Any] | None = None,
-        checkpoint_interval: int | None = None,
+        checkpoint_interval: Integer | None = None,
         max_batch_memory_usage: Number | None = DEFAULT_MAX_BATCH_MEMORY_MB,
-        raise_on_checkpoint_error: bool = False,
-        background_io: bool = False,
+        raise_on_checkpoint_error: Boolean = False,
+        background_io: Boolean = False,
         max_queue_size: Integer = DEFAULT_MAX_QUEUE_SIZE,
         max_queue_memory_usage: Number | None = DEFAULT_MAX_QUEUE_MEMORY_MB,
         io_thread_name: str = "stream-io-worker",
@@ -310,10 +310,10 @@ class DataStream(typing.Generic[SerializableT]):
         self._yield_count: int = 0
         self._saved_count: int = 0
         self._checkpoints_count: int = 0
-        self._started: bool = False
+        self._started: Boolean = False
         self._uses_save_func = callable(save)
-        self._consumed: bool = False
-        self._closed: bool = False
+        self._consumed: Boolean = False
+        self._closed: Boolean = False
         self._batch_memory_usage_mb: float = 0.0
 
         # Async I/O infrastructure
@@ -579,7 +579,7 @@ class DataStream(typing.Generic[SerializableT]):
             )
             raise
 
-    def _buffer(self, item: SerializableT, *, stopping: bool) -> None:
+    def _buffer(self, item: SerializableT, *, stopping: Boolean) -> None:
         """
         Books an item the consumer has finished with: batches it for saving, then flushes and
         checkpoints as configured. `stopping` is set when the consumer left the loop early, in
@@ -1003,7 +1003,7 @@ class DataStream(typing.Generic[SerializableT]):
         self._yield_count += 1
         self._buffer(item, stopping=False)
 
-    def flush(self, block: bool = False) -> None:
+    def flush(self, block: Boolean = False) -> None:
         """
         Flushes the accumulated batch to the store manually.
 
@@ -1290,7 +1290,7 @@ class DataStream(typing.Generic[SerializableT]):
         return self._yield_count
 
     @property
-    def is_consumed(self) -> bool:
+    def is_consumed(self) -> Boolean:
         """
         Checks if the underlying iterable has been exhausted.
 
