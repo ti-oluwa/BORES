@@ -13,7 +13,7 @@ bores.configure_logging(
     background=True,
 )
 
-df = DeckFile("data/spe9/SPE9.DATA", encoding="utf-8")
+df = DeckFile("data/spe9/SPE9_CP.DATA", encoding="utf-8")
 # One call loads a compiled model, initial reservoir state, and schedule, read from the deck.
 case = SimulationCase.from_deck(df, temperature=200.0)
 
@@ -30,6 +30,13 @@ history = HistoryObserver()
     display="panel",
     observers=[history],
     metrics=[bores.peak_rss, bores.process_rss],
+    newton_options=bores.NewtonOptions(
+        # linear_solver="gmres",
+        newton_tolerance=1e-3,
+        linear_tolerance=1e-12,
+        # reuse_factorization=True,
+        relaxed_newton_tolerance=1e-2,
+    ),
 )
 print(history.describe())
 print(summary.report.as_dataframe().tail() if summary.report else "No summary report")
