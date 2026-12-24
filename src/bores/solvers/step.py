@@ -13,6 +13,7 @@ import numba
 import numpy as np
 
 from bores.errors import SimulationError
+from bores.profile import NUMBER_OF_ENTRIES, STEP_BOUNDARY
 from bores.reservoir.boundary.cache import commit_boundary_conditions
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.assembly import begin_step
@@ -23,7 +24,6 @@ from bores.solvers.formulation import (
     regime_flags_from_tag,
 )
 from bores.solvers.newton import NewtonFailure, NewtonResult, run_newton
-from bores.solvers.profile import NUMBER_OF_ENTRIES, STEP_BOUNDARY
 from bores.solvers.ratio_limits import commit_ratios, limits_active
 from bores.solvers.wells import (
     couple_wells,
@@ -67,7 +67,7 @@ def solve_timestep(
     :param maximum_saturation_change: The most the saturation of any phase of a cell may change in
         the step, `None` or zero for no limit. A step that converges but moves further is refused.
     :param profile: Where the time of each phase and the counts of the attempt are written, a list
-        as `bores.solvers.profile.new_profile` makes it, set to zero first. `None` takes no reading.
+        as `bores.profile.new_profile` makes it, set to zero first. `None` takes no reading.
     :returns: The Newton result. If it did not converge or was refused, the state is back at the
         step's start and `reason` says why.
     """

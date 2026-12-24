@@ -402,7 +402,7 @@ class TestSolverTime:
     def test_the_shares_are_those_of_the_steps_so_far(self) -> None:
         from rich.console import Console
 
-        from bores.solvers.profile import NUMBER_OF_SOLVER_PHASES
+        from bores.profile import NUMBER_OF_SOLVER_PHASES
 
         panel = LivePanelObserver()
         seconds = (3.0, 1.0, *(0.0,) * (NUMBER_OF_SOLVER_PHASES - 2))

@@ -16,6 +16,7 @@ from bores.errors import LocalLocksError, ValidationError
 from bores.filesystem.files import refresh_directory
 from bores.filesystem.locks import FileLock
 from bores.filesystem.names import get_path_length_problem
+from bores.profile import RunProfile
 from bores.serde.stores.base import DIRECTORY_STORE_EXTRA_LENGTH
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.results import RunSummary
@@ -44,7 +45,6 @@ from bores.simulation.ensemble.results.identity import (
 from bores.simulation.ensemble.results.states import estimate_state_bytes
 from bores.simulation.ensemble.scheduler import MemberState
 from bores.simulation.monitoring.metrics import Metric
-from bores.simulation.profile import RunProfile
 from bores.solvers.ledger import MaterialBalanceLedger
 from bores.types import Boolean
 

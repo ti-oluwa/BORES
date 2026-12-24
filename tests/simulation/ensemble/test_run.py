@@ -101,7 +101,7 @@ class TestMembersRunLikeCases:
     def test_each_member_summary_carries_the_profile_of_its_own_run(
         self, days: dict[str, Number], summary: EnsembleSummary
     ) -> None:
-        from bores.solvers.profile import ATTEMPTS, NEWTON_ITERATIONS
+        from bores.profile import ATTEMPTS, NEWTON_ITERATIONS
 
         profiles = []
         for name in days:

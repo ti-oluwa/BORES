@@ -10,9 +10,9 @@ import typing
 import attrs
 
 from bores.blackoil.state import BlackOilModelState
+from bores.profile import RunProfile
 from bores.schedule.summary import SummaryReport
 from bores.simulation.monitoring.reports import StepReport
-from bores.simulation.profile import RunProfile
 from bores.solvers.ledger import MaterialBalanceLedger
 from bores.types import Boolean, Integer, Number
 

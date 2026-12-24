@@ -18,6 +18,7 @@ import scipy.sparse as sparse
 from scipy.sparse.linalg import LinearOperator
 
 from bores.errors import PreconditionerError, SimulationError, SolverError
+from bores.profile import LINEAR_ITERATIONS, LINEAR_SETUP, LINEAR_SOLVE
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.boundary import AquiferLowRank, get_aquifer_coupling, get_aquifer_low_rank
 from bores.solvers.linear.krylov import (
@@ -33,7 +34,6 @@ from bores.solvers.linear.merge import build_merged_blocks, convert_blocks_to_ma
 from bores.solvers.linear.preconditioners import build_preconditioner
 from bores.solvers.linear.scaling import scale_system
 from bores.solvers.linear.solvers import solve_system
-from bores.solvers.profile import LINEAR_ITERATIONS, LINEAR_SETUP, LINEAR_SOLVE
 from bores.solvers.wells import get_cross_entries
 from bores.solvers.workspace import SolverWorkspace
 from bores.types import Boolean, Integer, Number
@@ -439,7 +439,7 @@ def solve_linear_system(
     :param memory: What the earlier solves of this Newton loop left, which
         `newton_options.reuse_factorization` lets this solve reuse. It is updated.
     :param profile: Where the time of the matrix build (`LINEAR_SETUP`), of the solve
-        (`LINEAR_SOLVE`) and its iterations are added, a list as `bores.solvers.profile.new_profile`
+        (`LINEAR_SOLVE`) and its iterations are added, a list as `bores.profile.new_profile`
         makes it. `None` takes no reading.
     :returns: The relative residual, the number of Krylov iterations of the solve and the clock
         reading at its end.

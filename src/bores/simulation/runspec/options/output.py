@@ -5,7 +5,7 @@ import typing
 import attrs
 from typing_extensions import Self
 
-from bores.simulation.profile import default_profile
+from bores.profile import default_profile
 from bores.types import Boolean, Integer, Number
 from bores.updates import update
 from bores.validation import ValidationReport, validator

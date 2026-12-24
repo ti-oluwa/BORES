@@ -111,7 +111,7 @@ class WellReport:
 class StepProfile:
     """Where the time and the work of one accepted step went, as a few numbers.
 
-    The phases are those of `bores.solvers.profile` that the solver times, in the order of its
+    The phases are those of `bores.profile` that the solver times, in the order of its
     constants (`PHASE_LABELS`). The step's own attempt, the one that was accepted, is what `seconds`
     holds; the attempts that were cut before it are in `wasted_seconds`. A report keeps no more
     than this, a tuple of floats and three numbers, whatever the size of the model.
