@@ -223,6 +223,7 @@ class TestScaledSolve:
             assembled.system.update, expected, rtol=1e-5, atol=1e-7 * np.abs(expected).max()
         )
         assert result.residual_norm < 1e-8
+        assert result.iterations > 0
 
     @pytest.mark.parametrize("scaling", ["row", "column", ("row", "column"), ("column", "row")])
     @pytest.mark.parametrize(

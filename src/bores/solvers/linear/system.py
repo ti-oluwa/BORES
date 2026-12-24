@@ -514,4 +514,7 @@ def solve_linear_system(
     else:
         applied = get_matrix() @ solution
     residual = np.linalg.norm(applied - rhs)
-    return LinearSolveResult(residual_norm=residual / norm if norm > 0.0 else 0.0, iterations=0)  # type: ignore[arg-type]
+    return LinearSolveResult(
+        residual_norm=residual / norm if norm > 0.0 else 0.0,  # type: ignore[arg-type]
+        iterations=0 if compiled is None else compiled.iterations,
+    )
