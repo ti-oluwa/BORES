@@ -1,6 +1,8 @@
 """Tests for `bores.serde.stores.base`, and the behaviour every store shares."""
 
+import datetime
 import typing
+import uuid
 from pathlib import Path
 
 import attrs
@@ -471,13 +473,23 @@ class TestUntypedValues:
         [
             {"oil/water": 1.0, "a.b": {"c:d": 2}, "": 3},
             {"__nonfinite__": "nan"},
+            {"large": 2**70, "negative": -(2**63), "point": complex(-0.0, 2.5)},
             {"inner": {"__dataset__": "pressure"}, "list": [{"__bytes__": "AA=="}]},
         ],
-        ids=["separators", "like_a_tag", "nested_like_a_tag"],
+        ids=["separators", "like_a_tag", "wide_numbers", "nested_like_a_tag"],
     )
-    def test_keys_can_be_any_text(self, store: DataStore, extras: dict[str, typing.Any]) -> None:
+    def test_keys_and_numbers_survive(
+        self, store: DataStore, extras: dict[str, typing.Any]
+    ) -> None:
         store.dump([Untyped(extras=extras)])
         assert next(store.load(Untyped)).extras == extras
+
+    @pytest.mark.parametrize("value", [datetime.date(2020, 1, 1), uuid.UUID(int=1), {1, 2}])
+    def test_what_would_load_as_something_else_is_refused(
+        self, array_store: DataStore, value: typing.Any
+    ) -> None:
+        with pytest.raises(StorageError, match=r"extras\.inner"):
+            array_store.dump([Untyped(extras={"inner": value})])
 
     @pytest.mark.parametrize("size", [3, 5000], ids=["small", "large"])
     def test_arrays_stay_arrays_whatever_their_keys(

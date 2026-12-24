@@ -14,7 +14,7 @@ Who uses it: `ReservoirState`, `WellStates`, `PVTTable(s)`, `RockCompressibility
 
 Durability and integrity notes: `HDF5Store.append` flushes each entry when a handle is open, so a killed process keeps what it wrote (about 0.3 ms each; `flush_interval` makes it rarer). `ListFileStore.close` keeps the entries when the final write fails, so closing again retries. The YAML store reads with its own `StoreLoader` (a `SafeLoader`, so no Python tags) and writes with `StoreDumper`, leaving the global PyYAML state alone. Zarr arrays are created without a fill value and reading one with a missing chunk raises `StorageError`. The registrar reads a class's own key from `cls.__dict__`, so a subclass never inherits and replaces its parent, and a key held by another class is refused unless `override`. `DataStream` refuses a `checkpoint_store` that is the data `store`. Review with open decisions: scratchpad `serde-review.md` (type tags, new defaults, store factory, schema version).
 
-Value fidelity: `stores/utils.py` `to_storable`/`from_storable` tag what JSON cannot hold (non-finite floats, bytes, mappings with non-string keys, and mappings that look like a tag). All four stores use them.
+Value fidelity: `stores/utils.py` `to_storable`/`from_storable` tag what JSON cannot hold (non-finite floats, integers of more than 64 bits, complex numbers, bytes, mappings with non-string keys, and mappings that look like a tag). All four stores use them.
 
 Files: `stores/factory.py` `open_store(path, **options)` picks the backend from `.zarr`/`.h5`/`.json`/`.yaml` (exported as `bores.serde.open_store`); `StoreSerializable` has `read(store)`/`save(store)` and `from_file(path)`/`to_file(path, store_options=...)`.
 

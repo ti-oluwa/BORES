@@ -106,11 +106,21 @@ def normalize_loaded_value(value: typing.Any) -> typing.Any:
 _NONFINITE_TAG = "__nonfinite__"
 _BYTES_TAG = "__bytes__"
 _MAPPING_TAG = "__mapping__"
+_INTEGER_TAG = "__integer__"
+_COMPLEX_TAG = "__complex__"
 _ARRAY_TAG = "__array__"
 """Marks an array that is written in the document itself, in the wire format."""
 _DATASET_TAG = "__dataset__"
 """Marks an array that is stored apart from the document, under the name that follows."""
-_TAGS = frozenset({_NONFINITE_TAG, _BYTES_TAG, _MAPPING_TAG, _ARRAY_TAG, _DATASET_TAG})
+_TAGS = frozenset({
+    _NONFINITE_TAG,
+    _BYTES_TAG,
+    _MAPPING_TAG,
+    _INTEGER_TAG,
+    _COMPLEX_TAG,
+    _ARRAY_TAG,
+    _DATASET_TAG,
+})
 
 ArrayHandler = typing.Callable[[AnyArray, tuple[str, ...]], typing.Any]
 """Replaces an array, found at a path of keys and positions, by what the document will hold."""
@@ -125,24 +135,28 @@ def to_storable(
     """
     Returns `value` with everything JSON cannot hold tagged, so a JSON round trip is exact.
 
-    Non-finite floats (JSON writes them as `null`), `bytes`, and mappings whose keys are not all
-    strings are replaced by single-key tagged mappings, numpy scalars become Python scalars, and
-    tuples become lists. A mapping that looks like a tag itself is tagged too, so it is not taken
-    for one. `from_storable` undoes it.
+    Non-finite floats (JSON writes them as `null`), integers of more than 64 bits, complex numbers,
+    `bytes`, and mappings whose keys are not all strings are replaced by single-key tagged
+    mappings, numpy scalars become Python scalars, and tuples become lists. A mapping that looks
+    like a tag itself is tagged too, so it is not taken for one. `from_storable` undoes it.
 
     :param value: A value made of mappings, sequences, scalars and arrays.
     :param path: The keys and positions that lead to `value`.
     :param replace_array: What to put in the place of a numpy array. Arrays pass through untouched
         if it is not given.
     :returns: The same value with the tags applied.
+    :raises TypeError: If `replace_array` is given and the value holds an object of a type that
+        would not load as what it was, such as a date.
     """
     kind = type(value)
     if kind is float:
         if math.isfinite(value):
             return value
         return {_NONFINITE_TAG: "nan" if math.isnan(value) else ("inf" if value > 0 else "-inf")}
-    if value is None or kind is str or kind is int or kind is bool:
+    if value is None or kind is str or kind is bool:
         return value
+    if kind is int:
+        return value if -(1 << 63) <= value < 1 << 64 else {_INTEGER_TAG: str(value)}
     if isinstance(value, np.ndarray):
         return value if replace_array is None else replace_array(value, path)
     if isinstance(value, np.generic):
@@ -151,6 +165,8 @@ def to_storable(
         return to_storable(float(value))
     if isinstance(value, (str, int)):
         return value
+    if isinstance(value, complex):
+        return {_COMPLEX_TAG: [to_storable(value.real), to_storable(value.imag)]}
     if isinstance(value, bytes):
         return {_BYTES_TAG: base64.b64encode(value).decode("ascii")}
     if isinstance(value, Mapping):
@@ -177,6 +193,9 @@ def to_storable(
             to_storable(item, path=(*path, str(position)), replace_array=replace_array)
             for position, item in enumerate(value)
         ]
+    if replace_array is not None:
+        # The JSON writer would turn a date or a UUID into text, which loads as a string
+        raise TypeError(f"Type is not storable: {kind.__name__}, at {'.'.join(path)!r}")
     return value
 
 
@@ -201,6 +220,10 @@ def from_storable(
             return float(payload)
         if tag == _BYTES_TAG:
             return base64.b64decode(payload)
+        if tag == _INTEGER_TAG:
+            return int(payload)
+        if tag == _COMPLEX_TAG:
+            return complex(*from_storable(payload))
         if tag == _MAPPING_TAG:
             return {
                 _hashable(from_storable(key)): from_storable(item, read_array=read_array)
