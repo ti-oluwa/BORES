@@ -3,9 +3,11 @@
 import typing
 from pathlib import Path
 
+import attrs
 import pytest
 
 from bores.errors import StorageError
+from bores.serde import Serializable
 from bores.serde.stores._listfile import ListFileStore
 from bores.serde.stores.base import atomic_write
 from bores.serde.stores.json import JSONStore
@@ -16,6 +18,13 @@ FILE_STORES: dict[str, typing.Callable[[Path], ListFileStore]] = {
     "json": lambda directory: JSONStore(directory / "data.json"),
     "yaml": lambda directory: YAMLStore(directory / "data.yaml"),
 }
+
+
+@attrs.define
+class Anything(Serializable):
+    """Holds a value of any type, some of which no file format can store."""
+
+    value: typing.Any
 
 
 @pytest.fixture(params=list(FILE_STORES))
@@ -54,6 +63,25 @@ class TestOpenSession:
                 file_store.append(make_sample(step=0))
             assert not file_store.filepath.exists()
         assert file_store.count() == 1
+
+
+class TestValueThatCannotBeStored:
+    """The append of such a value fails there, where the caller can react, and costs nothing else."""
+
+    def test_the_good_entries_of_the_session_are_written(self, file_store: ListFileStore) -> None:
+        with file_store(mode="a"):
+            file_store.append(Anything(value=1))
+            with pytest.raises(StorageError, match="cannot be stored"):
+                file_store.append(Anything(value=object()))
+            file_store.append(Anything(value=3))
+        assert [entry.value for entry in file_store.load(Anything)] == [1, 3]
+
+    def test_a_dump_inside_a_session_is_refused_whole(self, file_store: ListFileStore) -> None:
+        with file_store(mode="a"):
+            file_store.append(Anything(value=1))
+            with pytest.raises(StorageError, match="cannot be stored"):
+                file_store.dump([Anything(value=2), Anything(value=object())])
+        assert [entry.value for entry in file_store.load(Anything)] == [1]
 
 
 class TestReadMode:

@@ -77,6 +77,18 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
         """
         ...
 
+    def _check_record(self, record: EntryRecord) -> None:
+        """
+        Checks that `record` can be written, by encoding it once and throwing the result away.
+
+        Called for the records of an open session, which are only written when the session ends:
+        a value no file can hold would fail then and cost the whole session. The encoding is done
+        a second time when the file is written.
+
+        :param record: One entry.
+        :raises StorageError: If the file format cannot hold a value of the record.
+        """
+
     def open(self, mode: str = "a", **kwargs: typing.Any) -> None:
         """
         Loads the file into memory as `self._handle` (a list).
@@ -125,8 +137,8 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
             f"{self.__class__.__name__} closed (wrote {len(items)} entries): {self.filepath}"
         )
 
-    @staticmethod
     def _build_record(
+        self,
         index: int,
         item: SerializableT,
         validator: DataValidator[SerializableT] | None,
@@ -134,12 +146,15 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
     ) -> EntryRecord:
         if validator is not None:
             item = validator(item)
-        return {
+        record = {
             "_index": index,
             "_group_name": _get_group_name(index),
             "_meta": meta(item) if meta is not None else {},
             "data": to_storable(item.dump()),
         }
+        if self._handle is not None:
+            self._check_record(record)
+        return record
 
     def _is_read_only(self) -> bool:
         return self._read_only
@@ -161,8 +176,9 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
             for index, item in enumerate(data)
         )
         if self._handle is not None:
-            # Replace in-memory list; file written on close()
-            self._handle[:] = items
+            # Replace in-memory list; file written on close(). The list is complete before it
+            # replaces the old one, so a record that cannot be stored leaves the entries alone
+            self._handle[:] = list(items)
         else:
             self._write_items(items)
 

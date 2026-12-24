@@ -68,6 +68,12 @@ class JSONStore(ListFileStore[SerializableT]):
             )
         return items
 
+    def _check_record(self, record: EntryRecord) -> None:
+        try:
+            safe_json_dumps(record)
+        except Exception as exc:
+            raise StorageError(f"The entry cannot be stored as JSON: {exc}") from exc
+
     def _write_items(self, items: typing.Iterable[EntryRecord]) -> None:
         with atomic_write(self.filepath) as file:
             file.write(b"[")

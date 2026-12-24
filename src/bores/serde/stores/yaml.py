@@ -161,6 +161,12 @@ class YAMLStore(ListFileStore[SerializableT]):
             )
         return items
 
+    def _check_record(self, record: EntryRecord) -> None:
+        try:
+            yaml.dump([record], Dumper=StoreDumper, sort_keys=False)
+        except Exception as exc:
+            raise StorageError(f"The entry cannot be stored as YAML: {exc}") from exc
+
     def _write_items(self, items: typing.Iterable[EntryRecord]) -> None:
         is_empty = True
         with atomic_write(self.filepath, mode="w", encoding="utf-8") as file:
