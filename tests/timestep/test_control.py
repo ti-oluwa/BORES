@@ -9,6 +9,7 @@ import pytest
 
 from bores.constants import c
 from bores.errors import TimingError, ValidationError
+from bores.timestep import control
 from bores.timestep.control import (
     RETUNABLE_SETTINGS,
     StepMetrics,
@@ -184,6 +185,40 @@ class TestValidation:
     ) -> None:
         with pytest.raises(ValidationError, match=message):
             make_timer(**overrides)
+
+    @pytest.mark.parametrize(
+        ("setting", "constant"),
+        [
+            ("maximum_cfl", "MAXIMUM_CFL"),
+            ("cfl_safety_margin", "CFL_SAFETY_MARGIN"),
+            ("backoff_factor", "BACKOFF_FACTOR"),
+            ("aggressive_backoff_factor", "AGGRESSIVE_BACKOFF_FACTOR"),
+            ("maximum_rejections", "MAXIMUM_REJECTIONS"),
+            ("growth_cooldown_steps", "GROWTH_COOLDOWN_STEPS"),
+            ("maximum_growth_per_step", "MAXIMUM_GROWTH_PER_STEP"),
+            ("step_size_smoothing", "STEP_SIZE_SMOOTHING"),
+            ("target_utilization", "TARGET_UTILIZATION"),
+            ("target_stretch", "TARGET_STRETCH"),
+            ("metrics_history_size", "METRICS_HISTORY_SIZE"),
+            ("failure_memory_window", "FAILURE_MEMORY_WINDOW"),
+            ("newton_iteration_target", "NEWTON_ITERATION_TARGET"),
+            ("newton_growth_damping", "NEWTON_GROWTH_DAMPING"),
+            ("fast_growth_limit", "FAST_GROWTH_LIMIT"),
+            ("fast_growth_stretch", "FAST_GROWTH_STRETCH"),
+            ("fast_growth_recovery_steps", "FAST_GROWTH_RECOVERY_STEPS"),
+        ],
+    )
+    def test_a_setting_defaults_to_its_module_constant(self, setting: str, constant: str) -> None:
+        assert getattr(make_timer(), setting) == getattr(control, constant)
+
+    def test_the_constants_hold_the_documented_values(self) -> None:
+        timer = make_timer()
+        assert (timer.maximum_cfl, timer.maximum_rejections, timer.maximum_growth_per_step) == (
+            0.9,
+            10,
+            1.3,
+        )
+        assert (timer.step_size_smoothing, timer.target_stretch) == (0.5, 0.1)
 
     def test_equal_step_sizes_make_the_step_constant(self) -> None:
         assert make_timer(

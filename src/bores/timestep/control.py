@@ -24,12 +24,30 @@ from bores.utils import scale
 from bores.validation import ValidationReport, validator
 
 __all__ = [
+    "AGGRESSIVE_BACKOFF_FACTOR",
+    "BACKOFF_FACTOR",
+    "CFL_SAFETY_MARGIN",
+    "COMFORTABLE_UTILIZATION",
+    "FAILURE_CEILING_LOOSENING",
+    "FAILURE_CEILING_MARGIN",
+    "FAILURE_MEMORY_WINDOW",
     "FAST_GROWTH_LIMIT",
     "FAST_GROWTH_RECOVERY_STEPS",
     "FAST_GROWTH_STRETCH",
+    "GROWTH_COOLDOWN_STEPS",
+    "MAXIMUM_CFL",
+    "MAXIMUM_GROWTH_PER_STEP",
+    "MAXIMUM_REJECTIONS",
+    "METRICS_HISTORY_SIZE",
     "NEWTON_GROWTH_DAMPING",
     "NEWTON_ITERATION_TARGET",
+    "POST_FAILURE_GROWTH_LIMIT",
+    "REJECTION_WARNING_FRACTION",
     "RETUNABLE_SETTINGS",
+    "STEP_SIZE_HOLD_BAND",
+    "STEP_SIZE_SMOOTHING",
+    "TARGET_STRETCH",
+    "TARGET_UTILIZATION",
     "Time",
     "Timer",
     "TimerState",
@@ -37,6 +55,42 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
+MAXIMUM_CFL: Number = 0.9
+"""CFL number a step aims to stay under."""
+CFL_SAFETY_MARGIN: Number = 0.95
+"""Fraction of the CFL limit the step size aims for."""
+BACKOFF_FACTOR: Number = 0.5
+"""Factor the step size is multiplied by after a rejection that gives no specific signal."""
+AGGRESSIVE_BACKOFF_FACTOR: Number = 0.25
+"""Factor the step size is multiplied by after repeated consecutive rejections."""
+MAXIMUM_REJECTIONS: Integer = 10
+"""Consecutive rejections allowed before the run stops."""
+GROWTH_COOLDOWN_STEPS: Integer = 5
+"""Accepted steps needed after a rejection before growth beyond the post-failure limit is allowed."""
+MAXIMUM_GROWTH_PER_STEP: Number = 1.3
+"""Largest growth factor of the step size per accepted step."""
+POST_FAILURE_GROWTH_LIMIT: Number = 1.1
+"""Largest growth factor of the step size per accepted step during the cooldown after a rejection."""
+STEP_SIZE_SMOOTHING: Number = 0.5
+"""Share of an allowed increase in step size that is taken at once."""
+TARGET_UTILIZATION: Number = 0.8
+"""Fraction of a saturation, pressure or material balance limit the step size aims for."""
+COMFORTABLE_UTILIZATION: Number = 0.5
+"""Utilization of every limit below which the solver counts as comfortable."""
+STEP_SIZE_HOLD_BAND: Number = 0.9
+"""Fraction of the current size above which a smaller proposed size is ignored."""
+TARGET_STRETCH: Number = 0.1
+"""How far a step may stretch above the proposed size to land on a time target."""
+METRICS_HISTORY_SIZE: Integer = 10
+"""Recent steps whose metrics are kept."""
+FAILURE_MEMORY_WINDOW: Integer = 5
+"""Recent rejected step sizes that are kept."""
+REJECTION_WARNING_FRACTION: Number = 0.7
+"""Fraction of the allowed consecutive rejections at which a warning is logged."""
+FAILURE_CEILING_MARGIN: Number = 0.95
+"""Fraction of a rejected step size that the next sizes are held under."""
+FAILURE_CEILING_LOOSENING: Number = 1.15
+"""Factor the held rejected size is raised by with every accepted step."""
 NEWTON_ITERATION_TARGET: Integer = 8
 """Newton iterations a step should take."""
 NEWTON_GROWTH_DAMPING: Number = 3.2
@@ -309,7 +363,7 @@ class Timer:
     schedule and the deck's report times before the run starts. These are not saved by
     `dump_state`, since they are rebuilt from the schedule when a run is restarted.
     """
-    maximum_cfl: Number = 0.9
+    maximum_cfl: Number = MAXIMUM_CFL
     """
     CFL limit (max CFL number) for time step adjustments. The implicit solver does not report a
     CFL number, so `run` never feeds it; it is for drivers that pass `maximum_cfl_encountered`.
@@ -320,39 +374,39 @@ class Timer:
     and `growth_cooldown_steps` clean steps behind it). `None` uses `maximum_growth_per_step`.
     Set it above `maximum_growth_per_step` to recover faster through easy stretches of a run.
     """
-    backoff_factor: Number = 0.5
+    backoff_factor: Number = BACKOFF_FACTOR
     """
     Default factor by which to reduce time step size on failed steps.
 
     Only used when there is not enough information to intelligently determine a
     suitable backoff factor.
     """
-    aggressive_backoff_factor: Number = 0.25
+    aggressive_backoff_factor: Number = AGGRESSIVE_BACKOFF_FACTOR
     """Factor by which to aggressively reduce time step size on failed steps."""
     maximum_steps: Integer | None = None
     """Maximum number of time steps to run for."""
 
     # Adaptive parameters
-    growth_cooldown_steps: Integer = 5
+    growth_cooldown_steps: Integer = GROWTH_COOLDOWN_STEPS
     """Number of clean steps required after a rejection before growth beyond 10% per step is allowed."""
-    maximum_growth_per_step: Number = 1.3
+    maximum_growth_per_step: Number = MAXIMUM_GROWTH_PER_STEP
     """Maximum multiplicative growth allowed per step (e.g., 1.3 = 30% max growth)."""
-    cfl_safety_margin: Number = 0.95
+    cfl_safety_margin: Number = CFL_SAFETY_MARGIN
     """Fraction of the CFL limit the step size aims for. See `maximum_cfl`."""
-    target_utilization: Number = 0.8
+    target_utilization: Number = TARGET_UTILIZATION
     """
     Fraction of a saturation, pressure or material balance limit the step size aims for. A step
     that used less than this lets the step size grow, and one that used more than about 90% of
     the limit shrinks it.
     """
-    step_size_smoothing: Number = 0.5
+    step_size_smoothing: Number = STEP_SIZE_SMOOTHING
     """
     How much of an allowed increase in step size is taken at once, from 0 (exclusive) to 1.
 
     Only growth is smoothed. A reduction is always applied in full, so that the timer never
     delays a cut the solver needs. Set to 1.0 to take every allowed increase immediately.
     """
-    target_stretch: Number = 0.1
+    target_stretch: Number = TARGET_STRETCH
     """
     How far above the proposed size a step may stretch to land on the next time target instead
     of splitting the distance into more steps (0.1 allows 10%). Never exceeds `maximum_step_size`.
@@ -385,9 +439,9 @@ class Timer:
     says so once. Set to `True` to keep every step exactly constant and let events fire at the first
     step boundary after their time. The final step still ends exactly at `simulation_time`.
     """
-    metrics_history_size: Integer = 10
+    metrics_history_size: Integer = METRICS_HISTORY_SIZE
     """Number of recent steps to track for performance analysis."""
-    failure_memory_window: Integer = 5
+    failure_memory_window: Integer = FAILURE_MEMORY_WINDOW
     """Number of recent failures to remember for adaptive behavior."""
 
     # MBE-based step control
@@ -429,7 +483,7 @@ class Timer:
     """Number of accepted time steps completed so far."""
     last_step_failed: bool = attrs.field(init=False, default=False)
     """Whether the most recent step attempt was rejected."""
-    maximum_rejections: Integer = 10
+    maximum_rejections: Integer = MAXIMUM_REJECTIONS
     """Maximum number of consecutive time step rejections allowed."""
     rejection_count: Integer = attrs.field(init=False, default=0)
     """Count of consecutive time step rejections."""
@@ -870,7 +924,7 @@ class Timer:
                 f"step size {self.minimum_step_size}. Retrying it would fail the same way."
             )
 
-        rejection_threshold = int(0.7 * self.maximum_rejections)
+        rejection_threshold = int(REJECTION_WARNING_FRACTION * self.maximum_rejections)
         if rejection_threshold <= self.rejection_count < self.maximum_rejections:
             logger.warning(
                 "Time step rejection count (%d) is approaching maximum allowed (%d).",
@@ -1410,8 +1464,8 @@ class Timer:
             if self.failure_ceiling >= self.maximum_step_size:
                 self.failure_ceiling = None
             else:
-                next_size = min(next_size, 0.95 * self.failure_ceiling)
-                self.failure_ceiling *= 1.15
+                next_size = min(next_size, FAILURE_CEILING_MARGIN * self.failure_ceiling)
+                self.failure_ceiling *= FAILURE_CEILING_LOOSENING
 
         self.next_step_size = min(max(next_size, self.minimum_step_size), self.maximum_step_size)
 
@@ -1473,16 +1527,18 @@ class Timer:
             candidates.append(sustainable * min(sustainable_ratios))
 
         proposal = min(candidates) if candidates else sustainable
-        if 0.9 * sustainable <= proposal < sustainable:
+        if STEP_SIZE_HOLD_BAND * sustainable <= proposal < sustainable:
             proposal = sustainable
 
         if proposal <= sustainable:
             next_size = proposal
         else:
             cleared = self.steps_since_last_failure >= self.growth_cooldown_steps
-            comfortable = max(utilizations) < 0.5 if utilizations else newton_is_easy
+            comfortable = (
+                max(utilizations) < COMFORTABLE_UTILIZATION if utilizations else newton_is_easy
+            )
             if not cleared:
-                growth_cap = min(self.maximum_growth_per_step, 1.1)
+                growth_cap = min(self.maximum_growth_per_step, POST_FAILURE_GROWTH_LIMIT)
             elif comfortable and self.ramp_up_factor is not None:
                 growth_cap = self.ramp_up_factor
             else:
