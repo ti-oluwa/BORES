@@ -316,58 +316,6 @@ class TestWellIndexConventions:
         def test_both_branches_apply_it_to_the_index_and_the_conductivity(
             self, monkeypatch: pytest.MonkeyPatch
         ) -> None:
-    @pytest.mark.parametrize(
-        ("radius_ratio", "skin"),
-        [
-            pytest.param(1.0, 0.0, id="as wide as the cell's radius"),
-            pytest.param(1.0, -0.1, id="as wide, stimulated"),
-            pytest.param(math.e, -1.0, id="skin that takes up the whole pressure drop"),
-        ],
-    )
-    @pytest.mark.parametrize(
-        "interval",
-        [
-            pytest.param({"top_depth": 0.0, "bottom_depth": 25.0}, id="depth"),
-            pytest.param({"top_md": 0.0, "bottom_md": 25.0}, id="path"),
-        ],
-    )
-    def test_no_pressure_drop_left_is_rejected(
-        self, interval: dict[str, Number], radius_ratio: Number, skin: Number
-    ) -> None:
-        with pytest.raises(ValidationError, match="too wide"):
-            self.resolve(interval=interval, radius_ratio=radius_ratio, skin=skin)
-
-    @pytest.mark.parametrize(("radius_ratio", "skin"), [(1.001, 0.0), (1.0, 0.001)])
-    def test_the_least_pressure_drop_still_gives_an_index(
-        self, radius_ratio: Number, skin: Number
-    ) -> None:
-        index, _ = self.resolve(
-            interval={"top_depth": 0.0, "bottom_depth": 25.0},
-            radius_ratio=radius_ratio,
-            skin=skin,
-        )
-        assert index == pytest.approx(25.0 / (math.log(radius_ratio) + skin))
-
-    @staticmethod
-    def resolve(
-        *, interval: dict[str, Number], radius_ratio: Number, skin: Number
-    ) -> tuple[Number, Number | None]:
-        return resolve_connection_terms(
-            perforation=Perforation(
-                **interval,
-                wellbore_radius=0.5,
-                skin=skin,
-                pressure_equivalent_radius=0.5 * radius_ratio,
-            ),
-            grid=make_cartesian_grid(nx=1, ny=1, nz=1, dx=100.0, dy=100.0, dz=25.0),
-            cell_index=0,
-            partial_penetration_fraction=1.0,
-            wellbore_radius=0.5,
-            kx=1.0,
-            ky=1.0,
-            kz=1.0,
-        )
-
             cartesian_full, cartesian_conductivity = terms()
             cartesian_half, half_conductivity = terms(net_to_gross=0.5)
             assert cartesian_half == pytest.approx(0.5 * cartesian_full)
@@ -565,6 +513,58 @@ class TestWellboreAsWideAsItsCell:
                 ky=1.0,
                 kz=1.0,
             )
+
+    @pytest.mark.parametrize(
+        ("radius_ratio", "skin"),
+        [
+            pytest.param(1.0, 0.0, id="as wide as the cell's radius"),
+            pytest.param(1.0, -0.1, id="as wide, stimulated"),
+            pytest.param(math.e, -1.0, id="skin that takes up the whole pressure drop"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "interval",
+        [
+            pytest.param({"top_depth": 0.0, "bottom_depth": 25.0}, id="depth"),
+            pytest.param({"top_md": 0.0, "bottom_md": 25.0}, id="path"),
+        ],
+    )
+    def test_no_pressure_drop_left_is_rejected(
+        self, interval: dict[str, Number], radius_ratio: Number, skin: Number
+    ) -> None:
+        with pytest.raises(ValidationError, match="too wide"):
+            self.resolve(interval=interval, radius_ratio=radius_ratio, skin=skin)
+
+    @pytest.mark.parametrize(("radius_ratio", "skin"), [(1.001, 0.0), (1.0, 0.001)])
+    def test_the_least_pressure_drop_still_gives_an_index(
+        self, radius_ratio: Number, skin: Number
+    ) -> None:
+        index, _ = self.resolve(
+            interval={"top_depth": 0.0, "bottom_depth": 25.0},
+            radius_ratio=radius_ratio,
+            skin=skin,
+        )
+        assert index == pytest.approx(25.0 / (math.log(radius_ratio) + skin))
+
+    @staticmethod
+    def resolve(
+        *, interval: dict[str, Number], radius_ratio: Number, skin: Number
+    ) -> tuple[Number, Number | None]:
+        return resolve_connection_terms(
+            perforation=Perforation(
+                **interval,
+                wellbore_radius=0.5,
+                skin=skin,
+                pressure_equivalent_radius=0.5 * radius_ratio,
+            ),
+            grid=make_cartesian_grid(nx=1, ny=1, nz=1, dx=100.0, dy=100.0, dz=25.0),
+            cell_index=0,
+            partial_penetration_fraction=1.0,
+            wellbore_radius=0.5,
+            kx=1.0,
+            ky=1.0,
+            kz=1.0,
+        )
 
     def test_a_cell_that_nothing_flows_through_has_no_index(self) -> None:
         well_index, conductivity = resolve_connection_terms(
