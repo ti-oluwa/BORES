@@ -358,6 +358,23 @@ def count_bytes(obj: object, *, _seen: set[int] | None = None) -> int:
     return 0
 
 
+def to_number(value: typing.Any) -> Number | None:
+    """
+    Makes a plain Python number of what a metric returned, which any process can read and any file
+    can hold.
+
+    :param value: A number of any kind, or an array with one entry. `None` stays `None`.
+    :returns: An `int` for a whole-number or boolean type, else a `float`.
+    :raises TypeError: If it is no number.
+    :raises ValueError: If it is text that is no number.
+    """
+    if value is None:
+        return None
+    if isinstance(value, (int, np.integer, np.bool_)):
+        return int(value)
+    return float(value)
+
+
 class MetricRecorder:
     """Evaluates the metrics of a run, isolating a metric that fails from the run."""
 
@@ -375,7 +392,7 @@ class MetricRecorder:
 
     def evaluate(self, context: MetricContext) -> dict[str, Number]:
         """
-        The metrics due at this step. A metric that raises is warned about once, recorded as `NaN`
+        The metrics due at this step. A metric that raises or gives no number is warned about once, recorded as `NaN`
         and dropped after `MAXIMUM_CONSECUTIVE_FAILURES` failures in a row. One that returns
         `None` is left out of the result.
 
@@ -387,7 +404,7 @@ class MetricRecorder:
             if metric.name in self.dropped or context.report.step % metric.every:
                 continue
             try:
-                value = metric.compute(context)
+                value = to_number(metric.compute(context))
             except Exception as error:
                 self.failures[metric.name] += 1
                 if self.failures[metric.name] == 1:

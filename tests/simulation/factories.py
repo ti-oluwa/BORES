@@ -9,6 +9,7 @@ import faulthandler
 import multiprocessing
 import os
 import signal
+import sys
 import threading
 import typing
 from multiprocessing.connection import Client
@@ -84,6 +85,11 @@ def drain(
 
 def exit_at_once() -> SimulationCase:
     os._exit(3)
+
+
+def leave_with_sys_exit() -> SimulationCase:
+    """Ends its function as a script does, with an exception that is not an `Exception`."""
+    sys.exit("no licence")
 
 
 def raise_access_violation() -> SimulationCase:

@@ -26,8 +26,12 @@ line, which is the same for all.
 **Interrupts.** While the ensemble's own code runs, `InterruptWatch` takes the place of the Ctrl-C
 and SIGTERM handlers. It counts and wakes the `wait`, and raises nothing in the middle of a message.
 The first press raises `KeyboardInterrupt` from `wait`, which closes the ensemble: its members are
-asked to stop and get `SchedulerOptions.grace` seconds. Another press ends the workers at once. In
-the caller's loop body the caller's own handlers are back.
+asked to stop and get `SchedulerOptions.grace` seconds. Another press ends the workers at once. A
+third one raises where it comes, which gets out of an observer that hangs but may leave results
+unwritten. In the caller's loop body the caller's own handlers are back.
+
+A SIGTERM that also goes to the workers, as when the time of a cluster job is up, has them stop their
+members in order. One sent to a single worker stops its member, and the others go on.
 
 **Platforms.** This has run on Linux only. For Windows and macOS it follows the source of Python
 3.10 to 3.13 and Microsoft's documentation, and the Windows branches are tested on Linux with
@@ -463,8 +467,12 @@ class ProcessExecutor:
         worker.assignment = None
         worker.memory = int(message.memory)
         self._events.append(message.ended)
-        if message.ended.status is MemberState.FAILED or exceeds_baseline(
-            memory=message.memory, baseline=worker.baseline, growth_limit=self.growth_limit
+        if (
+            message.is_last
+            or message.ended.status is MemberState.FAILED
+            or exceeds_baseline(
+                memory=message.memory, baseline=worker.baseline, growth_limit=self.growth_limit
+            )
         ):
             logger.debug("A worker is replaced after member %s.", message.ended.member_id)
             self._dismiss(worker)

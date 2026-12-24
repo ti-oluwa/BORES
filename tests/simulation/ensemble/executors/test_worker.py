@@ -4,12 +4,14 @@ import multiprocessing
 import pickle
 import signal
 import threading
+import types
 import typing
 from pathlib import Path
 
 import attrs
 import pytest
 
+import bores.simulation.ensemble.executors.worker as worker_module
 from bores.simulation.control import DEFAULT_STOP_REASON
 from bores.simulation.ensemble.base import LOW_MEMORY
 from bores.simulation.ensemble.executors.attempts import AttemptHandle
@@ -26,6 +28,7 @@ from bores.simulation.ensemble.executors.worker import (
     classify_exit,
     exceeds_baseline,
     ignore_interrupts,
+    leave_on_sigterm,
     load_job,
     name_worker,
     run_assignment,
@@ -162,6 +165,36 @@ class TestAssignmentReceiver:
         assert handle.reason not in (None, DEFAULT_STOP_REASON)
 
 
+class TestLeavingEarly:
+    """A SIGTERM ends a worker's member after its step, and then the worker."""
+
+    def test_the_member_stops_and_no_other_is_taken(self) -> None:
+        reader, writer = multiprocessing.Pipe(duplex=False)
+        receiver = AssignmentReceiver(connection=reader, grace=LONG)
+        writer.send(TestAssignmentReceiver.assign("a"))
+        taken = receiver.take()
+        assert taken is not None
+        assert not receiver.is_leaving
+        receiver.leave("time to go")
+        writer.send(TestAssignmentReceiver.assign("b"))
+        assert (taken[1].stop_requested, taken[1].reason) == (True, "time to go")
+        assert receiver.is_leaving
+        assert receiver.take() is None
+
+    @posix_only
+    def test_sigterm_is_what_makes_it_leave(self) -> None:
+        reader, writer = multiprocessing.Pipe(duplex=False)
+        receiver = AssignmentReceiver(connection=reader, grace=LONG)
+        before = signal.getsignal(signal.SIGTERM)
+        try:
+            leave_on_sigterm(receiver)
+            signal.raise_signal(signal.SIGTERM)
+        finally:
+            signal.signal(signal.SIGTERM, before)
+        assert receiver.is_leaving
+        writer.close()
+
+
 class InterruptedConnection:
     """A pipe with one message whose reading a Ctrl-C ends the first time, as on Windows."""
 
@@ -185,6 +218,28 @@ class TestWorkerProcess:
         worker.outbox = typing.cast("typing.Any", InterruptedConnection())
         assert worker.read() == [WorkerReady()]
         assert not worker.has_ended
+
+    def test_a_process_that_outlives_its_kill_is_left_and_told_of(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        waits: list[float | None] = []
+        pipe = types.SimpleNamespace(close=lambda: None)
+        worker = WorkerProcess.__new__(WorkerProcess)
+        worker.inbox = worker.outbox = typing.cast("typing.Any", pipe)
+        worker.process = typing.cast(
+            "typing.Any",
+            types.SimpleNamespace(
+                name="kv-worker-1",
+                pid=7,
+                exitcode=None,
+                is_alive=lambda: True,
+                kill=lambda: None,
+                join=lambda timeout=None: waits.append(timeout),
+            ),
+        )
+        assert worker.end(timeout=0) is None
+        assert None not in waits
+        assert "kv-worker-1" in caplog.text
 
 
 @posix_only
@@ -244,6 +299,32 @@ class TestRunAssignment:
         assert ended.failure is not None and ended.failure.kind is FailureKind.BUILD
         assert message in ended.failure.message
         assert not path.exists()
+
+    @pytest.mark.parametrize(
+        ("error", "kind"),
+        [
+            (SystemExit("bye"), FailureKind.BUILD),
+            (RuntimeError("no"), FailureKind.BUILD),
+            (MemoryError(), FailureKind.OUT_OF_MEMORY),
+        ],
+    )
+    def test_whatever_a_member_raises_is_its_failure_and_not_the_workers_end(
+        self, error: BaseException, kind: FailureKind, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def execute(**options: typing.Any) -> typing.Iterator[tuple]:
+            raise error
+            yield ()
+
+        monkeypatch.setattr(worker_module, "load_job", lambda path: None)
+        monkeypatch.setattr(worker_module, "execute_member", execute)
+        ended = run_assignment(
+            assignment=TestAssignmentReceiver.assign("a"),
+            handle=AttemptHandle(id="e/a"),
+            sender=typing.cast("typing.Any", None),
+        )
+        assert ended.status is MemberState.FAILED
+        assert ended.failure is not None and ended.failure.kind is kind
+        assert ended.failure.error_type == type(error).__name__
 
 
 class TestClassifyExit:

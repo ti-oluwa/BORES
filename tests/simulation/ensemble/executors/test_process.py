@@ -46,6 +46,7 @@ from tests.simulation.factories import (
     exit_at_once,
     fail_to_build,
     kill_own_process,
+    leave_with_sys_exit,
     make_stop_waiter,
     raise_access_violation,
     read_process_id,
@@ -314,6 +315,7 @@ class TestCrashes:
             kill_own_process,
             start_an_ensemble,
             build_case,
+            leave_with_sys_exit,
             scheduler_options=SchedulerOptions(retries=0),
         )
         _, summary = drain(ensemble)
@@ -325,6 +327,8 @@ class TestCrashes:
         # Workers do not start workers
         assert failures["3"].kind is FailureKind.BUILD
         assert "inside a worker" in failures["3"].message
+        assert failures["5"] is not None and failures["5"].kind is FailureKind.BUILD
+        assert "no licence" in failures["5"].message
 
     @windows_only
     def test_a_crash_on_windows_has_the_code_of_its_exception(self) -> None:
@@ -477,8 +481,14 @@ class Printer(bores.EnsembleObserver):
 
 
 if __name__ == "__main__":
+    directory = next((value for value in sys.argv[1:] if value != "ignore"), None)
     ensemble = bores.Ensemble(
-        [build_case] * 3, executor="process", worker_count=2, thread_count=1, progress_interval=0
+        [build_case] * 3,
+        executor="process",
+        worker_count=2,
+        thread_count=1,
+        progress_interval=0,
+        output=bores.EnsembleOutput(directory=directory),
     )
     waiter = functools.partial(make_stop_waiter, step=2, ignores_stop="ignore" in sys.argv)
     try:
@@ -579,6 +589,21 @@ class TestScripts:
         assert "Traceback" not in errors
         assert psutil.wait_procs(workers, timeout=30.0)[1] == []
         assert list(tmp_path.glob("bores-*")) == []
+
+    @posix_only
+    def test_a_sigterm_to_all_processes_lets_the_members_write_their_results(
+        self, start: typing.Callable[..., subprocess.Popen], tmp_path: Path
+    ) -> None:
+        directory = tmp_path / "kv"
+        process = start(SCRIPT, str(directory))
+        self.read_until(process, "step 0", "step 1")
+        # As a queue system does when the time of a job is up
+        os.killpg(process.pid, signal.SIGTERM)
+        output, errors = process.communicate(timeout=60.0)
+        assert process.returncode == 143, errors
+        for id in "01":
+            assert f"end {id} stopped Interrupted." in output
+            assert (directory / "members" / id / "report.json").stat().st_size > 0
 
     @windows_only
     def test_the_first_ctrl_break_stops_the_members_in_order(

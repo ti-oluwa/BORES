@@ -61,6 +61,18 @@ class TestInterruptWatch:
         with watch.guard():
             pass
 
+    def test_the_third_signal_raises_at_once_out_of_whatever_hangs(self) -> None:
+        watch = InterruptWatch(wake=lambda: None)
+        reached = 0
+        with pytest.raises(KeyboardInterrupt), watch.guard():
+            for _ in range(5):
+                signal.raise_signal(signal.SIGINT)
+                reached += 1
+        assert reached == 2
+        # It has been told of, so it does not raise again
+        with watch.guard():
+            pass
+
     def test_ctrl_break_ends_the_ensemble_as_sigterm_does(
         self, ctrl_break: signal.Signals
     ) -> None:

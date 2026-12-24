@@ -28,6 +28,7 @@ import collections
 import contextlib
 import ctypes
 import gc
+import logging
 import multiprocessing
 import os
 import pickle
@@ -35,6 +36,8 @@ import queue
 import signal
 import sys
 import threading
+import traceback
+import types
 import typing
 from multiprocessing.connection import Connection
 from multiprocessing.reduction import ForkingPickler
@@ -43,6 +46,7 @@ from pathlib import Path
 import attrs
 import psutil
 
+from bores.simulation.case.results import RunSummary
 from bores.simulation.ensemble.base import GROWTH_LIMIT, LOW_MEMORY
 from bores.simulation.ensemble.executors.attempts import (
     AttemptHandle,
@@ -78,10 +82,13 @@ __all__ = [
     "WorkerSettings",
     "classify_exit",
     "exceeds_baseline",
+    "leave_on_sigterm",
     "name_worker",
     "release_memory",
     "run_worker",
 ]
+
+logger = logging.getLogger(__name__)
 
 WORKER_MARKER = "BORES_ENSEMBLE_WORKER"
 """Environment variable with the parent's process id that a worker process has until it is up. An
@@ -109,7 +116,13 @@ KEEP_CORE_DUMPS_VARIABLE = "BORES_KEEP_CORE_DUMPS"
 """Environment variable that, if set, lets a crashed worker leave a core dump, to debug it."""
 
 ABANDONED_EXIT_CODE = 70
-"""Exit code of a worker that gave up on a member that would not stop after the parent was gone."""
+"""Exit code of a worker that gave up on a member that would not stop after the parent was gone or
+the worker was asked to end."""
+
+KILL_TIMEOUT = 10.0
+"""Seconds a killed process gets to be gone. The system takes far less, unless the process waits for
+a device that does not answer, such as a lost network drive. It only keeps the ensemble from waiting
+for that too, so it is not a setting."""
 
 
 def name_worker(*, ensemble_name: str | None, number: Integer) -> str:
@@ -179,6 +192,9 @@ class MemberReport:
 
     memory: Integer
     """Resident bytes of the worker after it let go of the member."""
+
+    is_last: Boolean = False
+    """Whether the worker was asked to end, so it takes no other member."""
 
 
 WorkerMessage: typing.TypeAlias = WorkerReady | MemberEvent | MemberReport
@@ -266,6 +282,8 @@ class AssignmentReceiver:
         )
         self._member_id: str | None = None
         self._handle: AttemptHandle | None = None
+        self.is_leaving = False
+        """Whether `leave` was called."""
         self._thread = threading.Thread(target=self._receive, name=name, daemon=True)
         self._thread.start()
 
@@ -275,7 +293,23 @@ class AssignmentReceiver:
 
         :returns: The assignment and the handle of its run, `None` when there is no more work.
         """
-        return self._assignments.get()
+        return None if self.is_leaving else self._assignments.get()
+
+    def leave(self, reason: str) -> None:
+        """
+        Stops the member that runs and gives out no other, and ends the process if the member takes
+        longer than the grace period. A signal handler can call it.
+
+        :param reason: Why.
+        """
+        if self.is_leaving:
+            return
+        self.is_leaving = True
+        # For a `take` that waits already
+        self._assignments.put(None)
+        if self._handle is not None:
+            self._handle.stop(reason)
+        threading.Thread(target=self._give_up, daemon=True).start()
 
     def _receive(self) -> None:
         while True:
@@ -294,7 +328,11 @@ class AssignmentReceiver:
         self._assignments.put(None)
         if self._handle is not None:
             self._handle.stop("The process that runs the ensemble is gone.")
-        # This thread ends with the process, so it only gets past here if a member does not stop
+        self._give_up()
+
+    def _give_up(self) -> None:
+        """Ends the process after the grace period. The thread that calls this ends with the process,
+        so it only gets that far if a member does not stop."""
         threading.Event().wait(timeout=self._grace)
         os._exit(ABANDONED_EXIT_CODE)
 
@@ -311,6 +349,22 @@ def ignore_interrupts() -> None:
     if sys.platform != "win32":
         # The parent blocked it for the time this process took to get here
         signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGINT})
+
+
+def leave_on_sigterm(receiver: AssignmentReceiver) -> None:
+    """
+    Makes a SIGTERM end this process in order: its member stops after its step and its files are
+    written. A queue system sends one to every process of a job whose time is up, and Python sends
+    one to the workers of a program that ends without closing the ensemble. Windows has no SIGTERM
+    from outside.
+
+    :param receiver: What gives the worker its members.
+    """
+
+    def leave(number: int, frame: types.FrameType | None) -> None:
+        receiver.leave("The worker process was asked to end.")
+
+    signal.signal(signal.SIGTERM, leave)
 
 
 def disable_core_dumps() -> None:
@@ -361,7 +415,7 @@ def load_job(path: Path) -> MemberJob:
             path.unlink()
 
 
-def describe_load_failure(error: Exception) -> MemberFailure:
+def describe_load_failure(error: BaseException) -> MemberFailure:
     """
     Says why a job could not be read here though the parent could write it.
 
@@ -392,25 +446,40 @@ def run_assignment(
     :param sender: Where the events go.
     :returns: How it ended.
     """
+    summary: RunSummary | None = None
     try:
         job = load_job(assignment.path)
-    except Exception as error:
-        return MemberEnded(
-            member_id=assignment.member_id,
-            attempt=assignment.attempt,
-            status=MemberState.FAILED,
-            failure=describe_load_failure(error),
-        )
+    except (Exception, SystemExit) as error:
+        failure = describe_load_failure(error)
+    else:
+        try:
+            ended: MemberEnded | None = None
+            for events in execute_member(job=job, attempt=assignment.attempt, handle=handle):
+                for event in events:
+                    if isinstance(event, MemberEnded):
+                        ended = event
+                    else:
+                        sender.post(event)
+            assert ended is not None, "`execute_member` always ends with a `MemberEnded`"
+            return ended
+        except (Exception, SystemExit) as error:
+            # A `sys.exit()` in a member's function, or an event that does not pickle. It is that
+            # member's failure, and must not end the worker, which would count as a crash
+            if handle.summary is not None:
+                summary = attrs.evolve(handle.summary, report=None)
+            failure = describe_error(
+                error=error,
+                kind=FailureKind.BUILD if summary is None else FailureKind.SIMULATION,
+            )
+            traceback.clear_frames(error.__traceback__)
 
-    ended: MemberEnded | None = None
-    for events in execute_member(job=job, attempt=assignment.attempt, handle=handle):
-        for event in events:
-            if isinstance(event, MemberEnded):
-                ended = event
-            else:
-                sender.post(event)
-    assert ended is not None, "`execute_member` always ends with a `MemberEnded`"
-    return ended
+    return MemberEnded(
+        member_id=assignment.member_id,
+        attempt=assignment.attempt,
+        status=MemberState.FAILED,
+        summary=summary,
+        failure=failure,
+    )
 
 
 def run_worker(*, inbox: Connection, outbox: Connection, settings: WorkerSettings) -> None:
@@ -427,6 +496,7 @@ def run_worker(*, inbox: Connection, outbox: Connection, settings: WorkerSetting
     receiver = AssignmentReceiver(
         connection=inbox, grace=settings.grace, name=f"{settings.name}-receiver"
     )
+    leave_on_sigterm(receiver)
     sender = EventSender(connection=outbox, name=f"{settings.name}-sender")
 
     # Nothing of BORES is compiled until a member runs
@@ -439,7 +509,8 @@ def run_worker(*, inbox: Connection, outbox: Connection, settings: WorkerSetting
         assignment, handle = work
         ended = run_assignment(assignment=assignment, handle=handle, sender=sender)
         del handle, work
-        sender.post(MemberReport(ended=ended, memory=release_memory()))
+        memory = release_memory()
+        sender.post(MemberReport(ended=ended, memory=memory, is_last=receiver.is_leaving))
     sender.close()
 
 
@@ -613,18 +684,26 @@ class WorkerProcess:
 
     def end(self, *, timeout: Number) -> int | None:
         """
-        Waits for the process to exit, and kills it if it does not. No zombie is left.
+        Waits for the process to exit, and kills it if it does not. No zombie is left, unless the
+        system cannot end the process, which is logged.
 
-        :param timeout: Seconds to wait.
-        :returns: Its exit code.
+        :param timeout: Seconds to wait before it is killed.
+        :returns: Its exit code, `None` if it is still there.
         """
         self.inbox.close()
         self.process.join(timeout=float(timeout))
         if self.process.is_alive():
             self.process.kill()
-            self.process.join()
+            self.process.join(timeout=KILL_TIMEOUT)
 
         exit_code = self.process.exitcode
         self.outbox.close()
-        self.process.close()
+        if exit_code is None:
+            logger.warning(
+                "The process %s (%s) was killed and is still there. It may wait for a device.",
+                self.process.name,
+                self.process.pid,
+            )
+        else:
+            self.process.close()
         return exit_code

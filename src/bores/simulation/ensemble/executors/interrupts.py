@@ -80,9 +80,16 @@ def hold_interrupts(*, platform: str = sys.platform) -> typing.Iterator[None]:
         signal.pthread_sigmask(signal.SIG_SETMASK, before)
 
 
+INSISTING_COUNT = 3
+"""The signal that raises where it comes. The first ends the ensemble in order and the second does not
+wait for its members, so whoever sends another one faces something that hangs. It is what a user
+learns by heart, so it is fixed on purpose."""
+
+
 class InterruptWatch:
     """
-    Counts the times the user or the system asks this process to end, instead of ending at once.
+    Counts the times the user or the system asks this process to end, instead of ending at once. The
+    third time it does end at once, for code that hangs and never gets to look at the count.
 
     `guard` puts it in place. Python lets only the main thread do that, so elsewhere it does
     nothing. A SIGINT that is ignored stays so, and a SIGTERM or SIGBREAK handler of the caller's is
@@ -105,8 +112,8 @@ class InterruptWatch:
         nobody has been told, it raises at the end.
 
         :returns: A context manager.
-        :raises KeyboardInterrupt: After a Ctrl-C.
-        :raises SystemExit: After a SIGTERM or SIGBREAK.
+        :raises KeyboardInterrupt: After a Ctrl-C, and in the middle of the block at the third.
+        :raises SystemExit: After a SIGTERM or SIGBREAK, likewise.
         """
         earlier: dict[int, typing.Any] = {}
         if threading.current_thread() is threading.main_thread():
@@ -137,10 +144,14 @@ class InterruptWatch:
 
     def _on_signal(self, number: int, frame: types.FrameType | None) -> None:
         self.count += 1
+        exception = (
+            KeyboardInterrupt()
+            if number == signal.SIGINT
+            else SystemExit(SIGNAL_EXIT_BASE + int(number))
+        )
+        if self.count >= INSISTING_COUNT:
+            self._exception = None
+            raise exception
         if self.count == 1:
-            self._exception = (
-                KeyboardInterrupt()
-                if number == signal.SIGINT
-                else SystemExit(SIGNAL_EXIT_BASE + int(number))
-            )
+            self._exception = exception
         self._wake()

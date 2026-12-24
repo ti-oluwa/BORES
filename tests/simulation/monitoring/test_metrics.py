@@ -3,7 +3,9 @@
 import logging
 import pickle
 import sys
+import threading
 import types
+import typing
 
 import attrs
 import numpy as np
@@ -28,6 +30,7 @@ from bores.simulation.monitoring.metrics import (
     render_metrics,
     seconds_per_newton_iteration,
 )
+from bores.types import Number
 from tests.solvers.factories import make_fresh_case
 
 
@@ -178,6 +181,24 @@ class TestMetricRecorder:
             results = [recorder.evaluate(context) for _ in range(5)]  # type: ignore[arg-type]
         assert len(calls) == 3
         assert np.isnan(results[0]["broken"]) and results[4] == {}
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [(np.float32(0.5), 0.5), (np.array(2.0), 2.0), (np.int64(3), 3), (4, 4), (True, 1)],
+    )
+    def test_a_value_is_a_plain_number_that_can_be_sent_and_written(
+        self, value: typing.Any, expected: Number
+    ) -> None:
+        recorder = MetricRecorder([Metric(name="one", compute=lambda context: value)])
+        context = type("C", (), {"report": type("R", (), {"step": 1})()})()
+        found = recorder.evaluate(context)["one"]  # type: ignore[arg-type]
+        assert (found, type(found)) == (expected, type(expected))
+
+    def test_what_is_no_number_is_a_failure_of_the_metric(self) -> None:
+        recorder = MetricRecorder([Metric(name="one", compute=lambda context: threading.Lock())])  # type: ignore[arg-type,return-value]
+        context = type("C", (), {"report": type("R", (), {"step": 1})()})()
+        with pytest.warns(UserWarning, match="one"):
+            assert np.isnan(recorder.evaluate(context)["one"])  # type: ignore[arg-type]
 
     def test_repeated_names_are_refused(self) -> None:
         one = Metric(name="same", compute=lambda context: 1.0)

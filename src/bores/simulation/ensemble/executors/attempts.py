@@ -197,7 +197,7 @@ def _get_error_chain(error: BaseException) -> list[BaseException]:
 
 
 def describe_error(
-    *, error: Exception, kind: FailureKind, message_causes: Integer = MESSAGE_CAUSES
+    *, error: BaseException, kind: FailureKind, message_causes: Integer = MESSAGE_CAUSES
 ) -> MemberFailure:
     """
     Puts an exception into text. The message has those of its causes too, which say what broke
@@ -321,12 +321,16 @@ def _execute_member(
                     path=job.directory / job.files.report,
                     content=safe_json_dumps(summary.report.dump()),
                 )
-            except OSError as error:
+            except Exception as error:
                 if failure is None:
-                    failure = describe_error(
-                        error=error,
+                    # The run is over, so this kind says not to repeat it, also for a lack of memory
+                    failure = attrs.evolve(
+                        describe_error(
+                            error=error,
+                            kind=FailureKind.SIMULATION,
+                            message_causes=job.message_causes,
+                        ),
                         kind=FailureKind.SIMULATION,
-                        message_causes=job.message_causes,
                     )
         summary = attrs.evolve(summary, report=None)
 

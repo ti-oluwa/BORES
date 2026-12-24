@@ -3,6 +3,7 @@
 import attrs
 import pytest
 
+import bores.simulation.ensemble.executors.attempts as attempts
 from bores.errors import ValidationError
 from bores.simulation.ensemble.base import MESSAGE_CAUSES
 from bores.simulation.ensemble.executors.attempts import describe_error
@@ -68,3 +69,25 @@ class TestErrorChain:
             failure = describe_error(error=error, kind=FailureKind.BUILD)
         assert failure.kind is FailureKind.OUT_OF_MEMORY
         assert failure.error_type == "RuntimeError"
+
+
+@pytest.mark.integration
+class TestReportThatCannotBeWritten:
+    """The run is over by then, so it is not repeated and the others go on."""
+
+    @pytest.mark.parametrize("error", [MemoryError(), TypeError("no form"), OSError("full")])
+    def test_it_fails_its_member_only(
+        self, error: Exception, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def fail(value: object) -> bytes:
+            monkeypatch.undo()
+            raise error
+
+        monkeypatch.setattr(attempts, "safe_json_dumps", fail)
+        _, summary = drain(make_ensemble("a", "b"))
+        assert (summary.failed, summary.finished) == (("a",), ("b",))
+        result = summary.results["a"]
+        assert result.failure is not None and result.failure.kind is FailureKind.SIMULATION
+        assert result.failure.error_type == type(error).__name__
+        assert result.attempts == 1
+        assert result.summary is not None and result.summary.steps > 0
