@@ -6,6 +6,10 @@ step, which is all a caller needs who only wants the summary report. With `yield
 yields a `RunUpdate`, the model state with the `RunSummary` so far, first for the initial state,
 then after every `output_frequency` accepted steps and after the last one.
 
+With `yield_steps=True` as well, the generator also yields the `RunSummary` after each accepted step
+that has no state to yield, so a caller that has to act after every step, as an ensemble member does,
+gets control back at each of them.
+
 The summary is one live object, so the last item yielded is the finished summary.
 The loop owns the clock and the schedule. The solver (`bores.solvers`) owns the step.
 """
@@ -69,6 +73,7 @@ def run_case(
     case: SimulationCase,
     *,
     yield_states: typing.Literal[False] = False,
+    yield_steps: Boolean = False,
     newton_options: NewtonOptions | None = None,
     observers: typing.Sequence[RunObserver] = (),
     metrics: typing.Sequence[Metric] = (),
@@ -82,6 +87,7 @@ def run_case(
     case: SimulationCase,
     *,
     yield_states: typing.Literal[True],
+    yield_steps: typing.Literal[False] = False,
     newton_options: NewtonOptions | None = None,
     observers: typing.Sequence[RunObserver] = (),
     metrics: typing.Sequence[Metric] = (),
@@ -95,6 +101,7 @@ def run_case(
     case: SimulationCase,
     *,
     yield_states: typing.Collection[int] | typing.Callable[[StepReport], Boolean],
+    yield_steps: typing.Literal[False] = False,
     newton_options: NewtonOptions | None = None,
     observers: typing.Sequence[RunObserver] = (),
     metrics: typing.Sequence[Metric] = (),
@@ -107,7 +114,22 @@ def run_case(
 def run_case(
     case: SimulationCase,
     *,
+    yield_states: YieldStates,
+    yield_steps: typing.Literal[True],
+    newton_options: NewtonOptions | None = None,
+    observers: typing.Sequence[RunObserver] = (),
+    metrics: typing.Sequence[Metric] = (),
+    display: Display = "none",
+    every: Integer = 1,
+    validate: Boolean = True,
+    handle: RunHandle | None = None,
+) -> typing.Generator[RunUpdate | RunSummary, None, None]: ...
+@typing.overload
+def run_case(
+    case: SimulationCase,
+    *,
     yield_states: Boolean,
+    yield_steps: Boolean = False,
     newton_options: NewtonOptions | None = None,
     observers: typing.Sequence[RunObserver] = (),
     metrics: typing.Sequence[Metric] = (),
@@ -122,6 +144,7 @@ def run_case(
     case: SimulationCase,
     *,
     yield_states: YieldStates = False,
+    yield_steps: Boolean = False,
     newton_options: NewtonOptions | None = None,
     observers: typing.Sequence[RunObserver] = (),
     metrics: typing.Sequence[Metric] = (),
@@ -148,6 +171,10 @@ def run_case(
         50}` with 0 for the initial state, or a predicate of the accepted step's `StepReport`, such
         as `lambda report: report.time >= 365` (days), yields a `RunUpdate` at the steps chosen and
         at the last one.
+    :param yield_steps: Whether to yield the `RunSummary` as well for the start of the run and each
+        accepted step that has no state to yield, so that the caller gets control back at every
+        step. Without effect when `yield_states` is `False`, which yields the summary at every step.
+        `False` by default.
     :param newton_options: Newton options that take the place of `case.runspec.newton_options` for
         this run. `None` (the default) uses the case's.
     :param observers: `RunObserver`s told of the start of the run, of every accepted and every cut
@@ -216,6 +243,7 @@ def run_case(
         handle=handle,
         log_fields=fields,
         yield_states=yield_states,
+        yield_steps=yield_steps,
         newton_options=newton_options,
         observers=all_observers,
         metrics=tuple(metrics),
@@ -309,6 +337,7 @@ def _run(
     handle: RunHandle,
     log_fields: dict[str, typing.Any],
     yield_states: YieldStates,
+    yield_steps: Boolean,
     newton_options: NewtonOptions | None,
     observers: list[RunObserver],
     metrics: tuple[Metric, ...] = (),
@@ -325,6 +354,7 @@ def _run(
     :param log_fields: The fields every log record of the run carries, updated here at each step.
     :param yield_states: `False` to yield the summary at every accepted step, `True` to yield
         states at the output steps, or the step numbers or the predicate that choose them.
+    :param yield_steps: Whether to yield the summary where there is no state to yield.
     :param newton_options: Newton options that take the place of the case's, `None` for the case's.
     :param observers: The live observers. One that raises is taken out.
     :param metrics: Metrics to evaluate at accepted steps.
@@ -375,13 +405,16 @@ def _run(
         source = case.source_model
         if source is not None:
             # Carries the wells' states too
-            return load_model_state(
-                source,
-                case.model,
-                simulation_workspace,
-                temperature=simulation.temperature,
-                time=at,
-                dtype=case.output_dtype,
+            return attrs.evolve(
+                load_model_state(
+                    source,
+                    case.model,
+                    simulation_workspace,
+                    temperature=simulation.temperature,
+                    time=at,
+                    dtype=case.output_dtype,
+                ),
+                step=summary.steps,
             )
         reservoir = case.model.reservoir
         return BlackOilModelState(
@@ -399,6 +432,7 @@ def _run(
             ),
             wells=None,
             time=at,
+            step=summary.steps,
         )
 
     def advance_schedule(at: Number) -> Boolean:
@@ -493,6 +527,8 @@ def _run(
     ):
         yielded_step = 0
         yield RunUpdate(state=build_state(0.0), summary=summary)
+    elif yield_steps:
+        yield summary
 
     stopped = advance_schedule(0.0)
     scheduled_stop = stopped
@@ -672,6 +708,10 @@ def _run(
             yielded_step = summary.steps
             gave = clock.perf_counter()
             yield RunUpdate(state=build_state(timer.elapsed_time), summary=summary)
+            held += clock.perf_counter() - gave
+        elif yield_steps:
+            gave = clock.perf_counter()
+            yield summary
             held += clock.perf_counter() - gave
 
     summary.stopped_by_schedule = scheduled_stop

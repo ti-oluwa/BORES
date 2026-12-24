@@ -418,6 +418,34 @@ class TestYieldStates:
 
 
 @pytest.mark.integration
+class TestYieldSteps:
+    """`yield_steps` gives the caller control after every step, also where no state is yielded."""
+
+    def test_the_summary_comes_after_each_step_that_has_no_state(self) -> None:
+        steps = {0, 3}
+        yielded = list(run_case(build_case(), yield_states=steps, yield_steps=True))
+        updates = [item for item in yielded if isinstance(item, RunUpdate)]
+        assert [update.state.step for update in updates[:2]] == [0, 3]
+        # One item for the start and one for each accepted step
+        assert len(yielded) == updates[0].summary.steps + 1
+        assert any(isinstance(item, RunSummary) for item in yielded)
+
+    def test_without_it_only_the_states_come(self) -> None:
+        yielded = list(run_case(build_case(), yield_states={0, 3}))
+        assert all(isinstance(item, RunUpdate) for item in yielded)
+
+    def test_the_last_state_is_yielded_even_if_it_was_not_chosen(self) -> None:
+        yielded = list(run_case(build_case(), yield_states={0}, yield_steps=True))
+        last = yielded[-1]
+        assert isinstance(last, RunUpdate)
+        assert last.state.step == last.summary.steps
+
+    def test_a_state_knows_the_step_it_was_made_at(self) -> None:
+        updates = list(run_case(build_case(), yield_states=True))
+        assert [update.state.step for update in updates] == list(range(len(updates)))
+
+
+@pytest.mark.integration
 class TestStop:
     """`stop` ends the run going in this context cleanly, after the step it is on."""
 

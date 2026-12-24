@@ -50,6 +50,9 @@ class BlackOilModelState(Serializable):
     time: Number = 0.0
     """Simulation time this state corresponds to (in `unit_system`)."""
 
+    step: Integer = 0
+    """Accepted time steps the run had taken when it made this state, 0 for the initial state."""
+
     def __attrs_post_init__(self) -> None:
         if self.wells is not None and self.wells.unit_system != self.reservoir.unit_system:
             raise ValidationError(
