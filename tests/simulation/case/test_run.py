@@ -70,15 +70,30 @@ class TestSpe1Run:
         assert len(states) == summary.steps + 1
         assert summary.rejections == 0
 
-    def test_the_producer_holds_its_oil_rate_at_the_solution_gas_oil_ratio(self, outcome) -> None:
+    def test_the_producer_holds_its_oil_rate_until_the_gas_arrives_and_its_minimum_pressure_binds(
+        self, outcome
+    ) -> None:
         case, _, _ = outcome
         frame = case.summary.as_dataframe()
-        np.testing.assert_allclose(frame["FOPR"], 20000.0, rtol=1e-4)
-        np.testing.assert_allclose(frame["FGOR"], 1270.0, rtol=1e-3)
+        held = frame["FOPR"].to_numpy() >= 20000.0 * (1.0 - 1e-4)
+        # The rate is held for the first part of the run, then falls for good
+        first_lost = int(np.argmin(held))
+        assert first_lost > 20
+        assert held[:first_lost].all() and not held[first_lost:].any()
+        # While the oil is produced with its solution gas, and before the free gas arrives
+        # the producer's gas-oil ratio is the solution gas-oil ratio of the deck
+        ratio = frame["FGOR"].to_numpy()[:first_lost]
+        np.testing.assert_allclose(ratio[: first_lost // 2], 1270.0, rtol=0.1)
+        assert ratio[-1] > 2 * 1270.0
+        assert frame["WBHP:PROD"].to_numpy()[-1] == pytest.approx(1000.0, rel=1e-3)
 
-    def test_the_reservoir_pressure_rises_under_gas_injection(self, outcome) -> None:
+    def test_the_reservoir_pressure_rises_under_gas_injection_until_the_gas_is_produced(
+        self, outcome
+    ) -> None:
         _, states, _ = outcome
-        assert states[-1].reservoir.pressure.mean() > states[0].reservoir.pressure.mean()
+        mean_pressures = np.array([state.reservoir.pressure.mean() for state in states])
+        assert mean_pressures.max() > 1.2 * mean_pressures[0]
+        assert np.argmax(mean_pressures) > 0
 
 
 @pytest.mark.integration
@@ -807,7 +822,12 @@ class TestGroupLimit:
         list(case.run(observers=[history]))
         wells = history.wells_table()
         producer = wells.loc[wells["name"] == "PROD"]
-        assert producer["oil_rate"].iloc[1:].to_numpy() == pytest.approx(20000.0, rel=1e-3)
+        # Until the gas breaks through and the producer reaches its minimum bottom-hole pressure,
+        # after which it can no longer deliver its target
+        held = producer.loc[producer["bottom_hole_pressure"] > 1000.0 * (1.0 + 1e-6)]
+        assert len(held) > 20
+        assert held["oil_rate"].iloc[1:].to_numpy() == pytest.approx(20000.0, rel=1e-3)
+        assert producer["oil_rate"].iloc[-1] < 20000.0
 
 
 @pytest.mark.integration
@@ -849,10 +869,13 @@ class TestTubingHeadPressureLimit:
         list(case.run(observers=[history]))
         wells = history.wells_table()
         producer = wells.loc[wells["name"] == "PROD"]
-        assert (producer["oil_rate"] < 20000.0).all()
+        # While the reservoir cannot yet deliver the target at that pressure: later the produced
+        # gas lightens the column and the reservoir has risen, and the well reaches its target
+        limited = producer.loc[producer["time"] <= 600.0]
+        assert (limited["oil_rate"] < 20000.0).all()
         # The tubing's column of oil needs a bottom-hole pressure well above the 1500 psi at the
         # head, and well above where the same well sits with no THP limit (2600 to 2900 psi)
-        assert (producer["bottom_hole_pressure"] > 3500.0).all()
+        assert (limited["bottom_hole_pressure"] > 3500.0).all()
 
     def test_a_limit_with_no_tubing_performance_is_refused_with_its_reason(self) -> None:
         case = make_case_with_tubing_limit(thp=1500.0, with_tubing=False)
@@ -866,7 +889,7 @@ class TestRunLogging:
     def test_a_run_logs_each_step_with_its_step_and_time_and_its_end(self) -> None:
         from bores import logs
 
-        sink = logs.MemorySink()
+        sink = logs.MemorySink(capacity=100_000)
         logs.configure_logging(sinks=sink, level="DEBUG")
         try:
             case, _, _ = make_fresh_case(name="three_phase")
