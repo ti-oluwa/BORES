@@ -24,6 +24,7 @@ from bores.units import get_conversion_factors
 from bores.wells.deck import load_well_control_spec
 
 __all__ = [
+    "MINIMUM_DECK_LINEAR_ITERATIONS",
     "get_scheduled_at_start",
     "load_dissolution_limits",
     "load_equilibration_options",
@@ -33,6 +34,14 @@ __all__ = [
     "load_run_spec",
     "load_saturation_options",
 ]
+
+MINIMUM_DECK_LINEAR_ITERATIONS = 50
+"""
+The fewest linear iterations per Newton iteration (`LITMAX`) that a deck's `TUNING` may set for
+`NewtonOptions.maximum_linear_iterations` to take it. A smaller limit is the deck's, written for
+its own linear solver, and it is not taken: a solve that does not converge within it falls back to
+the direct solver.
+"""
 
 DIMENSION_SOURCES: tuple[tuple[str, str, str], ...] = (
     ("TABDIMS", "num_saturation_tables", "saturation_tables"),
@@ -286,7 +295,7 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
       `RUNSUM`, `MESSAGES` and the `RPT*` report requests.
     - `newton_options`: the `TUNING` items in effect at the start, each only if the deck sets it to
       something other than its default and within the range `NewtonOptions` accepts:
-      `maximum_newton_iterations` (`NEWTMX`, taken at its default of 12 too when the deck has a `TUNING`), `minimum_newton_iterations` (`NEWTMN`), `newton_tolerance` (`TRGCNV`), `mass_balance_tolerance` (`TRGMBE`) and
+      `maximum_newton_iterations` (`NEWTMX`, taken at its default of 12 too when the deck has a `TUNING`), `minimum_newton_iterations` (`NEWTMN`), `maximum_linear_iterations` (`LITMAX`, only from `MINIMUM_DECK_LINEAR_ITERATIONS` up, with a warning below), `newton_tolerance` (`TRGCNV`), `mass_balance_tolerance` (`TRGMBE`) and
       `relaxed_newton_tolerance` (`XXXCNV`). The two targets are taken at their defaults (1e-3 and
       1e-7) too when the deck has a `TUNING`.
 
@@ -323,6 +332,19 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
     )
     if maximum_newton_iterations is not None and 1 <= int(maximum_newton_iterations) <= 50:
         newton_settings["maximum_newton_iterations"] = int(maximum_newton_iterations)
+
+    maximum_linear_iterations = customised(iteration_items, "maximum_linear_iterations")
+    if maximum_linear_iterations is not None and maximum_linear_iterations > 0:
+        if int(maximum_linear_iterations) >= MINIMUM_DECK_LINEAR_ITERATIONS:
+            newton_settings["maximum_linear_iterations"] = int(maximum_linear_iterations)
+        else:
+            warnings.warn(
+                f"`TUNING` sets `LITMAX` to {int(maximum_linear_iterations)}, below "
+                f"{MINIMUM_DECK_LINEAR_ITERATIONS}; `maximum_linear_iterations` is left at "
+                f"{NewtonOptions().maximum_linear_iterations}. Set "
+                "`newton_options.maximum_linear_iterations` yourself to use the deck's limit.",
+                stacklevel=2,
+            )
 
     minimum_newton_iterations = customised(iteration_items, "minimum_newton_iterations")
     if minimum_newton_iterations is not None and 0 <= int(minimum_newton_iterations) <= 50:
