@@ -558,9 +558,12 @@ class StoreSerializable(Serializable):
 
         :param filepath: Path to the file (`.zarr`, `.h5`, `.json` or `.yaml`).
         :returns: The loaded instance, or `None` if the file holds none.
+        :raises StorageError: If there is no file at `filepath`.
         """
         from bores.serde.stores.factory import open_store
 
+        if not Path(filepath).exists():
+            raise StorageError(f"Cannot load {cls.__name__!r}: {filepath} does not exist")
         return cls.read(open_store(filepath), **load_kwargs)
 
     def to_file(

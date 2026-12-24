@@ -2,6 +2,7 @@
 
 import datetime
 import functools
+import logging
 import sys
 import threading
 import types
@@ -32,6 +33,8 @@ __all__ = [
 ]
 
 SerializableT = typing.TypeVar("SerializableT", bound="Serializable")
+
+logger = logging.getLogger(__name__)
 
 
 def is_generic_alias(typ: typing.Any) -> bool:
@@ -714,6 +717,7 @@ def build_deserializer(
             }
 
         derived = get_derived_fields(cls)
+        check_known_keys(cls, data=data, known=loaders.keys() | derived | exclude_set)
         return cls(**{
             field: load_value(data[field])
             for field, load_value in loaders.items()
@@ -721,6 +725,33 @@ def build_deserializer(
         })
 
     return deserializer
+
+
+def check_known_keys(
+    cls: type[typing.Any], *, data: typing.Mapping[str, typing.Any], known: typing.Collection[str]
+) -> None:
+    """
+    Reports the keys of `data` that no field of `cls` takes.
+
+    Data that has keys but none of the class's fields is not for this class (a store read with
+    the wrong type, or every field renamed), and loading it would give an object of defaults.
+    Some unknown keys among known ones are logged, since a renamed field loses its value the
+    same way. Keys that start with two underscores belong to the serialization itself.
+
+    :param cls: The class that loads `data`.
+    :param data: The dumped object.
+    :param known: Names of the fields the class loads, derives or leaves out on purpose.
+    :raises DeserializationError: If `data` shares no key with the class.
+    """
+    unknown = [key for key in data if key not in known and not key.startswith("__")]
+    if not unknown:
+        return
+    if len(unknown) == len(data) and known:
+        raise DeserializationError(
+            f"The data has no field of {cls.__name__!r}; it has {sorted(unknown)}. It was "
+            "probably written by another class or an older version."
+        )
+    logger.warning(f"{cls.__name__!r} has no field {sorted(unknown)}; their values are ignored")
 
 
 @functools.cache

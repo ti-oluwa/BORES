@@ -704,6 +704,12 @@ class TestFiles:
         assert loaded.title == "run"
         np.testing.assert_array_equal(loaded.values, document.values)
 
+    @pytest.mark.parametrize("extension", [".h5", ".zarr", ".json", ".yaml"])
+    def test_a_file_that_does_not_exist_is_an_error(self, tmp_path: Path, extension: str) -> None:
+        with pytest.raises(StorageError, match="typo"):
+            Document.from_file(tmp_path / f"typo{extension}")
+        assert list(tmp_path.iterdir()) == []
+
     def test_an_unknown_extension_is_rejected(self, tmp_path: Path) -> None:
         with pytest.raises(ValidationError, match="extension"):
             open_store(tmp_path / "doc.pkl")

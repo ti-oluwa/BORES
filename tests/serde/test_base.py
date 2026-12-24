@@ -1,8 +1,12 @@
 """Tests for `bores.serde.base`."""
 
+import logging
+
 import attrs
 import numpy as np
+import pytest
 
+from bores.errors import DeserializationError
 from bores.serde import Serializable
 from bores.types import FloatArray, OneDimension
 from tests.serde.factories import Inner
@@ -16,6 +20,38 @@ class Pair(Serializable):
 @attrs.define
 class Run(Serializable):
     members: tuple[Inner, ...]
+
+
+@attrs.define
+class Kv(Serializable):
+    kv_ratio: float = 0.5
+    vertical_ratio: float = 0.1
+
+
+@attrs.define
+class Other(Serializable):
+    porosity: float = 0.2
+    permeability: float = 100.0
+
+
+class TestUnknownKeys:
+    """Data that does not fit the class is reported instead of becoming an object of defaults."""
+
+    def test_data_of_another_class_is_refused(self) -> None:
+        with pytest.raises(DeserializationError, match="porosity"):
+            Kv.load(Other(porosity=0.3).dump())
+
+    def test_a_key_that_is_not_a_field_is_warned_about(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        data = {**Kv(kv_ratio=0.7).dump(), "renamed_ratio": 1.0}
+        with caplog.at_level(logging.WARNING, logger="bores.serde.base"):
+            loaded = Kv.load(data)
+        assert loaded.kv_ratio == 0.7
+        assert "renamed_ratio" in caplog.text
+
+    def test_empty_data_is_all_defaults(self) -> None:
+        assert Kv.load({}) == Kv()
 
 
 class TestContainers:
