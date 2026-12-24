@@ -1,4 +1,4 @@
-"""Tests for `bores.locks`."""
+"""Tests for `bores.filesystem.locks`."""
 
 import errno
 import importlib
@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from bores.errors import FileLockError
-from bores.locks import FileLock
+from bores.filesystem.locks import FileLock
 
 ROOT = Path(__file__).parents[1]
 
@@ -22,7 +22,7 @@ HOLDER = textwrap.dedent(
     """
     import sys
     from pathlib import Path
-    from bores.locks import FileLock
+    from bores.filesystem.locks import FileLock
 
     lock = FileLock(path=Path(sys.argv[1])).acquire()
     print("ready", flush=True)

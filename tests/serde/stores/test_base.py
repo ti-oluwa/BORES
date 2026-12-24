@@ -120,7 +120,7 @@ class TestAtomicWrite:
     def test_a_replace_refused_while_a_reader_has_the_file_open_is_tried_again_on_windows(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr("bores.files.OPEN_FILE_DELAYS", (0.0,))
+        monkeypatch.setattr("bores.filesystem.files.OPEN_FILE_DELAYS", (0.0,))
         real_replace = os.replace
         refusals: list[int] = []
 

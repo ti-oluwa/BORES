@@ -11,7 +11,7 @@ from pathlib import Path
 import attrs
 
 from bores.errors import ValidationError
-from bores.locks import FileLock
+from bores.filesystem.locks import FileLock
 from bores.simulation.case.results import RunSummary
 from bores.simulation.ensemble.base import Ensemble
 from bores.simulation.ensemble.members import Member

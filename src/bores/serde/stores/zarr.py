@@ -22,7 +22,7 @@ from numcodecs.abc import Codec
 from zarr.storage import StoreLike  # type: ignore[import-untyped]
 
 from bores.errors import StorageError, ValidationError
-from bores.files import retry_while_open, sync_directory
+from bores.filesystem.files import retry_while_open, sync_directory
 from bores.serde.base import SerializableT
 from bores.serde.stores.base import (
     DEFAULT_WRITER_WAIT,

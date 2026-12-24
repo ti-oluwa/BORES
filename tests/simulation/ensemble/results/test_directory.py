@@ -9,7 +9,7 @@ import attrs
 import pytest
 
 from bores.errors import ValidationError
-from bores.locks import FileLock
+from bores.filesystem.locks import FileLock
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.results import RunSummary
 from bores.simulation.ensemble.base import Ensemble

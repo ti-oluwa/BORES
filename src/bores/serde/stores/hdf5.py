@@ -14,7 +14,7 @@ import numpy as np
 import orjson
 
 from bores.errors import StorageError, ValidationError
-from bores.files import OPEN_FILE_DELAYS
+from bores.filesystem.files import OPEN_FILE_DELAYS
 from bores.serde.base import SerializableT
 from bores.serde.stores.base import (
     DEFAULT_WRITER_WAIT,

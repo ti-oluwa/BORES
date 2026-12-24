@@ -14,8 +14,8 @@ from pathlib import Path
 from typing_extensions import ParamSpec, Self
 
 from bores.errors import BORESError, FileLockError, StorageError
-from bores.files import retry_while_open, sync_directory, sync_file
-from bores.locks import FileLock
+from bores.filesystem.files import retry_while_open, sync_directory, sync_file
+from bores.filesystem.locks import FileLock
 from bores.serde.base import Serializable, SerializableT
 from bores.serde.utils import close_iterator
 from bores.types import Number

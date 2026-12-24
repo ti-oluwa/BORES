@@ -15,7 +15,7 @@ import attrs
 import numpy as np
 
 from bores.errors import ValidationError
-from bores.files import retry_while_open
+from bores.filesystem.files import retry_while_open
 from bores.types import Boolean
 
 __all__ = ["EnsembleOutput", "ResultFiles", "is_reserved_name"]

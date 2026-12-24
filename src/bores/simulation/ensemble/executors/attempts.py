@@ -15,8 +15,8 @@ from pathlib import Path
 import attrs
 
 from bores.errors import SimulationCaseError
-from bores.files import retry_while_open
-from bores.locks import FileLock
+from bores.filesystem.files import retry_while_open
+from bores.filesystem.locks import FileLock
 from bores.serde.utils import safe_json_dumps
 from bores.simulation.case.results import RunSummary
 from bores.simulation.case.run import run_case

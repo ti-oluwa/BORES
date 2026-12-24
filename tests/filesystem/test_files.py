@@ -1,11 +1,11 @@
-"""Tests for `bores.files`."""
+"""Tests for `bores.filesystem.files`."""
 
 import typing
 from pathlib import Path
 
 import pytest
 
-from bores.files import retry_while_open, sync_directory
+from bores.filesystem.files import retry_while_open, sync_directory
 from bores.types import Number
 
 
@@ -31,7 +31,7 @@ class TestRetryWhileOpen:
         assert len(calls) == 3
 
     def test_a_file_that_stays_open_is_an_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("bores.files.OPEN_FILE_DELAYS", (0.0,))
+        monkeypatch.setattr("bores.filesystem.files.OPEN_FILE_DELAYS", (0.0,))
         act, calls = self.make_action(refusals=100)
         with pytest.raises(PermissionError):
             retry_while_open(act, platform="win32")
