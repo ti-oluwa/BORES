@@ -135,7 +135,7 @@ def run(
         the report times and at the end. A collection of accepted step numbers, such as `{0, 10,
         50}` with 0 for the initial state, or a predicate of the accepted step's `StepReport`, such
         as `lambda report: report.time >= 365` (days), yields a `RunUpdate` at the steps chosen and
-        at the last one. For one case only.
+        at the last one; `output_frequency` and the report times do not apply to them. For one case only.
     :param newton_options: Newton options that take the place of `case.runspec.newton_options`, of
         every member for an ensemble. `None` (the default) uses the case's.
     :param observers: For one case, `RunObserver`s told of the start of the run, of every accepted

@@ -94,9 +94,10 @@ class OutputOptions:
 
     Held on `RunSpec.output_options`.
 
-    The echo, file and format flags, the message limits and the report requests are loaded from
-    the deck or kept as settings, and nothing reads them yet, as the API they configure is not
-    built.
+    `output_frequency` and `output_at_report_times` decide which states a run yields for
+    `yield_states=True`. The echo, file and format flags, the message limits and the report
+    requests are loaded from the deck or kept as settings, and nothing reads them yet, as the API
+    they configure is not built.
     """
 
     output_frequency: Integer = attrs.field(default=1, validator=attrs.validators.ge(1))

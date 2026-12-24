@@ -170,7 +170,7 @@ def run_case(
         the report times and at the end. A collection of accepted step numbers, such as `{0, 10,
         50}` with 0 for the initial state, or a predicate of the accepted step's `StepReport`, such
         as `lambda report: report.time >= 365` (days), yields a `RunUpdate` at the steps chosen and
-        at the last one.
+        at the last one; `output_frequency` and the report times do not apply to them.
     :param yield_steps: Whether to yield the `RunSummary` as well for the start of the run and each
         accepted step that has no state to yield, so that the caller gets control back at every
         step. Without effect when `yield_states` is `False`, which yields the summary at every step.
