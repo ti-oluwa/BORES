@@ -189,6 +189,13 @@ class Ensemble:
             raise ValidationError(f"Member ids must be unique, repeated: {', '.join(repeated)}")
 
     @property
+    def planned_memory_per_cell(self) -> Integer:
+        """Bytes a member is planned to need for each active cell: `memory_per_cell` and, if its
+        states are written, the memory of the states a member holds while it writes them."""
+        states = self.output.states
+        return self.memory_per_cell + (0 if states is None else states.memory_per_cell)
+
+    @property
     def member_ids(self) -> tuple[str, ...]:
         """Ids of the members, in order."""
         return tuple(str(member.id) for member in self.members)

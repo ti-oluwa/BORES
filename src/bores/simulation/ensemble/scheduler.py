@@ -96,6 +96,10 @@ class FailureKind(enum.Enum):
     TIMEOUT = "timeout"
     """The member ran longer than its time limit."""
 
+    STORAGE = "storage"
+    """A file of the member could not be written, such as a state or its summary vectors, or the
+    disk is too full. Not retried unless named in `SchedulerOptions.retry_kinds`."""
+
 
 TERMINAL_STATES = frozenset({
     MemberState.FINISHED,

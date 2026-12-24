@@ -35,6 +35,7 @@ from bores.simulation.ensemble.executors.base import (
     MemberObserverFactory,
     MemberProgressed,
     MemberStarted,
+    MemberStatesSaved,
 )
 from bores.simulation.ensemble.executors.process import ProcessExecutor
 from bores.simulation.ensemble.executors.serial import SerialExecutor
@@ -55,6 +56,7 @@ from bores.simulation.ensemble.results.base import (
     MemberResult,
 )
 from bores.simulation.ensemble.results.directory import ResultsDirectory
+from bores.simulation.ensemble.results.states import MemberStates, get_states_file
 from bores.simulation.ensemble.scheduler import (
     FailureKind,
     MemberRecord,
@@ -199,6 +201,7 @@ class EnsembleRun:
                 newton_options=newton_options,
                 member_observers=member_observers,
                 validate=validate,
+                states=ensemble.output.states,
             )
             for member_id, member in self.members.items()
             if member_id not in self.summary.results_by_id
@@ -237,6 +240,8 @@ class EnsembleRun:
         """When each running member started."""
         self.live_memory: dict[str, int] = {}
         """Most memory each running member was seen to use."""
+        self.live_states: dict[str, MemberStatesSaved] = {}
+        """The last word of each running member on the states it has written."""
         self.last_events: dict[str, MemberEnded] = {}
         """How the last attempt at a member ended, until its result is made."""
 
@@ -407,6 +412,16 @@ class EnsembleRun:
             yield self.build_update(
                 event=EnsembleEvent.MEMBER_PROGRESS, member=member_id, report=progress.report
             )
+        elif isinstance(event, MemberStatesSaved):
+            self.live_states[member_id] = event
+            states = self.get_states(member_id=member_id)
+            yield EnsembleUpdate(
+                event=EnsembleEvent.STATE_SAVED,
+                member=member_id,
+                states=states,
+                state_count=event.count,
+                summary=self.summary,
+            )
         else:
             self.last_events[member_id] = event
             if event.status is MemberState.FINISHED:
@@ -428,6 +443,27 @@ class EnsembleRun:
                 )
             yield from self.collect_ended()
 
+    def get_states_file(self, *, member_id: str) -> str | None:
+        """
+        :param member_id: Id of the member.
+        :returns: The name of the member's store of states in its directory, `None` if this run
+            writes none.
+        """
+        output = self.ensemble.output.states
+        if output is None:
+            return None
+        return get_states_file(stem=self.storage.files.states, format=output.format)
+
+    def get_states(self, *, member_id: str) -> MemberStates | None:
+        """
+        :param member_id: Id of the member.
+        :returns: The handle to the member's states, `None` if this run writes none.
+        """
+        file = self.get_states_file(member_id=member_id)
+        if file is None:
+            return None
+        return MemberStates(path=self.storage.get_member_directory(member_id) / file)
+
     def estimate(self, member: Member) -> int | None:
         """
         :param member: The member.
@@ -436,7 +472,7 @@ class EnsembleRun:
         return estimate_memory(
             member,
             worker_floor=self.ensemble.worker_memory_floor,
-            memory_per_cell=self.ensemble.memory_per_cell,
+            memory_per_cell=self.ensemble.planned_memory_per_cell,
         )
 
     def estimate_cells(self, *, cell_count: Integer) -> int:
@@ -447,7 +483,7 @@ class EnsembleRun:
         return estimate_member_memory(
             cell_count=cell_count,
             worker_floor=self.ensemble.worker_memory_floor,
-            memory_per_cell=self.ensemble.memory_per_cell,
+            memory_per_cell=self.ensemble.planned_memory_per_cell,
         )
 
     def report_memory(self, *, member_id: str, memory: Integer | None) -> None:
@@ -551,11 +587,26 @@ class EnsembleRun:
         ended = self.last_events.pop(member_id, None)
         if ended is not None and ended.attempt != record.attempts:
             ended = None
+
         live = self.live_summaries.pop(member_id, None)
         started_at = self.started_at.pop(member_id, None)
         peak_memory = self.live_memory.pop(member_id, None)
         if ended is not None and ended.peak_memory is not None:
             peak_memory = int(ended.peak_memory)
+
+        saved = self.live_states.pop(member_id, None)
+        state_count = 0 if saved is None else saved.count
+        state_failures = 0 if saved is None else saved.failures
+        if ended is not None:
+            state_count, state_failures = ended.state_count, ended.state_failures
+
+        states_file = self.get_states_file(member_id=member_id)
+        if (
+            states_file is not None
+            and not (self.storage.get_member_directory(member_id) / states_file).exists()
+        ):
+            # A member that never got to write one has no store
+            states_file = None
 
         failure: MemberFailure | None = None
         if record.state is MemberState.FAILED and record.failure_kind is not None:
@@ -584,6 +635,9 @@ class EnsembleRun:
             metrics=self.metrics,
             storage=self.storage,
             files=self.storage.files,
+            states_file=states_file,
+            state_count=state_count,
+            state_failures=state_failures,
         )
 
     def finish_handle(self, *, result: MemberResult) -> None:

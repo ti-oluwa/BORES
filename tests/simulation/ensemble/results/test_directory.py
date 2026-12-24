@@ -336,6 +336,52 @@ class TestResults:
         if history:
             assert len(summary.results["a"].load_history().steps_table()) > 0
 
+    @pytest.mark.parametrize(
+        ("earlier_states", "states", "is_run_again"),
+        [(False, True, True), (True, True, False), (False, False, False), (True, False, False)],
+    )
+    def test_a_member_finished_without_states_is_run_again_when_they_are_asked_for(
+        self,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        earlier_states: bool,
+        states: bool,
+        is_run_again: bool,
+    ) -> None:
+        def make(*, states: bool) -> Ensemble:
+            output = EnsembleOutput(directory=tmp_path, resume=True, states=states)
+            return Ensemble([Member(id="a", case=build_case)], output=output)
+
+        drain(make(states=earlier_states))
+        _, summary = drain(make(states=states))
+        result = summary.results["a"]
+        assert result.resumed is not is_run_again
+        assert ("wrote no states" in caplog.text) is is_run_again
+        if states:
+            assert result.load_states().count == result.state_count > 0
+
+    def test_a_member_finished_with_states_is_resumed_with_them_even_if_they_are_gone(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        output = EnsembleOutput(directory=tmp_path, resume=True, states=True)
+        drain(make_ensemble("a", output=output))
+        shutil.rmtree(tmp_path / "members" / "a" / "states.zarr")
+        _, summary = drain(make_ensemble("a", output=output))
+        result = summary.results["a"]
+        assert result.resumed and "are gone" in caplog.text
+        with pytest.raises(ValidationError, match="not at"):
+            result.load_states()
+
+    def test_a_directory_written_before_states_were_kept_is_resumed(self, tmp_path: Path) -> None:
+        output = EnsembleOutput(directory=tmp_path, resume=True)
+        drain(make_ensemble("a", output=output))
+        path = tmp_path / MANIFEST_FILE
+        content = json.loads(path.read_text())
+        del content["files"]["states"]
+        path.write_text(json.dumps(content))
+        _, summary = drain(make_ensemble("a", output=output))
+        assert summary.results["a"].resumed
+
     def test_a_result_of_before_the_sources_were_kept_is_resumed(self, tmp_path: Path) -> None:
         output = EnsembleOutput(directory=tmp_path, resume=True)
         drain(make_ensemble("a", output=output))

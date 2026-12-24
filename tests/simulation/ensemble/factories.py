@@ -47,6 +47,8 @@ class Recorder(EnsembleObserver):
         self.events: list[tuple[str, str]] = []
         self.infos: dict[str, RunInfo] = {}
         self.steps: dict[str, list[StepReport]] = collections.defaultdict(list)
+        self.progress_counts: dict[str, list[Integer]] = collections.defaultdict(list)
+        self.progress_failures: dict[str, list[Integer]] = collections.defaultdict(list)
         self.ends: list[tuple[EnsembleSummary, BaseException | None]] = []
         self.retries: list[tuple[str, Integer, MemberFailure]] = []
 
@@ -60,6 +62,8 @@ class Recorder(EnsembleObserver):
     def on_member_progress(self, progress: MemberProgress) -> None:
         self.events.append((progress.member, "progress"))
         self.steps[progress.member].append(progress.report)
+        self.progress_counts[progress.member].append(progress.state_count)
+        self.progress_failures[progress.member].append(progress.state_failures)
 
     def on_member_retry(self, member: str, attempt: Integer, failure: MemberFailure) -> None:
         self.events.append((member, "retry"))

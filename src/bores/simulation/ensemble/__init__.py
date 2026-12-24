@@ -47,6 +47,7 @@ from bores.simulation.ensemble.results.base import (
     MemberResult,
 )
 from bores.simulation.ensemble.results.files import EnsembleOutput
+from bores.simulation.ensemble.results.states import MemberStates, StateOutput
 from bores.simulation.ensemble.run import run_ensemble
 from bores.simulation.ensemble.sampling import sample_grid, sample_latin_hypercube, sample_uniform
 from bores.simulation.ensemble.scheduler import FailureKind, MemberState, SchedulerOptions
@@ -70,7 +71,9 @@ __all__ = [
     "MemberResult",
     "MemberSource",
     "MemberState",
+    "MemberStates",
     "SchedulerOptions",
+    "StateOutput",
     "run_ensemble",
     "sample_grid",
     "sample_latin_hypercube",

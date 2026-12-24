@@ -119,7 +119,7 @@ class TestEnsembleChecks:
     @pytest.mark.parametrize(
         ("options", "message"),
         [
-            ({"yield_states": True}, "yields no states"),
+            ({"yield_states": True}, r"yields no states.*EnsembleOutput\(directory"),
             ({"handle": RunHandle()}, "group"),
             ({"observers": [HistoryObserver()]}, "member_observers"),
             ({"display": "chart"}, "display"),

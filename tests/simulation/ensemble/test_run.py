@@ -1,19 +1,23 @@
 """Tests for `bores.simulation.ensemble.run`."""
 
 import contextlib
+import types
 import typing
 import weakref
 from pathlib import Path
 
 import attrs
+import numpy as np
 import pytest
 
 import bores
+import bores.simulation.ensemble.results.states as state_writing
 import bores.simulation.ensemble.run as ensemble_run
 from bores.errors import EnsembleError, ValidationError
 from bores.schedule.actions import EndRun
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.results import RunSummary
+from bores.simulation.case.run import run_case
 from bores.simulation.control import RunGroup, RunStatus
 from bores.simulation.ensemble.base import MEMORY_TOLERANCE, Ensemble
 from bores.simulation.ensemble.executors.base import (
@@ -33,6 +37,7 @@ from bores.simulation.ensemble.results.base import (
     MemberResult,
 )
 from bores.simulation.ensemble.results.files import EnsembleOutput
+from bores.simulation.ensemble.results.states import StateOutput
 from bores.simulation.ensemble.run import run_ensemble
 from bores.simulation.ensemble.scheduler import FailureKind, MemberState, SchedulerOptions
 from bores.simulation.monitoring.history import HistoryObserver
@@ -52,9 +57,14 @@ from tests.simulation.ensemble.factories import (
 from tests.simulation.factories import (
     build_case,
     build_failing_case,
+    build_killed_case,
+    build_single_precision_case,
     compute_step,
     drain,
     fail_to_build,
+    is_step_four,
+    keep_even_steps,
+    refuse_step_three,
     with_action,
 )
 
@@ -762,3 +772,233 @@ class TestMemoryTolerance:
     def test_less_than_one_is_refused(self, value: float) -> None:
         with pytest.raises(ValidationError):
             make_ensemble("a", memory_tolerance=value)
+
+
+def make_state_ensemble(*ids: str, directory: Path, **options: typing.Any) -> Ensemble:
+    """An ensemble of like members that writes the states of each into `directory`."""
+    states = options.pop("states", True)
+    return make_ensemble(
+        *ids, output=EnsembleOutput(directory=directory, states=states), **options
+    )
+
+
+def read_steps(result: MemberResult) -> tuple[int, ...]:
+    """The steps of the states a member wrote."""
+    return result.load_states().steps
+
+
+@pytest.mark.integration
+class TestStatesOfMembers:
+    """A member writes the states a single run would yield into its own store."""
+
+    @pytest.mark.parametrize("executor", ["serial", "process"])
+    def test_every_member_has_its_states_and_the_loop_is_told_as_they_are_written(
+        self, tmp_path: Path, executor: str
+    ) -> None:
+        ensemble = make_state_ensemble("a", "b", directory=tmp_path, executor=executor)
+        updates, summary = drain(ensemble)
+        expected = tuple(update.state.step for update in run_case(build_case(), yield_states=True))
+        for result in summary.results.values():
+            assert read_steps(result) == expected
+            assert result.state_count == len(expected) and result.state_failures == 0
+            assert result.states_file == "states.zarr"
+        saved = [update for update in updates if update.event is EnsembleEvent.STATE_SAVED]
+        assert {update.member for update in saved} == {"a", "b"}
+        counts = [update.state_count for update in saved if update.member == "a"]
+        assert counts == sorted(counts) and counts[-1] == len(expected)
+        # What an update says is written can be read at once
+        assert all(
+            update.states is not None and update.states.count >= update.state_count
+            for update in saved
+        )
+
+    def test_the_progress_of_a_member_counts_its_states(self, tmp_path: Path) -> None:
+        recorder = Recorder()
+        drain(make_state_ensemble("a", directory=tmp_path), observers=[recorder])
+        assert recorder.progress_counts["a"][-1] > 0
+
+    def test_nothing_is_written_unless_asked_for(self, tmp_path: Path) -> None:
+        _, summary = drain(make_ensemble("a", output=EnsembleOutput(directory=tmp_path)))
+        assert not list((tmp_path / "members" / "a").glob("states*"))
+        with pytest.raises(ValidationError, match="wrote no states"):
+            summary.results["a"].load_states()
+
+    def test_states_need_a_results_directory(self) -> None:
+        with pytest.raises(ValidationError, match="`directory`"):
+            EnsembleOutput(states=True)
+
+    @pytest.mark.parametrize(
+        ("states", "expected"),
+        [
+            pytest.param(StateOutput(select=is_step_four), (4, 14), id="selected"),
+            pytest.param(
+                StateOutput(save=keep_even_steps), (0, 2, 4, 6, 8, 10, 12, 14), id="saved"
+            ),
+            pytest.param({0, 3}, (0, 3, 14), id="steps"),
+        ],
+    )
+    def test_the_states_asked_for_are_the_states_written(
+        self, tmp_path: Path, states: typing.Any, expected: tuple[int, ...]
+    ) -> None:
+        _, summary = drain(make_state_ensemble("a", directory=tmp_path, states=states))
+        assert read_steps(summary.results["a"]) == expected
+
+    @pytest.mark.parametrize(
+        ("builder", "output_dtype", "expected"),
+        [
+            (build_case, None, np.float64),
+            (build_single_precision_case, None, np.float32),
+            (build_case, "float32", np.float32),
+        ],
+        ids=["working-precision", "single-precision-member", "lowered"],
+    )
+    def test_the_states_have_the_precision_of_the_member_unless_a_dtype_lowers_it(
+        self,
+        tmp_path: Path,
+        builder: typing.Callable[[], SimulationCase],
+        output_dtype: str | None,
+        expected: type,
+    ) -> None:
+        output = EnsembleOutput(
+            directory=tmp_path, states=StateOutput(select={0}, dtype=output_dtype)
+        )
+        _, summary = drain(Ensemble([Member(id="a", case=builder)], output=output))
+        state = summary.results["a"].load_states().load_latest()
+        assert state.reservoir.pressure.dtype == expected
+
+    def test_the_memory_planned_for_a_member_counts_the_states_it_holds(
+        self, tmp_path: Path
+    ) -> None:
+        without = make_ensemble("a")
+        with_states = make_state_ensemble("a", directory=tmp_path)
+        assert with_states.planned_memory_per_cell > without.planned_memory_per_cell
+
+
+@pytest.mark.integration
+class TestStatesOfMembersThatEndEarly:
+    """The states written before a member ended stay readable, whatever ended it."""
+
+    def test_a_failed_member_keeps_its_states(self, tmp_path: Path) -> None:
+        ensemble = Ensemble(
+            [Member(id="a", case=build_failing_case)],
+            output=EnsembleOutput(directory=tmp_path, states=True),
+        )
+        _, summary = drain(ensemble)
+        result = summary.results["a"]
+        assert result.status is MemberState.FAILED
+        steps = read_steps(result)
+        assert steps and steps[0] == 0
+        assert result.state_count == len(steps)
+
+    def test_a_stopped_member_keeps_its_states_and_the_last_is_where_it_stopped(
+        self, tmp_path: Path
+    ) -> None:
+        group = RunGroup(name="sweep")
+        update: EnsembleUpdate | None = None
+        for update in run(make_state_ensemble("a", directory=tmp_path), group=group):
+            if update.report is not None and update.report.step == 2:
+                group.members()["a"].stop("enough")
+        assert update is not None
+        assert read_steps(update.summary.results["a"]) == (0, 1, 2)
+
+    def test_a_member_that_ran_out_of_time_keeps_its_states(self, tmp_path: Path) -> None:
+        _, summary = drain(make_state_ensemble("a", directory=tmp_path, member_timeout=1e-9))
+        result = summary.results["a"]
+        assert result.failure is not None and result.failure.kind is FailureKind.TIMEOUT
+        assert read_steps(result)[0] == 0
+
+    def test_a_member_whose_process_is_killed_keeps_what_it_wrote_and_resumes_from_nothing(
+        self, tmp_path: Path
+    ) -> None:
+        def make(builder: typing.Callable[[], SimulationCase], *, resume: bool) -> Ensemble:
+            return Ensemble(
+                [Member(id="a", case=builder)],
+                executor="process",
+                scheduler_options=SchedulerOptions(retries=0),
+                output=EnsembleOutput(directory=tmp_path, states=True, resume=resume),
+            )
+
+        _, killed = drain(make(build_killed_case, resume=False))
+        result = killed.results["a"]
+        assert result.failure is not None and result.failure.kind is FailureKind.CRASHED
+        stored = result.load_states()
+        steps = [state.step for state in stored]
+        assert steps and steps == list(range(len(steps)))
+
+        _, resumed = drain(make(build_case, resume=True))
+        assert resumed.finished == ("a",)
+        steps = read_steps(resumed.results["a"])
+        assert steps == tuple(range(len(steps))) and len(steps) > 3
+
+
+@pytest.mark.integration
+class TestFailedWritesOfMembers:
+    """`on_write_error` decides what the member does when a state cannot be written."""
+
+    @staticmethod
+    def make(directory: Path, **settings: typing.Any) -> Ensemble:
+        output = StateOutput(validator=refuse_step_three, background_io=False, **settings)
+        return make_state_ensemble("a", "b", directory=directory, states=output)
+
+    def test_raise_fails_the_member_as_a_storage_failure_and_is_not_retried(
+        self, tmp_path: Path
+    ) -> None:
+        _, summary = drain(self.make(tmp_path))
+        result = summary.results["a"]
+        failure = failure_of(result)
+        assert (result.status, failure.kind) == (MemberState.FAILED, FailureKind.STORAGE)
+        assert "step 3 is refused" in failure.message
+        assert result.attempts == 1
+        assert read_steps(result) == (0, 1, 2)
+
+    def test_stop_ends_the_member_as_stopped_with_the_reason(self, tmp_path: Path) -> None:
+        _, summary = drain(self.make(tmp_path, on_write_error="stop"))
+        result = summary.results["a"]
+        assert result.status is MemberState.STOPPED
+        assert result.reason is not None and "step 3 is refused" in result.reason
+        assert read_steps(result) == (0, 1, 2)
+
+    def test_ignore_lets_the_member_finish_and_reports_the_failure_everywhere(
+        self, tmp_path: Path
+    ) -> None:
+        recorder = Recorder()
+        _, summary = drain(self.make(tmp_path, on_write_error="ignore"), observers=[recorder])
+        result = summary.results["a"]
+        assert result.status is MemberState.FINISHED
+        assert result.state_failures == 1
+        assert any("state writes failed" in warning for warning in result.warnings)
+        assert 3 not in read_steps(result) and 4 in read_steps(result)
+        assert recorder.progress_failures["a"][-1] == 1
+        assert summary.as_dataframe().loc[0, "states"] == result.state_count
+
+    def test_a_disk_that_fills_up_meanwhile_fails_the_member_with_a_storage_failure(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The results directory had room when the ensemble started
+        monkeypatch.setattr(
+            state_writing,
+            "shutil",
+            types.SimpleNamespace(disk_usage=lambda path: types.SimpleNamespace(free=0)),
+        )
+        ensemble = Ensemble(
+            [Member(id="a", case=build_case)],
+            output=EnsembleOutput(directory=tmp_path, states=True),
+        )
+        _, summary = drain(ensemble)
+        failure = failure_of(summary.results["a"])
+        assert failure.kind is FailureKind.STORAGE and "must stay free" in failure.message
+        assert summary.results["a"].state_count == 0
+
+    def test_a_disk_that_cannot_hold_one_state_of_a_built_case_is_refused_before_launch(
+        self, tmp_path: Path
+    ) -> None:
+        output = StateOutput(minimum_free_space=2**62)
+        ensemble = Ensemble(
+            [build_case()], output=EnsembleOutput(directory=tmp_path, states=output)
+        )
+        with pytest.raises(ValidationError, match="no state could be written"):
+            drain(ensemble)
+        assert not list(tmp_path.glob("members"))
+
+    def test_a_failed_write_is_never_a_kind_of_failure_that_is_tried_again(self) -> None:
+        assert FailureKind.STORAGE not in SchedulerOptions().retry_kinds

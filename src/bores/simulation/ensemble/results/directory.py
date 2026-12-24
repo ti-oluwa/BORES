@@ -16,6 +16,8 @@ from bores.errors import LocalLocksError, ValidationError
 from bores.filesystem.files import refresh_directory
 from bores.filesystem.locks import FileLock
 from bores.filesystem.names import get_path_length_problem
+from bores.serde.stores.base import DIRECTORY_STORE_EXTRA_LENGTH
+from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.results import RunSummary
 from bores.simulation.ensemble.base import Ensemble
 from bores.simulation.ensemble.members import Member
@@ -39,6 +41,7 @@ from bores.simulation.ensemble.results.identity import (
     is_opaque,
     make_plain,
 )
+from bores.simulation.ensemble.results.states import estimate_state_bytes
 from bores.simulation.ensemble.scheduler import MemberState
 from bores.simulation.monitoring.metrics import Metric
 from bores.solvers.ledger import MaterialBalanceLedger
@@ -47,6 +50,10 @@ from bores.types import Boolean
 __all__ = ["ResultsDirectory"]
 
 logger = logging.getLogger(__name__)
+
+CHECKPOINTS_SUFFIX = ".checkpoints.zarr"
+"""What the name of the store of a member's checkpoints adds to that of its store of states, at
+most."""
 
 RESULTS_FORMAT = 1
 """Version of the files of a results directory. It is fixed on purpose: it says how to read them, so
@@ -72,6 +79,9 @@ class ResultsDirectory:
         self.keeps_history = output.history
         """Whether this run writes the history of its members, so that a member an earlier run
         finished without one is run again."""
+        self.states = output.states
+        """The states this run writes for its members, so that a member an earlier run finished
+        without any is run again."""
         self.lock: FileLock | None = None
         """Keeps other ensembles out, `None` for a temporary directory."""
         self.sources: dict[str, str] = {}
@@ -111,6 +121,7 @@ class ResultsDirectory:
             self._check_unused(resume=output.resume)
             if output.resume:
                 self.files = self._read_files(default=self.files)
+            self._check_state_space(ensemble=ensemble)
             digester = Digester()
             self.sources = {
                 str(member.id): describe_source(member=member, digester=digester)
@@ -133,18 +144,48 @@ class ResultsDirectory:
         """
         longest_id = max((len(str(member_id)) for member_id in ensemble.member_ids), default=0)
         longest_name = max(len(name) for name in attrs.astuple(self.files))
-        extra = (
-            len(os.sep)
-            + len(MEMBERS_DIRECTORY)
-            + len(os.sep)
-            + longest_id
-            + len(os.sep)
-            + longest_name
-            + TEMPORARY_SUFFIX_LENGTH
-        )
+        prefix = len(os.sep) + len(MEMBERS_DIRECTORY) + len(os.sep) + longest_id + len(os.sep)
+        extra = prefix + longest_name + TEMPORARY_SUFFIX_LENGTH
+        if ensemble.output.states is not None:
+            # A store is a directory, and its entries are files in it
+            extra = max(
+                extra,
+                prefix
+                + len(self.files.states)
+                + len(CHECKPOINTS_SUFFIX)
+                + DIRECTORY_STORE_EXTRA_LENGTH,
+            )
         problem = get_path_length_problem(self.path, extra=extra, platform=platform)
         if problem is not None:
             raise ValidationError(f"{problem} Member ids add up to {longest_id} characters.")
+
+    def _check_state_space(self, *, ensemble: Ensemble) -> None:
+        """
+        Checks that the disk has room for at least one state of the largest case that is given
+        built, besides the free space that is to stay. It is a lower bound: how many states there
+        will be is not known, and a case that is built in the worker is not seen.
+
+        :param ensemble: The ensemble.
+        :raises ValidationError: If it does not.
+        """
+        output = self.states
+        if output is None:
+            return
+        largest = max(
+            (
+                estimate_state_bytes(case=member.case, dtype=output.dtype)
+                for member in ensemble.members
+                if isinstance(member.case, SimulationCase)
+            ),
+            default=0,
+        )
+        free = shutil.disk_usage(self.path).free
+        if free < output.minimum_free_space + largest:
+            raise ValidationError(
+                f"There are {free} bytes free on the disk of {self.path}. One state of the largest "
+                f"case is about {largest} bytes and {output.minimum_free_space} have to stay free "
+                "(`StateOutput.minimum_free_space`), so no state could be written."
+            )
 
     def _check_unused(self, *, resume: Boolean) -> None:
         """
@@ -168,6 +209,7 @@ class ResultsDirectory:
             "result": self.files.result,
             "report": self.files.report,
             "history": self.files.history,
+            "states": self.files.states,
         }
         write_file(
             path=self.path / self.files.manifest,
@@ -192,6 +234,8 @@ class ResultsDirectory:
                 result=names["result"],
                 report=names["report"],
                 history=names["history"],
+                # A directory written before the states were kept has no name for them
+                states=names.get("states", default.states),
             )
         except (OSError, ValueError, KeyError, TypeError) as error:
             if not isinstance(error, FileNotFoundError):
@@ -241,6 +285,15 @@ class ResultsDirectory:
             "source_alternatives": self.source_alternatives.get(result.id, []),
             "warnings": result.warnings,
             "has_report": (result.directory / self.files.report).exists(),
+            "states": (
+                None
+                if result.states_file is None
+                else {
+                    "file": result.states_file,
+                    "count": result.state_count,
+                    "failures": result.state_failures,
+                }
+            ),
             "summary": None if summary is None else attrs.asdict(summary),
             "failure": None if result.failure is None else attrs.asdict(result.failure),
         }
@@ -301,6 +354,23 @@ class ResultsDirectory:
                 raise ValueError(
                     f"it has no history, {self.files.history}, and this run keeps one"
                 )
+            states = content.get("states")
+            if self.states is not None and states is None:
+                raise ValueError("it wrote no states, and this run keeps them")
+            if states is not None:
+                fields.update(
+                    states_file=states["file"],
+                    state_count=int(states["count"]),
+                    state_failures=int(states.get("failures", 0)),
+                )
+                if not (directory / states["file"]).exists():
+                    # What the member did is known, so it is not run again for the lost states
+                    logger.warning(
+                        "Member %r finished earlier, but its states, %s, are gone: "
+                        "`load_states()` will raise.",
+                        member_id,
+                        states["file"],
+                    )
         except FileNotFoundError:
             return None
         except (OSError, ValueError, KeyError, TypeError) as error:

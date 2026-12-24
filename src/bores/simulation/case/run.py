@@ -220,6 +220,7 @@ def run_case(
             "starts from the beginning: `case.update(summary=SummaryReport())`, or `case.update` "
             "with any other change."
         )
+
     check_run_observers(observers)
     # Refuses repeated names, which is a wrong argument and not a failed run
     MetricRecorder(metrics)
@@ -276,7 +277,11 @@ def run_case(
             finally:
                 logs.leave_warn_once_scope(warned_token)
                 logs.reset_log_fields(fields_token)
-            yield item
+            # The consumer gets the only reference, so a state it lets go of is freed while the
+            # next step is solved and not after it
+            handed = [item]
+            del item
+            yield handed.pop()
     except BaseException as error:
         # The log and the observers name what broke the run, not the error it is wrapped in
         failure = failure or error

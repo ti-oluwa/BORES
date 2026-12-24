@@ -75,6 +75,58 @@ def raise_in_the_schedule(
     raise RuntimeError("the schedule broke")
 
 
+def kill_in_the_schedule(
+    model: CompiledBlackOilModel, context: ScheduleContext
+) -> CompiledBlackOilModel:
+    """Ends the process of the run, as the system does for a lack of memory."""
+    os.kill(os.getpid(), signal.SIGKILL)
+    raise AssertionError("still alive")
+
+
+def build_killed_case() -> SimulationCase:
+    """A case whose process is killed at day 5, after some states are written."""
+    return with_action(case=build_case(), action=kill_in_the_schedule)
+
+
+def build_single_precision_case() -> SimulationCase:
+    """A case whose states are in single precision."""
+    return build_case().update(output_dtype=np.float32)
+
+
+def refuse_step_three(state: typing.Any) -> typing.Any:
+    """A validator that refuses the state of step 3."""
+    if state.step == 3:
+        raise ValueError("step 3 is refused")
+    return state
+
+
+def keep_even_steps(state: typing.Any) -> bool:
+    """A `save` predicate."""
+    return state.step % 2 == 0
+
+
+def is_step_four(report: StepReport) -> bool:
+    """A `select` predicate."""
+    return report.step == 4
+
+
+def write_states_until_killed(
+    *, directory: str, state_bytes: bytes, connection: typing.Any
+) -> None:
+    """Writes states of growing steps, each told to `connection` once it is written, for ever."""
+    import pickle
+
+    from bores.simulation.ensemble.results.states import StateOutput, StateWriter
+
+    state = pickle.loads(state_bytes)
+    writer = StateWriter(output=StateOutput(background_io=False), directory=Path(directory))
+    step = 0
+    while True:
+        writer.write(state=attrs.evolve(state, step=step))
+        connection.send(step)
+        step += 1
+
+
 def build_failing_case() -> SimulationCase:
     return with_action(case=build_case(), action=raise_in_the_schedule)
 

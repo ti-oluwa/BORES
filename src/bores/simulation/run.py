@@ -202,8 +202,10 @@ def run(
 
     if not isinstance(yield_states, (bool, np.bool_)) or yield_states:
         raise ValidationError(
-            "An ensemble yields no states. Pass `member_observers`, or a metric that reads "
-            "`context.state()`, to use the states where the member runs."
+            "An ensemble yields no states. Pass `output=EnsembleOutput(directory=..., states=...)` "
+            "to the ensemble to write each member's states where it runs, and read them with "
+            "`MemberResult.load_states()`. To use the states as the member makes them, pass "
+            "`member_observers`, or a metric that reads `context.state()`."
         )
     if handle is not None:
         raise ValidationError(

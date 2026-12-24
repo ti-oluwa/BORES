@@ -17,6 +17,7 @@ import numpy as np
 from bores.errors import ValidationError
 from bores.filesystem.files import retry_while_open, sync_directory
 from bores.filesystem.names import is_reserved_name
+from bores.simulation.ensemble.results.states import STATES_FILE, StateOutput, as_state_output
 from bores.types import Boolean
 
 __all__ = ["EnsembleOutput", "ResultFiles"]
@@ -86,6 +87,9 @@ class ResultFiles:
     history: str = HISTORY_FILE
     """File of a member with its steps."""
 
+    states: str = STATES_FILE
+    """Store of a member with its model states, without the extension its format gives it."""
+
     def __attrs_post_init__(self) -> None:
         names = {field.name: getattr(self, field.name) for field in attrs.fields(type(self))}
         for setting, name in names.items():
@@ -105,9 +109,10 @@ class EnsembleOutput:
     What an ensemble writes to disk, and where.
 
     A results directory holds `manifest.json` and, in `members/<id>`, `summary.json` (how the member
-    ended), `report.json` (its summary vectors) and `history.jsonl` (its steps). The names are the
-    defaults of the four `..._file` settings. The manifest records the other three, so a directory
-    is read with the names it was written with. One ensemble at a time can use it: it holds the lock
+    ended), `report.json` (its summary vectors) and `history.jsonl` (its steps), and `states.zarr` or
+    `states.h5` (its model states) if `states` is set. The names are the defaults of the `..._file`
+    settings. The manifest records all but its own, so a directory is read with the names it was
+    written with. One ensemble at a time can use it: it holds the lock
     of `ensemble.lock`, and each member that of its file in `locks`.
     """
 
@@ -131,6 +136,16 @@ class EnsembleOutput:
     history: Boolean = False
     """Whether to write every step of every member, for `MemberResult.load_history`."""
 
+    states: StateOutput | None = attrs.field(default=None, converter=as_state_output)
+    """
+    The model states to write for every member, for `MemberResult.load_states`: `False` or `None`
+    for none, `True` for those a run yields with `yield_states=True`, a collection of accepted step
+    numbers or a function of the step's report for the states at those steps, or a `StateOutput`
+    that says more, such as the format. They are written where each member runs, so they use no
+    memory in this process and travel through no pipe. Needs a `directory`. With `resume`, a member
+    that finished in an earlier run without states is run again.
+    """
+
     manifest_file: str = MANIFEST_FILE
     """Name of the file that marks the directory as holding results. A resume has to give the same."""
 
@@ -144,6 +159,10 @@ class EnsembleOutput:
     history_file: str = HISTORY_FILE
     """Name of the file of a member with its steps. A resume takes the name the directory has."""
 
+    states_file: str = STATES_FILE
+    """Name of the store of a member with its model states, without its extension. A resume takes
+    the name the directory has."""
+
     @property
     def files(self) -> ResultFiles:
         """The four file names."""
@@ -152,12 +171,18 @@ class EnsembleOutput:
             result=self.result_file,
             report=self.report_file,
             history=self.history_file,
+            states=self.states_file,
         )
 
     def __attrs_post_init__(self) -> None:
         self.files  # noqa: B018 - checks the names
         if self.resume and self.directory is None:
             raise ValidationError("`resume` needs the `directory` of the earlier run.")
+        if self.states is not None and self.directory is None:
+            raise ValidationError(
+                "`states` needs the `directory` to write them to: a temporary directory may be "
+                "in memory, and holds the states of every member until the results are dropped."
+            )
 
 
 def to_plain(value: typing.Any) -> typing.Any:

@@ -30,6 +30,8 @@ from .simulation.ensemble.results.base import EnsembleSummary as EnsembleSummary
 from .simulation.ensemble.results.base import EnsembleUpdate as EnsembleUpdate
 from .simulation.ensemble.results.base import MemberResult as MemberResult
 from .simulation.ensemble.results.files import EnsembleOutput as EnsembleOutput
+from .simulation.ensemble.results.states import MemberStates as MemberStates
+from .simulation.ensemble.results.states import StateOutput as StateOutput
 from .simulation.ensemble.sampling import sample_grid as sample_grid
 from .simulation.ensemble.sampling import sample_latin_hypercube as sample_latin_hypercube
 from .simulation.ensemble.sampling import sample_uniform as sample_uniform
@@ -66,6 +68,7 @@ __all__ = [
     "LogObserver",
     "Member",
     "MemberResult",
+    "MemberStates",
     "Metric",
     "NewtonOptions",
     "RunGroup",
@@ -73,6 +76,7 @@ __all__ = [
     "RunObserver",
     "RunStatus",
     "SimulationCase",
+    "StateOutput",
     "UnitSystem",
     "__version__",
     "active_runs",

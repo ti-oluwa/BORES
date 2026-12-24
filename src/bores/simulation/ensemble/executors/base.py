@@ -7,7 +7,8 @@ picklable, makes an `AttemptHandle`, and sends on every event of
 
 1. one `MemberStarted`, unless the case could not be built or the member was stopped first;
 2. any number of `MemberProgressed`, of which the last holds the last accepted step;
-3. one `MemberEnded`, always last.
+3. when states are written, a `MemberStatesSaved` each time more of them can be read, and
+4. one `MemberEnded`, always last.
 
 The events are small. The summary vectors and the step history go to files in `MemberJob.directory`
 and never travel. A stop request calls `AttemptHandle.stop(reason)`. A worker that dies sends no
@@ -29,6 +30,7 @@ from bores.simulation.ensemble.members import Member
 from bores.simulation.ensemble.observers import MemberProgress
 from bores.simulation.ensemble.results.base import MemberFailure
 from bores.simulation.ensemble.results.files import ResultFiles
+from bores.simulation.ensemble.results.states import StateOutput
 from bores.simulation.ensemble.scheduler import MemberState, WorkerPool
 from bores.simulation.monitoring.metrics import Metric
 from bores.simulation.monitoring.observers import RunObserver
@@ -44,6 +46,7 @@ __all__ = [
     "MemberObserverFactory",
     "MemberProgressed",
     "MemberStarted",
+    "MemberStatesSaved",
 ]
 
 MemberObserverFactory: typing.TypeAlias = typing.Callable[[str], typing.Sequence[RunObserver]]
@@ -96,6 +99,9 @@ class MemberJob:
 
     validate: Boolean = True
     """Whether to validate the case before it runs."""
+
+    states: StateOutput | None = None
+    """The model states to write, `None` for none."""
 
 
 @attrs.frozen(kw_only=True)
@@ -163,8 +169,31 @@ class MemberEnded:
     peak_memory: Integer | None = None
     """Most resident memory seen in its process, in bytes."""
 
+    state_count: Integer = 0
+    """States of the member that were written, and can be read."""
 
-MemberEvent: typing.TypeAlias = MemberStarted | MemberProgressed | MemberEnded
+    state_failures: Integer = 0
+    """Writes of a state that failed."""
+
+
+@attrs.frozen(kw_only=True)
+class MemberStatesSaved:
+    """More states of a member are written and can be read."""
+
+    member_id: str
+    """Id of the member."""
+
+    attempt: Integer
+    """Which attempt at the member it is, from 1."""
+
+    count: Integer
+    """States of the member written so far, in all."""
+
+    failures: Integer = 0
+    """Writes of a state that failed so far."""
+
+
+MemberEvent: typing.TypeAlias = MemberStarted | MemberProgressed | MemberStatesSaved | MemberEnded
 """What an executor hears from a running member."""
 
 

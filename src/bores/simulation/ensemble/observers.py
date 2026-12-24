@@ -79,6 +79,14 @@ class MemberProgress:
     newton_iterations: Integer = 0
     """Newton iterations of the accepted steps so far."""
 
+    state_count: Integer = 0
+    """Model states of the member written so far, all of which can be read. It is the total, so a
+    progress report that was left out loses nothing."""
+
+    state_failures: Integer = 0
+    """Writes of a state that failed so far, with `StateOutput.on_write_error` at `"ignore"` or
+    `"stop"`."""
+
 
 @typing.runtime_checkable
 class EnsembleObserver(typing.Protocol):

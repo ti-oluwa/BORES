@@ -14,6 +14,7 @@ from bores.schedule.summary import SummaryReport
 from bores.simulation.case.results import RunSummary
 from bores.simulation.ensemble.results.files import ResultFiles
 from bores.simulation.ensemble.results.history import read_history
+from bores.simulation.ensemble.results.states import MemberStates
 from bores.simulation.ensemble.scheduler import FailureKind, MemberState
 from bores.simulation.monitoring.history import HistoryObserver
 from bores.simulation.monitoring.metrics import Metric
@@ -33,7 +34,8 @@ class MemberFailure:
     """Why a member failed, as text, so it can be sent and stored whatever was raised."""
 
     kind: FailureKind
-    """What went wrong: the simulation, building the case, the worker, the memory or the time."""
+    """What went wrong: the simulation, building the case, the worker, the memory, the time or
+    writing a file."""
 
     message: str
     """The error's message, followed by those of its causes."""
@@ -91,6 +93,16 @@ class MemberResult:
     resumed: Boolean = False
     """Whether it finished in an earlier run and was not run again."""
 
+    states_file: str | None = None
+    """Name, in `directory`, of the store of its model states, `None` if the ensemble wrote none."""
+
+    state_count: Integer = 0
+    """Model states written, as far as the member told: a member that was killed may have written
+    more, which `load_states().count` says."""
+
+    state_failures: Integer = 0
+    """Writes of a state that failed."""
+
     directory: Path
     """Directory of its files. A temporary one is removed with the last result that uses it."""
 
@@ -117,6 +129,30 @@ class MemberResult:
                 f"Member {self.id!r} ({self.status.value}) wrote no summary vectors."
             )
         return SummaryReport.load(json.loads(read_file_bytes(path)))
+
+    def load_states(self) -> MemberStates:
+        """
+        Gives access to the model states the member wrote, which are read when asked for, one at
+        a time. A failed, stopped or timed out member has those written before it ended.
+
+        :returns: The handle to its states: `records`, `steps`, `times`, `load`, `load_latest`,
+            `iterate` and `stream`.
+        :raises ValidationError: If the ensemble wrote no states, or they were deleted.
+        """
+        if self.states_file is None:
+            raise ValidationError(
+                f"Member {self.id!r} ({self.status.value}) wrote no states: the ensemble was not "
+                "asked to (pass `output=EnsembleOutput(directory=..., states=True)`), or the "
+                "member ended before it wrote one."
+            )
+        path = self.directory / self.states_file
+        if not path.exists():
+            raise ValidationError(
+                f"The states of member {self.id!r} are not at {path}: it wrote none before it "
+                "ended, or they were deleted."
+            )
+        checkpoints = next(self.directory.glob(f"{self.files.states}.checkpoints.*"), None)
+        return MemberStates(path=path, checkpoints=checkpoints)
 
     def load_history(self) -> HistoryObserver:
         """
@@ -253,6 +289,7 @@ class EnsembleSummary:
                 "wall_time": result.wall_time,
                 "peak_memory": result.peak_memory,
                 "attempts": result.attempts,
+                "states": result.state_count,
                 "failure": failure.kind.value if failure is not None else None,
                 "message": (
                     failure.message
@@ -310,6 +347,10 @@ class EnsembleEvent(enum.Enum):
     """A member that failed is started again. `EnsembleUpdate.attempt` is the new attempt and
     `failure` is what it failed with. It has no result yet."""
 
+    STATE_SAVED = "state_saved"
+    """More model states of a running member are written and can be read. `EnsembleUpdate.states`
+    reads them and `MemberProgress.state_count` counts them."""
+
     MEMBER_ENDED = "member_ended"
     """A member finished, failed, was stopped or was skipped."""
 
@@ -332,6 +373,12 @@ class EnsembleUpdate:
 
     result: MemberResult | None = None
     """How the member ended, for `MEMBER_ENDED`. `result.summary` is its `RunSummary`."""
+
+    states: MemberStates | None = None
+    """The member's model states written so far, for `STATE_SAVED`."""
+
+    state_count: Integer | None = None
+    """How many are written, for `STATE_SAVED`."""
 
     attempt: Integer | None = None
     """Which attempt at the member starts, from 2, for `MEMBER_RETRIED`."""

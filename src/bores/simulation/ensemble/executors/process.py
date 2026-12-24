@@ -221,7 +221,7 @@ class ProcessExecutor:
         floor = estimate_member_memory(
             cell_count=0,
             worker_floor=ensemble.worker_memory_floor,
-            memory_per_cell=ensemble.memory_per_cell,
+            memory_per_cell=ensemble.planned_memory_per_cell,
         )
         self.plan = plan_execution(
             member_count=len(members),
@@ -232,7 +232,7 @@ class ProcessExecutor:
                     estimate_memory(
                         member,
                         worker_floor=ensemble.worker_memory_floor,
-                        memory_per_cell=ensemble.memory_per_cell,
+                        memory_per_cell=ensemble.planned_memory_per_cell,
                     )
                     or floor
                     for member in members
@@ -245,7 +245,7 @@ class ProcessExecutor:
             serial_row_limit=ensemble.serial_row_limit,
             memory_fraction=ensemble.memory_fraction,
             worker_floor=ensemble.worker_memory_floor,
-            memory_per_cell=ensemble.memory_per_cell,
+            memory_per_cell=ensemble.planned_memory_per_cell,
         )
         self.worker_count: Integer = self.plan.worker_count
         self.thread_count: Integer | None = self.plan.thread_count

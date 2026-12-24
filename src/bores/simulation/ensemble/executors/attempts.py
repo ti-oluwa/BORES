@@ -6,6 +6,7 @@ Everything that happens where a member runs, in this process or in a worker.
 
 import contextlib
 import functools
+import shutil
 import threading
 import time as clock
 import traceback
@@ -18,7 +19,7 @@ from bores.errors import SimulationCaseError
 from bores.filesystem.files import retry_while_open
 from bores.filesystem.locks import FileLock
 from bores.serde.utils import safe_json_dumps
-from bores.simulation.case.results import RunSummary
+from bores.simulation.case.results import RunSummary, RunUpdate
 from bores.simulation.case.run import run_case
 from bores.simulation.control import RunHandle, RunStatus
 from bores.simulation.ensemble.base import MESSAGE_CAUSES
@@ -28,6 +29,7 @@ from bores.simulation.ensemble.executors.base import (
     MemberJob,
     MemberProgressed,
     MemberStarted,
+    MemberStatesSaved,
 )
 from bores.simulation.ensemble.observers import MemberProgress
 from bores.simulation.ensemble.resources.planning import MEBIBYTE
@@ -38,6 +40,7 @@ from bores.simulation.ensemble.results.files import (
     write_file,
 )
 from bores.simulation.ensemble.results.history import HistoryWriter
+from bores.simulation.ensemble.results.states import StateWriteError, StateWriter
 from bores.simulation.ensemble.scheduler import FailureKind, MemberState
 from bores.simulation.monitoring.metrics import read_peak_rss, read_process_rss
 from bores.simulation.monitoring.observers import RunObserver
@@ -52,6 +55,7 @@ __all__ = [
     "cut_text",
     "describe_error",
     "execute_member",
+    "take_saved_events",
 ]
 
 
@@ -197,6 +201,8 @@ class ProgressRelay(RunObserver):
         self.memory = MemoryWatch()
         self.has_started = False
         """Whether the run has begun, so that an error is not one of building the case."""
+        self.writer: StateWriter | None = None
+        """What writes the member's states, if it does."""
 
     def report_pending(self) -> None:
         """Makes the event of the latest step, if there is none yet."""
@@ -211,6 +217,8 @@ class ProgressRelay(RunObserver):
             rejections=self.rejections,
             last_rejection=self.last_rejection,
             newton_iterations=0 if summary is None else summary.newton_iterations,
+            state_count=0 if self.writer is None else self.writer.saved_count,
+            state_failures=0 if self.writer is None else self.writer.failure_count,
         )
         self.events.append(
             MemberProgressed(
@@ -302,6 +310,30 @@ def describe_error(
     )
 
 
+def take_saved_events(
+    *, writer: StateWriter, job: MemberJob, attempt: Integer
+) -> tuple[MemberEvent, ...]:
+    """
+    Tells of the states that were written since the last call.
+
+    :param writer: What writes the member's states.
+    :param job: The member's job.
+    :param attempt: Which attempt it is.
+    :returns: A `MemberStatesSaved` if there are more states than were told of, else nothing.
+    """
+    count = writer.take_new_count()
+    if count is None:
+        return ()
+    return (
+        MemberStatesSaved(
+            member_id=job.member_id,
+            attempt=attempt,
+            count=count,
+            failures=writer.failure_count,
+        ),
+    )
+
+
 def clear_member_directory(*, directory: Path, files: ResultFiles) -> None:
     """
     Removes what an earlier attempt at a member left, unfinished files of a killed one included.
@@ -311,8 +343,26 @@ def clear_member_directory(*, directory: Path, files: ResultFiles) -> None:
     :raises OSError: If a file cannot be removed.
     """
     names = (files.result, files.report, files.history)
-    for path in (*(directory / name for name in names), *directory.glob(f"*{PARTIAL_SUFFIX}")):
-        retry_while_open(functools.partial(path.unlink, missing_ok=True))
+    for path in (
+        *(directory / name for name in names),
+        *directory.glob(f"*{PARTIAL_SUFFIX}"),
+        # The stores of states and checkpoints, in whichever format and as far as they got
+        *directory.glob(f"{files.states}.*"),
+    ):
+        retry_while_open(functools.partial(remove_path, path))
+
+
+def remove_path(path: Path) -> None:
+    """
+    Removes a file or a directory, which need not be there.
+
+    :param path: What to remove.
+    :raises OSError: If it cannot be removed.
+    """
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
 
 
 def execute_member(
@@ -344,6 +394,8 @@ def _execute_member(
     failure: MemberFailure | None = None
     stepper: typing.Generator[typing.Any, None, None] | None = None
     history: HistoryWriter | None = None
+    writer: StateWriter | None = None
+    close_error: StateWriteError | None = None
     try:
         if job.lock is not None:
             stack.callback(FileLock(path=job.lock).acquire(wait=job.lock_timeout).release)
@@ -358,17 +410,34 @@ def _execute_member(
         if job.member_observers is not None:
             observers.extend(job.member_observers(job.member_id))
 
+        if job.states is not None:
+            writer = StateWriter(output=job.states, directory=job.directory, stem=job.files.states)
+            relay.writer = writer
+
         # The case is held by the run alone, so it goes when the run ends
         stepper = run_case(
             job.member.build_case(),
+            # The states are made where the writer is, and no step goes by without control
+            # returning here
+            yield_states=False if job.states is None else job.states.select,
+            yield_steps=job.states is not None,
             newton_options=job.newton_options,
             observers=observers,
             metrics=job.metrics,
             validate=job.validate,
             handle=handle,
         )
-        for _ in stepper:
-            yield relay.take()
+        for item in stepper:
+            saved: tuple[MemberEvent, ...] = ()
+            if writer is not None:
+                if isinstance(item, RunUpdate):
+                    writer.write(state=item.state)
+                # The writer holds the state until it is written, and nothing else may
+                del item
+                if writer.stop_reason is not None and not handle.stop_requested:
+                    handle.stop(writer.stop_reason)
+                saved = take_saved_events(writer=writer, job=job, attempt=attempt)
+            yield (*relay.take(), *saved)
     except Exception as error:
         broke = error
         if (
@@ -384,7 +453,13 @@ def _execute_member(
         # checks: nothing was simulated
         failure = describe_error(
             error=broke,
-            kind=FailureKind.SIMULATION if relay.has_started else FailureKind.BUILD,
+            kind=(
+                FailureKind.STORAGE
+                if isinstance(broke, StateWriteError)
+                else FailureKind.SIMULATION
+                if relay.has_started
+                else FailureKind.BUILD
+            ),
             message_causes=job.message_causes,
         )
         # Whoever keeps the error, such as a log handler or an observer, would keep the case too,
@@ -395,6 +470,15 @@ def _execute_member(
         if stepper is not None:
             stepper.close()
         stepper = None
+        if writer is not None:
+            # Before the report is written, and also when the generator is closed: what was handed
+            # over is written, and a thread that writes does not outlive the member
+            close_error = writer.close()
+
+    if close_error is not None and failure is None:
+        failure = describe_error(
+            error=close_error, kind=FailureKind.STORAGE, message_causes=job.message_causes
+        )
 
     summary = handle.summary
     if summary is not None:
@@ -410,10 +494,10 @@ def _execute_member(
                     failure = attrs.evolve(
                         describe_error(
                             error=error,
-                            kind=FailureKind.SIMULATION,
+                            kind=FailureKind.STORAGE,
                             message_causes=job.message_causes,
                         ),
-                        kind=FailureKind.SIMULATION,
+                        kind=FailureKind.STORAGE,
                     )
         summary = attrs.evolve(summary, report=None)
 
@@ -430,7 +514,15 @@ def _execute_member(
     # The last progress event may have been before the
     # last step, so make sure it is reported along with the end event.
     relay.report_pending()
-    warning = history.describe_error() if history is not None else None
+    warnings = tuple(
+        text
+        for text in (
+            history.describe_error() if history is not None else None,
+            writer.describe_failures() if writer is not None else None,
+        )
+        if text is not None
+    )
+    saved = () if writer is None else take_saved_events(writer=writer, job=job, attempt=attempt)
     ended = MemberEnded(
         member_id=job.member_id,
         attempt=attempt,
@@ -439,7 +531,9 @@ def _execute_member(
         failure=failure,
         reason=reason if status is MemberState.STOPPED else None,
         wall_time=clock.monotonic() - started,
-        warnings=() if warning is None else (warning,),
+        warnings=warnings,
         peak_memory=relay.memory.get_peak(),
+        state_count=0 if writer is None else writer.saved_count,
+        state_failures=0 if writer is None else writer.failure_count,
     )
-    yield (*relay.take(), ended)
+    yield (*relay.take(), *saved, ended)

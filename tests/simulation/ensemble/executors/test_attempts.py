@@ -143,7 +143,7 @@ class TestReportThatCannotBeWritten:
         _, summary = drain(make_ensemble("a", "b"))
         assert (summary.failed, summary.finished) == (("a",), ("b",))
         result = summary.results["a"]
-        assert result.failure is not None and result.failure.kind is FailureKind.SIMULATION
+        assert result.failure is not None and result.failure.kind is FailureKind.STORAGE
         assert result.failure.error_type == type(error).__name__
         assert result.attempts == 1
         assert result.summary is not None and result.summary.steps > 0
