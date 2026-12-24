@@ -216,7 +216,12 @@ def select_wells(
     vfp_tables: list[VFPTable | None] = [None] * n_wells
     surface_sample_by_well: list[SurfaceSample | None] = [None] * n_wells
     for row, wellbore, vfp_table in plan.eligible:
-        surface_sample = get_surface_sample(row) if get_surface_sample is not None else None
+        # Only a correlation reads a surface sample: a VFP table and a tubing fluid table do not
+        surface_sample = (
+            get_surface_sample(row)
+            if get_surface_sample is not None and wellbore is not None
+            else None
+        )
         if plan.needs_thp[row] and not (
             vfp_table is not None
             or (wellbore is not None and wellbore.tubing_fluid_table is not None)

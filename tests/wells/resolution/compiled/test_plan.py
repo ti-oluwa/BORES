@@ -319,6 +319,22 @@ class TestSelectionByTubing:
         )
         assert selection.taken == [0, 2]
 
+    def test_a_surface_sample_is_asked_for_only_a_well_with_a_correlation(self) -> None:
+        system, workspace = make_mixed_wells(n_wells=3)
+        system.controls.vfp_table_numbers[:] = 3
+        asked: list[int] = []
+        selection = select_wells(
+            compiled_system=system,
+            workspace=workspace,
+            spec=WellControlSpec(connection_pressure_mode=ConnectionPressureMode.HYDROSTATIC),
+            get_tubing_performance=lambda row: make_vfp_tables(),
+            get_surface_sample=lambda row: asked.append(row) or SURFACE,
+        )
+        assert selection is not None
+        assert selection.taken == [0, 1, 2]
+        assert asked == []
+        assert selection.surface_sample_by_well == [None, None, None]
+
     def test_a_vfp_table_that_warns_on_extrapolation_is_left_out(self) -> None:
         system, workspace = make_mixed_wells(n_wells=3)
         system.controls.vfp_table_numbers[:] = 3
