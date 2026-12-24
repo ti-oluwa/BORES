@@ -1,7 +1,7 @@
 """How a step is solved: the Newton method and its linear solver, and how far a step may go."""
 
 import typing
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 
 import attrs
 import numpy as np
@@ -13,6 +13,20 @@ from bores.utils import scale
 from bores.validation import ValidationReport, validator
 
 __all__ = ["NewtonOptions", "StepLimitOptions"]
+
+
+def convert_solver_names(
+    value: SolverStr | Iterable[SolverStr],
+) -> SolverStr | tuple[SolverStr, ...]:
+    """
+    Turns the linear solver setting into a name or a tuple of names.
+
+    :param value: A name, or any iterable of names (a list, a generator, ...).
+    :returns: The name as it is, or the names as a tuple in the order given.
+    """
+    if isinstance(value, str):
+        return value
+    return tuple(value)
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -106,9 +120,13 @@ class NewtonOptions:
     as a fraction of the larger of its value and its saturated value.
     """
 
-    linear_solver: SolverStr | Iterable[SolverStr] = "auto"
+    linear_solver: SolverStr | Sequence[SolverStr] = attrs.field(
+        default="auto", converter=convert_solver_names
+    )
     """
-    Solver(s) of the linear system of each Newton iteration (several are tried in order).
+    Solver(s) of the linear system of each Newton iteration (several are tried in order). A list,
+    a generator or any other iterable of names is stored as a tuple, since the names are read
+    more than once.
     `"direct"` is a sparse LU: exact, and the reference iterative solvers are checked against.
     `"auto"` is `"direct"` for a system of up to `direct_solve_row_limit` unknowns and BiCGSTAB
     then GMRES above it, where the cost of the sparse LU grows much faster than the unknowns.

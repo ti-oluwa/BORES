@@ -125,7 +125,7 @@ def run_solver(
     raise ValidationError(f"Unknown solver: {name!r}. The solvers are {list(SOLVER_NAMES)}.")
 
 
-def check_solver_names(solver: SolverStr | typing.Iterable[SolverStr]) -> tuple[str, ...]:
+def check_solver_names(solver: SolverStr | typing.Sequence[SolverStr]) -> tuple[str, ...]:
     """
     Returns the solver names of a setting after checking them.
 
@@ -159,7 +159,7 @@ def solve_system(
     maximum_iterations: Integer,
     rtol: Number,
     atol: Number,
-    solver: SolverStr | typing.Iterable[SolverStr],
+    solver: SolverStr | typing.Sequence[SolverStr],
     preconditioner: PreconditionerStr | LinearOperator | None,
     block_size: Integer = 1,
     blocked: bsr_array | bsr_matrix | None = None,

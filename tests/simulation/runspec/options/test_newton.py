@@ -46,3 +46,29 @@ class TestCompiledSolverEnabled:
     def test_it_is_not_an_argument(self) -> None:
         with pytest.raises(TypeError):
             NewtonOptions(compiled_solver_enabled=False)  # type: ignore[call-arg]
+
+
+class TestLinearSolverNames:
+    """The linear solver setting keeps names in an order that can be read again and again."""
+
+    @pytest.mark.parametrize(
+        "given",
+        [
+            ["bicgstab", "gmres"],
+            ("bicgstab", "gmres"),
+            (name for name in ("bicgstab", "gmres")),
+        ],
+    )
+    def test_any_iterable_is_stored_as_a_tuple(self, given: object) -> None:
+        options = NewtonOptions(linear_solver=given)  # type: ignore[arg-type]
+        assert options.linear_solver == ("bicgstab", "gmres")
+        assert options.linear_solver == ("bicgstab", "gmres")
+
+    def test_a_single_name_stays_a_name(self) -> None:
+        assert NewtonOptions(linear_solver="gcrotmk").linear_solver == "gcrotmk"
+
+    def test_evolve_and_update_keep_the_names(self) -> None:
+        options = NewtonOptions(linear_solver=["bicgstab", "gmres"])
+        assert attrs.evolve(options, newton_tolerance=1e-4).linear_solver == ("bicgstab", "gmres")
+        assert options.update(newton_tolerance=1e-4).linear_solver == ("bicgstab", "gmres")
+        assert options.update(linear_solver=["lgmres"]).linear_solver == ("lgmres",)

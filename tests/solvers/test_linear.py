@@ -474,6 +474,13 @@ class TestCompiledSolvers:
         )
         assert result.residual_norm < 1e-10
 
+    def test_a_generator_of_solver_names_still_solves(self, assembled: SolverWorkspace) -> None:
+        options = NewtonOptions(
+            linear_solver=(name for name in ("bicgstab", "gmres")), linear_tolerance=1e-10
+        )
+        result = solve_linear_system(workspace=assembled, newton_options=options)
+        assert result.residual_norm < 1e-8
+
     def test_a_sequence_is_compiled_up_to_its_first_solver_without_a_compiled_form(
         self, monkeypatch: pytest.MonkeyPatch, assembled: SolverWorkspace
     ) -> None:
