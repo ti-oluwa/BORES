@@ -58,11 +58,14 @@ class StreamProgress(typing.TypedDict):
 STOP_IO = object()  # Signal for stopping I/O thread
 
 
-_SIZE_ESTIMATE_DEPTH = 6
+_SIZE_ESTIMATE_DEPTH = 12
 """How many levels of nesting `_payload_bytes` follows."""
 
 _SIZE_ESTIMATE_MAX_SEQUENCE = 10_000
-"""Sequences longer than this are assumed to hold 8 byte scalars rather than being walked."""
+"""Sequences longer than this are measured from a sample of their items, not walked."""
+
+_SIZE_ESTIMATE_SAMPLE = 64
+"""How many items of a long sequence are measured, spread over its length."""
 
 
 def _payload_bytes(value: typing.Any, *, depth: int) -> int:
@@ -90,7 +93,11 @@ def _payload_bytes(value: typing.Any, *, depth: int) -> int:
         )
     if isinstance(value, (list, tuple, set, frozenset)):
         if len(value) > _SIZE_ESTIMATE_MAX_SEQUENCE:
-            return len(value) * 8
+            items = list(value) if not isinstance(value, (list, tuple)) else value
+            step = max(1, len(items) // _SIZE_ESTIMATE_SAMPLE)
+            sample = items[::step]
+            mean = sum(_payload_bytes(item, depth=depth - 1) for item in sample) / len(sample)
+            return int(len(items) * (8 + mean))
         return sum(8 + _payload_bytes(item, depth=depth - 1) for item in value)
     return 0
 
@@ -978,7 +985,10 @@ class DataStream(typing.Generic[SerializableT]):
                 stream.put(state)
         ```
 
-        Not for use from several threads at once.
+        Not for use from several threads at once. The stream keeps a reference to the item until
+        it is written (the batch, or the queue of the background worker), not a copy, so an item
+        must not change after it is handed over: an array that is reused and changed between two
+        calls is saved with its last values every time.
 
         :param item: The item to save.
         :raises StreamError: If the stream has no store or is closed, or if an earlier item could

@@ -506,6 +506,27 @@ class TestReplayAfterUnfinishedWrites:
         assert [item.step for item in stream] == [0, 1]
 
 
+class TestMemoryEstimate:
+    """The size the stream counts for an item is near what the item holds."""
+
+    @staticmethod
+    def estimate(value: typing.Any) -> float:
+        """Megabytes counted for a value."""
+        return DataStream(Sample, source=iter(()))._estimate_item_size(value)  # type: ignore[arg-type]
+
+    def test_a_long_list_of_long_strings_counts_the_text(self) -> None:
+        assert self.estimate(["x" * 1000] * 20_000) == pytest.approx(20.0, rel=0.1)
+
+    def test_a_long_list_of_numbers_counts_eight_bytes_each(self) -> None:
+        assert self.estimate([1.5] * 20_000) == pytest.approx(20_000 * 16 / 2**20, rel=0.1)
+
+    def test_an_array_in_deeply_nested_containers_is_counted(self) -> None:
+        nested: typing.Any = np.zeros(1_000_000)
+        for _ in range(8):
+            nested = [nested]
+        assert self.estimate(nested) == pytest.approx(8.0, rel=0.05)
+
+
 class TestFailedWrites:
     """A write that fails is reported, and what was not written is not lost silently."""
 
