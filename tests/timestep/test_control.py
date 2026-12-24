@@ -16,6 +16,7 @@ from bores.timestep.control import (
     Timer,
     TimerState,
     check_same_source,
+    compute_newton_growth,
     compute_utilization,
 )
 from bores.timestep.targets import PeriodicTarget, TimeTargets
@@ -32,6 +33,12 @@ def make_timer(**overrides: typing.Any) -> Timer:
     }
     settings.update(overrides)
     return Timer(**settings)
+
+
+def fail_recently(timer: Timer) -> None:
+    """Makes a timer remember a rejection that just happened, so fast growth is off."""
+    timer.has_failed = True
+    timer.steps_since_last_failure = 0
 
 
 def accept_steps(timer: Timer, sizes: typing.Iterable[Number], **diagnostics: typing.Any) -> None:
@@ -163,6 +170,11 @@ class TestValidation:
             ({"target_stretch": -0.1}, "target_stretch"),
             ({"maximum_rejections": 0}, "maximum_rejections"),
             ({"growth_cooldown_steps": -1}, "growth_cooldown_steps"),
+            ({"newton_iteration_target": 0}, "newton_iteration_target"),
+            ({"newton_growth_damping": -0.1}, "newton_growth_damping"),
+            ({"fast_growth_limit": 1.0}, "fast_growth_limit"),
+            ({"fast_growth_stretch": -0.1}, "fast_growth_stretch"),
+            ({"fast_growth_recovery_steps": -1}, "fast_growth_recovery_steps"),
             ({"metrics_history_size": 0}, "metrics_history_size"),
             ({"failure_memory_window": 0}, "failure_memory_window"),
         ],
@@ -468,21 +480,23 @@ class TestAcceptStep:
     )
     def test_many_newton_iterations_cut_the_size(self, iterations: int, expected: Number) -> None:
         timer = make_timer()
+        fail_recently(timer)
         timer.next_step_size = 4.0
         timer.accept_step(4.0, newton_iterations=iterations)
         assert timer.next_step_size == pytest.approx(expected)
 
     def test_few_newton_iterations_let_the_size_grow_after_clean_steps(self) -> None:
         timer = make_timer(step_size_smoothing=1.0)
+        fail_recently(timer)
         timer.next_step_size = 4.0
-        timer.steps_since_last_failure = 10
+        timer.steps_since_last_failure = 8
         timer.accept_step(4.0, newton_iterations=3)
         assert timer.next_step_size == pytest.approx(4.0 * 1.2)
 
     def test_few_newton_iterations_do_not_grow_the_size_just_after_a_failure(self) -> None:
         timer = make_timer(step_size_smoothing=1.0)
+        fail_recently(timer)
         timer.next_step_size = 4.0
-        timer.steps_since_last_failure = 0
         timer.accept_step(4.0, newton_iterations=3)
         assert timer.next_step_size == 4.0
 
@@ -536,6 +550,205 @@ class TestAcceptStep:
         timer = make_timer(simulation_time=1.0, maximum_step_size=1.0)
         timer.accept_step(1.0 - 1e-12)
         assert timer.elapsed_time == 1.0
+
+
+class TestNewtonGrowth:
+    """The growth factor a Newton iteration count asks for."""
+
+    @pytest.mark.parametrize(
+        ("iterations", "expected"),
+        [(1, 3.0), (3, 3.0), (5, 1.0 + 3.2 * 3 / 8), (8, 1.0), (12, 2 / 3), (16, 0.5)],
+    )
+    def test_follows_the_count_against_the_target(self, iterations: int, expected: Number) -> None:
+        growth = compute_newton_growth(iterations, target=8, damping=3.2, limit=3.0)
+        assert growth == pytest.approx(expected)
+
+    def test_never_exceeds_the_limit(self) -> None:
+        assert compute_newton_growth(1, target=8, damping=3.2, limit=2.0) == 2.0
+
+
+class TestFastGrowth:
+    """While nothing has been rejected lately, the size follows the Newton iteration count."""
+
+    def run_steps(
+        self,
+        timer: Timer,
+        *,
+        iterations: int,
+        count: int,
+        sizes: list[Number] | None = None,
+    ) -> list[Number]:
+        taken: list[Number] = sizes if sizes is not None else []
+        for _ in range(count):
+            size = timer.propose_step_size()
+            taken.append(size)
+            timer.accept_step(size, newton_iterations=iterations)
+        return taken
+
+    def test_a_short_start_reaches_the_maximum_in_a_few_steps(self) -> None:
+        timer = make_timer(
+            initial_step_size=4.0,
+            maximum_step_size=60.0,
+            simulation_time=1000.0,
+            time_targets=TimeTargets(periodic=[PeriodicTarget(every=10.0)]),
+        )
+        taken = self.run_steps(timer, iterations=3, count=3)
+        assert taken == pytest.approx([4.0, 6.0, 10.0])
+
+    def test_growth_follows_the_iteration_count_without_smoothing(self) -> None:
+        timer = make_timer(initial_step_size=1.0, maximum_step_size=100.0)
+        timer.accept_step(1.0, newton_iterations=3)
+        assert timer.next_step_size == pytest.approx(3.0)
+        timer.accept_step(3.0, newton_iterations=8)
+        assert timer.next_step_size == pytest.approx(3.0)
+        timer.accept_step(3.0, newton_iterations=12)
+        assert timer.next_step_size == pytest.approx(2.0)
+
+    def test_the_ramp_up_factor_replaces_the_fast_growth_limit(self) -> None:
+        timer = make_timer(maximum_step_size=100.0, ramp_up_factor=2.0)
+        timer.accept_step(1.0, newton_iterations=2)
+        assert timer.next_step_size == pytest.approx(2.0)
+
+    def test_it_is_on_until_a_step_is_rejected(self) -> None:
+        timer = make_timer()
+        assert timer.growth_is_fast
+        timer.reject_step(1.0)
+        assert not timer.growth_is_fast
+
+    def test_it_is_allowed_again_after_enough_good_steps(self) -> None:
+        timer = make_timer(fast_growth_recovery_steps=4)
+        timer.reject_step(1.0)
+        for _ in range(3):
+            timer.accept_step(0.5, newton_iterations=3)
+            assert not timer.growth_is_fast
+        timer.accept_step(0.5, newton_iterations=3)
+        assert timer.growth_is_fast
+
+    def test_after_a_rejection_the_next_good_steps_grow_as_before_fast_growth(self) -> None:
+        timer = make_timer(maximum_step_size=100.0, simulation_time=1000.0)
+        timer.next_step_size = 5.0
+        timer.reject_step(5.0, newton_iterations=12)
+        sizes = [timer.next_step_size]
+        for _ in range(9):
+            timer.accept_step(sizes[-1], newton_iterations=3)
+            sizes.append(timer.next_step_size)
+        # Each good step grows by far less than the 3x the iteration count asks for
+        assert all(later / earlier <= 1.3 + 1e-9 for earlier, later in itertools.pairwise(sizes))
+        before = sizes[-1]
+        timer.accept_step(before, newton_iterations=3)
+        assert timer.growth_is_fast
+        assert timer.next_step_size > before * 1.5
+
+    def test_a_pressure_change_near_its_limit_holds_the_size_however_few_the_iterations(
+        self,
+    ) -> None:
+        timer = make_timer(maximum_step_size=100.0)
+        timer.next_step_size = 4.0
+        timer.accept_step(
+            4.0,
+            newton_iterations=2,
+            maximum_pressure_change=0.8,
+            maximum_allowed_pressure_change=1.0,
+        )
+        assert timer.next_step_size == pytest.approx(4.0)
+
+    def test_a_step_shortened_to_land_does_not_shrink_the_size_when_it_was_easy(self) -> None:
+        timer = make_timer(maximum_step_size=100.0)
+        timer.next_step_size = 8.0
+        timer.accept_step(2.0, newton_iterations=8)
+        assert timer.next_step_size == pytest.approx(8.0)
+
+    def test_a_shortened_step_still_shrinks_the_size_when_it_was_hard(self) -> None:
+        timer = make_timer(maximum_step_size=100.0)
+        timer.next_step_size = 8.0
+        timer.accept_step(2.0, newton_iterations=16)
+        assert timer.next_step_size == pytest.approx(1.0)
+
+    def test_the_size_stays_within_the_limits(self) -> None:
+        timer = make_timer()
+        timer.accept_step(5.0, newton_iterations=1)
+        assert timer.next_step_size == 10.0
+        timer.accept_step(0.2, newton_iterations=40)
+        assert timer.next_step_size == 0.1
+
+    def test_no_newton_count_means_the_ordinary_growth(self) -> None:
+        timer = make_timer(step_size_smoothing=1.0)
+        assert timer.accept_step(1.0, maximum_cfl_encountered=0.1) == pytest.approx(1.3)
+        assert timer.accept_step(1.0) == pytest.approx(1.3)
+
+    def test_a_constant_step_is_left_alone(self) -> None:
+        timer = make_timer(initial_step_size=2.0, maximum_step_size=2.0, minimum_step_size=2.0)
+        assert timer.accept_step(2.0, newton_iterations=1) == 2.0
+
+    @pytest.mark.parametrize(("failed", "expected"), [(False, 12.0), (True, 6.0)])
+    def test_the_landing_stretch_is_wider_before_a_failure(
+        self, failed: bool, expected: Number
+    ) -> None:
+        timer = make_timer(
+            initial_step_size=10.0,
+            maximum_step_size=20.0,
+            time_targets=TimeTargets(times=[12.0]),
+        )
+        if failed:
+            fail_recently(timer)
+        assert timer.propose_step_size() == pytest.approx(expected)
+
+    def test_the_wider_stretch_is_not_used_while_a_failure_is_held(self) -> None:
+        timer = make_timer(
+            initial_step_size=10.0,
+            maximum_step_size=20.0,
+            time_targets=TimeTargets(times=[12.0]),
+        )
+        assert timer.propose_step_size() == pytest.approx(12.0)
+        timer.failure_ceiling = 15.0
+        assert timer.propose_step_size() == pytest.approx(6.0)
+
+    def test_a_stretch_set_wider_than_the_fast_one_is_kept(self) -> None:
+        timer = make_timer(
+            initial_step_size=10.0,
+            maximum_step_size=20.0,
+            target_stretch=0.5,
+            time_targets=TimeTargets(times=[14.0]),
+        )
+        fail_recently(timer)
+        assert timer.propose_step_size() == pytest.approx(14.0)
+
+
+class TestFullFirstInterval:
+    """The first step may try to reach the first time target in one go."""
+
+    def test_the_first_step_is_the_whole_interval_when_asked(self) -> None:
+        timer = make_timer(
+            full_first_interval=True,
+            initial_step_size=1.0,
+            time_targets=TimeTargets(times=[8.0]),
+        )
+        assert timer.propose_step_size() == pytest.approx(8.0)
+
+    def test_it_is_off_by_default(self) -> None:
+        timer = make_timer(time_targets=TimeTargets(times=[8.0]))
+        assert timer.propose_step_size() == pytest.approx(1.0)
+
+    def test_it_respects_the_maximum(self) -> None:
+        timer = make_timer(full_first_interval=True, time_targets=TimeTargets(times=[50.0]))
+        assert timer.propose_step_size() == pytest.approx(10.0)
+
+    def test_only_the_first_step_is_affected(self) -> None:
+        timer = make_timer(
+            full_first_interval=True,
+            time_targets=TimeTargets(periodic=[PeriodicTarget(every=8.0)]),
+        )
+        timer.accept_step(timer.propose_step_size(), newton_iterations=8)
+        assert timer.propose_step_size() == pytest.approx(8.0)
+        assert timer.next_step_size == pytest.approx(8.0)
+
+    def test_a_rejection_cuts_it_like_any_step(self) -> None:
+        timer = make_timer(full_first_interval=True, time_targets=TimeTargets(times=[8.0]))
+        first = timer.propose_step_size()
+        timer.reject_step(first, newton_iterations=14)
+        # Cut to 0.7 of the 8 that failed, 5.6, and the 8 still ahead is then split in two
+        assert timer.next_step_size == pytest.approx(first * 0.7)
+        assert timer.propose_step_size() == pytest.approx(4.0)
 
 
 class TestBackoffFactor:
@@ -1134,6 +1347,7 @@ class TestRetune:
             "maximum_step_size": 8.0,
             "minimum_step_size": 0.2,
             "maximum_growth_per_step": 1.5,
+            "fast_growth_limit": 2.5,
             "backoff_factor": 0.6,
             "aggressive_backoff_factor": 0.3,
             "maximum_total_relative_mbe": 0.02,
@@ -1193,6 +1407,7 @@ class TestConvert:
 
     def test_the_run_state_carries_over(self, running: Timer) -> None:
         converted = running.convert(UnitSystem.SI)
+        assert converted.has_failed
         assert converted.step == running.step
         assert converted.rejection_count == running.rejection_count
         assert converted.last_step_failed is True
@@ -1282,6 +1497,37 @@ class TestState:
         assert restored.growth_cooldown_steps == 3
         assert restored.target_stretch == 0.2
         assert restored.maximum_absolute_gas_mbe == 50.0
+
+    def test_a_remembered_failure_is_restored(self, running: Timer) -> None:
+        assert running.has_failed
+        assert Timer.load_state(running.dump_state()).has_failed
+        assert not Timer.load_state(make_timer().dump_state()).has_failed
+
+    def test_the_fast_growth_settings_are_restored(self) -> None:
+        timer = make_timer(
+            newton_iteration_target=6,
+            newton_growth_damping=2.0,
+            fast_growth_limit=2.5,
+            fast_growth_stretch=0.4,
+            fast_growth_recovery_steps=3,
+            full_first_interval=True,
+        )
+        restored = Timer.load_state(timer.dump_state())
+        assert restored.newton_iteration_target == 6
+        assert restored.newton_growth_damping == 2.0
+        assert restored.fast_growth_limit == 2.5
+        assert restored.fast_growth_stretch == 0.4
+        assert restored.fast_growth_recovery_steps == 3
+        assert restored.full_first_interval
+
+    @pytest.mark.parametrize(("failed_sizes", "expected"), [([], False), ([2.0], True)])
+    def test_a_state_saved_before_failures_were_flagged_reads_them_from_the_history(
+        self, failed_sizes: list[Number], expected: bool
+    ) -> None:
+        state: dict[str, typing.Any] = dict(make_timer().dump_state())
+        del state["has_failed"]
+        state["failed_step_sizes"] = failed_sizes
+        assert Timer.load_state(typing.cast(TimerState, state)).has_failed is expected
 
     def test_the_unit_system_is_restored(self) -> None:
         timer = make_timer(unit_system=UnitSystem.LAB)

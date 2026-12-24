@@ -120,7 +120,8 @@ def tuning_to_timer_settings(
     Turns the `TUNING` items a `Timer` can use into `Timer` settings.
 
     - `initial_time_step`, `maximum_time_step` and `minimum_time_step` become the step sizes.
-    - `maximum_time_step_increase_factor` becomes `maximum_growth_per_step`,
+    - `maximum_time_step_increase_factor` becomes `maximum_growth_per_step`, and
+      `fast_growth_limit` when it differs from that setting's default,
       `convergence_failure_cut_factor` the `backoff_factor` (with `aggressive_backoff_factor` kept
       from exceeding it) and `maximum_material_balance_error` `maximum_total_relative_mbe`.
 
@@ -159,6 +160,8 @@ def tuning_to_timer_settings(
         and increase_factor > 1.0
     ):
         settings["maximum_growth_per_step"] = increase_factor
+        if increase_factor != attrs.fields(Timer).fast_growth_limit.default:
+            settings["fast_growth_limit"] = increase_factor
 
     cut_factor = item_value(time_step_items, "convergence_failure_cut_factor")
     if (

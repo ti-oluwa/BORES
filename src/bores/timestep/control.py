@@ -23,9 +23,30 @@ from bores.updates import update
 from bores.utils import scale
 from bores.validation import ValidationReport, validator
 
-__all__ = ["RETUNABLE_SETTINGS", "Time", "Timer", "TimerState"]
+__all__ = [
+    "FAST_GROWTH_LIMIT",
+    "FAST_GROWTH_RECOVERY_STEPS",
+    "FAST_GROWTH_STRETCH",
+    "NEWTON_GROWTH_DAMPING",
+    "NEWTON_ITERATION_TARGET",
+    "RETUNABLE_SETTINGS",
+    "Time",
+    "Timer",
+    "TimerState",
+]
 
 logger = logging.getLogger(__name__)
+
+NEWTON_ITERATION_TARGET: Integer = 8
+"""Newton iterations a step should take."""
+NEWTON_GROWTH_DAMPING: Number = 3.2
+"""How strongly a step that took fewer Newton iterations than the target lets the next one grow."""
+FAST_GROWTH_LIMIT: Number = 3.0
+"""Largest growth factor per step while no step has been rejected recently."""
+FAST_GROWTH_STRETCH: Number = 0.25
+"""How far a step may stretch to land on a time target while no step has been rejected recently."""
+FAST_GROWTH_RECOVERY_STEPS: Integer = 10
+"""Accepted steps needed after a rejection before fast growth is allowed again."""
 
 
 def Time(
@@ -124,6 +145,12 @@ class TimerState(TypedDict):
     target_utilization: Number
     target_stretch: Number
     enforce_constant_step_size: bool
+    newton_iteration_target: Integer
+    newton_growth_damping: Number
+    fast_growth_limit: Number
+    fast_growth_stretch: Number
+    fast_growth_recovery_steps: Integer
+    full_first_interval: bool
     elapsed_time: Number
     step: Integer
     step_size: Number
@@ -131,6 +158,7 @@ class TimerState(TypedDict):
     last_step_failed: bool
     rejection_count: Integer
     steps_since_last_failure: Integer
+    has_failed: bool
     recent_metrics: list[StepMetricsDict]
     failed_step_sizes: list[Number]
     last_successful_step_size: Number
@@ -162,6 +190,12 @@ TIMER_SETTING_NAMES: tuple[str, ...] = (
     "target_utilization",
     "target_stretch",
     "enforce_constant_step_size",
+    "newton_iteration_target",
+    "newton_growth_damping",
+    "fast_growth_limit",
+    "fast_growth_stretch",
+    "fast_growth_recovery_steps",
+    "full_first_interval",
 )
 """Names of the `Timer` settings that `dump_state` and `load_state` save and restore as they are."""
 
@@ -189,6 +223,26 @@ def compute_utilization(actual: Number | None, limit: Number | None) -> Number |
     return actual / limit
 
 
+def compute_newton_growth(
+    newton_iterations: Integer, *, target: Integer, damping: Number, limit: Number
+) -> Number:
+    """
+    Returns the factor the next step may grow by, from the Newton iterations the last one took.
+
+    At or below the target the factor is `1 + damping * (target - n) / target`, no more than
+    `limit`. Above it, the factor is `target / n`, which is below 1.
+
+    :param newton_iterations: Newton iterations the step took.
+    :param target: Newton iterations a step should take.
+    :param damping: How strongly iterations under the target let the size grow.
+    :param limit: Largest factor returned.
+    :returns: The growth factor.
+    """
+    if newton_iterations > target:
+        return target / newton_iterations
+    return min(1.0 + damping * (target - newton_iterations) / target, limit)
+
+
 def check_same_source(old: TimeTargetSource, new: TimeTargetSource) -> bool:
     """Checks whether two time target sources are the same object, or equal plain values."""
     if old is new:
@@ -206,6 +260,7 @@ RETUNABLE_SETTINGS: tuple[str, ...] = (
     "maximum_step_size",
     "minimum_step_size",
     "maximum_growth_per_step",
+    "fast_growth_limit",
     "backoff_factor",
     "aggressive_backoff_factor",
     "maximum_total_relative_mbe",
@@ -224,6 +279,12 @@ class Timer:
     Newton iterations, material balance error) gives the largest step it would tolerate. The
     smallest of those wins, a step that is too large is cut straight away, and growth is
     limited so that the step size recovers gradually.
+
+    While no step has been rejected recently (see `growth_is_fast`) and the solver reports its
+    Newton iterations, the size instead follows them: it grows by up to `fast_growth_limit` after
+    an easy step and shrinks after a hard one, so a run reaches its working step size within a few
+    steps. After a rejection the gradual growth above applies until `fast_growth_recovery_steps`
+    good steps have passed.
     """
 
     initial_step_size: Number
@@ -296,6 +357,27 @@ class Timer:
     How far above the proposed size a step may stretch to land on the next time target instead
     of splitting the distance into more steps (0.1 allows 10%). Never exceeds `maximum_step_size`.
     """
+    newton_iteration_target: Integer = NEWTON_ITERATION_TARGET
+    """
+    Newton iterations a step should take. A step that took fewer lets the next one grow, and one
+    that took more shrinks it.
+    """
+    newton_growth_damping: Number = NEWTON_GROWTH_DAMPING
+    """How strongly a step under `newton_iteration_target` lets the next one grow, before `fast_growth_limit`."""
+    fast_growth_limit: Number = FAST_GROWTH_LIMIT
+    """Largest growth factor per step while no step has been rejected recently."""
+    fast_growth_stretch: Number = FAST_GROWTH_STRETCH
+    """
+    How far above the proposed size a step may stretch to land on a time target while no step has
+    been rejected recently. The larger of this and `target_stretch` applies.
+    """
+    fast_growth_recovery_steps: Integer = FAST_GROWTH_RECOVERY_STEPS
+    """Accepted steps needed after a rejection before fast growth is allowed again."""
+    full_first_interval: Boolean = False
+    """
+    Whether the first step tries to reach the first time target in one go, up to `maximum_step_size`.
+    It is cut like any other step if it fails.
+    """
     enforce_constant_step_size: bool = False
     """
     Only matters when `initial_step_size`, `maximum_step_size` and `minimum_step_size` are equal.
@@ -353,6 +435,8 @@ class Timer:
     """Count of consecutive time step rejections."""
     steps_since_last_failure: Integer = attrs.field(init=False, default=0)
     """Number of successful steps since the last failure."""
+    has_failed: bool = attrs.field(init=False, default=False)
+    """Whether any step has been rejected so far."""
     use_constant_step_size: bool = attrs.field(init=False, default=False)
     """Whether to use a constant time step size (init == max == min)."""
     last_successful_step_size: Number = attrs.field(init=False, default=0.0)
@@ -489,11 +573,31 @@ class Timer:
             report.error(source=self, message="`maximum_rejections` must be at least 1")
         if self.growth_cooldown_steps < 0:
             report.error(source=self, message="`growth_cooldown_steps` cannot be negative")
+        if self.newton_iteration_target < 1:
+            report.error(source=self, message="`newton_iteration_target` must be at least 1")
+        if self.newton_growth_damping < 0:
+            report.error(source=self, message="`newton_growth_damping` cannot be negative")
+        if not self.fast_growth_limit > 1:
+            report.error(source=self, message="`fast_growth_limit` must be above 1")
+        if self.fast_growth_stretch < 0:
+            report.error(source=self, message="`fast_growth_stretch` cannot be negative")
+        if self.fast_growth_recovery_steps < 0:
+            report.error(source=self, message="`fast_growth_recovery_steps` cannot be negative")
         if self.metrics_history_size < 1 or self.failure_memory_window < 1:
             report.error(
                 source=self,
                 message="`metrics_history_size` and `failure_memory_window` must be at least 1",
             )
+
+    @property
+    def growth_is_fast(self) -> Boolean:
+        """
+        Returns `True` while the size may follow the Newton iterations: no step has been rejected
+        yet, or `fast_growth_recovery_steps` good steps have passed since the last rejection.
+        """
+        return (
+            not self.has_failed or self.steps_since_last_failure >= self.fast_growth_recovery_steps
+        )
 
     @property
     def time_tolerance(self) -> Number:
@@ -626,8 +730,10 @@ class Timer:
 
         The proposal is the size the solver can currently sustain, shortened so the clock lands
         exactly on the next time target (or on `simulation_time`). A step may stretch up to
-        `target_stretch` above the sustainable size to reach a target that is just out of reach,
-        but never beyond `maximum_step_size`. When the target is between one and two steps
+        `target_stretch` above the sustainable size to reach a target that is just out of reach
+        (`fast_growth_stretch` if that is larger, while growth is fast and no failed size is
+        held), but never beyond `maximum_step_size`. With `full_first_interval`, the first step
+        is sustainable up to the first target. When the target is between one and two steps
         away the distance is halved, so no tiny leftover step is left behind. A step that
         lands on a target may be smaller than `minimum_step_size`.
 
@@ -640,13 +746,21 @@ class Timer:
         if distance <= 0.0:
             return dt
 
-        stretch = 0.0 if constant else self.target_stretch
+        stretch = 0.0
+        if not constant:
+            stretch = self.target_stretch
+            if self.growth_is_fast and self.failure_ceiling is None:
+                stretch = max(stretch, self.fast_growth_stretch)
+            if self.full_first_interval and self.step == 0 and not self.has_failed:
+                dt = max(dt, min(distance, self.maximum_step_size))
+
         if distance <= dt * (1.0 + stretch):
             proposed = distance
         elif distance < 2.0 * dt:
             proposed = distance / 2.0
         else:
             proposed = dt
+
         if proposed > self.maximum_step_size * (1.0 + 1e-9):
             proposed = distance / math.ceil(distance / self.maximum_step_size - 1e-9)
 
@@ -811,11 +925,16 @@ class Timer:
             )
             new_step_size = self.minimum_step_size
 
+        if self.full_first_interval and self.step == 0 and not self.has_failed:
+            # The first step was longer than the size planned, so the cut is of that step
+            self.next_step_size = max(self.next_step_size, step_size)
+
         self.next_step_size = min(self.next_step_size, new_step_size)
         self.failure_ceiling = step_size
         self.last_step_failed = True
         self.rejection_count += 1
         self.steps_since_last_failure = 0
+        self.has_failed = True
 
         logger.debug(
             "Step size %.6e rejected (step %d, elapsed %.4f). Backoff factor: %.3f -> new size: %.6e",
@@ -1143,14 +1262,21 @@ class Timer:
         `maximum_growth_per_step` (or `ramp_up_factor` while comfortable), by recent failures,
         and by `step_size_smoothing`.
 
+        While `growth_is_fast` and `newton_iterations` is given, none of that applies. The size is
+        the step taken times `compute_newton_growth` (limited by `fast_growth_limit`, or
+        `ramp_up_factor` when given), at least the current size if the step was shortened to
+        land on a time target and was not hard, and no more than the step taken times what any
+        stress signal allows. Recent failures still hold it under the failed size.
+
         :param step_size: The time step size that was just accepted, in
             `unit_system`'s native time unit.
         :param maximum_cfl_encountered: Maximum CFL number observed during the step.
         :param cfl_threshold: The CFL threshold that was active during the step.
             Falls back to `maximum_cfl` when `None`.
         :param newton_iterations: Number of Newton iterations taken by the
-            transport solver. Counts above 10 reduce the step size, and counts below 4 allow
-            growth when nothing else reports.
+            transport solver. While growth is fast, the count sets the growth against
+            `newton_iteration_target`. Otherwise counts above 10 reduce the step size, and counts
+            below 4 allow growth when nothing else reports.
         :param maximum_saturation_change: Maximum phase saturation change
             encountered during the step (fraction, 0-1).
         :param maximum_allowed_saturation_change: Configured saturation change
@@ -1253,10 +1379,79 @@ class Timer:
                 stress_ratios.append(self.target_utilization / utilization)
                 utilizations.append(utilization)
 
+        clipped = step_size < sustainable * (1.0 - 1e-9)
+        if newton_iterations is not None and newton_iterations > 0 and self.growth_is_fast:
+            growth = compute_newton_growth(
+                newton_iterations,
+                target=self.newton_iteration_target,
+                damping=self.newton_growth_damping,
+                limit=(
+                    self.fast_growth_limit if self.ramp_up_factor is None else self.ramp_up_factor
+                ),
+            )
+            next_size = step_size * growth
+            if clipped and growth >= 1.0:
+                next_size = max(next_size, sustainable)
+
+            for ratio in stress_ratios:
+                next_size = min(next_size, step_size * ratio)
+            proposal = next_size
+        else:
+            next_size, proposal = self.grow_gradually(
+                step_size,
+                sustainable=sustainable,
+                clipped=clipped,
+                newton_iterations=newton_iterations,
+                stress_ratios=stress_ratios,
+                utilizations=utilizations,
+            )
+
+        if self.failure_ceiling is not None:
+            if self.failure_ceiling >= self.maximum_step_size:
+                self.failure_ceiling = None
+            else:
+                next_size = min(next_size, 0.95 * self.failure_ceiling)
+                self.failure_ceiling *= 1.15
+
+        self.next_step_size = min(max(next_size, self.minimum_step_size), self.maximum_step_size)
+
+        logger.debug(
+            "Step %.6e accepted (step %d, elapsed %.4f). Sustainable next: %.6e (ratio %.3f)",
+            step_size,
+            self.step,
+            self.elapsed_time,
+            self.next_step_size,
+            proposal / sustainable if sustainable else 1.0,
+        )
+        return self.next_step_size
+
+    def grow_gradually(
+        self,
+        step_size: Number,
+        *,
+        sustainable: Number,
+        clipped: Boolean,
+        newton_iterations: Integer | None,
+        stress_ratios: list[Number],
+        utilizations: list[Number],
+    ) -> tuple[Number, Number]:
+        """
+        Works out the next sustainable size by the gradual rules `accept_step` follows when
+        growth is not fast: growth limited by `maximum_growth_per_step`, a cooldown after a
+        failure and smoothing.
+
+        :param step_size: The step just accepted.
+        :param sustainable: The size the solver could sustain before that step.
+        :param clipped: Whether that step was shortened below `sustainable`.
+        :param newton_iterations: Newton iterations the step took, if reported.
+        :param stress_ratios: How much larger the step could have been for each stress signal.
+        :param utilizations: How much of its limit each stress signal used.
+        :returns: The next size before the failure ceiling and the limits, and the size the
+            signals proposed before growth was limited.
+        """
         # Newton iteration counts and the recent trend do not scale with the step taken, so
         # they adjust the sustainable size directly.
         sustainable_ratios: list[Number] = []
-        clipped = step_size < sustainable * (1.0 - 1e-9)
         newton_is_easy = False
         if newton_iterations is not None:
             if newton_iterations > 10:
@@ -1295,25 +1490,7 @@ class Timer:
 
             allowed = min(proposal, sustainable * growth_cap)
             next_size = sustainable + self.step_size_smoothing * (allowed - sustainable)
-
-        if self.failure_ceiling is not None:
-            if self.failure_ceiling >= self.maximum_step_size:
-                self.failure_ceiling = None
-            else:
-                next_size = min(next_size, 0.95 * self.failure_ceiling)
-                self.failure_ceiling *= 1.15
-
-        self.next_step_size = min(max(next_size, self.minimum_step_size), self.maximum_step_size)
-
-        logger.debug(
-            "Step %.6e accepted (step %d, elapsed %.4f). Sustainable next: %.6e (ratio %.3f)",
-            step_size,
-            self.step,
-            self.elapsed_time,
-            self.next_step_size,
-            proposal / sustainable if sustainable else 1.0,
-        )
-        return self.next_step_size
+        return next_size, proposal
 
     def convert(
         self,
@@ -1361,6 +1538,7 @@ class Timer:
         converted.last_step_failed = self.last_step_failed
         converted.rejection_count = self.rejection_count
         converted.steps_since_last_failure = self.steps_since_last_failure
+        converted.has_failed = self.has_failed
         converted.last_successful_step_size = scale(self.last_successful_step_size, time_factor)
         converted.failure_ceiling = scale(self.failure_ceiling, time_factor)
         converted._constant_step_warned = self._constant_step_warned
@@ -1400,6 +1578,7 @@ class Timer:
             "last_step_failed": self.last_step_failed,
             "rejection_count": self.rejection_count,
             "steps_since_last_failure": self.steps_since_last_failure,
+            "has_failed": self.has_failed,
             "last_successful_step_size": self.last_successful_step_size,
             "failure_ceiling": self.failure_ceiling,
             "recent_metrics": [
@@ -1458,6 +1637,7 @@ class Timer:
         timer.steps_since_last_failure = state.get(
             "steps_since_last_failure", timer.growth_cooldown_steps
         )
+        timer.has_failed = state.get("has_failed", bool(state.get("failed_step_sizes")))
         timer.last_successful_step_size = state.get(
             "last_successful_step_size", state["step_size"]
         )

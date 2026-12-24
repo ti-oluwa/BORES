@@ -152,7 +152,7 @@ class TestTuningToTimerSettings:
         settings = tuning_to_timer_settings(
             self.groups(maximum_time_step_increase_factor=2.0), include_step_sizes=False
         )
-        assert settings == {"maximum_growth_per_step": 2.0}
+        assert settings == {"maximum_growth_per_step": 2.0, "fast_growth_limit": 2.0}
 
     @pytest.mark.parametrize("factor", [3.0, 1.0, 0.5])
     def test_an_increase_factor_that_is_the_default_or_does_not_increase_is_ignored(
@@ -211,6 +211,7 @@ class TestTuningToTimerSettings:
         )
         timer = Timer(simulation_time=100.0, **settings)
         assert timer.maximum_growth_per_step == 2.0
+        assert timer.fast_growth_limit == 2.0
         assert timer.backoff_factor == 0.3
 
 
@@ -288,8 +289,10 @@ class TestLoadTimer:
         )
         assert plain is not None and tuned is not None
         assert plain.maximum_growth_per_step == 1.3
+        assert plain.fast_growth_limit == attrs.fields(Timer).fast_growth_limit.default
         assert plain.maximum_total_relative_mbe is None
         assert tuned.maximum_growth_per_step == 2.0
+        assert tuned.fast_growth_limit == 2.0
         assert (tuned.backoff_factor, tuned.aggressive_backoff_factor) == (0.2, 0.2)
         assert tuned.maximum_total_relative_mbe == pytest.approx(5e-6)
 
