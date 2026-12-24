@@ -38,8 +38,8 @@ class Counter(io.RawIOBase):
         return True
 
     def write(self, data: bytes | bytearray | memoryview) -> int:
-        self.size += len(data)
-        return len(data)
+        self.size += memoryview(data).nbytes
+        return memoryview(data).nbytes
 
 
 def main() -> None:
