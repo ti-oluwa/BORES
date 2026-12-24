@@ -223,11 +223,18 @@ def compute_peaceman_well_index(
     :param regime_constant: 0 with Peaceman's radius, which is the steady state one. -3/4 is for a
         drainage radius and the average pressure of a pseudo steady state well, and 1/2 for a
         transient one.
-    :return: The well index (mD*ft).
+    :return: The well index (mD*ft). Zero where nothing flows, and `NaN` if the denominator is not
+        positive, which leaves no pressure drop between the drainage radius and the wellbore.
     """
-    return (permeability * interval_thickness * net_to_gross) / (
+    permeability_thickness = permeability * interval_thickness * net_to_gross
+    if permeability_thickness <= 0.0:
+        return 0.0
+    resistance = (
         np.log(effective_drainage_radius / wellbore_radius) + regime_constant + skin_factor
     )
+    if resistance <= 0.0:
+        return np.nan
+    return permeability_thickness / resistance
 
 
 @numba.njit(cache=True)
@@ -373,7 +380,8 @@ def compute_equivalent_radius_well_index(
         stands, without net-to-gross.
     :param net_to_gross: Net-to-gross ratio of the interval, which scales the permeability
         thickness that is worked out.
-    :returns: Well index (mD*ft).
+    :returns: Well index (mD*ft). Zero where nothing flows, and `NaN` if the denominator is not
+        positive, which leaves no pressure drop between the equivalent radius and the wellbore.
     """
     r0 = (
         equivalent_radius
@@ -385,7 +393,12 @@ def compute_equivalent_radius_well_index(
         if permeability_thickness > 0.0
         else permeability * completion_length * net_to_gross
     )
-    return kh / (np.log(r0 / wellbore_radius) + skin)
+    if kh <= 0.0:
+        return 0.0
+    resistance = np.log(r0 / wellbore_radius) + skin
+    if resistance <= 0.0:
+        return np.nan
+    return kh / resistance
 
 
 def resolve_connection_terms(
@@ -533,7 +546,7 @@ def resolve_connection_terms(
                 else effective_permeability * completion_length * net_to_gross
             )
 
-    if well_index < 0.0:
+    if np.isnan(well_index):
         raise ValidationError(
             f"The wellbore of the connection in cell {cell_index}, of radius {wellbore_radius}, is "
             "too wide for the cell: with its skin, there is no pressure drop left between the "
