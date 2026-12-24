@@ -161,7 +161,9 @@ def select_wells(
     is_injector = controls.well_kinds == INJECTOR_KIND
 
     # What the plan of the wells depends on is compared on every call, not versioned: a schedule
-    # action, a group's cutback or a raw write changes these arrays in place
+    # action, a group's cutback or a raw write changes these arrays in place. The bytes are
+    # compared, which is stricter than the values: a plan may be made again too often but is never
+    # kept after its inputs changed
     inputs_now = (
         compiled_system.schedule_statuses,
         compiled_system.open_statuses,
@@ -184,7 +186,9 @@ def select_wells(
         if not (
             all(a is b for a, b in zip(tubings_now, plan.tubings, strict=True))
             and all(
-                np.array_equal(kept, now, equal_nan=True)
+                kept.dtype == now.dtype
+                and kept.shape == now.shape
+                and kept.tobytes() == now.tobytes()
                 for kept, now in zip(plan.inputs, inputs_now, strict=True)
             )
         ):
@@ -284,6 +288,12 @@ class WellPlan(typing.NamedTuple):
     has_thp_limit: BooleanArray[OneDimension]
     """Per well, whether it has a tubing head pressure limit."""
 
+    flowing_rows: IntArray[OneDimension]
+    """The row of each flowing connection in the per-connection arrays of the system."""
+
+    flowing_offsets: IntArray[OneDimension]
+    """Per well, where its flowing connections start in `flowing_rows`, with one extra entry."""
+
     wellbores: dict[tuple[int, ...], CompiledWellbores]
     """The compiled correlations of the wells a call took, by which models they are."""
 
@@ -335,7 +345,7 @@ def plan_wells(
         is_mode_in(INJECTOR_CONTROLLABLE, control_modes),
         is_mode_in(PRODUCER_CONTROLLABLE, control_modes),
     )
-    _, flowing_offsets = get_flowing_layout(compiled_system=compiled_system)
+    flowing_rows, flowing_offsets = get_flowing_layout(compiled_system=compiled_system)
     any_flowing = np.diff(flowing_offsets) > 0
     thp_total = np.concatenate((
         [0],
@@ -381,6 +391,8 @@ def plan_wells(
         needs_thp=has_thp_limit | thp_mode,  # type: ignore[arg-type]
         thp_mode=thp_mode,  # type: ignore[arg-type]
         has_thp_limit=has_thp_limit,  # type: ignore[arg-type]
+        flowing_rows=flowing_rows,
+        flowing_offsets=flowing_offsets,
         wellbores={},
         tubing_fluids={},
         vfps={},
@@ -506,7 +518,8 @@ def build_well_inputs(
     target_rates = selection.target_rates
     wellbore_models = selection.wellbore_models
     surface_sample_by_well = selection.surface_sample_by_well
-    flowing_rows, flowing_offsets = get_flowing_layout(compiled_system=compiled_system)
+    flowing_rows = selection.plan.flowing_rows
+    flowing_offsets = selection.plan.flowing_offsets
     branch_indices = perforations.branch_indices
     return CompiledWellInputs(
         perforation_offsets=offsets,

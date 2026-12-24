@@ -205,13 +205,18 @@ def resolve_wells(
     :returns: Each group's own `enforce_group_economic_limits` outcome,
         keyed by group name. Empty if `compiled_system.group_controls` is `None`.
     """
+    # One copy of the spec per call, with the unit constants worked out afresh for it
     if (
         enforce_economic_limits is not None
         and enforce_economic_limits != spec.enforce_economic_limits
     ):
-        spec = attrs.evolve(spec, enforce_economic_limits=bool(enforce_economic_limits))
-
-    spec = attrs.evolve(spec, unit_factors=UnitFactors())
+        spec = attrs.evolve(
+            spec,
+            enforce_economic_limits=bool(enforce_economic_limits),
+            unit_factors=UnitFactors(),
+        )
+    else:
+        spec = attrs.evolve(spec, unit_factors=UnitFactors())
 
     group_controls = compiled_system.group_controls
     workspace.group_control_modes[:] = UNSET_INT

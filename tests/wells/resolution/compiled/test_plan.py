@@ -184,6 +184,27 @@ class TestWellPlan:
         assert 1 in taken
         assert 2 not in taken
 
+    def test_the_plan_carries_the_flowing_layout_of_the_system_it_was_made_from(self) -> None:
+        system, workspace = make_mixed_wells(n_wells=3, n_connections=3)
+        tubing = beggs_and_brill_wellbore(tubing_inner_diameter=0.25)
+        cache: dict[str, typing.Any] = {}
+        self.select(cache, system, workspace, tubing=tubing)
+        system.perforations.schedule_statuses[7] = 0
+        plan = self.select(cache, system, workspace, tubing=tubing).plan
+        rows, offsets = get_flowing_layout(compiled_system=system)
+        assert plan.flowing_rows.tolist() == rows.tolist()
+        assert plan.flowing_offsets.tolist() == offsets.tolist()
+
+    def test_limits_that_are_not_a_number_do_not_make_a_new_plan_on_each_call(self) -> None:
+        system, workspace = make_mixed_wells()
+        system.controls.limits.min_values[:] = np.nan
+        tubing = beggs_and_brill_wellbore(tubing_inner_diameter=0.25)
+        cache: dict[str, typing.Any] = {}
+        self.select(cache, system, workspace, tubing=tubing)
+        kept = cache["plan"]
+        self.select(cache, system, workspace, tubing=tubing)
+        assert cache["plan"] is kept
+
     def test_another_tubing_object_makes_a_new_plan(self) -> None:
         system, workspace = make_mixed_wells()
         cache: dict[str, typing.Any] = {}
