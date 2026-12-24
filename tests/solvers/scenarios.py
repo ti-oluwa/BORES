@@ -116,7 +116,9 @@ def prepare_workspace(scenario: Scenario) -> tuple[SolverWorkspace, tuple[np.nda
     :param scenario: The case, tag and free gas saturation.
     :returns: The workspace and the `(x, tag)` to hand back to `restore_workspace`.
     """
-    _, _, built = make_tiny_case(name=scenario.case)
+    _, _, shared = make_tiny_case(name=scenario.case)
+    # Every row stores its intermediate properties, as the tests read them on any row
+    built = shared._replace(detailed_rows=None)
     saved = (built.state.x.copy(), built.state.tag.copy())
     move_off_the_table_knots(built, seed=scenario.seed)
     if scenario.tag is SATURATED:

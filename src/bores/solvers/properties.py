@@ -31,9 +31,10 @@ from bores.blackoil.caches.pvt import PVTCache, compute_pvt_cache
 from bores.blackoil.caches.satfunc import SatFuncCache, compute_satfunc_cache
 from bores.solvers.formulation import VariableTag, regime_flags_from_tag
 from bores.solvers.variables import unpack_variables
-from bores.solvers.workspace import CellProperties, SolverWorkspace
+from bores.solvers.workspace import PACKED_WIDTH, CellProperties, SolverWorkspace
 from bores.types import (
     Boolean,
+    BooleanArray,
     CellArray,
     FloatArray,
     IntArray,
@@ -52,6 +53,14 @@ UNDERSATURATED_WATER = 3
 
 OIL, WATER, GAS = 0, 1, 2
 
+
+ROWS_PER_CHUNK = 128
+"""Rows a thread of `build_cell_properties` takes at a time, which share its scratch arrays."""
+
+NO_PACKED_ROWS = np.zeros((0, PACKED_WIDTH), dtype=np.float64)
+"""The packed rows of a model that has none."""
+
+NO_PACK_PLACES = np.zeros(0, dtype=np.int64)
 
 ROUNDOFF_SATURATION = 1e-6
 """How far outside `[0, 1]` a saturation may be and still count as round-off."""
@@ -209,6 +218,11 @@ def evaluate_properties(
         pore_volume_derivatives=inputs.pore_volume_derivatives,
         satfunc=satfunc,
         pvt=pvt,
+        detailed=mark_detailed_rows(workspace=workspace),
+        packed=NO_PACKED_ROWS if workspace.packed_rows is None else workspace.packed_rows.values,
+        pack_places=(
+            NO_PACK_PLACES if workspace.packed_rows is None else workspace.packed_rows.places
+        ),
         out=workspace.properties,
     )
     if not clip_saturations:
@@ -216,6 +230,29 @@ def evaluate_properties(
         np.copyto(workspace.state.evaluated_tag, workspace.state.tag)
         workspace.state.evaluated[0] = True
     return in_band
+
+
+def mark_detailed_rows(*, workspace: SolverWorkspace) -> BooleanArray[OneDimension]:
+    """
+    Marks the rows whose intermediate properties are stored: the rows of the wells' connections
+    and of the boundary faces, which are the only rows those properties are read for.
+
+    :param workspace: The solver workspace.
+    :returns: Shape `(n_rows,)`, the workspace's own array refilled, or all `True` when the
+        workspace keeps none.
+    """
+    detailed = workspace.detailed_rows
+    if detailed is None:
+        return np.ones(workspace.topology.active.n_rows, dtype=np.bool_)  # type: ignore[return-value]
+
+    detailed[:] = False
+    detailed[workspace.topology.boundary_faces.row] = True
+    if workspace.wells is not None:
+        rows = workspace.topology.active.cell_to_row[
+            workspace.wells.compiled.perforations.cell_indices
+        ]
+        detailed[rows[rows >= 0]] = True
+    return detailed
 
 
 def scatter_ratio_ceilings(
@@ -304,6 +341,9 @@ def build_cell_properties(
     pore_volume_derivatives: CellArray,
     satfunc: SatFuncCache,
     pvt: PVTCache,
+    detailed: BooleanArray[OneDimension],
+    packed: FloatArray[TwoDimensions],
+    pack_places: IntArray[OneDimension],
     out: CellProperties,
 ) -> None:
     """
@@ -332,6 +372,15 @@ def build_cell_properties(
     :param pore_volume_derivatives: Shape `(n_cells,)` `dPV/dp`.
     :param satfunc: The saturation function cache evaluated at `x`.
     :param pvt: The PVT cache evaluated at `x` with the regimes the tags impose.
+    :param detailed: Shape `(n_rows,)` whether a row's derivatives of the intermediate properties
+        (`saturation_derivatives`, `relative_permeabilities`, `relative_permeability_derivatives`,
+        `viscosities`, `viscosity_derivatives`, `volume_factor_derivatives`, `ratio_derivatives`,
+        `partial_densities`, `partial_density_derivatives`) are stored. The others are computed in
+        scratch and not kept: a reader of them reads only the rows of the wells' connections and
+        of the boundary faces.
+    :param packed: Shape `(n_rows, PACKED_WIDTH)` what `assemble_packed_rows` reads of each row,
+        written alongside, or shape `(0, PACKED_WIDTH)` to write nothing.
+    :param pack_places: Shape `(n_pairs,)` where the mobility of each pair goes in a packed row.
     :param out: The arrays to fill.
     """
     saturations = out.saturations
@@ -372,265 +421,334 @@ def build_cell_properties(
             has_vaporized_water = True
     n_components = mass.shape[1]
 
-    for row in numba.prange(row_to_cell.shape[0]):
-        cell = row_to_cell[row]
-        row_tag = tag[row]
-        pressure = x[row, 0]
+    n_rows = row_to_cell.shape[0]
+    chunk_size = ROWS_PER_CHUNK
+    for chunk in numba.prange((n_rows + chunk_size - 1) // chunk_size):
+        scratch_saturation_derivatives = np.empty((1, 3, n_variables))
+        scratch_relative_permeability_derivatives = np.empty((1, 3, n_variables))
+        scratch_volume_factor_derivatives = np.empty((1, 3, n_variables))
+        scratch_viscosity_derivatives = np.empty((1, 3, n_variables))
+        scratch_ratio_derivatives = np.empty((1, 3, n_variables))
+        scratch_relative_permeabilities = np.empty((1, 3))
+        scratch_viscosities = np.empty((1, 3))
+        scratch_partial_densities = np.empty((1, n_pairs))
+        scratch_partial_density_derivatives = np.empty((1, n_pairs, n_variables))
+        for row in range(chunk * chunk_size, min(n_rows, (chunk + 1) * chunk_size)):
+            cell = row_to_cell[row]
+            row_tag = tag[row]
+            pressure = x[row, 0]
 
-        # Saturations and their derivatives, fixed by the tag and the phase system.
-        for phase in range(3):
-            saturations[row, phase] = 0.0
-            for j in range(n_variables):
-                saturation_derivatives[row, phase, j] = 0.0
+            # Saturations and their derivatives, fixed by the tag and the phase system.
+            for phase in range(3):
+                saturations[row, phase] = 0.0
+                for j in range(n_variables):
+                    scratch_saturation_derivatives[0, phase, j] = 0.0
 
-        if water_column >= 0:
-            water = x[row, water_column]
-            saturations[row, WATER] = water
-            saturation_derivatives[row, WATER, water_column] = 1.0
-            saturations[row, OIL] = 1.0 - water
-            saturation_derivatives[row, OIL, water_column] = -1.0
-            if switch_column >= 0:
-                if row_tag == UNDERSATURATED_GAS:
-                    saturations[row, OIL] = 0.0
-                    saturation_derivatives[row, OIL, water_column] = 0.0
-                    saturations[row, GAS] = 1.0 - water
-                    saturation_derivatives[row, GAS, water_column] = -1.0
-                elif row_tag != UNDERSATURATED_OIL:
+            if water_column >= 0:
+                water = x[row, water_column]
+                saturations[row, WATER] = water
+                scratch_saturation_derivatives[0, WATER, water_column] = 1.0
+                saturations[row, OIL] = 1.0 - water
+                scratch_saturation_derivatives[0, OIL, water_column] = -1.0
+                if switch_column >= 0:
+                    if row_tag == UNDERSATURATED_GAS:
+                        saturations[row, OIL] = 0.0
+                        scratch_saturation_derivatives[0, OIL, water_column] = 0.0
+                        saturations[row, GAS] = 1.0 - water
+                        scratch_saturation_derivatives[0, GAS, water_column] = -1.0
+                    elif row_tag != UNDERSATURATED_OIL:
+                        gas = x[row, switch_column]
+                        saturations[row, GAS] = gas
+                        scratch_saturation_derivatives[0, GAS, switch_column] = 1.0
+                        saturations[row, OIL] = 1.0 - water - gas
+                        scratch_saturation_derivatives[0, OIL, switch_column] = -1.0
+            elif switch_column >= 0:
+                if row_tag == UNDERSATURATED_WATER:
+                    saturations[row, WATER] = 1.0
+                else:
                     gas = x[row, switch_column]
                     saturations[row, GAS] = gas
-                    saturation_derivatives[row, GAS, switch_column] = 1.0
-                    saturations[row, OIL] = 1.0 - water - gas
-                    saturation_derivatives[row, OIL, switch_column] = -1.0
-        elif switch_column >= 0:
-            if row_tag == UNDERSATURATED_WATER:
+                    scratch_saturation_derivatives[0, GAS, switch_column] = 1.0
+                    saturations[row, WATER] = 1.0 - gas
+                    scratch_saturation_derivatives[0, WATER, switch_column] = -1.0
+            elif has_oil:
+                saturations[row, OIL] = 1.0
+            elif has_water:
                 saturations[row, WATER] = 1.0
             else:
-                gas = x[row, switch_column]
-                saturations[row, GAS] = gas
-                saturation_derivatives[row, GAS, switch_column] = 1.0
-                saturations[row, WATER] = 1.0 - gas
-                saturation_derivatives[row, WATER, switch_column] = -1.0
-        elif has_oil:
-            saturations[row, OIL] = 1.0
-        elif has_water:
-            saturations[row, WATER] = 1.0
-        else:
-            saturations[row, GAS] = 1.0
+                saturations[row, GAS] = 1.0
 
-        # Phase pressures: the reference pressure and the capillary pressures that separate them.
-        for phase in range(3):
-            phase_pressures[row, phase] = pressure
-            for j in range(n_variables):
-                phase_pressure_derivatives[row, phase, j] = 1.0 if j == 0 else 0.0
-
-        if capillary_effects_enabled:
-            if has_oil:
-                if has_water:
-                    phase_pressures[row, WATER] = (
-                        pressure - satfunc.oil_water_capillary_pressure[cell]
-                    )
-                if has_gas:
-                    phase_pressures[row, GAS] = pressure + satfunc.gas_oil_capillary_pressure[cell]
-
+            # Phase pressures: the reference pressure and the capillary pressures that separate them.
+            for phase in range(3):
+                phase_pressures[row, phase] = pressure
                 for j in range(n_variables):
-                    d_water = saturation_derivatives[row, WATER, j]
-                    d_oil = saturation_derivatives[row, OIL, j]
-                    d_gas = saturation_derivatives[row, GAS, j]
+                    phase_pressure_derivatives[row, phase, j] = 1.0 if j == 0 else 0.0
+
+            if capillary_effects_enabled:
+                if has_oil:
                     if has_water:
-                        phase_pressure_derivatives[row, WATER, j] -= (
-                            satfunc.dpcow_dsw[cell] * d_water + satfunc.dpcow_dso[cell] * d_oil
+                        phase_pressures[row, WATER] = (
+                            pressure - satfunc.oil_water_capillary_pressure[cell]
                         )
                     if has_gas:
-                        phase_pressure_derivatives[row, GAS, j] += (
-                            satfunc.dpcgo_dso[cell] * d_oil + satfunc.dpcgo_dsg[cell] * d_gas
+                        phase_pressures[row, GAS] = (
+                            pressure + satfunc.gas_oil_capillary_pressure[cell]
                         )
-            elif has_water and has_gas:
-                phase_pressures[row, GAS] = pressure + satfunc.gas_water_capillary_pressure[cell]
-                for j in range(n_variables):
-                    phase_pressure_derivatives[row, GAS, j] += (
-                        satfunc.dpcgw_dsg[cell] * saturation_derivatives[row, GAS, j]
-                    )
 
-        # Properties of each phase at its own pressure.
-        for phase in range(3):
-            for j in range(n_variables):
-                relative_permeability_derivatives[row, phase, j] = 0.0
-                volume_factor_derivatives[row, phase, j] = 0.0
-                viscosity_derivatives[row, phase, j] = 0.0
-                density_derivatives[row, phase, j] = 0.0
-                ratio_derivatives[row, phase, j] = 0.0
-            relative_permeabilities[row, phase] = 0.0
-            volume_factors[row, phase] = 1.0
-            viscosities[row, phase] = 1.0
-            densities[row, phase] = 0.0
-            ratios[row, phase] = 0.0
-
-        if has_oil:
-            undersaturated = row_tag == UNDERSATURATED_OIL
-            volume_factors[row, OIL] = pvt.oil_formation_volume_factor[cell]
-            viscosities[row, OIL] = pvt.oil_viscosity[cell]
-            densities[row, OIL] = pvt.oil_density[cell]
-            relative_permeabilities[row, OIL] = satfunc.oil_relative_permeability[cell]
-            ratios[row, OIL] = (
-                pvt.solution_gas_oil_ratio[cell] if has_dissolved_gas_in_oil else 0.0
-            )
-            for j in range(n_variables):
-                d_pressure = phase_pressure_derivatives[row, OIL, j]
-                volume_factor_derivatives[row, OIL, j] = pvt.dbo_dp[cell] * d_pressure
-                viscosity_derivatives[row, OIL, j] = pvt.dμo_dp[cell] * d_pressure
-                density_derivatives[row, OIL, j] = pvt.dρo_dp[cell] * d_pressure
-                if has_dissolved_gas_in_oil:
-                    if not undersaturated:
-                        ratio_derivatives[row, OIL, j] = pvt.drs_dp[cell] * d_pressure
-                    if undersaturated and j == switch_column:
-                        ratio_derivatives[row, OIL, j] = 1.0
-                        volume_factor_derivatives[row, OIL, j] += pvt.dbo_drs[cell]
-                        viscosity_derivatives[row, OIL, j] += pvt.dμo_drs[cell]
-                        density_derivatives[row, OIL, j] += pvt.dρo_drs[cell]
-                relative_permeability_derivatives[row, OIL, j] = (
-                    satfunc.dkro_dsw[cell] * saturation_derivatives[row, WATER, j]
-                    + satfunc.dkro_dso[cell] * saturation_derivatives[row, OIL, j]
-                    + satfunc.dkro_dsg[cell] * saturation_derivatives[row, GAS, j]
-                )
-
-        if has_water:
-            undersaturated = row_tag == UNDERSATURATED_WATER
-            volume_factors[row, WATER] = pvt.water_formation_volume_factor[cell]
-            viscosities[row, WATER] = pvt.water_viscosity[cell]
-            densities[row, WATER] = pvt.water_density[cell]
-            relative_permeabilities[row, WATER] = satfunc.water_relative_permeability[cell]
-            if has_dissolved_gas_in_water:
-                # The cache holds the solubility limit; an undersaturated row's own ratio is `x`.
-                ratios[row, WATER] = (
-                    x[row, switch_column]
-                    if undersaturated
-                    else pvt.water_gas_solubility_ratio[cell]
-                )
-
-            for j in range(n_variables):
-                d_pressure = phase_pressure_derivatives[row, WATER, j]
-                volume_factor_derivatives[row, WATER, j] = pvt.dbw_dp[cell] * d_pressure
-                viscosity_derivatives[row, WATER, j] = pvt.dμw_dp[cell] * d_pressure
-                density_derivatives[row, WATER, j] = pvt.dρw_dp[cell] * d_pressure
-                if has_dissolved_gas_in_water:
-                    if not undersaturated:
-                        ratio_derivatives[row, WATER, j] = pvt.drsw_dp[cell] * d_pressure
-                    if undersaturated and j == switch_column:
-                        ratio_derivatives[row, WATER, j] = 1.0
-                        volume_factor_derivatives[row, WATER, j] += pvt.dbw_drsw[cell]
-                        density_derivatives[row, WATER, j] += pvt.dρw_drsw[cell]
-                relative_permeability_derivatives[row, WATER, j] = (
-                    satfunc.dkrw_dsw[cell] * saturation_derivatives[row, WATER, j]
-                    + satfunc.dkrw_dso[cell] * saturation_derivatives[row, OIL, j]
-                    + satfunc.dkrw_dsg[cell] * saturation_derivatives[row, GAS, j]
-                )
-
-        if has_gas:
-            undersaturated = row_tag == UNDERSATURATED_GAS
-            volume_factors[row, GAS] = pvt.gas_formation_volume_factor[cell]
-            viscosities[row, GAS] = pvt.gas_viscosity[cell]
-            densities[row, GAS] = pvt.gas_density[cell]
-            relative_permeabilities[row, GAS] = satfunc.gas_relative_permeability[cell]
-            # The gas carries oil or water, never both: a vaporized water model has no oil
-            if has_vaporized_oil:
-                ratios[row, GAS] = pvt.vaporized_oil_gas_ratio[cell]
-            elif has_vaporized_water:
-                ratios[row, GAS] = pvt.vaporized_water_gas_ratio[cell]
-            else:
-                ratios[row, GAS] = 0.0
-            for j in range(n_variables):
-                d_pressure = phase_pressure_derivatives[row, GAS, j]
-                volume_factor_derivatives[row, GAS, j] = pvt.dbg_dp[cell] * d_pressure
-                viscosity_derivatives[row, GAS, j] = pvt.dμg_dp[cell] * d_pressure
-                density_derivatives[row, GAS, j] = pvt.dρg_dp[cell] * d_pressure
-                if has_vaporized_water:
-                    # Gas in contact with water is saturated with its vapor, which depends on
-                    # pressure alone
-                    ratio_derivatives[row, GAS, j] = pvt.drvw_dp[cell] * d_pressure
-                if has_vaporized_oil:
-                    if not undersaturated:
-                        ratio_derivatives[row, GAS, j] = pvt.drv_dp[cell] * d_pressure
-                    if undersaturated and j == switch_column:
-                        ratio_derivatives[row, GAS, j] = 1.0
-                        volume_factor_derivatives[row, GAS, j] += pvt.dbg_drv[cell]
-                        viscosity_derivatives[row, GAS, j] += pvt.dμg_drv[cell]
-                        density_derivatives[row, GAS, j] += pvt.dρg_drv[cell]
-                relative_permeability_derivatives[row, GAS, j] = (
-                    satfunc.dkrg_dsw[cell] * saturation_derivatives[row, WATER, j]
-                    + satfunc.dkrg_dso[cell] * saturation_derivatives[row, OIL, j]
-                    + satfunc.dkrg_dsg[cell] * saturation_derivatives[row, GAS, j]
-                )
-
-        # A phase that is all but absent barely flows. Saturation tables read a mobility at its zero
-        # saturation (a three-phase model gives a small `kro` at `So = 0` beside gas), which would
-        # carry mass out of a cell that holds none, and the jump at the edge of the regime sends
-        # the row back and forth. The mobility goes to zero smoothly below the presence saturation.
-        if water_column >= 0 and switch_column >= 0:
-            for phase in (OIL, GAS):
-                phase_saturation = saturations[row, phase]
-                if phase_saturation < presence_saturation:
-                    weight = max(phase_saturation, 0.0) / presence_saturation
-                    unscaled = relative_permeabilities[row, phase]
                     for j in range(n_variables):
-                        relative_permeability_derivatives[row, phase, j] *= weight
-                        if phase_saturation > 0.0:
-                            relative_permeability_derivatives[row, phase, j] += (
-                                unscaled
-                                * saturation_derivatives[row, phase, j]
-                                / presence_saturation
+                        d_water = scratch_saturation_derivatives[0, WATER, j]
+                        d_oil = scratch_saturation_derivatives[0, OIL, j]
+                        d_gas = scratch_saturation_derivatives[0, GAS, j]
+                        if has_water:
+                            phase_pressure_derivatives[row, WATER, j] -= (
+                                satfunc.dpcow_dsw[cell] * d_water + satfunc.dpcow_dso[cell] * d_oil
                             )
-                    relative_permeabilities[row, phase] = unscaled * weight
-
-        # Partial densities, mobilities and accumulations of the (component, phase) pairs.
-        for component in range(n_components):
-            mass[row, component] = 0.0
-            for j in range(n_variables):
-                mass_derivatives[row, component, j] = 0.0
-
-        pore_volume = pore_volumes[cell]
-        for pair in range(n_pairs):
-            component = pairs[pair, 0]
-            phase = pairs[pair, 1]
-            inverse_b = 1.0 / volume_factors[row, phase]
-            if component == phase:
-                scale = surface_densities[row, component]
-                ratio = 1.0
-            elif component == GAS:
-                scale = surface_densities[row, GAS] / stb_to_volume_factor
-                ratio = ratios[row, phase]
-            else:
-                # The component vaporized in gas: oil, or water
-                scale = surface_densities[row, component] * stb_to_volume_factor
-                ratio = ratios[row, phase]
-
-            xi = scale * ratio * inverse_b
-            partial_densities[row, pair] = xi
-            relative_permeability = relative_permeabilities[row, phase]
-            viscosity = viscosities[row, phase]
-            mobilities[row, pair] = xi * relative_permeability / viscosity
-            row_of_component = component_row[component]
-            saturation = saturations[row, phase]
-            mass[row, row_of_component] += pore_volume * xi * saturation
-            for j in range(n_variables):
-                d_ratio = 0.0 if component == phase else ratio_derivatives[row, phase, j]
-                d_xi = scale * (
-                    d_ratio * inverse_b
-                    - ratio * volume_factor_derivatives[row, phase, j] * inverse_b * inverse_b
-                )
-                partial_density_derivatives[row, pair, j] = d_xi
-                mobility_derivatives[row, pair, j] = (
-                    d_xi * relative_permeability / viscosity
-                    + xi * relative_permeability_derivatives[row, phase, j] / viscosity
-                    - xi
-                    * relative_permeability
-                    * viscosity_derivatives[row, phase, j]
-                    / (viscosity * viscosity)
-                )
-                d_saturation = saturation_derivatives[row, phase, j]
-                mass_derivatives[row, row_of_component, j] += pore_volume * (
-                    d_xi * saturation + xi * d_saturation
-                )
-                if j == 0:
-                    mass_derivatives[row, row_of_component, j] += (
-                        pore_volume_derivatives[cell] * xi * saturation
+                        if has_gas:
+                            phase_pressure_derivatives[row, GAS, j] += (
+                                satfunc.dpcgo_dso[cell] * d_oil + satfunc.dpcgo_dsg[cell] * d_gas
+                            )
+                elif has_water and has_gas:
+                    phase_pressures[row, GAS] = (
+                        pressure + satfunc.gas_water_capillary_pressure[cell]
                     )
+                    for j in range(n_variables):
+                        phase_pressure_derivatives[row, GAS, j] += (
+                            satfunc.dpcgw_dsg[cell] * scratch_saturation_derivatives[0, GAS, j]
+                        )
+
+            # Properties of each phase at its own pressure.
+            for phase in range(3):
+                for j in range(n_variables):
+                    scratch_relative_permeability_derivatives[0, phase, j] = 0.0
+                    scratch_volume_factor_derivatives[0, phase, j] = 0.0
+                    scratch_viscosity_derivatives[0, phase, j] = 0.0
+                    density_derivatives[row, phase, j] = 0.0
+                    scratch_ratio_derivatives[0, phase, j] = 0.0
+                scratch_relative_permeabilities[0, phase] = 0.0
+                volume_factors[row, phase] = 1.0
+                scratch_viscosities[0, phase] = 1.0
+                densities[row, phase] = 0.0
+                ratios[row, phase] = 0.0
+
+            if has_oil:
+                undersaturated = row_tag == UNDERSATURATED_OIL
+                volume_factors[row, OIL] = pvt.oil_formation_volume_factor[cell]
+                scratch_viscosities[0, OIL] = pvt.oil_viscosity[cell]
+                densities[row, OIL] = pvt.oil_density[cell]
+                scratch_relative_permeabilities[0, OIL] = satfunc.oil_relative_permeability[cell]
+                ratios[row, OIL] = (
+                    pvt.solution_gas_oil_ratio[cell] if has_dissolved_gas_in_oil else 0.0
+                )
+                for j in range(n_variables):
+                    d_pressure = phase_pressure_derivatives[row, OIL, j]
+                    scratch_volume_factor_derivatives[0, OIL, j] = pvt.dbo_dp[cell] * d_pressure
+                    scratch_viscosity_derivatives[0, OIL, j] = pvt.dμo_dp[cell] * d_pressure
+                    density_derivatives[row, OIL, j] = pvt.dρo_dp[cell] * d_pressure
+                    if has_dissolved_gas_in_oil:
+                        if not undersaturated:
+                            scratch_ratio_derivatives[0, OIL, j] = pvt.drs_dp[cell] * d_pressure
+                        if undersaturated and j == switch_column:
+                            scratch_ratio_derivatives[0, OIL, j] = 1.0
+                            scratch_volume_factor_derivatives[0, OIL, j] += pvt.dbo_drs[cell]
+                            scratch_viscosity_derivatives[0, OIL, j] += pvt.dμo_drs[cell]
+                            density_derivatives[row, OIL, j] += pvt.dρo_drs[cell]
+                    scratch_relative_permeability_derivatives[0, OIL, j] = (
+                        satfunc.dkro_dsw[cell] * scratch_saturation_derivatives[0, WATER, j]
+                        + satfunc.dkro_dso[cell] * scratch_saturation_derivatives[0, OIL, j]
+                        + satfunc.dkro_dsg[cell] * scratch_saturation_derivatives[0, GAS, j]
+                    )
+
+            if has_water:
+                undersaturated = row_tag == UNDERSATURATED_WATER
+                volume_factors[row, WATER] = pvt.water_formation_volume_factor[cell]
+                scratch_viscosities[0, WATER] = pvt.water_viscosity[cell]
+                densities[row, WATER] = pvt.water_density[cell]
+                scratch_relative_permeabilities[0, WATER] = satfunc.water_relative_permeability[
+                    cell
+                ]
+                if has_dissolved_gas_in_water:
+                    # The cache holds the solubility limit; an undersaturated row's own ratio is `x`.
+                    ratios[row, WATER] = (
+                        x[row, switch_column]
+                        if undersaturated
+                        else pvt.water_gas_solubility_ratio[cell]
+                    )
+
+                for j in range(n_variables):
+                    d_pressure = phase_pressure_derivatives[row, WATER, j]
+                    scratch_volume_factor_derivatives[0, WATER, j] = pvt.dbw_dp[cell] * d_pressure
+                    scratch_viscosity_derivatives[0, WATER, j] = pvt.dμw_dp[cell] * d_pressure
+                    density_derivatives[row, WATER, j] = pvt.dρw_dp[cell] * d_pressure
+                    if has_dissolved_gas_in_water:
+                        if not undersaturated:
+                            scratch_ratio_derivatives[0, WATER, j] = pvt.drsw_dp[cell] * d_pressure
+                        if undersaturated and j == switch_column:
+                            scratch_ratio_derivatives[0, WATER, j] = 1.0
+                            scratch_volume_factor_derivatives[0, WATER, j] += pvt.dbw_drsw[cell]
+                            density_derivatives[row, WATER, j] += pvt.dρw_drsw[cell]
+                    scratch_relative_permeability_derivatives[0, WATER, j] = (
+                        satfunc.dkrw_dsw[cell] * scratch_saturation_derivatives[0, WATER, j]
+                        + satfunc.dkrw_dso[cell] * scratch_saturation_derivatives[0, OIL, j]
+                        + satfunc.dkrw_dsg[cell] * scratch_saturation_derivatives[0, GAS, j]
+                    )
+
+            if has_gas:
+                undersaturated = row_tag == UNDERSATURATED_GAS
+                volume_factors[row, GAS] = pvt.gas_formation_volume_factor[cell]
+                scratch_viscosities[0, GAS] = pvt.gas_viscosity[cell]
+                densities[row, GAS] = pvt.gas_density[cell]
+                scratch_relative_permeabilities[0, GAS] = satfunc.gas_relative_permeability[cell]
+                # The gas carries oil or water, never both: a vaporized water model has no oil
+                if has_vaporized_oil:
+                    ratios[row, GAS] = pvt.vaporized_oil_gas_ratio[cell]
+                elif has_vaporized_water:
+                    ratios[row, GAS] = pvt.vaporized_water_gas_ratio[cell]
+                else:
+                    ratios[row, GAS] = 0.0
+                for j in range(n_variables):
+                    d_pressure = phase_pressure_derivatives[row, GAS, j]
+                    scratch_volume_factor_derivatives[0, GAS, j] = pvt.dbg_dp[cell] * d_pressure
+                    scratch_viscosity_derivatives[0, GAS, j] = pvt.dμg_dp[cell] * d_pressure
+                    density_derivatives[row, GAS, j] = pvt.dρg_dp[cell] * d_pressure
+                    if has_vaporized_water:
+                        # Gas in contact with water is saturated with its vapor, which depends on
+                        # pressure alone
+                        scratch_ratio_derivatives[0, GAS, j] = pvt.drvw_dp[cell] * d_pressure
+                    if has_vaporized_oil:
+                        if not undersaturated:
+                            scratch_ratio_derivatives[0, GAS, j] = pvt.drv_dp[cell] * d_pressure
+                        if undersaturated and j == switch_column:
+                            scratch_ratio_derivatives[0, GAS, j] = 1.0
+                            scratch_volume_factor_derivatives[0, GAS, j] += pvt.dbg_drv[cell]
+                            scratch_viscosity_derivatives[0, GAS, j] += pvt.dμg_drv[cell]
+                            density_derivatives[row, GAS, j] += pvt.dρg_drv[cell]
+                    scratch_relative_permeability_derivatives[0, GAS, j] = (
+                        satfunc.dkrg_dsw[cell] * scratch_saturation_derivatives[0, WATER, j]
+                        + satfunc.dkrg_dso[cell] * scratch_saturation_derivatives[0, OIL, j]
+                        + satfunc.dkrg_dsg[cell] * scratch_saturation_derivatives[0, GAS, j]
+                    )
+
+            # A phase that is all but absent barely flows. Saturation tables read a mobility at its zero
+            # saturation (a three-phase model gives a small `kro` at `So = 0` beside gas), which would
+            # carry mass out of a cell that holds none, and the jump at the edge of the regime sends
+            # the row back and forth. The mobility goes to zero smoothly below the presence saturation.
+            if water_column >= 0 and switch_column >= 0:
+                for phase in (OIL, GAS):
+                    phase_saturation = saturations[row, phase]
+                    if phase_saturation < presence_saturation:
+                        weight = max(phase_saturation, 0.0) / presence_saturation
+                        unscaled = scratch_relative_permeabilities[0, phase]
+                        for j in range(n_variables):
+                            scratch_relative_permeability_derivatives[0, phase, j] *= weight
+                            if phase_saturation > 0.0:
+                                scratch_relative_permeability_derivatives[0, phase, j] += (
+                                    unscaled
+                                    * scratch_saturation_derivatives[0, phase, j]
+                                    / presence_saturation
+                                )
+                        scratch_relative_permeabilities[0, phase] = unscaled * weight
+
+            # Partial densities, mobilities and accumulations of the (component, phase) pairs.
+            for component in range(n_components):
+                mass[row, component] = 0.0
+                for j in range(n_variables):
+                    mass_derivatives[row, component, j] = 0.0
+
+            pore_volume = pore_volumes[cell]
+            for pair in range(n_pairs):
+                component = pairs[pair, 0]
+                phase = pairs[pair, 1]
+                inverse_b = 1.0 / volume_factors[row, phase]
+                if component == phase:
+                    scale = surface_densities[row, component]
+                    ratio = 1.0
+                elif component == GAS:
+                    scale = surface_densities[row, GAS] / stb_to_volume_factor
+                    ratio = ratios[row, phase]
+                else:
+                    # The component vaporized in gas: oil, or water
+                    scale = surface_densities[row, component] * stb_to_volume_factor
+                    ratio = ratios[row, phase]
+
+                xi = scale * ratio * inverse_b
+                scratch_partial_densities[0, pair] = xi
+                relative_permeability = scratch_relative_permeabilities[0, phase]
+                viscosity = scratch_viscosities[0, phase]
+                mobilities[row, pair] = xi * relative_permeability / viscosity
+                row_of_component = component_row[component]
+                saturation = saturations[row, phase]
+                mass[row, row_of_component] += pore_volume * xi * saturation
+                for j in range(n_variables):
+                    d_ratio = 0.0 if component == phase else scratch_ratio_derivatives[0, phase, j]
+                    d_xi = scale * (
+                        d_ratio * inverse_b
+                        - ratio
+                        * scratch_volume_factor_derivatives[0, phase, j]
+                        * inverse_b
+                        * inverse_b
+                    )
+                    scratch_partial_density_derivatives[0, pair, j] = d_xi
+                    mobility_derivatives[row, pair, j] = (
+                        d_xi * relative_permeability / viscosity
+                        + xi * scratch_relative_permeability_derivatives[0, phase, j] / viscosity
+                        - xi
+                        * relative_permeability
+                        * scratch_viscosity_derivatives[0, phase, j]
+                        / (viscosity * viscosity)
+                    )
+                    d_saturation = scratch_saturation_derivatives[0, phase, j]
+                    mass_derivatives[row, row_of_component, j] += pore_volume * (
+                        d_xi * saturation + xi * d_saturation
+                    )
+                    if j == 0:
+                        mass_derivatives[row, row_of_component, j] += (
+                            pore_volume_derivatives[cell] * xi * saturation
+                        )
+            if detailed[row]:
+                for phase in range(3):
+                    relative_permeabilities[row, phase] = scratch_relative_permeabilities[0, phase]
+                for phase in range(3):
+                    viscosities[row, phase] = scratch_viscosities[0, phase]
+                for phase in range(3):
+                    for j in range(n_variables):
+                        saturation_derivatives[row, phase, j] = scratch_saturation_derivatives[
+                            0, phase, j
+                        ]
+                for phase in range(3):
+                    for j in range(n_variables):
+                        relative_permeability_derivatives[row, phase, j] = (
+                            scratch_relative_permeability_derivatives[0, phase, j]
+                        )
+                for phase in range(3):
+                    for j in range(n_variables):
+                        volume_factor_derivatives[row, phase, j] = (
+                            scratch_volume_factor_derivatives[0, phase, j]
+                        )
+                for phase in range(3):
+                    for j in range(n_variables):
+                        viscosity_derivatives[row, phase, j] = scratch_viscosity_derivatives[
+                            0, phase, j
+                        ]
+                for phase in range(3):
+                    for j in range(n_variables):
+                        ratio_derivatives[row, phase, j] = scratch_ratio_derivatives[0, phase, j]
+                for pair in range(n_pairs):
+                    partial_densities[row, pair] = scratch_partial_densities[0, pair]
+                    for j in range(n_variables):
+                        partial_density_derivatives[row, pair, j] = (
+                            scratch_partial_density_derivatives[0, pair, j]
+                        )
+            if packed.shape[0] > 0:
+                for phase in range(3):
+                    packed[row, 8 * phase] = phase_pressures[row, phase]
+                    packed[row, 8 * phase + 1] = densities[row, phase]
+                    for j in range(3):
+                        packed[row, 8 * phase + 2 + j] = phase_pressure_derivatives[row, phase, j]
+                        packed[row, 8 * phase + 5 + j] = density_derivatives[row, phase, j]
+                for pair in range(n_pairs):
+                    place = pack_places[pair]
+                    packed[row, place] = mobilities[row, pair]
+                    for j in range(3):
+                        packed[row, place + 1 + j] = mobility_derivatives[row, pair, j]
+                packed[row, 44] = out.transmissibility_multipliers[row]
+                packed[row, 45] = out.transmissibility_multiplier_derivatives[row]

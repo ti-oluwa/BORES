@@ -47,12 +47,14 @@ from bores.solvers.topology import (
     BlockPattern,
     BoundaryFaces,
     Connections,
+    RowBlocks,
     RowConnections,
     build_active_cell_map,
     build_active_mask,
     build_block_pattern,
     build_boundary_faces,
     build_connections,
+    build_row_blocks,
     build_row_connections,
 )
 from bores.solvers.variables import pack_variables
@@ -82,8 +84,10 @@ from bores.units import (
 )
 
 __all__ = [
+    "PACKED_WIDTH",
     "CellProperties",
     "LinearSystem",
+    "PackedRows",
     "PropertyInputs",
     "RegimeBuffers",
     "SolverWorkspace",
@@ -121,6 +125,9 @@ class Topology(typing.NamedTuple):
 
     boundary_faces: BoundaryFaces
     """The faces of active cells that touch the edge of the grid."""
+
+    blocks: RowBlocks | None = None
+    """The rows split into fixed blocks for `assemble_packed_rows`, `None` where it is not used."""
 
 
 class StaticTerms(typing.NamedTuple):
@@ -462,6 +469,43 @@ class UpwindState(typing.NamedTuple):
     -1 neighbour), 0 while it is free."""
 
 
+PACKED_WIDTH = 48
+"""
+Doubles in a packed row. Phase `a` starts at `8 * a`: its pressure, its density, the three
+derivatives of the pressure and the three of the density.
+"""
+
+OIL, WATER, GAS = 0, 1, 2
+
+PACKED_MOBILITY_PLACES = {
+    (OIL, OIL): 24,
+    (WATER, WATER): 28,
+    (GAS, GAS): 32,
+    (GAS, OIL): 36,
+    (OIL, GAS): 40,
+}
+"""
+Where the mobility of a (component, phase) pair starts in a packed row, followed by its three
+derivatives.
+"""
+
+PACKED_MULTIPLIER = 44
+"""Where the transmissibility multiplier and its derivative are in a packed row."""
+
+
+class PackedRows(typing.NamedTuple):
+    """
+    What the flux of a connection reads of its two cells, in one row of doubles per cell, written
+    by `build_cell_properties` so that a connection reads two rows and not twenty arrays.
+    """
+
+    values: FloatArray[TwoDimensions]
+    """Shape `(n_rows, PACKED_WIDTH)`."""
+
+    places: IntArray[OneDimension]
+    """Shape `(n_pairs,)` int64. Where the mobility of each pair starts in a row."""
+
+
 class SolverWorkspace(typing.NamedTuple):
     """Everything the implicit solver keeps for a run."""
 
@@ -509,6 +553,15 @@ class SolverWorkspace(typing.NamedTuple):
     Shape `(n_rows, n_components)`. The residual of the initial state's own flow, subtracted from
     every assembly so that the state starts at rest (`EQLOPTS QUIESC`). `None` unless asked for,
     zero until `compute_quiescent_source` fills it.
+    """
+
+    packed_rows: PackedRows | None = None
+    """The rows `assemble_packed_rows` reads, `None` for a model it does not take."""
+
+    detailed_rows: BooleanArray[OneDimension] | None = None
+    """
+    Shape `(n_rows,)`. The rows whose intermediate properties `build_cell_properties` stores: the
+    wells' and the boundary's. Refilled by `evaluate_properties`. `None` stores them for every row.
     """
 
 
@@ -642,12 +695,23 @@ def build_solver_workspace(
         darcy_constant=darcy_constant,
         gravity_constant=gravity_constant,
     )
+    centroids = getattr(grid, "cell_centroids", None)
     topology = Topology(
         active=active,
         connections=connections,
         pattern=pattern,
         row_connections=row_connections,
         boundary_faces=boundary_faces,
+        blocks=build_row_blocks(
+            n_rows=active.n_rows,
+            connections=connections,
+            row_connections=row_connections,
+            centers=(  # type: ignore[arg-type]
+                None
+                if centroids is None
+                else np.ascontiguousarray(np.asarray(centroids)[active.row_to_cell][:, :2])
+            ),
+        ),
     )
 
     n_rows = active.n_rows
@@ -935,6 +999,33 @@ def build_solver_workspace(
             flips=np.zeros((n_connections, 3), dtype=np.int8),  # type: ignore[arg-type]
             frozen=np.zeros((n_connections, 3), dtype=np.int8),  # type: ignore[arg-type]
         ),
+        packed_rows=build_packed_rows(phase_system=phase_system, n_rows=n_rows),
+        detailed_rows=np.ones(n_rows, dtype=np.bool_),  # type: ignore[arg-type]
+    )
+
+
+def build_packed_rows(*, phase_system: PhaseSystem, n_rows: Integer) -> PackedRows | None:
+    """
+    Allocates the packed rows of a model `assemble_packed_rows` takes: oil, water and gas, three
+    unknowns, and no pair other than the component in its own phase, the gas dissolved in the oil
+    and the oil vaporized in the gas.
+
+    :param phase_system: The components and unknowns of the model.
+    :param n_rows: Number of rows.
+    :returns: The packed rows, or `None` for any other model.
+    """
+    pairs = [(int(component), int(phase)) for component, phase in phase_system.pairs]
+    if (
+        phase_system.n_components != 3
+        or phase_system.n_variables != 3
+        or any(component_row < 0 for component_row in phase_system.component_row)
+        or not set(pairs) <= set(PACKED_MOBILITY_PLACES)
+        or not {(OIL, OIL), (WATER, WATER), (GAS, GAS)} <= set(pairs)
+    ):
+        return None
+    return PackedRows(
+        values=np.zeros((n_rows, PACKED_WIDTH), dtype=np.float64),  # type: ignore[arg-type]
+        places=np.array([PACKED_MOBILITY_PLACES[pair] for pair in pairs], dtype=np.int64),  # type: ignore[arg-type]
     )
 
 

@@ -21,7 +21,9 @@ from bores.solvers.topology import (
     build_active_cell_map,
     build_block_pattern,
     build_connections,
+    build_row_blocks,
     build_row_connections,
+    split_rows,
 )
 from bores.types import UnitSystem
 
@@ -361,3 +363,61 @@ class TestActiveMask:
 
     def test_without_statuses_every_cell_with_pore_volume_is_active(self) -> None:
         assert self.mask(statuses=None, pore_volumes=[1.0, 2.0], minimum=None) == [True, True]
+
+
+class TestRowBlocks:
+    """The rows are in fixed blocks, and each block holds every connection that touches its rows."""
+
+    @pytest.fixture
+    def blocks(self, grid: Grid, monkeypatch: pytest.MonkeyPatch):
+        import bores.solvers.topology as topology_module
+
+        monkeypatch.setattr(topology_module, "ROWS_PER_BLOCK", 3)
+        monkeypatch.setattr(topology_module, "MINIMUM_ROWS_TO_SPLIT", 6)
+        built = build_everything(grid)
+        n_rows = built.active.n_rows
+        blocks = build_row_blocks(
+            n_rows=n_rows, connections=built.connections, row_connections=built.rows
+        )
+        return built, blocks
+
+    def test_every_row_is_in_one_block(self, blocks) -> None:
+        built, row_blocks = blocks
+        assert row_blocks.n_blocks > 1
+        np.testing.assert_array_equal(np.sort(row_blocks.rows), np.arange(built.active.n_rows))
+
+    def test_a_block_holds_each_connection_of_its_rows_with_the_rows_it_writes(
+        self, blocks
+    ) -> None:
+        built, row_blocks = blocks
+        block_of_row = np.empty(built.active.n_rows, dtype=np.int64)
+        for block in range(row_blocks.n_blocks):
+            rows = row_blocks.rows[row_blocks.row_indptr[block] : row_blocks.row_indptr[block + 1]]
+            block_of_row[rows] = block
+        for block in range(row_blocks.n_blocks):
+            start, stop = (
+                row_blocks.connection_indptr[block],
+                row_blocks.connection_indptr[block + 1],
+            )
+            listed = row_blocks.connection[start:stop]
+            assert np.all(np.diff(listed) > 0)
+            expected = {
+                int(q)
+                for q, (owner, neighbour) in enumerate(built.connections.rows)
+                if block in (block_of_row[owner], block_of_row[neighbour])
+            }
+            assert set(listed.tolist()) == expected
+            for connection, mode in zip(listed, row_blocks.mode[start:stop], strict=True):
+                owner, neighbour = built.connections.rows[connection]
+                assert bool(mode & 1) == (block_of_row[owner] == block)
+                assert bool(mode & 2) == (block_of_row[neighbour] == block)
+
+    def test_the_slots_are_those_of_the_pattern(self, blocks) -> None:
+        built, row_blocks = blocks
+        indices = built.pattern.indices
+        for connection, (owner, neighbour) in enumerate(built.connections.rows):
+            assert indices[row_blocks.owner_slot[connection]] == neighbour
+            assert indices[row_blocks.neighbour_slot[connection]] == owner
+
+    def test_few_rows_are_one_block(self) -> None:
+        assert split_rows(n_rows=100, centers=None).max() == 0

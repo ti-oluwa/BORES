@@ -47,12 +47,14 @@ __all__ = [
     "BlockPattern",
     "ConnectionKind",
     "Connections",
+    "RowBlocks",
     "RowConnections",
     "build_active_cell_map",
     "build_active_mask",
     "build_block_pattern",
     "build_boundary_faces",
     "build_connections",
+    "build_row_blocks",
     "build_row_connections",
 ]
 
@@ -65,6 +67,15 @@ MAX_INDEX = np.iinfo(INDEX_DTYPE).max
 
 INACTIVE_ROW = -1
 """Value of `ActiveCells.cell_to_row` for a cell that has no row."""
+
+ROWS_PER_BLOCK = 700
+"""About how many rows a block of `RowBlocks` holds, at most, when the rows can be split."""
+
+MAXIMUM_BLOCKS = 64
+"""The most blocks the rows are split into."""
+
+MINIMUM_ROWS_TO_SPLIT = 2 * ROWS_PER_BLOCK
+"""Fewer rows than this are one block: the work is too small to be shared."""
 
 
 class ConnectionKind:
@@ -457,4 +468,135 @@ def build_row_connections(
         connection=entry_connection[order].astype(INDEX_DTYPE),  # type: ignore[arg-type]
         sign=entry_sign[order],  # type: ignore[arg-type]
         slot=np.searchsorted(keys, pair_keys[order]).astype(INDEX_DTYPE),  # type: ignore[arg-type]
+    )
+
+
+class RowBlocks(typing.NamedTuple):
+    """
+    The rows split into fixed blocks, each with the connections that touch its rows, so that a
+    kernel computes the flux of a connection once for the rows of a block that share it.
+
+    The blocks depend on the grid only, never on the number of threads, so the sums a kernel makes
+    are the same on any number of threads. A connection between two blocks is in both, and each
+    writes only its own rows.
+    """
+
+    row_indptr: IntArray[OneDimension]
+    """Shape `(n_blocks + 1,)` int32 - start of each block in `rows`."""
+
+    rows: IntArray[OneDimension]
+    """Shape `(n_rows,)` int32 - the rows of each block, in row order."""
+
+    connection_indptr: IntArray[OneDimension]
+    """Shape `(n_blocks + 1,)` int32 - start of each block in `connection` and `mode`."""
+
+    connection: IntArray[OneDimension]
+    """Shape `(n_entries,)` int32 - the connections that touch the block, in connection order."""
+
+    mode: IntArray[OneDimension]
+    """
+    Shape `(n_entries,)` int8 - which rows of the connection the block writes: 1 the owner, 2 the
+    neighbour, 3 both.
+    """
+
+    owner_slot: IntArray[OneDimension]
+    """Shape `(n_connections,)` int32 - the block of the owner's row that holds the neighbour."""
+
+    neighbour_slot: IntArray[OneDimension]
+    """Shape `(n_connections,)` int32 - the block of the neighbour's row that holds the owner."""
+
+    @property
+    def n_blocks(self) -> Integer:
+        """Number of blocks."""
+        return len(self.row_indptr) - 1
+
+
+def split_rows(
+    *, n_rows: Integer, centers: FloatArray[TwoDimensions] | None
+) -> IntArray[OneDimension]:
+    """
+    Assigns each row to a block: halves of the rows along the wider side of their bounding box
+    in the first two coordinates, until a block holds at most `ROWS_PER_BLOCK` rows or there are
+    `MAXIMUM_BLOCKS`. Without centres, runs of consecutive rows.
+
+    :param n_rows: Number of rows.
+    :param centers: Shape `(n_rows, 2)` the first two coordinates of each row's cell centre, or
+        `None`.
+    :returns: Shape `(n_rows,)` the block of each row.
+    """
+    block_of_row = np.zeros(n_rows, dtype=np.int64)
+    if n_rows < MINIMUM_ROWS_TO_SPLIT:
+        return block_of_row  # type: ignore[return-value]
+
+    if centers is None:
+        n_blocks = min(MAXIMUM_BLOCKS, -(-n_rows // ROWS_PER_BLOCK))
+        return (np.arange(n_rows, dtype=np.int64) * n_blocks // n_rows).astype(np.int64)  # type: ignore[return-value]
+
+    parts = [np.arange(n_rows)]
+    while max(len(part) for part in parts) > ROWS_PER_BLOCK and len(parts) < MAXIMUM_BLOCKS:
+        halves = []
+        for part in parts:
+            if len(part) <= ROWS_PER_BLOCK:
+                halves.append(part)
+                continue
+            axis = int(np.argmax(np.ptp(centers[part], axis=0)))
+            ordered = part[np.argsort(centers[part, axis], kind="stable")]
+            middle = len(ordered) // 2
+            halves.extend([np.sort(ordered[:middle]), np.sort(ordered[middle:])])
+        parts = halves
+    for block, part in enumerate(parts):
+        block_of_row[part] = block
+    return block_of_row  # type: ignore[return-value]
+
+
+def build_row_blocks(
+    *,
+    n_rows: Integer,
+    connections: Connections,
+    row_connections: RowConnections,
+    centers: FloatArray[TwoDimensions] | None = None,
+) -> RowBlocks:
+    """
+    Splits the rows into blocks and lists the connections of each.
+
+    :param n_rows: Number of rows.
+    :param connections: The connections.
+    :param row_connections: The connections of each row with the block each writes.
+    :param centers: Shape `(n_rows, 2)` the first two coordinates of each row's cell centre, which
+        keep the blocks compact, or `None`.
+    :returns: The blocks.
+    """
+    n_connections = connections.get_count()
+    block_of_row = split_rows(n_rows=n_rows, centers=centers)
+    n_blocks = int(block_of_row.max()) + 1 if n_rows else 1
+    owner_block = block_of_row[connections.rows[:, 0]]
+    neighbour_block = block_of_row[connections.rows[:, 1]]
+    one_block = owner_block == neighbour_block
+    index = np.arange(n_connections)
+    blocks = np.concatenate([owner_block, neighbour_block[~one_block]])
+    entries = np.concatenate([index, index[~one_block]])
+    modes = np.concatenate([
+        np.where(one_block, 3, 1),
+        np.full(int(np.count_nonzero(~one_block)), 2),
+    ])
+    # Per block, in connection order
+    order = np.lexsort((entries, blocks))
+    connection_indptr = np.zeros(n_blocks + 1, dtype=INDEX_DTYPE)
+    np.cumsum(np.bincount(blocks, minlength=n_blocks), out=connection_indptr[1:])
+    row_indptr = np.zeros(n_blocks + 1, dtype=INDEX_DTYPE)
+    np.cumsum(np.bincount(block_of_row, minlength=n_blocks), out=row_indptr[1:])
+
+    owner_slot = np.zeros(n_connections, dtype=INDEX_DTYPE)
+    neighbour_slot = np.zeros(n_connections, dtype=INDEX_DTYPE)
+    as_owner = row_connections.sign > 0
+    owner_slot[row_connections.connection[as_owner]] = row_connections.slot[as_owner]
+    neighbour_slot[row_connections.connection[~as_owner]] = row_connections.slot[~as_owner]
+    return RowBlocks(
+        row_indptr=row_indptr,
+        rows=np.argsort(block_of_row, kind="stable").astype(INDEX_DTYPE),  # type: ignore[arg-type]
+        connection_indptr=connection_indptr,
+        connection=entries[order].astype(INDEX_DTYPE),  # type: ignore[arg-type]
+        mode=modes[order].astype(np.int8),  # type: ignore[arg-type]
+        owner_slot=owner_slot,
+        neighbour_slot=neighbour_slot,
     )

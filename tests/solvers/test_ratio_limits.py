@@ -87,7 +87,7 @@ class TestDissolvedGasLimit:
     ) -> None:
         workspace = with_free_gas(
             make_limited_workspace(name="three_phase", maximum_solution_gor_increase_rate=0.0)
-        )
+        )._replace(detailed_rows=None)
         begin_step(workspace=workspace, time_step_size=TIME_STEP)
         workspace.state.x[:, 0] *= 1.2
         evaluate_properties(workspace=workspace)

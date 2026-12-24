@@ -183,3 +183,60 @@ class TestMassAgainstTheReservoirMasses:
             if equation < 0:
                 continue
             np.testing.assert_allclose(properties.mass[:, equation], mass, rtol=3e-3)
+
+
+ALWAYS_STORED = (
+    "saturations",
+    "phase_pressures",
+    "phase_pressure_derivatives",
+    "volume_factors",
+    "densities",
+    "density_derivatives",
+    "ratios",
+    "mobilities",
+    "mobility_derivatives",
+    "mass",
+    "mass_derivatives",
+)
+DETAIL_ONLY = (
+    "saturation_derivatives",
+    "relative_permeabilities",
+    "relative_permeability_derivatives",
+    "viscosities",
+    "viscosity_derivatives",
+    "volume_factor_derivatives",
+    "ratio_derivatives",
+    "partial_densities",
+    "partial_density_derivatives",
+)
+
+
+class TestDetailedRows:
+    """Only the rows the wells and the boundary read store the intermediate properties."""
+
+    def evaluate(self, workspace: SolverWorkspace, mask: np.ndarray | None) -> dict:
+        marked = workspace._replace(detailed_rows=mask)
+        marked.state.properties_current[0] = False
+        evaluate_properties(workspace=marked, clip_saturations=True)
+        return {
+            name: getattr(marked.properties, name).copy() for name in ALWAYS_STORED + DETAIL_ONLY
+        }
+
+    def test_what_every_reader_needs_is_stored_whatever_the_rows(
+        self, workspace: SolverWorkspace
+    ) -> None:
+        n_rows = workspace.topology.active.n_rows
+        every = self.evaluate(workspace, None)
+        few = self.evaluate(workspace, np.arange(n_rows) % 5 == 0)
+        for name in ALWAYS_STORED:
+            np.testing.assert_array_equal(few[name], every[name], err_msg=name)
+
+    def test_a_marked_row_stores_the_same_intermediates_as_when_all_are_stored(
+        self, workspace: SolverWorkspace
+    ) -> None:
+        n_rows = workspace.topology.active.n_rows
+        mask = np.arange(n_rows) % 5 == 0
+        every = self.evaluate(workspace, None)
+        few = self.evaluate(workspace, mask)
+        for name in DETAIL_ONLY:
+            np.testing.assert_array_equal(few[name][mask], every[name][mask], err_msg=name)

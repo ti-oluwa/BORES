@@ -27,7 +27,13 @@ import numba
 import numpy as np
 
 from bores.solvers.wells import record_wells_step_start, set_history_targets
-from bores.solvers.workspace import CellProperties, SolverWorkspace, VariableState
+from bores.solvers.workspace import (
+    PACKED_MOBILITY_PLACES,
+    PACKED_MULTIPLIER,
+    CellProperties,
+    SolverWorkspace,
+    VariableState,
+)
 from bores.types import (
     Boolean,
     FloatArray,
@@ -41,6 +47,7 @@ from bores.types import (
 
 __all__ = [
     "assemble_interior",
+    "assemble_packed_rows",
     "assemble_rows",
     "assemble_system",
     "begin_step",
@@ -49,6 +56,12 @@ __all__ = [
 ]
 
 OIL, WATER, GAS = 0, 1, 2
+
+PACKED_OIL_IN_OIL = PACKED_MOBILITY_PLACES[OIL, OIL]
+PACKED_WATER_IN_WATER = PACKED_MOBILITY_PLACES[WATER, WATER]
+PACKED_GAS_IN_GAS = PACKED_MOBILITY_PLACES[GAS, GAS]
+PACKED_GAS_IN_OIL = PACKED_MOBILITY_PLACES[GAS, OIL]
+PACKED_OIL_IN_GAS = PACKED_MOBILITY_PLACES[OIL, GAS]
 
 
 def begin_step(*, workspace: SolverWorkspace, time_step_size: Number | None = None) -> Boolean:
@@ -300,6 +313,37 @@ def assemble_interior(*, workspace: SolverWorkspace, time_step_size: Number) -> 
     system = workspace.phase_system
     topology = workspace.topology
     freeze_upwind_directions(workspace=workspace)
+    packed = workspace.packed_rows
+    if packed is not None and topology.blocks is not None:
+        blocks = topology.blocks
+        assemble_packed_rows(
+            component_row=system.component_row,
+            time_step_size=time_step_size,
+            step_start_mass=workspace.state.step_start_mass,
+            inverse_reference_densities=workspace.static.inverse_reference_densities,
+            connection_rows=topology.connections.rows,
+            transmissibility=topology.connections.transmissibility,
+            depth_difference=topology.connections.depth_difference,
+            pattern_indptr=topology.pattern.indptr,
+            diagonal_slot=topology.pattern.diagonal_slot,
+            block_row_indptr=blocks.row_indptr,
+            block_rows=blocks.rows,
+            block_connection_indptr=blocks.connection_indptr,
+            block_connection=blocks.connection,
+            block_mode=blocks.mode,
+            owner_slot=blocks.owner_slot,
+            neighbour_slot=blocks.neighbour_slot,
+            frozen_upwind=workspace.upwind.frozen,  # type: ignore[union-attr]
+            has_dissolved_gas=bool(np.any(packed.places == PACKED_MOBILITY_PLACES[GAS, OIL])),
+            has_vaporized_oil=bool(np.any(packed.places == PACKED_MOBILITY_PLACES[OIL, GAS])),
+            packed=packed.values,
+            mass=workspace.properties.mass,
+            mass_derivatives=workspace.properties.mass_derivatives,
+            out_residual=workspace.system.residual,
+            out_blocks=workspace.system.block_values,
+        )
+        return
+
     assemble_rows(
         pairs=system.pairs,
         component_row=system.component_row,
@@ -509,3 +553,508 @@ def assemble_rows(
                         else:
                             blocks[diagonal, equation, j] -= scale * d_neighbour
                             blocks[off_slot, equation, j] -= scale * d_owner
+
+
+@numba.njit(inline="always", error_model="numpy", boundscheck=False)
+def get_pair_flux(
+    packed: FloatArray[TwoDimensions],
+    cell: Integer,
+    place: Integer,
+    potential: Number,
+    owner_part: Number,
+    neighbour_part: Number,
+    g0: Number,
+    g1: Number,
+    g2: Number,
+    r0: Number,
+    r1: Number,
+    r2: Number,
+) -> tuple[Number, Number, Number, Number, Number, Number, Number]:
+    """
+    The flux of one (component, phase) pair across a connection, upwinded on `cell`, and its
+    derivatives with respect to the owner's and the neighbour's unknowns, before the weight.
+
+    :param packed: The packed rows.
+    :param cell: The row the pair is upwinded on.
+    :param place: Where the pair's mobility starts in a packed row.
+    :param potential: The phase potential difference across the connection.
+    :param owner_part: `potential` if the owner is upwind, else zero.
+    :param neighbour_part: `potential - owner_part`.
+    :param g0: Derivative of the potential with respect to the owner's first unknown, `g1` and
+        `g2` those with respect to the others.
+    :param g1: See `g0`.
+    :param g2: See `g0`.
+    :param r0: Derivative of the potential with respect to the neighbour's first unknown, with its
+        sign reversed; `r1` and `r2` for the others.
+    :param r1: See `r0`.
+    :param r2: See `r0`.
+    :returns: The flux and the three derivatives of it for the owner and the three for the
+        neighbour.
+    """
+    mobility = packed[cell, place]
+    d0 = packed[cell, place + 1]
+    d1 = packed[cell, place + 2]
+    d2 = packed[cell, place + 3]
+    return (
+        mobility * potential,
+        mobility * g0 + owner_part * d0,
+        mobility * g1 + owner_part * d1,
+        mobility * g2 + owner_part * d2,
+        neighbour_part * d0 - mobility * r0,
+        neighbour_part * d1 - mobility * r1,
+        neighbour_part * d2 - mobility * r2,
+    )
+
+
+@numba.njit(inline="always", error_model="numpy", boundscheck=False)
+def add_owner_side(
+    residual: FloatArray[TwoDimensions],
+    blocks: FloatArray[ThreeDimensions],
+    row: Integer,
+    equation: Integer,
+    own_slot: Integer,
+    other_slot: Integer,
+    flux: Number,
+    o0: Number,
+    o1: Number,
+    o2: Number,
+    n0: Number,
+    n1: Number,
+    n2: Number,
+) -> None:
+    """
+    Adds a connection's flux and derivatives to the row that owns the connection.
+
+    :param residual: The residual.
+    :param blocks: The blocks of the Jacobian.
+    :param row: The owner's row.
+    :param equation: The equation of the component.
+    :param own_slot: The row's diagonal block.
+    :param other_slot: The block of the neighbour's column in the row.
+    :param flux: The flux, leaving the owner.
+    :param o0: Derivative of the flux with respect to the owner's first unknown, `o1` and `o2`
+        those with respect to the others.
+    :param o1: See `o0`.
+    :param o2: See `o0`.
+    :param n0: Derivative of the flux with respect to the neighbour's first unknown, `n1` and `n2`
+        for the others.
+    :param n1: See `n0`.
+    :param n2: See `n0`.
+    """
+    residual[row, equation] += flux
+    blocks[own_slot, equation, 0] += o0
+    blocks[own_slot, equation, 1] += o1
+    blocks[own_slot, equation, 2] += o2
+    blocks[other_slot, equation, 0] += n0
+    blocks[other_slot, equation, 1] += n1
+    blocks[other_slot, equation, 2] += n2
+
+
+@numba.njit(inline="always", error_model="numpy", boundscheck=False)
+def add_neighbour_side(
+    residual: FloatArray[TwoDimensions],
+    blocks: FloatArray[ThreeDimensions],
+    row: Integer,
+    equation: Integer,
+    own_slot: Integer,
+    other_slot: Integer,
+    flux: Number,
+    o0: Number,
+    o1: Number,
+    o2: Number,
+    n0: Number,
+    n1: Number,
+    n2: Number,
+) -> None:
+    """
+    Adds a connection's flux and derivatives, reversed, to the row that is its neighbour.
+
+    :param residual: The residual.
+    :param blocks: The blocks of the Jacobian.
+    :param row: The neighbour's row.
+    :param equation: The equation of the component.
+    :param own_slot: The row's diagonal block.
+    :param other_slot: The block of the owner's column in the row.
+    :param flux: The flux, leaving the owner.
+    :param o0: Derivative of the flux with respect to the owner's first unknown, `o1` and `o2`
+        those with respect to the others.
+    :param o1: See `o0`.
+    :param o2: See `o0`.
+    :param n0: Derivative of the flux with respect to the neighbour's first unknown, `n1` and `n2`
+        for the others.
+    :param n1: See `n0`.
+    :param n2: See `n0`.
+    """
+    residual[row, equation] -= flux
+    blocks[own_slot, equation, 0] -= n0
+    blocks[own_slot, equation, 1] -= n1
+    blocks[own_slot, equation, 2] -= n2
+    blocks[other_slot, equation, 0] -= o0
+    blocks[other_slot, equation, 1] -= o1
+    blocks[other_slot, equation, 2] -= o2
+
+
+@numba.njit(cache=True, parallel=True, error_model="numpy", boundscheck=False)
+def assemble_packed_rows(
+    *,
+    component_row: IntArray[OneDimension],
+    time_step_size: Number,
+    step_start_mass: FloatArray[TwoDimensions],
+    inverse_reference_densities: FloatArray[OneDimension],
+    connection_rows: IntArray[TwoDimensions],
+    transmissibility: FloatArray[OneDimension],
+    depth_difference: FloatArray[OneDimension],
+    pattern_indptr: IntArray[OneDimension],
+    diagonal_slot: IntArray[OneDimension],
+    block_row_indptr: IntArray[OneDimension],
+    block_rows: IntArray[OneDimension],
+    block_connection_indptr: IntArray[OneDimension],
+    block_connection: IntArray[OneDimension],
+    block_mode: IntArray[OneDimension],
+    owner_slot: IntArray[OneDimension],
+    neighbour_slot: IntArray[OneDimension],
+    frozen_upwind: IntArray[TwoDimensions],
+    has_dissolved_gas: Boolean,
+    has_vaporized_oil: Boolean,
+    packed: FloatArray[TwoDimensions],
+    mass: FloatArray[TwoDimensions],
+    mass_derivatives: FloatArray[ThreeDimensions],
+    out_residual: FloatArray[TwoDimensions],
+    out_blocks: FloatArray[ThreeDimensions],
+) -> None:
+    """
+    Fills the residual and the block Jacobian of every row, for a model of oil, water and gas
+    with three unknowns per cell, the same system `assemble_rows` fills.
+
+    The flux of a connection is computed once for the rows of a block that share it and written to
+    both, with its sums held in scalars until the end. The blocks are fixed (`RowBlocks`), so the
+    result does not depend on the number of threads. A connection between two blocks is computed
+    by both, each writing its own rows.
+
+    :param component_row: Shape `(3,)` equation of oil, water and gas.
+    :param time_step_size: The step size.
+    :param step_start_mass: Shape `(n_rows, 3)` accumulation at the step's start.
+    :param inverse_reference_densities: Shape `(3,)` equation scale.
+    :param connection_rows: Shape `(n_connections, 2)` owner and neighbour row.
+    :param transmissibility: Shape `(n_connections,)` flow transmissibility.
+    :param depth_difference: Shape `(n_connections,)` `gamma * (depth_owner - depth_neighbour)`.
+    :param pattern_indptr: `BlockPattern.indptr`.
+    :param diagonal_slot: `BlockPattern.diagonal_slot`.
+    :param block_row_indptr: `RowBlocks.row_indptr`.
+    :param block_rows: `RowBlocks.rows`.
+    :param block_connection_indptr: `RowBlocks.connection_indptr`.
+    :param block_connection: `RowBlocks.connection`.
+    :param block_mode: `RowBlocks.mode`.
+    :param owner_slot: `RowBlocks.owner_slot`.
+    :param neighbour_slot: `RowBlocks.neighbour_slot`.
+    :param frozen_upwind: `UpwindState.frozen`.
+    :param has_dissolved_gas: Whether gas dissolves in the oil.
+    :param has_vaporized_oil: Whether oil vaporizes in the gas.
+    :param packed: Shape `(n_rows, PACKED_WIDTH)` the packed rows of the iterate.
+    :param mass: Shape `(n_rows, 3)` accumulation at the iterate.
+    :param mass_derivatives: Shape `(n_rows, 3, 3)`.
+    :param out_residual: Shape `(n_rows, 3)`, written.
+    :param out_blocks: Shape `(n_blocks, 3, 3)`, written.
+    """
+    residual = out_residual
+    blocks = out_blocks
+    oil_equation = component_row[OIL]
+    water_equation = component_row[WATER]
+    gas_equation = component_row[GAS]
+    oil_scale = inverse_reference_densities[oil_equation]
+    water_scale = inverse_reference_densities[water_equation]
+    gas_scale = inverse_reference_densities[gas_equation]
+
+    for block in numba.prange(block_row_indptr.shape[0] - 1):
+        for position in range(block_row_indptr[block], block_row_indptr[block + 1]):
+            row = block_rows[position]
+            diagonal = diagonal_slot[row]
+            for slot in range(pattern_indptr[row], pattern_indptr[row + 1]):
+                for c in range(3):
+                    for j in range(3):
+                        blocks[slot, c, j] = 0.0
+            for equation in range(3):
+                scale = inverse_reference_densities[equation]
+                residual[row, equation] = (
+                    scale * (mass[row, equation] - step_start_mass[row, equation]) / time_step_size
+                )
+                for j in range(3):
+                    blocks[diagonal, equation, j] = (
+                        scale * mass_derivatives[row, equation, j] / time_step_size
+                    )
+
+        for entry in range(block_connection_indptr[block], block_connection_indptr[block + 1]):
+            connection = block_connection[entry]
+            mode = block_mode[entry]
+            owner = connection_rows[connection, 0]
+            neighbour = connection_rows[connection, 1]
+            weight = (
+                transmissibility[connection]
+                * 0.5
+                * (packed[owner, PACKED_MULTIPLIER] + packed[neighbour, PACKED_MULTIPLIER])
+            )
+            slope_owner = 0.5 * transmissibility[connection] * packed[owner, PACKED_MULTIPLIER + 1]
+            slope_neighbour = (
+                0.5 * transmissibility[connection] * packed[neighbour, PACKED_MULTIPLIER + 1]
+            )
+            half_depth = 0.5 * depth_difference[connection]
+
+            # The flux of each component, with its derivatives for the owner (a) and the
+            # neighbour (b)
+            fo = fw = fg = 0.0
+            ao0 = ao1 = ao2 = bo0 = bo1 = bo2 = 0.0
+            aw0 = aw1 = aw2 = bw0 = bw1 = bw2 = 0.0
+            ag0 = ag1 = ag2 = bg0 = bg1 = bg2 = 0.0
+
+            for phase in range(3):
+                base = 8 * phase
+                potential = (
+                    packed[owner, base]
+                    - packed[neighbour, base]
+                    - half_depth * (packed[owner, base + 1] + packed[neighbour, base + 1])
+                )
+                held = frozen_upwind[connection, phase]
+                owner_is_upwind = held > 0 or (held == 0 and potential >= 0.0)
+                upwind = owner if owner_is_upwind else neighbour
+                owner_part = potential if owner_is_upwind else 0.0
+                neighbour_part = potential - owner_part
+                g0 = packed[owner, base + 2] - half_depth * packed[owner, base + 5]
+                g1 = packed[owner, base + 3] - half_depth * packed[owner, base + 6]
+                g2 = packed[owner, base + 4] - half_depth * packed[owner, base + 7]
+                r0 = packed[neighbour, base + 2] + half_depth * packed[neighbour, base + 5]
+                r1 = packed[neighbour, base + 3] + half_depth * packed[neighbour, base + 6]
+                r2 = packed[neighbour, base + 4] + half_depth * packed[neighbour, base + 7]
+
+                if phase == OIL:
+                    t = get_pair_flux(
+                        packed=packed,
+                        cell=upwind,
+                        place=PACKED_OIL_IN_OIL,
+                        potential=potential,
+                        owner_part=owner_part,
+                        neighbour_part=neighbour_part,
+                        g0=g0,
+                        g1=g1,
+                        g2=g2,
+                        r0=r0,
+                        r1=r1,
+                        r2=r2,
+                    )
+                    fo += t[0]
+                    ao0 += t[1]
+                    ao1 += t[2]
+                    ao2 += t[3]
+                    bo0 += t[4]
+                    bo1 += t[5]
+                    bo2 += t[6]
+                    if has_dissolved_gas:
+                        t = get_pair_flux(
+                            packed=packed,
+                            cell=upwind,
+                            place=PACKED_GAS_IN_OIL,
+                            potential=potential,
+                            owner_part=owner_part,
+                            neighbour_part=neighbour_part,
+                            g0=g0,
+                            g1=g1,
+                            g2=g2,
+                            r0=r0,
+                            r1=r1,
+                            r2=r2,
+                        )
+                        fg += t[0]
+                        ag0 += t[1]
+                        ag1 += t[2]
+                        ag2 += t[3]
+                        bg0 += t[4]
+                        bg1 += t[5]
+                        bg2 += t[6]
+                elif phase == WATER:
+                    t = get_pair_flux(
+                        packed=packed,
+                        cell=upwind,
+                        place=PACKED_WATER_IN_WATER,
+                        potential=potential,
+                        owner_part=owner_part,
+                        neighbour_part=neighbour_part,
+                        g0=g0,
+                        g1=g1,
+                        g2=g2,
+                        r0=r0,
+                        r1=r1,
+                        r2=r2,
+                    )
+                    fw += t[0]
+                    aw0 += t[1]
+                    aw1 += t[2]
+                    aw2 += t[3]
+                    bw0 += t[4]
+                    bw1 += t[5]
+                    bw2 += t[6]
+                else:
+                    t = get_pair_flux(
+                        packed=packed,
+                        cell=upwind,
+                        place=PACKED_GAS_IN_GAS,
+                        potential=potential,
+                        owner_part=owner_part,
+                        neighbour_part=neighbour_part,
+                        g0=g0,
+                        g1=g1,
+                        g2=g2,
+                        r0=r0,
+                        r1=r1,
+                        r2=r2,
+                    )
+                    fg += t[0]
+                    ag0 += t[1]
+                    ag1 += t[2]
+                    ag2 += t[3]
+                    bg0 += t[4]
+                    bg1 += t[5]
+                    bg2 += t[6]
+                    if has_vaporized_oil:
+                        t = get_pair_flux(
+                            packed=packed,
+                            cell=upwind,
+                            place=PACKED_OIL_IN_GAS,
+                            potential=potential,
+                            owner_part=owner_part,
+                            neighbour_part=neighbour_part,
+                            g0=g0,
+                            g1=g1,
+                            g2=g2,
+                            r0=r0,
+                            r1=r1,
+                            r2=r2,
+                        )
+                        fo += t[0]
+                        ao0 += t[1]
+                        ao1 += t[2]
+                        ao2 += t[3]
+                        bo0 += t[4]
+                        bo1 += t[5]
+                        bo2 += t[6]
+
+            # The weight, the equation scale and the slope of the multiplier
+            factor = oil_scale * weight
+            ao0 = factor * ao0 + oil_scale * slope_owner * fo
+            bo0 = factor * bo0 + oil_scale * slope_neighbour * fo
+            ao1 *= factor
+            ao2 *= factor
+            bo1 *= factor
+            bo2 *= factor
+            fo *= factor
+            factor = water_scale * weight
+            aw0 = factor * aw0 + water_scale * slope_owner * fw
+            bw0 = factor * bw0 + water_scale * slope_neighbour * fw
+            aw1 *= factor
+            aw2 *= factor
+            bw1 *= factor
+            bw2 *= factor
+            fw *= factor
+            factor = gas_scale * weight
+            ag0 = factor * ag0 + gas_scale * slope_owner * fg
+            bg0 = factor * bg0 + gas_scale * slope_neighbour * fg
+            ag1 *= factor
+            ag2 *= factor
+            bg1 *= factor
+            bg2 *= factor
+            fg *= factor
+
+            if mode & 1:
+                own = diagonal_slot[owner]
+                other = owner_slot[connection]
+                add_owner_side(
+                    residual=residual,
+                    blocks=blocks,
+                    row=owner,
+                    equation=oil_equation,
+                    own_slot=own,  # type: ignore[arg-type]
+                    other_slot=other,  # type: ignore[arg-type]
+                    flux=fo,
+                    o0=ao0,
+                    o1=ao1,
+                    o2=ao2,
+                    n0=bo0,
+                    n1=bo1,
+                    n2=bo2,
+                )
+                add_owner_side(
+                    residual=residual,
+                    blocks=blocks,
+                    row=owner,
+                    equation=water_equation,
+                    own_slot=own,  # type: ignore[arg-type]
+                    other_slot=other,  # type: ignore[arg-type]
+                    flux=fw,
+                    o0=aw0,
+                    o1=aw1,
+                    o2=aw2,
+                    n0=bw0,
+                    n1=bw1,
+                    n2=bw2,
+                )
+                add_owner_side(
+                    residual=residual,
+                    blocks=blocks,
+                    row=owner,
+                    equation=gas_equation,
+                    own_slot=own,  # type: ignore[arg-type]
+                    other_slot=other,  # type: ignore[arg-type]
+                    flux=fg,
+                    o0=ag0,
+                    o1=ag1,
+                    o2=ag2,
+                    n0=bg0,
+                    n1=bg1,
+                    n2=bg2,
+                )
+            if mode & 2:
+                own = diagonal_slot[neighbour]
+                other = neighbour_slot[connection]
+                add_neighbour_side(
+                    residual=residual,
+                    blocks=blocks,
+                    row=neighbour,
+                    equation=oil_equation,
+                    own_slot=own,  # type: ignore[arg-type]
+                    other_slot=other,  # type: ignore[arg-type]
+                    flux=fo,
+                    o0=ao0,
+                    o1=ao1,
+                    o2=ao2,
+                    n0=bo0,
+                    n1=bo1,
+                    n2=bo2,
+                )
+                add_neighbour_side(
+                    residual=residual,
+                    blocks=blocks,
+                    row=neighbour,
+                    equation=water_equation,
+                    own_slot=own,  # type: ignore[arg-type]
+                    other_slot=other,  # type: ignore[arg-type]
+                    flux=fw,
+                    o0=aw0,
+                    o1=aw1,
+                    o2=aw2,
+                    n0=bw0,
+                    n1=bw1,
+                    n2=bw2,
+                )
+                add_neighbour_side(
+                    residual=residual,
+                    blocks=blocks,
+                    row=neighbour,
+                    equation=gas_equation,
+                    own_slot=own,  # type: ignore[arg-type]
+                    other_slot=other,  # type: ignore[arg-type]
+                    flux=fg,
+                    o0=ag0,
+                    o1=ag1,
+                    o2=ag2,
+                    n0=bg0,
+                    n1=bg1,
+                    n2=bg2,
+                )
