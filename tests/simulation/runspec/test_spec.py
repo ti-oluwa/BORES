@@ -171,3 +171,29 @@ class TestRunSpecValidate:
         case = case.update(runspec=lambda runspec: runspec.update(**{name: options}))
         with pytest.raises(CaseValidationError, match=type(options).__name__):
             case.validate()
+
+    def test_a_well_control_in_other_units_is_refused(self) -> None:
+        runspec = RunSpec(
+            unit_system=UnitSystem.METRIC,
+            well_control=WellControlSpec(unit_system=UnitSystem.FIELD),
+        )
+        with pytest.raises(ValidationError, match=r"well control.*unit system"):
+            runspec.validate()
+
+    def test_a_bad_well_control_is_refused(self) -> None:
+        with pytest.raises(ValidationError, match="parallel_chunk_size"):
+            RunSpec(well_control=WellControlSpec(parallel_chunk_size=-1)).validate()
+
+
+class TestDefaultWellControl:
+    """The well control of a run spec made by hand is in the units of the run spec."""
+
+    @pytest.mark.parametrize("unit_system", list(UnitSystem))
+    def test_the_floor_and_the_flow_constant_are_in_the_units_of_the_run(
+        self, unit_system: UnitSystem
+    ) -> None:
+        well_control = RunSpec(unit_system=unit_system).well_control
+        assert (well_control.producer_bhp_floor, well_control.radial_flow_constant) == (
+            get_minimum_valid_pressure(unit_system),
+            WellControlSpec(unit_system=unit_system).radial_flow_constant,
+        )

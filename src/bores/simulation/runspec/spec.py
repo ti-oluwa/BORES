@@ -79,8 +79,15 @@ class RunSpec:
     output_options: OutputOptions = attrs.field(factory=OutputOptions)
     """What a run reports while it advances."""
 
-    well_control: WellControlSpec = attrs.field(factory=WellControlSpec)
-    """Numerical tuning for well-control resolution. Defaults to `WellControlSpec`'s own defaults."""
+    well_control: WellControlSpec = attrs.field(
+        default=attrs.Factory(
+            lambda self: WellControlSpec(unit_system=self.unit_system), takes_self=True
+        )
+    )
+    """
+    Numerical tuning for well-control resolution. Defaults to `WellControlSpec`'s own defaults, in
+    the unit system of the run.
+    """
 
     data_check_only: Boolean = False
     """
@@ -107,14 +114,16 @@ class RunSpec:
             self.physics_options,
             self.phase_options,
             self.output_options,
+            self.well_control,
         ):
             if options is not None:
                 options.validate(report=report)
 
-        # It checks most of its fields when it is made, and has no `validate` of its own yet
-        validate_well_control = getattr(self.well_control, "validate", None)
-        if validate_well_control is not None:
-            validate_well_control(report=report)
+        if self.well_control.unit_system != self.unit_system:
+            report.error(
+                source=self,
+                message="The well control and the run spec are in different unit systems.",
+            )
 
         if self.timer is not None:
             self.timer.validate(report=report)
