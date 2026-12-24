@@ -232,6 +232,29 @@ class TestResults:
         assert summary.finished == ("a",) and not summary.results["a"].resumed
         assert "run again" in caplog.text
 
+    @pytest.mark.parametrize(
+        ("earlier_history", "history", "is_run_again"),
+        [(False, True, True), (True, True, False), (False, False, False), (True, False, False)],
+    )
+    def test_a_member_finished_without_a_history_is_run_again_when_one_is_asked_for(
+        self,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        earlier_history: bool,
+        history: bool,
+        is_run_again: bool,
+    ) -> None:
+        def make(*, history: bool) -> Ensemble:
+            output = EnsembleOutput(directory=tmp_path, resume=True, history=history)
+            return Ensemble([Member(id="a", case=build_case)], output=output)
+
+        drain(make(history=earlier_history))
+        _, summary = drain(make(history=history))
+        assert summary.results["a"].resumed is not is_run_again
+        assert ("history" in caplog.text) is is_run_again
+        if history:
+            assert len(summary.results["a"].load_history().steps_table()) > 0
+
     def test_a_result_of_before_the_sources_were_kept_is_resumed(self, tmp_path: Path) -> None:
         output = EnsembleOutput(directory=tmp_path, resume=True)
         drain(make_ensemble("a", output=output))

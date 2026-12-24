@@ -63,6 +63,9 @@ class ResultsDirectory:
         """
         self.is_temporary = output.directory is None
         self.files = output.files
+        self.keeps_history = output.history
+        """Whether this run writes the history of its members, so that a member an earlier run
+        finished without one is run again."""
         self.lock: FileLock | None = None
         """Keeps other ensembles out, `None` for a temporary directory."""
         self.sources: dict[str, str] = {}
@@ -215,8 +218,8 @@ class ResultsDirectory:
 
         :param member: The member.
         :param metrics: The metrics of this run, for the result's history.
-        :returns: The result, `None` if the member did not finish, its file cannot be read or its
-            parameters cannot be compared.
+        :returns: The result, `None` if the member did not finish, its file cannot be read, its
+            parameters cannot be compared, or this run keeps histories and the member has none.
         :raises ValidationError: If the member had other parameters or another source then, or
             nothing but its position tells which member it is.
         """
@@ -240,6 +243,10 @@ class ResultsDirectory:
             }
             if content.get("has_report", False) and not (directory / self.files.report).exists():
                 raise ValueError(f"its summary vectors, {self.files.report}, are missing")
+            if self.keeps_history and not (directory / self.files.history).exists():
+                raise ValueError(
+                    f"it has no history, {self.files.history}, and this run keeps one"
+                )
         except FileNotFoundError:
             return None
         except (OSError, ValueError, KeyError, TypeError) as error:
