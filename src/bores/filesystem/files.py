@@ -7,7 +7,13 @@ import time as clock
 import typing
 from pathlib import Path
 
-__all__ = ["OPEN_FILE_DELAYS", "retry_while_open", "sync_directory", "sync_file"]
+__all__ = [
+    "OPEN_FILE_DELAYS",
+    "read_file_bytes",
+    "retry_while_open",
+    "sync_directory",
+    "sync_file",
+]
 
 T = typing.TypeVar("T")
 
@@ -33,6 +39,21 @@ def retry_while_open(action: typing.Callable[[], T], *, platform: str = sys.plat
             except PermissionError:
                 clock.sleep(delay)
     return action()
+
+
+def read_file_bytes(path: Path, *, platform: str = sys.platform) -> bytes:
+    """
+    Reads a whole file that another process may replace at that moment. Windows refuses to open a
+    file in the instant it is being replaced (one `PermissionError` in 248 loads of a JSON store
+    that was dumped to meanwhile), so there the read is tried for about a second.
+
+    :param path: The file.
+    :param platform: `sys.platform` of the machine.
+    :returns: The content.
+    :raises PermissionError: If the file stays refused.
+    :raises FileNotFoundError: If the file is missing.
+    """
+    return retry_while_open(path.read_bytes, platform=platform)
 
 
 def sync_directory(path: Path, *, platform: str = sys.platform) -> None:

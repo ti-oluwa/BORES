@@ -9,6 +9,7 @@ from pathlib import Path
 import attrs
 
 from bores.errors import EnsembleError, SimulationError, ValidationError
+from bores.filesystem.files import read_file_bytes
 from bores.schedule.summary import SummaryReport
 from bores.simulation.case.results import RunSummary
 from bores.simulation.ensemble.results.files import ResultFiles
@@ -115,7 +116,7 @@ class MemberResult:
             raise ValidationError(
                 f"Member {self.id!r} ({self.status.value}) wrote no summary vectors."
             )
-        return SummaryReport.load(json.loads(path.read_bytes()))
+        return SummaryReport.load(json.loads(read_file_bytes(path)))
 
     def load_history(self) -> HistoryObserver:
         """

@@ -10,6 +10,7 @@ import numpy.typing as npt
 import yaml
 
 from bores.errors import StorageError
+from bores.filesystem.files import read_file_bytes
 from bores.serde.base import SerializableT
 from bores.serde.stores._listfile import EntryRecord, ListFileStore
 from bores.serde.stores.base import DEFAULT_WRITER_WAIT, atomic_write
@@ -157,8 +158,7 @@ class YAMLStore(ListFileStore[SerializableT]):
     def _read_items(self) -> list[EntryRecord]:
         if not self.filepath.exists():
             return []
-        with open(self.filepath, encoding="utf-8") as file:
-            items = yaml.load(file, Loader=StoreLoader) or []
+        items = yaml.load(read_file_bytes(self.filepath), Loader=StoreLoader) or []
         if not isinstance(items, list):
             raise StorageError(
                 f"Expected a list of entries in {self.filepath}, got {type(items).__name__}"

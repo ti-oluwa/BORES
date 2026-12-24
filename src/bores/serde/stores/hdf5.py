@@ -2,6 +2,7 @@
 
 import logging
 import shutil
+import sys
 import time as clock
 import typing
 from collections.abc import Mapping
@@ -141,6 +142,21 @@ def _normalize_loaded_mapping_sequence(value: typing.Any) -> typing.Any:
                 result.append(None)
         return result
     return value
+
+
+def is_open_refusal(exc: OSError, *, platform: str) -> Boolean:
+    """
+    Whether h5py could not open a file because another program has it, which is worth trying again:
+    another writer holds its lock ("unable to lock file"), or, on Windows, another program has it
+    open at the moment it is replaced (`errno = 13`, "Permission denied").
+
+    :param exc: What `h5py.File` raised.
+    :param platform: `sys.platform` of the machine.
+    """
+    message = str(exc)
+    if "unable to lock" in message:
+        return True
+    return platform == "win32" and ("errno = 13" in message or "Permission denied" in message)
 
 
 class HDF5Store(DataStore[SerializableT, h5py.File]):
@@ -311,9 +327,11 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
             try:
                 return h5py.File(str(self.filepath), mode=mode, **kwargs)
             except OSError as exc:
-                if "unable to lock" not in str(exc):
+                if not is_open_refusal(exc, platform=sys.platform):
                     raise
                 if delay is None:
+                    if "unable to lock" not in str(exc):
+                        raise
                     raise StorageError(
                         f"{self.filepath} is open for writing by another program, and HDF5 does "
                         "not let a second program read a file that is being written. Read it "

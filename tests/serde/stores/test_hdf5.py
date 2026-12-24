@@ -17,7 +17,7 @@ from h5py._hl.filters import FilterRefBase
 
 from bores.errors import StorageError
 from bores.serde import Serializable
-from bores.serde.stores.hdf5 import HDF5Store
+from bores.serde.stores.hdf5 import HDF5Store, is_open_refusal
 from bores.types import FloatArray, OneDimension, ThreeDimensions, TwoDimensions
 from tests.serde.factories import LARGE_GRID, Inner, Sample, assert_samples_equal, make_sample
 
@@ -351,3 +351,29 @@ class TestNonAsciiStrings:
         sample.tags[:] = ["héllo", "世界"]
         store.dump([sample])
         assert next(store.load(Sample)).tags == ["héllo", "世界"]
+
+
+class TestOpenRefusal:
+    """Which failures to open a file are worth trying again."""
+
+    @pytest.mark.parametrize(
+        ("message", "platform", "expected"),
+        [
+            ("unable to lock file, errno = 11", "linux", True),
+            (
+                "unable to open file (errno = 13, error message = 'Permission denied')",
+                "win32",
+                True,
+            ),
+            (
+                "unable to open file (errno = 13, error message = 'Permission denied')",
+                "linux",
+                False,
+            ),
+            ("unable to open file (file signature not found)", "win32", False),
+        ],
+    )
+    def test_only_a_file_another_program_has_is_tried_again(
+        self, message: str, platform: str, expected: bool
+    ) -> None:
+        assert is_open_refusal(OSError(message), platform=platform) is expected
