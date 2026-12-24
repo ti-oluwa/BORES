@@ -252,13 +252,26 @@ def get_checksum(array: AnyArray) -> int:
     return zlib.crc32(np.ascontiguousarray(array).data.cast("B"))
 
 
-def _is_committed(group: zarr.Group) -> Boolean:
+def _get_group(root: zarr.Group, name: str) -> zarr.Group | None:
+    """
+    The group of an entry, or `None` if the directory is there without a group in it: a writer
+    killed while it created the entry leaves only a temporary `.zgroup` file behind.
+    """
+    try:
+        return root[name]  # type: ignore[return-value]
+    except KeyError:
+        return None
+
+
+def _is_committed(group: zarr.Group | None) -> Boolean:
     """
     True if a group is a finished entry: its `_index` attribute is there.
 
     Attributes that cannot be read (an empty `.zattrs` after a power cut) make the entry
     unfinished, with a warning, so one damaged entry does not hide the rest of the store.
     """
+    if group is None:
+        return False
     try:
         return "_index" in group.attrs
     except ValueError as exc:  # json.JSONDecodeError
@@ -671,10 +684,10 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         return _unflatten(arrays, scalars, vtypes)  # type: ignore[arg-type]
 
     @staticmethod
-    def _entry_meta(group: zarr.Group, name: str) -> EntryMeta | None:
+    def _entry_meta(group: zarr.Group | None, name: str) -> EntryMeta | None:
         """The metadata record of an entry group, or None if `name` is not a committed entry."""
         idx = _get_index_from_group_name(name)
-        if idx is None or not _is_committed(group):
+        if idx is None or group is None or not _is_committed(group):
             return None
         return EntryMeta(idx=idx, group_name=name, meta=dict(group.attrs.get("_meta", {})))  # type: ignore[arg-type]
 
@@ -847,7 +860,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
 
         metas = []
         for name in sorted(root.group_keys()):  # type: ignore[attr-defined]
-            entry_meta = self._entry_meta(group=root[name], name=name)  # type: ignore[arg-type,index]
+            entry_meta = self._entry_meta(group=_get_group(root, name), name=name)
             if entry_meta is not None:
                 metas.append(entry_meta)
         return metas
@@ -883,13 +896,13 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             names = []
             for index in indices:
                 name = _get_group_name(index)
-                if index < 0 or name not in root or not _is_committed(root[name]):  # type: ignore[index,arg-type]
+                if index < 0 or not _is_committed(_get_group(root, name)):
                     raise IndexError(f"Entry index {index} is out of range")
                 names.append(name)
         else:
             names = []
             for name in sorted(root.group_keys()):  # type: ignore[attr-defined]
-                entry_meta = self._entry_meta(group=root[name], name=name)  # type: ignore[arg-type,index]
+                entry_meta = self._entry_meta(group=_get_group(root, name), name=name)
                 if entry_meta is None:
                     continue
                 if predicate is None or predicate(entry_meta):
@@ -914,7 +927,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             for name in root.store.listdir(root.path)  # type: ignore[attr-defined]
             if _get_index_from_group_name(name) is not None
         )
-        while names and not _is_committed(root[names[-1]]):  # type: ignore[arg-type]
+        while names and not _is_committed(_get_group(root, names[-1])):
             names.pop()
         return names
 
@@ -950,7 +963,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         """
         root = self._existing_root()
         name = _get_group_name(int(index))
-        if root is None or index < 0 or name not in root or not _is_committed(root[name]):  # type: ignore[index,arg-type]
+        if root is None or index < 0 or not _is_committed(_get_group(root, name)):
             raise IndexError(f"Entry index {index} is out of range")
         group = typing.cast(zarr.Group, root[name])
         if check_layout(int(group.attrs.get("_layout", 1))) <= SEQUENCE_LAYOUT:  # type: ignore[arg-type]

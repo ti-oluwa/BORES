@@ -299,6 +299,28 @@ class TestUnreadableMetadata:
         assert [sample.step for sample in filled.load(Sample, indices=[0, 2, 3])] == [0, 2, 9]
 
 
+class TestKilledWhileCreatingAnEntry:
+    """A writer killed right as it creates an entry's directory leaves a directory with no group."""
+
+    @pytest.fixture
+    def killed(self, store: ZarrStore) -> ZarrStore:
+        store.dump([make_sample(step=step) for step in range(2)])
+        directory = Path(str(store.store)) / "entry_0000000002"
+        directory.mkdir()
+        (directory / ".zgroup.ff27914656574.partial").write_text("{")
+        return store
+
+    def test_everything_that_was_finished_is_there(self, killed: ZarrStore) -> None:
+        assert [entry.idx for entry in killed.entries()] == [0, 1]
+        assert [sample.step for sample in killed.load(Sample)] == [0, 1]
+        assert (killed.count(), killed.max_index()) == (2, 1)
+        assert [sample.step for sample in killed.load(Sample, indices=[1])] == [1]
+
+    def test_the_next_append_takes_the_place_of_the_leftover(self, killed: ZarrStore) -> None:
+        assert killed.append(make_sample(step=7)).idx == 2
+        assert [sample.step for sample in killed.load(Sample)] == [0, 1, 7]
+
+
 class TestForeignFiles:
     """Replacing the content of a directory removes what Zarr wrote there and nothing else."""
 
