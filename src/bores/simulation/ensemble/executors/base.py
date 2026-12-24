@@ -13,6 +13,9 @@ The events are small. The summary vectors and the step history go to files in `M
 and never travel. A stop request calls `AttemptHandle.stop(reason)`. A worker that dies sends no
 `MemberEnded`, so the executor makes one, with `FailureKind.CRASHED` or `OUT_OF_MEMORY`. An event of
 an attempt that is over is ignored.
+
+A member that is launched `is_gated` does everything but its first solve, and waits for `release`
+there. It is how the members are set up while the pilot compiles the kernels.
 """
 
 import typing
@@ -125,6 +128,9 @@ class MemberProgressed:
     memory: Integer | None = None
     """Bytes of resident memory its process has, `None` where that cannot be read."""
 
+    time: Number = 0.0
+    """Simulation time it has reached, in the model's time unit as `RunSummary.time` has it."""
+
 
 @attrs.frozen(kw_only=True)
 class MemberEnded:
@@ -182,6 +188,13 @@ class Executor(WorkerPool, typing.Protocol):
 
     uses_pilot: Boolean
     """Whether one member is best run alone first, to fill the kernel cache."""
+
+    def plan_for(self, *, members: typing.Sequence[Member]) -> None:
+        """
+        Plan for the members that are to run, which are fewer than the ensemble has when it goes on
+        from earlier results. Called once, before `worker_count` and the other plans are read.
+        """
+        ...
 
     def guard(self) -> typing.ContextManager[None]:
         """

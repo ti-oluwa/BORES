@@ -199,6 +199,7 @@ class ResultsDirectory:
             "parameters": make_plain(result.parameters),
             "source": self.sources.get(result.id),
             "warnings": result.warnings,
+            "has_report": (result.directory / self.files.report).exists(),
             "summary": None if summary is None else attrs.asdict(summary),
             "failure": None if result.failure is None else attrs.asdict(result.failure),
         }
@@ -230,6 +231,15 @@ class ResultsDirectory:
 
             summary = _load_run_summary(content["summary"])
             stored = dump_parameters(content["parameters"])
+            fields = {
+                "reason": content["reason"],
+                "attempts": content["attempts"],
+                "wall_time": content["wall_time"],
+                "peak_memory": content["peak_memory"],
+                "warnings": tuple(content.get("warnings", ())),
+            }
+            if content.get("has_report", False) and not (directory / self.files.report).exists():
+                raise ValueError(f"its summary vectors, {self.files.report}, are missing")
         except FileNotFoundError:
             return None
         except (OSError, ValueError, KeyError, TypeError) as error:
@@ -274,11 +284,7 @@ class ResultsDirectory:
             status=MemberState.FINISHED,
             parameters=member.parameters,
             summary=summary,
-            reason=content["reason"],
-            attempts=content["attempts"],
-            wall_time=content["wall_time"],
-            peak_memory=content["peak_memory"],
-            warnings=tuple(content.get("warnings", ())),
+            **fields,
             resumed=True,
             directory=directory,
             metrics=metrics,

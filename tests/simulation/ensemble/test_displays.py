@@ -162,3 +162,46 @@ class TestEnsembleDisplays:
             "a: step 15",
         ]
         assert "cuts 4" in caplog.messages[0] and "load=2 kW" in caplog.messages[0]
+
+
+class TestRetriesInTheDisplays:
+    """A member that is started again is shown, since it would be a silent delay otherwise."""
+
+    CRASH = MemberFailure(kind=FailureKind.CRASHED, message="exit code 3")
+
+    def start(self, observer: EnsembleObserver) -> None:
+        observer.on_ensemble_start(TestEnsembleDisplays.INFO)
+        observer.on_member_start("a", TestEnsembleDisplays.RUN)
+        observer.on_member_progress(make_progress(member="a", step=5, days=50.0))
+
+    def test_the_log_says_why_and_which_attempt_starts(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        observer = EnsembleLogObserver()
+        with caplog.at_level("INFO"):
+            self.start(observer)
+            caplog.clear()
+            observer.on_member_retry("a", 2, self.CRASH)
+        assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
+            ("WARNING", "a: failed (crashed: exit code 3), attempt 2 starts")
+        ]
+
+    def test_the_bar_counts_the_retries_and_takes_the_member_back_to_the_start(self) -> None:
+        observer = EnsembleProgressObserver()
+        self.start(observer)
+        assert observer.bar is not None
+        observer.on_member_retry("a", 2, self.CRASH)
+        assert (observer.retried, observer.bar.n) == (1, pytest.approx(1.0))
+        assert "retried=1" in observer.bar.postfix
+        observer.on_ensemble_end(EnsembleSummary(name="sweep", member_ids=("a", "b", "c")), None)
+
+    def test_the_panel_names_the_last_retry(self) -> None:
+        from rich.console import Console
+
+        observer = EnsemblePanelObserver()
+        self.start(observer)
+        observer.on_member_retry("a", 2, self.CRASH)
+        console = Console(width=140, record=True, file=io.StringIO())
+        console.print(observer.render())
+        observer.on_ensemble_end(EnsembleSummary(name="sweep", member_ids=("a", "b", "c")), None)
+        assert "1 retried, last a: crashed, attempt 2 starts" in console.export_text()

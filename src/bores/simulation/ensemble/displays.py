@@ -16,7 +16,11 @@ from bores.simulation.monitoring.reports import RunInfo
 from bores.types import Integer, Number
 
 if typing.TYPE_CHECKING:
-    from bores.simulation.ensemble.results.base import EnsembleSummary, MemberResult
+    from bores.simulation.ensemble.results.base import (
+        EnsembleSummary,
+        MemberFailure,
+        MemberResult,
+    )
     from bores.simulation.monitoring.metrics import Metric
 
 __all__ = [
@@ -156,6 +160,13 @@ class EnsembleLogObserver(EnsembleObserver):
             + (f" {render_metrics(self.metrics, report.metrics)}" if report.metrics else ""),
         )
 
+    def on_member_retry(self, member: str, attempt: Integer, failure: MemberFailure) -> None:
+        self.logged_steps.pop(member, None)
+        self.logger.log(
+            max(self.level, logging.WARNING),
+            f"{member}: failed ({failure.kind.value}: {failure.message}), attempt {attempt} starts",
+        )
+
     def on_member_end(self, result: MemberResult) -> None:
         self.logged_steps.pop(result.id, None)
         level = logging.ERROR if result.failure is not None else self.level
@@ -187,6 +198,8 @@ class EnsembleProgressObserver(EnsembleObserver):
         """Members that have ended, those of an earlier run included."""
         self.failed = 0
         """Members that failed."""
+        self.retried = 0
+        """Times a member was started again after a failure."""
         self.simulation_times: dict[str, Number] = {}
         """Days each running member simulates."""
         self.fractions: dict[str, float] = {}
@@ -200,6 +213,8 @@ class EnsembleProgressObserver(EnsembleObserver):
             return
         self.bar.update(self.ended + sum(self.fractions.values()) - self.bar.n)
         postfix = f"running={len(self.simulation_times)}, failed={self.failed}"
+        if self.retried:
+            postfix += f", retried={self.retried}"
         if self.is_compiling:
             postfix += ", compiling"
         # Nothing else redraws the bar while the pilot compiles
@@ -228,6 +243,12 @@ class EnsembleProgressObserver(EnsembleObserver):
         self.is_compiling = False
         total = self.simulation_times.get(progress.member) or 1.0
         self.fractions[progress.member] = min(1.0, float(progress.report.time / total))
+        self.draw()
+
+    def on_member_retry(self, member: str, attempt: Integer, failure: MemberFailure) -> None:
+        self.retried += 1
+        self.simulation_times.pop(member, None)
+        self.fractions.pop(member, None)
         self.draw()
 
     def on_member_end(self, result: MemberResult) -> None:
@@ -279,6 +300,8 @@ class EnsemblePanelObserver(EnsembleObserver):
         """The latest value of each metric of each running member."""
         self.results: dict[str, MemberResult] = {}
         """The members that ended, in the order they did."""
+        self.retries: list[str] = []
+        """A line for each time a member was started again, the last one shown."""
         self.is_compiling = False
         """Whether the pilot has not taken a step yet."""
 
@@ -308,6 +331,12 @@ class EnsemblePanelObserver(EnsembleObserver):
         self.is_compiling = False
         self.progress[progress.member] = progress
         self.metric_values.setdefault(progress.member, {}).update(progress.report.metrics)
+        self.draw()
+
+    def on_member_retry(self, member: str, attempt: Integer, failure: MemberFailure) -> None:
+        for values in (self.running, self.progress, self.metric_values):
+            values.pop(member, None)
+        self.retries.append(f"{member}: {failure.kind.value}, attempt {attempt} starts")
         self.draw()
 
     def on_member_end(self, result: MemberResult) -> None:
@@ -420,6 +449,11 @@ class EnsemblePanelObserver(EnsembleObserver):
         ]
         if failures:
             parts += ["", Text(failures[-1], style="red")]
+        if self.retries:
+            parts += [
+                "",
+                Text(f"{len(self.retries)} retried, last {self.retries[-1]}", style="yellow"),
+            ]
 
         border = "cyan"
         if error is not None:

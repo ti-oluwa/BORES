@@ -1,10 +1,13 @@
 """Tests for `bores.simulation.ensemble.members`."""
 
 import pickle
+import typing
+from pathlib import Path
 
 import numpy as np
 import pytest
 
+import bores.simulation.ensemble.members as members_module
 from bores.deck import DeckFile
 from bores.deck.keywords.base import ArrayKeyword
 from bores.errors import ValidationError
@@ -62,3 +65,66 @@ class TestDeckMember:
     ) -> None:
         with pytest.raises(ValidationError, match="encoding, strict"):
             DeckMember(deck=deck_file, encoding="utf-8", strict=True)
+
+
+@pytest.mark.integration
+class TestLastDeck:
+    """A worker parses a deck once for the members that follow with the same one."""
+
+    @staticmethod
+    def count_parses(monkeypatch: pytest.MonkeyPatch) -> list[typing.Any]:
+        parsed: list[typing.Any] = []
+
+        class CountingDeckFile(DeckFile):
+            def __init__(self, source: typing.Any, **settings: typing.Any) -> None:
+                parsed.append(source)
+                super().__init__(source, **settings)
+
+        monkeypatch.setattr(members_module, "DeckFile", CountingDeckFile)
+        return parsed
+
+    @pytest.fixture
+    def enabled(self) -> typing.Iterator[None]:
+        members_module.LAST_DECK.is_enabled = True
+        yield
+        members_module.LAST_DECK.is_enabled = False
+        members_module.LAST_DECK.clear()
+
+    def test_members_of_one_deck_parse_it_once(
+        self, enabled: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        parsed = self.count_parses(monkeypatch)
+        cases = [
+            DeckMember(deck=SPE1_DECK, encoding="utf-8", temperature=200.0, title=title).build()
+            for title in ("a", "b")
+        ]
+        assert len(parsed) == 1
+        assert [case.title for case in cases] == ["a", "b"]
+
+    def test_another_setting_or_deck_is_parsed_again(
+        self, enabled: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        parsed = self.count_parses(monkeypatch)
+        for strict in (True, False, False):
+            DeckMember(deck=SPE1_DECK, encoding="utf-8", strict=strict, temperature=200.0).build()
+        assert len(parsed) == 2
+
+    def test_a_deck_changed_on_disk_is_parsed_again(
+        self, enabled: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "SPE1.DATA"
+        path.write_text(SPE1_DECK.read_text())
+        parsed = self.count_parses(monkeypatch)
+        member = DeckMember(deck=path, encoding="utf-8", temperature=200.0)
+        member.build()
+        path.write_text(SPE1_DECK.read_text() + "\n-- changed\n")
+        member.build()
+        assert len(parsed) == 2
+
+    def test_a_process_that_is_no_worker_parses_every_time(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        parsed = self.count_parses(monkeypatch)
+        for _ in range(2):
+            DeckMember(deck=SPE1_DECK, encoding="utf-8", temperature=200.0).build()
+        assert len(parsed) == 2

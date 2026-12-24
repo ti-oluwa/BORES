@@ -22,6 +22,7 @@ import psutil
 
 import bores
 from bores.blackoil.compile import CompiledBlackOilModel
+from bores.precision import get_dtype
 from bores.schedule.base import Schedule, ScheduleContext
 from bores.schedule.utils import at
 from bores.simulation.case.base import SimulationCase
@@ -138,6 +139,11 @@ def read_worker_number(context: MetricContext) -> Number:
     prefix, _, number = name.rpartition("-worker-")
     assert prefix == "kv"
     return int(number)
+
+
+def read_storage_bytes(context: MetricContext) -> Number:
+    """Bytes of a number in the storage precision this process has."""
+    return np.dtype(get_dtype()).itemsize
 
 
 def read_thread_count(context: MetricContext) -> Number:

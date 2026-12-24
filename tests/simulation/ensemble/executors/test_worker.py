@@ -1,17 +1,20 @@
 """Tests for `bores.simulation.ensemble.executors.worker`."""
 
+import gc
 import multiprocessing
 import pickle
 import signal
 import threading
 import types
 import typing
+import weakref
 from pathlib import Path
 
 import attrs
 import pytest
 
 import bores.simulation.ensemble.executors.worker as worker_module
+from bores.simulation.case.results import RunSummary
 from bores.simulation.control import DEFAULT_STOP_REASON
 from bores.simulation.ensemble.base import LOW_MEMORY
 from bores.simulation.ensemble.executors.attempts import AttemptHandle
@@ -20,6 +23,7 @@ from bores.simulation.ensemble.executors.worker import (
     AssignmentReceiver,
     EventSender,
     MemberReport,
+    ReleaseRequest,
     RunAssignment,
     StopRequest,
     WorkerMessage,
@@ -155,6 +159,44 @@ class TestAssignmentReceiver:
             self.assign("a"), self.assign("b"), StopRequest(member_id="a", reason="late")
         )
         assert handle.reason != "late"
+
+    def test_a_member_that_has_ended_is_let_go_and_a_late_stop_finds_nothing(self) -> None:
+        reader, writer = multiprocessing.Pipe(duplex=False)
+        receiver = AssignmentReceiver(connection=reader, grace=LONG)
+        writer.send(self.assign("a"))
+        taken = receiver.take()
+        assert taken is not None
+        handle = taken[1]
+        summary = RunSummary()
+        handle.start(summary=summary)
+        reference = weakref.ref(summary)
+        receiver.finish()
+        writer.send(StopRequest(member_id="a", reason="late"))
+        writer.send(self.assign("b"))
+        taken = receiver.take()
+        assert taken is not None and taken[0].member_id == "b"
+        assert not handle.stop_requested
+        del summary, handle, taken
+        gc.collect()
+        assert reference() is None
+
+    def test_a_gated_member_is_held_until_it_is_released(self) -> None:
+        gated = attrs.evolve(self.assign("a"), is_gated=True)
+        ((_, held),) = self.receive(gated)
+        assert not held.gate.is_set()
+        reader, writer = multiprocessing.Pipe(duplex=False)
+        receiver = AssignmentReceiver(connection=reader, grace=LONG)
+        writer.send(gated)
+        taken = receiver.take()
+        assert taken is not None and not taken[1].gate.is_set()
+        writer.send(ReleaseRequest(member_id="b"))
+        writer.send(ReleaseRequest(member_id="a"))
+        assert taken[1].gate.wait(timeout=30.0)
+        assert not taken[1].stop_requested
+
+    def test_a_member_that_is_not_gated_is_not_held(self) -> None:
+        ((_, handle),) = self.receive(self.assign("a"))
+        assert handle.gate.is_set()
 
     def test_the_end_of_the_pipe_stops_the_run(self) -> None:
         ((_, handle),) = self.receive(self.assign("a"))

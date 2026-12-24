@@ -224,7 +224,11 @@ def write_file(*, path: Path, content: bytes) -> None:
     """
     temporary = path.with_name(f"{path.name}.{os.getpid()}-{uuid4().hex[:8]}{PARTIAL_SUFFIX}")
     try:
-        temporary.write_bytes(content)
+        with open(temporary, "wb") as file:
+            file.write(content)
+            file.flush()
+            # Without it a power cut can leave the renamed file empty
+            os.fsync(file.fileno())
         retry_while_open(lambda: os.replace(temporary, path))
     except BaseException:
         with contextlib.suppress(OSError):

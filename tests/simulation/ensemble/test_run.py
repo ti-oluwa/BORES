@@ -3,6 +3,7 @@
 import contextlib
 import typing
 import weakref
+from pathlib import Path
 
 import attrs
 import pytest
@@ -31,6 +32,7 @@ from bores.simulation.ensemble.results.base import (
     MemberFailure,
     MemberResult,
 )
+from bores.simulation.ensemble.results.files import EnsembleOutput
 from bores.simulation.ensemble.run import run_ensemble
 from bores.simulation.ensemble.scheduler import FailureKind, MemberState, SchedulerOptions
 from bores.simulation.monitoring.history import HistoryObserver
@@ -38,7 +40,7 @@ from bores.simulation.monitoring.metrics import Metric
 from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.reports import RunInfo
 from bores.simulation.run import run
-from bores.types import Integer, Number
+from bores.types import Boolean, Integer, Number
 from tests.simulation.ensemble.factories import Recorder, make_ensemble, make_info, make_progress
 from tests.simulation.factories import (
     build_case,
@@ -290,6 +292,39 @@ class TestStop:
         assert isinstance(error, GeneratorExit)
 
 
+class TestSerialClose:
+    """A serial member that is closed in the middle ends like one that a worker stopped."""
+
+    def test_a_member_stopped_by_closing_has_its_time_and_its_report(self, tmp_path: Path) -> None:
+        ensemble = make_ensemble("a", "b", output=EnsembleOutput(directory=tmp_path / "kv"))
+        updates = run(ensemble)
+        update = next(update for update in updates if update.report is not None)
+        updates.close()
+        result = update.summary.results["a"]
+        assert result.status is MemberState.STOPPED
+        assert result.summary is not None and result.summary.time > 0
+        assert (tmp_path / "kv" / "members" / "a" / "report.json").stat().st_size > 0
+
+
+class TestSerialRetry:
+    """A serial member that fails in a way that is retried is announced as one in a worker is."""
+
+    def test_the_retry_is_an_event_with_the_failure(self) -> None:
+        options = SchedulerOptions(
+            retries=1, backoff=0.0, retry_kinds=frozenset({FailureKind.BUILD})
+        )
+        ensemble = Ensemble([Member(id="a", case=fail_to_build)], scheduler_options=options)
+        recorder = Recorder()
+        updates, summary = drain(ensemble, observers=[recorder])
+        (retried,) = [u for u in updates if u.event is EnsembleEvent.MEMBER_RETRIED]
+        assert (retried.member, retried.attempt) == ("a", 2)
+        assert (
+            retried.failure.kind is FailureKind.BUILD and "no such case" in retried.failure.message
+        )
+        assert [(m, a) for m, a, _ in recorder.retries] == [("a", 2)]
+        assert summary.results["a"].attempts == 2
+
+
 class TestReservedNames:
     """Two ensembles of one name would give their members the same run ids."""
 
@@ -402,6 +437,18 @@ class TestObservers:
             name: result.summary.steps for name, result in summary.results.items()
         }
 
+    def test_the_progress_of_an_ensemble_leaves_out_the_wells_a_member_observer_has(self) -> None:
+        histories: dict[str, HistoryObserver] = {}
+
+        def make_observers(member: str) -> list[RunObserver]:
+            histories[member] = HistoryObserver()
+            return [histories[member]]
+
+        recorder = Recorder()
+        drain(make_ensemble("a"), observers=[recorder], member_observers=make_observers)
+        assert any(step.wells for step in histories["a"].steps)
+        assert recorder.steps["a"] and not any(step.wells for step in recorder.steps["a"])
+
     def test_a_member_observer_without_a_hook_fails_the_member_with_the_hooks(self) -> None:
         _, summary = drain(make_ensemble("a"), member_observers=lambda member: [object()])
         failure = summary.results["a"].failure
@@ -437,16 +484,20 @@ class ScriptedExecutor:
         self.event_count = 0
         self.is_closed = False
 
+    def plan_for(self, *, members: typing.Sequence[Member]) -> None: ...
+
     def guard(self) -> typing.ContextManager[None]:
         return contextlib.nullcontext()
 
     def open(self, *, jobs: typing.Mapping[str, MemberJob]) -> None:
         self.jobs = jobs
 
-    def launch(self, *, member_id: str, attempt: Integer) -> None:
+    def launch(self, *, member_id: str, attempt: Integer, is_gated: Boolean = False) -> None:
         self.launched.append((member_id, attempt))
         self.launched_after[member_id] = self.event_count
         self.events.extend(self.script[member_id, attempt])
+
+    def release(self, *, member_id: str) -> None: ...
 
     def request_stop(self, *, member_id: str, reason: str | None) -> None: ...
 
@@ -564,6 +615,53 @@ class TestExecutorEvents:
         handle = group.members()["a"]
         assert handle.status is RunStatus.COMPLETED
         assert handle.summary is not None and handle.summary.steps == 7
+
+    def test_a_crashed_member_keeps_the_time_and_newton_iterations_it_had_reached(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        crash = MemberFailure(kind=FailureKind.CRASHED, message="exit code 3")
+        script: dict[tuple[str, Integer], list[MemberEvent]] = {
+            ("a", 1): [
+                MemberStarted(member_id="a", attempt=1, info=make_info()),
+                make_progress(member="a", memory=1, time=12.5, newton_iterations=9),
+                MemberEnded(member_id="a", attempt=1, status=MemberState.FAILED, failure=crash),
+            ]
+        }
+        executor = ScriptedExecutor(script)
+        monkeypatch.setattr(ensemble_run, "build_executor", lambda **options: executor)
+        options = SchedulerOptions(retries=0, pilot=False)
+        updates = list(run(make_ensemble("a", scheduler_options=options)))
+        summary = updates[-1].summary.results["a"].summary
+        assert summary is not None
+        assert (summary.steps, summary.time, summary.newton_iterations) == (1, 12.5, 9)
+
+    def test_a_member_that_is_started_again_is_told_with_its_attempt_and_its_failure(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        crash = MemberFailure(kind=FailureKind.CRASHED, message="exit code 3")
+        recorder = Recorder()
+        _, updates = self.play(
+            monkeypatch,
+            {
+                ("a", 1): [
+                    MemberStarted(member_id="a", attempt=1, info=make_info()),
+                    MemberEnded(
+                        member_id="a", attempt=1, status=MemberState.FAILED, failure=crash
+                    ),
+                ],
+                ("a", 2): [
+                    MemberStarted(member_id="a", attempt=2, info=make_info()),
+                    MemberEnded(member_id="a", attempt=2, status=MemberState.FINISHED),
+                ],
+            },
+            observers=[recorder],
+        )
+        (retried,) = [u for u in updates if u.event is EnsembleEvent.MEMBER_RETRIED]
+        assert (retried.member, retried.attempt, retried.result) == ("a", 2, None)
+        assert retried.failure == crash
+        assert recorder.retries == [("a", 2, crash)]
+        order = [event for member, event in recorder.events if member == "a"]
+        assert order == ["start", "retry", "start", "end"]
 
     def test_late_events_of_an_attempt_that_is_over_are_ignored(
         self, monkeypatch: pytest.MonkeyPatch

@@ -6,6 +6,7 @@ Everything that happens where a member runs, in this process or in a worker.
 
 import contextlib
 import functools
+import threading
 import time as clock
 import traceback
 import typing
@@ -41,9 +42,39 @@ from bores.simulation.ensemble.scheduler import FailureKind, MemberState
 from bores.simulation.monitoring.metrics import read_peak_rss, read_process_rss
 from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport
-from bores.types import Integer, Number
+from bores.types import Boolean, Integer, Number
 
-__all__ = ["AttemptHandle", "MemoryWatch", "ProgressRelay", "describe_error", "execute_member"]
+__all__ = [
+    "AttemptHandle",
+    "GateObserver",
+    "MemoryWatch",
+    "ProgressRelay",
+    "cut_text",
+    "describe_error",
+    "execute_member",
+]
+
+
+TEXT_LIMIT = 20_000
+"""Characters of a failure's message, and of its traceback, that a result keeps. A library can raise
+an error with megabytes of text, which every result, file and pipe message would carry. It protects
+the ensemble and is no choice of the user, so it is not a setting."""
+
+
+def cut_text(*, text: str, limit: Integer = TEXT_LIMIT, keep_end: Boolean = False) -> str:
+    """
+    Cuts a text that is too long and says how much was left out.
+
+    :param text: The text.
+    :param limit: Characters to keep.
+    :param keep_end: Whether to keep the end and not the start, as for a traceback, where the error
+        is last.
+    :returns: The text, as it was if it is not longer than `limit`.
+    """
+    if len(text) <= limit:
+        return text
+    note = f"[{len(text) - limit} characters left out]"
+    return f"{note}\n{text[-limit:]}" if keep_end else f"{text[:limit]}\n{note}"
 
 
 class AttemptHandle(RunHandle):
@@ -55,7 +86,19 @@ class AttemptHandle(RunHandle):
     gets a new one.
     """
 
-    __slots__ = ()
+    __slots__ = ("gate",)
+
+    def __init__(self, *, id: str | None = None, is_gated: Boolean = False) -> None:
+        """
+        :param id: The id of the run.
+        :param is_gated: Whether the run waits for `gate` to be set before its first solve, as one
+            that is started while the pilot compiles the kernels does.
+        """
+        super().__init__(id=id)
+        self.gate = threading.Event()
+        """Set when the run may go on to its first solve."""
+        if not is_gated:
+            self.gate.set()
 
     def start(self, *, summary: RunSummary) -> None:
         """
@@ -72,6 +115,28 @@ def _read_bytes(read: typing.Callable[[], Number | None]) -> int | None:
     """Calls a reader of MiB and gives bytes."""
     value = read()
     return None if value is None else int(value * MEBIBYTE)
+
+
+class GateObserver(RunObserver):
+    """
+    Holds a run that has set itself up until its handle's gate opens, or it is asked to stop. What
+    is built before this point is the work that a member that is started while the pilot compiles
+    does in that time.
+    """
+
+    # How often a waiting run looks at whether it was stopped. It is not a setting
+    CHECK_INTERVAL = 0.1
+
+    def __init__(self, *, handle: AttemptHandle) -> None:
+        """
+        :param handle: The attempt's handle.
+        """
+        self.handle = handle
+
+    def on_run_start(self, info: RunInfo) -> None:
+        while not self.handle.gate.wait(timeout=self.CHECK_INTERVAL):
+            if self.handle.stop_requested:
+                return
 
 
 class MemoryWatch:
@@ -113,13 +178,15 @@ class ProgressRelay(RunObserver):
     progress events.
     """
 
-    def __init__(self, *, job: MemberJob, attempt: Integer) -> None:
+    def __init__(self, *, job: MemberJob, attempt: Integer, handle: AttemptHandle) -> None:
         """
         :param job: The member's job.
         :param attempt: Which attempt it is.
+        :param handle: The attempt's handle, which has the run's live summary.
         """
         self.job = job
         self.attempt = attempt
+        self.handle = handle
         self.events: list[MemberEvent] = []
         """Events not taken yet."""
         self.rejections = 0
@@ -128,16 +195,22 @@ class ProgressRelay(RunObserver):
         """The latest step, if no event has told of it."""
         self.reported_at: float | None = None
         self.memory = MemoryWatch()
+        self.has_started = False
+        """Whether the run has begun, so that an error is not one of building the case."""
 
     def report_pending(self) -> None:
         """Makes the event of the latest step, if there is none yet."""
         if self.pending is None:
             return
+        summary = self.handle.summary
         progress = MemberProgress(
             member=self.job.member_id,
-            report=self.pending,
+            # A message of 600 wells is over the 64 KiB a pipe holds, and a parent that reads half of
+            # one waits for the rest. The ensemble's displays have no use for the wells
+            report=attrs.evolve(self.pending, wells=()),
             rejections=self.rejections,
             last_rejection=self.last_rejection,
+            newton_iterations=0 if summary is None else summary.newton_iterations,
         )
         self.events.append(
             MemberProgressed(
@@ -145,6 +218,7 @@ class ProgressRelay(RunObserver):
                 attempt=self.attempt,
                 progress=progress,
                 memory=self.memory.current,
+                time=0.0 if summary is None else summary.time,
             )
         )
         self.pending = None
@@ -159,6 +233,7 @@ class ProgressRelay(RunObserver):
         return events
 
     def on_run_start(self, info: RunInfo) -> None:
+        self.has_started = True
         self.events.append(
             MemberStarted(
                 member_id=self.job.member_id,
@@ -219,8 +294,11 @@ def describe_error(
     return MemberFailure(
         kind=FailureKind.OUT_OF_MEMORY if out_of_memory else kind,
         error_type=type(error).__name__,
-        message=" Caused by ".join(messages),
-        traceback="".join(traceback.format_exception(type(error), error, error.__traceback__)),
+        message=cut_text(text=" Caused by ".join(messages)),
+        traceback=cut_text(
+            text="".join(traceback.format_exception(type(error), error, error.__traceback__)),
+            keep_end=True,
+        ),
     )
 
 
@@ -262,9 +340,8 @@ def _execute_member(
 ) -> typing.Generator[tuple[MemberEvent, ...], None, None]:
     """`execute_member`, with what is to be released at the end put on `stack`."""
     started = clock.monotonic()
-    relay = ProgressRelay(job=job, attempt=attempt)
+    relay = ProgressRelay(job=job, attempt=attempt, handle=handle)
     failure: MemberFailure | None = None
-    kind = FailureKind.BUILD
     stepper: typing.Generator[typing.Any, None, None] | None = None
     history: HistoryWriter | None = None
     try:
@@ -273,7 +350,7 @@ def _execute_member(
         job.directory.mkdir(parents=True, exist_ok=True)
         clear_member_directory(directory=job.directory, files=job.files)
 
-        observers: list[RunObserver] = [relay]
+        observers: list[RunObserver] = [relay, GateObserver(handle=handle)]
         if job.history:
             history = HistoryWriter(path=job.directory / job.files.history)
             observers.append(history)
@@ -289,7 +366,6 @@ def _execute_member(
             validate=job.validate,
             handle=handle,
         )
-        kind = FailureKind.SIMULATION
         for _ in stepper:
             yield relay.take()
     except Exception as error:
@@ -303,7 +379,13 @@ def _execute_member(
             # The member's result has the summary, so its failure is what broke the run
             broke = error.__cause__
 
-        failure = describe_error(error=broke, kind=kind, message_causes=job.message_causes)
+        # An error before the run has started is one of building the case, also a case that fails its
+        # checks: nothing was simulated
+        failure = describe_error(
+            error=broke,
+            kind=FailureKind.SIMULATION if relay.has_started else FailureKind.BUILD,
+            message_causes=job.message_causes,
+        )
         # Whoever keeps the error, such as a log handler or an observer, would keep the case too,
         # through the variables of the functions it passed
         for link in _get_error_chain(error):

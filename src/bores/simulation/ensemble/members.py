@@ -7,6 +7,7 @@ the member runs and dropped when it ends, so only running members take memory.
 """
 
 import collections.abc
+import contextlib
 import os
 import re
 import typing
@@ -35,6 +36,71 @@ __all__ = ["DeckMember", "Member", "MemberSource", "count_active_cells", "estima
 
 VALID_ID = re.compile(r"[A-Za-z0-9_]([A-Za-z0-9._-]*[A-Za-z0-9_-])?")
 """What a member id or an ensemble name may be, so it can name a directory on every platform."""
+
+
+ID_LENGTH_LIMIT = 200
+"""Characters an id may have. A file name takes 255 bytes on most systems, and the id is part of
+paths and of run ids. It is a fact of the systems, so it is not a setting."""
+
+
+class LastDeck:
+    """
+    The deck a worker parsed last, so that members of one deck parse it once. Parsing is most of
+    what building a case from a deck costs when only a few settings differ.
+
+    It holds one deck, since members of an ensemble come in order and a second one would only keep
+    more memory. It is off in the process that iterates over the ensemble, which has no use for it.
+    """
+
+    def __init__(self) -> None:
+        self.is_enabled = False
+        """Whether `build` keeps and reuses the deck."""
+        self._key: tuple[typing.Any, ...] | None = None
+        self._deck: DeckFile | None = None
+
+    @staticmethod
+    def make_key(*, source: str | Path, settings: typing.Mapping[str, typing.Any]) -> tuple:
+        """
+        :param source: The path or the text of the deck.
+        :param settings: What is given to `DeckFile` besides it.
+        :returns: What tells that two members read the same deck: the same file, not changed since,
+            with the same settings.
+        """
+        stamp: tuple[int, int] | None = None
+        text = str(source)
+        if "\n" not in text and len(text) < 4096:
+            with contextlib.suppress(OSError):
+                status = Path(text).stat()
+                stamp = (status.st_mtime_ns, status.st_size)
+        return (
+            text,
+            stamp,
+            tuple(sorted((name, repr(value)) for name, value in settings.items())),
+        )
+
+    def load(self, *, source: str | Path, settings: typing.Mapping[str, typing.Any]) -> DeckFile:
+        """
+        :param source: The path or the text of the deck.
+        :param settings: What is given to `DeckFile` besides it.
+        :returns: The parsed deck, the one kept if it is the same.
+        """
+        if not self.is_enabled:
+            return DeckFile(source, **settings)
+
+        key = self.make_key(source=source, settings=settings)
+        if self._key != key or self._deck is None:
+            self._deck = self._key = None
+            self._deck = DeckFile(source, **settings)
+            self._key = key
+        return self._deck
+
+    def clear(self) -> None:
+        """Lets go of the deck."""
+        self._key = self._deck = None
+
+
+LAST_DECK = LastDeck()
+"""The deck this process parsed last, if it is a worker."""
 
 
 def _rebuild_deck_member(fields: dict[str, typing.Any]) -> "DeckMember":
@@ -145,8 +211,9 @@ class DeckMember:
                 "unit_system": self.unit_system,
                 "strict": self.strict,
             }
-            deck = DeckFile(
-                deck, **{name: value for name, value in settings.items() if value is not None}
+            deck = LAST_DECK.load(
+                source=deck,
+                settings={name: value for name, value in settings.items() if value is not None},
             )
         case = SimulationCase.from_deck(
             deck,
@@ -160,6 +227,11 @@ class DeckMember:
 
 def check_id(*, value: str, what: str) -> None:
     """Refuses an id that could not name a directory."""
+    if len(value) > ID_LENGTH_LIMIT:
+        raise ValidationError(
+            f"{what} {value[:40]!r}... is not valid: it has {len(value)} characters and at most "
+            f"{ID_LENGTH_LIMIT} are allowed."
+        )
     if not VALID_ID.fullmatch(value):
         raise ValidationError(
             f"{what} {value!r} is not valid: use letters, digits, `_`, `-` and `.`, and do not "

@@ -46,6 +46,7 @@ from pathlib import Path
 import attrs
 import psutil
 
+from bores.precision import set_dtype
 from bores.simulation.case.results import RunSummary
 from bores.simulation.ensemble.base import GROWTH_LIMIT, LOW_MEMORY
 from bores.simulation.ensemble.executors.attempts import (
@@ -61,6 +62,7 @@ from bores.simulation.ensemble.executors.base import (
 )
 from bores.simulation.ensemble.executors.cache_lock import install_numba_cache_lock
 from bores.simulation.ensemble.executors.interrupts import hold_interrupts
+from bores.simulation.ensemble.members import LAST_DECK
 from bores.simulation.ensemble.resources.planning import MEBIBYTE
 from bores.simulation.ensemble.resources.threads import (
     set_numba_thread_count,
@@ -74,6 +76,7 @@ __all__ = [
     "AssignmentReceiver",
     "EventSender",
     "MemberReport",
+    "ReleaseRequest",
     "RunAssignment",
     "StopRequest",
     "WorkerMessage",
@@ -82,6 +85,7 @@ __all__ = [
     "WorkerSettings",
     "classify_exit",
     "exceeds_baseline",
+    "is_building_error",
     "leave_on_sigterm",
     "name_worker",
     "release_memory",
@@ -149,6 +153,11 @@ class WorkerSettings:
     grace: Number
     """Seconds a member has to stop once the parent is gone. Then the worker ends anyway."""
 
+    precision: str = "float64"
+    """Name of the storage precision the parent had when the ensemble started, see
+    `bores.get_dtype`. A worker is a new process, so it would not have the one that
+    `with_precision` set in the parent."""
+
 
 @attrs.frozen(kw_only=True)
 class RunAssignment:
@@ -166,6 +175,9 @@ class RunAssignment:
     path: Path
     """File with the pickled `MemberJob`. The worker removes it once it is read."""
 
+    is_gated: Boolean = False
+    """Whether the member waits for a `ReleaseRequest` before its first solve."""
+
 
 @attrs.frozen(kw_only=True)
 class StopRequest:
@@ -176,6 +188,14 @@ class StopRequest:
 
     reason: str | None = None
     """Why."""
+
+
+@attrs.frozen(kw_only=True)
+class ReleaseRequest:
+    """Tells a worker that its gated member may go on to its first solve."""
+
+    member_id: str
+    """Id of the member. If it is no longer the one that runs, nothing happens."""
 
 
 @attrs.frozen(kw_only=True)
@@ -311,6 +331,15 @@ class AssignmentReceiver:
             self._handle.stop(reason)
         threading.Thread(target=self._give_up, daemon=True).start()
 
+    def finish(self) -> None:
+        """
+        Lets go of the member that has ended and of its run, which holds its summary, so that the
+        memory is free while the worker waits for the next. A stop for it that comes late finds
+        nothing, as it should.
+        """
+        self._member_id = None
+        self._handle = None
+
     def _receive(self) -> None:
         while True:
             try:
@@ -320,10 +349,13 @@ class AssignmentReceiver:
 
             if isinstance(message, RunAssignment):
                 self._member_id = message.member_id
-                self._handle = AttemptHandle(id=message.run_id)
+                self._handle = AttemptHandle(id=message.run_id, is_gated=message.is_gated)
                 self._assignments.put((message, self._handle))
             elif self._handle is not None and message.member_id == self._member_id:
-                self._handle.stop(message.reason)
+                if isinstance(message, ReleaseRequest):
+                    self._handle.gate.set()
+                else:
+                    self._handle.stop(message.reason)
 
         self._assignments.put(None)
         if self._handle is not None:
@@ -493,24 +525,33 @@ def run_worker(*, inbox: Connection, outbox: Connection, settings: WorkerSetting
     ignore_interrupts()
     disable_core_dumps()
     os.environ.pop(WORKER_MARKER, None)
+    set_dtype(settings.precision)
     receiver = AssignmentReceiver(
         connection=inbox, grace=settings.grace, name=f"{settings.name}-receiver"
     )
     leave_on_sigterm(receiver)
     sender = EventSender(connection=outbox, name=f"{settings.name}-sender")
 
+    # A member of a deck that follows one of the same deck does not parse it again
+    LAST_DECK.is_enabled = True
     # Nothing of BORES is compiled until a member runs
     install_numba_cache_lock()
     # The count is kept per thread, and this is the one the members run in
     set_numba_thread_count(thread_count=settings.thread_count)
+    # What the imports made stays for the life of the process, so a collection need not look at it.
+    # It was 42 ms over 210,000 objects, at every one
+    gc.collect()
+    gc.freeze()
     sender.post(WorkerReady())
 
     while (work := receiver.take()) is not None:
         assignment, handle = work
         ended = run_assignment(assignment=assignment, handle=handle, sender=sender)
+        receiver.finish()
         del handle, work
         memory = release_memory()
         sender.post(MemberReport(ended=ended, memory=memory, is_last=receiver.is_leaving))
+        del ended
     sender.close()
 
 
@@ -593,6 +634,29 @@ def classify_exit(
     return FailureKind.CRASHED, f"{text}."
 
 
+def is_building_error(ended: MemberEnded) -> Boolean:
+    """
+    Says whether a member failed with an ordinary exception while its case was built or checked,
+    before its run began. Such an error says something about the member and nothing about the
+    process, which is fit to run the next one. A crash, a lack of memory, a signal, a time limit,
+    an exit of the function that builds the case and a failure in the run are not that: what broke
+    the member may have broken the process.
+
+    :param ended: How the member ended.
+    :returns: Whether the worker may be kept.
+    """
+    failure = ended.failure
+    return (
+        failure is not None
+        and failure.kind is FailureKind.BUILD
+        and failure.error_type not in NOT_ORDINARY_ERRORS
+    )
+
+
+NOT_ORDINARY_ERRORS = frozenset({"SystemExit", "KeyboardInterrupt", "GeneratorExit"})
+"""Names of what is raised to end a process or a run and not to report a mistake."""
+
+
 def exceeds_baseline(
     *, memory: Integer, baseline: Integer | None, growth_limit: Number = GROWTH_LIMIT
 ) -> Boolean:
@@ -652,7 +716,7 @@ class WorkerProcess:
             inbox.close()
             outbox.close()
 
-    def send(self, message: RunAssignment | StopRequest) -> None:
+    def send(self, message: RunAssignment | StopRequest | ReleaseRequest) -> None:
         """
         :param message: What to tell the worker.
         :raises OSError: If it is gone.

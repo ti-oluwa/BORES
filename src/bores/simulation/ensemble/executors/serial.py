@@ -7,6 +7,7 @@ import typing
 
 from bores.simulation.ensemble.executors.attempts import AttemptHandle, execute_member
 from bores.simulation.ensemble.executors.base import MemberEnded, MemberEvent, MemberJob
+from bores.simulation.ensemble.members import Member
 from bores.types import Boolean, Integer, Number
 
 __all__ = ["SerialExecutor"]
@@ -40,6 +41,11 @@ class SerialExecutor:
         self._events: typing.Generator[tuple[MemberEvent, ...], None, None] | None = None
         self._woken = threading.Event()
 
+    def plan_for(self, *, members: typing.Sequence[Member]) -> None:
+        """
+        :param members: The members to run. There is nothing to plan for one at a time.
+        """
+
     def guard(self) -> typing.ContextManager[None]:
         """
         :returns: A context manager that does nothing, so Ctrl-C raises in the member's step.
@@ -52,12 +58,13 @@ class SerialExecutor:
         """
         self._jobs = jobs
 
-    def launch(self, *, member_id: str, attempt: Integer) -> None:
+    def launch(self, *, member_id: str, attempt: Integer, is_gated: Boolean = False) -> None:
         """
         Makes a member the active one. The next `wait` builds its case.
 
         :param member_id: Id of the member.
         :param attempt: Which attempt it is, from 1.
+        :param is_gated: Not used: one member runs at a time, so there is no pilot to wait for.
         :raises RuntimeError: If another member is active.
         """
         if self._active_id is not None:
@@ -67,6 +74,11 @@ class SerialExecutor:
         self._active_id = member_id
         self._handle = AttemptHandle(id=job.run_id)
         self._events = execute_member(job=job, attempt=attempt, handle=self._handle)
+
+    def release(self, *, member_id: str) -> None:
+        """
+        :param member_id: Id of the member. Nothing is held back, so there is nothing to do.
+        """
 
     def request_stop(self, *, member_id: str, reason: str | None) -> None:
         """
@@ -111,12 +123,27 @@ class SerialExecutor:
 
     def close(self) -> typing.Sequence[MemberEvent]:
         """
-        Ends the active member's run, if there is one.
+        Ends the active member's run, if there is one. A member that was asked to stop is taken to
+        its end, so its files are written and it has a time and a report like one that a worker
+        process stopped. A run that an interrupt ended in the middle of a step has nothing to end.
 
-        :returns: No events.
+        :returns: The events up to the end of that member, the last of which is its `MemberEnded`.
         """
-        self._release()
-        return ()
+        events: list[MemberEvent] = []
+        if self._handle is not None:
+            # Does nothing if it was asked already, so a member never runs on to its end here
+            self._handle.stop("The ensemble was closed.")
+        try:
+            while self._events is not None:
+                step = next(self._events, None)
+                if step is None:
+                    break
+                events.extend(step)
+                if any(isinstance(event, MemberEnded) for event in step):
+                    break
+        finally:
+            self._release()
+        return events
 
     def _release(self) -> None:
         """Ends the active run and frees its case, which the run's own closures keep in cycles."""

@@ -10,13 +10,26 @@ the ensemble, except `wake`.
 **Starting.** Workers are always spawned, on every platform. Forking copies numba's threading layer
 in a state it cannot continue from, and a fork server would not see a worker's thread budget.
 
+**The pilot.** With kernels that are not cached, the first member compiles them and the others would
+compile them again. So the first member, the pilot, takes its first step before the others take
+theirs. The others are started at once, though: their workers import BORES, load and build their cases,
+and then wait (`release`) until the pilot has taken a step. The wait is short with a full cache, and
+what could be done meanwhile is done. A few kernels that run while a case is set up, before the wait,
+may still be compiled by more than one worker with an empty cache.
+
 **Workers x threads.** `plan_execution` keeps their product within the physical cores and the
 members within the memory. The BLAS and OpenMP variables are set around the start of a process, and
 the worker itself limits numba.
 
-**Replacing.** A worker is replaced after any member that failed, since what broke the member may
-have broken the process (after a `MemoryError` the next members failed too when it was kept). It is
-also replaced when its memory stays `Ensemble.growth_limit` times above that after its first member.
+**Replacing.** A worker is replaced after a member that failed, since what broke the member may have
+broken the process (after a `MemoryError` the next members failed too when it was kept). The one
+exception is an ordinary Python exception raised while the member's case is built or checked, before
+its run starts, such as a bad deck, a build function that raises or a case that fails its validation:
+it says something about the member and not about the process, so the worker goes on with the next
+member and the import, the kernels and the parsed deck are not paid for again. A crash, a signal, a
+lack of memory, a time limit, an exit of the build function, a stop and a failure after the run began
+still replace it. A worker is also replaced when its memory stays `Ensemble.growth_limit` times above
+that after its first member.
 
 **Names.** The process of the third worker started for ensemble `kv` is `kv-worker-3`, and its
 threads are `kv-worker-3-receiver` and `kv-worker-3-sender`. A replacement has a new number. They are
@@ -60,13 +73,16 @@ import tempfile
 import threading
 import time as clock
 import typing
+import weakref
 from multiprocessing.connection import Connection
 from multiprocessing.connection import wait as wait_for_any
 from pathlib import Path
 
 import attrs
+import numpy as np
 
 from bores.errors import EnsembleError, ValidationError
+from bores.precision import get_dtype
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.ensemble.base import Ensemble
 from bores.simulation.ensemble.executors.base import (
@@ -81,6 +97,7 @@ from bores.simulation.ensemble.executors.worker import (
     MISSING_GUARD,
     WINDOWS_INTERRUPTED,
     MemberReport,
+    ReleaseRequest,
     RunAssignment,
     StopRequest,
     WorkerMessage,
@@ -89,9 +106,10 @@ from bores.simulation.ensemble.executors.worker import (
     WorkerSettings,
     classify_exit,
     exceeds_baseline,
+    is_building_error,
     name_worker,
 )
-from bores.simulation.ensemble.members import count_active_cells, estimate_memory
+from bores.simulation.ensemble.members import Member, count_active_cells, estimate_memory
 from bores.simulation.ensemble.resources.planning import (
     MEBIBYTE,
     estimate_member_memory,
@@ -150,52 +168,16 @@ class ProcessExecutor:
                 ) from error
 
         self.info = detect_system_info()
-        cases = [
-            member.case for member in ensemble.members if isinstance(member.case, SimulationCase)
-        ]
-        # Whether threads help is only known if every member's size is
-        cell_counts = (
-            [count_active_cells(case) for case in cases]
-            if len(cases) == len(ensemble.members)
-            else []
-        )
-        floor = estimate_member_memory(
-            cell_count=0,
-            worker_floor=ensemble.worker_memory_floor,
-            memory_per_cell=ensemble.memory_per_cell,
-        )
-        self.plan = plan_execution(
-            member_count=len(ensemble.members),
-            info=self.info,
-            cell_counts=cell_counts,
-            member_memory=max(
-                estimate_memory(
-                    member,
-                    worker_floor=ensemble.worker_memory_floor,
-                    memory_per_cell=ensemble.memory_per_cell,
-                )
-                or floor
-                for member in ensemble.members
-            ),
-            worker_count=ensemble.worker_count,
-            thread_count=ensemble.thread_count,
-            memory_budget=ensemble.memory_budget,
-            serial_row_limit=ensemble.serial_row_limit,
-            memory_fraction=ensemble.memory_fraction,
-            worker_floor=ensemble.worker_memory_floor,
-            memory_per_cell=ensemble.memory_per_cell,
-        )
-        self.worker_count: Integer = self.plan.worker_count
-        self.thread_count: Integer | None = self.plan.thread_count
-        self.memory_budget: Integer | None = self.plan.memory_budget
+        self._ensemble = ensemble
         self.grace = ensemble.scheduler_options.grace
         self.growth_limit = ensemble.growth_limit
         self.low_memory = ensemble.low_memory
         self.exit_timeout = ensemble.exit_timeout
         self.worker_memory_floor = ensemble.worker_memory_floor
         self.ensemble_name = ensemble.name
-        self.settings = WorkerSettings(thread_count=self.plan.thread_count, grace=self.grace)
-        """What the workers have in common. Each gets a name besides."""
+        self.precision = np.dtype(get_dtype()).name
+        """The storage precision of the process that made the executor."""
+        self.plan_for(members=ensemble.members)
 
         self._jobs: typing.Mapping[str, MemberJob] = {}
         self._workers: list[WorkerProcess] = []
@@ -222,6 +204,57 @@ class ProcessExecutor:
         self._wake_writer: Connection | None = None
         self.interrupts = InterruptWatch(wake=self.wake)
 
+    def plan_for(self, *, members: typing.Sequence[Member]) -> None:
+        """
+        Plans the workers and threads for the members that are to run. A resumed ensemble has fewer
+        than it has, and a plan for all of them would start workers that have nothing to do.
+
+        :param members: The members to run.
+        :raises ValidationError: If a limit of the ensemble is not positive.
+        """
+        ensemble = self._ensemble
+        cases = [member.case for member in members if isinstance(member.case, SimulationCase)]
+        # Whether threads help is only known if every member's size is
+        cell_counts = (
+            [count_active_cells(case) for case in cases] if len(cases) == len(members) else []
+        )
+        floor = estimate_member_memory(
+            cell_count=0,
+            worker_floor=ensemble.worker_memory_floor,
+            memory_per_cell=ensemble.memory_per_cell,
+        )
+        self.plan = plan_execution(
+            member_count=len(members),
+            info=self.info,
+            cell_counts=cell_counts,
+            member_memory=max(
+                (
+                    estimate_memory(
+                        member,
+                        worker_floor=ensemble.worker_memory_floor,
+                        memory_per_cell=ensemble.memory_per_cell,
+                    )
+                    or floor
+                    for member in members
+                ),
+                default=floor,
+            ),
+            worker_count=ensemble.worker_count,
+            thread_count=ensemble.thread_count,
+            memory_budget=ensemble.memory_budget,
+            serial_row_limit=ensemble.serial_row_limit,
+            memory_fraction=ensemble.memory_fraction,
+            worker_floor=ensemble.worker_memory_floor,
+            memory_per_cell=ensemble.memory_per_cell,
+        )
+        self.worker_count: Integer = self.plan.worker_count
+        self.thread_count: Integer | None = self.plan.thread_count
+        self.memory_budget: Integer | None = self.plan.memory_budget
+        self.settings = WorkerSettings(
+            thread_count=self.plan.thread_count, grace=self.grace, precision=self.precision
+        )
+        """What the workers have in common. Each gets a name besides."""
+
     def guard(self) -> typing.ContextManager[None]:
         """
         :returns: The context manager that holds off Ctrl-C, see `InterruptWatch.guard`.
@@ -235,6 +268,8 @@ class ProcessExecutor:
         self._jobs = jobs
         self._wake_reader, self._wake_writer = multiprocessing.Pipe(duplex=False)
         self._directory = Path(tempfile.mkdtemp(prefix="bores-jobs-"))
+        # For a program that ends without closing the ensemble. A killed one leaves it
+        weakref.finalize(self, shutil.rmtree, self._directory, ignore_errors=True)
         # The caller's loop may compile while the workers do
         install_numba_cache_lock()
         logger.info(
@@ -253,12 +288,14 @@ class ProcessExecutor:
                 PILOT_MEMORY // MEBIBYTE,
             )
 
-    def launch(self, *, member_id: str, attempt: Integer) -> None:
+    def launch(self, *, member_id: str, attempt: Integer, is_gated: Boolean = False) -> None:
         """
         Hands a member to a free worker, or to a new one. A member that cannot be pickled fails.
 
         :param member_id: Id of the member.
         :param attempt: Which attempt it is, from 1.
+        :param is_gated: Whether the worker waits for `release` before the first solve of the member,
+            while the pilot compiles the kernels.
         :raises OSError: If the job cannot be written or no worker can be started.
         """
         assert self._directory is not None, "the executor is not open"
@@ -268,9 +305,22 @@ class ProcessExecutor:
         try:
             with open(path, "wb") as file:
                 pickle.dump(job, file, protocol=pickle.HIGHEST_PROTOCOL)
-        except (OSError, MemoryError):
+        except (OSError, MemoryError) as error:
+            # The disk of the temporary directory is full, or there is no memory to pickle. Another
+            # worker would not help, and it is not a crash of the worker, so it is not tried again
+            # as one
             path.unlink(missing_ok=True)
-            raise
+            is_memory = isinstance(error, MemoryError)
+            failure = MemberFailure(
+                kind=FailureKind.OUT_OF_MEMORY if is_memory else FailureKind.BUILD,
+                error_type=type(error).__name__,
+                message=(
+                    f"The job of member {member_id!r} could not be written to {self._directory}: "
+                    f"{error or type(error).__name__}. Free space there, or set TMPDIR."
+                ),
+            )
+            self._report_failure(member_id=member_id, attempt=attempt, failure=failure)
+            return
         except Exception as error:
             path.unlink(missing_ok=True)
             failure = MemberFailure(
@@ -286,6 +336,7 @@ class ProcessExecutor:
             run_id=job.run_id,
             attempt=attempt,
             path=path,
+            is_gated=is_gated,
         )
         for worker in [worker for worker in self._workers if worker.assignment is None]:
             try:
@@ -314,6 +365,17 @@ class ProcessExecutor:
         with contextlib.suppress(OSError):
             # If it is dead already, `wait` finds out and says so
             worker.send(assignment)
+
+    def release(self, *, member_id: str) -> None:
+        """
+        Lets a member that was launched gated go on to its first solve.
+
+        :param member_id: Id of the member. One that does not run is ignored.
+        """
+        worker = self._find_worker(member_id)
+        if worker is not None:
+            with contextlib.suppress(OSError):
+                worker.send(ReleaseRequest(member_id=member_id))
 
     def request_stop(self, *, member_id: str, reason: str | None) -> None:
         """
@@ -469,7 +531,9 @@ class ProcessExecutor:
         self._events.append(message.ended)
         if (
             message.is_last
-            or message.ended.status is MemberState.FAILED
+            or (
+                message.ended.status is MemberState.FAILED and not is_building_error(message.ended)
+            )
             or exceeds_baseline(
                 memory=message.memory, baseline=worker.baseline, growth_limit=self.growth_limit
             )

@@ -19,7 +19,7 @@ from bores.types import Boolean, Integer
 if typing.TYPE_CHECKING:
     from pathlib import Path
 
-    from bores.simulation.ensemble.results.base import EnsembleSummary, MemberResult
+    from bores.simulation.ensemble.results.base import EnsembleSummary, MemberFailure, MemberResult
     from bores.simulation.monitoring.metrics import Metric
 
 __all__ = ["EnsembleInfo", "EnsembleObserver", "MemberProgress"]
@@ -66,13 +66,18 @@ class MemberProgress:
     """Id of the member."""
 
     report: StepReport
-    """The step, with the metrics due at it."""
+    """The step, with the metrics due at it. Its `wells` are empty: they would make the message
+    large for a field of hundreds of wells. A member observer (`member_observers=`) or the history
+    has them."""
 
     rejections: Integer = 0
     """Steps cut so far, counting those between two progress reports."""
 
     last_rejection: RejectionReport | None = None
     """The last cut step, `None` if none was."""
+
+    newton_iterations: Integer = 0
+    """Newton iterations of the accepted steps so far."""
 
 
 @typing.runtime_checkable
@@ -116,6 +121,17 @@ class EnsembleObserver(typing.Protocol):
         :param progress: The member's id, its latest step and its cuts so far.
         """
 
+    def on_member_retry(self, member: str, attempt: Integer, failure: MemberFailure) -> None:
+        """
+        Called when a member that failed is started again, before its `on_member_start`. Only a
+        failure of the worker, such as a crash or a lack of memory, is tried again, up to
+        `SchedulerOptions.retries` times. A hook that this observer does not have is skipped.
+
+        :param member: Id of the member.
+        :param attempt: Which attempt it is now, from 2.
+        :param failure: What the attempt before it failed with.
+        """
+
     def on_member_end(self, result: MemberResult) -> None:
         """
         Called once for every member that ends, also for one that failed or never started. Not
@@ -138,6 +154,7 @@ ENSEMBLE_HOOKS = (
     "on_ensemble_start",
     "on_member_start",
     "on_member_progress",
+    "on_member_retry",
     "on_member_end",
     "on_ensemble_end",
 )

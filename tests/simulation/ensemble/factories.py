@@ -9,9 +9,9 @@ from bores.simulation.ensemble.base import Ensemble
 from bores.simulation.ensemble.executors.base import MemberProgressed
 from bores.simulation.ensemble.members import Member
 from bores.simulation.ensemble.observers import EnsembleInfo, EnsembleObserver, MemberProgress
-from bores.simulation.ensemble.results.base import EnsembleSummary, MemberResult
+from bores.simulation.ensemble.results.base import EnsembleSummary, MemberFailure, MemberResult
 from bores.simulation.monitoring.reports import RunInfo, StepReport
-from bores.types import Integer
+from bores.types import Integer, Number
 from tests.simulation.factories import DAYS, build_case
 
 
@@ -27,11 +27,15 @@ def make_info() -> RunInfo:
     )
 
 
-def make_progress(*, member: str, memory: Integer) -> MemberProgressed:
+def make_progress(
+    *, member: str, memory: Integer, time: Number = 0.0, newton_iterations: Integer = 0
+) -> MemberProgressed:
     fields = {field.name: 0 for field in attrs.fields(StepReport)}
     report = StepReport(**{**fields, "step": 1, "wells": (), "metrics": {}})
-    progress = MemberProgress(member=member, report=report)
-    return MemberProgressed(member_id=member, attempt=1, progress=progress, memory=memory)
+    progress = MemberProgress(member=member, report=report, newton_iterations=newton_iterations)
+    return MemberProgressed(
+        member_id=member, attempt=1, progress=progress, memory=memory, time=time
+    )
 
 
 class Recorder(EnsembleObserver):
@@ -43,6 +47,7 @@ class Recorder(EnsembleObserver):
         self.infos: dict[str, RunInfo] = {}
         self.steps: dict[str, list[StepReport]] = collections.defaultdict(list)
         self.ends: list[tuple[EnsembleSummary, BaseException | None]] = []
+        self.retries: list[tuple[str, Integer, MemberFailure]] = []
 
     def on_ensemble_start(self, info: EnsembleInfo) -> None:
         self.info = info
@@ -54,6 +59,10 @@ class Recorder(EnsembleObserver):
     def on_member_progress(self, progress: MemberProgress) -> None:
         self.events.append((progress.member, "progress"))
         self.steps[progress.member].append(progress.report)
+
+    def on_member_retry(self, member: str, attempt: Integer, failure: MemberFailure) -> None:
+        self.events.append((member, "retry"))
+        self.retries.append((member, attempt, failure))
 
     def on_member_end(self, result: MemberResult) -> None:
         self.events.append((result.id, "end"))

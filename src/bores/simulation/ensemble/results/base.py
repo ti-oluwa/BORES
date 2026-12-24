@@ -305,6 +305,10 @@ class EnsembleEvent(enum.Enum):
     MEMBER_PROGRESS = "member_progress"
     """A running member moved on."""
 
+    MEMBER_RETRIED = "member_retried"
+    """A member that failed is started again. `EnsembleUpdate.attempt` is the new attempt and
+    `failure` is what it failed with. It has no result yet."""
+
     MEMBER_ENDED = "member_ended"
     """A member finished, failed, was stopped or was skipped."""
 
@@ -327,6 +331,12 @@ class EnsembleUpdate:
 
     result: MemberResult | None = None
     """How the member ended, for `MEMBER_ENDED`. `result.summary` is its `RunSummary`."""
+
+    attempt: Integer | None = None
+    """Which attempt at the member starts, from 2, for `MEMBER_RETRIED`."""
+
+    failure: MemberFailure | None = None
+    """What the earlier attempt failed with, for `MEMBER_RETRIED`."""
 
     summary: EnsembleSummary
     """The ensemble so far. The same object every time."""

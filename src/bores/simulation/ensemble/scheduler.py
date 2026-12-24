@@ -113,8 +113,17 @@ class WorkerPool(typing.Protocol):
     Results come back through the scheduler's `report_*` methods.
     """
 
-    def launch(self, *, member_id: str, attempt: Integer) -> None:
-        """Start the member on a free worker. May raise, which the scheduler treats as a crash."""
+    def launch(self, *, member_id: str, attempt: Integer, is_gated: Boolean = False) -> None:
+        """
+        Start the member on a free worker. May raise, which the scheduler treats as a crash.
+
+        A gated member does everything but its first solve: it is set up while the pilot compiles
+        the kernels, and waits there until `release`.
+        """
+        ...
+
+    def release(self, *, member_id: str) -> None:
+        """Let a gated member go on to its first solve."""
         ...
 
     def request_stop(self, *, member_id: str, reason: str | None) -> None:
@@ -160,6 +169,14 @@ class SchedulerOptions:
     says nothing about the member. A member that never takes a step then has no limit.
     """
 
+    build_timeout: Number | None = None
+    """
+    Seconds a member may take from its launch to its first step before it is asked to stop and fails
+    with a timeout. `None` for no limit. With `timeout_from_first_step`, a member that hangs while
+    its case is built or loaded has no other limit. The pilot compiles the kernels in that time, so
+    leave room for it with an empty cache, which can take many minutes.
+    """
+
     grace: Number = 10.0
     """Seconds between asking a member to stop and killing its worker. A stop waits for the step, or
     the case being built, to finish."""
@@ -191,10 +208,12 @@ class SchedulerOptions:
 
     pilot: Boolean | None = None
     """
-    Run the first member alone until its first progress report, then let the others start. It
-    compiles what the kernel cache is missing, which the others would each compile again. If it ends
-    without a step, the next member takes its place. `None` leaves the choice to the ensemble: yes
-    with worker processes, no without. A `Scheduler` of its own takes it as no.
+    Let the first member take its first step before the others take theirs. It compiles what the
+    kernel cache is missing, which the others would each compile again. The others are started
+    meanwhile, build their cases and then wait for it, so with a cache that is full the wait is
+    short and the setup is not lost. If the pilot ends without a step, another member that waits
+    takes its place. `None` leaves the choice to the ensemble: yes with worker processes, no
+    without. A `Scheduler` of its own takes it as no.
     """
 
     pilot_memory: Integer = PILOT_MEMORY
@@ -212,6 +231,8 @@ class SchedulerOptions:
             )
         if self.timeout is not None and self.timeout <= 0:
             raise ValidationError(f"`timeout` must be positive, got {self.timeout}.")
+        if self.build_timeout is not None and self.build_timeout <= 0:
+            raise ValidationError(f"`build_timeout` must be positive, got {self.build_timeout}.")
         if self.maximum_failures is not None and self.maximum_failures < 0:
             raise ValidationError(
                 f"`maximum_failures` must not be negative, got {self.maximum_failures}."
@@ -286,6 +307,13 @@ class _Entry:
 
     timeout_at: Number | None = None
     """Clock time at which the member is stopped for taking too long, `None` for no limit yet."""
+
+    is_gated: Boolean = False
+    """The member was started while the pilot had not taken a step, and waits for `release` before
+    its first solve."""
+
+    build_deadline: Number | None = None
+    """Clock time by which the member has to take its first step, `None` for no limit or once it has."""
 
     stop_requested: Boolean = False
     """The member has been asked to stop and has not ended yet."""
@@ -367,6 +395,8 @@ class Scheduler:
         """The members that wait out a retry delay."""
         self._ended: collections.deque[_Entry] = collections.deque()
         """The members that ended and that `take_ended` has not given out."""
+        self._retried: collections.deque[MemberRecord] = collections.deque()
+        """The members that were launched again and that `take_retried` has not given out."""
         self._open_count = len(self._ready)
         """Members that have not ended."""
         self._worker_limit = int(self._options.worker_count)
@@ -430,6 +460,15 @@ class Scheduler:
         """
         return self._ended.popleft().record() if self._ended else None
 
+    def take_retried(self) -> MemberRecord | None:
+        """
+        Gives out each launch of a member that failed before, once, in the order they happened.
+
+        :returns: The record of the next such member, whose `attempts` is the new attempt and whose
+            failure is what the one before it failed with, `None` if there is no other so far.
+        """
+        return self._retried.popleft() if self._retried else None
+
     def counts(self) -> dict[MemberState, int]:
         """
         :returns: How many members are in each state (every state is present).
@@ -460,6 +499,8 @@ class Scheduler:
                 times.append(entry.stop_deadline)
             if entry.timeout_at is not None and not entry.stop_requested:
                 times.append(entry.timeout_at)
+            if entry.build_deadline is not None and not entry.stop_requested:
+                times.append(entry.build_deadline)
         return min(times) if times else None
 
     def advance(self) -> None:
@@ -474,6 +515,13 @@ class Scheduler:
             ):
                 entry.timed_out = True
                 self._ask_to_stop(entry=entry, reason="Timed out.", now=now)
+            elif (
+                entry.build_deadline is not None
+                and not entry.stop_requested
+                and now >= entry.build_deadline
+            ):
+                entry.timed_out = True
+                self._ask_to_stop(entry=entry, reason="Took no step in time.", now=now)
             elif entry.stop_deadline is not None and now >= entry.stop_deadline:
                 self._kill(entry=entry, now=now)
 
@@ -491,11 +539,15 @@ class Scheduler:
         entry = self._entry(member_id)
         if entry.state is not MemberState.RUNNING:
             return
+        entry.build_deadline = None
         if entry.timeout_at is None and self._options.timeout is not None:
             entry.timeout_at = self._clock() + self._options.timeout
         if member_id == self._pilot_id and not self._pilot_done:
             self._pilot_done = True
             entry.memory = self._assumed_memory(entry)
+            for gated in self._get_running():
+                if gated.is_gated:
+                    self._release(entry=gated)
 
     def set_default_memory(self, *, memory: Integer) -> None:
         """
@@ -539,7 +591,9 @@ class Scheduler:
         if entry.state is not MemberState.RUNNING:
             return
         if entry.timed_out:
-            self._fail(entry=entry, kind=FailureKind.TIMEOUT, message="Timed out.")
+            self._fail(
+                entry=entry, kind=FailureKind.TIMEOUT, message=entry.stop_reason or "Timed out."
+            )
         else:
             entry.reason = entry.stop_reason or reason
             self._end(entry=entry, state=MemberState.STOPPED)
@@ -610,6 +664,10 @@ class Scheduler:
         for entry in sorted(waiting, key=lambda entry: entry.index):
             if entry.state is MemberState.PENDING:
                 entry.reason = reason
+                if entry.failure_kind is not None and pending_state is MemberState.SKIPPED:
+                    # It failed and waited to be tried again. That failure is what it ended with
+                    self._end(entry=entry, state=MemberState.FAILED)
+                    continue
                 self._end(entry=entry, state=pending_state)
         self._ready.clear()
         for entry in self._get_running():
@@ -647,14 +705,27 @@ class Scheduler:
             self._ended.append(entry)
         entry.memory = 0
         entry.timeout_at = None
+        entry.build_deadline = None
         entry.stop_deadline = None
+        entry.is_gated = False
         if entry.member.id == self._pilot_id and not self._pilot_done:
-            # It says nothing about the kernels, so the next member to start is the pilot
+            # It says nothing about the kernels, so another member is the pilot: one that waits
+            # already, or else the next to start
             self._pilot_id = None
+            waiting = [other for other in self._get_running() if other.is_gated]
+            if waiting:
+                self._pilot_id = waiting[0].member.id
+                waiting[0].memory = max(waiting[0].memory, int(self._options.pilot_memory))
+                self._release(entry=waiting[0])
 
     def _fail(self, *, entry: _Entry, kind: FailureKind, message: str) -> None:
         entry.failure_kind = kind
         entry.message = message[:MESSAGE_LIMIT]
+        if entry.timed_out and kind is not FailureKind.TIMEOUT:
+            # It was asked to stop for taking too long and then died, say by being killed. Its
+            # time ran out, which is not repeated, and not the crash
+            kind = FailureKind.TIMEOUT
+            entry.failure_kind = kind
         was_stopping = entry.stop_requested and not entry.timed_out
         retries_used = entry.attempts - 1
         if kind is FailureKind.OUT_OF_MEMORY and self._worker_limit > 1:
@@ -705,8 +776,6 @@ class Scheduler:
             running_count = len(self._running)
             if running_count >= self._worker_limit:
                 return
-            if not self._pilot_done and running_count:
-                return
             if not memory_allows_launch(
                 memory_in_use=self.memory_in_use(),
                 member_memory=self._assumed_memory(entry),
@@ -718,22 +787,42 @@ class Scheduler:
             heapq.heappop(self._ready)
             self._launch(entry=entry, now=now)
 
+    def _release(self, *, entry: _Entry) -> None:
+        """Lets a gated member go on, and starts its time to its first step."""
+        entry.is_gated = False
+        if self._options.build_timeout is not None:
+            entry.build_deadline = self._clock() + self._options.build_timeout
+        try:
+            self._pool.release(member_id=entry.member.id)
+        except Exception:
+            logger.exception("Could not release member %r.", entry.member.id)
+
     def _launch(self, *, entry: _Entry, now: Number) -> None:
         entry.state = MemberState.RUNNING
         self._running[entry.member.id] = entry
         entry.attempts += 1
+        if entry.attempts > 1:
+            self._retried.append(entry.record())
         entry.started_at = now
         entry.memory = self._assumed_memory(entry)
         entry.not_before = 0.0
         entry.timeout_at = None
         if self._options.timeout is not None and not self._options.timeout_from_first_step:
             entry.timeout_at = now + self._options.timeout
+        if self._options.build_timeout is not None:
+            entry.build_deadline = now + self._options.build_timeout
 
         if not self._pilot_done and self._pilot_id is None:
             self._pilot_id = entry.member.id
             entry.memory = max(entry.memory, int(self._options.pilot_memory))
+        elif not self._pilot_done:
+            entry.is_gated = True
+            # Its time to its first step starts when it is let go, not while the pilot compiles
+            entry.build_deadline = None
         try:
-            self._pool.launch(member_id=entry.member.id, attempt=entry.attempts)
+            self._pool.launch(
+                member_id=entry.member.id, attempt=entry.attempts, is_gated=entry.is_gated
+            )
         except Exception as error:
             logger.exception("Could not launch member %r.", entry.member.id)
             self._fail(entry=entry, kind=FailureKind.CRASHED, message=f"Launch failed: {error}")

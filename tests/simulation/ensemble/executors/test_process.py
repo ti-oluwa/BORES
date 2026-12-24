@@ -23,6 +23,7 @@ import pytest
 import bores
 import bores.simulation.ensemble.executors.process as process_executor
 from bores.errors import EnsembleError, ValidationError
+from bores.precision import with_precision
 from bores.simulation.control import RunGroup
 from bores.simulation.ensemble.base import Ensemble
 from bores.simulation.ensemble.executors.process import ProcessExecutor
@@ -35,7 +36,7 @@ from bores.simulation.ensemble.members import Member
 from bores.simulation.ensemble.resources.planning import MEBIBYTE, WINDOWS_WORKER_LIMIT
 from bores.simulation.ensemble.results.base import EnsembleEvent, EnsembleSummary
 from bores.simulation.ensemble.results.files import EnsembleOutput
-from bores.simulation.ensemble.scheduler import FailureKind, SchedulerOptions
+from bores.simulation.ensemble.scheduler import FailureKind, MemberState, SchedulerOptions
 from bores.simulation.monitoring.metrics import Metric
 from bores.types import Integer
 from tests.simulation.ensemble.executors.factories import PLENTY, posix_only, windows_only
@@ -51,6 +52,7 @@ from tests.simulation.factories import (
     make_stop_waiter,
     raise_access_violation,
     read_process_id,
+    read_storage_bytes,
     read_thread_count,
     read_worker_number,
     run_out_of_memory,
@@ -115,6 +117,21 @@ class TestExecutorSettings:
         )
 
 
+class TestPlanForTheMembersThatRun:
+    """A resumed ensemble has only the members that did not finish to run."""
+
+    def test_the_workers_are_planned_for_the_members_that_are_left(self) -> None:
+        ensemble = make_ensemble(*[build_case] * 6, thread_count=1)
+        executor = ProcessExecutor(ensemble=ensemble)
+        assert executor.worker_count == 2
+        executor.plan_for(members=ensemble.members[:1])
+        assert executor.worker_count == 1
+        executor.plan_for(members=ensemble.members)
+        assert executor.worker_count == 2
+        executor.plan_for(members=())
+        assert executor.worker_count == 1
+
+
 class TestWaiting:
     """What the executor waits on, and what ends the wait, on the platforms that differ."""
 
@@ -176,6 +193,32 @@ class TestWaiting:
         executor._workers.append(worker)
         executor._handle_exit(worker)
         assert len(executor._events) == (0 if interrupted else 1)
+
+    @pytest.mark.parametrize(
+        ("error", "kind"),
+        [
+            (OSError(errno.ENOSPC, "No space left on device"), FailureKind.BUILD),
+            (MemoryError(), FailureKind.OUT_OF_MEMORY),
+        ],
+        ids=["full disk", "no memory"],
+    )
+    def test_a_job_that_cannot_be_written_fails_its_member_and_is_no_crash(
+        self,
+        error: Exception,
+        kind: FailureKind,
+        executor: ProcessExecutor,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        def dump(*args: typing.Any, **options: typing.Any) -> None:
+            raise error
+
+        executor._jobs = {"a": types.SimpleNamespace(run_id="e/a")}  # type: ignore[dict-item]
+        monkeypatch.setattr(process_executor.pickle, "dump", dump)
+        executor.launch(member_id="a", attempt=1)
+        (event,) = executor.wait(timeout=0)
+        assert event.status is MemberState.FAILED
+        assert event.failure.kind is kind
+        assert "could not be written" in event.failure.message
 
     @pytest.mark.parametrize("number", [errno.EPIPE, errno.EINVAL])
     def test_a_first_worker_that_ends_while_it_is_started_is_the_scripts_fault(
@@ -282,12 +325,44 @@ class TestWorkers:
         values = self.run_and_read(ensemble, Metric(name="id", compute=read_process_id))
         assert values["0"] == values["1"] != values["2"]
 
+    def test_a_worker_is_kept_after_an_error_in_building_the_case(self) -> None:
+        ensemble = make_ensemble(
+            build_case,
+            fail_to_build,
+            build_case,
+            worker_count=1,
+            scheduler_options=SchedulerOptions(retries=0),
+        )
+        values = self.run_and_read(ensemble, Metric(name="id", compute=read_process_id))
+        assert set(values) == {"0", "2"}
+        assert values["0"] == values["2"]
+
+    @posix_only
+    def test_a_worker_that_dies_or_leaves_is_replaced(self) -> None:
+        ensemble = make_ensemble(
+            build_case,
+            exit_at_once,
+            build_case,
+            leave_with_sys_exit,
+            build_case,
+            worker_count=1,
+            scheduler_options=SchedulerOptions(retries=0),
+        )
+        values = self.run_and_read(ensemble, Metric(name="id", compute=read_process_id))
+        assert len({values["0"], values["2"], values["4"]}) == 3
+
     def test_a_worker_and_its_threads_have_a_name_and_a_replacement_another(self) -> None:
         ensemble = make_ensemble(
             build_case, build_failing_case, build_case, worker_count=1, name="kv"
         )
         values = self.run_and_read(ensemble, Metric(name="number", compute=read_worker_number))
         assert values == {"0": 1, "1": 1, "2": 2}
+
+    def test_a_worker_has_the_storage_precision_the_parent_had(self) -> None:
+        ensemble = make_ensemble(build_case, worker_count=1)
+        with with_precision(np.float32):
+            values = self.run_and_read(ensemble, Metric(name="bytes", compute=read_storage_bytes))
+        assert values == {"0": 4}
 
     @pytest.mark.skipif(numba.config.NUMBA_NUM_THREADS < 2, reason="needs two threads")
     def test_the_kernels_of_a_worker_get_its_threads_and_the_parent_keeps_its_own(self) -> None:
@@ -355,6 +430,20 @@ class TestCrashes:
         )
         assert summary.finished == ("0",)
         assert summary.results["0"].attempts == 2
+
+    def test_a_retry_is_an_event_with_the_exit_code_of_the_worker_that_died(
+        self, tmp_path: Path
+    ) -> None:
+        member = Member(
+            case=crash_the_first_time, parameters={"marker": str(tmp_path / "crashed")}
+        )
+        updates, _ = drain(
+            make_ensemble(member, scheduler_options=SchedulerOptions(retries=1, backoff=0.0))
+        )
+        (retried,) = [u for u in updates if u.event is EnsembleEvent.MEMBER_RETRIED]
+        assert (retried.member, retried.attempt, retried.result) == ("0", 2, None)
+        assert retried.failure.kind is FailureKind.CRASHED
+        assert "exit code 3" in retried.failure.message
 
     @pytest.mark.skipif(sys.platform != "linux", reason="needs a limit on the address space")
     def test_running_out_of_memory_does_not_spoil_the_next_member(self) -> None:

@@ -1,6 +1,7 @@
 """Tests for `bores.simulation.ensemble.results.directory`."""
 
 import json
+import os
 import typing
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from bores.simulation.ensemble.results.files import (
     RESULT_FILE,
     EnsembleOutput,
     retry_while_open,
+    write_file,
 )
 from bores.simulation.ensemble.results.locks import FileLock
 from bores.simulation.ensemble.scheduler import MemberState
@@ -254,6 +256,43 @@ class TestResults:
         _, summary = drain(make_ensemble("a", output=output))
         assert summary.finished == ("a",)
         assert not summary.results["a"].resumed
+
+    @pytest.mark.parametrize("damage", ["no report", "no attempts", "no wall time"])
+    def test_a_result_that_lacks_what_it_needs_is_run_again(
+        self, damage: str, tmp_path: Path
+    ) -> None:
+        output = EnsembleOutput(directory=tmp_path, resume=True)
+        drain(make_ensemble("a", output=output))
+        directory = tmp_path / "members" / "a"
+        if damage == "no report":
+            (directory / "report.json").unlink()
+        else:
+            content = json.loads((directory / RESULT_FILE).read_text())
+            del content[damage.removeprefix("no ").replace(" ", "_")]
+            (directory / RESULT_FILE).write_text(json.dumps(content))
+        _, summary = drain(make_ensemble("a", output=output))
+        assert summary.finished == ("a",)
+        assert not summary.results["a"].resumed
+
+    def test_a_file_is_flushed_to_the_disk_before_it_takes_its_name(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        calls: list[str] = []
+        fsync, replace = os.fsync, os.replace
+
+        def record_fsync(descriptor: int) -> None:
+            calls.append("fsync")
+            fsync(descriptor)
+
+        def record_replace(source: Path, target: Path) -> None:
+            calls.append("replace")
+            replace(source, target)
+
+        monkeypatch.setattr(os, "fsync", record_fsync)
+        monkeypatch.setattr(os, "replace", record_replace)
+        write_file(path=tmp_path / "a.json", content=b"{}")
+        assert calls == ["fsync", "replace"]
+        assert (tmp_path / "a.json").read_bytes() == b"{}"
 
     def test_temporary_files_last_as_long_as_a_result(self) -> None:
         result = drain([build_case])[1].results["0"]

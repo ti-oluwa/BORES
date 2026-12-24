@@ -1,16 +1,70 @@
 """Tests for `bores.simulation.ensemble.executors.attempts`."""
 
+import threading
+
 import attrs
 import pytest
 
 import bores.simulation.ensemble.executors.attempts as attempts
 from bores.errors import ValidationError
 from bores.simulation.ensemble.base import MESSAGE_CAUSES
-from bores.simulation.ensemble.executors.attempts import describe_error
+from bores.simulation.ensemble.executors.attempts import (
+    TEXT_LIMIT,
+    AttemptHandle,
+    GateObserver,
+    describe_error,
+)
 from bores.simulation.ensemble.members import Member
 from bores.simulation.ensemble.scheduler import FailureKind
+from bores.simulation.monitoring.reports import RunInfo
 from tests.simulation.ensemble.factories import make_ensemble
 from tests.simulation.factories import drain, fail_to_build
+
+
+class TestGateObserver:
+    """A member that is started while the pilot compiles waits before its first solve."""
+
+    INFO = RunInfo(
+        simulation_time=1.0, n_cells=1, n_active_cells=1, components=(), precision="float64"
+    )
+
+    def test_it_holds_the_run_until_the_gate_opens(self) -> None:
+        handle = AttemptHandle(id="e/a", is_gated=True)
+        observer = GateObserver(handle=handle)
+        done = threading.Event()
+
+        def start() -> None:
+            observer.on_run_start(self.INFO)
+            done.set()
+
+        thread = threading.Thread(target=start, daemon=True)
+        thread.start()
+        assert not done.wait(timeout=0.3)
+        handle.gate.set()
+        assert done.wait(timeout=30.0)
+
+    def test_it_lets_go_of_a_run_that_is_stopped(self) -> None:
+        handle = AttemptHandle(id="e/a", is_gated=True)
+        handle.stop("enough")
+        GateObserver(handle=handle).on_run_start(self.INFO)
+
+    def test_a_run_that_is_not_gated_is_not_held(self) -> None:
+        GateObserver(handle=AttemptHandle(id="e/a")).on_run_start(self.INFO)
+
+
+class TestFailureTextLimit:
+    """An error with megabytes of text does not make every result as large."""
+
+    def test_the_message_and_the_traceback_are_cut_and_say_so(self) -> None:
+        failure = describe_error(error=ValueError("x" * 5_000_000), kind=FailureKind.SIMULATION)
+        assert len(failure.message) < TEXT_LIMIT + 100
+        assert "characters left out" in failure.message
+        assert len(failure.traceback) < TEXT_LIMIT + 100
+        assert failure.traceback.rstrip().endswith("x" * 100)
+
+    def test_a_short_text_is_left_as_it_was(self) -> None:
+        failure = describe_error(error=ValueError("short"), kind=FailureKind.SIMULATION)
+        assert failure.message == "short"
 
 
 class TestMessageCauses:

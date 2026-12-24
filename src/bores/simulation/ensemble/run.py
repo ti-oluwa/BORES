@@ -203,6 +203,8 @@ class EnsembleRun:
             for member_id, member in self.members.items()
             if member_id not in self.summary.results_by_id
         }
+        # A resumed ensemble has fewer members to run, so fewer workers can be of use
+        self.executor.plan_for(members=[self.members[member_id] for member_id in self.jobs])
         self.scheduler = Scheduler(
             members=[
                 SchedulerMember(
@@ -341,6 +343,7 @@ class EnsembleRun:
                 self.scheduler.stop_member(member_id=member_id, reason=reason)
 
             self.scheduler.advance()
+            yield from self.collect_retried()
             yield from self.collect_ended()
             if self.scheduler.is_done:
                 return
@@ -397,6 +400,8 @@ class EnsembleRun:
             summary = self.live_summaries[member_id]
             summary.steps = progress.report.step
             summary.rejections = progress.rejections
+            summary.newton_iterations = progress.newton_iterations
+            summary.time = event.time
             summary.wall_time = clock.monotonic() - self.started_at[member_id]
             notify(self.observers, "on_member_progress", progress, summary=self.summary)
             yield self.build_update(
@@ -482,6 +487,35 @@ class EnsembleRun:
             summary=self.summary,
         )
 
+    def collect_retried(self) -> typing.Iterator[EnsembleUpdate]:
+        """
+        Tells of every member that was started again since the last call.
+
+        :returns: An iterator of an update for each.
+        """
+        while (record := self.scheduler.take_retried()) is not None:
+            earlier = self.last_events.get(record.id)
+            failure = earlier.failure if earlier is not None else None
+            if failure is None or failure.kind is not record.failure_kind:
+                failure = MemberFailure(
+                    kind=record.failure_kind or FailureKind.CRASHED, message=record.message or ""
+                )
+            notify(
+                self.observers,
+                "on_member_retry",
+                record.id,
+                record.attempts,
+                failure,
+                summary=self.summary,
+            )
+            yield EnsembleUpdate(
+                event=EnsembleEvent.MEMBER_RETRIED,
+                member=record.id,
+                attempt=record.attempts,
+                failure=failure,
+                summary=self.summary,
+            )
+
     def collect_ended(self) -> typing.Iterator[EnsembleUpdate]:
         """
         Makes the result of every member that has ended since the last call, also of those the
@@ -539,7 +573,7 @@ class EnsembleRun:
             id=member_id,
             status=record.state,
             parameters=self.members[member_id].parameters,
-            summary=ended.summary if ended is not None else live,
+            summary=ended.summary if ended is not None and ended.summary is not None else live,
             failure=failure,
             reason=record.reason,
             attempts=record.attempts,
@@ -669,6 +703,13 @@ def run_ensemble(
     the generator is iterated over. Each works on a copy of its case, so an ensemble can be run
     again. A member that fails does not raise: its `MemberResult` says why.
 
+    **Scheduling happens when you ask for the next update.** The members run in worker processes
+    meanwhile, but starting the next member, stopping one that took too long and the retry of a
+    failed one are done by the loop that the generator is, which runs only inside `next`. A loop
+    body that takes ten minutes leaves the workers that finish in the meantime idle for that long.
+    Keep the body short, and do slow work in `observers=` or `member_observers=`, which run as the
+    updates come in and not in the caller's loop body, or in another thread.
+
     :param ensemble: The ensemble: its members, the executor that runs them, the limits on workers,
         memory, time and failures, and what to write to disk. Or several cases, decks,
         `DeckMember`s or `Member`s, which become an `Ensemble` with its defaults.
@@ -692,8 +733,9 @@ def run_ensemble(
     :param group: The `RunGroup` to add a handle to for each member, to stop them together or one
         by one. Its name takes the place of the ensemble's in the run ids. `None` (the default)
         makes one with the ensemble's name for the time of the run.
-    :returns: A generator of `EnsembleUpdate`: one when a member starts, moves on or ends, and a
-        last one when the ensemble ends. Its `summary` is one live object with every member's
+    :returns: A generator of `EnsembleUpdate`: one when a member starts, moves on, is started again
+        after a failure (`EnsembleEvent.MEMBER_RETRIED`) or ends, and a last one when the ensemble
+        ends. Its `summary` is one live object with every member's
         result so far.
     :raises ValidationError: If an observer has none of the hooks of an `EnsembleObserver`, two metrics share a name,
         `display` is unknown, or what the members share cannot be sent to a worker process. While
