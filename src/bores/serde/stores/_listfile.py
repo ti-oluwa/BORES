@@ -55,6 +55,10 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
     `append` also works without an open handle, but then every call reads and rewrites the
     whole file, which is why `can_append` is `False`: it tells callers such as `DataStream`
     that this store is not meant for appending one item at a time.
+    The cost of that grows with the square of the entries: 100, 200 and 400 appends of small items
+    took 0.04, 0.17 and 0.59 s, because each one reads the file, adds one record and writes it all
+    again. Open the store (`with store(mode="a"):`) for more than a few appends; 400 appends
+    in an open session take well under a second.
 
     Subclasses provide the file format through `_read_items` and `_write_items`.
     """

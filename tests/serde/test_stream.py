@@ -18,6 +18,7 @@ import pytest
 from bores.errors import StreamError
 from bores.serde import DataStream, Serializable
 from bores.serde.stores.hdf5 import HDF5Store
+from bores.serde.stores.zarr import ZarrStore
 from bores.types import FloatArray, OneDimension, ThreeDimensions
 from tests.serde.factories import Sample, make_sample
 
@@ -525,6 +526,33 @@ class TestMemoryEstimate:
         for _ in range(8):
             nested = [nested]
         assert self.estimate(nested) == pytest.approx(8.0, rel=0.05)
+
+
+class TestManyStatesInOneZarrStore:
+    """One member writes all its states to one Zarr store with `put`, and reads them cheaply."""
+
+    def test_a_thousand_puts_are_all_there_and_found_by_index(self, tmp_path: Path) -> None:
+        store = ZarrStore(tmp_path / "member.zarr")
+        with DataStream(Sample, store=store, batch_size=1) as stream:
+            for step in range(1000):
+                stream.put(make_sample(step=step))
+        assert (store.count(), store.max_index()) == (1000, 999)
+        assert [sample.step for sample in store.load(Sample, indices=[0, 500, 999])] == [
+            0,
+            500,
+            999,
+        ]
+        assert stream.progress()["saved_count"] == 1000
+
+    def test_a_reader_sees_the_finished_states_while_the_member_writes(
+        self, tmp_path: Path
+    ) -> None:
+        store = ZarrStore(tmp_path / "member.zarr")
+        with DataStream(Sample, store=store, batch_size=1) as stream:
+            for step in range(5):
+                stream.put(make_sample(step=step))
+            reader = ZarrStore(tmp_path / "member.zarr")
+            assert [sample.step for sample in reader.load(Sample)] == [0, 1, 2, 3, 4]
 
 
 class TestFailedWrites:
