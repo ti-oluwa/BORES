@@ -11,14 +11,14 @@ from bores.logs.utils import format_duration
 from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport
 from bores.solvers.profile import NUMBER_OF_SOLVER_PHASES, PHASE_LABELS
-from bores.types import Boolean, Integer, Number
+from bores.types import Integer, Number
 
 if typing.TYPE_CHECKING:
     from rich.text import Text
 
     from bores.simulation.case.results import RunSummary
 
-__all__ = ["LivePanelObserver"]
+__all__ = ["PANEL_SECTIONS", "LivePanelObserver", "PanelSection"]
 
 DRAWS_PER_SECOND = 4
 """The default of `LivePanelObserver.draws_per_second`: how often the terminal is drawn. The panel
@@ -45,6 +45,28 @@ yellow, and above which they are red."""
 MINIMUM_SHARE_SHOWN = 0.01
 """The share of the solver's time below which a phase is left out of the live panel's time
 section."""
+
+RUN_SECTION = "run"
+SETUP_SECTION = "setup"
+SOLVER_SECTION = "solver"
+CONVERGENCE_SECTION = "convergence"
+RESERVOIR_SECTION = "reservoir"
+TIME_SECTION = "time"
+METRICS_SECTION = "metrics"
+WELLS_SECTION = "wells"
+CUTS_SECTION = "cuts"
+
+PanelSection = typing.Literal[
+    "run", "setup", "solver", "convergence", "reservoir", "time", "metrics", "wells", "cuts"
+]
+"""The sections of the live panel: `"run"` (the progress bar with elapsed and remaining time),
+`"setup"` (units, cells, wells, precision and memory), `"solver"` (the step's Newton work and
+cuts), `"convergence"` (CNV and mass balance by component), `"reservoir"` (pressures and changes),
+`"time"` (where the solver's time goes, and the run's profile once it ends), `"metrics"` (the
+run's metrics), `"wells"` (producers and injectors) and `"cuts"` (the last cut step)."""
+
+PANEL_SECTIONS: tuple[PanelSection, ...] = typing.get_args(PanelSection)
+"""Every section of the live panel, in the order they are drawn: what the panel shows by default."""
 
 PANEL_PADDING = (1, 3)
 """The default of `LivePanelObserver.padding`: blank lines above and below, and blank columns either
@@ -141,21 +163,22 @@ class LivePanelObserver(RunObserver):
         self,
         *,
         every: Integer = 1,
-        show_wells: Boolean = True,
+        sections: typing.Collection[PanelSection] | None = None,
         draws_per_second: Number = DRAWS_PER_SECOND,
         padding: tuple[Integer, Integer] = PANEL_PADDING,
     ) -> None:
         """
         :param every: The panel considers a step for drawing only every this many accepted steps,
             at least 1.
-        :param show_wells: Whether the panel shows the well reports.
+        :param sections: The sections to show, from `PANEL_SECTIONS`. `None` (the default) shows
+            all. A section left out is not built, and the others close up around it.
         :param draws_per_second: The most times a second the terminal is drawn. A step that comes
             sooner than this after the last drawn one is not drawn, and the next one is. The
             terminal is also redrawn at this rate between steps while a step is slow.
         :param padding: The blank space around the panel's content, as the lines above and below
             and the columns either side, `(vertical, horizontal)`, each at least 0.
-        :raises ValidationError: If `draws_per_second` is not positive, or `padding` is not two
-            whole numbers that are at least 0.
+        :raises ValidationError: If `draws_per_second` is not positive, `padding` is not two
+            whole numbers that are at least 0, or `sections` names a section that does not exist.
         """
         from rich.live import Live
 
@@ -167,8 +190,15 @@ class LivePanelObserver(RunObserver):
             raise ValidationError(
                 f"`padding` must be two whole numbers that are at least 0, not {padding!r}."
             )
+        chosen = PANEL_SECTIONS if sections is None else tuple(sections)
+        unknown = [name for name in chosen if name not in PANEL_SECTIONS]
+        if unknown:
+            raise ValidationError(
+                f"Unknown panel section(s) {unknown}. The sections are {list(PANEL_SECTIONS)}."
+            )
         self.every = max(1, int(every))
-        self.show_wells = show_wells
+        self.sections = frozenset(chosen)
+        """The sections the panel shows."""
         self.padding = (int(padding[0]), int(padding[1]))
         """The blank lines above and below, and columns either side, of the panel's content."""
         self.draws_per_second = float(draws_per_second)
@@ -209,7 +239,7 @@ class LivePanelObserver(RunObserver):
     def on_step_accepted(self, report: StepReport) -> None:
         self.last_report = report
         self.newton_total += report.newton_iterations
-        if report.profile is not None:
+        if TIME_SECTION in self.sections and report.profile is not None:
             for phase, seconds in enumerate(report.profile.seconds):
                 self.phase_seconds[phase] += seconds
         for name, value in report.metrics.items():
@@ -313,133 +343,151 @@ class LivePanelObserver(RunObserver):
                 padding=self.padding,
             )
 
-        total = info.simulation_time or 1.0
-        fraction = min(1.0, report.time / total)
-        remaining = elapsed * (1.0 - fraction) / fraction if fraction > 0.0 else 0.0
-        bar = ProgressBar(total=float(total), completed=float(report.time), width=48)
-        progress = Table.grid(padding=(0, 1))
-        progress.add_column()
-        progress.add_column()
-        progress.add_row(
-            bar,
-            Text(
-                f"{fraction:.0%}  day {report.time:g} of {total:g}  "
-                f"elapsed {format_duration(elapsed)}  "
-                f"left {format_duration(remaining)}",
-                style="bold",
-            ),
-        )
-
+        shown = self.sections
         newton_options = info.runspec.newton_options
         timer = info.runspec.timer
         maximum_cuts = timer.maximum_rejections if timer is not None else 0
-        # How hard Newton worked against its iteration limit
-        work_style = get_load_style(
-            value=report.newton_iterations,
-            limit=newton_options.maximum_newton_iterations,
-            warn_fraction=NEWTON_WARN_FRACTION,
-            alarm_fraction=NEWTON_ALARM_FRACTION,
-        )
-        # The step's consecutive cuts against the number the timer allows before it gives up
-        cut_style = get_load_style(
-            value=report.cuts,
-            limit=maximum_cuts,
-            warn_fraction=CUT_WARN_FRACTION,
-            alarm_fraction=CUT_ALARM_FRACTION,
-        )
-        solver = Table(title="Solver", title_justify="left", box=None, pad_edge=False)
-        for column in (
-            "step",
-            "dt (day)",
-            "newton",
-            "newton total",
-            "per step",
-            "switches",
-            "cuts",
-            "total cuts",
-            "last step",
-        ):
-            solver.add_column(column, justify="right", style="cyan")
-
-        solver.add_row(
-            f"{report.step}",
-            f"{report.step_size:.3g}",
-            Text(f"{report.newton_iterations}", style=work_style),
-            f"{self.newton_total}",
-            f"{self.newton_total / max(report.step, 1):.1f}",
-            f"{report.switches}",
-            Text(
-                f"{report.cuts}/{maximum_cuts}" if maximum_cuts else f"{report.cuts}",
-                style=cut_style,
-            ),
-            Text(f"{self.cuts}", style="yellow" if self.cuts else "dim"),
-            format_duration(report.wall_time),
-        )
-
         tolerance = newton_options.newton_tolerance
-        convergence = Table(title="Convergence", title_justify="left", box=None, pad_edge=False)
-        convergence.add_column("component", style="cyan")
-        convergence.add_column("CNV", justify="right")
-        convergence.add_column("mass balance", justify="right")
-        for name, cnv, balance in zip(
-            info.components, report.cnv, report.mass_balance, strict=False
-        ):
-            convergence.add_row(
-                name,
+        blocks: list[typing.Any] = []
+
+        if RUN_SECTION in shown:
+            total = info.simulation_time or 1.0
+            fraction = min(1.0, report.time / total)
+            remaining = elapsed * (1.0 - fraction) / fraction if fraction > 0.0 else 0.0
+            bar = ProgressBar(total=float(total), completed=float(report.time), width=48)
+            progress = Table.grid(padding=(0, 1))
+            progress.add_column()
+            progress.add_column()
+            progress.add_row(
+                bar,
                 Text(
-                    f"{cnv:.2e}",
-                    style=get_tolerance_style(
-                        value=cnv,
-                        tolerance=tolerance,
-                        relaxed_tolerance=newton_options.relaxed_newton_tolerance or 0.0,
-                    ),
-                ),
-                Text(
-                    f"{balance:.2e}",
-                    style=get_tolerance_style(
-                        value=balance,
-                        tolerance=newton_options.mass_balance_tolerance or tolerance,
-                    ),
+                    f"{fraction:.0%}  day {report.time:g} of {total:g}  "
+                    f"elapsed {format_duration(elapsed)}  "
+                    f"left {format_duration(remaining)}",
+                    style="bold",
                 ),
             )
+            blocks.append(progress)
 
-        unit = f" ({info.pressure_unit})" if info.pressure_unit else ""
-        reservoir = Table(title=f"Reservoir{unit}", title_justify="left", box=None, pad_edge=False)
-        for column in ("mean P", "min P", "max P", "max dP", "max dS"):
-            reservoir.add_column(column, justify="right", style="cyan")
+        if SETUP_SECTION in shown:
+            setup = Table(title="Run", title_justify="left", box=None, pad_edge=False)
+            for column in ("units", "cells", "active", "wells", "precision", "memory", "CNV tol."):
+                setup.add_column(column, justify="right", style="cyan")
 
-        reservoir.add_row(
-            f"{report.average_pressure:.1f}",
-            f"{report.minimum_pressure:.1f}",
-            f"{report.maximum_pressure:.1f}",
-            f"{report.maximum_pressure_change:.3g}",
-            f"{report.maximum_saturation_change:.3g}",
-        )
+            setup.add_row(
+                info.unit_system or "-",
+                f"{info.n_cells:,}",
+                f"{info.n_active_cells:,}",
+                f"{info.n_wells}",
+                info.precision,
+                f"{info.workspace_bytes / 2**20:,.0f} MiB",
+                f"{tolerance:g}",
+            )
+            blocks.append(setup)
 
-        setup = Table(title="Run", title_justify="left", box=None, pad_edge=False)
-        for column in ("units", "cells", "active", "wells", "precision", "memory", "CNV tol."):
-            setup.add_column(column, justify="right", style="cyan")
+        if SOLVER_SECTION in shown:
+            # How hard Newton worked against its iteration limit
+            work_style = get_load_style(
+                value=report.newton_iterations,
+                limit=newton_options.maximum_newton_iterations,
+                warn_fraction=NEWTON_WARN_FRACTION,
+                alarm_fraction=NEWTON_ALARM_FRACTION,
+            )
+            # The step's consecutive cuts against the number the timer allows before it gives up
+            cut_style = get_load_style(
+                value=report.cuts,
+                limit=maximum_cuts,
+                warn_fraction=CUT_WARN_FRACTION,
+                alarm_fraction=CUT_ALARM_FRACTION,
+            )
+            solver = Table(title="Solver", title_justify="left", box=None, pad_edge=False)
+            for column in (
+                "step",
+                "dt (day)",
+                "newton",
+                "newton total",
+                "per step",
+                "switches",
+                "cuts",
+                "total cuts",
+                "last step",
+            ):
+                solver.add_column(column, justify="right", style="cyan")
 
-        setup.add_row(
-            info.unit_system or "-",
-            f"{info.n_cells:,}",
-            f"{info.n_active_cells:,}",
-            f"{info.n_wells}",
-            info.precision,
-            f"{info.workspace_bytes / 2**20:,.0f} MiB",
-            f"{tolerance:g}",
-        )
+            solver.add_row(
+                f"{report.step}",
+                f"{report.step_size:.3g}",
+                Text(f"{report.newton_iterations}", style=work_style),
+                f"{self.newton_total}",
+                f"{self.newton_total / max(report.step, 1):.1f}",
+                f"{report.switches}",
+                Text(
+                    f"{report.cuts}/{maximum_cuts}" if maximum_cuts else f"{report.cuts}",
+                    style=cut_style,
+                ),
+                Text(f"{self.cuts}", style="yellow" if self.cuts else "dim"),
+                format_duration(report.wall_time),
+            )
+            blocks.append(solver)
 
-        parts: list[typing.Any] = [progress, "", setup, "", solver, "", convergence, "", reservoir]
-        time_table = self.build_time_table()
-        if time_table is not None:
-            parts += ["", time_table]
+        if CONVERGENCE_SECTION in shown:
+            convergence = Table(
+                title="Convergence", title_justify="left", box=None, pad_edge=False
+            )
+            convergence.add_column("component", style="cyan")
+            convergence.add_column("CNV", justify="right")
+            convergence.add_column("mass balance", justify="right")
+            for name, cnv, balance in zip(
+                info.components, report.cnv, report.mass_balance, strict=False
+            ):
+                convergence.add_row(
+                    name,
+                    Text(
+                        f"{cnv:.2e}",
+                        style=get_tolerance_style(
+                            value=cnv,
+                            tolerance=tolerance,
+                            relaxed_tolerance=newton_options.relaxed_newton_tolerance or 0.0,
+                        ),
+                    ),
+                    Text(
+                        f"{balance:.2e}",
+                        style=get_tolerance_style(
+                            value=balance,
+                            tolerance=newton_options.mass_balance_tolerance or tolerance,
+                        ),
+                    ),
+                )
+            blocks.append(convergence)
 
-        metrics = self.build_metrics_table(info=info, step=report.step)
-        if metrics is not None:
-            parts += ["", metrics]
+        if RESERVOIR_SECTION in shown:
+            unit = f" ({info.pressure_unit})" if info.pressure_unit else ""
+            reservoir = Table(
+                title=f"Reservoir{unit}", title_justify="left", box=None, pad_edge=False
+            )
+            for column in ("mean P", "min P", "max P", "max dP", "max dS"):
+                reservoir.add_column(column, justify="right", style="cyan")
 
-        if self.show_wells and report.wells:
+            reservoir.add_row(
+                f"{report.average_pressure:.1f}",
+                f"{report.minimum_pressure:.1f}",
+                f"{report.maximum_pressure:.1f}",
+                f"{report.maximum_pressure_change:.3g}",
+                f"{report.maximum_saturation_change:.3g}",
+            )
+            blocks.append(reservoir)
+
+        if TIME_SECTION in shown:
+            time_table = self.build_time_table()
+            if time_table is not None:
+                blocks.append(time_table)
+
+        if METRICS_SECTION in shown:
+            metrics = self.build_metrics_table(info=info, step=report.step)
+            if metrics is not None:
+                blocks.append(metrics)
+
+        if WELLS_SECTION in shown and report.wells:
             for title, style, injectors in (
                 ("Producers", "green", False),
                 ("Injectors", "blue", True),
@@ -475,20 +523,31 @@ class LivePanelObserver(RunObserver):
                             )
                         ),
                     )
-                parts += ["", wells]
+                blocks.append(wells)
 
-        if self.last_cut is not None:
-            parts += [
-                "",
+        if CUTS_SECTION in shown and self.last_cut is not None:
+            blocks.append(
                 Text(
                     f"last cut: step {self.last_cut.step} {self.last_cut.reason} "
                     f"at dt {self.last_cut.step_size:.3g}",
                     style="yellow",
-                ),
-            ]
+                )
+            )
 
-        if summary is not None and summary.steps:
-            parts += ["", Text(summary.describe_profile(), style="dim")]
+        if (
+            TIME_SECTION in shown
+            and summary is not None
+            and summary.profile is not None
+            and summary.steps
+        ):
+            blocks.append(Text(summary.describe_profile(), style="dim"))
+
+        # One blank line between the blocks that are shown, none above the first
+        parts: list[typing.Any] = []
+        for block in blocks:
+            if parts:
+                parts.append("")
+            parts.append(block)
 
         border, subtitle = "cyan", f"{info.n_active_cells} active cells, {info.precision}"
         if error is not None:

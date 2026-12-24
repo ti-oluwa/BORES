@@ -411,3 +411,84 @@ class TestSolverTime:
         console.print(panel.build_time_table())
         text = console.export_text()
         assert "75%" in text and "25%" in text
+
+
+class TestPanelSections:
+    """Any section of the live panel can be left out."""
+
+    MARKERS: typing.ClassVar[dict[str, str]] = {
+        "run": "elapsed",
+        "setup": "precision",
+        "solver": "newton total",
+        "convergence": "Convergence",
+        "reservoir": "Reservoir",
+        "time": "Solver time",
+        "metrics": "Fast",
+        "wells": "Producers (",
+        "cuts": "last cut",
+    }
+
+    @pytest.fixture(scope="class")
+    def draw(self):
+        import attrs
+        from rich.console import Console
+
+        from bores.simulation.monitoring.metrics import Metric
+        from bores.simulation.monitoring.reports import RejectionReport
+
+        class Capture(RunObserver):
+            def on_run_start(self, info) -> None:
+                self.info = info
+
+            def on_step_accepted(self, report) -> None:
+                self.report = report
+
+        capture = Capture()
+        run_with(capture)
+        info = attrs.evolve(
+            capture.info, metrics=(Metric(name="Fast", compute=lambda context: 1.0, unit="rb"),)
+        )
+        cut = RejectionReport(
+            step=1,
+            time=0.0,
+            step_size=1.0,
+            next_step_size=0.5,
+            reason="MAX_ITERATIONS",
+            newton_iterations=3,
+            cnv=(1.0,),
+            worst_cell=None,
+        )
+
+        def draw(sections) -> str:
+            panel = LivePanelObserver(sections=sections)
+            panel.info = info
+            panel.metric_values = {"Fast": (capture.report.step, 1.5)}
+            panel.on_step_rejected(cut)
+            panel.on_step_accepted(capture.report)
+            console = Console(record=True, width=110, force_terminal=False)
+            console.print(panel.render(capture.report))
+            return console.export_text()
+
+        return draw
+
+    def test_every_section_is_shown_by_default(self, draw) -> None:
+        text = draw(None)
+        for name, marker in self.MARKERS.items():
+            assert marker in text, name
+
+    def test_the_sections_are_those_that_can_be_asked_for(self) -> None:
+        from bores.simulation.monitoring.panel import PANEL_SECTIONS
+
+        assert set(PANEL_SECTIONS) == set(self.MARKERS)
+
+    @pytest.mark.parametrize("hidden", list(MARKERS))
+    def test_a_section_left_out_is_not_drawn_and_the_others_are(self, draw, hidden: str) -> None:
+        text = draw([name for name in self.MARKERS if name != hidden])
+        assert self.MARKERS[hidden] not in text
+        for name, marker in self.MARKERS.items():
+            if name != hidden:
+                assert marker in text, name
+
+    def test_an_unknown_section_is_refused_with_the_valid_ones(self) -> None:
+        with pytest.raises(ValidationError, match=r"bogus.*solver"):
+            LivePanelObserver(sections=["bogus"])

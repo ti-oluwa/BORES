@@ -24,17 +24,19 @@ from bores.simulation.monitoring.displays import (
 from bores.simulation.monitoring.history import HistoryObserver
 from bores.simulation.monitoring.metrics import DEFAULT_METRICS, Metric, MetricContext, metric
 from bores.simulation.monitoring.observers import RunObserver
-from bores.simulation.monitoring.panel import LivePanelObserver
+from bores.simulation.monitoring.panel import PANEL_SECTIONS, LivePanelObserver, PanelSection
 from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport, WellReport
 
 __all__ = [
     "DEFAULT_METRICS",
+    "PANEL_SECTIONS",
     "Display",
     "HistoryObserver",
     "LivePanelObserver",
     "LogObserver",
     "Metric",
     "MetricContext",
+    "PanelSection",
     "ProgressObserver",
     "RejectionReport",
     "RunInfo",
