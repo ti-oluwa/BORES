@@ -2316,3 +2316,196 @@ class TestLeverettJInversionWithEachCellsRock:
         assert per_cell.water_saturation[0] != pytest.approx(
             per_cell.water_saturation[1], abs=1e-3
         )
+
+
+class LinearGasWaterCapillaryPressure:
+    """`Pcgw = 6 (1 - Sw)`."""
+
+    def evaluate(
+        self,
+        water_saturation: FloatArray[OneDimension],
+        oil_saturation: FloatArray[OneDimension],
+        gas_saturation: FloatArray[OneDimension],
+        **endpoints: FloatArray[OneDimension],
+    ) -> dict[str, FloatArray[OneDimension]]:
+        return {"gas_water": 6.0 * (1.0 - np.asarray(water_saturation, dtype=float))}
+
+
+class TestMaximumWaterSaturation:
+    """Below the water contact a cell holds the largest water saturation of its tables, not 1."""
+
+    MAXIMUM = 0.88
+    SWC = 0.12
+
+    def capillary_saturations(self, *, maximum: Number | None) -> CapillarySaturations:
+        n = 3
+        zeros = np.zeros(n)
+        extra = {} if maximum is None else {"maximum_water_saturation": np.full(n, maximum)}
+        return initialization.get_saturations_from_capillary_pressure(
+            depths=np.array([0.0, 5.0, 10.0]),
+            oil_pressure=np.full(n, 100.0),
+            connate_water_saturation=np.full(n, self.SWC),
+            residual_oil_saturation_water=zeros,
+            residual_oil_saturation_gas=zeros,
+            residual_gas_saturation=zeros,
+            capillary_pressure=LinearCapillaryPressure(),  # type: ignore[arg-type]
+            # Pcow = Po - Pw is 4, 0.1 and -20: far above, near and far below the contact
+            water_profile=(np.array([0.0, 5.0, 10.0]), np.array([96.0, 99.9, 120.0])),
+            gas_profile=None,
+            dtype=np.float64,
+            saturation_samples=1001,
+            **extra,  # type: ignore[arg-type]
+        )
+
+    def test_a_cell_far_below_the_contact_holds_the_largest_water_saturation(self) -> None:
+        result = self.capillary_saturations(maximum=self.MAXIMUM)
+        assert result.water_saturation[2] == pytest.approx(self.MAXIMUM)
+
+    def test_the_transition_zone_above_the_largest_saturation_is_unchanged(self) -> None:
+        # Pcow = 0.1 gives Sw = 0.975 on a curve to 1, which the table's end at 0.88 cuts off
+        full = self.capillary_saturations(maximum=None)
+        cut = self.capillary_saturations(maximum=self.MAXIMUM)
+        assert full.water_saturation[2] == pytest.approx(1.0)
+        assert cut.water_saturation[1] == pytest.approx(self.MAXIMUM)
+        assert cut.water_saturation[0] == pytest.approx(full.water_saturation[0], abs=1e-3)
+
+    def test_a_table_that_ends_at_one_gives_the_same_saturations(self) -> None:
+        explicit = self.capillary_saturations(maximum=1.0)
+        default = self.capillary_saturations(maximum=None)
+        np.testing.assert_array_equal(explicit.water_saturation, default.water_saturation)
+
+    @pytest.mark.parametrize("with_capillary_pressure", [True, False])
+    def test_the_oil_left_below_the_contact_carries_the_dissolved_gas_of_its_depth(
+        self, spe1: tuple[DeckFile, SimulationCase], with_capillary_pressure: bool
+    ) -> None:
+        from bores.reservoir.equilibrium import EquilibriumRegion
+
+        _, case = spe1
+        tables = case.model.fluid.pvt.region(1).tables
+        depths = np.array([8300.0, 8450.0, 8500.0])
+        n = len(depths)
+        zeros = np.zeros(n)
+        arrays = initialization.initialize_center_point_equilibrium(
+            region=EquilibriumRegion(
+                datum_depth=8400.0,
+                datum_pressure=4800.0,
+                woc_depth=8420.0,
+                goc_depth=None,
+                unit_system=UnitSystem.FIELD,
+            ),
+            depths=depths,
+            connate_water_saturation=np.full(n, self.SWC),
+            maximum_water_saturation=np.full(n, self.MAXIMUM),
+            oil_table=tables.oil,
+            gas_table=tables.gas,
+            water_table=tables.water,
+            rsvd_table=None,
+            rvvd_table=None,
+            temperature=np.full(n, 200.0),
+            unit_system=UnitSystem.FIELD,
+            capillary_pressure=LinearCapillaryPressure() if with_capillary_pressure else None,  # type: ignore[arg-type]
+            residual_oil_saturation_water=zeros,
+            residual_oil_saturation_gas=zeros,
+            residual_gas_saturation=zeros,
+            dtype=np.float64,
+        )
+        np.testing.assert_allclose(arrays.water_saturation[1:], self.MAXIMUM)
+        np.testing.assert_allclose(1.0 - arrays.water_saturation[1:] - arrays.gas_saturation[1:], 1.0 - self.MAXIMUM)  # fmt: skip
+        assert np.all(arrays.solution_gor[1:] > 0.0)
+
+    @pytest.mark.parametrize("with_capillary_pressure", [True, False])
+    def test_a_gas_water_model_holds_the_largest_water_saturation_below_the_contact(
+        self, tables: PVTTables, with_capillary_pressure: bool
+    ) -> None:
+        from bores.initialization import initialize_gas_water_center_point_equilibrium
+        from bores.reservoir.equilibrium import EquilibriumRegion
+
+        depths = np.array([7900.0, 8100.0, 8200.0])
+        n = len(depths)
+        arrays = initialize_gas_water_center_point_equilibrium(
+            region=EquilibriumRegion(
+                datum_depth=8000.0,
+                datum_pressure=3500.0,
+                woc_depth=8000.0,
+                unit_system=UnitSystem.FIELD,
+            ),
+            depths=depths,
+            connate_water_saturation=np.full(n, 0.2),
+            maximum_water_saturation=np.full(n, 0.9),
+            gas_table=tables.gas,
+            water_table=tables.water,
+            temperature=np.full(n, 200.0),
+            unit_system=UnitSystem.FIELD,
+            capillary_pressure=LinearGasWaterCapillaryPressure()
+            if with_capillary_pressure
+            else None,  # type: ignore[arg-type]
+            dtype=np.float64,
+        )
+        np.testing.assert_allclose(arrays.water_saturation[1:], 0.9)
+        np.testing.assert_allclose(arrays.gas_saturation[1:], 0.1)
+
+    def test_the_largest_water_saturation_is_the_scaled_one_where_end_points_scale(self) -> None:
+        from bores.blackoil.satfunc.scaling.factories import EndpointScaling
+        from tests.blackoil.satfunc.capillary_pressure.test_scaled import make_endpoints
+
+        scaling = EndpointScaling(drainage=make_endpoints(maximum_water=0.8), n_cells=3)
+        rock = SimpleNamespace(maximum_water_saturation=np.full(3, 0.9))
+        largest = initialization.get_maximum_water_saturation(
+            rock=rock,  # type: ignore[arg-type]
+            scaling=scaling,
+            satfunc=None,
+            saturation_region=None,
+            n_cells=3,
+        )
+        np.testing.assert_allclose(largest, 0.8)
+
+    def test_the_largest_water_saturation_is_the_rock_s_when_nothing_scales(self) -> None:
+        rock = SimpleNamespace(maximum_water_saturation=np.array([0.9, 0.85]))
+        largest = initialization.get_maximum_water_saturation(
+            rock=rock,  # type: ignore[arg-type]
+            scaling=None,
+            satfunc=None,
+            saturation_region=None,
+            n_cells=2,
+        )
+        np.testing.assert_allclose(largest, [0.9, 0.85])
+
+    def test_the_largest_water_saturation_is_the_end_of_the_table_when_the_rock_gives_none(
+        self,
+    ) -> None:
+        table = SimpleNamespace(get_maximum_water_saturation=lambda: 0.88)
+        table_endpoints = {
+            name: 0.0
+            for name in (
+                "get_connate_water_saturation",
+                "get_critical_water_saturation",
+                "get_connate_gas_saturation",
+                "get_residual_gas_saturation",
+                "get_maximum_gas_saturation",
+                "get_residual_oil_saturation_water",
+                "get_residual_oil_saturation_gas",
+            )
+        }
+        for name, value in table_endpoints.items():
+            setattr(table, name, lambda value=value: value)
+        satfunc = SimpleNamespace(
+            region=lambda number: SimpleNamespace(relative_permeability=table)
+        )
+        largest = initialization.get_maximum_water_saturation(
+            rock=SimpleNamespace(maximum_water_saturation=None),  # type: ignore[arg-type]
+            scaling=None,
+            satfunc=satfunc,  # type: ignore[arg-type]
+            saturation_region=np.ones(2, dtype=np.int32),
+            n_cells=2,
+        )
+        np.testing.assert_allclose(largest, 0.88)
+
+    def test_the_largest_water_saturation_is_one_when_nothing_gives_it(self) -> None:
+        largest = initialization.get_maximum_water_saturation(
+            rock=SimpleNamespace(maximum_water_saturation=None),  # type: ignore[arg-type]
+            scaling=None,
+            satfunc=None,
+            saturation_region=None,
+            n_cells=2,
+        )
+        np.testing.assert_allclose(largest, [1.0, 1.0])

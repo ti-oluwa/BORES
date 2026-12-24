@@ -28,7 +28,9 @@ from bores.blackoil.satfunc.capillary_pressure.tables import (
 from bores.blackoil.satfunc.regions import SatFunc
 from bores.blackoil.satfunc.scaling.endpoints import (
     CellEndpoints,
+    gather_by_region,
     get_capillary_overrides,
+    get_table_saturations,
     make_table_axis_buffers,
 )
 from bores.blackoil.satfunc.scaling.factories import (
@@ -656,6 +658,51 @@ def get_capillary_endpoint_arrays(
     }
 
 
+def get_maximum_water_saturation(
+    *,
+    rock: Rock,
+    scaling: EndpointScaling | None,
+    satfunc: SatFunc | None,
+    saturation_region: IntCellArray | None,
+    n_cells: Integer,
+) -> CellArray:
+    """
+    Returns the largest water saturation each cell's tables reach, which is the water saturation
+    of a cell far enough below the water-oil contact.
+
+    It is the resolved end-point (`SWU`) where end-points scale the curves, otherwise the rock's
+    `SWU`, otherwise the end of the cell's own relative permeability table, and 1 where there
+    is no table.
+
+    :param rock: The rock.
+    :param scaling: The resolved end-points of the grid, or `None` if scaling is off.
+    :param satfunc: The saturation functions, or `None` without any.
+    :param saturation_region: `SATNUM` of every cell, needed to read the tables.
+    :param n_cells: Number of cells.
+    :returns: The largest water saturation of each cell, shape `(n_cells,)`.
+    """
+    largest: NumberArray[OneDimension]
+    if scaling is not None:
+        largest = scaling.drainage.maximum_water
+    elif rock.maximum_water_saturation is not None:
+        largest = rock.maximum_water_saturation  # type: ignore[assignment]
+    elif satfunc is not None and saturation_region is not None:
+        largest = gather_by_region(
+            regions=saturation_region,
+            values={
+                int(region): get_table_saturations(satfunc.region(region).relative_permeability)[
+                    "maximum_water"
+                ]
+                for region in np.unique(saturation_region)
+            },
+        )
+    else:
+        largest = np.ones(1)
+    return typing.cast(
+        "CellArray", np.array(np.broadcast_to(largest, (n_cells,)), dtype=np.float64)
+    )
+
+
 def get_capillary_overrides_of_cells(
     *,
     rock: Rock,
@@ -686,6 +733,7 @@ def get_saturations_from_capillary_pressure(
     saturation_samples: Integer | None = None,
     scaling: CellEndpoints | None = None,
     rock_overrides: dict[str, CellArray] | None = None,
+    maximum_water_saturation: CellArray | None = None,
 ) -> CapillarySaturations:
     """
     Recovers `Sw(z)` and `Sg(z)` from the capillary pressure the fluids sit at, which gives a
@@ -695,9 +743,10 @@ def get_saturations_from_capillary_pressure(
     pressure is `Pg(z) - Po(z)`, where `Po(z)` is the oil-phase pressure of a continuous oil
     column through the whole reservoir, including the part of it that lies in the gas cap
     and in the aquifer. Each region's `Pcow`/`Pcgo` curves are then inverted at those values.
-    Water saturation ranges from connate to 1, and gas saturation from 0 to `1 - Swc`, so a
-    cell far enough below the water-oil contact is fully water-filled and a cell far enough above
-    the gas-oil contact holds only gas and connate water.
+    Water saturation ranges from connate to the largest water saturation of the cell's tables
+    (1 unless they end lower), and gas saturation from 0 to `1 - Swc`, so a cell far enough below
+    the water-oil contact holds that largest water saturation, and the oil that is left, and a
+    cell far enough above the gas-oil contact holds only gas and connate water.
 
     The two inversions are independent, so a cell can end up with `Sw + Sg > 1`, which has
     no oil to hold the excess. This happens in a gas cap whose `Pcow` curve still reaches a
@@ -718,12 +767,21 @@ def get_saturations_from_capillary_pressure(
         them as the simulator does. Cells with the same ones share a curve.
     :param rock_overrides: The porosity and permeability of these cells, for a capillary pressure
         that depends on them (a Leverett J-function). Cells with the same ones share a curve.
+    :param maximum_water_saturation: The largest water saturation of each cell, which the water
+        curve ends at. Every cell has 1 when `None`.
     :returns: The saturations, and the capillary pressures the cells sit at.
     """
     if saturation_samples is None:
         saturation_samples = c.CAPILLARY_INVERSION_SATURATION_SAMPLES
     n = len(depths)
     swc = np.asarray(connate_water_saturation, dtype=dtype)
+    largest_water = np.broadcast_to(
+        np.asarray(
+            1.0 if maximum_water_saturation is None else maximum_water_saturation, dtype=dtype
+        ),
+        (n,),
+    )
+    largest_water = np.clip(largest_water, swc, 1.0)
     sorw = np.asarray(residual_oil_saturation_water, dtype=dtype)
     sorg = np.asarray(residual_oil_saturation_gas, dtype=dtype)
     sgr = np.asarray(residual_gas_saturation, dtype=dtype)
@@ -761,6 +819,7 @@ def get_saturations_from_capillary_pressure(
         sgr,  # type: ignore[arg-type]
         *rock_keys,  # type: ignore[arg-type]
         *scaling_keys,  # type: ignore[arg-type]
+        largest_water,  # type: ignore[arg-type]
     )
     # One cell of each curve says which end-points scale it
     representative_cells = np.zeros(unique_endpoints[0].shape[0], dtype=np.float64)
@@ -809,7 +868,9 @@ def get_saturations_from_capillary_pressure(
         endpoints: tuple[NumberArray[OneDimension], ...],
     ) -> tuple[NumberArray[TwoDimensions], NumberArray[TwoDimensions]]:
         connate = endpoints[0]
-        saturation_grid = connate[:, None] + fractions[None, :] * (1.0 - connate)[:, None]
+        saturation_grid = (
+            connate[:, None] + fractions[None, :] * (endpoints[-2] - connate)[:, None]
+        )
         flat_saturation = saturation_grid.ravel()
         pcow_grid = capillary_pressure.evaluate(
             flat_saturation,
@@ -846,7 +907,9 @@ def get_saturations_from_capillary_pressure(
         endpoints: tuple[NumberArray[OneDimension], ...],
     ) -> tuple[NumberArray[TwoDimensions], NumberArray[TwoDimensions]]:
         connate = endpoints[0]
-        saturation_grid = connate[:, None] + fractions[None, :] * (1.0 - connate)[:, None]
+        saturation_grid = (
+            connate[:, None] + fractions[None, :] * (endpoints[-2] - connate)[:, None]
+        )
         flat_water = saturation_grid.ravel()
         flat_zero = np.zeros_like(flat_water)
         arguments = {**endpoint_arguments(endpoints), **scaling_arguments(endpoints)}
@@ -977,11 +1040,16 @@ def initialize_center_point_equilibrium(
     scaling: CellEndpoints | None = None,
     rock_overrides: dict[str, CellArray] | None = None,
     active: npt.NDArray[np.bool_] | None = None,
+    maximum_water_saturation: CellArray | None = None,
     **kwargs: typing.Any,
 ) -> EquilibriumArrays:
     """
     Performs center-point `EQUIL` initialization. Evaluates pressure and saturation once
     at each cell's centroid depth (`region.accuracy_flag == 0`).
+
+    :param maximum_water_saturation: The largest water saturation of each cell, which a cell far
+        below the water-oil contact holds. The oil left in it is given the solution gas-oil ratio
+        of its depth. Every cell has 1 when `None`.
 
     :param active: Which of the cells take part in the flow simulation. The depth range that is
         integrated is taken from these cells, so inactive cells, whose depths do not matter
@@ -1391,6 +1459,7 @@ def initialize_center_point_equilibrium(
             saturation_samples=saturation_samples,
             scaling=scaling,
             rock_overrides=rock_overrides,
+            maximum_water_saturation=maximum_water_saturation,
         )
         water_saturation = capillary_saturations.water_saturation
         gas_saturation = capillary_saturations.gas_saturation
@@ -1411,7 +1480,7 @@ def initialize_center_point_equilibrium(
                 + capillary_saturations.oil_water_capillary_pressure[in_aquifer]
             )
     else:
-        # Sharp contact: `Sw = 1` below WOC, `Sw = swc` in the oil zone,
+        # Sharp contact: the largest water saturation below WOC, `Sw = swc` in the oil zone,
         # `Sg = 1 - swc` above GOC. No smooth transition zone.
         water_saturation = connate_water_saturation.astype(dtype, copy=False).copy()
         gas_saturation = np.zeros(n, dtype=dtype)
@@ -1421,7 +1490,13 @@ def initialize_center_point_equilibrium(
             water_saturation[in_gas_cap] = connate_water_saturation[in_gas_cap]
         if woc_depth is not None:
             in_aquifer = depths > woc_depth
-            water_saturation[in_aquifer] = 1.0
+            water_saturation[in_aquifer] = (
+                1.0
+                if maximum_water_saturation is None
+                else np.maximum(
+                    maximum_water_saturation[in_aquifer], connate_water_saturation[in_aquifer]
+                )
+            )
             gas_saturation[in_aquifer] = 0.0
 
     # Solution GOR / bubble-point pressure. Every cell is given the oil properties of its depth
@@ -1518,6 +1593,7 @@ def initialize_gas_water_center_point_equilibrium(
     saturation_samples: Integer | None = None,
     active: npt.NDArray[np.bool_] | None = None,
     scaling: CellEndpoints | None = None,
+    maximum_water_saturation: CellArray | None = None,
     **kwargs: typing.Any,
 ) -> EquilibriumArrays:
     """
@@ -1556,6 +1632,8 @@ def initialize_gas_water_center_point_equilibrium(
         Defaults to the `CAPILLARY_INVERSION_SATURATION_SAMPLES` constant.
     :param active: Which of the cells take part in the flow simulation, which set the depth range
         that is integrated. All of the cells when `None`.
+    :param maximum_water_saturation: The largest water saturation of each cell, which a cell far
+        below the contact holds, with gas in the rest of its pores. Every cell has 1 when `None`.
     :returns: The pressure, saturations and dissolved-phase arrays of the cells.
     :raises ValidationError: If the region has no gas-water contact, or a PVT table is missing.
     """
@@ -1635,6 +1713,17 @@ def initialize_gas_water_center_point_equilibrium(
 
     n = len(depths)
     swc = np.asarray(connate_water_saturation, dtype=dtype)
+    largest_water = np.clip(
+        np.broadcast_to(
+            np.asarray(
+                1.0 if maximum_water_saturation is None else maximum_water_saturation,
+                dtype=dtype,
+            ),
+            (n,),
+        ),
+        swc,
+        1.0,
+    )
     capillary_target = np.full(n, np.nan, dtype=dtype)
     if capillary_pressure is not None:
         sgr = (
@@ -1662,6 +1751,7 @@ def initialize_gas_water_center_point_equilibrium(
             no_residual_oil,
             sgr,  # type: ignore[arg-type]
             *scaling_keys,  # type: ignore[arg-type]
+            largest_water,  # type: ignore[arg-type]
         )
         # One cell of each curve says which end-points scale it
         representative_cells = np.zeros(unique_endpoints[0].shape[0], dtype=np.float64)
@@ -1673,7 +1763,9 @@ def initialize_gas_water_center_point_equilibrium(
             endpoints: tuple[NumberArray[OneDimension], ...],
         ) -> tuple[NumberArray[TwoDimensions], NumberArray[TwoDimensions]]:
             connate = endpoints[0]
-            saturation_grid = connate[:, None] + fractions[None, :] * (1.0 - connate)[:, None]
+            saturation_grid = (
+                connate[:, None] + fractions[None, :] * (endpoints[-2] - connate)[:, None]
+            )
             flat_water = saturation_grid.ravel()
             scaling_arguments: dict[str, typing.Any] = {}
             if scaling is not None and scales_table:
@@ -1719,7 +1811,7 @@ def initialize_gas_water_center_point_equilibrium(
         gas_saturation = 1.0 - water_saturation
     else:
         below_contact = depths > contact_depth
-        water_saturation = np.where(below_contact, 1.0, swc).astype(dtype, copy=False)
+        water_saturation = np.where(below_contact, largest_water, swc).astype(dtype, copy=False)
         gas_saturation = (1.0 - water_saturation).astype(dtype, copy=False)
 
     zeros = np.zeros(n, dtype=dtype)
@@ -2076,6 +2168,14 @@ def initialize_equilibrium_arrays(
         else None
     )
 
+    largest_water_saturation = get_maximum_water_saturation(
+        rock=reservoir.rock,
+        scaling=endpoint_scaling,
+        satfunc=satfunc,
+        saturation_region=saturation_region_index,
+        n_cells=n_cells,
+    )
+
     region_keys = np.unique(region_key)
     single_region = len(region_keys) == 1
     # Every cell belongs to exactly one group, so each array is fully written below
@@ -2154,6 +2254,7 @@ def initialize_equilibrium_arrays(
             saturation_samples=saturation_samples,
             scaling=endpoint_scaling.select(mask) if endpoint_scaling is not None else None,
             active=active_cells[mask] if active_cells is not None else None,
+            maximum_water_saturation=largest_water_saturation[mask],
         )
 
         if not gas_water_model and capillary_pressure_uses_rock(capillary_pressure):

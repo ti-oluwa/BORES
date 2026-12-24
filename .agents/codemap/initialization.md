@@ -12,3 +12,5 @@
 Tests: `tests/initialization/` (deck unit system, equilibrium, oil saturation input, phase pressure consistency, water–gas state).
 
 - Capillary inversion is scaled to each cell's end-points: `get_saturations_from_capillary_pressure(scaling=CellEndpoints)` keys the distinct curves on the scaling arrays too (`CAPILLARY_SCALING_FIELDS`) and evaluates the three-phase Pc table through them; `initialize_equilibrium_arrays` and `compute_initial_capillary_pressures` build the scaling with `build_endpoint_scaling`, the same call the simulator workspace makes. The gas-water initializer is not scaled.
+
+- Below the water-oil contact a cell holds its tables' largest water saturation, not 1: `get_maximum_water_saturation(rock, scaling, satfunc, saturation_region, n_cells)` gives it per cell (scaled `SWU`, else the rock's, else the end of the cell's relperm table, else 1) and `initialize_equilibrium_arrays` passes it as `maximum_water_saturation` to the three-phase and gas-water initializers. The capillary water curve runs from connate to it (it is part of the curve key), and the sharp-contact branches write it. The oil left keeps the Rs of its depth.
