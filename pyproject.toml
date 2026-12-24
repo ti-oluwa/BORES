@@ -58,7 +58,7 @@ dependencies = [
     "numpy>=2.0.0",
     "scipy>=1.13.0",
     "mkl-service>=2.4.2; sys_platform != 'darwin' and platform_machine == 'x86_64'",
-    "intel-cmplr-lib-rt>=2025.3.1; platform_machine == 'x86_64'",
+    "intel-cmplr-lib-rt>=2025.3.1; platform_machine == 'x86_64' and sys_platform != 'darwin'",
 
     "cachetools>=6.2.4",
     "cattrs>=25.3.0",

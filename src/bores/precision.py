@@ -98,7 +98,7 @@ def use_32bit_precision() -> None:
     set_dtype(np.float32)
 
 
-def get_floating_point_info(dtype: npt.DTypeLike = None) -> np.finfo[np.floating]:
+def get_floating_point_info(dtype: npt.DTypeLike = None) -> "np.finfo[np.floating]":
     """
     Gets the floating point information of a data type.
 
