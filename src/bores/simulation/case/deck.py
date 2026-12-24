@@ -71,7 +71,7 @@ from bores.wells.deck import (
 )
 from bores.wells.deck import load_summary_quantities as load_well_summary_quantities
 from bores.wells.model import TubingPerformance, WellSystem
-from bores.wells.schedule import check_vfp_references
+from bores.wells.schedule import check_thp_references, check_vfp_references
 
 __all__ = ["check_cell_counts", "check_deck_requirements", "load_case", "load_summary_schedule"]
 
@@ -822,6 +822,7 @@ def load_case(
     if wells is not None:
         try:
             check_vfp_references(well_system=wells, schedule=schedule)
+            check_thp_references(well_system=wells, schedule=schedule)
         except ValidationError as exc:
             raise CaseLoadError(
                 f"Invalid VFP table reference in deck file: {title!r}: {exc}"

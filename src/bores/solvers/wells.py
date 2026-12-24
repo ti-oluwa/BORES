@@ -86,6 +86,7 @@ from bores.wells.resolution.derivatives import (
 )
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.resolution.system import resolve_wells
+from bores.wells.resolution.validation import validate_well_resolution
 from bores.wells.workspace import WellsWorkspace
 
 logger = logging.getLogger(__name__)
@@ -298,6 +299,8 @@ def build_well_terms(
     """
     if cell_to_row is not None:
         mark_connections_without_rows(compiled=compiled, cell_to_row=cell_to_row)
+    get_tubing = get_tubing_performance or (lambda well_row: None)
+    validate_well_resolution(compiled_system=compiled, get_tubing_performance=get_tubing, spec=spec)
     offsets = compiled.perforations.well_offsets
     perforation_counts = np.diff(offsets)
     partner_capacity = 0
@@ -319,7 +322,7 @@ def build_well_terms(
             dtype=np.float64,
         ),
         hydrostatic_scale=hydrostatic_scale,
-        get_tubing_performance=get_tubing_performance or (lambda well_row: None),
+        get_tubing_performance=get_tubing,
         bhp_response=np.zeros((compiled.perforations.cell_indices.shape[0], 3)),
         partner_offsets=np.zeros(len(compiled.names) + 1, dtype=np.int64),
         partner_perforations=np.zeros(partner_capacity, dtype=np.int64),

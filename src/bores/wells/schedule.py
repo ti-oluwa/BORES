@@ -78,6 +78,7 @@ __all__ = [
     "WaterCutThreshold",
     "as_number_or_array",
     "broadcast_or_match",
+    "check_thp_references",
     "check_vfp_references",
     "expand_values",
     "get_many_matching_connection_rows",
@@ -1615,4 +1616,49 @@ def check_vfp_references(*, well_system: "WellSystem", schedule: "Schedule | Non
             "These VFP tables are not defined for the wells that use them: "
             + "; ".join(missing)
             + "."
+        )
+
+
+def check_thp_references(*, well_system: "WellSystem", schedule: "Schedule | None" = None) -> None:
+    """
+    Checks, before a run, that every well a schedule puts under a tubing head pressure control, or
+    gives a tubing head pressure limit, has a way to find a tubing head pressure.
+
+    A well has one if its tubing performance is a wellbore model or a collection of VFP tables.
+    Whether a collection holds the table the well names is `check_vfp_references`'s concern.
+
+    :param well_system: The wells, their controls and their tubing performance.
+    :param schedule: The run's schedule, if it has one.
+    :raises ValidationError: Listing every well that is asked for a tubing head pressure and has
+        no tubing performance, with where the ask comes from.
+    """
+    if schedule is None:
+        return
+
+    asks: list[tuple[str, str]] = []
+    for item in schedule.items:
+        for action in iter_actions(item.action):
+            if isinstance(action, SetWellControls):
+                modes = as_list(action.mode, count=len(action.well_names), field_name="mode")
+                asks.extend(
+                    (name, f"schedule item {item.name!r} (control)")
+                    for name, mode in zip(action.well_names, modes, strict=True)
+                    if mode in (ProducerControlMode.THP, InjectorControlMode.THP)
+                )
+            elif isinstance(action, SetLimits):
+                has_value = action.min_values is not None or action.max_values is not None
+                if has_value and LimitKind.THP in action.kinds:
+                    asks.extend(
+                        (name, f"schedule item {item.name!r} (limit)")
+                        for name in action.well_names
+                    )
+    missing = [
+        f"well {name!r} is asked for a tubing head pressure by {source}"
+        for name, source in asks
+        if name in well_system.wells and well_system.get_tubing_performance(name) is None
+    ]
+    if missing:
+        raise ValidationError(
+            "These wells have neither a `WellBoreModel` nor VFP tables to find a tubing head "
+            "pressure with: " + "; ".join(missing) + "."
         )

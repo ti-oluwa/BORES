@@ -992,6 +992,58 @@ class TestVfpPreflight:
         check_vfp_references(well_system=vfp_system(None, producer_table_number=7))
 
 
+class TestThpPreflight:
+    """A schedule that asks a well for a tubing head pressure it cannot find is refused."""
+
+    @staticmethod
+    def make_plan(*, action: object) -> object:
+        from bores.schedule import RunSequence, at, schedule
+
+        return schedule(at(time=10.0, action=RunSequence(actions=(action,)), name="squeeze"))
+
+    def test_a_well_put_under_thp_control_without_tubing_is_named_with_its_source(self) -> None:
+        from bores.errors import ValidationError
+        from bores.wells.controls import ProducerControlMode
+        from bores.wells.schedule import SetWellControls, check_thp_references
+
+        plan = self.make_plan(
+            action=SetWellControls(
+                well_names=("P1",), mode=ProducerControlMode.THP, target_thp=500.0
+            )
+        )
+        with pytest.raises(
+            ValidationError, match=r"well 'P1'.*schedule item 'squeeze' \(control\)"
+        ):
+            check_thp_references(
+                well_system=vfp_system(None, producer_table_number=7), schedule=plan
+            )
+
+    def test_a_thp_limit_without_tubing_is_named_with_its_source(self) -> None:
+        from bores.errors import ValidationError
+        from bores.wells.compile import LimitKind
+        from bores.wells.schedule import SetLimits, check_thp_references
+
+        plan = self.make_plan(
+            action=SetLimits(well_names=("P1",), kinds=(LimitKind.THP,), min_values=300.0)
+        )
+        with pytest.raises(ValidationError, match=r"well 'P1'.*\(limit\)"):
+            check_thp_references(
+                well_system=vfp_system(None, producer_table_number=7), schedule=plan
+            )
+
+    def test_a_well_with_tubing_is_accepted(self, tmp_path: Path) -> None:
+        from bores.wells.controls import ProducerControlMode
+        from bores.wells.schedule import SetWellControls, check_thp_references
+
+        tables = VFPTables.from_deck(producer_table(tmp_path))
+        plan = self.make_plan(
+            action=SetWellControls(
+                well_names=("P1",), mode=ProducerControlMode.THP, target_thp=500.0
+            )
+        )
+        check_thp_references(well_system=vfp_system(tables), schedule=plan)
+
+
 class TestCompdatOutsideGrid:
     """`COMPDAT` records outside the grid."""
 

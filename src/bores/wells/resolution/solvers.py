@@ -4,7 +4,7 @@ import typing
 
 import numpy as np
 
-from bores.errors import ValidationError, WellConvergenceError
+from bores.errors import ValidationError
 from bores.types import (
     Boolean,
     Integer,
@@ -44,6 +44,7 @@ from bores.wells.resolution.fixed_point import (
     solve_uniform,
 )
 from bores.wells.resolution.spec import ConnectionPressureMode, UnitFactors, WellControlSpec
+from bores.wells.resolution.status import NOT_CONVERGED, make_failure_error
 from bores.wells.resolution.tubing import WellTubing, compute_tubing_head_pressure
 from bores.wells.workspace import (
     PerforationWorkspace,
@@ -274,13 +275,16 @@ def raise_if_not_converged(
     :raises WellConvergenceError: If `result` didn't converge.
     """
     if not result.converged:
-        raise WellConvergenceError(
-            "The connection pressures and rates did not converge in "
-            f"{max_iterations} iterations at a reference pressure of "
-            f"{reference_pressure}: on the last iteration the total rate went from "
-            f"{result.previous_total_rate} to {result.total_rate}, against a relative tolerance of "
-            f"{tolerance}. A rate high enough that friction or "
-            "head takes the connection pressures past reservoir pressure can cause this."
+        raise make_failure_error(
+            code=NOT_CONVERGED,
+            details=[
+                reference_pressure,
+                result.previous_total_rate,
+                result.total_rate,
+                tolerance,
+                max_iterations,
+                0.0,
+            ],
         )
 
 
