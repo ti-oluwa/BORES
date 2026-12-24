@@ -42,7 +42,14 @@ class RunInfo:
     """Name of the precision of the states the run yields (the solve itself is double)."""
 
     newton_tolerance: Number = 0.0
-    """The tolerance the convergence measures are held to, `0` if not given."""
+    """`NewtonOptions.newton_tolerance`, the `CNV` a step aims for, `0` if not given."""
+
+    relaxed_newton_tolerance: Number = 0.0
+    """`NewtonOptions.relaxed_newton_tolerance`, the `CNV` a step is accepted at, `0` if not given."""
+
+    mass_balance_tolerance: Number = 0.0
+    """The `MB` a step must reach (`NewtonOptions.mass_balance_tolerance`, or `newton_tolerance`
+    where that is `None`), `0` if not given."""
 
     workspace_bytes: Integer = 0
     """Bytes of the arrays the solver holds for the run."""

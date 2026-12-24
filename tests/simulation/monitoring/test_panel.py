@@ -252,3 +252,29 @@ class TestPanelDrawRate:
     def test_a_rate_that_is_not_positive_is_refused(self, draws_per_second: float) -> None:
         with pytest.raises(ValidationError, match="draws_per_second"):
             LivePanelObserver(draws_per_second=draws_per_second)
+
+
+class TestGetToleranceStyle:
+    @pytest.mark.parametrize(
+        ("value", "tolerance", "relaxed_tolerance", "expected"),
+        [
+            (5e-5, 1e-4, 1e-3, "green"),
+            (1e-4, 1e-4, 1e-3, "green"),
+            (5e-4, 1e-4, 1e-3, "yellow"),
+            (1e-3, 1e-4, 1e-3, "yellow"),
+            (5e-3, 1e-4, 1e-3, "red"),
+            (5e-4, 1e-4, 0.0, "red"),
+            (5e-3, 0.0, 0.0, "green"),
+        ],
+    )
+    def test_the_colour_follows_the_tolerances_of_the_newton_options(
+        self, value: float, tolerance: float, relaxed_tolerance: float, expected: str
+    ) -> None:
+        from bores.simulation.monitoring.panel import get_tolerance_style
+
+        assert (
+            get_tolerance_style(
+                value=value, tolerance=tolerance, relaxed_tolerance=relaxed_tolerance
+            )
+            == expected
+        )

@@ -44,6 +44,25 @@ def format_or_dash(value: Number, spec: str) -> str:
     return "-" if value != value else format(value, spec)
 
 
+def get_tolerance_style(
+    *, value: Number, tolerance: Number, relaxed_tolerance: Number = 0.0
+) -> str:
+    """
+    Picks the colour of a convergence measure against the tolerances of the Newton options.
+
+    :param value: The measure.
+    :param tolerance: The tolerance it aims for, `0` if not known.
+    :param relaxed_tolerance: The tolerance it is still accepted at, `0` if there is none.
+    :returns: `"green"` where `value` is within `tolerance` (or the tolerance is not known),
+        `"yellow"` where it is above it but within `relaxed_tolerance`, else `"red"`.
+    """
+    if tolerance <= 0.0 or value <= tolerance:
+        return "green"
+    if relaxed_tolerance > tolerance and value <= relaxed_tolerance:
+        return "yellow"
+    return "red"
+
+
 def format_well_volume(value: Number, spec: str) -> Text | str:
     """
     Formats a well's rate or volume for the live panel, red where it runs against the well.
@@ -279,11 +298,22 @@ class LivePanelObserver(RunObserver):
         for name, cnv, balance in zip(
             info.components, report.cnv, report.mass_balance, strict=False
         ):
-            met = tolerance <= 0.0 or cnv <= tolerance
             convergence.add_row(
                 name,
-                Text(f"{cnv:.2e}", style="green" if met else "red"),
-                f"{balance:.2e}",
+                Text(
+                    f"{cnv:.2e}",
+                    style=get_tolerance_style(
+                        value=cnv,
+                        tolerance=tolerance,
+                        relaxed_tolerance=info.relaxed_newton_tolerance,
+                    ),
+                ),
+                Text(
+                    f"{balance:.2e}",
+                    style=get_tolerance_style(
+                        value=balance, tolerance=info.mass_balance_tolerance
+                    ),
+                ),
             )
 
         unit = f" ({info.pressure_unit})" if info.pressure_unit else ""

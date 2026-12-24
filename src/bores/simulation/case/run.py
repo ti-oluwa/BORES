@@ -489,6 +489,10 @@ def _run(
         components=tuple(phase.name.lower() for phase in workspace.phase_system.components),
         precision=np.dtype(case.output_dtype).name,
         newton_tolerance=base_options.newton_tolerance,
+        relaxed_newton_tolerance=base_options.relaxed_newton_tolerance,
+        mass_balance_tolerance=(
+            base_options.mass_balance_tolerance or base_options.newton_tolerance
+        ),
         workspace_bytes=count_bytes(workspace),
         metrics=metrics,
         title=case.title,
