@@ -617,7 +617,7 @@ class KrylovSolution(typing.NamedTuple):
     """The preconditioner the solve used, for a later solve to reuse."""
 
 
-def solve_krylov_system(
+def solve_system(
     *,
     blocked: bsr_array | bsr_matrix,
     rhs: npt.NDArray,

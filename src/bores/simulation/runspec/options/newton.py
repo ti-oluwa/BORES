@@ -124,24 +124,17 @@ class NewtonOptions:
     uses all of them.
     """
 
-    use_compiled_solvers: Boolean = True
+    use_compiled_solver: Boolean = True
     """
-    Whether a system of 3x3 blocks runs the compiled form of a solver (`"bicgstab"`, `"gmres"`,
-    `"lgmres"` or `"gcrotmk"`) with the block ILU(0), when `linear_preconditioner` is
-    `"block_ilu"`. It is 2 to 4 times faster than SciPy's on a small system and about 1.1 times on a
-    large one (Norne), where the preconditioner dominates. `linear_solver="auto"` uses it instead
-    of the direct solve for a system `direct_solve_row_limit` would solve directly, whatever the
-    preconditioner, and `"bicgstab"` then `"gmres"` for a larger one. A solve that does not
-    converge in `maximum_linear_iterations` (restart cycles for all but BiCGSTAB), or a system
-    with an aquifer coupling or scaling, is solved by SciPy.
-    """
-
-    small_system_tolerance: Number = attrs.field(default=1e-6, validator=attrs.validators.gt(0.0))
-    """
-    The relative residual the compiled solve of a small system (one `linear_solver="auto"` would
-    solve directly) reaches. It does not follow the forcing term
-    (`linear_tolerance`): a loose solve costs more Newton iterations and rejected steps than it
-    saves in the solve itself.
+    Whether the compiled form of a solver (`"bicgstab"`, `"gmres"`, `"lgmres"` or `"gcrotmk"`)
+    is used when the system has 3x3 blocks and `linear_preconditioner` is `"block_ilu"`. It
+    is 2 to 4 times faster than SciPy's on a small system and about 1.1 times on a large one
+    (Norne), where the preconditioner dominates. It solves to `linear_tolerance` (or the forcing
+    term) like every other solver. `linear_scaling` works with it: the scaled matrix is put back
+    into blocks and the solution is unscaled. `linear_solver="auto"` still solves a small system
+    directly. A solve that does not converge in `maximum_linear_iterations` (restart cycles for
+    all but BiCGSTAB) is solved by SciPy, and so is a system with an unscaled aquifer coupling,
+    which is carried as a border that has no 3x3 block form.
     """
 
     reuse_factorization: Boolean = False
@@ -160,6 +153,23 @@ class NewtonOptions:
 
     linear_preconditioner: PreconditionerStr | None = "block_ilu"
     """Preconditioner of the iterative linear solvers, ignored by `"direct"`."""
+
+    compiled_solver_enabled: bool = attrs.field(
+        init=False,
+        eq=False,
+        repr=False,
+        default=attrs.Factory(
+            lambda self: bool(
+                self.use_compiled_solver and self.linear_preconditioner == "block_ilu"
+            ),
+            takes_self=True,
+        ),
+    )
+    """
+    Whether a Krylov solve of a system of 3x3 blocks runs compiled: `use_compiled_solver` with
+    `linear_preconditioner="block_ilu"`. It is derived when the options are made, also by `update`
+    and `attrs.evolve`, so it cannot be set.
+    """
 
     linear_scaling: (
         typing.Literal["row", "column", "diagonal"]

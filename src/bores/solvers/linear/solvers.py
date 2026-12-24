@@ -115,7 +115,12 @@ def run_solver(
         )
     if name == "gcrotmk":
         return gcrotmk(  # type: ignore[no-any-return]
-            matrix, rhs, M=preconditioner, rtol=rtol, atol=atol, maxiter=int(maximum_iterations)
+            matrix,
+            rhs,
+            M=preconditioner,
+            rtol=rtol,
+            atol=atol,
+            maxiter=int(maximum_iterations),
         )
     raise ValidationError(f"Unknown solver: {name!r}. The solvers are {list(SOLVER_NAMES)}.")
 

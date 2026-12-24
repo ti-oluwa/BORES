@@ -23,7 +23,9 @@ from bores.solvers.linear.krylov import (
     KRYLOV_METHODS,
     BlockFactorization,
     KrylovSolution,
-    solve_krylov_system,
+)
+from bores.solvers.linear.krylov import (
+    solve_system as krylov_solver,
 )
 from bores.solvers.linear.merge import build_merged_blocks, convert_blocks_to_matrix
 from bores.solvers.linear.preconditioners import build_preconditioner
@@ -310,24 +312,11 @@ def compute_forcing_term(
     return min(max(term, tightest), loosest)
 
 
-def compiled_solvers(*, solver: typing.Any) -> tuple[str, ...]:
-    """
-    Returns the solvers of a `linear_solver` setting that have a compiled form, up to the first
-    that has not.
-
-    :param solver: A solver name or a sequence of solvers.
-    :returns: The names, in the order to try them.
-    """
-    names = (solver,) if isinstance(solver, str) else tuple(solver)
-    compiled = []
-    for name in names:
-        if not isinstance(name, str) or (name != "bicgstab" and name not in KRYLOV_METHODS):
-            break
-        compiled.append(name)
-    return tuple(compiled)
+COMPILED_SOLVERS = ("bicgstab", *KRYLOV_METHODS)
+"""The solvers that have a compiled form."""
 
 
-def solve_compiled(
+def compiled_solve(
     *,
     blocked: sparse.bsr_array,
     rhs: typing.Any,
@@ -361,7 +350,7 @@ def solve_compiled(
 
     limit = 10.0 * tolerance
     for factorization in (kept, None) if kept is not None else (None,):
-        result = solve_krylov_system(
+        result = krylov_solver(
             blocked=blocked,
             rhs=rhs,
             solver=name,
@@ -388,9 +377,16 @@ def solve_linear_system(
     Solves `J dx = -R` with the solver the options name, into `system.update`.
 
     The solver is any of the registry (`"direct"` is a sparse LU), run on the Jacobian with the
-    wells' cross entries and, if iterative, preconditioned by `newton_options.linear_preconditioner` (CPR is built for the block size of
-    the system). If all of them fail and `fallback_to_direct` is set, the iteration is solved
-    directly.
+    wells' cross entries and, if iterative, preconditioned by `newton_options.linear_preconditioner`
+    (CPR is built for the block size of the system). `"auto"` is `"direct"` up to
+    `direct_solve_row_limit` unknowns and BiCGSTAB then GMRES above it.
+
+    When `newton_options.compiled_solver_enabled` and the system has 3x3 blocks and no aquifer
+    border, the leading solvers that have a compiled form (`COMPILED_SOLVERS`) run compiled, on
+    the blocks. A scaled system is put back into 3x3 blocks (the scales are diagonal, so the
+    block pattern is the same) and its solution is unscaled. A compiled solve that fails, and
+    the solvers after it, run in SciPy. If all fail and `fallback_to_direct` is set, the
+    iteration is solved directly.
 
     :param workspace: The solver workspace, assembled.
     :param newton_options: The Newton settings, which carry the linear solver settings.
@@ -420,10 +416,10 @@ def solve_linear_system(
     blocked_hint = blocked if preconditioner == "block_ilu" and not scaled else None
 
     solver = newton_options.linear_solver
-    small_system = False
     if isinstance(solver, str) and solver == "auto":
-        small_system = size <= newton_options.direct_solve_row_limit
-        solver = "direct" if small_system else ("bicgstab", "gmres")
+        solver = (
+            "direct" if size <= newton_options.direct_solve_row_limit else ("bicgstab", "gmres")
+        )
 
     tolerance = float(newton_options.linear_tolerance if tolerance is None else tolerance)
     system_matrix: sparse.csr_array | None = None
@@ -452,22 +448,22 @@ def solve_linear_system(
 
     solution = None
     compiled: KrylovSolution | None = None
-    if (
-        newton_options.use_compiled_solvers
-        and block_size == 3
-        and border is None
-        and column_scale is None
-        and (small_system or newton_options.linear_preconditioner == "block_ilu")
-    ):
-        compiled_tolerance = newton_options.small_system_tolerance if small_system else tolerance
-        for name in compiled_solvers(
-            solver=("bicgstab", "gmres", "lgmres", "gcrotmk") if small_system else solver
-        ):
-            compiled = solve_compiled(
-                blocked=blocked,
-                rhs=rhs,
+    if newton_options.compiled_solver_enabled and block_size == 3 and border is None:
+        # Scaling keeps the 3x3 block pattern (each scale is diagonal), so the scaled matrix
+        # goes back to blocks, and the solution is unscaled below like any other.
+        compiled_blocked = (
+            system_matrix.tobsr(blocksize=(block_size, block_size))  # type: ignore[union-attr]
+            if scaled
+            else blocked
+        )
+        for name in (solver,) if isinstance(solver, str) else solver:
+            if name not in COMPILED_SOLVERS:
+                break
+            compiled = compiled_solve(
+                blocked=compiled_blocked,
+                rhs=system_rhs,
                 name=name,
-                tolerance=compiled_tolerance,
+                tolerance=tolerance,
                 newton_options=newton_options,
                 memory=memory,
             )
@@ -502,7 +498,7 @@ def solve_linear_system(
 
     system.update[:] = solution.reshape(system.update.shape)
     norm = np.linalg.norm(rhs)
-    if compiled is not None and solution is compiled.solution:
+    if compiled is not None and not scaled:
         return LinearSolveResult(
             residual_norm=compiled.residual_norm, iterations=compiled.iterations
         )
