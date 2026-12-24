@@ -19,6 +19,7 @@ import numpy as np
 from bores.deck.file import DEFAULT_KEYWORDS, DeckFile
 from bores.deck.keywords.solution import tvdpf_tracer
 from bores.errors import ValidationError
+from bores.filesystem.names import is_reserved_name
 from bores.grids.base import CellStatus
 from bores.reservoir.temperature import Temperature
 from bores.schedule.summary import SummaryReport
@@ -28,7 +29,6 @@ from bores.simulation.ensemble.resources.planning import (
     WORKER_MEMORY_FLOOR,
     estimate_member_memory,
 )
-from bores.simulation.ensemble.results.files import is_reserved_name
 from bores.types import Boolean, Integer, Number, UnitSystem
 from bores.wells.model import TubingPerformance
 

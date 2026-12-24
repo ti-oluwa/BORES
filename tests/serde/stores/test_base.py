@@ -20,6 +20,7 @@ from bores.serde.stores.base import (
     atomic_write,
     reraise_storage_error,
     resolve_indices,
+    validate_path,
 )
 from bores.serde.stores.factory import open_store
 from bores.serde.utils import AnyArray
@@ -758,3 +759,24 @@ class TestFiles:
     def test_an_option_the_backend_does_not_have_is_an_error(self, tmp_path: Path) -> None:
         with pytest.raises(TypeError, match="compressor"):
             open_store(tmp_path / "doc.h5", compressor="lz4")
+
+
+class TestValidatePathOnWindows:
+    """Names and lengths that Windows refuses are explained before anything is written."""
+
+    @pytest.mark.parametrize("name", ["aux.h5", "NUL.json", "con.zarr"])
+    def test_a_device_name_is_refused(self, name: str) -> None:
+        with pytest.raises(StorageError, match="device on Windows"):
+            validate_path(f"/data/{name}", platform="win32")
+
+    def test_a_device_name_is_fine_elsewhere(self) -> None:
+        assert validate_path("/data/aux.h5", platform="linux").name == "aux.h5"
+
+    def test_a_path_too_long_for_windows_is_refused_with_its_length(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "bores.filesystem.names.are_long_paths_enabled", lambda *, platform: False
+        )
+        with pytest.raises(StorageError, match="characters, and Windows allows 259"):
+            validate_path("/" + "a" * 250 + "/data.h5", platform="win32")

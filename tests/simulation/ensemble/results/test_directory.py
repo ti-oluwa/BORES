@@ -321,7 +321,7 @@ class TestResults:
         assert summary.finished == ("a",)
         assert not summary.results["a"].resumed
 
-    def test_a_file_is_flushed_to_the_disk_before_it_takes_its_name(
+    def test_a_file_is_flushed_before_it_takes_its_name_and_the_directory_after(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         calls: list[str] = []
@@ -338,7 +338,7 @@ class TestResults:
         monkeypatch.setattr(os, "fsync", record_fsync)
         monkeypatch.setattr(os, "replace", record_replace)
         write_file(path=tmp_path / "a.json", content=b"{}")
-        assert calls == ["fsync", "replace"]
+        assert calls == ["fsync", "replace", "fsync"]
         assert (tmp_path / "a.json").read_bytes() == b"{}"
 
     def test_temporary_files_last_as_long_as_a_result(self) -> None:
@@ -480,3 +480,27 @@ class TestResultsDirectoryOnAMountWithLocalLocks:
         monkeypatch.setattr(mounts, "list_mounts", lambda: [point])
         with pytest.raises(ValidationError, match="nolock"):
             drain(make_ensemble("a", output=EnsembleOutput(directory=tmp_path / "results")))
+
+
+class TestResultsDirectoryPathLength:
+    """Windows without long paths fails on the longest file of a member, so the directory says so."""
+
+    def test_a_directory_too_long_for_the_longest_member_id_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "bores.filesystem.names.are_long_paths_enabled", lambda *, platform: False
+        )
+        directory = ResultsDirectory.__new__(ResultsDirectory)
+        directory.path = tmp_path / ("d" * (259 - len(str(tmp_path)) - 60))
+        directory.files = EnsembleOutput().files
+        ensemble = make_ensemble("m" * 200)
+        with pytest.raises(ValidationError, match="Windows allows 259") as raised:
+            directory._check_path_length(ensemble=ensemble, platform="win32")
+        assert "200 characters" in str(raised.value)
+
+    def test_a_short_directory_is_fine(self, tmp_path: Path) -> None:
+        directory = ResultsDirectory.__new__(ResultsDirectory)
+        directory.path = tmp_path
+        directory.files = EnsembleOutput().files
+        directory._check_path_length(ensemble=make_ensemble("a"), platform="win32")

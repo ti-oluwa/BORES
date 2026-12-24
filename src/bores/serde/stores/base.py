@@ -17,9 +17,10 @@ from typing_extensions import ParamSpec, Self
 from bores.errors import BORESError, FileLockError, StorageError
 from bores.filesystem.files import exists_now, retry_while_open, sync_directory, sync_file
 from bores.filesystem.locks import FileLock
+from bores.filesystem.names import get_path_length_problem, is_reserved_name
 from bores.serde.base import Serializable, SerializableT
 from bores.serde.utils import close_iterator
-from bores.types import Number
+from bores.types import Boolean, Number
 
 __all__ = ["DEFAULT_WRITER_WAIT", "DataStore", "StoreSerializable", "get_claim_path"]
 
@@ -393,10 +394,38 @@ class DataStore(ABC, typing.Generic[SerializableT, HandleT]):
         return max(e.idx for e in metas) if metas else None
 
 
+STORE_EXTRA_LENGTH = 20
+"""Characters a store's longest extra file adds to its path: `.<name>.<8 characters>.partial` next to
+a file store."""
+
+DIRECTORY_STORE_EXTRA_LENGTH = 120
+"""Characters below a directory store's path: an entry, a dataset named by its keys, and a chunk."""
+
+
+def _check_windows_path(path: Path, *, is_directory: Boolean, platform: str) -> None:
+    """
+    :raises StorageError: If a name of the path is a Windows device, or the path is too long for
+        Windows as it is set up.
+    """
+    if is_reserved_name(path.name):
+        raise StorageError(
+            f"{path.name!r} is the name of a device on Windows, so a store cannot have it. "
+            "Use another name."
+        )
+    problem = get_path_length_problem(
+        path,
+        extra=DIRECTORY_STORE_EXTRA_LENGTH if is_directory else STORE_EXTRA_LENGTH,
+        platform=platform,
+    )
+    if problem is not None:
+        raise StorageError(problem)
+
+
 def validate_path(
     filepath: PathLike | str,
     expected_extension: str | None = None,
     is_directory: bool = False,
+    platform: str = sys.platform,
 ) -> Path:
     """
     Validates and normalizes a filepath for state storage. Nothing is created.
@@ -406,10 +435,15 @@ def validate_path(
         If None, no extension validation is performed
     :param is_directory: If True, validates that the path is suitable for a directory
         (no extension or matches expected extension for directory-based stores)
+    :param platform: `sys.platform` of the machine. On Windows a name that is a device (`aux.h5`,
+        `NUL.json`) and a path too long for it are refused here, with the reason, where Windows
+        itself gives `[WinError 5]` or `[WinError 66]`.
     :return: Validated Path object
     :raises StorageError: If filepath is invalid or has wrong extension
     """
     path = Path(filepath)
+    if platform == "win32":
+        _check_windows_path(path, is_directory=is_directory, platform=platform)
 
     if not str(path).strip():
         raise StorageError("Filepath cannot be empty")

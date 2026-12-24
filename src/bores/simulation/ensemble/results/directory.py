@@ -2,7 +2,9 @@
 
 import json
 import logging
+import os
 import shutil
+import sys
 import tempfile
 import typing
 import weakref
@@ -13,6 +15,7 @@ import attrs
 from bores.errors import LocalLocksError, ValidationError
 from bores.filesystem.files import refresh_directory
 from bores.filesystem.locks import FileLock
+from bores.filesystem.names import get_path_length_problem
 from bores.simulation.case.results import RunSummary
 from bores.simulation.ensemble.base import Ensemble
 from bores.simulation.ensemble.members import Member
@@ -21,6 +24,7 @@ from bores.simulation.ensemble.results.files import (
     LOCK_FILE,
     LOCKS_DIRECTORY,
     MEMBERS_DIRECTORY,
+    TEMPORARY_SUFFIX_LENGTH,
     EnsembleOutput,
     ResultFiles,
     to_plain,
@@ -87,6 +91,7 @@ class ResultsDirectory:
             return
 
         self.path = output.directory
+        self._check_path_length(ensemble=ensemble)
         self._check_unused(resume=output.resume)
         self.path.mkdir(parents=True, exist_ok=True)
         try:
@@ -111,6 +116,26 @@ class ResultsDirectory:
         except BaseException:
             self.release()
             raise
+
+    def _check_path_length(self, *, ensemble: Ensemble, platform: str = sys.platform) -> None:
+        """
+        :raises ValidationError: If, on Windows without long paths, the longest file of a member
+            would have a path longer than the system takes. It says how long, and what to do.
+        """
+        longest_id = max((len(str(member_id)) for member_id in ensemble.member_ids), default=0)
+        longest_name = max(len(name) for name in attrs.astuple(self.files))
+        extra = (
+            len(os.sep)
+            + len(MEMBERS_DIRECTORY)
+            + len(os.sep)
+            + longest_id
+            + len(os.sep)
+            + longest_name
+            + TEMPORARY_SUFFIX_LENGTH
+        )
+        problem = get_path_length_problem(self.path, extra=extra, platform=platform)
+        if problem is not None:
+            raise ValidationError(f"{problem} Member ids add up to {longest_id} characters.")
 
     def _check_unused(self, *, resume: Boolean) -> None:
         """

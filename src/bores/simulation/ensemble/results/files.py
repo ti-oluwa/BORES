@@ -15,18 +15,16 @@ import attrs
 import numpy as np
 
 from bores.errors import ValidationError
-from bores.filesystem.files import retry_while_open
+from bores.filesystem.files import retry_while_open, sync_directory
+from bores.filesystem.names import is_reserved_name
 from bores.types import Boolean
 
-__all__ = ["EnsembleOutput", "ResultFiles", "is_reserved_name"]
+__all__ = ["EnsembleOutput", "ResultFiles"]
 
 T = typing.TypeVar("T")
 
 RESERVED_CHARACTERS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 """Characters Windows does not allow in a file name. A colon would write to a hidden stream."""
-
-RESERVED_NAMES = re.compile(r"(con|prn|aux|nul|(com|lpt)[0-9\u00b9\u00b2\u00b3])", re.IGNORECASE)
-"""Names of devices on Windows, which are no files, with any extension or none."""
 
 MANIFEST_FILE = "manifest.json"
 """Default of `EnsembleOutput.manifest_file`: the file that marks a directory as holding the results
@@ -53,20 +51,13 @@ MEMBERS_DIRECTORY = "members"
 LOCKS_DIRECTORY = "locks"
 """The directory with a lock file for each member. It is fixed for the same reason as `LOCK_FILE`."""
 
+TEMPORARY_SUFFIX_LENGTH = len(f".{2**22}-{'0' * 8}.partial")
+"""Most characters `write_file` adds to a name: a dot, a process id of up to seven digits, a dash,
+eight hexadecimal digits and `.partial`."""
+
 PARTIAL_SUFFIX = ".partial"
 """What the name of a file ends with until it is whole. It is fixed, so that what a killed process
 left can be found."""
-
-
-def is_reserved_name(name: str) -> Boolean:
-    """
-    Says whether a name means a device on Windows. It is checked on every platform, so results can be
-    copied from one to another.
-
-    :param name: The name of a file or directory.
-    :returns: Whether it does, such as `"NUL"` or `"con.json"`.
-    """
-    return RESERVED_NAMES.fullmatch(name.split(".")[0].rstrip()) is not None
 
 
 def _check_file_name(*, name: str, setting: str) -> None:
@@ -206,6 +197,8 @@ def write_file(*, path: Path, content: bytes) -> None:
             # Without it a power cut can leave the renamed file empty
             os.fsync(file.fileno())
         retry_while_open(lambda: os.replace(temporary, path))
+        # Without it a power cut can undo the rename and lose the result
+        sync_directory(path.parent)
     except BaseException:
         with contextlib.suppress(OSError):
             temporary.unlink()
