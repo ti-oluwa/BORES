@@ -4,7 +4,7 @@ import attrs
 import numpy as np
 import pytest
 
-from bores.errors import WellConvergenceError
+from bores.errors import ValidationError, WellConvergenceError
 from bores.solvers.assembly import assemble_system, begin_step
 from bores.solvers.wells import (
     DEFAULT_GAS_LIQUID_SURFACE_TENSION,
@@ -13,15 +13,20 @@ from bores.solvers.wells import (
     compute_gas_liquid_surface_tension,
     compute_mean_surface_tension,
     compute_voidage_weights,
+    holds_connection_heads,
     raise_on_invalid_well,
     record_wells_step_start,
+    refresh_well_layout,
     restore_wells_step_start,
     scatter_well_rates,
 )
 from bores.solvers.workspace import SolverWorkspace, build_solver_workspace
 from bores.types import UnitSystem
 from bores.units import get_conversion_factors
-from bores.wells.compile import WellKind
+from bores.wells.compile import UNSET_INT, WellKind
+from bores.wells.coupling import get_well_connection_fluids
+from bores.wells.hydraulics.dispatch import compute_perforation_pressures
+from bores.wells.resolution.spec import ConnectionPressureMode
 from tests.solvers.factories import (
     make_case_with_bhp_wells,
     make_case_with_tubing_limit,
@@ -35,6 +40,7 @@ from tests.solvers.test_boundary import (
     INVERSE_REFERENCE_DENSITIES,
     build_properties,
 )
+from tests.wells.factories import WELLBORES
 
 TIME_STEP = 2.0
 
@@ -653,17 +659,199 @@ class TestFrozenConnectionHeads:
         workspace.state.x[:, 1] = 0.4
         check_diagonal_blocks_against_finite_differences(workspace)
 
-    def test_a_well_with_a_wellbore_model_has_no_head(self) -> None:
-        case = make_case_with_tubing_limit(thp=500.0)
+    @staticmethod
+    def attach_wellbore_models(
+        workspace: SolverWorkspace, *, name: str = "homogeneous"
+    ) -> WellTerms:
+        """The well terms of `workspace` with a wellbore model on every well."""
+        terms = workspace.wells
+        assert terms is not None
+        model = WELLBORES[name](tubing_inner_diameter=2.5, unit_system=UnitSystem.FIELD)
+        return terms._replace(get_tubing_performance=lambda row: model)
+
+    @pytest.mark.parametrize("name", ["homogeneous", "beggs_brill", "gray"])
+    def test_a_well_with_a_wellbore_model_holds_the_walk_of_its_model(self, name: str) -> None:
+        _, workspace = make_case_with_wells(name="layered_five_spot")
+        terms = self.attach_wellbore_models(workspace, name=name)
+        assemble(workspace._replace(wells=terms))
+        compiled = terms.compiled
+        coupling = terms.coupling
+        row = int(np.flatnonzero(compiled.well_kinds == WellKind.PRODUCER)[0])
+        slots = slice(int(coupling.flowing_offsets[row]), int(coupling.flowing_offsets[row + 1]))
+        heads = terms.connection_heads[slots]
+        assert heads.shape[0] == 3
+        assert heads[0] == pytest.approx(0.0, abs=1e-6)
+        assert np.all(np.diff(heads) > 0.0)
+
+        # The walk of the model from the pressure the well started the step with, which a well
+        # never solved takes as the mean of its cells
+        perforations = compiled.perforations
+        rows = coupling.flowing_perforations[slots]
+        cell_pressures = coupling.fluids.pressures[slots] + heads
+        reference_pressure = float(np.mean(cell_pressures))
+        model = terms.get_tubing_performance(row)
+        expected = compute_perforation_pressures(
+            wellbore=model,
+            reference_depth=float(compiled.reference_depths[row]),
+            reference_measured_depth=float(compiled.reference_measured_depths[row]),
+            reference_pressure=reference_pressure,
+            representative_depths=np.asarray(perforations.representative_depths[rows], np.float64),
+            representative_measured_depths=np.asarray(
+                perforations.representative_measured_depths[rows], np.float64
+            ),
+            connection_fluids=get_well_connection_fluids(coupling, well_row=row),
+            connection_oil_rates=np.zeros(3),
+            connection_water_rates=np.zeros(3),
+            connection_gas_rates=np.zeros(3),
+            is_injector=False,
+        )
+        np.testing.assert_allclose(heads, expected - reference_pressure, rtol=1e-10, atol=1e-9)
+
+    def test_the_heads_of_a_well_with_a_wellbore_model_do_not_change_between_iterates(
+        self,
+    ) -> None:
+        _, workspace = make_case_with_wells(name="layered_five_spot")
+        terms = self.attach_wellbore_models(workspace)
+        held_workspace = workspace._replace(wells=terms)
+        assemble(held_workspace)
+        held = terms.connection_heads.copy()
+        assert held.any()
+        for rates in (
+            terms.workspace.connection_oil_rates,
+            terms.workspace.connection_water_rates,
+        ):
+            rates[:] = rates * 7.0 + 5.0
+        assemble_system(workspace=held_workspace, time_step_size=TIME_STEP)
+        np.testing.assert_array_equal(terms.connection_heads, held)
+
+    def test_the_wells_see_the_cell_pressure_less_the_head_with_the_pressure_applied_unchanged(
+        self,
+    ) -> None:
+        _, workspace = make_case_with_bhp_wells(
+            name="layered_five_spot", producer_bhp=3000.0, injector_bhp=5000.0
+        )
+        terms = self.attach_wellbore_models(workspace)
+        assemble(workspace._replace(wells=terms))
+        coupling = terms.coupling
+        for row in range(len(terms.compiled.names)):
+            start, stop = coupling.flowing_offsets[row], coupling.flowing_offsets[row + 1]
+            reported = terms.workspace.connection_pressures[
+                coupling.flowing_perforations[start:stop]
+            ]
+            np.testing.assert_allclose(
+                reported,
+                terms.workspace.bhps[row] + terms.connection_heads[start:stop],
+                rtol=1e-12,
+            )
+
+    def test_a_well_held_to_a_tubing_head_pressure_limit_still_meets_it(self) -> None:
+        case = make_case_with_tubing_limit(thp=1500.0)
         workspace = build_solver_workspace(
             case=case, simulation_workspace=case.build_workspace(dtype=np.float64)
         )
         terms = workspace.wells
         assert terms is not None
         assemble(workspace)
-        slots = self.get_producer_slots(terms)
-        assert slots.stop > slots.start
-        assert not terms.connection_heads[slots].any()
+        row = int(np.flatnonzero(terms.compiled.well_kinds == WellKind.PRODUCER)[0])
+        wells = terms.workspace
+        assert wells.active_limit_rows[row] != UNSET_INT
+        assert wells.thps[row] == pytest.approx(1500.0, rel=1e-3)
+        assert wells.surface_oil_rates[row] > 0.0
+
+    def test_the_diagonal_blocks_match_finite_differences_with_the_heads_of_a_model_held(
+        self,
+    ) -> None:
+        _, workspace = make_case_with_bhp_wells(
+            name="layered_five_spot", producer_bhp=3000.0, injector_bhp=5000.0
+        )
+        terms = self.attach_wellbore_models(workspace)
+        held_workspace = workspace._replace(wells=terms)
+        held_workspace.state.x[:, 1] = 0.4
+        check_diagonal_blocks_against_finite_differences(held_workspace)
+
+    def test_a_head_that_is_not_finite_names_the_well(self) -> None:
+        _, workspace = make_case_with_wells(name="layered_five_spot")
+        terms = self.attach_wellbore_models(workspace)
+        assemble(workspace._replace(wells=terms))
+        terms.workspace.connection_oil_rates[:] = np.inf
+        terms.heads_are_stale[0] = True
+        with pytest.raises(WellConvergenceError, match=rf"{terms.compiled.names[0]!r}"):
+            assemble_system(workspace=workspace._replace(wells=terms), time_step_size=TIME_STEP)
+
+    def test_a_well_that_does_not_flow_and_has_no_model_leaves_the_others_their_heads(
+        self,
+    ) -> None:
+        _, workspace = make_case_with_wells(name="layered_five_spot")
+        terms = workspace.wells
+        assert terms is not None
+        compiled = terms.compiled
+        producer = int(np.flatnonzero(compiled.well_kinds == WellKind.PRODUCER)[0])
+        model = WELLBORES["homogeneous"](tubing_inner_diameter=2.5, unit_system=UnitSystem.FIELD)
+        hydraulic = terms._replace(
+            spec=attrs.evolve(
+                terms.spec, connection_pressure_mode=ConnectionPressureMode.HYDRAULIC
+            ),
+            get_tubing_performance=lambda row: model if row == producer else None,
+        )
+        # The injector's connections are shut, so it does not flow and has no model to need
+        offsets = compiled.perforations.well_offsets
+        shut = [row for row in range(len(compiled.names)) if row != producer]
+        perforations = compiled.perforations
+        saved = perforations.completion_statuses.copy()
+        for row in shut:
+            perforations.completion_statuses[offsets[row] : offsets[row + 1]] = 0
+        refresh_well_layout(workspace=workspace, cell_center_depths=hydraulic.cell_center_depths)
+        try:
+            assert holds_connection_heads(terms=hydraulic)
+            assemble(workspace._replace(wells=hydraulic))
+        finally:
+            perforations.completion_statuses[:] = saved
+            refresh_well_layout(
+                workspace=workspace, cell_center_depths=hydraulic.cell_center_depths
+            )
+        coupling = hydraulic.coupling
+        slots = slice(
+            int(coupling.flowing_offsets[producer]), int(coupling.flowing_offsets[producer + 1])
+        )
+        assert np.all(np.diff(hydraulic.connection_heads[slots]) > 0.0)
+
+    @pytest.mark.parametrize("has_model", [True, False], ids=["with_model", "without_model"])
+    def test_a_stopped_well_takes_part_in_the_decision_as_an_open_one_does(
+        self, has_model: bool
+    ) -> None:
+        _, workspace = make_case_with_wells(name="layered_five_spot")
+        terms = workspace.wells
+        assert terms is not None
+        compiled = terms.compiled
+        model = WELLBORES["homogeneous"](tubing_inner_diameter=2.5, unit_system=UnitSystem.FIELD)
+        hydraulic = terms._replace(
+            spec=attrs.evolve(
+                terms.spec, connection_pressure_mode=ConnectionPressureMode.HYDRAULIC
+            ),
+            get_tubing_performance=lambda row: model if has_model else None,
+        )
+        saved = compiled.open_statuses.copy()
+        compiled.open_statuses[:] = 2
+        try:
+            if has_model:
+                assert holds_connection_heads(terms=hydraulic)
+            else:
+                with pytest.raises(ValidationError, match="HYDRAULIC"):
+                    holds_connection_heads(terms=hydraulic)
+        finally:
+            compiled.open_statuses[:] = saved
+
+    def test_a_well_without_a_model_is_refused_under_hydraulic_pressures_as_ever(self) -> None:
+        _, workspace = make_case_with_wells(name="layered_five_spot")
+        terms = workspace.wells
+        assert terms is not None
+        hydraulic = terms._replace(
+            spec=attrs.evolve(
+                terms.spec, connection_pressure_mode=ConnectionPressureMode.HYDRAULIC
+            )
+        )
+        with pytest.raises(ValidationError, match="HYDRAULIC"):
+            assemble(workspace._replace(wells=hydraulic))
 
     def test_no_well_has_a_head_with_gravity_off(self) -> None:
         _, workspace = make_case_with_wells(name="layered_five_spot")

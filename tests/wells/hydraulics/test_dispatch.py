@@ -431,3 +431,86 @@ class TestHeadAcrossABendWithTubingFluids:
         vertical, bent = changes
         assert vertical > 100.0
         assert bent == pytest.approx(vertical, rel=1e-6)
+
+
+class TestPerforationPressuresFromTable:
+    """A wellbore model with a tubing fluid table walks its connections with the fluids of the table."""
+
+    @staticmethod
+    def make_model(*, use_table: bool) -> tuple[WellBoreModel, TubingFluidTable]:
+        from bores.deck import DeckFile
+        from bores.simulation.case.deck import load_case
+        from bores.types import UnitSystem
+        from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
+        from bores.wells.hydraulics.tubing_fluids import build_tubing_fluid_table
+
+        case = load_case(
+            DeckFile.from_file("data/SPE1CASE1.DATA", encoding="utf-8"), temperature=200.0
+        )
+        table = build_tubing_fluid_table(
+            pvt_tables=case.model.fluid.pvt.regions[1].tables,
+            temperature=200.0,
+            gas_liquid_surface_tension=20.0,
+        )
+        model = homogeneous_wellbore(
+            tubing_inner_diameter=2.5,
+            unit_system=UnitSystem.FIELD,
+            tubing_fluid_table=table,
+            use_tubing_fluid_table=use_table,
+        )
+        return model, table
+
+    @staticmethod
+    def make_arguments() -> dict[str, object]:
+        from tests.wells.factories import make_connection_fluids
+
+        return dict(
+            reference_depth=8300.0,
+            reference_measured_depth=8300.0,
+            reference_pressure=3500.0,
+            representative_depths=np.array([8300.0, 8330.0, 8360.0]),
+            representative_measured_depths=np.array([8300.0, 8330.0, 8360.0]),
+            connection_fluids=make_connection_fluids(count=3),
+            connection_oil_rates=np.array([100.0, 150.0, 50.0]),
+            connection_water_rates=np.array([10.0, 0.0, 5.0]),
+            connection_gas_rates=np.array([20.0, 30.0, 10.0]),
+            is_injector=False,
+        )
+
+    def test_the_walk_is_the_one_that_reads_the_table(self) -> None:
+        from bores.wells.hydraulics.base import make_single_bore_tree
+        from bores.wells.hydraulics.dispatch import compute_perforation_pressures
+        from bores.wells.hydraulics.homogeneous import walk_perforation_pressures_from_table
+
+        model, table = self.make_model(use_table=True)
+        arguments = self.make_arguments()
+        actual = compute_perforation_pressures(wellbore=model, **arguments)
+        expected = np.empty(3)
+        walk_perforation_pressures_from_table(
+            model=model.options,
+            tubing_fluid_table=table,
+            branches=make_single_bore_tree(dtype=np.float64),
+            pressures=expected,
+            **arguments,
+        )
+        np.testing.assert_array_equal(actual, expected)
+
+    def test_the_walk_is_written_into_the_array_it_is_given(self) -> None:
+        from bores.wells.hydraulics.dispatch import compute_perforation_pressures
+
+        model, _ = self.make_model(use_table=True)
+        out = np.full(3, np.nan)
+        returned = compute_perforation_pressures(wellbore=model, out=out, **self.make_arguments())
+        assert returned is out
+        assert np.isfinite(out).all()
+
+    def test_a_model_that_does_not_use_its_table_walks_with_the_fluids_of_the_cells(self) -> None:
+        from bores.wells.hydraulics.dispatch import compute_perforation_pressures
+
+        with_table, _ = self.make_model(use_table=True)
+        without_table, _ = self.make_model(use_table=False)
+        arguments = self.make_arguments()
+        assert not np.array_equal(
+            compute_perforation_pressures(wellbore=with_table, **arguments),
+            compute_perforation_pressures(wellbore=without_table, **arguments),
+        )

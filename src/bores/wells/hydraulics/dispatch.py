@@ -2,9 +2,16 @@
 
 import typing
 
+import numpy as np
+
 from bores.errors import ValidationError
 from bores.types import Number, NumberArray, OneDimension
-from bores.wells.hydraulics.base import WellBoreModel
+from bores.wells.hydraulics.base import (
+    BranchTree,
+    ConnectionFluids,
+    WellBoreModel,
+    make_single_bore_tree,
+)
 from bores.wells.hydraulics.beggs_and_brill import (
     compute_perforation_pressures as compute_beggs_brill_perforation_pressures,
 )
@@ -13,6 +20,9 @@ from bores.wells.hydraulics.beggs_and_brill import (
 )
 from bores.wells.hydraulics.beggs_and_brill import (
     compute_tubing_head_pressure_from_table as compute_beggs_and_brill_tubing_head_pressure_from_table,
+)
+from bores.wells.hydraulics.beggs_and_brill import (
+    walk_perforation_pressures_from_table as walk_beggs_and_brill_from_table,
 )
 from bores.wells.hydraulics.gray import (
     compute_perforation_pressures as compute_gray_perforation_pressures,
@@ -23,6 +33,9 @@ from bores.wells.hydraulics.gray import (
 from bores.wells.hydraulics.gray import (
     compute_tubing_head_pressure_from_table as compute_gray_tubing_head_pressure_from_table,
 )
+from bores.wells.hydraulics.gray import (
+    walk_perforation_pressures_from_table as walk_gray_from_table,
+)
 from bores.wells.hydraulics.hagedorn_brown import (
     compute_perforation_pressures as compute_hagedorn_brown_perforation_pressures,
 )
@@ -31,6 +44,9 @@ from bores.wells.hydraulics.hagedorn_brown import (
 )
 from bores.wells.hydraulics.hagedorn_brown import (
     compute_tubing_head_pressure_from_table as compute_hagedorn_brown_tubing_head_pressure_from_table,
+)
+from bores.wells.hydraulics.hagedorn_brown import (
+    walk_perforation_pressures_from_table as walk_hagedorn_brown_from_table,
 )
 from bores.wells.hydraulics.homogeneous import (
     compute_perforation_pressures as compute_homogeneous_perforation_pressures,
@@ -41,6 +57,9 @@ from bores.wells.hydraulics.homogeneous import (
 from bores.wells.hydraulics.homogeneous import (
     compute_tubing_head_pressure_from_table as compute_homogeneous_tubing_head_pressure_from_table,
 )
+from bores.wells.hydraulics.homogeneous import (
+    walk_perforation_pressures_from_table as walk_homogeneous_from_table,
+)
 from bores.wells.hydraulics.woldesemayat_ghajar import (
     compute_perforation_pressures as compute_woldesemayat_ghajar_perforation_pressures,
 )
@@ -50,9 +69,13 @@ from bores.wells.hydraulics.woldesemayat_ghajar import (
 from bores.wells.hydraulics.woldesemayat_ghajar import (
     compute_tubing_head_pressure_from_table as compute_woldesemayat_ghajar_tubing_head_pressure_from_table,
 )
+from bores.wells.hydraulics.woldesemayat_ghajar import (
+    walk_perforation_pressures_from_table as walk_woldesemayat_ghajar_from_table,
+)
 
 __all__ = [
     "compute_perforation_pressures",
+    "compute_perforation_pressures_from_table",
     "compute_tubing_head_pressure",
     "compute_tubing_head_pressure_from_table",
 ]
@@ -87,6 +110,15 @@ PERFORATION_PRESSURE_SOLVERS: dict[str, PerforationPressuresSolver] = {
     "hagedorn_brown": compute_hagedorn_brown_perforation_pressures,
     "gray": compute_gray_perforation_pressures,
     "woldesemayat_ghajar": compute_woldesemayat_ghajar_perforation_pressures,
+}
+
+PERFORATION_PRESSURE_FROM_TABLE_WALKS: dict[str, typing.Callable[..., None]] = {
+    "homogeneous": walk_homogeneous_from_table,
+    "beggs_brill": walk_beggs_and_brill_from_table,
+    "beggs_and_brill": walk_beggs_and_brill_from_table,
+    "hagedorn_brown": walk_hagedorn_brown_from_table,
+    "gray": walk_gray_from_table,
+    "woldesemayat_ghajar": walk_woldesemayat_ghajar_from_table,
 }
 
 THP_SOLVERS: dict[str, TubingHeadPressureSolver] = {
@@ -125,10 +157,100 @@ def compute_perforation_pressures(
             "choose a connection pressure mode in the well-control solver."
         )
 
+    if wellbore.use_tubing_fluid_table:
+        return compute_perforation_pressures_from_table(wellbore=wellbore, **kwargs)
+
     compute = PERFORATION_PRESSURE_SOLVERS.get(wellbore.name)
     if compute is None:
         raise ValidationError(f"Unknown `WellBoreModel` name: {wellbore.name!r}")
     return typing.cast("NumberArray[OneDimension]", compute(model=wellbore.options, **kwargs))
+
+
+def compute_perforation_pressures_from_table(
+    *,
+    wellbore: WellBoreModel,
+    reference_depth: Number,
+    reference_measured_depth: Number,
+    reference_pressure: Number,
+    connection_oil_rates: NumberArray[OneDimension],
+    connection_water_rates: NumberArray[OneDimension],
+    connection_gas_rates: NumberArray[OneDimension],
+    representative_depths: NumberArray[OneDimension],
+    representative_measured_depths: NumberArray[OneDimension],
+    connection_fluids: ConnectionFluids,
+    is_injector: bool,
+    branches: BranchTree | None = None,
+    out: NumberArray[OneDimension] | None = None,
+) -> NumberArray[OneDimension]:
+    """
+    Computes the pressure at each connection, with the fluids of every stretch of the wellbore read
+    from `wellbore.tubing_fluid_table` at the pressure there, using the correlation named by
+    `wellbore.name`.
+
+    :param wellbore: `WellBoreModel` naming a hydraulics correlation, with `tubing_fluid_table`.
+    :param reference_depth: The well's BHP/THP reporting datum.
+    :param reference_measured_depth: Measured depth along the wellbore of `reference_depth`.
+    :param reference_pressure: Pressure at `reference_depth`.
+    :param connection_oil_rates: Each connection's own oil rate, at reservoir conditions.
+    :param connection_water_rates: Each connection's own water rate, at reservoir conditions.
+    :param connection_gas_rates: Each connection's own gas rate, at reservoir conditions.
+    :param representative_depths: One vertical depth per connection.
+    :param representative_measured_depths: One measured depth along the wellbore per connection.
+    :param connection_fluids: Reservoir conditions at each connection.
+    :param is_injector: Whether this well is an injector.
+    :param branches: How the branches of the wellbore join. A single bore if not given.
+    :param out: Optional preallocated output array, one entry per connection.
+    :returns: Pressure at each connection.
+    :raises ValidationError: If `wellbore` has no `tubing_fluid_table`, or its name isn't
+        recognized.
+    :raises ValueError: If the per-connection inputs don't all have the same length, or `out`
+        is the wrong length.
+    """
+    if wellbore.tubing_fluid_table is None:
+        raise ValidationError("This needs a `WellBoreModel` with `tubing_fluid_table`.")
+
+    walk = PERFORATION_PRESSURE_FROM_TABLE_WALKS.get(wellbore.name)
+    if walk is None:
+        raise ValidationError(f"Unknown `WellBoreModel` name: {wellbore.name!r}")
+
+    count = len(representative_depths)
+    if not (
+        len(representative_measured_depths)
+        == len(connection_oil_rates)
+        == len(connection_water_rates)
+        == len(connection_gas_rates)
+        == len(connection_fluids.pressures)
+        == count
+    ):
+        raise ValueError("All per-connection inputs must have the same length.")
+    if out is not None and len(out) != count:
+        raise ValueError("If given, `out` must have one entry per connection.")
+
+    pressures = (
+        typing.cast("NumberArray[OneDimension]", out)
+        if out is not None
+        else typing.cast(
+            "NumberArray[OneDimension]",
+            np.empty(count, dtype=np.asarray(representative_depths).dtype),
+        )
+    )
+    walk(
+        model=wellbore.options,
+        reference_depth=reference_depth,
+        reference_measured_depth=reference_measured_depth,
+        reference_pressure=reference_pressure,
+        connection_oil_rates=connection_oil_rates,
+        connection_water_rates=connection_water_rates,
+        connection_gas_rates=connection_gas_rates,
+        representative_depths=representative_depths,
+        representative_measured_depths=representative_measured_depths,
+        connection_fluids=connection_fluids,
+        tubing_fluid_table=wellbore.tubing_fluid_table,
+        is_injector=is_injector,
+        branches=make_single_bore_tree(dtype=pressures.dtype) if branches is None else branches,
+        pressures=pressures,
+    )
+    return pressures
 
 
 def compute_tubing_head_pressure(

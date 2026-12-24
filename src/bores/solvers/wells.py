@@ -27,13 +27,14 @@ matrix. A bottom-hole pressure control has no response, `dbhp/dx = 0`.
 """
 
 import logging
+import math
 import typing
 
 import attrs
 import numba
 import numpy as np
 
-from bores.errors import WellConvergenceError
+from bores.errors import ValidationError, WellConvergenceError
 from bores.logs import log_event
 from bores.types import (
     Boolean,
@@ -73,6 +74,7 @@ from bores.wells.hydraulics.base import (
     WellBoreModel,
     make_single_bore_tree,
 )
+from bores.wells.hydraulics.dispatch import compute_perforation_pressures
 from bores.wells.hydraulics.hydrostatic import (
     get_pressure_per_density_and_depth,
     walk_hydrostatic_pressures,
@@ -618,15 +620,66 @@ def set_history_targets(*, workspace: "SolverWorkspace") -> None:
     )
 
 
+def has_wellbore_model(*, terms: WellTerms, well_row: Integer) -> Boolean:
+    """
+    Whether a well's tubing performance is a `WellBoreModel`.
+
+    :param terms: The well terms.
+    :param well_row: The well's row.
+    :returns: `True` for a well with a wellbore model, `False` for one with a VFP table or none.
+    """
+    return isinstance(terms.get_tubing_performance(well_row), WellBoreModel)
+
+
+def get_wells_that_flow(*, terms: WellTerms) -> list[int]:
+    """
+    The rows of the wells that are in effect, not shut and have a flowing connection.
+
+    :param terms: The well terms.
+    :returns: The rows, a stopped well that crossflows among them. A shut well, one the schedule has not brought into effect, and one with no
+        flowing connection take no part in how pressures are held.
+    """
+    compiled = terms.compiled
+    offsets = terms.coupling.flowing_offsets
+    return [
+        row
+        for row in range(len(compiled.names))
+        if compiled.schedule_statuses[row] != 0
+        and compiled.open_statuses[row] != 0
+        and offsets[row + 1] > offsets[row]
+    ]
+
+
 def holds_connection_heads(*, terms: WellTerms) -> Boolean:
     """
     Whether the wells' connection heads are held over a step.
 
+    The weight of the column between a well's reference depth and its connections is held for a
+    well that has a wellbore model, whatever the connection pressure mode, and in
+    `ConnectionPressureMode.HYDROSTATIC` for the others. The decision is made over the wells that
+    flow: a shut well, or one with no wellbore model that does not flow, changes nothing for the
+    rest.
+
     :param terms: The well terms.
-    :returns: `True` when connection pressures follow the weight of the fluid between connections
-        (`ConnectionPressureMode.HYDROSTATIC`). The other modes have no such weight to hold.
+    :returns: `True` when heads are held.
+    :raises ValidationError: Under `ConnectionPressureMode.HYDRAULIC`, if a well that flows has no
+        wellbore model, naming the well. Such a well has no pressure to hold.
     """
-    return terms.spec.connection_pressure_mode == ConnectionPressureMode.HYDROSTATIC
+    mode = terms.spec.connection_pressure_mode
+    flowing = get_wells_that_flow(terms=terms)
+    if mode == ConnectionPressureMode.HYDRAULIC:
+        for row in flowing:
+            if not has_wellbore_model(terms=terms, well_row=row):
+                raise ValidationError(
+                    f"Well {terms.compiled.names[row]!r} has no `WellBoreModel` assigned, and "
+                    "`spec.connection_pressure_mode` is `HYDRAULIC`. Assign it a `WellBoreModel`, "
+                    "or set `connection_pressure_mode` to `ConnectionPressureMode.HYDROSTATIC` or "
+                    "`ConnectionPressureMode.UNIFORM_BHP`."
+                )
+
+    return mode == ConnectionPressureMode.HYDROSTATIC or any(
+        has_wellbore_model(terms=terms, well_row=row) for row in flowing
+    )
 
 
 def compute_connection_heads(*, terms: WellTerms) -> None:
@@ -639,10 +692,14 @@ def compute_connection_heads(*, terms: WellTerms) -> None:
     turn heavy or light with a connection that reverses, and the well's rate would jump with its
     bottom-hole pressure, so that no pressure meets a target.
 
-    A well whose tubing performance is a `WellBoreModel` has no head: the model's own walk adds
-    the column. Every well has none with gravity off.
+    A well with a `WellBoreModel` holds the model's own walk, friction included, taken from the
+    bottom-hole pressure the well had at the start of the step, or the mean pressure of its
+    connections' cells if it has none yet. A well without one holds the hydrostatic column in
+    `ConnectionPressureMode.HYDROSTATIC`, and none in the other modes. Every well has none with
+    gravity off.
 
     :param terms: The well terms, with the coupling buffers gathered at the current iterate.
+    :raises WellConvergenceError: If the head of a well is not finite, naming the well.
     """
     coupling = terms.coupling
     compiled = terms.compiled
@@ -655,10 +712,16 @@ def compute_connection_heads(*, terms: WellTerms) -> None:
 
     scale = float(get_pressure_per_density_and_depth(terms.spec.unit_system))
     single_bore = make_single_bore_tree(dtype=np.float64)
+    hydrostatic = terms.spec.connection_pressure_mode == ConnectionPressureMode.HYDROSTATIC
     for well_row in range(len(compiled.names)):
         start = int(coupling.flowing_offsets[well_row])
         stop = int(coupling.flowing_offsets[well_row + 1])
-        if stop <= start or isinstance(terms.get_tubing_performance(well_row), WellBoreModel):
+        if stop <= start:
+            continue
+
+        tubing = terms.get_tubing_performance(well_row)
+        has_model = isinstance(tubing, WellBoreModel)
+        if not (has_model or hydrostatic):
             continue
 
         rows = coupling.flowing_perforations[start:stop]
@@ -676,10 +739,17 @@ def compute_connection_heads(*, terms: WellTerms) -> None:
             )
         )
         # A connection that was never solved has no rate yet, which counts as none
-        walk_hydrostatic_pressures(
+        reference_pressure = 0.0
+        if has_model:
+            reference_pressure = float(workspace.bhps[well_row])
+            if not math.isfinite(reference_pressure):
+                reference_pressure = float(np.mean(coupling.fluids.pressures[start:stop]))
+
+        well_heads = heads[start:stop]
+        arguments = dict(
             reference_depth=float(compiled.reference_depths[well_row]),
             reference_measured_depth=float(compiled.reference_measured_depths[well_row]),
-            reference_pressure=0.0,
+            reference_pressure=reference_pressure,
             representative_depths=np.asarray(
                 perforations.representative_depths[rows], dtype=np.float64
             ),
@@ -697,9 +767,25 @@ def compute_connection_heads(*, terms: WellTerms) -> None:
                 np.asarray(workspace.connection_gas_rates[rows], dtype=np.float64)
             ),
             branches=branches,
-            pressure_per_density_and_depth=scale,
-            pressures=heads[start:stop],
         )
+        if has_model:
+            compute_perforation_pressures(
+                wellbore=tubing,
+                is_injector=bool(compiled.well_kinds[well_row] == INJECTOR_KIND),
+                out=well_heads,
+                **arguments,
+            )
+            well_heads -= reference_pressure
+            if not np.isfinite(well_heads).all():
+                well_heads[:] = 0.0
+                raise WellConvergenceError(
+                    f"Well {compiled.names[well_row]!r}: the weight and friction of its wellbore "
+                    "at the rates of the last step are not finite."
+                )
+        else:
+            walk_hydrostatic_pressures(
+                pressure_per_density_and_depth=scale, pressures=well_heads, **arguments
+            )
 
 
 def couple_wells(
@@ -744,7 +830,7 @@ def couple_wells(
             compute_connection_heads(terms=terms)
             terms.heads_are_stale[0] = False
         coupling.fluids.pressures[:n_slots] -= terms.connection_heads[:n_slots]
-        spec = attrs.evolve(spec, connection_pressure_mode=ConnectionPressureMode.UNIFORM_BHP)
+        spec = attrs.evolve(spec, connection_pressure_mode=ConnectionPressureMode.HELD_HEADS)
     # The fluids do not change while the wells resolve, and each well is asked for them by the
     # compiled pass, the one-at-a-time pass and the derivatives
     fluids_of: dict[Integer, ConnectionFluids] = {}
@@ -855,7 +941,7 @@ def raise_on_invalid_well(*, terms: WellTerms) -> None:
 
     name = terms.compiled.names[well]
     raise WellConvergenceError(
-        f"Well {name!r}: a connection {INVALID_QUANTITIES[quantity]} is not finite, so the well "
+        f"Well {name!r}: a connection {INVALID_QUANTITIES[int(quantity)]} is not finite, so the well "
         "cannot enter the equations."
     )
 
