@@ -117,6 +117,22 @@ class TestAtomicWrite:
             file.write(b"new")
         assert len(synced_directories) == 1
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="the read-only flag is tested from POSIX")
+    @pytest.mark.skipif(
+        hasattr(os, "geteuid") and os.geteuid() == 0, reason="root ignores the mode"
+    )
+    def test_a_read_only_file_is_refused_on_windows_and_leaves_no_temporary_file(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "data.bin"
+        path.write_bytes(b"old")
+        path.chmod(0o444)
+        with pytest.raises(PermissionError, match="read-only"):
+            with atomic_write(path, platform="win32") as file:
+                file.write(b"new")
+        assert path.read_bytes() == b"old"
+        assert [entry.name for entry in tmp_path.iterdir()] == ["data.bin"]
+
     def test_a_replace_refused_while_a_reader_has_the_file_open_is_tried_again_on_windows(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -1,3 +1,4 @@
+import errno
 import functools
 import inspect
 import logging
@@ -502,15 +503,36 @@ def atomic_write(
             handle.flush()
             os.fsync(handle.fileno())
 
-        if path.exists():
-            shutil.copymode(path, temporary_name)
-
+        _keep_mode(source=Path(temporary_name), destination=path, platform=platform)
         retry_while_open(lambda: os.replace(temporary_name, path), platform=platform)
         sync_directory(path.parent, platform=platform)
     except BaseException:
         with suppress(OSError):
             os.unlink(temporary_name)
         raise
+
+
+def _keep_mode(*, source: Path, destination: Path, platform: str) -> None:
+    """
+    Gives a file that is about to replace `destination` the permissions of it. Windows cannot
+    replace a read-only file, and a copy of that flag would make the temporary file read-only as
+    well, so it could not be removed after the failed replace: there a read-only destination is
+    refused at once, without the second of retries, and nothing is copied.
+
+    :param source: The file that replaces `destination`.
+    :param destination: The file that is replaced, if it exists.
+    :param platform: `sys.platform` of the machine.
+    :raises PermissionError: If, on Windows, `destination` is read-only.
+    """
+    if not destination.exists():
+        return
+    if platform == "win32":
+        if not os.access(destination, os.W_OK):
+            raise PermissionError(
+                errno.EACCES, f"{destination} is read-only. Clear its read-only flag to write it"
+            )
+        return
+    shutil.copymode(destination, source)
 
 
 def get_partial_path(path: Path) -> Path:
@@ -536,8 +558,7 @@ def replace_file(*, source: Path, destination: Path, platform: str = sys.platfor
     :raises PermissionError: If, on Windows, the destination stays open by another program.
     """
     sync_file(source)
-    if destination.exists():
-        shutil.copymode(destination, source)
+    _keep_mode(source=source, destination=destination, platform=platform)
     retry_while_open(lambda: os.replace(source, destination), platform=platform)
     sync_directory(destination.parent, platform=platform)
 
