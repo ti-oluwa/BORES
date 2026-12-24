@@ -245,7 +245,7 @@ class TestDamagedData:
         content = bytearray(chunk.read_bytes())
         content[len(content) // 2] ^= 0x01
         chunk.write_bytes(bytes(content))
-        with pytest.raises(StorageError, match="entry_0000000001.*damaged"):
+        with pytest.raises(StorageError, match=r"entry_0000000001.*damaged"):
             list(filled.load(Sample))
 
     def test_the_other_entries_still_load_by_index(self, filled: ZarrStore) -> None:
