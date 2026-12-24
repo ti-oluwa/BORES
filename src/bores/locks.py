@@ -1,0 +1,162 @@
+"""
+The lock on a file that keeps two processes from writing the same thing.
+
+Both the stores of `bores.serde` (one writer at a time) and the ensemble of `bores.simulation` (one
+ensemble per results directory, one worker per member) use it, so it sits here, where neither
+package has to import the other.
+
+The lock is on a file of its own, which is left in place: if it were removed, one process could hold
+the lock of the old file and another that of a new one. The operating system lets go of it when the
+process that holds it ends, however it ends.
+"""
+
+import errno
+import importlib
+import logging
+import os
+import sys
+import threading
+import time as clock
+import typing
+from pathlib import Path
+
+from bores.errors import FileLockError
+from bores.types import Boolean, Integer, Number
+
+__all__ = ["FileLock"]
+
+logger = logging.getLogger(__name__)
+
+HELD_ERRORS = (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK, errno.EDEADLK)
+"""What asking for a lock that another process holds gives. Facts of the operating systems."""
+
+CHECK_INTERVAL = 0.01
+"""Seconds between two tries for a lock that is held. It only decides how soon it is noticed that
+the lock is free, so it is not a setting."""
+
+PROCESS_ID_OFFSET = 1
+"""Where the process id starts in the lock file. Windows locks the first byte, and a locked byte
+cannot be read, so the id is written after it."""
+
+
+class FileLock:
+    """
+    An exclusive operating system lock on a file, held from `acquire` until `release`.
+
+    The system lets go of it when the process that holds it ends, however it ends, so a killed
+    holder never blocks the next one. It keeps out other processes and every other `FileLock` of
+    this one, also those of other threads, because each takes its own handle of the file. One
+    `FileLock` object may be shared by threads: the first to acquire it holds it, and it is not
+    re-entrant. Where the file system has no locks (some network drives) it logs a warning and keeps
+    nothing out.
+
+    It is also a context manager: entering acquires it, waiting `wait` seconds, leaving releases it.
+    """
+
+    def __init__(self, *, path: Path, wait: Number = 0, platform: str = sys.platform) -> None:
+        """
+        :param path: The lock file, made if it is missing, as is its directory.
+        :param wait: Seconds `acquire` waits for the holder when it is not told otherwise.
+        :param platform: `sys.platform` of the machine.
+        """
+        self.path = path
+        """The lock file."""
+        self.wait = wait
+        """Seconds `acquire` and entering the lock wait for the holder by default."""
+        self._platform = platform
+        self._file: typing.IO[bytes] | None = None
+        self._state = threading.Lock()
+
+    @property
+    def is_held(self) -> Boolean:
+        """Whether this object holds the lock: `acquire` was called and `release` was not."""
+        return self._file is not None
+
+    @property
+    def holder(self) -> Integer | None:
+        """The process id the current holder wrote into the file, `None` if it is not known."""
+        try:
+            content = self.path.read_bytes()[PROCESS_ID_OFFSET:].strip()
+        except OSError:
+            return None
+        return int(content) if content.isdigit() else None
+
+    def acquire(self, *, wait: Number | None = None) -> "FileLock":
+        """
+        Takes the lock, and records this process as its holder.
+
+        :param wait: Seconds to wait for the holder. `0` tries once. `None` is the `wait` of the
+            lock.
+        :returns: The lock, so that `FileLock(path=path).acquire()` can be assigned.
+        :raises FileLockError: If another holder still has it after `wait` seconds, or this object
+            already holds it. It is a `TimeoutError` too, and names the holder's process id when
+            that is known.
+        :raises OSError: If the file cannot be made.
+        """
+        seconds = self.wait if wait is None else wait
+        with self._state:
+            if self._file is not None:
+                raise FileLockError(
+                    f"{self.path} is already held by this lock.", holder=os.getpid()
+                )
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            file: typing.IO[bytes] = open(self.path, "a+b")
+            self._file = file
+            deadline = clock.monotonic() + float(seconds)
+            try:
+                while not self._try(file=file):
+                    if clock.monotonic() >= deadline:
+                        holder = self.holder
+                        raise FileLockError(
+                            f"{self.path} is held by "
+                            f"{'another process' if holder is None else f'process {holder}'}.",
+                            holder=holder,
+                        )
+                    clock.sleep(CHECK_INTERVAL)
+                self._write_process_id(file=file)
+            except BaseException:
+                self._file = None
+                file.close()
+                raise
+        return self
+
+    def release(self) -> None:
+        """Lets go of the lock. Calling it again, or without having acquired it, does nothing."""
+        with self._state:
+            file, self._file = self._file, None
+        if file is not None:
+            # Closing the file releases the lock on every platform
+            file.close()
+
+    def __enter__(self) -> "FileLock":
+        return self.acquire()
+
+    def __exit__(self, *exception: object) -> None:
+        self.release()
+
+    def _try(self, *, file: typing.IO[bytes]) -> Boolean:
+        """Takes the lock if nobody holds it, and says whether that is settled."""
+        try:
+            if self._platform == "win32":
+                msvcrt: typing.Any = importlib.import_module("msvcrt")
+                file.seek(0)
+                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            if error.errno in HELD_ERRORS:
+                return False
+            logger.warning(
+                "%s cannot be locked, so nothing keeps others out: %s", self.path, error
+            )
+        return True
+
+    @staticmethod
+    def _write_process_id(*, file: typing.IO[bytes]) -> None:
+        """Records who holds the lock, for the error of the next one."""
+        file.seek(PROCESS_ID_OFFSET)
+        file.truncate()
+        file.write(str(os.getpid()).encode())
+        file.flush()

@@ -13,17 +13,36 @@ from pathlib import Path
 
 from typing_extensions import ParamSpec, Self
 
-from bores.errors import BORESError, StorageError
+from bores.errors import BORESError, FileLockError, StorageError
 from bores.files import retry_while_open, sync_directory, sync_file
+from bores.locks import FileLock
 from bores.serde.base import Serializable, SerializableT
-from bores.serde.stores.lock import DEFAULT_WRITER_WAIT, WriterClaim, get_claim_path
 from bores.serde.utils import close_iterator
 from bores.types import Number
 
-__all__ = ["DataStore", "StoreSerializable"]
+__all__ = ["DEFAULT_WRITER_WAIT", "DataStore", "StoreSerializable", "get_claim_path"]
 
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_WRITER_WAIT: Number = 10.0
+"""
+Seconds a single write (`append`, `dump`) of a store that is not open waits for another writer to
+finish its own. A write takes milliseconds to a second, so this only runs out when another process
+holds the store open for a whole session, which a second writer cannot share. Opening a store for
+writing never waits: it gets the claim or fails.
+"""
+
+
+def get_claim_path(store_path: Path) -> Path:
+    """
+    The file that holds the writer claim of a store, next to it and hidden. It is never removed:
+    if it were, one process could hold the claim on the old file and another on a new one.
+
+    :param store_path: The file or directory of the store.
+    :returns: The path of the claim file.
+    """
+    return store_path.with_name(f".{store_path.name}.writer")
 
 
 DataValidator = typing.Callable[[SerializableT], SerializableT]
@@ -114,14 +133,14 @@ class DataStore(ABC, typing.Generic[SerializableT, HandleT]):
         self.writer_wait = writer_wait
         self._handle: HandleT | None = None
         """The open handle. `None` means "no persistent handle; open/close per call"."""
-        self._claim: WriterClaim | None = None
+        self._claim: FileLock | None = None
         """The writer claim of an open store, `None` when it is closed or open for reading."""
 
     def _get_claim_path(self) -> Path | None:
         """The file or directory the writer claim sits next to, or `None` if there is no path."""
         return None
 
-    def _take_claim(self, *, timeout: Number) -> WriterClaim | None:
+    def _take_claim(self, *, timeout: Number) -> FileLock | None:
         """
         Claims the store for writing.
 
@@ -132,7 +151,14 @@ class DataStore(ABC, typing.Generic[SerializableT, HandleT]):
         path = self._get_claim_path()
         if path is None:
             return None
-        return WriterClaim(path=get_claim_path(path), store=self, timeout=timeout)
+        try:
+            return FileLock(path=get_claim_path(path)).acquire(wait=timeout)
+        except FileLockError as error:
+            holder = "another process" if error.holder is None else f"process {error.holder}"
+            raise StorageError(
+                f"{self!r} is being written by {holder}, and a store has one writer at a time. "
+                'Read it with mode="r" meanwhile, or wait until that writer has closed it.'
+            ) from error
 
     def _release_claim(self) -> None:
         """Lets go of the claim of the open store, if it has one."""

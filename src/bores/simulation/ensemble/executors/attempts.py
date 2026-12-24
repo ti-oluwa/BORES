@@ -16,6 +16,7 @@ import attrs
 
 from bores.errors import SimulationCaseError
 from bores.files import retry_while_open
+from bores.locks import FileLock
 from bores.serde.utils import safe_json_dumps
 from bores.simulation.case.results import RunSummary
 from bores.simulation.case.run import run_case
@@ -37,7 +38,6 @@ from bores.simulation.ensemble.results.files import (
     write_file,
 )
 from bores.simulation.ensemble.results.history import HistoryWriter
-from bores.simulation.ensemble.results.locks import FileLock
 from bores.simulation.ensemble.scheduler import FailureKind, MemberState
 from bores.simulation.monitoring.metrics import read_peak_rss, read_process_rss
 from bores.simulation.monitoring.observers import RunObserver
@@ -346,7 +346,8 @@ def _execute_member(
     history: HistoryWriter | None = None
     try:
         if job.lock is not None:
-            stack.callback(FileLock(path=job.lock, timeout=job.lock_timeout).release)
+            stack.callback(FileLock(path=job.lock).acquire(wait=job.lock_timeout).release)
+
         job.directory.mkdir(parents=True, exist_ok=True)
         clear_member_directory(directory=job.directory, files=job.files)
 

@@ -1,4 +1,4 @@
-"""Tests for `bores.serde.stores.lock`: one writer at a time, any number of readers."""
+"""Tests for the writer claim of the stores (`bores.locks` under it): one writer at a time, any number of readers."""
 
 import subprocess
 import sys

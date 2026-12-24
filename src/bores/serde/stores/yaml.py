@@ -12,8 +12,7 @@ import yaml
 from bores.errors import StorageError
 from bores.serde.base import SerializableT
 from bores.serde.stores._listfile import EntryRecord, ListFileStore
-from bores.serde.stores.base import atomic_write
-from bores.serde.stores.lock import DEFAULT_WRITER_WAIT
+from bores.serde.stores.base import DEFAULT_WRITER_WAIT, atomic_write
 from bores.types import Number
 
 __all__ = ["YAMLStore"]

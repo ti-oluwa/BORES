@@ -18,7 +18,7 @@ simulation/
                     EnsembleObserver), displays.py (log, bar, panel)
     results/        files.py (names, ResultFiles, EnsembleOutput, JSON helpers), history.py (HistoryWriter, read_history),
                     base.py (MemberFailure, MemberResult, EnsembleSummary, EnsembleEvent, EnsembleUpdate), directory.py (ResultsDirectory),
-                    identity.py (Digester, dump_parameters, describe_source: what a resume compares), locks.py (FileLock)
+                    identity.py (Digester, dump_parameters, describe_source: what a resume compares) (the file lock is `bores.locks.FileLock`, shared with serde)
     executors/      base.py (MemberJob, member events, Executor), attempts.py (execute_member, AttemptHandle, describe_error), serial.py,
                     process.py (ProcessExecutor), worker.py (the worker's side, then the parent's: WorkerProcess, classify_exit),
                     interrupts.py, cache_lock.py (the lock on numba's on-disk cache)

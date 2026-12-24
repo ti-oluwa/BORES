@@ -1,0 +1,236 @@
+"""Tests for `bores.locks`."""
+
+import errno
+import importlib
+import os
+import subprocess
+import sys
+import textwrap
+import threading
+import types
+import typing
+from pathlib import Path
+
+import pytest
+
+from bores.errors import FileLockError
+from bores.locks import FileLock
+
+ROOT = Path(__file__).parents[1]
+
+HOLDER = textwrap.dedent(
+    """
+    import sys
+    from pathlib import Path
+    from bores.locks import FileLock
+
+    lock = FileLock(path=Path(sys.argv[1])).acquire()
+    print("ready", flush=True)
+    sys.stdin.readline()
+    """
+)
+
+
+def start_holder(path: Path) -> subprocess.Popen[str]:
+    """A process that holds the lock on `path` until its input is closed."""
+    holder = subprocess.Popen(
+        [sys.executable, "-c", HOLDER, str(path)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        cwd=ROOT,
+    )
+    assert typing.cast(typing.IO[str], holder.stdout).readline().strip() == "ready"
+    return holder
+
+
+def stop_holder(holder: subprocess.Popen[str]) -> None:
+    """Kills the process, which is how a crash looks to the lock."""
+    holder.kill()
+    holder.wait()
+
+
+def patch_msvcrt(monkeypatch: pytest.MonkeyPatch, module: typing.Any) -> None:
+    """Makes `importlib.import_module("msvcrt")` give `module`."""
+    find = importlib.import_module
+    monkeypatch.setattr(
+        importlib,
+        "import_module",
+        lambda name, *rest: module if name == "msvcrt" else find(name, *rest),
+    )
+
+
+class TestAnotherProcessHoldsTheLock:
+    """A lock held by a process of its own is refused, with that process named."""
+
+    @pytest.mark.parametrize("wait", [0, 0.05])
+    def test_it_is_refused_with_the_process_id_of_the_holder(
+        self, tmp_path: Path, wait: float
+    ) -> None:
+        path = tmp_path / "locks" / "a.lock"
+        holder = start_holder(path)
+        try:
+            lock = FileLock(path=path)
+            with pytest.raises(FileLockError, match=f"process {holder.pid}") as raised:
+                lock.acquire(wait=wait)
+            assert raised.value.holder == holder.pid
+            assert lock.holder == holder.pid
+            assert not lock.is_held
+        finally:
+            stop_holder(holder)
+
+    def test_it_is_a_timeout_error_too(self, tmp_path: Path) -> None:
+        holder = start_holder(tmp_path / "a.lock")
+        try:
+            with pytest.raises(TimeoutError):
+                FileLock(path=tmp_path / "a.lock").acquire()
+        finally:
+            stop_holder(holder)
+
+    def test_a_killed_holder_does_not_block_the_next(self, tmp_path: Path) -> None:
+        path = tmp_path / "a.lock"
+        stop_holder(start_holder(path))
+        assert FileLock(path=path).acquire().is_held
+
+    def test_it_waits_until_the_holder_lets_go(self, tmp_path: Path) -> None:
+        path = tmp_path / "a.lock"
+        holder = start_holder(path)
+        releaser = threading.Timer(0.2, lambda: stop_holder(holder))
+        releaser.start()
+        try:
+            assert FileLock(path=path).acquire(wait=30).is_held
+        finally:
+            releaser.join()
+
+
+class TestOneProcessHoldsTheLock:
+    """Locks of one process keep each other out, whichever thread or object holds them."""
+
+    def test_a_second_lock_of_the_path_is_refused_until_the_first_is_released(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "a.lock"
+        first = FileLock(path=path).acquire()
+        with pytest.raises(FileLockError, match="process"):
+            FileLock(path=path).acquire(wait=0.01)
+        first.release()
+        assert FileLock(path=path).acquire().is_held
+
+    def test_a_lock_is_not_acquired_twice_by_the_same_object(self, tmp_path: Path) -> None:
+        lock = FileLock(path=tmp_path / "a.lock").acquire()
+        with pytest.raises(FileLockError, match="already held"):
+            lock.acquire()
+        assert lock.is_held
+
+    def test_threads_hold_it_one_at_a_time(self, tmp_path: Path) -> None:
+        path = tmp_path / "a.lock"
+        inside = 0
+        most_inside = 0
+        guard = threading.Lock()
+        errors: list[BaseException] = []
+
+        def work() -> None:
+            nonlocal inside, most_inside
+            try:
+                for _ in range(20):
+                    with FileLock(path=path, wait=60):
+                        with guard:
+                            inside += 1
+                            most_inside = max(most_inside, inside)
+                        with guard:
+                            inside -= 1
+            except BaseException as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=work) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=120)
+        assert errors == []
+        assert most_inside == 1
+
+    def test_threads_sharing_one_object_cannot_both_hold_it(self, tmp_path: Path) -> None:
+        lock = FileLock(path=tmp_path / "a.lock")
+        results: list[bool] = []
+        barrier = threading.Barrier(4)
+
+        def take() -> None:
+            barrier.wait()
+            try:
+                lock.acquire()
+                results.append(True)
+            except FileLockError:
+                results.append(False)
+
+        threads = [threading.Thread(target=take) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+        assert sorted(results) == [False, False, False, True]
+
+
+class TestReleasing:
+    """Letting go, and what is left of the lock file."""
+
+    def test_release_is_idempotent_and_needs_no_acquire(self, tmp_path: Path) -> None:
+        lock = FileLock(path=tmp_path / "a.lock")
+        lock.release()
+        lock.acquire()
+        lock.release()
+        lock.release()
+        assert not lock.is_held
+
+    def test_the_lock_file_stays_and_names_the_holder(self, tmp_path: Path) -> None:
+        path = tmp_path / "deep" / "a.lock"
+        lock = FileLock(path=path).acquire()
+        assert lock.holder == os.getpid()
+        lock.release()
+        assert path.exists()
+        assert FileLock(path=path).acquire().is_held
+
+    def test_the_context_manager_releases_on_error(self, tmp_path: Path) -> None:
+        lock = FileLock(path=tmp_path / "a.lock")
+        with pytest.raises(RuntimeError):
+            with lock:
+                assert lock.is_held
+                raise RuntimeError("boom")
+        assert not lock.is_held
+        assert FileLock(path=tmp_path / "a.lock").acquire().is_held
+
+    def test_a_holder_is_not_known_before_anyone_held_it(self, tmp_path: Path) -> None:
+        assert FileLock(path=tmp_path / "missing.lock").holder is None
+
+
+class TestWindows:
+    """The lock as it is taken on Windows, with a stand-in for its `msvcrt`. Never run on Windows."""
+
+    def test_a_file_system_without_locks_is_warned_about(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        def refuse(descriptor: int, mode: int, count: int) -> None:
+            raise OSError(errno.ENOSYS, "no locks here")
+
+        patch_msvcrt(monkeypatch, types.SimpleNamespace(LK_NBLCK=2, locking=refuse))
+        lock = FileLock(path=tmp_path / "a.lock", platform="win32").acquire()
+        assert lock.is_held
+        assert "no locks here" in caplog.text
+
+    @pytest.mark.parametrize("refusals", [0, 2])
+    def test_it_is_asked_again_while_another_holds_it(
+        self, refusals: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        asked: list[int] = []
+
+        def lock(descriptor: int, mode: int, count: int) -> None:
+            asked.append(count)
+            if len(asked) <= refusals:
+                raise OSError(errno.EACCES, "in use")
+
+        patch_msvcrt(monkeypatch, types.SimpleNamespace(LK_NBLCK=2, locking=lock))
+        FileLock(path=tmp_path / "a.lock", platform="win32").acquire(wait=60).release()
+        assert len(asked) == refusals + 1

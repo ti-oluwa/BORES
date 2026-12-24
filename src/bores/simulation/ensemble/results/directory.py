@@ -11,6 +11,7 @@ from pathlib import Path
 import attrs
 
 from bores.errors import ValidationError
+from bores.locks import FileLock
 from bores.simulation.case.results import RunSummary
 from bores.simulation.ensemble.base import Ensemble
 from bores.simulation.ensemble.members import Member
@@ -32,7 +33,6 @@ from bores.simulation.ensemble.results.identity import (
     is_opaque,
     make_plain,
 )
-from bores.simulation.ensemble.results.locks import FileLock
 from bores.simulation.ensemble.scheduler import MemberState
 from bores.simulation.monitoring.metrics import Metric
 from bores.solvers.ledger import MaterialBalanceLedger
@@ -89,7 +89,7 @@ class ResultsDirectory:
         self._check_unused(resume=output.resume)
         self.path.mkdir(parents=True, exist_ok=True)
         try:
-            self.lock = FileLock(path=self.path / LOCK_FILE)
+            self.lock = FileLock(path=self.path / LOCK_FILE).acquire()
         except TimeoutError as error:
             raise ValidationError(
                 f"Another ensemble is writing to {self.path}. Wait for it to end, or choose "

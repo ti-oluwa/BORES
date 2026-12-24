@@ -25,6 +25,7 @@ from bores.errors import StorageError, ValidationError
 from bores.files import retry_while_open, sync_directory
 from bores.serde.base import SerializableT
 from bores.serde.stores.base import (
+    DEFAULT_WRITER_WAIT,
     DataStore,
     DataValidator,
     EntryMeta,
@@ -34,7 +35,6 @@ from bores.serde.stores.base import (
     reraise_storage_error,
     validate_path,
 )
-from bores.serde.stores.lock import DEFAULT_WRITER_WAIT
 from bores.serde.stores.utils import (
     DEFAULT_CHUNK_BYTES,
     DOCUMENT_NAME,

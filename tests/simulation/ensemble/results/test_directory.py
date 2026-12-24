@@ -9,6 +9,7 @@ import attrs
 import pytest
 
 from bores.errors import ValidationError
+from bores.locks import FileLock
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.results import RunSummary
 from bores.simulation.ensemble.base import Ensemble
@@ -25,7 +26,6 @@ from bores.simulation.ensemble.results.files import (
     EnsembleOutput,
     write_file,
 )
-from bores.simulation.ensemble.results.locks import FileLock
 from bores.simulation.ensemble.scheduler import MemberState
 from bores.simulation.monitoring.history import HistoryObserver
 from bores.simulation.monitoring.metrics import Metric
@@ -129,14 +129,14 @@ class TestMemberFiles:
         report = tmp_path / "a" / REPORT_FILE
         report.parent.mkdir()
         report.write_text("theirs")
-        lock = FileLock(path=tmp_path / "a.lock")
+        lock = FileLock(path=tmp_path / "a.lock").acquire()
         ended = self.execute(directory=tmp_path / "a", lock=lock.path)
-        assert ended.failure is not None and "held by another process" in ended.failure.message
+        assert ended.failure is not None and "is held by process" in ended.failure.message
         assert report.read_text() == "theirs"
         lock.release()
         assert self.execute(directory=tmp_path / "a", lock=lock.path).failure is None
         # Free again, and the unfinished files are gone
-        FileLock(path=lock.path).release()
+        FileLock(path=lock.path).acquire().release()
 
     def test_what_a_killed_attempt_left_unfinished_is_removed(self, tmp_path: Path) -> None:
         (tmp_path / f"{REPORT_FILE}.123-abc.partial").touch()

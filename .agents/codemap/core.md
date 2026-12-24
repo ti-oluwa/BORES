@@ -3,6 +3,10 @@
 `bores/__init__.py` is **almost empty** (docstring only; every old re-export is commented out, `__version__` not set).
 Import from submodules: `from bores.deck import DeckFile`, `from bores.simulation.case import SimulationCase`.
 
+## files.py and locks.py (shared by serde and simulation, which may not import each other)
+- `files.py`: `atomic_write`-style helpers (`retry_while_open`, `sync_directory`, `sync_file`).
+- `locks.py`: `FileLock(path=, wait=, platform=)`: OS lock (`fcntl.flock` / `msvcrt.locking`) on a file that is left in place; `acquire(wait=)` (0 tries once) raises `FileLockError` (a `TimeoutError` too, `.holder` = pid) , `release()` idempotent, `holder`, `is_held`, context manager; writes the holder pid after byte 0. Used by the stores' writer claim (`serde/stores/base.py`) and the ensemble (results directory, member locks). Not used by `executors/cache_lock.py`, which has its own blocking, re-entrant lock.
+
 ## constants.py (1824L)
 - `Constant(value, description, unit, aliases)`, `ConstantFactory(factory, …)` (lazy, evaluated on access – used for dtype-aware values),
   `Constants` (dict-backed, attribute access, aliases), `ConstantsContext` (temporary override, context-var based),

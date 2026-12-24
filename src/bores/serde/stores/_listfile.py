@@ -9,6 +9,7 @@ from pathlib import Path
 from bores.errors import StorageError
 from bores.serde.base import SerializableT
 from bores.serde.stores.base import (
+    DEFAULT_WRITER_WAIT,
     DataStore,
     DataValidator,
     EntryMeta,
@@ -17,7 +18,6 @@ from bores.serde.stores.base import (
     resolve_indices,
     validate_path,
 )
-from bores.serde.stores.lock import DEFAULT_WRITER_WAIT
 from bores.serde.stores.utils import from_storable, to_storable
 from bores.types import Number
 

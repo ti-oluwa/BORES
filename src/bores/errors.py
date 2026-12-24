@@ -1,5 +1,7 @@
 import typing
 
+from bores.types import Integer
+
 if typing.TYPE_CHECKING:
     from bores.simulation.case.results import RunSummary
     from bores.simulation.ensemble.results.base import EnsembleSummary
@@ -12,6 +14,7 @@ __all__ = [
     "DeserializationError",
     "EnsembleError",
     "EventError",
+    "FileLockError",
     "ModelCompilationError",
     "PreconditionerError",
     "ScheduleError",
@@ -164,6 +167,22 @@ class StorageError(BORESError):
     """Raised when there is an error related to data storage operations."""
 
     pass
+
+
+class FileLockError(BORESError, TimeoutError):
+    """
+    Raised when a `FileLock` is still held by another holder after the time it may wait. It is a
+    `TimeoutError` too, so code that waits for a lock can catch that.
+    """
+
+    def __init__(self, message: str, *, holder: Integer | None = None) -> None:
+        """
+        :param message: What was locked, and who holds it.
+        :param holder: The process id of the holder, `None` if it is not known.
+        """
+        super().__init__(message)
+        self.holder = holder
+        """The process id of the holder, `None` if it is not known."""
 
 
 # Gridding Errors
