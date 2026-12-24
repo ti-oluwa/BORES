@@ -31,9 +31,16 @@ from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepRe
 from bores.simulation.run import run
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.timestep.schedule import RetuneTimer
+from bores.types import Integer, Number
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 from tests.factories import CO2STORE_GAS_WATER_DECK
-from tests.simulation.factories import build_case, build_failing_case, compute_step, with_action
+from tests.simulation.factories import (
+    build_case,
+    build_failing_case,
+    compute_step,
+    timer_of,
+    with_action,
+)
 from tests.solvers.factories import make_case_with_tubing_limit, make_fresh_case
 
 
@@ -56,7 +63,7 @@ class TestSpe1Run:
     def test_the_initial_state_comes_first_and_the_last_is_at_the_end_time(self, outcome) -> None:
         case, states, _ = outcome
         assert states[0].time == 0.0
-        assert states[-1].time == pytest.approx(case.runspec.timer.simulation_time)
+        assert states[-1].time == pytest.approx(timer_of(case).simulation_time)
 
     def test_every_step_is_yielded_by_default(self, outcome) -> None:
         _, states, summary = outcome
@@ -343,7 +350,7 @@ class TestYieldedWells:
 @pytest.mark.integration
 class TestOutputAtReportTimes:
     @staticmethod
-    def times(*, at_report_times: bool) -> tuple[list[float], SimulationCase]:
+    def times(*, at_report_times: bool) -> tuple[list[Number], SimulationCase]:
         case, _, _ = make_fresh_case(name="three_phase")
         output = attrs.evolve(
             case.runspec.output_options,
@@ -377,7 +384,7 @@ class TestYieldStates:
         assert all(item is yielded[0] for item in yielded)
         assert isinstance(yielded[0], RunSummary)
         assert len(yielded) == yielded[0].steps + 1
-        assert yielded[0].time == pytest.approx(case.runspec.timer.simulation_time)
+        assert yielded[0].time == pytest.approx(timer_of(case).simulation_time)
         assert yielded[0].report is case.summary
 
     def test_the_summary_grows_as_the_run_goes(self) -> None:
@@ -425,7 +432,7 @@ class TestStop:
         assert summary.stop_reason == "enough"
         assert summary.steps == 2  # the first update is the initial state
         assert not summary.stopped_by_schedule
-        assert summary.time < case.runspec.timer.simulation_time
+        assert summary.time < timer_of(case).simulation_time
 
     def test_a_stop_from_an_observer_ends_the_run(self) -> None:
         class Stopper(RunObserver):
@@ -505,9 +512,9 @@ class TestStopByHandle:
             for _ in stepper:
                 pass
         assert summaries["first"].stop_reason == "by id"
-        assert summaries["first"].time < first_case.runspec.timer.simulation_time
+        assert summaries["first"].time < timer_of(first_case).simulation_time
         assert summaries["second"].stop_reason is None
-        assert summaries["second"].time == pytest.approx(second_case.runspec.timer.simulation_time)
+        assert summaries["second"].time == pytest.approx(timer_of(second_case).simulation_time)
         assert (first.status, second.status) == (RunStatus.STOPPED, RunStatus.COMPLETED)
 
     def test_a_stop_during_the_last_step_completes_the_run_without_a_reason(self) -> None:
@@ -527,7 +534,7 @@ class TestStopByHandle:
         updates = list(run(case, yield_states=True, handle=handle, observers=[StopAtTheEnd()]))
         summary = updates[-1].summary
         assert summary.stop_reason is None
-        assert updates[-1].state.time == pytest.approx(case.runspec.timer.simulation_time)
+        assert updates[-1].state.time == pytest.approx(timer_of(case).simulation_time)
         assert handle.status is RunStatus.COMPLETED
 
     def test_a_stop_between_a_rejected_attempt_and_its_retry_ends_the_run(self) -> None:
@@ -655,8 +662,8 @@ class TestInterleavedRuns:
         tuple[SimulationCase, SimulationCase],
         list[bool],
         list[bool],
-        collections.abc.Iterator,
-        collections.abc.Iterator,
+        collections.abc.Generator,
+        collections.abc.Generator,
     ]:
         first, _, _ = make_fresh_case(name="three_phase")
         second, _, _ = make_fresh_case(name="three_phase")
@@ -751,7 +758,7 @@ class TestStepSizeControl:
         assert len(rejections) > 0
         assert (rejections["next_step_size"] < rejections["step_size"]).all()
         assert observed.summary is not None
-        assert observed.summary.time == pytest.approx(case.runspec.timer.simulation_time)
+        assert observed.summary.time == pytest.approx(timer_of(case).simulation_time)
 
 
 @pytest.mark.integration
@@ -763,7 +770,7 @@ class TestGroupLimit:
         history = HistoryObserver()
         list(case.run(observers=[history]))
         wells = history.wells_table()
-        producer = wells[wells["name"] == "PROD"]
+        producer = wells.loc[wells["name"] == "PROD"]
         assert producer["oil_rate"].iloc[1:].to_numpy() == pytest.approx(5000.0, rel=1e-3)
 
     def test_without_the_group_target_the_well_keeps_its_own(self) -> None:
@@ -771,7 +778,7 @@ class TestGroupLimit:
         history = HistoryObserver()
         list(case.run(observers=[history]))
         wells = history.wells_table()
-        producer = wells[wells["name"] == "PROD"]
+        producer = wells.loc[wells["name"] == "PROD"]
         assert producer["oil_rate"].iloc[1:].to_numpy() == pytest.approx(20000.0, rel=1e-3)
 
 
@@ -796,7 +803,7 @@ class TestWellStatusSchedule:
         history = HistoryObserver()
         list(scheduled.run(observers=[history]))
         wells = history.wells_table()
-        producer = wells[wells["name"] == "PROD"].set_index("time")["oil_rate"]
+        producer = wells.loc[wells["name"] == "PROD"].set_index("time")["oil_rate"]
         assert (producer.loc[1.0:3.0] > 0.0).all()
         assert (producer.loc[4.0:6.0] == 0.0).all()
         assert (producer.loc[7.0:] > 0.0).all()
@@ -813,7 +820,7 @@ class TestTubingHeadPressureLimit:
         history = HistoryObserver()
         list(case.run(observers=[history]))
         wells = history.wells_table()
-        producer = wells[wells["name"] == "PROD"]
+        producer = wells.loc[wells["name"] == "PROD"]
         assert (producer["oil_rate"] < 20000.0).all()
         # The tubing's column of oil needs a bottom-hole pressure well above the 1500 psi at the
         # head, and well above where the same well sits with no THP limit (2600 to 2900 psi)
@@ -938,7 +945,7 @@ class TestRunLogging:
 @pytest.mark.integration
 class TestSelectedStates:
     @pytest.fixture(scope="class")
-    def every_step(self) -> list[float]:
+    def every_step(self) -> list[Number]:
         case, _, _ = make_fresh_case(name="three_phase")
         return [state.time for state in drain(case)[0]]
 
@@ -1000,7 +1007,7 @@ class TestStepLimitsInARun:
         limit = tolerance / 100.0
         case = case.update(
             runspec=lambda runspec: runspec.update(
-                timer=lambda timer: timer.update(maximum_total_relative_mbe=limit)
+                timer=lambda timer: timer and timer.update(maximum_total_relative_mbe=limit)
             )
         )
         summary = list(case.run())[-1]
@@ -1030,7 +1037,7 @@ def well_arrays(wells: typing.Any) -> dict[str, np.ndarray]:
         if isinstance(value, np.ndarray):
             found[path] = value
         elif isinstance(value, tuple) and hasattr(value, "_fields"):
-            for name in value._fields:
+            for name in typing.cast(typing.Any, value)._fields:
                 visit(getattr(value, name), f"{path}.{name}")
 
     visit(wells, "wells")
@@ -1082,7 +1089,7 @@ class TestTimeStepEventInARun:
         from bores.schedule.base import ScheduleContext, ScheduleItem
         from bores.schedule.events import TimeStepEvent
 
-        steps: list[int | None] = []
+        steps: list[Integer | None] = []
 
         def record_step(model: typing.Any, context: ScheduleContext) -> typing.Any:
             steps.append(context.time_step)
@@ -1135,7 +1142,7 @@ class TestACaseIsRunOnce:
             next(case.run(handle=handle))
         assert handle.status is RunStatus.PENDING
         *_, summary = case.update(summary=SummaryReport()).run()
-        assert summary.time == pytest.approx(case.runspec.timer.simulation_time)
+        assert summary.time == pytest.approx(timer_of(case).simulation_time)
 
     def test_a_case_refused_by_its_validation_can_be_run_once_it_is_put_right(self) -> None:
         case, _, _ = make_fresh_case(name="three_phase")
@@ -1219,7 +1226,7 @@ class TestCopiesAreIndependentOfARun:
         list(case.run())
         copy = case.update(title="copy")
         assert copy.runspec.timer is not case.runspec.timer
-        assert copy.runspec.timer.elapsed_time == 0.0
+        assert timer_of(copy).elapsed_time == 0.0
         assert copy.summary is not case.summary
         assert copy.summary.records == []
 

@@ -41,7 +41,14 @@ from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.reports import RunInfo
 from bores.simulation.run import run
 from bores.types import Boolean, Integer, Number
-from tests.simulation.ensemble.factories import Recorder, make_ensemble, make_info, make_progress
+from tests.simulation.ensemble.factories import (
+    Recorder,
+    failure_of,
+    make_ensemble,
+    make_info,
+    make_progress,
+    summary_of,
+)
 from tests.simulation.factories import (
     build_case,
     build_failing_case,
@@ -78,6 +85,7 @@ class TestMembersRunLikeCases:
         assert result.summary is not None and result.summary.report is None
         for field in ("steps", "newton_iterations", "time", "ledger"):
             assert getattr(result.summary, field) == getattr(expected, field)
+        assert expected.report is not None
         assert result.load_report().as_dataframe().equals(expected.report.as_dataframe())
 
     def test_the_table_has_a_row_for_each_member_with_its_parameters(
@@ -95,7 +103,7 @@ class TestMembersRunLikeCases:
         _, second = drain([case])
         assert case.runspec.timer is not None and case.runspec.timer.elapsed_time == 0.0
         assert len(case.summary.records) == 0
-        assert first.results["0"].summary.ledger == second.results["0"].summary.ledger
+        assert summary_of(first.results["0"]).ledger == summary_of(second.results["0"]).ledger
 
     def test_several_cases_run_as_an_ensemble_with_its_defaults(self) -> None:
         *_, last = run_ensemble([build_case, build_case])
@@ -111,7 +119,7 @@ class TestMembersRunLikeCases:
         group = RunGroup(name="ended")
         _, summary = drain([case], group=group)
         assert summary.finished == ("0",)
-        assert summary.results["0"].summary.stop_reason == "enough"
+        assert summary_of(summary.results["0"]).stop_reason == "enough"
         assert group.members()["0"].status is RunStatus.STOPPED
 
 
@@ -127,7 +135,7 @@ class TestUpdates:
             assert events[-1] is EnsembleEvent.MEMBER_ENDED
             assert set(events[1:-1]) == {EnsembleEvent.MEMBER_PROGRESS}
         assert updates[-1].event is EnsembleEvent.ENSEMBLE_ENDED
-        order = [update.member for update in updates[:-1]]
+        order = [update.member or "" for update in updates[:-1]]
         assert order == sorted(order)
 
     def test_the_summary_is_one_live_object(self) -> None:
@@ -140,7 +148,7 @@ class TestUpdates:
     ) -> None:
         updates, summary = drain(make_ensemble("a", progress_interval=interval))
         steps = [update.report.step for update in updates if update.report is not None]
-        last = summary.results["a"].summary.steps
+        last = summary_of(summary.results["a"]).steps
         assert last > 2
         assert steps == (list(range(1, last + 1)) if interval == 0 else [1, last])
 
@@ -237,6 +245,7 @@ class TestStop:
     @pytest.mark.parametrize("by", ["handle", "group", "id"])
     def test_one_running_member_stops_and_the_others_go_on(self, by: str) -> None:
         group = RunGroup(name="sweep")
+        update: EnsembleUpdate | None = None
         for update in run(make_ensemble("a", "b", "c"), group=group):
             if update.member == "a" and update.report is not None and update.report.step == 2:
                 if by == "handle":
@@ -245,6 +254,7 @@ class TestStop:
                     group.stop("enough", members=["a"])
                 else:
                     bores.stop("enough", target="sweep/a")
+        assert update is not None
         summary = update.summary
         assert (summary.stopped, summary.finished) == (("a",), ("b", "c"))
         result = summary.results["a"]
@@ -254,9 +264,11 @@ class TestStop:
 
     def test_a_member_stopped_before_its_turn_never_starts(self) -> None:
         group = RunGroup(name="sweep")
+        update: EnsembleUpdate | None = None
         for update in run(make_ensemble("a", "b", "c"), group=group):
             if update.event is EnsembleEvent.MEMBER_STARTED and update.member == "a":
                 group.members()["b"].stop("not needed")
+        assert update is not None
         assert update.summary.finished == ("a", "c")
         result = update.summary.results["b"]
         assert (result.status, result.reason) == (MemberState.STOPPED, "not needed")
@@ -265,13 +277,15 @@ class TestStop:
     @pytest.mark.parametrize("by", ["target", "loop"])
     def test_stopping_the_group_stops_every_member(self, by: str) -> None:
         group = RunGroup(name="sweep")
+        update: EnsembleUpdate | None = None
         for update in run(make_ensemble("a", "b", "c"), group=group):
             if update.member == "b" and update.report is not None:
                 # With no target it is the ensemble whose loop this is
                 bores.stop("all", target=group if by == "target" else None)
+        assert update is not None
         assert update.summary.finished == ("a",)
         assert update.summary.stopped == ("b", "c")
-        assert update.summary.results["b"].summary.steps == 1
+        assert summary_of(update.summary.results["b"]).steps == 1
 
     def test_a_group_stopped_beforehand_starts_nothing(self) -> None:
         group = RunGroup(name="sweep")
@@ -319,7 +333,8 @@ class TestSerialRetry:
         (retried,) = [u for u in updates if u.event is EnsembleEvent.MEMBER_RETRIED]
         assert (retried.member, retried.attempt) == ("a", 2)
         assert (
-            retried.failure.kind is FailureKind.BUILD and "no such case" in retried.failure.message
+            failure_of(retried).kind is FailureKind.BUILD
+            and "no such case" in failure_of(retried).message
         )
         assert [(m, a) for m, a, _ in recorder.retries] == [("a", 2)]
         assert summary.results["a"].attempts == 2
@@ -376,7 +391,7 @@ class TestObservers:
         )
         for member in ("a", "b"):
             events = [event for id, event in recorder.events if id == member]
-            steps = summary.results[member].summary.steps
+            steps = summary_of(summary.results[member]).steps
             assert events == ["start", *["progress"] * steps, "end"]
             reports = recorder.steps[member]
             assert [report.metrics["step"] for report in reports] == list(range(1, steps + 1))
@@ -398,7 +413,7 @@ class TestObservers:
 
     def test_an_object_without_a_hook_is_refused_and_told_the_hooks(self) -> None:
         with pytest.raises(ValidationError, match="on_member_end"):
-            run(make_ensemble("a"), observers=[HistoryObserver()])
+            run(make_ensemble("a"), observers=[typing.cast(typing.Any, HistoryObserver())])
 
     def test_a_class_with_every_hook_is_one(self) -> None:
         def ignore(*arguments: typing.Any) -> None:
@@ -434,7 +449,7 @@ class TestObservers:
             make_ensemble("a", "b", progress_interval=1e9), member_observers=make_observers
         )
         assert {name: len(history.steps) for name, history in histories.items()} == {
-            name: result.summary.steps for name, result in summary.results.items()
+            name: summary_of(result).steps for name, result in summary.results.items()
         }
 
     def test_the_progress_of_an_ensemble_leaves_out_the_wells_a_member_observer_has(self) -> None:

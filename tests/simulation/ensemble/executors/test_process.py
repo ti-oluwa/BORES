@@ -26,6 +26,7 @@ from bores.errors import EnsembleError, ValidationError
 from bores.precision import with_precision
 from bores.simulation.control import RunGroup
 from bores.simulation.ensemble.base import Ensemble
+from bores.simulation.ensemble.executors.base import MemberEnded
 from bores.simulation.ensemble.executors.process import ProcessExecutor
 from bores.simulation.ensemble.executors.worker import (
     WINDOWS_INTERRUPTED,
@@ -34,12 +35,13 @@ from bores.simulation.ensemble.executors.worker import (
 )
 from bores.simulation.ensemble.members import Member
 from bores.simulation.ensemble.resources.planning import MEBIBYTE, WINDOWS_WORKER_LIMIT
-from bores.simulation.ensemble.results.base import EnsembleEvent, EnsembleSummary
+from bores.simulation.ensemble.results.base import EnsembleEvent, EnsembleSummary, EnsembleUpdate
 from bores.simulation.ensemble.results.files import EnsembleOutput
 from bores.simulation.ensemble.scheduler import FailureKind, MemberState, SchedulerOptions
 from bores.simulation.monitoring.metrics import Metric
 from bores.types import Integer
 from tests.simulation.ensemble.executors.factories import PLENTY, posix_only, windows_only
+from tests.simulation.ensemble.factories import failure_of, summary_of
 from tests.simulation.factories import (
     build_case,
     build_failing_case,
@@ -216,9 +218,10 @@ class TestWaiting:
         monkeypatch.setattr(process_executor.pickle, "dump", dump)
         executor.launch(member_id="a", attempt=1)
         (event,) = executor.wait(timeout=0)
+        assert isinstance(event, MemberEnded)
         assert event.status is MemberState.FAILED
-        assert event.failure.kind is kind
-        assert "could not be written" in event.failure.message
+        assert failure_of(event).kind is kind
+        assert "could not be written" in failure_of(event).message
 
     @pytest.mark.parametrize("number", [errno.EPIPE, errno.EINVAL])
     def test_a_first_worker_that_ends_while_it_is_started_is_the_scripts_fault(
@@ -364,7 +367,7 @@ class TestWorkers:
             values = self.run_and_read(ensemble, Metric(name="bytes", compute=read_storage_bytes))
         assert values == {"0": 4}
 
-    @pytest.mark.skipif(numba.config.NUMBA_NUM_THREADS < 2, reason="needs two threads")
+    @pytest.mark.skipif(numba.get_num_threads() < 2, reason="needs two threads")
     def test_the_kernels_of_a_worker_get_its_threads_and_the_parent_keeps_its_own(self) -> None:
         before = (numba.get_num_threads(), dict(os.environ))
         ensemble = make_ensemble(build_case, worker_count=1, thread_count=2)
@@ -396,7 +399,7 @@ class TestCrashes:
         )
         _, summary = drain(ensemble)
         assert summary.finished == ("0", "4")
-        failures = {id: summary.results[id].failure for id in summary.failed}
+        failures = {id: failure_of(summary.results[id]) for id in summary.failed}
         for id, text in (("1", "exit code 3"), ("2", "SIGKILL")):
             assert failures[id].kind is FailureKind.CRASHED
             assert text in failures[id].message
@@ -442,8 +445,8 @@ class TestCrashes:
         )
         (retried,) = [u for u in updates if u.event is EnsembleEvent.MEMBER_RETRIED]
         assert (retried.member, retried.attempt, retried.result) == ("0", 2, None)
-        assert retried.failure.kind is FailureKind.CRASHED
-        assert "exit code 3" in retried.failure.message
+        assert failure_of(retried).kind is FailureKind.CRASHED
+        assert "exit code 3" in failure_of(retried).message
 
     @pytest.mark.skipif(sys.platform != "linux", reason="needs a limit on the address space")
     def test_running_out_of_memory_does_not_spoil_the_next_member(self) -> None:
@@ -490,6 +493,7 @@ class TestStop:
             observers = functools.partial(
                 make_stop_waiter, members=("0",), step=2, address=listener.address
             )
+            update: EnsembleUpdate | None = None
             for update in bores.run(
                 make_ensemble(*[build_case] * 3), group=group, member_observers=observers
             ):
@@ -497,6 +501,7 @@ class TestStop:
                     with listener.accept() as connection:
                         assert connection.recv() == "held"
                     group.stop("enough", members=["0"])
+            assert update is not None
         summary = update.summary
         assert (summary.stopped, summary.finished) == (("0",), ("1", "2"))
         result = summary.results["0"]
@@ -506,6 +511,7 @@ class TestStop:
     def test_stopping_the_group_stops_every_member(self) -> None:
         group = RunGroup(name="sweep")
         started = set()
+        update: EnsembleUpdate | None = None
         for update in bores.run(
             make_ensemble(*[build_case] * 3),
             group=group,
@@ -515,6 +521,7 @@ class TestStop:
                 started.add(update.member)
                 if started == {"0", "1"}:
                     group.stop("all")
+        assert update is not None
         assert update.summary.stopped == ("0", "1", "2")
         assert {result.reason for result in update.summary.results.values()} == {"all"}
         assert update.summary.results["2"].attempts == 0
@@ -527,7 +534,7 @@ class TestStop:
         update = next(update for update in updates if update.report is not None)
         updates.close()
         assert update.summary.stopped == ("0", "1", "2")
-        assert update.summary.results["0"].summary.steps == 2
+        assert summary_of(update.summary.results["0"]).steps == 2
         assert bores.active_runs() == ()
 
 
@@ -647,6 +654,7 @@ class TestScripts:
         """Reads the output until every line has come."""
         missing = set(lines)
         while missing:
+            assert process.stdout is not None and process.stderr is not None
             line = process.stdout.readline()
             assert line, process.stderr.read()
             missing.discard(line.strip())

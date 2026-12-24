@@ -47,7 +47,7 @@ def compute_plain(context) -> float:
 
 class Decorated:
     @metric(name="half_pressure")
-    def half_pressure(context) -> float:  # type: ignore[misc]
+    def half_pressure(context: typing.Any) -> float:  # type: ignore[misc]
         return 0.5 * context.report.average_pressure
 
 
@@ -66,22 +66,25 @@ class TestDefaultMetrics:
         history = run_with_metrics([*DEFAULT_METRICS])
         table = history.steps_table()
         reports = history.steps
+        assert reports is not None
         np.testing.assert_allclose(
             table[pressure_spread.name],
-            [report.maximum_pressure - report.minimum_pressure for report in reports],
+            np.asarray([report.maximum_pressure - report.minimum_pressure for report in reports]),
         )
-        np.testing.assert_allclose(table[maximum_cnv.name], [max(r.cnv) for r in reports])
+        np.testing.assert_allclose(
+            table[maximum_cnv.name], np.asarray([max(r.cnv) for r in reports])
+        )
         np.testing.assert_allclose(
             table[maximum_mass_balance_error.name],
-            [max(abs(v) for v in r.mass_balance) for r in reports],
+            np.asarray([max(abs(v) for v in r.mass_balance) for r in reports]),
         )
         np.testing.assert_allclose(
             table[seconds_per_newton_iteration.name],
-            [r.wall_time / r.newton_iterations for r in reports],
+            np.asarray([r.wall_time / r.newton_iterations for r in reports]),
         )
 
     def test_a_step_without_newton_iterations_gives_no_cost_per_iteration(self) -> None:
-        context = type("Context", (), {})()
+        context: typing.Any = type("Context", (), {})()
         context.report = type("Report", (), {"newton_iterations": 0, "wall_time": 1.0})()
         assert seconds_per_newton_iteration(context) is None
 
@@ -135,9 +138,10 @@ class TestMetricsOfARun:
         with pytest.warns(UserWarning, match="broken"):
             history = run_with_metrics([Metric(name="broken", compute=broken), double_pressure])
         table = history.steps_table()
+        assert history.summary is not None
         assert len(table) == history.summary.steps
-        assert table["broken"].isna().all() or table["broken"].count() <= 3
-        assert table["double_pressure"].notna().all()
+        assert bool(table["broken"].isna().all()) or table["broken"].count() <= 3
+        assert bool(table["double_pressure"].notna().all())
 
     def test_the_log_line_carries_name_value_and_unit(self, caplog) -> None:
         with caplog.at_level(logging.INFO):

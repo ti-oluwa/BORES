@@ -57,6 +57,8 @@ class TestFailureTextLimit:
 
     def test_the_message_and_the_traceback_are_cut_and_say_so(self) -> None:
         failure = describe_error(error=ValueError("x" * 5_000_000), kind=FailureKind.SIMULATION)
+        assert failure.message is not None
+        assert failure.traceback is not None
         assert len(failure.message) < TEXT_LIMIT + 100
         assert "characters left out" in failure.message
         assert len(failure.traceback) < TEXT_LIMIT + 100

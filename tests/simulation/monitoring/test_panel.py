@@ -219,7 +219,9 @@ class TestPanelDrawRate:
                 reports.append(report)
 
         run_with(Capture())
-        options = {} if draws_per_second is None else {"draws_per_second": draws_per_second}
+        options: dict[str, typing.Any] = (
+            {} if draws_per_second is None else {"draws_per_second": draws_per_second}
+        )
         panel = LivePanelObserver(**options)
         panel.info = make_info()
         drawn = []

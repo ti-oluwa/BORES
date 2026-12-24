@@ -13,13 +13,14 @@ from bores.simulation.ensemble.scheduler import (
     SchedulerMember,
     SchedulerOptions,
 )
+from bores.types import Boolean, Integer, Number
 
 
 class FakeClock:
     def __init__(self) -> None:
-        self.now = 0.0
+        self.now: Number = 0.0
 
-    def __call__(self) -> float:
+    def __call__(self) -> Number:
         return self.now
 
 
@@ -27,14 +28,14 @@ class FakeClock:
 class FakePool:
     """Records the commands the scheduler gives."""
 
-    launched: list[tuple[str, int]] = attrs.field(factory=list)
+    launched: list[tuple[str, Integer]] = attrs.field(factory=list)
     stops: list[tuple[str, str | None]] = attrs.field(factory=list)
     kills: list[str] = attrs.field(factory=list)
     refuse_launch: set[str] = attrs.field(factory=set)
     gated: list[str] = attrs.field(factory=list)
     released: list[str] = attrs.field(factory=list)
 
-    def launch(self, *, member_id: str, attempt: int, is_gated: bool = False) -> None:
+    def launch(self, *, member_id: str, attempt: Integer, is_gated: Boolean = False) -> None:
         if member_id in self.refuse_launch:
             raise OSError("no worker")
         self.launched.append((member_id, attempt))
@@ -61,7 +62,7 @@ def build(
     memory: int = 0,
     finished_ids: tuple[str, ...] = (),
     members: list[SchedulerMember] | None = None,
-    **options: object,
+    **options: typing.Any,
 ) -> tuple[Scheduler, FakePool, FakeClock]:
     pool, clock = FakePool(), FakeClock()
     if members is None:
@@ -425,8 +426,10 @@ class TestRetries:
             scheduler.advance()
             start = clock.now
             scheduler.report_failure(member_id="a", kind=FailureKind.CRASHED)
-            delays.append(scheduler.next_wakeup() - start)
-            clock.now = scheduler.next_wakeup()
+            wakeup = scheduler.next_wakeup()
+            assert wakeup is not None
+            delays.append(wakeup - start)
+            clock.now = wakeup
         assert delays == [2.0, 6.0, 10.0]
 
     def test_a_due_retry_with_every_worker_taken_waits_for_a_worker_and_not_for_the_clock(
@@ -531,7 +534,9 @@ class TestRetries:
         scheduler, _, _ = build(["a"])
         scheduler.advance()
         scheduler.report_failure(member_id="a", kind=FailureKind.SIMULATION, message="x" * 10_000)
-        assert len(scheduler.record("a").message) <= 500
+        message = scheduler.record("a").message
+        assert message is not None
+        assert len(message) <= 500
 
 
 class TestFailurePolicy:
@@ -561,7 +566,7 @@ class TestFailurePolicy:
         scheduler.advance()
         assert scheduler.is_done
         assert pool.launched_ids == ["a", "b"]
-        assert "1 failed" in scheduler.halt_reason
+        assert "1 failed" in (scheduler.halt_reason or "")
 
     def test_the_limit_is_exceeded_not_reached(self) -> None:
         scheduler, _, _ = build(["a", "b", "c", "d"], worker_count=1, maximum_failures=1)

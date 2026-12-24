@@ -319,7 +319,10 @@ class TestResults:
         ensemble = Ensemble([build_failing_case], output=EnsembleOutput(history=True))
         _, summary = drain(ensemble)
         history = summary.results["0"].load_history()
-        assert len(history.steps) == summary.results["0"].summary.steps > 0
+        member_summary = summary.results["0"].summary
+        assert history.steps is not None
+        assert member_summary is not None
+        assert len(history.steps) == member_summary.steps > 0
         assert "the schedule broke" in str(history.error)
 
     def test_what_was_not_kept_is_an_error_that_says_so(self) -> None:
@@ -334,7 +337,7 @@ class TestResults:
 class TestResultFileNames:
     """The names of the files of a results directory are settings, kept in the manifest."""
 
-    NAMES: typing.ClassVar[dict[str, str]] = {
+    NAMES: typing.ClassVar[dict[str, typing.Any]] = {
         "manifest_file": "index.json",
         "result_file": "ended.json",
         "report_file": "vectors.json",
@@ -403,7 +406,8 @@ class TestResultFileNames:
         self, setting: str, name: str
     ) -> None:
         with pytest.raises(ValidationError):
-            EnsembleOutput(**{setting: name})
+            options: dict[str, typing.Any] = {setting: name}
+            EnsembleOutput(**options)
 
     @pytest.mark.parametrize(
         "executor", ["serial", pytest.param("process", marks=pytest.mark.slow)]

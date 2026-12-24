@@ -4,6 +4,7 @@ import collections.abc
 import gc
 import logging
 import threading
+import typing
 import weakref
 
 import pytest
@@ -13,6 +14,7 @@ import bores.simulation.control as control_module
 from bores.errors import ValidationError
 from bores.simulation.case.results import RunSummary
 from bores.simulation.control import RunGroup, RunHandle, RunStatus, leave_current, make_current
+from bores.types import Boolean, Integer
 
 
 @pytest.fixture
@@ -174,7 +176,9 @@ class TestRunGroup:
 THREADS = 16
 
 
-def run_threads(targets: list[collections.abc.Callable[[], None]]) -> None:
+def run_threads(
+    targets: collections.abc.Sequence[collections.abc.Callable[[], typing.Any]],
+) -> None:
     """Runs the callables together, released at once by a barrier, and waits for all of them."""
     barrier = threading.Barrier(len(targets))
 
@@ -238,7 +242,7 @@ class TestStopCallback:
 
     def test_it_runs_outside_the_handles_lock(self, started: list[RunHandle]) -> None:
         handle = start(started)
-        seen: list[tuple[bool, str | None]] = []
+        seen: list[tuple[Boolean, str | None]] = []
         handle.set_stop_callback(lambda reason: seen.append((handle.stop("again"), handle.reason)))
         handle.stop("once")
         assert seen == [(True, "once")]
@@ -246,7 +250,11 @@ class TestStopCallback:
     def test_a_callback_may_call_back_into_the_group(self) -> None:
         group = RunGroup(name="cb")
         a, b = group.add(id="a"), group.add(id="b")
-        a.set_stop_callback(lambda reason: group.stop("cascade", members=["b"]))
+
+        def cascade(reason: str) -> None:
+            group.stop("cascade", members=["b"])
+
+        a.set_stop_callback(cascade)
         a.stop("go")
         assert (b.stop_requested, b.reason) == (True, "cascade")
 
@@ -258,7 +266,7 @@ class TestStopFromASignalHandler:
         self, started: list[RunHandle]
     ) -> None:
         handle = start(started)
-        stopped: list[int] = []
+        stopped: list[Integer] = []
 
         def interrupted() -> None:
             with control_module._registry_lock:
@@ -297,7 +305,7 @@ class TestConcurrentStop:
         handle.start(summary=RunSummary())
         heard: list[str] = []
         handle.set_stop_callback(heard.append)
-        results: list[bool] = []
+        results: list[Boolean] = []
         run_threads([
             lambda: results.append(handle.stop("race")),
             lambda: handle.finish(status=RunStatus.COMPLETED),

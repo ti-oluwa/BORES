@@ -33,11 +33,18 @@ from bores.simulation.ensemble.results.base import EnsembleSummary, EnsembleUpda
 from bores.simulation.monitoring.metrics import MetricContext
 from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.reports import StepReport
+from bores.timestep.control import Timer
 from bores.types import Integer, Number
 from tests.solvers.factories import make_tiny_case
 
 DAYS = 35.0
 """Days the members simulate: a handful of steps, and the first monthly report."""
+
+
+def timer_of(case: SimulationCase) -> Timer:
+    """The timer of a case that has one."""
+    assert case.runspec.timer is not None
+    return case.runspec.timer
 
 
 def build_case(*, days: Number = DAYS, title: str = "member") -> SimulationCase:
@@ -46,7 +53,7 @@ def build_case(*, days: Number = DAYS, title: str = "member") -> SimulationCase:
     return case.update(
         title=title,
         runspec=lambda runspec: runspec.update(
-            timer=lambda timer: timer.update(simulation_time=days)
+            timer=lambda timer: timer and timer.update(simulation_time=days)
         ),
     )
 

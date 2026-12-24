@@ -5,6 +5,7 @@ import typing
 
 import attrs
 
+from bores.simulation.case.results import RunSummary
 from bores.simulation.ensemble.base import Ensemble
 from bores.simulation.ensemble.executors.base import MemberProgressed
 from bores.simulation.ensemble.members import Member
@@ -69,3 +70,15 @@ class Recorder(EnsembleObserver):
 
     def on_ensemble_end(self, summary: EnsembleSummary, error: BaseException | None) -> None:
         self.ends.append((summary, error))
+
+
+def summary_of(result: MemberResult) -> RunSummary:
+    """The run summary of a member that has one."""
+    assert result.summary is not None
+    return result.summary
+
+
+def failure_of(holder: typing.Any) -> MemberFailure:
+    """The failure of a result, an update or an event that carries one."""
+    assert holder.failure is not None
+    return holder.failure

@@ -1,9 +1,12 @@
 """Tests for `bores.simulation.case.base`."""
 
+import typing
+
 import numpy as np
 import pytest
 
 from bores.simulation.case.base import SimulationCase
+from tests.simulation.factories import timer_of
 from tests.solvers.factories import make_case_with_tubing_limit, make_tiny_case
 
 PICKLED_CASES = [
@@ -29,13 +32,15 @@ class TestPickling:
     @staticmethod
     def arrays_of(case: SimulationCase) -> dict[str, np.ndarray]:
         state = case.initial_state
-        return {
+        arrays = {
             "pressure": state.pressure,
             "water_saturation": state.water_saturation,
             "oil_saturation": state.oil_saturation,
             "gas_saturation": state.gas_saturation,
             "cell_volumes": case.model.reservoir.grid.cell_volumes,
         }
+        assert all(array is not None for array in arrays.values())
+        return typing.cast(dict[str, np.ndarray], arrays)
 
     @pytest.mark.parametrize("name", PICKLED_CASES)
     def test_the_copy_holds_the_same_arrays_with_the_same_layout(self, name: str) -> None:
@@ -49,7 +54,7 @@ class TestPickling:
             assert actual[key].flags.c_contiguous == array.flags.c_contiguous
             assert np.array_equal(actual[key], array, equal_nan=True)
         assert copy.title == case.title
-        assert copy.runspec.timer.simulation_time == case.runspec.timer.simulation_time
+        assert timer_of(copy).simulation_time == timer_of(case).simulation_time
 
     def test_the_workspace_stays_behind_and_is_built_again(self) -> None:
         import pickle

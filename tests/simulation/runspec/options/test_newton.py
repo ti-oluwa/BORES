@@ -6,6 +6,7 @@ import attrs
 import pytest
 
 from bores.simulation.runspec.options.newton import NewtonOptions
+from bores.types import PreconditionerStr
 
 
 class TestCompiledSolverEnabled:
@@ -21,7 +22,7 @@ class TestCompiledSolverEnabled:
         ],
     )
     def test_it_follows_the_setting_and_the_preconditioner(
-        self, use_compiled_solver: bool, preconditioner: str | None, expected: bool
+        self, use_compiled_solver: bool, preconditioner: PreconditionerStr | None, expected: bool
     ) -> None:
         options = NewtonOptions(
             use_compiled_solver=use_compiled_solver, linear_preconditioner=preconditioner
