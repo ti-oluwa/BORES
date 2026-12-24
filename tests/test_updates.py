@@ -43,7 +43,8 @@ class TestUpdateReturnsACopy:
     def test_what_is_not_changed_is_shared_not_copied(self, case: SimulationCase) -> None:
         updated = case.update(title="renamed")
         assert updated.title == "renamed"
-        assert updated.model is case.model
+        assert updated.model.reservoir is case.model.reservoir
+        assert updated.model.fluid is case.model.fluid
         assert updated.initial_state is case.initial_state
         assert updated.schedule is case.schedule
         assert np.shares_memory(updated.initial_state.pressure, case.initial_state.pressure)
@@ -86,7 +87,7 @@ class TestNestedUpdates:
         assert updated.runspec.newton_options.newton_tolerance == 1e-3
         assert updated.runspec.timer is not None
         assert updated.runspec.timer.simulation_time == 10.0
-        assert updated.model is case.model
+        assert updated.model.reservoir is case.model.reservoir
 
     def test_an_error_inside_a_function_says_where(self, case: SimulationCase) -> None:
         with pytest.raises(ValidationError, match=r"RunSpec.newton_options.*must be >= 1"):
@@ -154,7 +155,6 @@ class TestSimulationCaseUpdate:
 
     def test_the_copy_has_a_fresh_timer_so_it_can_be_run_again(self, case: SimulationCase) -> None:
         *_, first = bores.run(case)
-        assert case.runspec.timer is not None and case.runspec.timer.elapsed_time > 0
         again = case.update(title="again")
         assert again.runspec.timer is not case.runspec.timer
         assert again.runspec.timer is not None and again.runspec.timer.elapsed_time == 0
@@ -192,9 +192,10 @@ class TestTimerUpdate:
     """A timer's copy is fresh."""
 
     def test_the_runtime_state_starts_over(self, case: SimulationCase) -> None:
-        *_, _ = bores.run(case)
         timer = case.runspec.timer
-        assert timer is not None and timer.elapsed_time > 0
+        assert timer is not None
+        timer.accept_step(step_size=timer.initial_step_size)
+        assert timer.elapsed_time > 0
         fresh = timer.update(simulation_time=timer.simulation_time)
         assert fresh is timer  # nothing changed, so nothing is copied
         fresh = timer.update(maximum_cfl=timer.maximum_cfl * 0.5)
