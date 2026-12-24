@@ -10,7 +10,7 @@ Sub-packages: `pvt/` ([pvt.md](pvt.md)), `satfunc/` ([satfunc.md](satfunc.md)), 
 Rich (editable, uncompiled) model; normalises all components to one unit system (raises `ValidationError` if they disagree and none given). `validate` checks each component, unit system agreement, and that every `pvt_region/saturation_region/imbibition_region` number used by cells has a table. `convert`.
 
 ## compile.py
-`compile_model(model, horizontal_tolerance, intersection_method="aabb"|"exact", search_radius, dtype) -> CompiledBlackOilModel` — validates, then compiles BCs (`compile_boundary_conditions`) and wells (`compile_well_system`, using permeability X/Y/Z, net_to_gross, groups). Failures wrap in `ModelCompilationError`.
+`compile_model(model, horizontal_tolerance, intersection_method="aabb"|"exact", dtype) -> CompiledBlackOilModel` — validates, then compiles BCs (`compile_boundary_conditions`) and wells (`compile_well_system`, using permeability X/Y/Z, net_to_gross, groups). Failures wrap in `ModelCompilationError`.
 `CompiledBlackOilModel(reservoir, fluid, wells: CompiledWellSystem|None, boundary_conditions: CompiledBoundaryConditions|None, unit_system)` NamedTuple. **This is the `ModelT` schedule actions mutate in place** (`Schedule[CompiledBlackOilModel]`).
 
 ## state.py

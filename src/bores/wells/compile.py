@@ -2159,7 +2159,6 @@ def compile_perforations(
     net_to_gross: NumberOrArray[OneDimension] = 1.0,
     horizontal_tolerance: Number | None = None,
     intersection_method: GridIntersectionMethod = "aabb",
-    search_radius: Number | None = None,
     dtype: npt.DTypeLike = None,
 ) -> CompiledPerforations:
     """
@@ -2174,7 +2173,6 @@ def compile_perforations(
     :param permeabilities: Forwarded to `build_well_index`.
     :param horizontal_tolerance: Forwarded to `build_well_index`.
     :param intersection_method: Forwarded to `build_well_index`.
-    :param search_radius: Forwarded to `build_well_index`.
     :param dtype: Floating-point dtype of the compiled arrays.
     :returns: `CompiledPerforations`, one row per (well, perforation, cell) triple.
     :raises ValidationError: If `grid.unit_system` doesn't match `wells.unit_system`.
@@ -2201,7 +2199,6 @@ def compile_perforations(
             net_to_gross=net_to_gross,
             horizontal_tolerance=horizontal_tolerance,
             intersection_method=intersection_method,
-            search_radius=search_radius,
             perforations=well_perforations,
         ).perforations
         connections.extend(well_connections)
@@ -2562,7 +2559,6 @@ def compile_well_system(
     dtype: npt.DTypeLike = None,
     horizontal_tolerance: Number | None = None,
     intersection_method: GridIntersectionMethod = "aabb",
-    search_radius: Number | None = None,
 ) -> CompiledWellSystem:
     """
     Compiles a rich `Wells`/`WellControls` (from a `WellSystem`) pair
@@ -2590,7 +2586,6 @@ def compile_well_system(
     :param dtype: Floating-point dtype of the compiled arrays.
     :param horizontal_tolerance: Forwarded to `compile_perforations`.
     :param intersection_method: Forwarded to `compile_perforations`.
-    :param search_radius: Forwarded to `compile_perforations`.
     :returns: `CompiledWellSystem`, well rows in `wells.names` order.
     :raises ValidationError: If `controls.unit_system` doesn't match
         `wells.unit_system`.
@@ -2612,7 +2607,6 @@ def compile_well_system(
         net_to_gross=net_to_gross,
         horizontal_tolerance=horizontal_tolerance,
         intersection_method=intersection_method,
-        search_radius=search_radius,
         dtype=dtype,
     )
     well_controls = compile_well_controls(

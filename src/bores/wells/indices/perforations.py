@@ -8,13 +8,10 @@ import attrs
 import numpy as np
 from typing_extensions import Self
 
-from bores.constants import c
 from bores.errors import ValidationError
 from bores.grids.base import Grid
-from bores.grids.containment import cell_contains_point, get_first_cell_containing_point
 from bores.grids.traversal import check_point_in_polygon_2d, walk_segment_cells
 from bores.types import (
-    Boolean,
     GridIntersectionMethod,
     IntArray,
     Integer,
@@ -490,88 +487,6 @@ def resolve_perforations_indices(
         results.extend(matches)
 
     return tuple(results)
-
-
-def check_cell_contains_point(
-    grid: Grid,
-    cell_index: Integer,
-    point: tuple[Number, Number, Number],
-    tolerance: Number | None = None,
-) -> Boolean:
-    """
-    Returns `True` if `point` lies inside cell `cell_index`, or on its boundary within `tolerance`.
-
-    The test follows the cell's own faces, so it stays correct for warped and non-convex cells.
-    A cell with no faces (an inactive or pinched-out cell) contains nothing.
-
-    :param grid: Grid providing face geometry.
-    :param cell_index: Cell to test.
-    :param point: `(x, y, z)` to test.
-    :param tolerance: Distance from the cell's surface up to which a point still counts as inside.
-        Defaults to the `CELL_CONTAINMENT_TOLERANCE` constant.
-    :returns: Whether the cell contains the point.
-    """
-    if tolerance is None:
-        tolerance = c.CELL_CONTAINMENT_TOLERANCE
-    return cell_contains_point(grid, cell_index, point, tolerance)
-
-
-def find_first_containing_cell(
-    grid: Grid,
-    candidates: IntArray[OneDimension],
-    point: tuple[Number, Number, Number],
-    tolerance: Number | None = None,
-) -> Integer | None:
-    """
-    Finds the first of `candidates` whose cell contains `point`.
-
-    A cell with no faces (an inactive or pinched-out cell) contains nothing, so it is never
-    returned.
-
-    :param grid: Grid providing face geometry.
-    :param candidates: Cell indices to test, in priority order.
-    :param point: Point to locate.
-    :param tolerance: Distance from a cell's surface up to which a point still counts as inside.
-        Defaults to the `CELL_CONTAINMENT_TOLERANCE` constant.
-    :returns: The first containing cell, or `None` if none of them contains `point`.
-    """
-    if tolerance is None:
-        tolerance = c.CELL_CONTAINMENT_TOLERANCE
-    return get_first_cell_containing_point(grid, candidates, point, tolerance)
-
-
-def locate_cell(
-    grid: Grid, point: tuple[Number, Number, Number], search_radius: Number
-) -> Integer | None:
-    """
-    Finds the grid cell containing `point`.
-
-    Starts from the nearest-centroid guess (cheap, right most of the
-    time); if that guess isn't actually the containing cell (common near a
-    distorted or unstructured cell boundary), falls back to an
-    expanding-radius search over every cell whose centroid is nearby,
-    testing each with `check_cell_contains_point`.
-
-    :param grid: Grid to search.
-    :param point: Point to locate.
-    :param search_radius: Initial fallback search radius; doubles each
-        retry, up to 6 attempts.
-    :returns: Containing cell index, or `None` if not found within the
-        search budget (point outside the grid, inside an inactive or
-        pinched-out cell, or resolution too coarse).
-    """
-    nearest = grid.find_nearest_cell(*point)
-    if check_cell_contains_point(grid, nearest, point):
-        return nearest
-
-    radius = search_radius
-    for _ in range(6):
-        candidates = grid.find_cells_in_radius(point[0], point[1], point[2], radius)
-        containing = find_first_containing_cell(grid, candidates, point)
-        if containing is not None:
-            return containing
-        radius *= 2.0
-    return None
 
 
 def walk_segment_through_grid(

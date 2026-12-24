@@ -10,13 +10,14 @@ from bores.constants import Constants, ConstantsContext, c
 from bores.deck import DeckFile
 from bores.errors import ValidationError
 from bores.grids.base import Grid
+from bores.grids.containment import cell_contains_point
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.grids.factories.corner_point import make_corner_point_grid
 from bores.grids.io.grdecl import load_grdecl
 from bores.simulation.runspec.deck import load_run_spec
 from bores.simulation.runspec.options.physics import PhysicsOptions
 from bores.simulation.runspec.spec import RunSpec
-from bores.types import FloatArray, IntArray, Number, OneDimension, Orientation, UnitSystem
+from bores.types import FloatArray, Number, OneDimension, Orientation, UnitSystem
 from bores.wells.base import Perforation
 from bores.wells.factories import make_producer
 from bores.wells.indices import perforations
@@ -40,69 +41,6 @@ def load(name: str) -> Grid:
 @pytest.fixture(scope="module", params=["dome", "Johansen", "cartesian"])
 def grid(request: pytest.FixtureRequest) -> Grid:
     return load(request.param)
-
-
-def search_radius(
-    grid: Grid, point: FloatArray[OneDimension] | tuple[Number, Number, Number]
-) -> Number:
-    nearest = grid.find_nearest_cell(*point)
-    return 0.5 * math.sqrt(grid.cell_length_x[nearest] ** 2 + grid.cell_length_y[nearest] ** 2)
-
-
-GRIDS = ["dome", "cp", "40X48X13_faults", "Simple10x10x3_FlatCross_Fault"]
-
-
-@pytest.fixture(scope="module", params=GRIDS)
-def grid_locate_cell_candidates(request: pytest.FixtureRequest) -> Grid:
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        return load_grdecl(DATA_DIR / f"{request.param}.grdecl", unit_system=UnitSystem.FIELD)
-
-
-def points_near_cell_faces(
-    grid_locate_cell_candidates: Grid, count: int, seed: int = 0
-) -> list[tuple[tuple, int]]:
-    """Points just inside cells that do contain them, with the cell that holds each one."""
-    rng = np.random.default_rng(seed)
-    with_faces = np.flatnonzero(
-        (grid_locate_cell_candidates.cell_statuses != 0)
-        & (np.diff(grid_locate_cell_candidates.cell_face_offsets) > 0)
-    )
-    found = []
-    for cell in rng.choice(with_faces, count * 2):
-        face = int(rng.choice(grid_locate_cell_candidates.get_cell_face_indices(int(cell))))
-        point = tuple(
-            grid_locate_cell_candidates.cell_centroids[cell]
-            + 0.95
-            * (
-                grid_locate_cell_candidates.face_centroids[face]
-                - grid_locate_cell_candidates.cell_centroids[cell]
-            )
-        )
-        if perforations.check_cell_contains_point(grid_locate_cell_candidates, int(cell), point):
-            found.append((point, int(cell)))
-    return found[:count]
-
-
-def search_radius_locate(
-    grid_locate_cell_candidates: Grid, point: tuple[Number, Number, Number]
-) -> Number:
-    nearest = grid_locate_cell_candidates.find_nearest_cell(*point)
-    return 0.5 * math.sqrt(
-        grid_locate_cell_candidates.cell_length_x[nearest] ** 2
-        + grid_locate_cell_candidates.cell_length_y[nearest] ** 2
-    )
-
-
-def one_at_a_time(
-    grid_locate_cell_candidates: Grid,
-    candidates: IntArray[OneDimension],
-    point: tuple[Number, Number, Number],
-) -> np.integer:
-    for candidate in candidates:
-        if perforations.check_cell_contains_point(grid_locate_cell_candidates, candidate, point):
-            return candidate
-    return None
 
 
 DARCY_FT3_PER_DAY = 6.3283e-3  # mD*ft/cP*psi to ft3/day, no 2*pi
@@ -214,44 +152,8 @@ class TestCellsWithoutFaces:
         assert len(cells) > 0
         for cell in cells[:25]:
             centre = tuple(grid.cell_centroids[cell])
-            assert not perforations.check_cell_contains_point(grid, int(cell), centre)
-            assert not perforations.check_cell_contains_point(grid, int(cell), (0.0, 0.0, -1e9))
-
-    def test_locate_cell_never_returns_a_cell_without_faces(self, grid: Grid) -> None:
-        rng = np.random.default_rng(5)
-        without_faces = np.flatnonzero(np.diff(grid.cell_face_offsets) == 0)
-        with_faces = np.flatnonzero(np.diff(grid.cell_face_offsets) > 0)
-        points = [tuple(grid.cell_centroids[c]) for c in rng.choice(without_faces, 40)]
-        for cell in rng.choice(with_faces, 60):
-            face = int(rng.choice(grid.get_cell_face_indices(int(cell))))
-            points.append(
-                tuple(
-                    grid.cell_centroids[cell]
-                    + 0.9 * (grid.face_centroids[face] - grid.cell_centroids[cell])
-                )
-            )
-        for point in points:
-            found = perforations.locate_cell(grid, point, search_radius(grid, point))
-            assert found is None or len(grid.get_cell_face_indices(int(found))) > 0
-            if found is not None:
-                assert perforations.check_cell_contains_point(grid, int(found), point)
-
-    def test_a_point_inside_an_active_cell_is_not_claimed_by_a_neighbouring_cell_without_faces(
-        self, grid: Grid
-    ) -> None:
-        # Whichever cells the fallback search lists first, the active cell holding the point wins.
-        # A few distorted cells next to pinch-outs fail the containment test for their own
-        # centroid, so no search could place a point in them; those are left out.
-        rng = np.random.default_rng(11)
-        with_faces = np.flatnonzero(np.diff(grid.cell_face_offsets) > 0)
-        checked = 0
-        for cell in rng.choice(with_faces, 300):
-            point = tuple(grid.cell_centroids[cell])
-            if not perforations.check_cell_contains_point(grid, int(cell), point):
-                continue
-            checked += 1
-            assert perforations.locate_cell(grid, point, search_radius(grid, point)) == cell
-        assert checked > 250
+            assert not cell_contains_point(grid, int(cell), centre)
+            assert not cell_contains_point(grid, int(cell), (0.0, 0.0, -1e9))
 
     def test_a_leg_inside_an_inactive_cell_gets_no_connections(self) -> None:
         grid = load("Johansen")
@@ -282,106 +184,6 @@ class TestCellsWithoutFaces:
                 assert len(grid.get_cell_face_indices(int(leg_cell))) > 0
                 assert previous_exit <= entry_md < exit_md <= 100.0
                 previous_exit = exit_md
-
-
-class TestLocateCellCandidates:
-    """Locating the cell a well position falls in."""
-
-    def test_first_containing_cell_matches_testing_one_at_a_time(
-        self, grid_locate_cell_candidates: Grid
-    ) -> None:
-        for point, _ in points_near_cell_faces(grid_locate_cell_candidates, 60):
-            radius = search_radius_locate(grid_locate_cell_candidates, point)
-            for scale in (1.0, 4.0, 16.0):
-                candidates = grid_locate_cell_candidates.find_cells_in_radius(
-                    *point, radius * scale
-                )
-                assert perforations.find_first_containing_cell(
-                    grid_locate_cell_candidates, candidates, point
-                ) == one_at_a_time(grid_locate_cell_candidates, candidates, point)
-
-    def test_the_cell_holding_a_point_is_among_the_candidates_it_is_found_in(
-        self, grid_locate_cell_candidates: Grid
-    ) -> None:
-        for point, _cell in points_near_cell_faces(grid_locate_cell_candidates, 60, seed=1):
-            candidates = grid_locate_cell_candidates.find_cells_in_radius(
-                *point, 4.0 * search_radius_locate(grid_locate_cell_candidates, point)
-            )
-            found = perforations.find_first_containing_cell(
-                grid_locate_cell_candidates, candidates, point
-            )
-            assert found is not None
-            assert perforations.check_cell_contains_point(
-                grid_locate_cell_candidates, int(found), point
-            )
-
-    def test_a_point_in_none_of_the_candidates_gives_none(
-        self, grid_locate_cell_candidates: Grid
-    ) -> None:
-        centre = grid_locate_cell_candidates.cell_centroids[0]
-        candidates = grid_locate_cell_candidates.find_cells_in_radius(*centre, 1e4)
-        far = (centre[0], centre[1], centre[2] - 1e6)
-        assert (
-            perforations.find_first_containing_cell(grid_locate_cell_candidates, candidates, far)
-            is None
-        )
-        assert (
-            perforations.find_first_containing_cell(
-                grid_locate_cell_candidates, candidates[:0], tuple(centre)
-            )
-            is None
-        )
-
-    def test_a_cell_without_faces_is_never_returned(self) -> None:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            grid_locate_cell_candidates = load_grdecl(
-                DATA_DIR / "dome.grdecl", unit_system=UnitSystem.FIELD
-            )
-        without_faces = np.flatnonzero(np.diff(grid_locate_cell_candidates.cell_face_offsets) == 0)
-        with_faces = np.flatnonzero(np.diff(grid_locate_cell_candidates.cell_face_offsets) > 0)[
-            :40
-        ]
-        candidates = np.concatenate([without_faces[:1], with_faces]).astype(np.int32)
-        assert (
-            perforations.find_first_containing_cell(
-                grid_locate_cell_candidates, candidates, (0.0, 0.0, -1e9)
-            )
-            is None
-        )
-
-    def test_candidate_order_decides_between_two_containing_cells(
-        self, grid_locate_cell_candidates: Grid
-    ) -> None:
-        # A point on a shared face lies in both neighbours; the first listed one wins either way.
-        interior = np.flatnonzero((grid_locate_cell_candidates.face_cell_indices >= 0).all(axis=1))
-        face = int(interior[len(interior) // 2])
-        first, second = (int(cell) for cell in grid_locate_cell_candidates.face_cell_indices[face])
-        point = tuple(grid_locate_cell_candidates.face_centroids[face])
-        for order in ([first, second], [second, first]):
-            candidates = np.array(order, dtype=np.int32)
-            found = perforations.find_first_containing_cell(
-                grid_locate_cell_candidates, candidates, point
-            )
-            assert found in order
-            if perforations.check_cell_contains_point(
-                grid_locate_cell_candidates, order[0], point
-            ):
-                assert found == order[0]
-
-    def test_locate_cell_finds_a_cell_that_really_contains_the_point(
-        self, grid_locate_cell_candidates: Grid
-    ) -> None:
-        for point, _ in points_near_cell_faces(grid_locate_cell_candidates, 80, seed=3):
-            found = perforations.locate_cell(
-                grid_locate_cell_candidates,
-                point,
-                search_radius_locate(grid_locate_cell_candidates, point),
-            )
-            assert found is not None
-            assert perforations.check_cell_contains_point(
-                grid_locate_cell_candidates, int(found), point
-            )
 
 
 class TestWellIndexConventions:

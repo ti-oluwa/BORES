@@ -63,7 +63,6 @@ def compile_model(
     *,
     horizontal_tolerance: Number | None = None,
     intersection_method: GridIntersectionMethod = "aabb",
-    search_radius: Number | None = None,
     dtype: npt.DTypeLike = None,
 ) -> CompiledBlackOilModel:
     """
@@ -78,8 +77,6 @@ def compile_model(
         `compile_well_system` during well-cell intersection checks.
     :param intersection_method: The grid-intersection strategy passed to
         `compile_well_system`.
-    :param search_radius: Optional search radius forwarded to
-        `compile_well_system` when resolving well-grid intersections.
     :param dtype: NumPy dtype used when constructing compiled boundary condition
         and well arrays.
     :returns: A compiled black-oil model containing the original reservoir and
@@ -120,7 +117,6 @@ def compile_model(
                 groups=wells.groups,
                 horizontal_tolerance=horizontal_tolerance,
                 intersection_method=intersection_method,
-                search_radius=search_radius,
                 dtype=dtype,
             )
         except Exception as exc:

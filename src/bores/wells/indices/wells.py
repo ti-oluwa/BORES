@@ -612,7 +612,6 @@ def build_well_index(
     net_to_gross: NumberOrArray[OneDimension] = 1.0,
     horizontal_tolerance: Number | None = None,
     intersection_method: GridIntersectionMethod = "aabb",
-    search_radius: Number | None = None,
     perforations: typing.Sequence[Perforation] | None = None,
 ) -> WellIndex:
     """
@@ -628,7 +627,6 @@ def build_well_index(
     :param net_to_gross: Forwarded to `resolve_connection_terms`.
     :param horizontal_tolerance: Forwarded to `resolve_perforations_indices`.
     :param intersection_method: Forwarded to `resolve_perforations_indices`.
-    :param search_radius: Has no effect. The cells along a trajectory are found without a search.
     :param perforations: Perforations to resolve, open or shut. Defaults to
         `well.open_perforations`.
     :returns: The well's `WellIndex`.
@@ -707,7 +705,6 @@ def build_wells_indices(
     net_to_gross: NumberOrArray[OneDimension] = 1.0,
     horizontal_tolerance: Number | None = None,
     intersection_method: GridIntersectionMethod = "aabb",
-    search_radius: Number | None = None,
 ) -> dict[str, WellIndex]:
     """
     Resolves every well in `wells` against `grid` and computes connection
@@ -722,7 +719,6 @@ def build_wells_indices(
     :param net_to_gross: Forwarded to `build_well_index`.
     :param horizontal_tolerance: Forwarded to `build_well_index`.
     :param intersection_method: Forwarded to `build_well_index`.
-    :param search_radius: Forwarded to `build_well_index`.
     :returns: Mapping from well name to `WellIndex`.
     :raises ValidationError: Propagated from the perforation resolvers for any
         well with a dangling completion.
@@ -742,7 +738,6 @@ def build_wells_indices(
             net_to_gross=net_to_gross,
             horizontal_tolerance=horizontal_tolerance,
             intersection_method=intersection_method,
-            search_radius=search_radius,
         )
         for name in wells
     }
