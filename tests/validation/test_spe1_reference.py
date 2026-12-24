@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 from bores.simulation.monitoring.history import HistoryObserver
+from bores.timestep.targets import TimeTargets
 from tests.factories import DATA_DIR
 from tests.solvers.factories import make_tiny_case
 
@@ -22,10 +23,13 @@ def reference() -> pd.DataFrame:
 def run():
     # The deck keeps its `DRSDT 0`, which OPM honours: no gas may dissolve into the oil
     case, _, _ = make_tiny_case.__wrapped__(name="three_phase_drsdt")
+    case = case.update(time_targets=TimeTargets(times=DAYS))
     history = HistoryObserver()
     updates = list(case.run(yield_states=True, observers=[history]))
     wells = history.wells_table().set_index(["name", "time"])
-    return wells, {update.state.time: update.state.reservoir for update in updates}
+    return wells, {
+        float(round(update.state.time, 6)): update.state.reservoir for update in updates
+    }
 
 
 class TestAgainstOpmFlow:
