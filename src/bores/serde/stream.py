@@ -1040,8 +1040,10 @@ class DataStream(typing.Generic[SerializableT]):
                             meta=self.meta,
                         )
                         written += 1
-            except Exception as exc:
-                logger.error(f"Failed to flush batch: {exc}")
+            except BaseException as exc:
+                # Not only `Exception`: an interrupt (Ctrl-C) must not leave the written items in
+                # the batch, or the closing flush writes them again
+                logger.error(f"Failed to flush batch: {exc!r}")
                 # Keep what was not written so it can be recovered or retried
                 self._batch = self._batch[written:]
                 self._batch_memory_usage_mb = 0.0

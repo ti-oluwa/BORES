@@ -69,6 +69,22 @@ class FailingStore(HDF5Store):
         return super().append(item, validator=validator, meta=meta)
 
 
+class InterruptedStore(HDF5Store):
+    """Is interrupted, as by Ctrl-C, while it writes one step, once."""
+
+    INTERRUPTED_STEP = 2
+
+    def __init__(self, *args: typing.Any, **kwargs: typing.Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.interrupted = False
+
+    def append(self, item: Sample, validator=None, meta=None):  # type: ignore[no-untyped-def]
+        if item.step == self.INTERRUPTED_STEP and not self.interrupted:
+            self.interrupted = True
+            raise KeyboardInterrupt
+        return super().append(item, validator=validator, meta=meta)
+
+
 @pytest.fixture
 def store(tmp_path: Path) -> HDF5Store:
     return HDF5Store(tmp_path / "stream.h5")
@@ -444,6 +460,16 @@ class TestFailedWrites:
             stream.drain()  # the final flush writes steps 0 and 1, then fails
         assert [item.step for item in stream.get_pending_batch()] == [2, 3, 4, 5]
         assert stream.progress()["saved_count"] == 2
+
+    def test_an_interrupted_flush_writes_no_item_twice(self, tmp_path: Path) -> None:
+        store = InterruptedStore(tmp_path / "f.h5")
+        stream = DataStream(Sample, source=produce(5), store=store, batch_size=100)
+        with pytest.raises(KeyboardInterrupt):
+            stream.drain()  # the final flush writes steps 0 and 1, then is interrupted
+        assert stream.progress()["saved_count"] == 2
+        stream.close()  # the flush that closing does writes what is left
+        assert saved_steps(store) == [0, 1, 2, 3, 4]
+        assert stream.progress()["saved_count"] == 5
 
     def test_a_failure_while_closing_is_raised(self, tmp_path: Path) -> None:
         stream = DataStream(
