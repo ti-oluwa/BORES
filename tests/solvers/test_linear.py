@@ -192,6 +192,31 @@ class TestSolverDispatch:
                 solve_linear_system(workspace=assembled, newton_options=options)
 
 
+class TestDirectFallbackLimit:
+    @pytest.mark.parametrize("limit_rows", [1, 10**9])
+    def test_a_system_above_the_limit_is_not_solved_directly(
+        self, monkeypatch: pytest.MonkeyPatch, assembled: SolverWorkspace, limit_rows: int
+    ) -> None:
+        from bores.errors import SimulationError
+        from bores.solvers.linear import system
+
+        monkeypatch.setattr(system, "DIRECT_FALLBACK_ROW_LIMIT", limit_rows)
+        options = NewtonOptions(
+            linear_solver="bicgstab",
+            linear_preconditioner="block_jacobi",
+            linear_tolerance=1e-14,
+            maximum_linear_iterations=1,
+            use_compiled_solver=False,
+            fallback_to_direct=True,
+        )
+        if limit_rows == 1:
+            with pytest.raises(SimulationError):
+                solve_linear_system(workspace=assembled, newton_options=options)
+        else:
+            result = solve_linear_system(workspace=assembled, newton_options=options)
+            assert result.residual_norm < 1e-8
+
+
 class TestScaledSolve:
     @pytest.mark.parametrize(
         "scaling", ["row", "column", "diagonal", ("row", "column"), ("column", "row")]
@@ -270,7 +295,8 @@ class TestCompiledSmallSolve:
         exact = assembled.system.update.copy()
         assembled.system.update[:] = 0.0
         result = solve_linear_system(
-            workspace=assembled, newton_options=NewtonOptions(linear_solver="bicgstab")
+            workspace=assembled,
+            newton_options=NewtonOptions(linear_solver="bicgstab", linear_tolerance=1e-8),
         )
         # Each unknown is compared on its own scale: pressure is in hundreds, saturations in thousandths
         for column in range(3):
@@ -487,7 +513,7 @@ class TestCompiledSolvers:
         if assembled.system.update.shape[1] != 3:
             pytest.skip("The compiled solve is for three unknowns per cell")
         seen = self.spy_on_compiled(monkeypatch)
-        options = NewtonOptions(linear_solver="auto")
+        options = NewtonOptions(linear_solver="auto", linear_tolerance=1e-8)
         solve_linear_system(workspace=assembled, newton_options=options, tolerance=1e-2)
         # The forcing term given is ignored for a small system
         assert seen == [("bicgstab", options.linear_tolerance)]
@@ -501,7 +527,8 @@ class TestCompiledSolvers:
         direct = assembled.system.update.copy()
         assembled.system.update[:] = 0.0
         result = solve_linear_system(
-            workspace=assembled, newton_options=NewtonOptions(linear_solver="auto")
+            workspace=assembled,
+            newton_options=NewtonOptions(linear_solver="auto", linear_tolerance=1e-8),
         )
         # Each unknown is compared on its own scale: pressure is in hundreds, saturations in
         # thousandths
@@ -789,7 +816,10 @@ class TestAutoSolver:
         solve_linear_system(
             workspace=workspace,
             newton_options=NewtonOptions(
-                linear_solver="auto", direct_solve_row_limit=row_limit, use_compiled_solver=False
+                linear_solver="auto",
+                direct_solve_row_limit=row_limit,
+                use_compiled_solver=False,
+                linear_tolerance=1e-8,
             ),
         )
         return seen["solver"]
@@ -818,7 +848,12 @@ class TestForcingTerm:
         self, *, current: float, previous: float | None, last: float = 0.1, **options
     ) -> float:
         return compute_forcing_term(
-            newton_options=NewtonOptions(**options),
+            newton_options=NewtonOptions(**{
+                "maximum_forcing_term": 0.1,
+                "linear_tolerance": 1e-8,
+                "eisenstat_walker": True,
+                **options,
+            }),
             current=current,
             previous=previous,
             last_term=last,

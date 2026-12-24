@@ -37,6 +37,7 @@ from bores.solvers.workspace import SolverWorkspace
 from bores.types import Boolean, Integer, Number
 
 __all__ = [
+    "DIRECT_FALLBACK_ROW_LIMIT",
     "LinearSolveMemory",
     "LinearSolveResult",
     "build_aquifer_border",
@@ -68,6 +69,14 @@ class LinearSolveResult(typing.NamedTuple):
 
     iterations: Integer
     """Krylov iterations, 0 for a direct solve and for a solver that does not report them."""
+
+
+DIRECT_FALLBACK_ROW_LIMIT = 50_000
+"""
+The most unknowns of a system that an iterative solve that failed may fall back to the sparse LU
+for (`NewtonOptions.fallback_to_direct`). The cost of the factorization grows much faster than the
+unknowns, so above this a failed solve fails the Newton iteration, and the step is cut.
+"""
 
 
 def build_jacobian_matrix(*, workspace: SolverWorkspace) -> sparse.bsr_array:
@@ -413,7 +422,8 @@ def solve_linear_system(
     blocks (the scales are diagonal, so the block pattern is the same) and its solution is
     unscaled. A compiled solve that fails, and the solvers after it, run in SciPy, an aquifer
     coupling as the bordered system `build_bordered_matrix` with its own preconditioner. If all
-    fail and `fallback_to_direct` is set, the iteration is solved directly.
+    fail and `fallback_to_direct` is set, the iteration is solved directly, if the system has at
+    most `DIRECT_FALLBACK_ROW_LIMIT` unknowns, and fails otherwise.
 
     :param workspace: The solver workspace, assembled.
     :param newton_options: The Newton settings, which carry the linear solver settings.
@@ -514,6 +524,9 @@ def solve_linear_system(
                 border=border,
             )
 
+    allow_direct_fallback = bool(newton_options.fallback_to_direct) and (
+        size <= DIRECT_FALLBACK_ROW_LIMIT
+    )
     try:
         if solution is None:
             solution = solve_system(
@@ -526,7 +539,7 @@ def solve_linear_system(
                 preconditioner=preconditioner,
                 block_size=block_size,
                 blocked=blocked_hint,
-                fallback_to_direct=bool(newton_options.fallback_to_direct),
+                fallback_to_direct=allow_direct_fallback,
             )
     except (SolverError, PreconditionerError) as exc:
         raise SimulationError(f"The iterative linear solve failed: {exc}") from exc

@@ -173,12 +173,19 @@ class TestPropertiesReuse:
 
 
 class TestRelaxation:
-    def test_one_rise_lowers_the_relaxation_only_until_the_residual_falls_again(
-        self, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(
+        ("residuals", "expected"),
+        [
+            pytest.param([1.0, 2.0, 0.4, 0.2, 0.1], [1.0, 1.0, 1.0, 1.0], id="one rise"),
+            pytest.param([1.0, 0.2, 1.0, 0.2, 0.1], [1.0, 1.0, 0.9, 0.8], id="back and forth"),
+        ],
+    )
+    def test_only_a_residual_that_rings_lowers_the_relaxation(
+        self, monkeypatch: pytest.MonkeyPatch, residuals: list[float], expected: list[float]
     ) -> None:
         _, workspace = make_case_with_wells(name="three_phase")
         begin_step(workspace=workspace)
-        worst_cnv = iter([1.0, 2.0, 0.4, 0.2, 0.1])
+        worst_cnv = iter(residuals)
         relaxations: list[float] = []
 
         def convergence(**_: object) -> types.SimpleNamespace:
@@ -209,7 +216,7 @@ class TestRelaxation:
             ),
         )
         assert result.reason is NewtonFailure.MAX_ITERATIONS
-        assert relaxations == pytest.approx([1.0, 0.9, 1.0, 1.0])
+        assert relaxations == pytest.approx(expected)
 
 
 class TestWellTolerancePerIteration:

@@ -8,7 +8,7 @@ system and applies the update with the limits of `NewtonOptions`. The caller sta
 
 An iterate is accepted when `CNV` is within `newton_tolerance` (or within `relaxed_newton_tolerance`
 over a small part of the pore volume) and `MB` is within `mass_balance_tolerance` for every
-component, and the last update switched no row. A residual that grows or rings back and forth lowers the
+component, and the last update switched no row. A residual that rings back and forth lowers the
 relaxation of the update, and one that stops improving for `newton_stagnation_patience`
 iterations fails the step.
 """
@@ -210,11 +210,12 @@ def run_newton(
             else:
                 stagnant = 0
 
-            if worst > previous[-1] or _rings(previous, worst):
+            if _rings(previous, worst):
                 relaxation = max(relaxation - RELAXATION_STEP, MINIMUM_RELAXATION)
             else:
-                # An iteration that neither grew nor rang gives the full step back, as one rise
-                # should not cost the quadratic convergence for the rest of the step
+                # An iteration that did not ring gives the full step back. A rise alone is not
+                # damped: it is how an iterate leaves a regime change, and a shortened update
+                # only prolongs it
                 relaxation = 1.0
 
         if stagnant >= newton_options.newton_stagnation_patience:

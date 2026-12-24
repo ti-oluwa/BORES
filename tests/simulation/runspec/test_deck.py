@@ -391,19 +391,12 @@ class TestRunSpecLoading:
             assert options.mass_balance_tolerance == NewtonOptions().mass_balance_tolerance
             assert options.relaxed_newton_tolerance == NewtonOptions().relaxed_newton_tolerance
 
-        def test_litmax_is_taken_from_the_minimum_up_and_warned_about_below_it(self) -> None:
-            assert (
-                load_run_spec(
-                    deck_run_spec_loading("TUNING\n /\n /\n 12 1 80 /\n")
-                ).newton_options.maximum_linear_iterations
-                == 80
-            )
-            with pytest.warns(UserWarning, match="LITMAX"):
-                spec = load_run_spec(deck_run_spec_loading("TUNING\n /\n /\n 12 1 30 /\n"))
-            assert (
-                spec.newton_options.maximum_linear_iterations
-                == NewtonOptions().maximum_linear_iterations
-            )
+        @pytest.mark.parametrize("litmax", [15, 80])
+        def test_litmax_is_taken_as_the_linear_iteration_limit(self, litmax: int) -> None:
+            options = load_run_spec(
+                deck_run_spec_loading(f"TUNING\n /\n /\n 12 1 {litmax} /\n")
+            ).newton_options
+            assert options.maximum_linear_iterations == litmax
 
         def test_a_deck_without_tuning_keeps_the_newton_default_tolerance(self) -> None:
             options = load_run_spec(deck_run_spec_loading()).newton_options

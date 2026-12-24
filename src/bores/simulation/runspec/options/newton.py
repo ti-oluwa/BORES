@@ -14,6 +14,7 @@ from bores.validation import ValidationReport, validator
 
 __all__ = [
     "COMPILED_BORDER_SIZE_LIMIT",
+    "LINEAR_TOLERANCE",
     "MASS_BALANCE_TOLERANCE",
     "NEWTON_TOLERANCE",
     "RELAXED_NEWTON_TOLERANCE",
@@ -25,7 +26,7 @@ __all__ = [
 NEWTON_TOLERANCE = 1e-4
 """The default `NewtonOptions.newton_tolerance`, the `CNV` a step must reach."""
 
-RELAXED_NEWTON_TOLERANCE = 1e-3
+RELAXED_NEWTON_TOLERANCE = 1e-2
 """
 The default `NewtonOptions.relaxed_newton_tolerance`, the `CNV` accepted for the cells that hold
 at most `relaxed_pore_volume_fraction` of the pore volume.
@@ -33,6 +34,9 @@ at most `relaxed_pore_volume_fraction` of the pore volume.
 
 MASS_BALANCE_TOLERANCE = 1e-7
 """The default `NewtonOptions.mass_balance_tolerance`, the `MB` a step must reach."""
+
+LINEAR_TOLERANCE = 1e-4
+"""The default `NewtonOptions.linear_tolerance`, the relative residual of a linear solve."""
 
 STRICT_WELL_NEWTON_ITERATIONS = 6
 """
@@ -179,7 +183,7 @@ class NewtonOptions:
     at `linear_tolerance` (the forcing term is not used there, as a loose solve costs Newton
     iterations on a small system) and falls back to the sparse LU if that does not converge or
     cannot run compiled (see `use_compiled_solver`). Above the limit it is BiCGSTAB then GMRES at
-    the forcing tolerance, where the cost of the sparse LU grows much faster than the unknowns.
+    the forcing tolerance (`linear_tolerance` unless `eisenstat_walker`), where the cost of the sparse LU grows much faster than the unknowns.
     An explicit `"direct"` is always the sparse LU.
     """
 
@@ -269,10 +273,12 @@ class NewtonOptions:
     afterwards. `None` solves the system as assembled.
     """
 
-    linear_tolerance: Number = attrs.field(default=1e-8, validator=attrs.validators.gt(0.0))
+    linear_tolerance: Number = attrs.field(
+        default=LINEAR_TOLERANCE, validator=attrs.validators.gt(0.0)
+    )
     """Relative residual an iterative linear solve must reach."""
 
-    eisenstat_walker: Boolean = True
+    eisenstat_walker: Boolean = False
     """
     Whether an iterative linear solve is held to a tolerance that follows the Newton iteration
     (Eisenstat and Walker's second choice, `0.9 (r_k / r_{k-1})^2`, kept between
@@ -287,7 +293,11 @@ class NewtonOptions:
     """Iteration limit of each iterative linear solver."""
 
     fallback_to_direct: Boolean = True
-    """Whether a Newton iteration whose iterative solvers all fail is solved directly instead."""
+    """
+    Whether a Newton iteration whose iterative solvers all fail is solved directly instead. A
+    system above `bores.solvers.linear.system.DIRECT_FALLBACK_ROW_LIMIT` unknowns is not: the
+    iteration fails and the step is cut.
+    """
 
     switch_tolerance: Number = attrs.field(
         default=1e-6,
