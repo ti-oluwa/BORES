@@ -362,6 +362,8 @@ def _run(
     compute_quiescent_source(workspace=workspace)
     initial_volumes = compute_in_place_volumes(workspace=workspace)
     started = clock.perf_counter()
+    # Seconds the caller kept the run between two updates, which are not the run's own
+    held = 0.0
     previous_time: Number | None = None
     previous_time_step: Integer | None = None
     end_reason: str | None = None
@@ -640,9 +642,11 @@ def _run(
         scheduled_stop = stopped
         stopped = stopped or handle.stop_requested
         summary.stopped_by_schedule = scheduled_stop
-        summary.wall_time = clock.perf_counter() - started
+        summary.wall_time = clock.perf_counter() - started - held
         if yield_states is False:
+            gave = clock.perf_counter()
             yield summary
+            held += clock.perf_counter() - gave
             continue
 
         if yield_states is True:
@@ -660,7 +664,9 @@ def _run(
 
         if timer.done() or stopped or wanted:
             yielded_step = summary.steps
+            gave = clock.perf_counter()
             yield RunUpdate(state=build_state(timer.elapsed_time), summary=summary)
+            held += clock.perf_counter() - gave
 
     summary.stopped_by_schedule = scheduled_stop
     if not timer.done():
@@ -668,7 +674,7 @@ def _run(
         summary.stop_reason = handle.reason if handle.stop_requested else end_reason
 
     summary.ledger = build_ledger(workspace=workspace, initial_volumes=initial_volumes)
-    summary.wall_time = clock.perf_counter() - started
+    summary.wall_time = clock.perf_counter() - started - held
     if yield_states is not False and yielded_step != summary.steps:
         # A stop can come between the checks that decide the last yield, so the final state is
         # yielded here if it has not gone out

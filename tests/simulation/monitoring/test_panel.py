@@ -1,9 +1,11 @@
 """Tests for `bores.simulation.monitoring.panel`."""
 
+import types
 import typing
 
 import pytest
 
+import bores.simulation.monitoring.panel as panel_module
 from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.panel import LivePanelObserver
 from tests.simulation.monitoring.factories import make_info, run_with
@@ -185,3 +187,31 @@ class TestPanelMetrics:
     def test_there_is_no_table_before_any_metric_has_a_value(self, shown) -> None:
         draw, _ = shown
         assert "Metrics" not in draw({})
+
+
+class TestPanelDrawRate:
+    """A step that the next one replaces before it is drawn is not rendered."""
+
+    def test_steps_are_rendered_at_the_rate_the_terminal_is_drawn(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        now = [0.0]
+        monkeypatch.setattr(
+            panel_module, "clock", types.SimpleNamespace(perf_counter=lambda: now[0])
+        )
+        reports = []
+
+        class Capture(RunObserver):
+            def on_step_accepted(self, report) -> None:
+                reports.append(report)
+
+        run_with(Capture())
+        panel = LivePanelObserver()
+        panel.info = make_info()
+        drawn = []
+        panel.live = types.SimpleNamespace(update=drawn.append)  # type: ignore[assignment]
+        for second in (0.0, 0.1, 0.2, 0.3, 0.5):
+            now[0] = second
+            panel.on_step_accepted(reports[0])
+        # The first, and the one a quarter of a second after it. The last is too soon after that
+        assert len(drawn) == 2

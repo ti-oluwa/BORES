@@ -9,6 +9,7 @@ import weakref
 import pytest
 
 import bores
+import bores.simulation.control as control_module
 from bores.errors import ValidationError
 from bores.simulation.case.results import RunSummary
 from bores.simulation.control import RunGroup, RunHandle, RunStatus, leave_current, make_current
@@ -248,6 +249,26 @@ class TestStopCallback:
         a.set_stop_callback(lambda reason: group.stop("cascade", members=["b"]))
         a.stop("go")
         assert (b.stop_requested, b.reason) == (True, "cascade")
+
+
+class TestStopFromASignalHandler:
+    """A signal handler runs in the thread that a lock may be held by, and can call `bores.stop`."""
+
+    def test_the_registry_can_be_used_by_the_thread_that_holds_its_lock(
+        self, started: list[RunHandle]
+    ) -> None:
+        handle = start(started)
+        stopped: list[int] = []
+
+        def interrupted() -> None:
+            with control_module._registry_lock:
+                stopped.append(bores.stop(target=handle))
+
+        thread = threading.Thread(target=interrupted, daemon=True)
+        thread.start()
+        thread.join(timeout=10.0)
+        assert not thread.is_alive()
+        assert stopped == [1]
 
 
 class TestConcurrentStop:

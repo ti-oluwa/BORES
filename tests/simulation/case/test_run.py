@@ -3,6 +3,7 @@
 import collections.abc
 import itertools
 import threading
+import time as clock
 import typing
 
 import attrs
@@ -1243,3 +1244,21 @@ class TestMemoryIsNotDuplicated:
             "wells.perforations.completion_statuses",
         ):
             assert key not in shared
+
+
+class TestWallTime:
+    """The wall time of a run is the time it works, not the time the caller holds it."""
+
+    def test_the_time_the_caller_keeps_between_two_updates_is_not_counted(self) -> None:
+        pause = 0.15
+        waiter = threading.Event()
+        updates = 0
+        started = clock.perf_counter()
+        summary = None
+        for update in run_case(build_case(), yield_states=False):
+            summary = update
+            updates += 1
+            waiter.wait(timeout=pause)
+        total = clock.perf_counter() - started
+        assert summary is not None and updates >= 3
+        assert summary.wall_time <= total - 0.8 * pause * updates

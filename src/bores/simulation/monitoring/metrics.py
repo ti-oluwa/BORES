@@ -194,12 +194,20 @@ def metric(
     return decorate
 
 
+_process: tuple[int, typing.Any] | None = None
+"""The `psutil.Process` of this process and the id it was made for, kept since making one costs
+three times what a reading does. A forked child has another id and gets its own."""
+
+
 def read_process_rss() -> Number | None:
     """Resident memory of this process in MiB, `None` where it cannot be read."""
+    global _process
     try:
         import psutil
 
-        return psutil.Process().memory_info().rss / 2**20
+        if _process is None or _process[0] != os.getpid():
+            _process = (os.getpid(), psutil.Process())
+        return _process[1].memory_info().rss / 2**20
     except ImportError:
         pass
     try:
@@ -210,8 +218,35 @@ def read_process_rss() -> Number | None:
         return None
 
 
+PROCESS_STATUS_FILE = "/proc/self/status"
+"""File where Linux keeps the memory peak of the process (`VmHWM`). A fact of the system, so it is
+fixed on purpose."""
+
+
+def read_status_peak() -> Number | None:
+    """
+    Reads the memory peak that Linux keeps for this process. Unlike `ru_maxrss` it starts again
+    when the process is replaced by a new program, so a worker that was spawned from a large parent
+    does not inherit the parent's peak.
+
+    :returns: Largest resident memory in MiB, `None` where the file or the line is not there.
+    """
+    try:
+        with open(PROCESS_STATUS_FILE) as file:
+            for line in file:
+                if line.startswith("VmHWM:"):
+                    # `VmHWM:     13472 kB`
+                    return int(line.split()[1]) / 2**10
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
 def read_peak_rss() -> Number | None:
     """Largest resident memory this process has had, in MiB, `None` where it cannot be read."""
+    peak = read_status_peak()
+    if peak is not None:
+        return peak
     try:
         import resource
     except ImportError:

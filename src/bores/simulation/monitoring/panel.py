@@ -18,6 +18,11 @@ if typing.TYPE_CHECKING:
 
 __all__ = ["LivePanelObserver"]
 
+DRAWS_PER_SECOND = 4
+"""How often the terminal is drawn. The panel renders a step only if the last render is older than
+this allows: rendering takes 1 ms for a few wells and 10 ms for hundreds, and nobody sees a step that
+the next one replaces within a quarter of a second."""
+
 PANEL_PADDING = (1, 3)
 """Blank lines above and below, and blank columns either side, of the live panel's content."""
 
@@ -82,6 +87,8 @@ class LivePanelObserver(RunObserver):
         """The latest value of each metric and the step it was evaluated at."""
         self.newton_total = 0
         """Newton iterations of the accepted steps so far."""
+        self.rendered_at: float | None = None
+        """When a step was last rendered, `None` before the first."""
 
     def on_run_start(self, info: RunInfo) -> None:
         from rich.live import Live
@@ -89,8 +96,9 @@ class LivePanelObserver(RunObserver):
         self.info = info
         self.metric_values = {}
         self.newton_total = 0
+        self.rendered_at = None
         self.started = clock.perf_counter()
-        self.live = Live(self.render(None), refresh_per_second=4, transient=False)
+        self.live = Live(self.render(None), refresh_per_second=DRAWS_PER_SECOND, transient=False)
         self.live.start()
 
     def on_step_rejected(self, report: RejectionReport) -> None:
@@ -102,7 +110,11 @@ class LivePanelObserver(RunObserver):
         self.newton_total += report.newton_iterations
         for name, value in report.metrics.items():
             self.metric_values[name] = (report.step, value)
-        if self.live is not None and report.step % self.every == 0:
+        if self.live is None or report.step % self.every != 0:
+            return
+        now = clock.perf_counter()
+        if self.rendered_at is None or now - self.rendered_at >= 1.0 / DRAWS_PER_SECOND:
+            self.rendered_at = now
             self.live.update(self.render(report))
 
     def on_run_end(self, summary: RunSummary | None, error: BaseException | None) -> None:

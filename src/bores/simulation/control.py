@@ -83,7 +83,7 @@ class RunHandle:
         """
         self._id: str = id if id is not None else uuid4().hex[:8]
         self._event = threading.Event()
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._status = RunStatus.PENDING
         self._reason: str | None = None
         self._summary: RunSummary | None = None
@@ -226,7 +226,7 @@ def _notify(callback: StopCallback, reason: str | None) -> None:
 _registry: "weakref.WeakValueDictionary[str, RunHandle]" = weakref.WeakValueDictionary()
 """The runs going, by id. It holds them weakly, so a run that is dropped without ending leaves
 no entry behind. The run's own frame keeps its handle alive while it goes."""
-_registry_lock = threading.Lock()
+_registry_lock = threading.RLock()
 _current: contextvars.ContextVar[tuple["RunOwner", ...]] = contextvars.ContextVar(
     "bores_current_runs", default=()
 )
@@ -363,7 +363,7 @@ class RunGroup:
             cannot clash with each other. Defaults to a short random one.
         """
         self._name: str = name if name is not None else uuid4().hex[:8]
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._handles: dict[str, RunHandle] = {}
         self._stopped_reason: str | None = None
         self._count: int = 0

@@ -6,12 +6,14 @@ import sys
 import threading
 import types
 import typing
+from pathlib import Path
 
 import attrs
 import numpy as np
 import psutil
 import pytest
 
+import bores.simulation.monitoring.metrics as metrics
 from bores.errors import ValidationError
 from bores.simulation.monitoring.displays import LogObserver
 from bores.simulation.monitoring.history import HistoryObserver
@@ -153,6 +155,7 @@ class TestMetricsOfARun:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # As on Windows
+        monkeypatch.setattr(metrics, "PROCESS_STATUS_FILE", "/nonexistent/status")
         monkeypatch.setitem(sys.modules, "resource", None)
         memory = types.SimpleNamespace(rss=1, peak_wset=3 * 2**20)
         monkeypatch.setattr(
@@ -161,6 +164,15 @@ class TestMetricsOfARun:
         assert read_peak_rss() == 3.0
         del memory.peak_wset
         assert read_peak_rss() is None
+
+    def test_the_peak_is_the_one_the_status_file_gives_before_the_inherited_one(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        # `ru_maxrss` survives the start of a worker from a large parent, `VmHWM` does not
+        status = tmp_path / "status"
+        status.write_text("Name:\tpython\nVmPeak:\t 9999 kB\nVmHWM:\t   13312 kB\nVmRSS:\t 1 kB\n")
+        monkeypatch.setattr(metrics, "PROCESS_STATUS_FILE", str(status))
+        assert read_peak_rss() == 13.0
 
     def test_the_run_info_has_the_bytes_of_the_solver_workspace(self) -> None:
         history = run_with_metrics([])
