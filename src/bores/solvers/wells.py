@@ -929,6 +929,7 @@ def raise_on_invalid_well(*, terms: WellTerms) -> None:
         flowing_perforations=terms.coupling.flowing_perforations,
         well_offsets=terms.compiled.perforations.well_offsets,
         derivative_offsets=wells.derivative_offsets,
+        bhps=wells.bhps,  # type: ignore[arg-type]
         oil_rates=wells.connection_oil_rates,  # type: ignore[arg-type]
         water_rates=wells.connection_water_rates,  # type: ignore[arg-type]
         gas_rates=wells.connection_gas_rates,  # type: ignore[arg-type]
@@ -1442,6 +1443,7 @@ def find_invalid_well(
     flowing_perforations: IntArray[OneDimension],
     well_offsets: IntArray[OneDimension],
     derivative_offsets: IntArray[OneDimension],
+    bhps: FloatArray[OneDimension],
     oil_rates: FloatArray[OneDimension],
     water_rates: FloatArray[OneDimension],
     gas_rates: FloatArray[OneDimension],
@@ -1450,12 +1452,15 @@ def find_invalid_well(
     bhp_response: FloatArray[TwoDimensions],
 ) -> tuple[Integer, Integer]:
     """
-    Finds the first well with a flowing connection whose rate or derivative is not finite.
+    Finds the first well that was resolved and has a flowing connection whose rate or derivative
+    is not finite.
 
     :param flowing_offsets: Shape `(n_wells + 1,)` where each well's flowing slots start.
     :param flowing_perforations: Shape `(n_slots,)` the perforation of each flowing slot.
     :param well_offsets: `CompiledPerforations.well_offsets`.
     :param derivative_offsets: `WellsWorkspace.derivative_offsets`.
+    :param bhps: `WellsWorkspace.bhps`. A well with no bottom-hole pressure (`NaN`) was not
+        resolved, because it is not in effect or is shut, and is not looked at.
     :param oil_rates: `WellsWorkspace.connection_oil_rates`.
     :param water_rates: `WellsWorkspace.connection_water_rates`.
     :param gas_rates: `WellsWorkspace.connection_gas_rates`.
@@ -1466,6 +1471,9 @@ def find_invalid_well(
         `(-1, 0)` when everything is finite.
     """
     for well in range(flowing_offsets.shape[0] - 1):
+        if np.isnan(bhps[well]):
+            continue
+
         start = well_offsets[well]
         size = 3 * (well_offsets[well + 1] - start)
         block = derivative_offsets[well]

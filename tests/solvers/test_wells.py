@@ -423,6 +423,16 @@ class TestInvalidWells:
         terms, _ = self.get_flowing_terms()
         raise_on_invalid_well(terms=terms)
 
+    def test_a_well_that_was_not_resolved_is_not_looked_at(self) -> None:
+        terms, perforation = self.get_flowing_terms()
+        well = (
+            int(np.searchsorted(terms.compiled.perforations.well_offsets, perforation, "right"))
+            - 1
+        )
+        terms.workspace.bhps[well] = np.nan
+        terms.workspace.connection_oil_rates[perforation] = np.nan
+        raise_on_invalid_well(terms=terms)
+
     @pytest.mark.parametrize(
         "name", ["connection_oil_rates", "connection_water_rates", "connection_gas_rates"]
     )

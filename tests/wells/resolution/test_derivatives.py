@@ -6,7 +6,7 @@ import attrs
 import numpy as np
 import pytest
 
-from bores.errors import ValidationError
+from bores.errors import ValidationError, WellConvergenceError
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.precision import with_precision
 from bores.types import FloatArray, Number, OneDimension, Orientation, PhaseValues
@@ -104,7 +104,7 @@ class TestWellDerivatives:
         assert_derivatives_match(Well(**options), CROSSFLOW, bhp)
 
     @pytest.mark.parametrize("name", sorted(WELLBORES))
-    @pytest.mark.parametrize("bhp", [1800.0, 2300.0])
+    @pytest.mark.parametrize("bhp", [1800.0, 2100.0])
     def test_a_crossflowing_producer_has_derivatives_with_every_correlation(
         self, name: str, bhp: Number
     ) -> None:
@@ -268,25 +268,22 @@ class TestWellDerivatives:
                 spec=well.spec,
             )
 
-    def test_samples_without_derivatives_give_nan_derivatives(self) -> None:
+    def test_samples_without_derivatives_are_refused_naming_the_well(self) -> None:
         well = Well(kind="producer")
         samples = [sample._replace(derivatives=None) for sample in make_samples(*NORMAL)]
         well.resolve(*NORMAL)
-        compute_well_derivatives(
-            compiled_system=well.system,
-            well_row=0,
-            tubing_performance=None,
-            connection_fluids=compile_connection_fluids(connection_samples=samples, dtype=F64),
-            connection_derivatives=compile_connection_derivatives(
-                connection_samples=samples, dtype=F64
-            ),
-            workspace=well.workspace,
-            spec=well.spec,
-        )
-        derivatives = get_well_derivatives(
-            compiled_system=well.system, workspace=well.workspace, well_row=0
-        )
-        assert np.isnan(derivatives.dq_dx).all()
+        with pytest.raises(WellConvergenceError, match="'W'.*not finite"):
+            compute_well_derivatives(
+                compiled_system=well.system,
+                well_row=0,
+                tubing_performance=None,
+                connection_fluids=compile_connection_fluids(connection_samples=samples, dtype=F64),
+                connection_derivatives=compile_connection_derivatives(
+                    connection_samples=samples, dtype=F64
+                ),
+                workspace=well.workspace,
+                spec=well.spec,
+            )
 
     def test_injector_crossflow_reports_the_formation_fluid_it_produces(self) -> None:
         well = Well(kind="injector", bhp=3000.0)
@@ -765,7 +762,7 @@ class TestControlOfAStoppedWell:
         return well
 
     @pytest.mark.parametrize("how", ["stopped", "OIL_RATE", "GAS_RATE", "RESERVOIR_VOLUME_RATE"])
-    def test_the_control_row_sums_the_reservoir_rate_of_every_phase(self, how: str) -> None:
+    def test_the_control_row_sums_the_surface_rate_of_every_phase(self, how: str) -> None:
         well = self.make_zero_flow_well(how=how)
         well.resolve(*CROSSFLOW, derivatives=True)
         derivatives = get_well_derivatives(
@@ -774,9 +771,9 @@ class TestControlOfAStoppedWell:
         row = get_control_derivatives(
             compiled_system=well.system, workspace=well.workspace, well_row=0
         )
-        assert row.quantity == "reservoir_rate"
-        np.testing.assert_allclose(row.dr_dx, derivatives.dq_dx_well.sum(axis=1))
-        np.testing.assert_allclose(row.dr_dbhp, derivatives.dq_dbhp_well.sum())
+        assert row.quantity == "surface_rate"
+        np.testing.assert_allclose(row.dr_dx, derivatives.dqs_dx_well.sum(axis=1))
+        np.testing.assert_allclose(row.dr_dbhp, derivatives.dqs_dbhp_well.sum())
 
     def test_the_control_row_of_a_stopped_injector_counts_only_the_injected_phase(self) -> None:
         well = Well(kind="injector", bhp=4000.0, injected=FluidPhase.WATER)
