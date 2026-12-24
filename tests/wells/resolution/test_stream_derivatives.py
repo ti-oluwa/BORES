@@ -4,13 +4,21 @@ import numpy as np
 import pytest
 
 from bores.errors import ValidationError
-from bores.wells.compile import ProducerControlModeTag
+from bores.wells.base import FluidPhase
+from bores.wells.compile import STOPPED_WELL_TAG, ProducerControlModeTag
 from bores.wells.resolution.derivatives import (
     get_control_derivatives,
     solve_rate_derivatives_by_pressure,
 )
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
-from tests.wells.factories import CROSSFLOW, HYDRAULIC, NORMAL, SURFACE, WELLBORES, Well
+from tests.wells.factories import (
+    CROSSFLOW,
+    HYDRAULIC,
+    NORMAL,
+    SURFACE,
+    WELLBORES,
+    Well,
+)
 
 
 def solve_densely(
@@ -220,6 +228,54 @@ class TestStoppedProducer:
             compiled_system=well.system, workspace=well.workspace, well_row=0
         )
         assert quantity.quantity == "surface_rate"
+
+
+class TestStoppedInjector:
+    """A stopped injector returns what it injected, and nothing of the formation leaves it."""
+
+    @staticmethod
+    def resolve_stopped(*, injected: FluidPhase) -> Well:
+        well = Well(kind="injector", bhp=4000.0, injected=injected)
+        well.system.open_statuses[0] = STOPPED_WELL_TAG
+        well.resolve(*CROSSFLOW, derivatives=True)
+        return well
+
+    def test_only_the_injected_phase_enters_or_leaves_it(self) -> None:
+        injected = FluidPhase.WATER
+        well = self.resolve_stopped(injected=injected)
+        workspace = well.workspace
+        rates = np.stack(
+            [
+                workspace.connection_oil_rates,
+                workspace.connection_water_rates,
+                workspace.connection_gas_rates,
+            ],
+            axis=1,
+        )
+        column = 1
+        others = np.delete(rates, column, axis=1)
+        np.testing.assert_array_equal(others, 0.0)
+        assert (rates[:, column] > 0.0).any() and (rates[:, column] < 0.0).any()
+        np.testing.assert_allclose(rates[:, column].sum(), 0.0, atol=1e-5 * np.abs(rates).sum())
+        assert workspace.surface_oil_rates[0] == 0.0
+
+    def test_its_bottom_hole_pressure_follows_the_cells_as_its_control_row_says(self) -> None:
+        well = self.resolve_stopped(injected=FluidPhase.WATER)
+        row = get_control_derivatives(
+            compiled_system=well.system, workspace=well.workspace, well_row=0
+        )
+        assert row.quantity == "reservoir_rate"
+        response = -np.asarray(row.dr_dx)[:, 0] / row.dr_dbhp
+        assert np.abs(response).max() > 0.1
+        pressures, water, gas = CROSSFLOW
+        for cell in range(well.n):
+            solved = []
+            for shift in (-0.5, 0.5):
+                shifted = list(pressures)
+                shifted[cell] += shift
+                well.resolve(shifted, water, gas)
+                solved.append(float(well.workspace.bhps[0]))
+            assert (solved[1] - solved[0]) == pytest.approx(response[cell], rel=2e-3, abs=1e-3)
 
 
 class TestHeldHeads:

@@ -87,10 +87,16 @@ from bores.wells.hydraulics.woldesemayat_ghajar import (
 from bores.wells.hydraulics.woldesemayat_ghajar import (
     walk_perforation_pressures_from_table as walk_woldesemayat_ghajar_from_table,
 )
-from bores.wells.resolution.engine import build_well_perforation_workspace, is_held_to_zero_rate
+from bores.wells.resolution.engine import (
+    build_well_perforation_workspace,
+    is_held_to_zero_rate,
+    is_stopped_well,
+)
 from bores.wells.resolution.solvers import (
     ALL_PHASES,
     RATE_QUANTITY_PHASES,
+    confine_derivatives_to_injected_phase,
+    confine_to_injected_phase,
     get_fixed_point_setup,
     phase_mask,
 )
@@ -2607,6 +2613,28 @@ def compute_well_derivatives(
             for array in connection_derivatives
         )
     )
+    if is_injector and is_stopped_well(
+        compiled_system=compiled_system, workspace=workspace, well_row=well_row
+    ):
+        # Resolved with the reversed connections taking back the injected phase only
+        injected_phase = controls.injected_phases[well_row]
+        fluids = perforation_workspace.connection_fluids
+        oil, water, gas = confine_to_injected_phase(
+            oil_mobilities=fluids.oil_mobilities,
+            water_mobilities=fluids.water_mobilities,
+            gas_mobilities=fluids.gas_mobilities,
+            injected_phase=injected_phase,
+        )
+        perforation_workspace = perforation_workspace._replace(
+            connection_fluids=fluids._replace(
+                oil_mobilities=oil, water_mobilities=water, gas_mobilities=gas
+            )
+        )
+        derivatives = derivatives._replace(
+            dʎ_dx=confine_derivatives_to_injected_phase(
+                mobility_derivatives=derivatives.dʎ_dx, injected_phase=injected_phase
+            )
+        )
     tubing = attach_flowing_fluid(
         tubing=resolve_well_tubing(
             tubing_performance=tubing_performance,

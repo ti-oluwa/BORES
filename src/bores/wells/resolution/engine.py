@@ -383,6 +383,38 @@ def is_held_to_zero_rate(
     )
 
 
+def is_stopped_well(
+    *, compiled_system: CompiledWellSystem, workspace: WellsWorkspace, well_row: Integer
+) -> Boolean:
+    """
+    Whether a well is resolved as a stopped well: held to no flow in total whatever it was asked
+    for, which is a stopped well, or a well whose control, or the control its group allocated it,
+    asks for a rate of zero.
+
+    :param compiled_system: The compiled well system.
+    :param workspace: The workspace the well is resolved into, which holds the group's allocation.
+    :param well_row: The well's row in `compiled_system`.
+    :returns: `True` for a stopped well.
+    """
+    controls = compiled_system.controls
+    is_injector = bool(controls.well_kinds[well_row] == WellKind.INJECTOR)
+    control_mode = controls.control_modes[well_row]
+    target_rate = controls.target_rates[well_row]
+    group_mode = workspace.group_control_modes[well_row]
+    if group_mode != UNSET_INT and control_mode == (
+        InjectorControlModeTag.GROUP if is_injector else ProducerControlModeTag.GROUP
+    ):
+        control_mode = group_mode
+        target_rate = workspace.group_target_rates[well_row]
+
+    return bool(
+        compiled_system.open_statuses[well_row] == STOPPED_WELL_TAG
+        or is_held_to_zero_rate(
+            is_injector=is_injector, control_mode=control_mode, target_rate=target_rate
+        )
+    )
+
+
 def resolve_well_control(
     *,
     compiled_system: CompiledWellSystem,
@@ -485,10 +517,8 @@ def resolve_well_control(
         connection_fluids=connection_fluids,
     )
 
-    is_stopped = compiled_system.open_statuses[well_row] == STOPPED_WELL_TAG or (
-        is_held_to_zero_rate(
-            is_injector=is_injector, control_mode=control_mode, target_rate=target_rate
-        )
+    is_stopped = is_stopped_well(
+        compiled_system=compiled_system, workspace=workspace, well_row=well_row
     )
     if is_stopped:
         injected_phase = controls.injected_phases[well_row]

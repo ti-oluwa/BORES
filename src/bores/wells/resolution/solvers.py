@@ -5,7 +5,15 @@ import typing
 import numpy as np
 
 from bores.errors import ValidationError, WellConvergenceError
-from bores.types import Boolean, Integer, Number, NumberArray, OneDimension, PhaseValues
+from bores.types import (
+    Boolean,
+    Integer,
+    Number,
+    NumberArray,
+    OneDimension,
+    PhaseValues,
+    ThreeDimensions,
+)
 from bores.wells.compile import (
     FluidPhaseTag,
     InjectorControlModeTag,
@@ -720,6 +728,54 @@ def solve_rate_producer(
     return bhp, connection_pressures, rates, surface_rates
 
 
+def confine_to_injected_phase(
+    *,
+    oil_mobilities: NumberArray[OneDimension],
+    water_mobilities: NumberArray[OneDimension],
+    gas_mobilities: NumberArray[OneDimension],
+    injected_phase: Integer,
+) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension], NumberArray[OneDimension]]:
+    """
+    Gives the whole mobility of each connection to the injected phase, so that a connection of a
+    stopped injector at the higher pressure takes back only the injected phase, as the well gave
+    it, and not the oil and gas of its cell. What a connection takes in is unchanged, since an
+    injector pushes its phase through the pore space with the total mobility.
+
+    :param oil_mobilities: Oil mobility at each connection.
+    :param water_mobilities: Water mobility at each connection.
+    :param gas_mobilities: Gas mobility at each connection.
+    :param injected_phase: `FluidPhaseTag` value of the injected phase.
+    :returns: The oil, water and gas mobilities, zero but for the injected phase's.
+    """
+    total = oil_mobilities + water_mobilities + gas_mobilities
+    none = np.zeros_like(total)
+    return (
+        total if injected_phase == FluidPhaseTag.OIL else none,
+        total if injected_phase == FluidPhaseTag.WATER else none.copy(),
+        total if injected_phase == FluidPhaseTag.GAS else none.copy(),
+    )
+
+
+def confine_derivatives_to_injected_phase(
+    *, mobility_derivatives: NumberArray[ThreeDimensions], injected_phase: Integer
+) -> NumberArray[ThreeDimensions]:
+    """
+    The derivatives of `confine_to_injected_phase`'s mobilities against the cells' unknowns.
+
+    :param mobility_derivatives: Shape `(n, 3, 3)`, the phase mobilities (oil, water, gas) against
+        the unknowns, as `ConnectionDerivatives.dʎ_dx`.
+    :param injected_phase: `FluidPhaseTag` value of the injected phase.
+    :returns: Shape `(n, 3, 3)`, the total mobility's derivatives in the injected phase's row and
+        zero in the others.
+    """
+    confined = np.zeros_like(mobility_derivatives)
+    row = {FluidPhaseTag.OIL: 0, FluidPhaseTag.WATER: 1, FluidPhaseTag.GAS: 2}[
+        FluidPhaseTag(int(injected_phase))
+    ]
+    confined[:, row, :] = mobility_derivatives.sum(axis=1)
+    return confined
+
+
 def solve_stopped_well(
     *,
     is_injector: Boolean,
@@ -738,7 +794,8 @@ def solve_stopped_well(
     the connections at lower pressure take from it. The total is the surface volume of every
     phase for a producer, whose reversed connections return the stream in the well in its own
     proportions, so that every component is at zero together, and the volume at reservoir
-    conditions of the injected phase for an injector.
+    conditions of the injected phase for an injector, whose reversed connections take back only
+    that phase (`confine_to_injected_phase`).
 
     Nominal resolution only. Does not check limits.
 
@@ -759,7 +816,20 @@ def solve_stopped_well(
         is_injector=is_injector,
         spec=spec,
     )
-    if not is_injector:
+    if is_injector:
+        fluids = workspace.connection_fluids
+        oil, water, gas = confine_to_injected_phase(
+            oil_mobilities=fluids.oil_mobilities,
+            water_mobilities=fluids.water_mobilities,
+            gas_mobilities=fluids.gas_mobilities,
+            injected_phase=injected_phase,
+        )
+        workspace = workspace._replace(
+            connection_fluids=fluids._replace(
+                oil_mobilities=oil, water_mobilities=water, gas_mobilities=gas
+            )
+        )
+    else:
         # Every component counts, whatever the control the well was asked for
         workspace = workspace._replace(
             surface_rate_weights=np.ones_like(workspace.surface_rate_weights)
