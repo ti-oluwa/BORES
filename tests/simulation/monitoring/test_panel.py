@@ -229,6 +229,20 @@ class TestPanelDrawRate:
             panel.on_step_accepted(reports[0])
         assert len(drawn) == drawn_count
 
+    def test_the_padding_defaults_to_the_constant(self) -> None:
+        assert LivePanelObserver().padding == panel_module.PANEL_PADDING
+
+    @pytest.mark.parametrize("padding", [(0, 0), (2, 5)])
+    def test_the_padding_is_the_panels(self, padding: tuple[int, int]) -> None:
+        panel = LivePanelObserver(padding=padding)
+        panel.info = make_info()
+        assert panel.render(None).padding == padding
+
+    @pytest.mark.parametrize("padding", [(1,), (1, 2, 3), (-1, 0), (0, 1.5)])
+    def test_a_padding_that_is_not_two_whole_numbers_is_refused(self, padding) -> None:
+        with pytest.raises(ValidationError, match="padding"):
+            LivePanelObserver(padding=padding)
+
     def test_it_defaults_to_the_constant(self) -> None:
         assert LivePanelObserver().draws_per_second == panel_module.DRAWS_PER_SECOND
 

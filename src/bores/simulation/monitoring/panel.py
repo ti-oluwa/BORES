@@ -26,7 +26,8 @@ wells and 10 ms for hundreds, and nobody sees a step that the next one replaces 
 a second."""
 
 PANEL_PADDING = (1, 3)
-"""Blank lines above and below, and blank columns either side, of the live panel's content."""
+"""The default of `LivePanelObserver.padding`: blank lines above and below, and blank columns either
+side, of the live panel's content."""
 
 
 def format_or_dash(value: Number, spec: str) -> str:
@@ -80,6 +81,7 @@ class LivePanelObserver(RunObserver):
         every: Integer = 1,
         show_wells: Boolean = True,
         draws_per_second: Number = DRAWS_PER_SECOND,
+        padding: tuple[Integer, Integer] = PANEL_PADDING,
     ) -> None:
         """
         :param every: The panel considers a step for drawing only every this many accepted steps,
@@ -88,7 +90,10 @@ class LivePanelObserver(RunObserver):
         :param draws_per_second: The most times a second the terminal is drawn. A step that comes
             sooner than this after the last drawn one is not drawn, and the next one is. The
             terminal is also redrawn at this rate between steps while a step is slow.
-        :raises ValidationError: If `draws_per_second` is not positive.
+        :param padding: The blank space around the panel's content, as the lines above and below
+            and the columns either side, `(vertical, horizontal)`, each at least 0.
+        :raises ValidationError: If `draws_per_second` is not positive, or `padding` is not two
+            whole numbers that are at least 0.
         """
         from rich.live import Live
 
@@ -96,8 +101,14 @@ class LivePanelObserver(RunObserver):
             raise ValidationError(
                 f"`draws_per_second` must be positive, not {draws_per_second!r}."
             )
+        if len(padding) != 2 or any(int(value) != value or value < 0 for value in padding):
+            raise ValidationError(
+                f"`padding` must be two whole numbers that are at least 0, not {padding!r}."
+            )
         self.every = max(1, int(every))
         self.show_wells = show_wells
+        self.padding = (int(padding[0]), int(padding[1]))
+        """The blank lines above and below, and columns either side, of the panel's content."""
         self.draws_per_second = float(draws_per_second)
         """The most times a second the terminal is drawn."""
         self.live: Live | None = None
@@ -208,7 +219,7 @@ class LivePanelObserver(RunObserver):
                 Text("starting", style="dim"),
                 title="BORES",
                 border_style="cyan",
-                padding=PANEL_PADDING,
+                padding=self.padding,
             )
 
         total = info.simulation_time or 1.0
@@ -371,6 +382,6 @@ class LivePanelObserver(RunObserver):
             title=f"BORES · {info.title}" if info.title else "BORES",
             subtitle=subtitle,
             border_style=border,
-            padding=PANEL_PADDING,
+            padding=self.padding,
             expand=False,
         )
