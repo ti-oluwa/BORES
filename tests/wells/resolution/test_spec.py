@@ -1,10 +1,15 @@
 """Tests for `bores.wells.resolution.spec`."""
 
+import math
+import typing
+
 import pytest
 
+from bores.errors import ValidationError
 from bores.types import UnitSystem
+from bores.validation import ValidationReport
 from bores.wells.resolution import spec as spec_module
-from bores.wells.resolution.spec import UnitFactors
+from bores.wells.resolution.spec import UnitFactors, WellControlSpec
 
 
 class TestUnitFactors:
@@ -45,3 +50,48 @@ class TestUnitFactors:
         for _ in range(2):
             UnitFactors().get_hydrostatic_divisor(unit_system=UnitSystem.FIELD)
         assert len(calls) == 2
+
+
+class TestValidation:
+    """The checks on a whole spec, for values its constructor lets through."""
+
+    @pytest.mark.parametrize("unit_system", [UnitSystem.FIELD, UnitSystem.METRIC])
+    def test_the_defaults_have_no_findings(self, unit_system: UnitSystem) -> None:
+        assert not WellControlSpec(unit_system=unit_system).validate().issues
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("max_fixed_point_iterations", 2.5),
+            ("max_fixed_point_iterations", math.nan),
+            ("max_fixed_point_iterations", math.inf),
+            ("max_bisection_iterations", 2.5),
+            ("max_bisection_iterations", math.nan),
+            ("max_bisection_iterations", math.inf),
+            ("parallel_chunk_size", -1),
+            ("parallel_chunk_size", 2.5),
+            ("parallel_chunk_size", math.nan),
+            ("parallel_chunk_size", math.inf),
+            ("rate_convergence_tolerance", 1.0),
+            ("rate_convergence_tolerance", math.nan),
+            ("rate_convergence_tolerance", math.inf),
+            ("producer_bhp_floor", math.nan),
+            ("producer_bhp_floor", math.inf),
+            ("injector_bhp_bracket_multiplier", math.nan),
+            ("injector_bhp_bracket_multiplier", math.inf),
+            ("connection_pressure_mode", "hydraulic"),
+            ("enforce_economic_limits", "no"),
+            ("use_compiled_resolution", "no"),
+        ],
+    )
+    def test_a_value_the_run_cannot_use_is_named_with_its_field(
+        self, field: str, value: typing.Any
+    ) -> None:
+        spec = WellControlSpec(**{field: value})
+        with pytest.raises(ValidationError, match=f"`{field}` must be .*{value}"):
+            spec.validate()
+
+    def test_findings_go_to_the_report_that_is_given(self) -> None:
+        report = ValidationReport()
+        WellControlSpec(parallel_chunk_size=-1, producer_bhp_floor=math.inf).validate(report)
+        assert len(report.errors) == 2

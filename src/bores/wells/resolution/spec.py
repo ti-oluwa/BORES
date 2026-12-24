@@ -1,7 +1,9 @@
 import enum
+import math
 import typing
 
 import attrs
+import numpy as np
 from typing_extensions import Self
 
 from bores.errors import ValidationError
@@ -14,6 +16,7 @@ from bores.units import (
     get_minimum_valid_pressure,
 )
 from bores.utils import scale
+from bores.validation import ValidationReport, validator
 from bores.wells.hydraulics.base import get_hydrostatic_divisor
 from bores.wells.hydraulics.hydrostatic import get_pressure_per_density_and_depth
 
@@ -232,6 +235,59 @@ class WellControlSpec:
             raise ValidationError(
                 "`group_rate_cutback_factor` must be strictly between 0.0 "
                 f"and 1.0; got {self.group_rate_cutback_factor}."
+            )
+
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Checks that every setting holds a value the run can use.
+
+        The constructor already refuses a value below or above its range. This adds what it lets
+        through: values that are not finite, counts that are not whole numbers, a rate tolerance
+        that accepts any rate, and settings of the wrong kind.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        for name, minimum in (
+            ("max_fixed_point_iterations", 1),
+            ("max_bisection_iterations", 1),
+            ("parallel_chunk_size", 0),
+        ):
+            value = getattr(self, name)
+            report.require(
+                isinstance(value, (int, np.integer)) and value >= minimum,
+                source=self,
+                message=f"`{name}` must be a whole number >= {minimum}; got {value!r}.",
+            )
+
+        # At a relative tolerance of 1, a rate of zero would meet any target
+        report.require(
+            0.0 < self.rate_convergence_tolerance < 1.0,
+            source=self,
+            message="`rate_convergence_tolerance` must be strictly between 0 and 1; got "
+            f"{self.rate_convergence_tolerance!r}.",
+        )
+
+        for name in ("producer_bhp_floor", "injector_bhp_bracket_multiplier"):
+            value = getattr(self, name)
+            report.require(
+                math.isfinite(value),
+                source=self,
+                message=f"`{name}` must be finite; got {value!r}.",
+            )
+
+        for name, kind, description in (
+            ("connection_pressure_mode", ConnectionPressureMode, "a `ConnectionPressureMode`"),
+            ("unit_system", UnitSystem, "a `UnitSystem`"),
+            ("enforce_economic_limits", (bool, np.bool_), "`True` or `False`"),
+            ("use_compiled_resolution", (bool, np.bool_), "`True` or `False`"),
+        ):
+            value = getattr(self, name)
+            report.require(
+                isinstance(value, kind),
+                source=self,
+                message=f"`{name}` must be {description}; got {value!r}.",
             )
 
     def convert(
