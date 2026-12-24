@@ -1,12 +1,18 @@
 """Tests for the unit-aware defaults and conversions of the run settings."""
 
+import typing
+
 import pytest
 
-from bores.simulation.runspec.options.physics import PhysicsOptions
+from bores.errors import CaseValidationError, ValidationError
+from bores.simulation.runspec.options.newton import StepLimitOptions
+from bores.simulation.runspec.options.physics import PhaseOptions, PhysicsOptions
 from bores.simulation.runspec.spec import RunSpec
 from bores.types import UnitSystem
 from bores.units import get_conversion_factors, get_minimum_valid_pressure
+from bores.validation import ValidationReport
 from bores.wells.resolution.spec import WellControlSpec
+from tests.solvers.factories import make_tiny_case
 
 ALL_SYSTEMS = list(UnitSystem)
 
@@ -76,3 +82,92 @@ class TestLimitsOnTheRiseOfRatiosConvert:
         back = spec.convert(unit_system).convert(UnitSystem.FIELD).physics_options
         assert back.maximum_solution_gor_increase_rate == pytest.approx(100.0)
         assert back.maximum_vaporized_oil_gas_ratio_increase_rate == pytest.approx(0.002)
+
+
+INFINITY = float("inf")
+
+
+class TestStepLimitOptionsValidate:
+    @pytest.mark.parametrize("name", ["maximum_pressure_change", "maximum_saturation_change"])
+    def test_an_infinite_limit_is_refused_by_its_name_and_value(self, name: str) -> None:
+        with pytest.raises(ValidationError, match=rf"`{name}`.*inf"):
+            StepLimitOptions(**{name: INFINITY}).validate()
+
+    @pytest.mark.parametrize(("value", "count"), [(0.0, 0), (0.2, 0), (1.0, 1), (5.0, 1)])
+    def test_a_saturation_limit_that_limits_nothing_is_warned_about(
+        self, value: float, count: int
+    ) -> None:
+        report = ValidationReport()
+        StepLimitOptions(maximum_saturation_change=value).validate(report=report)
+        assert (len(report.warnings), report.passed) == (count, True)
+
+
+class TestPhysicsOptionsValidate:
+    @pytest.mark.parametrize(
+        ("name", "value"),
+        [
+            ("miscibility", "todd-longstaff"),
+            ("minimum_pore_volume", INFINITY),
+            ("maximum_solution_gor_increase_rate", INFINITY),
+            ("maximum_vaporized_oil_gas_ratio_increase_rate", INFINITY),
+            ("well_index_regime_constant", INFINITY),
+            ("well_index_regime_constant", float("nan")),
+        ],
+    )
+    def test_what_the_solver_cannot_take_is_refused_by_its_name_and_value(
+        self, name: str, value: typing.Any
+    ) -> None:
+        with pytest.raises(ValidationError, match=rf"`{name}`.*{value}"):
+            PhysicsOptions(**{name: value}).validate()
+
+    @pytest.mark.parametrize(("rate", "count"), [(None, 1), (0.1, 0)])
+    def test_choosing_the_cells_of_a_limit_that_is_not_set_is_warned_about(
+        self, rate: float | None, count: int
+    ) -> None:
+        report = ValidationReport()
+        PhysicsOptions(
+            solution_gor_limit_applies_to_all_cells=False,
+            maximum_solution_gor_increase_rate=rate,
+        ).validate(report=report)
+        assert (len(report.warnings), report.passed) == (count, True)
+
+
+class TestPhaseOptionsValidate:
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "phase_appearance_tolerance",
+            "oil_presence_saturation",
+            "gas_presence_saturation",
+            "pressure_consistency_tolerance",
+        ],
+    )
+    @pytest.mark.parametrize("value", [1.0, INFINITY])
+    def test_a_threshold_nothing_can_pass_is_refused_by_its_name_and_value(
+        self, name: str, value: float
+    ) -> None:
+        with pytest.raises(ValidationError, match=rf"`{name}`.*{value}"):
+            PhaseOptions(**{name: value}).validate()
+
+
+class TestRunSpecValidate:
+    """A run spec checks all it holds, and a case checks its run spec."""
+
+    def test_the_defaults_have_nothing_wrong(self) -> None:
+        report = ValidationReport()
+        RunSpec().validate(report=report)
+        assert report.issues == []
+
+    @pytest.mark.parametrize(
+        ("name", "options"),
+        [
+            ("step_limit_options", StepLimitOptions(maximum_pressure_change=INFINITY)),
+            ("physics_options", PhysicsOptions(minimum_pore_volume=INFINITY)),
+            ("phase_options", PhaseOptions(phase_appearance_tolerance=1.0)),
+        ],
+    )
+    def test_a_case_with_a_bad_option_is_refused(self, name: str, options: typing.Any) -> None:
+        case, _, _ = make_tiny_case.__wrapped__(name="three_phase")
+        case = case.update(runspec=lambda runspec: runspec.update(**{name: options}))
+        with pytest.raises(CaseValidationError, match=type(options).__name__):
+            case.validate()

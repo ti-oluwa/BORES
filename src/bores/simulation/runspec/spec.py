@@ -92,7 +92,8 @@ class RunSpec:
     @validator
     def validate(self, report: ValidationReport) -> None:
         """
-        Validates the run's timer, and checks that its settings agree with each other.
+        Validates the run's timer and every group of its settings, and checks that they agree with
+        each other.
 
         :param report: Report to add findings to. If not given, raises on any error.
         :raises ValidationError: If no report is given and any error is found.
@@ -102,11 +103,18 @@ class RunSpec:
             self.equilibration_options,
             self.dimensions,
             self.newton_options,
+            self.step_limit_options,
+            self.physics_options,
             self.phase_options,
             self.output_options,
         ):
             if options is not None:
                 options.validate(report=report)
+
+        # It checks most of its fields when it is made, and has no `validate` of its own yet
+        validate_well_control = getattr(self.well_control, "validate", None)
+        if validate_well_control is not None:
+            validate_well_control(report=report)
 
         if self.timer is not None:
             self.timer.validate(report=report)

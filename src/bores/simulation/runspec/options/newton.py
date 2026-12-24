@@ -297,6 +297,28 @@ class StepLimitOptions:
             self, maximum_pressure_change=scale(self.maximum_pressure_change, pressure_factor)
         )
 
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Checks that the limits are numbers a step can be held to.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        for name in ("maximum_pressure_change", "maximum_saturation_change"):
+            value = getattr(self, name)
+            report.require(
+                condition=0.0 <= value < np.inf,
+                source=self,
+                message=f"`{name}` must be finite and not negative, or 0 for no limit, not {value}.",
+            )
+        if 1.0 <= self.maximum_saturation_change < np.inf:
+            report.warn(
+                source=self,
+                message=f"`maximum_saturation_change` is {self.maximum_saturation_change:g}, and no "
+                "saturation can change by more than 1, so it limits nothing.",
+            )
+
     def update(self, **changes: typing.Any) -> Self:
         """
         Returns a copy with the fields given changed, each as a new value or a function of the

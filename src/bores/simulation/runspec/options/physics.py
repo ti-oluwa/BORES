@@ -3,6 +3,7 @@
 import typing
 
 import attrs
+import numpy as np
 from typing_extensions import Self
 
 from bores.types import Boolean, MiscibilityModel, Number
@@ -129,6 +130,47 @@ class PhysicsOptions:
             ),
         )
 
+    @validator
+    def validate(self, report: ValidationReport) -> None:
+        """
+        Checks that the solver can take the settings, and warns about one that has no effect.
+
+        :param report: Report to add findings to. If not given, raises on any error.
+        :raises ValidationError: If no report is given and any error is found.
+        """
+        report.require(
+            condition=self.miscibility == "immiscible",
+            source=self,
+            message=f"`miscibility` is {self.miscibility!r}, and the solver only supports "
+            "'immiscible'.",
+        )
+        for name in (
+            "minimum_pore_volume",
+            "maximum_solution_gor_increase_rate",
+            "maximum_vaporized_oil_gas_ratio_increase_rate",
+        ):
+            value = getattr(self, name)
+            report.require(
+                condition=value is None or 0.0 <= value < np.inf,
+                source=self,
+                message=f"`{name}` must be finite and not negative, or `None`, not {value}.",
+            )
+        constant = self.well_index_regime_constant
+        report.require(
+            condition=constant is None or bool(np.isfinite(constant)),
+            source=self,
+            message=f"`well_index_regime_constant` must be finite or `None`, not {constant}.",
+        )
+        if (
+            not self.solution_gor_limit_applies_to_all_cells
+            and self.maximum_solution_gor_increase_rate is None
+        ):
+            report.warn(
+                source=self,
+                message="`solution_gor_limit_applies_to_all_cells` has no effect without "
+                "`maximum_solution_gor_increase_rate`.",
+            )
+
     def update(self, **changes: typing.Any) -> Self:
         """
         Returns a copy with the fields given changed, each as a new value or a function of the
@@ -190,12 +232,23 @@ class PhaseOptions:
     @validator
     def validate(self, report: ValidationReport) -> None:
         """
-        Checks the phase-appearance options. Every check they need runs when they are built.
+        Checks that the thresholds are fractions a saturation or a pressure can be on either side of.
 
         :param report: Report to add findings to. If not given, raises on any error.
         :raises ValidationError: If no report is given and any error is found.
         """
-        return
+        for name in (
+            "phase_appearance_tolerance",
+            "oil_presence_saturation",
+            "gas_presence_saturation",
+            "pressure_consistency_tolerance",
+        ):
+            value = getattr(self, name)
+            report.require(
+                condition=value is None or 0.0 <= value < 1.0,
+                source=self,
+                message=f"`{name}` must be at least 0 and below 1, not {value}.",
+            )
 
     def update(self, **changes: typing.Any) -> Self:
         """
