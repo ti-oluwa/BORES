@@ -167,10 +167,6 @@ def build_well_perforation_workspace(
         representative_measured_depths=typing.cast(
             "NumberArray[OneDimension]", perforations.representative_measured_depths[active_open]
         ),
-        inclinations_from_vertical=typing.cast(
-            "NumberArray[OneDimension]",
-            perforations.inclinations_from_vertical[active_open],
-        ),
         connection_fluids=connection_fluids,
         reference_measured_depth=compiled_system.reference_measured_depths[well_row],
         branches=branches,

@@ -767,9 +767,9 @@ class ConnectionWalk(typing.NamedTuple):
 
     connection_indices: NumberArray[OneDimension]
     """
-    Index of the connection whose fluids and inclination each segment uses. It is the connection
-    the segment ends at, or for the half of a segment that a junction splits, the connection at the
-    far end of the whole segment.
+    Index of the connection whose fluids each segment uses. It is the connection the segment ends
+    at, or for the half of a segment that a junction splits, the connection at the far end of the
+    whole segment.
     """
 
     previous_indices: NumberArray[OneDimension]
@@ -789,6 +789,14 @@ class ConnectionWalk(typing.NamedTuple):
 
     segment_lengths: NumberArray[OneDimension]
     """Length of each segment along the wellbore. Never less than its vertical extent."""
+
+    inclinations_from_vertical: NumberArray[OneDimension]
+    """
+    Angle of each segment from vertical, in `[0, pi/2]`: the one at which its length covers its
+    vertical extent. The weight of the fluid acts over the change in true vertical depth and
+    friction over the whole measured length, so a segment that bends takes the angle between its
+    two ends, and not that of the bore at either of them.
+    """
 
     geometric_signs: NumberArray[OneDimension]
     """`1` where a segment ends deeper than it starts, `-1` where shallower."""
@@ -952,6 +960,20 @@ def get_flow_magnitudes(
 
 
 @numba.njit(cache=True)
+def compute_segment_inclination(vertical_distance: Number, length: Number) -> Number:
+    """
+    Computes the angle from vertical at which a segment's length covers its vertical extent.
+
+    :param vertical_distance: Difference in true vertical depth between the segment's ends.
+    :param length: Length of the segment along the wellbore, no less than `vertical_distance`.
+    :returns: The angle in radians, in `[0, pi/2]`. Zero for a segment with no length.
+    """
+    if length <= 0.0:
+        return 0.0
+    return math.acos(vertical_distance / length)
+
+
+@numba.njit(cache=True)
 def plan_connection_walk(
     reference_depth: Number,
     reference_measured_depth: Number,
@@ -995,6 +1017,7 @@ def plan_connection_walk(
     previous_indices = np.empty(count, dtype=np.int64)
     vertical_distances = np.empty(count, dtype=representative_depths.dtype)
     segment_lengths = np.empty(count, dtype=representative_depths.dtype)
+    inclinations_from_vertical = np.empty(count, dtype=representative_depths.dtype)
     geometric_signs = np.empty(count, dtype=representative_depths.dtype)
     carried_oil_rates = np.empty(count, dtype=connection_oil_rates.dtype)
     carried_water_rates = np.empty(count, dtype=connection_water_rates.dtype)
@@ -1036,6 +1059,10 @@ def plan_connection_walk(
         segment_lengths[step] = max(
             abs(representative_measured_depths[idx] - previous_measured_depth), vertical_distance
         )
+        inclinations_from_vertical[step] = compute_segment_inclination(
+            vertical_distance=vertical_distance,  # type: ignore[arg-type]
+            length=segment_lengths[step],  # type: ignore[arg-type]
+        )
         geometric_signs[step] = 1.0 if representative_depths[idx] >= previous_depth else -1.0
         previous_index = idx
         previous_depth = representative_depths[idx]
@@ -1055,6 +1082,10 @@ def plan_connection_walk(
         vertical_distances[step] = vertical_distance
         segment_lengths[step] = max(
             abs(representative_measured_depths[idx] - previous_measured_depth), vertical_distance
+        )
+        inclinations_from_vertical[step] = compute_segment_inclination(
+            vertical_distance=vertical_distance,  # type: ignore[arg-type]
+            length=segment_lengths[step],  # type: ignore[arg-type]
         )
         geometric_signs[step] = 1.0 if representative_depths[idx] >= previous_depth else -1.0
         (
@@ -1080,6 +1111,7 @@ def plan_connection_walk(
         end_nodes=connection_indices,
         vertical_distances=vertical_distances,  # type: ignore[arg-type]
         segment_lengths=segment_lengths,  # type: ignore[arg-type]
+        inclinations_from_vertical=inclinations_from_vertical,  # type: ignore[arg-type]
         geometric_signs=geometric_signs,  # type: ignore[arg-type]
         carried_oil_rates=carried_oil_rates,  # type: ignore[arg-type]
         carried_water_rates=carried_water_rates,  # type: ignore[arg-type]
@@ -1254,6 +1286,7 @@ def plan_tree_walk(
     end_nodes = np.empty(steps, dtype=np.int64)
     vertical_distances = np.empty(steps, dtype=representative_depths.dtype)
     segment_lengths = np.empty(steps, dtype=representative_depths.dtype)
+    inclinations_from_vertical = np.empty(steps, dtype=representative_depths.dtype)
     geometric_signs = np.empty(steps, dtype=representative_depths.dtype)
     carried_oil_rates = np.empty(steps, dtype=connection_oil_rates.dtype)
     carried_water_rates = np.empty(steps, dtype=connection_water_rates.dtype)
@@ -1277,6 +1310,10 @@ def plan_tree_walk(
         vertical_distances[step] = vertical_distance
         segment_lengths[step] = max(
             abs(node_measured_depths[node] - start_measured_depth), vertical_distance
+        )
+        inclinations_from_vertical[step] = compute_segment_inclination(
+            vertical_distance=vertical_distance,  # type: ignore[arg-type]
+            length=segment_lengths[step],  # type: ignore[arg-type]
         )
         geometric_signs[step] = 1.0 if node_depths[node] >= start_depth else -1.0
         walk_signs[step] = 1.0
@@ -1312,6 +1349,10 @@ def plan_tree_walk(
         segment_lengths[step] = max(
             abs(node_measured_depths[node] - start_measured_depth), vertical_distance
         )
+        inclinations_from_vertical[step] = compute_segment_inclination(
+            vertical_distance=vertical_distance,  # type: ignore[arg-type]
+            length=segment_lengths[step],  # type: ignore[arg-type]
+        )
         geometric_signs[step] = 1.0 if node_depths[node] >= start_depth else -1.0
         walk_signs[step] = -1.0
         (
@@ -1338,6 +1379,7 @@ def plan_tree_walk(
         end_nodes=end_nodes,
         vertical_distances=vertical_distances,  # type: ignore[arg-type]
         segment_lengths=segment_lengths,  # type: ignore[arg-type]
+        inclinations_from_vertical=inclinations_from_vertical,  # type: ignore[arg-type]
         geometric_signs=geometric_signs,  # type: ignore[arg-type]
         carried_oil_rates=carried_oil_rates,  # type: ignore[arg-type]
         carried_water_rates=carried_water_rates,  # type: ignore[arg-type]

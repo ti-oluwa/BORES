@@ -267,7 +267,6 @@ def correlation_pressures(
     reference_depth: Number = 150.0,
     measured_depths: tuple[Number, Number, Number] | None = None,
     reference_measured_depth: Number | None = None,
-    inclinations: list[Number] | None = None,
     **kwargs: Number,
 ) -> FloatArray[OneDimension]:
     from bores.wells.hydraulics.homogeneous import (
@@ -291,9 +290,6 @@ def correlation_pressures(
         representative_measured_depths=np.array(
             depths if measured_depths is None else measured_depths
         ),
-        inclinations_from_vertical=np.zeros(count)
-        if inclinations is None
-        else np.array(inclinations),
         connection_fluids=compile_connection_fluids(
             connection_samples=hydrostatic_samples()[:count], dtype=np.float64
         ),
@@ -392,7 +388,6 @@ def scenario(
     dtype: type[np.floating],
 ) -> SimpleNamespace:
     """Per-connection inputs for one well in `unit_system`, consistent in its units."""
-    import math
 
     from bores.types import PhaseValues
     from bores.wells.hydraulics.base import compile_connection_fluids
@@ -402,14 +397,13 @@ def scenario(
     rng = np.random.RandomState(7)
     if geometry == "vertical":
         depth = np.linspace(100.0, 600.0, count)
-        measured, inclination = depth.copy(), np.zeros(count)
+        measured = depth.copy()
     elif geometry == "horizontal":
         depth = np.full(count, 500.0)
-        measured, inclination = np.linspace(900.0, 1900.0, count), np.full(count, math.pi / 2)
+        measured = np.linspace(900.0, 1900.0, count)
     else:
         depth = np.array([300.0, 250.0, 320.0, 310.0, 280.0, 340.0])
         measured = np.array([1000.0, 1100.0, 1230.0, 1330.0, 1450.0, 1580.0])
-        inclination = np.full(count, 1.3)
     reference_depth = {
         "top": depth.min(),
         "middle": np.median(depth) + 3.0,
@@ -462,7 +456,6 @@ def scenario(
         reference_pressure=1000.0 * factors["pressure"],
         depths=(depth * length).astype(dtype),
         measured_depths=(measured * length).astype(dtype),
-        inclinations=inclination.astype(dtype),
         oil=(oil * rate_factor).astype(dtype),
         water=(water * rate_factor).astype(dtype),
         gas=(gas * rate_factor).astype(dtype),
@@ -1001,7 +994,6 @@ class TestRateTargetsAndGeometry:
         assert workspace.surface_oil_rates[0] == pytest.approx(1000.0, rel=1e-3)
 
     def test_a_horizontal_section_loses_pressure_to_friction_along_the_wellbore(self) -> None:
-        import math
 
         # Three connections at one true vertical depth, spread along 1000 ft of horizontal hole, with
         # the reference at the heel: no head differences, only friction.
@@ -1010,7 +1002,6 @@ class TestRateTargetsAndGeometry:
             measured_depths=(8200.0, 8700.0, 9200.0),
             reference_depth=5000.0,
             reference_measured_depth=8000.0,
-            inclinations=[math.pi / 2] * 3,
         )
         producer = correlation_pressures(is_injector=False, **kwargs)
         injector = correlation_pressures(is_injector=True, **kwargs)
@@ -1138,7 +1129,6 @@ class TestRateTargetsAndGeometry:
             case.gas,
             case.depths,
             case.measured_depths,
-            case.inclinations,
             case.fluids,
             is_injector,
             get_hydrostatic_divisor(unit_system),
@@ -1181,7 +1171,6 @@ class TestRateTargetsAndGeometry:
             case.gas,
             case.depths,
             case.measured_depths,
-            case.inclinations,
             case.fluids,
             False,
         )
@@ -1226,7 +1215,6 @@ class TestRateTargetsAndGeometry:
                 case.gas,
                 case.depths,
                 case.measured_depths,
-                case.inclinations,
                 case.fluids,
                 False,
                 dtype=dtype,
@@ -1260,7 +1248,6 @@ class TestRateTargetsAndGeometry:
                 case.gas,
                 case.depths,
                 case.measured_depths,
-                case.inclinations,
                 case.fluids,
                 False,
             )

@@ -329,9 +329,6 @@ class CompiledWellInputs(typing.NamedTuple):
     representative_measured_depths: NumberArray[OneDimension]
     """Per flowing connection, its measured depth."""
 
-    inclinations_from_vertical: NumberArray[OneDimension]
-    """Per flowing connection, the inclination of the wellbore from vertical there."""
-
     connection_conductivities: NumberArray[OneDimension]
     """Per flowing connection, the part of its well index that skin and non-Darcy flow do not change."""
 

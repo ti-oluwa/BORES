@@ -219,11 +219,8 @@ class TestFrictionDirectionAlongTheWalk:
         "woldesemayat_ghajar": "woldesemayat_ghajar",
     }
 
-    def far_pressure(
-        self, *, name: str, depth: Number, inclination_degrees: Number, is_injector: bool
-    ) -> Number:
+    def far_pressure(self, *, name: str, depth: Number, is_injector: bool) -> Number:
         import importlib
-        import math
 
         from bores.wells.hydraulics.base import compile_connection_fluids
 
@@ -242,7 +239,6 @@ class TestFrictionDirectionAlongTheWalk:
             connection_gas_rates=rates.gas,
             representative_depths=np.array([depth]),
             representative_measured_depths=np.array([self.REFERENCE_MEASURED_DEPTH + self.LENGTH]),
-            inclinations_from_vertical=np.array([math.radians(inclination_degrees)]),
             connection_fluids=compile_connection_fluids(
                 connection_samples=hydrostatic_samples()[:1], dtype=np.float64
             ),
@@ -252,9 +248,7 @@ class TestFrictionDirectionAlongTheWalk:
 
     @pytest.mark.parametrize("name", list(MODULES))
     def test_a_producer_loses_pressure_to_friction_towards_the_reference(self, name: str) -> None:
-        flat = self.far_pressure(
-            name=name, depth=1000.0, inclination_degrees=90.0, is_injector=False
-        )
+        flat = self.far_pressure(name=name, depth=1000.0, is_injector=False)
         assert flat > 2000.0
 
     @pytest.mark.parametrize("is_injector", [False, True])
@@ -262,15 +256,9 @@ class TestFrictionDirectionAlongTheWalk:
     def test_friction_is_the_same_whether_the_bore_runs_down_or_up_from_the_reference(
         self, name: str, is_injector: bool
     ) -> None:
-        flat = self.far_pressure(
-            name=name, depth=1000.0, inclination_degrees=90.0, is_injector=is_injector
-        )
-        down = self.far_pressure(
-            name=name, depth=1100.0, inclination_degrees=60.0, is_injector=is_injector
-        )
-        up = self.far_pressure(
-            name=name, depth=900.0, inclination_degrees=60.0, is_injector=is_injector
-        )
+        flat = self.far_pressure(name=name, depth=1000.0, is_injector=is_injector)
+        down = self.far_pressure(name=name, depth=1100.0, is_injector=is_injector)
+        up = self.far_pressure(name=name, depth=900.0, is_injector=is_injector)
         assert down > up
         assert 0.5 * (down + up) == pytest.approx(flat)
 
@@ -399,6 +387,93 @@ class TestTreeWalkPlan:
             assert np.array_equal(getattr(walk, name), getattr(single, name)), name
 
 
+class TestHeadAcrossABend:
+    """
+    The weight of the fluid acts over the change in true vertical depth of a stretch of bore, and
+    friction over its measured length, however the bore bends in between.
+    """
+
+    MODULES: typing.ClassVar[list[str]] = [
+        "homogeneous",
+        "beggs_and_brill",
+        "hagedorn_brown",
+        "gray",
+        "woldesemayat_ghajar",
+    ]
+
+    def pressure_changes(
+        self,
+        *,
+        name: str,
+        depths: tuple[Number, ...],
+        measured_depths: tuple[Number, ...],
+        rate: Number,
+        is_injector: bool = False,
+    ) -> NumberArray[OneDimension]:
+        import importlib
+
+        from bores.wells.hydraulics.base import compile_connection_fluids
+        from tests.wells.hydraulics.test_hydrostatic import hydrostatic_samples
+
+        module = importlib.import_module(f"bores.wells.hydraulics.{name}")
+        count = len(depths)
+        rates = np.zeros(count)
+        rates[-1] = rate
+        pressures = module.compute_perforation_pressures(
+            model=getattr(module, f"{name}_wellbore")(tubing_inner_diameter=0.25).options,
+            reference_depth=1000.0,
+            reference_measured_depth=1000.0,
+            reference_pressure=2000.0,
+            connection_oil_rates=rates,
+            connection_water_rates=np.zeros(count),
+            connection_gas_rates=np.zeros(count),
+            representative_depths=np.array(depths),
+            representative_measured_depths=np.array(measured_depths),
+            connection_fluids=compile_connection_fluids(
+                # Static and flowing fluid both weigh 40 lb/ft3
+                connection_samples=hydrostatic_samples(oil_densities=(40.0, 40.0)[:count]),
+                dtype=np.float64,
+            ),
+            is_injector=is_injector,
+        )
+        return pressures - 2000.0
+
+    @pytest.mark.parametrize("rate", [0.0, 1e-6])
+    @pytest.mark.parametrize(
+        ("depths", "measured_depths"),
+        [
+            pytest.param((1500.0,), (2000.0,), id="500 ft down, 500 ft along"),
+            pytest.param((1300.0, 1300.0), (1400.0, 1900.0), id="deviated, then horizontal"),
+            pytest.param((900.0,), (1200.0,), id="climbing"),
+            pytest.param((1500.0,), (1500.0,), id="vertical"),
+        ],
+    )
+    @pytest.mark.parametrize("name", MODULES)
+    def test_the_head_is_that_of_the_change_in_vertical_depth(
+        self,
+        name: str,
+        depths: tuple[Number, ...],
+        measured_depths: tuple[Number, ...],
+        rate: Number,
+    ) -> None:
+        changes = self.pressure_changes(
+            name=name, depths=depths, measured_depths=measured_depths, rate=rate
+        )
+        heads = [40.0 * (depth - 1000.0) / 144.0 for depth in depths]
+        assert changes == pytest.approx(heads, abs=1e-5)
+
+    @pytest.mark.parametrize("name", MODULES)
+    def test_friction_acts_over_the_whole_measured_length(self, name: str) -> None:
+        flat, bent = (
+            self.pressure_changes(
+                name=name, depths=(depth,), measured_depths=(2000.0,), rate=3000.0
+            )[0]
+            for depth in (1000.0, 1500.0)
+        )
+        assert flat > 0.0
+        assert bent - flat == pytest.approx(40.0 * 500.0 / 144.0)
+
+
 class TestPressuresWithLaterals:
     """Every correlation walks a lateral from its junction, through the segments it shares."""
 
@@ -414,7 +489,6 @@ class TestPressuresWithLaterals:
         self, *, name: str, lateral_rates: tuple[Number, Number], with_lateral: bool = True
     ) -> NumberArray[OneDimension]:
         import importlib
-        import math
 
         from bores.wells.hydraulics.base import BranchTree, compile_connection_fluids
         from tests.wells.hydraulics.test_hydrostatic import hydrostatic_samples
@@ -444,7 +518,6 @@ class TestPressuresWithLaterals:
             connection_gas_rates=np.zeros(count),
             representative_depths=np.full(count, 1000.0),
             representative_measured_depths=np.array([1100.0, 1300.0, 1250.0, 1350.0][:count]),
-            inclinations_from_vertical=np.full(count, math.pi / 2),
             connection_fluids=compile_connection_fluids(
                 connection_samples=[hydrostatic_samples()[1]] * count, dtype=np.float64
             ),

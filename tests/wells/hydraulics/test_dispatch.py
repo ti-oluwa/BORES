@@ -389,3 +389,45 @@ class TestVfpMultiphaseWithTubingFluids:
         # The grid is coarse on purpose: two gas-oil ratio nodes span a very nonlinear range.
         assert np.median(errors) < 2.5e-2
         assert max(errors) < 8e-2
+
+
+class TestHeadAcrossABendWithTubingFluids:
+    """The walk that reads its fluids from the tubing table weighs each stretch by its depth."""
+
+    @pytest.mark.parametrize(
+        "name", ["homogeneous", "beggs_and_brill", "hagedorn_brown", "gray", "woldesemayat_ghajar"]
+    )
+    def test_a_bend_leaves_the_head_that_of_a_vertical_bore_of_the_same_depth(
+        self, name: str, tubing_fluids: TubingFluidTable
+    ) -> None:
+        import importlib
+
+        from bores.wells.hydraulics.base import compile_connection_fluids, make_single_bore_tree
+        from tests.wells.hydraulics.test_hydrostatic import hydrostatic_samples
+
+        module = importlib.import_module(f"bores.wells.hydraulics.{name}")
+        changes = []
+        for measured_depth in (1500.0, 2000.0):
+            pressures = np.zeros(1)
+            module.walk_perforation_pressures_from_table(
+                model=getattr(module, f"{name}_wellbore")(tubing_inner_diameter=0.25).options,
+                reference_depth=1000.0,
+                reference_measured_depth=1000.0,
+                reference_pressure=2000.0,
+                connection_oil_rates=np.array([1e-6]),
+                connection_water_rates=np.zeros(1),
+                connection_gas_rates=np.zeros(1),
+                representative_depths=np.array([1500.0]),
+                representative_measured_depths=np.array([measured_depth]),
+                connection_fluids=compile_connection_fluids(
+                    connection_samples=hydrostatic_samples()[:1], dtype=np.float64
+                ),
+                tubing_fluid_table=tubing_fluids,
+                is_injector=False,
+                branches=make_single_bore_tree(),
+                pressures=pressures,
+            )
+            changes.append(pressures[0] - 2000.0)
+        vertical, bent = changes
+        assert vertical > 100.0
+        assert bent == pytest.approx(vertical, rel=1e-6)

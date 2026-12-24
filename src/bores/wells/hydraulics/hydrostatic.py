@@ -219,7 +219,7 @@ def compute_perforation_pressures(
     rate of those connections over their total volume rate, at reservoir conditions. A
     segment with no flow beneath it holds the saturation-weighted reservoir fluid of the
     connections beneath it instead, or of the nearest connection if none is beneath it.
-    Only vertical depth difference matters, so connection inclination plays no part.
+    Only the difference in true vertical depth matters, not the length or angle of the bore.
 
     :param reference_depth: The well's BHP/THP reporting datum.
     :param reference_pressure: Pressure at `reference_depth`.

@@ -330,7 +330,6 @@ def walk_perforation_pressures(
     connection_gas_rates: NumberArray[OneDimension],
     representative_depths: NumberArray[OneDimension],
     representative_measured_depths: NumberArray[OneDimension],
-    inclinations_from_vertical: NumberArray[OneDimension],
     connection_fluids: ConnectionFluids,
     is_injector: Boolean,
     hydrostatic_divisor: Number,
@@ -358,7 +357,6 @@ def walk_perforation_pressures(
     :param connection_gas_rates: Each connection's own gas rate, at reservoir conditions.
     :param representative_depths: One vertical depth per connection.
     :param representative_measured_depths: One measured depth along the wellbore per connection.
-    :param inclinations_from_vertical: One inclination per connection, in radians.
     :param connection_fluids: Reservoir conditions at each connection.
     :param is_injector: Whether this well is an injector.
     :param hydrostatic_divisor: The model's unit system's gravitational factor times its
@@ -431,7 +429,7 @@ def walk_perforation_pressures(
             drop = compute_segment_drop(
                 model=model,
                 length=walk.segment_lengths[step],
-                inclination_from_vertical=inclinations_from_vertical[idx],  # type: ignore[arg-type]
+                inclination_from_vertical=walk.inclinations_from_vertical[step],  # type: ignore[arg-type]
                 mixture_density=mixture_density,
                 mixture_viscosity=mixture_viscosity,
                 mixture_velocity=velocity,
@@ -461,7 +459,6 @@ def compute_perforation_pressures(
     connection_gas_rates: NumberArray[OneDimension],
     representative_depths: NumberArray[OneDimension],
     representative_measured_depths: NumberArray[OneDimension],
-    inclinations_from_vertical: NumberArray[OneDimension],
     connection_fluids: ConnectionFluids,
     is_injector: bool,
     branches: BranchTree | None = None,
@@ -482,7 +479,6 @@ def compute_perforation_pressures(
     :param connection_gas_rates: Each connection's own gas rate, at reservoir conditions.
     :param representative_depths: One vertical depth per connection.
     :param representative_measured_depths: One measured depth along the wellbore per connection.
-    :param inclinations_from_vertical: One inclination per connection, in radians.
     :param connection_fluids: Reservoir conditions at each connection.
     :param is_injector: Whether this well is an injector.
     :param branches: How the branches of the wellbore join. A single bore, with no laterals, if
@@ -497,7 +493,6 @@ def compute_perforation_pressures(
     count = len(representative_depths)
     if not (
         len(representative_measured_depths)
-        == len(inclinations_from_vertical)
         == len(connection_oil_rates)
         == len(connection_water_rates)
         == len(connection_gas_rates)
@@ -533,7 +528,6 @@ def compute_perforation_pressures(
         representative_depths=representative_depths,
         representative_measured_depths=representative_measured_depths,
         branches=make_single_bore_tree(dtype=pressures.dtype) if branches is None else branches,
-        inclinations_from_vertical=inclinations_from_vertical,
         connection_fluids=connection_fluids,
         is_injector=is_injector,
         hydrostatic_divisor=get_hydrostatic_divisor(model.unit_system),
@@ -769,7 +763,6 @@ def walk_perforation_pressures_from_table(
     connection_gas_rates: NumberArray[OneDimension],
     representative_depths: NumberArray[OneDimension],
     representative_measured_depths: NumberArray[OneDimension],
-    inclinations_from_vertical: NumberArray[OneDimension],
     connection_fluids: ConnectionFluids,
     tubing_fluid_table: TubingFluidTable,
     is_injector: Boolean,
@@ -795,7 +788,6 @@ def walk_perforation_pressures_from_table(
     :param connection_gas_rates: Each connection's own gas rate, at reservoir conditions.
     :param representative_depths: One vertical depth per connection.
     :param representative_measured_depths: One measured depth along the wellbore per connection.
-    :param inclinations_from_vertical: One inclination per connection, in radians.
     :param connection_fluids: Reservoir conditions at each connection.
     :param tubing_fluid_table: The well's fluid properties against pressure.
     :param is_injector: Whether this well is an injector.
@@ -874,7 +866,7 @@ def walk_perforation_pressures_from_table(
                 model=model,
                 pressure=previous_pressure,  # type: ignore[arg-type]
                 length=walk.segment_lengths[step],
-                inclination_from_vertical=inclinations_from_vertical[idx],  # type: ignore
+                inclination_from_vertical=walk.inclinations_from_vertical[step],  # type: ignore[arg-type]
                 geometric_sign=geometric_sign,
                 flow_direction=walk.flow_directions[step],
                 walk_sign=walk.walk_signs[step],

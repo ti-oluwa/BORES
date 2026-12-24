@@ -966,7 +966,6 @@ def differentiate_well(
             junction_measured_depths=inputs.junction_measured_depths[lateral_start:lateral_stop],  # type: ignore[arg-type]
             junction_depths=inputs.junction_depths[lateral_start:lateral_stop],  # type: ignore[arg-type]
         ),
-        inclinations_from_vertical=inputs.inclinations_from_vertical[flowing_start:flowing_stop],  # type: ignore[arg-type]
         connection_pressures=scratch.connection_pressures[:count],  # type: ignore[arg-type]
         connection_oil_rates=scratch.oil_rates[:count],  # type: ignore[arg-type]
         connection_water_rates=scratch.water_rates[:count],  # type: ignore[arg-type]
@@ -1327,29 +1326,29 @@ def differentiate_well(
                 row=row,
                 reference_depth=reference_depth,
                 is_injector=is_injector,
-                flows=np.array([relevant_oil, relevant_water, relevant_gas]),
+                flows=np.array([relevant_oil, relevant_water, relevant_gas]),  # type: ignore[arg-type]
                 fluids=cell,
                 zero_flow_density=zero_flow_density,
-                reservoir_rates=np.array([
+                reservoir_rates=np.array([  # type: ignore[arg-type]
                     outputs.oil_rates[row],
                     outputs.water_rates[row],
                     outputs.gas_rates[row],
                 ]),
-                surface_rates=np.array([
+                surface_rates=np.array([  # type: ignore[arg-type]
                     outputs.surface_oil_rates[row],
                     outputs.surface_water_rates[row],
                     outputs.surface_gas_rates[row],
                 ]),
-                oil_rates=scratch.oil_rates[:count],
-                water_rates=scratch.water_rates[:count],
-                gas_rates=scratch.gas_rates[:count],
+                oil_rates=scratch.oil_rates[:count],  # type: ignore[arg-type]
+                water_rates=scratch.water_rates[:count],  # type: ignore[arg-type]
+                gas_rates=scratch.gas_rates[:count],  # type: ignore[arg-type]
             ),
             pressure=bhp,
-            flowing_rows=flowing_rows,
+            flowing_rows=flowing_rows,  # type: ignore[arg-type]
             start=start,
             stop=stop,
-            dq_dx=scratch.dq_dx[: size * size],
-            dq_dbhp=scratch.dq_dbhp[:size],
+            dq_dx=scratch.dq_dx[: size * size],  # type: ignore[arg-type]
+            dq_dbhp=scratch.dq_dbhp[:size],  # type: ignore[arg-type]
             derivative_outputs=derivative_outputs,
         )
     compute_response_of_well(

@@ -132,7 +132,6 @@ def scenario(
     dtype: type[np.floating],
 ) -> SimpleNamespace:
     """Per-connection inputs for one well in `unit_system`, consistent in its units."""
-    import math
 
     from bores.types import PhaseValues
     from bores.units import get_conversion_factors
@@ -143,14 +142,13 @@ def scenario(
     rng = np.random.RandomState(7)
     if geometry == "vertical":
         depth = np.linspace(100.0, 600.0, count)
-        measured, inclination = depth.copy(), np.zeros(count)
+        measured = depth.copy()
     elif geometry == "horizontal":
         depth = np.full(count, 500.0)
-        measured, inclination = np.linspace(900.0, 1900.0, count), np.full(count, math.pi / 2)
+        measured = np.linspace(900.0, 1900.0, count)
     else:
         depth = np.array([300.0, 250.0, 320.0, 310.0, 280.0, 340.0])
         measured = np.array([1000.0, 1100.0, 1230.0, 1330.0, 1450.0, 1580.0])
-        inclination = np.full(count, 1.3)
     reference_depth = {
         "top": depth.min(),
         "middle": np.median(depth) + 3.0,
@@ -203,7 +201,6 @@ def scenario(
         reference_pressure=1000.0 * factors["pressure"],
         depths=(depth * length).astype(dtype),
         measured_depths=(measured * length).astype(dtype),
-        inclinations=inclination.astype(dtype),
         oil=(oil * rate_factor).astype(dtype),
         water=(water * rate_factor).astype(dtype),
         gas=(gas * rate_factor).astype(dtype),
@@ -341,7 +338,6 @@ def build_case_workspace(
         well_indices=np.full(6, 400.0 * well_index_scale),
         representative_depths=case.depths,
         representative_measured_depths=case.measured_depths,
-        inclinations_from_vertical=case.inclinations,
         connection_fluids=compile_connection_fluids(connection_samples=samples, dtype=np.float64),
         reference_measured_depth=case.reference_measured_depth,
         connection_conductivities=np.full(6, 4000.0 * well_index_scale),

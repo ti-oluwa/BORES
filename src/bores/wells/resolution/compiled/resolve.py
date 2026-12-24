@@ -619,7 +619,6 @@ def resolve_well(
             junction_measured_depths=inputs.junction_measured_depths[lateral_start:lateral_stop],  # type: ignore[arg-type]
             junction_depths=inputs.junction_depths[lateral_start:lateral_stop],  # type: ignore[arg-type]
         ),
-        inclinations_from_vertical=inputs.inclinations_from_vertical[start:stop],  # type: ignore[arg-type]
         connection_pressures=connection_pressures,  # type: ignore[arg-type]
         connection_oil_rates=connection_oil_rates,  # type: ignore[arg-type]
         connection_water_rates=connection_water_rates,  # type: ignore[arg-type]

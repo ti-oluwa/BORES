@@ -184,7 +184,6 @@ class TestLateralWorkspace:
             well_indices=np.ones(2),
             representative_depths=np.array([100.0, 200.0]),
             representative_measured_depths=np.array([100.0, 200.0]),
-            inclinations_from_vertical=np.zeros(2),
             connection_fluids=compile_connection_fluids(
                 connection_samples=hydrostatic_samples()[:2], dtype=np.float64
             ),

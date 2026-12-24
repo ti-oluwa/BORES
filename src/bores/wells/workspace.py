@@ -120,9 +120,6 @@ class PerforationWorkspace(typing.NamedTuple):
     reference_measured_depth: Number
     """Measured depth along the wellbore of this well's reference depth."""
 
-    inclinations_from_vertical: NumberArray[OneDimension]
-    """Inclination of each connection from vertical, for hydrostatic pressure correction."""
-
     branches: BranchTree
     """How the branches of this well's wellbore join. No laterals for a well with a single bore."""
 
@@ -177,7 +174,6 @@ def build_perforation_workspace(
     well_indices: NumberArray[OneDimension],
     representative_depths: NumberArray[OneDimension],
     representative_measured_depths: NumberArray[OneDimension],
-    inclinations_from_vertical: NumberArray[OneDimension],
     connection_fluids: ConnectionFluids,
     reference_measured_depth: Number,
     branches: BranchTree | None = None,
@@ -196,7 +192,6 @@ def build_perforation_workspace(
     :param representative_depths: Matching depths, same order as `well_indices`.
     :param representative_measured_depths: Matching measured depths along the wellbore, same
         order as `well_indices`.
-    :param inclinations_from_vertical: Matching inclinations, same order as `well_indices`.
     :param connection_fluids: Matching reservoir conditions, same order as `well_indices`.
     :param reference_measured_depth: Measured depth along the wellbore of this well's reference
         depth.
@@ -274,10 +269,6 @@ def build_perforation_workspace(
         ),
         reference_measured_depth=reference_measured_depth,
         branches=resolved_branches,
-        inclinations_from_vertical=typing.cast(
-            "NumberArray[OneDimension]",
-            np.asarray(inclinations_from_vertical, dtype=resolved_dtype),
-        ),
         connection_pressures=typing.cast(
             "NumberArray[OneDimension]", np.empty(n, dtype=resolved_dtype)
         ),

@@ -380,9 +380,6 @@ class CompiledPerforations(typing.NamedTuple):
     representative_measured_depths: NumberArray[OneDimension]
     """Shape `(n_rows,)`. Along the wellbore, for the friction term in wellbore pressure-drop."""
 
-    inclinations_from_vertical: NumberArray[OneDimension]
-    """Shape `(n_rows,)`, radians. For `wells.hydraulics`."""
-
     completion_statuses: IntArray[OneDimension]
     """Shape `(n_rows,)`. `1` for `CompletionStatus.OPEN`, `0` for `SHUT`."""
 
@@ -643,8 +640,8 @@ class CompiledPerforations(typing.NamedTuple):
     def copy_mutable(self) -> "CompiledPerforations":
         """
         Copies the arrays a schedule action or a run writes: the connection factors, wellbore radii,
-        skins and the completion and schedule statuses. The geometry (cells, depths, inclinations,
-        regions, offsets) is read only and stays shared.
+        skins and the completion and schedule statuses. The geometry (cells, depths, regions,
+        offsets) is read only and stays shared.
 
         :returns: A copy that shares every array this one does not copy.
         """
@@ -2256,9 +2253,6 @@ def compile_perforations(
         ),
         representative_measured_depths=number_column(
             connection.representative_measured_depth for connection in connections
-        ),
-        inclinations_from_vertical=number_column(
-            connection.inclination_from_vertical for connection in connections
         ),
         completion_statuses=int_column(
             get_completion_status_tag(status=connection.perforation.status)

@@ -516,10 +516,6 @@ def build_well_inputs(
             "NumberArray[OneDimension]",
             np.asarray(perforations.representative_measured_depths[flowing_rows], dtype=dtype),
         ),
-        inclinations_from_vertical=typing.cast(
-            "NumberArray[OneDimension]",
-            np.asarray(perforations.inclinations_from_vertical[flowing_rows], dtype=dtype),
-        ),
         connection_conductivities=typing.cast(
             "NumberArray[OneDimension]",
             np.asarray(perforations.connection_conductivities[flowing_rows], dtype=dtype),
