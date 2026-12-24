@@ -286,7 +286,7 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
       `RUNSUM`, `MESSAGES` and the `RPT*` report requests.
     - `newton_options`: the `TUNING` items in effect at the start, each only if the deck sets it to
       something other than its default and within the range `NewtonOptions` accepts:
-      `maximum_newton_iterations` (`NEWTMX`), `minimum_newton_iterations` (`NEWTMN`), `newton_tolerance` (`TRGCNV`), `mass_balance_tolerance` (`TRGMBE`) and
+      `maximum_newton_iterations` (`NEWTMX`, taken at its default of 12 too when the deck has a `TUNING`), `minimum_newton_iterations` (`NEWTMN`), `newton_tolerance` (`TRGCNV`), `mass_balance_tolerance` (`TRGMBE`) and
       `relaxed_newton_tolerance` (`XXXCNV`). The two targets are taken at their defaults (1e-3 and
       1e-7) too when the deck has a `TUNING`.
 
@@ -315,7 +315,12 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
             return None
         return float(value)
 
-    maximum_newton_iterations = customised(iteration_items, "maximum_newton_iterations")
+    # `NEWTMX` is taken even at its default (12), like the target `CNV` below: a deck with a
+    # `TUNING` keyword has set the limit, to its own default when it left the item out.
+    maximum_newton_iterations = iteration_items.get(
+        "maximum_newton_iterations",
+        TUNING_DEFAULTS["maximum_newton_iterations"] if tuning else None,
+    )
     if maximum_newton_iterations is not None and 1 <= int(maximum_newton_iterations) <= 50:
         newton_settings["maximum_newton_iterations"] = int(maximum_newton_iterations)
 

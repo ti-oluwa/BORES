@@ -351,7 +351,7 @@ class TestRunSpecLoading:
                 is False
             )
 
-        def test_newton_iterations_follow_a_non_default_newtmx_only(self) -> None:
+        def test_newton_iterations_follow_newtmx_when_the_deck_has_a_tuning(self) -> None:
             assert (
                 load_run_spec(
                     deck_run_spec_loading("TUNING\n /\n /\n 20 /\n")
@@ -362,7 +362,11 @@ class TestRunSpecLoading:
                 load_run_spec(
                     deck_run_spec_loading("TUNING\n /\n /\n /\n")
                 ).newton_options.maximum_newton_iterations
-                == 10
+                == 12
+            )
+            assert (
+                load_run_spec(deck_run_spec_loading()).newton_options.maximum_newton_iterations
+                == NewtonOptions().maximum_newton_iterations
             )
             assert (
                 load_run_spec(
