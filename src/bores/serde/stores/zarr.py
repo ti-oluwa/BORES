@@ -249,7 +249,7 @@ def _count_chunks(array: zarr.Array) -> int:
 
 def get_checksum(array: AnyArray) -> int:
     """The CRC-32 of the bytes of an array, as stored in an entry. It takes about 0.4 ms a MB."""
-    return zlib.crc32(memoryview(np.ascontiguousarray(array)).cast("B"))
+    return zlib.crc32(np.ascontiguousarray(array).data.cast("B"))
 
 
 def _is_committed(group: zarr.Group) -> Boolean:
