@@ -6,6 +6,7 @@ import typing
 import pytest
 
 import bores.simulation.monitoring.panel as panel_module
+from bores.errors import ValidationError
 from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.panel import LivePanelObserver
 from tests.simulation.monitoring.factories import make_info, run_with
@@ -192,8 +193,20 @@ class TestPanelMetrics:
 class TestPanelDrawRate:
     """A step that the next one replaces before it is drawn is not rendered."""
 
+    @pytest.mark.parametrize(
+        ("draws_per_second", "drawn_count"),
+        [
+            (None, 2),  # the default, 4 a second: the first and the one at 0.3 s
+            (1, 1),  # a second apart: only the first
+            (10, 4),  # a tenth of a second apart: all but 0.3, which float round-off puts under it
+            (100, 5),
+        ],
+    )
     def test_steps_are_rendered_at_the_rate_the_terminal_is_drawn(
-        self, monkeypatch: pytest.MonkeyPatch
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        draws_per_second: float | None,
+        drawn_count: int,
     ) -> None:
         now = [0.0]
         monkeypatch.setattr(
@@ -206,12 +219,20 @@ class TestPanelDrawRate:
                 reports.append(report)
 
         run_with(Capture())
-        panel = LivePanelObserver()
+        options = {} if draws_per_second is None else {"draws_per_second": draws_per_second}
+        panel = LivePanelObserver(**options)
         panel.info = make_info()
         drawn = []
         panel.live = types.SimpleNamespace(update=drawn.append)  # type: ignore[assignment]
         for second in (0.0, 0.1, 0.2, 0.3, 0.5):
             now[0] = second
             panel.on_step_accepted(reports[0])
-        # The first, and the one a quarter of a second after it. The last is too soon after that
-        assert len(drawn) == 2
+        assert len(drawn) == drawn_count
+
+    def test_it_defaults_to_the_constant(self) -> None:
+        assert LivePanelObserver().draws_per_second == panel_module.DRAWS_PER_SECOND
+
+    @pytest.mark.parametrize("draws_per_second", [0, -1, float("nan")])
+    def test_a_rate_that_is_not_positive_is_refused(self, draws_per_second: float) -> None:
+        with pytest.raises(ValidationError, match="draws_per_second"):
+            LivePanelObserver(draws_per_second=draws_per_second)

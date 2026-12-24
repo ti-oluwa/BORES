@@ -6,10 +6,11 @@ import math
 import time as clock
 import typing
 
+from bores.errors import ValidationError
 from bores.logs.utils import format_duration
 from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport
-from bores.types import Integer, Number
+from bores.types import Boolean, Integer, Number
 
 if typing.TYPE_CHECKING:
     from rich.text import Text
@@ -19,9 +20,10 @@ if typing.TYPE_CHECKING:
 __all__ = ["LivePanelObserver"]
 
 DRAWS_PER_SECOND = 4
-"""How often the terminal is drawn. The panel renders a step only if the last render is older than
-this allows: rendering takes 1 ms for a few wells and 10 ms for hundreds, and nobody sees a step that
-the next one replaces within a quarter of a second."""
+"""The default of `LivePanelObserver.draws_per_second`: how often the terminal is drawn. The panel
+renders a step only if the last render is older than this allows: rendering takes 1 ms for a few
+wells and 10 ms for hundreds, and nobody sees a step that the next one replaces within a quarter of
+a second."""
 
 PANEL_PADDING = (1, 3)
 """Blank lines above and below, and blank columns either side, of the live panel's content."""
@@ -68,15 +70,36 @@ class LivePanelObserver(RunObserver):
 
     The panel shows simulated-time progress and estimated time remaining, step work and cuts,
     component convergence, reservoir pressures, metrics, and optionally well reports. It refreshes
-    every `every` accepted steps and remains visible after the run, with its border indicating
-    whether the run finished, stopped, or failed.
+    every `every` accepted steps, at most `draws_per_second` times a second, and remains visible
+    after the run, with its border indicating whether the run finished, stopped, or failed.
     """
 
-    def __init__(self, *, every: Integer = 1, show_wells: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        every: Integer = 1,
+        show_wells: Boolean = True,
+        draws_per_second: Number = DRAWS_PER_SECOND,
+    ) -> None:
+        """
+        :param every: The panel considers a step for drawing only every this many accepted steps,
+            at least 1.
+        :param show_wells: Whether the panel shows the well reports.
+        :param draws_per_second: The most times a second the terminal is drawn. A step that comes
+            sooner than this after the last drawn one is not drawn, and the next one is. The
+            terminal is also redrawn at this rate between steps while a step is slow.
+        :raises ValidationError: If `draws_per_second` is not positive.
+        """
         from rich.live import Live
 
+        if not draws_per_second > 0:
+            raise ValidationError(
+                f"`draws_per_second` must be positive, not {draws_per_second!r}."
+            )
         self.every = max(1, int(every))
         self.show_wells = show_wells
+        self.draws_per_second = float(draws_per_second)
+        """The most times a second the terminal is drawn."""
         self.live: Live | None = None
         self.info: RunInfo | None = None
         self.cuts = 0
@@ -98,7 +121,9 @@ class LivePanelObserver(RunObserver):
         self.newton_total = 0
         self.rendered_at = None
         self.started = clock.perf_counter()
-        self.live = Live(self.render(None), refresh_per_second=DRAWS_PER_SECOND, transient=False)
+        self.live = Live(
+            self.render(None), refresh_per_second=self.draws_per_second, transient=False
+        )
         self.live.start()
 
     def on_step_rejected(self, report: RejectionReport) -> None:
@@ -110,10 +135,12 @@ class LivePanelObserver(RunObserver):
         self.newton_total += report.newton_iterations
         for name, value in report.metrics.items():
             self.metric_values[name] = (report.step, value)
+
         if self.live is None or report.step % self.every != 0:
             return
+
         now = clock.perf_counter()
-        if self.rendered_at is None or now - self.rendered_at >= 1.0 / DRAWS_PER_SECOND:
+        if self.rendered_at is None or now - self.rendered_at >= 1.0 / self.draws_per_second:
             self.rendered_at = now
             self.live.update(self.render(report))
 
@@ -252,6 +279,7 @@ class LivePanelObserver(RunObserver):
         reservoir = Table(title=f"Reservoir{unit}", title_justify="left", box=None, pad_edge=False)
         for column in ("mean P", "min P", "max P", "max dP", "max dS"):
             reservoir.add_column(column, justify="right", style="cyan")
+
         reservoir.add_row(
             f"{report.average_pressure:.1f}",
             f"{report.minimum_pressure:.1f}",
@@ -263,6 +291,7 @@ class LivePanelObserver(RunObserver):
         setup = Table(title="Run", title_justify="left", box=None, pad_edge=False)
         for column in ("units", "cells", "active", "wells", "precision", "memory", "CNV tol"):
             setup.add_column(column, justify="right", style="cyan")
+
         setup.add_row(
             info.unit_system or "-",
             f"{info.n_cells:,}",
@@ -295,8 +324,9 @@ class LivePanelObserver(RunObserver):
                     pad_edge=False,
                 )
                 wells.add_column("well", style=f"bold {style}")
-                for column in ("BHP", "oil", "water", "gas", "cum oil", "cum water", "cum gas"):
+                for column in ("BHP", "oil", "water", "gas", "cum. oil", "cum. water", "cum. gas"):
                     wells.add_column(column, justify="right")
+
                 for well in group:
                     wells.add_row(
                         well.name,
