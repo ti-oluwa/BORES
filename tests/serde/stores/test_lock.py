@@ -183,3 +183,21 @@ class TestWritersTakingTurns:
             thread.join(timeout=60)
         assert errors == []
         assert store.count() == 20
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symbolic links need privileges on Windows")
+class TestStoreReachedThroughASymbolicLink:
+    """A store has one writer whichever name it is opened by."""
+
+    @pytest.mark.parametrize("extension", EXTENSIONS)
+    def test_a_second_writer_by_the_link_is_refused(self, tmp_path: Path, extension: str) -> None:
+        real = tmp_path / f"real{extension}"
+        link = tmp_path / f"link{extension}"
+        link.symlink_to(real)
+        first = open_store(real)
+        first.open(mode="a")
+        try:
+            with pytest.raises(StorageError, match="one writer at a time"):
+                open_store(link).open(mode="a")
+        finally:
+            first.close()

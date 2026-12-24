@@ -39,9 +39,13 @@ def get_claim_path(store_path: Path) -> Path:
     The file that holds the writer claim of a store, next to it and hidden. It is never removed:
     if it were, one process could hold the claim on the old file and another on a new one.
 
+    A store reached through a symbolic link takes the claim of the file the link points to, so the
+    two names cannot both be written.
+
     :param store_path: The file or directory of the store.
     :returns: The path of the claim file.
     """
+    store_path = Path(os.path.realpath(store_path))
     return store_path.with_name(f".{store_path.name}.writer")
 
 
