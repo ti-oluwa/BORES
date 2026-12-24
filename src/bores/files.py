@@ -7,7 +7,7 @@ import time as clock
 import typing
 from pathlib import Path
 
-__all__ = ["OPEN_FILE_DELAYS", "retry_while_open", "sync_directory"]
+__all__ = ["OPEN_FILE_DELAYS", "retry_while_open", "sync_directory", "sync_file"]
 
 T = typing.TypeVar("T")
 
@@ -52,3 +52,15 @@ def sync_directory(path: Path, *, platform: str = sys.platform) -> None:
             os.fsync(descriptor)
         finally:
             os.close(descriptor)
+
+
+def sync_file(path: Path) -> None:
+    """
+    Writes a closed file's content to disk, so that a power cut after a rename cannot leave the
+    renamed file empty.
+
+    :param path: The file.
+    """
+    # Windows only syncs a descriptor that can be written to
+    with open(path, "r+b") as file:
+        os.fsync(file.fileno())

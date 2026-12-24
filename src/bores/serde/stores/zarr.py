@@ -1,6 +1,8 @@
 """Zarr storage backend"""
 
 import logging
+import os
+import shutil
 import threading
 import typing
 from collections.abc import Mapping
@@ -18,6 +20,7 @@ from numcodecs.abc import Codec
 from zarr.storage import StoreLike  # type: ignore[import-untyped]
 
 from bores.errors import StorageError, ValidationError
+from bores.files import retry_while_open, sync_directory
 from bores.serde.base import SerializableT
 from bores.serde.stores.base import (
     DataStore,
@@ -25,6 +28,7 @@ from bores.serde.stores.base import (
     EntryMeta,
     _get_group_name,
     _get_index_from_group_name,
+    get_partial_path,
     reraise_storage_error,
     validate_path,
 )
@@ -64,6 +68,22 @@ _MISSING_GROUP_ERRORS: tuple[type[Exception], ...] = tuple(
     if hasattr(zarr.errors, name)
 )
 """Errors zarr raises when the store holds no group yet."""
+
+_ARCHIVE_SUFFIXES = (".zip", ".n5")
+"""Paths that Zarr opens as one file, not as a directory of files. These are fixed facts of Zarr's
+path handling, not settings: `dump` cannot build a second copy next to them and swap it in."""
+
+_GROUP_FILE = ".zgroup"
+"""The file that makes a Zarr 2 directory a group. A format fact of Zarr."""
+
+_ROOT_FILES = frozenset({_GROUP_FILE, ".zattrs", ".zmetadata"})
+"""Files that Zarr writes in the root of a store, besides the entry directories."""
+
+
+def _is_written_by_zarr_store(name: str) -> Boolean:
+    """True if `name`, found in a store directory, is something this store writes there."""
+    return name in _ROOT_FILES or _get_index_from_group_name(name) is not None
+
 
 _PAYLOAD_GROUP = "payload"
 """Group inside an entry that holds the item's datasets and scalar attributes (layout 2)."""
@@ -567,6 +587,74 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             return None
         return EntryMeta(idx=idx, group_name=name, meta=dict(group.attrs.get("_meta", {})))  # type: ignore[arg-type]
 
+    def _replaces_a_directory(self) -> Boolean:
+        """True if the store is a directory that `dump` can build next to itself and swap in."""
+        return isinstance(self.store, Path) and self.store.suffix not in _ARCHIVE_SUFFIXES
+
+    def _write_all(
+        self,
+        *,
+        target: typing.Any,
+        data: typing.Iterable[SerializableT],
+        validator: DataValidator[SerializableT] | None,
+        meta: typing.Callable[[SerializableT], dict[str, typing.Any]] | None,
+    ) -> Integer:
+        """Writes every item into a new, empty Zarr group at `target` and returns the count."""
+        root = zarr.open_group(store=target, mode="w", zarr_version=2)
+        count = 0
+        for index, item in enumerate(data):
+            if validator is not None:
+                item = validator(item)
+            self._write_entry(root=root, index=index, item=item, meta=meta)
+            count += 1
+        root.attrs["count"] = count
+        return count
+
+    def _check_replaceable(self, path: Path) -> None:
+        """
+        Refuses a path that Zarr did not create and does not own.
+
+        :raises StorageError: If `path` is a file, or a directory that is not empty and holds no
+            Zarr group.
+        """
+        if not path.exists():
+            return
+        if not path.is_dir():
+            raise StorageError(f"{path} is a file, not a Zarr store")
+        if not (path / _GROUP_FILE).exists() and any(path.iterdir()):
+            raise StorageError(
+                f"{path} is a directory with files in it and not a Zarr store, so it is not "
+                "replaced; use another path or an empty directory"
+            )
+
+    @staticmethod
+    def _swap_in(*, new: Path, old: Path) -> None:
+        """
+        Puts the directory `new` in the place of `old`. What Zarr did not write in `old` moves
+        over to `new`, so a file someone put in the store directory is kept.
+
+        There is a moment between the two renames when `old` does not exist. If the second fails,
+        the first is undone.
+        """
+        if old.is_dir() and not any(old.iterdir()):
+            old.rmdir()
+        if not old.exists():
+            retry_while_open(lambda: os.replace(new, old))
+            sync_directory(old.parent)
+            return
+        retired = get_partial_path(old)
+        retry_while_open(lambda: os.replace(old, retired))
+        try:
+            retry_while_open(lambda: os.replace(new, old))
+        except BaseException:
+            os.replace(retired, old)
+            raise
+        for child in retired.iterdir():
+            if not _is_written_by_zarr_store(child.name):
+                os.replace(child, old / child.name)
+        shutil.rmtree(retired, ignore_errors=True)
+        sync_directory(old.parent)
+
     @reraise_storage_error
     def dump(
         self,
@@ -575,22 +663,41 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         meta: typing.Callable[[SerializableT], dict[str, typing.Any]] | None = None,
     ) -> None:
         """
-        Persists *data*, always overwriting any existing content.
+        Persists *data*, replacing what the store holds.
+
+        For a path, the entries are written to a new directory next to the store, which takes
+        the place of the old one when all of them are written. If `data` or the validator
+        raises, or the disk fills, the old store is untouched, so `store.dump(store.load(...))`
+        is safe too. Only what Zarr wrote is replaced: other files in a store directory stay,
+        and a non-empty directory that is no Zarr store is refused. It needs room for the old and
+        the new store at once. For a `Store` object or a `.zip` or `.n5` path there is no second
+        place to write to, so the store is emptied first and a failure loses the old entries.
+        An open handle is closed for the call and opened again after it.
 
         :param data: Iterable of `Serializable` instances.
         :param validator: Optional per-item validator/transformer.
         :param meta: Optional callable returning a metadata dict for each item.
+        :raises StorageError: If the path is a file or a directory that is not a Zarr store, or an
+            entry cannot be written.
         """
         with self._released_handle():
-            root = zarr.open_group(store=self.store, mode="w", zarr_version=2)  # type: ignore[arg-type]
-            count = 0
-            for index, item in enumerate(data):
-                if validator is not None:
-                    item = validator(item)
-                self._write_entry(root=root, index=index, item=item, meta=meta)
-                count += 1
-
-            root.attrs["count"] = count
+            if not self._replaces_a_directory():
+                count = self._write_all(
+                    target=self.store, data=data, validator=validator, meta=meta
+                )
+            else:
+                path = typing.cast(Path, self.store)
+                self._check_replaceable(path)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                temporary = get_partial_path(path)
+                try:
+                    count = self._write_all(
+                        target=temporary, data=data, validator=validator, meta=meta
+                    )
+                    self._swap_in(new=temporary, old=path)
+                except BaseException:
+                    shutil.rmtree(temporary, ignore_errors=True)
+                    raise
         logger.debug(
             f"{self.__class__.__name__}: dump complete, {count} entries -> {self.store!s}"
         )
@@ -761,9 +868,8 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         return select_from_array(value, path=path, selection=selection)
 
     def flush(self) -> None:
-        """Clears every data item stored (destructive)."""
-        with self._released_handle():
-            zarr.open_group(store=self.store, mode="w", zarr_version=2)  # type: ignore[arg-type]
+        """Clears every entry stored (destructive), with the same care as `dump`."""
+        self.dump([])
 
     def __repr__(self) -> str:
         cname = getattr(self.compressor, "cname", str(self.compressor))

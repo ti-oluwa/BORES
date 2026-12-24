@@ -241,6 +241,55 @@ class TestEveryStore:
         assert [sample.step for sample in store.load(Sample)] == [5]
 
 
+def failing_after(count: int) -> typing.Generator[Sample, None, None]:
+    """Yields `count` samples, then fails the way a simulation that crashes would."""
+    for step in range(count):
+        yield make_sample(step=100 + step)
+    raise RuntimeError("the source broke")
+
+
+class TestDumpKeepsTheOldContentUntilTheNewIsComplete:
+    """A `dump` that fails, or that reads from the store itself, must not cost the old entries."""
+
+    @pytest.fixture
+    def filled(self, store: DataStore) -> DataStore:
+        store.dump([make_sample(step=step) for step in range(3)])
+        return store
+
+    def test_a_source_that_fails_midway_leaves_the_old_entries(self, filled: DataStore) -> None:
+        with pytest.raises(StorageError, match="the source broke"):
+            filled.dump(failing_after(1))
+        assert [sample.step for sample in filled.load(Sample)] == [0, 1, 2]
+
+    def test_a_validator_that_refuses_leaves_the_old_entries(self, filled: DataStore) -> None:
+        def refuse(item: Sample) -> Sample:
+            raise ValidationError("not this one")
+
+        with pytest.raises(ValidationError):
+            filled.dump([make_sample(step=9)], validator=refuse)
+        assert [sample.step for sample in filled.load(Sample)] == [0, 1, 2]
+
+    def test_dumping_what_the_store_loads_keeps_every_entry(self, filled: DataStore) -> None:
+        filled.dump(filled.load(Sample))
+        assert [sample.step for sample in filled.load(Sample)] == [0, 1, 2]
+
+    def test_a_failed_dump_leaves_no_temporary_files(
+        self, filled: DataStore, tmp_path: Path
+    ) -> None:
+        with pytest.raises(StorageError):
+            filled.dump(failing_after(1))
+        assert [entry.name for entry in tmp_path.iterdir()] == [
+            next(entry.name for entry in tmp_path.iterdir() if entry.name.startswith("data."))
+        ]
+
+    def test_a_failed_dump_inside_an_open_store_leaves_it_usable(self, filled: DataStore) -> None:
+        with filled(mode="a"):
+            with pytest.raises(StorageError):
+                filled.dump(failing_after(1))
+            filled.append(make_sample(step=3))
+        assert [sample.step for sample in filled.load(Sample)] == [0, 1, 2, 3]
+
+
 class TestAppend:
     """`append` adds one entry after the ones that are there."""
 

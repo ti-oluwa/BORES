@@ -3,7 +3,7 @@
 import logging
 import typing
 from collections.abc import Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from os import PathLike
 
 import h5py  # type: ignore[import-untyped]
@@ -18,6 +18,8 @@ from bores.serde.stores.base import (
     EntryMeta,
     _get_group_name,
     _get_index_from_group_name,
+    get_partial_path,
+    replace_file,
     reraise_storage_error,
     validate_path,
 )
@@ -482,17 +484,38 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
         validator: DataValidator[SerializableT] | None = None,
         meta: typing.Callable[[SerializableT], dict[str, typing.Any]] | None = None,
     ) -> None:
-        # `dump` always truncates, so it uses a dedicated truncating file and never reuses
-        # a persistent append handle
-        with self._released_handle(), self._open_file("w") as f:
-            count = 0
-            for index, item in enumerate(data):
-                if validator is not None:
-                    item = validator(item)
-                self._write_entry(f=f, index=index, item=item, meta=meta)
-                logger.debug(f"{self.__class__.__name__}: wrote entry {index}")
-                count += 1
-            f.attrs["count"] = count
+        """
+        Persists *data*, replacing what the store holds.
+
+        The entries are written to a new file next to the store, which takes the place of the
+        old one in one step when all of them are written. If `data` or the validator raises, or
+        the disk fills, the old file is untouched, so `store.dump(store.load(...))` is safe too.
+        An open handle is closed for the call and opened again after it. It needs room for the
+        old and the new file at once.
+
+        :param data: Iterable of `Serializable` instances.
+        :param validator: Optional per-item validator/transformer.
+        :param meta: Optional callable returning a metadata dict for each item.
+        :raises StorageError: If an entry cannot be written.
+        """
+        with self._released_handle():
+            self.filepath.parent.mkdir(parents=True, exist_ok=True)
+            temporary = get_partial_path(self.filepath)
+            try:
+                with h5py.File(str(temporary), mode="w") as f:
+                    count = 0
+                    for index, item in enumerate(data):
+                        if validator is not None:
+                            item = validator(item)
+                        self._write_entry(f=f, index=index, item=item, meta=meta)
+                        logger.debug(f"{self.__class__.__name__}: wrote entry {index}")
+                        count += 1
+                    f.attrs["count"] = count
+                replace_file(source=temporary, destination=self.filepath)
+            except BaseException:
+                with suppress(OSError):
+                    temporary.unlink()
+                raise
         logger.debug(
             f"{self.__class__.__name__}: dump complete, {count} entries -> {self.filepath}"
         )
@@ -635,8 +658,7 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
             return select_from_array(value, path=path, selection=selection)
 
     def flush(self) -> None:
-        with self._released_handle(), self._open_file("w"):
-            pass
+        self.dump([])
 
     def __repr__(self) -> str:
         return (

@@ -6,6 +6,7 @@ import shutil
 import sys
 import tempfile
 import typing
+import uuid
 from abc import ABC, abstractmethod
 from contextlib import contextmanager, suppress
 from os import PathLike
@@ -14,7 +15,7 @@ from pathlib import Path
 from typing_extensions import ParamSpec, Self
 
 from bores.errors import BORESError, StorageError
-from bores.files import retry_while_open, sync_directory
+from bores.files import retry_while_open, sync_directory, sync_file
 from bores.serde.base import Serializable, SerializableT
 from bores.serde.utils import close_iterator
 
@@ -413,6 +414,35 @@ def atomic_write(
         with suppress(OSError):
             os.unlink(temporary_name)
         raise
+
+
+def get_partial_path(path: Path) -> Path:
+    """
+    A path next to `path` for the new content of a file or directory that replaces it, under a
+    name no other writer has. It starts with a dot, so a listing shows it apart from the stores.
+
+    :param path: The file or directory to be replaced.
+    :returns: The path of the new content.
+    """
+    return path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.partial")
+
+
+def replace_file(*, source: Path, destination: Path, platform: str = sys.platform) -> None:
+    """
+    Moves a finished file over `destination` so that readers see the old file or the new one, never
+    a mix: the content is synced first, the permissions of the file it replaces are kept, and the
+    directory is synced after, as `atomic_write` does.
+
+    :param source: The finished file.
+    :param destination: The file it replaces, if there is one.
+    :param platform: `sys.platform` of the machine.
+    :raises PermissionError: If, on Windows, the destination stays open by another program.
+    """
+    sync_file(source)
+    if destination.exists():
+        shutil.copymode(destination, source)
+    retry_while_open(lambda: os.replace(source, destination), platform=platform)
+    sync_directory(destination.parent, platform=platform)
 
 
 def _get_group_name(index: int) -> str:

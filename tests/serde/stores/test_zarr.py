@@ -223,3 +223,36 @@ class TestMissingChunks:
         sample = make_sample(step=0, shape=LARGE_GRID)
         store.dump([sample])
         assert_samples_equal(actual=next(store.load(Sample)), expected=sample)
+
+
+class TestForeignFiles:
+    """Replacing the content of a directory removes what Zarr wrote there and nothing else."""
+
+    def test_a_directory_that_is_no_zarr_store_is_refused_and_kept(self, tmp_path: Path) -> None:
+        directory = tmp_path / "results"
+        directory.mkdir()
+        (directory / "thesis.txt").write_text("chapter one")
+        store = ZarrStore(directory)
+        with pytest.raises(StorageError, match="not a Zarr store"):
+            store.dump([make_sample(step=0)])
+        with pytest.raises(StorageError, match="not a Zarr store"):
+            store.flush()
+        assert (directory / "thesis.txt").read_text() == "chapter one"
+
+    @pytest.mark.parametrize("replace", ["dump", "flush"])
+    def test_a_foreign_file_in_a_store_survives_it(self, tmp_path: Path, replace: str) -> None:
+        store = ZarrStore(tmp_path / "data.zarr")
+        store.dump([make_sample(step=0), make_sample(step=1)])
+        (tmp_path / "data.zarr" / "notes.txt").write_text("keep me")
+        if replace == "dump":
+            store.dump([make_sample(step=7)])
+        else:
+            store.flush()
+        assert (tmp_path / "data.zarr" / "notes.txt").read_text() == "keep me"
+        assert store.count() == (1 if replace == "dump" else 0)
+
+    def test_an_empty_directory_can_become_a_store(self, tmp_path: Path) -> None:
+        (tmp_path / "data.zarr").mkdir()
+        store = ZarrStore(tmp_path / "data.zarr")
+        store.dump([make_sample(step=0)])
+        assert store.count() == 1
