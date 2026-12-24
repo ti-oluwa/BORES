@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import types
 import typing
 from multiprocessing import Pipe
@@ -561,6 +562,21 @@ class TestScripts:
             assert line, process.stderr.read()
             missing.discard(line.strip())
 
+    @staticmethod
+    def wait_until_idle(process: subprocess.Popen) -> None:
+        """
+        Waits until the script waits for its workers. It handles a SIGTERM itself only then: in the
+        caller's loop body its own handlers are back, and the default one ends the process.
+        """
+        watched = psutil.Process(process.pid)
+        before = watched.cpu_times()
+        while True:
+            threading.Event().wait(timeout=0.2)
+            after = watched.cpu_times()
+            if after == before:
+                return
+            before = after
+
     @posix_only
     @pytest.mark.parametrize(
         ("number", "exit_code"), [(signal.SIGINT, 130), (signal.SIGTERM, 143)]
@@ -597,6 +613,7 @@ class TestScripts:
         directory = tmp_path / "kv"
         process = start(SCRIPT, str(directory))
         self.read_until(process, "step 0", "step 1")
+        self.wait_until_idle(process)
         # As a queue system does when the time of a job is up
         os.killpg(process.pid, signal.SIGTERM)
         output, errors = process.communicate(timeout=60.0)
