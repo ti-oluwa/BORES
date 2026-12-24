@@ -78,6 +78,7 @@ from bores.wells.schedule import (
     UpdateWellStatuses,
     WaterCutThreshold,
     match_connection_target,
+    targets_inactive_cells,
 )
 from bores.wells.segments import MAIN_BORE, WellSegments, build_well_segments
 from bores.wells.trajectory import WellLateral
@@ -219,9 +220,10 @@ def load_well_from_records(
     Builds one well from its `WELSPECS` record and its `COMPDAT` records.
 
     A `COMPDAT` record that covers several layers gives one perforation in each of them, tied to
-    its own grid cell. Every `COMPDAT` record for the well is included, no matter when in the
-    schedule it takes effect. A completion whose scheduled time has not
-    been reached yet is included but marked as not yet active, so a
+    its own grid cell. A connection in a cell that is not active is left out with a warning, and a
+    `WPIMULT` or `WELOPEN` that names only such connections changes nothing. Every other
+    connection is included, no matter when in the schedule it takes effect. A completion whose
+    scheduled time has not been reached yet is included but marked as not yet active, so a
     workover completion added later in the schedule is already part of the
     well from the start and just needs switching on when its time comes,
     rather than being added on the fly. The well itself is marked the same
@@ -251,7 +253,8 @@ def load_well_from_records(
         before this time is marked active; anything later is marked
         pending. Defaults to zero, the start of the run.
     :returns: The constructed well.
-    :raises ValidationError: If there are no `COMPDAT` records for this well.
+    :raises ValidationError: If there are no `COMPDAT` records for this well, or none of its
+        connections is in an active cell.
     """
     if not compdat_records:
         raise ValidationError(f"No `COMPDAT` records for well {welspecs_record['well']!r}.")
@@ -296,6 +299,7 @@ def load_well_from_records(
             "grid (indices start at 1 and `k1` must not exceed `k2`)."
         )
 
+    inactive: list[tuple[int, int, int]] = []
     for record in compdat_records:
         i, j = record["i"], record["j"]
         direction = record.get("direction")
@@ -311,6 +315,9 @@ def load_well_from_records(
         # Minus 1, to move from 1-based to 0-based indexing used internally.
         for k in range(record["k1"], record["k2"] + 1):
             cell = int(dims.flat_index(i - 1, j - 1, k - 1))
+            if not grid.is_cell_active(cell):
+                inactive.append((i, j, k))
+                continue
             perforation_specs.append({
                 "i": i,
                 "j": j,
@@ -336,6 +343,20 @@ def load_well_from_records(
                 "end_time": float("inf"),
             })
 
+    if inactive:
+        # Nothing can flow in or out of such a cell, so the connection is ignored
+        warnings.warn(
+            f"Well {welspecs_record['well']!r} has `COMPDAT` connection(s) at (i, j, k) "
+            f"{', '.join(str(cell) for cell in dict.fromkeys(inactive))}, in cells that are not "
+            "active, which are left out of the well.",
+            stacklevel=2,
+        )
+    if not perforation_specs:
+        raise ValidationError(
+            f"Well {welspecs_record['well']!r} has no connection in an active cell. Every cell its "
+            "`COMPDAT` records name is inactive."
+        )
+
     # A `COMPDAT` for a connection the well already has replaces it, so each connection can
     # have several versions, each in effect from its own start until the next one starts.
     versions: dict[tuple[int, int, int], list[dict[str, typing.Any]]] = {}
@@ -354,7 +375,7 @@ def load_well_from_records(
         """
         Returns the specs a `WPIMULT` or `WELOPEN` record acts on, as of its own time.
 
-        Raises `ValidationError` if the record matches none.
+        Raises `ValidationError` if the record matches none, unless the cells it names are inactive.
         """
         time = record.get("schedule_time", 0.0)
         i, j = record.get("i", 0), record.get("j", 0)
@@ -374,7 +395,7 @@ def load_well_from_records(
                 connection_k2=spec["k"],
             )
         ]
-        if not matched:
+        if not matched and not targets_inactive_cells(grid=grid, i=i, j=j, k1=k1, k2=k2):
             raise ValidationError(
                 f"`{keyword}` for well {welspecs_record['well']!r} at i={i}, j={j}, "
                 f"k1={k1}, k2={k2} matches no connection of the well in effect at that time."
@@ -598,6 +619,7 @@ def attach_perforations_to_segments(
     occurrences: typing.Iterable[typing.Mapping[str, typing.Any]],
     dimensions: GridDimensions,
     fixed_after: Number,
+    left_out: typing.Container[int] = (),
 ) -> tuple[Perforation, ...]:
     """
     Gives a well's perforations their branch, measured depths and centre depth from its
@@ -613,6 +635,8 @@ def attach_perforations_to_segments(
     :param occurrences: The well's `COMPSEGS` occurrences.
     :param dimensions: The deck's grid dimensions.
     :param fixed_after: Time after which a connection cannot move, in the deck's time unit.
+    :param left_out: Cells of the well's connections that are not in it because the cells are not
+        active. Their records are left out too.
     :returns: The perforations, in the same order.
     :raises NotSupportedError: If a connection moves after `fixed_after`, is attached to a segment
         of another branch, is given a negative depth, or covers a range of cells.
@@ -658,6 +682,8 @@ def attach_perforations_to_segments(
                 1 <= i <= dimensions.nx and 1 <= j <= dimensions.ny and 1 <= k <= dimensions.nz
             )
             cell = int(dimensions.flat_index(i - 1, j - 1, k - 1)) if inside else None
+            if cell is not None and cell in left_out:
+                continue
             if cell is None or cell not in cells:
                 raise ValidationError(
                     f"`COMPSEGS` on well {well_name!r} names connection ({i}, {j}, {k}), but no "
@@ -781,8 +807,13 @@ def apply_well_segments(
         a well has `COMPSEGS` but no `WELSEGS`.
     """
     start_times: dict[str, Number] = {}
+    named_cells: dict[str, set[int]] = {}
     for record in compdat_records:
         well_name = record["well"]
+        named_cells.setdefault(well_name, set()).update(
+            int(dimensions.flat_index(record["i"] - 1, record["j"] - 1, k - 1))
+            for k in range(record["k1"], record["k2"] + 1)
+        )
         time = record.get("schedule_time", 0.0)
         start_times[well_name] = min(start_times.get(well_name, time), time)
 
@@ -839,6 +870,8 @@ def apply_well_segments(
             occurrences=occurrences,
             dimensions=dimensions,
             fixed_after=fixed_after,
+            left_out=named_cells.get(well_name, set())  # type: ignore[operator]
+            - {perforation.cell_index for perforation in well.perforations},
         )
 
         # A lateral is kept when a perforation is on it or on a lateral that leaves it

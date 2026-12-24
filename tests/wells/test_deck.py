@@ -249,6 +249,7 @@ def welopen_well(
         cell_min_xyz=depths,
         cell_max_xyz=depths + 1.0,
         get_cell_center_at=lambda i, j, k: np.array([0.0, 0.0, 0.0]),
+        is_cell_active=lambda cell: True,
     )
     welspecs = {"well": "P1", "inflow_equation": "STD", "i": 2, "j": 2}
     compdat = [
@@ -276,6 +277,7 @@ def wpimult_perforations(
         cell_min_xyz=depths,
         cell_max_xyz=depths + 1.0,
         get_cell_center_at=lambda i, j, k: np.array([0.0, 0.0, 0.0]),
+        is_cell_active=lambda cell: True,
     )
     welspecs = {"well": "P1", "inflow_equation": "STD", "i": 2, "j": 2}
     compdat = [
@@ -425,6 +427,7 @@ def load_reentered_well(
         cell_min_xyz=depths,
         cell_max_xyz=depths + 1.0,
         get_cell_center_at=lambda i, j, k: np.zeros(3),
+        is_cell_active=lambda cell: True,
     )
     return load_well_from_records(
         grid,
@@ -891,6 +894,60 @@ class TestReenteredConnections:
             model, ScheduleContext(time=10.0)
         )
         assert perforations.well_indices[3:6].tolist() == pytest.approx(base_index[3:6].tolist())
+
+
+class TestScheduleTargetsInInactiveCells:
+    """A later record that names only cells that are not active has nothing to act on."""
+
+    @staticmethod
+    def system(*, inactive_cell: int) -> SimpleNamespace:
+        statuses = ["1"] * 3
+        statuses[inactive_cell] = "0"
+        grid = Grid.from_deck(
+            DeckFile(
+                "FIELD\nSPECGRID\n 1 1 3 1 F /\nDX\n 3*50 /\nDY\n 3*50 /\nDZ\n 3*50 /\n"
+                f"TOPS\n 0 /\nACTNUM\n {' '.join(statuses)} /\n"
+            )
+        )
+        system = reentered_compiled_system()
+        return types.SimpleNamespace(
+            wells=system.wells, reservoir=types.SimpleNamespace(grid=grid)
+        )
+
+    @pytest.mark.parametrize("action_type", ["completions", "factors", "shut"])
+    def test_only_a_target_in_an_active_cell_must_match(self, action_type: str) -> None:
+        from bores.schedule.base import ScheduleContext
+        from bores.wells.schedule import (
+            ActivateCompletions,
+            MultiplyConnectionFactors,
+            ShutInWells,
+            targets_inactive_cells,
+        )
+
+        system = self.system(inactive_cell=1)
+        perforations = system.wells.perforations
+        # Leave the well no connection in layer 2, as loading a deck does for an inactive cell
+        perforations.cell_indices[perforations.cell_indices == 1] = 0
+        before = perforations.well_indices.copy(), perforations.completion_statuses.copy()
+        target = {"well_names": ("P1",), "i": 1, "j": 1, "k1": 2, "k2": 2}
+        action = {
+            "completions": lambda: ActivateCompletions(**target),
+            "factors": lambda: MultiplyConnectionFactors(**target, multiplier=0.5),
+            "shut": lambda: ShutInWells(**target),
+        }[action_type]()
+
+        action(system, ScheduleContext(time=1.0))
+        assert np.array_equal(perforations.well_indices, before[0])
+        assert np.array_equal(perforations.completion_statuses, before[1])
+
+        with pytest.raises(ValidationError, match="k1=2"):
+            action(
+                types.SimpleNamespace(
+                    wells=system.wells, reservoir=self.system(inactive_cell=2).reservoir
+                ),
+                ScheduleContext(time=1.0),
+            )
+        assert not targets_inactive_cells(grid=system.reservoir.grid, i=1, j=1, k1=1, k2=2)
 
 
 class TestVfpPreflight:
@@ -1624,6 +1681,51 @@ class TestRepeatedSegmentKeywords:
     def test_a_well_drilled_later_gets_its_segments_with_its_connections(self) -> None:
         text = self.START.replace("SCHEDULE\n", "SCHEDULE\nTSTEP\n 30 /\n")
         assert load_segmented_well(text).reference_depth == 8000.0
+
+
+class TestConnectionInAnInactiveCell:
+    """A connection in a cell that is not active is left out of the well, with a warning."""
+
+    # Column (1, 1) has cells 1 and 10. The first cell of column (2, 1) is inactive.
+    INACTIVE = "ACTNUM\n 1 0 16*1 /\n"
+    WELL = "SCHEDULE\nWELSPECS\n 'P' 'G' 1 1 1* OIL /\n/\n"
+
+    def load(self, schedule: str, *, current_time: Number = 0.0) -> Well:
+        return load_segmented_well(
+            DECK + self.INACTIVE + self.WELL + schedule, current_time=current_time
+        )
+
+    @pytest.mark.parametrize("factor", ["1*", "12.5"], ids=["no factor", "factor given"])
+    def test_it_is_left_out_with_a_warning_that_says_where_and_why(self, factor: str) -> None:
+        with pytest.warns(UserWarning, match=r"'P'.*\(2, 1, 1\).*not active"):
+            well = self.load(
+                f"COMPDAT\n 'P' 1 1 1 1 OPEN 1* {factor} /\n 'P' 2 1 1 2 OPEN 1* {factor} /\n/\n"
+            )
+        assert [perforation.cell_index for perforation in well.perforations] == [0, 10]
+
+    def test_a_well_left_with_no_connection_is_an_error(self) -> None:
+        with (
+            pytest.warns(UserWarning, match="not active"),
+            pytest.raises(ValidationError, match="'P' has no connection in an active cell"),
+        ):
+            self.load("COMPDAT\n 'P' 2 1 1 1 OPEN /\n/\n")
+
+    @pytest.mark.filterwarnings("ignore:.*not active")
+    @pytest.mark.parametrize(
+        "keyword", ["WELOPEN\n 'P' SHUT 2 1 1 /\n/\n", "WPIMULT\n 'P' 0.5 2 1 1 /\n/\n"]
+    )
+    def test_a_record_that_names_only_it_changes_nothing(self, keyword: str) -> None:
+        compdat = "COMPDAT\n 'P' 1 1 1 1 OPEN /\n 'P' 2 1 1 1 OPEN /\n/\n"
+        assert self.load(compdat + keyword).perforations == self.load(compdat).perforations
+
+    @pytest.mark.filterwarnings("ignore")
+    def test_its_segment_lengths_are_left_out_too(self) -> None:
+        well = self.load(
+            "COMPDAT\n 'P' 1 1 1 1 OPEN /\n 'P' 2 1 1 1 OPEN /\n/\n"
+            "WELSEGS\n 'P' 8000 8000 1* INC /\n 2 3 1 1 50 10 0.5 /\n/\n"
+            "COMPSEGS\n 'P' /\n 1 1 1 1 8000 8020 /\n 2 1 1 1 8020 8080 /\n/\n"
+        )
+        assert [(p.cell_index, p.top_md) for p in well.perforations] == [(0, 8000.0)]
 
 
 class TestInvalidSegmentKeywords:

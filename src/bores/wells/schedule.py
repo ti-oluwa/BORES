@@ -86,6 +86,7 @@ __all__ = [
     "resolve_group",
     "resolve_well",
     "resolve_wells",
+    "targets_inactive_cells",
 ]
 
 
@@ -253,6 +254,33 @@ def match_connection_target(
     return selected[()]
 
 
+def targets_inactive_cells(
+    *, grid: Grid | None, i: Integer, j: Integer, k1: Integer, k2: Integer
+) -> Boolean:
+    """
+    Checks whether a deck-style `(i, j, k1, k2)` target names only cells that are not active.
+
+    A deck's connections in such cells are left out of its wells, so a record that names one has
+    nothing to act on, which is not a mistake in the record.
+
+    :param grid: The grid the target is in.
+    :param i: 1-based I index, or `0` for any.
+    :param j: 1-based J index, or `0` for any.
+    :param k1: 1-based first layer of the range, or `0` for any layer.
+    :param k2: 1-based last layer of the range, or `0` for any layer.
+    :returns: `True` if the target is one column of the grid, or layers of it, with no active cell.
+    """
+    if grid is None or grid.dimensions is None:
+        return False
+    dims = grid.dimensions
+    first, last = (k1, k2) if k1 else (1, dims.nz)
+    if not (1 <= i <= dims.nx and 1 <= j <= dims.ny and 1 <= first <= last <= dims.nz):
+        return False
+    return not any(
+        grid.is_cell_active(dims.flat_index(i - 1, j - 1, k - 1)) for k in range(first, last + 1)
+    )
+
+
 def get_matching_connection_rows(
     *,
     perforations: CompiledPerforations,
@@ -336,7 +364,8 @@ def get_many_matching_connection_rows(
     Selects matching connections across several wells at once.
 
     A well with no connection at the target simply contributes none, but it is an
-    error if no well at all has one.
+    error if no well at all has one, unless the target is a cell that is not active, in which no
+    well can have one.
 
     :param perforations: `CompiledPerforations` for the whole system.
     :param well_rows: Every well's own row.
@@ -369,7 +398,7 @@ def get_many_matching_connection_rows(
     counts = [len(rows) for rows in rows_per_well]
     if not rows_per_well:
         return np.empty(0, dtype=np.intp), counts  # type: ignore[return-value]
-    if sum(counts) == 0:
+    if sum(counts) == 0 and not targets_inactive_cells(grid=grid, i=i, j=j, k1=k1, k2=k2):
         raise ValidationError(
             f"None of the wells {list(well_names) if well_names is not None else ''} has a "
             f"connection at i={i}, j={j}, k1={k1}, k2={k2}."
@@ -711,7 +740,9 @@ class ActivateCompletions(Action["CompiledBlackOilModel"]):
                     row=by_ordinal[min(waiting)], status=WellStatus.ACTIVE
                 )
 
-        if not matched_any:
+        if not matched_any and not targets_inactive_cells(
+            grid=grid, i=self.i, j=self.j, k1=self.k1, k2=self.k2
+        ):
             raise ValidationError(
                 f"None of the wells {list(self.well_names)} has a connection at "
                 f"i={self.i}, j={self.j}, k1={self.k1}, k2={self.k2}."
