@@ -924,6 +924,7 @@ def solve_system(
     )
     if update is not None:
         applied += update.u @ (update.rate_derivatives * (update.v.T @ solution))
+
     norm = np.linalg.norm(rhs)
     residual_norm = np.linalg.norm(applied - rhs) / norm if norm > 0.0 else 0.0
     return KrylovSolution(

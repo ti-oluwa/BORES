@@ -2,14 +2,20 @@ import bores
 from bores.deck import DeckFile
 from bores.simulation.case import SimulationCase
 from bores.simulation.monitoring.history import HistoryObserver
-from bores.types import UnitSystem
-from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 
-df = DeckFile("data/SPE3CASE1.DATA", encoding="utf-8", unit_system=UnitSystem.FIELD)
-wellbore = homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=df.unit_system)
+bores.configure_logging(
+    level="INFO",
+    sinks={
+        "bores.wells*": "logs/wells.log",
+        "level>=WARNING": "logs/problems.log",
+        "*": "stderr",
+    },
+    background=True,
+)
 
+df = DeckFile("data/spe9/SPE9.DATA", encoding="utf-8")
 # One call loads a compiled model, initial reservoir state, and schedule, read from the deck.
-case = SimulationCase.from_deck(df, tubing_performance=wellbore, temperature=200.0)
+case = SimulationCase.from_deck(df, temperature=200.0)
 
 grid = case.model.reservoir.grid
 print(f"Cells: {grid.n_cells}, Faces: {grid.n_faces}, Bounding box: {grid.bounding_box}")
@@ -21,7 +27,9 @@ print(f"Scheduled items: {len(case.schedule)}")
 # states, as only the summary and the history are wanted.
 history = HistoryObserver()
 *_, summary = case.run(
-    display="panel", observers=[history], metrics=[bores.peak_rss, bores.process_rss]
+    display="panel",
+    observers=[history],
+    metrics=[bores.peak_rss, bores.process_rss],
 )
 print(history.describe())
 print(summary.report.as_dataframe().tail() if summary.report else "No summary report")
