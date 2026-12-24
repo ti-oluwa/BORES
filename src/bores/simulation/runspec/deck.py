@@ -287,7 +287,7 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
     - `newton_options`: the `TUNING` items in effect at the start, each only if the deck sets it to
       something other than its default and within the range `NewtonOptions` accepts:
       `maximum_newton_iterations` (`NEWTMX`), `minimum_newton_iterations` (`NEWTMN`), `newton_tolerance` (`TRGCNV`), `mass_balance_tolerance` (`TRGMBE`) and
-      `relaxed_cnv_tolerance` (`XXXCNV`). The two targets are taken at their defaults (1e-3 and
+      `relaxed_newton_tolerance` (`XXXCNV`). The two targets are taken at their defaults (1e-3 and
       1e-7) too when the deck has a `TUNING`.
 
     Everything else (solvers, tolerances, capillary and gravity switches, ...) has no deck
@@ -339,7 +339,7 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
 
     maximum_cnv = customised(convergence_items, "maximum_nonlinear_convergence_error")
     if maximum_cnv is not None and maximum_cnv > 0.0:
-        newton_settings["relaxed_cnv_tolerance"] = maximum_cnv
+        newton_settings["relaxed_newton_tolerance"] = maximum_cnv
 
     step_limit_settings: dict[str, typing.Any] = {}
     maximum_pressure_change = customised(iteration_items, "maximum_pressure_change_per_time_step")

@@ -29,7 +29,7 @@ class TestConvergence:
     def test_separate_tolerances_for_cnv_and_the_mass_balance_are_held(self) -> None:
         _, workspace = make_case_with_wells(name="three_phase")
         options = NewtonOptions(
-            newton_tolerance=1e-2, mass_balance_tolerance=1e-7, relaxed_cnv_tolerance=1.0
+            newton_tolerance=1e-2, mass_balance_tolerance=1e-7, relaxed_newton_tolerance=1.0
         )
         begin_step(workspace=workspace)
         result = run_newton(
@@ -72,7 +72,7 @@ class TestMinimumIterations:
             newton_options=NewtonOptions(
                 newton_tolerance=1e-2,
                 mass_balance_tolerance=1.0,
-                relaxed_cnv_tolerance=1e3,
+                relaxed_newton_tolerance=1e3,
                 relaxed_pore_volume_fraction=1.0,
                 minimum_newton_iterations=minimum,
             ),

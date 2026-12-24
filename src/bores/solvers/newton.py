@@ -6,7 +6,7 @@ flow, boundaries, wells), measures convergence, and if it has not converged solv
 system and applies the update with the limits of `NewtonOptions`. The caller starts the step with
 `begin_step` and keeps its own snapshot of `x` and the tags to go back to when the step fails.
 
-An iterate is accepted when `CNV` is within `newton_tolerance` (or within `relaxed_cnv_tolerance`
+An iterate is accepted when `CNV` is within `newton_tolerance` (or within `relaxed_newton_tolerance`
 over a small part of the pore volume) and `MB` is within `mass_balance_tolerance` for every
 component, and the last update switched no row. A residual that grows or rings back and forth lowers the
 relaxation of the update, and one that stops improving for `newton_stagnation_patience`
@@ -95,7 +95,7 @@ def run_newton(
     """
     tolerance = newton_options.newton_tolerance
     balance_tolerance = newton_options.mass_balance_tolerance or tolerance
-    relaxed = newton_options.relaxed_cnv_tolerance
+    relaxed = newton_options.relaxed_newton_tolerance
     relaxed_fraction = newton_options.relaxed_pore_volume_fraction
     relaxation = 1.0
     previous: list[float] = []

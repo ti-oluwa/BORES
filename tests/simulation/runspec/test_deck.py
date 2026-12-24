@@ -374,19 +374,19 @@ class TestRunSpecLoading:
             ).newton_options
             assert options.newton_tolerance == pytest.approx(1e-4)
             assert options.mass_balance_tolerance == pytest.approx(1e-6)
-            assert options.relaxed_cnv_tolerance == pytest.approx(0.05)
+            assert options.relaxed_newton_tolerance == pytest.approx(0.05)
 
         def test_a_defaulted_cnv_target_is_taken_and_a_defaulted_mass_balance_target_is_left_to_the_options(
             self,
         ) -> None:
             options = load_run_spec(deck_run_spec_loading("TUNING\n /\n /\n /\n")).newton_options
             assert options.newton_tolerance == pytest.approx(1e-3)
-            assert options.mass_balance_tolerance is None
-            assert options.relaxed_cnv_tolerance is None
+            assert options.mass_balance_tolerance == NewtonOptions().mass_balance_tolerance
+            assert options.relaxed_newton_tolerance == NewtonOptions().relaxed_newton_tolerance
 
         def test_a_deck_without_tuning_keeps_the_newton_default_tolerance(self) -> None:
             options = load_run_spec(deck_run_spec_loading()).newton_options
-            assert options.mass_balance_tolerance is None
+            assert options.mass_balance_tolerance == NewtonOptions().mass_balance_tolerance
             assert options.newton_tolerance == NewtonOptions().newton_tolerance
 
         def test_a_deck_with_no_phases_gives_none(self) -> None:

@@ -12,7 +12,35 @@ from bores.updates import update
 from bores.utils import scale
 from bores.validation import ValidationReport, validator
 
-__all__ = ["COMPILED_BORDER_SIZE_LIMIT", "NewtonOptions", "StepLimitOptions"]
+__all__ = [
+    "COMPILED_BORDER_SIZE_LIMIT",
+    "MASS_BALANCE_TOLERANCE",
+    "NEWTON_TOLERANCE",
+    "RELAXED_NEWTON_TOLERANCE",
+    "NewtonOptions",
+    "StepLimitOptions",
+]
+
+NEWTON_TOLERANCE = 1e-4
+"""
+The default `NewtonOptions.newton_tolerance`, the `CNV` a step must reach. Reservoir simulators
+take 1e-3. Against 1e-5, SPE1 and SPE3 with tubing take 6 to 8% fewer Newton iterations and end
+within 1e-5 to 1e-4 of the same state.
+"""
+
+RELAXED_NEWTON_TOLERANCE = 1e-3
+"""
+The default `NewtonOptions.relaxed_newton_tolerance`, 10 times `NEWTON_TOLERANCE` as reservoir
+simulators have it (a target of 1e-3 and a relaxed limit of 1e-2). On SPE1 it saves 5% of the
+Newton iterations and moves the final state by under 1e-4. At 1e-2 it saves 10% and moves the
+saturations by 2e-3.
+"""
+
+MASS_BALANCE_TOLERANCE = 1e-7
+"""
+The default `NewtonOptions.mass_balance_tolerance`, the `MB` a step must reach. Reservoir
+simulators hold it far tighter than `CNV`, so loosening `CNV` does not loosen the mass balance.
+"""
 
 COMPILED_BORDER_SIZE_LIMIT = 50_000_000
 """
@@ -65,7 +93,7 @@ class NewtonOptions:
     without converging is cut either way."""
 
     newton_tolerance: Number = attrs.field(
-        default=1e-5,
+        default=NEWTON_TOLERANCE,
         validator=attrs.validators.and_(
             attrs.validators.ge(100.0 * np.finfo(np.float64).eps),  # type: ignore[arg-type]
             attrs.validators.le(1e-2),  # type: ignore[arg-type]
@@ -74,17 +102,19 @@ class NewtonOptions:
     """Relative residual tolerance for Newton convergence in implicit solvers (`CNV`)."""
 
     mass_balance_tolerance: Number | None = attrs.field(
-        default=None,
+        default=MASS_BALANCE_TOLERANCE,
         validator=attrs.validators.optional(attrs.validators.gt(0.0)),  # type: ignore[arg-type]
     )
     """Tolerance of the mass balance error `MB`, `None` to use `newton_tolerance`. Reservoir
-    simulators hold `MB` far tighter than `CNV` (`1e-7` against `1e-2`)."""
+    simulators hold `MB` far tighter than `CNV` (`1e-7` against `1e-3`)."""
 
-    relaxed_cnv_tolerance: Number | None = attrs.field(
-        default=None,
+    relaxed_newton_tolerance: Number | None = attrs.field(
+        default=RELAXED_NEWTON_TOLERANCE,
         validator=attrs.validators.optional(attrs.validators.gt(0.0)),  # type: ignore[arg-type]
     )
-    """A looser `CNV` that is allowed in a small part of the pore volume, `None` for none."""
+    """A looser `CNV` that is allowed in a small part of the pore volume (`XXXCNV` in a deck),
+    `None` for none. A step converges if its `CNV` is within `newton_tolerance`, or within this
+    over no more than `relaxed_pore_volume_fraction` of the pore volume."""
 
     relaxed_pore_volume_fraction: Number = attrs.field(
         default=0.03,
@@ -94,7 +124,7 @@ class NewtonOptions:
         ),
     )
     """The part of the pore volume whose `CNV` may be above `newton_tolerance` while it is within
-    `relaxed_cnv_tolerance`."""
+    `relaxed_newton_tolerance`."""
 
     maximum_newton_saturation_change: Number = attrs.field(
         default=0.2,

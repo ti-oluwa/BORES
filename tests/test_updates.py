@@ -34,10 +34,10 @@ class TestUpdateReturnsACopy:
         self, case: SimulationCase
     ) -> None:
         updated = case.runspec.update(
-            newton_options=lambda options: options.update(newton_tolerance=1e-4)
+            newton_options=lambda options: options.update(newton_tolerance=1e-3)
         )
-        assert updated.newton_options.newton_tolerance == 1e-4
-        assert case.runspec.newton_options.newton_tolerance != 1e-4
+        assert updated.newton_options.newton_tolerance == 1e-3
+        assert case.runspec.newton_options.newton_tolerance != 1e-3
         assert updated is not case.runspec
 
     def test_what_is_not_changed_is_shared_not_copied(self, case: SimulationCase) -> None:
@@ -50,7 +50,7 @@ class TestUpdateReturnsACopy:
 
     @pytest.mark.parametrize(
         "changes",
-        [{"newton_tolerance": 1e-4}, {"linear_solver": "direct", "eisenstat_walker": False}],
+        [{"newton_tolerance": 1e-3}, {"linear_solver": "direct", "eisenstat_walker": False}],
     )
     def test_it_gives_what_attrs_evolve_gives(self, changes: dict[str, typing.Any]) -> None:
         options = NewtonOptions()
@@ -79,11 +79,11 @@ class TestNestedUpdates:
     def test_two_levels_in_one_expression(self, case: SimulationCase) -> None:
         updated = case.update(
             runspec=lambda runspec: runspec.update(
-                newton_options=lambda options: options.update(newton_tolerance=1e-4),
+                newton_options=lambda options: options.update(newton_tolerance=1e-3),
                 timer=lambda timer: timer.update(simulation_time=10.0),
             )
         )
-        assert updated.runspec.newton_options.newton_tolerance == 1e-4
+        assert updated.runspec.newton_options.newton_tolerance == 1e-3
         assert updated.runspec.timer is not None
         assert updated.runspec.timer.simulation_time == 10.0
         assert updated.model is case.model
