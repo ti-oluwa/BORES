@@ -25,6 +25,21 @@ renders a step only if the last render is older than this allows: rendering take
 wells and 10 ms for hundreds, and nobody sees a step that the next one replaces within a quarter of
 a second."""
 
+NEWTON_WARN_FRACTION = 0.5
+"""The share of `NewtonOptions.maximum_newton_iterations` up to which a step's Newton iterations
+are shown green."""
+
+NEWTON_ALARM_FRACTION = 0.8
+"""The share of `NewtonOptions.maximum_newton_iterations` up to which a step's Newton iterations
+are shown yellow, and above which they are red."""
+
+CUT_WARN_FRACTION = 0.0
+"""The share of `Timer.maximum_rejections` up to which the cuts of a step are shown green. Any
+cut is above it, so a step that needed one is not shown as plain."""
+
+CUT_ALARM_FRACTION = 0.5
+"""The share of `Timer.maximum_rejections` above which the consecutive cuts of a step are red."""
+
 PANEL_PADDING = (1, 3)
 """The default of `LivePanelObserver.padding`: blank lines above and below, and blank columns either
 side, of the live panel's content."""
@@ -59,6 +74,28 @@ def get_tolerance_style(
     if tolerance <= 0.0 or value <= tolerance:
         return "green"
     if relaxed_tolerance > tolerance and value <= relaxed_tolerance:
+        return "yellow"
+    return "red"
+
+
+def get_load_style(
+    *, value: Number, limit: Number, warn_fraction: Number, alarm_fraction: Number
+) -> str:
+    """
+    Picks the colour of a count of work against the limit the run allows for it.
+
+    :param value: The count.
+    :param limit: The most the run allows, `0` if not known.
+    :param warn_fraction: The share of `limit` above which the count is yellow.
+    :param alarm_fraction: The share of `limit` above which the count is red.
+    :returns: `"dim"` for a count of zero, `"green"` where the limit is not known or the count is
+        within `warn_fraction` of it, `"yellow"` up to `alarm_fraction` of it, else `"red"`.
+    """
+    if value <= 0:
+        return "dim"
+    if limit <= 0 or value <= warn_fraction * limit:
+        return "green"
+    if value <= alarm_fraction * limit:
         return "yellow"
     return "red"
 
@@ -258,13 +295,22 @@ class LivePanelObserver(RunObserver):
             ),
         )
 
-        # How hard Newton worked: green is easy, red is a step that nearly failed
-        work_style = (
-            "green"
-            if report.newton_iterations <= 4
-            else "yellow"
-            if report.newton_iterations <= 7
-            else "red"
+        newton_options = info.runspec.newton_options
+        timer = info.runspec.timer
+        maximum_cuts = timer.maximum_rejections if timer is not None else 0
+        # How hard Newton worked against its iteration limit
+        work_style = get_load_style(
+            value=report.newton_iterations,
+            limit=newton_options.maximum_newton_iterations,
+            warn_fraction=NEWTON_WARN_FRACTION,
+            alarm_fraction=NEWTON_ALARM_FRACTION,
+        )
+        # The step's consecutive cuts against the number the timer allows before it gives up
+        cut_style = get_load_style(
+            value=report.cuts,
+            limit=maximum_cuts,
+            warn_fraction=CUT_WARN_FRACTION,
+            alarm_fraction=CUT_ALARM_FRACTION,
         )
         solver = Table(title="Solver", title_justify="left", box=None, pad_edge=False)
         for column in (
@@ -275,6 +321,7 @@ class LivePanelObserver(RunObserver):
             "per step",
             "switches",
             "cuts",
+            "total cuts",
             "last step",
         ):
             solver.add_column(column, justify="right", style="cyan")
@@ -286,11 +333,15 @@ class LivePanelObserver(RunObserver):
             f"{self.newton_total}",
             f"{self.newton_total / max(report.step, 1):.1f}",
             f"{report.switches}",
+            Text(
+                f"{report.cuts}/{maximum_cuts}" if maximum_cuts else f"{report.cuts}",
+                style=cut_style,
+            ),
             Text(f"{self.cuts}", style="yellow" if self.cuts else "dim"),
             format_duration(report.wall_time),
         )
 
-        tolerance = info.newton_tolerance
+        tolerance = newton_options.newton_tolerance
         convergence = Table(title="Convergence", title_justify="left", box=None, pad_edge=False)
         convergence.add_column("component", style="cyan")
         convergence.add_column("CNV", justify="right")
@@ -305,13 +356,14 @@ class LivePanelObserver(RunObserver):
                     style=get_tolerance_style(
                         value=cnv,
                         tolerance=tolerance,
-                        relaxed_tolerance=info.relaxed_newton_tolerance,
+                        relaxed_tolerance=newton_options.relaxed_newton_tolerance or 0.0,
                     ),
                 ),
                 Text(
                     f"{balance:.2e}",
                     style=get_tolerance_style(
-                        value=balance, tolerance=info.mass_balance_tolerance
+                        value=balance,
+                        tolerance=newton_options.mass_balance_tolerance or tolerance,
                     ),
                 ),
             )
@@ -340,7 +392,7 @@ class LivePanelObserver(RunObserver):
             f"{info.n_wells}",
             info.precision,
             f"{info.workspace_bytes / 2**20:,.0f} MiB",
-            f"{info.newton_tolerance:g}" if info.newton_tolerance else "-",
+            f"{tolerance:g}",
         )
 
         parts: list[typing.Any] = [progress, "", setup, "", solver, "", convergence, "", reservoir]

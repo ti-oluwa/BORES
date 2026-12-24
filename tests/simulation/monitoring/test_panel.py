@@ -278,3 +278,69 @@ class TestGetToleranceStyle:
             )
             == expected
         )
+
+
+class TestGetLoadStyle:
+    @pytest.mark.parametrize(
+        ("value", "limit", "expected"),
+        [
+            (0, 10, "dim"),
+            (1, 10, "green"),
+            (5, 10, "green"),
+            (6, 10, "yellow"),
+            (8, 10, "yellow"),
+            (9, 10, "red"),
+            (3, 0, "green"),
+        ],
+    )
+    def test_the_colour_follows_the_share_of_the_limit_a_count_reaches(
+        self, value: int, limit: int, expected: str
+    ) -> None:
+        from bores.simulation.monitoring.panel import get_load_style
+
+        assert (
+            get_load_style(value=value, limit=limit, warn_fraction=0.5, alarm_fraction=0.8)
+            == expected
+        )
+
+
+class TestPanelLimits:
+    """The panel shows a step's work against the limits of the run spec."""
+
+    def test_the_cuts_of_a_step_are_shown_against_the_limit_of_the_timer(self) -> None:
+        import attrs
+        from rich.console import Console
+
+        from bores.simulation.monitoring.reports import StepReport
+        from bores.simulation.runspec.spec import RunSpec
+        from bores.timestep.control import Timer
+
+        timer = Timer(
+            initial_step_size=1.0,
+            maximum_step_size=1.0,
+            minimum_step_size=0.01,
+            simulation_time=10.0,
+            maximum_rejections=10,
+        )
+        report = StepReport(
+            step=1,
+            time=1.0,
+            step_size=1.0,
+            cuts=6,
+            newton_iterations=9,
+            switches=0,
+            maximum_pressure_change=0.0,
+            maximum_saturation_change=0.0,
+            cnv=(0.0,),
+            mass_balance=(0.0,),
+            worst_cell=None,
+            average_pressure=1.0,
+            minimum_pressure=1.0,
+            maximum_pressure=1.0,
+            wall_time=0.1,
+        )
+        panel = LivePanelObserver()
+        panel.info = attrs.evolve(make_info(), runspec=RunSpec(timer=timer))
+        console = Console(record=True, width=200)
+        console.print(panel.render(report))
+        assert "6/10" in console.export_text()

@@ -6,6 +6,7 @@ import typing
 
 import attrs
 
+from bores.simulation.runspec.spec import RunSpec
 from bores.types import Boolean, Integer, Number
 
 if typing.TYPE_CHECKING:
@@ -22,7 +23,7 @@ class RunInfo:
     """Describes the simulation passed to an observer when a run starts.
 
     It includes the target duration, grid and active-cell sizes, solved components, state precision,
-    Newton tolerance, solver workspace size, and configured metrics. The duration is in days; the
+    run spec, solver workspace size, and configured metrics. The duration is in days; the
     solve itself uses double precision regardless of the precision used for yielded states.
     """
 
@@ -41,15 +42,10 @@ class RunInfo:
     precision: str
     """Name of the precision of the states the run yields (the solve itself is double)."""
 
-    newton_tolerance: Number = 0.0
-    """`NewtonOptions.newton_tolerance`, the `CNV` a step aims for, `0` if not given."""
-
-    relaxed_newton_tolerance: Number = 0.0
-    """`NewtonOptions.relaxed_newton_tolerance`, the `CNV` a step is accepted at, `0` if not given."""
-
-    mass_balance_tolerance: Number = 0.0
-    """The `MB` a step must reach (`NewtonOptions.mass_balance_tolerance`, or `newton_tolerance`
-    where that is `None`), `0` if not given."""
+    runspec: RunSpec = attrs.field(factory=RunSpec)
+    """The run spec in effect when the run starts: its timer is the run's own copy and its
+    `newton_options` are those the run uses, after any override of the run call. A default spec
+    stands in where the run's is not known, as in a history read back from a file."""
 
     workspace_bytes: Integer = 0
     """Bytes of the arrays the solver holds for the run."""

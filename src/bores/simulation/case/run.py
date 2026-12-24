@@ -493,11 +493,7 @@ def _run(
         n_active_cells=workspace.topology.active.row_to_cell.shape[0],
         components=tuple(phase.name.lower() for phase in workspace.phase_system.components),
         precision=np.dtype(case.output_dtype).name,
-        newton_tolerance=base_options.newton_tolerance,
-        relaxed_newton_tolerance=base_options.relaxed_newton_tolerance or 0.0,
-        mass_balance_tolerance=(
-            base_options.mass_balance_tolerance or base_options.newton_tolerance
-        ),
+        runspec=attrs.evolve(runspec, newton_options=base_options),
         workspace_bytes=count_bytes(workspace),
         metrics=metrics,
         title=case.title,
@@ -518,7 +514,7 @@ def _run(
         run_info.n_active_cells,
         run_info.n_wells,
         run_info.unit_system,
-        run_info.newton_tolerance,
+        base_options.newton_tolerance,
         np.dtype(case.output_dtype).name,
         simulation_time_days=run_info.simulation_time,
         n_cells=run_info.n_cells,

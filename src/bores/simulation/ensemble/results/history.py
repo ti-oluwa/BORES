@@ -43,7 +43,8 @@ class HistoryWriter(RunObserver):
         if self.file is None:
             return
         try:
-            line = {"kind": kind, **attrs.asdict(report)}
+            fields = attrs.asdict(report, filter=lambda attribute, _: attribute.name != "runspec")
+            line = {"kind": kind, **fields}
             self.file.write(json.dumps(line, default=to_plain) + "\n")
         except (OSError, TypeError, ValueError) as error:
             self.error = error
