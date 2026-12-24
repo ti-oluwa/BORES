@@ -4,7 +4,6 @@ import logging
 import os
 import shutil
 import sys
-import tempfile
 import typing
 import uuid
 from abc import ABC, abstractmethod
@@ -459,9 +458,13 @@ def atomic_write(
     :param platform: `sys.platform` of the machine.
     :raises PermissionError: If, on Windows, the file stays open by another program.
     """
+    # A symbolic link stays a link: the file it points to is the one that is replaced
+    path = Path(os.path.realpath(path))
     path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary_name = tempfile.mkstemp(
-        dir=path.parent, prefix=f".{path.name}.", suffix=".tmp"
+    temporary_name = str(path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp"))
+    # Created like any file, so the umask of the process decides who may read it
+    descriptor = os.open(
+        temporary_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o666
     )
     try:
         with os.fdopen(descriptor, mode, encoding=encoding) as handle:
@@ -471,8 +474,6 @@ def atomic_write(
 
         if path.exists():
             shutil.copymode(path, temporary_name)
-        else:
-            os.chmod(temporary_name, 0o644)
 
         retry_while_open(lambda: os.replace(temporary_name, path), platform=platform)
         sync_directory(path.parent, platform=platform)

@@ -71,6 +71,29 @@ class TestAtomicWrite:
             file.write(b"new")
         assert path.stat().st_mode & 0o777 == 0o640
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="permissions and umask are POSIX")
+    def test_a_new_file_follows_the_umask(self, tmp_path: Path) -> None:
+        previous = os.umask(0o077)
+        try:
+            with atomic_write(tmp_path / "private.bin") as file:
+                file.write(b"new")
+        finally:
+            os.umask(previous)
+        assert (tmp_path / "private.bin").stat().st_mode & 0o777 == 0o600
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="symbolic links need rights on Windows")
+    def test_writing_through_a_symbolic_link_changes_the_file_it_points_to(
+        self, tmp_path: Path
+    ) -> None:
+        target = tmp_path / "target.bin"
+        target.write_bytes(b"old")
+        link = tmp_path / "link.bin"
+        link.symlink_to(target)
+        with atomic_write(link) as file:
+            file.write(b"new")
+        assert link.is_symlink()
+        assert target.read_bytes() == b"new"
+
     def test_a_text_file_can_be_written(self, tmp_path: Path) -> None:
         path = tmp_path / "data.txt"
         with atomic_write(path, mode="w", encoding="utf-8") as file:
