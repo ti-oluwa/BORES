@@ -14,9 +14,14 @@ from bores.blackoil.satfunc.capillary_pressure.scaled import (
     query_scaled_gas_water_capillary_pressure,
     query_scaled_oil_water_capillary_pressure,
 )
+from bores.blackoil.satfunc.curves import (
+    DEFAULT_CURVE_INTERPOLATION,
+    CurveInterpolation,
+    build_curve_interpolant,
+    validate_curve_interpolation,
+)
 from bores.blackoil.satfunc.scaling.endpoints import CellEndpoints, TableAxisBuffers
 from bores.blackoil.satfunc.utils import (
-    build_pchip_interpolant,
     validate_strictly_increasing,
     zeros_like_value,
 )
@@ -283,6 +288,14 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
     spacing: Spacing = attrs.field(default="cosine")
     """Grid spacing mode used when building the expanded knot grid."""
 
+    curve_interpolation: CurveInterpolation = attrs.field(default=DEFAULT_CURVE_INTERPOLATION)
+    """
+    How the curve is interpolated between the table's points: `"linear"` follows the table's
+    straight segments and `"smooth"` fits a monotone cubic through them. The grid expansion
+    options (`number_of_base_points`, `number_of_endpoint_extra_points` and `spacing`) apply to
+    a smooth curve only.
+    """
+
     unit_system: UnitSystem = attrs.field(default=UnitSystem.FIELD)
     """
     Unit system in which `capillary_pressure` is expressed.
@@ -337,10 +350,13 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
             np.asarray(self.capillary_pressure, dtype=dtype),
         )
 
+        validate_curve_interpolation(self.curve_interpolation)
+
         # Build interpolant
-        interp, d_interp = build_pchip_interpolant(
+        interp, d_interp = build_curve_interpolant(
             reference_saturation=self.reference_saturation,
             values=self.capillary_pressure,
+            curve_interpolation=self.curve_interpolation,
             number_of_base_points=self.number_of_base_points,
             number_of_endpoint_extra_points=self.number_of_endpoint_extra_points,
             spacing=self.spacing,
@@ -904,6 +920,7 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
             number_of_base_points=self.number_of_base_points,
             number_of_endpoint_extra_points=self.number_of_endpoint_extra_points,
             spacing=self.spacing,
+            curve_interpolation=self.curve_interpolation,
             unit_system=target,
             dtype=self.dtype,
         )
@@ -920,6 +937,7 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
         number_of_base_points: int = 200,
         number_of_endpoint_extra_points: int = 30,
         spacing: Spacing = "cosine",
+        curve_interpolation: CurveInterpolation = DEFAULT_CURVE_INTERPOLATION,
         dtype: npt.DTypeLike = None,
     ) -> Self:
         """
@@ -966,6 +984,7 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
         :param number_of_base_points: Passed to PCHIP grid scaling.
         :param number_of_endpoint_extra_points: Passed to PCHIP endpoint enrichment.
         :param spacing: Grid spacing mode for PCHIP scaling.
+        :param curve_interpolation: How the curves are interpolated between the table's points.
         :param dtype: Array dtype for all stored arrays and query returns.
         :returns: `TwoPhaseCapillaryPressureTable` for the specified region and system.
         :raises ValidationError: When the required keyword is missing or the region
@@ -1004,6 +1023,7 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
                 number_of_base_points=number_of_base_points,
                 number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                 spacing=spacing,
+                curve_interpolation=curve_interpolation,
                 unit_system=unit_system,
                 dtype=dtype,
             )
@@ -1022,6 +1042,7 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
                 number_of_base_points=number_of_base_points,
                 number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                 spacing=spacing,
+                curve_interpolation=curve_interpolation,
                 unit_system=unit_system,
                 dtype=dtype,
             )
@@ -1057,6 +1078,7 @@ class TwoPhaseCapillaryPressureTable(CapillaryPressureTable):
                 number_of_base_points=number_of_base_points,
                 number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                 spacing=spacing,
+                curve_interpolation=curve_interpolation,
                 unit_system=unit_system,
                 dtype=dtype,
             )
@@ -1430,6 +1452,7 @@ class ThreePhaseCapillaryPressureTable(CapillaryPressureTable):
         number_of_base_points: int = 200,
         number_of_endpoint_extra_points: int = 30,
         spacing: Spacing = "cosine",
+        curve_interpolation: CurveInterpolation = DEFAULT_CURVE_INTERPOLATION,
         dtype: npt.DTypeLike = None,
     ) -> Self:
         """
@@ -1467,6 +1490,7 @@ class ThreePhaseCapillaryPressureTable(CapillaryPressureTable):
         :param number_of_base_points: Passed to PCHIP grid scaling.
         :param number_of_endpoint_extra_points: Passed to PCHIP endpoint enrichment.
         :param spacing: Grid spacing mode for PCHIP scaling.
+        :param curve_interpolation: How the curves are interpolated between the table's points.
         :param dtype: Array dtype shared by both sub-tables and all query returns.
         :returns: `ThreePhaseCapillaryPressureTable` for the specified region.
         :raises ValidationError: When required keywords are missing.
@@ -1485,6 +1509,7 @@ class ThreePhaseCapillaryPressureTable(CapillaryPressureTable):
             number_of_base_points=number_of_base_points,
             number_of_endpoint_extra_points=number_of_endpoint_extra_points,
             spacing=spacing,
+            curve_interpolation=curve_interpolation,
             dtype=dtype,
         )
 

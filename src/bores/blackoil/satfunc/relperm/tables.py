@@ -11,6 +11,12 @@ from numba.extending import overload
 from typing_extensions import Self
 
 from bores.blackoil.interpolation import CubicCurve
+from bores.blackoil.satfunc.curves import (
+    DEFAULT_CURVE_INTERPOLATION,
+    CurveInterpolation,
+    build_curve_interpolant,
+    validate_curve_interpolation,
+)
 from bores.blackoil.satfunc.relperm.mixing_rules import (
     MixingRule,
     get_mixing_rule,
@@ -24,7 +30,6 @@ from bores.blackoil.satfunc.relperm.scaled import (
 )
 from bores.blackoil.satfunc.scaling.endpoints import CellEndpoints, TableAxisBuffers
 from bores.blackoil.satfunc.utils import (
-    build_pchip_interpolant,
     reject_unknown_keywords,
     validate_strictly_increasing,
 )
@@ -667,6 +672,14 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
     `"linear"` (uniform).
     """
 
+    curve_interpolation: CurveInterpolation = attrs.field(default=DEFAULT_CURVE_INTERPOLATION)
+    """
+    How the curves are interpolated between the table's points: `"linear"` follows the table's
+    straight segments and `"smooth"` fits a monotone cubic through them. The grid expansion
+    options (`number_of_base_points`, `number_of_endpoint_extra_points` and `spacing`) apply to
+    a smooth curve only.
+    """
+
     dtype: npt.DTypeLike | None = attrs.field(default=None)
     """
     Array dtype for all stored arrays and all query return values.
@@ -731,22 +744,26 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
             np.asarray(self.non_wetting_phase_relative_permeability, dtype=dtype),
         )
 
+        validate_curve_interpolation(self.curve_interpolation)
+
         # Validate `min_value` sentinels eagerly so errors surface at construction time
         resolve_min_relperm(self.minimum_wetting_relperm)
         resolve_min_relperm(self.minimum_non_wetting_relperm)
 
         # Build interpolants
-        wetting_interp, wetting_d_interp = build_pchip_interpolant(
+        wetting_interp, wetting_d_interp = build_curve_interpolant(
             reference_saturation=self.reference_saturation,
             values=self.wetting_phase_relative_permeability,
+            curve_interpolation=self.curve_interpolation,
             number_of_base_points=self.number_of_base_points,
             number_of_endpoint_extra_points=self.number_of_endpoint_extra_points,
             spacing=self.spacing,
             dtype=dtype,
         )
-        non_wetting_interp, non_wetting_d_interp = build_pchip_interpolant(
+        non_wetting_interp, non_wetting_d_interp = build_curve_interpolant(
             reference_saturation=self.reference_saturation,
             values=self.non_wetting_phase_relative_permeability,
+            curve_interpolation=self.curve_interpolation,
             number_of_base_points=self.number_of_base_points,
             number_of_endpoint_extra_points=self.number_of_endpoint_extra_points,
             spacing=self.spacing,
@@ -1687,6 +1704,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         number_of_base_points: int = 200,
         number_of_endpoint_extra_points: int = 30,
         spacing: Spacing = "cosine",
+        curve_interpolation: CurveInterpolation = DEFAULT_CURVE_INTERPOLATION,
         minimum_wetting_relperm: MinimumRelPerm = None,
         minimum_non_wetting_relperm: MinimumRelPerm = None,
         dtype: npt.DTypeLike = None,
@@ -1741,6 +1759,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
         :param number_of_base_points: Passed to PCHIP grid scaling.
         :param number_of_endpoint_extra_points: Passed to PCHIP endpoint enrichment.
         :param spacing: Grid spacing mode for PCHIP scaling.
+        :param curve_interpolation: How the curves are interpolated between the table's points.
         :param minimum_wetting_relperm: Min-value sentinel for wetting phase kr.
         :param minimum_non_wetting_relperm: Min-value sentinel for non-wetting phase kr.
         :param dtype: Array dtype for all stored arrays and query returns.
@@ -1788,6 +1807,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                     number_of_base_points=number_of_base_points,
                     number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                     spacing=spacing,
+                    curve_interpolation=curve_interpolation,
                     dtype=dtype,
                 )
             else:
@@ -1831,6 +1851,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                     number_of_base_points=number_of_base_points,
                     number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                     spacing=spacing,
+                    curve_interpolation=curve_interpolation,
                     dtype=dtype,
                 )
 
@@ -1855,6 +1876,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                     number_of_base_points=number_of_base_points,
                     number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                     spacing=spacing,
+                    curve_interpolation=curve_interpolation,
                     dtype=dtype,
                 )
             else:
@@ -1916,6 +1938,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                     number_of_base_points=number_of_base_points,
                     number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                     spacing=spacing,
+                    curve_interpolation=curve_interpolation,
                     dtype=dtype,
                 )
         elif system == "gas_water":
@@ -1962,6 +1985,7 @@ class TwoPhaseRelPermTable(RelativePermeabilityTable):
                 number_of_base_points=number_of_base_points,
                 number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                 spacing=spacing,
+                curve_interpolation=curve_interpolation,
                 dtype=dtype,
             )
         raise ValidationError(
@@ -2897,6 +2921,7 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
         number_of_base_points: int = 200,
         number_of_endpoint_extra_points: int = 30,
         spacing: Spacing = "cosine",
+        curve_interpolation: CurveInterpolation = DEFAULT_CURVE_INTERPOLATION,
         minimum_wetting_relperm: MinimumRelPerm = None,
         minimum_non_wetting_relperm: MinimumRelPerm = None,
         dtype: npt.DTypeLike = None,
@@ -2943,6 +2968,7 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
         :param number_of_base_points: Passed to PCHIP grid scaling.
         :param number_of_endpoint_extra_points: Passed to PCHIP endpoint enrichment.
         :param spacing: Grid spacing mode for PCHIP scaling.
+        :param curve_interpolation: How the curves are interpolated between the table's points.
         :param minimum_wetting_relperm: Min-value sentinel for wetting phase kr in
             both sub-tables.
         :param minimum_non_wetting_relperm: Min-value sentinel for non-wetting phase kr
@@ -2957,6 +2983,7 @@ class ThreePhaseRelPermTable(RelativePermeabilityTable):
             number_of_base_points=number_of_base_points,
             number_of_endpoint_extra_points=number_of_endpoint_extra_points,
             spacing=spacing,
+            curve_interpolation=curve_interpolation,
             minimum_wetting_relperm=minimum_wetting_relperm,
             minimum_non_wetting_relperm=minimum_non_wetting_relperm,
             dtype=dtype,

@@ -65,6 +65,8 @@ print(case.initial_state.pressure.mean())
 
 `bores.load_case(deck, ...)` is the function form. `tubing_performance` is one wellbore model for every well, or a mapping from well name to its own. Every piece a case is made of (`Grid`, `PVT`, `SatFunc`, `Rock`, `Reservoir`, `BlackOil`, `WellSystem`, `BoundaryConditions`) can also be built by hand and used on its own.
 
+`curve_interpolation` sets how the saturation function tables are read between their rows: `"linear"` follows the straight segments of the tables, and `"smooth"` fits a monotone cubic through them. The default is `bores.blackoil.satfunc.curves.DEFAULT_CURVE_INTERPOLATION`.
+
 ## Run it
 
 `bores.run` returns a generator. It advances the case one accepted step at a time and yields as it goes, so you can stop early, plot, or save states inside the loop.

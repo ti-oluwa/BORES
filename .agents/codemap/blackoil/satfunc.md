@@ -2,8 +2,9 @@
 
 ## Assembly
 - `SatFuncTables(relative_permeability: RelativePermeabilityTable, capillary_pressure: CapillaryPressureTable|None)` (attrs; `tables.py`).
-- **`SatFunc(tables: {SATNUM → SatFuncTables}, unit_system, hysteresis: HysteresisOptions|None)`** (`regions.py`): `region(n)`, `n_regions`, `resolve(...)` (pairs a cell's SATNUM drainage + IMBNUM imbibition tables when hysteresis on), `get_hysteresis_roles`, `validate(_region_groups)`, `convert`, `from_deck(deck_file, mixing_rule=None (eclipse_rule, or baker_linear_rule when the deck has hysteresis), spacing, minimum_wetting_relperm, minimum_non_wetting_relperm, include_capillary_pressure, allow_two_phase, phases, dtype)`.
+- **`SatFunc(tables: {SATNUM → SatFuncTables}, unit_system, hysteresis: HysteresisOptions|None)`** (`regions.py`): `region(n)`, `n_regions`, `resolve(...)` (pairs a cell's SATNUM drainage + IMBNUM imbibition tables when hysteresis on), `get_hysteresis_roles`, `validate(_region_groups)`, `convert`, `from_deck(deck_file, mixing_rule=None (eclipse_rule, or baker_linear_rule when the deck has hysteresis), spacing, curve_interpolation, minimum_wetting_relperm, minimum_non_wetting_relperm, include_capillary_pressure, allow_two_phase, phases, dtype)`.
 - `hysteresis.py`: `HysteresisOptions` (from SATOPTS/EHYSTR), `LandParameters`.
+- `curves.py`: `CurveInterpolation` (`"linear"` or `"smooth"`), `DEFAULT_CURVE_INTERPOLATION` (the default of every table and of `SatFunc.from_deck`, `load_case` and `SimulationCase.from_deck`, `"smooth"`), `build_curve_interpolant` (the table classes call it where they fitted PCHIP: smooth is the expanded PCHIP, linear is the table's points with a knot `LINEAR_CURVE_KNOT_OFFSET` either side of each, so the curve follows the segments and its slope is continuous). The option is a field `curve_interpolation` of `TwoPhaseRelPermTable` and `TwoPhaseCapillaryPressureTable`, kept by `convert`. `utils.py` holds `njit` kernels and is not edited for it.
 - `utils.py` (913L): table building/resampling helpers (saturation grids with cosine/linear spacing).
 
 ## relperm/

@@ -11,6 +11,7 @@ from typing_extensions import Self
 from bores.blackoil.compile import CompiledBlackOilModel
 from bores.blackoil.model import BlackOilModel
 from bores.blackoil.pvt.regions import PVT
+from bores.blackoil.satfunc.curves import DEFAULT_CURVE_INTERPOLATION, CurveInterpolation
 from bores.blackoil.satfunc.regions import SatFunc
 from bores.blackoil.satfunc.relperm.tables import MinimumRelPerm
 from bores.constants import c
@@ -323,7 +324,7 @@ class SimulationCase:
             step, at the report times and at the end. A collection of accepted step numbers, such
             as `{0, 10, 50}` with 0 for the initial state, or a predicate of the accepted step's
             `StepReport`, such as `lambda report: report.time >= 365` (days), yields a `RunUpdate`
-            at the steps chosen and at the last one.
+            at the steps chosen and at the last one; `output_frequency` and the report times do not apply to them.
         :param newton_options: Newton options that take the place of `runspec.newton_options` for
             this run. `None` (the default) uses the case's.
         :param observers: `RunObserver`s told of the start of the run, of every accepted and every
@@ -510,6 +511,7 @@ class SimulationCase:
         compiled_at: float = 0.0,
         load_summary: Boolean = True,
         spacing: Spacing = "cosine",
+        curve_interpolation: CurveInterpolation = DEFAULT_CURVE_INTERPOLATION,
         warn_on_extrapolation: bool = False,
         horizontal_tolerance: Number | None = None,
         intersection_method: GridIntersectionMethod = "aabb",
@@ -558,6 +560,9 @@ class SimulationCase:
         :param load_summary: Whether to add summary-vector recording items
             from the deck's `SUMMARY` section to the schedule.
         :param spacing: Saturation-function table grid spacing passed to `SatFunc.from_deck`.
+        :param curve_interpolation: How the saturation-function curves are interpolated between the
+            tables' points, `"linear"` for the straight segments of the tables or `"smooth"` for a
+            monotone cubic through them. Passed to `SatFunc.from_deck`.
         :param warn_on_extrapolation: Whether PVT table extrapolation logs warnings.
             Forwarded to `PVT.from_deck`.
         :param horizontal_tolerance: Optional horizontal tolerance for well-grid intersection.
@@ -568,7 +573,7 @@ class SimulationCase:
             cells and the same cell ordering as this grid. Converted to the deck's unit system.
         :param regions: The region assignments to use in place of the deck's. Each array must have one
             entry per grid cell.
-        :param satfunc: The saturation functions to use in place of the deck's. `mixing_rule`, `spacing`,
+        :param satfunc: The saturation functions to use in place of the deck's. `mixing_rule`, `spacing`, `curve_interpolation`,
             `include_capillary_pressure`, and `allow_two_phase_satfunc` are then not used, and `minimum_wetting_relperm` and
             `minimum_non_wetting_relperm` must not be given. Converted to the deck's unit system.
         :param rock: The rock properties to use in place of the deck's. They must have one value per
@@ -642,6 +647,7 @@ class SimulationCase:
             compiled_at=compiled_at,
             load_summary=load_summary,
             spacing=spacing,
+            curve_interpolation=curve_interpolation,
             warn_on_extrapolation=warn_on_extrapolation,
             horizontal_tolerance=horizontal_tolerance,
             intersection_method=intersection_method,

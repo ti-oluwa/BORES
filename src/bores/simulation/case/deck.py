@@ -13,6 +13,7 @@ from bores.blackoil.compile import CompiledBlackOilModel, compile_model
 from bores.blackoil.fluids.model import BlackOil
 from bores.blackoil.model import BlackOilModel
 from bores.blackoil.pvt.regions import OIL_PVT_KEYWORDS, PVT, pvt_requirements
+from bores.blackoil.satfunc.curves import DEFAULT_CURVE_INTERPOLATION, CurveInterpolation
 from bores.blackoil.satfunc.regions import SATFUNC_KEYWORDS, SatFunc
 from bores.blackoil.satfunc.relperm.tables import MinimumRelPerm
 from bores.constants import c
@@ -305,6 +306,7 @@ def load_case(
     compiled_at: float = 0.0,
     load_summary: Boolean = True,
     spacing: Spacing = "cosine",
+    curve_interpolation: CurveInterpolation = DEFAULT_CURVE_INTERPOLATION,
     warn_on_extrapolation: Boolean = False,
     horizontal_tolerance: Number | None = None,
     intersection_method: GridIntersectionMethod = "aabb",
@@ -354,6 +356,9 @@ def load_case(
     :param load_summary: Whether to add summary-vector recording items
         from the deck's `SUMMARY` section to the schedule.
     :param spacing: Saturation-function table grid spacing passed to `SatFunc.from_deck`.
+    :param curve_interpolation: How the saturation-function curves are interpolated between the
+        tables' points, `"linear"` for the straight segments of the tables or `"smooth"` for a
+        monotone cubic through them. Passed to `SatFunc.from_deck`.
     :param warn_on_extrapolation: Whether PVT table extrapolation logs warnings.
         Forwarded to `PVT.from_deck`.
     :param horizontal_tolerance: Optional horizontal tolerance for well-grid intersection.
@@ -364,7 +369,7 @@ def load_case(
         cells and the same cell ordering as this grid. Converted to the deck's unit system.
     :param regions: The region assignments to use in place of the deck's. Each array must have one
         entry per grid cell.
-    :param satfunc: The saturation functions to use in place of the deck's. `mixing_rule`, `spacing`,
+    :param satfunc: The saturation functions to use in place of the deck's. `mixing_rule`, `spacing`, `curve_interpolation`,
         `include_capillary_pressure`, and `allow_two_phase_satfunc` are then not used, and `minimum_wetting_relperm` and
         `minimum_non_wetting_relperm` must not be given. Converted to the deck's unit system.
     :param rock: The rock properties to use in place of the deck's. They must have one value per
@@ -572,6 +577,7 @@ def load_case(
                 deck_file,
                 mixing_rule=mixing_rule,
                 spacing=spacing,
+                curve_interpolation=curve_interpolation,
                 minimum_wetting_relperm=minimum_wetting_relperm,
                 minimum_non_wetting_relperm=minimum_non_wetting_relperm,
                 include_capillary_pressure=include_capillary_pressure,

@@ -75,6 +75,20 @@ class TestSaturationFunctionOptions:
             )
         assert recorded_satfunc_options["allow_two_phase"] is True
 
+    @pytest.mark.parametrize("curve_interpolation", ["linear", "smooth"])
+    def test_the_curve_interpolation_reaches_the_saturation_functions(
+        self, recorded_satfunc_options: dict, curve_interpolation: str
+    ) -> None:
+        deck_file = DeckFile(SPE1_DECK, encoding="utf-8")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            SimulationCase.from_deck(
+                deck_file,
+                temperature=200.0,
+                curve_interpolation=curve_interpolation,  # type: ignore[arg-type]
+            )
+        assert recorded_satfunc_options["curve_interpolation"] == curve_interpolation
+
     def test_a_deck_with_one_system_loads_with_a_two_phase_table_when_allowed(
         self, gas_oil_only_deck: DeckFile, monkeypatch: pytest.MonkeyPatch
     ) -> None:

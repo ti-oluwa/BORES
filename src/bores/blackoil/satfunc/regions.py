@@ -10,6 +10,7 @@ from bores.blackoil.satfunc.capillary_pressure.tables import (
     ThreePhaseCapillaryPressureTable,
     TwoPhaseCapillaryPressureTable,
 )
+from bores.blackoil.satfunc.curves import DEFAULT_CURVE_INTERPOLATION, CurveInterpolation
 from bores.blackoil.satfunc.hysteresis import (
     HysteresisOptions,
     as_hysteresis_tables,
@@ -271,6 +272,7 @@ class SatFunc:
         number_of_base_points: int = 200,
         number_of_endpoint_extra_points: int = 30,
         spacing: Spacing = "cosine",
+        curve_interpolation: CurveInterpolation = DEFAULT_CURVE_INTERPOLATION,
         minimum_wetting_relperm: MinimumRelPerm = None,
         minimum_non_wetting_relperm: MinimumRelPerm = None,
         include_capillary_pressure: Boolean = True,
@@ -301,6 +303,9 @@ class SatFunc:
         :param number_of_endpoint_extra_points: Passed to relperm/capillay pressure PCHIP endpoint
             enrichment.
         :param spacing: Grid spacing mode for PCHIP scaling.
+        :param curve_interpolation: How every region's relative permeability and capillary
+            pressure curves are interpolated between the table's points, `"linear"` for the
+            straight segments of the table or `"smooth"` for a monotone cubic through them.
         :param minimum_wetting_relperm: Min-value sentinel for wetting phase kr in
             every region's relperm sub-tables.
         :param minimum_non_wetting_relperm: Min-value sentinel for non-wetting phase
@@ -428,6 +433,7 @@ class SatFunc:
                     number_of_base_points=number_of_base_points,
                     number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                     spacing=spacing,
+                    curve_interpolation=curve_interpolation,
                     minimum_wetting_relperm=minimum_wetting_relperm,
                     minimum_non_wetting_relperm=minimum_non_wetting_relperm,
                     dtype=dtype,
@@ -442,6 +448,7 @@ class SatFunc:
                         number_of_base_points=number_of_base_points,
                         number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                         spacing=spacing,
+                        curve_interpolation=curve_interpolation,
                         dtype=dtype,
                     )
             else:
@@ -453,6 +460,7 @@ class SatFunc:
                     number_of_base_points=number_of_base_points,
                     number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                     spacing=spacing,
+                    curve_interpolation=curve_interpolation,
                     minimum_wetting_relperm=minimum_wetting_relperm,
                     minimum_non_wetting_relperm=minimum_non_wetting_relperm,
                     dtype=dtype,
@@ -465,6 +473,7 @@ class SatFunc:
                         number_of_base_points=number_of_base_points,
                         number_of_endpoint_extra_points=number_of_endpoint_extra_points,
                         spacing=spacing,
+                        curve_interpolation=curve_interpolation,
                         dtype=dtype,
                     )
 
