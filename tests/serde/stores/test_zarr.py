@@ -13,6 +13,7 @@ from numcodecs import LZMA, blosc
 
 from bores.errors import StorageError, ValidationError
 from bores.serde import Serializable
+from bores.serde.stores import zarr as zarr_store
 from bores.serde.stores.zarr import ZarrStore
 from bores.types import FloatArray, OneDimension, TwoDimensions
 from tests.serde.factories import LARGE_GRID, Sample, assert_samples_equal, make_sample
@@ -375,3 +376,57 @@ class TestStoreAnotherHostJustWrote:
         monkeypatch.setattr("bores.serde.stores.zarr.refresh_directory", refreshed.append)
         assert len(store.entries()) == 1
         assert refreshed == [path, tmp_path]
+
+
+class TestReaderDuringADump:
+    """A reader that began before a `dump` is told the store was replaced, not that it is damaged."""
+
+    def test_a_load_that_spans_a_dump_says_the_store_was_replaced(self, tmp_path: Path) -> None:
+        store = ZarrStore(tmp_path / "data.zarr")
+        store.dump([make_sample(step=step) for step in range(3)])
+        loading = store.load(Sample)
+        assert next(loading).step == 0
+        store.dump([make_sample(step=step + 10) for step in range(3)])
+        with pytest.raises(StorageError, match="replaced while it was read"):
+            next(loading)
+
+    def test_a_load_started_after_the_dump_reads_the_new_store(self, tmp_path: Path) -> None:
+        store = ZarrStore(tmp_path / "data.zarr")
+        store.dump([make_sample(step=1)])
+        store.dump([make_sample(step=2)])
+        assert [item.step for item in store.load(Sample)] == [2]
+
+    def test_a_real_damage_is_still_reported_as_damage(self, tmp_path: Path) -> None:
+        store = ZarrStore(tmp_path / "data.zarr")
+        store.dump([make_sample(step=1)])
+        for chunk in (tmp_path / "data.zarr" / "entry_0000000000").rglob("*"):
+            if chunk.is_file() and not chunk.name.startswith("."):
+                chunk.write_bytes(b"\0" * chunk.stat().st_size)
+        with pytest.raises(StorageError, match="damaged"):
+            list(store.load(Sample))
+
+    def test_a_store_between_the_two_renames_is_waited_for_not_called_empty(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = tmp_path / "data.zarr"
+        store = ZarrStore(path)
+        store.dump([make_sample(step=1)])
+        retired = tmp_path / ".data.zarr.deadbeef.partial"
+        path.rename(retired)
+        monkeypatch.setattr("bores.serde.stores.zarr.OPEN_FILE_DELAYS", (0.0, 0.0, 0.0))
+        sleeps: list[float] = []
+
+        def finish_swap(seconds: float) -> None:
+            sleeps.append(seconds)
+            if retired.exists():
+                retired.rename(path)
+
+        monkeypatch.setattr(zarr_store.clock, "sleep", finish_swap)
+        assert [item.step for item in store.load(Sample)] == [1]
+        assert len(sleeps) == 1
+
+    def test_a_store_that_is_missing_is_empty_at_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(zarr_store.clock, "sleep", lambda seconds: pytest.fail("waited"))
+        assert list(ZarrStore(tmp_path / "data.zarr").load(Sample)) == []

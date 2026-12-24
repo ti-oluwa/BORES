@@ -1,11 +1,14 @@
 """Zarr storage backend"""
 
+import glob
 import logging
 import os
 import re
 import shutil
 import threading
+import time as clock
 import typing
+import uuid
 import zlib
 from collections.abc import Mapping
 from contextlib import contextmanager
@@ -22,7 +25,12 @@ from numcodecs.abc import Codec
 from zarr.storage import StoreLike  # type: ignore[import-untyped]
 
 from bores.errors import StorageError, ValidationError
-from bores.filesystem.files import refresh_directory, retry_while_open, sync_directory
+from bores.filesystem.files import (
+    OPEN_FILE_DELAYS,
+    refresh_directory,
+    retry_while_open,
+    sync_directory,
+)
 from bores.serde.base import SerializableT
 from bores.serde.stores.base import (
     DEFAULT_WRITER_WAIT,
@@ -72,9 +80,20 @@ _MISSING_GROUP_ERRORS: tuple[type[Exception], ...] = tuple(
 )
 """Errors zarr raises when the store holds no group yet."""
 
+_MISSING_ERRORS: tuple[type[Exception], ...] = (*_MISSING_GROUP_ERRORS, FileNotFoundError)
+"""The same, and the error of a store directory that a `dump` has moved away at that moment."""
+
 _ARCHIVE_SUFFIXES = (".zip", ".n5")
 """Paths that Zarr opens as one file, not as a directory of files. These are fixed facts of Zarr's
 path handling, not settings: `dump` cannot build a second copy next to them and swap it in."""
+
+_GENERATION_ATTRIBUTE = "_generation"
+"""The root attribute that a `dump` sets to a new random value, so a reader can tell that the store
+it began to read was replaced."""
+
+_GONE = "<gone>"
+"""What `_read_generation` gives for a store that is missing at that moment, as a dump has moved the
+old one away and not yet put the new one in its place."""
 
 _GROUP_FILE = ".zgroup"
 """The file that makes a Zarr 2 directory a group. A format fact of Zarr."""
@@ -603,17 +622,67 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         """The root group for reading, or None if nothing has been written to the store yet."""
         try:
             return self._open_root("r")
-        except _MISSING_GROUP_ERRORS:
+        except _MISSING_ERRORS:
             if not isinstance(self.store, Path):
                 return None
         # On NFS the missing `.zgroup` may only be remembered: ask the server for the store
         # directory and the one that holds it, then look once more
         refresh_directory(self.store)
         refresh_directory(self.store.parent)
+        for delay in (*OPEN_FILE_DELAYS, None):
+            try:
+                return self._open_root("r")
+            except _MISSING_ERRORS:
+                # A `dump` has moved the old store away and not yet put the new one in its place
+                if delay is None:
+                    return None
+                if not self._has_unfinished_swap():
+                    # It may have ended between the failed open and the look: once more
+                    try:
+                        return self._open_root("r")
+                    except _MISSING_ERRORS:
+                        return None
+                clock.sleep(delay)
+        return None
+
+    def _has_unfinished_swap(self) -> Boolean:
+        """Whether a `.<name>.<id>.partial` directory of a `dump` is next to the store."""
+        path = typing.cast(Path, self.store)
         try:
-            return self._open_root("r")
-        except _MISSING_GROUP_ERRORS:
+            return any(path.parent.glob(f".{glob.escape(path.name)}.*.partial"))
+        except OSError:
+            return False
+
+    def _read_generation(self) -> str | None:
+        """
+        The generation the store has on the disk now, read afresh since a group that is open keeps
+        the attributes it read. `None` for a store that is not a path, one written before there were
+        generations, and one that is not there at this moment.
+        """
+        if not isinstance(self.store, Path):
             return None
+        try:
+            generation = zarr.open_group(store=self.store, mode="r", zarr_version=2).attrs.get(
+                _GENERATION_ATTRIBUTE
+            )
+        except Exception:
+            return _GONE
+        return generation if isinstance(generation, str) else None
+
+    def _check_generation(self, generation: str | None, *, cause: Exception | None = None) -> None:
+        """
+        Raises if a `dump` replaced the store since `generation` was read.
+
+        :raises StorageError: If the store has another generation now. A reader that began before
+            the swap finds the new data under the old metadata, which looks like damage and is not.
+        """
+        if self._handle is not None or not isinstance(self.store, Path):
+            return
+        now = self._read_generation()
+        if now != generation or now == _GONE:
+            raise StorageError(
+                f"{self.store} was replaced while it was read; read it again."
+            ) from cause
 
     def _dump_item(self, item: SerializableT) -> Mapping[str, typing.Any]:
         if not self.native_arrays:
@@ -720,6 +789,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
     ) -> Integer:
         """Writes every item into a new, empty Zarr group at `target` and returns the count."""
         root = zarr.open_group(store=target, mode="w", zarr_version=2)
+        root.attrs[_GENERATION_ATTRIBUTE] = uuid.uuid4().hex
         count = 0
         for index, item in enumerate(data):
             if validator is not None:
@@ -866,12 +936,18 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         root = self._existing_root()
         if root is None:
             return []
+        generation = self._read_generation()
 
         metas = []
-        for name in sorted(root.group_keys()):  # type: ignore[attr-defined]
-            entry_meta = self._entry_meta(group=_get_group(root, name), name=name)
-            if entry_meta is not None:
-                metas.append(entry_meta)
+        try:
+            for name in sorted(root.group_keys()):  # type: ignore[attr-defined]
+                entry_meta = self._entry_meta(group=_get_group(root, name), name=name)
+                if entry_meta is not None:
+                    metas.append(entry_meta)
+        except Exception as error:
+            self._check_generation(generation, cause=error)
+            raise
+        self._check_generation(generation)
         return metas
 
     @reraise_storage_error
@@ -900,25 +976,38 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             if indices:
                 raise IndexError(f"Entry index {indices[0]} is out of range")
             return
+        generation = self._read_generation()
 
-        if indices is not None:
-            names = []
-            for index in indices:
-                name = _get_group_name(index)
-                if index < 0 or not _is_committed(_get_group(root, name)):
-                    raise IndexError(f"Entry index {index} is out of range")
-                names.append(name)
-        else:
-            names = []
-            for name in sorted(root.group_keys()):  # type: ignore[attr-defined]
-                entry_meta = self._entry_meta(group=_get_group(root, name), name=name)
-                if entry_meta is None:
-                    continue
-                if predicate is None or predicate(entry_meta):
+        names = []
+        try:
+            if indices is not None:
+                for index in indices:
+                    name = _get_group_name(index)
+                    if index < 0 or not _is_committed(_get_group(root, name)):
+                        raise IndexError(f"Entry index {index} is out of range")
                     names.append(name)
+            else:
+                for name in sorted(root.group_keys()):  # type: ignore[attr-defined]
+                    entry_meta = self._entry_meta(group=_get_group(root, name), name=name)
+                    if entry_meta is None:
+                        continue
+                    if predicate is None or predicate(entry_meta):
+                        names.append(name)
+        except Exception as error:
+            self._check_generation(generation, cause=error)
+            raise
+        # A store that is missing for the instant between the two renames lists no entries
+        self._check_generation(generation)
 
         for name in names:
-            loaded = typ.load(self._read_entry(root[name]))  # type: ignore[arg-type,index]
+            try:
+                loaded = typ.load(self._read_entry(root[name]))  # type: ignore[arg-type,index]
+            except Exception as error:
+                self._check_generation(generation, cause=error)
+                raise
+            # A read that went through is not trusted if the store was swapped meanwhile: its
+            # entry may come from the new store and the rest of the loop from the old
+            self._check_generation(generation)
             yield validator(loaded) if validator is not None else loaded
 
     def _get_committed_names(self) -> list[str]:
@@ -974,19 +1063,32 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         name = _get_group_name(int(index))
         if root is None or index < 0 or not _is_committed(_get_group(root, name)):
             raise IndexError(f"Entry index {index} is out of range")
-        group = typing.cast(zarr.Group, root[name])
-        if check_layout(int(group.attrs.get("_layout", 1))) <= SEQUENCE_LAYOUT:  # type: ignore[arg-type]
-            value = follow_path(self._read_entry(group), path=path)
-        else:
-            document = _read_complete_array(group[DOCUMENT_NAME], name=DOCUMENT_NAME)  # type: ignore[arg-type]
-            dataset, value = find_in_document(document, path=path)
-            if dataset is not None:
-                with self._codec_threads():
-                    return _read_complete_array(
-                        group[dataset],  # type: ignore[arg-type]
-                        name=dataset,
-                        selection=selection,
-                    )
+        generation = self._read_generation()
+        try:
+            group = typing.cast(zarr.Group, root[name])
+            if check_layout(int(group.attrs.get("_layout", 1))) <= SEQUENCE_LAYOUT:  # type: ignore[arg-type]
+                value = follow_path(self._read_entry(group), path=path)
+            else:
+                document = _read_complete_array(group[DOCUMENT_NAME], name=DOCUMENT_NAME)  # type: ignore[arg-type]
+                dataset, value = find_in_document(document, path=path)
+                if dataset is not None:
+                    with self._codec_threads():
+                        array = _read_complete_array(
+                            group[dataset],  # type: ignore[arg-type]
+                            name=dataset,
+                            selection=selection,
+                        )
+                    self._check_generation(generation)
+                    return array
+        except StorageError as error:
+            if "was replaced while" in str(error):
+                raise
+            self._check_generation(generation, cause=error)
+            raise
+        except Exception as error:
+            self._check_generation(generation, cause=error)
+            raise
+        self._check_generation(generation)
         return select_from_array(value, path=path, selection=selection)
 
     def flush(self) -> None:
