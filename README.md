@@ -196,6 +196,8 @@ open_store("spe1.zarr", compressor="lz4")  # half the time, files about 15% larg
 
 JSON and YAML are for small, readable files: they hold everything in memory and store arrays as text.
 
+A store has one writer at a time and any number of readers: opening it for writing takes a lock on a hidden file beside it (released by the system if the process dies), and a second writer gets an error that names the process that holds it. Readers need no lock, so a Zarr store can be read while a run writes it; an HDF5 file cannot (HDF5 locks it), which is the reason to keep the states of a long run in Zarr, one store for each member. `dump` writes the new content next to the old and swaps it in when it is complete, so a failure keeps the old entries. Zarr checks a checksum of every array it reads and raises an error that names the damaged entry (the others still load by index); a writer that is killed loses at most the entry it was writing. HDF5 refuses a write that would fill the disk (`minimum_free_space=`) instead of crashing, though a kill during an HDF5 flush can still damage the file.
+
 Keep every tenth state with `save=lambda state: ...`, stop on a condition with `stream.until(...)`, or checkpoint with `checkpoint_store=` and `checkpoint_interval=` so a crash costs minutes, not the run.
 
 ## Run an ensemble
