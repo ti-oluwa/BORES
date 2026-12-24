@@ -266,6 +266,12 @@ def resolve_includes(
             return ""
 
         include_path = source_dir / relative_path
+        if not include_path.is_file() and "\\" in relative_path:
+            # A deck written on Windows separates directories with a backslash, which is an
+            # ordinary character in a POSIX file name.
+            converted_path = source_dir / relative_path.replace("\\", "/")
+            if converted_path.is_file():
+                include_path = converted_path
         if not include_path.is_file():
             raise DeckParseError(f"`INCLUDE` references {include_path!r}, which does not exist.")
 

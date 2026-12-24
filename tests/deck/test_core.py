@@ -355,6 +355,21 @@ class TestStrictAndLexicalCorrectness:
         )
         assert DeckFile(main).get("PORO").tolist() == [0.2, 0.2, 0.2]
 
+    def test_include_path_written_with_backslashes_is_followed(self, tmp_path: Path) -> None:
+        (tmp_path / "inc").mkdir()
+        (tmp_path / "inc" / "poro.inc").write_text("PORO\n 3*0.2 /\n")
+        main = tmp_path / "main.DATA"
+        main.write_text("METRIC\nSPECGRID\n 3 1 1 1 F /\nINCLUDE\n 'inc\\poro.inc' /\n")
+        assert DeckFile(main).get("PORO").tolist() == [0.2, 0.2, 0.2]
+
+    def test_include_path_with_backslashes_that_exists_nowhere_is_still_an_error(
+        self, tmp_path: Path
+    ) -> None:
+        main = tmp_path / "main.DATA"
+        main.write_text("METRIC\nINCLUDE\n 'inc\\none.inc' /\n")
+        with pytest.raises(DeckParseError, match="does not exist"):
+            DeckFile(main)
+
     def test_commented_out_include_is_not_followed(self, tmp_path: Path) -> None:
         main = tmp_path / "main.DATA"
         main.write_text("METRIC\n-- INCLUDE\n-- 'missing.inc' /\n")
