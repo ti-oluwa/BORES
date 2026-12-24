@@ -587,6 +587,9 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             return None
         return EntryMeta(idx=idx, group_name=name, meta=dict(group.attrs.get("_meta", {})))  # type: ignore[arg-type]
 
+    def _is_read_only(self) -> bool:
+        return self._handle is not None and bool(self._handle.read_only)
+
     def _replaces_a_directory(self) -> Boolean:
         """True if the store is a directory that `dump` can build next to itself and swap in."""
         return isinstance(self.store, Path) and self.store.suffix not in _ARCHIVE_SUFFIXES
@@ -677,9 +680,10 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         :param data: Iterable of `Serializable` instances.
         :param validator: Optional per-item validator/transformer.
         :param meta: Optional callable returning a metadata dict for each item.
-        :raises StorageError: If the path is a file or a directory that is not a Zarr store, or an
-            entry cannot be written.
+        :raises StorageError: If the store is open in read mode, the path is a file or a
+            directory that is not a Zarr store, or an entry cannot be written.
         """
+        self._check_writable()
         with self._released_handle():
             if not self._replaces_a_directory():
                 count = self._write_all(
@@ -717,6 +721,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         :param meta: Optional callable returning a metadata dict.
         :returns: The `EntryMeta` record for the appended item.
         """
+        self._check_writable()
         root = self._open_root("a")
         index = self._pending_count if self._handle is not None else self._next_index(root)
 
@@ -869,6 +874,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
 
     def flush(self) -> None:
         """Clears every entry stored (destructive), with the same care as `dump`."""
+        self._check_writable()
         self.dump([])
 
     def __repr__(self) -> str:

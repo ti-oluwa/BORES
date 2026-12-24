@@ -67,16 +67,6 @@ class TestReadMode:
         after = file_store.filepath.stat()
         assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
 
-    def test_changes_are_refused(self, file_store: ListFileStore) -> None:
-        file_store.dump([make_sample(step=0)])
-        with file_store(mode="r"):
-            with pytest.raises(StorageError, match="read mode"):
-                file_store.append(make_sample(step=1))
-            with pytest.raises(StorageError, match="read mode"):
-                file_store.dump([])
-        file_store.append(make_sample(step=1))  # the next session is not bound by it
-        assert file_store.count() == 2
-
 
 class TestAppendWithoutASession:
     """Without an open session every append reads and rewrites the file."""

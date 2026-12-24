@@ -247,6 +247,9 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
         self._pending_count: int = 0
         self._unflushed_count: int = 0
 
+    def _is_read_only(self) -> bool:
+        return self._handle is not None and self._handle.mode == "r"
+
     def _is_blank_file(self) -> bool:
         """True if the file is missing or empty (older versions created an empty file)."""
         return not self.filepath.exists() or self.filepath.stat().st_size == 0
@@ -496,8 +499,9 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
         :param data: Iterable of `Serializable` instances.
         :param validator: Optional per-item validator/transformer.
         :param meta: Optional callable returning a metadata dict for each item.
-        :raises StorageError: If an entry cannot be written.
+        :raises StorageError: If the store is open in read mode, or an entry cannot be written.
         """
+        self._check_writable()
         with self._released_handle():
             self.filepath.parent.mkdir(parents=True, exist_ok=True)
             temporary = get_partial_path(self.filepath)
@@ -527,6 +531,7 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
         validator: DataValidator[SerializableT] | None = None,
         meta: typing.Callable[[SerializableT], dict[str, typing.Any]] | None = None,
     ) -> EntryMeta:
+        self._check_writable()
         with self._get_file("a") as f:
             index = self._pending_count if self._handle is not None else self._next_index(f)
 
@@ -658,6 +663,7 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
             return select_from_array(value, path=path, selection=selection)
 
     def flush(self) -> None:
+        self._check_writable()
         self.dump([])
 
     def __repr__(self) -> str:

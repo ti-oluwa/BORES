@@ -329,6 +329,25 @@ class TestAppend:
         assert [sample.step for sample in store.load(Sample)] == [1]
 
 
+class TestReadMode:
+    """A store opened with `mode="r"` refuses every change, and keeps its entries."""
+
+    @pytest.mark.parametrize("change", ["append", "dump", "flush"])
+    def test_a_change_is_refused_and_nothing_is_lost(self, store: DataStore, change: str) -> None:
+        store.dump([make_sample(step=0), make_sample(step=1)])
+        with store(mode="r"):
+            with pytest.raises(StorageError, match="read mode"):
+                if change == "append":
+                    store.append(make_sample(step=2))
+                elif change == "dump":
+                    store.dump([])
+                else:
+                    store.flush()
+        assert [sample.step for sample in store.load(Sample)] == [0, 1]
+        store.append(make_sample(step=2))  # the next session is not bound by it
+        assert store.count() == 3
+
+
 class TestLoad:
     """`load` picks entries by index or by metadata and can transform them."""
 

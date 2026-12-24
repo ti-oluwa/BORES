@@ -141,10 +141,8 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
             "data": to_storable(item.dump()),
         }
 
-    def _check_writable(self) -> None:
-        """Raises `StorageError` if the store was opened to be read only."""
-        if self._read_only:
-            raise StorageError(f"{self!r} is open in read mode, so it cannot be changed")
+    def _is_read_only(self) -> bool:
+        return self._read_only
 
     def _items(self) -> list[EntryRecord]:
         """The open handle if there is one, otherwise a fresh read of the file."""

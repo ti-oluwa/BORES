@@ -107,6 +107,20 @@ class DataStore(ABC, typing.Generic[SerializableT, HandleT]):
         self._handle: HandleT | None = None
         """The open handle. `None` means "no persistent handle; open/close per call"."""
 
+    def _is_read_only(self) -> bool:
+        """True if the store is open with `mode="r"`. A store that can be opened that way says so."""
+        return False
+
+    def _check_writable(self) -> None:
+        """
+        Raises if the store was opened to be read only. Every method that changes the store calls
+        this first, so that read mode protects it from `dump` and `flush` as well as `append`.
+
+        :raises StorageError: If the store is open in read mode.
+        """
+        if self._is_read_only():
+            raise StorageError(f"{self!r} is open in read mode, so it cannot be changed")
+
     @abstractmethod
     def open(self, **kwargs: typing.Any) -> None:
         """
