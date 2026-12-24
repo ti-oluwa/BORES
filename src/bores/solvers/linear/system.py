@@ -423,6 +423,7 @@ def solve_linear_system(
 
     tolerance = float(newton_options.linear_tolerance if tolerance is None else tolerance)
     system_matrix: sparse.csr_array | None = None
+    scaled_matrix: sparse.csr_array | None = None
     system_rhs, column_scale = rhs, None
     if border is not None:
         matrix = get_matrix()
@@ -440,11 +441,12 @@ def solve_linear_system(
             )
 
     if newton_options.linear_scaling is not None:
-        system_matrix, system_rhs, column_scale = scale_system(
+        scaled_matrix, system_rhs, column_scale = scale_system(
             get_matrix(),  # type: ignore[arg-type]
             rhs,
             methods=newton_options.linear_scaling,
         )
+        system_matrix = scaled_matrix
 
     solution = None
     compiled: KrylovSolution | None = None
@@ -452,9 +454,9 @@ def solve_linear_system(
         # Scaling keeps the 3x3 block pattern (each scale is diagonal), so the scaled matrix
         # goes back to blocks, and the solution is unscaled below like any other.
         compiled_blocked = (
-            system_matrix.tobsr(blocksize=(block_size, block_size))  # type: ignore[union-attr]
-            if scaled
-            else blocked
+            blocked
+            if scaled_matrix is None
+            else scaled_matrix.tobsr(blocksize=(block_size, block_size))
         )
         for name in (solver,) if isinstance(solver, str) else solver:
             if name not in COMPILED_SOLVERS:
@@ -490,6 +492,7 @@ def solve_linear_system(
 
     if column_scale is not None:
         solution = solution * column_scale
+
     if border is not None:
         solution = solution[: rhs.shape[0]]
 
@@ -502,6 +505,7 @@ def solve_linear_system(
         return LinearSolveResult(
             residual_norm=compiled.residual_norm, iterations=compiled.iterations
         )
+
     if border is not None:
         # The matrix without the cells' own entries of the coupling, with the coupling
         applied = (get_matrix() - border.diagonal) @ solution + border.u @ (
