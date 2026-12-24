@@ -15,7 +15,13 @@ from bores.datastructures import (
 from bores.errors import ValidationError
 from bores.grids.base import Grid
 from bores.grids.factories.cartesian import make_cartesian_grid
-from bores.grids.io.grdecl import GridImportError, build_grdecl_text, dump_grdecl, load_grdecl
+from bores.grids.io.grdecl import (
+    GridImportError,
+    build_grdecl_text,
+    count_laterally_disconnected_pairs,
+    dump_grdecl,
+    load_grdecl,
+)
 from bores.types import Number, UnitSystem
 from tests.factories import DATA_DIR
 
@@ -321,6 +327,43 @@ class TestBlockCentredGeometry:
         )
         with pytest.warns(UserWarning, match="do not overlap"):
             load_grdecl(write_deck(tmp_path, deck), unit_system=UnitSystem.FIELD)
+
+    @staticmethod
+    def stepped_deck(*, tops: list[int], dz: list[int]) -> str:
+        columns = len(tops)
+        return (
+            f"SPECGRID\n{columns} 1 1 1 F /\nGRIDUNIT\nFEET /\n"
+            + keyword("DX", [10] * columns)
+            + keyword("DY", [12] * columns)
+            + keyword("DZ", dz)
+            + keyword("TOPS", tops)
+        )
+
+    def test_the_warning_says_how_many_of_the_pairs_do_not_overlap_and_what_that_means(
+        self, tmp_path: Path
+    ) -> None:
+        # Of the three pairs, the first overlaps and the other two are a step of 10 apart
+        deck = self.stepped_deck(tops=[1000, 1001, 1011, 1021], dz=[2, 2, 2, 2])
+        with pytest.warns(UserWarning, match="do not overlap") as record:
+            load_grdecl(write_deck(tmp_path, deck), unit_system=UnitSystem.FIELD)
+        message = str(record[0].message)
+        assert message.startswith("2 of 3 pairs")
+        assert "no flow passes directly" in message
+        assert "COORD" in message
+        assert "ZCORN" in message
+
+    def test_the_warning_points_at_the_code_that_loaded_the_grid(self, tmp_path: Path) -> None:
+        deck = self.stepped_deck(tops=[1000, 1010], dz=[2, 2])
+        with pytest.warns(UserWarning, match="do not overlap") as record:
+            load_grdecl(write_deck(tmp_path, deck), unit_system=UnitSystem.FIELD)
+        assert record[0].filename == __file__
+
+    def test_inactive_cells_are_not_counted_in_the_pairs(self) -> None:
+        tops = np.array([[[1000.0, 1010.0, 1020.0]]])
+        counts = count_laterally_disconnected_pairs(
+            tops, np.full_like(tops, 2.0), np.array([[[1, 1, 0]]], dtype=np.int32)
+        )
+        assert counts == (1, 1)
 
     def test_actnum_in_a_cartesian_deck_is_applied(self, tmp_path: Path) -> None:
         actnum = [1] * N

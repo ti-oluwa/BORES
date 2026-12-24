@@ -23,6 +23,7 @@ Both grid types also emit (when present on the grid):
 `FAULTS`, `MULTFLT`, `NNC`, `PINCH`.
 """
 
+import sys
 import typing
 import warnings
 from pathlib import Path
@@ -434,23 +435,53 @@ def cartesian_corner_point_arrays(
     return coord, zcorn
 
 
+class LateralPairCounts(typing.NamedTuple):
+    """How many pairs of active cells side by side in a layer share no depth range."""
+
+    disconnected: int
+    """Pairs that share no depth range."""
+
+    total: int
+    """Pairs of active cells that are neighbours along i or j in the same layer."""
+
+
+def get_external_stacklevel() -> int:
+    """
+    Returns the `stacklevel` that attributes a warning to the first caller outside the `bores`
+    package, so that it points at the code that called the library. Call it from the function that
+    warns.
+
+    :returns: The `stacklevel` of the `warnings.warn` call that follows.
+    """
+    frame = sys._getframe(1)
+    level = 1
+    while (
+        frame.f_back is not None and frame.f_globals.get("__name__", "").split(".")[0] == "bores"
+    ):
+        frame = frame.f_back
+        level += 1
+    return level
+
+
 def count_laterally_disconnected_pairs(
     cell_tops: npt.NDArray[np.float64],
     cell_thicknesses: npt.NDArray[np.float64],
     actnum: npt.NDArray[np.int32] | None,
-) -> int:
+) -> LateralPairCounts:
     """
-    Counts pairs of active cells that are neighbours along i or j in the same layer but share
-    no depth range, because the step in `TOPS` between them is larger than their thickness.
+    Counts pairs of active cells that are neighbours along i or j in the same layer, and how many
+    of them share no depth range, because the step in `TOPS` between them is at least their
+    thickness.
 
     :param cell_tops: Shape `(nz, ny, nx)` depth of each cell's top.
     :param cell_thicknesses: Shape `(nz, ny, nx)` thickness of each cell.
     :param actnum: Shape `(nz, ny, nx)` activation flags, or `None` for all active.
-    :returns: Number of such pairs.
+    :returns: The number of pairs that share no depth range, and the number of pairs.
     """
     cell_bottoms = cell_tops + cell_thicknesses
     active = np.ones(cell_tops.shape, dtype=bool) if actnum is None else actnum > 0
     count = 0
+    total = 0
     for axis in (1, 2):
         ahead = [slice(None)] * 3
         behind = [slice(None)] * 3
@@ -461,7 +492,8 @@ def count_laterally_disconnected_pairs(
         highest_top = np.maximum(cell_tops[ahead_index], cell_tops[behind_index])
         lowest_bottom = np.minimum(cell_bottoms[ahead_index], cell_bottoms[behind_index])
         count += int(np.count_nonzero(both_active & (highest_top >= lowest_bottom)))
-    return count
+        total += int(np.count_nonzero(both_active))
+    return LateralPairCounts(disconnected=count, total=total)
 
 
 def load_grdecl(
@@ -859,13 +891,16 @@ def assemble_cartesian_grid(
             **multipliers,  # type: ignore
         )
 
-    n_disconnected = count_laterally_disconnected_pairs(cell_tops, dz_cells, actnum)
-    if n_disconnected:
+    pairs = count_laterally_disconnected_pairs(cell_tops, dz_cells, actnum)
+    if pairs.disconnected:
         warnings.warn(
-            f"{n_disconnected} laterally adjacent active cell pair(s) do not overlap in depth "
-            "(a TOPS step larger than DZ); they are connected by overlap, not as logical "
-            "neighbours.",
-            stacklevel=3,
+            f"{pairs.disconnected} of {pairs.total} pairs of side-by-side active cells do not "
+            "overlap in depth, because the step in `TOPS` between them is at least the cell "
+            "thickness. Cells are connected where their faces overlap, so no flow passes directly "
+            "between the two cells of such a pair; each one flows to the cells of other layers "
+            "that it touches across that side. If the layers are meant to be continuous, as in a "
+            "dipping reservoir, give the grid with `COORD` and `ZCORN`.",
+            stacklevel=get_external_stacklevel(),
         )
     coord, zcorn = cartesian_corner_point_arrays(dx_1d, dy_1d, cell_tops, dz_cells)
     meta["source_format"] = "grdecl_corner_point"
