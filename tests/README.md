@@ -58,6 +58,9 @@ Add by hand:
   packages, outside `tests/integration/`. Put it on the test or class, or use
   `pytestmark = pytest.mark.integration` for a module.
 - `slow` for a test that takes more than a few seconds. It is skipped unless `--run-slow` is given.
+- `network` for a test that needs real NFS or SMB mounts and a second machine (`tests/filesystem/test_network.py`).
+  It is skipped unless `BORES_NETWORK_DIRECTORIES` is set. Everything that can be faked (a list of mounts, a
+  `platform="win32"` argument, a `PermissionError` that is raised twice) is a plain unit test instead.
 
 Run a slice with the Makefile, passing pytest arguments with `ARGS`:
 
@@ -73,3 +76,16 @@ make check                         # ruff check and format --check
 ```
 
 or combine markers directly: `uv run pytest tests -m "wells and integration"`.
+
+## Network file systems and Windows
+
+`bores.filesystem.mounts`, the retries on Windows and the checks of Windows paths are tested in
+`tests/filesystem` and `tests/serde/stores` with made-up mounts and `platform="win32"` arguments, and
+run everywhere. What only a real file system shows is in `tests/filesystem/test_network.py`, marked `network`.
+`scripts/docker/network/run.sh` starts a server and two privileged clients in Docker, mounts NFS 4, NFS 3,
+NFS 3 with `nolock`, SMB and SMB with `nobrl`, and runs `pytest -m network` on the first client, which
+starts the processes of "the other machine" on the second over ssh. It loads the `nfsd` and `cifs`
+kernel modules on the host (it does not unload them), needs several GB of disk for the image, and removes
+its containers, volumes and image when it ends. `BORES_NETWORK_DIRECTORIES` is a comma separated list of
+`<directory>:<shared|local>`, and `BORES_NETWORK_PEER` is the command that runs another command on the
+second machine. Tests that need Windows use `pytest.mark.skipif(sys.platform != "win32")`.

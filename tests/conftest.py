@@ -1,5 +1,6 @@
-"""Root configuration: the `src` path, directory-based markers, and the opt-in `slow` marker."""
+"""Root configuration: the `src` path, directory-based markers, and the opt-in `slow` and `network` markers."""
 
+import os
 import pathlib
 import sys
 
@@ -54,6 +55,10 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     skips `slow` tests unless `--run-slow` was passed.
     """
     skip_slow = pytest.mark.skip(reason="use --run-slow to run slow tests")
+    skip_network = pytest.mark.skip(
+        reason="set BORES_NETWORK_DIRECTORIES to run tests on network file systems"
+    )
+    has_network = bool(os.environ.get("BORES_NETWORK_DIRECTORIES"))
     run_slow = config.getoption("--run-slow")
     for item in items:
         parts = item.path.relative_to(TESTS_DIR).parent.parts
@@ -66,3 +71,5 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             item.add_marker(pytest.mark.unit)
         if not run_slow and item.get_closest_marker("slow") is not None:
             item.add_marker(skip_slow)
+        if not has_network and item.get_closest_marker("network") is not None:
+            item.add_marker(skip_network)

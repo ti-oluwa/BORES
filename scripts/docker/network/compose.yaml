@@ -1,0 +1,30 @@
+# The file server and two clients of the network tests. The exports are volumes, not overlayfs.
+# NFS 3 and NFS 4 have separate exports: mixed, each NFS 3 delete waited seconds for NFS 4
+# delegations.
+services:
+  server:
+    build: .
+    privileged: true
+    hostname: server
+    entrypoint: ["/repo/scripts/docker/network/server.sh"]
+    volumes:
+      - ../../..:/repo:ro
+      - nfs3-export:/export/nfs3
+      - nfs4-export:/export/nfs4
+      - smb-export:/export/smb
+  client1: &client
+    build: .
+    privileged: true
+    hostname: client1
+    command: ["sleep", "infinity"]
+    depends_on: [server]
+    volumes:
+      - ../../..:/repo
+  client2:
+    <<: *client
+    hostname: client2
+
+volumes:
+  nfs3-export:
+  nfs4-export:
+  smb-export:

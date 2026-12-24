@@ -119,6 +119,7 @@ markers = [
     "solvers: tests of `bores.solvers`.",
     "integration: exercises several packages together, such as loading a case from a deck.",
     "slow: takes more than a few seconds. Skipped unless `--run-slow` is passed.",
+    "network: needs real NFS or SMB mounts and a second machine. Skipped unless BORES_NETWORK_DIRECTORIES is set (scripts/docker/network/run.sh).",
 ]
 
 [tool.ruff]

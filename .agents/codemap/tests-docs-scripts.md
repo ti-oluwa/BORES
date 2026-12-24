@@ -21,3 +21,5 @@ Gaps worth knowing: `serde/registry`, `schedule/events`, most `reservoir/boundar
 ## Known state (2026-12-18)
 - Suite green: 4315 passed, 129 skipped (polars not installed, slow opt-in).
 - A numba `ReferenceError: underlying object has vanished` was seen once in `tests/wells/resolution/test_derivatives.py` under `--run-slow`; it did not reproduce.
+
+- `scripts/docker/network/` (`run.sh`, `compose.yaml`, `Dockerfile`, `server.sh`): NFS 4, NFS 3, `nolock`, SMB and `nobrl` mounts on two privileged clients, runs `pytest -m network` (`tests/filesystem/test_network.py`, skipped unless `BORES_NETWORK_DIRECTORIES` is set). Not run in CI; written from the platform review and not yet run.
