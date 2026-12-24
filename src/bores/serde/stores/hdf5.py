@@ -1,6 +1,7 @@
 """HDF5 storage backend"""
 
 import logging
+import shutil
 import typing
 from collections.abc import Mapping
 from contextlib import contextmanager, suppress
@@ -77,6 +78,14 @@ makes files 10 to 20% smaller.
 
 DEFAULT_HDF5_FLUSH_INTERVAL: Integer = 1
 """Entries appended to an open `HDF5Store` between flushes. One flushes each entry."""
+
+DEFAULT_HDF5_MINIMUM_FREE_SPACE: Integer = 64 * 1024 * 1024
+"""
+Bytes that must stay free on the disk after an entry is written, as a margin for HDF5's own
+bookkeeping and for other programs. HDF5 crashes the whole process when the disk fills in the
+middle of a write, so `HDF5Store` refuses a write that would come closer than this. 64 MiB is
+a few entries of a Norne-size state. `0` checks only that the entry itself fits.
+"""
 
 _SEQUENCE_ATTR = "_sequence"
 """Layout 2: marks a group as a sequence of mappings (its children are named `0`, `1`, ...)."""
@@ -200,6 +209,7 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
         native_arrays: Boolean = True,
         native_array_min_size: Integer = NATIVE_ARRAY_MIN_SIZE,
         flush_interval: Integer = DEFAULT_HDF5_FLUSH_INTERVAL,
+        minimum_free_space: Integer = DEFAULT_HDF5_MINIMUM_FREE_SPACE,
     ):
         """
         Initializes the store. No file is created until something is written.
@@ -224,9 +234,20 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
             is killed can lose the whole file, not only the entries since the last flush, if it
             dies while HDF5 has written part of its changes, so raise this only for data that
             can be made again.
+        :param minimum_free_space: Bytes that must stay free on the disk after an entry is
+            written. A write that would leave less raises `StorageError`, because HDF5 crashes
+            the whole process when the disk fills up. The check compares the uncompressed size
+            of the entry with the free space of the directory, so it cannot see a disk quota,
+            a file size limit (`ulimit -f`) or a network disk that fills later. `0` only checks
+            that the entry fits.
         :raises StorageError: If filepath is invalid or has wrong extension
-        :raises ValidationError: If `chunk_bytes` or `flush_interval` is less than one.
+        :raises ValidationError: If `chunk_bytes` or `flush_interval` is less than one, or
+            `minimum_free_space` is negative.
         """
+        if minimum_free_space < 0:
+            raise ValidationError(
+                f"`minimum_free_space` cannot be negative; got {minimum_free_space}."
+            )
         if chunk_bytes < 1 or flush_interval < 1:
             raise ValidationError(
                 "`chunk_bytes` and `flush_interval` must be at least 1; got "
@@ -240,6 +261,7 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
         self.shuffle = shuffle
         self.chunk_bytes = chunk_bytes
         self.flush_interval = flush_interval
+        self.minimum_free_space = minimum_free_space
         self.native_arrays = native_arrays
         self.native_array_min_size = native_array_min_size
         # Index the next appended entry gets. Seeded when a handle is opened and kept in memory
@@ -393,6 +415,20 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
         with native_ndarrays(min_size=self.native_array_min_size):
             return item.dump()
 
+    def _check_free_space(self, size: Integer) -> None:
+        """
+        Refuses a write that would leave less than `minimum_free_space` on the disk.
+
+        :param size: Bytes about to be written, before compression.
+        :raises StorageError: If the disk has too little room.
+        """
+        free = shutil.disk_usage(self.filepath.parent).free
+        if free - size < self.minimum_free_space:
+            raise StorageError(
+                f"Not enough free space to write {size:,} bytes to {self.filepath}: "
+                f"{free:,} bytes are free and {self.minimum_free_space:,} must stay free"
+            )
+
     def _write_entry(
         self,
         f: h5py.File,
@@ -408,6 +444,7 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
             separator="/",
             native_array_min_size=self.native_array_min_size if self.native_arrays else None,
         )
+        self._check_free_space(sum(array.nbytes for array in arrays.values()) + document.nbytes)
         item_group = f.create_group(group_name)
         for name, array in arrays.items():
             self._create_dataset(group=item_group, name=name, data=array)

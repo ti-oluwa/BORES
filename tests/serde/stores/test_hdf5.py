@@ -163,6 +163,65 @@ class TestCrashRecovery:
         assert next(store.load(Sample)).step == 1
 
 
+class FreeSpace(typing.NamedTuple):
+    total: int
+    used: int
+    free: int
+
+
+class TestFullDisk:
+    """A write that would fill the disk is refused before HDF5 can crash the process."""
+
+    @staticmethod
+    def set_free_space(monkeypatch: pytest.MonkeyPatch, *, free: int) -> None:
+        monkeypatch.setattr(
+            "bores.serde.stores.hdf5.shutil.disk_usage",
+            lambda path: FreeSpace(total=10**12, used=10**12 - free, free=free),
+        )
+
+    def test_an_append_with_too_little_room_raises_and_keeps_the_earlier_entries(
+        self, store: HDF5Store, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        store.append(make_sample(step=0))
+        self.set_free_space(monkeypatch, free=1024)
+        with pytest.raises(StorageError, match="free space"):
+            store.append(make_sample(step=1))
+        monkeypatch.undo()
+        assert [sample.step for sample in store.load(Sample)] == [0]
+
+    def test_an_open_store_is_refused_too(
+        self, store: HDF5Store, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        with store(mode="a"):
+            store.append(make_sample(step=0))
+            self.set_free_space(monkeypatch, free=1024)
+            with pytest.raises(StorageError, match="free space"):
+                store.append(make_sample(step=1))
+            monkeypatch.undo()
+            store.append(make_sample(step=1))
+        assert store.count() == 2
+
+    def test_the_margin_is_a_setting(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self.set_free_space(monkeypatch, free=10 * 1024 * 1024)
+        strict = HDF5Store(tmp_path / "strict.h5", minimum_free_space=20 * 1024 * 1024)
+        lenient = HDF5Store(tmp_path / "lenient.h5", minimum_free_space=0)
+        with pytest.raises(StorageError, match="free space"):
+            strict.append(make_sample(step=0))
+        lenient.append(make_sample(step=0))
+        assert lenient.count() == 1
+
+    def test_the_size_of_the_entry_counts_besides_the_margin(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # 20 * 20 * 12 cells of float64 are 38 kB: more than the room that is left
+        self.set_free_space(monkeypatch, free=20_000)
+        store = HDF5Store(tmp_path / "data.h5", minimum_free_space=0)
+        with pytest.raises(StorageError, match="free space"):
+            store.append(make_sample(step=0, shape=LARGE_GRID))
+
+
 class TestFailures:
     """Problems are reported, not swallowed."""
 
