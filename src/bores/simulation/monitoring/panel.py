@@ -300,7 +300,7 @@ class LivePanelObserver(RunObserver):
         )
 
         setup = Table(title="Run", title_justify="left", box=None, pad_edge=False)
-        for column in ("units", "cells", "active", "wells", "precision", "memory", "CNV tol"):
+        for column in ("units", "cells", "active", "wells", "precision", "memory", "CNV tol."):
             setup.add_column(column, justify="right", style="cyan")
 
         setup.add_row(
