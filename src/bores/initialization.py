@@ -699,7 +699,7 @@ def get_maximum_water_saturation(
     else:
         largest = np.ones(1)
     return typing.cast(
-        "CellArray", np.array(np.broadcast_to(largest, (n_cells,)), dtype=np.float64)
+        "CellArray", np.array(np.broadcast_to(largest, (int(n_cells),)), dtype=np.float64)
     )
 
 
@@ -749,8 +749,10 @@ def get_table_saturation_points(
         table = capillary_pressure
     else:
         table = None
+
     if table is None:
         return np.empty(0)
+
     axis = np.asarray(table.reference_saturation, dtype=np.float64)
     phase = table.get_reference_axis_phase()
     if curve == "gas":
@@ -766,7 +768,7 @@ def get_table_saturation_points(
         points = 1.0 - axis
     else:
         return np.empty(0)
-    return np.sort(points)
+    return typing.cast("NumberArray[OneDimension]", np.sort(points))
 
 
 def get_table_saturation_fractions(
@@ -806,7 +808,9 @@ def get_table_saturation_fractions(
         own = (points - points[0]) / span if span > 0.0 else np.empty(0)
     own = own[(own > 0.0) & (own < 1.0)].astype(fractions.dtype, copy=False)
     merged = np.sort(np.concatenate((fractions, own)))
-    return merged[np.concatenate(([True], np.diff(merged) > 1e-9))]
+    return typing.cast(
+        "NumberArray[OneDimension]", merged[np.concatenate(([True], np.diff(merged) > 1e-9))]
+    )
 
 
 def get_saturations_from_capillary_pressure(
