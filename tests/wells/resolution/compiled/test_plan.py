@@ -311,3 +311,68 @@ class TestSelectionByTubing:
             system, workspace, tubing=make_vfp_tables(), mode=ConnectionPressureMode.HYDRAULIC
         )
         assert selection.taken == []
+
+
+class TestSelectionByTarget:
+    """A producer held to a zero rate is resolved as a stopped well, so the compiled pass leaves it."""
+
+    @staticmethod
+    def select(system: CompiledWellSystem, workspace: WellsWorkspace) -> WellSelection:
+        selection = select_wells(
+            compiled_system=system,
+            workspace=workspace,
+            spec=WellControlSpec(connection_pressure_mode=ConnectionPressureMode.UNIFORM_BHP),
+            get_tubing_performance=lambda row: None,
+            get_surface_sample=None,
+        )
+        assert selection is not None
+        return selection
+
+    @pytest.mark.parametrize(
+        "mode",
+        [
+            ProducerControlModeTag.OIL_RATE,
+            ProducerControlModeTag.WATER_RATE,
+            ProducerControlModeTag.GAS_RATE,
+            ProducerControlModeTag.LIQUID_RATE,
+            ProducerControlModeTag.RESERVOIR_VOLUME_RATE,
+            ProducerControlModeTag.HISTORY_RESERVOIR_VOLUME_RATE,
+        ],
+    )
+    def test_a_producer_with_a_zero_rate_target_is_left_out(
+        self, mode: ProducerControlModeTag
+    ) -> None:
+        system, workspace = make_mixed_wells(n_wells=3)
+        system.controls.control_modes[1] = mode
+        system.controls.target_rates[1] = 0.0
+        assert self.select(system, workspace).taken == [0, 2]
+
+    def test_a_producer_with_a_rate_target_is_taken(self) -> None:
+        system, workspace = make_mixed_wells(n_wells=3)
+        system.controls.control_modes[1] = ProducerControlModeTag.OIL_RATE
+        system.controls.target_rates[1] = 100.0
+        assert self.select(system, workspace).taken == [0, 1, 2]
+
+    def test_a_bottom_hole_pressure_control_with_a_zero_rate_is_taken(self) -> None:
+        system, workspace = make_mixed_wells(n_wells=3)
+        system.controls.target_rates[1] = 0.0
+        assert self.select(system, workspace).taken == [0, 1, 2]
+
+    def test_a_target_that_changes_to_zero_and_back_moves_the_well_out_and_in_again(self) -> None:
+        system, workspace = make_mixed_wells(n_wells=3)
+        system.controls.control_modes[1] = ProducerControlModeTag.OIL_RATE
+        system.controls.target_rates[1] = 100.0
+        assert self.select(system, workspace).taken == [0, 1, 2]
+        system.controls.target_rates[1] = 0.0
+        assert self.select(system, workspace).taken == [0, 2]
+        system.controls.target_rates[1] = 100.0
+        assert self.select(system, workspace).taken == [0, 1, 2]
+
+    def test_a_group_allocation_of_zero_to_a_member_leaves_it_out(self) -> None:
+        system, workspace = make_mixed_wells(n_wells=3)
+        system.controls.control_modes[1] = ProducerControlModeTag.GROUP
+        workspace.group_control_modes[1] = ProducerControlModeTag.OIL_RATE
+        workspace.group_target_rates[1] = 0.0
+        assert self.select(system, workspace).taken == [0, 2]
+        workspace.group_target_rates[1] = 50.0
+        assert self.select(system, workspace).taken == [0, 1, 2]

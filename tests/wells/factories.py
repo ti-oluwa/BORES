@@ -468,6 +468,12 @@ def make_connection_fluids(*, count: int = 3, dtype: np.dtype | None = None) -> 
     )
 
 
+def make_crossflow_fluids(*, dtype: np.dtype | None = None) -> ConnectionFluids:
+    """The `CROSSFLOW` connection conditions, whose deepest connection is at a higher pressure."""
+    dtype = np.dtype(get_compute_dtype()) if dtype is None else dtype
+    return compile_connection_fluids(connection_samples=make_samples(*CROSSFLOW), dtype=dtype)
+
+
 def make_mixed_wells(
     *, n_wells: int = 12, n_connections: int = 3
 ) -> tuple[CompiledWellSystem, WellsWorkspace]:
@@ -506,10 +512,19 @@ def make_mixed_wells(
     return system, workspace
 
 
-def resolve_well_workspace(well: Well, *, compiled: bool) -> WellsWorkspace:
-    """Resolves a `Well` once, with the compiled pass or one well at a time."""
+def resolve_well_workspace(
+    well: Well, *, compiled: bool, fluids: ConnectionFluids | None = None
+) -> WellsWorkspace:
+    """
+    Resolves a `Well` once, with the compiled pass or one well at a time.
+
+    :param well: The well.
+    :param compiled: Whether to take the compiled pass.
+    :param fluids: The connection conditions, the first connections of `NORMAL` if not given.
+    :returns: The workspace the well was resolved into.
+    """
     spec = attrs.evolve(well.spec, use_compiled_resolution=compiled)
-    fluids = make_connection_fluids(count=well.n)
+    fluids = make_connection_fluids(count=well.n) if fluids is None else fluids
     resolve_wells(
         compiled_system=well.system,
         workspace=well.workspace,

@@ -9,7 +9,7 @@ from bores.types import Number, PhaseValues
 from bores.wells.compile import FluidPhaseTag, InjectorControlModeTag, ProducerControlModeTag
 from bores.wells.resolution.engine import get_rate_target_value, warn_if_rate_target_missed
 from bores.wells.resolution.spec import ConnectionPressureMode
-from tests.wells.factories import Well, resolve_well_workspace
+from tests.wells.factories import Well, make_crossflow_fluids, resolve_well_workspace
 
 LOGGER = "bores.wells.resolution.engine"
 
@@ -121,3 +121,39 @@ class TestResolvedWellWarnings:
         with caplog.at_level(logging.WARNING, logger=LOGGER):
             self.resolve(target_rate=1000.0, compiled=compiled)
         assert caplog.text == ""
+
+
+class TestZeroRateTargetProducer:
+    """A producer asked for no rate flows nothing in total, whatever phase the target names."""
+
+    @staticmethod
+    def get_total_reservoir_flow(*, mode: ProducerControlModeTag, compiled: bool) -> Number:
+        well = Well(kind="producer", mode=ConnectionPressureMode.UNIFORM_BHP, bhp=1000.0)
+        well.system.controls.control_modes[0] = mode
+        well.system.controls.target_rates[0] = 0.0
+        workspace = resolve_well_workspace(well, compiled=compiled, fluids=make_crossflow_fluids())
+        return float(
+            (
+                workspace.connection_oil_rates
+                + workspace.connection_water_rates
+                + workspace.connection_gas_rates
+            ).sum()
+        )
+
+    @pytest.mark.parametrize("compiled", [False, True], ids=["one_at_a_time", "compiled"])
+    @pytest.mark.parametrize(
+        "mode",
+        [
+            ProducerControlModeTag.OIL_RATE,
+            ProducerControlModeTag.WATER_RATE,
+            ProducerControlModeTag.GAS_RATE,
+            ProducerControlModeTag.LIQUID_RATE,
+            ProducerControlModeTag.RESERVOIR_VOLUME_RATE,
+        ],
+    )
+    def test_the_connections_exchange_fluid_through_the_well_and_nothing_enters_or_leaves(
+        self, mode: ProducerControlModeTag, compiled: bool
+    ) -> None:
+        total = self.get_total_reservoir_flow(mode=mode, compiled=compiled)
+        # What the crossflowing connections swap is tens of thousands of rb/d
+        assert abs(total) < 1.0

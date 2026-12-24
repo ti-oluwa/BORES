@@ -11,6 +11,7 @@ from bores.blackoil.pvt.data import get_stb_to_volume_factor
 from bores.constants import c
 from bores.errors import StopSimulation, ValidationError
 from bores.types import (
+    Boolean,
     IntArray,
     Integer,
     Number,
@@ -347,6 +348,41 @@ def report_tubing_head_pressure(
     return None
 
 
+ZERO_RATE_PRODUCER_MODES = (
+    ProducerControlModeTag.OIL_RATE,
+    ProducerControlModeTag.WATER_RATE,
+    ProducerControlModeTag.GAS_RATE,
+    ProducerControlModeTag.LIQUID_RATE,
+    ProducerControlModeTag.RESERVOIR_VOLUME_RATE,
+    ProducerControlModeTag.HISTORY_RESERVOIR_VOLUME_RATE,
+)
+"""The producer control modes that hold a well to a rate, so that a target of zero stops it."""
+
+
+def is_held_to_zero_rate(
+    *, is_injector: Boolean, control_mode: Integer, target_rate: Number
+) -> Boolean:
+    """
+    Whether a well's control asks it for no rate at all, and so holds it to no flow in total.
+
+    A producer asked for zero oil, water, gas, liquid or reservoir volume is resolved as a stopped
+    well, as OPM Flow does, whichever phase the target names: nothing leaves or enters the well
+    in total, and its connections only exchange fluid through the wellbore. Held to zero of one
+    phase only, a well with crossflow can meet its target at many pressures, such as with gas
+    alone flowing, and take fluid from nowhere. A history-matched well whose measured rates are
+    all zero has a target of zero, so it is held to nothing too.
+
+    :param is_injector: Whether the well is an injector. An injector held to zero rate is a
+        rate solve like any other.
+    :param control_mode: The control mode tag in effect, after a group allocation took its place.
+    :param target_rate: The rate target in effect, after a group allocation took its place.
+    :returns: `True` for a producer under a rate control whose target is zero.
+    """
+    return (
+        not is_injector and control_mode in ZERO_RATE_PRODUCER_MODES and bool(target_rate == 0.0)
+    )
+
+
 def resolve_well_control(
     *,
     compiled_system: CompiledWellSystem,
@@ -449,7 +485,11 @@ def resolve_well_control(
         connection_fluids=connection_fluids,
     )
 
-    is_stopped = compiled_system.open_statuses[well_row] == STOPPED_WELL_TAG
+    is_stopped = compiled_system.open_statuses[well_row] == STOPPED_WELL_TAG or (
+        is_held_to_zero_rate(
+            is_injector=is_injector, control_mode=control_mode, target_rate=target_rate
+        )
+    )
     if is_stopped:
         injected_phase = controls.injected_phases[well_row]
         relevant_phases = phase_mask(injected_phase) if is_injector else ALL_PHASES

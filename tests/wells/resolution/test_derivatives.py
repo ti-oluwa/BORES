@@ -12,6 +12,7 @@ from bores.precision import with_precision
 from bores.types import FloatArray, Number, OneDimension, Orientation, PhaseValues
 from bores.wells.base import FluidPhase
 from bores.wells.compile import (
+    STOPPED_WELL_TAG,
     InjectorControlModeTag,
     ProducerControlModeTag,
     compile_well_system,
@@ -696,3 +697,64 @@ class TestVfpTubingHeadPressureDerivatives:
         assert len(dthp_dq_connection) == 6
         assert any(value != 0.0 for value in dthp_dq_connection)
         assert evaluations > 8
+
+
+class TestControlOfAStoppedWell:
+    """A stopped well, and a producer held to a zero rate, are held to no flow in total."""
+
+    @staticmethod
+    def make_zero_flow_well(*, how: str) -> Well:
+        well = Well(kind="producer", bhp=1500.0)
+        if how == "stopped":
+            well.system.open_statuses[0] = STOPPED_WELL_TAG
+        else:
+            set_control(well, ProducerControlModeTag[how], target_rate=0.0)
+        return well
+
+    @pytest.mark.parametrize("how", ["stopped", "OIL_RATE", "GAS_RATE", "RESERVOIR_VOLUME_RATE"])
+    def test_the_control_row_sums_the_reservoir_rate_of_every_phase(self, how: str) -> None:
+        well = self.make_zero_flow_well(how=how)
+        well.resolve(*CROSSFLOW, derivatives=True)
+        derivatives = get_well_derivatives(
+            compiled_system=well.system, workspace=well.workspace, well_row=0
+        )
+        row = get_control_derivatives(
+            compiled_system=well.system, workspace=well.workspace, well_row=0
+        )
+        assert row.quantity == "reservoir_rate"
+        np.testing.assert_allclose(row.dr_dx, derivatives.dq_dx_well.sum(axis=1))
+        np.testing.assert_allclose(row.dr_dbhp, derivatives.dq_dbhp_well.sum())
+
+    def test_the_control_row_of_a_stopped_injector_counts_only_the_injected_phase(self) -> None:
+        well = Well(kind="injector", bhp=4000.0, injected=FluidPhase.WATER)
+        well.system.open_statuses[0] = STOPPED_WELL_TAG
+        well.resolve(*CROSSFLOW, derivatives=True)
+        derivatives = get_well_derivatives(
+            compiled_system=well.system, workspace=well.workspace, well_row=0
+        )
+        row = get_control_derivatives(
+            compiled_system=well.system, workspace=well.workspace, well_row=0
+        )
+        assert row.quantity == "reservoir_rate"
+        np.testing.assert_allclose(row.dr_dx, derivatives.dq_dx_well[:, 1, :])
+
+    @pytest.mark.parametrize("how", ["stopped", "OIL_RATE"])
+    def test_the_bottom_hole_pressure_follows_the_cells_as_the_control_row_says(
+        self, how: str
+    ) -> None:
+        well = self.make_zero_flow_well(how=how)
+        pressures, water, gas = CROSSFLOW
+        well.resolve(*CROSSFLOW, derivatives=True)
+        row = get_control_derivatives(
+            compiled_system=well.system, workspace=well.workspace, well_row=0
+        )
+        response = -np.asarray(row.dr_dx)[:, 0] / row.dr_dbhp
+        assert np.abs(response).max() > 0.1
+        for cell in range(well.n):
+            solved = []
+            for shift in (-0.5, 0.5):
+                shifted = list(pressures)
+                shifted[cell] += shift
+                well.resolve(shifted, water, gas)
+                solved.append(float(well.workspace.bhps[0]))
+            assert (solved[1] - solved[0]) == pytest.approx(response[cell], rel=2e-3, abs=1e-3)

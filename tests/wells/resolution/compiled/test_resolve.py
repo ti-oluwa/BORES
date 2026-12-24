@@ -36,6 +36,7 @@ from tests.wells.factories import (
     SURFACE,
     Well,
     make_connection_fluids,
+    make_crossflow_fluids,
     make_mixed_wells,
     make_vfp_table,
     make_vfp_tables,
@@ -225,6 +226,24 @@ class TestCompiledResolution:
         assert check_same_as_one_at_a_time(build, spy) == []
         resolved = resolve_well_workspace(build(), compiled=True)
         assert float(resolved.bhps[0]) == pytest.approx(1000.0, rel=5e-3)
+
+    @pytest.mark.parametrize("mode", [mode for mode, _ in PRODUCER_MODES])
+    def test_a_producer_held_to_a_zero_rate_is_left_to_one_at_a_time_resolution(
+        self, mode: ProducerControlModeTag, spy: list
+    ) -> None:
+        def build() -> Well:
+            well = make_well(
+                kind="producer", correlation=None, mode=ConnectionPressureMode.UNIFORM_BHP
+            )
+            set_control(well, mode, target_rate=0.0)
+            return well
+
+        crossflow = make_crossflow_fluids()
+        expected = resolve_well_workspace(build(), compiled=False, fluids=crossflow)
+        spy.clear()
+        actual = resolve_well_workspace(build(), compiled=True, fluids=crossflow)
+        assert spy == [0]
+        assert_same(actual, expected)
 
     @pytest.mark.parametrize(
         "correlation", ["beggs_and_brill", "hagedorn_brown", "woldesemayat_ghajar"]

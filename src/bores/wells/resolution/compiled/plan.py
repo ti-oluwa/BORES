@@ -44,6 +44,7 @@ from bores.wells.resolution.compiled.inputs import (
     build_compiled_vfp_tables,
     build_compiled_wellbores,
 )
+from bores.wells.resolution.engine import is_held_to_zero_rate
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.resolution.tubing import resolve_well_tubing
 from bores.wells.workspace import (
@@ -217,6 +218,13 @@ def select_wells(
             or (wellbore is not None and wellbore.tubing_fluid_table is not None)
             or (wellbore is not None and surface_sample is not None)
         ):
+            continue
+        if is_held_to_zero_rate(
+            is_injector=bool(is_injector[row]),
+            control_mode=plan.control_modes[row],
+            target_rate=target_rates[row],
+        ):
+            # Resolved as a stopped well, which the compiled pass has no kernel for
             continue
         taken.append(row)
         surface_sample_by_well[row] = surface_sample

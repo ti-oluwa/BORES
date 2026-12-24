@@ -39,6 +39,7 @@ from bores.types import (
     PhaseValues,
 )
 from bores.wells.compile import (
+    STOPPED_WELL_TAG,
     UNSET_INT,
     CompiledWellControls,
     CompiledWellSystem,
@@ -84,7 +85,7 @@ from bores.wells.hydraulics.woldesemayat_ghajar import (
 from bores.wells.hydraulics.woldesemayat_ghajar import (
     walk_perforation_pressures_from_table as walk_woldesemayat_ghajar_from_table,
 )
-from bores.wells.resolution.engine import build_well_perforation_workspace
+from bores.wells.resolution.engine import build_well_perforation_workspace, is_held_to_zero_rate
 from bores.wells.resolution.solvers import (
     ALL_PHASES,
     RATE_QUANTITY_PHASES,
@@ -1792,6 +1793,21 @@ def get_control_quantity(
     controls = compiled_system.controls
     is_injector = bool(controls.well_kinds[well_row] == WellKind.INJECTOR)
     limit_row = workspace.active_limit_rows[well_row]
+    mode = controls.control_modes[well_row]
+    target_rate = controls.target_rates[well_row]
+    group_mode = workspace.group_control_modes[well_row]
+    group_tag = InjectorControlModeTag.GROUP if is_injector else ProducerControlModeTag.GROUP
+    if mode == group_tag and group_mode != UNSET_INT:
+        mode = group_mode
+        target_rate = workspace.group_target_rates[well_row]
+
+    if compiled_system.open_statuses[well_row] == STOPPED_WELL_TAG or is_held_to_zero_rate(
+        is_injector=is_injector, control_mode=mode, target_rate=target_rate
+    ):
+        # Resolved as a stopped well, whatever it was asked for: held to no flow in total, of
+        # every phase for a producer and of the injected phase for an injector
+        phases = phase_mask(controls.injected_phases[well_row]) if is_injector else ALL_PHASES
+        return "reservoir_rate", phases
 
     quantity: str
     phases = ALL_PHASES
@@ -1810,11 +1826,6 @@ def get_control_quantity(
         else:
             return "none", ALL_PHASES
     else:
-        mode = controls.control_modes[well_row]
-        group_mode = workspace.group_control_modes[well_row]
-        group_tag = InjectorControlModeTag.GROUP if is_injector else ProducerControlModeTag.GROUP
-        if mode == group_tag and group_mode != UNSET_INT:
-            mode = group_mode
         quantity, phases = get_mode_quantity(
             controls=controls, well_row=well_row, mode=mode, is_injector=is_injector
         )
