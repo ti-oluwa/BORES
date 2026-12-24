@@ -56,7 +56,6 @@ from bores.simulation.ensemble.results.base import (
 )
 from bores.simulation.ensemble.results.directory import ResultsDirectory
 from bores.simulation.ensemble.scheduler import (
-    TERMINAL_STATES,
     FailureKind,
     MemberRecord,
     MemberState,
@@ -177,10 +176,10 @@ class EnsembleRun:
             directory=None if self.storage.is_temporary else self.storage.path,
         )
         if ensemble.output.resume:
-            for member_id, member in self.members.items():
+            for member in self.members.values():
                 result = self.storage.read_finished(member=member, metrics=metrics)
                 if result is not None:
-                    self.summary.results_by_id[member_id] = result
+                    self.summary.add(result=result)
 
         self.resumed_ids = tuple(self.summary.results)
         self.jobs = {
@@ -490,22 +489,22 @@ class EnsembleRun:
 
         :returns: An iterator of an update for each.
         """
-        for record in self.scheduler.records():
-            if record.state in TERMINAL_STATES and record.id not in self.summary.results_by_id:
-                result = self.build_result(record=record)
-                self.summary.results_by_id[record.id] = result
-                try:
-                    self.storage.write_result(result=result)
-                except (OSError, TypeError, ValueError):
-                    logger.exception("The result of member %s could not be written.", record.id)
+        while (record := self.scheduler.take_ended()) is not None:
+            result = self.build_result(record=record)
+            self.summary.add(result=result)
+            try:
+                self.storage.write_result(result=result)
+            except (OSError, TypeError, ValueError):
+                logger.exception("The result of member %s could not be written.", record.id)
 
-                for warning in result.warnings:
-                    logger.warning("Member %s: %s", record.id, warning)
-                self.finish_handle(result=result)
-                notify(self.observers, "on_member_end", result, summary=self.summary)
-                yield self.build_update(
-                    event=EnsembleEvent.MEMBER_ENDED, member=record.id, result=result
-                )
+            for warning in result.warnings:
+                logger.warning("Member %s: %s", record.id, warning)
+
+            self.finish_handle(result=result)
+            notify(self.observers, "on_member_end", result, summary=self.summary)
+            yield self.build_update(
+                event=EnsembleEvent.MEMBER_ENDED, member=record.id, result=result
+            )
 
     def build_result(self, *, record: MemberRecord) -> MemberResult:
         """

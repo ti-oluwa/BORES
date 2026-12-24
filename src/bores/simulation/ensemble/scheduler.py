@@ -20,9 +20,14 @@ Failures: a simulation or build error is final. A worker death, an out-of-memory
 is an infrastructure failure and is retried with backoff, up to `retries` times. Only a final
 failure counts against `maximum_failures`; once the count is above it, pending members are
 skipped and running ones are asked to stop.
+
+Cost: a pass of the loop looks at the running members, those waiting out a delay and those it
+launches, and never at all of them, so it takes no longer for ten thousand members than for ten.
 """
 
+import collections
 import enum
+import heapq
 import logging
 import typing
 
@@ -241,22 +246,58 @@ class MemberRecord:
 
 @attrs.define(eq=False, kw_only=True)
 class _Entry:
+    """What the scheduler keeps about one member while the ensemble runs."""
+
     member: SchedulerMember
+    """The member as it was given."""
+
     index: Integer
+    """Where the member is in the list the ensemble was given."""
+
+    rank: Integer = 0
+    """Its place in the order the members start in."""
+
     state: MemberState = MemberState.PENDING
+    """Where the member is now."""
+
     attempts: Integer = 0
+    """Times the member was launched."""
+
     failure_kind: FailureKind | None = None
+    """Why the member last failed, `None` if it never has."""
+
     message: str | None = None
+    """The last failure message, cut to `MESSAGE_LIMIT` characters."""
+
     reason: str | None = None
+    """Why the member was stopped or skipped."""
+
     resumed: Boolean = False
+    """The member was finished in an earlier run and is not run again."""
+
     not_before: Number = 0.0
+    """Clock time before which a member waiting to be tried again is not launched again."""
+
     started_at: Number = 0.0
+    """Clock time at which the member was last launched."""
+
     memory: Integer = 0
+    """Bytes the member is assumed to take while it runs, `0` when it is not running."""
+
     timeout_at: Number | None = None
+    """Clock time at which the member is stopped for taking too long, `None` for no limit yet."""
+
     stop_requested: Boolean = False
+    """The member has been asked to stop and has not ended yet."""
+
     stop_deadline: Number | None = None
+    """Clock time at which a member that was asked to stop is ended by force."""
+
     timed_out: Boolean = False
+    """The member was asked to stop because it ran out of time, not because someone stopped it."""
+
     stop_reason: str | None = None
+    """Why the member was asked to stop."""
 
     def record(self) -> MemberRecord:
         return MemberRecord(
@@ -310,17 +351,30 @@ class Scheduler:
                 entry.state = MemberState.FINISHED
                 entry.resumed = True
 
-        self._order = sorted(
+        order = sorted(
             self._entries.values(), key=lambda entry: (-entry.member.priority, entry.index)
         )
+        for rank, entry in enumerate(order):
+            entry.rank = rank
+
+        self._running: dict[str, _Entry] = {}
+        self._ready: list[tuple[Integer, _Entry]] = [
+            (entry.rank, entry) for entry in order if entry.state is MemberState.PENDING
+        ]
+        """Heap, by rank, of the members that may start. One that was stopped while it waited stays
+        until it comes up."""
+        self._delayed: dict[str, _Entry] = {}
+        """The members that wait out a retry delay."""
+        self._ended: collections.deque[_Entry] = collections.deque()
+        """The members that ended and that `take_ended` has not given out."""
+        self._open_count = len(self._ready)
+        """Members that have not ended."""
         self._worker_limit = int(self._options.worker_count)
         self._failure_count = 0
         self._halt_reason: str | None = None
         self._pilot_id: str | None = None
         self._pilot_done = not self._options.pilot
         self._default_memory = 0
-        self._advanced_at: Number = 0.0
-        """The time the last `advance` went by."""
 
     @property
     def options(self) -> SchedulerOptions:
@@ -346,12 +400,12 @@ class Scheduler:
     @property
     def is_done(self) -> Boolean:
         """`True` when no member is pending or running."""
-        return all(entry.state in TERMINAL_STATES for entry in self._entries.values())
+        return self._open_count == 0
 
     @property
     def running_ids(self) -> list[str]:
         """Ids of the running members, in start order of the queue."""
-        return [e.member.id for e in self._order if e.state is MemberState.RUNNING]
+        return [entry.member.id for entry in self._get_running()]
 
     def record(self, member_id: str) -> MemberRecord:
         """
@@ -365,7 +419,16 @@ class Scheduler:
         """
         :returns: Snapshots of every record, in the order the members were given.
         """
-        return [entry.record() for entry in sorted(self._entries.values(), key=lambda e: e.index)]
+        return [entry.record() for entry in self._entries.values()]
+
+    def take_ended(self) -> MemberRecord | None:
+        """
+        Gives out each member that has ended once, in the order they did. Those that were finished
+        before the schedule began are left out.
+
+        :returns: The record of the next one, `None` if there is no other so far.
+        """
+        return self._ended.popleft().record() if self._ended else None
 
     def counts(self) -> dict[MemberState, int]:
         """
@@ -380,40 +443,30 @@ class Scheduler:
         """
         :returns: Bytes the running members are assumed to use.
         """
-        return sum(
-            int(entry.memory)
-            for entry in self._entries.values()
-            if entry.state is MemberState.RUNNING
-        )
+        return sum(int(entry.memory) for entry in self._running.values())
 
     def next_wakeup(self) -> Number | None:
         """
-        Says when to call `advance` again. A retry whose delay was over at the last `advance` was
-        held back by the limits, so it waits for a member to end and not for the clock.
+        Says when to call `advance` again. A retry whose delay was over at the last `advance` and that
+        did not start was held back by the limits, so it waits for a member to end and not for the
+        clock.
 
         :returns: The earliest time `advance` has something to do without a new event (a timeout,
             a stop deadline or the end of a retry delay), or `None` if nothing is timed.
         """
-        times: list[Number] = []
-        for entry in self._entries.values():
-            if entry.state is MemberState.RUNNING:
-                if entry.stop_deadline is not None:
-                    times.append(entry.stop_deadline)
-                if entry.timeout_at is not None and not entry.stop_requested:
-                    times.append(entry.timeout_at)
-            elif entry.state is MemberState.PENDING and entry.not_before > self._advanced_at:
-                times.append(entry.not_before)
+        times = [entry.not_before for entry in self._delayed.values()]
+        for entry in self._running.values():
+            if entry.stop_deadline is not None:
+                times.append(entry.stop_deadline)
+            if entry.timeout_at is not None and not entry.stop_requested:
+                times.append(entry.timeout_at)
         return min(times) if times else None
 
     def advance(self) -> None:
         """Act on the clock: ask overdue members to stop, kill those past their grace, and launch
         as many pending members as the limits allow."""
         now = self._clock()
-        self._advanced_at = now
-        for entry in self._order:
-            if entry.state is not MemberState.RUNNING:
-                continue
-
+        for entry in self._get_running():
             if (
                 entry.timeout_at is not None
                 and not entry.stop_requested
@@ -524,7 +577,7 @@ class Scheduler:
             entry = self._entry(member_id)
             if entry.state is MemberState.PENDING:
                 entry.reason = reason
-                entry.state = MemberState.STOPPED
+                self._end(entry=entry, state=MemberState.STOPPED)
             elif entry.state is MemberState.RUNNING and not entry.stop_requested:
                 self._ask_to_stop(entry=entry, reason=reason, now=now)
 
@@ -544,16 +597,23 @@ class Scheduler:
         except KeyError:
             raise KeyError(f"No member with id {member_id!r}.") from None
 
+    def _get_running(self) -> list[_Entry]:
+        """The running members in the order of the queue, as a list, since acting on one can end it."""
+        return sorted(self._running.values(), key=lambda entry: entry.rank)
+
     def _assumed_memory(self, entry: _Entry) -> int:
         return int(entry.member.memory or self._default_memory)
 
     def _halt(self, *, reason: str, pending_state: MemberState) -> None:
         now = self._clock()
-        for entry in self._order:
+        waiting = [*(entry for _, entry in self._ready), *self._delayed.values()]
+        for entry in sorted(waiting, key=lambda entry: entry.index):
             if entry.state is MemberState.PENDING:
-                entry.state = pending_state
                 entry.reason = reason
-            elif entry.state is MemberState.RUNNING and not entry.stop_requested:
+                self._end(entry=entry, state=pending_state)
+        self._ready.clear()
+        for entry in self._get_running():
+            if not entry.stop_requested:
                 self._ask_to_stop(entry=entry, reason=reason, now=now)
 
     def _ask_to_stop(self, *, entry: _Entry, reason: str | None, now: Number) -> None:
@@ -578,7 +638,13 @@ class Scheduler:
             self._end(entry=entry, state=MemberState.STOPPED)
 
     def _end(self, *, entry: _Entry, state: MemberState) -> None:
+        """Takes a member out of the running or waiting ones. `PENDING` is one that is tried again."""
         entry.state = state
+        self._running.pop(entry.member.id, None)
+        self._delayed.pop(entry.member.id, None)
+        if state in TERMINAL_STATES:
+            self._open_count -= 1
+            self._ended.append(entry)
         entry.memory = 0
         entry.timeout_at = None
         entry.stop_deadline = None
@@ -600,7 +666,11 @@ class Scheduler:
             and self._halt_reason is None
             and not was_stopping
         )
-        self._end(entry=entry, state=MemberState.PENDING if retry else MemberState.FAILED)
+        state = MemberState.PENDING if retry else MemberState.FAILED
+        if was_stopping:
+            # The user asked for the stop, so the failure is how it ended, not a policy matter
+            state, entry.reason = MemberState.STOPPED, entry.stop_reason
+        self._end(entry=entry, state=state)
         entry.stop_requested = False
         entry.timed_out = False
         if retry:
@@ -609,12 +679,10 @@ class Scheduler:
                 self._options.backoff_maximum,
             )
             entry.not_before = self._clock() + delay
+            self._delayed[entry.member.id] = entry
             return
 
         if was_stopping:
-            # The user asked for the stop, so the failure is how it ended, not a policy matter.
-            entry.reason = entry.stop_reason
-            entry.state = MemberState.STOPPED
             return
 
         self._failure_count += 1
@@ -624,31 +692,35 @@ class Scheduler:
             self._halt(reason=self._halt_reason, pending_state=MemberState.SKIPPED)
 
     def _launch_pending(self, *, now: Number) -> None:
-        for entry in self._order:
-            if entry.state is not MemberState.PENDING or entry.not_before > now:
+        for entry in [entry for entry in self._delayed.values() if entry.not_before <= now]:
+            del self._delayed[entry.member.id]
+            heapq.heappush(self._ready, (entry.rank, entry))
+
+        while self._ready and self._halt_reason is None:
+            _, entry = self._ready[0]
+            if entry.state is not MemberState.PENDING:
+                heapq.heappop(self._ready)
                 continue
 
-            running = [
-                entry for entry in self._entries.values() if entry.state is MemberState.RUNNING
-            ]
-            if len(running) >= self._worker_limit:
+            running_count = len(self._running)
+            if running_count >= self._worker_limit:
                 return
-            if not self._pilot_done and running:
+            if not self._pilot_done and running_count:
                 return
             if not memory_allows_launch(
-                memory_in_use=sum(entry.memory for entry in running),
+                memory_in_use=self.memory_in_use(),
                 member_memory=self._assumed_memory(entry),
                 memory_budget=self._options.memory_budget,
-                running_count=len(running),
+                running_count=running_count,
             ):
                 return
 
+            heapq.heappop(self._ready)
             self._launch(entry=entry, now=now)
-            if self._halt_reason is not None:
-                return
 
     def _launch(self, *, entry: _Entry, now: Number) -> None:
         entry.state = MemberState.RUNNING
+        self._running[entry.member.id] = entry
         entry.attempts += 1
         entry.started_at = now
         entry.memory = self._assumed_memory(entry)

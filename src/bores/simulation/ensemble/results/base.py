@@ -1,5 +1,6 @@
 """What an ensemble gives back: how each member ended, the whole so far, and what happened last."""
 
+import bisect
 import enum
 import json
 import typing
@@ -159,11 +160,41 @@ class EnsembleSummary:
     """Seconds since the ensemble started."""
 
     results_by_id: dict[str, MemberResult] = attrs.field(factory=dict, repr=False)
-    """The results in the order the members ended. Read `results` for the members' order."""
+    """The results in the order the members ended. Read `results` for the members' order, and add
+    one with `add`."""
+
+    _positions: dict[str, int] = attrs.field(init=False, repr=False)
+    """Where each member is in `member_ids`."""
+
+    _ids: dict[MemberState, list[str]] = attrs.field(init=False, factory=dict, repr=False)
+    """Ids of the members that ended in each way, in the order of the members."""
+
+    def __attrs_post_init__(self) -> None:
+        self._positions = {member_id: index for index, member_id in enumerate(self.member_ids)}
+        for result in self.results_by_id.values():
+            self._note(result=result)
+
+    def _note(self, *, result: MemberResult) -> None:
+        """Puts a result's id where it belongs among those that ended the same way."""
+        ids = self._ids.setdefault(result.status, [])
+        bisect.insort(ids, result.id, key=self._positions.__getitem__)
+
+    def add(self, *, result: MemberResult) -> None:
+        """
+        Takes in how a member ended.
+
+        :param result: The result of a member that has none yet.
+        :raises ValidationError: If the member has one.
+        """
+        if result.id in self.results_by_id:
+            raise ValidationError(f"Member {result.id!r} has ended before.")
+        self.results_by_id[result.id] = result
+        self._note(result=result)
 
     @property
     def results(self) -> dict[str, MemberResult]:
-        """The result of every member that has ended, by id, in the order of the members."""
+        """The result of every member that has ended, by id, in the order of the members. It is made
+        at each call, so keep it rather than ask for it once for each member."""
         return {
             member_id: self.results_by_id[member_id]
             for member_id in self.member_ids
@@ -177,7 +208,7 @@ class EnsembleSummary:
         :param status: How they ended.
         :returns: Their ids, in the order of the members.
         """
-        return tuple(id for id, result in self.results.items() if result.status is status)
+        return tuple(self._ids.get(status, ()))
 
     @property
     def finished(self) -> tuple[str, ...]:

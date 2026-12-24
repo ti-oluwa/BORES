@@ -1,5 +1,7 @@
 """Tests for `bores.simulation.ensemble.scheduler`."""
 
+import typing
+
 import attrs
 import pytest
 
@@ -626,3 +628,56 @@ class TestOptionChecks:
     def test_bad_options_are_refused(self, options: dict) -> None:
         with pytest.raises(ValidationError):
             SchedulerOptions(**options)
+
+
+class Unlisted(dict):
+    """A mapping that can be asked for one entry and not for all."""
+
+    def refuse(self) -> typing.NoReturn:
+        raise AssertionError("every member was looked at")
+
+    __iter__ = keys = values = items = refuse  # type: ignore[assignment]
+
+
+class TestCostOfAPass:
+    def test_a_pass_does_not_look_at_every_member(self) -> None:
+        scheduler, pool, _ = build([str(index) for index in range(50)], worker_count=2)
+        scheduler._entries = Unlisted(scheduler._entries)
+        while not scheduler.is_done:
+            scheduler.advance()
+            scheduler.next_wakeup()
+            scheduler.memory_in_use()
+            for member_id in scheduler.running_ids:
+                scheduler.report_completed(member_id=member_id)
+        assert len(pool.launched) == 50
+
+
+class TestTakeEnded:
+    def test_each_member_is_given_out_once_in_the_order_they_ended(self) -> None:
+        scheduler, _, _ = build(
+            ["a", "b", "c", "d"], worker_count=2, finished_ids=("d",), retries=0
+        )
+        scheduler.advance()
+        assert scheduler.take_ended() is None
+        scheduler.report_failure(member_id="b", kind=FailureKind.CRASHED)
+        scheduler.report_completed(member_id="a")
+        scheduler.stop_member(member_id="c")
+        taken = list(iter(scheduler.take_ended, None))
+        assert [(record.id, record.state) for record in taken] == [
+            ("b", MemberState.FAILED),
+            ("a", MemberState.FINISHED),
+            ("c", MemberState.STOPPED),
+        ]
+        assert scheduler.take_ended() is None
+
+    def test_a_member_that_is_tried_again_has_not_ended(self) -> None:
+        scheduler, _, _ = build(["a"], retries=1)
+        scheduler.advance()
+        scheduler.report_failure(member_id="a", kind=FailureKind.CRASHED)
+        assert scheduler.take_ended() is None
+
+    def test_a_failed_launch_with_no_delay_is_tried_at_once(self) -> None:
+        scheduler, pool, clock = build(["a"], retries=1, backoff=0.0)
+        pool.refuse_launch.add("a")
+        scheduler.advance()
+        assert scheduler.next_wakeup() == clock()
