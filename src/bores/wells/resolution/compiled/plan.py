@@ -491,7 +491,11 @@ def get_flowing_layout(
         that list, with one extra entry.
     """
     perforations = compiled_system.perforations
-    flowing = (perforations.completion_statuses == 1) & (perforations.schedule_statuses == 1)
+    flowing = (
+        (perforations.completion_statuses == 1)
+        & (perforations.schedule_statuses == 1)
+        & (perforations.row_statuses == 1)
+    )
     flowing_total = np.concatenate(([0], np.cumsum(flowing)))
     return (
         typing.cast("IntArray[OneDimension]", np.flatnonzero(flowing)),

@@ -822,3 +822,50 @@ class TestComputeVoidageWeights:
         )
 
         assert np.dot(weights, [100.0, 0.0, 20000.0]) == pytest.approx(100 * 1.5)
+
+
+class TestConnectionsInCellsWithoutARow:
+    """A connection in a cell the solver has no row for does not flow, so no fluid is made."""
+
+    @staticmethod
+    def make_case_without_the_injectors_layer():
+        """The `three_phase` case with the minimum pore volume above that of the top layer."""
+        case, _, _ = make_tiny_case(name="three_phase")
+        pore_volumes = case.model.reservoir.pore_volumes
+        physics = attrs.evolve(
+            case.runspec.physics_options, minimum_pore_volume=float(pore_volumes.min()) * 1.01
+        )
+        return attrs.evolve(case, runspec=attrs.evolve(case.runspec, physics_options=physics))
+
+    def test_the_wells_in_removed_cells_have_no_flowing_connection(self) -> None:
+        case = self.make_case_without_the_injectors_layer()
+        workspace = build_solver_workspace(
+            case=case, simulation_workspace=case.build_workspace(dtype=np.float64)
+        )
+        terms = workspace.wells
+        assert terms is not None
+        rows = workspace.topology.active.cell_to_row[terms.compiled.perforations.cell_indices]
+        removed = rows < 0
+        assert removed.any()
+        flowing = terms.coupling.flowing_perforations[: terms.coupling.flowing_offsets[-1]]
+        assert not removed[flowing].any()
+        assert (terms.compiled.perforations.row_statuses == ~removed).all()
+
+    def test_a_schedule_opening_cannot_bring_them_back(self) -> None:
+        case = self.make_case_without_the_injectors_layer()
+        workspace = build_solver_workspace(
+            case=case, simulation_workspace=case.build_workspace(dtype=np.float64)
+        )
+        terms = workspace.wells
+        assert terms is not None
+        perforations = terms.compiled.perforations
+        perforations.completion_statuses[:] = 1
+        for well_row in range(len(terms.compiled.names)):
+            rows = terms.compiled.get_flowing_connection_rows(well_row=well_row)
+            assert (perforations.row_statuses[rows] == 1).all()
+
+    def test_the_material_balance_closes(self) -> None:
+        case = self.make_case_without_the_injectors_layer()
+        ledger = list(case.run())[-1].ledger
+        assert ledger is not None
+        assert max(abs(error) for error in ledger.relative_error) < 1e-6

@@ -961,6 +961,7 @@ def build_solver_workspace(
             spec=runspec.well_control,
             cell_center_depths=np.asarray(grid.cell_center_depths, dtype=FLOAT),  # type: ignore[arg-type]
             hydrostatic_scale=gravity_constant,
+            cell_to_row=active.cell_to_row,
             get_tubing_performance=(
                 (lambda well_row: source_wells.get_tubing_performance(names[well_row]))
                 if source_wells is not None

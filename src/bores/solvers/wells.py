@@ -236,6 +236,31 @@ class WellTerms(typing.NamedTuple):
     """Copies of `PERSISTENT_ARRAYS` as the step started, to go back to if it fails."""
 
 
+def mark_connections_without_rows(
+    *, compiled: CompiledWellSystem, cell_to_row: IntArray[OneDimension]
+) -> None:
+    """
+    Marks the connections whose cell has no row, so that they do not flow: their rate would reach
+    no equation, and the well would make fluid from nothing.
+
+    :param compiled: The compiled wells, changed in place.
+    :param cell_to_row: Shape `(n_cells,)` the row of each cell, negative for a cell without one.
+    """
+    perforations = compiled.perforations
+    reached = cell_to_row[perforations.cell_indices] >= 0
+    perforations.row_statuses[:] = reached
+    offsets = perforations.well_offsets
+    for well_row, name in enumerate(compiled.names):
+        lost = int(np.count_nonzero(~reached[offsets[well_row] : offsets[well_row + 1]]))
+        if lost:
+            logger.warning(
+                "Well %s has %d connection(s) in cells without a row (inactive or below the "
+                "minimum pore volume); they do not flow.",
+                name,
+                lost,
+            )
+
+
 def build_well_terms(
     *,
     compiled: CompiledWellSystem,
@@ -244,6 +269,7 @@ def build_well_terms(
     cell_center_depths: FloatArray[OneDimension],
     hydrostatic_scale: Number,
     get_tubing_performance: typing.Callable[[Integer], typing.Any] | None = None,
+    cell_to_row: IntArray[OneDimension] | None = None,
 ) -> WellTerms:
     """
     Allocates the well buffers of a run.
@@ -255,8 +281,13 @@ def build_well_terms(
     :param hydrostatic_scale: Pressure of a unit column of unit density, zero with gravity off.
     :param get_tubing_performance: Given a well row, its tubing performance. Without it no well
         has one, so a well with a tubing head pressure control cannot be resolved.
+    :param cell_to_row: Shape `(n_cells,)` the row of each cell, negative for a cell without one.
+        A connection in such a cell is marked so (`CompiledPerforations.row_statuses`) and does
+        not flow, which a well with one is warned about. `None` for every cell to have a row.
     :returns: The well terms.
     """
+    if cell_to_row is not None:
+        mark_connections_without_rows(compiled=compiled, cell_to_row=cell_to_row)
     offsets = compiled.perforations.well_offsets
     perforation_counts = np.diff(offsets)
     partner_capacity = 0
@@ -595,10 +626,10 @@ def compute_connection_heads(*, terms: WellTerms) -> None:
     Computes the weight of the fluid between each well's reference depth and its connections, from
     the connection rates and the fluids as they are now, into `terms.connection_heads`.
 
-    OPM Flow does the same once per time step: the column of a well is weighed with the mixture
-    it flowed at the start of the step, not with the rate of every iterate. A column that
-    followed the current rates would turn heavy or light with a connection that reverses, and the
-    well's rate would jump with its bottom-hole pressure, so that no pressure meets a target.
+    The column of a well is weighed once per time step with the mixture it flowed at the start of
+    the step, not with the rate of every iterate. A column that followed the current rates would
+    turn heavy or light with a connection that reverses, and the well's rate would jump with its
+    bottom-hole pressure, so that no pressure meets a target.
 
     A well whose tubing performance is a `WellBoreModel` has no head: the model's own walk adds
     the column. Every well has none with gravity off.

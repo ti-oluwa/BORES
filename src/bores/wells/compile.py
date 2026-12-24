@@ -386,13 +386,20 @@ class CompiledPerforations(typing.NamedTuple):
     schedule_statuses: IntArray[OneDimension]
     """
     Shape `(n_rows,)`. `1` for `WellStatus.ACTIVE`, `0` for `PENDING`.
-    A row with either this or `completion_statuses` at `0` is skipped by
+    A row with either this or `completion_statuses` (or `row_statuses`) at `0` is skipped by
     every solver kernel, as is every row of a well that is pending or shut
     (`CompiledWellSystem.schedule_statuses` and `CompiledWellSystem.open_statuses`).
     """
 
     saturation_regions: IntArray[OneDimension]
     """Shape `(n_rows,)`. Per-connection SATNUM override; `-1` means use the cell's own region."""
+
+    row_statuses: IntArray[OneDimension]
+    """
+    Shape `(n_rows,)`. `1` while the connection's cell has a row in the solver, `0` for a cell
+    that has none (inactive, or below the minimum pore volume), where the connection cannot flow
+    and no schedule action changes that. A solver sets it when it is built.
+    """
 
     def connection_rows(self, *, well_row: Integer) -> range:
         """
@@ -651,6 +658,7 @@ class CompiledPerforations(typing.NamedTuple):
             skins=self.skins.copy(),
             completion_statuses=self.completion_statuses.copy(),
             schedule_statuses=self.schedule_statuses.copy(),
+            row_statuses=self.row_statuses.copy(),
         )
 
 
@@ -1841,8 +1849,10 @@ class CompiledWellSystem(typing.NamedTuple):
         perforations = self.perforations
         connection_rows = perforations.connection_rows(well_row=well_row)
         rows = np.arange(connection_rows.start, connection_rows.stop)
-        flowing = (perforations.completion_statuses[rows] == 1) & (
-            perforations.schedule_statuses[rows] == 1
+        flowing = (
+            (perforations.completion_statuses[rows] == 1)
+            & (perforations.schedule_statuses[rows] == 1)
+            & (perforations.row_statuses[rows] == 1)
         )
         return rows[flowing]  # type: ignore[return-value]
 
@@ -2265,6 +2275,7 @@ def compile_perforations(
             else UNSET_INT
             for connection in connections
         ),
+        row_statuses=np.ones(count, dtype=np.int32),
     )
 
 
