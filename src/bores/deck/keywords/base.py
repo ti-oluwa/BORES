@@ -1333,7 +1333,7 @@ class ScheduledRecordKeyword(RepeatedRecordKeyword[T | float]):
 
     A keyword made with `expands_well_patterns` has a first field that names a well, which may be
     a pattern (`PRODU*`, `?-1H`). Each such record becomes one record per well it fits, among the
-    wells `WELSPECS` had defined by the record's time, as in a deck run by OPM.
+    wells `WELSPECS` had defined by the record's time.
     """
 
     __slots__ = ("expands_well_patterns",)
