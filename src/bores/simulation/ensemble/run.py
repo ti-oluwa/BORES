@@ -710,6 +710,11 @@ def run_ensemble(
     Keep the body short, and do slow work in `observers=` or `member_observers=`, which run as the
     updates come in and not in the caller's loop body, or in another thread.
 
+    **Close the generator if the loop may end early.** Leaving it with a `break` or an exception
+    leaves the members to the garbage collector. `with contextlib.closing(run(...)) as updates:`
+    stops the running members after their current step and ends the workers, and still leaves the
+    results in `summary`, as the last update shows it.
+
     :param ensemble: The ensemble: its members, the executor that runs them, the limits on workers,
         memory, time and failures, and what to write to disk. Or several cases, decks,
         `DeckMember`s or `Member`s, which become an `Ensemble` with its defaults.

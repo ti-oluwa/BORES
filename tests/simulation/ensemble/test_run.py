@@ -305,6 +305,17 @@ class TestStop:
         assert summary.stopped == ("a", "b")
         assert isinstance(error, GeneratorExit)
 
+    def test_leaving_the_loop_early_inside_closing_stops_the_members_and_keeps_their_results(
+        self,
+    ) -> None:
+        with contextlib.closing(run(make_ensemble("a", "b", name="left"))) as updates:
+            for update in updates:
+                if update.report is not None:
+                    break
+        assert bores.active_runs() == ()
+        assert update.summary.stopped == ("a", "b")
+        assert summary_of(update.summary.results["a"]).steps == 1
+
 
 class TestSerialClose:
     """A serial member that is closed in the middle ends like one that a worker stopped."""
