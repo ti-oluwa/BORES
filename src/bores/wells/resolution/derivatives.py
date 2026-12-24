@@ -90,13 +90,10 @@ from bores.wells.hydraulics.woldesemayat_ghajar import (
 from bores.wells.resolution.engine import (
     build_well_perforation_workspace,
     is_held_to_zero_rate,
-    is_stopped_well,
 )
 from bores.wells.resolution.solvers import (
     ALL_PHASES,
     RATE_QUANTITY_PHASES,
-    confine_derivatives_to_injected_phase,
-    confine_to_injected_phase,
     get_fixed_point_setup,
     phase_mask,
 )
@@ -108,6 +105,7 @@ from bores.wells.resolution.tubing import (
     resolve_well_tubing,
 )
 from bores.wells.workspace import (
+    STREAM_COMPONENTS,
     ConnectionRates,
     PerforationWorkspace,
     WellsWorkspace,
@@ -1108,12 +1106,14 @@ def compute_stream_partials(
     :param oil_rates: Final oil rate at each connection.
     :param water_rates: Final water rate at each connection.
     :param gas_rates: Final gas rate at each connection.
-    :param dstream_dq: Output buffer of `9 * count` entries, filled as `(count, 3, 3)`: entry
-        `(k, c, a)` is how component `c` of the stream changes with phase `a` rate of forward
-        connection `k`. Zero for the others.
-    :param dstream_dx: Output buffer of `9 * count` entries, filled as `(count, 3, 3)`: entry
-        `(k, c, v)` is how component `c` changes with unknown `v` of forward connection `k`'s cell,
-        its rates held. Zero for the others.
+    :param dstream_dq: Output buffer of `3 * STREAM_COMPONENTS * count` entries, filled as
+        `(count, STREAM_COMPONENTS, 3)`: entry `(k, c, a)` is how component `c` of the stream
+        changes with phase `a` rate of forward connection `k`. The components are the surface oil,
+        water and gas of the stream, then the reservoir volume of each phase the forward
+        connections flow. Zero for the others.
+    :param dstream_dx: Output buffer of the same size, filled the same way: entry `(k, c, v)` is
+        how component `c` changes with unknown `v` of forward connection `k`'s cell, its rates
+        held. The reservoir volumes do not depend on the cell. Zero for the others.
     :returns: The surface oil, water and gas rates of the stream.
     """
     fluids = workspace.connection_fluids
@@ -1126,8 +1126,8 @@ def compute_stream_partials(
     db_dx = derivatives.db_dx
     dr_dx = derivatives.dr_dx
     factor = workspace.stb_to_volume_factor
-    stream_dq = dstream_dq[: 9 * count].reshape(count, 3, 3)
-    stream_dx = dstream_dx[: 9 * count].reshape(count, 3, 3)
+    stream_dq = dstream_dq[: 3 * STREAM_COMPONENTS * count].reshape(count, STREAM_COMPONENTS, 3)
+    stream_dx = dstream_dx[: 3 * STREAM_COMPONENTS * count].reshape(count, STREAM_COMPONENTS, 3)
     stream_dq[:, :, :] = 0.0
     stream_dx[:, :, :] = 0.0
 
@@ -1153,6 +1153,10 @@ def compute_stream_partials(
             surface_free_gas + surface_oil * solution_ratio + surface_water * water_solution_ratio
         )
 
+        # The reservoir volumes of the forward connections are components 3 to 5
+        stream_dq[index, 3, 0] = 1.0
+        stream_dq[index, 4, 1] = 1.0
+        stream_dq[index, 5, 2] = 1.0
         stream_dq[index, 0, 0] = oil_scale
         stream_dq[index, 2, 0] = solution_ratio * oil_scale
         stream_dq[index, 1, 1] = water_scale
@@ -1211,7 +1215,7 @@ def compute_connection_partials(
 
     A connection that flows with the well has `rate = k * WI * mobility * drawdown`. One that flows
     against it, on a well that allows that, has the same with the drawdown reversed, for an
-    injector, and takes the fluid of the well's stream in its proportions, for a producer: the
+    injector, which takes back its injected phase with the total mobility of its cell, and takes the fluid of the well's stream in its proportions, for a producer: the
     reservoir volume `R` it takes is split by the phases the stream makes at its own cell, so that
     its rate is `-R * phi(stream)` and it depends on the stream. One with no drawdown has no rate
     and no derivative. A well index that depends on the connection's own gas rate, through the
@@ -1242,9 +1246,9 @@ def compute_connection_partials(
     :param dq_dpc_buffer: Output buffer.
     :param dq_dx_direct_buffer: Output buffer.
     :param dq_dqg_buffer: Output buffer.
-    :param dq_dstream_buffer: Output buffer of `9 * count` entries.
-    :param dstream_dq_buffer: Output buffer of `9 * count` entries.
-    :param dstream_dx_buffer: Output buffer of `9 * count` entries.
+    :param dq_dstream_buffer: Output buffer of `3 * STREAM_COMPONENTS * count` entries.
+    :param dstream_dq_buffer: Output buffer of `3 * STREAM_COMPONENTS * count` entries.
+    :param dstream_dx_buffer: Output buffer of `3 * STREAM_COMPONENTS * count` entries.
     :returns: How many connections take their fluid from the stream.
     """
     fluids = workspace.connection_fluids
@@ -1268,7 +1272,7 @@ def compute_connection_partials(
     sign = -1.0 if is_injector else 1.0
     relevant = (relevant_oil > 0.0, relevant_water > 0.0, relevant_gas > 0.0)
     # The injected phase flows with the total mobility of the cell (as `accumulate_rates` has it),
-    # so its rate depends on every phase's mobility. A reversed connection keeps the cell's own
+    # so its rate depends on every phase's mobility. A reversed connection takes it back the same way
     injects_with_total_mobility = is_injector and (
         int(relevant[0]) + int(relevant[1]) + int(relevant[2]) == 1
     )
@@ -1277,13 +1281,15 @@ def compute_connection_partials(
     dq_dpc_buffer[: count * 3] = 0.0
     dq_dx_direct_buffer[: count * 9] = 0.0
     dq_dqg_buffer[: count * 3] = 0.0
-    dq_dstream_buffer[: count * 9] = 0.0
-    dstream_dq_buffer[: count * 9] = 0.0
-    dstream_dx_buffer[: count * 9] = 0.0
+    dq_dstream_buffer[: count * 3 * STREAM_COMPONENTS] = 0.0
+    dstream_dq_buffer[: count * 3 * STREAM_COMPONENTS] = 0.0
+    dstream_dx_buffer[: count * 3 * STREAM_COMPONENTS] = 0.0
     dq_dpc = dq_dpc_buffer[: count * 3].reshape(count, 3)
     dq_dx_direct = dq_dx_direct_buffer[: count * 9].reshape(count, 3, 3)
     dq_dqg = dq_dqg_buffer[: count * 3].reshape(count, 3)
-    dq_dstream = dq_dstream_buffer[: count * 9].reshape(count, 3, 3)
+    dq_dstream = dq_dstream_buffer[: count * 3 * STREAM_COMPONENTS].reshape(
+        count, 3, STREAM_COMPONENTS
+    )
 
     forward_oil = 0.0
     forward_water = 0.0
@@ -1376,13 +1382,24 @@ def compute_connection_partials(
             reverse_drawdown = -signed
             if is_injector:
                 for phase in range(3):
-                    mobility = mobilities[phase]
+                    if not relevant[phase]:
+                        continue
+                    if injects_with_total_mobility:
+                        mobility = mobilities[0] + mobilities[1] + mobilities[2]
+                        dʎ_pressure = dʎ[0] + dʎ[3] + dʎ[6]
+                        dʎ_water = dʎ[1] + dʎ[4] + dʎ[7]
+                        dʎ_gas = dʎ[2] + dʎ[5] + dʎ[8]
+                    else:
+                        mobility = mobilities[phase]
+                        dʎ_pressure = dʎ[3 * phase + 0]
+                        dʎ_water = dʎ[3 * phase + 1]
+                        dʎ_gas = dʎ[3 * phase + 2]
                     dq_dpc[index, phase] = factor * mobility
                     dq_dx_direct[index, phase, 0] = -factor * (
-                        dʎ[3 * phase + 0] * reverse_drawdown + mobility
+                        dʎ_pressure * reverse_drawdown + mobility
                     )
-                    dq_dx_direct[index, phase, 1] = -factor * dʎ[3 * phase + 1] * reverse_drawdown
-                    dq_dx_direct[index, phase, 2] = -factor * dʎ[3 * phase + 2] * reverse_drawdown
+                    dq_dx_direct[index, phase, 1] = -factor * dʎ_water * reverse_drawdown
+                    dq_dx_direct[index, phase, 2] = -factor * dʎ_gas * reverse_drawdown
                     dq_dqg[index, phase] = (
                         -radial_flow_constant * mobility * reverse_drawdown * dwi_dqg
                     )
@@ -1431,6 +1448,17 @@ def compute_connection_partials(
                         * fraction
                     )
 
+                if not composed:
+                    # The split is that of the forward connections' reservoir volumes, `F_a / F`,
+                    # so each phase of this connection follows them: the rates are `-R * F_a / F`
+                    stream_count += 1
+                    for phase in range(3):
+                        for volume_phase in range(3):
+                            dq_dstream[index, phase, 3 + volume_phase] = (
+                                -reverse_rate
+                                * ((1.0 if phase == volume_phase else 0.0) - fractions[phase])
+                                / forward_total
+                            )
                 if composed:
                     stream_count += 1
                     add_phase_fraction_partials(
@@ -1492,7 +1520,7 @@ def add_phase_fraction_partials(
     :param db_dx: Shape `(3, 3)`, how `Bo`, `Bw` and `Bg` of the cell change with its unknowns.
     :param dr_dx: Shape `(3, 3)`, how `Rs`, `Rv` and `Rsw` of the cell change with its unknowns.
     :param dq_dx_direct: Shape `(3, 3)`, added to.
-    :param dq_dstream: Shape `(3, 3)`, written.
+    :param dq_dstream: Shape `(3, STREAM_COMPONENTS)`, whose first three columns are written.
     """
     denominator = 1.0 - solution_ratio * vaporized_ratio
     oil_scale = oil_volume_factor * volume_factor / denominator
@@ -1614,9 +1642,9 @@ def solve_rate_derivatives_by_pressure(
     :param dpc_dq_buffer: As `differentiate_pressures` fills it.
     :param dpc_dx_buffer: As `differentiate_pressures_with_cells` fills it.
     :param dpc_dbhp: As `differentiate_pressures` fills it.
-    :param stream_dpc_buffer: Buffer of at least `3 * count` entries.
-    :param stream_dcells_buffer: Buffer of at least `9 * count` entries.
-    :param stream_total_buffer: Buffer of at least `3 * (3 * count + 1)` entries.
+    :param stream_dpc_buffer: Buffer of at least `STREAM_COMPONENTS * count` entries.
+    :param stream_dcells_buffer: Buffer of at least `3 * STREAM_COMPONENTS * count` entries.
+    :param stream_total_buffer: Buffer of at least `STREAM_COMPONENTS * (3 * count + 1)` entries.
     :param system_buffer: Buffer of at least `count ** 2` entries.
     :param right_hand_side_buffer: Buffer of at least `count * (3 * count + 1)` entries.
     :param dq_dx_buffer: Output buffer, filled as shape `(3 * count, 3 * count)`.
@@ -1626,7 +1654,9 @@ def solve_rate_derivatives_by_pressure(
     dq_dpc = dq_dpc_buffer[: 3 * count].reshape(count, 3)
     dq_dx_direct = dq_dx_direct_buffer[: 9 * count].reshape(count, 3, 3)
     dq_dqg = dq_dqg_buffer[: 3 * count].reshape(count, 3)
-    dq_dstream = dq_dstream_buffer[: 9 * count].reshape(count, 3, 3)
+    dq_dstream = dq_dstream_buffer[: 3 * STREAM_COMPONENTS * count].reshape(
+        count, 3, STREAM_COMPONENTS
+    )
     dpc_dq = dpc_dq_buffer[: count * size].reshape(count, size)
     dpc_dx = dpc_dx_buffer[: count * size].reshape(count, size)
     system = system_buffer[: count * count].reshape(count, count)
@@ -1643,7 +1673,7 @@ def solve_rate_derivatives_by_pressure(
             dq_dx_direct[index, 1, unknown] += dq_dqg[index, 1] * dq_dx_direct[index, 2, unknown]
             dq_dx_direct[index, 0, unknown] += dq_dqg[index, 0] * dq_dx_direct[index, 2, unknown]
         if stream_count > 0:
-            for component in range(3):
+            for component in range(STREAM_COMPONENTS):
                 dq_dstream[index, 2, component] *= gas_scale
                 dq_dstream[index, 1, component] += (
                     dq_dqg[index, 1] * dq_dstream[index, 2, component]
@@ -1658,14 +1688,24 @@ def solve_rate_derivatives_by_pressure(
             dq_dpc=dq_dpc,
             dq_dx_direct=dq_dx_direct,
             dq_dstream=dq_dstream,
-            dstream_dq=dstream_dq_buffer[: 9 * count].reshape(count, 3, 3),
-            dstream_dx=dstream_dx_buffer[: 9 * count].reshape(count, 3, 3),
+            dstream_dq=dstream_dq_buffer[: 3 * STREAM_COMPONENTS * count].reshape(
+                count, STREAM_COMPONENTS, 3
+            ),
+            dstream_dx=dstream_dx_buffer[: 3 * STREAM_COMPONENTS * count].reshape(
+                count, STREAM_COMPONENTS, 3
+            ),
             dpc_dq=dpc_dq,
             dpc_dx=dpc_dx,
             dpc_dbhp=dpc_dbhp,
-            stream_dpc=stream_dpc_buffer[: 3 * count].reshape(3, count),
-            stream_dcells=stream_dcells_buffer[: 3 * size].reshape(3, size),
-            stream_total=stream_total_buffer[: 3 * (size + 1)].reshape(3, size + 1),
+            stream_dpc=stream_dpc_buffer[: STREAM_COMPONENTS * count].reshape(
+                STREAM_COMPONENTS, count
+            ),
+            stream_dcells=stream_dcells_buffer[: STREAM_COMPONENTS * size].reshape(
+                STREAM_COMPONENTS, size
+            ),
+            stream_total=stream_total_buffer[: STREAM_COMPONENTS * (size + 1)].reshape(
+                STREAM_COMPONENTS, size + 1
+            ),
             system=system,
             right_hand_side=right_hand_side,
             dq_dx=dq_dx,
@@ -1726,20 +1766,20 @@ def solve_stream_pressures(
     With `dW = stream_dpc * dpc + stream_dcells * dx` the change of the stream, every connection's
     rate is `dq = dq_dpc * dpc + dq_dx_direct * dx + dq_dstream * dW`, and the pressures solve
     `dpc = dpc_dq * dq + dpc_dx * dx + dpc_dbhp * dbhp`. Folding the stream into the pressures
-    leaves `count` equations whose matrix is the connections' own less a rank three term.
+    leaves `count` equations whose matrix is the connections' own less a low rank term.
 
     :param count: Number of flowing connections.
     :param dq_dpc: Shape `(count, 3)`, after the non-Darcy correction.
     :param dq_dx_direct: Shape `(count, 3, 3)`, after the non-Darcy correction.
-    :param dq_dstream: Shape `(count, 3, 3)`, after the non-Darcy correction.
-    :param dstream_dq: Shape `(count, 3, 3)`, as `compute_stream_partials` fills it.
-    :param dstream_dx: Shape `(count, 3, 3)`, as `compute_stream_partials` fills it.
+    :param dq_dstream: Shape `(count, 3, STREAM_COMPONENTS)`, after the non-Darcy correction.
+    :param dstream_dq: Shape `(count, STREAM_COMPONENTS, 3)`, as `compute_stream_partials` fills it.
+    :param dstream_dx: Shape `(count, STREAM_COMPONENTS, 3)`, as `compute_stream_partials` fills it.
     :param dpc_dq: Shape `(count, 3 * count)`.
     :param dpc_dx: Shape `(count, 3 * count)`.
     :param dpc_dbhp: Shape `(count,)`.
-    :param stream_dpc: Shape `(3, count)`, written.
-    :param stream_dcells: Shape `(3, 3 * count)`, written.
-    :param stream_total: Shape `(3, 3 * count + 1)`, written.
+    :param stream_dpc: Shape `(STREAM_COMPONENTS, count)`, written.
+    :param stream_dcells: Shape `(STREAM_COMPONENTS, 3 * count)`, written.
+    :param stream_total: Shape `(STREAM_COMPONENTS, 3 * count + 1)`, written.
     :param system: Shape `(count, count)`, written.
     :param right_hand_side: Shape `(count, 3 * count + 1)`, written.
     :param dq_dx: Output, shape `(3 * count, 3 * count)`.
@@ -1747,7 +1787,7 @@ def solve_stream_pressures(
     """
     size = 3 * count
     for index in range(count):
-        for component in range(3):
+        for component in range(STREAM_COMPONENTS):
             along = 0.0
             for phase in range(3):
                 along += dstream_dq[index, component, phase] * dq_dpc[index, phase]
@@ -1776,25 +1816,23 @@ def solve_stream_pressures(
             right_hand_side[row, size] = dpc_dbhp[row]
     else:
         for row in range(count):
-            # How the pressure here depends on the stream, through the reversed connections
-            through_oil = 0.0
-            through_water = 0.0
-            through_gas = 0.0
-            for other in range(count):
-                for phase in range(3):
-                    through_oil += dpc_dq[row, 3 * other + phase] * dq_dstream[other, phase, 0]
-                    through_water += dpc_dq[row, 3 * other + phase] * dq_dstream[other, phase, 1]
-                    through_gas += dpc_dq[row, 3 * other + phase] * dq_dstream[other, phase, 2]
+            # How the pressure here depends on each component of the stream, through the reversed
+            # connections. The last column of `stream_total` holds it, which is written after
+            for component in range(STREAM_COMPONENTS):
+                through = 0.0
+                for other in range(count):
+                    for phase in range(3):
+                        through += (
+                            dpc_dq[row, 3 * other + phase] * dq_dstream[other, phase, component]
+                        )
+                stream_total[component, size] = through
             for column in range(count):
                 total = 0.0
                 for phase in range(3):
                     total += dpc_dq[row, 3 * column + phase] * dq_dpc[column, phase]
-                system[row, column] = (
-                    -total
-                    - through_oil * stream_dpc[0, column]
-                    - through_water * stream_dpc[1, column]
-                    - through_gas * stream_dpc[2, column]
-                )
+                for component in range(STREAM_COMPONENTS):
+                    total += stream_total[component, size] * stream_dpc[component, column]
+                system[row, column] = -total
             system[row, row] += 1.0
             for column in range(count):
                 for unknown in range(3):
@@ -1803,12 +1841,12 @@ def solve_stream_pressures(
                         total += (
                             dpc_dq[row, 3 * column + phase] * dq_dx_direct[column, phase, unknown]
                         )
-                    right_hand_side[row, 3 * column + unknown] = (
-                        total
-                        + through_oil * stream_dcells[0, 3 * column + unknown]
-                        + through_water * stream_dcells[1, 3 * column + unknown]
-                        + through_gas * stream_dcells[2, 3 * column + unknown]
-                    )
+                    for component in range(STREAM_COMPONENTS):
+                        total += (
+                            stream_total[component, size]
+                            * stream_dcells[component, 3 * column + unknown]
+                        )
+                    right_hand_side[row, 3 * column + unknown] = total
             right_hand_side[row, size] = dpc_dbhp[row]
         solved = solve_system(system=system, right_hand_side=right_hand_side)
         for row in range(count):
@@ -1816,7 +1854,7 @@ def solve_stream_pressures(
                 right_hand_side[row, column] = solved[row, column]
     solution = right_hand_side
 
-    for component in range(3):
+    for component in range(STREAM_COMPONENTS):
         for column in range(size):
             total = stream_dcells[component, column]
             for index in range(count):
@@ -1832,13 +1870,13 @@ def solve_stream_pressures(
             row = 3 * index + phase
             for column in range(size):
                 value = dq_dpc[index, phase] * solution[index, column]
-                for component in range(3):
+                for component in range(STREAM_COMPONENTS):
                     value += dq_dstream[index, phase, component] * stream_total[component, column]
                 dq_dx[row, column] = value
             for unknown in range(3):
                 dq_dx[row, 3 * index + unknown] += dq_dx_direct[index, phase, unknown]
             value = dq_dpc[index, phase] * solution[index, size]
-            for component in range(3):
+            for component in range(STREAM_COMPONENTS):
                 value += dq_dstream[index, phase, component] * stream_total[component, size]
             dq_dbhp[row] = value
 
@@ -1862,7 +1900,7 @@ def convert_to_surface(
     surface-condition component rates: stock-tank oil, stock-tank water and standard gas.
 
     A producing connection brings the gas its oil holds in solution and the oil its gas carries as
-    vapor to the surface. So does an injector's connection that flows against the well. The
+    vapor to the surface. An injector's phase is pure, so none of its connections do. The
     formation volume factors, `Rs` and `Rv` change with the cell's pressure, which adds to the
     derivative against that pressure.
 
@@ -1902,11 +1940,7 @@ def convert_to_surface(
         solution_ratio = solution_ratios[index]
         vaporized_ratio = vaporized_ratios[index]
         water_solution_ratio = water_solution_ratios[index]
-        carries = (
-            1.0
-            if (not is_injector) or oil_rate < 0.0 or water_rate < 0.0 or gas_rate < 0.0
-            else 0.0
-        )
+        carries = 0.0 if is_injector else 1.0
 
         oil_to_oil = 1.0 / (oil_volume_factor * factor)
         gas_to_oil = carries * vaporized_ratio / gas_volume_factor
@@ -2613,28 +2647,6 @@ def compute_well_derivatives(
             for array in connection_derivatives
         )
     )
-    if is_injector and is_stopped_well(
-        compiled_system=compiled_system, workspace=workspace, well_row=well_row
-    ):
-        # Resolved with the reversed connections taking back the injected phase only
-        injected_phase = controls.injected_phases[well_row]
-        fluids = perforation_workspace.connection_fluids
-        oil, water, gas = confine_to_injected_phase(
-            oil_mobilities=fluids.oil_mobilities,
-            water_mobilities=fluids.water_mobilities,
-            gas_mobilities=fluids.gas_mobilities,
-            injected_phase=injected_phase,
-        )
-        perforation_workspace = perforation_workspace._replace(
-            connection_fluids=fluids._replace(
-                oil_mobilities=oil, water_mobilities=water, gas_mobilities=gas
-            )
-        )
-        derivatives = derivatives._replace(
-            dʎ_dx=confine_derivatives_to_injected_phase(
-                mobility_derivatives=derivatives.dʎ_dx, injected_phase=injected_phase
-            )
-        )
     tubing = attach_flowing_fluid(
         tubing=resolve_well_tubing(
             tubing_performance=tubing_performance,

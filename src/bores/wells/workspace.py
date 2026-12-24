@@ -36,7 +36,15 @@ from bores.wells.state import (
     WellStates,
 )
 
+STREAM_COMPONENTS = 6
+"""
+How many quantities a reversed producer connection's split can depend on: the oil, water and gas
+of the well's surface stream, then the oil, water and gas volumes the forward connections flow at
+reservoir conditions, which the split follows where the stream cannot be split at the cell.
+"""
+
 __all__ = [
+    "STREAM_COMPONENTS",
     "ConnectionRates",
     "DerivativeScratch",
     "PerforationWorkspace",
@@ -386,39 +394,39 @@ class DerivativeScratch(typing.NamedTuple):
 
     dq_dstream: NumberArray[OneDimension]
     """
-    Shape `(n, 3, 3)`. Entry `(i, a, c)` is how the phase `a` rate of a producer connection that
-    takes its fluid from the well's stream changes with component `c` of the stream. Zero at a
+    Shape `(n, 3, STREAM_COMPONENTS)`. Entry `(i, a, c)` is how the phase `a` rate of a producer
+    connection that takes its fluid from the well's stream changes with component `c` of the stream. Zero at a
     connection that does not.
     """
 
     dstream_dq: NumberArray[OneDimension]
     """
-    Shape `(n, 3, 3)`. Entry `(k, c, a)` is how component `c` of the stream changes with the phase
-    `a` rate of forward connection `k`. Zero at a connection that is not forward.
+    Shape `(n, STREAM_COMPONENTS, 3)`. Entry `(k, c, a)` is how component `c` of the stream changes
+    with the phase `a` rate of forward connection `k`. Zero at a connection that is not forward.
     """
 
     dstream_dx: NumberArray[OneDimension]
     """
-    Shape `(n, 3, 3)`. Entry `(k, c, v)` is how component `c` of the stream changes with unknown
+    Shape `(n, STREAM_COMPONENTS, 3)`. Entry `(k, c, v)` is how component `c` of the stream changes with unknown
     `v` of forward connection `k`'s cell, through the fluid properties that turn its rates into
     surface rates, the rates held fixed.
     """
 
     stream_dpc: NumberArray[OneDimension]
     """
-    Shape `(3, n)`. How each component of the stream changes with the pressure in the wellbore
+    Shape `(STREAM_COMPONENTS, n)`. How each component of the stream changes with the pressure in the wellbore
     beside each forward connection, through its rates.
     """
 
     stream_dcells: NumberArray[OneDimension]
     """
-    Shape `(3, size)`. How each component of the stream changes with the unknowns of every
+    Shape `(STREAM_COMPONENTS, size)`. How each component of the stream changes with the unknowns of every
     connection's cell, the pressures in the wellbore held.
     """
 
     stream_total: NumberArray[OneDimension]
     """
-    Shape `(3, size + 1)`. How each component of the stream changes with the unknowns of every
+    Shape `(STREAM_COMPONENTS, size + 1)`. How each component of the stream changes with the unknowns of every
     connection's cell, then with the bottom-hole pressure, all effects included.
     """
 
@@ -478,12 +486,12 @@ def build_derivative_scratch(*, max_connections: Integer) -> DerivativeScratch:
         dq_dpc=buffer(count * 3),
         dq_dx_direct=buffer(count * 9),
         dq_dqg=buffer(count * 3),
-        dq_dstream=buffer(9 * count),
-        dstream_dq=buffer(9 * count),
-        dstream_dx=buffer(9 * count),
-        stream_dpc=buffer(3 * count),
-        stream_dcells=buffer(3 * size),
-        stream_total=buffer(3 * (size + 1)),
+        dq_dstream=buffer(3 * STREAM_COMPONENTS * count),
+        dstream_dq=buffer(3 * STREAM_COMPONENTS * count),
+        dstream_dx=buffer(3 * STREAM_COMPONENTS * count),
+        stream_dpc=buffer(STREAM_COMPONENTS * count),
+        stream_dcells=buffer(STREAM_COMPONENTS * size),
+        stream_total=buffer(STREAM_COMPONENTS * (size + 1)),
         system=buffer(size * size),
         right_hand_side=buffer(size * (size + 1)),
         dq_dx=buffer(size * size),
@@ -893,12 +901,10 @@ def sum_connection_rates(
     Sums a well's per-connection rates, as the most recent solve left them in its
     `PerforationWorkspace`, into well totals of every phase.
 
-    An injector's connections that flow against the well produce the formation's own fluid, so
-    the well total of a phase it does not inject is negative when any of them does. The solve's
-    own totals count only the injected phase, since those are what an injection target is
-    matched against. A connection that produces, whether it belongs to a producer or flows
-    against an injector, brings the gas its oil holds in solution and the oil its gas carries as
-    vapor to the surface with it.
+    An injector's connections that flow against the well take back the phase it injects, so that
+    phase's total is net of them. A producer's connection brings the gas its oil holds in solution and the oil
+    its gas carries as vapor to the surface with it. An injector's phase is pure, so what it takes
+    back carries neither.
 
     :param workspace: The well's perforation workspace.
     :param is_injector: Whether the well is an injector.
@@ -908,10 +914,7 @@ def sum_connection_rates(
     oil = workspace.connection_oil_rates
     water = workspace.connection_water_rates
     gas = workspace.connection_gas_rates
-    if is_injector:
-        carries = (oil < 0.0) | (water < 0.0) | (gas < 0.0)
-    else:
-        carries = np.ones(oil.shape[0], dtype=np.bool_)
+    carries = np.full(oil.shape[0], not is_injector, dtype=np.bool_)
 
     factor = workspace.stb_to_volume_factor
     surface_oil = oil / (fluids.oil_formation_volume_factors * factor)
@@ -1118,10 +1121,10 @@ def accumulate_rates(
         connections produce, split into phases at the reversed connection's own cell
         (`get_mixture_fractions`), so that oil, water and gas return in the proportion they came.
         Where the stream cannot be split there, the proportions are those of the forward
-        reservoir-condition rates. An injector's reversed connection produces the formation's own fluid
-        into the wellbore, all three phases, whatever the injected phase. Both use the
-        connection's own formation volume factors and gas ratios to find surface rates, and are
-        negative in the connection and well rates. A producer with nothing flowing the normal way
+        reservoir-condition rates. An injector's reversed connection takes back the phase it
+        injects and no other, with the total mobility of its cell as that phase flows in with, and
+        carries no dissolved gas or vaporized oil. Both use the connection's own formation volume
+        factors to find surface rates, and are negative in the connection and well rates. A producer with nothing flowing the normal way
         has no fluid to give a reversed connection, so those get no flow.
     :param out_connection_oil_rates: Written in place with each
         connection's own reservoir-condition oil rate (`0.0` if
@@ -1227,14 +1230,41 @@ def accumulate_rates(
             reverse_drawdown = -signed_drawdown
             well_index = well_indices[idx]
             if is_injector:
+                # An injector takes back the phase it injected and no other, with the total
+                # mobility of the cell as the phase flows in with
+                reverse_factor = radial_flow_constant * well_index * reverse_drawdown
+                reverse_total_mobility = (
+                    oil_mobilities[idx] + water_mobilities[idx] + gas_mobilities[idx]
+                )
                 reverse_oil_rate = (
-                    radial_flow_constant * well_index * oil_mobilities[idx] * reverse_drawdown
+                    reverse_factor
+                    * (
+                        reverse_total_mobility
+                        if injects_with_total_mobility
+                        else oil_mobilities[idx]
+                    )
+                    if relevant_oil
+                    else 0.0
                 )
                 reverse_water_rate = (
-                    radial_flow_constant * well_index * water_mobilities[idx] * reverse_drawdown
+                    reverse_factor
+                    * (
+                        reverse_total_mobility
+                        if injects_with_total_mobility
+                        else water_mobilities[idx]
+                    )
+                    if relevant_water
+                    else 0.0
                 )
                 reverse_gas_rate = (
-                    radial_flow_constant * well_index * gas_mobilities[idx] * reverse_drawdown
+                    reverse_factor
+                    * (
+                        reverse_total_mobility
+                        if injects_with_total_mobility
+                        else gas_mobilities[idx]
+                    )
+                    if relevant_gas
+                    else 0.0
                 )
             else:
                 if forward_total_rate <= 0.0:
@@ -1274,19 +1304,28 @@ def accumulate_rates(
             water_rate -= reverse_water_rate
             gas_rate -= reverse_gas_rate
 
+            # What goes back into the formation brings its dissolved gas and vaporized oil with it,
+            # which only the stream of a producer has. An injector's phase is pure
+            returns_dissolved = 0.0 if is_injector else 1.0
             surface_oil_contribution = reverse_oil_rate / (
                 oil_formation_volume_factors[idx] * stb_to_volume_factor
             )
             surface_oil_rate -= surface_oil_contribution
-            surface_gas_rate -= surface_oil_contribution * dissolved_gas_ratios[idx]
+            surface_gas_rate -= (
+                returns_dissolved * surface_oil_contribution * dissolved_gas_ratios[idx]
+            )
             surface_water_contribution = reverse_water_rate / (
                 water_formation_volume_factors[idx] * stb_to_volume_factor
             )
             surface_water_rate -= surface_water_contribution
-            surface_gas_rate -= surface_water_contribution * dissolved_gas_water_ratios[idx]
+            surface_gas_rate -= (
+                returns_dissolved * surface_water_contribution * dissolved_gas_water_ratios[idx]
+            )
             surface_free_gas_contribution = reverse_gas_rate / gas_formation_volume_factors[idx]
             surface_gas_rate -= surface_free_gas_contribution
-            surface_oil_rate -= surface_free_gas_contribution * vaporized_oil_ratios[idx]
+            surface_oil_rate -= (
+                returns_dissolved * surface_free_gas_contribution * vaporized_oil_ratios[idx]
+            )
 
     return (
         oil_rate,

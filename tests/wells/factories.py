@@ -283,7 +283,7 @@ class Well:
         for index in range(self.n):
             values, _ = get_properties(state[0][index], state[1][index], state[2][index])
             oil_volume, water_volume, gas_volume = values["fvfs"]
-            carries = (not is_injector) or bool((rates[index] < 0.0).any())
+            carries = not is_injector
             oil, water, gas = rates[index]
             surface[index] = [
                 oil / (oil_volume * STB) + carries * values["rv"] * gas / gas_volume,

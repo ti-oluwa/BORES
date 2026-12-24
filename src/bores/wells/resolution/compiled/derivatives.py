@@ -110,7 +110,12 @@ from bores.wells.resolution.derivatives import (
     write_well_derivatives,
 )
 from bores.wells.resolution.spec import WellControlSpec
-from bores.wells.workspace import DerivativeScratch, PerforationWorkspace, WellsWorkspace
+from bores.wells.workspace import (
+    STREAM_COMPONENTS,
+    DerivativeScratch,
+    PerforationWorkspace,
+    WellsWorkspace,
+)
 
 __all__ = [
     "CompiledDerivativeOutputs",
@@ -589,12 +594,12 @@ def allocate_scratch(count: Integer) -> DerivativeScratch:
         dq_dpc=np.full(count * 3, np.nan),
         dq_dx_direct=np.full(count * 9, np.nan),
         dq_dqg=np.full(count * 3, np.nan),
-        dq_dstream=np.full(9 * count, np.nan),
-        dstream_dq=np.full(9 * count, np.nan),
-        dstream_dx=np.full(9 * count, np.nan),
-        stream_dpc=np.full(3 * count, np.nan),
-        stream_dcells=np.full(3 * size, np.nan),
-        stream_total=np.full(3 * (size + 1), np.nan),
+        dq_dstream=np.full(3 * STREAM_COMPONENTS * count, np.nan),
+        dstream_dq=np.full(3 * STREAM_COMPONENTS * count, np.nan),
+        dstream_dx=np.full(3 * STREAM_COMPONENTS * count, np.nan),
+        stream_dpc=np.full(STREAM_COMPONENTS * count, np.nan),
+        stream_dcells=np.full(STREAM_COMPONENTS * size, np.nan),
+        stream_total=np.full(STREAM_COMPONENTS * (size + 1), np.nan),
         system=np.full(size * size, np.nan),
         right_hand_side=np.full(size * (size + 1), np.nan),
         dq_dx=np.full(size * size, np.nan),

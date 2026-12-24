@@ -11,6 +11,7 @@ from bores.wells.resolution.derivatives import (
     solve_rate_derivatives_by_pressure,
 )
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
+from bores.wells.workspace import STREAM_COMPONENTS
 from tests.wells.factories import (
     CROSSFLOW,
     HYDRAULIC,
@@ -18,6 +19,7 @@ from tests.wells.factories import (
     SURFACE,
     WELLBORES,
     Well,
+    assert_derivatives_match,
 )
 
 
@@ -49,11 +51,11 @@ def solve_densely(
             for j in range(count):
                 for b in range(3):
                     system[row, 3 * j + b] -= dq_dpc[i, a] * dpc_dq[i, 3 * j + b]
-                    for c in range(3):
+                    for c in range(STREAM_COMPONENTS):
                         system[row, 3 * j + b] -= dq_dstream[i, a, c] * dstream_dq[j, c, b]
                 for v in range(3):
                     to_cells[row, 3 * j + v] += dq_dpc[i, a] * dpc_dx[i, 3 * j + v]
-                    for c in range(3):
+                    for c in range(STREAM_COMPONENTS):
                         to_cells[row, 3 * j + v] += dq_dstream[i, a, c] * dstream_dx[j, c, v]
             for v in range(3):
                 to_cells[row, 3 * i + v] += dq_dx_direct[i, a, v]
@@ -68,10 +70,11 @@ def make_random_inputs(
     rng = np.random.default_rng(seed)
     forward = np.array([row not in reversed_rows for row in range(count)])
     dq_dstream = (
-        rng.normal(size=(count, 3, 3)) * np.isin(np.arange(count), reversed_rows)[:, None, None]
+        rng.normal(size=(count, 3, STREAM_COMPONENTS))
+        * np.isin(np.arange(count), reversed_rows)[:, None, None]
     )
-    dstream_dq = rng.normal(size=(count, 3, 3)) * forward[:, None, None]
-    dstream_dx = rng.normal(size=(count, 3, 3)) * forward[:, None, None]
+    dstream_dq = rng.normal(size=(count, STREAM_COMPONENTS, 3)) * forward[:, None, None]
+    dstream_dx = rng.normal(size=(count, STREAM_COMPONENTS, 3)) * forward[:, None, None]
     dq_dpc = -np.abs(rng.normal(size=(count, 3))) * 50.0
     dq_dx_direct = rng.normal(size=(count, 3, 3)) * 50.0
     dq_dqg = 0.2 * rng.normal(size=(count, 3)) * non_darcy
@@ -131,9 +134,9 @@ class TestReducedSolveOnTheStream:
             dpc_dq_buffer=inputs["dpc_dq"].ravel().copy(),
             dpc_dx_buffer=inputs["dpc_dx"].ravel().copy(),
             dpc_dbhp=inputs["dpc_dbhp"].copy(),
-            stream_dpc_buffer=np.full(3 * count, np.nan),
-            stream_dcells_buffer=np.full(3 * size, np.nan),
-            stream_total_buffer=np.full(3 * (size + 1), np.nan),
+            stream_dpc_buffer=np.full(STREAM_COMPONENTS * count, np.nan),
+            stream_dcells_buffer=np.full(STREAM_COMPONENTS * size, np.nan),
+            stream_total_buffer=np.full(STREAM_COMPONENTS * (size + 1), np.nan),
             system_buffer=np.full(size * size, np.nan),
             right_hand_side_buffer=np.full(size * (size + 1), np.nan),
             dq_dx_buffer=dq_dx,
@@ -171,9 +174,9 @@ class TestReducedSolveOnTheStream:
             dpc_dq_buffer=inputs["dpc_dq"].ravel().copy(),
             dpc_dx_buffer=inputs["dpc_dx"].ravel().copy(),
             dpc_dbhp=inputs["dpc_dbhp"].copy(),
-            stream_dpc_buffer=np.full(3 * count, np.nan),
-            stream_dcells_buffer=np.full(3 * size, np.nan),
-            stream_total_buffer=np.full(3 * (size + 1), np.nan),
+            stream_dpc_buffer=np.full(STREAM_COMPONENTS * count, np.nan),
+            stream_dcells_buffer=np.full(STREAM_COMPONENTS * size, np.nan),
+            stream_total_buffer=np.full(STREAM_COMPONENTS * (size + 1), np.nan),
             system_buffer=np.full(size * size, np.nan),
             right_hand_side_buffer=np.full(size * (size + 1), np.nan),
             dq_dx_buffer=dq_dx,
@@ -240,8 +243,8 @@ class TestStoppedInjector:
         well.resolve(*CROSSFLOW, derivatives=True)
         return well
 
-    def test_only_the_injected_phase_enters_or_leaves_it(self) -> None:
-        injected = FluidPhase.WATER
+    @pytest.mark.parametrize("injected", [FluidPhase.WATER, FluidPhase.GAS])
+    def test_only_the_injected_phase_enters_or_leaves_it(self, injected: FluidPhase) -> None:
         well = self.resolve_stopped(injected=injected)
         workspace = well.workspace
         rates = np.stack(
@@ -252,12 +255,14 @@ class TestStoppedInjector:
             ],
             axis=1,
         )
-        column = 1
+        column = {FluidPhase.WATER: 1, FluidPhase.GAS: 2}[injected]
         others = np.delete(rates, column, axis=1)
         np.testing.assert_array_equal(others, 0.0)
         assert (rates[:, column] > 0.0).any() and (rates[:, column] < 0.0).any()
         np.testing.assert_allclose(rates[:, column].sum(), 0.0, atol=1e-5 * np.abs(rates).sum())
         assert workspace.surface_oil_rates[0] == 0.0
+        _, surface = well.get_rates(CROSSFLOW)
+        np.testing.assert_array_equal(np.delete(surface, column, axis=1), 0.0)
 
     def test_its_bottom_hole_pressure_follows_the_cells_as_its_control_row_says(self) -> None:
         well = self.resolve_stopped(injected=FluidPhase.WATER)
@@ -316,3 +321,68 @@ class TestHeldHeads:
         well.resolve(*NORMAL)
         assert well.workspace.thps[0] == pytest.approx(700.0, rel=1e-3)
         np.testing.assert_array_equal(well.workspace.connection_pressures, well.workspace.bhps[0])
+
+
+class TestOpenInjectorWithAReversedConnection:
+    """An injector that takes back from a connection takes back the phase it injects, and nothing else."""
+
+    @pytest.mark.parametrize("injected", [FluidPhase.WATER, FluidPhase.GAS])
+    def test_only_the_injected_phase_is_taken_back_and_no_oil_reaches_the_surface(
+        self, injected: FluidPhase
+    ) -> None:
+        well = Well(kind="injector", bhp=2000.0, injected=injected)
+        well.resolve(*CROSSFLOW)
+        rates, surface = well.get_rates(CROSSFLOW)
+        column = {FluidPhase.WATER: 1, FluidPhase.GAS: 2}[injected]
+        assert (rates[:, column] < 0.0).any(), "a connection takes the phase back"
+        assert (rates[:, column] > 0.0).any(), "a connection takes it in"
+        np.testing.assert_array_equal(np.delete(rates, column, axis=1), 0.0)
+        np.testing.assert_array_equal(np.delete(surface, column, axis=1), 0.0)
+        assert well.workspace.surface_oil_rates[0] == 0.0
+
+    @pytest.mark.parametrize("injected", [FluidPhase.WATER, FluidPhase.GAS])
+    def test_the_derivatives_match_finite_differences(self, injected: FluidPhase) -> None:
+        well = Well(kind="injector", bhp=2000.0, injected=injected)
+        assert_derivatives_match(well, CROSSFLOW, 2000.0)
+
+
+class TestReversedSplitFallback:
+    """Where the stream cannot be split at a cell, the split follows the forward volumes, and so do its derivatives."""
+
+    @staticmethod
+    def use_cells_that_cannot_hold_the_stream(monkeypatch: pytest.MonkeyPatch) -> None:
+        from tests.wells import factories
+
+        real = factories.get_properties
+
+        def get_properties(pressure, water_saturation, gas_saturation):  # type: ignore[no-untyped-def]
+            values, derivatives = real(pressure, water_saturation, gas_saturation)
+            if pressure < 3000.0:
+                # A solution gas so large that no stream holds it at these cells
+                values = {**values, "rs": values["rs"] + 8000.0}
+            return values, derivatives
+
+        monkeypatch.setattr(factories, "get_properties", get_properties)
+
+    def test_the_connection_takes_back_the_forward_volume_fractions(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self.use_cells_that_cannot_hold_the_stream(monkeypatch)
+        well = Well(kind="producer", bhp=3000.0)
+        well.resolve(*CROSSFLOW)
+        rates, _ = well.get_rates(CROSSFLOW)
+        forward = rates[2]
+        assert (forward > 0.0).all()
+        for connection in (0, 1):
+            np.testing.assert_allclose(
+                rates[connection] / rates[connection].sum(),
+                forward / forward.sum(),
+                rtol=1e-9,
+            )
+
+    def test_the_derivatives_match_finite_differences(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self.use_cells_that_cannot_hold_the_stream(monkeypatch)
+        well = Well(kind="producer", bhp=3000.0)
+        assert_derivatives_match(well, CROSSFLOW, 3000.0)
