@@ -304,6 +304,29 @@ class TestGetLoadStyle:
         )
 
 
+class TestCutStyle:
+    @pytest.mark.parametrize(
+        ("cuts", "expected"),
+        [(0, "dim"), (1, "green"), (5, "green"), (6, "yellow"), (8, "yellow"), (9, "red")],
+    )
+    def test_the_cuts_follow_the_rule_of_the_newton_iterations(
+        self, cuts: int, expected: str
+    ) -> None:
+        from bores.simulation.monitoring.panel import (
+            CUT_ALARM_FRACTION,
+            CUT_WARN_FRACTION,
+            get_load_style,
+        )
+
+        style = get_load_style(
+            value=cuts,
+            limit=10,
+            warn_fraction=CUT_WARN_FRACTION,
+            alarm_fraction=CUT_ALARM_FRACTION,
+        )
+        assert style == expected
+
+
 class TestPanelLimits:
     """The panel shows a step's work against the limits of the run spec."""
 

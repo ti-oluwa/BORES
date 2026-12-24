@@ -33,12 +33,13 @@ NEWTON_ALARM_FRACTION = 0.8
 """The share of `NewtonOptions.maximum_newton_iterations` up to which a step's Newton iterations
 are shown yellow, and above which they are red."""
 
-CUT_WARN_FRACTION = 0.0
-"""The share of `Timer.maximum_rejections` up to which the cuts of a step are shown green. Any
-cut is above it, so a step that needed one is not shown as plain."""
+CUT_WARN_FRACTION = 0.5
+"""The share of `Timer.maximum_rejections` up to which the consecutive cuts of a step are shown
+green."""
 
-CUT_ALARM_FRACTION = 0.5
-"""The share of `Timer.maximum_rejections` above which the consecutive cuts of a step are red."""
+CUT_ALARM_FRACTION = 0.8
+"""The share of `Timer.maximum_rejections` up to which the consecutive cuts of a step are shown
+yellow, and above which they are red."""
 
 PANEL_PADDING = (1, 3)
 """The default of `LivePanelObserver.padding`: blank lines above and below, and blank columns either
