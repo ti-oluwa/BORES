@@ -366,7 +366,7 @@ def is_held_to_zero_rate(
     Whether a well's control asks it for no rate at all, and so holds it to no flow in total.
 
     A producer asked for zero oil, water, gas, liquid or reservoir volume is resolved as a stopped
-    well, as OPM Flow does, whichever phase the target names: nothing leaves or enters the well
+    well, whichever phase the target names: nothing leaves or enters the well
     in total, and its connections only exchange fluid through the wellbore. Held to zero of one
     phase only, a well with crossflow can meet its target at many pressures, such as with gas
     alone flowing, and take fluid from nowhere. A history-matched well whose measured rates are

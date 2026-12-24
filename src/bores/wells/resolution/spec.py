@@ -155,8 +155,7 @@ class WellControlSpec:
     The strict tolerance of a well solve, relative to the well's total rate, for both the
     fixed-point iteration and the search for the reference pressure that meets a rate target. The
     default depends on the working precision, as `get_default_well_convergence_tolerance`
-    describes. OPM Flow's `tolerance-wells` is an absolute residual of the surface volume rate,
-    so the same number does not mean the same there.
+    describes.
     """
     relaxed_well_convergence_tolerance: Number = attrs.field(
         default=attrs.Factory(

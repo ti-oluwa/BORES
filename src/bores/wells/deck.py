@@ -512,7 +512,7 @@ def get_connection_radius(diameter: typing.Any, *, unit_system: UnitSystem) -> N
     """
     Returns the wellbore radius of a `COMPDAT` connection.
 
-    A diameter that is missing, zero or negative takes the Eclipse default of 1 ft (0.3 m
+    A diameter that is missing, zero or negative takes the deck's default of 1 ft (0.3 m
     in METRIC), expressed in the deck's unit system.
 
     :param diameter: `COMPDAT` item 9 as parsed, possibly `None`.

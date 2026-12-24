@@ -23,31 +23,22 @@ __all__ = [
 ]
 
 NEWTON_TOLERANCE = 1e-4
-"""
-The default `NewtonOptions.newton_tolerance`, the `CNV` a step must reach. Reservoir simulators
-take 1e-3. Against 1e-5, SPE1 and SPE3 with tubing take 6 to 8% fewer Newton iterations and end
-within 1e-5 to 1e-4 of the same state.
-"""
+"""The default `NewtonOptions.newton_tolerance`, the `CNV` a step must reach."""
 
 RELAXED_NEWTON_TOLERANCE = 1e-3
 """
-The default `NewtonOptions.relaxed_newton_tolerance`, 10 times `NEWTON_TOLERANCE` as reservoir
-simulators have it (a target of 1e-3 and a relaxed limit of 1e-2). On SPE1 it saves 5% of the
-Newton iterations and moves the final state by under 1e-4. At 1e-2 it saves 10% and moves the
-saturations by 2e-3.
+The default `NewtonOptions.relaxed_newton_tolerance`, the `CNV` accepted for the cells that hold
+at most `relaxed_pore_volume_fraction` of the pore volume.
 """
 
 MASS_BALANCE_TOLERANCE = 1e-7
-"""
-The default `NewtonOptions.mass_balance_tolerance`, the `MB` a step must reach. Reservoir
-simulators hold it far tighter than `CNV`, so loosening `CNV` does not loosen the mass balance.
-"""
+"""The default `NewtonOptions.mass_balance_tolerance`, the `MB` a step must reach."""
 
 STRICT_WELL_NEWTON_ITERATIONS = 6
 """
 The default `NewtonOptions.strict_well_newton_iterations`: the Newton iterations of a step in
 which the wells are solved to `WellControlSpec.well_convergence_tolerance`. The later iterations of
-a step use the relaxed tolerance, as OPM Flow's `strict-outer-iter-wells` does (its default is 6).
+a step use the relaxed tolerance.
 """
 
 COMPILED_BORDER_SIZE_LIMIT = 50_000_000

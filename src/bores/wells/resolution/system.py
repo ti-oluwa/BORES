@@ -92,8 +92,8 @@ def resolve_well_with_relaxed_retry(
     Resolves one well, and if it does not settle at the spec's strict tolerance, once more at the
     relaxed one before giving it up.
 
-    OPM Flow also lets a well that misses its strict tolerance go on at a looser one. The well's
-    arrays are overwritten by every attempt, so the second attempt starts from scratch.
+    A well that misses the strict tolerance goes on at the looser one. The well's arrays are
+    overwritten by every attempt, so the second attempt starts from scratch.
 
     :param compiled_system: The compiled well system.
     :param well_row: The well's row.

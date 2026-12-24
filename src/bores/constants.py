@@ -848,7 +848,7 @@ DEFAULT_CONSTANTS: dict[str, typing.Any | Constant | ConstantFactory] = {
         description=(
             "The constant added to ln(r0/rw) + skin in the Peaceman well index. Peaceman's r0 is the "
             "radius at which the flowing pressure equals the grid block pressure, so with it the "
-            "constant is 0, as in Eclipse and OPM. -3/4 belongs to a drainage radius re and the "
+            "constant is 0. -3/4 belongs to a drainage radius re and the "
             "average pressure of a pseudo steady state well, and 1/2 to a transient one, and "
             "either added to Peaceman's r0 counts the radius twice."
         ),
@@ -1091,8 +1091,7 @@ DEFAULT_CONSTANTS: dict[str, typing.Any | Constant | ConstantFactory] = {
         description=(
             "Maximum fixed-point iterations reconciling perforation flowing "
             "pressures against IPR-derived phase rates at a fixed reference "
-            "pressure (BHP) in one well solve. OPM Flow's own limit counts "
-            "iterations of another solver and is 50."
+            "pressure (BHP) in one well solve."
         ),
         unit="iterations",
     ),
@@ -1102,13 +1101,8 @@ DEFAULT_CONSTANTS: dict[str, typing.Any | Constant | ConstantFactory] = {
             "Strict relative convergence tolerance on a well's total rate, "
             "for the pressure/rate fixed-point iteration and for the search "
             "for the reference pressure that meets a rate target. It is "
-            "relative to the well's rate. OPM Flow's `tolerance-wells` (1e-4) "
-            "is an absolute residual of the surface volume rate, so the same "
-            "number does not mean the same. Measured on SPE3 (Newton "
-            "iterations over the whole run): 403 at 1e-6 and 1e-5, 461 at "
-            "1e-4 (+14%); with tubing 402, 403 and 415 (+3%). SPE1 is 357 "
-            "throughout. So 1e-4 costs iterations, and 1e-6 keeps the "
-            "results of the tolerance this replaced."
+            "relative to the well's rate, not an absolute residual of the surface "
+            "volume rate."
         ),
         unit="fraction",
     ),
@@ -1118,10 +1112,7 @@ DEFAULT_CONSTANTS: dict[str, typing.Any | Constant | ConstantFactory] = {
             "Relative convergence tolerance on a well's total rate that "
             "replaces the strict one from Newton iteration "
             "`strict_well_newton_iterations` on, and that a well which "
-            "failed the strict one is solved again with. OPM Flow relaxes "
-            "its well tolerance late in a step in the same way. With the "
-            "strict tolerance of 1e-6 it costs nothing on SPE1 and SPE3 "
-            "(357, 403 and 402 Newton iterations, as without)."
+            "failed the strict one is solved again with."
         ),
         unit="fraction",
     ),
