@@ -153,9 +153,11 @@ class TestFailedWrite:
         with pytest.raises(StorageError):
             file_store.dump([make_sample(step=5), make_sample(step=6)])
         assert file_store.filepath.read_bytes() == before
-        assert [path.name for path in file_store.filepath.parent.iterdir()] == [
-            file_store.filepath.name
-        ]
+        # Only the store and the file that holds its writer claim are left
+        assert sorted(path.name for path in file_store.filepath.parent.iterdir()) == sorted([
+            file_store.filepath.name,
+            f".{file_store.filepath.name}.writer",
+        ])
 
 
 class TestCloseAfterAFailedWrite:

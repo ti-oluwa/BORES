@@ -278,9 +278,7 @@ class TestDumpKeepsTheOldContentUntilTheNewIsComplete:
     ) -> None:
         with pytest.raises(StorageError):
             filled.dump(failing_after(1))
-        assert [entry.name for entry in tmp_path.iterdir()] == [
-            next(entry.name for entry in tmp_path.iterdir() if entry.name.startswith("data."))
-        ]
+        assert [entry.name for entry in tmp_path.iterdir() if ".partial" in entry.name] == []
 
     def test_a_failed_dump_inside_an_open_store_leaves_it_usable(self, filled: DataStore) -> None:
         with filled(mode="a"):

@@ -4,6 +4,7 @@ import logging
 import typing
 from abc import abstractmethod
 from os import PathLike
+from pathlib import Path
 
 from bores.errors import StorageError
 from bores.serde.base import SerializableT
@@ -16,7 +17,9 @@ from bores.serde.stores.base import (
     resolve_indices,
     validate_path,
 )
+from bores.serde.stores.lock import DEFAULT_WRITER_WAIT
 from bores.serde.stores.utils import from_storable, to_storable
+from bores.types import Number
 
 __all__ = ["ListFileStore"]
 
@@ -58,8 +61,14 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
 
     can_append: bool = False
 
-    def __init__(self, filepath: PathLike | str, *, expected_extension: str) -> None:
-        super().__init__()
+    def __init__(
+        self,
+        filepath: PathLike | str,
+        *,
+        expected_extension: str,
+        writer_wait: Number = DEFAULT_WRITER_WAIT,
+    ) -> None:
+        super().__init__(writer_wait=writer_wait)
         self.filepath = validate_path(filepath, expected_extension=expected_extension)
         self._read_only: bool = False
 
@@ -103,12 +112,16 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
                 f"`{self.__class__.__name__}.open()` called while handle already open; ignored."
             )
             return
+        claim = None if mode == "r" else self._take_claim(timeout=0)
         try:
             self._handle = [] if mode == "w" else self._read_items()
             self._read_only = mode == "r"
+            self._claim = claim
             logger.debug(f"{self.__class__.__name__} opened (mode={mode!r}): {self.filepath}")
         except Exception as exc:
             self._handle = None
+            if claim is not None:
+                claim.release()
             raise StorageError(f"Failed to open {self.__class__.__name__}: {exc}") from exc
 
     def close(self) -> None:
@@ -126,6 +139,7 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
         items = self._handle
         if self._read_only:
             self._handle, self._read_only = None, False
+            self._release_claim()
             return
         try:
             self._write_items(items)
@@ -133,6 +147,7 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
             # The entries stay in memory, so the caller can fix the problem and close again
             raise StorageError(f"Failed to close/write {self.__class__.__name__}: {exc}") from exc
         self._handle = None
+        self._release_claim()
         logger.debug(
             f"{self.__class__.__name__} closed (wrote {len(items)} entries): {self.filepath}"
         )
@@ -159,6 +174,9 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
     def _is_read_only(self) -> bool:
         return self._read_only
 
+    def _get_claim_path(self) -> Path | None:
+        return self.filepath
+
     def _items(self) -> list[EntryRecord]:
         """The open handle if there is one, otherwise a fresh read of the file."""
         return self._handle if self._handle is not None else self._read_items()
@@ -180,7 +198,8 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
             # replaces the old one, so a record that cannot be stored leaves the entries alone
             self._handle[:] = list(items)
         else:
-            self._write_items(items)
+            with self._writing():
+                self._write_items(items)
 
     @reraise_storage_error
     def append(
@@ -190,12 +209,15 @@ class ListFileStore(DataStore[SerializableT, list[EntryRecord]]):
         meta: typing.Callable[[SerializableT], dict[str, typing.Any]] | None = None,
     ) -> EntryMeta:
         self._check_writable()
-        items = self._items()
-        index = items[-1]["_index"] + 1 if items else 0
-        record = self._build_record(index=index, item=item, validator=validator, meta=meta)
-        items.append(record)
-        if self._handle is None:
-            self._write_items(items)
+        with self._writing():
+            # The claim covers the read, the new record and the write, so no other writer's
+            # entry is lost in between
+            items = self._items()
+            index = items[-1]["_index"] + 1 if items else 0
+            record = self._build_record(index=index, item=item, validator=validator, meta=meta)
+            items.append(record)
+            if self._handle is None:
+                self._write_items(items)
         return _entry_meta(record)
 
     @reraise_storage_error

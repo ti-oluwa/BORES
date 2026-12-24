@@ -2,16 +2,19 @@
 
 import logging
 import shutil
+import time as clock
 import typing
 from collections.abc import Mapping
 from contextlib import contextmanager, suppress
 from os import PathLike
+from pathlib import Path
 
 import h5py  # type: ignore[import-untyped]
 import numpy as np
 import orjson
 
 from bores.errors import StorageError, ValidationError
+from bores.files import OPEN_FILE_DELAYS
 from bores.serde.base import SerializableT
 from bores.serde.stores.base import (
     DataStore,
@@ -24,6 +27,7 @@ from bores.serde.stores.base import (
     reraise_storage_error,
     validate_path,
 )
+from bores.serde.stores.lock import DEFAULT_WRITER_WAIT
 from bores.serde.stores.utils import (
     DEFAULT_CHUNK_BYTES,
     DOCUMENT_NAME,
@@ -42,7 +46,7 @@ from bores.serde.stores.utils import (
     select_from_array,
 )
 from bores.serde.utils import AnyArray, native_ndarrays
-from bores.types import Boolean, Integer
+from bores.types import Boolean, Integer, Number
 
 __all__ = [
     "DEFAULT_HDF5_COMPRESSION",
@@ -210,6 +214,7 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
         native_array_min_size: Integer = NATIVE_ARRAY_MIN_SIZE,
         flush_interval: Integer = DEFAULT_HDF5_FLUSH_INTERVAL,
         minimum_free_space: Integer = DEFAULT_HDF5_MINIMUM_FREE_SPACE,
+        writer_wait: Number = DEFAULT_WRITER_WAIT,
     ):
         """
         Initializes the store. No file is created until something is written.
@@ -240,6 +245,9 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
             of the entry with the free space of the directory, so it cannot see a disk quota,
             a file size limit (`ulimit -f`) or a network disk that fills later. `0` only checks
             that the entry fits.
+        :param writer_wait: Seconds a single `append` or `dump` waits for another writer to
+            finish. A store has one writer at a time: opening it for writing gets its claim or
+            fails at once, and readers (`mode="r"`) never need it.
         :raises StorageError: If filepath is invalid or has wrong extension
         :raises ValidationError: If `chunk_bytes` or `flush_interval` is less than one, or
             `minimum_free_space` is negative.
@@ -253,7 +261,7 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
                 "`chunk_bytes` and `flush_interval` must be at least 1; got "
                 f"{chunk_bytes} and {flush_interval}."
             )
-        super().__init__()
+        super().__init__(writer_wait=writer_wait)
         self.filepath = validate_path(filepath, expected_extension=".h5")
         self.compression = compression
         self.compression_opts = compression_opts
@@ -268,6 +276,9 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
         # so appends do not have to look at the file.
         self._pending_count: int = 0
         self._unflushed_count: int = 0
+
+    def _get_claim_path(self) -> Path | None:
+        return self.filepath
 
     def _is_read_only(self) -> bool:
         return self._handle is not None and self._handle.mode == "r"
@@ -296,7 +307,22 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
         """Opens the file, creating its directory first if the mode can create the file."""
         if mode not in ("r", "r+"):
             self.filepath.parent.mkdir(parents=True, exist_ok=True)
-        return h5py.File(str(self.filepath), mode=mode, **kwargs)
+        for delay in (*OPEN_FILE_DELAYS, None):
+            try:
+                return h5py.File(str(self.filepath), mode=mode, **kwargs)
+            except OSError as exc:
+                if "unable to lock" not in str(exc):
+                    raise
+                if delay is None:
+                    raise StorageError(
+                        f"{self.filepath} is open for writing by another program, and HDF5 does "
+                        "not let a second program read a file that is being written. Read it "
+                        "after the writer has closed it, or keep the states of a run that is "
+                        "read while it goes on in a Zarr store, which allows that."
+                    ) from exc
+                # A writer that is not open appends in short bursts, so a try again may get in
+                clock.sleep(delay)
+        raise AssertionError("unreachable")
 
     def open(self, mode: str = "a", **kwargs: typing.Any) -> None:
         """
@@ -312,17 +338,23 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
             )
             return
 
+        claim = None if mode == "r" else self._take_claim(timeout=0)
         try:
             handle = self._open_file(mode, **kwargs)
         except Exception as exc:
+            if claim is not None:
+                claim.release()
             raise StorageError(f"Failed to open {self.__class__.__name__}: {exc}") from exc
 
         try:
             self._pending_count = 0 if mode == "r" else self._next_index(handle)
         except Exception as exc:
             handle.close()
+            if claim is not None:
+                claim.release()
             raise StorageError(f"Failed to open {self.__class__.__name__}: {exc}") from exc
         self._handle = handle
+        self._claim = claim
         self._unflushed_count = 0
         logger.debug(f"{self.__class__.__name__} opened (mode={mode!r}): {self.filepath!r}")
 
@@ -348,6 +380,7 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
             raise StorageError(f"Failed to close {self.__class__.__name__}: {exc}") from exc
         finally:
             handle.close()
+            self._release_claim()
         logger.debug(f"{self.__class__.__name__} closed: {self.filepath}")
 
     @contextmanager
@@ -539,7 +572,7 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
         :raises StorageError: If the store is open in read mode, or an entry cannot be written.
         """
         self._check_writable()
-        with self._released_handle():
+        with self._released_handle(), self._writing():
             self.filepath.parent.mkdir(parents=True, exist_ok=True)
             temporary = get_partial_path(self.filepath)
             try:
@@ -569,24 +602,25 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
         meta: typing.Callable[[SerializableT], dict[str, typing.Any]] | None = None,
     ) -> EntryMeta:
         self._check_writable()
-        with self._get_file("a") as f:
-            index = self._pending_count if self._handle is not None else self._next_index(f)
+        with self._writing():
+            with self._get_file("a") as f:
+                index = self._pending_count if self._handle is not None else self._next_index(f)
 
-            if validator is not None:
-                item = validator(item)
+                if validator is not None:
+                    item = validator(item)
 
-            entry = self._write_entry(f=f, index=index, item=item, meta=meta)
+                entry = self._write_entry(f=f, index=index, item=item, meta=meta)
 
-            if self._handle is not None:
-                self._pending_count = index + 1  # Written to disk on `close()`
-                # An HDF5 file whose handle is killed unflushed cannot be opened at all, which
-                # would lose every entry written so far, so each entry is flushed as it lands
-                self._unflushed_count += 1
-                if self._unflushed_count >= self.flush_interval:
-                    f.flush()
-                    self._unflushed_count = 0
-            else:
-                f.attrs["count"] = index + 1
+                if self._handle is not None:
+                    self._pending_count = index + 1  # Written to disk on `close()`
+                    # An HDF5 file whose handle is killed unflushed cannot be opened at all, which
+                    # would lose every entry written so far, so each entry is flushed as it lands
+                    self._unflushed_count += 1
+                    if self._unflushed_count >= self.flush_interval:
+                        f.flush()
+                        self._unflushed_count = 0
+                else:
+                    f.attrs["count"] = index + 1
 
         logger.debug(f"{self.__class__.__name__}: appended entry {entry.idx}")
         return entry

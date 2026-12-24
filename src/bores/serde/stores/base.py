@@ -17,7 +17,9 @@ from typing_extensions import ParamSpec, Self
 from bores.errors import BORESError, StorageError
 from bores.files import retry_while_open, sync_directory, sync_file
 from bores.serde.base import Serializable, SerializableT
+from bores.serde.stores.lock import DEFAULT_WRITER_WAIT, WriterClaim, get_claim_path
 from bores.serde.utils import close_iterator
+from bores.types import Number
 
 __all__ = ["DataStore", "StoreSerializable"]
 
@@ -103,9 +105,59 @@ class DataStore(ABC, typing.Generic[SerializableT, HandleT]):
 
     can_append: bool = False
 
-    def __init__(self) -> None:
+    def __init__(self, *, writer_wait: Number = DEFAULT_WRITER_WAIT) -> None:
+        """
+        :param writer_wait: Seconds a single `append` or `dump` of a store that is not open
+            waits for another writer to finish. A store has one writer at a time: opening it for
+            writing gets its claim or fails at once, and a write without an open store waits
+            this long for the claim. Readers never need it.
+        """
+        self.writer_wait = writer_wait
         self._handle: HandleT | None = None
         """The open handle. `None` means "no persistent handle; open/close per call"."""
+        self._claim: WriterClaim | None = None
+        """The writer claim of an open store, `None` when it is closed or open for reading."""
+
+    def _get_claim_path(self) -> Path | None:
+        """The file or directory the writer claim sits next to, or `None` if there is no path."""
+        return None
+
+    def _take_claim(self, *, timeout: Number) -> WriterClaim | None:
+        """
+        Claims the store for writing.
+
+        :param timeout: Seconds to wait for the writer that has it.
+        :returns: The claim, or `None` for a store that is not at a path.
+        :raises StorageError: If another writer has the store.
+        """
+        path = self._get_claim_path()
+        if path is None:
+            return None
+        return WriterClaim(path=get_claim_path(path), store=self, timeout=timeout)
+
+    def _release_claim(self) -> None:
+        """Lets go of the claim of the open store, if it has one."""
+        claim, self._claim = self._claim, None
+        if claim is not None:
+            claim.release()
+
+    @contextmanager
+    def _writing(self) -> typing.Generator[None, None, None]:
+        """
+        Holds the writer claim for one change of the store. An open store has had it since it
+        was opened, so this only does something for a store that is not open.
+
+        :raises StorageError: If another writer has the store for longer than `writer_wait`.
+        """
+        if self._claim is not None:
+            yield
+            return
+        claim = self._take_claim(timeout=self.writer_wait)
+        try:
+            yield
+        finally:
+            if claim is not None:
+                claim.release()
 
     def _is_read_only(self) -> bool:
         """True if the store is open with `mode="r"`. A store that can be opened that way says so."""

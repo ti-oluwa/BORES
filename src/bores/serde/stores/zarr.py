@@ -32,6 +32,7 @@ from bores.serde.stores.base import (
     reraise_storage_error,
     validate_path,
 )
+from bores.serde.stores.lock import DEFAULT_WRITER_WAIT
 from bores.serde.stores.utils import (
     DEFAULT_CHUNK_BYTES,
     DOCUMENT_NAME,
@@ -50,7 +51,7 @@ from bores.serde.stores.utils import (
     select_from_array,
 )
 from bores.serde.utils import AnyArray, native_ndarrays
-from bores.types import Boolean, Integer
+from bores.types import Boolean, Integer, Number
 
 __all__ = [
     "DEFAULT_ZARR_COMPRESSION_LEVEL",
@@ -318,6 +319,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         chunk_bytes: Integer = DEFAULT_CHUNK_BYTES,
         native_arrays: Boolean = True,
         native_array_min_size: Integer = NATIVE_ARRAY_MIN_SIZE,
+        writer_wait: Number = DEFAULT_WRITER_WAIT,
     ) -> None:
         """
         Initialises the store. Nothing is created until something is written.
@@ -337,6 +339,11 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         :param native_arrays: Write large dense arrays as zarr arrays. If `False` every array
             is written as base64 text in the entry's document.
         :param native_array_min_size: Smallest number of cells for an array to become a zarr array.
+        :param writer_wait: Seconds a single `append` or `dump` waits for another writer to
+            finish. A store has one writer at a time: opening it for writing gets its claim or
+            fails at once, and readers (`mode="r"`) never need it.
+            A `Store` object that is not a path has no claim, so it is up to you to write to it
+            from one place only.
         :raises StorageError: If the path is invalid or has an incompatible
             extension.
         :raises ValidationError: If `chunk_bytes` or `compression_threads` is less than one, or
@@ -351,7 +358,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             raise ValidationError(
                 f"`shuffle` must be one of {sorted(_BLOSC_SHUFFLES)}; got {shuffle!r}."
             )
-        super().__init__()
+        super().__init__(writer_wait=writer_wait)
         self.store = (
             validate_path(store, is_directory=True)
             if isinstance(store, (str, PathLike))
@@ -416,6 +423,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         """
         if self._handle is not None:
             return
+        claim = None if mode == "r" else self._take_claim(timeout=0)
         try:
             handle = zarr.open_group(
                 store=self.store,
@@ -424,8 +432,11 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             )
             self._pending_count = 0 if mode == "r" else self._next_index(handle)
         except Exception as exc:
+            if claim is not None:
+                claim.release()
             raise StorageError(f"Failed to open {self.__class__.__name__}: {exc}") from exc
         self._handle = handle
+        self._claim = claim
         logger.debug(f"{self.__class__.__name__} opened (mode={mode!r}): {self.store!s}")
 
     def close(self, consolidate: bool = False) -> None:
@@ -448,6 +459,8 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
                 handle.attrs["count"] = next_index
         except Exception as exc:
             raise StorageError(f"Failed to close {self.__class__.__name__}: {exc}") from exc
+        finally:
+            self._release_claim()
 
         if consolidate and isinstance(self.store, Path) and self.store.exists():
             try:
@@ -587,6 +600,9 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             return None
         return EntryMeta(idx=idx, group_name=name, meta=dict(group.attrs.get("_meta", {})))  # type: ignore[arg-type]
 
+    def _get_claim_path(self) -> Path | None:
+        return self.store if isinstance(self.store, Path) else None
+
     def _is_read_only(self) -> bool:
         return self._handle is not None and bool(self._handle.read_only)
 
@@ -684,7 +700,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             directory that is not a Zarr store, or an entry cannot be written.
         """
         self._check_writable()
-        with self._released_handle():
+        with self._released_handle(), self._writing():
             if not self._replaces_a_directory():
                 count = self._write_all(
                     target=self.store, data=data, validator=validator, meta=meta
@@ -722,17 +738,18 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         :returns: The `EntryMeta` record for the appended item.
         """
         self._check_writable()
-        root = self._open_root("a")
-        index = self._pending_count if self._handle is not None else self._next_index(root)
+        with self._writing():
+            root = self._open_root("a")
+            index = self._pending_count if self._handle is not None else self._next_index(root)
 
-        if validator is not None:
-            item = validator(item)
+            if validator is not None:
+                item = validator(item)
 
-        entry = self._write_entry(root=root, index=index, item=item, meta=meta)
-        if self._handle is not None:
-            self._pending_count = index + 1  # Written to the store on `close()`
-        else:
-            root.attrs["count"] = index + 1
+            entry = self._write_entry(root=root, index=index, item=item, meta=meta)
+            if self._handle is not None:
+                self._pending_count = index + 1  # Written to the store on `close()`
+            else:
+                root.attrs["count"] = index + 1
 
         logger.debug(f"{self.__class__.__name__}: appended entry {entry.idx}")
         return entry

@@ -13,6 +13,8 @@ from bores.errors import StorageError
 from bores.serde.base import SerializableT
 from bores.serde.stores._listfile import EntryRecord, ListFileStore
 from bores.serde.stores.base import atomic_write
+from bores.serde.stores.lock import DEFAULT_WRITER_WAIT
+from bores.types import Number
 
 __all__ = ["YAMLStore"]
 
@@ -141,14 +143,17 @@ class YAMLStore(ListFileStore[SerializableT]):
     ```
     """
 
-    def __init__(self, filepath: PathLike | str):
+    def __init__(self, filepath: PathLike | str, writer_wait: Number = DEFAULT_WRITER_WAIT):
         """
         Initializes the store
 
         :param filepath: Path to the YAML file
+        :param writer_wait: Seconds a single `append` or `dump` waits for another writer to
+            finish. A store has one writer at a time: opening it for writing gets its claim or
+            fails at once, and readers (`mode="r"`) never need it.
         :raises StorageError: If filepath is invalid or has wrong extension
         """
-        super().__init__(filepath, expected_extension=".yaml")
+        super().__init__(filepath, expected_extension=".yaml", writer_wait=writer_wait)
 
     def _read_items(self) -> list[EntryRecord]:
         if not self.filepath.exists():
