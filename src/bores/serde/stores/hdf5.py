@@ -15,7 +15,7 @@ import numpy as np
 import orjson
 
 from bores.errors import StorageError, ValidationError
-from bores.filesystem.files import OPEN_FILE_DELAYS
+from bores.filesystem.files import OPEN_FILE_DELAYS, exists_now
 from bores.serde.base import SerializableT
 from bores.serde.stores.base import (
     DEFAULT_WRITER_WAIT,
@@ -301,7 +301,7 @@ class HDF5Store(DataStore[SerializableT, h5py.File]):
 
     def _is_blank_file(self) -> bool:
         """True if the file is missing or empty (older versions created an empty file)."""
-        return not self.filepath.exists() or self.filepath.stat().st_size == 0
+        return not exists_now(self.filepath) or self.filepath.stat().st_size == 0
 
     @staticmethod
     def _next_index(file: h5py.File) -> int:

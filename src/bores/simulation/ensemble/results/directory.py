@@ -11,6 +11,7 @@ from pathlib import Path
 import attrs
 
 from bores.errors import ValidationError
+from bores.filesystem.files import refresh_directory
 from bores.filesystem.locks import FileLock
 from bores.simulation.case.results import RunSummary
 from bores.simulation.ensemble.base import Ensemble
@@ -212,6 +213,22 @@ class ResultsDirectory:
             content=json.dumps(content, default=to_plain, indent=2).encode(),
         )
 
+    def _read_result_file(self, *, directory: Path) -> bytes:
+        """
+        Reads the result file of a member. If it is missing, the directories that hold it are
+        refreshed and it is read once more, since on NFS a file another host wrote may not be
+        seen for 30 seconds, and a finished member would be run again.
+
+        :raises FileNotFoundError: If the member has no result file.
+        """
+        path = directory / self.files.result
+        try:
+            return path.read_bytes()
+        except FileNotFoundError:
+            refresh_directory(directory)
+            refresh_directory(directory.parent)
+            return path.read_bytes()
+
     def read_finished(self, *, member: Member, metrics: tuple[Metric, ...]) -> MemberResult | None:
         """
         Reads the result of a member an earlier run finished.
@@ -226,7 +243,7 @@ class ResultsDirectory:
         member_id = str(member.id)
         directory = self.get_member_directory(member_id)
         try:
-            content = json.loads((directory / self.files.result).read_bytes())
+            content = json.loads(self._read_result_file(directory=directory))
             if content["format"] != RESULTS_FORMAT:
                 raise ValueError(f"format {content['format']!r} is not {RESULTS_FORMAT}")
             if content["status"] != MemberState.FINISHED.value:

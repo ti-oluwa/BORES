@@ -1,6 +1,7 @@
 """Tests for `bores.serde.stores.json`."""
 
 import datetime
+import os
 import typing
 from pathlib import Path
 
@@ -174,3 +175,31 @@ class TestJSONStore:
         with store(mode="a"):
             assert [entry.idx for entry in store.entries()] == [0]
         assert [item.step for item in store.load(Sample)] == [0]
+
+
+class TestStoreAnotherHostJustWrote:
+    """A store that exists loads whole, though this host remembers its name as missing."""
+
+    def test_the_file_is_read_after_the_directory_is_refreshed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = tmp_path / "data.json"
+        store: JSONStore[Sample] = JSONStore(path)
+        store.dump([make_sample(step=3)])
+        real_exists = Path.exists
+        real_open = os.open
+        refreshed: list[bool] = []
+
+        def exists(self: Path, **kwargs: typing.Any) -> bool:
+            if self == path and not refreshed:
+                return False
+            return real_exists(self, **kwargs)
+
+        def open_directory(name: typing.Any, flags: int, *rest: typing.Any) -> int:
+            if Path(name) == tmp_path:
+                refreshed.append(True)
+            return real_open(name, flags, *rest)
+
+        monkeypatch.setattr(Path, "exists", exists)
+        monkeypatch.setattr(os, "open", open_directory)
+        assert len(store.entries()) == 1

@@ -1,11 +1,12 @@
 """Tests for `bores.filesystem.files`."""
 
+import os
 import typing
 from pathlib import Path
 
 import pytest
 
-from bores.filesystem.files import read_file_bytes, retry_while_open, sync_directory
+from bores.filesystem.files import exists_now, read_file_bytes, retry_while_open, sync_directory
 from bores.types import Number
 
 
@@ -85,3 +86,68 @@ class TestReadFileBytes:
                 read_file_bytes(path, platform="linux")
             finally:
                 path.chmod(0o600)
+
+
+class StaleNameCache:
+    """
+    The directory cache of an NFS client: a name looked up while it was missing stays missing, for
+    `Path.exists`, until the directory that holds it is opened.
+    """
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, *, path: Path) -> None:
+        self.refreshed: list[str] = []
+        self.visible = False
+        real_exists = Path.exists
+        real_open = os.open
+        stale = self
+
+        def exists(self: Path, **kwargs: typing.Any) -> bool:
+            if self == path and not stale.visible:
+                return False
+            return real_exists(self, **kwargs)
+
+        def open_directory(
+            name: typing.Any, flags: int, *args: typing.Any, **kwargs: typing.Any
+        ) -> int:
+            if Path(name) == path.parent:
+                stale.visible = True
+                stale.refreshed.append(str(name))
+            return real_open(name, flags, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "exists", exists)
+        monkeypatch.setattr(os, "open", open_directory)
+
+
+class TestExistsNow:
+    """A file another host just made is found, though this host remembers it as missing."""
+
+    def test_a_name_remembered_as_missing_is_found_after_the_directory_is_opened(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = tmp_path / "summary.json"
+        path.write_bytes(b"{}")
+        stale = StaleNameCache(monkeypatch, path=path)
+        assert exists_now(path)
+        assert stale.refreshed == [str(tmp_path)]
+
+    def test_a_file_that_is_there_costs_no_extra_call(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = tmp_path / "summary.json"
+        path.write_bytes(b"{}")
+        stale = StaleNameCache(monkeypatch, path=path)
+        stale.visible = True
+        assert exists_now(path)
+        assert stale.refreshed == []
+
+    def test_a_file_that_is_not_there_is_missing(self, tmp_path: Path) -> None:
+        assert not exists_now(tmp_path / "missing" / "summary.json")
+
+    def test_windows_does_not_open_the_directory(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = tmp_path / "summary.json"
+        path.write_bytes(b"{}")
+        stale = StaleNameCache(monkeypatch, path=path)
+        assert not exists_now(path, platform="win32")
+        assert stale.refreshed == []

@@ -56,6 +56,40 @@ def read_file_bytes(path: Path, *, platform: str = sys.platform) -> bytes:
     return retry_while_open(path.read_bytes, platform=platform)
 
 
+def refresh_directory(path: Path, *, platform: str = sys.platform) -> None:
+    """
+    Makes the machine ask the file server for the current content of a directory. An NFS client
+    remembers that a name was missing for up to 30 seconds, also after another host made it, and
+    opening the directory is what makes it ask again. Where it does no harm and nothing is cached
+    (a local disk) this costs one system call. Windows cannot open a directory, so there it does
+    nothing.
+
+    :param path: The directory. A missing one, or one that cannot be opened, is left alone.
+    :param platform: `sys.platform` of the machine.
+    """
+    if platform == "win32":
+        return
+    with contextlib.suppress(OSError):
+        os.close(os.open(path, os.O_RDONLY))
+
+
+def exists_now(path: Path, *, platform: str = sys.platform) -> bool:
+    """
+    Whether a file or directory exists, even if another host made it a moment ago. On NFS
+    `Path.exists` kept answering no for 30 seconds after another host made the file, so a store
+    that existed loaded as empty (678,030 loads in a row returned nothing while another host wrote
+    66 entries) and a resume ran finished members again. The directory that holds the name is
+    opened and the name asked for again, which costs a call only when the first answer was no.
+
+    :param path: The file or directory.
+    :param platform: `sys.platform` of the machine.
+    """
+    if path.exists():
+        return True
+    refresh_directory(path.parent, platform=platform)
+    return path.exists()
+
+
 def sync_directory(path: Path, *, platform: str = sys.platform) -> None:
     """
     Writes a directory's entries to disk, so that a file renamed or created in it stays there after

@@ -352,3 +352,26 @@ class TestForeignFiles:
         store = ZarrStore(tmp_path / "data.zarr")
         store.dump([make_sample(step=0)])
         assert store.count() == 1
+
+
+class TestStoreAnotherHostJustWrote:
+    """A Zarr store that exists loads whole, though this host remembers its `.zgroup` as missing."""
+
+    def test_the_store_and_its_parent_are_refreshed_before_it_counts_as_empty(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = tmp_path / "data.zarr"
+        store = ZarrStore(path)
+        store.append(make_sample(step=1))
+        real_open_group = zarr.open_group
+        refreshed: list[Path] = []
+
+        def open_group(*args: typing.Any, **kwargs: typing.Any) -> typing.Any:
+            if not refreshed:
+                raise zarr.errors.GroupNotFoundError(str(path))
+            return real_open_group(*args, **kwargs)
+
+        monkeypatch.setattr(zarr, "open_group", open_group)
+        monkeypatch.setattr("bores.serde.stores.zarr.refresh_directory", refreshed.append)
+        assert len(store.entries()) == 1
+        assert refreshed == [path, tmp_path]

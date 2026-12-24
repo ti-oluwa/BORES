@@ -15,7 +15,7 @@ from pathlib import Path
 from typing_extensions import ParamSpec, Self
 
 from bores.errors import BORESError, FileLockError, StorageError
-from bores.filesystem.files import retry_while_open, sync_directory, sync_file
+from bores.filesystem.files import exists_now, retry_while_open, sync_directory, sync_file
 from bores.filesystem.locks import FileLock
 from bores.serde.base import Serializable, SerializableT
 from bores.serde.utils import close_iterator
@@ -666,7 +666,7 @@ class StoreSerializable(Serializable):
         """
         from bores.serde.stores.factory import open_store
 
-        if not Path(filepath).exists():
+        if not exists_now(Path(filepath)):
             raise StorageError(f"Cannot load {cls.__name__!r}: {filepath} does not exist")
         return cls.read(open_store(filepath), **load_kwargs)
 

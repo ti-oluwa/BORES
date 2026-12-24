@@ -22,7 +22,7 @@ from numcodecs.abc import Codec
 from zarr.storage import StoreLike  # type: ignore[import-untyped]
 
 from bores.errors import StorageError, ValidationError
-from bores.filesystem.files import retry_while_open, sync_directory
+from bores.filesystem.files import refresh_directory, retry_while_open, sync_directory
 from bores.serde.base import SerializableT
 from bores.serde.stores.base import (
     DEFAULT_WRITER_WAIT,
@@ -601,6 +601,15 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
 
     def _existing_root(self) -> zarr.Group | None:
         """The root group for reading, or None if nothing has been written to the store yet."""
+        try:
+            return self._open_root("r")
+        except _MISSING_GROUP_ERRORS:
+            if not isinstance(self.store, Path):
+                return None
+        # On NFS the missing `.zgroup` may only be remembered: ask the server for the store
+        # directory and the one that holds it, then look once more
+        refresh_directory(self.store)
+        refresh_directory(self.store.parent)
         try:
             return self._open_root("r")
         except _MISSING_GROUP_ERRORS:

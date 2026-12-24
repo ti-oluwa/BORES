@@ -279,6 +279,31 @@ class TestResults:
         assert summary.finished == ("a",)
         assert not summary.results["a"].resumed
 
+    def test_a_result_another_host_wrote_is_found_after_the_directory_is_refreshed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        output = EnsembleOutput(directory=tmp_path, resume=True)
+        drain(make_ensemble("a", output=output))
+        member_directory = tmp_path / "members" / "a"
+        real_read = Path.read_bytes
+        real_open = os.open
+        refreshed: list[bool] = []
+
+        def read_bytes(self: Path) -> bytes:
+            if self == member_directory / RESULT_FILE and not refreshed:
+                raise FileNotFoundError(self)
+            return real_read(self)
+
+        def open_directory(name: typing.Any, flags: int, *rest: typing.Any) -> int:
+            if Path(name) == member_directory:
+                refreshed.append(True)
+            return real_open(name, flags, *rest)
+
+        monkeypatch.setattr(Path, "read_bytes", read_bytes)
+        monkeypatch.setattr(os, "open", open_directory)
+        _, summary = drain(make_ensemble("a", output=output))
+        assert summary.results["a"].resumed
+
     @pytest.mark.parametrize("damage", ["no report", "no attempts", "no wall time"])
     def test_a_result_that_lacks_what_it_needs_is_run_again(
         self, damage: str, tmp_path: Path
