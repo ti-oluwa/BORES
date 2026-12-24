@@ -18,7 +18,14 @@ import sys
 import typing
 from pathlib import Path
 
-__all__ = ["Mount", "find_mount", "get_local_locks_reason", "has_local_locks_only", "list_mounts"]
+__all__ = [
+    "Mount",
+    "find_mount",
+    "get_local_locks_reason",
+    "has_local_locks_only",
+    "is_on_smb",
+    "list_mounts",
+]
 
 
 class Mount(typing.NamedTuple):
@@ -156,3 +163,21 @@ def has_local_locks_only(path: Path, *, platform: str = sys.platform) -> bool:
     :param platform: `sys.platform` of the machine.
     """
     return get_local_locks_reason(path, platform=platform) is not None
+
+
+def is_on_smb(path: Path, *, platform: str = sys.platform) -> bool:
+    """
+    Whether a path is on an SMB mount. Like Windows, an SMB server refuses to rename a directory
+    that has a file open (a Zarr `dump` failed with `PermissionError` while one chunk was open), so
+    the code that retries on Windows retries there too.
+
+    :param path: A file or directory, which need not exist.
+    :param platform: `sys.platform` of the machine.
+    """
+    if platform == "win32":
+        return False
+    try:
+        mount = find_mount(Path(os.path.dirname(os.path.realpath(path))))
+    except Exception:
+        return False
+    return mount is not None and mount.fstype in SMB_TYPES

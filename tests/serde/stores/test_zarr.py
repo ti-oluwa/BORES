@@ -2,6 +2,7 @@
 
 import base64
 import logging
+import os
 import typing
 from pathlib import Path
 
@@ -430,3 +431,44 @@ class TestReaderDuringADump:
     ) -> None:
         monkeypatch.setattr(zarr_store.clock, "sleep", lambda seconds: pytest.fail("waited"))
         assert list(ZarrStore(tmp_path / "data.zarr").load(Sample)) == []
+
+
+class TestDumpAfterAnOpenFile:
+    """A file that is open keeps a directory from being renamed or removed on some file systems."""
+
+    def test_what_an_earlier_dump_left_behind_is_removed(self, tmp_path: Path) -> None:
+        store = ZarrStore(tmp_path / "data.zarr")
+        store.dump([make_sample(step=1)])
+        leftover = tmp_path / ".data.zarr.deadbeef.partial"
+        leftover.mkdir()
+        (leftover / ".nfs0001").write_bytes(b"held")
+        other = tmp_path / ".other.zarr.deadbeef.partial"
+        other.mkdir()
+        store.dump([make_sample(step=2)])
+        assert not leftover.exists()
+        assert other.exists()
+        assert [item.step for item in store.load(Sample)] == [2]
+
+    def test_a_rename_refused_on_smb_is_tried_again(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from bores.filesystem import mounts
+
+        point = mounts.Mount(mountpoint=str(tmp_path), fstype="cifs", options=("rw",))
+        monkeypatch.setattr(mounts, "list_mounts", lambda: [point])
+        monkeypatch.setattr("bores.filesystem.files.OPEN_FILE_DELAYS", (0.0, 0.0))
+        store = ZarrStore(tmp_path / "data.zarr")
+        store.dump([make_sample(step=1)])
+        real_replace = os.replace
+        refusals: list[int] = []
+
+        def refuse_once(source: typing.Any, destination: typing.Any) -> None:
+            if not refusals:
+                refusals.append(1)
+                raise PermissionError(13, "an open chunk")
+            real_replace(source, destination)
+
+        monkeypatch.setattr(os, "replace", refuse_once)
+        store.dump([make_sample(step=2)])
+        assert refusals == [1]
+        assert [item.step for item in store.load(Sample)] == [2]

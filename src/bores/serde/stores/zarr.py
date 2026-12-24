@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import shutil
+import sys
 import threading
 import time as clock
 import typing
@@ -31,6 +32,7 @@ from bores.filesystem.files import (
     retry_while_open,
     sync_directory,
 )
+from bores.filesystem.mounts import is_on_smb
 from bores.serde.base import SerializableT
 from bores.serde.stores.base import (
     DEFAULT_WRITER_WAIT,
@@ -825,24 +827,42 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         There is a moment between the two renames when `old` does not exist. If the second fails,
         the first is undone.
         """
+        # An SMB server refuses to rename a directory with an open file, as Windows does
+        platform = "win32" if is_on_smb(old) else sys.platform
         if old.is_dir() and not any(old.iterdir()):
             old.rmdir()
         if not old.exists():
-            retry_while_open(lambda: os.replace(new, old))
+            retry_while_open(lambda: os.replace(new, old), platform=platform)
             sync_directory(old.parent)
             return
         retired = get_partial_path(old)
-        retry_while_open(lambda: os.replace(old, retired))
+        retry_while_open(lambda: os.replace(old, retired), platform=platform)
         try:
-            retry_while_open(lambda: os.replace(new, old))
+            retry_while_open(lambda: os.replace(new, old), platform=platform)
         except BaseException:
             os.replace(retired, old)
             raise
         for child in retired.iterdir():
             if not _is_written_by_zarr_store(child.name):
                 os.replace(child, old / child.name)
+        # An open file may keep it: the next `dump` removes what is left
         shutil.rmtree(retired, ignore_errors=True)
         sync_directory(old.parent)
+
+    @staticmethod
+    def _remove_leftovers(path: Path) -> None:
+        """
+        Removes the `.<name>.<id>.partial` directories that earlier dumps left, which are the
+        old store of a swap that an open file kept from being removed (on NFS a `.nfsXXXX` file
+        held one for good, and on Windows it can be a whole copy of the old store). Only the
+        writer makes them, and the caller holds its claim.
+        """
+        try:
+            leftovers = list(path.parent.glob(f".{glob.escape(path.name)}.*.partial"))
+        except OSError:
+            return
+        for leftover in leftovers:
+            shutil.rmtree(leftover, ignore_errors=True)
 
     @reraise_storage_error
     def dump(
@@ -878,6 +898,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
             else:
                 path = typing.cast(Path, self.store)
                 self._check_replaceable(path)
+                self._remove_leftovers(path)
                 path.parent.mkdir(parents=True, exist_ok=True)
                 temporary = get_partial_path(path)
                 try:
