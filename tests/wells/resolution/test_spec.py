@@ -81,7 +81,6 @@ class TestValidation:
             ("injector_bhp_bracket_multiplier", math.inf),
             ("connection_pressure_mode", "hydraulic"),
             ("enforce_economic_limits", "no"),
-            ("use_compiled_resolution", "no"),
         ],
     )
     def test_a_value_the_run_cannot_use_is_named_with_its_field(
@@ -119,3 +118,14 @@ class TestWellConvergenceTolerances:
         spec = WellControlSpec(relaxed_well_convergence_tolerance=value)
         with pytest.raises(ValidationError, match=r"`relaxed_well_convergence_tolerance` must be"):
             spec.validate()
+
+
+class TestSavedSpecs:
+    """A spec saved before a field was removed is still read."""
+
+    def test_a_saved_spec_with_a_field_that_no_longer_exists_loads_without_it(self) -> None:
+        from bores.serde.base import converter
+
+        spec = WellControlSpec()
+        saved = {**converter.unstructure(spec), "use_compiled_resolution": True}
+        assert converter.structure(saved, WellControlSpec) == spec

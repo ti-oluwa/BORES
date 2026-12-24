@@ -358,12 +358,11 @@ class TestInjectorMobility:
         np.testing.assert_allclose(connection_rates[2], [expected, expected], rtol=1e-14)
         assert totals[2] == pytest.approx(2 * expected)
 
-    def test_a_reversed_connection_produces_the_cells_own_fluid_and_no_gas_where_there_is_none(
+    def test_a_reversed_connection_takes_back_only_the_injected_gas_with_the_total_mobility(
         self,
     ) -> None:
         # The second cell sits above the connection pressure, so it flows into the wellbore
-        totals, connection_rates = self.rates(reservoir_pressures=(2000.0, 4000.0))
-        assert connection_rates[2, 1] == 0.0
-        assert connection_rates[0, 1] < 0.0
-        assert connection_rates[1, 1] < 0.0
-        assert totals[0] < 0.0
+        _, connection_rates = self.rates(reservoir_pressures=(2000.0, 4000.0))
+        assert connection_rates[2, 1] == pytest.approx(0.0063 * 10.0 * (0.2 + 0.1) * -1000.0)
+        assert connection_rates[0, 1] == 0.0
+        assert connection_rates[1, 1] == 0.0

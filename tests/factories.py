@@ -570,3 +570,44 @@ TSTEP
    60*5 /
 END
 """
+
+
+def build_many_producers_text(
+    *, producers: int = 35, days: int = 15, oil_rate: Number = 300, layers: int = 3
+) -> str:
+    """
+    SPE1 with `producers` oil producers and the gas injector, 36 wells at the default, each
+    through all three layers of its own column, every producer held to an oil rate. Short, so that
+    it checks how a pass over many wells is made rather than a trend.
+
+    :param producers: How many producers, in the columns after the injector's, at most 99.
+    :param days: Length of the run, in days, in steps of five.
+    :param oil_rate: The oil rate every producer is held to, in STB/day; zero stops them.
+    :param layers: How many layers each well is completed through, from the top.
+    :returns: The deck text.
+    """
+    text = SPE1_DECK.read_text(encoding="utf-8")
+    columns = [(i, j) for j in range(1, 11) for i in range(1, 11) if (i, j) != (1, 1)]
+    columns = columns[:producers]
+    names = ["PROD", *(f"P{index}" for index in range(2, producers + 1))]
+    specs = "\nWELSPECS\n"
+    specs += "".join(
+        f" '{name}' 'G1' {i} {j} 8400 'OIL' /\n"
+        for name, (i, j) in zip(names, columns, strict=True)
+    )
+    specs += " 'INJ' 'G1' 1 1 8335 'GAS' /\n/\nCOMPDAT\n"
+    specs += "".join(
+        f" '{name}' {i} {j} 1 {layers} 'OPEN' 1* 1* 0.5 /\n"
+        for name, (i, j) in zip(names, columns, strict=True)
+    )
+    specs += " 'INJ' 1 1 1 1 'OPEN' 1* 1* 0.5 /\n/\n"
+    records = "".join(f" '{name}' 'OPEN' 'ORAT' {oil_rate} 4* 1000 /\n" for name in names)
+    before_wells = text[: text.index("\nWELSPECS")]
+    injector = text[text.index("\nWCONINJE") : text.index("\nTSTEP")]
+    return (
+        before_wells
+        + specs
+        + f"\nWCONPROD\n{records}/\n"
+        + injector
+        + f"TSTEP\n {days // 5}*5 /\n\nEND\n"
+    )

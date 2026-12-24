@@ -36,12 +36,12 @@ from bores.wells.hydraulics.vfp import (
     VFPWaterFractionType,
 )
 from bores.wells.hydraulics.woldesemayat_ghajar import woldesemayat_ghajar_wellbore
+from bores.wells.resolution import engine
 from bores.wells.resolution.derivatives import (
     compute_well_derivatives,
     get_well_derivatives,
 )
-from bores.wells.resolution.engine import resolve_well_control
-from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
+from bores.wells.resolution.spec import ConnectionPressureMode, UnitFactors, WellControlSpec
 from bores.wells.resolution.system import resolve_wells
 from bores.wells.state import ConnectionSample, ConnectionSampleDerivatives
 from bores.wells.workspace import WellsWorkspace, build_wells_workspace
@@ -239,7 +239,7 @@ class Well:
             self.system.controls.target_bhps[0] = bhp
         samples = make_samples(pressures, water_saturations, gas_saturations)
         fluids = compile_connection_fluids(connection_samples=samples, dtype=self.dtype)
-        resolve_well_control(
+        engine.resolve_well_control(
             compiled_system=self.system,
             well_row=0,
             tubing_performance=self.tubing,
@@ -516,24 +516,69 @@ def resolve_well_workspace(
     well: Well, *, compiled: bool, fluids: ConnectionFluids | None = None
 ) -> WellsWorkspace:
     """
-    Resolves a `Well` once, with the compiled pass or one well at a time.
+    Resolves a `Well` once, with the compiled pass or with the reference implementation, one well
+    at a time.
 
     :param well: The well.
-    :param compiled: Whether to take the compiled pass.
+    :param compiled: Whether to take the compiled pass. Otherwise `resolve_well_control` resolves
+        each well in turn, which the compiled pass is held to.
     :param fluids: The connection conditions, the first connections of `NORMAL` if not given.
     :returns: The workspace the well was resolved into.
     """
-    spec = attrs.evolve(well.spec, use_compiled_resolution=compiled)
     fluids = make_connection_fluids(count=well.n) if fluids is None else fluids
-    resolve_wells(
+    sample = well.surface_sample
+    if compiled:
+        resolve_wells(
+            compiled_system=well.system,
+            workspace=well.workspace,
+            spec=well.spec,
+            get_tubing_performance=lambda row: well.tubing,
+            get_connection_fluids=lambda row: fluids,
+            get_surface_sample=(lambda row: sample) if sample else None,
+        )
+        return well.workspace
+    resolve_wells_by_reference(
         compiled_system=well.system,
         workspace=well.workspace,
-        spec=spec,
+        spec=well.spec,
         get_tubing_performance=lambda row: well.tubing,
         get_connection_fluids=lambda row: fluids,
-        get_surface_sample=(lambda row: well.surface_sample) if well.surface_sample else None,
+        get_surface_sample=(lambda row: sample) if sample else None,
     )
     return well.workspace
+
+
+def resolve_wells_by_reference(
+    *,
+    compiled_system: CompiledWellSystem,
+    workspace: WellsWorkspace,
+    spec: WellControlSpec,
+    get_tubing_performance: typing.Callable[[int], typing.Any],
+    get_connection_fluids: typing.Callable[[int], ConnectionFluids],
+    get_surface_sample: typing.Callable[[int], typing.Any] | None = None,
+) -> None:
+    """
+    Resolves every well one at a time with `resolve_well_control`, the reference implementation
+    the compiled pass is held to. It takes what `resolve_wells` takes.
+
+    :param compiled_system: The compiled well system.
+    :param workspace: The workspace, updated in place.
+    :param spec: Solver tunables.
+    :param get_tubing_performance: What relates a well's BHP to its THP, given its row.
+    :param get_connection_fluids: A well's connection conditions, given its row.
+    :param get_surface_sample: A well's surface sample, given its row.
+    """
+    spec = attrs.evolve(spec, unit_factors=UnitFactors())
+    for row in range(len(compiled_system.names)):
+        engine.resolve_well_control(
+            compiled_system=compiled_system,
+            well_row=row,
+            tubing_performance=get_tubing_performance(row),
+            connection_fluids=get_connection_fluids(row),
+            workspace=workspace,
+            spec=spec,
+            surface_sample=get_surface_sample(row) if get_surface_sample else None,
+        )
 
 
 def make_vfp_table(

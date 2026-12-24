@@ -1,5 +1,8 @@
 """Tests for `bores.wells.resolution.status`."""
 
+import ast
+import pathlib
+
 import numpy as np
 import pytest
 
@@ -25,7 +28,7 @@ def get_code_values() -> list[int]:
         if name.isupper()
         and isinstance(value, int)
         and not name.startswith(("NOTICE_", "DETAIL_"))
-        and name not in ("DETAIL_COLUMNS", "MAXIMUM_LISTED_FAILURES")
+        and name not in ("DETAIL_COLUMNS", "MAXIMUM_LISTED_FAILURES", "FIRST_FAILURE_CODE")
     ]
     return [getattr(status, name) for name in names]
 
@@ -113,3 +116,43 @@ class TestRaiseWellFailures:
         assert "Well 'W10' (NON_FINITE_DERIVATIVE)" in message
         assert "Well 'W11'" not in message
         assert "and 3 more" in message
+
+
+WELL_KERNEL_FILES = [
+    *sorted(pathlib.Path(status.__file__).parent.glob("**/*.py")),
+    *sorted((pathlib.Path(status.__file__).parents[1] / "hydraulics").glob("*.py")),
+    pathlib.Path(status.__file__).parents[1] / "workspace.py",
+]
+"""The files of the well pass, whose kernels must not raise a Python exception for a bad number."""
+
+
+def get_jit_decorators(path: pathlib.Path) -> list[tuple[str, ast.Call | ast.Attribute]]:
+    """The `numba.njit` decorators of a file, with the name of what each decorates."""
+    found = []
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.FunctionDef):
+            for decorator in node.decorator_list:
+                target = decorator.func if isinstance(decorator, ast.Call) else decorator
+                if isinstance(target, ast.Attribute) and target.attr == "njit":
+                    found.append((node.name, decorator))
+    return found
+
+
+class TestKernelErrorModel:
+    """A kernel divides and takes roots the way numpy does, so that a bad number is a value."""
+
+    @pytest.mark.parametrize("path", WELL_KERNEL_FILES, ids=lambda path: path.name)
+    def test_every_kernel_of_the_well_pass_uses_the_numpy_error_model(
+        self, path: pathlib.Path
+    ) -> None:
+        missing = []
+        for name, decorator in get_jit_decorators(path):
+            keywords = decorator.keywords if isinstance(decorator, ast.Call) else []
+            models = [
+                keyword.value.value
+                for keyword in keywords
+                if keyword.arg == "error_model" and isinstance(keyword.value, ast.Constant)
+            ]
+            if models != ["numpy"]:
+                missing.append(name)
+        assert missing == []

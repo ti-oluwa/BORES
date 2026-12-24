@@ -7,7 +7,7 @@ import attrs
 import numpy as np
 import pytest
 
-from bores.errors import ValidationError
+from bores.errors import ValidationError, WellConvergenceError
 from bores.precision import get_compute_dtype, with_precision
 from bores.types import FluidPhase, Number
 from bores.wells.compile import (
@@ -25,9 +25,9 @@ from bores.wells.controls import (
 )
 from bores.wells.hydraulics.beggs_and_brill import beggs_and_brill_wellbore
 from bores.wells.hydraulics.tubing_fluids import TubingFluidTable, build_tubing_fluid_table
-from bores.wells.resolution import system as system_module
-from bores.wells.resolution.compiled.resolve import resolve_wells as resolve_compiled_wells
+from bores.wells.resolution import engine as engine_module
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
+from bores.wells.resolution.status import FIRST_FAILURE_CODE
 from bores.wells.resolution.system import resolve_wells
 from bores.wells.workspace import WellsWorkspace
 from tests.wells.factories import (
@@ -41,6 +41,7 @@ from tests.wells.factories import (
     make_vfp_table,
     make_vfp_tables,
     resolve_well_workspace,
+    resolve_wells_by_reference,
 )
 
 
@@ -51,15 +52,15 @@ def precision(request: pytest.FixtureRequest) -> Iterator[type[np.floating]]:
 
 @pytest.fixture
 def spy(monkeypatch: pytest.MonkeyPatch) -> list:
-    """The wells `resolve_wells` resolved one at a time."""
+    """The wells `resolve_well_control`, the reference implementation, was called for."""
     rows = []
-    original = system_module.resolve_well_control
+    original = engine_module.resolve_well_control
 
     def record(**kwargs: typing.Any) -> None:
         rows.append(int(kwargs["well_row"]))
         return original(**kwargs)
 
-    monkeypatch.setattr(system_module, "resolve_well_control", record)
+    monkeypatch.setattr(engine_module, "resolve_well_control", record)
     return rows
 
 
@@ -162,10 +163,9 @@ def resolve_mixed(
     counts = np.diff(system.perforations.well_offsets) - np.isin(np.arange(n_wells), [shut_well])
     spec = WellControlSpec(
         connection_pressure_mode=ConnectionPressureMode.HYDRAULIC,
-        use_compiled_resolution=compiled,
         parallel_chunk_size=chunk_size,
     )
-    resolve_wells(
+    (resolve_wells if compiled else resolve_wells_by_reference)(
         compiled_system=system,
         workspace=workspace,
         spec=spec,
@@ -228,7 +228,7 @@ class TestCompiledResolution:
         assert float(resolved.bhps[0]) == pytest.approx(1000.0, rel=5e-3)
 
     @pytest.mark.parametrize("mode", [mode for mode, _ in PRODUCER_MODES])
-    def test_a_producer_held_to_a_zero_rate_is_left_to_one_at_a_time_resolution(
+    def test_a_producer_held_to_a_zero_rate_is_stopped_as_the_reference_stops_it(
         self, mode: ProducerControlModeTag, spy: list
     ) -> None:
         def build() -> Well:
@@ -242,7 +242,7 @@ class TestCompiledResolution:
         expected = resolve_well_workspace(build(), compiled=False, fluids=crossflow)
         spy.clear()
         actual = resolve_well_workspace(build(), compiled=True, fluids=crossflow)
-        assert spy == [0]
+        assert spy == []
         assert_same(actual, expected)
 
     @pytest.mark.parametrize(
@@ -486,7 +486,7 @@ class TestCompiledResolution:
             spy.clear()
             with pytest.raises(ValidationError, match="surface_sample"):
                 resolve_well_workspace(build(), compiled=compiled)
-        assert spy == [0]
+        assert spy == []
 
     def test_a_well_with_a_thp_limit_and_no_surface_sample_raises_as_one_at_a_time_does(
         self, spy: list
@@ -514,7 +514,7 @@ class TestCompiledResolution:
 
     @pytest.mark.parametrize("shut_connection", [0, 1, 2])
     @pytest.mark.parametrize("kind", ["producer", "injector"])
-    def test_a_well_with_a_shut_connection_is_taken_and_matches_the_one_at_a_time_path(
+    def test_a_well_with_a_shut_connection_matches_the_reference_bit_for_bit(
         self, kind: str, shut_connection: int, spy: list
     ) -> None:
         def build() -> Well:
@@ -522,33 +522,17 @@ class TestCompiledResolution:
             well.system.perforations.completion_statuses[shut_connection] = 0
             return well
 
-        reference = build()
         fluids = make_connection_fluids(count=2)
-        expected = build()
-        resolve_wells(
-            compiled_system=expected.system,
-            workspace=expected.workspace,
-            spec=attrs.evolve(expected.spec, use_compiled_resolution=False),
-            get_tubing_performance=lambda row: expected.tubing,
-            get_connection_fluids=lambda row: fluids,
-        )
+        expected = resolve_well_workspace(build(), compiled=False, fluids=fluids)
         spy.clear()
-        resolve_wells(
-            compiled_system=reference.system,
-            workspace=reference.workspace,
-            spec=reference.spec,
-            get_tubing_performance=lambda row: reference.tubing,
-            get_connection_fluids=lambda row: fluids,
-        )
+        actual = resolve_well_workspace(build(), compiled=True, fluids=fluids)
         assert spy == []
         for field in FIELDS:
             np.testing.assert_array_equal(
-                getattr(reference.workspace, field),
-                getattr(expected.workspace, field),
-                err_msg=field,
+                getattr(actual, field), getattr(expected, field), err_msg=field
             )
 
-    def test_a_pass_that_cannot_converge_falls_back_and_raises_the_usual_error(
+    def test_a_well_that_cannot_converge_raises_the_error_naming_it_and_keeps_its_last_results(
         self, spy: list
     ) -> None:
         from bores.errors import WellConvergenceError
@@ -557,15 +541,10 @@ class TestCompiledResolution:
         well.spec = attrs.evolve(
             well.spec, maximum_well_iterations=1, well_convergence_tolerance=1e-14
         )
-        with pytest.raises(WellConvergenceError):
+        with pytest.raises(WellConvergenceError, match="Well 'W'"):
             resolve_well_workspace(well, compiled=True)
-        # Once at the strict tolerance and once at the relaxed one
-        assert spy == [0, 0]
-
-    def test_the_compiled_pass_can_be_turned_off(self, spy: list) -> None:
-        well = make_well(kind="producer", correlation="beggs_and_brill")
-        resolve_well_workspace(well, compiled=False)
-        assert spy == [0]
+        assert spy == []
+        assert well.workspace.statuses[0] >= FIRST_FAILURE_CODE
 
     @pytest.mark.parametrize(
         ("bhp_cap", "rate_fraction"),
@@ -622,24 +601,50 @@ class TestCompiledResolution:
         assert spy == []
         assert np.isfinite(actual.bhps).all()
 
-    @pytest.mark.parametrize("left_over", [False, True], ids=["every_well_taken", "one_left_over"])
-    def test_the_rows_left_for_one_at_a_time_resolution_are_integers(
-        self, left_over: bool
-    ) -> None:
-        well = make_well(kind="producer", correlation="beggs_and_brill")
-        if left_over:
-            well.system.controls.control_modes[0] = ProducerControlModeTag.THP
-            well.system.controls.target_thps[0] = 500.0
-        fluids = make_connection_fluids(count=well.n)
-        rows = resolve_compiled_wells(
-            compiled_system=well.system,
-            workspace=well.workspace,
-            spec=well.spec,
-            get_tubing_performance=lambda row: well.tubing,
-            get_connection_fluids=lambda row: fluids,
-        )
-        assert rows.dtype.kind == "i"
-        assert rows.tolist() == ([0] if left_over else [])
+
+class TestFailures:
+    """A well that cannot be resolved is raised once every other well is written."""
+
+    @staticmethod
+    def resolve_with_a_bad_well(*, bad_rows: tuple[int, ...]) -> tuple[WellsWorkspace, str]:
+        system, workspace = make_mixed_wells(n_wells=6)
+        good = make_connection_fluids(count=3)
+        bad = good._replace(pressures=np.full_like(good.pressures, np.nan))
+        message = ""
+        try:
+            resolve_wells(
+                compiled_system=system,
+                workspace=workspace,
+                spec=WellControlSpec(connection_pressure_mode=ConnectionPressureMode.UNIFORM_BHP),
+                get_tubing_performance=lambda row: None,
+                get_connection_fluids=lambda row: bad if row in bad_rows else good,
+            )
+        except WellConvergenceError as error:
+            message = str(error)
+        return workspace, message
+
+    def test_the_wells_that_did_not_fail_are_written_as_if_no_well_had_failed(self) -> None:
+        expected, message = self.resolve_with_a_bad_well(bad_rows=())
+        assert message == ""
+        actual, message = self.resolve_with_a_bad_well(bad_rows=(2,))
+        assert "Well 'W2'" in message
+        others = np.array([0, 1, 3, 4, 5])
+        for field in ("bhps", "surface_oil_rates", "surface_water_rates", "surface_gas_rates"):
+            np.testing.assert_array_equal(
+                getattr(actual, field)[others], getattr(expected, field)[others], err_msg=field
+            )
+        assert actual.statuses[2] >= FIRST_FAILURE_CODE
+        assert (actual.statuses[others] < FIRST_FAILURE_CODE).all()
+
+    def test_every_failed_well_is_listed_in_the_order_of_its_row(self) -> None:
+        _, message = self.resolve_with_a_bad_well(bad_rows=(1, 4))
+        assert message.index("Well 'W1'") < message.index("Well 'W4'")
+        assert "1 other well(s) failed too" in message
+
+    def test_the_failure_of_a_well_does_not_leave_its_results_stale_as_if_resolved(self) -> None:
+        _, _ = self.resolve_with_a_bad_well(bad_rows=(0,))
+        workspace, _ = self.resolve_with_a_bad_well(bad_rows=(0, 1))
+        assert (workspace.statuses[[0, 1]] >= FIRST_FAILURE_CODE).all()
 
 
 def pressure_mode(correlation: str | None) -> ConnectionPressureMode:
@@ -985,9 +990,7 @@ class TestCompiledVfpWells:
             == []
         )
 
-    def test_a_table_that_warns_on_extrapolation_is_left_to_the_python_path(
-        self, spy: list
-    ) -> None:
+    def test_a_table_that_warns_on_extrapolation_matches_the_reference(self, spy: list) -> None:
         def build() -> Well:
             well = make_vfp_well(kind="producer")
             well.tubing = type(well.tubing)(
@@ -995,7 +998,7 @@ class TestCompiledVfpWells:
             )
             return well
 
-        assert check_same_as_one_at_a_time(build, spy) == [0]
+        assert check_same_as_one_at_a_time(build, spy) == []
 
 
 class TestCompiledTubingFluidTableWells:
@@ -1095,7 +1098,7 @@ class TestCompiledTubingFluidTableWells:
 class TestCompiledMixedTubing:
     """Wells with every kind of tubing are resolved together in one compiled pass."""
 
-    def test_wells_with_a_correlation_a_vfp_table_a_tubing_fluid_table_and_a_fallback_match(
+    def test_wells_with_a_correlation_a_vfp_table_and_a_tubing_fluid_table_match(
         self, tubing_fluids: TubingFluidTable, spy: list
     ) -> None:
         system, _ = make_mixed_wells(n_wells=4)
@@ -1112,7 +1115,7 @@ class TestCompiledMixedTubing:
         controls.control_modes[0] = ProducerControlModeTag.OIL_RATE
         controls.target_rates[0] = 500.0
         tubing = {0: correlation, 1: tables, 2: with_table, 3: tables}
-        # The last well's table warns, so it is left to the Python path
+        # The last well's table warns on extrapolation
         tables_that_warn = type(tables)(producers={3: make_vfp_table(warn_on_extrapolation=True)})
         tubing[3] = tables_that_warn
         controls.vfp_table_numbers[3] = 3
@@ -1125,11 +1128,8 @@ class TestCompiledMixedTubing:
                 n_connections=len(system.perforations.well_indices),
                 well_offsets=system.perforations.well_offsets,
             )
-            spec = WellControlSpec(
-                connection_pressure_mode=ConnectionPressureMode.HYDROSTATIC,
-                use_compiled_resolution=compiled,
-            )
-            resolve_wells(
+            spec = WellControlSpec(connection_pressure_mode=ConnectionPressureMode.HYDROSTATIC)
+            (resolve_wells if compiled else resolve_wells_by_reference)(
                 compiled_system=system,
                 workspace=fresh,
                 spec=spec,
@@ -1142,5 +1142,5 @@ class TestCompiledMixedTubing:
         expected = resolve(compiled=False)
         spy.clear()
         actual = resolve(compiled=True)
-        assert spy == [3]
+        assert spy == []
         assert_same(actual, expected)

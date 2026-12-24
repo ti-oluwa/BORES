@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterator
 import numpy as np
 import pytest
 
+from bores.errors import ValidationError
 from bores.precision import with_precision
 from bores.wells.compile import (
     CompiledWellSystem,
@@ -174,7 +175,7 @@ class TestWellPlan:
         self.select(cache, system, workspace, tubing=tubing)
         assert cache["plan"] is not kept
 
-    def test_a_well_with_a_shut_connection_is_taken_and_one_with_none_flowing_is_not(self) -> None:
+    def test_a_well_with_none_flowing_is_taken_to_be_recorded_shut(self) -> None:
         system, workspace = make_mixed_wells()
         tubing = beggs_and_brill_wellbore(tubing_inner_diameter=0.25)
         offsets = system.perforations.well_offsets
@@ -182,7 +183,7 @@ class TestWellPlan:
         system.perforations.completion_statuses[offsets[2] : offsets[3]] = 0
         taken = self.select({}, system, workspace, tubing=tubing).taken
         assert 1 in taken
-        assert 2 not in taken
+        assert 2 in taken
 
     def test_the_plan_carries_the_flowing_layout_of_the_system_it_was_made_from(self) -> None:
         system, workspace = make_mixed_wells(n_wells=3, n_connections=3)
@@ -304,7 +305,7 @@ class TestSelectionByTubing:
         selection = self.select(system, workspace, tubing=make_vfp_tables(), surface_sample=False)
         assert selection.taken == [0, 1, 2]
 
-    def test_a_well_held_to_thp_with_only_a_wellbore_and_no_surface_sample_is_left_out(
+    def test_a_well_held_to_thp_with_only_a_wellbore_and_no_surface_sample_is_taken_and_fails_in_the_pass(
         self,
     ) -> None:
         system, workspace = make_mixed_wells(n_wells=3)
@@ -317,7 +318,8 @@ class TestSelectionByTubing:
             surface_sample=False,
             mode=ConnectionPressureMode.HYDRAULIC,
         )
-        assert selection.taken == [0, 2]
+        assert selection.taken == [0, 1, 2]
+        assert selection.surface_sample_by_well[1] is None
 
     def test_a_surface_sample_is_asked_for_only_a_well_with_a_correlation(self) -> None:
         system, workspace = make_mixed_wells(n_wells=3)
@@ -335,23 +337,29 @@ class TestSelectionByTubing:
         assert asked == []
         assert selection.surface_sample_by_well == [None, None, None]
 
-    def test_a_vfp_table_that_warns_on_extrapolation_is_left_out(self) -> None:
+    def test_a_vfp_table_that_warns_on_extrapolation_is_taken_and_listed_for_its_warning(
+        self,
+    ) -> None:
         system, workspace = make_mixed_wells(n_wells=3)
         system.controls.vfp_table_numbers[:] = 3
         tables = type(make_vfp_tables())(producers={3: make_vfp_table(warn_on_extrapolation=True)})
-        assert self.select(system, workspace, tubing=tables).taken == []
+        selection = self.select(system, workspace, tubing=tables)
+        assert selection.taken == [0, 1, 2]
+        assert {id(table) for _, table in selection.plan.warning_tables} == {
+            id(tables.producers[3])
+        }
 
-    def test_a_well_with_no_wellbore_under_hydraulic_pressures_is_left_out(self) -> None:
+    def test_a_well_with_no_wellbore_under_hydraulic_pressures_is_refused_naming_it(self) -> None:
         system, workspace = make_mixed_wells(n_wells=3)
         system.controls.vfp_table_numbers[:] = 3
-        selection = self.select(
-            system, workspace, tubing=make_vfp_tables(), mode=ConnectionPressureMode.HYDRAULIC
-        )
-        assert selection.taken == []
+        with pytest.raises(ValidationError, match="Well 'W0'"):
+            self.select(
+                system, workspace, tubing=make_vfp_tables(), mode=ConnectionPressureMode.HYDRAULIC
+            )
 
 
 class TestSelectionByTarget:
-    """A producer held to a zero rate is resolved as a stopped well, so the compiled pass leaves it."""
+    """A producer held to a zero rate is a stopped well, which the compiled pass takes."""
 
     @staticmethod
     def select(system: CompiledWellSystem, workspace: WellsWorkspace) -> WellSelection:
@@ -376,13 +384,13 @@ class TestSelectionByTarget:
             ProducerControlModeTag.HISTORY_RESERVOIR_VOLUME_RATE,
         ],
     )
-    def test_a_producer_with_a_zero_rate_target_is_left_out(
+    def test_a_producer_with_a_zero_rate_target_is_taken(
         self, mode: ProducerControlModeTag
     ) -> None:
         system, workspace = make_mixed_wells(n_wells=3)
         system.controls.control_modes[1] = mode
         system.controls.target_rates[1] = 0.0
-        assert self.select(system, workspace).taken == [0, 2]
+        assert self.select(system, workspace).taken == [0, 1, 2]
 
     def test_a_producer_with_a_rate_target_is_taken(self) -> None:
         system, workspace = make_mixed_wells(n_wells=3)
@@ -395,21 +403,19 @@ class TestSelectionByTarget:
         system.controls.target_rates[1] = 0.0
         assert self.select(system, workspace).taken == [0, 1, 2]
 
-    def test_a_target_that_changes_to_zero_and_back_moves_the_well_out_and_in_again(self) -> None:
+    def test_a_target_that_changes_to_zero_and_back_keeps_the_well_taken(self) -> None:
         system, workspace = make_mixed_wells(n_wells=3)
         system.controls.control_modes[1] = ProducerControlModeTag.OIL_RATE
         system.controls.target_rates[1] = 100.0
-        assert self.select(system, workspace).taken == [0, 1, 2]
-        system.controls.target_rates[1] = 0.0
-        assert self.select(system, workspace).taken == [0, 2]
-        system.controls.target_rates[1] = 100.0
-        assert self.select(system, workspace).taken == [0, 1, 2]
+        for rate in (100.0, 0.0, 100.0):
+            system.controls.target_rates[1] = rate
+            assert self.select(system, workspace).taken == [0, 1, 2]
 
-    def test_a_group_allocation_of_zero_to_a_member_leaves_it_out(self) -> None:
+    def test_a_group_allocation_of_zero_to_a_member_keeps_it_taken(self) -> None:
         system, workspace = make_mixed_wells(n_wells=3)
         system.controls.control_modes[1] = ProducerControlModeTag.GROUP
         workspace.group_control_modes[1] = ProducerControlModeTag.OIL_RATE
         workspace.group_target_rates[1] = 0.0
-        assert self.select(system, workspace).taken == [0, 2]
+        assert self.select(system, workspace).taken == [0, 1, 2]
         workspace.group_target_rates[1] = 50.0
         assert self.select(system, workspace).taken == [0, 1, 2]

@@ -30,7 +30,7 @@ from bores.wells.hydraulics.base import (
     compile_connection_fluids,
 )
 from bores.wells.resolution.compiled.inputs import stack_connection_fluids
-from bores.wells.resolution.derivatives import get_control_derivatives
+from bores.wells.resolution.derivatives import compute_well_derivatives, get_control_derivatives
 from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.resolution.system import resolve_wells
 from bores.wells.trajectory import TrajectoryStation, WellLateral, WellTrajectory
@@ -42,6 +42,7 @@ from tests.wells.factories import (
     WELLBORES,
     make_samples,
     make_vfp_tables,
+    resolve_wells_by_reference,
 )
 
 pytestmark = [pytest.mark.usefixtures("double_precision"), pytest.mark.slow]
@@ -244,17 +245,28 @@ def run(
     starts = np.concatenate(([0], np.cumsum(counts)[:-1])).astype(np.int64)
     response = np.zeros((len(perforations.well_indices), 3))
     response_done = np.zeros(n_wells, dtype=bool)
-    extra: dict[str, typing.Any] = {}
-    if stacked:
-        extra = dict(
-            stacked_fluids=(
-                stack_connection_fluids(fluids=fluids, dtype=np.dtype(np.float64)),
-                starts,
-            ),
-            stacked_derivatives=stack_derivatives(parts=derivatives),
-            bhp_response=response,
-            response_done=response_done,
+    if not stacked:
+        resolve_wells_by_reference(
+            compiled_system=system,
+            workspace=workspace,
+            spec=scenario.spec,
+            get_tubing_performance=lambda row: scenario.tubing.get(row),
+            get_connection_fluids=lambda row: fluids[row],
+            get_surface_sample=lambda row: SURFACE,
         )
+        for row in range(n_wells):
+            compute_well_derivatives(
+                compiled_system=system,
+                well_row=row,
+                tubing_performance=scenario.tubing.get(row),
+                connection_fluids=fluids[row],
+                connection_derivatives=derivatives[row],
+                workspace=workspace,
+                spec=scenario.spec,
+                surface_sample=SURFACE,
+                only_binding_thp=True,
+            )
+        return workspace, response, np.arange(n_wells)
     resolve_wells(
         compiled_system=system,
         workspace=workspace,
@@ -264,7 +276,13 @@ def run(
         get_surface_sample=lambda row: SURFACE,
         get_connection_derivatives=lambda row: derivatives[row],
         only_binding_thp=True,
-        **extra,
+        stacked_fluids=(
+            stack_connection_fluids(fluids=fluids, dtype=np.dtype(np.float64)),
+            starts,
+        ),
+        stacked_derivatives=stack_derivatives(parts=derivatives),
+        bhp_response=response,
+        response_done=response_done,
     )
     return workspace, response, np.flatnonzero(~response_done)
 
@@ -395,13 +413,26 @@ class TestCompiledDerivatives:
         )
         assert_same_as_one_at_a_time(scenario, taken=2)
 
+    @pytest.mark.parametrize("correlation", ["hydrostatic", "uniform", "beggs_brill"])
+    def test_a_producer_held_to_a_zero_rate_is_a_stopped_well_whose_derivatives_match(
+        self, correlation: str
+    ) -> None:
+        scenario = make_scenario(
+            correlation=correlation,
+            kinds=("producer", "producer"),
+            modes=(ProducerControlModeTag.OIL_RATE, ProducerControlModeTag.OIL_RATE),
+            state=CROSSFLOW,
+        )
+        scenario.system.controls.target_rates[0] = 0.0
+        assert_same_as_one_at_a_time(scenario, taken=2, tolerance=1e-8)
+
     @pytest.mark.parametrize("correlation", [*CORRELATIONS, "held_heads"])
     def test_connections_that_cross_flow_match(self, correlation: str) -> None:
         assert_same_as_one_at_a_time(
             make_scenario(correlation=correlation, state=CROSSFLOW), taken=2
         )
 
-    def test_a_well_whose_derivatives_are_not_finite_is_left_to_the_one_at_a_time_pass_which_raises(
+    def test_a_well_whose_derivatives_are_not_finite_is_raised_naming_it(
         self,
     ) -> None:
         scenario = make_scenario(correlation="uniform", kinds=("producer", "producer"))
