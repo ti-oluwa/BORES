@@ -168,7 +168,7 @@ class TestResumeOfADeckMovedElsewhere:
         (tmp_path / "b" / "deep" / "y.DATA").write_text("FIELD\n")
         self.finish(deck=tmp_path / "a" / "x.DATA", results=tmp_path / "a" / "results")
         shutil.copytree(tmp_path / "a" / "results", tmp_path / "b" / "results")
-        with pytest.raises(ValidationError, match="another case.*size and content"):
+        with pytest.raises(ValidationError, match=r"another case.*size and content"):
             self.read(deck=tmp_path / "b" / "deep" / "y.DATA", results=tmp_path / "b" / "results")
 
     def test_a_result_written_before_alternatives_were_kept_is_refused_at_another_path(

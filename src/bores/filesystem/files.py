@@ -96,6 +96,11 @@ def sync_directory(path: Path, *, platform: str = sys.platform) -> None:
     a power cut. Windows cannot open a directory, and a file system that cannot sync one is left
     alone, so there this does nothing.
 
+    On macOS `os.fsync` hands the data to the drive, which may still hold it in its own cache;
+    only `fcntl.F_FULLFSYNC` reaches the medium. It is not used here or in `sync_file`: it is much
+    slower, and the only loss it prevents is that of a power cut at the instant after a write, not
+    a crash of the process or of the system.
+
     :param path: The directory.
     :param platform: `sys.platform` of the machine.
     """
