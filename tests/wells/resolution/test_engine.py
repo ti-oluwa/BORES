@@ -5,7 +5,7 @@ import logging
 import numpy as np
 import pytest
 
-from bores.types import Number, PhaseValues
+from bores.types import FloatArray, Number, OneDimension, PhaseValues
 from bores.wells.compile import FluidPhaseTag, InjectorControlModeTag, ProducerControlModeTag
 from bores.wells.resolution.engine import get_rate_target_value, warn_if_rate_target_missed
 from bores.wells.resolution.spec import ConnectionPressureMode
@@ -124,21 +124,30 @@ class TestResolvedWellWarnings:
 
 
 class TestZeroRateTargetProducer:
-    """A producer asked for no rate flows nothing in total, whatever phase the target names."""
+    """A producer asked for no rate returns every component it takes in, so it nets zero at the surface."""
 
     @staticmethod
-    def get_total_reservoir_flow(*, mode: ProducerControlModeTag, compiled: bool) -> Number:
+    def get_net_surface_flow(
+        *, mode: ProducerControlModeTag, compiled: bool
+    ) -> tuple[FloatArray[OneDimension], Number]:
+        """The net surface oil, water and gas of the well, and the volume its connections swap."""
         well = Well(kind="producer", mode=ConnectionPressureMode.UNIFORM_BHP, bhp=1000.0)
         well.system.controls.control_modes[0] = mode
         well.system.controls.target_rates[0] = 0.0
         workspace = resolve_well_workspace(well, compiled=compiled, fluids=make_crossflow_fluids())
-        return float(
-            (
+        net = np.array([
+            workspace.surface_oil_rates[0],
+            workspace.surface_water_rates[0],
+            workspace.surface_gas_rates[0],
+        ])
+        swapped = float(
+            np.abs(
                 workspace.connection_oil_rates
                 + workspace.connection_water_rates
                 + workspace.connection_gas_rates
             ).sum()
         )
+        return net, swapped
 
     @pytest.mark.parametrize("compiled", [False, True], ids=["one_at_a_time", "compiled"])
     @pytest.mark.parametrize(
@@ -151,9 +160,10 @@ class TestZeroRateTargetProducer:
             ProducerControlModeTag.RESERVOIR_VOLUME_RATE,
         ],
     )
-    def test_the_connections_exchange_fluid_through_the_well_and_nothing_enters_or_leaves(
+    def test_no_component_enters_or_leaves_the_well(
         self, mode: ProducerControlModeTag, compiled: bool
     ) -> None:
-        total = self.get_total_reservoir_flow(mode=mode, compiled=compiled)
+        net, swapped = self.get_net_surface_flow(mode=mode, compiled=compiled)
         # What the crossflowing connections swap is tens of thousands of rb/d
-        assert abs(total) < 1.0
+        assert swapped > 1e3
+        np.testing.assert_allclose(net, 0.0, atol=1e-4 * swapped)

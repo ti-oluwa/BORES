@@ -50,6 +50,7 @@ __all__ = [
     "build_wells_workspace",
     "compute_perforation_drawdown",
     "get_connection_rates",
+    "get_mixture_fractions",
     "load_wells_states",
     "make_wells_snapshot",
     "restore_connection_rates",
@@ -383,8 +384,43 @@ class DerivativeScratch(typing.NamedTuple):
     dq_dqg: NumberArray[OneDimension]
     """Shape `(n, 3)`. Each connection's rates against its own gas rate, through non-Darcy flow."""
 
-    dq_dq_composition: NumberArray[OneDimension]
-    """Shape `(size, size)`. A reversed producer connection's rates against the producing ones."""
+    dq_dstream: NumberArray[OneDimension]
+    """
+    Shape `(n, 3, 3)`. Entry `(i, a, c)` is how the phase `a` rate of a producer connection that
+    takes its fluid from the well's stream changes with component `c` of the stream. Zero at a
+    connection that does not.
+    """
+
+    dstream_dq: NumberArray[OneDimension]
+    """
+    Shape `(n, 3, 3)`. Entry `(k, c, a)` is how component `c` of the stream changes with the phase
+    `a` rate of forward connection `k`. Zero at a connection that is not forward.
+    """
+
+    dstream_dx: NumberArray[OneDimension]
+    """
+    Shape `(n, 3, 3)`. Entry `(k, c, v)` is how component `c` of the stream changes with unknown
+    `v` of forward connection `k`'s cell, through the fluid properties that turn its rates into
+    surface rates, the rates held fixed.
+    """
+
+    stream_dpc: NumberArray[OneDimension]
+    """
+    Shape `(3, n)`. How each component of the stream changes with the pressure in the wellbore
+    beside each forward connection, through its rates.
+    """
+
+    stream_dcells: NumberArray[OneDimension]
+    """
+    Shape `(3, size)`. How each component of the stream changes with the unknowns of every
+    connection's cell, the pressures in the wellbore held.
+    """
+
+    stream_total: NumberArray[OneDimension]
+    """
+    Shape `(3, size + 1)`. How each component of the stream changes with the unknowns of every
+    connection's cell, then with the bottom-hole pressure, all effects included.
+    """
 
     system: NumberArray[OneDimension]
     """Shape `(size, size)`. The matrix the total derivatives are solved with."""
@@ -442,7 +478,12 @@ def build_derivative_scratch(*, max_connections: Integer) -> DerivativeScratch:
         dq_dpc=buffer(count * 3),
         dq_dx_direct=buffer(count * 9),
         dq_dqg=buffer(count * 3),
-        dq_dq_composition=buffer(size * size),
+        dq_dstream=buffer(9 * count),
+        dstream_dq=buffer(9 * count),
+        dstream_dx=buffer(9 * count),
+        stream_dpc=buffer(3 * count),
+        stream_dcells=buffer(3 * size),
+        stream_total=buffer(3 * (size + 1)),
         system=buffer(size * size),
         right_hand_side=buffer(size * (size + 1)),
         dq_dx=buffer(size * size),
@@ -959,6 +1000,63 @@ def apply_non_darcy_correction_to_well_indices(
 
 
 @numba.njit(cache=True)
+def get_mixture_fractions(
+    oil: Number,
+    water: Number,
+    gas: Number,
+    oil_formation_volume_factor: Number,
+    water_formation_volume_factor: Number,
+    gas_formation_volume_factor: Number,
+    dissolved_gas_ratio: Number,
+    vaporized_oil_ratio: Number,
+    dissolved_gas_water_ratio: Number,
+    stb_to_volume_factor: Number,
+) -> tuple[Number, Number, Number, Number, Boolean]:
+    """
+    Splits a stream of surface oil, water and gas into the oil, water and gas phases it makes at
+    the conditions of one cell, as fractions of the volume it takes there.
+
+    The oil phase holds the gas dissolved in it and the gas phase the oil vaporized in it, so
+    with `d = 1 - Rs * Rv` and `free_gas = gas - Rsw * water` the phase volumes are
+    `oil_volume = (oil - Rv * free_gas) / d * Bo * f`, `gas_volume = (free_gas - Rs * oil) / d * Bg`
+    and `water_volume = water * Bw * f`. A volume is negative where the stream holds less of a
+    component than the cell's phase would hold in solution, which is meant, and conserves mass.
+
+    :param oil: Surface oil rate of the stream.
+    :param water: Surface water rate of the stream.
+    :param gas: Surface gas rate of the stream.
+    :param oil_formation_volume_factor: `Bo` of the cell.
+    :param water_formation_volume_factor: `Bw` of the cell.
+    :param gas_formation_volume_factor: `Bg` of the cell.
+    :param dissolved_gas_ratio: `Rs` of the cell.
+    :param vaporized_oil_ratio: `Rv` of the cell.
+    :param dissolved_gas_water_ratio: `Rsw` of the cell.
+    :param stb_to_volume_factor: Reservoir volume of a stock-tank barrel.
+    :returns: `(oil_fraction, water_fraction, gas_fraction, volume, composed)`, with `composed`
+        `False`, and the fractions and volume zero, when `1 - Rs * Rv` is not positive or the
+        volume is not positive and finite.
+    """
+    denominator = 1.0 - dissolved_gas_ratio * vaporized_oil_ratio
+    if not denominator > 0.0:
+        return 0.0, 0.0, 0.0, 0.0, False
+
+    free_gas = gas - dissolved_gas_water_ratio * water
+    oil_volume = (
+        (oil - vaporized_oil_ratio * free_gas)
+        / denominator
+        * oil_formation_volume_factor
+        * stb_to_volume_factor
+    )
+    gas_volume = (free_gas - dissolved_gas_ratio * oil) / denominator * gas_formation_volume_factor
+    water_volume = water * water_formation_volume_factor * stb_to_volume_factor
+    volume = oil_volume + water_volume + gas_volume
+    if not (volume > 0.0 and math.isfinite(volume)):
+        return 0.0, 0.0, 0.0, 0.0, False
+
+    return oil_volume / volume, water_volume / volume, gas_volume / volume, volume, True
+
+
+@numba.njit(cache=True)
 def accumulate_rates(
     connection_pressures: NumberArray[OneDimension],
     well_indices: NumberArray[OneDimension],
@@ -1016,8 +1114,11 @@ def accumulate_rates(
         rate in this simulation's own unit system.
     :param allows_crossflow: Whether a connection whose drawdown is reversed flows the other
         way instead of giving no flow. A producer's reversed connection takes fluid from the
-        wellbore into the formation, in the proportions of the fluid the well's other
-        connections produce. An injector's reversed connection produces the formation's own fluid
+        wellbore into the formation, in the proportions of the surface stream the well's other
+        connections produce, split into phases at the reversed connection's own cell
+        (`get_mixture_fractions`), so that oil, water and gas return in the proportion they came.
+        Where the stream cannot be split there, the proportions are those of the forward
+        reservoir-condition rates. An injector's reversed connection produces the formation's own fluid
         into the wellbore, all three phases, whatever the injected phase. Both use the
         connection's own formation volume factors and gas ratios to find surface rates, and are
         negative in the connection and well rates. A producer with nothing flowing the normal way
@@ -1111,6 +1212,9 @@ def accumulate_rates(
         forward_water_rate = water_rate
         forward_gas_rate = gas_rate
         forward_total_rate = forward_oil_rate + forward_water_rate + forward_gas_rate
+        stream_oil_rate = surface_oil_rate
+        stream_water_rate = surface_water_rate
+        stream_gas_rate = surface_gas_rate
         for idx in range(well_indices.shape[0]):
             if is_injector:
                 signed_drawdown = connection_pressures[idx] - reservoir_pressures[idx]
@@ -1142,9 +1246,26 @@ def accumulate_rates(
                     * (oil_mobilities[idx] + water_mobilities[idx] + gas_mobilities[idx])
                     * reverse_drawdown
                 )
-                reverse_oil_rate = total_reverse_rate * forward_oil_rate / forward_total_rate
-                reverse_water_rate = total_reverse_rate * forward_water_rate / forward_total_rate
-                reverse_gas_rate = total_reverse_rate * forward_gas_rate / forward_total_rate
+                oil_fraction, water_fraction, gas_fraction, _, composed = get_mixture_fractions(
+                    oil=stream_oil_rate,
+                    water=stream_water_rate,
+                    gas=stream_gas_rate,
+                    oil_formation_volume_factor=oil_formation_volume_factors[idx],
+                    water_formation_volume_factor=water_formation_volume_factors[idx],
+                    gas_formation_volume_factor=gas_formation_volume_factors[idx],
+                    dissolved_gas_ratio=dissolved_gas_ratios[idx],
+                    vaporized_oil_ratio=vaporized_oil_ratios[idx],
+                    dissolved_gas_water_ratio=dissolved_gas_water_ratios[idx],
+                    stb_to_volume_factor=stb_to_volume_factor,
+                )
+                if not composed:
+                    oil_fraction = forward_oil_rate / forward_total_rate
+                    water_fraction = forward_water_rate / forward_total_rate
+                    gas_fraction = forward_gas_rate / forward_total_rate
+
+                reverse_oil_rate = total_reverse_rate * oil_fraction
+                reverse_water_rate = total_reverse_rate * water_fraction
+                reverse_gas_rate = total_reverse_rate * gas_fraction
 
             out_connection_oil_rates[idx] = -reverse_oil_rate
             out_connection_water_rates[idx] = -reverse_water_rate

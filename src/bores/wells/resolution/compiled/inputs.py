@@ -35,6 +35,7 @@ from bores.wells.resolution.compiled.common import (
     CORRELATION_TAGS,
     GRAY,
     HAGEDORN_BROWN,
+    HELD_PRESSURE,
     HOMOGENEOUS,
     HYDROSTATIC_PRESSURE,
     UNIFORM_PRESSURE,
@@ -45,6 +46,12 @@ from bores.wells.workspace import (
     WellsWorkspace,
 )
 
+PRESSURE_KINDS = {
+    ConnectionPressureMode.HYDROSTATIC: HYDROSTATIC_PRESSURE,
+    ConnectionPressureMode.HELD_HEADS: HELD_PRESSURE,
+}
+"""The pressure kind of each connection pressure mode that has one, the rest being uniform."""
+
 
 class CompiledSettings(typing.NamedTuple):
     """Numbers shared by every well in a compiled pass."""
@@ -52,7 +59,8 @@ class CompiledSettings(typing.NamedTuple):
     pressure_kind: Integer
     """
     How a well with no wellbore model of its own distributes pressure across its connections:
-    `HYDROSTATIC_PRESSURE` or `UNIFORM_PRESSURE`.
+    `HYDROSTATIC_PRESSURE` or `UNIFORM_PRESSURE`. `HELD_PRESSURE` does so for every well, one with
+    a wellbore model included.
     """
 
     radial_flow_constant: Number
@@ -778,9 +786,7 @@ def build_settings(
     :returns: The settings.
     """
     return CompiledSettings(
-        pressure_kind=HYDROSTATIC_PRESSURE
-        if spec.connection_pressure_mode == ConnectionPressureMode.HYDROSTATIC
-        else UNIFORM_PRESSURE,
+        pressure_kind=PRESSURE_KINDS.get(spec.connection_pressure_mode, UNIFORM_PRESSURE),
         radial_flow_constant=spec.radial_flow_constant,
         hydrostatic_scale=(spec.unit_factors or UnitFactors()).get_pressure_per_density_and_depth(
             unit_system=spec.unit_system

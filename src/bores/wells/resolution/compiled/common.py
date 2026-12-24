@@ -40,6 +40,12 @@ one at a time gives the error.
 
 HYDROSTATIC_PRESSURE = 1
 UNIFORM_PRESSURE = 2
+HELD_PRESSURE = 3
+"""
+The pressure kind of a run whose solver holds every well's connection heads over a step: the
+pressure at each connection is the reference pressure unchanged, even for a well with a wellbore
+model, whose model still gives its tubing head pressure.
+"""
 
 HOMOGENEOUS = 0
 BEGGS_AND_BRILL = 1

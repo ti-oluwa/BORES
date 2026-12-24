@@ -2,6 +2,8 @@
 
 import typing
 
+import numpy as np
+
 from bores.errors import ValidationError, WellConvergenceError
 from bores.types import Boolean, Integer, Number, NumberArray, OneDimension, PhaseValues
 from bores.wells.compile import (
@@ -102,10 +104,12 @@ def get_column_scale(*, tubing: WellTubing, spec: WellControlSpec) -> Number:
         `WellBoreModel`.
     :returns: The pressure per density and length: the correlation's gravity over its hydrostatic
         divisor, the hydrostatic one with no wellbore model, or zero when the reference pressure
-        is applied unchanged at every connection.
+        is applied unchanged at every connection, whatever the well's model.
     """
     wellbore = tubing.wellbore
     factors = spec.unit_factors or UnitFactors()
+    if spec.connection_pressure_mode == ConnectionPressureMode.HELD_HEADS:
+        return 0.0
     if wellbore is not None:
         options = wellbore.options
         return options.gravitational_acceleration / factors.get_hydrostatic_divisor(
@@ -199,7 +203,7 @@ def get_fixed_point_setup(*, tubing: WellTubing, spec: WellControlSpec) -> Fixed
     wellbore = tubing.wellbore
     pressure_mode = spec.connection_pressure_mode
     factors = spec.unit_factors or UnitFactors()
-    if wellbore is not None:
+    if wellbore is not None and pressure_mode != ConnectionPressureMode.HELD_HEADS:
         solve = FIXED_POINT_SOLVERS.get(wellbore.name)
         bisect = RATE_BISECTORS.get(wellbore.name)
         if solve is None or bisect is None:
@@ -731,8 +735,10 @@ def solve_stopped_well(
 
     This is a rate-controlled solve with a target of zero. The reference pressure it finds is
     the one at which what the connections at higher pressure give the wellbore is exactly what
-    the connections at lower pressure take from it. The total is the volume at reservoir
-    conditions of every phase for a producer, and of the injected phase for an injector.
+    the connections at lower pressure take from it. The total is the surface volume of every
+    phase for a producer, whose reversed connections return the stream in the well in its own
+    proportions, so that every component is at zero together, and the volume at reservoir
+    conditions of the injected phase for an injector.
 
     Nominal resolution only. Does not check limits.
 
@@ -753,6 +759,11 @@ def solve_stopped_well(
         is_injector=is_injector,
         spec=spec,
     )
+    if not is_injector:
+        # Every component counts, whatever the control the well was asked for
+        workspace = workspace._replace(
+            surface_rate_weights=np.ones_like(workspace.surface_rate_weights)
+        )
     bhp, _, _ = solve_bhp(
         tubing=tubing,
         reference_depth=reference_depth,
@@ -763,7 +774,7 @@ def solve_stopped_well(
         min_pressure=min_pressure,
         max_pressure=max_pressure,
         spec=spec,
-        target_rate_condition="reservoir",
+        target_rate_condition="reservoir" if is_injector else "surface",
     )
     connection_pressures, rates, surface_rates = solve_connection_pressures_and_rates(
         tubing=tubing,

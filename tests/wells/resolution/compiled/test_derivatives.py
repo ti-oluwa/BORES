@@ -6,6 +6,7 @@ import attrs
 import numpy as np
 import pytest
 
+from bores.errors import WellConvergenceError
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.types import FloatArray, IntArray, OneDimension, Orientation, TwoDimensions
 from bores.wells.base import FluidPhase
@@ -131,11 +132,13 @@ def make_scenario(
     mode = {
         "hydrostatic": ConnectionPressureMode.HYDROSTATIC,
         "uniform": ConnectionPressureMode.UNIFORM_BHP,
+        "held_heads": ConnectionPressureMode.HELD_HEADS,
     }.get(correlation, ConnectionPressureMode.HYDRAULIC)
+    model = "homogeneous" if correlation == "held_heads" else correlation
     tubing = (
         {}
         if correlation in ("hydrostatic", "uniform")
-        else {row: WELLBORES[correlation](tubing_inner_diameter=0.25) for row in range(n_wells)}
+        else {row: WELLBORES[model](tubing_inner_diameter=0.25) for row in range(n_wells)}
     )
     return Scenario(
         system=system,
@@ -266,6 +269,46 @@ def run(
     return workspace, response, np.flatnonzero(~response_done)
 
 
+def run_with_a_non_finite_derivative(scenario: Scenario) -> None:
+    """Resolves the wells with the compiled pass, with a derivative of the first well not finite."""
+    system = scenario.system
+    perforations = system.perforations
+    n_wells = len(system.names)
+    workspace = build_wells_workspace(
+        n_wells=n_wells,
+        n_connections=len(perforations.well_indices),
+        well_offsets=perforations.well_offsets,
+        dtype=np.float64,
+    )
+    fluids, derivatives = [], []
+    for row in range(n_wells):
+        samples = make_samples(*scenario.states[row])
+        fluids.append(compile_connection_fluids(connection_samples=samples, dtype=np.float64))
+        derivative = compile_connection_derivatives(connection_samples=samples, dtype=np.float64)
+        if row == 0:
+            derivative.dʎ_dx[:] = np.nan
+        derivatives.append(derivative)
+    counts = np.array([len(f.pressures) for f in fluids])
+    starts = np.concatenate(([0], np.cumsum(counts)[:-1])).astype(np.int64)
+    resolve_wells(
+        compiled_system=system,
+        workspace=workspace,
+        spec=scenario.spec,
+        get_tubing_performance=lambda row: scenario.tubing.get(row),
+        get_connection_fluids=lambda row: fluids[row],
+        get_surface_sample=lambda row: SURFACE,
+        get_connection_derivatives=lambda row: derivatives[row],
+        only_binding_thp=True,
+        stacked_fluids=(
+            stack_connection_fluids(fluids=fluids, dtype=np.dtype(np.float64)),
+            starts,
+        ),
+        stacked_derivatives=stack_derivatives(parts=derivatives),
+        bhp_response=np.zeros((len(perforations.well_indices), 3)),
+        response_done=np.zeros(n_wells, dtype=bool),
+    )
+
+
 def read_response(
     *, system: CompiledWellSystem, workspace: WellsWorkspace, rows: IntArray[OneDimension]
 ) -> FloatArray[TwoDimensions]:
@@ -352,10 +395,23 @@ class TestCompiledDerivatives:
         )
         assert_same_as_one_at_a_time(scenario, taken=2)
 
-    def test_connections_that_cross_flow_match(self) -> None:
+    @pytest.mark.parametrize("correlation", [*CORRELATIONS, "held_heads"])
+    def test_connections_that_cross_flow_match(self, correlation: str) -> None:
         assert_same_as_one_at_a_time(
-            make_scenario(correlation="hagedorn_brown", state=CROSSFLOW), taken=2
+            make_scenario(correlation=correlation, state=CROSSFLOW), taken=2
         )
+
+    def test_a_well_whose_derivatives_are_not_finite_is_left_to_the_one_at_a_time_pass_which_raises(
+        self,
+    ) -> None:
+        scenario = make_scenario(correlation="uniform", kinds=("producer", "producer"))
+        stacked_failure = None
+        try:
+            run_with_a_non_finite_derivative(scenario)
+        except WellConvergenceError as error:
+            stacked_failure = str(error)
+        assert stacked_failure is not None
+        assert "'W0'" in stacked_failure
 
     @pytest.mark.parametrize("correlation", ["homogeneous", "gray"])
     def test_a_well_with_a_lateral_matches(self, correlation: str) -> None:

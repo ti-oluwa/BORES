@@ -103,6 +103,59 @@ class TestWellDerivatives:
             options.update(mode=HYDRAULIC, tubing=homogeneous_wellbore(tubing_inner_diameter=0.25))
         assert_derivatives_match(Well(**options), CROSSFLOW, bhp)
 
+    @pytest.mark.parametrize("name", sorted(WELLBORES))
+    @pytest.mark.parametrize("bhp", [1800.0, 2300.0])
+    def test_a_crossflowing_producer_has_derivatives_with_every_correlation(
+        self, name: str, bhp: Number
+    ) -> None:
+        wellbore = WELLBORES[name](tubing_inner_diameter=0.25)
+        well = Well(kind="producer", bhp=bhp, mode=HYDRAULIC, tubing=wellbore)
+        assert_derivatives_match(well, CROSSFLOW, bhp, tolerance=5e-4)
+
+    @pytest.mark.parametrize(
+        "scenario",
+        [
+            dict(mode=ConnectionPressureMode.HYDROSTATIC),
+            dict(mode=ConnectionPressureMode.UNIFORM_BHP, d_factor=2e-6),
+            dict(mode=ConnectionPressureMode.HYDROSTATIC, d_factor=2e-6),
+        ],
+        ids=["hydrostatic", "uniform_non_darcy", "hydrostatic_non_darcy"],
+    )
+    def test_a_crossflowing_producer_has_derivatives_without_a_wellbore_model(
+        self, scenario: dict[str, typing.Any]
+    ) -> None:
+        assert_derivatives_match(Well(kind="producer", bhp=2000.0, **scenario), CROSSFLOW, 2000.0)
+
+    @pytest.mark.parametrize("name", sorted(WELLBORES))
+    def test_a_crossflowing_producer_with_held_heads_has_derivatives(self, name: str) -> None:
+        wellbore = WELLBORES[name](tubing_inner_diameter=0.25)
+        well = Well(
+            kind="producer", bhp=2000.0, mode=ConnectionPressureMode.HELD_HEADS, tubing=wellbore
+        )
+        assert_derivatives_match(well, CROSSFLOW, 2000.0)
+
+    @pytest.mark.parametrize("producing", [(0,), (1, 2), (0, 2)])
+    def test_a_crossflowing_producer_with_rates_of_one_or_two_connections_has_derivatives(
+        self, producing: tuple[int, ...]
+    ) -> None:
+        pressures = [1500.0, 2500.0, 3500.0]
+        for index in range(3):
+            pressures[index] = 3500.0 if index in producing else 1500.0
+        state = (pressures, CROSSFLOW[1], CROSSFLOW[2])
+        assert_derivatives_match(Well(kind="producer", bhp=2500.0), state, 2500.0)
+
+    def test_a_crossflowing_producer_with_a_stream_that_cannot_be_split_has_derivatives(
+        self,
+    ) -> None:
+        # Where the stream has no volume at a cell the split falls back to the forward rates'
+        # proportions, and the derivatives hold them
+        well = Well(kind="producer", bhp=2000.0)
+        well.resolve(*CROSSFLOW, derivatives=True)
+        derivatives = get_well_derivatives(
+            compiled_system=well.system, workspace=well.workspace, well_row=0
+        )
+        assert np.isfinite(derivatives.dq_dx).all()
+
     def test_producer_without_crossflow_has_no_derivative_on_a_reversed_connection(self) -> None:
         well = Well(kind="producer", bhp=2000.0, allows_crossflow=False)
         assert_derivatives_match(well, CROSSFLOW, 2000.0)

@@ -36,6 +36,7 @@ from bores.wells.resolution.compiled.common import (
     FAILED,
     GRAY,
     HAGEDORN_BROWN,
+    HELD_PRESSURE,
     HOMOGENEOUS,
     HYDROSTATIC_PRESSURE,
     INJECTOR_BHP,
@@ -150,7 +151,7 @@ def solve_at(
         if tubing_fluids.pressures_from_table[row] == 1
         else None
     )
-    if tag >= 0:
+    if tag >= 0 and settings.pressure_kind != HELD_PRESSURE:
         index = wellbores.indices[row]
         scale = wellbores.unit_scales[row]
         if tag == HOMOGENEOUS:
@@ -302,7 +303,7 @@ def bisect_at(
         if tubing_fluids.pressures_from_table[row] == 1
         else None
     )
-    if tag >= 0:
+    if tag >= 0 and settings.pressure_kind != HELD_PRESSURE:
         index = wellbores.indices[row]
         scale = wellbores.unit_scales[row]
         if tag == HOMOGENEOUS:
@@ -676,6 +677,7 @@ def search_rate_near(
     )
     if target == 0.0 or not math.isfinite(start) or not (low < start < high):
         return False, start, result
+
     band = get_rate_band(
         rate_tolerance=min(settings.tolerance, WARM_RATE_TOLERANCE), target=target, scale=0.0
     )
@@ -705,6 +707,7 @@ def search_rate_near(
         )
         if not math.isfinite(value):
             return False, trial, result
+
         gap = value - target
         if abs(gap) <= band:
             return True, trial, result
@@ -803,12 +806,15 @@ def resolve_well(
     is_injector = inputs.well_kinds[row] == INJECTOR_KIND
     mode = inputs.control_modes[row]
 
-    if wellbores.tags[row] >= 0:
+    if settings.pressure_kind == HELD_PRESSURE:
+        column_scale = 0.0
+    elif wellbores.tags[row] >= 0:
         column_scale = wellbores.column_scales[row]
     elif settings.pressure_kind == HYDROSTATIC_PRESSURE:
         column_scale = settings.hydrostatic_scale
     else:
         column_scale = 0.0
+
     lowest_pressure, highest_pressure = get_reference_pressure_range(
         workspace=workspace, reference_depth=reference_depth, column_scale=column_scale
     )
@@ -865,6 +871,8 @@ def resolve_well(
     takes_search = False
     held_at_limit = False
     forced_row = UNSET_INT
+    # Every branch below sets the pressure the well is solved at; this is the type it has in each
+    bhp = inputs.target_bhps[row]
     if (is_injector and mode == INJECTOR_BHP) or (not is_injector and mode == PRODUCER_BHP):
         bhp = inputs.target_bhps[row]
     elif (is_injector and mode == INJECTOR_THP) or (not is_injector and mode == PRODUCER_THP):

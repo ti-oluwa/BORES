@@ -42,6 +42,7 @@ from bores.wells.resolution.compiled.common import (
     BEGGS_AND_BRILL,
     GRAY,
     HAGEDORN_BROWN,
+    HELD_PRESSURE,
     HOMOGENEOUS,
     HYDROSTATIC_PRESSURE,
     INJECTOR_BHP,
@@ -105,7 +106,6 @@ from bores.wells.resolution.derivatives import (
     differentiate_pressures_by_segment,
     differentiate_pressures_with_cells,
     get_step,
-    solve_rate_derivatives,
     solve_rate_derivatives_by_pressure,
     write_well_derivatives,
 )
@@ -123,6 +123,12 @@ DEFERRED = 0
 
 DONE = 1
 """`done` entry of a well the compiled pass computed."""
+
+INVALID = 2
+"""
+`done` entry of a well whose derivatives are not finite, which are not written. Computing it one
+at a time gives the error.
+"""
 
 QUANTITY_NONE = 0
 QUANTITY_BHP = 1
@@ -583,7 +589,12 @@ def allocate_scratch(count: Integer) -> DerivativeScratch:
         dq_dpc=np.full(count * 3, np.nan),
         dq_dx_direct=np.full(count * 9, np.nan),
         dq_dqg=np.full(count * 3, np.nan),
-        dq_dq_composition=np.full(size * size, np.nan),
+        dq_dstream=np.full(9 * count, np.nan),
+        dstream_dq=np.full(9 * count, np.nan),
+        dstream_dx=np.full(9 * count, np.nan),
+        stream_dpc=np.full(3 * count, np.nan),
+        stream_dcells=np.full(3 * size, np.nan),
+        stream_total=np.full(3 * (size + 1), np.nan),
         system=np.full(size * size, np.nan),
         right_hand_side=np.full(size * (size + 1), np.nan),
         dq_dx=np.full(size * size, np.nan),
@@ -875,7 +886,8 @@ def differentiate_well(
     :param all_derivatives: Stacked derivatives of those conditions.
     :param outputs: The resolved wells.
     :param derivative_outputs: Where the derivatives and the response are written.
-    :returns: `DONE`.
+    :returns: `DONE`, or `INVALID` if the derivatives of the connection rates are not finite, in
+        which case none are written for the well.
     """
     start = inputs.perforation_offsets[row]
     stop = inputs.perforation_offsets[row + 1]
@@ -986,7 +998,7 @@ def differentiate_well(
     tag = wellbores.tags[row]
     reference_depth = inputs.reference_depths[row]
     from_table = tubing_fluids.pressures_from_table[row] == 1
-    if tag >= 0:
+    if tag >= 0 and settings.pressure_kind != HELD_PRESSURE:
         index = wellbores.indices[row]
         scale = wellbores.unit_scales[row]
         if tag == HOMOGENEOUS:
@@ -1223,7 +1235,7 @@ def differentiate_well(
         scratch.dpc_dx[: count * 3 * count] = 0.0
         scratch.dpc_dbhp[:count] = 1.0
 
-    compute_connection_partials(
+    stream_count = compute_connection_partials(
         workspace=workspace,
         derivatives=derivatives,
         count=count,
@@ -1240,38 +1252,37 @@ def differentiate_well(
         dq_dpc_buffer=scratch.dq_dpc,
         dq_dx_direct_buffer=scratch.dq_dx_direct,
         dq_dqg_buffer=scratch.dq_dqg,
-        dq_dq_composition_buffer=scratch.dq_dq_composition,
+        dq_dstream_buffer=scratch.dq_dstream,
+        dstream_dq_buffer=scratch.dstream_dq,
+        dstream_dx_buffer=scratch.dstream_dx,
     )
     size = 3 * count
-    if not scratch.dq_dq_composition[: size * size].any():
-        solve_rate_derivatives_by_pressure(
-            count=count,
-            dq_dpc_buffer=scratch.dq_dpc,
-            dq_dx_direct_buffer=scratch.dq_dx_direct,
-            dq_dqg_buffer=scratch.dq_dqg,
-            dpc_dq_buffer=scratch.dpc_dq,
-            dpc_dx_buffer=scratch.dpc_dx,
-            dpc_dbhp=scratch.dpc_dbhp,
-            system_buffer=scratch.system,
-            right_hand_side_buffer=scratch.right_hand_side,
-            dq_dx_buffer=scratch.dq_dx,
-            dq_dbhp=scratch.dq_dbhp,
-        )
-    else:
-        solve_rate_derivatives(
-            count=count,
-            dq_dpc=scratch.dq_dpc,
-            dq_dx_direct_buffer=scratch.dq_dx_direct,
-            dq_dqg=scratch.dq_dqg,
-            dq_dq_composition_buffer=scratch.dq_dq_composition,
-            dpc_dq_buffer=scratch.dpc_dq,
-            dpc_dx_buffer=scratch.dpc_dx,
-            dpc_dbhp=scratch.dpc_dbhp,
-            system_buffer=scratch.system,
-            right_hand_side_buffer=scratch.right_hand_side,
-            dq_dx_buffer=scratch.dq_dx,
-            dq_dbhp=scratch.dq_dbhp,
-        )
+    solve_rate_derivatives_by_pressure(
+        count=count,
+        stream_count=stream_count,
+        dq_dpc_buffer=scratch.dq_dpc,
+        dq_dx_direct_buffer=scratch.dq_dx_direct,
+        dq_dqg_buffer=scratch.dq_dqg,
+        dq_dstream_buffer=scratch.dq_dstream,
+        dstream_dq_buffer=scratch.dstream_dq,
+        dstream_dx_buffer=scratch.dstream_dx,
+        dpc_dq_buffer=scratch.dpc_dq,
+        dpc_dx_buffer=scratch.dpc_dx,
+        dpc_dbhp=scratch.dpc_dbhp,
+        stream_dpc_buffer=scratch.stream_dpc,
+        stream_dcells_buffer=scratch.stream_dcells,
+        stream_total_buffer=scratch.stream_total,
+        system_buffer=scratch.system,
+        right_hand_side_buffer=scratch.right_hand_side,
+        dq_dx_buffer=scratch.dq_dx,
+        dq_dbhp=scratch.dq_dbhp,
+    )
+    for index in range(size * size):
+        if not math.isfinite(scratch.dq_dx[index]):
+            return INVALID
+    for index in range(size):
+        if not math.isfinite(scratch.dq_dbhp[index]):
+            return INVALID
 
     convert_to_surface(
         workspace=workspace,
@@ -1383,7 +1394,7 @@ def compute_wells_derivatives_kernel(
     does. Each well works in buffers of its own, and writes only its own rows and blocks.
 
     :param rows: The rows of the wells to compute.
-    :param done: Per well, receives `DONE` or `DEFERRED` for each well in `rows`.
+    :param done: Per well, receives `DONE`, `INVALID` or `DEFERRED` for each well in `rows`.
     :param inputs: What is read about every well.
     :param wellbores: The correlation and tubing fluid table of every well.
     :param surface_samples: The surface samples of every well.

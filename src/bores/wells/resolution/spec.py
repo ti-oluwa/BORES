@@ -131,6 +131,14 @@ class ConnectionPressureMode(enum.Enum):
     connections when nothing else is available.
     """
 
+    HELD_HEADS = "held_heads"
+    """
+    Apply the reference pressure unchanged at every connection of every well, one with a
+    `WellBoreModel` included, whose model still gives its tubing head pressure. The solver sets
+    it after it has taken each well's column out of the connection pressures, as heads it holds
+    over a step. A case's spec cannot ask for it: `validate` refuses it.
+    """
+
 
 @attrs.frozen(kw_only=True, slots=True)
 class WellControlSpec:
@@ -321,6 +329,14 @@ class WellControlSpec:
                 message=f"`{name}` must be finite; got {value!r}.",
             )
 
+        report.require(
+            self.connection_pressure_mode != ConnectionPressureMode.HELD_HEADS,
+            source=self,
+            message=(
+                "`connection_pressure_mode` cannot be `HELD_HEADS`, which only the solver sets "
+                "for the heads it holds."
+            ),
+        )
         for name, kind, description in (
             ("connection_pressure_mode", ConnectionPressureMode, "a `ConnectionPressureMode`"),
             ("unit_system", UnitSystem, "a `UnitSystem`"),
