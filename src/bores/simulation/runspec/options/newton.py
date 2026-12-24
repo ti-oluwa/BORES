@@ -17,6 +17,7 @@ __all__ = [
     "MASS_BALANCE_TOLERANCE",
     "NEWTON_TOLERANCE",
     "RELAXED_NEWTON_TOLERANCE",
+    "STRICT_WELL_NEWTON_ITERATIONS",
     "NewtonOptions",
     "StepLimitOptions",
 ]
@@ -40,6 +41,13 @@ MASS_BALANCE_TOLERANCE = 1e-7
 """
 The default `NewtonOptions.mass_balance_tolerance`, the `MB` a step must reach. Reservoir
 simulators hold it far tighter than `CNV`, so loosening `CNV` does not loosen the mass balance.
+"""
+
+STRICT_WELL_NEWTON_ITERATIONS = 6
+"""
+The default `NewtonOptions.strict_well_newton_iterations`: the Newton iterations of a step in
+which the wells are solved to `WellControlSpec.well_convergence_tolerance`. The later iterations of
+a step use the relaxed tolerance, as OPM Flow's `strict-outer-iter-wells` does (its default is 6).
 """
 
 COMPILED_BORDER_SIZE_LIMIT = 50_000_000
@@ -125,6 +133,18 @@ class NewtonOptions:
     )
     """The part of the pore volume whose `CNV` may be above `newton_tolerance` while it is within
     `relaxed_newton_tolerance`."""
+
+    strict_well_newton_iterations: Integer = attrs.field(
+        default=STRICT_WELL_NEWTON_ITERATIONS,
+        validator=attrs.validators.ge(0),  # type: ignore[arg-type]
+    )
+    """
+    The Newton iterations of a step in which the wells are solved to
+    `WellControlSpec.well_convergence_tolerance`. From the next iteration on they are solved to
+    `WellControlSpec.relaxed_well_convergence_tolerance`, which saves the late iterations of a
+    step the cost of pinning the wells down while the reservoir is still moving. `0` relaxes the
+    wells from the first iteration, and a number above `maximum_newton_iterations` never does.
+    """
 
     maximum_newton_saturation_change: Number = attrs.field(
         default=0.2,

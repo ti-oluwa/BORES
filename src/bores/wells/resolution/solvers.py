@@ -291,8 +291,8 @@ def solve_connection_pressures_and_rates(
     from those, feeds the resulting `rates` back through the
     hydraulics correlation for updated flowing pressures, and repeats
     until the relative change in total rate is within
-    `spec.rate_convergence_tolerance`, or
-    `spec.max_fixed_point_iterations` is reached.
+    `spec.well_convergence_tolerance`, or
+    `spec.maximum_well_iterations` is reached.
     `workspace.connection_pressures` is reused as the output buffer on
     every call rather than reallocated.
 
@@ -329,8 +329,8 @@ def solve_connection_pressures_and_rates(
     relevant_water = relevant_phases.water > 0.0
     relevant_gas = relevant_phases.gas > 0.0
     radial_flow_constant = spec.radial_flow_constant
-    max_iterations = spec.max_fixed_point_iterations
-    tolerance = spec.rate_convergence_tolerance
+    max_iterations = spec.maximum_well_iterations
+    tolerance = spec.well_convergence_tolerance
 
     if setup.kind == "hydraulic":
         assert setup.unit_scale is not None
@@ -437,9 +437,9 @@ def bisect_rate_bhp(
     relevant_water = relevant_phases.water > 0.0
     relevant_gas = relevant_phases.gas > 0.0
     radial_flow_constant = spec.radial_flow_constant
-    max_iterations = spec.max_fixed_point_iterations
-    tolerance = spec.rate_convergence_tolerance
-    assert spec.max_bisection_iterations > 0
+    max_iterations = spec.maximum_well_iterations
+    tolerance = spec.well_convergence_tolerance
+    assert spec.maximum_well_pressure_iterations > 0
 
     if setup.kind == "hydraulic":
         assert setup.unit_scale is not None
@@ -460,8 +460,8 @@ def bisect_rate_bhp(
             low=min_pressure,
             high=max_pressure,
             reservoir_condition=target_rate_condition == "reservoir",
-            max_bisections=spec.max_bisection_iterations,
-            rate_tolerance=spec.rate_convergence_tolerance,
+            max_bisections=spec.maximum_well_pressure_iterations,
+            rate_tolerance=spec.well_convergence_tolerance,
             tubing_fluid_table=setup.tubing_fluid_table,
         )
     elif setup.kind == "hydrostatic":
@@ -482,8 +482,8 @@ def bisect_rate_bhp(
             low=min_pressure,
             high=max_pressure,
             reservoir_condition=target_rate_condition == "reservoir",
-            max_bisections=spec.max_bisection_iterations,
-            rate_tolerance=spec.rate_convergence_tolerance,
+            max_bisections=spec.maximum_well_pressure_iterations,
+            rate_tolerance=spec.well_convergence_tolerance,
         )
     else:
         bisector = typing.cast("UniformBisector", setup.bisect)
@@ -500,8 +500,8 @@ def bisect_rate_bhp(
             low=min_pressure,
             high=max_pressure,
             reservoir_condition=target_rate_condition == "reservoir",
-            max_bisections=spec.max_bisection_iterations,
-            rate_tolerance=spec.rate_convergence_tolerance,
+            max_bisections=spec.maximum_well_pressure_iterations,
+            rate_tolerance=spec.well_convergence_tolerance,
         )
 
     raise_if_not_converged(
@@ -550,7 +550,7 @@ def solve_bhp(
     `min_pressure`/`max_pressure` must bracket the target. Callers should pick
     these via `get_pressure_bracket` (or their own). Best-effort
     (no exception) if `target` isn't achievable within the bracket.
-    Returns the closest bound reached after `spec.max_bisection_iterations`.
+    Returns the closest bound reached after `spec.maximum_well_pressure_iterations`.
 
     :param tubing: Hydraulics correlation for this well.
     :param reference_depth: The well's BHP/THP reporting datum.
@@ -598,7 +598,7 @@ def solve_bhp(
     surface_rates = PhaseValues(oil=0.0, water=0.0, gas=0.0)
 
     is_outside_table = False
-    for _ in range(spec.max_bisection_iterations):
+    for _ in range(spec.maximum_well_pressure_iterations):
         average_pressure = get_trial_pressure(bracket=bracket)
         pressures, rates, surface_rates = solve_connection_pressures_and_rates(
             tubing=tubing,
@@ -633,7 +633,7 @@ def solve_bhp(
         else:
             is_outside_table = False
             gap = value - target
-            if abs(gap) <= spec.rate_convergence_tolerance * max(abs(target), 1.0):
+            if abs(gap) <= spec.well_convergence_tolerance * max(abs(target), 1.0):
                 break
 
         bracket = narrow_bracket(

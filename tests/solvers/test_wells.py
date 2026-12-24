@@ -564,6 +564,33 @@ class TestFrozenConnectionHeads:
         assert not gravity_off.connection_heads.any()
 
 
+class TestWellToleranceOfTheSolverWells:
+    """The wells are solved to the strict tolerance, or the relaxed one when the loop asks."""
+
+    @pytest.mark.parametrize(("relax", "expected"), [(False, 1e-5), (True, 1e-2)])
+    def test_the_tolerance_the_wells_are_solved_to_follows_the_loop(
+        self, relax: bool, expected: float, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from bores.solvers import wells as wells_module
+
+        _, workspace = make_case_with_wells(name="three_phase")
+        terms = workspace.wells
+        assert terms is not None
+        object.__setattr__(terms.spec, "well_convergence_tolerance", 1e-5)
+        object.__setattr__(terms.spec, "relaxed_well_convergence_tolerance", 1e-2)
+        seen: list[float] = []
+        real = wells_module.resolve_wells
+
+        def record(**kwargs: object) -> object:
+            seen.append(kwargs["spec"].well_convergence_tolerance)  # type: ignore[attr-defined]
+            return real(**kwargs)
+
+        monkeypatch.setattr(wells_module, "resolve_wells", record)
+        begin_step(workspace=workspace)
+        assemble_system(workspace=workspace, time_step_size=TIME_STEP, relax_wells=relax)
+        assert seen == [expected]
+
+
 class TestTubingPerformanceOfTheSolverWells:
     def test_each_well_gets_the_tubing_performance_its_model_names_for_it(self) -> None:
         case, workspace = make_case_with_wells(name="three_phase")

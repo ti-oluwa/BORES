@@ -124,7 +124,12 @@ def run_newton(
 
     for iteration in range(newton_options.maximum_newton_iterations + 1):
         try:
-            assemble_system(workspace=workspace, time_step_size=time_step_size, time=time)
+            assemble_system(
+                workspace=workspace,
+                time_step_size=time_step_size,
+                time=time,
+                relax_wells=iteration >= newton_options.strict_well_newton_iterations,
+            )
         except WellConvergenceError as exc:
             log_event(
                 logger,

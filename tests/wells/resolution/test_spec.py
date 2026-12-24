@@ -62,19 +62,19 @@ class TestValidation:
     @pytest.mark.parametrize(
         ("field", "value"),
         [
-            ("max_fixed_point_iterations", 2.5),
-            ("max_fixed_point_iterations", math.nan),
-            ("max_fixed_point_iterations", math.inf),
-            ("max_bisection_iterations", 2.5),
-            ("max_bisection_iterations", math.nan),
-            ("max_bisection_iterations", math.inf),
+            ("maximum_well_iterations", 2.5),
+            ("maximum_well_iterations", math.nan),
+            ("maximum_well_iterations", math.inf),
+            ("maximum_well_pressure_iterations", 2.5),
+            ("maximum_well_pressure_iterations", math.nan),
+            ("maximum_well_pressure_iterations", math.inf),
             ("parallel_chunk_size", -1),
             ("parallel_chunk_size", 2.5),
             ("parallel_chunk_size", math.nan),
             ("parallel_chunk_size", math.inf),
-            ("rate_convergence_tolerance", 1.0),
-            ("rate_convergence_tolerance", math.nan),
-            ("rate_convergence_tolerance", math.inf),
+            ("well_convergence_tolerance", 1.0),
+            ("well_convergence_tolerance", math.nan),
+            ("well_convergence_tolerance", math.inf),
             ("producer_bhp_floor", math.nan),
             ("producer_bhp_floor", math.inf),
             ("injector_bhp_bracket_multiplier", math.nan),
@@ -95,3 +95,27 @@ class TestValidation:
         report = ValidationReport()
         WellControlSpec(parallel_chunk_size=-1, producer_bhp_floor=math.inf).validate(report)
         assert len(report.errors) == 2
+
+
+class TestWellConvergenceTolerances:
+    """The strict and the relaxed tolerance of a well solve."""
+
+    def test_the_relaxed_default_is_looser_than_the_strict_default(self) -> None:
+        spec = WellControlSpec()
+        assert spec.relaxed_well_convergence_tolerance > spec.well_convergence_tolerance
+
+    def test_a_strict_tolerance_above_the_relaxed_default_brings_the_default_with_it(self) -> None:
+        spec = WellControlSpec(well_convergence_tolerance=5e-2)
+        assert spec.relaxed_well_convergence_tolerance == 5e-2
+
+    def test_a_relaxed_tolerance_below_the_strict_one_is_refused(self) -> None:
+        with pytest.raises(ValidationError, match="relaxed_well_convergence_tolerance"):
+            WellControlSpec(
+                well_convergence_tolerance=1e-4, relaxed_well_convergence_tolerance=1e-5
+            )
+
+    @pytest.mark.parametrize("value", [1.0, math.nan, math.inf])
+    def test_a_relaxed_tolerance_the_run_cannot_use_is_named(self, value: float) -> None:
+        spec = WellControlSpec(relaxed_well_convergence_tolerance=value)
+        with pytest.raises(ValidationError, match=r"`relaxed_well_convergence_tolerance` must be"):
+            spec.validate()

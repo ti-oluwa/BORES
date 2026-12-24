@@ -285,7 +285,7 @@ def enforce_group_economic_limits(
     actually affected, before rechecking so a shut-in or cutback is never
     left half-applied. Repeats (shut another well, or cut again) until
     the group's limits are satisfied, no further eligible member well
-    remains open, or `spec.max_fixed_point_iterations` outer
+    remains open, or `spec.maximum_well_iterations` outer
     passes are reached (best-effort, mirroring the well-level fixed-point
     solve's own iteration cap).
 
@@ -296,7 +296,7 @@ def enforce_group_economic_limits(
     :param well_system: Supplies `.group_controls` (limits and
         membership) and `.controls`/`.well_kinds` (guide rates, read only).
     :param workspace: This run's `WellsWorkspace`, updated in place.
-    :param spec: Supplies `group_rate_cutback_factor` and `max_fixed_point_iterations`.
+    :param spec: Supplies `group_rate_cutback_factor` and `maximum_well_iterations`.
     :param get_tubing_performance: Given a well row, what relates its BHP to its THP
         (a `WellBoreModel` or a `VFPTables` collection), or `None` if it has none. Only called for a member actually being
         re-resolved.
@@ -352,7 +352,7 @@ def enforce_group_economic_limits(
     reallocated_wells: list[str] = []
     rate_cutback_applied = False
 
-    for _ in range(spec.max_fixed_point_iterations):
+    for _ in range(spec.maximum_well_iterations):
         rates = aggregate_member_rates(
             workspace=workspace,
             open_member_wells=typing.cast("IntArray[OneDimension]", open_members),

@@ -24,15 +24,16 @@ __all__ = [
     "ConnectionPressureMode",
     "UnitFactors",
     "WellControlSpec",
-    "get_default_rate_convergence_tolerance",
+    "get_default_relaxed_well_convergence_tolerance",
+    "get_default_well_convergence_tolerance",
 ]
 
 
-def get_default_rate_convergence_tolerance() -> Number:
+def get_default_well_convergence_tolerance() -> Number:
     """
     Returns the relative tolerance on a well's total rate that resolution aims for by default.
 
-    This is `c.CONTROL_RATE_CONVERGENCE_TOLERANCE`, raised if needed to a thousand times the
+    This is `c.CONTROL_WELL_CONVERGENCE_TOLERANCE`, raised if needed to a thousand times the
     machine epsilon of the current working precision. A rate computed in single precision
     cannot be pinned down much tighter than that, so a tighter tolerance there would only make
     every rate-controlled solve run to its iteration limit without being any more accurate.
@@ -40,7 +41,20 @@ def get_default_rate_convergence_tolerance() -> Number:
     :returns: The tolerance.
     """
     floor = 1000.0 * float(get_floating_point_info().eps)
-    return max(c.CONTROL_RATE_CONVERGENCE_TOLERANCE, floor)
+    return max(c.CONTROL_WELL_CONVERGENCE_TOLERANCE, floor)
+
+
+def get_default_relaxed_well_convergence_tolerance(strict_tolerance: Number) -> Number:
+    """
+    Returns the looser relative tolerance on a well's total rate that is used late in a step.
+
+    This is `c.CONTROL_RELAXED_WELL_CONVERGENCE_TOLERANCE`, raised if needed to the strict
+    tolerance it goes with, so that the relaxed tolerance is never the tighter of the two.
+
+    :param strict_tolerance: The strict tolerance of the same spec.
+    :returns: The tolerance.
+    """
+    return max(c.CONTROL_RELAXED_WELL_CONVERGENCE_TOLERANCE, strict_tolerance)
 
 
 class UnitFactors:
@@ -126,20 +140,44 @@ class WellControlSpec:
     Solver tunables for well control resolution.
     """
 
-    max_fixed_point_iterations: Integer = attrs.field(
-        factory=lambda: c.CONTROL_MAX_FIXED_POINT_ITERATIONS
-    )
-    rate_convergence_tolerance: Number = attrs.field(
-        factory=get_default_rate_convergence_tolerance
+    maximum_well_iterations: Integer = attrs.field(
+        factory=lambda: c.CONTROL_MAXIMUM_WELL_ITERATIONS
     )
     """
-    Relative tolerance on a well's total rate, for both the fixed-point iteration and the search
-    for the reference pressure that meets a rate target. The default depends on the working
-    precision, as `get_default_rate_convergence_tolerance` describes.
+    The most fixed-point iterations of one well solve, which reconcile the flowing pressure of
+    each connection with its rate at a fixed bottom-hole pressure (`MXWSIT` in a deck, which can
+    only raise it).
     """
-    max_bisection_iterations: Integer = attrs.field(
-        factory=lambda: c.CONTROL_MAX_BISECTION_ITERATIONS
+    well_convergence_tolerance: Number = attrs.field(
+        factory=get_default_well_convergence_tolerance
     )
+    """
+    The strict tolerance of a well solve, relative to the well's total rate, for both the
+    fixed-point iteration and the search for the reference pressure that meets a rate target. The
+    default depends on the working precision, as `get_default_well_convergence_tolerance`
+    describes. OPM Flow's `tolerance-wells` is an absolute residual of the surface volume rate,
+    so the same number does not mean the same there.
+    """
+    relaxed_well_convergence_tolerance: Number = attrs.field(
+        default=attrs.Factory(
+            lambda self: get_default_relaxed_well_convergence_tolerance(
+                self.well_convergence_tolerance
+            ),
+            takes_self=True,
+        )
+    )
+    """
+    The looser tolerance of a well solve, in the same terms. A Newton loop uses it from iteration
+    `NewtonOptions.strict_well_newton_iterations` on, and a well that does not settle at the strict
+    tolerance is solved once more with it before the well is given up.
+    """
+    maximum_well_pressure_iterations: Integer = attrs.field(
+        factory=lambda: c.CONTROL_MAXIMUM_WELL_PRESSURE_ITERATIONS
+    )
+    """
+    The most bisection iterations of the search for the bottom-hole pressure that meets a rate
+    target (`MXWPIT` in a deck, which can only raise it).
+    """
     enforce_economic_limits: bool = attrs.field(default=True)
     """
     Whether a well's `WECON` limits and its group's `GECON` limits are checked and acted on. Turn
@@ -203,21 +241,27 @@ class WellControlSpec:
         return typing.cast(Number, getattr(c, f"RADIAL_FLOW_CONSTANT_{self.unit_system.name}"))
 
     def __attrs_post_init__(self) -> None:
-        if self.max_fixed_point_iterations < 1:
+        if self.maximum_well_iterations < 1:
             raise ValidationError(
-                "`max_fixed_point_iterations` must be >= 1; got "
-                f"{self.max_fixed_point_iterations}."
+                f"`maximum_well_iterations` must be >= 1; got {self.maximum_well_iterations}."
             )
 
-        if self.rate_convergence_tolerance <= 0:
+        if self.well_convergence_tolerance <= 0:
             raise ValidationError(
-                "`rate_convergence_tolerance` must be positive; got "
-                f"{self.rate_convergence_tolerance}."
+                "`well_convergence_tolerance` must be positive; got "
+                f"{self.well_convergence_tolerance}."
             )
 
-        if self.max_bisection_iterations < 1:
+        if self.relaxed_well_convergence_tolerance < self.well_convergence_tolerance:
             raise ValidationError(
-                f"`max_bisection_iterations` must be >= 1; got {self.max_bisection_iterations}."
+                "`relaxed_well_convergence_tolerance` must not be below "
+                f"`well_convergence_tolerance`; got {self.relaxed_well_convergence_tolerance} "
+                f"against {self.well_convergence_tolerance}."
+            )
+
+        if self.maximum_well_pressure_iterations < 1:
+            raise ValidationError(
+                f"`maximum_well_pressure_iterations` must be >= 1; got {self.maximum_well_pressure_iterations}."
             )
 
         if self.producer_bhp_floor <= 0:
@@ -250,8 +294,8 @@ class WellControlSpec:
         :raises ValidationError: If no report is given and any error is found.
         """
         for name, minimum in (
-            ("max_fixed_point_iterations", 1),
-            ("max_bisection_iterations", 1),
+            ("maximum_well_iterations", 1),
+            ("maximum_well_pressure_iterations", 1),
             ("parallel_chunk_size", 0),
         ):
             value = getattr(self, name)
@@ -262,12 +306,13 @@ class WellControlSpec:
             )
 
         # At a relative tolerance of 1, a rate of zero would meet any target
-        report.require(
-            0.0 < self.rate_convergence_tolerance < 1.0,
-            source=self,
-            message="`rate_convergence_tolerance` must be strictly between 0 and 1; got "
-            f"{self.rate_convergence_tolerance!r}.",
-        )
+        for name in ("well_convergence_tolerance", "relaxed_well_convergence_tolerance"):
+            value = getattr(self, name)
+            report.require(
+                0.0 < value < 1.0,
+                source=self,
+                message=f"`{name}` must be strictly between 0 and 1; got {value!r}.",
+            )
 
         for name in ("producer_bhp_floor", "injector_bhp_bracket_multiplier"):
             value = getattr(self, name)

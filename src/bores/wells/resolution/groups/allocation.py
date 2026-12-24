@@ -321,7 +321,7 @@ def redistribute_group_shortfall(
     it was asked for), so its target grows by its guide-rate share of
     that shortfall, and it's re-resolved. Repeats, rechecking every
     member each pass, until the shortfall clears, no member has headroom
-    left, or `spec.max_fixed_point_iterations` passes are used.
+    left, or `spec.maximum_well_iterations` passes are used.
 
     Requires `allocate_group_targets` and an initial resolve of every
     member in `allocated_wells` to have already run this timestep. Reads
@@ -336,7 +336,7 @@ def redistribute_group_shortfall(
         group's own allocation would otherwise be wrongly swept in.
     :param well_system: Supplies `.group_controls`/`.controls`/`.well_kinds`.
     :param workspace: This run's `WellsWorkspace`, updated in place.
-    :param spec: Supplies `max_fixed_point_iterations` and `rate_convergence_tolerance`.
+    :param spec: Supplies `maximum_well_iterations` and `well_convergence_tolerance`.
     :param get_tubing_performance: Given a well row, what relates its BHP to its THP
         (a `WellBoreModel` or a `VFPTables` collection), or `None` if it has none. Only called
         for a member actually being re-resolved.
@@ -372,7 +372,7 @@ def redistribute_group_shortfall(
     members = np.asarray(group_derived, dtype=np.int64)
     actual_rates = np.empty(len(members), dtype=np.float64)
     headroom_members = np.empty(len(members), dtype=np.int64)
-    for _ in range(spec.max_fixed_point_iterations):
+    for _ in range(spec.maximum_well_iterations):
         for position, idx in enumerate(group_derived):
             actual_rates[position] = (
                 math.nan
@@ -386,7 +386,7 @@ def redistribute_group_shortfall(
             target_rates=workspace.group_target_rates,
             actual_rates=actual_rates,
             members=members,
-            rate_tolerance=spec.rate_convergence_tolerance,
+            rate_tolerance=spec.well_convergence_tolerance,
             headroom_members=headroom_members,
         )
         if total_shortfall <= 0 or n_headroom == 0:

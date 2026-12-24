@@ -1086,24 +1086,46 @@ DEFAULT_CONSTANTS: dict[str, typing.Any | Constant | ConstantFactory] = {
         unit="ft/s",
     ),
     # Well Control Resolution
-    "CONTROL_MAX_FIXED_POINT_ITERATIONS": Constant(
+    "CONTROL_MAXIMUM_WELL_ITERATIONS": Constant(
         value=60,
         description=(
             "Maximum fixed-point iterations reconciling perforation flowing "
             "pressures against IPR-derived phase rates at a fixed reference "
-            "pressure (BHP)."
+            "pressure (BHP) in one well solve. OPM Flow's own limit counts "
+            "iterations of another solver and is 50."
         ),
         unit="iterations",
     ),
-    "CONTROL_RATE_CONVERGENCE_TOLERANCE": Constant(
+    "CONTROL_WELL_CONVERGENCE_TOLERANCE": Constant(
         value=1.0e-6,
         description=(
-            "Relative convergence tolerance on total phase rate for both the "
-            "pressure/rate fixed-point iteration and the BHP bisection search."
+            "Strict relative convergence tolerance on a well's total rate, "
+            "for the pressure/rate fixed-point iteration and for the search "
+            "for the reference pressure that meets a rate target. It is "
+            "relative to the well's rate. OPM Flow's `tolerance-wells` (1e-4) "
+            "is an absolute residual of the surface volume rate, so the same "
+            "number does not mean the same. Measured on SPE3 (Newton "
+            "iterations over the whole run): 403 at 1e-6 and 1e-5, 461 at "
+            "1e-4 (+14%); with tubing 402, 403 and 415 (+3%). SPE1 is 357 "
+            "throughout. So 1e-4 costs iterations, and 1e-6 keeps the "
+            "results of the tolerance this replaced."
         ),
         unit="fraction",
     ),
-    "CONTROL_MAX_BISECTION_ITERATIONS": Constant(
+    "CONTROL_RELAXED_WELL_CONVERGENCE_TOLERANCE": Constant(
+        value=1.0e-3,
+        description=(
+            "Relative convergence tolerance on a well's total rate that "
+            "replaces the strict one from Newton iteration "
+            "`strict_well_newton_iterations` on, and that a well which "
+            "failed the strict one is solved again with. OPM Flow relaxes "
+            "its well tolerance late in a step in the same way. With the "
+            "strict tolerance of 1e-6 it costs nothing on SPE1 and SPE3 "
+            "(357, 403 and 402 Newton iterations, as without)."
+        ),
+        unit="fraction",
+    ),
+    "CONTROL_MAXIMUM_WELL_PRESSURE_ITERATIONS": Constant(
         value=40,
         description=(
             "Maximum bisection iterations solving for the reference pressure "

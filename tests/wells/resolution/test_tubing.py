@@ -316,7 +316,7 @@ def trajectory(*points: tuple[Number, Number]) -> WellTrajectory:
 
 
 def resolve_horizontal_producer(
-    *, bhp: Number, mobility: Number = 1e-4, max_fixed_point_iterations: int | None = None
+    *, bhp: Number, mobility: Number = 1e-4, maximum_well_iterations: int | None = None
 ) -> tuple[CompiledWellSystem, WellsWorkspace] | None:
     from bores.grids.factories.cartesian import make_cartesian_grid
     from bores.types import Orientation
@@ -371,8 +371,8 @@ def resolve_horizontal_producer(
             connection_pressure_mode=ConnectionPressureMode.HYDRAULIC,
             **(
                 {}
-                if max_fixed_point_iterations is None
-                else {"max_fixed_point_iterations": max_fixed_point_iterations}
+                if maximum_well_iterations is None
+                else {"maximum_well_iterations": maximum_well_iterations}
             ),
         ),
     )
@@ -1059,8 +1059,8 @@ class TestRateTargetsAndGeometry:
         from bores.errors import WellConvergenceError
 
         with pytest.raises(WellConvergenceError, match="did not converge in 1 iterations"):
-            resolve_horizontal_producer(bhp=1000.0, max_fixed_point_iterations=1)
-        resolve_horizontal_producer(bhp=1000.0, max_fixed_point_iterations=20)
+            resolve_horizontal_producer(bhp=1000.0, maximum_well_iterations=1)
+        resolve_horizontal_producer(bhp=1000.0, maximum_well_iterations=20)
 
     def test_a_connection_with_nothing_beneath_it_carries_exactly_zero(self) -> None:
         # 0.1 + 0.2 + 0.3 - 0.1 - 0.2 - 0.3 is not exactly zero in floating point, so a total that is

@@ -4,7 +4,9 @@ import attrs
 import numpy as np
 import pytest
 
+from bores.errors import WellConvergenceError
 from bores.wells.controls import EconomicLimit, EconomicQuantity, WorkoverAction
+from bores.wells.resolution.spec import ConnectionPressureMode
 from bores.wells.resolution.system import resolve_wells
 from tests.wells.factories import NORMAL, Well, resolve_well_workspace
 from tests.wells.resolution.groups.test_allocation import build_group_system
@@ -105,3 +107,33 @@ class TestWellEconomicLimitSwitch:
         well.spec = attrs.evolve(well.spec, enforce_economic_limits=enforce)
         resolve_well_workspace(well, compiled=compiled)
         assert well.workspace.economic_shutins[0] == (1 if enforce else 0)
+
+
+class TestRelaxedRetry:
+    """A well that does not settle at the strict tolerance is solved again at the relaxed one."""
+
+    @staticmethod
+    def make_hard_well(*, relaxed_tolerance: float) -> Well:
+        well = Well(kind="producer", mode=ConnectionPressureMode.HYDROSTATIC, bhp=1000.0)
+        well.spec = attrs.evolve(
+            well.spec,
+            maximum_well_iterations=2,
+            well_convergence_tolerance=1e-14,
+            relaxed_well_convergence_tolerance=relaxed_tolerance,
+        )
+        return well
+
+    @pytest.mark.parametrize("compiled", [False, True], ids=["one_at_a_time", "compiled"])
+    def test_a_well_that_fails_the_strict_tolerance_and_meets_the_relaxed_one_resolves(
+        self, compiled: bool
+    ) -> None:
+        well = self.make_hard_well(relaxed_tolerance=1e-3)
+        workspace = resolve_well_workspace(well, compiled=compiled)
+        assert np.isfinite(workspace.bhps[0])
+        assert workspace.surface_oil_rates[0] > 0.0
+
+    @pytest.mark.parametrize("compiled", [False, True], ids=["one_at_a_time", "compiled"])
+    def test_a_well_that_fails_both_tolerances_is_named_in_the_error(self, compiled: bool) -> None:
+        well = self.make_hard_well(relaxed_tolerance=1e-14)
+        with pytest.raises(WellConvergenceError, match="Well 'W'"):
+            resolve_well_workspace(well, compiled=compiled)

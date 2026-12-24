@@ -279,11 +279,14 @@ class TestRunSpecLoading:
             lower = load_well_control_spec(
                 deck_run_spec_loading("TUNING\n /\n /\n 1* 1* 1* 1* 4 4 /\n")
             )
-            assert (higher.max_fixed_point_iterations, higher.max_bisection_iterations) == (
+            assert (higher.maximum_well_iterations, higher.maximum_well_pressure_iterations) == (
                 100,
                 50,
             )
-            assert (lower.max_fixed_point_iterations, lower.max_bisection_iterations) == (60, 40)
+            assert (lower.maximum_well_iterations, lower.maximum_well_pressure_iterations) == (
+                60,
+                40,
+            )
 
     class TestStepLimitsFromTuning:
         def test_ddslim_and_ddplim_set_the_step_limits(self) -> None:

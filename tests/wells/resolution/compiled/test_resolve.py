@@ -555,11 +555,12 @@ class TestCompiledResolution:
 
         well = make_well(kind="producer", correlation="beggs_and_brill")
         well.spec = attrs.evolve(
-            well.spec, max_fixed_point_iterations=1, rate_convergence_tolerance=1e-14
+            well.spec, maximum_well_iterations=1, well_convergence_tolerance=1e-14
         )
         with pytest.raises(WellConvergenceError):
             resolve_well_workspace(well, compiled=True)
-        assert spy == [0]
+        # Once at the strict tolerance and once at the relaxed one
+        assert spy == [0, 0]
 
     def test_the_compiled_pass_can_be_turned_off(self, spy: list) -> None:
         well = make_well(kind="producer", correlation="beggs_and_brill")

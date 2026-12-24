@@ -326,7 +326,11 @@ def assemble_interior(*, workspace: SolverWorkspace, time_step_size: Number) -> 
 
 
 def assemble_system(
-    *, workspace: SolverWorkspace, time_step_size: Number, time: Number = 0.0
+    *,
+    workspace: SolverWorkspace,
+    time_step_size: Number,
+    time: Number = 0.0,
+    relax_wells: Boolean = False,
 ) -> None:
     """
     Evaluates the properties at `workspace.state.x` and assembles the residual and Jacobian.
@@ -335,6 +339,8 @@ def assemble_system(
         overwritten.
     :param time_step_size: The step size `dt`.
     :param time: The time at the end of the step. Only an aquifer reads it.
+    :param relax_wells: Whether the wells are solved to the relaxed tolerance of their spec rather
+        than the strict one, which a Newton loop asks for after its first few iterations.
     """
     from bores.solvers.boundary import assemble_boundary
     from bores.solvers.wells import couple_wells
@@ -344,7 +350,7 @@ def assemble_system(
         workspace.system.residual[:] -= workspace.quiescent_source
 
     assemble_boundary(workspace=workspace, time=time)
-    couple_wells(workspace=workspace)
+    couple_wells(workspace=workspace, relax_wells=relax_wells)
 
 
 @numba.njit(cache=True, parallel=True, error_model="numpy", boundscheck=False)

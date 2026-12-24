@@ -377,7 +377,7 @@ options = bores.NewtonOptions(maximum_newton_iterations=15, newton_tolerance=1e-
 bores.run(case, newton_options=options)
 ```
 
-`NewtonOptions` also holds the relaxed tolerance, the mass-balance tolerance and the linear-solver settings. Run-wide physics and output settings (`RunSpec` and the `*Options` classes) come from the deck's `RUNSPEC`, `TUNING` and `OPTIONS` sections, or can be set on the case.
+`NewtonOptions` also holds the relaxed tolerance, the mass-balance tolerance, the linear-solver settings and `strict_well_newton_iterations` (the wells are solved to `WellControlSpec.well_convergence_tolerance`, `1e-6` relative to the well's rate, for that many Newton iterations of a step and to `relaxed_well_convergence_tolerance`, `1e-3`, after them; a well that misses the strict one is solved again with the relaxed one). A deck's `TUNING` `MXWSIT` and `MXWPIT` can raise `maximum_well_iterations` and `maximum_well_pressure_iterations`. Run-wide physics and output settings (`RunSpec` and the `*Options` classes) come from the deck's `RUNSPEC`, `TUNING` and `OPTIONS` sections, or can be set on the case.
 
 ## Logging
 

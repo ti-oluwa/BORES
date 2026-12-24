@@ -209,3 +209,42 @@ class TestRelaxation:
         )
         assert result.reason is NewtonFailure.MAX_ITERATIONS
         assert relaxations == pytest.approx([1.0, 0.9, 1.0, 1.0])
+
+
+class TestWellTolerancePerIteration:
+    """The loop tells the wells which Newton iteration they are solved at."""
+
+    @staticmethod
+    def get_relaxed_iterations(*, strict_iterations: int, monkeypatch: pytest.MonkeyPatch) -> list:
+        _, workspace = make_case_with_wells(name="three_phase")
+        asked: list[bool] = []
+        real = newton.assemble_system
+
+        def record(**kwargs: object) -> None:
+            asked.append(bool(kwargs["relax_wells"]))
+            real(**kwargs)
+
+        monkeypatch.setattr(newton, "assemble_system", record)
+        begin_step(workspace=workspace)
+        run_newton(
+            workspace=workspace,
+            time_step_size=20.0,
+            time=20.0,
+            newton_options=NewtonOptions(
+                strict_well_newton_iterations=strict_iterations,
+                newton_tolerance=1e-6,
+                mass_balance_tolerance=1e-9,
+                relaxed_newton_tolerance=None,
+            ),
+        )
+        return asked
+
+    @pytest.mark.parametrize("strict_iterations", [0, 1, 2])
+    def test_the_first_iterations_are_strict_and_the_rest_relaxed(
+        self, strict_iterations: int, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        asked = self.get_relaxed_iterations(
+            strict_iterations=strict_iterations, monkeypatch=monkeypatch
+        )
+        assert len(asked) > strict_iterations
+        assert asked == [False] * strict_iterations + [True] * (len(asked) - strict_iterations)

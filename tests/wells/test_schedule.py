@@ -386,7 +386,7 @@ def reference_rate_bisection(
 
     bracket = make_bracket(low=low, high=high)
     average = 0.5 * (low + high)
-    for _ in range(spec.max_bisection_iterations):
+    for _ in range(spec.maximum_well_pressure_iterations):
         average = get_trial_pressure(bracket=bracket)
         pressures, reservoir, surface = solve_connection_pressures_and_rates(
             tubing=tubing,
@@ -400,7 +400,7 @@ def reference_rate_bisection(
         rates = reservoir if condition == "reservoir" else surface
         value = rates.oil + rates.water + rates.gas
         gap = value - target
-        if abs(gap) <= spec.rate_convergence_tolerance * max(abs(target), 1.0):
+        if abs(gap) <= spec.well_convergence_tolerance * max(abs(target), 1.0):
             break
         bracket = narrow_bracket(
             bracket=bracket,
@@ -834,7 +834,7 @@ class TestScheduleNames:
         )
         # Both stop within the solver's own tolerance, one from a warm start and one from a cold one,
         # so they agree to a small multiple of it and not to rounding.
-        agreement = max(1e-9, 10.0 * spec.rate_convergence_tolerance)
+        agreement = max(1e-9, 10.0 * spec.well_convergence_tolerance)
         assert bhp == pytest.approx(expected_bhp, rel=agreement)
         assert pressures == pytest.approx(expected_pressures, rel=agreement)
         assert tuple(rates) == pytest.approx(tuple(expected_rates), rel=agreement)

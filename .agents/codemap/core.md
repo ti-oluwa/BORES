@@ -19,7 +19,7 @@ Import from submodules: `from bores.deck import DeckFile`, `from bores.simulatio
   `HYDROSTATIC_AREA_FACTOR_*`, `RATE_TIME_FACTOR_*`, `VISCOSITY_SCALE_*`, `RADIAL_FLOW_CONSTANT_*`), validity ranges
   (`MINIMUM/MAXIMUM_VALID_PRESSURE/TEMPERATURE`), numerics (`SATURATION_EPSILON`, `MINIMUM_MOBILE_PORE_SPACE`, `FINITE_DIFFERENCE_EPSILON`,
   `MINIMUM_TRANSMISSIBILITY_FACTOR`), pseudo-pressure params, wellbore tunables (`WELLBORE_*_REYNOLDS_LIMIT`, `TUBING_SEGMENT_COUNT`,
-  `COLEBROOK_*`, `GRIFFITH_*`, `CONTROL_MAX_FIXED_POINT_ITERATIONS`, `CONTROL_RATE_CONVERGENCE_TOLERANCE`), CO2/Z-factor/Henry/initialization tunables
+  `COLEBROOK_*`, `GRIFFITH_*`, `CONTROL_MAXIMUM_WELL_ITERATIONS`, `CONTROL_WELL_CONVERGENCE_TOLERANCE`), CO2/Z-factor/Henry/initialization tunables
   (`CAPILLARY_INVERSION_SATURATION_SAMPLES`, …).
 - Plan: retire the overlapping *unit conversion* part into `units.py`.
 - Tests: `tests/test_constant_defaults.py`.

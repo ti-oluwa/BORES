@@ -2678,7 +2678,7 @@ def load_well_control_spec(deck_file: DeckFile) -> WellControlSpec:
       deck have no wellbore model (a deck describes tubing performance with VFP tables, which
       relate BHP to THP at one depth only), so `HYDRAULIC` would fail as soon as a control is
       resolved. A deck with no wells keeps the default.
-    - `max_fixed_point_iterations` and `max_bisection_iterations` follow `TUNING`'s `MXWSIT` and
+    - `maximum_well_iterations` and `maximum_well_pressure_iterations` follow `TUNING`'s `MXWSIT` and
       `MXWPIT`, but only upwards. The defaults (8 and 8) count iterations of a different
       well solver, and taking them literally would cut these searches short of converging, so a
       deck can ask for more iterations than the defaults and never fewer.
@@ -2694,8 +2694,8 @@ def load_well_control_spec(deck_file: DeckFile) -> WellControlSpec:
     tuning = get_tuning_at_start(deck_file)
     iteration = (tuning or {}).get("iteration", {})
     for item, attribute in (
-        ("maximum_well_solution_iterations", "max_fixed_point_iterations"),
-        ("maximum_well_pressure_iterations", "max_bisection_iterations"),
+        ("maximum_well_solution_iterations", "maximum_well_iterations"),
+        ("maximum_well_pressure_iterations", "maximum_well_pressure_iterations"),
     ):
         requested = iteration.get(item)
         if requested is not None and int(requested) > getattr(defaults, attribute):

@@ -41,6 +41,59 @@ from bores.wells.workspace import WellsWorkspace
 __all__ = ["resolve_wells"]
 
 
+def resolve_well_with_relaxed_retry(
+    *,
+    compiled_system: CompiledWellSystem,
+    well_row: Integer,
+    tubing_performance: WellBoreModel | VFPTables | None,
+    connection_fluids: ConnectionFluids,
+    workspace: WellsWorkspace,
+    spec: WellControlSpec,
+    surface_sample: SurfaceSample | None = None,
+) -> None:
+    """
+    Resolves one well, and if it does not settle at the spec's strict tolerance, once more at the
+    relaxed one before giving it up.
+
+    OPM Flow also lets a well that misses its strict tolerance go on at a looser one. The well's
+    arrays are overwritten by every attempt, so the second attempt starts from scratch.
+
+    :param compiled_system: The compiled well system.
+    :param well_row: The well's row.
+    :param tubing_performance: What relates the well's BHP to its THP, if anything.
+    :param connection_fluids: The conditions at the well's flowing connections.
+    :param workspace: The wells workspace, updated in place.
+    :param spec: Solver tunables, with the strict tolerance.
+    :param surface_sample: The well's surface fluids, if it needs them.
+    :raises WellConvergenceError: If the well does not settle at the relaxed tolerance either, or
+        the relaxed tolerance is not looser than the strict one.
+    """
+    try:
+        resolve_well_control(
+            compiled_system=compiled_system,
+            well_row=well_row,
+            tubing_performance=tubing_performance,
+            connection_fluids=connection_fluids,
+            workspace=workspace,
+            spec=spec,
+            surface_sample=surface_sample,
+        )
+    except WellConvergenceError:
+        if spec.relaxed_well_convergence_tolerance <= spec.well_convergence_tolerance:
+            raise
+        resolve_well_control(
+            compiled_system=compiled_system,
+            well_row=well_row,
+            tubing_performance=tubing_performance,
+            connection_fluids=connection_fluids,
+            workspace=workspace,
+            spec=attrs.evolve(
+                spec, well_convergence_tolerance=spec.relaxed_well_convergence_tolerance
+            ),
+            surface_sample=surface_sample,
+        )
+
+
 def resolve_wells(
     *,
     compiled_system: CompiledWellSystem,
@@ -151,7 +204,7 @@ def resolve_wells(
         plan_cache=plan_cache,
     ):
         try:
-            resolve_well_control(
+            resolve_well_with_relaxed_retry(
                 compiled_system=compiled_system,
                 well_row=well_row,
                 tubing_performance=get_tubing_performance(well_row),

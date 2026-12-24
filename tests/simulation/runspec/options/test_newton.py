@@ -72,3 +72,18 @@ class TestLinearSolverNames:
         assert attrs.evolve(options, newton_tolerance=1e-4).linear_solver == ("bicgstab", "gmres")
         assert options.update(newton_tolerance=1e-4).linear_solver == ("bicgstab", "gmres")
         assert options.update(linear_solver=["lgmres"]).linear_solver == ("lgmres",)
+
+
+class TestStrictWellNewtonIterations:
+    """How many Newton iterations of a step solve the wells strictly."""
+
+    @pytest.mark.parametrize("value", [0, 6, 100])
+    def test_a_whole_number_of_iterations_is_accepted(self, value: int) -> None:
+        assert (
+            NewtonOptions(strict_well_newton_iterations=value).strict_well_newton_iterations
+            == value
+        )
+
+    def test_a_negative_number_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="strict_well_newton_iterations"):
+            NewtonOptions(strict_well_newton_iterations=-1)

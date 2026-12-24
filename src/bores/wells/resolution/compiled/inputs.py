@@ -785,9 +785,9 @@ def build_settings(
         hydrostatic_scale=(spec.unit_factors or UnitFactors()).get_pressure_per_density_and_depth(
             unit_system=spec.unit_system
         ),
-        max_iterations=spec.max_fixed_point_iterations,
-        tolerance=spec.rate_convergence_tolerance,
-        max_bisections=spec.max_bisection_iterations,
+        max_iterations=spec.maximum_well_iterations,
+        tolerance=spec.well_convergence_tolerance,
+        max_bisections=spec.maximum_well_pressure_iterations,
         producer_bhp_floor=spec.producer_bhp_floor,
         injector_bracket_multiplier=typing.cast(
             Number, np.asarray(spec.injector_bhp_bracket_multiplier, dtype=dtype)[()]

@@ -663,7 +663,10 @@ def compute_connection_heads(*, terms: WellTerms) -> None:
 
 
 def couple_wells(
-    *, workspace: "SolverWorkspace", enforce_economic_limits: Boolean = False
+    *,
+    workspace: "SolverWorkspace",
+    enforce_economic_limits: Boolean = False,
+    relax_wells: Boolean = False,
 ) -> None:
     """
     Solves the wells at the current iterate and adds their terms to the residual and diagonal.
@@ -674,6 +677,8 @@ def couple_wells(
     :param workspace: The solver workspace.
     :param enforce_economic_limits: Whether `WECON` and `GECON` limits act. A Newton iteration
         leaves them off, so that an unconverged pressure does not shut a well for good.
+    :param relax_wells: Whether the wells are solved to `spec.relaxed_well_convergence_tolerance`
+        instead of `spec.well_convergence_tolerance`.
     """
     terms = workspace.wells
     if terms is None:
@@ -685,6 +690,10 @@ def couple_wells(
     refresh_slot_conditions(workspace=workspace)
     coupling = terms.coupling
     spec = terms.spec
+    if relax_wells:
+        spec = attrs.evolve(
+            spec, well_convergence_tolerance=spec.relaxed_well_convergence_tolerance
+        )
     n_slots = int(coupling.flowing_offsets[-1])
     holding_heads = holds_connection_heads(terms=terms)
     if holding_heads:
