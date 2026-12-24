@@ -83,8 +83,19 @@ TRIAGE: dict[str, tuple[str, str]] = {
         NOT_BLACK_OIL,
         "capacities for separators, surface streams, mixtures and multi-segment well detail",
     ),
-    "COMPSEGS": (NOT_BUILT, "multi-segment wells are not modelled"),
-    "WELSEGS": (NOT_BUILT, "multi-segment wells are not modelled"),
+    "COMPSEGS": (
+        NOT_BUILT,
+        "each connection's branch, start and end lengths, centre depth and segment are used. A range "
+        "of cells (`end_cell_index`, with its direction) is refused, and the contact length is thermal",
+    ),
+    "WELSEGS": (
+        NOT_BUILT,
+        "the segment tree is used, with `INC` or `ABS` lengths and depths and any number of "
+        "laterals, and sets the depths, lengths and reference depth of the well. The pressure-drop "
+        "option, flow model, diameters, roughnesses, areas and volumes of the segments have no "
+        "effect, with a warning, as one wellbore model serves the whole well. The rest are map "
+        "positions and thermal properties",
+    ),
     "GCONINJE": (
         NOT_BUILT,
         "reinjection and voidage replacement targets and group responses are not implemented",
