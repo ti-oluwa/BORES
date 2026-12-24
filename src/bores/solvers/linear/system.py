@@ -399,8 +399,12 @@ def solve_linear_system(
 
     The solver is any of the registry (`"direct"` is a sparse LU), run on the Jacobian with the
     wells' cross entries and, if iterative, preconditioned by `newton_options.linear_preconditioner`
-    (CPR is built for the block size of the system). `"auto"` is `"direct"` up to
-    `direct_solve_row_limit` unknowns and BiCGSTAB then GMRES above it.
+    (CPR is built for the block size of the system). `"auto"` is BiCGSTAB then GMRES above
+    `direct_solve_row_limit` unknowns, at `tolerance`. Up to that limit it is the compiled BiCGSTAB
+    at `newton_options.linear_tolerance`, whatever `tolerance` is (a small system is not given the
+    forcing term), and the sparse LU when the solve cannot run compiled (`compiled_solver_enabled`
+    is false, or the unknowns per cell are not three) or does not converge. `"direct"` is always the
+    sparse LU.
 
     When `newton_options.compiled_solver_enabled` and the system has 3x3 blocks, the leading
     solvers that have a compiled form (`COMPILED_SOLVERS`) run compiled, on the blocks. An aquifer
@@ -439,12 +443,20 @@ def solve_linear_system(
     blocked_hint = blocked if preconditioner == "block_ilu" and not scaled else None
 
     solver = newton_options.linear_solver
-    if isinstance(solver, str) and solver == "auto":
-        solver = (
-            "direct" if size <= newton_options.direct_solve_row_limit else ("bicgstab", "gmres")
-        )
-
     tolerance = float(newton_options.linear_tolerance if tolerance is None else tolerance)
+    # A small system is not given the forcing term: a loose Krylov solve there costs Newton
+    # iterations and rejected steps, and the solve is cheap at `linear_tolerance`.
+    compiled_names: tuple[str, ...] = (solver,) if isinstance(solver, str) else tuple(solver)
+    if isinstance(solver, str) and solver == "auto":
+        if size <= newton_options.direct_solve_row_limit:
+            # BiCGSTAB at `linear_tolerance` when it can run compiled, the sparse LU when it
+            # cannot, or when it does not converge
+            solver = "direct"
+            compiled_names = ("bicgstab",)
+            tolerance = float(newton_options.linear_tolerance)
+        else:
+            solver = compiled_names = ("bicgstab", "gmres")
+
     system_matrix: sparse.csr_array | None = None
     scaled_matrix: sparse.csr_array | None = None
     system_rhs, column_scale = rhs, None
@@ -471,7 +483,7 @@ def solve_linear_system(
             compiled_blocked = sparse.bsr_array(
                 compiled_blocked - border.diagonal.tobsr(blocksize=(block_size, block_size))
             )
-        for name in (solver,) if isinstance(solver, str) else solver:
+        for name in compiled_names:
             if name not in COMPILED_SOLVERS:
                 break
             compiled = compiled_solve(

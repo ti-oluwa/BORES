@@ -164,12 +164,22 @@ class NewtonOptions:
     a generator or any other iterable of names is stored as a tuple, since the names are read
     more than once.
     `"direct"` is a sparse LU: exact, and the reference iterative solvers are checked against.
-    `"auto"` is `"direct"` for a system of up to `direct_solve_row_limit` unknowns and BiCGSTAB
-    then GMRES above it, where the cost of the sparse LU grows much faster than the unknowns.
+    `"auto"` solves a system of up to `direct_solve_row_limit` unknowns with the compiled BiCGSTAB
+    at `linear_tolerance` (the forcing term is not used there, as a loose solve costs Newton
+    iterations on a small system) and falls back to the sparse LU if that does not converge or
+    cannot run compiled (see `use_compiled_solver`). Above the limit it is BiCGSTAB then GMRES at
+    the forcing tolerance, where the cost of the sparse LU grows much faster than the unknowns.
+    An explicit `"direct"` is always the sparse LU.
     """
 
     direct_solve_row_limit: Integer = attrs.field(default=5000, validator=attrs.validators.ge(1))
-    """The most unknowns (rows of the Jacobian) that `linear_solver="auto"` solves directly."""
+    """
+    The most unknowns (rows of the Jacobian) for which `linear_solver="auto"` takes the small
+    system path: compiled BiCGSTAB at `linear_tolerance`, then the sparse LU if it fails. A system
+    that cannot run compiled (`use_compiled_solver` off, a preconditioner other than
+    `"block_ilu"`, or not three unknowns per cell) is solved by the sparse LU up to this limit and
+    iterated on above it, so the limit is where the sparse LU stops being affordable.
+    """
 
     serial_row_limit: Integer = attrs.field(default=4096, validator=attrs.validators.ge(0))
     """
@@ -185,8 +195,8 @@ class NewtonOptions:
     is 2 to 4 times faster than SciPy's on a small system and about 1.1 times on a large one
     (Norne), where the preconditioner dominates. It solves to `linear_tolerance` (or the forcing
     term) like every other solver. `linear_scaling` works with it: the scaled matrix is put back
-    into blocks and the solution is unscaled. `linear_solver="auto"` still solves a small system
-    directly. An unscaled aquifer coupling runs compiled too, as a low-rank term of the matrix
+    into blocks and the solution is unscaled. `linear_solver="auto"` uses it for a small system too, at
+    `linear_tolerance`, and with it off a small system is solved by the sparse LU. An unscaled aquifer coupling runs compiled too, as a low-rank term of the matrix
     (`U Λ V^T`) with a Woodbury correction in the preconditioner, up to
     `compiled_border_size_limit`. A solve that does not converge in `maximum_linear_iterations`
     (restart cycles for all but BiCGSTAB) is solved by SciPy, and so is one above that limit.

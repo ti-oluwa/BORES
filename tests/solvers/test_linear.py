@@ -467,7 +467,72 @@ class TestCompiledSolvers:
         )
         assert seen == [("bicgstab", 1e-7)]
 
-    def test_auto_on_a_small_system_is_solved_directly(
+    @staticmethod
+    def spy_on_compiled(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float]]:
+        import bores.solvers.linear.system as system
+
+        real = system.krylov_solver
+        seen: list[tuple[str, float]] = []
+
+        def spy(**kwargs: object):
+            seen.append((kwargs["solver"], kwargs["tolerance"]))
+            return real(**kwargs)
+
+        monkeypatch.setattr(system, "krylov_solver", spy)
+        return seen
+
+    def test_auto_on_a_small_system_runs_compiled_bicgstab_at_the_linear_tolerance(
+        self, monkeypatch: pytest.MonkeyPatch, assembled: SolverWorkspace
+    ) -> None:
+        if assembled.system.update.shape[1] != 3:
+            pytest.skip("The compiled solve is for three unknowns per cell")
+        seen = self.spy_on_compiled(monkeypatch)
+        options = NewtonOptions(linear_solver="auto")
+        solve_linear_system(workspace=assembled, newton_options=options, tolerance=1e-2)
+        # The forcing term given is ignored for a small system
+        assert seen == [("bicgstab", options.linear_tolerance)]
+
+    def test_auto_on_a_small_system_gives_the_update_of_the_direct_solve(
+        self, assembled: SolverWorkspace
+    ) -> None:
+        solve_linear_system(
+            workspace=assembled, newton_options=NewtonOptions(linear_solver="direct")
+        )
+        direct = assembled.system.update.copy()
+        assembled.system.update[:] = 0.0
+        result = solve_linear_system(
+            workspace=assembled, newton_options=NewtonOptions(linear_solver="auto")
+        )
+        # Each unknown is compared on its own scale: pressure is in hundreds, saturations in
+        # thousandths
+        for column in range(direct.shape[1]):
+            difference = np.linalg.norm(assembled.system.update[:, column] - direct[:, column])
+            assert difference <= 1e-6 * np.linalg.norm(direct[:, column])
+        assert result.residual_norm < 1e-7
+
+    def test_auto_on_a_small_system_falls_back_to_the_direct_solve_when_it_does_not_converge(
+        self, monkeypatch: pytest.MonkeyPatch, assembled: SolverWorkspace
+    ) -> None:
+        if assembled.system.update.shape[1] != 3:
+            pytest.skip("The compiled solve is for three unknowns per cell")
+        seen = self.spy_on_compiled(monkeypatch)
+        solve_linear_system(
+            workspace=assembled, newton_options=NewtonOptions(linear_solver="direct")
+        )
+        direct = assembled.system.update.copy()
+        assembled.system.update[:] = 0.0
+        result = solve_linear_system(
+            workspace=assembled,
+            newton_options=NewtonOptions(linear_solver="auto", maximum_linear_iterations=1),
+        )
+        assert [name for name, _ in seen] == ["bicgstab"]
+        assert result.iterations == 0
+        assert result.residual_norm < 1e-10
+        np.testing.assert_allclose(
+            assembled.system.update, direct, rtol=1e-8, atol=1e-10 * np.abs(direct).max()
+        )
+
+    def test_an_explicit_direct_is_the_sparse_lu(
         self, monkeypatch: pytest.MonkeyPatch, assembled: SolverWorkspace
     ) -> None:
         import bores.solvers.linear.system as system
@@ -477,7 +542,22 @@ class TestCompiledSolvers:
 
         monkeypatch.setattr(system, "krylov_solver", refuse)
         result = solve_linear_system(
-            workspace=assembled, newton_options=NewtonOptions(linear_solver="auto")
+            workspace=assembled, newton_options=NewtonOptions(linear_solver="direct")
+        )
+        assert result.residual_norm < 1e-10
+
+    def test_auto_on_a_small_system_is_the_sparse_lu_without_the_compiled_solver(
+        self, monkeypatch: pytest.MonkeyPatch, assembled: SolverWorkspace
+    ) -> None:
+        import bores.solvers.linear.system as system
+
+        def refuse(**kwargs: object) -> None:
+            raise AssertionError("the compiled solve was used")
+
+        monkeypatch.setattr(system, "krylov_solver", refuse)
+        result = solve_linear_system(
+            workspace=assembled,
+            newton_options=NewtonOptions(linear_solver="auto", use_compiled_solver=False),
         )
         assert result.residual_norm < 1e-10
 
