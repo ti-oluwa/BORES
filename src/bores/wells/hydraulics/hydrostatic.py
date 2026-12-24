@@ -26,7 +26,7 @@ __all__ = [
 ]
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def walk_hydrostatic_pressures(
     reference_depth: Number,
     reference_measured_depth: Number,

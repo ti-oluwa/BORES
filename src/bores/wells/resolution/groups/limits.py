@@ -10,7 +10,7 @@ import typing
 import numba
 import numpy as np
 
-from bores.errors import StopSimulation, ValidationError, WellConvergenceError
+from bores.errors import StopSimulation, ValidationError
 from bores.types import Boolean, IntArray, Integer, NumberArray, OneDimension, PhaseValues
 from bores.wells.compile import (
     UNSET_INT,
@@ -19,9 +19,8 @@ from bores.wells.compile import (
     WellKind,
     WorkoverActionTag,
 )
-from bores.wells.hydraulics.base import ConnectionFluids, SurfaceSample, WellBoreModel
-from bores.wells.hydraulics.vfp import VFPTables
-from bores.wells.resolution.engine import resolve_well_control
+from bores.wells.resolution.compiled.plan import WellPass
+from bores.wells.resolution.compiled.resolve import resolve_group_members
 from bores.wells.resolution.groups.allocation import (
     allocate_group_targets,
     redistribute_group_shortfall,
@@ -52,7 +51,7 @@ class GroupEconomicLimitOutcome(typing.NamedTuple):
     """
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def sum_member_rates(
     *,
     surface_oil_rates: NumberArray[OneDimension],
@@ -101,7 +100,7 @@ def aggregate_member_rates(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def select_open_members(
     *,
     member_indices: IntArray[OneDimension],
@@ -135,7 +134,7 @@ def select_open_members(
     return out[:count]  # type: ignore[return-value]
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def find_lowest_guide_rate_member(
     *, members: IntArray[OneDimension], guide_rates: NumberArray[OneDimension]
 ) -> Integer:
@@ -205,9 +204,7 @@ def reallocate_and_reresolve(
     workspace: WellsWorkspace,
     spec: WellControlSpec,
     open_members: typing.Sequence[Integer],
-    get_tubing_performance: typing.Callable[[Integer], WellBoreModel | VFPTables | None],
-    get_connection_fluids: typing.Callable[[Integer], ConnectionFluids],
-    get_surface_sample: typing.Callable[[Integer], SurfaceSample | None],
+    wells_pass: WellPass,
 ) -> tuple[str, ...]:
     """
     Reallocates `group_name`'s current target across its group-controlled members that are
@@ -216,12 +213,8 @@ def reallocate_and_reresolve(
 
     :param open_members: Rows currently eligible to be resolved (open,
         matching well kind, not economically shut).
-    :param get_tubing_performance: Given a well row, what relates its BHP to its THP
-        (a `WellBoreModel` or a `VFPTables` collection), or `None` if it has none.
-    :param get_connection_fluids: Given a well row, its active, open
-        connections' current reservoir conditions.
-    :param get_surface_sample: Given a well row, its surface
-        fluid properties, or `None` if it has no THP control/limit to check.
+    :param wells_pass: The pass the wells were resolved in, which the members are resolved again
+        through.
     :returns: Names of the members actually re-resolved.
     """
     open_member_set = set(open_members)
@@ -229,29 +222,19 @@ def reallocate_and_reresolve(
     reresolved = [
         name for name in reallocated if well_system.well_row(name=name) in open_member_set
     ]
-    for name in reresolved:
-        well_row = well_system.well_row(name=name)
-        try:
-            resolve_well_control(
-                compiled_system=well_system,
-                well_row=well_row,
-                tubing_performance=get_tubing_performance(well_row),
-                connection_fluids=get_connection_fluids(well_row),
-                workspace=workspace,
-                spec=spec,
-                surface_sample=get_surface_sample(well_row),
-            )
-        except WellConvergenceError as exc:
-            raise WellConvergenceError(f"Well {name!r}: {exc}") from exc
+    resolve_group_members(
+        compiled_system=well_system,
+        workspace=workspace,
+        wells_pass=wells_pass,
+        rows=[well_system.well_row(name=name) for name in reresolved],
+    )
     redistribute_group_shortfall(
         group_name=group_name,
         allocated_wells=reresolved,
         well_system=well_system,
         workspace=workspace,
         spec=spec,
-        get_tubing_performance=get_tubing_performance,
-        get_connection_fluids=get_connection_fluids,
-        get_surface_sample=get_surface_sample,
+        wells_pass=wells_pass,
     )
     return tuple(reresolved)
 
@@ -262,9 +245,7 @@ def enforce_group_economic_limits(
     well_system: CompiledWellSystem,
     workspace: WellsWorkspace,
     spec: WellControlSpec,
-    get_tubing_performance: typing.Callable[[Integer], WellBoreModel | VFPTables | None],
-    get_connection_fluids: typing.Callable[[Integer], ConnectionFluids],
-    get_surface_sample: typing.Callable[[Integer], SurfaceSample | None] | None = None,
+    wells_pass: WellPass,
 ) -> GroupEconomicLimitOutcome:
     """
     Checks `group_name`'s own `GECON` limits against its member wells'
@@ -297,15 +278,8 @@ def enforce_group_economic_limits(
         membership) and `.controls`/`.well_kinds` (guide rates, read only).
     :param workspace: This run's `WellsWorkspace`, updated in place.
     :param spec: Supplies `group_rate_cutback_factor` and `maximum_well_iterations`.
-    :param get_tubing_performance: Given a well row, what relates its BHP to its THP
-        (a `WellBoreModel` or a `VFPTables` collection), or `None` if it has none. Only called for a member actually being
-        re-resolved.
-    :param get_connection_fluids: Given a well row, its active, open
-        connections' current reservoir conditions. Only called for a member
-        actually being re-resolved.
-    :param get_surface_sample: Given a well row, its surface
-        fluid properties, or `None` if it has no THP control/limit to
-        check. Omit if no affected member ever needs this.
+    :param wells_pass: The pass the wells were resolved in, which the members that are affected
+        are resolved again through.
     :returns: `GroupEconomicLimitOutcome` describing what was done.
     :raises ValidationError: If `well_system.group_controls` is `None`, or
         `group_name` isn't one of its rows.
@@ -326,8 +300,6 @@ def enforce_group_economic_limits(
         return GroupEconomicLimitOutcome(
             satisfied=True, shut_wells=(), rate_cutback_applied=False, reallocated_wells=()
         )
-
-    get_resolved_surface_sample = get_surface_sample or (lambda well_row: None)
 
     member_start = group_controls.member_offsets[group_row]
     member_end = group_controls.member_offsets[group_row + 1]
@@ -433,9 +405,7 @@ def enforce_group_economic_limits(
             workspace=workspace,
             spec=spec,
             open_members=typing.cast("typing.Sequence[Integer]", open_members),
-            get_tubing_performance=get_tubing_performance,
-            get_connection_fluids=get_connection_fluids,
-            get_surface_sample=get_resolved_surface_sample,
+            wells_pass=wells_pass,
         )
         reallocated_wells.extend(name for name in reresolved if name not in reallocated_wells)
 

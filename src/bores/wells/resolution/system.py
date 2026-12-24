@@ -4,8 +4,9 @@ import math
 import typing
 
 import attrs
+import numpy as np
 
-from bores.errors import ValidationError, WellConvergenceError
+from bores.errors import ValidationError
 from bores.types import (
     Boolean,
     BooleanArray,
@@ -15,13 +16,7 @@ from bores.types import (
     OneDimension,
     TwoDimensions,
 )
-from bores.wells.compile import (
-    UNSET_INT,
-    CompiledWellSystem,
-    InjectorControlModeTag,
-    ProducerControlModeTag,
-    WellKind,
-)
+from bores.wells.compile import UNSET_INT, CompiledWellSystem
 from bores.wells.hydraulics.base import (
     ConnectionDerivatives,
     ConnectionFluids,
@@ -31,8 +26,7 @@ from bores.wells.hydraulics.base import (
 from bores.wells.hydraulics.vfp import VFPTables
 from bores.wells.resolution import compiled
 from bores.wells.resolution.compiled import compute_wells_derivatives
-from bores.wells.resolution.derivatives import compute_well_derivatives
-from bores.wells.resolution.engine import resolve_well_control
+from bores.wells.resolution.compiled.derivatives import stack_connection_derivatives
 from bores.wells.resolution.groups.allocation import (
     allocate_group_targets,
     redistribute_group_shortfall,
@@ -45,90 +39,6 @@ from bores.wells.resolution.spec import UnitFactors, WellControlSpec
 from bores.wells.workspace import WellsWorkspace
 
 __all__ = ["resolve_wells"]
-
-
-def describe_well_control(
-    *, compiled_system: CompiledWellSystem, workspace: WellsWorkspace, well_row: Integer
-) -> str:
-    """
-    Describes the control a well is resolved under, for an error that names the well.
-
-    :param compiled_system: The compiled well system.
-    :param workspace: The wells workspace, whose group allocation is read.
-    :param well_row: The well's row.
-    :returns: The control mode and its target, such as `under OIL_RATE control with a target of
-        1500.0` or `under BHP control at 1000.0`.
-    """
-    controls = compiled_system.controls
-    is_injector = controls.well_kinds[well_row] == WellKind.INJECTOR
-    mode = controls.control_modes[well_row]
-    target_rate = controls.target_rates[well_row]
-    group_tag = InjectorControlModeTag.GROUP if is_injector else ProducerControlModeTag.GROUP
-    group_mode = workspace.group_control_modes[well_row]
-    if mode == group_tag and group_mode != UNSET_INT:
-        mode = group_mode
-        target_rate = workspace.group_target_rates[well_row]
-
-    tags = InjectorControlModeTag if is_injector else ProducerControlModeTag
-    name = tags(mode).name
-    if mode == tags.BHP:
-        return f"under {name} control at {controls.target_bhps[well_row]}"
-    if mode == tags.THP:
-        return f"under {name} control at {controls.target_thps[well_row]}"
-    return f"under {name} control with a target of {target_rate}"
-
-
-def resolve_well_with_relaxed_retry(
-    *,
-    compiled_system: CompiledWellSystem,
-    well_row: Integer,
-    tubing_performance: WellBoreModel | VFPTables | None,
-    connection_fluids: ConnectionFluids,
-    workspace: WellsWorkspace,
-    spec: WellControlSpec,
-    surface_sample: SurfaceSample | None = None,
-) -> None:
-    """
-    Resolves one well, and if it does not settle at the spec's strict tolerance, once more at the
-    relaxed one before giving it up.
-
-    A well that misses the strict tolerance goes on at the looser one. The well's arrays are
-    overwritten by every attempt, so the second attempt starts from scratch.
-
-    :param compiled_system: The compiled well system.
-    :param well_row: The well's row.
-    :param tubing_performance: What relates the well's BHP to its THP, if anything.
-    :param connection_fluids: The conditions at the well's flowing connections.
-    :param workspace: The wells workspace, updated in place.
-    :param spec: Solver tunables, with the strict tolerance.
-    :param surface_sample: The well's surface fluids, if it needs them.
-    :raises WellConvergenceError: If the well does not settle at the relaxed tolerance either, or
-        the relaxed tolerance is not looser than the strict one.
-    """
-    try:
-        resolve_well_control(
-            compiled_system=compiled_system,
-            well_row=well_row,
-            tubing_performance=tubing_performance,
-            connection_fluids=connection_fluids,
-            workspace=workspace,
-            spec=spec,
-            surface_sample=surface_sample,
-        )
-    except WellConvergenceError:
-        if spec.relaxed_well_convergence_tolerance <= spec.well_convergence_tolerance:
-            raise
-        resolve_well_control(
-            compiled_system=compiled_system,
-            well_row=well_row,
-            tubing_performance=tubing_performance,
-            connection_fluids=connection_fluids,
-            workspace=workspace,
-            spec=attrs.evolve(
-                spec, well_convergence_tolerance=spec.relaxed_well_convergence_tolerance
-            ),
-            surface_sample=surface_sample,
-        )
 
 
 def resolve_wells(
@@ -157,19 +67,21 @@ def resolve_wells(
        A group whose own control mode has no directly allocatable target
        (`FLD`/`NONE`/`VREP`/`REIN`) is skipped. Its members are
        controlled some other way, not this group's own target.
-    2. Resolves every active well's control, now that none are left in `GRUP` mode. The wells
-       `compiled.resolve_wells` can take are resolved together in one compiled pass across
-       threads, and the rest one at a time (`resolve_well_control`).
+    2. Resolves every well in effect, now that none are left in `GRUP` mode, in one compiled
+       pass across threads (`compiled.resolve_wells`): each under its control, or for no flow in
+       total if it is stopped or held to a rate of zero, or recorded as shut if nothing flows.
+       A well that fails is raised once every well is written.
     3. Redistributes any shortfall left in a group's own target across
        whichever of its members have headroom
-       (`redistribute_group_shortfall`), re-resolving each one boosted.
+       (`redistribute_group_shortfall`), re-resolving the ones boosted in one pass.
     4. Enforces every group's own `GECON` limits
        (`enforce_group_economic_limits`), which may shut a member well,
        cut a group's target, or both with each followed by its own
        reallocation and re-resolution of the wells it affects, so the
        workspace is fully consistent before this function returns.
     5. If `get_connection_derivatives` is given, computes every well's derivatives
-       (`compute_well_derivatives`) from the settled solution.
+       (`compute_wells_derivatives`) from the settled solution, in one pass that shares the
+       inputs of step 2.
 
     :param compiled_system: The compiled well system to resolve.
     :param workspace: This run's `WellsWorkspace`, updated in place.
@@ -190,18 +102,17 @@ def resolve_wells(
         not shut a well or cut a group's target for good, and checks once on the converged state.
         With it off the group limits are skipped and `economic_shutins` is left as it is.
     :param stacked_fluids: Passed to `compiled.resolve_wells`: every well's connection fluids
-        already stacked, with where each well's begin.
-    :param only_binding_thp: Passed to `compute_well_derivatives`: skip the tubing head pressure
-        derivatives of a well that is not held to its tubing head pressure.
+        already stacked, with where each well's begin, in the compute precision.
+    :param only_binding_thp: Skip the tubing head pressure derivatives of a well that is not held
+        to its tubing head pressure.
     :param stacked_derivatives: How `stacked_fluids` change with the cells' unknowns, in the same
-        order. With it, `bhp_response` and `only_binding_thp`, the wells that
-        `compute_wells_derivatives` can take get their derivatives in one compiled pass.
+        order. Gathered from `get_connection_derivatives` if not given.
     :param bhp_response: Shape `(n_perforations, 3)`. How each well's bottom-hole pressure
-        changes with its cells, written for the wells that one compiled pass takes.
+        changes with its cells, written for the wells in effect. A scratch array if not given.
     :param plan_cache: Where the plan of the compiled passes is kept between calls, passed to
         `select_wells`.
     :param response_done: Shape `(n_wells,)`, written. Whether `bhp_response` has the row of
-        each well.
+        each well. A pending well has none.
     :returns: Each group's own `enforce_group_economic_limits` outcome,
         keyed by group name. Empty if `compiled_system.group_controls` is `None`.
     """
@@ -212,7 +123,7 @@ def resolve_wells(
     ):
         spec = attrs.evolve(
             spec,
-            enforce_economic_limits=bool(enforce_economic_limits),
+            enforce_economic_limits=enforce_economic_limits,
             unit_factors=UnitFactors(),
         )
     else:
@@ -235,7 +146,7 @@ def resolve_wells(
                 # some other way, not this group's own target.
                 continue
 
-    for well_row in compiled.resolve_wells(
+    wells_pass = compiled.resolve_wells(
         compiled_system=compiled_system,
         workspace=workspace,
         spec=spec,
@@ -244,22 +155,7 @@ def resolve_wells(
         get_surface_sample=get_surface_sample,
         stacked_fluids=stacked_fluids,
         plan_cache=plan_cache,
-    ):
-        try:
-            resolve_well_with_relaxed_retry(
-                compiled_system=compiled_system,
-                well_row=well_row,
-                tubing_performance=get_tubing_performance(well_row),
-                connection_fluids=get_connection_fluids(well_row),
-                workspace=workspace,
-                spec=spec,
-                surface_sample=(get_surface_sample(well_row) if get_surface_sample else None),
-            )
-        except WellConvergenceError as exc:
-            raise WellConvergenceError(
-                f"Well {compiled_system.names[well_row]!r}, "
-                f"{describe_well_control(compiled_system=compiled_system, workspace=workspace, well_row=well_row)}: {exc}"
-            ) from exc
+    )
 
     outcomes: dict[str, GroupEconomicLimitOutcome] = {}
     if group_controls is not None:
@@ -272,9 +168,7 @@ def resolve_wells(
                 well_system=compiled_system,
                 workspace=workspace,
                 spec=spec,
-                get_tubing_performance=get_tubing_performance,
-                get_connection_fluids=get_connection_fluids,
-                get_surface_sample=get_surface_sample,
+                wells_pass=wells_pass,
             )
 
         group_limits = group_controls.limits
@@ -289,47 +183,32 @@ def resolve_wells(
                 well_system=compiled_system,
                 workspace=workspace,
                 spec=spec,
-                get_tubing_performance=get_tubing_performance,
-                get_connection_fluids=get_connection_fluids,
-                get_surface_sample=get_surface_sample,
+                wells_pass=wells_pass,
             )
 
     if get_connection_derivatives is not None:
-        rows: typing.Iterable[Integer] = range(len(compiled_system.names))
+        if stacked_derivatives is None:
+            counts = np.diff(wells_pass.selection.plan.flowing_offsets)
+            stacked_derivatives = stack_connection_derivatives(
+                derivatives=[
+                    get_connection_derivatives(row)
+                    for row in wells_pass.selection.taken
+                    if counts[row] > 0
+                ],
+                dtype=workspace.bhps.dtype,
+            )
+        if bhp_response is None:
+            bhp_response = np.zeros((compiled_system.perforations.cell_indices.shape[0], 3))
+
+        rows = compute_wells_derivatives(
+            compiled_system=compiled_system,
+            workspace=workspace,
+            wells_pass=wells_pass,
+            stacked_derivatives=stacked_derivatives,
+            bhp_response=bhp_response,
+            every_thp=not only_binding_thp,
+        )
         if response_done is not None:
             response_done[:] = False
-
-        if (
-            only_binding_thp
-            and stacked_fluids is not None
-            and stacked_derivatives is not None
-            and bhp_response is not None
-        ):
-            rows = compute_wells_derivatives(
-                compiled_system=compiled_system,
-                workspace=workspace,
-                spec=spec,
-                get_tubing_performance=get_tubing_performance,
-                get_surface_sample=get_surface_sample,
-                stacked_fluids=stacked_fluids,
-                stacked_derivatives=stacked_derivatives,
-                bhp_response=bhp_response,
-                plan_cache=plan_cache,
-            ).tolist()
-            if response_done is not None:
-                response_done[:] = True
-                response_done[rows] = False
-
-        for well_row in rows:
-            compute_well_derivatives(
-                compiled_system=compiled_system,
-                well_row=well_row,
-                tubing_performance=get_tubing_performance(well_row),
-                connection_fluids=get_connection_fluids(well_row),
-                connection_derivatives=get_connection_derivatives(well_row),
-                workspace=workspace,
-                spec=spec,
-                surface_sample=(get_surface_sample(well_row) if get_surface_sample else None),
-                only_binding_thp=only_binding_thp,
-            )
+            response_done[rows] = True
     return outcomes

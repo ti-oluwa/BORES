@@ -208,7 +208,7 @@ def get_stb_to_volume_factor(unit_system: UnitSystem) -> Number:
     return resolve_factor(unit_system)
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def interpolate_column(
     axis: NumberArray[OneDimension], values: NumberArray[OneDimension], x: Number
 ) -> Number:
@@ -230,7 +230,7 @@ def interpolate_column(
     return values[lower] + weight * (values[lower + 1] - values[lower])
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def find_bubble_point_pressure(
     pressures: NumberArray[OneDimension],
     solution_gas_oil_ratios: NumberArray[OneDimension],
@@ -256,7 +256,7 @@ def find_bubble_point_pressure(
     return pressures[lower] + weight * (pressures[upper] - pressures[lower])
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def locate_in_axis(axis: NumberArray[OneDimension], x: Number) -> tuple[Integer, Number]:
     """
     Finds where `x` sits in an ascending axis.
@@ -274,7 +274,7 @@ def locate_in_axis(axis: NumberArray[OneDimension], x: Number) -> tuple[Integer,
     return lower, (x - axis[lower]) / (axis[lower + 1] - axis[lower])
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def read_column(values: NumberArray[OneDimension], lower: Integer, fraction: Number) -> Number:
     """
     Reads a column at a position found by `locate_in_axis`.
@@ -287,7 +287,7 @@ def read_column(values: NumberArray[OneDimension], lower: Integer, fraction: Num
     return values[lower] + fraction * (values[lower + 1] - values[lower])
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def get_tubing_fluid_sample(
     table: TubingFluidTable, pressure: Number, produced_gas_oil_ratio: Number
 ) -> TubingFluidSample:
@@ -379,7 +379,7 @@ class TubingState(typing.NamedTuple):
     """Volume rate of the oil, water and free gas at the pressure, per day."""
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def evaluate_tubing_state(
     table: TubingFluidTable,
     pressure: Number,
@@ -477,7 +477,7 @@ class NoSlipMixture(typing.NamedTuple):
     """Superficial velocity of the whole mixture, per second."""
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_no_slip_mixture(
     table: TubingFluidTable,
     pressure: Number,
@@ -544,7 +544,7 @@ class TwoPhaseFlow(typing.NamedTuple):
     """Gas-liquid surface tension."""
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_two_phase_flow(
     table: TubingFluidTable,
     pressure: Number,
@@ -606,7 +606,7 @@ def compute_two_phase_flow(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_connection_surface_rates(
     connection_oil_rates: NumberArray[OneDimension],
     connection_water_rates: NumberArray[OneDimension],

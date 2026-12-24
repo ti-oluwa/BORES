@@ -8,7 +8,7 @@ from typing_extensions import Self
 
 from bores.errors import ValidationError
 from bores.precision import get_floating_point_info
-from bores.types import Integer, Number, UnitSystem
+from bores.types import Boolean, Integer, Number, UnitSystem
 from bores.units import (
     UnitConversionTable,
     c,
@@ -185,19 +185,12 @@ class WellControlSpec:
     The most bisection iterations of the search for the bottom-hole pressure that meets a rate
     target (`MXWPIT` in a deck, which can only raise it).
     """
-    enforce_economic_limits: bool = attrs.field(default=True)
+    enforce_economic_limits: Boolean = attrs.field(default=True)
     """
     Whether a well's `WECON` limits and its group's `GECON` limits are checked and acted on. Turn
     off while a solver is still iterating, so that unconverged pressures neither shut a well nor
     cut a group's target, and check once on the converged state. With it off, an
     `economic_shutins` flag already set is left as it is.
-    """
-    use_compiled_resolution: bool = attrs.field(default=True)
-    """
-    Whether `resolve_wells` resolves the wells it can in one compiled pass over all of them,
-    spread across threads, instead of one at a time. A well the compiled pass cannot take is
-    resolved one at a time either way: one under THP control, with a VFP table or tubing fluid
-    table, or stopped. Turn off to resolve every well one at a time.
     """
     parallel_chunk_size: Integer = attrs.field(default=0)
     """
@@ -341,7 +334,6 @@ class WellControlSpec:
             ("connection_pressure_mode", ConnectionPressureMode, "a `ConnectionPressureMode`"),
             ("unit_system", UnitSystem, "a `UnitSystem`"),
             ("enforce_economic_limits", (bool, np.bool_), "`True` or `False`"),
-            ("use_compiled_resolution", (bool, np.bool_), "`True` or `False`"),
         ):
             value = getattr(self, name)
             report.require(

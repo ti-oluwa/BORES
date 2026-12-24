@@ -1,14 +1,12 @@
 """
 The derivatives of many wells in one compiled pass, spread across threads.
 
-`compute_well_derivatives` does one well at a time from Python, and most of its time goes to
-building the arguments of the compiled kernels it calls. `compute_wells_derivatives` takes every
-well it can in one call that runs those kernels well after well, together with the response of
-the well's bottom-hole pressure to its cells (`compute_bhp_response` of the solver). A well it
-cannot take is left for `compute_well_derivatives`: a stopped well, a pending well, one whose VFP
-table cannot be looked up in compiled code, and the other wells `select_wells` leaves. A well with a
-VFP table or tubing fluid tables, and a well held to its tubing head pressure, are taken. The two
-give the same arrays for a well they both take.
+`compute_wells_derivatives` takes every well in effect in one call that runs the kernels well after
+well, together with the response of the well's bottom-hole pressure to its cells
+(`compute_bhp_response` of the solver). A well that is shut, stopped, held to a rate of zero, held
+to a tubing head pressure, or has a VFP table or tubing fluid tables is taken like any other. A
+well whose derivatives are not finite gets the code `NON_FINITE_DERIVATIVE` in its status, and the
+pass raises it after every well is written.
 """
 
 import math
@@ -17,6 +15,7 @@ import typing
 import numba
 import numpy as np
 
+from bores.errors import ValidationError
 from bores.precision import get_compute_dtype
 from bores.types import (
     Boolean,
@@ -34,10 +33,7 @@ from bores.wells.hydraulics.base import (
     BranchTree,
     ConnectionDerivatives,
     ConnectionFluids,
-    SurfaceSample,
-    WellBoreModel,
 )
-from bores.wells.hydraulics.vfp import VFPTables
 from bores.wells.resolution.compiled.common import (
     BEGGS_AND_BRILL,
     GRAY,
@@ -58,6 +54,7 @@ from bores.wells.resolution.compiled.common import (
     PRODUCER_THP,
     get_injected_phases,
     get_quantity_phases,
+    is_well_stopped,
 )
 from bores.wells.resolution.compiled.inputs import (
     CompiledSettings,
@@ -67,18 +64,12 @@ from bores.wells.resolution.compiled.inputs import (
     CompiledWellbores,
     CompiledWellInputs,
     CompiledWellOutputs,
-    build_compiled_surface_samples,
-    build_settings,
-    build_well_outputs,
     slice_connection_fluids,
 )
 from bores.wells.resolution.compiled.plan import (
-    build_well_inputs,
-    get_compiled_tubing_fluids,
-    get_compiled_vfps,
-    get_compiled_wellbores,
+    WellPass,
     order_wells_for_threads,
-    select_wells,
+    refresh_well_targets,
 )
 from bores.wells.resolution.compiled.tubing import (
     DATUM_TOLERANCE,
@@ -109,7 +100,13 @@ from bores.wells.resolution.derivatives import (
     solve_rate_derivatives_by_pressure,
     write_well_derivatives,
 )
-from bores.wells.resolution.spec import WellControlSpec
+from bores.wells.resolution.status import (
+    FIRST_FAILURE_CODE,
+    NON_FINITE_DERIVATIVE,
+    RESOLVED,
+    UNEXPECTED_FAILURE,
+    raise_well_failures,
+)
 from bores.wells.workspace import (
     STREAM_COMPONENTS,
     DerivativeScratch,
@@ -121,19 +118,8 @@ __all__ = [
     "CompiledDerivativeOutputs",
     "compute_wells_derivatives",
     "compute_wells_derivatives_kernel",
+    "stack_connection_derivatives",
 ]
-
-DEFERRED = 0
-"""`done` entry of a well the compiled pass left alone."""
-
-DONE = 1
-"""`done` entry of a well the compiled pass computed."""
-
-INVALID = 2
-"""
-`done` entry of a well whose derivatives are not finite, which are not written. Computing it one
-at a time gives the error.
-"""
 
 QUANTITY_NONE = 0
 QUANTITY_BHP = 1
@@ -199,7 +185,7 @@ class CompiledDerivativeOutputs(typing.NamedTuple):
     """How each well's bottom-hole pressure changes with each connection's cell."""
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def get_weight(flag: Boolean) -> Number:
     """
     Turns whether a phase counts into its weight.
@@ -210,7 +196,7 @@ def get_weight(flag: Boolean) -> Number:
     return 1.0 if flag else 0.0
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def get_mode_code(
     mode: Integer,
     is_injector: Boolean,
@@ -266,7 +252,7 @@ def get_mode_code(
     return QUANTITY_NONE, 1.0, 1.0, 1.0
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def get_control_code(
     row: Integer,
     inputs: CompiledWellInputs,
@@ -284,6 +270,26 @@ def get_control_code(
     """
     if math.isnan(outputs.bhps[row]) or outputs.economic_shutins[row]:
         return QUANTITY_NONE, 1.0, 1.0, 1.0
+    is_injector = inputs.well_kinds[row] == INJECTOR_KIND
+    if is_well_stopped(
+        open_status=inputs.open_statuses[row],
+        is_injector=is_injector,
+        mode=inputs.control_modes[row],
+        target_rate=inputs.target_rates[row],
+    ):
+        # Held to no flow in total, whatever it was asked for: every phase at the surface for a
+        # producer, and the injected phase at the reservoir for an injector
+        if is_injector:
+            injected_oil, injected_water, injected_gas = get_injected_phases(
+                phase=inputs.injected_phases[row]
+            )
+            return (
+                QUANTITY_RESERVOIR_RATE,
+                get_weight(flag=injected_oil),
+                get_weight(flag=injected_water),
+                get_weight(flag=injected_gas),
+            )
+        return QUANTITY_SURFACE_RATE, 1.0, 1.0, 1.0
     limit_row = outputs.active_limit_rows[row]
     if limit_row != UNSET_INT:
         kind = inputs.limit_kinds[limit_row]
@@ -305,7 +311,7 @@ def get_control_code(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_response_of_well(
     row: Integer,
     code: Integer,
@@ -373,7 +379,7 @@ def compute_response_of_well(
             response[index, slot] = value if math.isfinite(value) else 0.0
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def correct_well_indices(
     static_well_indices: NumberArray[OneDimension],
     connection_conductivities: NumberArray[OneDimension],
@@ -403,7 +409,7 @@ def correct_well_indices(
             )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def differentiate_walk(
     token: typing.Any,
     setup: WalkSetup,
@@ -508,7 +514,7 @@ def differentiate_walk(
         )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def copy_fluids(cell: ConnectionFluids, out: NumberArray[TwoDimensions]) -> ConnectionFluids:
     """
     Copies the fluids of a well's connections into the rows of a buffer, one row for each field in
@@ -562,7 +568,7 @@ def copy_fluids(cell: ConnectionFluids, out: NumberArray[TwoDimensions]) -> Conn
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def allocate_scratch(count: Integer) -> DerivativeScratch:
     """
     Allocates the buffers of one well's derivative computation, as `build_derivative_scratch` does
@@ -658,7 +664,7 @@ class ThpProbe(typing.NamedTuple):
     """Reservoir-condition gas rate at each connection. Perturbed and restored in place."""
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def probe_thp(probe: ThpProbe, pressure: Number) -> Number:
     """
     Evaluates a well's tubing head pressure at a bottom-hole pressure, with the rates the probe
@@ -696,7 +702,7 @@ def probe_thp(probe: ThpProbe, pressure: Number) -> Number:
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def difference_thp(
     probe: ThpProbe,
     target: NumberArray[OneDimension],
@@ -731,7 +737,7 @@ def difference_thp(
     return (upper - probe_thp(probe=probe, pressure=pressure)) / step
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def differentiate_thp(
     probe: ThpProbe,
     pressure: Number,
@@ -861,7 +867,7 @@ def differentiate_thp(
             derivative_outputs.dthp_dx[flowing_rows[connection], slot] = dthp_dx[connection, slot]
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def differentiate_well(
     row: Integer,
     inputs: CompiledWellInputs,
@@ -891,8 +897,8 @@ def differentiate_well(
     :param all_derivatives: Stacked derivatives of those conditions.
     :param outputs: The resolved wells.
     :param derivative_outputs: Where the derivatives and the response are written.
-    :returns: `DONE`, or `INVALID` if the derivatives of the connection rates are not finite, in
-        which case none are written for the well.
+    :returns: `RESOLVED`, or `NON_FINITE_DERIVATIVE` if the derivatives of the connection rates
+        are not finite, in which case none are written for the well.
     """
     start = inputs.perforation_offsets[row]
     stop = inputs.perforation_offsets[row + 1]
@@ -915,7 +921,7 @@ def differentiate_well(
         derivative_outputs.dthp_dbhp[row] = math.nan
         derivative_outputs.dthp_dx[start:stop] = math.nan
         derivative_outputs.bhp_response[start:stop] = 0.0
-        return DONE
+        return RESOLVED
 
     code, weight_oil, weight_water, weight_gas = get_control_code(
         row=row, inputs=inputs, outputs=outputs
@@ -1284,10 +1290,10 @@ def differentiate_well(
     )
     for index in range(size * size):
         if not math.isfinite(scratch.dq_dx[index]):
-            return INVALID
+            return NON_FINITE_DERIVATIVE
     for index in range(size):
         if not math.isfinite(scratch.dq_dbhp[index]):
-            return INVALID
+            return NON_FINITE_DERIVATIVE
 
     convert_to_surface(
         workspace=workspace,
@@ -1324,7 +1330,7 @@ def differentiate_well(
     )
     derivative_outputs.dthp_dbhp[row] = math.nan
     derivative_outputs.dthp_dx[start:stop] = math.nan
-    if code == QUANTITY_THP and not math.isnan(outputs.thps[row]):
+    if (code == QUANTITY_THP or settings.every_thp) and not math.isnan(outputs.thps[row]):
         zero_flow_density = 0.0
         if vfps.well_indices[row] >= 0 or tubing_fluids.well_indices[row] >= 0:
             zero_flow_density = compute_well_zero_flow_density(
@@ -1376,13 +1382,63 @@ def differentiate_well(
         inputs=inputs,
         derivative_outputs=derivative_outputs,
     )
-    return DONE
+    return RESOLVED
 
 
-@numba.njit(cache=True, parallel=True, nogil=True)
+@numba.njit(cache=True, error_model="numpy")
+def differentiate_well_safely(
+    row: Integer,
+    inputs: CompiledWellInputs,
+    wellbores: CompiledWellbores,
+    surface_samples: CompiledSurfaceSamples,
+    vfps: CompiledVFPTables,
+    tubing_fluids: CompiledTubingFluidTables,
+    settings: CompiledSettings,
+    fluids: ConnectionFluids,
+    all_derivatives: ConnectionDerivatives,
+    outputs: CompiledWellOutputs,
+    derivative_outputs: CompiledDerivativeOutputs,
+) -> Integer:
+    """
+    Differentiates one well, and turns an exception a kernel should not have raised into a code, so
+    that it costs this well its derivatives and no other well in the pass.
+
+    :param row: The well's row.
+    :param inputs: What is read about every well.
+    :param wellbores: The correlation and tubing fluid table of every well.
+    :param surface_samples: The surface samples of every well.
+    :param vfps: The VFP table of every well.
+    :param tubing_fluids: The tubing fluid table of every well.
+    :param settings: Numbers shared by every well.
+    :param fluids: Stacked reservoir conditions at the connections of every well.
+    :param all_derivatives: Stacked derivatives of those conditions.
+    :param outputs: The resolved wells.
+    :param derivative_outputs: Where the derivatives and the response are written.
+    :returns: What `differentiate_well` gives, or `UNEXPECTED_FAILURE`.
+    """
+    code = UNEXPECTED_FAILURE
+    try:
+        code = differentiate_well(
+            row=row,
+            inputs=inputs,
+            wellbores=wellbores,
+            surface_samples=surface_samples,
+            vfps=vfps,
+            tubing_fluids=tubing_fluids,
+            settings=settings,
+            fluids=fluids,
+            all_derivatives=all_derivatives,
+            outputs=outputs,
+            derivative_outputs=derivative_outputs,
+        )
+    except Exception:
+        code = UNEXPECTED_FAILURE
+    return code
+
+
+@numba.njit(cache=True, parallel=True, nogil=True, error_model="numpy")
 def compute_wells_derivatives_kernel(
     rows: IntArray[OneDimension],
-    done: IntArray[OneDimension],
     inputs: CompiledWellInputs,
     wellbores: CompiledWellbores,
     surface_samples: CompiledSurfaceSamples,
@@ -1396,10 +1452,10 @@ def compute_wells_derivatives_kernel(
 ) -> None:
     """
     Computes the derivatives of the wells in `rows`, in parallel, each as `differentiate_well`
-    does. Each well works in buffers of its own, and writes only its own rows and blocks.
+    does. Each well works in buffers of its own, and writes only its own rows and blocks. A well
+    whose derivatives cannot be had has its status set to the code of what failed.
 
     :param rows: The rows of the wells to compute.
-    :param done: Per well, receives `DONE`, `INVALID` or `DEFERRED` for each well in `rows`.
     :param inputs: What is read about every well.
     :param wellbores: The correlation and tubing fluid table of every well.
     :param surface_samples: The surface samples of every well.
@@ -1408,12 +1464,12 @@ def compute_wells_derivatives_kernel(
     :param settings: Numbers shared by every well.
     :param fluids: Stacked reservoir conditions at the connections of those wells.
     :param all_derivatives: Stacked derivatives of those conditions.
-    :param outputs: The resolved wells.
+    :param outputs: The resolved wells, and the status of each.
     :param derivative_outputs: Where the derivatives and the response are written.
     """
     for index in numba.prange(rows.shape[0]):
         row = rows[index]
-        done[row] = differentiate_well(
+        code = differentiate_well_safely(
             row=row,
             inputs=inputs,
             wellbores=wellbores,
@@ -1426,88 +1482,98 @@ def compute_wells_derivatives_kernel(
             outputs=outputs,
             derivative_outputs=derivative_outputs,
         )
+        if code >= FIRST_FAILURE_CODE:
+            outputs.statuses[row] = code
+
+
+def stack_connection_derivatives(
+    *, derivatives: typing.Sequence[ConnectionDerivatives], dtype: np.dtype
+) -> ConnectionDerivatives:
+    """
+    Joins the derivatives of several wells' connection fluids into one, one well after another.
+
+    :param derivatives: The derivatives of each well.
+    :param dtype: Data type of the result.
+    :returns: Derivatives of every connection of every well.
+    """
+    if not derivatives:
+        # No connection flows: arrays with no entries, of the shapes a connection's have
+        ranks = (3, 3, 3, 3, 3, 3, 2)
+        return ConnectionDerivatives(
+            *(np.zeros((0,) * 1 + (3,) * (rank - 1), dtype=dtype) for rank in ranks)
+        )  # type: ignore[arg-type]
+    return ConnectionDerivatives(
+        *(
+            np.concatenate([field[index] for field in derivatives]).astype(dtype, copy=False)
+            for index in range(len(ConnectionDerivatives._fields))
+        )
+    )  # type: ignore[arg-type]
 
 
 def compute_wells_derivatives(
     *,
     compiled_system: CompiledWellSystem,
     workspace: WellsWorkspace,
-    spec: WellControlSpec,
-    get_tubing_performance: typing.Callable[[Integer], WellBoreModel | VFPTables | None],
-    get_surface_sample: typing.Callable[[Integer], SurfaceSample | None] | None,
-    stacked_fluids: tuple[ConnectionFluids, IntArray[OneDimension]],
+    wells_pass: WellPass,
     stacked_derivatives: ConnectionDerivatives,
     bhp_response: FloatArray[TwoDimensions],
-    plan_cache: dict[str, typing.Any] | None = None,
+    every_thp: Boolean = False,
 ) -> IntArray[OneDimension]:
     """
-    Computes the derivatives of every well it can take in one compiled pass, and the response of
+    Computes the derivatives of every well in effect in one compiled pass, and the response of
     their bottom-hole pressures to their cells.
 
+    A well that is not resolved, because it is shut, has no control, or flows nothing, has zero
+    derivatives. A pending well is left as it is. Every well is written before a failure is raised.
+
     :param compiled_system: The compiled well system.
-    :param workspace: This run's `WellsWorkspace`, resolved, updated in place for the wells taken.
-    :param spec: Solver tunables the wells were resolved with.
-    :param get_tubing_performance: Given a well row, its `WellBoreModel` or `VFPTables`, if any.
-    :param get_surface_sample: Given a well row, its surface fluid properties, if any.
-    :param stacked_fluids: The connection fluids of every well in one array per property, well
-        after well, and where each well's begin.
-    :param stacked_derivatives: How those fluids change with the cells' unknowns, in the same
-        order.
+    :param workspace: This run's `WellsWorkspace`, resolved, updated in place.
+    :param wells_pass: The pass the wells were resolved in, whose targets are current.
+    :param stacked_derivatives: How the pass's connection fluids change with the cells' unknowns,
+        in the same order.
     :param bhp_response: Shape `(n_perforations, 3)`. Written for the wells taken.
-    :param plan_cache: Passed to `select_wells`.
-    :returns: The rows of the wells it did not take, for `compute_well_derivatives`.
+    :param every_thp: Whether the derivatives of the tubing head pressure are computed for every
+        well that has one, and not only for a well held to it.
+    :returns: The rows of the wells it computed, which are the wells in effect.
+    :raises ValidationError: If the derivatives are not in the compute precision.
+    :raises WellConvergenceError: If the derivatives of a well are not finite.
     """
-    n_wells = len(compiled_system.names)
-    everything = np.arange(n_wells)
     dtype = np.dtype(get_compute_dtype())
     if (
-        stacked_fluids[0].pressures.dtype != dtype
-        or stacked_derivatives.ds_dx.dtype != dtype
+        stacked_derivatives.ds_dx.dtype != dtype
         or workspace.dq_dx_connection.dtype != dtype
         or bhp_response.dtype != dtype
     ):
-        return typing.cast("IntArray[OneDimension]", everything)
+        raise ValidationError(
+            f"The derivatives are not all in the compute precision {dtype}. Gather them, and "
+            "build the workspace, in it."
+        )
 
-    selection = select_wells(
-        compiled_system=compiled_system,
-        workspace=workspace,
-        spec=spec,
-        get_tubing_performance=get_tubing_performance,
-        get_surface_sample=get_surface_sample,
-        plan_cache=plan_cache,
-    )
-    if selection is None or not selection.taken:
-        return typing.cast("IntArray[OneDimension]", everything)
+    rows = np.flatnonzero(wells_pass.selection.in_effect)
+    if rows.size == 0:
+        return typing.cast("IntArray[OneDimension]", rows)
 
-    fluid_starts = np.full(n_wells, -1, dtype=np.int64)
-    fluid_starts[selection.taken] = stacked_fluids[1][selection.taken]
-    inputs = build_well_inputs(
-        compiled_system=compiled_system,
-        selection=selection,
-        fluid_starts=fluid_starts,
-        dtype=dtype,
+    refresh_well_targets(
+        compiled_system=compiled_system, workspace=workspace, wells_pass=wells_pass
     )
-    done = np.zeros(n_wells, dtype=np.int64)
-    taken_rows = np.asarray(selection.taken, dtype=np.int64)
-    flowing_counts = np.diff(inputs.flowing_offsets)
+    flowing_counts = np.diff(wells_pass.inputs.flowing_offsets)
     kernel_rows = order_wells_for_threads(
-        rows=taken_rows,  # type: ignore[arg-type]
-        relative_costs=flowing_counts[taken_rows] ** 2,  # type: ignore[arg-type]
+        rows=rows,  # type: ignore[arg-type]
+        relative_costs=flowing_counts[rows] ** 2,  # type: ignore[arg-type]
         thread_count=numba.get_num_threads(),
         chunk_size=0,
     )
     compute_wells_derivatives_kernel(
-        rows=kernel_rows,  # type: ignore[arg-type]
-        done=done,
-        inputs=inputs,
-        wellbores=get_compiled_wellbores(selection=selection),
-        surface_samples=build_compiled_surface_samples(samples=selection.surface_sample_by_well),
-        vfps=get_compiled_vfps(selection=selection, compiled_system=compiled_system),
-        tubing_fluids=get_compiled_tubing_fluids(selection=selection),
-        settings=build_settings(compiled_system=compiled_system, spec=spec, dtype=dtype),
-        fluids=stacked_fluids[0],
+        rows=kernel_rows,
+        inputs=wells_pass.inputs,
+        wellbores=wells_pass.wellbores,
+        surface_samples=wells_pass.surface_samples,
+        vfps=wells_pass.vfps,
+        tubing_fluids=wells_pass.tubing_fluids,
+        settings=wells_pass.settings._replace(every_thp=every_thp),
+        fluids=wells_pass.fluids,
         all_derivatives=stacked_derivatives,
-        outputs=build_well_outputs(workspace=workspace),
+        outputs=wells_pass.outputs,
         derivative_outputs=CompiledDerivativeOutputs(
             derivative_offsets=workspace.derivative_offsets,
             dq_dx_connection=workspace.dq_dx_connection,
@@ -1523,4 +1589,12 @@ def compute_wells_derivatives(
             bhp_response=bhp_response,
         ),
     )
-    return typing.cast("IntArray[OneDimension]", np.flatnonzero(done != DONE))
+    if (workspace.statuses[rows] >= FIRST_FAILURE_CODE).any():
+        names = compiled_system.names
+        raise_well_failures(
+            statuses=workspace.statuses,
+            rows=rows,
+            details=workspace.failure_details,
+            describe=lambda well_row: f"Well {names[well_row]!r}: ",
+        )
+    return typing.cast("IntArray[OneDimension]", rows)

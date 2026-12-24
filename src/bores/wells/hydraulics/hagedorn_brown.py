@@ -343,7 +343,7 @@ def hagedorn_brown_wellbore(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_liquid_velocity_number(
     superficial_liquid_velocity: Number, liquid_density: Number, liquid_surface_tension: Number
 ) -> Number:
@@ -361,7 +361,7 @@ def compute_liquid_velocity_number(
     return 1.938 * superficial_liquid_velocity * (liquid_density / liquid_surface_tension) ** 0.25
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_gas_velocity_number(
     superficial_gas_velocity: Number, liquid_density: Number, liquid_surface_tension: Number
 ) -> Number:
@@ -378,7 +378,7 @@ def compute_gas_velocity_number(
     return 1.938 * superficial_gas_velocity * (liquid_density / liquid_surface_tension) ** 0.25
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_pipe_diameter_number(
     tubing_inner_diameter: Number, liquid_density: Number, liquid_surface_tension: Number
 ) -> Number:
@@ -396,7 +396,7 @@ def compute_pipe_diameter_number(
     return 120.872 * tubing_inner_diameter * (liquid_density / liquid_surface_tension) ** 0.5
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_liquid_viscosity_number(
     liquid_viscosity: Number, liquid_density: Number, liquid_surface_tension: Number
 ) -> Number:
@@ -430,7 +430,7 @@ fit unchanged elsewhere.
 """
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_secondary_correlation_factor(secondary_group: Number) -> Number:
     """
     Computes the secondary correlation factor of Hagedorn and Brown from its dimensionless
@@ -470,7 +470,7 @@ def compute_secondary_correlation_factor(secondary_group: Number) -> Number:
     return line
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_hagedorn_brown_holdup(
     superficial_liquid_velocity: Number,
     superficial_gas_velocity: Number,
@@ -527,7 +527,7 @@ def compute_hagedorn_brown_holdup(
     return max(holdup, no_slip_holdup)
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def is_griffith_bubble_flow(
     superficial_liquid_velocity: Number,
     superficial_gas_velocity: Number,
@@ -567,7 +567,7 @@ def is_griffith_bubble_flow(
     return no_slip_gas_fraction < bubble_flow_boundary
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_bubble_flow_weight(
     superficial_liquid_velocity: Number,
     superficial_gas_velocity: Number,
@@ -612,7 +612,7 @@ def compute_bubble_flow_weight(
     return smooth_step(0.5 * (distance + 1.0))
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_griffith_holdup(
     superficial_liquid_velocity: Number,
     superficial_gas_velocity: Number,
@@ -638,7 +638,7 @@ def compute_griffith_holdup(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_regime_segment_drop(
     model: HagedornBrownWellbore,
     length: Number,
@@ -795,7 +795,7 @@ def compute_regime_segment_drop(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_segment_drop(
     model: HagedornBrownWellbore,
     length: Number,
@@ -896,7 +896,7 @@ def compute_segment_drop(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def add_acceleration_drop(
     model: HagedornBrownWellbore,
     drop: PressureDrop,
@@ -950,7 +950,7 @@ def add_acceleration_drop(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def walk_perforation_pressures(
     model: HagedornBrownWellbore,
     reference_depth: Number,
@@ -1124,7 +1124,7 @@ def compute_perforation_pressures(
     representative_depths: NumberArray[OneDimension],
     representative_measured_depths: NumberArray[OneDimension],
     connection_fluids: ConnectionFluids,
-    is_injector: bool,
+    is_injector: Boolean,
     branches: BranchTree | None = None,
     out: NumberArray[OneDimension] | None = None,
     dtype: npt.DTypeLike = None,
@@ -1201,7 +1201,7 @@ def compute_perforation_pressures(
     return pressures
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_tubing_head_pressure(
     model: HagedornBrownWellbore,
     reference_depth: Number,
@@ -1285,7 +1285,7 @@ def compute_tubing_head_pressure(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def march_segment_from_table(
     model: HagedornBrownWellbore,
     pressure: Number,
@@ -1411,7 +1411,7 @@ def march_segment_from_table(
     return pressure
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_tubing_head_pressure_from_table(
     model: HagedornBrownWellbore,
     reference_depth: Number,
@@ -1458,7 +1458,7 @@ def compute_tubing_head_pressure_from_table(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def walk_perforation_pressures_from_table(
     model: HagedornBrownWellbore,
     reference_depth: Number,

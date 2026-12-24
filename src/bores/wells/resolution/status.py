@@ -17,6 +17,7 @@ from bores.errors import BORESError, ValidationError, WellConvergenceError
 
 __all__ = [
     "FAILURES",
+    "FIRST_FAILURE_CODE",
     "Failure",
     "format_failure",
     "is_failure",
@@ -32,6 +33,9 @@ RESOLVED = 1
 
 SHUT = 2
 """A well that is shut, or has no flowing connection: it flows nothing."""
+
+FIRST_FAILURE_CODE = 10
+"""The lowest code that is a failure. Every code below it is an outcome."""
 
 NOT_CONVERGED = 10
 """The connection pressures and rates did not settle."""

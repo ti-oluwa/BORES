@@ -67,11 +67,13 @@ from bores.wells.workspace import (
 
 __all__ = [
     "build_well_perforation_workspace",
+    "describe_well_control",
     "get_rate_target_value",
     "record_shut_well",
     "report_tubing_head_pressure",
     "resolve_well_control",
     "warn_if_rate_target_missed",
+    "warn_if_thp_target_missed",
 ]
 
 logger = logging.getLogger(__name__)
@@ -122,6 +124,37 @@ def record_shut_well(
     workspace.dqs_dbhp_well[well_row] = 0.0
     workspace.dthp_dbhp[well_row] = np.nan
     workspace.dthp_dx[start:end] = np.nan
+
+
+def describe_well_control(
+    *, compiled_system: CompiledWellSystem, workspace: WellsWorkspace, well_row: Integer
+) -> str:
+    """
+    Describes the control a well is resolved under, for an error that names the well.
+
+    :param compiled_system: The compiled well system.
+    :param workspace: The wells workspace, whose group allocation is read.
+    :param well_row: The well's row.
+    :returns: The control mode and its target, such as `under OIL_RATE control with a target of
+        1500.0` or `under BHP control at 1000.0`.
+    """
+    controls = compiled_system.controls
+    is_injector = controls.well_kinds[well_row] == WellKind.INJECTOR
+    mode = controls.control_modes[well_row]
+    target_rate = controls.target_rates[well_row]
+    group_tag = InjectorControlModeTag.GROUP if is_injector else ProducerControlModeTag.GROUP
+    group_mode = workspace.group_control_modes[well_row]
+    if mode == group_tag and group_mode != UNSET_INT:
+        mode = group_mode
+        target_rate = workspace.group_target_rates[well_row]
+
+    tags = InjectorControlModeTag if is_injector else ProducerControlModeTag
+    name = tags(mode).name
+    if mode == tags.BHP:
+        return f"under {name} control at {controls.target_bhps[well_row]}"
+    if mode == tags.THP:
+        return f"under {name} control at {controls.target_thps[well_row]}"
+    return f"under {name} control with a target of {target_rate}"
 
 
 def build_well_perforation_workspace(
@@ -216,7 +249,7 @@ def warn_if_thp_target_missed(*, well_name: str, target_thp: Number, achieved_th
 def get_rate_target_value(
     *,
     control_mode: Integer,
-    is_injector: bool,
+    is_injector: Boolean,
     injected_phase: Integer,
     rates: PhaseValues,
     surface_rates: PhaseValues,
@@ -298,7 +331,7 @@ def report_tubing_head_pressure(
     rates: PhaseValues,
     surface_rates: PhaseValues,
     surface_sample: SurfaceSample | None,
-    is_injector: bool,
+    is_injector: Boolean,
     connection_rates: ConnectionRates,
     well_row: Integer,
     workspace: WellsWorkspace,
@@ -335,16 +368,20 @@ def report_tubing_head_pressure(
         # With no flow, the fluid in the tubing is unknown unless the sample gives its density.
         workspace.thps[well_row] = math.nan
         return None
-    workspace.thps[well_row] = compute_tubing_head_pressure(
-        tubing=tubing,
-        reference_depth=reference_depth,
-        reference_pressure=bhp,
-        rates=rates,
-        surface_rates=surface_rates,
-        surface_sample=surface_sample,
-        is_injector=is_injector,
-        connection_rates=connection_rates,
-    )
+    try:
+        workspace.thps[well_row] = compute_tubing_head_pressure(
+            tubing=tubing,
+            reference_depth=reference_depth,
+            reference_pressure=bhp,
+            rates=rates,
+            surface_rates=surface_rates,
+            surface_sample=surface_sample,
+            is_injector=is_injector,
+            connection_rates=connection_rates,
+        )
+    except ValidationError:
+        # A tubing head pressure that is only reported, and cannot be found, is not a number
+        workspace.thps[well_row] = math.nan
     return None
 
 

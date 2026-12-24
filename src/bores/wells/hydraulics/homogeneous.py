@@ -273,7 +273,7 @@ def homogeneous_wellbore(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_segment_drop(
     model: HomogeneousWellbore,
     length: Number,
@@ -319,7 +319,7 @@ def compute_segment_drop(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def walk_perforation_pressures(
     model: HomogeneousWellbore,
     reference_depth: Number,
@@ -460,7 +460,7 @@ def compute_perforation_pressures(
     representative_depths: NumberArray[OneDimension],
     representative_measured_depths: NumberArray[OneDimension],
     connection_fluids: ConnectionFluids,
-    is_injector: bool,
+    is_injector: Boolean,
     branches: BranchTree | None = None,
     out: NumberArray[OneDimension] | None = None,
     dtype: npt.DTypeLike = None,
@@ -536,7 +536,7 @@ def compute_perforation_pressures(
     return pressures
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_tubing_head_pressure(
     model: HomogeneousWellbore,
     reference_depth: Number,
@@ -604,7 +604,7 @@ def compute_tubing_head_pressure(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def march_segment_from_table(
     model: HomogeneousWellbore,
     pressure: Number,
@@ -705,7 +705,7 @@ def march_segment_from_table(
     return pressure
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_tubing_head_pressure_from_table(
     model: HomogeneousWellbore,
     reference_depth: Number,
@@ -752,7 +752,7 @@ def compute_tubing_head_pressure_from_table(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def walk_perforation_pressures_from_table(
     model: HomogeneousWellbore,
     reference_depth: Number,

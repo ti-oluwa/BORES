@@ -306,7 +306,7 @@ def beggs_and_brill_wellbore(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def get_flow_pattern(no_slip_holdup: Number, froude_number: Number) -> int:
     """
     Classifies two-phase flow pattern per Beggs & Brill (1973).
@@ -333,7 +333,7 @@ def get_flow_pattern(no_slip_holdup: Number, froude_number: Number) -> int:
     return 3  # distributed
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_horizontal_holdup(
     pattern: Integer, no_slip_holdup: Number, froude_number: Number
 ) -> Number:
@@ -368,7 +368,7 @@ def compute_horizontal_holdup(
     return max(holdup, no_slip_holdup)
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_holdup_in_pattern(
     pattern: Integer,
     no_slip_holdup: Number,
@@ -433,7 +433,7 @@ def compute_holdup_in_pattern(
     return min(max(in_situ_holdup, no_slip_holdup), 1.0)
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_beggs_brill_holdup(
     superficial_liquid_velocity: Number,
     superficial_gas_velocity: Number,
@@ -522,7 +522,7 @@ def compute_beggs_brill_holdup(
     return (1.0 - weight) * holdup_below + weight * holdup_distributed
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_two_phase_friction_factor(
     no_slip_holdup: Number,
     in_situ_holdup: Number,
@@ -572,7 +572,7 @@ def compute_two_phase_friction_factor(
     return no_slip_friction_factor * math.exp(s)
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_segment_drop(
     model: BeggsAndBrillWellbore,
     length: Number,
@@ -693,7 +693,7 @@ def compute_segment_drop(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def walk_perforation_pressures(
     model: BeggsAndBrillWellbore,
     reference_depth: Number,
@@ -919,7 +919,7 @@ def compute_perforation_pressures(
     return typing.cast("NumberArray[OneDimension]", pressures)
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_tubing_head_pressure(
     model: BeggsAndBrillWellbore,
     reference_depth: Number,
@@ -1004,7 +1004,7 @@ def compute_tubing_head_pressure(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def march_segment_from_table(
     model: BeggsAndBrillWellbore,
     pressure: Number,
@@ -1089,7 +1089,7 @@ def march_segment_from_table(
     return pressure
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_tubing_head_pressure_from_table(
     model: BeggsAndBrillWellbore,
     reference_depth: Number,
@@ -1136,7 +1136,7 @@ def compute_tubing_head_pressure_from_table(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def walk_perforation_pressures_from_table(
     model: BeggsAndBrillWellbore,
     reference_depth: Number,

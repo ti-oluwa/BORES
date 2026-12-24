@@ -5,7 +5,7 @@ import typing
 import numpy as np
 
 from bores.errors import ValidationError
-from bores.types import Number, NumberArray, OneDimension
+from bores.types import Boolean, Number, NumberArray, OneDimension
 from bores.wells.hydraulics.base import (
     BranchTree,
     ConnectionFluids,
@@ -178,7 +178,7 @@ def compute_perforation_pressures_from_table(
     representative_depths: NumberArray[OneDimension],
     representative_measured_depths: NumberArray[OneDimension],
     connection_fluids: ConnectionFluids,
-    is_injector: bool,
+    is_injector: Boolean,
     branches: BranchTree | None = None,
     out: NumberArray[OneDimension] | None = None,
 ) -> NumberArray[OneDimension]:

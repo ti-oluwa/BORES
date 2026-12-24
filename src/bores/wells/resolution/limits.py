@@ -36,9 +36,9 @@ from bores.wells.workspace import (
 __all__ = ["apply_limits", "check_economic_violation", "find_bhp_bound", "get_bhp_bound"]
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def find_bhp_bound(
-    min_value: Number, max_value: Number, bhp: Number, is_injector: bool
+    min_value: Number, max_value: Number, bhp: Number, is_injector: Boolean
 ) -> tuple[bool, Number]:
     """
     Finds the bounding BHP for a `BHPLimit` row, if violated.
@@ -59,7 +59,7 @@ def find_bhp_bound(
 
 
 def get_bhp_bound(
-    *, min_value: Number, max_value: Number, bhp: Number, is_injector: bool
+    *, min_value: Number, max_value: Number, bhp: Number, is_injector: Boolean
 ) -> Number | None:
     """
     Gets the bounding BHP for a `BHPLimit` row, if violated.
@@ -82,7 +82,7 @@ def get_rate_bound(
     tubing: WellTubing,
     reference_depth: Number,
     workspace: PerforationWorkspace,
-    is_injector: bool,
+    is_injector: Boolean,
     min_pressure: Number,
     max_pressure: Number,
     spec: WellControlSpec,
@@ -158,7 +158,7 @@ def get_thp_bound(
     reference_depth: Number,
     workspace: PerforationWorkspace,
     relevant_phases: PhaseValues,
-    is_injector: bool,
+    is_injector: Boolean,
     min_pressure: Number,
     max_pressure: Number,
     spec: WellControlSpec,
@@ -228,7 +228,7 @@ def get_thp_bound(
     return bound_bhp
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def check_economic_violation(
     limits: CompiledLimits | CompiledGroupLimits,
     limits_start: Integer,
@@ -297,7 +297,7 @@ def apply_limits(
     reference_depth: Number,
     workspace: PerforationWorkspace,
     relevant_phases: PhaseValues,
-    is_injector: bool,
+    is_injector: Boolean,
     bhp: Number,
     connection_pressures: NumberArray[OneDimension],
     rates: PhaseValues,

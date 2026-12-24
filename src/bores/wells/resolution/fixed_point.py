@@ -109,7 +109,7 @@ class FixedPointResult(typing.NamedTuple):
     """Gas rate at surface conditions, zero if gas isn't one of the phases counted."""
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def accumulate_rates(
     workspace: PerforationWorkspace,
     relevant_oil: Boolean,
@@ -185,7 +185,7 @@ def accumulate_rates(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def adjust_relaxation(
     relaxation: Number, signed_change: Number, previous_signed_change: Number
 ) -> Number:
@@ -211,7 +211,7 @@ def adjust_relaxation(
     return relaxation
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def relax_pressures(
     previous: NumberArray[OneDimension],
     pressures: NumberArray[OneDimension],
@@ -228,7 +228,7 @@ def relax_pressures(
         pressures[idx] = previous[idx] + relaxation * (pressures[idx] - previous[idx])
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def has_settled(new_total_rate: Number, total_rate: Number, tolerance: Number) -> Boolean:
     """
     Checks whether a total rate has stopped changing.
@@ -243,7 +243,7 @@ def has_settled(new_total_rate: Number, total_rate: Number, tolerance: Number) -
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def get_seed_connection_rates(
     workspace: PerforationWorkspace, warm_start: Boolean
 ) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension], NumberArray[OneDimension]]:
@@ -270,7 +270,7 @@ def get_seed_connection_rates(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def solve_homogeneous(
     model: HomogeneousWellbore,
     reference_depth: Number,
@@ -431,7 +431,7 @@ def solve_homogeneous(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def solve_beggs_and_brill(
     model: BeggsAndBrillWellbore,
     reference_depth: Number,
@@ -592,7 +592,7 @@ def solve_beggs_and_brill(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def solve_hagedorn_brown(
     model: HagedornBrownWellbore,
     reference_depth: Number,
@@ -753,7 +753,7 @@ def solve_hagedorn_brown(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def solve_gray(
     model: GrayWellbore,
     reference_depth: Number,
@@ -914,7 +914,7 @@ def solve_gray(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def solve_woldesemayat_ghajar(
     model: WoldesemayatGhajarWellbore,
     reference_depth: Number,
@@ -1075,7 +1075,7 @@ def solve_woldesemayat_ghajar(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def solve_hydrostatic(
     reference_depth: Number,
     reference_pressure: Number,
@@ -1210,7 +1210,7 @@ def solve_hydrostatic(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def solve_uniform(
     reference_pressure: Number,
     workspace: PerforationWorkspace,
@@ -1329,7 +1329,7 @@ class Bracket(typing.NamedTuple):
     """How many interpolation steps in a row narrowed the bounds by less than half."""
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def make_bracket(low: Number, high: Number) -> Bracket:
     """
     Starts a bracket from the bounds of the reference pressure.
@@ -1348,7 +1348,7 @@ def make_bracket(low: Number, high: Number) -> Bracket:
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def get_trial_pressure(bracket: Bracket) -> Number:
     """
     Chooses the next reference pressure to solve at.
@@ -1371,7 +1371,7 @@ def get_trial_pressure(bracket: Bracket) -> Number:
     return 0.5 * (bracket.low + bracket.high)
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def narrow_bracket(
     bracket: Bracket,
     trial: Number,
@@ -1444,7 +1444,7 @@ class Closest(typing.NamedTuple):
     """Whether its rate has the opposite sign to the target, as an injector's backflow does."""
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def make_closest() -> Closest:
     """
     Starts the record of the trial nearest the target.
@@ -1454,7 +1454,7 @@ def make_closest() -> Closest:
     return Closest(bhp=math.nan, gap=math.inf, wrong_sign=True)
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def update_closest(closest: Closest, trial: Number, value: Number, target: Number) -> Closest:
     """
     Compares a converged trial with the nearest one so far. A rate of the target's sign always
@@ -1480,7 +1480,7 @@ def update_closest(closest: Closest, trial: Number, value: Number, target: Numbe
     return closest
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def save_connection_rates(
     workspace: PerforationWorkspace,
 ) -> tuple[NumberArray[OneDimension], NumberArray[OneDimension], NumberArray[OneDimension]]:
@@ -1497,7 +1497,7 @@ def save_connection_rates(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def restore_connection_rates(
     workspace: PerforationWorkspace,
     saved: tuple[NumberArray[OneDimension], NumberArray[OneDimension], NumberArray[OneDimension]],
@@ -1513,7 +1513,7 @@ def restore_connection_rates(
     workspace.connection_gas_rates[:] = saved[2]
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def get_rate_band(rate_tolerance: Number, target: Number, scale: Number) -> Number:
     """
     Gives how far a rate may be from its target and still match it. The band is relative to the
@@ -1530,7 +1530,7 @@ def get_rate_band(rate_tolerance: Number, target: Number, scale: Number) -> Numb
     return rate_tolerance * max(abs(target), 1.0)
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def is_bracket_closed(bracket: Bracket) -> Boolean:
     """
     Tells whether a bracket is too narrow to hold a pressure worth solving at.
@@ -1543,7 +1543,7 @@ def is_bracket_closed(bracket: Bracket) -> Boolean:
     return width <= BRACKET_CLOSURE_TOLERANCE * max(abs(bracket.high), abs(bracket.low), 1.0)
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def get_reference_pressure_range(
     workspace: PerforationWorkspace, reference_depth: Number, column_scale: Number
 ) -> tuple[Number, Number]:
@@ -1585,7 +1585,7 @@ def get_reference_pressure_range(
     return lowest, highest
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def bisect_homogeneous(
     model: HomogeneousWellbore,
     reference_depth: Number,
@@ -1734,7 +1734,7 @@ def bisect_homogeneous(
     return BisectionResult(bhp=trial, result=result, target_hit=target_hit)
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def bisect_beggs_and_brill(
     model: BeggsAndBrillWellbore,
     reference_depth: Number,
@@ -1883,7 +1883,7 @@ def bisect_beggs_and_brill(
     return BisectionResult(bhp=trial, result=result, target_hit=target_hit)
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def bisect_hagedorn_brown(
     model: HagedornBrownWellbore,
     reference_depth: Number,
@@ -2032,7 +2032,7 @@ def bisect_hagedorn_brown(
     return BisectionResult(bhp=trial, result=result, target_hit=target_hit)
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def bisect_gray(
     model: GrayWellbore,
     reference_depth: Number,
@@ -2181,7 +2181,7 @@ def bisect_gray(
     return BisectionResult(bhp=trial, result=result, target_hit=target_hit)
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def bisect_woldesemayat_ghajar(
     model: WoldesemayatGhajarWellbore,
     reference_depth: Number,
@@ -2330,7 +2330,7 @@ def bisect_woldesemayat_ghajar(
     return BisectionResult(bhp=trial, result=result, target_hit=target_hit)
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def bisect_hydrostatic(
     reference_depth: Number,
     workspace: PerforationWorkspace,
@@ -2468,7 +2468,7 @@ def bisect_hydrostatic(
     return BisectionResult(bhp=trial, result=result, target_hit=target_hit)
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def bisect_uniform(
     workspace: PerforationWorkspace,
     relevant_oil: Boolean,

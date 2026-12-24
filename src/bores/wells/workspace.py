@@ -30,6 +30,7 @@ from bores.wells.decompile import (
     has_decompilable_control,
 )
 from bores.wells.hydraulics.base import BranchTree, ConnectionFluids, make_single_bore_tree
+from bores.wells.resolution.status import DETAIL_COLUMNS
 from bores.wells.state import (
     PerforationState,
     WellState,
@@ -706,6 +707,33 @@ class WellsWorkspace(typing.NamedTuple):
     cumulative_gas_volumes: NumberArray[OneDimension]
     """Shape `(n_wells,)`. Same as `cumulative_oil_volumes`, for gas."""
 
+    statuses: IntArray[OneDimension]
+    """
+    Shape `(n_wells,)`, `int16`. What the last pass did with each well, a code of
+    `bores.wells.resolution.status`: `RESOLVED`, `SHUT`, `NOT_ATTEMPTED`, or the failure that cost
+    the well its solve. Not part of the step snapshot.
+    """
+
+    notices: IntArray[OneDimension]
+    """
+    Shape `(n_wells,)`, `int16`. Bit flags of what the last pass has to tell the user about each
+    well that is not a failure: a rate or tubing head pressure target missed, a VFP table looked up
+    outside its axes, a tubing head pressure that could not be found. The bits are the `NOTICE_*`
+    constants of `bores.wells.resolution.status`.
+    """
+
+    failure_places: IntArray[OneDimension]
+    """
+    Shape `(n_wells,)`. Where a failure of the last pass was found: the row of a connection in the
+    system's per-connection arrays, the row of a limit, or `-1` where it has no place.
+    """
+
+    failure_details: NumberArray[TwoDimensions]
+    """
+    Shape `(n_wells, DETAIL_COLUMNS)`, double precision. The numbers that explain a failure, the
+    `DETAIL_*` columns of `bores.wells.resolution.status`. Meaningless for a well that did not fail.
+    """
+
 
 def build_wells_workspace(
     *,
@@ -793,6 +821,10 @@ def build_wells_workspace(
         cumulative_oil_volumes=np.zeros(n_wells, dtype=np.float64),
         cumulative_water_volumes=np.zeros(n_wells, dtype=np.float64),
         cumulative_gas_volumes=np.zeros(n_wells, dtype=np.float64),
+        statuses=np.zeros(n_wells, dtype=np.int16),
+        notices=np.zeros(n_wells, dtype=np.int16),
+        failure_places=np.full(n_wells, -1, dtype=np.int64),
+        failure_details=np.zeros((n_wells, DETAIL_COLUMNS), dtype=np.float64),  # type: ignore[arg-type]
     )
 
 
@@ -832,7 +864,7 @@ def get_connection_rates(workspace: PerforationWorkspace, copy: bool = False) ->
     return rates
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def restore_connection_rates(workspace: PerforationWorkspace, rates: ConnectionRates) -> None:
     """
     Writes saved per-connection rates back into a well's `PerforationWorkspace`.
@@ -845,7 +877,7 @@ def restore_connection_rates(workspace: PerforationWorkspace, rates: ConnectionR
     workspace.connection_gas_rates[:] = rates.gas
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def add_step_volumes(
     rates: NumberArray[OneDimension], volumes: NumberArray[OneDimension], step_size: Number
 ) -> None:
@@ -862,7 +894,7 @@ def add_step_volumes(
             volumes[well] += rates[well] * step_size
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def accumulate_well_volumes(workspace: WellsWorkspace, step_size: Number) -> None:
     """
     Adds one accepted time step's surface volumes to every well's running totals, in place.
@@ -893,7 +925,7 @@ def accumulate_well_volumes(workspace: WellsWorkspace, step_size: Number) -> Non
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def sum_connection_rates(
     workspace: PerforationWorkspace, is_injector: Boolean
 ) -> tuple[PhaseValues, PhaseValues]:
@@ -935,7 +967,7 @@ def sum_connection_rates(
     return rates, surface_rates
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_perforation_drawdown(
     reservoir_pressure: Number, connection_pressure: Number, is_injector: Boolean
 ) -> Number:
@@ -957,7 +989,7 @@ def compute_perforation_drawdown(
     return max(drawdown, 0.0)
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def apply_non_darcy_correction_to_well_indices(
     static_well_indices: NumberArray[OneDimension],
     connection_conductivities: NumberArray[OneDimension],
@@ -1002,7 +1034,7 @@ def apply_non_darcy_correction_to_well_indices(
         )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def get_mixture_fractions(
     oil: Number,
     water: Number,
@@ -1059,7 +1091,7 @@ def get_mixture_fractions(
     return oil_volume / volume, water_volume / volume, gas_volume / volume, volume, True
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def accumulate_rates(
     connection_pressures: NumberArray[OneDimension],
     well_indices: NumberArray[OneDimension],

@@ -8,12 +8,15 @@ import numba
 import numpy as np
 
 from bores.types import (
+    Boolean,
     BooleanArray,
     IntArray,
     Integer,
+    Number,
     OneDimension,
 )
 from bores.wells.compile import (
+    STOPPED_WELL_TAG,
     InjectorControlModeTag,
     LimitKind,
     ProducerControlModeTag,
@@ -24,19 +27,6 @@ from bores.wells.hydraulics.gray import GrayWellbore
 from bores.wells.hydraulics.hagedorn_brown import HagedornBrownWellbore
 from bores.wells.hydraulics.homogeneous import HomogeneousWellbore
 from bores.wells.hydraulics.woldesemayat_ghajar import WoldesemayatGhajarWellbore
-
-NOT_ATTEMPTED = 0
-"""`resolutions` entry of a well the compiled pass did not take."""
-
-RESOLVED = 1
-"""`resolutions` entry of a well the compiled pass resolved."""
-
-FAILED = 2
-"""
-`resolutions` entry of a well whose solve did not converge. Resolving it
-one at a time gives the error.
-"""
-
 
 HYDROSTATIC_PRESSURE = 1
 UNIFORM_PRESSURE = 2
@@ -128,6 +118,10 @@ def is_mode_in(
     return table[np.where(inside, modes, 0)] & inside  # type: ignore[return-value]
 
 
+PRODUCER_HISTORY_RATE = int(ProducerControlModeTag.HISTORY_RESERVOIR_VOLUME_RATE)
+STOPPED_WELL = int(STOPPED_WELL_TAG)
+"""The open status a stopped well has."""
+
 INJECTOR_KIND = int(WellKind.INJECTOR)
 LIMIT_BHP = int(LimitKind.BHP)
 LIMIT_RATE = int(LimitKind.RATE)
@@ -136,7 +130,7 @@ LIMIT_ECONOMIC = int(LimitKind.ECONOMIC)
 RESERVOIR_QUANTITY = 4
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def get_quantity_phases(quantity: Integer) -> tuple[bool, bool, bool]:
     """
     Returns which phases a rate quantity or a producer's rate control mode sums over.
@@ -155,7 +149,7 @@ def get_quantity_phases(quantity: Integer) -> tuple[bool, bool, bool]:
     return True, True, True
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def get_injected_phases(phase: Integer) -> tuple[bool, bool, bool]:
     """
     Returns which phase an injector's rate counts.
@@ -164,3 +158,33 @@ def get_injected_phases(phase: Integer) -> tuple[bool, bool, bool]:
     :returns: Whether oil, water and gas count.
     """
     return phase == 0, phase == 1, phase == 2
+
+
+@numba.njit(cache=True, error_model="numpy")
+def is_producer_rate_mode(mode: Integer) -> Boolean:
+    """
+    Whether a producer control mode holds the well to a rate.
+
+    :param mode: A `ProducerControlModeTag` value.
+    :returns: `True` for the oil, water, gas, liquid, reservoir volume and history modes.
+    """
+    return (0 <= mode <= 4) or mode == PRODUCER_HISTORY_RATE
+
+
+@numba.njit(cache=True, error_model="numpy")
+def is_well_stopped(
+    open_status: Integer, is_injector: Boolean, mode: Integer, target_rate: Number
+) -> Boolean:
+    """
+    Whether a well is solved as a stopped well: held to no flow in total whatever it was asked for.
+    That is a well whose open status is stopped, and a producer held to a rate of zero.
+
+    :param open_status: The well's open status.
+    :param is_injector: Whether the well is an injector.
+    :param mode: The control mode in effect, with a group's allocation in place.
+    :param target_rate: The rate target in effect, with a group's allocation in place.
+    :returns: `True` for a stopped well.
+    """
+    if open_status == STOPPED_WELL:
+        return True
+    return (not is_injector) and is_producer_rate_mode(mode) and target_rate == 0.0

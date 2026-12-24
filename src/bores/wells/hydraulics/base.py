@@ -183,7 +183,7 @@ class WellBoreModel(typing.NamedTuple):
         return self._replace(options=self.options.convert(target, table=table))  # type: ignore[attr-defined]
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_mixture_density(rates: PhaseValues, densities: PhaseValues) -> Number:
     """
     Computes the no-slip, rate-weighted mixture density of a multiphase stream.
@@ -202,7 +202,7 @@ def compute_mixture_density(rates: PhaseValues, densities: PhaseValues) -> Numbe
     ) / total_rate
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_mixture_viscosity(rates: PhaseValues, viscosities: PhaseValues) -> Number:
     """
     Computes the no-slip, rate-weighted mixture viscosity of a multiphase stream.
@@ -221,7 +221,7 @@ def compute_mixture_viscosity(rates: PhaseValues, viscosities: PhaseValues) -> N
     ) / total_rate
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_superficial_velocity(
     rate: Number, tubing_inner_diameter: Number, rate_time_factor: Number
 ) -> Number:
@@ -249,7 +249,7 @@ def compute_superficial_velocity(
     return (rate * rate_time_factor) / cross_sectional_area
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_mixture_velocity(
     rates: PhaseValues, tubing_inner_diameter: Number, rate_time_factor: Number
 ) -> Number:
@@ -271,7 +271,7 @@ def compute_mixture_velocity(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def _value_of_absent_phase(value: Number, rate: Number) -> Number:
     """
     :param value: A property of a phase at surface conditions, `NaN` if not given.
@@ -285,7 +285,7 @@ def _value_of_absent_phase(value: Number, rate: Number) -> Number:
     return value
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_surface_mixture_density(
     density: Number, densities: PhaseValues, rates: PhaseValues
 ) -> Number:
@@ -312,7 +312,7 @@ def compute_surface_mixture_density(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_surface_mixture_viscosity(
     viscosity: Number, viscosities: PhaseValues, rates: PhaseValues
 ) -> Number:
@@ -340,7 +340,7 @@ def compute_surface_mixture_viscosity(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def require_two_phase_surface_properties(
     densities: PhaseValues,
     viscosities: PhaseValues,
@@ -364,7 +364,7 @@ def require_two_phase_surface_properties(
         )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def require_static_column_density(density: Number) -> Number:
     """
     Gets the density of the fluid column in a well with no flow.
@@ -383,7 +383,7 @@ def require_static_column_density(density: Number) -> Number:
     return density
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def smooth_step(fraction: Number) -> Number:
     """
     Eases from zero to one as `fraction` goes from zero to one, with no slope at either end, so a
@@ -397,7 +397,7 @@ def smooth_step(fraction: Number) -> Number:
     return clamped * clamped * (3.0 - 2.0 * clamped)
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_swamee_jain_friction_factor(
     reynolds_number: Number, relative_roughness: Number
 ) -> Number:
@@ -414,7 +414,7 @@ def compute_swamee_jain_friction_factor(
     return 0.25 / (math.log10(relative_roughness / 3.7 + 5.74 / reynolds_number**0.9)) ** 2
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_friction_factor(
     reynolds_number: Number,
     relative_roughness: Number,
@@ -905,7 +905,7 @@ def get_hydrostatic_divisor(unit_system: UnitSystem) -> Number:
     ) * get_unit_system_constant(prefix="HYDROSTATIC_AREA_FACTOR", unit_system=unit_system)
 
 
-@numba.njit(cache=True, inline="always")
+@numba.njit(cache=True, inline="always", error_model="numpy")
 def combine_segment_drop(
     drop: PressureDrop, geometric_sign: Number, friction_direction: Number
 ) -> Number:
@@ -930,7 +930,7 @@ def combine_segment_drop(
     return change * (1.0 + drop.acceleration / aligned)
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def get_flow_magnitudes(
     oil_rate: Number, water_rate: Number, gas_rate: Number
 ) -> tuple[Number, Number, Number, Number]:
@@ -959,7 +959,7 @@ def get_flow_magnitudes(
     return abs(oil_rate) * scale, abs(water_rate) * scale, abs(gas_rate) * scale, direction
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_segment_inclination(vertical_distance: Number, length: Number) -> Number:
     """
     Computes the angle from vertical at which a segment's length covers its vertical extent.
@@ -973,7 +973,7 @@ def compute_segment_inclination(vertical_distance: Number, length: Number) -> Nu
     return math.acos(vertical_distance / length)
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def plan_connection_walk(
     reference_depth: Number,
     reference_measured_depth: Number,
@@ -1123,7 +1123,7 @@ def plan_connection_walk(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def plan_tree_walk(
     reference_depth: Number,
     reference_measured_depth: Number,
@@ -1202,6 +1202,7 @@ def plan_tree_walk(
         oil_sums[i] = connection_oil_rates[i]
         water_sums[i] = connection_water_rates[i]
         gas_sums[i] = connection_gas_rates[i]
+
     for j in range(laterals):
         node = count + j
         for k in range(laterals):
@@ -1391,7 +1392,7 @@ def plan_tree_walk(
     )
 
 
-@numba.njit(cache=True, inline="always")
+@numba.njit(cache=True, inline="always", error_model="numpy")
 def compute_acceleration_drop(
     friction_and_hydrostatic_drop: Number,
     density: Number,
@@ -1426,7 +1427,7 @@ def compute_acceleration_drop(
     return friction_and_hydrostatic_drop * kinetic_ratio / (1.0 - kinetic_ratio)
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_segment_pressure_drop(
     length: Number,
     inclination_from_vertical: Number,
@@ -1532,7 +1533,7 @@ def compute_segment_pressure_drop(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def pool_liquid_phase(
     rates: PhaseValues,
     densities: PhaseValues,
@@ -1602,7 +1603,7 @@ def compute_static_hydrostatic_drop(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_static_mixture_density(saturations: PhaseValues, densities: PhaseValues) -> Number:
     """
     Computes the saturation-weighted mixture density of a static (no-flow) column.

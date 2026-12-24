@@ -300,7 +300,9 @@ def build_well_terms(
     if cell_to_row is not None:
         mark_connections_without_rows(compiled=compiled, cell_to_row=cell_to_row)
     get_tubing = get_tubing_performance or (lambda well_row: None)
-    validate_well_resolution(compiled_system=compiled, get_tubing_performance=get_tubing, spec=spec)
+    validate_well_resolution(
+        compiled_system=compiled, get_tubing_performance=get_tubing, spec=spec
+    )
     offsets = compiled.perforations.well_offsets
     perforation_counts = np.diff(offsets)
     partner_capacity = 0
@@ -787,7 +789,9 @@ def compute_connection_heads(*, terms: WellTerms) -> None:
                 )
         else:
             walk_hydrostatic_pressures(
-                pressure_per_density_and_depth=scale, pressures=well_heads, **arguments
+                pressure_per_density_and_depth=scale,
+                pressures=well_heads,  # type: ignore[arg-type]
+                **arguments,  # type: ignore[arg-type]
             )
 
 
@@ -834,8 +838,9 @@ def couple_wells(
             terms.heads_are_stale[0] = False
         coupling.fluids.pressures[:n_slots] -= terms.connection_heads[:n_slots]
         spec = attrs.evolve(spec, connection_pressure_mode=ConnectionPressureMode.HELD_HEADS)
-    # The fluids do not change while the wells resolve, and each well is asked for them by the
-    # compiled pass, the one-at-a-time pass and the derivatives
+
+    # The fluids do not change while the wells resolve, so each well's are made once and shared
+    # by the resolve and derivative passes
     fluids_of: dict[Integer, ConnectionFluids] = {}
     derivatives_of: dict[Integer, ConnectionDerivatives] = {}
     samples_of: dict[Integer, SurfaceSample | None] = {}

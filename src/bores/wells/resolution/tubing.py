@@ -188,7 +188,7 @@ def attach_flowing_fluid(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_zero_flow_density(
     well_indices: NumberArray[OneDimension],
     oil_mobilities: NumberArray[OneDimension],
@@ -239,7 +239,7 @@ def compute_zero_flow_density(
     return oil_fraction * oil_average + water_fraction * water_average + gas_fraction * gas_average
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_flowing_density(
     flowing_fluid: FlowingFluid, connection_rates: ConnectionRates
 ) -> Number:

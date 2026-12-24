@@ -12,7 +12,7 @@ import numba
 import numpy as np
 import numpy.typing as npt
 
-from bores.errors import ValidationError, WellConvergenceError
+from bores.errors import ValidationError
 from bores.types import Integer, Number
 from bores.wells.compile import (
     GROUP_TO_INJECTOR_MODE_TAG,
@@ -25,16 +25,15 @@ from bores.wells.compile import (
     ProducerControlModeTag,
     WellKind,
 )
-from bores.wells.hydraulics.base import ConnectionFluids, SurfaceSample, WellBoreModel
-from bores.wells.hydraulics.vfp import VFPTables
-from bores.wells.resolution.engine import resolve_well_control
+from bores.wells.resolution.compiled.plan import WellPass
+from bores.wells.resolution.compiled.resolve import resolve_group_members
 from bores.wells.resolution.spec import WellControlSpec
 from bores.wells.workspace import WellsWorkspace
 
 __all__ = ["allocate_group_targets", "get_group_controlled_rate", "redistribute_group_shortfall"]
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def assign_group_shares(
     *,
     target_rates: npt.NDArray,
@@ -218,7 +217,7 @@ def get_group_controlled_rate(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def cap_unmet_targets(
     *,
     target_rates: npt.NDArray,
@@ -266,7 +265,7 @@ def cap_unmet_targets(
     return total_shortfall, n_headroom
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def boost_headroom_targets(
     *,
     target_rates: npt.NDArray,
@@ -303,9 +302,7 @@ def redistribute_group_shortfall(
     well_system: CompiledWellSystem,
     workspace: WellsWorkspace,
     spec: WellControlSpec,
-    get_tubing_performance: typing.Callable[[Integer], WellBoreModel | VFPTables | None],
-    get_connection_fluids: typing.Callable[[Integer], ConnectionFluids],
-    get_surface_sample: typing.Callable[[Integer], SurfaceSample | None] | None = None,
+    wells_pass: WellPass,
 ) -> tuple[str, ...]:
     """
     Redistributes a group's shortfall across members with headroom.
@@ -337,15 +334,8 @@ def redistribute_group_shortfall(
     :param well_system: Supplies `.group_controls`/`.controls`/`.well_kinds`.
     :param workspace: This run's `WellsWorkspace`, updated in place.
     :param spec: Supplies `maximum_well_iterations` and `well_convergence_tolerance`.
-    :param get_tubing_performance: Given a well row, what relates its BHP to its THP
-        (a `WellBoreModel` or a `VFPTables` collection), or `None` if it has none. Only called
-        for a member actually being re-resolved.
-    :param get_connection_fluids: Given a well row, its active, open
-        connections' current reservoir conditions. Only called for a member
-        actually being re-resolved.
-    :param get_surface_sample: Given a well row, its surface
-        fluid properties, or `None` if it has no THP control/limit to
-        check. Omit if no affected member ever needs this.
+    :param wells_pass: The pass the wells were resolved in, which the members that are boosted are
+        resolved again through.
     :returns: Names of the members actually re-resolved with a boosted
         target, in the order they were last touched (a member re-resolved
         more than once appears only at its most recent position).
@@ -366,7 +356,6 @@ def redistribute_group_shortfall(
     controls = well_system.controls
     group_derived = [well_system.well_row(name=name) for name in allocated_wells]
 
-    resolved_get_surface_sample = get_surface_sample or (lambda well_row: None)
     reresolved: list[str] = []
 
     members = np.asarray(group_derived, dtype=np.int64)
@@ -399,19 +388,14 @@ def redistribute_group_shortfall(
             n_headroom=n_headroom,
             total_shortfall=total_shortfall,
         )
-        for idx in headroom_members[:n_headroom]:
-            try:
-                resolve_well_control(
-                    compiled_system=well_system,
-                    well_row=idx,
-                    tubing_performance=get_tubing_performance(idx),
-                    connection_fluids=get_connection_fluids(idx),
-                    workspace=workspace,
-                    spec=spec,
-                    surface_sample=resolved_get_surface_sample(idx),
-                )
-            except WellConvergenceError as exc:
-                raise WellConvergenceError(f"Well {well_system.names[idx]!r}: {exc}") from exc
+        boosted = headroom_members[:n_headroom]
+        resolve_group_members(
+            compiled_system=well_system,
+            workspace=workspace,
+            wells_pass=wells_pass,
+            rows=boosted,  # type: ignore[arg-type]
+        )
+        for idx in boosted:
             name = well_system.names[idx]
             if name in reresolved:
                 reresolved.remove(name)

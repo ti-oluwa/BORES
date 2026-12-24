@@ -7,6 +7,7 @@ import typing
 import numba
 import numpy as np
 
+from bores.constants import c
 from bores.types import (
     Boolean,
     IntArray,
@@ -45,6 +46,9 @@ from bores.wells.resolution.spec import ConnectionPressureMode, UnitFactors, Wel
 from bores.wells.workspace import (
     WellsWorkspace,
 )
+
+WEIGHT_COLUMNS = 3
+"""How many phases a well's surface rate weights count: oil, water and gas."""
 
 PRESSURE_KINDS = {
     ConnectionPressureMode.HYDROSTATIC: HYDROSTATIC_PRESSURE,
@@ -90,6 +94,21 @@ class CompiledSettings(typing.NamedTuple):
     enforce_economic_limits: Boolean
     """Whether `WECON` limits are checked. When not, `economic_shutins` is left as it is."""
 
+    unit_weights: NumberArray[OneDimension]
+    """
+    Three ones, the surface rate weights of a stopped producer, whose every component counts. One
+    array serves every well.
+    """
+
+    rate_warning_tolerance: Number
+    """How far, relative to its target, a well's rate may be before a notice is raised."""
+
+    thp_warning_tolerance: Number
+    """How far, relative to its target, a well's tubing head pressure may be before a notice is raised."""
+
+    every_thp: Boolean
+    """Whether the derivatives of the tubing head pressure are computed for every well that has one."""
+
 
 class CompiledSurfaceSamples(typing.NamedTuple):
     """The fluid properties at surface conditions of every well, one array per property."""
@@ -120,6 +139,9 @@ class CompiledSurfaceSamples(typing.NamedTuple):
 
     gas_liquid_surface_tension: NumberArray[OneDimension]
     """Per well, the gas-liquid surface tension at surface conditions."""
+
+    available: IntArray[OneDimension]
+    """Per well, `1` if the well was given a sample, `0` if it has none."""
 
 
 class CompiledTubingFluidTables(typing.NamedTuple):
@@ -376,8 +398,14 @@ class CompiledWellInputs(typing.NamedTuple):
     injected_phases: IntArray[OneDimension]
     """Per well, the phase an injector injects."""
 
+    open_statuses: IntArray[OneDimension]
+    """Per well, its open status: `1` open, `0` shut, `2` stopped."""
+
     control_modes: IntArray[OneDimension]
     """Per well, the control mode tag it is resolved under now."""
+
+    needs_thp: IntArray[OneDimension]
+    """Per well, `1` if its control or one of its limits is a tubing head pressure."""
 
     target_rates: NumberArray[OneDimension]
     """Per well, the rate target it is resolved under now."""
@@ -461,8 +489,55 @@ class CompiledWellOutputs(typing.NamedTuple):
     connection_gas_rates: NumberArray[OneDimension]
     """Per connection, its reservoir-condition gas rate."""
 
+    statuses: IntArray[OneDimension]
+    """Per well, what the pass did with it: a code of `bores.wells.resolution.status`."""
 
-@numba.njit(cache=True)
+    notices: IntArray[OneDimension]
+    """Per well, bit flags of what the pass has to tell the user about it."""
+
+    failure_places: IntArray[OneDimension]
+    """Per well, the connection or limit row a failure was found at, `-1` for none."""
+
+    failure_details: NumberArray[TwoDimensions]
+    """Per well, the numbers that explain a failure."""
+
+
+class CompiledScratch(typing.NamedTuple):
+    """
+    The buffers a pass works in, one slice per well, sized by the wells' flowing connections once
+    for as long as the layout of the connections stays the same. A well writes only its own slice,
+    so the wells share no memory and a pass allocates nothing.
+    """
+
+    well_indices: NumberArray[OneDimension]
+    """Per flowing connection, the well index the non-Darcy correction works on."""
+
+    connection_pressures: NumberArray[OneDimension]
+    """Per flowing connection, the pressure of the solve in progress."""
+
+    connection_oil_rates: NumberArray[OneDimension]
+    """Per flowing connection, the oil rate of the solve in progress."""
+
+    connection_water_rates: NumberArray[OneDimension]
+    """Per flowing connection, the water rate of the solve in progress."""
+
+    connection_gas_rates: NumberArray[OneDimension]
+    """Per flowing connection, the gas rate of the solve in progress."""
+
+    nominal_pressures: NumberArray[OneDimension]
+    """Per flowing connection, the pressure of the nominal solve, kept while limits are tried."""
+
+    nominal_oil_rates: NumberArray[OneDimension]
+    """Per flowing connection, the oil rate of the nominal solve."""
+
+    nominal_water_rates: NumberArray[OneDimension]
+    """Per flowing connection, the water rate of the nominal solve."""
+
+    nominal_gas_rates: NumberArray[OneDimension]
+    """Per flowing connection, the gas rate of the nominal solve."""
+
+
+@numba.njit(cache=True, error_model="numpy")
 def slice_connection_fluids(
     fluids: ConnectionFluids, start: Integer, stop: Integer
 ) -> ConnectionFluids:
@@ -725,7 +800,8 @@ def build_compiled_surface_samples(
             sample.viscosities.gas,
             sample.gas_liquid_surface_tension,
         )
-    return CompiledSurfaceSamples(*columns)  # type: ignore[arg-type]
+    available = np.array([sample is not None for sample in samples], dtype=np.int64)
+    return CompiledSurfaceSamples(*columns, available)  # type: ignore[arg-type]
 
 
 def stack_connection_fluids(
@@ -747,6 +823,19 @@ def stack_connection_fluids(
             for index in range(len(ConnectionFluids._fields))
         )
     )
+
+
+def build_scratch(*, flowing_total: Integer, dtype: np.dtype) -> CompiledScratch:
+    """
+    Allocates the buffers of a pass, one entry per flowing connection of every well.
+
+    :param flowing_total: How many connections flow, over every well.
+    :param dtype: The compute precision.
+    :returns: The buffers, `CompiledScratch`.
+    """
+    return CompiledScratch(
+        *(np.zeros(flowing_total, dtype=dtype) for _ in CompiledScratch._fields)
+    )  # type: ignore[arg-type]
 
 
 def build_well_outputs(*, workspace: WellsWorkspace) -> CompiledWellOutputs:
@@ -771,11 +860,20 @@ def build_well_outputs(*, workspace: WellsWorkspace) -> CompiledWellOutputs:
         connection_oil_rates=workspace.connection_oil_rates,
         connection_water_rates=workspace.connection_water_rates,
         connection_gas_rates=workspace.connection_gas_rates,
+        statuses=workspace.statuses,
+        notices=workspace.notices,
+        failure_places=workspace.failure_places,
+        failure_details=workspace.failure_details,
     )
 
 
 def build_settings(
-    *, compiled_system: CompiledWellSystem, spec: WellControlSpec, dtype: np.dtype
+    *,
+    compiled_system: CompiledWellSystem,
+    spec: WellControlSpec,
+    dtype: np.dtype,
+    relaxed: Boolean = False,
+    every_thp: Boolean = False,
 ) -> CompiledSettings:
     """
     Collects the numbers every well of a compiled pass shares.
@@ -783,6 +881,10 @@ def build_settings(
     :param compiled_system: The compiled well system.
     :param spec: Solver tunables.
     :param dtype: The compute precision.
+    :param relaxed: Whether the wells are solved to the relaxed tolerance of `spec` instead of the
+        strict one.
+    :param every_thp: Whether a derivative pass computes the derivatives of the tubing head
+        pressure of every well that has one, and not only of one held to it.
     :returns: The settings.
     """
     return CompiledSettings(
@@ -792,7 +894,9 @@ def build_settings(
             unit_system=spec.unit_system
         ),
         max_iterations=spec.maximum_well_iterations,
-        tolerance=spec.well_convergence_tolerance,
+        tolerance=(
+            spec.relaxed_well_convergence_tolerance if relaxed else spec.well_convergence_tolerance
+        ),
         max_bisections=spec.maximum_well_pressure_iterations,
         producer_bhp_floor=spec.producer_bhp_floor,
         injector_bracket_multiplier=typing.cast(
@@ -800,4 +904,10 @@ def build_settings(
         ),
         stb_to_volume_factor=get_stb_to_volume_factor(compiled_system.unit_system),
         enforce_economic_limits=spec.enforce_economic_limits,
+        unit_weights=np.ones(  # type: ignore[arg-type]
+            WEIGHT_COLUMNS, dtype=compiled_system.controls.surface_rate_weights.dtype
+        ),
+        rate_warning_tolerance=c.WELL_RATE_TARGET_WARNING_TOLERANCE,
+        thp_warning_tolerance=c.WELL_THP_TARGET_WARNING_TOLERANCE,
+        every_thp=every_thp,
     )

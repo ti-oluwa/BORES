@@ -362,7 +362,7 @@ def overload_run_walk(
     return None
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def get_step(value: Number, scale: Number) -> Number:
     """
     Returns the size of a finite-difference step for a quantity.
@@ -374,7 +374,7 @@ def get_step(value: Number, scale: Number) -> Number:
     return RELATIVE_STEP * max(abs(value), 1e-3 * scale, 1e-12)
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def differentiate_pressures(
     walk_kind: typing.Any,
     setup: WalkSetup,
@@ -533,7 +533,7 @@ GAS_SATURATION_FIELD = 10
 """Row of the gas saturation in `DerivativeScratch.fluids`."""
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def fill_fluid_direction(
     direction: NumberArray[OneDimension],
     derivatives: ConnectionDerivatives,
@@ -562,7 +562,7 @@ def fill_fluid_direction(
     direction[19] = derivatives.dr_dx[connection, 2, unknown]
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def differentiate_pressures_with_cells(
     walk_kind: typing.Any,
     setup: WalkSetup,
@@ -674,7 +674,7 @@ def differentiate_pressures_with_cells(
                 )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def get_segment_drop(
     pressures: NumberArray[OneDimension],
     connection: Integer,
@@ -694,7 +694,7 @@ def get_segment_drop(
     return pressures[connection] - start
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def differentiate_pressures_by_segment(
     walk_kind: typing.Any,
     setup: WalkSetup,
@@ -1076,7 +1076,7 @@ def differentiate_pressures_by_segment(
             step = int(parent_step[step])
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_stream_partials(
     workspace: PerforationWorkspace,
     derivatives: ConnectionDerivatives,
@@ -1187,7 +1187,7 @@ def compute_stream_partials(
     return stream_oil, stream_water, stream_gas
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_connection_partials(
     workspace: PerforationWorkspace,
     derivatives: ConnectionDerivatives,
@@ -1481,7 +1481,7 @@ def compute_connection_partials(
     return stream_count
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def add_phase_fraction_partials(
     reverse_rate: Number,
     fractions: tuple[Number, Number, Number],
@@ -1570,7 +1570,7 @@ def add_phase_fraction_partials(
             dq_dx_direct[phase, unknown] -= reverse_rate * d_fraction
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def solve_system(
     system: NumberArray[AnyDimension], right_hand_side: NumberArray[AnyDimension]
 ) -> NumberArray[AnyDimension]:
@@ -1590,7 +1590,7 @@ def solve_system(
     return solution
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def solve_rate_derivatives_by_pressure(
     count: Integer,
     stream_count: Integer,
@@ -1740,7 +1740,7 @@ def solve_rate_derivatives_by_pressure(
             dq_dbhp[row] = dq_dpc[index, phase] * solution[index, size]
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def solve_stream_pressures(
     count: Integer,
     dq_dpc: NumberArray[TwoDimensions],
@@ -1881,7 +1881,7 @@ def solve_stream_pressures(
             dq_dbhp[row] = value
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def convert_to_surface(
     workspace: PerforationWorkspace,
     derivatives: ConnectionDerivatives,
@@ -1991,7 +1991,7 @@ def convert_to_surface(
         )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def write_well_derivatives(
     count: Integer,
     active_rows: NumberArray[OneDimension],

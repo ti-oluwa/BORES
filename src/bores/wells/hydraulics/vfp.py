@@ -389,7 +389,7 @@ class VFPData(Serializable):
         )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def safe_ratio(numerator: Number, denominator: Number, axis: NumberArray[OneDimension]) -> Number:
     """
     Returns a ratio for a table lookup: zero for `0/0`, and the axis maximum for a nonzero
@@ -407,7 +407,7 @@ def safe_ratio(numerator: Number, denominator: Number, axis: NumberArray[OneDime
     return 0.0
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def interpolate_thp_from_bhp(
     bhp: Number,
     bhps: NumberArray[OneDimension],
@@ -532,7 +532,7 @@ def build_vfp_grid(*, data: VFPData, dtype: npt.DTypeLike) -> VFPGrid:
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def locate_on_axis(axis: NumberArray[OneDimension], value: Number) -> tuple[Integer, Number]:
     """
     Finds the cell of an axis a value falls in, and how far through it, extended linearly past
@@ -556,7 +556,7 @@ def locate_on_axis(axis: NumberArray[OneDimension], value: Number) -> tuple[Inte
     return lower, (value - axis[lower]) / (axis[lower + 1] - axis[lower])
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def blend_bhp_column(
     grid: VFPGrid,
     flow_rate: Number,
@@ -604,12 +604,13 @@ def blend_bhp_column(
                     ]
                     for position in range(column.shape[0]):
                         column[position] += corner[position] * weight
+
     if grid.in_single_precision:
         for position in range(column.shape[0]):
             column[position] = np.float64(np.float32(column[position]))
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def get_lookup_variables_from_grid(
     grid: VFPGrid, oil_rate: Number, water_rate: Number, gas_rate: Number
 ) -> tuple[Number, Number, Number]:
@@ -661,7 +662,7 @@ def get_lookup_variables_from_grid(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def get_bhps_from_grid(
     grid: VFPGrid,
     flow_rates: NumberArray[OneDimension],
@@ -736,7 +737,7 @@ def get_bhps_from_grid(
     return bhps
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def get_thp_from_grid(
     grid: VFPGrid,
     flow_rate: Number,
@@ -996,6 +997,44 @@ class VFPTable(StoreSerializable):
                     min_value,
                     max_value,
                 )
+
+    def warn_if_extrapolated(
+        self,
+        *,
+        flow_rate: Number,
+        thp: Number,
+        water_fraction: Number,
+        gas_fraction: Number,
+        artificial_lift_quantity: Number,
+    ) -> Boolean:
+        """
+        Logs a warning for each axis a lookup falls outside the table on, if the table warns.
+
+        :param flow_rate: Flow rate looked up.
+        :param thp: Tubing head pressure looked up.
+        :param water_fraction: Water fraction looked up.
+        :param gas_fraction: Gas fraction looked up.
+        :param artificial_lift_quantity: Artificial lift quantity looked up.
+        :returns: `True` if the table warns and a value is outside its axes.
+        """
+        if not self.warn_on_extrapolation:
+            return False
+
+        values = (flow_rate, thp, water_fraction, gas_fraction, artificial_lift_quantity)
+        outside = False
+        for name, value in zip(AXIS_NAMES, values, strict=True):
+            bounds = self._extrapolation_bounds.get(name)
+            if bounds is not None and not bounds[0] <= value <= bounds[1]:
+                outside = True
+        if outside:
+            self._warn_extrapolation(
+                flow_rate=flow_rate,
+                thp=thp,
+                water_fraction=water_fraction,
+                gas_fraction=gas_fraction,
+                artificial_lift_quantity=artificial_lift_quantity,
+            )
+        return outside
 
     def query(
         self,
@@ -1729,7 +1768,7 @@ def bisect_bhp_for_thp(
     rates: PhaseValues,
     surface_rates: PhaseValues,
     surface_sample: SurfaceSample | None,
-    is_injector: bool,
+    is_injector: Boolean,
     target_thp: Number,
     min_bhp: Number,
     max_bhp: Number,

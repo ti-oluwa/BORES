@@ -325,7 +325,7 @@ def gray_wellbore(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_gray_holdup(
     superficial_liquid_velocity: Number,
     superficial_gas_velocity: Number,
@@ -386,7 +386,7 @@ def compute_gray_holdup(
     return min(max(1.0 - gas_holdup, no_slip_holdup), 1.0)
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_gray_effective_roughness(
     tubing_roughness: Number,
     gas_liquid_surface_tension: Number,
@@ -437,7 +437,7 @@ def compute_gray_effective_roughness(
     return max(effective_roughness, 2.77e-5)
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_segment_drop(
     model: GrayWellbore,
     length: Number,
@@ -561,7 +561,7 @@ def compute_segment_drop(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def walk_perforation_pressures(
     model: GrayWellbore,
     reference_depth: Number,
@@ -714,7 +714,7 @@ def compute_perforation_pressures(
     representative_depths: NumberArray[OneDimension],
     representative_measured_depths: NumberArray[OneDimension],
     connection_fluids: ConnectionFluids,
-    is_injector: bool,
+    is_injector: Boolean,
     branches: BranchTree | None = None,
     out: NumberArray[OneDimension] | None = None,
     dtype: npt.DTypeLike = None,
@@ -790,7 +790,7 @@ def compute_perforation_pressures(
     return pressures
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_tubing_head_pressure(
     model: GrayWellbore,
     reference_depth: Number,
@@ -873,7 +873,7 @@ def compute_tubing_head_pressure(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def march_segment_from_table(
     model: GrayWellbore,
     pressure: Number,
@@ -956,7 +956,7 @@ def march_segment_from_table(
     return pressure
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_tubing_head_pressure_from_table(
     model: GrayWellbore,
     reference_depth: Number,
@@ -1003,7 +1003,7 @@ def compute_tubing_head_pressure_from_table(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def walk_perforation_pressures_from_table(
     model: GrayWellbore,
     reference_depth: Number,

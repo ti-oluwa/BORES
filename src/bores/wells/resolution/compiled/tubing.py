@@ -73,7 +73,7 @@ DATUM_TOLERANCE = 1e-6
 """How close a VFP table's datum depth is to the well's reference depth for them to be the same."""
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def get_surface_sample(samples: CompiledSurfaceSamples, row: Integer) -> SurfaceSample:
     """
     Returns the surface sample of one well.
@@ -99,7 +99,7 @@ def get_surface_sample(samples: CompiledSurfaceSamples, row: Integer) -> Surface
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def get_tubing_fluid_table(tables: CompiledTubingFluidTables, index: Integer) -> TubingFluidTable:
     """
     Returns one of the joined tubing fluid tables.
@@ -139,7 +139,7 @@ def get_tubing_fluid_table(tables: CompiledTubingFluidTables, index: Integer) ->
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def get_vfp_grid(vfps: CompiledVFPTables, index: Integer) -> VFPGrid:
     """
     Returns one of the joined VFP tables as the grid the lookups read.
@@ -176,7 +176,7 @@ def get_vfp_grid(vfps: CompiledVFPTables, index: Integer) -> VFPGrid:
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_well_zero_flow_density(
     workspace: PerforationWorkspace,
     relevant_oil: Boolean,
@@ -208,7 +208,7 @@ def compute_well_zero_flow_density(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_datum_shift(
     vfps: CompiledVFPTables,
     table_index: Integer,
@@ -252,7 +252,7 @@ def compute_datum_shift(
     )
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, error_model="numpy")
 def compute_thp(
     wellbores: CompiledWellbores,
     surface_samples: CompiledSurfaceSamples,

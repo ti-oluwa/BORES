@@ -6,6 +6,7 @@ import typing
 
 import numpy as np
 
+from bores.errors import ValidationError
 from bores.precision import get_compute_dtype
 from bores.types import (
     BooleanArray,
@@ -15,6 +16,7 @@ from bores.types import (
     OneDimension,
 )
 from bores.wells.compile import (
+    STOPPED_WELL_TAG,
     UNSET_INT,
     CompiledWellSystem,
     InjectorControlModeTag,
@@ -22,31 +24,42 @@ from bores.wells.compile import (
     ProducerControlModeTag,
 )
 from bores.wells.hydraulics.base import (
+    ConnectionFluids,
     SurfaceSample,
     WellBoreModel,
 )
 from bores.wells.hydraulics.vfp import VFPTable, VFPTables
 from bores.wells.resolution.compiled.common import (
-    CORRELATION_TAGS,
+    INJECTOR_BHP,
     INJECTOR_CONTROLLABLE,
     INJECTOR_KIND,
     INJECTOR_THP,
+    PRODUCER_BHP,
     PRODUCER_CONTROLLABLE,
     PRODUCER_THP,
     is_mode_in,
 )
 from bores.wells.resolution.compiled.inputs import (
+    CompiledScratch,
+    CompiledSettings,
+    CompiledSurfaceSamples,
     CompiledTubingFluidTables,
     CompiledVFPTables,
     CompiledWellbores,
     CompiledWellInputs,
+    CompiledWellOutputs,
     build_compiled_fluid_tables,
+    build_compiled_surface_samples,
     build_compiled_vfp_tables,
     build_compiled_wellbores,
+    build_scratch,
+    build_settings,
+    build_well_outputs,
+    stack_connection_fluids,
 )
-from bores.wells.resolution.engine import is_held_to_zero_rate
-from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
+from bores.wells.resolution.spec import WellControlSpec
 from bores.wells.resolution.tubing import resolve_well_tubing
+from bores.wells.resolution.validation import validate_well_resolution
 from bores.wells.workspace import (
     WellsWorkspace,
 )
@@ -83,13 +96,16 @@ def order_wells_for_threads(
 
 
 class WellSelection(typing.NamedTuple):
-    """The wells a compiled pass can take, and what is known about every well before it runs."""
+    """The wells a compiled pass takes, and what is known about every well before it runs."""
 
     in_effect: BooleanArray[OneDimension]
     """Per well, whether the schedule has put it in effect."""
 
     taken: list[int]
-    """The rows of the wells the compiled pass takes, in order."""
+    """
+    The rows of the wells the pass takes, in order: a well in effect that has a control to solve,
+    or no flowing connection to record as shut.
+    """
 
     wellbore_models: list[WellBoreModel | None]
     """Per well, its correlation, `None` for a well with none or one that is not taken."""
@@ -127,15 +143,10 @@ def select_wells(
     get_tubing_performance: typing.Callable[[Integer], WellBoreModel | VFPTables | None],
     get_surface_sample: typing.Callable[[Integer], SurfaceSample | None] | None,
     plan_cache: dict[str, typing.Any] | None = None,
-) -> WellSelection | None:
+) -> WellSelection:
     """
-    Chooses the wells the compiled pass takes.
-
-    A well is taken if it is in effect, open with at least one flowing connection, and under BHP,
-    rate or THP control. A VFP table or a tubing fluid table does not keep it out. A well under THP
-    control or with a THP limit is taken only if it can evaluate a tubing head pressure without
-    anything it does not have: a VFP table, a tubing fluid table, or a wellbore model with a
-    surface sample.
+    Chooses the wells a compiled pass takes: every well in effect that has a control to solve, or
+    no connection that flows, which the pass records as shut.
 
     :param compiled_system: The compiled well system.
     :param workspace: This run's `WellsWorkspace`, whose group allocation is read.
@@ -145,15 +156,19 @@ def select_wells(
     :param plan_cache: Where the plan of the wells is kept between calls. It is made again when
         the arrays it was made from, the tubing of a candidate (by identity), the tunables or
         the precision differ from what it was made with.
-    :returns: The selection, or `None` when compiled resolution is off or the workspace is not in
-        the compute precision.
+    :returns: The selection.
+    :raises ValidationError: If the workspace is not in the compute precision, or a well cannot be
+        resolved, as `validate_well_resolution` finds.
     """
     n_wells = len(compiled_system.names)
     dtype = np.dtype(get_compute_dtype())
-    in_effect = compiled_system.schedule_statuses != 0
-    if not spec.use_compiled_resolution or workspace.bhps.dtype != dtype:
-        return None
+    if workspace.bhps.dtype != dtype:
+        raise ValidationError(
+            f"The wells workspace is in {workspace.bhps.dtype} but the compute precision is "
+            f"{dtype}. Build the workspace in the compute precision."
+        )
 
+    in_effect = compiled_system.schedule_statuses != 0
     controls = compiled_system.controls
     perforations = compiled_system.perforations
     limits = controls.limits
@@ -167,8 +182,10 @@ def select_wells(
     inputs_now = (
         compiled_system.schedule_statuses,
         compiled_system.open_statuses,
+        compiled_system.crossflow_flags,
         perforations.completion_statuses,
         perforations.schedule_statuses,
+        perforations.row_statuses,
         perforations.well_offsets,
         controls.control_modes,
         controls.well_kinds,
@@ -180,7 +197,6 @@ def select_wells(
         limits.well_offsets,
     )
     plan = plan_cache.get("plan") if plan_cache is not None else None
-    tubings_now: list[typing.Any] | None = None
     if plan is not None and plan.spec == spec and plan.dtype == dtype:
         tubings_now = [get_tubing_performance(row) for row in plan.candidates]
         if not (
@@ -211,37 +227,21 @@ def select_wells(
     group_substituted = plan.group_substituted
     target_rates[group_substituted] = workspace.group_target_rates[group_substituted]
 
-    taken: list[int] = []
     wellbore_models: list[WellBoreModel | None] = [None] * n_wells
     vfp_tables: list[VFPTable | None] = [None] * n_wells
     surface_sample_by_well: list[SurfaceSample | None] = [None] * n_wells
     for row, wellbore, vfp_table in plan.eligible:
         # Only a correlation reads a surface sample: a VFP table and a tubing fluid table do not
-        surface_sample = (
+        surface_sample_by_well[row] = (
             get_surface_sample(row)
             if get_surface_sample is not None and wellbore is not None
             else None
         )
-        if plan.needs_thp[row] and not (
-            vfp_table is not None
-            or (wellbore is not None and wellbore.tubing_fluid_table is not None)
-            or (wellbore is not None and surface_sample is not None)
-        ):
-            continue
-        if is_held_to_zero_rate(
-            is_injector=bool(is_injector[row]),
-            control_mode=plan.control_modes[row],
-            target_rate=target_rates[row],
-        ):
-            # Resolved as a stopped well, which the compiled pass has no kernel for
-            continue
-        taken.append(row)
-        surface_sample_by_well[row] = surface_sample
         wellbore_models[row] = wellbore
         vfp_tables[row] = vfp_table
     return WellSelection(
         in_effect=in_effect,  # type: ignore[arg-type]
-        taken=taken,
+        taken=plan.taken,
         wellbore_models=wellbore_models,
         vfp_tables=vfp_tables,
         surface_sample_by_well=surface_sample_by_well,
@@ -273,10 +273,16 @@ class WellPlan(typing.NamedTuple):
     """The compute precision it was made with."""
 
     candidates: list[int]
-    """The wells that are in effect, open with a flowing connection, and under a control a pass takes."""
+    """The wells that are in effect, have a flowing connection, and a control or a stop to solve."""
+
+    taken: list[int]
+    """The wells the pass takes: the candidates, and the wells in effect that flow nothing."""
 
     eligible: list[tuple[int, WellBoreModel | None, VFPTable | None]]
-    """The candidates a compiled pass can take, with their correlation and VFP table."""
+    """The candidates with their correlation and VFP table."""
+
+    warning_tables: list[tuple[int, VFPTable]]
+    """The candidates whose VFP table warns when a lookup falls outside it."""
 
     control_modes: IntArray[OneDimension]
     """Per well, its control mode with a group's allocation in place."""
@@ -299,6 +305,9 @@ class WellPlan(typing.NamedTuple):
     flowing_offsets: IntArray[OneDimension]
     """Per well, where its flowing connections start in `flowing_rows`, with one extra entry."""
 
+    scratch: CompiledScratch
+    """The buffers the wells work in, one slice per well by `flowing_offsets`."""
+
     wellbores: dict[tuple[int, ...], CompiledWellbores]
     """The compiled correlations of the wells a call took, by which models they are."""
 
@@ -319,8 +328,8 @@ def plan_wells(
     get_tubing_performance: typing.Callable[[Integer], WellBoreModel | VFPTables | None],
 ) -> WellPlan:
     """
-    Works out which wells a compiled pass could take from their controls, statuses, limits and
-    tubing, which is everything but their surface samples.
+    Works out which wells a compiled pass takes from their controls, statuses, limits and
+    tubing, which is everything but their surface samples, and checks that each can be resolved.
 
     :param compiled_system: The compiled well system.
     :param workspace: This run's `WellsWorkspace`, whose group allocation is read.
@@ -329,6 +338,7 @@ def plan_wells(
     :param inputs_now: The arrays this is made from, `select_wells`.
     :param get_tubing_performance: Given a well row, its `WellBoreModel` or `VFPTables`, if any.
     :returns: The plan.
+    :raises ValidationError: If a well cannot be resolved, `validate_well_resolution`.
     """
     controls = compiled_system.controls
     limits = controls.limits
@@ -337,12 +347,11 @@ def plan_wells(
 
     control_modes = controls.control_modes.copy()
     group_modes = workspace.group_control_modes
-    group_substituted = (group_modes != UNSET_INT) & (
-        control_modes
-        == np.where(
-            is_injector, int(InjectorControlModeTag.GROUP), int(ProducerControlModeTag.GROUP)
-        )
+    group_tag = np.where(
+        is_injector, int(InjectorControlModeTag.GROUP), int(ProducerControlModeTag.GROUP)
     )
+    allocated = group_modes != UNSET_INT
+    group_substituted = allocated & (control_modes == group_tag)
     control_modes[group_substituted] = group_modes[group_substituted]
 
     controllable = np.where(
@@ -352,6 +361,21 @@ def plan_wells(
     )
     flowing_rows, flowing_offsets = get_flowing_layout(compiled_system=compiled_system)
     any_flowing = np.diff(flowing_offsets) > 0
+    stopped = compiled_system.open_statuses == STOPPED_WELL_TAG
+    unset = np.where(
+        is_injector, int(InjectorControlModeTag.UNSET), int(ProducerControlModeTag.UNSET)
+    )
+
+    # A well under group control that its group has not given a target is refused, unless it flows
+    # nothing: it is then recorded as shut, whatever it is controlled by
+    awaiting_allocation = (control_modes == group_tag) & ~allocated & any_flowing & ~stopped
+    validate_well_resolution(
+        compiled_system=compiled_system,
+        get_tubing_performance=get_tubing_performance,
+        spec=spec,
+        group_allocated=~awaiting_allocation | ~in_effect,
+    )
+
     thp_total = np.concatenate((
         [0],
         np.cumsum(
@@ -363,34 +387,33 @@ def plan_wells(
     thp_mode = (is_injector & (control_modes == INJECTOR_THP)) | (
         ~is_injector & (control_modes == PRODUCER_THP)
     )
-    candidates = np.flatnonzero(
-        in_effect & (compiled_system.open_statuses == 1) & controllable & any_flowing
+    candidates = np.flatnonzero(in_effect & any_flowing & (controllable | stopped)).tolist()
+    recorded_shut = in_effect & ~any_flowing & (control_modes != unset)
+    taken = np.flatnonzero(
+        (in_effect & any_flowing & (controllable | stopped)) | recorded_shut
     ).tolist()
 
     tubings: list[typing.Any] = []
     eligible: list[tuple[int, WellBoreModel | None, VFPTable | None]] = []
+    warning_tables: list[tuple[int, VFPTable]] = []
     for row in candidates:
         performance = get_tubing_performance(row)
         tubings.append(performance)
         tubing = resolve_well_tubing(
             tubing_performance=performance, compiled_system=compiled_system, well_row=row
         )
-        wellbore = tubing.wellbore
-        vfp_table = tubing.vfp_table
-        if wellbore is None and spec.connection_pressure_mode == ConnectionPressureMode.HYDRAULIC:
-            continue
-        if wellbore is not None and wellbore.name not in CORRELATION_TAGS:
-            continue
-        if vfp_table is not None and not can_compile_vfp_table(table=vfp_table):
-            continue
-        eligible.append((row, wellbore, vfp_table))
+        eligible.append((row, tubing.wellbore, tubing.vfp_table))
+        if tubing.vfp_table is not None and tubing.vfp_table.warn_on_extrapolation:
+            warning_tables.append((row, tubing.vfp_table))
     return WellPlan(
         inputs=tuple(array.copy() for array in inputs_now),
         tubings=tubings,
         spec=spec,
         dtype=dtype,
         candidates=candidates,
+        taken=taken,
         eligible=eligible,
+        warning_tables=warning_tables,
         control_modes=control_modes,  # type: ignore[arg-type]
         group_substituted=group_substituted,  # type: ignore[arg-type]
         needs_thp=has_thp_limit | thp_mode,  # type: ignore[arg-type]
@@ -398,22 +421,11 @@ def plan_wells(
         has_thp_limit=has_thp_limit,  # type: ignore[arg-type]
         flowing_rows=flowing_rows,
         flowing_offsets=flowing_offsets,
+        scratch=build_scratch(flowing_total=int(flowing_offsets[-1]), dtype=dtype),
         wellbores={},
         tubing_fluids={},
         vfps={},
     )
-
-
-def can_compile_vfp_table(*, table: VFPTable) -> bool:
-    """
-    Checks whether a compiled pass can look a VFP table up. It cannot if the table logs a warning
-    when a lookup falls outside it, which compiled code cannot do, or if it has too few tubing
-    head pressures to find one from a bottom-hole pressure, which is an error to report.
-
-    :param table: The VFP table.
-    :returns: Whether a compiled pass can use it.
-    """
-    return not table.warn_on_extrapolation and len(table.grid.thps) >= 2
 
 
 def get_compiled_wellbores(*, selection: WellSelection) -> CompiledWellbores:
@@ -482,8 +494,10 @@ def get_flowing_layout(
     *, compiled_system: CompiledWellSystem
 ) -> tuple[IntArray[OneDimension], IntArray[OneDimension]]:
     """
-    Finds the connections that flow, which are in effect and open, and where each well's begin
-    among them.
+    Finds the connections that flow, which are in effect and open and on a well that is in effect
+    and either open or stopped with crossflow allowed, and where each well's begin among them.
+    It agrees with `CompiledWellSystem.get_flowing_connection_rows`, which whatever supplies the
+    connection fluids follows.
 
     :param compiled_system: The compiled well system.
     :returns: `(flowing_rows, flowing_offsets)`: the row of each flowing connection in the
@@ -491,8 +505,14 @@ def get_flowing_layout(
         that list, with one extra entry.
     """
     perforations = compiled_system.perforations
+    open_statuses = compiled_system.open_statuses
+    well_flows = (compiled_system.schedule_statuses != 0) & (
+        (open_statuses == 1)
+        | ((open_statuses == STOPPED_WELL_TAG) & (compiled_system.crossflow_flags != 0))
+    )
     flowing = (
-        (perforations.completion_statuses == 1)
+        np.repeat(well_flows, np.diff(perforations.well_offsets))
+        & (perforations.completion_statuses == 1)
         & (perforations.schedule_statuses == 1)
         & (perforations.row_statuses == 1)
     )
@@ -567,9 +587,13 @@ def build_well_inputs(
         crossflow_flags=compiled_system.crossflow_flags,
         well_kinds=controls.well_kinds,
         injected_phases=controls.injected_phases,
+        open_statuses=compiled_system.open_statuses,
         control_modes=control_modes,
+        needs_thp=typing.cast(
+            "IntArray[OneDimension]", np.asarray(selection.plan.needs_thp, dtype=np.int64)
+        ),
         target_rates=target_rates,
-        surface_rate_weights=controls.surface_rate_weights,
+        surface_rate_weights=np.ascontiguousarray(controls.surface_rate_weights),
         target_bhps=controls.target_bhps,
         target_thps=controls.target_thps,
         reports_thp=typing.cast(
@@ -597,3 +621,189 @@ def build_well_inputs(
         limit_end_run_flags=limits.end_run_flags,
         fluid_starts=fluid_starts,
     )
+
+
+class WellPass(typing.NamedTuple):
+    """
+    Everything one pass over the wells reads and writes, built once for a call and shared by the
+    resolution, the re-solves of a group and the derivatives.
+    """
+
+    selection: WellSelection
+    """The wells taken, with their tubing and surface samples."""
+
+    inputs: CompiledWellInputs
+    """What the kernels read about every well."""
+
+    wellbores: CompiledWellbores
+    """The correlation of every well."""
+
+    surface_samples: CompiledSurfaceSamples
+    """The surface samples of every well."""
+
+    vfps: CompiledVFPTables
+    """The VFP table of every well."""
+
+    tubing_fluids: CompiledTubingFluidTables
+    """The tubing fluid table of every well."""
+
+    fluids: ConnectionFluids
+    """Stacked reservoir conditions at the flowing connections of every well."""
+
+    scratch: CompiledScratch
+    """The buffers the wells work in."""
+
+    outputs: CompiledWellOutputs
+    """The arrays of the wells workspace the kernels write."""
+
+    settings: CompiledSettings
+    """Numbers shared by every well, with the strict tolerance."""
+
+    relaxed_settings: CompiledSettings
+    """The same with the relaxed tolerance."""
+
+    relative_costs: NumberArray[OneDimension]
+    """Per well, what resolving it costs, in any one unit, to spread the wells over the threads."""
+
+    spec: WellControlSpec
+    """The tunables the pass was built with."""
+
+
+def build_well_pass(
+    *,
+    compiled_system: CompiledWellSystem,
+    workspace: WellsWorkspace,
+    spec: WellControlSpec,
+    get_tubing_performance: typing.Callable[[Integer], WellBoreModel | VFPTables | None],
+    get_connection_fluids: typing.Callable[[Integer], ConnectionFluids],
+    get_surface_sample: typing.Callable[[Integer], SurfaceSample | None] | None,
+    stacked_fluids: tuple[ConnectionFluids, IntArray[OneDimension]] | None = None,
+    plan_cache: dict[str, typing.Any] | None = None,
+) -> WellPass:
+    """
+    Gathers what a pass over the wells needs.
+
+    :param compiled_system: The compiled well system.
+    :param workspace: This run's `WellsWorkspace`, whose group allocation is read.
+    :param spec: Solver tunables.
+    :param get_tubing_performance: Given a well row, its `WellBoreModel` or `VFPTables`, if any.
+    :param get_connection_fluids: Given a well row, its flowing connections' conditions. Not
+        called when `stacked_fluids` is given.
+    :param get_surface_sample: Given a well row, its surface fluid properties, if any.
+    :param stacked_fluids: The connection fluids of every well already in one array per property,
+        well after well, and where each well's begin.
+    :param plan_cache: Where the plan of the wells is kept between calls.
+    :returns: The pass.
+    :raises ValidationError: If a well cannot be resolved, the fluids are not in the compute
+        precision, or a well is given other connections than the ones that flow.
+    """
+    n_wells = len(compiled_system.names)
+    dtype = np.dtype(get_compute_dtype())
+    selection = select_wells(
+        compiled_system=compiled_system,
+        workspace=workspace,
+        spec=spec,
+        get_tubing_performance=get_tubing_performance,
+        get_surface_sample=get_surface_sample,
+        plan_cache=plan_cache,
+    )
+    # The pass rewrites its own modes when a group allocates again, never those the plan keeps
+    selection = selection._replace(control_modes=selection.control_modes.copy())
+    plan = selection.plan
+    counts = np.diff(plan.flowing_offsets)
+    taken = np.asarray(selection.taken, dtype=np.int64)
+    fluid_starts = np.full(n_wells, -1, dtype=np.int64)
+    if stacked_fluids is not None:
+        if stacked_fluids[0].pressures.dtype != dtype:
+            raise ValidationError(
+                f"The connection fluids are in {stacked_fluids[0].pressures.dtype} but the "
+                f"compute precision is {dtype}. Gather them in the compute precision."
+            )
+        kernel_fluids = stacked_fluids[0]
+        fluid_starts[taken] = stacked_fluids[1][taken]
+    else:
+        flowing = [row for row in selection.taken if counts[row] > 0]
+        gathered: list[ConnectionFluids] = []
+        for row in flowing:
+            fluids = get_connection_fluids(row)
+            if len(fluids.pressures) != counts[row]:
+                raise ValidationError(
+                    f"`resolve_wells`: `well_row` {row} has {counts[row]} flowing "
+                    f"connections but was given {len(fluids.pressures)} connections in "
+                    "`connection_fluids`. These must match 1:1."
+                )
+            gathered.append(fluids)
+        if gathered:
+            fluid_starts[flowing] = np.concatenate(([0], np.cumsum(counts[flowing])[:-1]))
+            kernel_fluids = stack_connection_fluids(fluids=gathered, dtype=dtype)
+        else:
+            kernel_fluids = ConnectionFluids(
+                *(np.empty(0, dtype=dtype) for _ in ConnectionFluids._fields)  # type: ignore[arg-type]
+            )
+
+    controls = compiled_system.controls
+    bhp_mode = (selection.is_injector & (selection.control_modes == INJECTOR_BHP)) | (
+        ~selection.is_injector & (selection.control_modes == PRODUCER_BHP)
+    )
+    limit_counts = np.diff(controls.limits.well_offsets)
+    # Measured per well, one under BHP control takes about a quarter of what one under oil rate
+    # control takes, which takes about two thirds of what one under THP control takes. A stopped
+    # well bisects, as a rate does, and a shut one does nothing.
+    relative_costs = (
+        np.where(selection.thp_mode, 11, np.where(bhp_mode, 2, 7))
+        + 4 * selection.has_thp_limit
+        + (limit_counts > 0)
+    )
+    relative_costs = np.where(compiled_system.open_statuses == STOPPED_WELL_TAG, 7, relative_costs)
+    relative_costs = np.where(counts > 0, relative_costs, 0)
+    return WellPass(
+        selection=selection,
+        inputs=build_well_inputs(
+            compiled_system=compiled_system,
+            selection=selection,
+            fluid_starts=fluid_starts,
+            dtype=dtype,
+        ),
+        wellbores=get_compiled_wellbores(selection=selection),
+        surface_samples=build_compiled_surface_samples(samples=selection.surface_sample_by_well),
+        vfps=get_compiled_vfps(selection=selection, compiled_system=compiled_system),
+        tubing_fluids=get_compiled_tubing_fluids(selection=selection),
+        fluids=kernel_fluids,
+        scratch=plan.scratch,
+        outputs=build_well_outputs(workspace=workspace),
+        settings=build_settings(compiled_system=compiled_system, spec=spec, dtype=dtype),
+        relaxed_settings=build_settings(
+            compiled_system=compiled_system,
+            spec=spec,
+            dtype=dtype,
+            relaxed=True,
+        ),
+        relative_costs=typing.cast("NumberArray[OneDimension]", relative_costs),
+        spec=spec,
+    )
+
+
+def refresh_well_targets(
+    *, compiled_system: CompiledWellSystem, workspace: WellsWorkspace, wells_pass: WellPass
+) -> None:
+    """
+    Puts the controls and targets a group has allocated since the pass was built into the pass, in
+    place, so that the wells that are solved again are solved against them.
+
+    :param compiled_system: The compiled well system.
+    :param workspace: This run's `WellsWorkspace`, whose group allocation is read.
+    :param wells_pass: The pass, whose `control_modes` and `target_rates` are rewritten.
+    """
+    controls = compiled_system.controls
+    is_injector = wells_pass.selection.is_injector
+    group_tag = np.where(
+        is_injector, int(InjectorControlModeTag.GROUP), int(ProducerControlModeTag.GROUP)
+    )
+    group_modes = workspace.group_control_modes
+    substituted = (group_modes != UNSET_INT) & (controls.control_modes == group_tag)
+    modes = wells_pass.inputs.control_modes
+    modes[:] = controls.control_modes
+    modes[substituted] = group_modes[substituted]
+    target_rates = wells_pass.inputs.target_rates
+    target_rates[:] = controls.target_rates
+    target_rates[substituted] = workspace.group_target_rates[substituted]
