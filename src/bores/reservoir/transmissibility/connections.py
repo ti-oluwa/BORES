@@ -9,9 +9,7 @@ from typing_extensions import Self
 
 from bores.grids.base import Grid
 from bores.precision import get_compute_dtype
-from bores.reservoir.multregt import apply_region_multipliers
-from bores.reservoir.regions import Regions
-from bores.reservoir.rock import Rock
+from bores.reservoir.transmissibility.region_multipliers import apply_region_multipliers
 from bores.types import (
     IntArray,
     Integer,
@@ -26,6 +24,10 @@ from bores.types import (
 )
 from bores.units import build_unit_conversion_table, get_conversion_factors
 from bores.utils import scale
+
+if typing.TYPE_CHECKING:
+    from bores.reservoir.regions import Regions
+    from bores.reservoir.rock import Rock
 
 __all__ = ["ConnectionTransmissibilities", "compute_connection_transmissibilities"]
 
@@ -94,9 +96,9 @@ class ConnectionTransmissibilities(typing.NamedTuple):
 
 def compute_connection_transmissibilities(
     grid: Grid,
-    rock: Rock,
+    rock: "Rock",
     *,
-    regions: Regions | None = None,
+    regions: "Regions | None" = None,
     net_to_gross: NumberOrArray[OneDimension] | None = None,
     unit_system: UnitSystem | None = None,
     dtype: npt.DTypeLike = None,

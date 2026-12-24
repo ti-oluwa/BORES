@@ -1,4 +1,4 @@
-"""Tests for `bores.reservoir.multregt`."""
+"""Tests for `bores.reservoir.transmissibility.region_multipliers`."""
 
 import typing
 import warnings
@@ -9,15 +9,15 @@ import pytest
 from bores.deck import DeckFile
 from bores.errors import ValidationError
 from bores.grids.factories.cartesian import make_cartesian_grid
-from bores.reservoir.multregt import (
+from bores.reservoir.regions import Regions
+from bores.reservoir.rock import Permeability, Rock
+from bores.reservoir.transmissibility import compute_connection_transmissibilities
+from bores.reservoir.transmissibility.region_multipliers import (
     CONNECTION_CODES,
     RegionMultipliers,
     apply_interior_region_multipliers,
     build_region_multipliers,
 )
-from bores.reservoir.regions import Regions
-from bores.reservoir.rock import Permeability, Rock
-from bores.reservoir.transmissibility import compute_connection_transmissibilities
 from bores.types import IntCellArray
 
 N_CELLS = 3

@@ -22,11 +22,11 @@ if typing.TYPE_CHECKING:
 
 from bores.types import (
     CellArray,
-    FloatArray,
     IntArray,
     IntCellArray,
     Integer,
     Number,
+    NumberArray,
     OneDimension,
     TwoDimensions,
 )
@@ -155,8 +155,9 @@ def build_region_multipliers(
                 f"`{keyword}`."
             )
         if name not in present:
-            present[name] = np.unique(array)
-        axes = get_axis_mask(record["directions"])
+            present[name] = np.unique(array)  # type: ignore[arg-type,assignment]
+
+        axes = get_axis_mask(directions=record["directions"])
         connections = CONNECTION_CODES[record["connections"]]
         source = int(record["source_region"])
         target = int(record["target_region"])
@@ -183,14 +184,15 @@ def build_region_multipliers(
                 value = (multiplier, axes, connections)
                 if first == second:
                     if source >= 0 and target >= 0:
-                        same.setdefault(name, {})[first] = value
+                        same.setdefault(name, {})[first] = value  # type: ignore[arg-type,assignment]
                     continue
-                pairs.setdefault(name, {})[min(first, second), max(first, second)] = value
+                pairs.setdefault(name, {})[min(first, second), max(first, second)] = value  # type: ignore[arg-type,assignment]
 
     tables = []
     for name in dict.fromkeys([*pairs, *same]):
         pair_items = sorted(
-            (get_pair_key(low, high), value) for (low, high), value in pairs.get(name, {}).items()
+            (get_pair_key(first=low, second=high), value)
+            for (low, high), value in pairs.get(name, {}).items()
         )
         same_items = sorted(same.get(name, {}).items())
         tables.append(
@@ -282,31 +284,41 @@ def get_region_multiplier(
             position < pair_keys.shape[0]
             and pair_keys[position] == key
             and applies(
-                pair_connections[position], pair_axes[position], axis, adjacent, touches_aquifer
+                connections=pair_connections[position],
+                axes=pair_axes[position],
+                axis=axis,
+                adjacent=adjacent,
+                touches_aquifer=touches_aquifer,
             )
         ):
             multiplier *= pair_values[position]
+
     if same_keys.shape[0] > 0:
         position = np.searchsorted(same_keys, first_region)
         if (
             position < same_keys.shape[0]
             and same_keys[position] == first_region
             and applies(
-                same_connections[position], same_axes[position], axis, adjacent, touches_aquifer
+                connections=same_connections[position],
+                axes=same_axes[position],
+                axis=axis,
+                adjacent=adjacent,
+                touches_aquifer=touches_aquifer,
             )
         ):
             multiplier *= same_values[position]
+
         if second_region != first_region:
             position = np.searchsorted(same_keys, second_region)
             if (
                 position < same_keys.shape[0]
                 and same_keys[position] == second_region
                 and applies(
-                    same_connections[position],
-                    same_axes[position],
-                    axis,
-                    adjacent,
-                    touches_aquifer,
+                    connections=same_connections[position],
+                    axes=same_axes[position],
+                    axis=axis,
+                    adjacent=adjacent,
+                    touches_aquifer=touches_aquifer,
                 )
             ):
                 multiplier *= same_values[position]
@@ -315,10 +327,10 @@ def get_region_multiplier(
 
 @numba.njit(parallel=True, cache=True)
 def apply_interior_region_multipliers(
-    transmissibilities: FloatArray[OneDimension],
+    transmissibilities: NumberArray[OneDimension],
     interior_face_indices: IntArray[OneDimension],
     face_cell_indices: IntArray[TwoDimensions],
-    face_unit_normals: FloatArray[TwoDimensions],
+    face_unit_normals: NumberArray[TwoDimensions],
     region: IntCellArray,
     aquifer: IntCellArray,
     has_aquifers: bool,
@@ -386,27 +398,28 @@ def apply_interior_region_multipliers(
                 axis = 1
             else:
                 axis = 2
+
         touches_aquifer = has_aquifers and (aquifer[first] > 0 or aquifer[second] > 0)
         transmissibilities[position] *= get_region_multiplier(
-            region[first],
-            region[second],
-            axis,
-            adjacent,
-            touches_aquifer,
-            pair_keys,
-            pair_values,
-            pair_axes,
-            pair_connections,
-            same_keys,
-            same_values,
-            same_axes,
-            same_connections,
+            first_region=region[first],  # type: ignore[arg-type]
+            second_region=region[second],  # type: ignore[arg-type]
+            axis=axis,
+            adjacent=adjacent,
+            touches_aquifer=touches_aquifer,  # type: ignore[arg-type]
+            pair_keys=pair_keys,
+            pair_values=pair_values,
+            pair_axes=pair_axes,
+            pair_connections=pair_connections,
+            same_keys=same_keys,
+            same_values=same_values,
+            same_axes=same_axes,
+            same_connections=same_connections,
         )
 
 
 @numba.njit(cache=True)
 def apply_nnc_region_multipliers(
-    transmissibilities: FloatArray[OneDimension],
+    transmissibilities: NumberArray[OneDimension],
     nnc_cell_indices: IntArray[TwoDimensions],
     region: IntCellArray,
     aquifer: IntCellArray,
@@ -444,19 +457,19 @@ def apply_nnc_region_multipliers(
         second = nnc_cell_indices[position, 1]
         touches_aquifer = has_aquifers and (aquifer[first] > 0 or aquifer[second] > 0)
         transmissibilities[position] *= get_region_multiplier(
-            region[first],
-            region[second],
-            -1,
-            False,
-            touches_aquifer,
-            pair_keys,
-            pair_values,
-            pair_axes,
-            pair_connections,
-            same_keys,
-            same_values,
-            same_axes,
-            same_connections,
+            first_region=region[first],  # type: ignore[arg-type]
+            second_region=region[second],  # type: ignore[arg-type]
+            axis=-1,
+            adjacent=False,
+            touches_aquifer=touches_aquifer,  # type: ignore[arg-type]
+            pair_keys=pair_keys,
+            pair_values=pair_values,
+            pair_axes=pair_axes,
+            pair_connections=pair_connections,
+            same_keys=same_keys,
+            same_values=same_values,
+            same_axes=same_axes,
+            same_connections=same_connections,
         )
 
 
@@ -464,11 +477,11 @@ def apply_region_multipliers(
     *,
     tables: tuple[RegionMultipliers, ...],
     regions: "Regions",
-    interior_transmissibilities: FloatArray[OneDimension],
+    interior_transmissibilities: NumberArray[OneDimension],
     interior_face_indices: IntArray[OneDimension],
     face_cell_indices: IntArray[TwoDimensions],
-    face_unit_normals: FloatArray[TwoDimensions],
-    nnc_transmissibilities: FloatArray[OneDimension] | None,
+    face_unit_normals: NumberArray[TwoDimensions],
+    nnc_transmissibilities: NumberArray[OneDimension] | None,
     nnc_cell_indices: IntArray[TwoDimensions] | None,
     dimensions: tuple[Integer, Integer, Integer] | None,
 ) -> None:
@@ -493,35 +506,39 @@ def apply_region_multipliers(
     nx, ny, nz = dimensions if dimensions is not None else (0, 0, 0)
     for table in tables:
         region = getattr(regions, table.array)
-        arrays = (
-            table.pair_keys,
-            table.pair_values,
-            table.pair_axes,
-            table.pair_connections,
-            table.same_keys,
-            table.same_values,
-            table.same_axes,
-            table.same_connections,
-        )
         apply_interior_region_multipliers(
-            interior_transmissibilities,
-            interior_face_indices,
-            face_cell_indices,
-            face_unit_normals,
-            region,
-            aquifer,
-            has_aquifers,
-            nx,
-            ny,
-            nz,
-            *arrays,
+            transmissibilities=interior_transmissibilities,  # type: ignore[arg-type]
+            interior_face_indices=interior_face_indices,
+            face_cell_indices=face_cell_indices,
+            face_unit_normals=face_unit_normals,  # type: ignore[arg-type]
+            region=region,
+            aquifer=aquifer,
+            has_aquifers=has_aquifers,
+            nx=nx,
+            ny=ny,
+            nz=nz,
+            pair_keys=table.pair_keys,
+            pair_values=table.pair_values,
+            pair_axes=table.pair_axes,
+            pair_connections=table.pair_connections,
+            same_keys=table.same_keys,
+            same_values=table.same_values,
+            same_axes=table.same_axes,
+            same_connections=table.same_connections,
         )
         if nnc_transmissibilities is not None and nnc_cell_indices is not None:
             apply_nnc_region_multipliers(
-                nnc_transmissibilities,
-                nnc_cell_indices,
-                region,
-                aquifer,
-                has_aquifers,
-                *arrays,
+                transmissibilities=nnc_transmissibilities,
+                nnc_cell_indices=nnc_cell_indices,
+                region=region,
+                aquifer=aquifer,
+                has_aquifers=has_aquifers,
+                pair_keys=table.pair_keys,
+                pair_values=table.pair_values,
+                pair_axes=table.pair_axes,
+                pair_connections=table.pair_connections,
+                same_keys=table.same_keys,
+                same_values=table.same_values,
+                same_axes=table.same_axes,
+                same_connections=table.same_connections,
             )

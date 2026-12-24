@@ -7,7 +7,10 @@ from typing_extensions import Self
 
 from bores.deck.file import DeckFile
 from bores.errors import ValidationError
-from bores.reservoir.multregt import RegionMultipliers, build_region_multipliers
+from bores.reservoir.transmissibility.region_multipliers import (
+    RegionMultipliers,
+    build_region_multipliers,
+)
 from bores.types import (
     Boolean,
     BooleanCellArray,

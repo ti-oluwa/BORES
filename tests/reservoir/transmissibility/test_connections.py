@@ -1,4 +1,4 @@
-"""Tests for `bores.reservoir.transmissibility`."""
+"""Tests for `bores.reservoir.transmissibility.connections`."""
 
 import numpy as np
 import pytest
@@ -7,7 +7,7 @@ from bores.grids.base import Grid
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.grids.factories.corner_point import make_corner_point_grid
 from bores.reservoir.rock import Permeability, Rock
-from bores.reservoir.transmissibility import (
+from bores.reservoir.transmissibility.connections import (
     ConnectionTransmissibilities,
     compute_connection_transmissibilities,
     compute_half_transmissibility,
