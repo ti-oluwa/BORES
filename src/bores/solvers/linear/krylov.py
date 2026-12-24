@@ -319,7 +319,6 @@ def arnoldi_least_squares(
     tolerance: Number,
     projections: npt.NDArray,
     projection_count: Integer,
-    augment_z: npt.NDArray,
     augment_w: npt.NDArray,
     augment_count: Integer,
     basis: npt.NDArray,
@@ -348,7 +347,6 @@ def arnoldi_least_squares(
     :param tolerance: The residual of the least squares problem at which to stop.
     :param projections: Rows to project out, of which `projection_count` are used.
     :param projection_count: How many rows of `projections` are used.
-    :param augment_z: Directions to try first, of which `augment_count` are used.
     :param augment_w: The products with `A M^-1` of the directions to try first.
     :param augment_count: How many augmentation vectors are used.
     :param basis: Shape `(steps + augment_count + 1, n)` the orthonormal basis, written.
@@ -623,7 +621,6 @@ def solve_krylov_block_ilu_3x3(
                 tolerance=target / beta,
                 projections=z_store,
                 projection_count=held,
-                augment_z=z_store,
                 augment_w=w_store,
                 augment_count=0,
                 basis=basis,
@@ -648,7 +645,6 @@ def solve_krylov_block_ilu_3x3(
                 tolerance=target / beta,
                 projections=z_store,
                 projection_count=0,
-                augment_z=z_store,
                 augment_w=w_store,
                 augment_count=augmented,
                 basis=basis,
