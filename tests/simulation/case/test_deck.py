@@ -16,7 +16,7 @@ from bores.errors import CaseLoadError, ValidationError
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.deck import load_summary_schedule
 from bores.types import Boolean
-from tests.factories import SPE1_DECK
+from tests.factories import SPE1_DECK, SPE3_DECK
 
 
 @pytest.fixture(scope="module")
@@ -286,3 +286,45 @@ class TestMultregtDeck:
         np.testing.assert_array_equal(
             horizontal.transmissibilities.interior, plain.transmissibilities.interior
         )
+
+
+def deck_with(tmp_path: Path, extra: str) -> DeckFile:
+    """SPE1 with `extra` appended to its text."""
+    path = tmp_path / "with_extra.DATA"
+    path.write_text(SPE1_DECK.read_text(encoding="utf-8") + "\n" + extra, encoding="utf-8")
+    return DeckFile(path, encoding="utf-8")
+
+
+class TestUnreadFlowKeywordWarning:
+    """A deck keyword that changes flow or pore volume but is not read is warned about."""
+
+    @pytest.mark.parametrize("keyword", case_deck.UNREAD_FLOW_KEYWORDS)
+    def test_each_keyword_warns_once_and_is_named(self, tmp_path: Path, keyword: str) -> None:
+        deck_file = deck_with(tmp_path, f"{keyword}\n 1 /\n")
+        with pytest.warns(UserWarning) as recorded:
+            found = case_deck.warn_unread_flow_keywords(deck_file, title="t")
+        assert found == [keyword]
+        assert len(recorded) == 1
+        assert keyword in str(recorded[0].message)
+        assert recorded[0].filename == __file__
+
+    def test_every_keyword_found_is_named_in_one_warning(self, tmp_path: Path) -> None:
+        deck_file = deck_with(tmp_path, "THPRES\n 1 2 3 /\n/\nMINPVV\n 1 /\n")
+        with pytest.warns(UserWarning) as recorded:
+            case_deck.warn_unread_flow_keywords(deck_file, title="t")
+        assert len(recorded) == 1
+        assert "THPRES" in str(recorded[0].message)
+        assert "MINPVV" in str(recorded[0].message)
+
+    @pytest.mark.parametrize("deck_path", [SPE1_DECK, SPE3_DECK])
+    def test_a_deck_without_them_does_not_warn(self, deck_path: Path) -> None:
+        deck_file = DeckFile(deck_path, encoding="utf-8")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert case_deck.warn_unread_flow_keywords(deck_file, title="t") == []
+
+    def test_keywords_the_code_reads_do_not_warn(self, tmp_path: Path) -> None:
+        deck_file = deck_with(tmp_path, "MINPV\n 1 /\nMULTX\n 1 /\nPINCH\n /\n")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert case_deck.warn_unread_flow_keywords(deck_file, title="t") == []

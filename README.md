@@ -29,7 +29,7 @@ BORES is mid-rewrite, moving from a Cartesian-only model to free-form grids (cor
 - A fully implicit black-oil solver (Newton with CPR-style linear solves, regime switching, coupled wells and aquifers) behind `bores.run`.
 - Grids, PVT, relative permeability and capillary pressure with hysteresis and end-point scaling, rock compressibility, wells (BHP and rate control, multi-lateral, wellbore hydraulics), a schedule and event API, adaptive time stepping, summary vectors and logging.
 
-**Limits**: plain Killough and Carlson hysteresis on parametric curves, `PPCWMAX` and `DIRECT` are not supported yet, and CO2 injection into brine does not converge reliably. Results are not validated against another simulator.
+**Limits**: `TRANX`, `TRANY`, `TRANZ`, `MULTPV`, `EDITNNC`, `MINPORV`, `MINPVV` and `THPRES` are not read (a deck that has them gets a warning), plain Killough and Carlson hysteresis on parametric curves, `PPCWMAX` and `DIRECT` are not supported yet, and CO2 injection into brine does not converge reliably. Results are not validated against another simulator.
 
 ## Installation
 

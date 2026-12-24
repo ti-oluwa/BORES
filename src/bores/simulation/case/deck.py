@@ -77,6 +77,42 @@ __all__ = ["check_cell_counts", "check_deck_requirements", "load_case", "load_su
 logger = logging.getLogger(__name__)
 
 
+UNREAD_FLOW_KEYWORDS: tuple[str, ...] = (
+    "TRANX",
+    "TRANY",
+    "TRANZ",
+    "MULTPV",
+    "EDITNNC",
+    "MINPORV",
+    "MINPVV",
+    "THPRES",
+)
+"""Deck keywords that change the flow between cells or the pore volume, and that are not read."""
+
+
+def warn_unread_flow_keywords(
+    deck_file: DeckFile, *, title: str, stacklevel: int = 2
+) -> list[str]:
+    """
+    Warns about deck keywords that change flow or pore volume but are not read.
+
+    :param deck_file: The deck to check.
+    :param title: The deck's title, for the message.
+    :param stacklevel: The `warnings.warn` stack level the warning points at.
+    :returns: The keywords found, in the order of `UNREAD_FLOW_KEYWORDS`. Empty if none.
+    """
+    found = [keyword for keyword in UNREAD_FLOW_KEYWORDS if deck_file.has(keyword)]
+    if found:
+        names = ", ".join(f"`{keyword}`" for keyword in found)
+        warnings.warn(
+            f"The deck {title!r} uses {names}, which change the flow between cells or the pore "
+            "volume and are not read, so they have no effect on the result.",
+            UserWarning,
+            stacklevel=stacklevel,
+        )
+    return found
+
+
 def load_summary_schedule(
     deck_file: DeckFile,
     *,
@@ -456,6 +492,7 @@ def load_case(
         needs_wells=wells is None,
     )
     warn_deck_dimensions(deck_file)
+    warn_unread_flow_keywords(deck_file, title=title, stacklevel=3)
 
     deck_unit_system = deck_file.unit_system
     unit_system = unit_system if unit_system is not None else deck_unit_system
