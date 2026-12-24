@@ -276,6 +276,7 @@ def make_corner_point_grid(
         cell_min_xyz,
         cell_max_xyz,
         mirrored,
+        face_side_offsets,
     ) = compute_corner_point_geometry(
         coord=coord_array,  # type: ignore[arg-type]
         zcorn=zcorn_array,  # type: ignore[arg-type]
@@ -352,6 +353,7 @@ def make_corner_point_grid(
         cell_centroids=cell_centroids,
         cell_min_xyz=cell_min_xyz,
         cell_max_xyz=cell_max_xyz,
+        face_side_offsets=face_side_offsets,
         unit_system=unit_system,
         dimensions=GridDimensions(nx, ny, nz),
         metadata={**(metadata or {}), "mirrored_frame": mirrored},
@@ -2146,6 +2148,181 @@ def merge_coincident_points(
     )
 
 
+CELL_SIDE_CORNERS: IntArray[TwoDimensions] = np.array(  # type: ignore[assignment]
+    [
+        [0, 2, 4, 6],  # -x
+        [1, 3, 5, 7],  # +x
+        [0, 1, 4, 5],  # -y
+        [2, 3, 6, 7],  # +y
+        [0, 1, 2, 3],  # top
+        [4, 5, 6, 7],  # bottom
+    ],
+    dtype=np.int64,
+)
+"""Shape `(6, 4)` corners (`compute_cell_corner_coordinates` order) of each side of a cell. Sides
+come in pairs, so that `side ^ 1` is the side facing it."""
+
+LOCAL_FACE_TO_SIDE: IntArray[OneDimension] = np.array([4, 5, 2, 3, 0, 1], dtype=np.int64)  # type: ignore[assignment]
+"""Maps the local face index of a registered face (see `HEXAHEDRON_FACES_ZDOWN`) to a row of
+`CELL_SIDE_CORNERS`."""
+
+
+@numba.njit(parallel=True, cache=True)
+def compute_polygon_normals(
+    points: NumberArray[TwoDimensions], point_offsets: IntArray[OneDimension]
+) -> NumberArray[TwoDimensions]:
+    """
+    Returns the area-weighted normal of each polygon of a point list, in the order stored.
+
+    :param points: Shape `(n_points, 3)` polygon points, one polygon after another.
+    :param point_offsets: Shape `(n_polygons + 1,)` where each polygon starts in `points`.
+    :returns: Shape `(n_polygons, 3)` normals, not normalised.
+    """
+    n_polygons = point_offsets.shape[0] - 1
+    normals = np.zeros((max(n_polygons, 0), 3), dtype=np.float64)
+    for polygon in numba.prange(n_polygons):  # type: ignore[attr-defined]
+        start = point_offsets[polygon]
+        end = point_offsets[polygon + 1]
+        for index in range(start, end):
+            following = start if index + 1 == end else index + 1
+            normals[polygon, 0] += (
+                points[index, 1] * points[following, 2] - points[index, 2] * points[following, 1]
+            )
+            normals[polygon, 1] += (
+                points[index, 2] * points[following, 0] - points[index, 0] * points[following, 2]
+            )
+            normals[polygon, 2] += (
+                points[index, 0] * points[following, 1] - points[index, 1] * points[following, 0]
+            )
+    return normals
+
+
+@numba.njit(cache=True, inline="always")
+def get_side_vector(
+    corner_coordinates: NumberArray[ThreeDimensions],
+    cell: Integer,
+    side: Integer,
+    side_corners: IntArray[TwoDimensions],
+    out: NumberArray[OneDimension],
+) -> None:
+    """
+    Writes into `out` the vector from the centre of a cell (the mean of its eight corners) to the
+    centre of one of its sides (the mean of the side's four corners).
+
+    :param corner_coordinates: Shape `(n_cells, 8, 3)` corner coordinates of every cell.
+    :param cell: Flat index of the cell.
+    :param side: Row of `side_corners`.
+    :param side_corners: Shape `(6, 4)` corners of each side.
+    :param out: Shape `(3,)` receives the vector.
+    """
+    for axis in range(3):
+        centre = 0.0
+        for corner in range(8):
+            centre += corner_coordinates[cell, corner, axis]
+        side_centre = 0.0
+        for position in range(4):
+            side_centre += corner_coordinates[cell, side_corners[side, position], axis]
+        out[axis] = side_centre / 4.0 - centre / 8.0
+
+
+@numba.njit(parallel=True, cache=True)
+def compute_face_side_offsets(
+    corner_coordinates: NumberArray[ThreeDimensions],
+    face_cell_pairs: IntArray[TwoDimensions],
+    owner_sides: IntArray[OneDimension],
+    boundary_normals: NumberArray[TwoDimensions],
+    first_boundary_normal: Integer,
+    nx: Integer,
+    ny: Integer,
+    side_corners: IntArray[TwoDimensions],
+) -> NumberArray[ThreeDimensions]:
+    """
+    Returns, for each face and each of its two cells, the vector from the cell's centre (the
+    mean of its eight corners) to the centre (mean of the four corners) of the cell's own side
+    that holds the face.
+
+    Two cells that share a face are neighbours in the index grid or lie in the same column, so
+    the side follows from how their `i`, `j` and `k` differ. A face with no neighbour whose side
+    is not given takes the side whose direction from the cell centre best matches the face normal.
+
+    :param corner_coordinates: Shape `(n_cells, 8, 3)` corner coordinates of every cell.
+    :param face_cell_pairs: Shape `(n_faces, 2)` owner and neighbour of each face, `-1` for none.
+    :param owner_sides: Shape `(n_faces,)` row of `side_corners` of the owner's side, or `-1`
+        where it is to be found.
+    :param boundary_normals: Shape `(n_normals, 3)` normal out of the owner of each face from
+        `first_boundary_normal` on, read only for a face with no neighbour and no given side.
+    :param first_boundary_normal: Face that the first row of `boundary_normals` belongs to.
+    :param nx: Cells in x.
+    :param ny: Cells in y.
+    :param side_corners: Shape `(6, 4)` corners of each side, sides in pairs facing each other.
+    :returns: Shape `(n_faces, 2, 3)` vectors, zero for a missing neighbour.
+    """
+    n_faces = face_cell_pairs.shape[0]
+    layer = nx * ny
+    offsets = np.zeros((n_faces, 2, 3), dtype=np.float64)
+    for face in numba.prange(n_faces):  # type: ignore[attr-defined]
+        owner = face_cell_pairs[face, 0]
+        neighbour = face_cell_pairs[face, 1]
+        side = owner_sides[face]
+        vector = np.empty(3, dtype=np.float64)
+        if side < 0 and neighbour >= 0:
+            delta_i = neighbour % nx - owner % nx
+            delta_j = (neighbour % layer) // nx - (owner % layer) // nx
+            delta_k = neighbour // layer - owner // layer
+            if delta_i != 0:
+                side = 1 if delta_i > 0 else 0
+            elif delta_j != 0:
+                side = 3 if delta_j > 0 else 2
+            else:
+                side = 5 if delta_k > 0 else 4
+        elif side < 0:
+            row = face - first_boundary_normal
+            normal_length = np.sqrt(
+                boundary_normals[row, 0] ** 2
+                + boundary_normals[row, 1] ** 2
+                + boundary_normals[row, 2] ** 2
+            )
+            best = -np.inf
+            for candidate in range(6):
+                get_side_vector(
+                    corner_coordinates=corner_coordinates,
+                    cell=owner,
+                    side=candidate,
+                    side_corners=side_corners,
+                    out=vector,
+                )
+                length = np.sqrt(vector[0] ** 2 + vector[1] ** 2 + vector[2] ** 2)
+                alignment = (
+                    vector[0] * boundary_normals[row, 0]
+                    + vector[1] * boundary_normals[row, 1]
+                    + vector[2] * boundary_normals[row, 2]
+                ) / max(length * normal_length, 1e-300)
+                if alignment > best:
+                    best = alignment
+                    side = candidate
+
+        get_side_vector(
+            corner_coordinates=corner_coordinates,
+            cell=owner,
+            side=side,
+            side_corners=side_corners,
+            out=vector,
+        )
+        for axis in range(3):
+            offsets[face, 0, axis] = vector[axis]
+        if neighbour >= 0:
+            get_side_vector(
+                corner_coordinates=corner_coordinates,
+                cell=neighbour,
+                side=side ^ 1,
+                side_corners=side_corners,
+                out=vector,
+            )
+            for axis in range(3):
+                offsets[face, 1, axis] = vector[axis]
+    return offsets
+
+
 def compute_corner_point_geometry(
     coord: CoordArray,
     zcorn: ZCornArray,
@@ -2166,6 +2343,7 @@ def compute_corner_point_geometry(
     NumberArray[TwoDimensions],
     NumberArray[TwoDimensions],
     bool,
+    NumberArray[ThreeDimensions],
 ]:
     """
     Computes 3-D corner coordinates and builds face arrays for a corner-point grid.
@@ -2183,11 +2361,12 @@ def compute_corner_point_geometry(
         (`j` running towards -y, or `k` running upwards) looks like.
     :param on_inverted_cells: Whether inverted active cells raise, are deactivated, or are
         kept with the magnitude of their volume.
-    :returns: 10-tuple `(vertex_coordinates, face_vertex_indices,
+    :returns: 12-tuple `(vertex_coordinates, face_vertex_indices,
         face_vertex_offsets, face_cell_indices, face_connection_types, cell_statuses,
-        cell_volumes, cell_centroids, cell_min_xyz, cell_max_xyz, mirrored)`. The last two
-        arrays are the bounding box of each cell's own corners, and `mirrored` is the frame
-        the volumes and winding were computed for. Cells are
+        cell_volumes, cell_centroids, cell_min_xyz, cell_max_xyz, mirrored, face_side_offsets)`.
+        `cell_min_xyz` and `cell_max_xyz` are the bounding box of each cell's own corners,
+        `mirrored` is the frame the volumes and winding were computed for, and
+        `face_side_offsets` is `Grid.face_side_offsets`. Cells are
         numbered by their full-grid flat index `i + j * nx + k * nx * ny`. Inactive cells
         keep their index, have status `INACTIVE`, zero volume and no faces.
     :raises InvalidGridError: If no active cells are found, or if active cells are inverted
@@ -2314,6 +2493,22 @@ def compute_corner_point_geometry(
         int(ConnectionType.INTERIOR_FACE),
     ).astype(np.int8)
 
+    face_side_offsets = compute_face_side_offsets(
+        corner_coordinates=corner_coordinates,
+        face_cell_pairs=face_cell_pairs,  # type: ignore[arg-type]
+        owner_sides=np.concatenate([  # type: ignore[arg-type]
+            LOCAL_FACE_TO_SIDE[registry.local_indices[kept]],
+            np.full(len(new_faces.owner_cells), -1, dtype=np.int64),
+        ]),
+        boundary_normals=compute_polygon_normals(
+            points=new_faces.points, point_offsets=new_faces.point_offsets
+        ),
+        first_boundary_normal=len(kept_vertices),
+        nx=nx_cells,
+        ny=ny_cells,
+        side_corners=CELL_SIDE_CORNERS,
+    )
+
     cell_volumes, cell_centroids = compute_oriented_cell_volumes(
         corner_global=corner_global,
         vtk_to_corner=vtk_to_corner,
@@ -2354,6 +2549,7 @@ def compute_corner_point_geometry(
         cell_centroids,
         *compute_corner_bounds(corner_coordinates=corner_coordinates),
         mirrored,
+        face_side_offsets,
     )
 
 

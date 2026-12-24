@@ -33,6 +33,7 @@ from bores.types import (
     NumberArray,
     NumberOrArray,
     OneDimension,
+    ThreeDimensions,
     TwoDimensions,
     UnitSystem,
 )
@@ -853,6 +854,14 @@ class Grid:
     `cell_min_xyz`.
     """
 
+    face_side_offsets: NumberArray[ThreeDimensions] | None = attrs.field(default=None)
+    """
+    Shape `(n_faces, 2, 3)` - vector from each cell's centre to the centre of its own side that
+    holds the face, for the owner (`[:, 0]`) and the neighbour (`[:, 1]`, zero on a boundary
+    face). A face that covers part of a side has the same vector as the whole side. `None` when
+    the factory does not supply it.
+    """
+
     bounding_box: tuple[Float, Float, Float, Float, Float, Float] = attrs.field(init=False)
     """Global AABB: `(x_min, x_max, y_min, y_max, z_min, z_max)`."""
 
@@ -1114,6 +1123,15 @@ class Grid:
                 raise InvalidPointArrayError(
                     f"`cell_min_xyz` and `cell_max_xyz` must have shape ({n_cells}, 3), be finite "
                     "and satisfy min <= max."
+                )
+        if self.face_side_offsets is not None:
+            n_faces = self.face_cell_indices.shape[0]
+            if (
+                self.face_side_offsets.shape != (n_faces, 2, 3)
+                or not np.isfinite(self.face_side_offsets).all()
+            ):
+                raise InvalidPointArrayError(
+                    f"`face_side_offsets` must have shape ({n_faces}, 2, 3) and be finite."
                 )
         if self.cell_centroids is not None:
             if (
@@ -2421,6 +2439,8 @@ class Grid:
         cell_min_xyz = scale(self.cell_min_xyz, length_factor)
         cell_max_xyz = scale(self.cell_max_xyz, length_factor)
 
+        face_side_offsets = scale(self.face_side_offsets, length_factor)
+
         # Flow transmissibility has units of volumetric rate x viscosity / pressure.
         nnc_transmissibilities = scale(
             self.nnc_transmissibilities,
@@ -2448,6 +2468,7 @@ class Grid:
             cell_centroids=cell_centroids,
             cell_min_xyz=cell_min_xyz,
             cell_max_xyz=cell_max_xyz,
+            face_side_offsets=face_side_offsets,
             nnc_transmissibilities=nnc_transmissibilities,
             metadata=metadata,
             unit_system=target,

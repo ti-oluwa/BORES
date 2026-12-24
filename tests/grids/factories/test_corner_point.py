@@ -924,3 +924,49 @@ class TestPillarExtrapolation:
         assert loaded.n_faces == grid.n_faces
         assert np.allclose(np.sort(loaded.cell_volumes), np.sort(grid.cell_volumes))
         assert not [w for w in recwarn if "bounding box" in str(w.message)]
+
+
+class TestFaceSideOffsets:
+    """Each face holds, per cell, the vector from the cell's centre to the centre of its own side."""
+
+    @staticmethod
+    def make_staggered_grid() -> Grid:
+        top = np.array([[[0.0, 5.0]], [[10.0, 15.0]]])
+        return build_grid(top, np.full_like(top, 10.0), [20.0, 20.0], [50.0])
+
+    def test_a_whole_face_points_to_the_middle_of_each_cells_side(self) -> None:
+        grid = build_grid(np.zeros((1, 1, 2)), np.full((1, 1, 2), 10.0), [20.0, 20.0], [50.0])
+        face = next(
+            face for face in range(grid.n_faces) if (grid.face_cell_indices[face] >= 0).all()
+        )
+        owner, neighbour = grid.face_cell_indices[face]
+        offsets = grid.face_side_offsets[face]
+        expected = 10.0 if owner < neighbour else -10.0
+        assert offsets[0] == pytest.approx([expected, 0.0, 0.0])
+        assert offsets[1] == pytest.approx([-expected, 0.0, 0.0])
+
+    def test_a_partly_covered_side_has_the_vector_of_the_whole_side(self) -> None:
+        grid = self.make_staggered_grid()
+        for face in range(grid.n_faces):
+            owner, neighbour = grid.face_cell_indices[face]
+            if neighbour < 0 or owner % 2 == neighbour % 2:
+                continue
+            assert abs(grid.face_side_offsets[face, 0, 0]) == pytest.approx(10.0)
+            assert grid.face_side_offsets[face, 0, 1:] == pytest.approx([0.0, 0.0])
+
+    def test_a_boundary_face_has_no_neighbour_vector(self) -> None:
+        grid = self.make_staggered_grid()
+        assert (grid.face_side_offsets[grid.boundary_face_indices, 1] == 0.0).all()
+
+    def test_converting_the_unit_system_scales_the_vectors(self) -> None:
+        grid = self.make_staggered_grid()
+        converted = grid.convert(UnitSystem.METRIC)
+        np.testing.assert_allclose(
+            converted.face_side_offsets, grid.face_side_offsets * 0.3048, rtol=1e-6
+        )
+
+    def test_a_stepped_grid_has_opposite_vectors_on_the_two_sides_of_a_face(self) -> None:
+        grid = self.make_staggered_grid()
+        interior = grid.interior_face_indices
+        offsets = grid.face_side_offsets[interior]
+        np.testing.assert_allclose(offsets[:, 0, 0], -offsets[:, 1, 0], atol=1e-9)
