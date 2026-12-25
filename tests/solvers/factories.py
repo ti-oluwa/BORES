@@ -260,6 +260,9 @@ DECKS = {
     "three_phase_group_shortfall": lambda: with_group_shortfall(
         without_drsdt(SPE1_DECK.read_text(encoding="utf-8")), group="G1", oil_rate=30000.0
     ),
+    "three_phase_two_producers": lambda: with_group_shortfall(
+        without_drsdt(SPE1_DECK.read_text(encoding="utf-8")), group="G1", oil_rate=5000.0
+    ).replace("'GRUP'   100000   4*   4300", "'GRUP'   100000   4*   1000"),
     "three_phase_depletion": lambda: as_depletion(without_drsdt(SPE1_DECK.read_text())),
     "three_phase_capillary": lambda: with_capillary_pressure(without_drsdt(SPE1_DECK.read_text())),
     "three_phase_scaled": lambda: with_endpoint_scaling(without_drsdt(SPE1_DECK.read_text())),

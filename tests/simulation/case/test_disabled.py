@@ -317,6 +317,51 @@ class TestGroupControls:
         assert first == pytest.approx(plain["rates"][0]["PROD"][0], rel=1e-6)  # type: ignore[index]
 
 
+def build_two_producer_case() -> SimulationCase:
+    """SPE1 with producers PROD and PROD2 and an injector in a group held to an oil rate, short."""
+    case, _, _ = make_fresh_case(name="three_phase_two_producers")
+    return case.update(
+        runspec=lambda runspec: runspec.update(
+            timer=attrs.evolve(runspec.timer, simulation_time=3.0)
+        )
+    )
+
+
+def group_oil_rates(result: dict[str, object], names: tuple[str, ...]) -> list[float]:
+    """The summed oil rate of the wells `names` at each step, a well that does not flow as zero."""
+    return [
+        sum(0.0 if rates[name][0] != rates[name][0] else rates[name][0] for name in names)
+        for rates in result["rates"]  # type: ignore[attr-defined]
+    ]
+
+
+class TestGroupWithSeveralProducers:
+    def test_the_producers_left_carry_the_group_target_as_if_the_disabled_one_never_was(
+        self,
+    ) -> None:
+        result = finish(build_two_producer_case().disable(wells="PROD2"))
+        reference = finish(build_group_case())
+        assert result["closure"] < 1e-6
+        assert all(flows_nothing(rates["PROD2"]) for rates in result["rates"])  # type: ignore[attr-defined]
+        carried = group_oil_rates(result, ("PROD", "PROD2"))
+        np.testing.assert_allclose(carried, group_oil_rates(reference, ("PROD",)), rtol=1e-9)
+        np.testing.assert_allclose(carried, 5000.0, rtol=1e-6)
+
+    def test_the_target_is_shared_by_both_producers_when_none_is_disabled(self) -> None:
+        result = finish(build_two_producer_case())
+        np.testing.assert_allclose(group_oil_rates(result, ("PROD", "PROD2")), 5000.0, rtol=1e-6)
+        assert all(rates["PROD2"][0] > 0.0 for rates in result["rates"])  # type: ignore[attr-defined]
+
+    def test_the_injector_and_a_producer_disabled_together_leave_the_other_on_target(self) -> None:
+        result = finish(build_two_producer_case().disable(wells=("INJ", "PROD2")))
+        assert result["closure"] < 1e-6
+        for name in ("INJ", "PROD2"):
+            assert all(flows_nothing(rates[name]) for rates in result["rates"])  # type: ignore[attr-defined]
+        carried = group_oil_rates(result, ("PROD",))
+        assert all(rate > 0.0 for rate in carried)
+        assert carried[0] == pytest.approx(5000.0, rel=1e-6)
+
+
 class TestResilience:
     def test_the_case_it_was_made_from_is_left_as_it_was(self) -> None:
         item = at(time=3.0, action=ActivateWells(well_names=("INJ",)))
