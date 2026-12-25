@@ -33,7 +33,7 @@ from tests.solvers.factories import (
     make_case_with_wells,
     make_tiny_case,
 )
-from tests.solvers.scenarios import SINGLE_PRECISION_NOISE, step_sizes
+from tests.solvers.scenarios import SINGLE_PRECISION_NOISE, step_sizes, switch_to_saturated_gas
 from tests.solvers.test_assembly_kernel import PAIRS
 from tests.solvers.test_boundary import (
     COMPONENT_ROW,
@@ -1005,6 +1005,71 @@ class TestGasDissolvedInWaterAtTheWells:
         )
         # and the derivative against the cell's pressure is carried too, as the third row
         assert np.any(coupling.derivatives.dr_dx[:slots, 2, 0] != 0.0)
+
+
+class TestWaterVaporAtTheWells:
+    def test_the_connections_see_the_water_their_cells_gas_carries(self) -> None:
+        _, workspace = make_case_with_wells(name="vaporized_water")
+        begin_step(workspace=workspace)
+        assemble_system(workspace=workspace, time_step_size=1.0)
+        coupling = workspace.wells.coupling
+        slots = coupling.flowing_offsets[-1]
+        rows = workspace.topology.active.cell_to_row[coupling.perforation_cells[:slots]]
+        expected = workspace.properties.ratios[rows, 2]
+        assert expected.max() > 0.0
+        np.testing.assert_allclose(
+            coupling.fluids.vaporized_water_gas_ratios[:slots], expected, rtol=1e-12
+        )
+        # and its derivative against the cell's pressure is the fourth row
+        assert np.any(coupling.derivatives.dr_dx[:slots, 3, 0] != 0.0)
+
+    @pytest.mark.parametrize("name", ["three_phase", "gas_water", "dissolved_gas_in_water"])
+    def test_the_connections_of_a_model_whose_gas_carries_no_water_see_none(
+        self, name: str
+    ) -> None:
+        _, workspace = make_case_with_wells(name=name)
+        begin_step(workspace=workspace)
+        assemble_system(workspace=workspace, time_step_size=1.0)
+        coupling = workspace.wells.coupling
+        slots = coupling.flowing_offsets[-1]
+        assert not coupling.fluids.vaporized_water_gas_ratios[:slots].any()
+        assert not coupling.derivatives.dr_dx[:slots, 3, :].any()
+
+    def test_the_water_the_wells_take_is_the_water_their_surface_rates_report_vapor_included(
+        self,
+    ) -> None:
+        _, with_wells = make_case_with_bhp_wells(
+            name="vaporized_water", producer_bhp=100.0, injector_bhp=300.0
+        )
+        _, _, closed = make_tiny_case(name="vaporized_water")
+        saved = (closed.state.x.copy(), closed.state.tag.copy())
+        try:
+            for workspace in (with_wells, closed):
+                switch_to_saturated_gas(workspace, gas_saturation=0.4)
+            difference = assemble(with_wells) - assemble(closed)
+        finally:
+            closed.state.x[:] = saved[0]
+            closed.state.tag[:] = saved[1]
+        terms = with_wells.wells
+        assert terms is not None
+        wells = terms.workspace
+        rows = with_wells.topology.active.cell_to_row[terms.compiled.perforations.cell_indices]
+        densities = with_wells.static.surface_densities[rows[0]]
+        sign = np.where(terms.compiled.well_kinds == WellKind.INJECTOR, -1.0, 1.0)
+        expected_water = (
+            (sign * wells.surface_water_rates).sum()
+            * with_wells.static.stb_to_volume_factor
+            * densities[1]
+        )
+        water = (difference / with_wells.static.inverse_reference_densities).sum(axis=0)[0]
+        assert expected_water > 0.0
+        assert water == pytest.approx(expected_water, rel=1e-6)
+
+    def test_the_diagonal_blocks_match_finite_differences(self) -> None:
+        _, workspace = make_case_with_bhp_wells(
+            name="vaporized_water", producer_bhp=1500.0, injector_bhp=7000.0
+        )
+        check_diagonal_blocks_against_finite_differences(workspace)
 
 
 class TestGatheredSlotConditions:

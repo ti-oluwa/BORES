@@ -130,6 +130,32 @@ class TestWellDerivatives:
         )
         assert np.isfinite(derivatives.dq_dx).all()
 
+    @pytest.mark.parametrize(
+        ("state", "bhp", "options"),
+        [
+            (NORMAL, 1000.0, {}),
+            (NORMAL, 1500.0, dict(mode=HELD_HEADS)),
+            (CROSSFLOW, 2000.0, {}),
+            (CROSSFLOW, 2000.0, dict(mode=HELD_HEADS)),
+            (CROSSFLOW, 2000.0, dict(d_factor=2e-6)),
+        ],
+        ids=[
+            "uniform",
+            "hydrostatic",
+            "crossflow",
+            "crossflow_hydrostatic",
+            "crossflow_non_darcy",
+        ],
+    )
+    def test_a_producer_whose_gas_carries_water_has_derivatives_that_match_finite_differences(
+        self,
+        state: tuple[list[Number], list[Number], list[Number]],
+        bhp: Number,
+        options: dict[str, typing.Any],
+    ) -> None:
+        well = Well(kind="producer", bhp=bhp, water_vapor=True, **options)
+        assert_derivatives_match(well, state, bhp)
+
     def test_producer_without_crossflow_has_no_derivative_on_a_reversed_connection(self) -> None:
         well = Well(kind="producer", bhp=2000.0, allows_crossflow=False)
         assert_derivatives_match(well, CROSSFLOW, 2000.0)

@@ -39,6 +39,7 @@ class TestCrossflowContinuity:
             dissolved_gas_ratios=np.full(n, 300.0),
             dissolved_gas_water_ratios=np.full(n, water_gas_ratio),
             vaporized_oil_ratios=np.full(n, 1e-5),
+            vaporized_water_ratios=np.zeros(n),
             stb_to_volume_factor=5.615,
             relevant_oil=True,
             relevant_water=True,
@@ -88,6 +89,7 @@ class TestMixtureFractions:
             dissolved_gas_ratio=500.0,
             vaporized_oil_ratio=1e-4,
             dissolved_gas_water_ratio=0.0,
+            vaporized_water_ratio=0.0,
             stb_to_volume_factor=5.615,
         )
         values.update(overrides)
@@ -101,6 +103,65 @@ class TestMixtureFractions:
         assert composed
         assert volume == pytest.approx(expected.sum(), rel=1e-14)
         np.testing.assert_allclose([oil, water, gas], expected / expected.sum(), rtol=1e-13)
+
+    @pytest.mark.parametrize("dissolved_gas_ratio", [0.0, 500.0, 1200.0])
+    @pytest.mark.parametrize("vaporized_oil_ratio", [0.0, 1e-4, 4e-4])
+    @pytest.mark.parametrize("dissolved_gas_water_ratio", [0.0, 30.0, 200.0])
+    @pytest.mark.parametrize("vaporized_water_ratio", [0.0, 2e-5, 1e-3])
+    def test_a_stream_made_of_known_phases_splits_back_into_them_and_puts_back_together(
+        self,
+        dissolved_gas_ratio: float,
+        vaporized_oil_ratio: float,
+        dissolved_gas_water_ratio: float,
+        vaporized_water_ratio: float,
+    ) -> None:
+        # A cell's oil, water and free gas as they sit at the surface, and the stream they make
+        in_oil, in_water, free_gas = 1000.0, 200.0, 2_000_000.0
+        stream = dict(
+            oil=in_oil + vaporized_oil_ratio * free_gas,
+            water=in_water + vaporized_water_ratio * free_gas,
+            gas=free_gas + dissolved_gas_ratio * in_oil + dissolved_gas_water_ratio * in_water,
+        )
+        factors = dict(oil=1.2, water=1.0, gas=0.005)
+        oil, water, gas, volume, composed = self.split(
+            **stream,
+            oil_formation_volume_factor=factors["oil"],
+            water_formation_volume_factor=factors["water"],
+            gas_formation_volume_factor=factors["gas"],
+            dissolved_gas_ratio=dissolved_gas_ratio,
+            vaporized_oil_ratio=vaporized_oil_ratio,
+            dissolved_gas_water_ratio=dissolved_gas_water_ratio,
+            vaporized_water_ratio=vaporized_water_ratio,
+        )
+        assert composed
+        recovered = (
+            oil * volume / (factors["oil"] * 5.615),
+            water * volume / (factors["water"] * 5.615),
+            gas * volume / factors["gas"],
+        )
+        np.testing.assert_allclose(recovered, [in_oil, in_water, free_gas], rtol=1e-9)
+        put_back = (
+            recovered[0] + vaporized_oil_ratio * recovered[2],
+            recovered[1] + vaporized_water_ratio * recovered[2],
+            recovered[2]
+            + dissolved_gas_ratio * recovered[0]
+            + dissolved_gas_water_ratio * recovered[1],
+        )
+        np.testing.assert_allclose(
+            put_back, [stream["oil"], stream["water"], stream["gas"]], rtol=1e-12
+        )
+
+    def test_the_water_a_gas_carries_leaves_less_water_in_the_water_phase(self) -> None:
+        _, water, _, volume, _ = self.split(
+            oil=0.0,
+            water=200.0,
+            gas=1_000_000.0,
+            dissolved_gas_ratio=0.0,
+            vaporized_oil_ratio=0.0,
+            vaporized_water_ratio=1e-4,
+        )
+        # 1e6 scf of gas carries 100 stb of the 200 stb of water
+        assert water * volume == pytest.approx(100.0 * 1.0 * 5.615, rel=1e-12)
 
     def test_the_fractions_add_to_one(self) -> None:
         oil, water, gas, _, composed = self.split()
@@ -147,6 +208,7 @@ class TestCrossflowReturnsTheStream:
         oil_volume_factors: tuple[float, ...],
         dissolved_gas_ratios: tuple[float, ...],
         vaporized_oil_ratios: tuple[float, ...],
+        vaporized_water_ratios: tuple[float, ...] | None = None,
         allows_crossflow: bool = True,
     ) -> tuple[tuple, np.ndarray]:
         from bores.wells.runtime.workspace import accumulate_rates
@@ -166,6 +228,9 @@ class TestCrossflowReturnsTheStream:
             dissolved_gas_ratios=np.array(dissolved_gas_ratios),
             dissolved_gas_water_ratios=np.full(n, 12.0),
             vaporized_oil_ratios=np.array(vaporized_oil_ratios),
+            vaporized_water_ratios=(
+                np.zeros(n) if vaporized_water_ratios is None else np.array(vaporized_water_ratios)
+            ),
             stb_to_volume_factor=5.615,
             relevant_oil=True,
             relevant_water=True,
@@ -234,6 +299,88 @@ class TestCrossflowReturnsTheStream:
         np.testing.assert_allclose(rates[:, 0], -rates[:, 1], rtol=1e-12)
 
 
+class TestWaterVaporizedInGas:
+    """A producer brings up the water its gas carries as vapor."""
+
+    @staticmethod
+    def totals(
+        *,
+        water_mobility: float,
+        vaporized_water_ratio: float,
+        is_injector: bool = False,
+        relevant_water: bool = True,
+    ) -> tuple:
+        from bores.wells.runtime.workspace import accumulate_rates
+
+        n = 2
+        out_oil, out_water, out_gas = (np.zeros(n) for _ in range(3))
+        return accumulate_rates(
+            connection_pressures=np.full(n, 2000.0),
+            well_indices=np.full(n, 10.0),
+            reservoir_pressures=np.full(n, 2100.0),
+            oil_mobilities=np.zeros(n),
+            water_mobilities=np.full(n, water_mobility),
+            gas_mobilities=np.full(n, 0.5),
+            oil_formation_volume_factors=np.full(n, 1.2),
+            water_formation_volume_factors=np.full(n, 1.0),
+            gas_formation_volume_factors=np.full(n, 0.01),
+            dissolved_gas_ratios=np.zeros(n),
+            dissolved_gas_water_ratios=np.zeros(n),
+            vaporized_oil_ratios=np.zeros(n),
+            vaporized_water_ratios=np.full(n, vaporized_water_ratio),
+            stb_to_volume_factor=5.615,
+            relevant_oil=False,
+            relevant_water=relevant_water,
+            relevant_gas=True,
+            is_injector=is_injector,
+            radial_flow_constant=0.0063,
+            allows_crossflow=True,
+            out_connection_oil_rates=out_oil,
+            out_connection_water_rates=out_water,
+            out_connection_gas_rates=out_gas,
+        )
+
+    @pytest.mark.parametrize("vaporized_water_ratio", [1e-6, 2e-5, 1e-3])
+    def test_a_gas_producer_reports_water_equal_to_the_ratio_times_its_gas(
+        self, vaporized_water_ratio: float
+    ) -> None:
+        totals = self.totals(water_mobility=0.0, vaporized_water_ratio=vaporized_water_ratio)
+        surface_water, surface_gas = totals[4], totals[5]
+        assert surface_gas > 0.0
+        assert surface_water == pytest.approx(vaporized_water_ratio * surface_gas, rel=1e-12)
+
+    def test_the_vapor_adds_to_the_water_that_flows_as_liquid(self) -> None:
+        without = self.totals(water_mobility=0.1, vaporized_water_ratio=0.0)
+        with_vapor = self.totals(water_mobility=0.1, vaporized_water_ratio=2e-5)
+        assert with_vapor[4] - without[4] == pytest.approx(2e-5 * without[5], rel=1e-12)
+        # The reservoir rates are those of the phases that flow, and do not change
+        assert with_vapor[1] == without[1]
+        assert with_vapor[2] == without[2]
+
+    def test_an_injector_puts_in_pure_gas(self) -> None:
+        totals = self.totals(
+            water_mobility=0.0, vaporized_water_ratio=2e-5, is_injector=True, relevant_water=False
+        )
+        assert totals[4] == 0.0
+
+    def test_a_reversed_connection_returns_the_vapor_with_the_gas(self) -> None:
+        crossflow = TestCrossflowReturnsTheStream()
+        options = dict(
+            oil_volume_factors=(1.2, 1.2, 1.2),
+            dissolved_gas_ratios=(300.0, 300.0, 300.0),
+            vaporized_oil_ratios=(1e-5, 1e-5, 1e-5),
+            vaporized_water_ratios=(2e-5, 3e-5, 4e-5),
+        )
+        net, _ = crossflow.accumulate(drawdowns=(-100.0, 100.0, 80.0), **options)
+        forward, _ = crossflow.accumulate(
+            drawdowns=(0.0, 100.0, 80.0), allows_crossflow=False, **options
+        )
+        # Oil, water and gas all fall by the same fraction of what the forward connections make
+        kept = np.array(net[3:6]) / np.array(forward[3:6])
+        np.testing.assert_allclose(kept, kept[0], rtol=1e-10)
+        assert 0.0 < kept[0] < 1.0
+
+
 class TestGasDissolvedInWater:
     """A producer brings up the gas its water holds in solution."""
 
@@ -277,6 +424,7 @@ class TestInjectorMobility:
             dissolved_gas_ratios=np.zeros(n),
             dissolved_gas_water_ratios=np.zeros(n),
             vaporized_oil_ratios=np.zeros(n),
+            vaporized_water_ratios=np.zeros(n),
             stb_to_volume_factor=5.615,
             relevant_oil=False,
             relevant_water=False,

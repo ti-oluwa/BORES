@@ -11,7 +11,14 @@ from bores.types import UnitSystem
 from tests.solvers.factories import make_fresh_case
 from tests.solvers.scenarios import switch_to_saturated_gas, switch_to_undersaturated
 
-PHASE_SYSTEMS = ["three_phase", "wet_gas", "gas_water", "dissolved_gas_in_water", "dead_oil_water"]
+PHASE_SYSTEMS = [
+    "three_phase",
+    "wet_gas",
+    "gas_water",
+    "dissolved_gas_in_water",
+    "dead_oil_water",
+    "vaporized_water",
+]
 
 
 def make_builder(*, name: str) -> tuple[ReservoirStateBuilder, SolverWorkspace]:
@@ -80,7 +87,7 @@ class TestReservoirStateMasses:
         components = [component.name.lower() for component in workspace.phase_system.components]
         expected = {
             "oil": state.oil_mass + state.vaporized_oil_mass_in_gas,
-            "water": state.water_mass,
+            "water": state.total_water_mass,
             "gas": (
                 state.free_gas_mass
                 + state.dissolved_gas_mass_in_oil
@@ -92,7 +99,7 @@ class TestReservoirStateMasses:
                 expected[component][cells], workspace.properties.mass[:, column], rtol=1e-10
             )
 
-    @pytest.mark.parametrize("name", ["three_phase", "wet_gas"])
+    @pytest.mark.parametrize("name", ["three_phase", "wet_gas", "vaporized_water"])
     def test_the_masses_agree_with_the_tables(self, name: str) -> None:
         builder, workspace = make_builder(name=name)
         state, _ = builder.build()
@@ -113,13 +120,43 @@ class TestReservoirStateMasses:
             oil_water_capillary_pressure=workspace.satfunc_cache.oil_water_capillary_pressure,
             gas_oil_capillary_pressure=workspace.satfunc_cache.gas_oil_capillary_pressure,
             gas_water_capillary_pressure=workspace.satfunc_cache.gas_water_capillary_pressure,
+            vaporized_water=state.vaporized_water_gas_ratio is not None,
             unit_system=UnitSystem.FIELD,
             dtype=np.float64,
         )
         for field in reference._fields:
+            if getattr(reference, field) is None:
+                assert getattr(state, field) is None
+                continue
             np.testing.assert_allclose(
                 getattr(state, field), getattr(reference, field), rtol=1e-9, atol=1e-12
             )
+
+
+class TestReservoirStateWaterVapor:
+    """A state whose gas carries water reports the vapor, and no other state does."""
+
+    def test_the_vapor_is_the_water_the_gas_carries_at_its_saturated_ratio(self) -> None:
+        builder, workspace = make_builder(name="vaporized_water")
+        switch_to_saturated_gas(workspace, gas_saturation=0.3)
+        state, fault = builder.build()
+        assert fault is None
+        cells = workspace.topology.active.row_to_cell
+        assert state.vaporized_water_gas_ratio is not None
+        assert state.vaporized_water_mass_in_gas is not None
+        on_the_curve = workspace.pvt_cache.vaporized_water_gas_ratio[cells]
+        np.testing.assert_allclose(
+            state.vaporized_water_gas_ratio[cells], on_the_curve, rtol=1e-12
+        )
+        assert (state.vaporized_water_mass_in_gas[cells] > 0.0).all()
+        assert (state.total_water_mass[cells] > state.water_mass[cells]).all()
+
+    @pytest.mark.parametrize("name", ["three_phase", "gas_water", "dissolved_gas_in_water"])
+    def test_a_system_whose_gas_carries_no_water_reports_none(self, name: str) -> None:
+        builder, _ = make_builder(name=name)
+        state, _ = builder.build()
+        assert state.vaporized_water_gas_ratio is None
+        assert state.vaporized_water_mass_in_gas is None
 
 
 class TestStatesAreIndependent:

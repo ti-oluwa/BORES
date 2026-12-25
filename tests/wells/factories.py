@@ -12,7 +12,15 @@ from bores.simulation.runspec.options.wells import (
     UnitFactors,
     WellSolveOptions,
 )
-from bores.types import FloatArray, Number, OneDimension, Orientation, PhaseValues, TwoDimensions
+from bores.types import (
+    Boolean,
+    FloatArray,
+    Number,
+    OneDimension,
+    Orientation,
+    PhaseValues,
+    TwoDimensions,
+)
 from bores.wells.base import FluidPhase, WellType
 from bores.wells.controls import BHPLimit
 from bores.wells.factories import make_injector, make_producer, make_well_controls, make_wells
@@ -73,12 +81,21 @@ CROSSFLOW = ([1500.0, 2500.0, 3500.0], [0.2, 0.25, 0.3], [0.1, 0.05, 0.12])
 
 
 def get_properties(
-    pressure: Number, water_saturation: Number, gas_saturation: Number
+    pressure: Number,
+    water_saturation: Number,
+    gas_saturation: Number,
+    *,
+    water_vapor: Boolean = False,
 ) -> tuple[dict[str, PhaseValues | Number], ConnectionSampleDerivatives]:
     """
     Every fluid property of one cell as an explicit function of its unknowns, with exact
     derivatives. Each property depends on pressure and on saturation, so a dependence the well
     derivatives leave out shows up as a mismatch.
+
+    :param pressure: Pressure of the cell.
+    :param water_saturation: Water saturation of the cell.
+    :param gas_saturation: Gas saturation of the cell.
+    :param water_vapor: Whether the gas carries water, a ratio that depends on all three unknowns.
     """
     p, sw, sg = pressure - 3000.0, water_saturation, gas_saturation
     so = 1.0 - sw - sg
@@ -123,6 +140,7 @@ def get_properties(
         "rs": 300.0 + 0.05 * p + 100.0 * sg,
         "rv": 1e-7 + 1e-10 * p + 1e-8 * sg,
         "rsw": 15.0 + 0.01 * p + 5.0 * sw,
+        "rvw": (2e-5 + 3e-9 * p + 4e-6 * sg + 1e-6 * sw) if water_vapor else 0.0,
     }
     derivatives = ConnectionSampleDerivatives(
         dʎo_dp=d_lo[0], dʎo_dsw=d_lo[1], dʎo_dsg=d_lo[2],
@@ -134,6 +152,9 @@ def get_properties(
         drs_dp=0.05, drs_dsw=0.0, drs_dsg=100.0,
         drv_dp=1e-10, drv_dsw=0.0, drv_dsg=1e-8,
         drsw_dp=0.01, drsw_dsw=5.0, drsw_dsg=0.0,
+        drvw_dp=3e-9 if water_vapor else 0.0,
+        drvw_dsw=1e-6 if water_vapor else 0.0,
+        drvw_dsg=4e-6 if water_vapor else 0.0,
         dρo_dp=0.004, dρo_dsw=0.0, dρo_dsg=3.0,
         dρw_dp=0.0005, dρw_dsw=1.0, dρw_dsg=0.0,
         dρg_dp=5.0 / 3000.0 * (1.0 + 0.1 * sw), dρg_dsw=5.0 * (pressure / 3000.0) * 0.1,
@@ -150,10 +171,12 @@ def make_samples(
     pressures: FloatArray[OneDimension] | list[Number],
     water_saturations: FloatArray[OneDimension] | list[Number],
     gas_saturations: FloatArray[OneDimension] | list[Number],
+    *,
+    water_vapor: Boolean = False,
 ) -> list[ConnectionSample]:
     samples = []
     for index, state in enumerate(zip(pressures, water_saturations, gas_saturations, strict=True)):
-        values, derivatives = get_properties(*state)
+        values, derivatives = get_properties(*state, water_vapor=water_vapor)
         samples.append(
             ConnectionSample(
                 cell_index=index,
@@ -168,6 +191,7 @@ def make_samples(
                 solution_gas_oil_ratio=values["rs"],
                 vaporized_oil_gas_ratio=values["rv"],
                 solution_gas_water_ratio=values["rsw"],
+                vaporized_water_gas_ratio=values["rvw"],
                 derivatives=derivatives,
             )
         )
@@ -192,8 +216,10 @@ class Well:
         injected: FluidPhase = FluidPhase.WATER,
         dtype: np.dtype | type[np.floating] = F64,
         reference_depth: Number | None = None,
+        water_vapor: Boolean = False,
     ) -> None:
         self.dtype = dtype
+        self.water_vapor = water_vapor
         grid = make_cartesian_grid(nx=1, ny=1, nz=n, dx=50.0, dy=50.0, dz=50.0)
         options = dict(
             surface_location=(25.0, 25.0),
@@ -290,7 +316,9 @@ class Well:
         """
         if bhp is not None:
             self.system.controls.target_bhps[0] = bhp
-        samples = make_samples(pressures, water_saturations, gas_saturations)
+        samples = make_samples(
+            pressures, water_saturations, gas_saturations, water_vapor=self.water_vapor
+        )
         fluids = compile_connection_fluids(connection_samples=samples, dtype=self.dtype)
         heads = (
             self.frozen_heads
@@ -342,13 +370,15 @@ class Well:
         is_injector = bool(self.system.controls.well_kinds[0] == 1)
         surface = np.zeros_like(rates)
         for index in range(self.n):
-            values, _ = get_properties(state[0][index], state[1][index], state[2][index])
+            values, _ = get_properties(
+                state[0][index], state[1][index], state[2][index], water_vapor=self.water_vapor
+            )
             oil_volume, water_volume, gas_volume = values["fvfs"]
             carries = not is_injector
             oil, water, gas = rates[index]
             surface[index] = [
                 oil / (oil_volume * STB) + carries * values["rv"] * gas / gas_volume,
-                water / (water_volume * STB),
+                water / (water_volume * STB) + carries * values["rvw"] * gas / gas_volume,
                 gas / gas_volume
                 + carries * values["rs"] * oil / (oil_volume * STB)
                 + carries * values["rsw"] * water / (water_volume * STB),
@@ -476,6 +506,7 @@ class DeepWell(Well):
             limits=None,
         )
         self.dtype = F64
+        self.water_vapor = False
         self.system = compile_well_system(
             make_wells(well),
             make_well_controls(W=control),

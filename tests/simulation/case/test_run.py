@@ -2,6 +2,7 @@
 
 import collections.abc
 import itertools
+import re
 import threading
 import time as clock
 import typing
@@ -1145,6 +1146,32 @@ class TestVaporizedWaterRun:
         tolerance = case.runspec.newton_options.newton_tolerance
         assert summary.steps > 0
         assert 0.0 <= summary.maximum_mass_balance_error <= tolerance
+
+    @pytest.fixture(scope="class")
+    def gas_producer_run(self) -> tuple[SimulationCase, typing.Any]:
+        """
+        The CO2 deck with its producer held to a rate of gas that its bottom-hole pressure limit
+        keeps it from reaching, so it produces the gas the brine and the injected CO2 make, and
+        the summary of its run.
+        """
+        text = CO2STORE_GAS_WATER_DECK.read_text(encoding="latin-1")
+        text, held = re.subn(
+            r"'PROD'\s+'OPEN'\s+'BHP'[^/]*/", "'PROD' 'OPEN' 'GRAT' 2* 100000 2* 190 /", text
+        )
+        assert held == 1
+        deck = DeckFile.from_text(text)
+        wellbore = homogeneous_wellbore(tubing_inner_diameter=2.5, unit_system=deck.unit_system)
+        case = SimulationCase.from_deck(deck, tubing_performance=wellbore, temperature=200.0)
+        return case, list(case.run(yield_states=False))[-1]
+
+    def test_the_water_ledger_closes_with_a_producer_of_gas(
+        self, gas_producer_run: tuple[SimulationCase, typing.Any]
+    ) -> None:
+        _, summary = gas_producer_run
+        ledger = summary.ledger
+        water = ledger.components.index("water")
+        # The producer's gas brings up water, which the grid loses: without it the error is 4e-4
+        assert abs(ledger.relative_error[water]) < 1e-6
 
 
 def well_arrays(wells: typing.Any) -> dict[str, np.ndarray]:

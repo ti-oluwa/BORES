@@ -385,6 +385,60 @@ class TestValidate:
             state.evolve(**{name: broken}).validate()
 
 
+class TestVaporizedWaterInTheState:
+    """A state whose gas carries water reports it, and a state saved without it still loads."""
+
+    @staticmethod
+    def with_vapor() -> ReservoirState:
+        base = make_reservoir_state()
+        return base.evolve(
+            vaporized_water_gas_ratio=np.full(N_CELLS, 2e-5),
+            vaporized_water_mass_in_gas=np.full(N_CELLS, 3.0),
+        )
+
+    def test_the_total_water_mass_counts_the_vapor(self) -> None:
+        state = self.with_vapor()
+        np.testing.assert_allclose(state.total_water_mass, state.water_mass + 3.0)
+
+    def test_the_total_water_mass_of_a_state_without_vapor_is_its_water_mass(self) -> None:
+        state = make_reservoir_state()
+        np.testing.assert_array_equal(state.total_water_mass, state.water_mass)
+
+    def test_a_state_saved_before_the_vapor_fields_existed_loads_with_none_for_them(self) -> None:
+        saved = make_reservoir_state().dump()
+        for name in ("vaporized_water_gas_ratio", "vaporized_water_mass_in_gas"):
+            saved.pop(name, None)
+        loaded = ReservoirState.load(saved)
+        assert loaded.vaporized_water_gas_ratio is None
+        assert loaded.vaporized_water_mass_in_gas is None
+        np.testing.assert_array_equal(loaded.water_mass, make_reservoir_state().water_mass)
+
+    def test_the_vapor_fields_survive_a_round_trip(self) -> None:
+        state = self.with_vapor()
+        loaded = ReservoirState.load(state.dump())
+        np.testing.assert_array_equal(loaded.vaporized_water_gas_ratio, 2e-5)
+        np.testing.assert_array_equal(loaded.vaporized_water_mass_in_gas, 3.0)
+
+    def test_a_state_that_never_had_vapor_keeps_none_through_a_round_trip(self) -> None:
+        loaded = ReservoirState.load(make_reservoir_state().dump())
+        assert loaded.vaporized_water_gas_ratio is None
+        assert loaded.vaporized_water_mass_in_gas is None
+
+    def test_converting_units_scales_the_vapor_fields(self) -> None:
+        state = self.with_vapor()
+        converted = state.convert(UnitSystem.METRIC)
+        assert converted.vaporized_water_gas_ratio is not None
+        assert converted.vaporized_water_mass_in_gas is not None
+        assert not np.allclose(converted.vaporized_water_mass_in_gas, 3.0)
+        back = converted.convert(UnitSystem.FIELD)
+        np.testing.assert_allclose(back.vaporized_water_gas_ratio, 2e-5, rtol=1e-12)
+        np.testing.assert_allclose(back.vaporized_water_mass_in_gas, 3.0, rtol=1e-12)
+
+    def test_a_negative_vapor_is_rejected(self) -> None:
+        with pytest.raises(ValidationError, match=r"vaporized_water_gas_ratio.*negative"):
+            self.with_vapor().evolve(vaporized_water_gas_ratio=np.full(N_CELLS, -1.0)).validate()
+
+
 class TestAsDataframe:
     """`ReservoirState.as_dataframe` and `as_dataframe`."""
 

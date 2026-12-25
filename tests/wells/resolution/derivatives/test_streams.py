@@ -333,8 +333,8 @@ class TestReversedSplitFallback:
 
         real = factories.get_properties
 
-        def get_properties(pressure, water_saturation, gas_saturation):  # type: ignore[no-untyped-def]
-            values, derivatives = real(pressure, water_saturation, gas_saturation)
+        def get_properties(pressure, water_saturation, gas_saturation, **options):  # type: ignore[no-untyped-def]
+            values, derivatives = real(pressure, water_saturation, gas_saturation, **options)
             if pressure < 3000.0:
                 # A solution gas so large that no stream holds it at these cells
                 values = {**values, "rs": values["rs"] + 8000.0}
