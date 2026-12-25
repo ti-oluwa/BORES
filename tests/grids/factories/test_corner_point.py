@@ -9,6 +9,7 @@ import pytest
 from bores.datastructures import MapAxes
 from bores.errors import InvalidGridError, ValidationError
 from bores.grids.base import Grid
+from bores.grids.factories import corner_point as corner_point_module
 from bores.grids.factories.base import FaultRecord
 from bores.grids.factories.corner_point import (
     FACE_CORNER_TABLE,
@@ -25,6 +26,7 @@ from bores.grids.factories.corner_point import (
     connect_unmatched_faces_kernel,
     make_corner_point_grid,
     merge_coincident_points,
+    polygon_to_pillar_points,
     register_cell_faces,
     resolve_fault_face_indices,
     subtract_convex_polygon,
@@ -127,6 +129,36 @@ def build_grid(
     return make_corner_point_grid(
         coord=coord, zcorn=zcorn, metadata={"dimensions": (nx, ny, nz)}, **kwargs
     )
+
+
+def tangent_corner_point_arrays(
+    n_layers: int,
+) -> tuple[FloatArray[ThreeDimensions], FloatArray[ThreeDimensions], IntArray[ThreeDimensions]]:
+    """
+    Two columns of one row: a single active cell on the left, and `n_layers` thick cells on the
+    right whose tops are tangents of one curve, so that the part of the left cell's side that
+    no neighbour covers gains an edge for each layer.
+    """
+    coord = np.zeros((2, 3, 6))
+    for j in range(2):
+        for i in range(3):
+            coord[j, i] = [i * 100.0, j * 100.0, 0.0, i * 100.0, j * 100.0, 100.0]
+
+    zcorn = np.zeros((2 * n_layers, 2, 4))
+    zcorn[0, :, :2] = 0.0
+    zcorn[1, :, :2] = 100.0
+    zcorn[2:, :, :2] = 1000.0
+    for k in range(n_layers):
+        s = (k + 0.5) / n_layers
+        height = 80.0 - 60.0 * (s - 0.5) ** 2
+        slope = -120.0 * (s - 0.5)
+        zcorn[2 * k, 0, 2:] = height - slope * s
+        zcorn[2 * k, 1, 2:] = height + slope * (1.0 - s)
+        zcorn[2 * k + 1, :, 2:] = 200.0
+
+    actnum = np.ones((n_layers, 1, 2), dtype=np.int32)
+    actnum[1:, :, 0] = 0
+    return coord, zcorn, actnum
 
 
 def lateral_connection_areas(grid: Grid) -> dict[tuple[int, int], Number]:
@@ -970,3 +1002,122 @@ class TestFaceSideOffsets:
         interior = grid.interior_face_indices
         offsets = grid.face_side_offsets[interior]
         np.testing.assert_allclose(offsets[:, 0, 0], -offsets[:, 1, 0], atol=1e-9)
+
+
+class TestOverlapBufferBounds:
+    """The compiled overlap kernel never writes past a buffer, however many layers a face meets."""
+
+    def test_a_polygon_longer_than_its_output_buffer_is_refused_with_a_value(self) -> None:
+        coord = np.zeros((2, 2, 6))
+        coord[:, :, 5] = 10.0
+        polygon = np.column_stack([np.linspace(0.0, 1.0, 40), np.linspace(0.0, 5.0, 40)])
+        points = np.full((32, 3), -1.0)
+
+        written = polygon_to_pillar_points(
+            polygon=polygon,
+            coord=coord,
+            pillars=np.array([0, 0, 0, 1], dtype=np.int64),
+            points=points,
+        )
+
+        assert written == -1
+        assert (points == -1.0).all()
+
+    def test_a_polygon_that_fits_its_output_buffer_is_written(self) -> None:
+        coord = np.zeros((2, 2, 6))
+        coord[:, :, 5] = 10.0
+        polygon = np.column_stack([np.linspace(0.0, 1.0, 5), np.linspace(0.0, 5.0, 5)])
+        points = np.zeros((5, 3))
+
+        written = polygon_to_pillar_points(
+            polygon=polygon,
+            coord=coord,
+            pillars=np.array([0, 0, 0, 1], dtype=np.int64),
+            points=points,
+        )
+
+        assert written == 5
+        np.testing.assert_allclose(points[:, 2], polygon[:, 1])
+
+    @pytest.mark.parametrize("n_layers", [28, 30, 55, 200])
+    def test_a_face_met_by_many_layers_gives_a_grid_or_a_clean_refusal(
+        self, n_layers: int
+    ) -> None:
+        coord, zcorn, actnum = tangent_corner_point_arrays(n_layers)
+
+        try:
+            grid = make_corner_point_grid(coord=coord, zcorn=zcorn, actnum=actnum)
+        except InvalidGridError:
+            return
+
+        assert grid.n_cells == 2 * n_layers
+        active = np.flatnonzero(grid.cell_volumes > 0)
+        assert (grid.cell_volumes[active] > 0).all()
+
+    def test_a_face_that_needs_a_larger_buffer_than_allowed_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(corner_point_module, "MAXIMUM_POLYGON_BUFFER_BYTES", 1)
+        coord, zcorn, actnum = tangent_corner_point_arrays(30)
+
+        with pytest.raises(InvalidGridError, match="too intricately"):
+            make_corner_point_grid(coord=coord, zcorn=zcorn, actnum=actnum)
+
+
+class TestFaceVertexEntryLimit:
+    """A grid whose faces hold more vertex entries than a 32-bit offset can address is refused."""
+
+    def test_a_grid_past_the_limit_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(corner_point_module, "MAXIMUM_FACE_VERTEX_ENTRIES", 20)
+        coord, zcorn = faulted_pillar_grid(fault_throw=0.0)
+
+        with pytest.raises(InvalidGridError, match="32-bit"):
+            make_corner_point_grid(coord=coord, zcorn=zcorn)
+
+    def test_a_grid_within_the_limit_loads(self) -> None:
+        coord, zcorn = faulted_pillar_grid(fault_throw=0.0)
+
+        assert make_corner_point_grid(coord=coord, zcorn=zcorn).n_cells == 18
+
+
+class TestNonFiniteGeometry:
+    """`COORD` and `ZCORN` hold finite numbers only."""
+
+    @pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+    @pytest.mark.parametrize("target", ["coord", "zcorn"])
+    def test_a_non_finite_number_is_refused(self, target: str, value: float) -> None:
+        coord, zcorn = faulted_pillar_grid(fault_throw=0.0)
+        arrays = {"coord": coord, "zcorn": zcorn}
+        arrays[target][0, 0, 0] = value
+
+        with pytest.raises(ValidationError, match="finite"):
+            make_corner_point_grid(coord=arrays["coord"], zcorn=arrays["zcorn"])
+
+
+class TestFaultBoxClamping:
+    """A fault record that reaches past the grid is clamped to it."""
+
+    @pytest.mark.parametrize("direction", ["X", "Y", "Z"])
+    def test_a_box_past_the_grid_resolves_like_the_clamped_box(self, direction: str) -> None:
+        actnum = np.ones((2, 3, 4), dtype=np.int32)
+        dimensions, pairs = _fault_resolution_setup(actnum)
+        huge = 10**9
+        records = [FaultRecord("F", 1, huge, 1, huge, 1, huge, direction)]
+        clamped = [FaultRecord("F", 1, 4, 1, 3, 1, 2, direction)]
+
+        resolved, messages = _resolve_recording_warnings(records, actnum, pairs, dimensions)
+        expected, _ = _resolve_recording_warnings(clamped, actnum, pairs, dimensions)
+
+        assert resolved.keys() == expected.keys()
+        for name in expected:
+            np.testing.assert_array_equal(resolved[name], expected[name])
+        assert sum("clamped" in message for message in messages) == 1
+
+    def test_a_box_inside_the_grid_does_not_warn(self) -> None:
+        actnum = np.ones((2, 3, 4), dtype=np.int32)
+        dimensions, pairs = _fault_resolution_setup(actnum)
+        records = [FaultRecord("F", 1, 4, 1, 3, 1, 2, "X")]
+
+        _, messages = _resolve_recording_warnings(records, actnum, pairs, dimensions)
+
+        assert messages == []
