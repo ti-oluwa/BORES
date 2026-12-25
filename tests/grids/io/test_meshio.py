@@ -162,3 +162,27 @@ class TestFilesThatNameOtherFiles:
             mesh_io.load_mesh(b"x", file_format=file_format)
         with pytest.raises(GridExportError, match="format"):
             mesh_io.dump_mesh(None, file_format=file_format)  # type: ignore[call-overload]
+
+
+class TestWritingAMesh:
+    """A mesh file is replaced whole or not at all."""
+
+    def test_a_write_that_fails_leaves_the_earlier_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        pytest.importorskip("meshio")
+        from bores.grids.io import meshio as mesh_io
+
+        target = tmp_path / "grid.vtk"
+        target.write_text("earlier")
+        monkeypatch.setattr(mesh_io, "_grid_to_mesh", lambda grid, cell_data: object())
+
+        def fail(path: str, mesh: object, file_format: str) -> None:
+            Path(path).write_text("half")
+            raise OSError("disk full")
+
+        monkeypatch.setattr(mesh_io.meshio, "write", fail)
+        with pytest.raises(GridExportError):
+            mesh_io.dump_mesh(None, target, file_format="vtk")  # type: ignore[call-overload]
+        assert target.read_text() == "earlier"
+        assert [path.name for path in tmp_path.iterdir()] == ["grid.vtk"]

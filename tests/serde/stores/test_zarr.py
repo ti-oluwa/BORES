@@ -597,6 +597,49 @@ class TestUntrustedCodecs:
             assert_samples_equal(actual=actual, expected=expected)
 
 
+class FreeSpace(typing.NamedTuple):
+    total: int
+    used: int
+    free: int
+
+
+class TestFullDisk:
+    """A write that would fill the disk is refused, and what was written before it is kept."""
+
+    @staticmethod
+    def set_free_space(monkeypatch: pytest.MonkeyPatch, *, free: int) -> None:
+        monkeypatch.setattr(
+            zarr_store.shutil,
+            "disk_usage",
+            lambda path: FreeSpace(total=10**12, used=10**12 - free, free=free),
+        )
+
+    def test_an_append_with_too_little_room_raises_and_keeps_the_earlier_entries(
+        self, store: ZarrStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        store.append(make_sample(step=0))
+        self.set_free_space(monkeypatch, free=1024)
+        with pytest.raises(StorageError, match="free space"):
+            store.append(make_sample(step=1))
+        monkeypatch.undo()
+        assert [sample.step for sample in store.load(Sample)] == [0]
+
+    def test_the_margin_is_a_setting(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self.set_free_space(monkeypatch, free=10 * 1024 * 1024)
+        strict = ZarrStore(tmp_path / "strict.zarr", minimum_free_space=20 * 1024 * 1024)
+        lenient = ZarrStore(tmp_path / "lenient.zarr", minimum_free_space=0)
+        with pytest.raises(StorageError, match="free space"):
+            strict.append(make_sample(step=0))
+        lenient.append(make_sample(step=0))
+        assert lenient.count() == 1
+
+    def test_a_negative_margin_is_refused(self, tmp_path: Path) -> None:
+        with pytest.raises(ValidationError, match="minimum_free_space"):
+            ZarrStore(tmp_path / "a.zarr", minimum_free_space=-1)
+
+
 class TestOtherStoreKinds:
     """The N5 store, a `Store` object and the text filter are checked like a directory."""
 

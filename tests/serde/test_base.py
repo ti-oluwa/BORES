@@ -8,6 +8,7 @@ import pytest
 
 from bores.errors import DeserializationError
 from bores.serde import Serializable
+from bores.serde.base import fallback_union_disambiguator
 from bores.types import FloatArray, OneDimension
 from tests.serde.factories import Inner
 
@@ -68,3 +69,12 @@ class TestContainers:
         loaded = Run.load(Run(members=inners).dump())
         assert all(isinstance(member, Inner) for member in loaded.members)
         assert [member.coefficient for member in loaded.members] == [0.0, 1.0, 2.0]
+
+
+class TestMessageOfAValueThatFitsNothing:
+    """An error shows a short piece of the value, not the whole of what the file held."""
+
+    def test_a_long_value_is_cut(self) -> None:
+        with pytest.raises(DeserializationError) as error:
+            fallback_union_disambiguator([7] * 5000, int | Pair)
+        assert len(str(error.value)) < 1500
