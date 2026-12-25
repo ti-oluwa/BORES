@@ -8,6 +8,7 @@ import numpy as np
 
 from bores.errors import ValidationError
 from bores.precision import get_compute_dtype
+from bores.simulation.runspec.options.wells import ConnectionPressureMode, WellSolveOptions
 from bores.types import (
     BooleanArray,
     IntArray,
@@ -31,7 +32,6 @@ from bores.wells.resolution.controls import (
     PRODUCER_THP,
     is_mode_in,
 )
-from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.resolution.tubing.performance import resolve_well_tubing
 from bores.wells.resolution.validation import validate_well_resolution
 from bores.wells.resolution.well_pass.inputs import (
@@ -137,7 +137,7 @@ def select_wells(
     *,
     compiled_system: CompiledWellSystem,
     workspace: WellsWorkspace,
-    spec: WellControlSpec,
+    options: WellSolveOptions,
     get_tubing_performance: typing.Callable[[Integer], WellBoreModel | VFPTables | None],
     get_surface_sample: typing.Callable[[Integer], SurfaceSample | None] | None,
     plan_cache: dict[str, typing.Any] | None = None,
@@ -148,7 +148,7 @@ def select_wells(
 
     :param compiled_system: The compiled well system.
     :param workspace: This run's `WellsWorkspace`, whose group allocation is read.
-    :param spec: Solver tunables.
+    :param options: Solver tunables.
     :param get_tubing_performance: Given a well row, its `WellBoreModel` or `VFPTables`, if any.
     :param get_surface_sample: Given a well row, its surface fluid properties, if any.
     :param plan_cache: Where the plan of the wells is kept between calls. It is made again when
@@ -195,7 +195,7 @@ def select_wells(
         limits.well_offsets,
     )
     plan = plan_cache.get("plan") if plan_cache is not None else None
-    if plan is not None and plan.spec == spec and plan.dtype == dtype:
+    if plan is not None and plan.options == options and plan.dtype == dtype:
         tubings_now = [get_tubing_performance(row) for row in plan.candidates]
         if not (
             all(a is b for a, b in zip(tubings_now, plan.tubings, strict=True))
@@ -213,7 +213,7 @@ def select_wells(
         plan = plan_wells(
             compiled_system=compiled_system,
             workspace=workspace,
-            spec=spec,
+            options=options,
             dtype=dtype,
             inputs_now=inputs_now,
             get_tubing_performance=get_tubing_performance,
@@ -264,7 +264,7 @@ class WellPlan(typing.NamedTuple):
     tubings: list[typing.Any]
     """What `get_tubing_performance` gave for each candidate, compared by identity."""
 
-    spec: WellControlSpec
+    options: WellSolveOptions
     """The tunables it was made with."""
 
     dtype: np.dtype
@@ -323,7 +323,7 @@ def plan_wells(
     *,
     compiled_system: CompiledWellSystem,
     workspace: WellsWorkspace,
-    spec: WellControlSpec,
+    options: WellSolveOptions,
     dtype: np.dtype,
     inputs_now: tuple[NumberArray[OneDimension], ...],
     get_tubing_performance: typing.Callable[[Integer], WellBoreModel | VFPTables | None],
@@ -334,7 +334,7 @@ def plan_wells(
 
     :param compiled_system: The compiled well system.
     :param workspace: This run's `WellsWorkspace`, whose group allocation is read.
-    :param spec: Solver tunables.
+    :param options: Solver tunables.
     :param dtype: The compute precision.
     :param inputs_now: The arrays this is made from, `select_wells`.
     :param get_tubing_performance: Given a well row, its `WellBoreModel` or `VFPTables`, if any.
@@ -373,7 +373,7 @@ def plan_wells(
     validate_well_resolution(
         compiled_system=compiled_system,
         get_tubing_performance=get_tubing_performance,
-        spec=spec,
+        options=options,
         group_allocated=~awaiting_allocation | ~in_effect,
     )
 
@@ -403,9 +403,9 @@ def plan_wells(
         tubing = resolve_well_tubing(
             tubing_performance=performance, compiled_system=compiled_system, well_row=row
         )
-        if spec.connection_pressure_mode != ConnectionPressureMode.HELD_HEADS and (
+        if options.connection_pressure_mode != ConnectionPressureMode.HELD_HEADS and (
             tubing.wellbore is not None
-            or spec.connection_pressure_mode == ConnectionPressureMode.HYDROSTATIC
+            or options.connection_pressure_mode == ConnectionPressureMode.HYDROSTATIC
         ):
             raise ValidationError(
                 f"Well {compiled_system.names[row]!r} has a column between its datum and its "
@@ -420,7 +420,7 @@ def plan_wells(
     return WellPlan(
         inputs=tuple(array.copy() for array in inputs_now),
         tubings=tubings,
-        spec=spec,
+        options=options,
         dtype=dtype,
         candidates=candidates,
         taken=taken,
@@ -679,7 +679,7 @@ class WellPass(typing.NamedTuple):
     relative_costs: NumberArray[OneDimension]
     """Per well, what resolving it costs, in any one unit, to spread the wells over the threads."""
 
-    spec: WellControlSpec
+    options: WellSolveOptions
     """The tunables the pass was built with."""
 
 
@@ -687,7 +687,7 @@ def build_well_pass(
     *,
     compiled_system: CompiledWellSystem,
     workspace: WellsWorkspace,
-    spec: WellControlSpec,
+    options: WellSolveOptions,
     get_tubing_performance: typing.Callable[[Integer], WellBoreModel | VFPTables | None],
     get_connection_fluids: typing.Callable[[Integer], ConnectionFluids],
     get_surface_sample: typing.Callable[[Integer], SurfaceSample | None] | None,
@@ -700,7 +700,7 @@ def build_well_pass(
 
     :param compiled_system: The compiled well system.
     :param workspace: This run's `WellsWorkspace`, whose group allocation is read.
-    :param spec: Solver tunables.
+    :param options: Solver tunables.
     :param get_tubing_performance: Given a well row, its `WellBoreModel` or `VFPTables`, if any.
     :param get_connection_fluids: Given a well row, its flowing connections' conditions. Not
         called when `stacked_fluids` is given.
@@ -720,7 +720,7 @@ def build_well_pass(
     selection = select_wells(
         compiled_system=compiled_system,
         workspace=workspace,
-        spec=spec,
+        options=options,
         get_tubing_performance=get_tubing_performance,
         get_surface_sample=None if surface_samples is not None else get_surface_sample,
         plan_cache=plan_cache,
@@ -799,15 +799,15 @@ def build_well_pass(
         fluids=kernel_fluids,
         scratch=plan.scratch,
         outputs=build_well_outputs(workspace=workspace),
-        settings=build_settings(compiled_system=compiled_system, spec=spec, dtype=dtype),
+        settings=build_settings(compiled_system=compiled_system, options=options, dtype=dtype),
         relaxed_settings=build_settings(
             compiled_system=compiled_system,
-            spec=spec,
+            options=options,
             dtype=dtype,
             relaxed=True,
         ),
         relative_costs=typing.cast("NumberArray[OneDimension]", relative_costs),
-        spec=spec,
+        options=options,
     )
 
 

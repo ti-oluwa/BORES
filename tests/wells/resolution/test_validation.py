@@ -5,9 +5,9 @@ import numpy as np
 import pytest
 
 from bores.errors import ValidationError
+from bores.simulation.runspec.options.wells import ConnectionPressureMode
 from bores.wells.controls import THPLimit
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
-from bores.wells.resolution.spec import ConnectionPressureMode
 from bores.wells.resolution.validation import validate_well_resolution
 from bores.wells.runtime.compile import InjectorControlModeTag, ProducerControlModeTag
 from tests.wells.factories import Well, make_vfp_table, make_vfp_tables, set_control
@@ -18,7 +18,7 @@ def validate(well: Well, *, tubing: object | None = None) -> None:
     validate_well_resolution(
         compiled_system=well.system,
         get_tubing_performance=lambda row: tubing,
-        spec=well.spec,
+        options=well.options,
     )
 
 
@@ -123,7 +123,7 @@ class TestControlMode:
             validate_well_resolution(
                 compiled_system=well.system,
                 get_tubing_performance=lambda row: None,
-                spec=well.spec,
+                options=well.options,
                 group_allocated=np.zeros(1, dtype=bool),
             )
 

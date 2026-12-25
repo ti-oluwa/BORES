@@ -121,7 +121,7 @@ class TestRaiseWellFailures:
 WELL_KERNEL_FILES = [
     *sorted(pathlib.Path(status.__file__).parent.glob("**/*.py")),
     *sorted((pathlib.Path(status.__file__).parents[1] / "hydraulics").glob("*.py")),
-    pathlib.Path(status.__file__).parents[1] / "workspace.py",
+    pathlib.Path(status.__file__).parents[1] / "runtime" / "workspace.py",
 ]
 """The files of the well pass, whose kernels must not raise a Python exception for a bad number."""
 

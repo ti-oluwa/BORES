@@ -1,4 +1,4 @@
-"""Tests for `bores.wells.resolution.spec`."""
+"""Tests for `bores.simulation.runspec.options.wells`."""
 
 import math
 import typing
@@ -6,24 +6,27 @@ import typing
 import pytest
 
 from bores.errors import ValidationError
+from bores.simulation.runspec.options.wells import UnitFactors, WellSolveOptions
 from bores.types import UnitSystem
 from bores.validation import ValidationReport
-from bores.wells.resolution import spec as spec_module
-from bores.wells.resolution.spec import UnitFactors, WellControlSpec
 
 
 class TestUnitFactors:
     """The unit-system constants of one resolution pass."""
 
     @pytest.mark.parametrize(
-        ("getter", "source"),
+        ("getter", "source", "name"),
         [
-            ("get_hydrostatic_divisor", "get_hydrostatic_divisor"),
-            ("get_pressure_per_density_and_depth", "get_pressure_per_density_and_depth"),
+            ("get_hydrostatic_divisor", "bores.wells.hydraulics.base", "get_hydrostatic_divisor"),
+            (
+                "get_pressure_per_density_and_depth",
+                "bores.wells.hydraulics.hydrostatic",
+                "get_pressure_per_density_and_depth",
+            ),
         ],
     )
     def test_each_constant_is_worked_out_once_per_unit_system(
-        self, monkeypatch: pytest.MonkeyPatch, getter: str, source: str
+        self, monkeypatch: pytest.MonkeyPatch, getter: str, source: str, name: str
     ) -> None:
         calls: list[UnitSystem] = []
 
@@ -31,7 +34,7 @@ class TestUnitFactors:
             calls.append(unit_system)
             return 2.5 if unit_system == UnitSystem.FIELD else 4.0
 
-        monkeypatch.setattr(spec_module, source, read)
+        monkeypatch.setattr(f"{source}.{name}", read)
         factors = UnitFactors()
         values = [
             getattr(factors, getter)(unit_system=unit_system)
@@ -43,8 +46,7 @@ class TestUnitFactors:
     def test_a_new_pass_reads_the_constants_again(self, monkeypatch: pytest.MonkeyPatch) -> None:
         calls: list[UnitSystem] = []
         monkeypatch.setattr(
-            spec_module,
-            "get_hydrostatic_divisor",
+            "bores.wells.hydraulics.base.get_hydrostatic_divisor",
             lambda unit_system: calls.append(unit_system) or 1.0,
         )
         for _ in range(2):
@@ -53,11 +55,11 @@ class TestUnitFactors:
 
 
 class TestValidation:
-    """The checks on a whole spec, for values its constructor lets through."""
+    """The checks on a whole options, for values its constructor lets through."""
 
     @pytest.mark.parametrize("unit_system", [UnitSystem.FIELD, UnitSystem.METRIC])
     def test_the_defaults_have_no_findings(self, unit_system: UnitSystem) -> None:
-        assert not WellControlSpec(unit_system=unit_system).validate().issues
+        assert not WellSolveOptions(unit_system=unit_system).validate().issues
 
     @pytest.mark.parametrize(
         ("field", "value"),
@@ -86,13 +88,13 @@ class TestValidation:
     def test_a_value_the_run_cannot_use_is_named_with_its_field(
         self, field: str, value: typing.Any
     ) -> None:
-        spec = WellControlSpec(**{field: value})
+        options = WellSolveOptions(**{field: value})
         with pytest.raises(ValidationError, match=f"`{field}` must be .*{value}"):
-            spec.validate()
+            options.validate()
 
     def test_findings_go_to_the_report_that_is_given(self) -> None:
         report = ValidationReport()
-        WellControlSpec(parallel_chunk_size=-1, producer_bhp_floor=math.inf).validate(report)
+        WellSolveOptions(parallel_chunk_size=-1, producer_bhp_floor=math.inf).validate(report)
         assert len(report.errors) == 2
 
 
@@ -100,32 +102,32 @@ class TestWellConvergenceTolerances:
     """The strict and the relaxed tolerance of a well solve."""
 
     def test_the_relaxed_default_is_looser_than_the_strict_default(self) -> None:
-        spec = WellControlSpec()
-        assert spec.relaxed_well_convergence_tolerance > spec.well_convergence_tolerance
+        options = WellSolveOptions()
+        assert options.relaxed_well_convergence_tolerance > options.well_convergence_tolerance
 
     def test_a_strict_tolerance_above_the_relaxed_default_brings_the_default_with_it(self) -> None:
-        spec = WellControlSpec(well_convergence_tolerance=5e-2)
-        assert spec.relaxed_well_convergence_tolerance == 5e-2
+        options = WellSolveOptions(well_convergence_tolerance=5e-2)
+        assert options.relaxed_well_convergence_tolerance == 5e-2
 
     def test_a_relaxed_tolerance_below_the_strict_one_is_refused(self) -> None:
         with pytest.raises(ValidationError, match="relaxed_well_convergence_tolerance"):
-            WellControlSpec(
+            WellSolveOptions(
                 well_convergence_tolerance=1e-4, relaxed_well_convergence_tolerance=1e-5
             )
 
     @pytest.mark.parametrize("value", [1.0, math.nan, math.inf])
     def test_a_relaxed_tolerance_the_run_cannot_use_is_named(self, value: float) -> None:
-        spec = WellControlSpec(relaxed_well_convergence_tolerance=value)
+        options = WellSolveOptions(relaxed_well_convergence_tolerance=value)
         with pytest.raises(ValidationError, match=r"`relaxed_well_convergence_tolerance` must be"):
-            spec.validate()
+            options.validate()
 
 
 class TestSavedSpecs:
-    """A spec saved before a field was removed is still read."""
+    """A options saved before a field was removed is still read."""
 
     def test_a_saved_spec_with_a_field_that_no_longer_exists_loads_without_it(self) -> None:
         from bores.serde.base import converter
 
-        spec = WellControlSpec()
-        saved = {**converter.unstructure(spec), "use_compiled_resolution": True}
-        assert converter.structure(saved, WellControlSpec) == spec
+        options = WellSolveOptions()
+        saved = {**converter.unstructure(options), "use_compiled_resolution": True}
+        assert converter.structure(saved, WellSolveOptions) == options

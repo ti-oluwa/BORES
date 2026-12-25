@@ -9,6 +9,7 @@ import pytest
 
 from bores.errors import ValidationError, WellConvergenceError
 from bores.precision import get_compute_dtype, with_precision
+from bores.simulation.runspec.options.wells import ConnectionPressureMode, WellSolveOptions
 from bores.types import FluidPhase, Number
 from bores.wells.controls import (
     BHPLimit,
@@ -21,7 +22,6 @@ from bores.wells.controls import (
 )
 from bores.wells.hydraulics.beggs_and_brill import beggs_and_brill_wellbore
 from bores.wells.hydraulics.tubing_fluids import TubingFluidTable, build_tubing_fluid_table
-from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.resolution.status import FIRST_FAILURE_CODE
 from bores.wells.resolution.system import resolve_wells
 from bores.wells.runtime.compile import InjectorControlModeTag, ProducerControlModeTag
@@ -138,14 +138,14 @@ def resolve_mixed(
         system.controls.target_thps[2 * third :] = thp
     tubing = beggs_and_brill_wellbore(tubing_inner_diameter=0.25)
     counts = np.diff(system.perforations.well_offsets) - np.isin(np.arange(n_wells), [shut_well])
-    spec = WellControlSpec(
+    options = WellSolveOptions(
         connection_pressure_mode=ConnectionPressureMode.HELD_HEADS,
         parallel_chunk_size=chunk_size,
     )
     resolve_wells(
         compiled_system=system,
         workspace=workspace,
-        spec=spec,
+        options=options,
         get_tubing_performance=lambda row: tubing,
         get_connection_fluids=lambda row: make_connection_fluids(count=int(counts[row])),
         get_surface_sample=lambda row: SURFACE,
@@ -467,8 +467,8 @@ class TestCompiledResolution:
         from bores.errors import WellConvergenceError
 
         well = make_well(kind="producer", correlation="beggs_and_brill")
-        well.spec = attrs.evolve(
-            well.spec, maximum_well_iterations=1, well_convergence_tolerance=1e-14
+        well.options = attrs.evolve(
+            well.options, maximum_well_iterations=1, well_convergence_tolerance=1e-14
         )
         with pytest.raises(WellConvergenceError, match="Well 'W'"):
             resolve_well_workspace(well)
@@ -541,7 +541,9 @@ class TestFailures:
             resolve_wells(
                 compiled_system=system,
                 workspace=workspace,
-                spec=WellControlSpec(connection_pressure_mode=ConnectionPressureMode.UNIFORM_BHP),
+                options=WellSolveOptions(
+                    connection_pressure_mode=ConnectionPressureMode.UNIFORM_BHP
+                ),
                 get_tubing_performance=lambda row: None,
                 get_connection_fluids=lambda row: bad if row in bad_rows else good,
             )
@@ -1019,11 +1021,11 @@ class TestCompiledMixedTubing:
                 n_connections=len(system.perforations.well_indices),
                 well_offsets=system.perforations.well_offsets,
             )
-            spec = WellControlSpec(connection_pressure_mode=ConnectionPressureMode.HELD_HEADS)
+            options = WellSolveOptions(connection_pressure_mode=ConnectionPressureMode.HELD_HEADS)
             resolve_wells(
                 compiled_system=system,
                 workspace=fresh,
-                spec=spec,
+                options=options,
                 get_tubing_performance=lambda row: tubing[row],
                 get_connection_fluids=lambda row: make_connection_fluids(count=3),
                 get_surface_sample=lambda row: SURFACE,

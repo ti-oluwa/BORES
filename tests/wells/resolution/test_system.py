@@ -5,8 +5,8 @@ import numpy as np
 import pytest
 
 from bores.errors import WellConvergenceError
+from bores.simulation.runspec.options.wells import ConnectionPressureMode
 from bores.wells.controls import EconomicLimit, EconomicQuantity, WorkoverAction
-from bores.wells.resolution.spec import ConnectionPressureMode
 from bores.wells.resolution.system import resolve_wells
 from tests.wells.factories import NORMAL, Well, resolve_well_workspace
 from tests.wells.resolution.groups.test_allocation import build_group_system
@@ -16,11 +16,11 @@ IMPOSSIBLE_MINIMUM_RATE = 1e15
 
 
 def resolve_again(system: tuple, workspace: object, *, enforce: bool) -> None:
-    compiled, spec, fluids, tubing, _ = system
+    compiled, options, fluids, tubing, _ = system
     resolve_wells(
         compiled_system=compiled,
         workspace=workspace,  # type: ignore[arg-type]
-        spec=spec,
+        options=options,
         get_tubing_performance=lambda row: tubing,
         get_connection_fluids=lambda row: fluids,
         enforce_economic_limits=enforce,
@@ -61,9 +61,9 @@ class TestEconomicLimitsSwitch:
 
     def test_the_spec_given_is_not_changed(self) -> None:
         _, _, _, _, system = self.build(WorkoverAction.WELL)
-        spec = system[1]
-        assert spec.enforce_economic_limits is True
-        assert attrs.evolve(spec, enforce_economic_limits=False) is not spec
+        options = system[1]
+        assert options.enforce_economic_limits is True
+        assert attrs.evolve(options, enforce_economic_limits=False) is not options
 
 
 class TestWellEconomicLimitSwitch:
@@ -88,7 +88,7 @@ class TestWellEconomicLimitSwitch:
 
     def test_the_well_stays_open_when_not_enforced(self) -> None:
         well = self.make_violating_well()
-        well.spec = attrs.evolve(well.spec, enforce_economic_limits=False)
+        well.options = attrs.evolve(well.options, enforce_economic_limits=False)
         well.resolve(*NORMAL)
         assert well.workspace.economic_shutins[0] == 0
         assert (well.workspace.connection_oil_rates > 0.0).all()
@@ -96,14 +96,14 @@ class TestWellEconomicLimitSwitch:
     def test_a_flag_already_set_is_left_as_it_is_when_not_enforced(self) -> None:
         well = self.make_violating_well()
         well.workspace.economic_shutins[0] = 1
-        well.spec = attrs.evolve(well.spec, enforce_economic_limits=False)
+        well.options = attrs.evolve(well.options, enforce_economic_limits=False)
         well.resolve(*NORMAL)
         assert well.workspace.economic_shutins[0] == 1
 
     @pytest.mark.parametrize("enforce", [True, False])
     def test_the_pass_follows_the_switch(self, enforce: bool) -> None:
         well = self.make_violating_well()
-        well.spec = attrs.evolve(well.spec, enforce_economic_limits=enforce)
+        well.options = attrs.evolve(well.options, enforce_economic_limits=enforce)
         resolve_well_workspace(well)
         assert well.workspace.economic_shutins[0] == (1 if enforce else 0)
 
@@ -114,8 +114,8 @@ class TestRelaxedRetry:
     @staticmethod
     def make_hard_well(*, relaxed_tolerance: float) -> Well:
         well = Well(kind="producer", mode=ConnectionPressureMode.HYDROSTATIC, bhp=1000.0)
-        well.spec = attrs.evolve(
-            well.spec,
+        well.options = attrs.evolve(
+            well.options,
             maximum_well_iterations=2,
             well_convergence_tolerance=1e-14,
             relaxed_well_convergence_tolerance=relaxed_tolerance,

@@ -12,6 +12,7 @@ import pytest
 from bores.deck import DeckFile
 from bores.errors import ValidationError
 from bores.precision import with_precision
+from bores.simulation.runspec.options.wells import ConnectionPressureMode
 from bores.types import FloatArray, Number, OneDimension, UnitSystem
 from bores.units import get_conversion_factors
 from bores.wells.base import WellType
@@ -26,7 +27,6 @@ from bores.wells.hydraulics.vfp import (
     VFPTables,
     VFPWaterFractionType,
 )
-from bores.wells.resolution.spec import ConnectionPressureMode
 from bores.wells.resolution.tubing.heads import FlowingFluid
 from bores.wells.runtime.compile import InjectorControlModeTag, ProducerControlModeTag
 from bores.wells.runtime.workspace import ConnectionRates

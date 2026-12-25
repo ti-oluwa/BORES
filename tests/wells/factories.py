@@ -7,6 +7,11 @@ import numpy as np
 from bores.constants import c
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.precision import get_compute_dtype
+from bores.simulation.runspec.options.wells import (
+    ConnectionPressureMode,
+    UnitFactors,
+    WellSolveOptions,
+)
 from bores.types import FloatArray, Number, OneDimension, Orientation, PhaseValues, TwoDimensions
 from bores.wells.base import FluidPhase, WellType
 from bores.wells.controls import BHPLimit
@@ -31,7 +36,6 @@ from bores.wells.hydraulics.vfp import (
     VFPWaterFractionType,
 )
 from bores.wells.hydraulics.woldesemayat_ghajar import woldesemayat_ghajar_wellbore
-from bores.wells.resolution.spec import ConnectionPressureMode, UnitFactors, WellControlSpec
 from bores.wells.resolution.system import resolve_wells
 from bores.wells.resolution.tubing.heads import build_compiled_heads, compute_heads_kernel
 from bores.wells.runtime.compile import (
@@ -215,7 +219,7 @@ class Well:
         self.tubing = tubing
         self.surface_sample = surface_sample
         self.frozen_heads: FloatArray[OneDimension] | None = None
-        self.spec = WellControlSpec(connection_pressure_mode=mode)
+        self.options = WellSolveOptions(connection_pressure_mode=mode)
         self.workspace = build_wells_workspace(
             n_wells=1,
             n_connections=n,
@@ -231,7 +235,7 @@ class Well:
         :param fluids: The connection conditions.
         :returns: The head of each connection, `None` if the well has no column to weigh.
         """
-        hydrostatic = self.spec.connection_pressure_mode == ConnectionPressureMode.HYDROSTATIC
+        hydrostatic = self.options.connection_pressure_mode == ConnectionPressureMode.HYDROSTATIC
         if self.tubing is None and not hydrostatic:
             return None
 
@@ -253,7 +257,9 @@ class Well:
             gas_rates=rates,
             hydrostatic=hydrostatic,
             pressure_per_density_and_depth=float(
-                UnitFactors().get_pressure_per_density_and_depth(unit_system=self.spec.unit_system)
+                UnitFactors().get_pressure_per_density_and_depth(
+                    unit_system=self.options.unit_system
+                )
             ),
             heads=heads,
         )
@@ -293,10 +299,12 @@ class Well:
         )
         if freeze_heads:
             self.frozen_heads = heads
-        spec = self.spec
+        options = self.options
         if heads is not None:
             fluids.pressures[:] -= heads
-            spec = attrs.evolve(spec, connection_pressure_mode=ConnectionPressureMode.HELD_HEADS)
+            options = attrs.evolve(
+                options, connection_pressure_mode=ConnectionPressureMode.HELD_HEADS
+            )
         connection_derivatives = (
             compile_connection_derivatives(connection_samples=samples, dtype=self.dtype)
             if derivatives
@@ -305,7 +313,7 @@ class Well:
         resolve_wells(
             compiled_system=self.system,
             workspace=self.workspace,
-            spec=spec,
+            options=options,
             get_tubing_performance=lambda row: self.tubing,
             get_connection_fluids=lambda row: fluids,
             get_surface_sample=(lambda row: self.surface_sample) if self.surface_sample else None,
@@ -477,7 +485,7 @@ class DeepWell(Well):
         self.n = n
         self.tubing = tubing
         self.surface_sample = surface_sample
-        self.spec = WellControlSpec(connection_pressure_mode=ConnectionPressureMode.HELD_HEADS)
+        self.options = WellSolveOptions(connection_pressure_mode=ConnectionPressureMode.HELD_HEADS)
         self.workspace = build_wells_workspace(
             n_wells=1,
             n_connections=n,
@@ -582,7 +590,7 @@ def resolve_well_workspace(
     resolve_wells(
         compiled_system=well.system,
         workspace=well.workspace,
-        spec=well.spec,
+        options=well.options,
         get_tubing_performance=lambda row: well.tubing,
         get_connection_fluids=lambda row: fluids,
         get_surface_sample=(lambda row: sample) if sample else None,

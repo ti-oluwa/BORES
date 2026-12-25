@@ -14,12 +14,12 @@ from bores.simulation.runspec.options.model import (
 from bores.simulation.runspec.options.newton import NewtonOptions, StepLimitOptions
 from bores.simulation.runspec.options.output import OutputOptions
 from bores.simulation.runspec.options.physics import PhaseOptions, PhysicsOptions
+from bores.simulation.runspec.options.wells import WellSolveOptions
 from bores.timestep.control import Timer
 from bores.types import Boolean, Phases, UnitConversionTable, UnitSystem
 from bores.units import get_conversion_factors, resolve_unit_conversion_table
 from bores.updates import UNSET, Change, Unset, collect_changes, update
 from bores.validation import ValidationReport, validator
-from bores.wells.resolution.spec import WellControlSpec
 
 __all__ = ["RunSpec"]
 
@@ -79,13 +79,13 @@ class RunSpec:
     output_options: OutputOptions = attrs.field(factory=OutputOptions)
     """What a run reports while it advances."""
 
-    well_control: WellControlSpec = attrs.field(
+    well_solve: WellSolveOptions = attrs.field(
         default=attrs.Factory(
-            lambda self: WellControlSpec(unit_system=self.unit_system), takes_self=True
+            lambda self: WellSolveOptions(unit_system=self.unit_system), takes_self=True
         )
     )
     """
-    Numerical tuning for well-control resolution. Defaults to `WellControlSpec`'s own defaults, in
+    Numerical tuning for well-control resolution. Defaults to `WellSolveOptions`'s own defaults, in
     the unit system of the run.
     """
 
@@ -114,12 +114,12 @@ class RunSpec:
             self.physics_options,
             self.phase_options,
             self.output_options,
-            self.well_control,
+            self.well_solve,
         ):
             if options is not None:
                 options.validate(report=report)
 
-        if self.well_control.unit_system != self.unit_system:
+        if self.well_solve.unit_system != self.unit_system:
             report.error(
                 source=self,
                 message="The well control and the run spec are in different unit systems.",
@@ -148,7 +148,7 @@ class RunSpec:
         physics_options: Change[PhysicsOptions] | Unset = UNSET,
         phase_options: Change[PhaseOptions] | Unset = UNSET,
         output_options: Change[OutputOptions] | Unset = UNSET,
-        well_control: Change[WellControlSpec] | Unset = UNSET,
+        well_solve: Change[WellSolveOptions] | Unset = UNSET,
         data_check_only: Change[Boolean] | Unset = UNSET,
     ) -> Self:
         """
@@ -186,7 +186,7 @@ class RunSpec:
         pressure_factor = factors["pressure"]
         return attrs.evolve(
             self,
-            well_control=self.well_control.convert(target, table=table),
+            well_solve=self.well_solve.convert(target, table=table),
             timer=self.timer.convert(target, table=table) if self.timer is not None else None,
             step_limit_options=self.step_limit_options.convert(pressure_factor=pressure_factor),
             physics_options=self.physics_options.convert(

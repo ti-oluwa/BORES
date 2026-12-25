@@ -12,6 +12,7 @@ import numba
 import numpy as np
 
 from bores.errors import StopSimulation, ValidationError
+from bores.simulation.runspec.options.wells import WellSolveOptions
 from bores.types import (
     Boolean,
     IntArray,
@@ -39,7 +40,6 @@ from bores.wells.resolution.groups.rounds import (
     report_resolved_again,
     solve_group_rows,
 )
-from bores.wells.resolution.spec import WellControlSpec
 from bores.wells.resolution.status import INVALID_GUIDE_RATES, format_failure
 from bores.wells.resolution.well_pass.plan import WellPass
 from bores.wells.runtime.compile import UNSET_INT, CompiledWellSystem, WorkoverActionTag
@@ -620,7 +620,7 @@ def enforce_groups(
     *,
     compiled_system: CompiledWellSystem,
     workspace: WellsWorkspace,
-    spec: WellControlSpec,
+    options: WellSolveOptions,
     wells_pass: WellPass,
     scratch: GroupScratch,
     limit_scratch: LimitScratch,
@@ -633,12 +633,12 @@ def enforce_groups(
     A well shut for a `WELL`, `PLUG`, `CON` or `PLUS_CON` action is shut whole, as per-connection
     shut-in is not enforced at the well level. For `NONE` the limit is left violated and nothing is
     changed. After every shut-in or cutback the group's target is allocated again across its
-    remaining members, which are solved again, up to `spec.maximum_well_iterations` times.
+    remaining members, which are solved again, up to `options.maximum_well_iterations` times.
 
     :param compiled_system: The compiled well system, with group controls. A rate cutback lowers a
         group's target in it for good.
     :param workspace: This run's `WellsWorkspace`, updated in place.
-    :param spec: Supplies `group_rate_cutback_factor`, `maximum_well_iterations`,
+    :param options: Supplies `group_rate_cutback_factor`, `maximum_well_iterations`,
         `well_convergence_tolerance` and `parallel_chunk_size`.
     :param wells_pass: The pass the wells were solved in, which the members are solved again in.
     :param scratch: The group buffers.
@@ -653,17 +653,17 @@ def enforce_groups(
     group_pass = build_group_pass(
         compiled_system=compiled_system, workspace=workspace, wells_pass=wells_pass
     )
-    with parallel_chunks(chunk_size=spec.parallel_chunk_size):
+    with parallel_chunks(chunk_size=options.parallel_chunk_size):
         enforce_groups_kernel(
             group_pass=group_pass,
             scratch=scratch,
             limit_scratch=limit_scratch,
-            cutback_factor=spec.group_rate_cutback_factor,
-            maximum_iterations=spec.maximum_well_iterations,
-            tolerance=spec.well_convergence_tolerance,
-            retire_short=spec.retire_short_group_members,
+            cutback_factor=options.group_rate_cutback_factor,
+            maximum_iterations=options.maximum_well_iterations,
+            tolerance=options.well_convergence_tolerance,
+            retire_short=options.retire_short_group_members,
             thread_count=numba.get_num_threads(),
-            chunk_size=spec.parallel_chunk_size,
+            chunk_size=options.parallel_chunk_size,
         )
 
     group_controls = typing.cast("typing.Any", compiled_system.group_controls)

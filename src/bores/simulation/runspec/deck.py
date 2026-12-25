@@ -21,7 +21,6 @@ from bores.simulation.runspec.spec import RunSpec
 from bores.timestep.deck import TUNING_DEFAULTS, get_tuning_at_start, load_timer
 from bores.types import Number, UnitSystem
 from bores.units import get_conversion_factors
-from bores.wells.deck import load_well_control_spec
 
 __all__ = [
     "get_scheduled_at_start",
@@ -272,7 +271,7 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
       none.
     - `timer`: the schedule length and `TUNING` (see `load_timer`), or `None` if the deck has no
       schedule length to run for.
-    - `well_control`: see `load_well_control_spec`.
+    - `well_solve`: see `load_well_solve_options`.
     - `saturation_options`, `equilibration_options`: `SATOPTS` (including whether hysteresis is
       on), `ENDSCALE` and `SCALECRS`, and `EQLOPTS`.
     - `dimensions`: `TABDIMS`, `EQLDIMS`, `REGDIMS`, `WELLDIMS`, `FAULTDIM`, `PIMTDIMS`, `VFPPDIMS`
@@ -298,6 +297,8 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
     :raises ValidationError: If the phases are declared inconsistently or the `TUNING` step sizes
         cannot all hold.
     """
+    from bores.wells.deck import load_well_solve_options
+
     options: dict[str, typing.Any] = {}
     start_date = deck_file.get("START")
     if start_date is not None:
@@ -387,7 +388,7 @@ def load_run_spec(deck_file: DeckFile) -> RunSpec:
         unit_system=deck_file.unit_system,
         phases=read_deck_phases(deck_file).to_phases() if declares_phases(deck_file) else None,
         timer=load_timer(deck_file),
-        well_control=load_well_control_spec(deck_file),
+        well_solve=load_well_solve_options(deck_file),
         saturation_options=load_saturation_options(deck_file),
         equilibration_options=load_equilibration_options(deck_file),
         dimensions=load_model_dimensions(deck_file),

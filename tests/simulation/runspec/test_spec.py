@@ -7,11 +7,11 @@ import pytest
 from bores.errors import CaseValidationError, ValidationError
 from bores.simulation.runspec.options.newton import StepLimitOptions
 from bores.simulation.runspec.options.physics import PhaseOptions, PhysicsOptions
+from bores.simulation.runspec.options.wells import WellSolveOptions
 from bores.simulation.runspec.spec import RunSpec
 from bores.types import UnitSystem
 from bores.units import get_conversion_factors, get_minimum_valid_pressure
 from bores.validation import ValidationReport
-from bores.wells.resolution.spec import WellControlSpec
 from tests.solvers.factories import make_tiny_case
 
 ALL_SYSTEMS = list(UnitSystem)
@@ -29,16 +29,16 @@ class TestPressureDefaultsFollowTheUnitSystem:
     def test_the_producer_floor_default_is_the_lowest_valid_pressure(
         self, unit_system: UnitSystem
     ) -> None:
-        spec = WellControlSpec(unit_system=unit_system)
+        spec = WellSolveOptions(unit_system=unit_system)
         assert spec.producer_bhp_floor == pytest.approx(get_minimum_valid_pressure(unit_system))
 
     @pytest.mark.parametrize("unit_system", ALL_SYSTEMS)
     def test_a_converted_floor_equals_the_default_of_the_target(
         self, unit_system: UnitSystem
     ) -> None:
-        converted = WellControlSpec().convert(unit_system)
+        converted = WellSolveOptions().convert(unit_system)
         assert converted.producer_bhp_floor == pytest.approx(
-            WellControlSpec(unit_system=unit_system).producer_bhp_floor
+            WellSolveOptions(unit_system=unit_system).producer_bhp_floor
         )
 
     @pytest.mark.parametrize("unit_system", ALL_SYSTEMS)
@@ -175,14 +175,14 @@ class TestRunSpecValidate:
     def test_a_well_control_in_other_units_is_refused(self) -> None:
         runspec = RunSpec(
             unit_system=UnitSystem.METRIC,
-            well_control=WellControlSpec(unit_system=UnitSystem.FIELD),
+            well_solve=WellSolveOptions(unit_system=UnitSystem.FIELD),
         )
         with pytest.raises(ValidationError, match=r"well control.*unit system"):
             runspec.validate()
 
     def test_a_bad_well_control_is_refused(self) -> None:
         with pytest.raises(ValidationError, match="parallel_chunk_size"):
-            RunSpec(well_control=WellControlSpec(parallel_chunk_size=-1)).validate()
+            RunSpec(well_solve=WellSolveOptions(parallel_chunk_size=-1)).validate()
 
 
 class TestDefaultWellControl:
@@ -192,8 +192,8 @@ class TestDefaultWellControl:
     def test_the_floor_and_the_flow_constant_are_in_the_units_of_the_run(
         self, unit_system: UnitSystem
     ) -> None:
-        well_control = RunSpec(unit_system=unit_system).well_control
-        assert (well_control.producer_bhp_floor, well_control.radial_flow_constant) == (
+        well_solve = RunSpec(unit_system=unit_system).well_solve
+        assert (well_solve.producer_bhp_floor, well_solve.radial_flow_constant) == (
             get_minimum_valid_pressure(unit_system),
-            WellControlSpec(unit_system=unit_system).radial_flow_constant,
+            WellSolveOptions(unit_system=unit_system).radial_flow_constant,
         )

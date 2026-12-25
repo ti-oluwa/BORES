@@ -11,10 +11,10 @@ import typing
 import numpy as np
 
 from bores.errors import ValidationError
+from bores.simulation.runspec.options.wells import ConnectionPressureMode, WellSolveOptions
 from bores.types import BooleanArray, Integer, OneDimension
 from bores.wells.hydraulics.base import WellBoreModel
 from bores.wells.resolution.controls import CORRELATION_TAGS
-from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.resolution.status import TOO_FEW_THPS, format_failure
 from bores.wells.resolution.tubing.performance import WellTubing, resolve_well_tubing
 from bores.wells.runtime.compile import (
@@ -57,7 +57,7 @@ def validate_well_resolution(
     *,
     compiled_system: CompiledWellSystem,
     get_tubing_performance: typing.Callable[[Integer], typing.Any],
-    spec: WellControlSpec,
+    options: WellSolveOptions,
     group_allocated: BooleanArray[OneDimension] | None = None,
 ) -> None:
     """
@@ -66,7 +66,7 @@ def validate_well_resolution(
 
     :param compiled_system: The compiled well system.
     :param get_tubing_performance: Given a well row, its `WellBoreModel` or `VFPTables`, if any.
-    :param spec: Solver tunables.
+    :param options: Solver tunables.
     :param group_allocated: Per well, whether a group has allocated it a target, for a well under
         group control. `None` leaves the check of group control out, which is right before the
         groups have been allocated.
@@ -83,7 +83,7 @@ def validate_well_resolution(
         is_injector, int(InjectorControlModeTag.UNSET), int(ProducerControlModeTag.UNSET)
     )
     names = compiled_system.names
-    hydraulic = spec.connection_pressure_mode == ConnectionPressureMode.HYDRAULIC
+    hydraulic = options.connection_pressure_mode == ConnectionPressureMode.HYDRAULIC
     for row in range(len(names)):
         mode = int(controls.control_modes[row])
         if mode == int(unset[row]):
@@ -114,11 +114,11 @@ def validate_well_resolution(
         if needs_thp and not tubing.can_evaluate_thp:
             wording = (
                 f"A THP-mode {kind} requires a `WellBoreModel` or VFP table, regardless of "
-                "`spec.connection_pressure_mode`."
+                "`options.connection_pressure_mode`."
                 if thp_mode[row]
                 else "A THP limit is present but no `WellBoreModel` or VFP table is assigned to "
                 "this well. THP limits can't be evaluated without one, regardless of "
-                "`spec.connection_pressure_mode`."
+                "`options.connection_pressure_mode`."
             )
             raise ValidationError(f"Well {name!r}: {wording}")
 
@@ -133,7 +133,7 @@ def validate_well_resolution(
             if hydraulic and compiled_system.open_statuses[row] != 0:
                 raise ValidationError(
                     f"Well {name!r}: it has no `WellBoreModel` assigned, and "
-                    "`spec.connection_pressure_mode` is `HYDRAULIC`. A VFP table relates BHP to "
+                    "`options.connection_pressure_mode` is `HYDRAULIC`. A VFP table relates BHP to "
                     "THP only and can't distribute pressure across connections. Assign a "
                     "`WellBoreModel` to this well, or set `connection_pressure_mode` to "
                     "`ConnectionPressureMode.HYDROSTATIC` or "

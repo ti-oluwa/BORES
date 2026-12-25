@@ -4,9 +4,9 @@ import numpy as np
 import pytest
 
 from bores.errors import ValidationError
+from bores.simulation.runspec.options.wells import ConnectionPressureMode, WellSolveOptions
 from bores.wells.base import FluidPhase
 from bores.wells.resolution.derivatives.connections import solve_rate_derivatives_by_pressure
-from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.runtime.compile import STOPPED_WELL_TAG, ProducerControlModeTag
 from bores.wells.runtime.workspace import STREAM_COMPONENTS
 from tests.wells.factories import (
@@ -259,9 +259,9 @@ class TestHeldHeads:
     """A well whose connection heads are held applies its reference pressure at every connection."""
 
     def test_the_mode_cannot_be_asked_for_by_a_case(self) -> None:
-        spec = WellControlSpec(connection_pressure_mode=ConnectionPressureMode.HELD_HEADS)
+        options = WellSolveOptions(connection_pressure_mode=ConnectionPressureMode.HELD_HEADS)
         with pytest.raises(ValidationError, match="HELD_HEADS"):
-            spec.validate()
+            options.validate()
 
     @pytest.mark.parametrize("correlation", sorted(WELLBORES))
     def test_a_well_with_a_wellbore_model_has_the_same_pressure_at_every_connection(

@@ -36,6 +36,7 @@ import numpy as np
 
 from bores.errors import ValidationError, WellConvergenceError
 from bores.logs import log_event
+from bores.simulation.runspec.options.wells import ConnectionPressureMode, WellSolveOptions
 from bores.types import (
     Boolean,
     BooleanArray,
@@ -58,7 +59,6 @@ from bores.wells.hydraulics.hydrostatic import (
     get_pressure_per_density_and_depth,
 )
 from bores.wells.resolution.groups.response import fill_group_partners
-from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.resolution.status import FIRST_FAILURE_CODE, raise_well_failures
 from bores.wells.resolution.system import resolve_wells
 from bores.wells.resolution.tubing.heads import (
@@ -170,7 +170,7 @@ class WellTerms(typing.NamedTuple):
     workspace: WellsWorkspace
     """What the wells resolution reads and writes: rates, pressures, active limits."""
 
-    spec: WellControlSpec
+    options: WellSolveOptions
     """Solver tunables shared by every well and group."""
 
     coupling: WellCouplingBuffers
@@ -276,7 +276,7 @@ def build_well_terms(
     *,
     compiled: CompiledWellSystem,
     workspace: WellsWorkspace,
-    spec: WellControlSpec,
+    options: WellSolveOptions,
     cell_center_depths: FloatArray[OneDimension],
     hydrostatic_scale: Number,
     get_tubing_performance: typing.Callable[[Integer], typing.Any] | None = None,
@@ -287,7 +287,7 @@ def build_well_terms(
 
     :param compiled: The compiled wells.
     :param workspace: The run's wells workspace, built with room for derivatives.
-    :param spec: The well control tunables.
+    :param options: The well control tunables.
     :param cell_center_depths: Shape `(n_cells,)` depth of each cell centre, positive down.
     :param hydrostatic_scale: Pressure of a unit column of unit density, zero with gravity off.
     :param get_tubing_performance: Given a well row, its tubing performance. Without it no well
@@ -301,7 +301,7 @@ def build_well_terms(
         mark_connections_without_rows(compiled=compiled, cell_to_row=cell_to_row)
     get_tubing = get_tubing_performance or (lambda well_row: None)
     validate_well_resolution(
-        compiled_system=compiled, get_tubing_performance=get_tubing, spec=spec
+        compiled_system=compiled, get_tubing_performance=get_tubing, options=options
     )
     offsets = compiled.perforations.well_offsets
     perforation_counts = np.diff(offsets)
@@ -317,7 +317,7 @@ def build_well_terms(
     return WellTerms(
         compiled=compiled,
         workspace=workspace,
-        spec=spec,
+        options=options,
         coupling=build_well_coupling_buffers(
             compiled_system=compiled,
             cell_center_depths=cell_center_depths,
@@ -781,12 +781,12 @@ def holds_connection_heads(*, terms: WellTerms) -> Boolean:
     :raises ValidationError: Under `ConnectionPressureMode.HYDRAULIC`, if a well that flows has no
         wellbore model, naming the well. Such a well has no pressure to hold.
     """
-    mode = terms.spec.connection_pressure_mode
+    mode = terms.options.connection_pressure_mode
     cache = get_heads_cache(terms=terms)
     if mode == ConnectionPressureMode.HYDRAULIC and cache.first_without_model >= 0:
         raise ValidationError(
             f"Well {terms.compiled.names[cache.first_without_model]!r} has no `WellBoreModel` "
-            "assigned, and `spec.connection_pressure_mode` is `HYDRAULIC`. Assign it a "
+            "assigned, and `options.connection_pressure_mode` is `HYDRAULIC`. Assign it a "
             "`WellBoreModel`, or set `connection_pressure_mode` to "
             "`ConnectionPressureMode.HYDROSTATIC` or `ConnectionPressureMode.UNIFORM_BHP`."
         )
@@ -830,9 +830,9 @@ def compute_connection_heads(*, terms: WellTerms) -> None:
         oil_rates=workspace.connection_oil_rates,
         water_rates=workspace.connection_water_rates,
         gas_rates=workspace.connection_gas_rates,
-        hydrostatic=terms.spec.connection_pressure_mode == ConnectionPressureMode.HYDROSTATIC,
+        hydrostatic=terms.options.connection_pressure_mode == ConnectionPressureMode.HYDROSTATIC,
         pressure_per_density_and_depth=float(
-            get_pressure_per_density_and_depth(terms.spec.unit_system)
+            get_pressure_per_density_and_depth(terms.options.unit_system)
         ),
         heads=heads,
     )
@@ -862,8 +862,8 @@ def couple_wells(
     :param workspace: The solver workspace.
     :param enforce_economic_limits: Whether `WECON` and `GECON` limits act. A Newton iteration
         leaves them off, so that an unconverged pressure does not shut a well for good.
-    :param relax_wells: Whether the wells are solved to `spec.relaxed_well_convergence_tolerance`
-        instead of `spec.well_convergence_tolerance`.
+    :param relax_wells: Whether the wells are solved to `options.relaxed_well_convergence_tolerance`
+        instead of `options.well_convergence_tolerance`.
     """
     terms = workspace.wells
     if terms is None:
@@ -874,10 +874,10 @@ def couple_wells(
     properties = workspace.properties
     refresh_slot_conditions(workspace=workspace)
     coupling = terms.coupling
-    spec = terms.spec
+    options = terms.options
     if relax_wells:
-        spec = attrs.evolve(
-            spec, well_convergence_tolerance=spec.relaxed_well_convergence_tolerance
+        options = attrs.evolve(
+            options, well_convergence_tolerance=options.relaxed_well_convergence_tolerance
         )
     n_slots = int(coupling.flowing_offsets[-1])
     holding_heads = holds_connection_heads(terms=terms)
@@ -889,7 +889,7 @@ def couple_wells(
             compute_connection_heads(terms=terms)
             terms.heads_are_stale[0] = False
         coupling.fluids.pressures[:n_slots] -= terms.connection_heads[:n_slots]
-        spec = attrs.evolve(spec, connection_pressure_mode=ConnectionPressureMode.HELD_HEADS)
+        options = attrs.evolve(options, connection_pressure_mode=ConnectionPressureMode.HELD_HEADS)
 
     # The fluids do not change while the wells resolve, so each well's are made once and shared
     # by the resolve and derivative passes
@@ -910,7 +910,7 @@ def couple_wells(
     resolve_wells(
         compiled_system=terms.compiled,
         workspace=terms.workspace,
-        spec=spec,
+        options=options,
         get_tubing_performance=terms.get_tubing_performance,
         get_connection_fluids=get_fluids,
         get_connection_derivatives=get_derivatives,

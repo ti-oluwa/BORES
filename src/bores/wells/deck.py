@@ -20,6 +20,7 @@ from bores.schedule.actions import RunSequence
 from bores.schedule.base import Action, Event, Schedule, ScheduleItem
 from bores.schedule.events import AllOf, AnyOf, ComparisonOperator, TimeEvent, TimeWindowEvent
 from bores.schedule.summary import Summary, build_summary_schedule
+from bores.simulation.runspec.options.wells import ConnectionPressureMode, WellSolveOptions
 from bores.timestep.deck import get_tuning_at_start
 from bores.timestep.targets import TimeTargets
 from bores.types import FluidPhase, Integer, Number, UnitSystem
@@ -64,7 +65,6 @@ from bores.wells.mappings import (
     WELSPECS_PHASE_MAP,
     WELTARG_TARGET_FIELD,
 )
-from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.runtime.compile import LimitKind
 from bores.wells.schedule import (
     ActivateCompletions,
@@ -113,11 +113,11 @@ __all__ = [
     "load_producer_control_from_record",
     "load_summary_quantities",
     "load_summary_schedule",
-    "load_well_control_spec",
     "load_well_controls",
     "load_well_from_records",
     "load_well_schedule",
     "load_well_segments",
+    "load_well_solve_options",
     "load_wells",
     "load_wells_from_records",
     "replay_open_status",
@@ -2669,7 +2669,7 @@ def load_well_schedule(
     return Schedule(items=tuple(items))
 
 
-def load_well_control_spec(deck_file: DeckFile) -> WellControlSpec:
+def load_well_solve_options(deck_file: DeckFile) -> WellSolveOptions:
     """
     Builds the numerical settings for resolving well controls from a deck.
 
@@ -2686,7 +2686,7 @@ def load_well_control_spec(deck_file: DeckFile) -> WellControlSpec:
     :param deck_file: The deck to read.
     :returns: The well control spec.
     """
-    defaults = WellControlSpec(unit_system=deck_file.unit_system)
+    defaults = WellSolveOptions(unit_system=deck_file.unit_system)
     options: dict[str, typing.Any] = {}
     if deck_defines_wells(deck_file):
         options["connection_pressure_mode"] = ConnectionPressureMode.HYDROSTATIC

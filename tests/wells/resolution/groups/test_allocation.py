@@ -6,11 +6,11 @@ from collections.abc import Callable
 import numpy as np
 import pytest
 
+from bores.simulation.runspec.options.wells import WellSolveOptions
 from bores.types import Number
 from bores.wells.base import Wells
 from bores.wells.controls import EconomicLimit
 from bores.wells.hydraulics.base import ConnectionFluids, WellBoreModel, compile_connection_fluids
-from bores.wells.resolution.spec import WellControlSpec
 from bores.wells.runtime.compile import CompiledWellSystem
 from bores.wells.runtime.workspace import WellsWorkspace
 
@@ -30,7 +30,7 @@ def build_group_system(
         | Number
         | int
         | tuple[
-            CompiledWellSystem | ConnectionFluids | WellBoreModel | WellControlSpec | Wells, ...
+            CompiledWellSystem | ConnectionFluids | WellBoreModel | WellSolveOptions | Wells, ...
         ],
         ...,
     ]
@@ -44,6 +44,7 @@ def build_group_system(
     import attrs
 
     from bores.grids.factories.cartesian import make_cartesian_grid
+    from bores.simulation.runspec.options.wells import ConnectionPressureMode, WellSolveOptions
     from bores.types import Orientation, PhaseValues
     from bores.wells.controls import ProducerControlMode
     from bores.wells.factories import (
@@ -54,7 +55,6 @@ def build_group_system(
     )
     from bores.wells.groups import GroupControls, WellGroup, WellGroups
     from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
-    from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
     from bores.wells.resolution.system import resolve_wells
     from bores.wells.runtime.compile import compile_well_system
     from bores.wells.runtime.workspace import build_wells_workspace
@@ -125,31 +125,37 @@ def build_group_system(
     workspace = build_wells_workspace(
         n_wells=count, n_connections=int(compiled.perforations.well_indices.shape[0])
     )
-    spec = WellControlSpec(connection_pressure_mode=ConnectionPressureMode.HELD_HEADS)
+    options = WellSolveOptions(connection_pressure_mode=ConnectionPressureMode.HELD_HEADS)
     resolve_wells(
         compiled_system=compiled,
         workspace=workspace,
-        spec=spec,
+        options=options,
         get_tubing_performance=lambda row: tubing,
         get_connection_fluids=get_fluids,
     )
     if return_system:
-        return workspace, group_target, groups, count, (compiled, spec, fluids, tubing, rich_wells)
+        return (
+            workspace,
+            group_target,
+            groups,
+            count,
+            (compiled, options, fluids, tubing, rich_wells),
+        )
     return workspace, group_target, groups, count
 
 
 def resolve_group_system_again(
     system: tuple[
-        CompiledWellSystem | ConnectionFluids | WellBoreModel | WellControlSpec | Wells, ...
+        CompiledWellSystem | ConnectionFluids | WellBoreModel | WellSolveOptions | Wells, ...
     ],
 ) -> Callable[..., typing.Any]:
     from bores.wells.resolution.system import resolve_wells
 
-    compiled, spec, fluids, tubing, _ = system
+    compiled, options, fluids, tubing, _ = system
     return lambda workspace: resolve_wells(
         compiled_system=compiled,
         workspace=workspace,
-        spec=spec,
+        options=options,
         get_tubing_performance=lambda row: tubing,
         get_connection_fluids=lambda row: fluids,
     )
@@ -247,7 +253,7 @@ def resolve_deck(deck: typing.Any, *, plan_cache: dict | None = None) -> dict:
     return resolve_wells(
         compiled_system=deck.compiled,
         workspace=deck.workspace,
-        spec=deck.spec,
+        options=deck.options,
         get_tubing_performance=deck.get_tubing,
         get_connection_fluids=deck.get_fluids,
         plan_cache=plan_cache,
@@ -298,7 +304,7 @@ class TestRedistributionRetiresShortMembers:
         results = {}
         for retire in (False, True):
             deck = make_group_deck(weak_wells=(0, 2), target_per_well=3000.0)
-            deck.spec = attrs.evolve(deck.spec, retire_short_group_members=retire)
+            deck.options = attrs.evolve(deck.options, retire_short_group_members=retire)
             cache: dict = {}
             resolve_deck(deck, plan_cache=cache)
             rounds = int(cache["group_scratch"][1].state[STATE_ROUNDS])

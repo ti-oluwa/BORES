@@ -8,6 +8,7 @@ import numba
 import numpy as np
 
 from bores.constants import c
+from bores.simulation.runspec.options.wells import WellSolveOptions
 from bores.types import (
     Boolean,
     IntArray,
@@ -36,7 +37,6 @@ from bores.wells.resolution.controls import (
     HOMOGENEOUS,
     WOLDESEMAYAT_GHAJAR,
 )
-from bores.wells.resolution.spec import WellControlSpec
 from bores.wells.runtime.compile import CompiledWellSystem
 from bores.wells.runtime.workspace import WellsWorkspace
 
@@ -841,7 +841,7 @@ def build_well_outputs(*, workspace: WellsWorkspace) -> CompiledWellOutputs:
 def build_settings(
     *,
     compiled_system: CompiledWellSystem,
-    spec: WellControlSpec,
+    options: WellSolveOptions,
     dtype: np.dtype,
     relaxed: Boolean = False,
     every_thp: Boolean = False,
@@ -850,27 +850,29 @@ def build_settings(
     Collects the numbers every well of a compiled pass shares.
 
     :param compiled_system: The compiled well system.
-    :param spec: Solver tunables.
+    :param options: Solver tunables.
     :param dtype: The compute precision.
-    :param relaxed: Whether the wells are solved to the relaxed tolerance of `spec` instead of the
+    :param relaxed: Whether the wells are solved to the relaxed tolerance of `options` instead of the
         strict one.
     :param every_thp: Whether a derivative pass computes the derivatives of the tubing head
         pressure of every well that has one, and not only of one held to it.
     :returns: The settings.
     """
     return CompiledSettings(
-        radial_flow_constant=spec.radial_flow_constant,
-        max_iterations=spec.maximum_well_iterations,
+        radial_flow_constant=options.radial_flow_constant,
+        max_iterations=options.maximum_well_iterations,
         tolerance=(
-            spec.relaxed_well_convergence_tolerance if relaxed else spec.well_convergence_tolerance
+            options.relaxed_well_convergence_tolerance
+            if relaxed
+            else options.well_convergence_tolerance
         ),
-        max_bisections=spec.maximum_well_pressure_iterations,
-        producer_bhp_floor=spec.producer_bhp_floor,
+        max_bisections=options.maximum_well_pressure_iterations,
+        producer_bhp_floor=options.producer_bhp_floor,
         injector_bracket_multiplier=typing.cast(
-            Number, np.asarray(spec.injector_bhp_bracket_multiplier, dtype=dtype)[()]
+            Number, np.asarray(options.injector_bhp_bracket_multiplier, dtype=dtype)[()]
         ),
         stb_to_volume_factor=get_stb_to_volume_factor(compiled_system.unit_system),
-        enforce_economic_limits=spec.enforce_economic_limits,
+        enforce_economic_limits=options.enforce_economic_limits,
         unit_weights=np.ones(  # type: ignore[arg-type]
             WEIGHT_COLUMNS, dtype=compiled_system.controls.surface_rate_weights.dtype
         ),

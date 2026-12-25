@@ -6,6 +6,7 @@ import typing
 import attrs
 import numpy as np
 
+from bores.simulation.runspec.options.wells import UnitFactors, WellSolveOptions
 from bores.types import (
     Boolean,
     BooleanArray,
@@ -34,7 +35,6 @@ from bores.wells.resolution.groups.limits import (
 )
 from bores.wells.resolution.groups.rounds import get_group_scratch
 from bores.wells.resolution.solve import wells as solve_wells
-from bores.wells.resolution.spec import UnitFactors, WellControlSpec
 from bores.wells.resolution.well_pass.inputs import CompiledSurfaceSamples
 from bores.wells.runtime.compile import UNSET_INT, CompiledWellSystem
 from bores.wells.runtime.workspace import WellsWorkspace
@@ -46,7 +46,7 @@ def resolve_wells(
     *,
     compiled_system: CompiledWellSystem,
     workspace: WellsWorkspace,
-    spec: WellControlSpec,
+    options: WellSolveOptions,
     get_tubing_performance: typing.Callable[[Integer], WellBoreModel | VFPTables | None],
     get_connection_fluids: typing.Callable[[Integer], ConnectionFluids],
     get_surface_sample: typing.Callable[[Integer], SurfaceSample | None] | None = None,
@@ -87,7 +87,7 @@ def resolve_wells(
 
     :param compiled_system: The compiled well system to resolve.
     :param workspace: This run's `WellsWorkspace`, updated in place.
-    :param spec: Solver tunables, shared by every well and group.
+    :param options: Solver tunables, shared by every well and group.
     :param get_tubing_performance: Given a well row, what relates its BHP to its THP
         (a `WellBoreModel` or a `VFPTables` collection), or `None` if it has none.
     :param get_connection_fluids: Given a well row, its active, open
@@ -98,8 +98,8 @@ def resolve_wells(
     :param get_connection_derivatives: Given a well row, how its connections' fluid properties
         change with their cells' unknowns. Omit to skip computing the well derivatives, which
         need a workspace built with `well_offsets`.
-    :param enforce_economic_limits: Overrides `spec.enforce_economic_limits` when given; `None`
-        uses the spec. Whether `WECON` and `GECON` limits are checked and acted on.
+    :param enforce_economic_limits: Overrides `options.enforce_economic_limits` when given; `None`
+        uses the options. Whether `WECON` and `GECON` limits are checked and acted on.
         A solver turns it off inside its Newton iterations, where an unconverged pressure must
         not shut a well or cut a group's target for good, and checks once on the converged state.
         With it off the group limits are skipped and `economic_shutins` is left as it is.
@@ -118,18 +118,18 @@ def resolve_wells(
     :returns: Each group's own `enforce_groups` outcome,
         keyed by group name. Empty if `compiled_system.group_controls` is `None`.
     """
-    # One copy of the spec per call, with the unit constants worked out afresh for it
+    # One copy of the options per call, with the unit constants worked out afresh for it
     if (
         enforce_economic_limits is not None
-        and enforce_economic_limits != spec.enforce_economic_limits
+        and enforce_economic_limits != options.enforce_economic_limits
     ):
-        spec = attrs.evolve(
-            spec,
+        options = attrs.evolve(
+            options,
             enforce_economic_limits=enforce_economic_limits,
             unit_factors=UnitFactors(),
         )
     else:
-        spec = attrs.evolve(spec, unit_factors=UnitFactors())
+        options = attrs.evolve(options, unit_factors=UnitFactors())
 
     group_controls = compiled_system.group_controls
     scratch = None
@@ -146,7 +146,7 @@ def resolve_wells(
     wells_pass = solve_wells.resolve_wells(
         compiled_system=compiled_system,
         workspace=workspace,
-        spec=spec,
+        options=options,
         get_tubing_performance=get_tubing_performance,
         get_connection_fluids=get_connection_fluids,
         get_surface_sample=get_surface_sample,
@@ -161,17 +161,17 @@ def resolve_wells(
             redistribute_groups(
                 compiled_system=compiled_system,
                 workspace=workspace,
-                spec=spec,
+                options=options,
                 wells_pass=wells_pass,
                 scratch=scratch,
             )
 
         group_offsets = group_controls.limits.group_offsets
-        if spec.enforce_economic_limits and group_offsets[-1] != group_offsets[0]:
+        if options.enforce_economic_limits and group_offsets[-1] != group_offsets[0]:
             outcomes = enforce_groups(
                 compiled_system=compiled_system,
                 workspace=workspace,
-                spec=spec,
+                options=options,
                 wells_pass=wells_pass,
                 scratch=scratch,
                 limit_scratch=get_limit_scratch(

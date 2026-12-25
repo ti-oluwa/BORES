@@ -1,3 +1,11 @@
+"""
+How the wells of a run are solved: the options of the well pass, the way connection pressures are
+spread across a well, and the unit constants a pass reads.
+
+This module imports nothing from `bores.wells`, because `bores.wells` imports it. The two unit
+constants `UnitFactors` reads are fetched from `bores.wells.hydraulics` when asked for.
+"""
+
 import enum
 import math
 import typing
@@ -17,13 +25,11 @@ from bores.units import (
 )
 from bores.utils import scale
 from bores.validation import ValidationReport, validator
-from bores.wells.hydraulics.base import get_hydrostatic_divisor
-from bores.wells.hydraulics.hydrostatic import get_pressure_per_density_and_depth
 
 __all__ = [
     "ConnectionPressureMode",
     "UnitFactors",
-    "WellControlSpec",
+    "WellSolveOptions",
     "get_default_relaxed_well_convergence_tolerance",
     "get_default_well_convergence_tolerance",
 ]
@@ -67,7 +73,10 @@ class UnitFactors:
 
     def __init__(self) -> None:
         self._hydrostatic_divisors: dict[UnitSystem, Number] = {}
+        """The hydrostatic divisor of each unit system asked for so far."""
+
         self._pressures_per_density_and_depth: dict[UnitSystem, Number] = {}
+        """The pressure of a unit column of unit density of each unit system asked for so far."""
 
     def get_hydrostatic_divisor(self, *, unit_system: UnitSystem) -> Number:
         """
@@ -76,6 +85,8 @@ class UnitFactors:
         :param unit_system: The unit system the column is in.
         :returns: The divisor, as `get_hydrostatic_divisor` gives it.
         """
+        from bores.wells.hydraulics.base import get_hydrostatic_divisor
+
         if unit_system not in self._hydrostatic_divisors:
             self._hydrostatic_divisors[unit_system] = get_hydrostatic_divisor(unit_system)
         return self._hydrostatic_divisors[unit_system]
@@ -87,6 +98,8 @@ class UnitFactors:
         :param unit_system: The unit system of the depths and densities.
         :returns: The pressure, as `get_pressure_per_density_and_depth` gives it.
         """
+        from bores.wells.hydraulics.hydrostatic import get_pressure_per_density_and_depth
+
         if unit_system not in self._pressures_per_density_and_depth:
             self._pressures_per_density_and_depth[unit_system] = (
                 get_pressure_per_density_and_depth(unit_system)
@@ -141,12 +154,8 @@ class ConnectionPressureMode(enum.Enum):
 
 
 @attrs.frozen(kw_only=True, slots=True)
-class WellControlSpec:
-    """
-    Numerical tuning for well-control resolution.
-
-    Solver tunables for well control resolution.
-    """
+class WellSolveOptions:
+    """The iteration limits, tolerances and bounds with which the wells of a run are solved."""
 
     maximum_well_iterations: Integer = attrs.field(
         factory=lambda: c.CONTROL_MAXIMUM_WELL_ITERATIONS
@@ -156,6 +165,7 @@ class WellControlSpec:
     each connection with its rate at a fixed bottom-hole pressure (`MXWSIT` in a deck, which can
     only raise it).
     """
+
     well_convergence_tolerance: Number = attrs.field(
         factory=get_default_well_convergence_tolerance
     )
@@ -165,6 +175,7 @@ class WellControlSpec:
     default depends on the working precision, as `get_default_well_convergence_tolerance`
     describes.
     """
+
     relaxed_well_convergence_tolerance: Number = attrs.field(
         default=attrs.Factory(
             lambda self: get_default_relaxed_well_convergence_tolerance(
@@ -178,6 +189,7 @@ class WellControlSpec:
     `NewtonOptions.strict_well_newton_iterations` on, and a well that does not settle at the strict
     tolerance is solved once more with it before the well is given up.
     """
+
     maximum_well_pressure_iterations: Integer = attrs.field(
         factory=lambda: c.CONTROL_MAXIMUM_WELL_PRESSURE_ITERATIONS
     )
@@ -185,6 +197,7 @@ class WellControlSpec:
     The most bisection iterations of the search for the bottom-hole pressure that meets a rate
     target (`MXWPIT` in a deck, which can only raise it).
     """
+
     enforce_economic_limits: Boolean = attrs.field(default=True)
     """
     Whether a well's `WECON` limits and its group's `GECON` limits are checked and acted on. Turn
@@ -192,31 +205,46 @@ class WellControlSpec:
     cut a group's target, and check once on the converged state. With it off, an
     `economic_shutins` flag already set is left as it is.
     """
+
     parallel_chunk_size: Integer = attrs.field(default=0)
     """
     How many wells a thread takes at a time when the compiled pass spreads wells across threads.
-    `0` gives every thread one equal block of wells up front, which measured faster than any
-    other size. A small number lets a thread that finishes early take more wells, which balances
-    wells that cost very different amounts, but each well then becomes its own scheduled task,
-    which costs about a fifth of a cheap well's time even on one thread.
+    `0` gives every thread one equal block of wells up front. A small number lets a thread that
+    finishes early take more wells, which balances wells that cost very different amounts, at the
+    price of scheduling each chunk as a task of its own.
     """
+
     unit_system: UnitSystem = UnitSystem.FIELD
-    """Unit system for pressure-valued control limits."""
+    """
+    The unit system of the pressure-valued options (`producer_bhp_floor`), and the one the radial
+    flow constant is taken in.
+    """
+
     producer_bhp_floor: Number = attrs.field(
         default=attrs.Factory(
             lambda self: get_minimum_valid_pressure(self.unit_system), takes_self=True
         )
     )
-    """The lowest bottom-hole pressure a producer is held to, in `unit_system`. Defaults to the lowest valid pressure."""
+    """
+    The lowest bottom-hole pressure a producer is held to, in `unit_system`. Defaults to the
+    lowest valid pressure.
+    """
+
     injector_bhp_bracket_multiplier: Number = attrs.field(
         factory=lambda: c.CONTROL_INJECTOR_BHP_BRACKET_MULTIPLIER
     )
+    """
+    The multiple of the highest connected-cell pressure that bounds from above the search for the
+    bottom-hole pressure that gives an injector its rate target. It must exceed 1. A search that
+    does not find the target inside the bracket answers with the closest bound it reached.
+    """
+
     group_rate_cutback_factor: Number = attrs.field(
         factory=lambda: c.CONTROL_GROUP_RATE_CUTBACK_FACTOR
     )
     """
-    Fraction a group's target rate is multiplied by, per call, when a
-    `GECON` limit with `WorkoverAction.RATE` is breached.
+    The factor a group's target rate is multiplied by, per call, when a `GECON` limit with
+    `WorkoverAction.RATE` is breached. It lies strictly between 0 and 1.
     """
 
     retire_short_group_members: Boolean = attrs.field(default=True)
@@ -231,7 +259,8 @@ class WellControlSpec:
     unit_factors: UnitFactors | None = attrs.field(default=None, eq=False, repr=False)
     """
     The unit-system constants of the pass being resolved, which `resolve_wells` fills in. Left out,
-    a solver reads them again each time it needs them. It plays no part in what two specs equal.
+    a solver reads them again each time it needs them. It plays no part in what two sets of
+    options equal.
     """
 
     @property
@@ -365,7 +394,7 @@ class WellControlSpec:
         table: UnitConversionTable | None = None,
     ) -> Self:
         """
-        Returns a new `WellControlSpec` with pressure-valued limits rescaled
+        Returns a new `WellSolveOptions` with pressure-valued limits rescaled
         to *target*.
 
         `producer_bhp_floor` is converted using the pressure factor for the
@@ -374,7 +403,7 @@ class WellControlSpec:
 
         :param target: Target unit system.
         :param table: Optional custom conversion table.
-        :returns: New `WellControlSpec` in *target* units.
+        :returns: New `WellSolveOptions` in *target* units.
         """
         if target == self.unit_system:
             return self

@@ -41,7 +41,7 @@ LINEAR_TOLERANCE = 1e-4
 STRICT_WELL_NEWTON_ITERATIONS = 6
 """
 The default `NewtonOptions.strict_well_newton_iterations`: the Newton iterations of a step in
-which the wells are solved to `WellControlSpec.well_convergence_tolerance`. The later iterations of
+which the wells are solved to `WellSolveOptions.well_convergence_tolerance`. The later iterations of
 a step use the relaxed tolerance.
 """
 
@@ -135,8 +135,8 @@ class NewtonOptions:
     )
     """
     The Newton iterations of a step in which the wells are solved to
-    `WellControlSpec.well_convergence_tolerance`. From the next iteration on they are solved to
-    `WellControlSpec.relaxed_well_convergence_tolerance`, which saves the late iterations of a
+    `WellSolveOptions.well_convergence_tolerance`. From the next iteration on they are solved to
+    `WellSolveOptions.relaxed_well_convergence_tolerance`, which saves the late iterations of a
     step the cost of pinning the wells down while the reservoir is still moving. `0` relaxes the
     wells from the first iteration, and a number above `maximum_newton_iterations` never does.
     """

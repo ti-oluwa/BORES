@@ -265,14 +265,14 @@ class TestWellFailureDetail:
         _, workspace = make_case_with_wells(name="three_phase")
         terms = workspace.wells
         assert terms is not None
-        # A copy: the spec is shared with every case built from the same factory
-        spec = attrs.evolve(
-            terms.spec,
+        # A copy: the options is shared with every case built from the same factory
+        options = attrs.evolve(
+            terms.options,
             maximum_well_iterations=1,
             well_convergence_tolerance=1e-14,
             relaxed_well_convergence_tolerance=1e-14,
         )
-        workspace = workspace._replace(wells=terms._replace(spec=spec))
+        workspace = workspace._replace(wells=terms._replace(options=options))
         begin_step(workspace=workspace)
         result = run_newton(
             workspace=workspace, time_step_size=0.5, time=0.5, newton_options=NewtonOptions()

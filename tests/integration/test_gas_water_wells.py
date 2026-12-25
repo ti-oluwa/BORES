@@ -7,9 +7,9 @@ import pytest
 
 from bores.blackoil.pvt.tables import PVTTables
 from bores.precision import with_precision
+from bores.simulation.runspec.options.wells import ConnectionPressureMode
 from bores.types import FluidPhase, Number
 from bores.wells.hydraulics.base import PhaseValues, compile_connection_fluids
-from bores.wells.resolution.spec import ConnectionPressureMode
 from bores.wells.runtime.compile import InjectorControlModeTag, ProducerControlModeTag
 from bores.wells.runtime.workspace import WellsWorkspace
 from bores.wells.state import ConnectionSample

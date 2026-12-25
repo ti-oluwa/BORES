@@ -951,7 +951,7 @@ def accumulate_rates(
     :param relevant_water: Whether water counts toward the primary target.
     :param relevant_gas: Whether gas counts toward the primary target.
     :param is_injector: Whether this well is an injector.
-    :param radial_flow_constant: `WellControlSpec.radial_flow_constant` -
+    :param radial_flow_constant: `WellSolveOptions.radial_flow_constant` -
         converts `well_index * mobility * drawdown` (`compute_peaceman_well_index`'s
         own units, which have no 2*pi built in) into a real reservoir-condition
         rate in this simulation's own unit system.

@@ -17,6 +17,7 @@ import numpy as np
 import numpy.typing as npt
 
 from bores.errors import ValidationError
+from bores.simulation.runspec.options.wells import WellSolveOptions
 from bores.types import Boolean, IntArray, Integer, Number, NumberArray, OneDimension
 from bores.utils import parallel_chunks
 from bores.wells.resolution.groups.rounds import (
@@ -41,7 +42,6 @@ from bores.wells.resolution.groups.rounds import (
     report_resolved_again,
     solve_group_rows,
 )
-from bores.wells.resolution.spec import WellControlSpec
 from bores.wells.resolution.status import INVALID_GUIDE_RATES, format_failure
 from bores.wells.resolution.well_pass.plan import WellPass
 from bores.wells.runtime.compile import UNSET_INT, CompiledWellSystem
@@ -473,7 +473,7 @@ def redistribute_groups(
     *,
     compiled_system: CompiledWellSystem,
     workspace: WellsWorkspace,
-    spec: WellControlSpec,
+    options: WellSolveOptions,
     wells_pass: WellPass,
     scratch: GroupScratch,
 ) -> None:
@@ -482,7 +482,7 @@ def redistribute_groups(
     group `allocate_groups` gave members to, solving the members that were given more again.
     A member that falls short has its target lowered to what it delivers, and the shortfall goes
     to the members that reached theirs, by guide rate, until it clears, no member has headroom, or
-    `spec.maximum_well_iterations` rounds are used.
+    `options.maximum_well_iterations` rounds are used.
 
     Only the last solve of each well is reported: the targets a well missed in a round are trial
     states of the redistribution, not results, so a well is warned about once per call, after the
@@ -490,7 +490,7 @@ def redistribute_groups(
 
     :param compiled_system: The compiled well system, with group controls.
     :param workspace: This run's `WellsWorkspace`, updated in place.
-    :param spec: Supplies `maximum_well_iterations`, `well_convergence_tolerance` and
+    :param options: Supplies `maximum_well_iterations`, `well_convergence_tolerance` and
         `parallel_chunk_size` and `retire_short_group_members`.
     :param wells_pass: The pass the wells were solved in, which the members are solved again in.
     :param scratch: The group buffers, as `allocate_groups` left them.
@@ -500,15 +500,15 @@ def redistribute_groups(
     group_pass = build_group_pass(
         compiled_system=compiled_system, workspace=workspace, wells_pass=wells_pass
     )
-    with parallel_chunks(chunk_size=spec.parallel_chunk_size):
+    with parallel_chunks(chunk_size=options.parallel_chunk_size):
         redistribute_groups_kernel(
             group_pass=group_pass,
             scratch=scratch,
-            maximum_iterations=spec.maximum_well_iterations,
-            tolerance=spec.well_convergence_tolerance,
-            retire_short=spec.retire_short_group_members,
+            maximum_iterations=options.maximum_well_iterations,
+            tolerance=options.well_convergence_tolerance,
+            retire_short=options.retire_short_group_members,
             thread_count=numba.get_num_threads(),
-            chunk_size=spec.parallel_chunk_size,
+            chunk_size=options.parallel_chunk_size,
         )
     if scratch.state[STATE_INTERRUPT] == INTERRUPT_WELL:
         raise_interruption(

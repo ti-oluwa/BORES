@@ -8,6 +8,7 @@ import typing
 import numba
 import numpy as np
 
+from bores.simulation.runspec.options.wells import WellSolveOptions
 from bores.types import (
     Boolean,
     IntArray,
@@ -58,7 +59,6 @@ from bores.wells.resolution.solve.search import (
     search_rate_near,
     solve_connections,
 )
-from bores.wells.resolution.spec import WellControlSpec
 from bores.wells.resolution.status import (
     BRACKET_NOT_FINITE,
     DETAIL_PRESSURE,
@@ -1240,16 +1240,16 @@ def resolve_pass(
         taken = np.asarray(wells_pass.selection.taken, dtype=np.int64)
     else:
         taken = np.asarray(rows, dtype=np.int64)
-        
+
     if taken.size:
-        spec = wells_pass.spec
+        options = wells_pass.options
         kernel_rows = order_wells_for_threads(
             rows=taken,  # type: ignore[arg-type]
             relative_costs=wells_pass.relative_costs[taken],  # type: ignore[arg-type]
             thread_count=numba.get_num_threads(),
-            chunk_size=spec.parallel_chunk_size,
+            chunk_size=options.parallel_chunk_size,
         )
-        with parallel_chunks(chunk_size=spec.parallel_chunk_size):
+        with parallel_chunks(chunk_size=options.parallel_chunk_size):
             resolve_wells_kernel(
                 rows=kernel_rows,
                 inputs=wells_pass.inputs,
@@ -1287,7 +1287,7 @@ def resolve_wells(
     *,
     compiled_system: CompiledWellSystem,
     workspace: WellsWorkspace,
-    spec: WellControlSpec,
+    options: WellSolveOptions,
     get_tubing_performance: typing.Callable[[Integer], WellBoreModel | VFPTables | None],
     get_connection_fluids: typing.Callable[[Integer], ConnectionFluids],
     get_surface_sample: typing.Callable[[Integer], SurfaceSample | None] | None = None,
@@ -1306,7 +1306,7 @@ def resolve_wells(
 
     :param compiled_system: The compiled well system.
     :param workspace: This run's `WellsWorkspace`, updated in place.
-    :param spec: Solver tunables.
+    :param options: Solver tunables.
     :param get_tubing_performance: Given a well row, its `WellBoreModel` or `VFPTables`, if any.
     :param get_connection_fluids: Given a well row, its flowing connections' conditions. Not called
         when `stacked_fluids` is given.
@@ -1326,7 +1326,7 @@ def resolve_wells(
     wells_pass = build_well_pass(
         compiled_system=compiled_system,
         workspace=workspace,
-        spec=spec,
+        options=options,
         get_tubing_performance=get_tubing_performance,
         get_connection_fluids=get_connection_fluids,
         get_surface_sample=get_surface_sample,

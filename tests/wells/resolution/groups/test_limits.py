@@ -20,7 +20,7 @@ def resolve(deck: GroupDeck) -> dict:
     return resolve_wells(
         compiled_system=deck.compiled,
         workspace=deck.workspace,
-        spec=deck.spec,
+        options=deck.options,
         get_tubing_performance=deck.get_tubing,
         get_connection_fluids=deck.get_fluids,
     )
@@ -127,7 +127,7 @@ class TestGroupLimitActions:
         outcomes = resolve_wells(
             compiled_system=deck.compiled,
             workspace=deck.workspace,
-            spec=deck.spec,
+            options=deck.options,
             get_tubing_performance=deck.get_tubing,
             get_connection_fluids=deck.get_fluids,
             enforce_economic_limits=False,

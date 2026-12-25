@@ -8,9 +8,9 @@ import pytest
 
 from bores.errors import ValidationError
 from bores.precision import with_precision
+from bores.simulation.runspec.options.wells import ConnectionPressureMode, WellSolveOptions
 from bores.wells.hydraulics.base import ConnectionFluids
 from bores.wells.hydraulics.beggs_and_brill import beggs_and_brill_wellbore
-from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.resolution.system import resolve_wells
 from bores.wells.resolution.well_pass.plan import (
     WellSelection,
@@ -108,13 +108,13 @@ class TestWellPlan:
         workspace: WellsWorkspace,
         *,
         tubing: typing.Any,
-        spec: WellControlSpec | None = None,
+        options: WellSolveOptions | None = None,
     ) -> WellSelection:
         selection = select_wells(
             compiled_system=system,
             workspace=workspace,
-            spec=spec
-            or WellControlSpec(connection_pressure_mode=ConnectionPressureMode.HELD_HEADS),
+            options=options
+            or WellSolveOptions(connection_pressure_mode=ConnectionPressureMode.HELD_HEADS),
             get_tubing_performance=lambda row: tubing,
             get_surface_sample=lambda row: SURFACE,
             plan_cache=cache,
@@ -231,7 +231,7 @@ class TestWellPlan:
             system,
             workspace,
             tubing=tubing,
-            spec=WellControlSpec(
+            options=WellSolveOptions(
                 connection_pressure_mode=ConnectionPressureMode.HELD_HEADS,
                 maximum_well_iterations=7,
             ),
@@ -255,14 +255,14 @@ class TestWellPlan:
         tubing = beggs_and_brill_wellbore(tubing_inner_diameter=0.25)
         for keep in (False, True):
             system, workspace = make_mixed_wells()
-            spec = WellControlSpec(connection_pressure_mode=ConnectionPressureMode.HELD_HEADS)
+            options = WellSolveOptions(connection_pressure_mode=ConnectionPressureMode.HELD_HEADS)
             cache: dict[str, typing.Any] = {}
             for target in (900.0, 800.0, 700.0):
                 system.controls.target_bhps[:] = target
                 resolve_wells(
                     compiled_system=system,
                     workspace=workspace,
-                    spec=spec,
+                    options=options,
                     get_tubing_performance=lambda row: tubing,
                     get_connection_fluids=lambda row: make_connection_fluids(count=3),
                     get_surface_sample=lambda row: SURFACE,
@@ -287,7 +287,7 @@ class TestSelectionByTubing:
         selection = select_wells(
             compiled_system=system,
             workspace=workspace,
-            spec=WellControlSpec(connection_pressure_mode=mode),
+            options=WellSolveOptions(connection_pressure_mode=mode),
             get_tubing_performance=lambda row: tubing,
             get_surface_sample=(lambda row: SURFACE) if surface_sample else None,
         )
@@ -332,7 +332,7 @@ class TestSelectionByTubing:
         selection = select_wells(
             compiled_system=system,
             workspace=workspace,
-            spec=WellControlSpec(connection_pressure_mode=ConnectionPressureMode.HELD_HEADS),
+            options=WellSolveOptions(connection_pressure_mode=ConnectionPressureMode.HELD_HEADS),
             get_tubing_performance=lambda row: make_vfp_tables(),
             get_surface_sample=lambda row: asked.append(row) or SURFACE,
         )
@@ -370,7 +370,7 @@ class TestSelectionByTarget:
         selection = select_wells(
             compiled_system=system,
             workspace=workspace,
-            spec=WellControlSpec(connection_pressure_mode=ConnectionPressureMode.UNIFORM_BHP),
+            options=WellSolveOptions(connection_pressure_mode=ConnectionPressureMode.UNIFORM_BHP),
             get_tubing_performance=lambda row: None,
             get_surface_sample=None,
         )
@@ -439,7 +439,7 @@ class TestStackedLayout:
         resolve_wells(
             compiled_system=system,
             workspace=workspace,
-            spec=WellControlSpec(connection_pressure_mode=ConnectionPressureMode.UNIFORM_BHP),
+            options=WellSolveOptions(connection_pressure_mode=ConnectionPressureMode.UNIFORM_BHP),
             get_tubing_performance=lambda row: None,
             get_connection_fluids=lambda row: fluids,
             stacked_fluids=(stacked, count * np.arange(n_wells, dtype=np.int64)),
@@ -486,7 +486,7 @@ class TestColumnsAreNotWeighedByThePass:
             select_wells(
                 compiled_system=system,
                 workspace=workspace,
-                spec=WellControlSpec(connection_pressure_mode=mode),
+                options=WellSolveOptions(connection_pressure_mode=mode),
                 get_tubing_performance=lambda row: tubing,
                 get_surface_sample=lambda row: SURFACE,
             )
@@ -509,7 +509,7 @@ class TestColumnsAreNotWeighedByThePass:
         selection = select_wells(
             compiled_system=system,
             workspace=workspace,
-            spec=WellControlSpec(connection_pressure_mode=mode),
+            options=WellSolveOptions(connection_pressure_mode=mode),
             get_tubing_performance=lambda row: tubing,
             get_surface_sample=lambda row: SURFACE,
         )

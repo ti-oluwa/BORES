@@ -5,8 +5,8 @@ import logging
 import numpy as np
 import pytest
 
+from bores.simulation.runspec.options.wells import ConnectionPressureMode
 from bores.types import FloatArray, Number, OneDimension, PhaseValues
-from bores.wells.resolution.spec import ConnectionPressureMode
 from bores.wells.resolution.well_pass.reports import (
     get_rate_target_value,
     warn_if_rate_target_missed,

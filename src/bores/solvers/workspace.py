@@ -958,7 +958,7 @@ def build_solver_workspace(
         wells = build_well_terms(
             compiled=compiled_wells,
             workspace=simulation_workspace.wells,
-            spec=runspec.well_control,
+            options=runspec.well_solve,
             cell_center_depths=np.asarray(grid.cell_center_depths, dtype=FLOAT),  # type: ignore[arg-type]
             hydrostatic_scale=gravity_constant,
             cell_to_row=active.cell_to_row,

@@ -6,9 +6,9 @@ import numpy as np
 import pytest
 
 from bores.precision import with_precision
+from bores.simulation.runspec.options.wells import ConnectionPressureMode
 from bores.wells.controls import EconomicLimit, EconomicQuantity, WorkoverAction
 from bores.wells.hydraulics.beggs_and_brill import beggs_and_brill_wellbore
-from bores.wells.resolution.spec import ConnectionPressureMode
 from tests.wells.factories import NORMAL, Well
 
 FIELDS = (

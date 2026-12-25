@@ -27,10 +27,10 @@ from bores.simulation.runspec.deck import (
 from bores.simulation.runspec.options.newton import NewtonOptions, StepLimitOptions
 from bores.simulation.runspec.options.output import OutputOptions
 from bores.simulation.runspec.options.physics import PhaseOptions, PhysicsOptions
+from bores.simulation.runspec.options.wells import ConnectionPressureMode
 from bores.types import Phases, UnitSystem
 from bores.units import get_conversion_factors
-from bores.wells.deck import load_well_control_spec
-from bores.wells.resolution.spec import ConnectionPressureMode
+from bores.wells.deck import load_well_solve_options
 from tests.factories import SPE1_DECK
 
 HEAD = "METRIC\nSPECGRID\n 2 2 1 1 F /\n"
@@ -261,22 +261,22 @@ class TestRunSettings:
 class TestRunSpecLoading:
     """Loading the run configuration, timer, well control settings, phases-driven PVT, `GRAVITY`, `PORV` and `*DIMS`."""
 
-    class TestWellControlSpec:
+    class TestWellSolveOptions:
         def test_deck_wells_use_hydrostatic_connection_pressures(self) -> None:
             assert (
-                load_well_control_spec(deck_run_spec_loading(WELLS)).connection_pressure_mode
+                load_well_solve_options(deck_run_spec_loading(WELLS)).connection_pressure_mode
                 == ConnectionPressureMode.HYDROSTATIC
             )
             assert (
-                load_well_control_spec(deck_run_spec_loading()).connection_pressure_mode
+                load_well_solve_options(deck_run_spec_loading()).connection_pressure_mode
                 == ConnectionPressureMode.HYDRAULIC
             )
 
         def test_tuning_can_raise_the_iteration_limits_but_never_lower_them(self) -> None:
-            higher = load_well_control_spec(
+            higher = load_well_solve_options(
                 deck_run_spec_loading("TUNING\n /\n /\n 1* 1* 1* 1* 100 50 /\n")
             )
-            lower = load_well_control_spec(
+            lower = load_well_solve_options(
                 deck_run_spec_loading("TUNING\n /\n /\n 1* 1* 1* 1* 4 4 /\n")
             )
             assert (higher.maximum_well_iterations, higher.maximum_well_pressure_iterations) == (
@@ -335,7 +335,7 @@ class TestRunSpecLoading:
             )
             assert spec.timer is not None and spec.timer.unit_system == UnitSystem.FIELD
             assert spec.saturation_options.hysteresis_enabled is False
-            assert spec.well_control.connection_pressure_mode == ConnectionPressureMode.HYDROSTATIC
+            assert spec.well_solve.connection_pressure_mode == ConnectionPressureMode.HYDROSTATIC
 
         def test_hysteresis_comes_from_satopts(self) -> None:
             assert (

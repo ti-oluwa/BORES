@@ -6,6 +6,7 @@ import attrs
 import numpy as np
 
 from bores.grids.factories.cartesian import make_cartesian_grid
+from bores.simulation.runspec.options.wells import ConnectionPressureMode, WellSolveOptions
 from bores.types import FluidPhase, Number, Orientation, PhaseValues
 from bores.wells.controls import EconomicLimit, InjectorControlMode, Limit, ProducerControlMode
 from bores.wells.factories import (
@@ -18,7 +19,6 @@ from bores.wells.factories import (
 from bores.wells.groups import GroupControls, WellGroup, WellGroups
 from bores.wells.hydraulics.base import ConnectionFluids, compile_connection_fluids
 from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
-from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.runtime.compile import CompiledWellSystem, compile_well_system
 from bores.wells.runtime.workspace import WellsWorkspace, build_wells_workspace
 from bores.wells.state import ConnectionSample
@@ -46,7 +46,7 @@ class GroupDeck:
     workspace: WellsWorkspace
     """Where the wells are resolved into."""
 
-    spec: WellControlSpec
+    options: WellSolveOptions
     """The solver tunables."""
 
     fluids: ConnectionFluids
@@ -101,7 +101,7 @@ def make_group_deck(
     :param injected_phase: If given, the wells are injectors of this phase, in groups with a rate
         target of it, and `weak_wells` and `gas_heavy_wells` are not used.
     :param well_limits: The limits of each well, by row.
-    :param spec_options: Further fields of the `WellControlSpec`.
+    :param spec_options: Further fields of the `WellSolveOptions`.
     :returns: The deck, not yet resolved.
     """
     count = wells_per_group * groups
@@ -187,7 +187,7 @@ def make_group_deck(
         workspace=build_wells_workspace(
             n_wells=count, n_connections=int(compiled.perforations.well_indices.shape[0])
         ),
-        spec=WellControlSpec(
+        options=WellSolveOptions(
             connection_pressure_mode=ConnectionPressureMode.HELD_HEADS, **spec_options
         ),
         fluids=compile_connection_fluids(connection_samples=samples),
@@ -212,7 +212,7 @@ def check_group_invariants(deck: GroupDeck, *, groups: int = 2) -> None:
     resolve_wells(
         compiled_system=deck.compiled,
         workspace=deck.workspace,
-        spec=deck.spec,
+        options=deck.options,
         get_tubing_performance=deck.get_tubing,
         get_connection_fluids=deck.get_fluids,
     )

@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from bores.errors import ValidationError, WellConvergenceError
+from bores.simulation.runspec.options.wells import ConnectionPressureMode
 from bores.solvers.assembly import assemble_system, begin_step
 from bores.solvers.wells import (
     DEFAULT_GAS_LIQUID_SURFACE_TENSION,
@@ -24,7 +25,6 @@ from bores.solvers.workspace import SolverWorkspace, build_solver_workspace
 from bores.types import UnitSystem
 from bores.units import get_conversion_factors
 from bores.wells.hydraulics.dispatch import compute_perforation_pressures
-from bores.wells.resolution.spec import ConnectionPressureMode
 from bores.wells.runtime.compile import UNSET_INT, WellKind
 from bores.wells.runtime.coupling import get_well_connection_fluids
 from tests.solvers.factories import (
@@ -812,8 +812,8 @@ class TestFrozenConnectionHeads:
         producer = int(np.flatnonzero(compiled.well_kinds == WellKind.PRODUCER)[0])
         model = WELLBORES["homogeneous"](tubing_inner_diameter=2.5, unit_system=UnitSystem.FIELD)
         hydraulic = terms._replace(
-            spec=attrs.evolve(
-                terms.spec, connection_pressure_mode=ConnectionPressureMode.HYDRAULIC
+            options=attrs.evolve(
+                terms.options, connection_pressure_mode=ConnectionPressureMode.HYDRAULIC
             ),
             get_tubing_performance=lambda row: model if row == producer else None,
         )
@@ -849,8 +849,8 @@ class TestFrozenConnectionHeads:
         compiled = terms.compiled
         model = WELLBORES["homogeneous"](tubing_inner_diameter=2.5, unit_system=UnitSystem.FIELD)
         hydraulic = terms._replace(
-            spec=attrs.evolve(
-                terms.spec, connection_pressure_mode=ConnectionPressureMode.HYDRAULIC
+            options=attrs.evolve(
+                terms.options, connection_pressure_mode=ConnectionPressureMode.HYDRAULIC
             ),
             get_tubing_performance=lambda row: model if has_model else None,
         )
@@ -870,8 +870,8 @@ class TestFrozenConnectionHeads:
         terms = workspace.wells
         assert terms is not None
         hydraulic = terms._replace(
-            spec=attrs.evolve(
-                terms.spec, connection_pressure_mode=ConnectionPressureMode.HYDRAULIC
+            options=attrs.evolve(
+                terms.options, connection_pressure_mode=ConnectionPressureMode.HYDRAULIC
             )
         )
         with pytest.raises(ValidationError, match="HYDRAULIC"):
@@ -898,15 +898,15 @@ class TestWellToleranceOfTheSolverWells:
         _, workspace = make_case_with_wells(name="three_phase")
         terms = workspace.wells
         assert terms is not None
-        spec = attrs.evolve(
-            terms.spec, well_convergence_tolerance=1e-5, relaxed_well_convergence_tolerance=1e-2
+        options = attrs.evolve(
+            terms.options, well_convergence_tolerance=1e-5, relaxed_well_convergence_tolerance=1e-2
         )
-        workspace = workspace._replace(wells=terms._replace(spec=spec))
+        workspace = workspace._replace(wells=terms._replace(options=options))
         seen: list[float] = []
         real = wells_module.resolve_wells
 
         def record(**kwargs: object) -> object:
-            seen.append(kwargs["spec"].well_convergence_tolerance)  # type: ignore[attr-defined]
+            seen.append(kwargs["options"].well_convergence_tolerance)  # type: ignore[attr-defined]
             return real(**kwargs)
 
         monkeypatch.setattr(wells_module, "resolve_wells", record)

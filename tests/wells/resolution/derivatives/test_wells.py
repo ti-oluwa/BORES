@@ -8,6 +8,7 @@ import pytest
 
 from bores.errors import WellConvergenceError
 from bores.grids.factories.cartesian import make_cartesian_grid
+from bores.simulation.runspec.options.wells import ConnectionPressureMode, WellSolveOptions
 from bores.types import FloatArray, IntArray, OneDimension, Orientation, TwoDimensions
 from bores.wells.base import FluidPhase
 from bores.wells.factories import (
@@ -24,7 +25,6 @@ from bores.wells.hydraulics.base import (
     compile_connection_derivatives,
     compile_connection_fluids,
 )
-from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.resolution.system import resolve_wells
 from bores.wells.resolution.well_pass.inputs import stack_connection_fluids
 from bores.wells.runtime.compile import (
@@ -82,7 +82,7 @@ class Scenario(typing.NamedTuple):
     """Wells to resolve, and the fluids at their connections."""
 
     system: CompiledWellSystem
-    spec: WellControlSpec
+    options: WellSolveOptions
     tubing: dict[int, typing.Any]
     states: dict[int, tuple[list[float], list[float], list[float]]]
 
@@ -141,7 +141,7 @@ def make_scenario(
     )
     return Scenario(
         system=system,
-        spec=WellControlSpec(connection_pressure_mode=mode),
+        options=WellSolveOptions(connection_pressure_mode=mode),
         tubing=tubing,
         states={row: state for row in range(n_wells)},
     )
@@ -192,7 +192,7 @@ def make_lateral_scenario(*, correlation: str) -> Scenario:
     rng = np.random.default_rng(7)
     return Scenario(
         system=system,
-        spec=WellControlSpec(connection_pressure_mode=ConnectionPressureMode.HELD_HEADS),
+        options=WellSolveOptions(connection_pressure_mode=ConnectionPressureMode.HELD_HEADS),
         tubing={0: WELLBORES[correlation](tubing_inner_diameter=0.25)},
         states={
             0: (
@@ -245,7 +245,7 @@ def run(
     resolve_wells(
         compiled_system=system,
         workspace=workspace,
-        spec=scenario.spec,
+        options=scenario.options,
         get_tubing_performance=lambda row: scenario.tubing.get(row),
         get_connection_fluids=lambda row: fluids[row],
         get_surface_sample=lambda row: SURFACE,
@@ -287,7 +287,7 @@ def run_with_a_non_finite_derivative(scenario: Scenario) -> None:
     resolve_wells(
         compiled_system=system,
         workspace=workspace,
-        spec=scenario.spec,
+        options=scenario.options,
         get_tubing_performance=lambda row: scenario.tubing.get(row),
         get_connection_fluids=lambda row: fluids[row],
         get_surface_sample=lambda row: SURFACE,
