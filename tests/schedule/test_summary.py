@@ -739,3 +739,42 @@ class TestSummaryReportStorage:
             for column in [*report.key_values, *report.key_moments, report.sequence]
         )
         assert stored / len(report) <= 16.0
+
+
+class TestTimeStepColumn:
+    """The `time_step` column is an integer column, with a missing value only where a row has no step."""
+
+    def test_rows_that_all_have_a_step_keep_the_plain_integer_type(self, backend: str) -> None:
+        report = SummaryReport()
+        for step in range(3):
+            report.record(key="A", time=float(step), value=1.0, time_step=step)
+        for layout in ("wide", "long"):
+            frame = as_dataframe(report, backend=backend, layout=layout)
+            assert str(frame["time_step"].dtype).lower() == "int64"
+            assert as_columns(frame)["time_step"] == [0, 1, 2]
+
+    def test_a_row_without_a_step_is_missing_and_the_others_keep_theirs(
+        self, backend: str
+    ) -> None:
+        report = SummaryReport()
+        report.record(key="A", time=0.0, value=1.0, time_step=4)
+        report.record(key="A", time=1.0, value=2.0)
+        frame = as_dataframe(report, backend=backend, layout="long")
+        assert as_columns(frame)["time_step"] == [4, None]
+
+
+class TestEmptyReport:
+    """A report with nothing in it gives the columns of a full one, with the types they would have."""
+
+    @pytest.mark.parametrize(
+        "layout, columns", [("wide", ["time"]), ("long", ["key", "time", "value"])]
+    )
+    def test_it_has_no_rows_and_its_columns(
+        self, backend: str, layout: str, columns: list[str]
+    ) -> None:
+        frame = as_dataframe(SummaryReport(), backend=backend, layout=layout)
+        assert (frame.shape[0], list(frame.columns)) == (0, columns)
+
+    def test_the_key_column_is_text_not_floats(self, backend: str) -> None:
+        frame = as_dataframe(SummaryReport(), backend=backend, layout="long")
+        assert str(frame["key"].dtype) in {"object", "String"}

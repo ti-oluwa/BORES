@@ -51,7 +51,10 @@ class Column:
     values: typing.Sequence[typing.Any] | npt.NDArray
     """
     The column's values. A `float` column is a NumPy array, where NaN marks a missing value.
-    An `int`, `str` or `datetime` column may be a list holding `None` for a missing value.
+    An `int`, `bool`, `str` or `datetime` column may be a list holding `None` for a missing value.
+
+    The data frame may use a NumPy array's memory as it is, so pass an array that nothing else
+    holds or changes, such as the result of indexing or concatenating, not a state's own array.
     """
 
     kind: ColumnKind = "float"
@@ -134,12 +137,15 @@ def to_pandas(pd: typing.Any, column: Column) -> typing.Any:
             return np.asarray(values, dtype=np.int64)
         return pd.array(values, dtype="Int64")
     if column.kind == "bool":
-        return np.asarray(values, dtype=np.bool_)
+        if isinstance(values, np.ndarray) or None not in values:
+            return np.asarray(values, dtype=np.bool_)
+        return pd.array(values, dtype="boolean")
     if column.kind == "datetime":
         return pd.to_datetime(list(values))
     if column.categorical:
         return pd.Categorical(list(values))
-    return list(values)
+    # An empty list would be taken for a column of floats
+    return np.asarray(list(values), dtype=object)
 
 
 def to_polars(pl: typing.Any, column: Column) -> typing.Any:
@@ -253,7 +259,8 @@ def get_grid_columns(
             Column(name="k", values=k, kind="int"),
         ]
     if centroids:
-        assert grid.cell_centroids is not None
+        if grid.cell_centroids is None:
+            raise ValidationError("`centroids` needs a `grid` that has cell centroids.")
         points = grid.cell_centroids[cell_indices]
         columns += [
             Column(name="x", values=points[:, 0]),
@@ -276,7 +283,9 @@ def resolve_times(
     """
     if times is None:
         return None
-    values = [times] if np.isscalar(times) else list(typing.cast("typing.Sequence[Number]", times))
+    values = (
+        [times] if np.ndim(times) == 0 else list(typing.cast("typing.Sequence[Number]", times))
+    )
     if len(values) != count:
         raise ValidationError(f"`times` has {len(values)} entries but {count} states were given.")
     return typing.cast("list[Number]", values)

@@ -1193,6 +1193,20 @@ def select_summary_keys(
     return chosen
 
 
+def get_time_step_values(steps: IntArray[OneDimension]) -> typing.Any:
+    """
+    Prepares the time-step column of a data frame.
+
+    :param steps: The time-step index of each row, `NO_TIME_STEP` where a row has none.
+    :returns: The array itself where every row has a step, else a list with `None` for the rows
+        that have none.
+    """
+    missing = steps == NO_TIME_STEP
+    if not missing.any():
+        return steps
+    return np.where(missing, None, steps.astype(object)).tolist()
+
+
 @typing.overload
 def as_dataframe(
     report: SummaryReport,
@@ -1368,11 +1382,10 @@ def as_dataframe(
             Column(name="value", values=selected_values),
         ]
         if include_time_steps:
-            steps = moment_steps[selected_moments]
             columns.append(
                 Column(
                     name="time_step",
-                    values=[None if step == NO_TIME_STEP else int(step) for step in steps],
+                    values=get_time_step_values(moment_steps[selected_moments]),
                     kind="int",
                 )
             )
@@ -1417,11 +1430,7 @@ def as_dataframe(
             columns.append(Column(name="date", values=row_dates.tolist(), kind="datetime"))
         if include_time_steps:
             columns.append(
-                Column(
-                    name="time_step",
-                    values=[None if step == NO_TIME_STEP else int(step) for step in row_steps],
-                    kind="int",
-                )
+                Column(name="time_step", values=get_time_step_values(row_steps), kind="int")
             )
 
     for key in chosen:

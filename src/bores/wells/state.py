@@ -749,7 +749,12 @@ def select_well_names(
     present = {name for snapshot in snapshots for name in snapshot.states}
     chosen: set[str] = set()
     for pattern in [wells] if isinstance(wells, str) else list(wells):
-        matches = {name for name in present if fnmatch.fnmatchcase(name, pattern)}
+        # A name with `[` or `*` in it is a pattern to `fnmatch`, so it is matched as written first
+        matches = (
+            {pattern}
+            if pattern in present
+            else {name for name in present if fnmatch.fnmatchcase(name, pattern)}
+        )
         if not matches:
             raise ValidationError(
                 f"No well matches {pattern!r}. Wells in the states: {sorted(present)}."

@@ -198,3 +198,79 @@ def test_label_column_is_time_or_snapshot_or_nothing() -> None:
     snapshot = get_label_column(times=None, row_counts=[2, 1], is_single=False)
     assert snapshot.name == "snapshot" and snapshot.values.tolist() == [0, 0, 1]
     assert get_label_column(times=None, row_counts=[N_CELLS], is_single=True) is None
+
+
+class TestColumnsWithNothingInThem:
+    """A frame with no rows has the columns, and the types, a frame with rows would have."""
+
+    @pytest.mark.parametrize(
+        "kind, expected",
+        [
+            ("float", "float64"),
+            ("int", "int64"),
+            ("bool", "bool"),
+            ("str", "object"),
+            ("datetime", "datetime64[ns]"),
+        ],
+    )
+    def test_pandas_gives_each_empty_column_its_kinds_type(self, kind: str, expected: str) -> None:
+        pytest.importorskip("pandas")
+        values: typing.Any = np.empty(0) if kind == "float" else []
+        frame = build_dataframe([Column(name="x", values=values, kind=kind)], backend="pandas")
+        assert (frame.shape, str(frame["x"].dtype)) == ((0, 1), expected)
+
+    @pytest.mark.parametrize(
+        "kind, expected",
+        [
+            ("float", "Float64"),
+            ("int", "Int64"),
+            ("bool", "Boolean"),
+            ("str", "String"),
+            ("datetime", "Datetime(time_unit='us', time_zone=None)"),
+        ],
+    )
+    def test_polars_gives_each_empty_column_its_kinds_type(self, kind: str, expected: str) -> None:
+        pytest.importorskip("polars")
+        values: typing.Any = np.empty(0) if kind == "float" else []
+        frame = build_dataframe([Column(name="x", values=values, kind=kind)], backend="polars")
+        assert (frame.shape, str(frame["x"].dtype)) == ((0, 1), expected)
+
+
+class TestBooleansThatAreMissing:
+    """A boolean that is not known is missing in both libraries, never `False`."""
+
+    def test_a_missing_boolean_stays_missing(self, backend: str) -> None:
+        frame = build_dataframe(
+            [Column(name="flag", values=[True, None, False], kind="bool")], backend=backend
+        )
+        assert as_columns(frame)["flag"] == [True, None, False]
+
+    def test_booleans_that_are_all_known_keep_the_plain_boolean_type(self, backend: str) -> None:
+        frame = build_dataframe(
+            [Column(name="flag", values=[True, False], kind="bool")], backend=backend
+        )
+        assert str(frame["flag"].dtype).lower().startswith("bool")
+
+
+class TestCentroidsOfAGridThatHasNone:
+    """A grid without centroids is refused by name, not by a failed assertion."""
+
+    def test_it_is_a_validation_error(self) -> None:
+        class NoCentroids:
+            dimensions = None
+            cell_centroids = None
+
+        with pytest.raises(ValidationError, match="centroids"):
+            get_grid_columns(
+                grid=typing.cast("typing.Any", NoCentroids()),
+                cell_indices=np.array([0], dtype=np.int64),
+                centroids=True,
+            )
+
+
+class TestTimesAsAnArray:
+    """A single time may come as a NumPy scalar or a zero-dimensional array."""
+
+    @pytest.mark.parametrize("times", [np.float64(5.0), np.array(5.0)])
+    def test_it_counts_as_one_time(self, times: typing.Any) -> None:
+        assert resolve_times(times, count=1) == [5.0]

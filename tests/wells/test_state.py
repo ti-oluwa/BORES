@@ -185,3 +185,28 @@ class TestWellStatesAsDataframe:
         assert as_columns(states.as_dataframe(time=3.0, **kwargs)) == as_columns(
             as_dataframe(states, times=3.0, **kwargs)
         )
+
+
+class TestWellsNamedLikePatterns:
+    """A well whose name holds `[` or `*` is picked by that name, as well as by a pattern."""
+
+    @staticmethod
+    def make_states() -> typing.Any:
+        import attrs
+
+        from bores.wells.state import WellStates
+
+        base = make_well_states()
+        renamed = {
+            "W[1]": attrs.evolve(base["PROD1"], well_name="W[1]"),
+            "W1": attrs.evolve(base["INJ1"], well_name="W1"),
+        }
+        return WellStates(renamed)
+
+    def test_the_exact_name_picks_only_that_well(self, backend: str) -> None:
+        columns = as_columns(as_dataframe(self.make_states(), backend=backend, wells="W[1]"))
+        assert columns["well_name"] == ["W[1]"]
+
+    def test_a_pattern_still_picks_every_match(self, backend: str) -> None:
+        columns = as_columns(as_dataframe(self.make_states(), backend=backend, wells="W*"))
+        assert columns["well_name"] == ["W[1]", "W1"]
