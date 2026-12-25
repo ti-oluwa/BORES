@@ -822,7 +822,8 @@ def check_stacked_layout(
     """
     Checks that each well the pass takes has as many connections in the stacked fluids as it has
     flowing connections now, which they would not after a completion was opened or shut, or a
-    well's crossflow or row status changed, since the fluids were gathered.
+    well's crossflow or row status changed, since the fluids were gathered. The last well's span
+    ends at the end of the fluids, which can hold more than the connections now flowing.
 
     :param compiled_system: The compiled well system, for the names.
     :param counts: Per well, its flowing connections now.
@@ -837,7 +838,10 @@ def check_stacked_layout(
         return
     bounds = np.append(np.unique(starts[starts >= 0]), total)
     stacked = bounds[np.searchsorted(bounds, starts[rows], side="right")] - starts[rows]
-    wrong = np.flatnonzero(stacked != counts[rows])
+    # The stacked fluids can be a buffer longer than the connections now flowing, so the last
+    # well's span only has to hold its connections
+    last = starts[rows] == bounds[-2]
+    wrong = np.flatnonzero(np.where(last, stacked < counts[rows], stacked != counts[rows]))
     if len(wrong):
         row = int(rows[wrong[0]])
         raise ValidationError(
