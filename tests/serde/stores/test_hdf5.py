@@ -15,8 +15,8 @@ import numpy as np
 import pytest
 from h5py._hl.filters import FilterRefBase
 
-from bores.errors import StorageError
-from bores.serde import Serializable
+from bores.errors import StorageError, UnsafeDataError
+from bores.serde import Serializable, limits
 from bores.serde.stores.hdf5 import HDF5Store, is_open_refusal
 from bores.types import FloatArray, OneDimension, ThreeDimensions, TwoDimensions
 from tests.serde.factories import LARGE_GRID, Inner, Sample, assert_samples_equal, make_sample
@@ -377,3 +377,117 @@ class TestOpenRefusal:
         self, message: str, platform: str, expected: bool
     ) -> None:
         assert is_open_refusal(OSError(message), platform=platform) is expected
+
+
+class TestReferencesToOtherFiles:
+    """A file that points at another file is refused, so loading never returns that file's data."""
+
+    @pytest.fixture
+    def secret(self, tmp_path: Path) -> Path:
+        """A second HDF5 file with an entry of its own, which the store must never show."""
+        path = tmp_path / "secret.h5"
+        HDF5Store(path).dump([make_sample(step=99, shape=LARGE_GRID)])
+        return path
+
+    @pytest.fixture
+    def raw_secret(self, tmp_path: Path) -> Path:
+        """A file that is not HDF5, as long as the pressure array."""
+        path = tmp_path / "secret.bin"
+        path.write_bytes(bytes(range(256)) * (np.prod(LARGE_GRID) * 8 // 256 + 1))
+        return path
+
+    @pytest.fixture
+    def store(self, tmp_path: Path) -> HDF5Store:
+        store = HDF5Store(tmp_path / "data.h5")
+        store.dump([make_sample(step=0, shape=LARGE_GRID)])
+        return store
+
+    def _replace_pressure(
+        self, store: HDF5Store, make: typing.Callable[[h5py.Group], None]
+    ) -> None:
+        with h5py.File(store.filepath, "r+") as file:
+            entry = file["entry_0000000000"]
+            del entry["pressure"]
+            make(entry)
+
+    @pytest.mark.parametrize("kind", ["external_link", "soft_link", "external_storage", "virtual"])
+    @pytest.mark.parametrize("operation", ["load", "load_array"])
+    def test_an_array_that_reads_another_file_is_refused(
+        self,
+        store: HDF5Store,
+        secret: Path,
+        raw_secret: Path,
+        kind: str,
+        operation: str,
+    ) -> None:
+        def make(entry: h5py.Group) -> None:
+            if kind == "external_link":
+                entry["pressure"] = h5py.ExternalLink(str(secret), "/entry_0000000000/pressure")
+            elif kind == "soft_link":
+                entry["pressure"] = h5py.SoftLink("/entry_0000000000/_document")
+            elif kind == "external_storage":
+                entry.create_dataset(
+                    "pressure",
+                    shape=LARGE_GRID,
+                    dtype="f8",
+                    external=[(str(raw_secret), 0, int(np.prod(LARGE_GRID)) * 8)],
+                )
+            else:
+                layout = h5py.VirtualLayout(shape=LARGE_GRID, dtype="f8")
+                layout[...] = h5py.VirtualSource(
+                    str(secret), "/entry_0000000000/pressure", shape=LARGE_GRID
+                )
+                entry.create_virtual_dataset("pressure", layout)
+
+        self._replace_pressure(store, make)
+        with pytest.raises(UnsafeDataError):
+            if operation == "load":
+                list(store.load(Sample))
+            else:
+                store.load_array(("pressure",), index=0)
+
+    @pytest.mark.parametrize("operation", ["load", "entries", "count", "max_index", "load_array"])
+    def test_an_entry_that_is_a_link_to_another_file_is_refused(
+        self, store: HDF5Store, secret: Path, operation: str
+    ) -> None:
+        with h5py.File(store.filepath, "r+") as file:
+            del file["entry_0000000000"]
+            file["entry_0000000000"] = h5py.ExternalLink(str(secret), "/entry_0000000000")
+        with pytest.raises(UnsafeDataError):
+            if operation == "load":
+                list(store.load(Sample))
+            elif operation == "load_array":
+                store.load_array(("pressure",), index=0)
+            else:
+                getattr(store, operation)()
+
+    def test_a_store_written_by_bores_round_trips(self, store: HDF5Store) -> None:
+        actual = next(store.load(Sample))
+        assert_samples_equal(actual=actual, expected=make_sample(step=0, shape=LARGE_GRID))
+
+
+class TestDeclaredSizes:
+    """The size a dataset declares is checked before anything is allocated."""
+
+    @pytest.fixture
+    def store(self, tmp_path: Path) -> HDF5Store:
+        store = HDF5Store(tmp_path / "data.h5")
+        store.dump([make_sample(step=0, shape=LARGE_GRID)])
+        return store
+
+    def test_a_giant_declared_shape_is_refused_unread(self, store: HDF5Store) -> None:
+        with h5py.File(store.filepath, "r+") as file:
+            entry = file["entry_0000000000"]
+            del entry["pressure"]
+            entry.create_dataset(
+                "pressure", shape=(2**40,), dtype="f8", chunks=(1024,), compression="gzip"
+            )
+        with pytest.raises(UnsafeDataError, match="MAXIMUM_ARRAY_BYTES"):
+            list(store.load(Sample))
+
+    def test_arrays_that_are_each_allowed_and_together_too_large_are_refused(
+        self, store: HDF5Store, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(limits, "MAXIMUM_ENTRY_BYTES", 4_000)
+        with pytest.raises(UnsafeDataError, match="MAXIMUM_ENTRY_BYTES"):
+            list(store.load(Sample))
