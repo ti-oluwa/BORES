@@ -21,6 +21,7 @@ import numpy.typing as npt
 import orjson
 import zarr  # type: ignore[import-untyped]
 import zarr.errors  # type: ignore[import-untyped]
+import zarr.storage  # type: ignore[import-untyped]
 from numcodecs import Blosc, blosc  # type: ignore[attr-defined]
 from numcodecs.abc import Codec
 from zarr.storage import StoreLike  # type: ignore[import-untyped]
