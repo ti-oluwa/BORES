@@ -8,6 +8,13 @@ import numpy as np
 import orjson
 import pytest
 
+from bores.errors import UnsafeDataError, ValidationError
+from bores.serde.limits import (
+    MAXIMUM_ARRAY_BYTES,
+    entry_budget,
+    get_array_limit,
+    load_limits,
+)
 from bores.serde.utils import (
     AnyArray,
     close_iterator,
@@ -26,6 +33,7 @@ from bores.types import (
     ThreeDimensions,
     TwoDimensions,
 )
+from tests.serde.factories import LARGE_GRID, Sample, make_sample
 
 
 def layered_array() -> FloatArray[ThreeDimensions]:
@@ -469,3 +477,85 @@ class TestCloseIterator:
         with caplog.at_level("WARNING"):
             close_iterator(Broken())
         assert "cannot close" in caplog.text
+
+
+class TestDeclaredSizes:
+    """What a payload declares is checked before anything is allocated."""
+
+    @pytest.mark.parametrize("encoding", ["scalar", "layered", "sparse", "dense"])
+    def test_a_shape_over_the_limit_is_refused_unread(self, encoding: str) -> None:
+        payloads = {
+            "scalar": serialize_ndarray(np.full((4, 4), 2.0)),
+            "layered": serialize_ndarray(layered_array()),
+            "sparse": serialize_ndarray(sparse_array()),
+            "dense": serialize_ndarray(dense_array()),
+        }
+        assert payloads[encoding]["encoding"] == encoding
+        with load_limits(array_bytes=1_000):
+            with pytest.raises(UnsafeDataError, match="load_limits"):
+                deserialize_ndarray({**payloads[encoding], "shape": [100, 100, 100]})
+
+    @pytest.mark.parametrize(
+        "shape", [[-1, 4], [1.5, 4], ["4", 4], [True, 4], [2**62, 2**62, 2**62], [1] * 33, 4]
+    )
+    def test_a_shape_that_is_not_lengths_is_refused(self, shape: typing.Any) -> None:
+        payload = serialize_ndarray(np.full((4, 4), 2.0))
+        with pytest.raises(UnsafeDataError):
+            deserialize_ndarray({**payload, "shape": shape})
+
+    @pytest.mark.parametrize("dtype", ["|O", "V16", "O", [["a", "<f8"]], "<f8,<i4", "(2,)<f8"])
+    def test_a_dtype_that_is_not_numbers_text_or_times_is_refused(self, dtype: typing.Any) -> None:
+        payload = serialize_ndarray(np.full((4, 4), 2.0))
+        with pytest.raises(UnsafeDataError, match="dtype"):
+            deserialize_ndarray({**payload, "dtype": dtype})
+
+    def test_arrays_that_are_each_allowed_and_together_too_large_are_refused(self) -> None:
+        payload = serialize_ndarray(dense_array())
+        with load_limits(entry_bytes=int(dense_array().nbytes * 1.5)), entry_budget():
+            deserialize_ndarray(payload)
+            with pytest.raises(UnsafeDataError, match="load_limits"):
+                deserialize_ndarray(payload)
+
+    def test_the_limits_apply_inside_the_block_only(self) -> None:
+        payload = serialize_ndarray(dense_array())
+        with load_limits(array_bytes=10):
+            assert get_array_limit() == 10
+            with pytest.raises(UnsafeDataError):
+                deserialize_ndarray(payload)
+        assert get_array_limit() == MAXIMUM_ARRAY_BYTES
+        assert deserialize_ndarray(payload).shape == dense_array().shape
+
+    @pytest.mark.parametrize("value", [0, -5, 1.5, True])
+    def test_a_limit_that_is_not_a_positive_integer_is_refused(self, value: typing.Any) -> None:
+        with pytest.raises(ValidationError):
+            with load_limits(array_bytes=value):
+                pass
+
+    def test_the_refusal_is_not_taken_for_a_damaged_object(self) -> None:
+        dumped = make_sample(step=0, shape=LARGE_GRID).dump()
+        dumped["pressure"] = {**dumped["pressure"], "shape": [2**40, 1, 1]}
+        with pytest.raises(UnsafeDataError):
+            Sample.load(dumped)
+
+    def test_an_entry_loaded_through_its_fields_is_counted_once(self) -> None:
+        dumped = make_sample(step=0, shape=LARGE_GRID).dump()
+        own_bytes = 2 * int(np.prod(LARGE_GRID)) * 8
+        with load_limits(entry_bytes=own_bytes * 4):
+            assert Sample.load(dumped).step == 0
+        with load_limits(entry_bytes=own_bytes // 2):
+            with pytest.raises(UnsafeDataError):
+                Sample.load(dumped)
+
+
+class TestEmptyEncoding:
+    """An `empty` payload is for arrays with no cells, and never hands out uninitialised memory."""
+
+    def test_an_empty_array_with_cells_is_refused(self) -> None:
+        payload = serialize_ndarray(np.empty((0, 3)))
+        assert payload["encoding"] == "empty"
+        with pytest.raises(ValueError, match="no cells"):
+            deserialize_ndarray({**payload, "shape": [1000]})
+
+    def test_an_array_with_no_cells_round_trips(self) -> None:
+        restored = deserialize_ndarray(serialize_ndarray(np.empty((0, 3))))
+        assert restored.shape == (0, 3)

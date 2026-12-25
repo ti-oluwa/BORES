@@ -311,6 +311,20 @@ class TestEntriesWrittenBeforeLayout2:
         assert [part.coefficient for part in loaded.parts] == [0.0, 1.0]
         np.testing.assert_array_equal(loaded.parts[1].profile, profile)
 
+    def test_a_sequence_with_a_far_position_is_refused(self, tmp_path: Path) -> None:
+        path = tmp_path / "legacy.h5"
+        with h5py.File(path, "w") as file:
+            entry = file.create_group("entry_0000000000")
+            entry.attrs["step"] = 4
+            entry.attrs["values"] = 1.0
+            parts = entry.create_group("parts")
+            parts.create_group("0")
+            parts.create_group("9999999999")
+            entry.attrs.update({"_meta": b"{}", "_index": 0, "_group_name": "entry_0000000000"})
+            file.attrs["count"] = 1
+        with pytest.raises(UnsafeDataError, match="9999999999"):
+            list(HDF5Store(path).load(LegacyItem))
+
 
 class TestKilledProcess:
     """Entries appended through an open handle survive the process being killed."""
