@@ -552,6 +552,7 @@ def classify_thp_failure(
         if math.isnan(surface_samples.gas_liquid_surface_tension[row]):
             return MISSING_SURFACE_TENSION
         return NON_FINITE_PRESSURE
+
     # A phase that does not flow adds nothing to the mixture, whatever its property
     if math.isnan(surface_samples.density[row]) and (
         (rates.oil != 0.0 and math.isnan(oil_density))
@@ -559,6 +560,7 @@ def classify_thp_failure(
         or (rates.gas != 0.0 and math.isnan(gas_density))
     ):
         return MISSING_SURFACE_DENSITY
+
     if math.isnan(surface_samples.viscosity[row]) and (
         (rates.oil != 0.0 and math.isnan(oil_viscosity))
         or (rates.water != 0.0 and math.isnan(water_viscosity))
@@ -653,23 +655,23 @@ def build_compiled_heads(
     return CompiledHeads(
         wellbores=build_compiled_wellbores(wellbore_models=list(wellbore_models)),
         tubing_fluids=build_compiled_fluid_tables(wellbore_models=list(wellbore_models)),
-        reference_depths=np.asarray(compiled_system.reference_depths, dtype=np.float64),
-        reference_measured_depths=np.asarray(
+        reference_depths=np.asarray(compiled_system.reference_depths, dtype=np.float64),  # type: ignore[arg-type]
+        reference_measured_depths=np.asarray(  # type: ignore[arg-type]
             compiled_system.reference_measured_depths, dtype=np.float64
         ),
         is_injector=(compiled_system.well_kinds == INJECTOR_KIND).astype(np.int64),
-        branch_offsets=np.asarray(compiled_system.branch_offsets, dtype=np.int64),
-        branch_numbers=np.asarray(compiled_system.branch_numbers, dtype=np.int64),
-        branch_parents=np.asarray(compiled_system.branch_parents, dtype=np.int64),
-        junction_measured_depths=np.asarray(
+        branch_offsets=np.asarray(compiled_system.branch_offsets, dtype=np.int64),  # type: ignore[arg-type]
+        branch_numbers=np.asarray(compiled_system.branch_numbers, dtype=np.int64),  # type: ignore[arg-type]
+        branch_parents=np.asarray(compiled_system.branch_parents, dtype=np.int64),  # type: ignore[arg-type]
+        junction_measured_depths=np.asarray(  # type: ignore[arg-type]
             compiled_system.junction_measured_depths, dtype=np.float64
         ),
-        junction_depths=np.asarray(compiled_system.junction_depths, dtype=np.float64),
-        depths=np.asarray(perforations.representative_depths[flowing_rows], dtype=np.float64),
-        measured_depths=np.asarray(
+        junction_depths=np.asarray(compiled_system.junction_depths, dtype=np.float64),  # type: ignore[arg-type]
+        depths=np.asarray(perforations.representative_depths[flowing_rows], dtype=np.float64),  # type: ignore[arg-type]
+        measured_depths=np.asarray(  # type: ignore[arg-type]
             perforations.representative_measured_depths[flowing_rows], dtype=np.float64
         ),
-        branch_indices=np.asarray(perforations.branch_indices[flowing_rows], dtype=np.int64),
+        branch_indices=np.asarray(perforations.branch_indices[flowing_rows], dtype=np.int64),  # type: ignore[arg-type]
         oil_rates=np.zeros(len(flowing_rows), dtype=np.float64),
         water_rates=np.zeros(len(flowing_rows), dtype=np.float64),
         gas_rates=np.zeros(len(flowing_rows), dtype=np.float64),
@@ -706,6 +708,7 @@ def pairwise_sum(values: NumberArray[OneDimension], start: Integer, count: Integ
         for index in range(count):
             total += values[start + index]
         return total
+
     if count <= 128:
         r0 = values[start]
         r1 = values[start + 1]
@@ -726,11 +729,13 @@ def pairwise_sum(values: NumberArray[OneDimension], start: Integer, count: Integ
             r6 += values[start + index + 6]
             r7 += values[start + index + 7]
             index += 8
+
         total = ((r0 + r1) + (r2 + r3)) + ((r4 + r5) + (r6 + r7))
         while index < count:
             total += values[start + index]
             index += 1
         return total
+
     half = count // 2
     half -= half % 8
     return pairwise_sum(values=values, start=start, count=half) + pairwise_sum(
@@ -803,19 +808,19 @@ def compute_heads_kernel(
         if has_model:
             reference_pressure = bhps[row]
             if not math.isfinite(reference_pressure):
-                reference_pressure = pairwise_mean(values=fluids.pressures[start:stop])
+                reference_pressure = pairwise_mean(values=fluids.pressures[start:stop])  # type: ignore[arg-type]
 
         first = inputs.branch_offsets[row]
         last = inputs.branch_offsets[row + 1]
         # A well with only a main bore has no laterals, and no branch is read
         tree = BranchTree(
-            branch_indices=inputs.branch_indices[start:stop]
+            branch_indices=inputs.branch_indices[start:stop]  # type: ignore[arg-type]
             if last > first
             else inputs.branch_indices[start:start],
-            branch_numbers=inputs.branch_numbers[first:last],
-            branch_parents=inputs.branch_parents[first:last],
-            junction_measured_depths=inputs.junction_measured_depths[first:last],
-            junction_depths=inputs.junction_depths[first:last],
+            branch_numbers=inputs.branch_numbers[first:last],  # type: ignore[arg-type]
+            branch_parents=inputs.branch_parents[first:last],  # type: ignore[arg-type]
+            junction_measured_depths=inputs.junction_measured_depths[first:last],  # type: ignore[arg-type]
+            junction_depths=inputs.junction_depths[first:last],  # type: ignore[arg-type]
         )
         well_fluids = slice_connection_fluids(fluids=fluids, start=start, stop=stop)
         well_heads = heads[start:stop]
@@ -832,15 +837,15 @@ def compute_heads_kernel(
                 reference_depth=reference_depth,
                 reference_measured_depth=reference_measured_depth,
                 reference_pressure=reference_pressure,
-                representative_depths=depths,
-                representative_measured_depths=measured_depths,
+                representative_depths=depths,  # type: ignore[arg-type]
+                representative_measured_depths=measured_depths,  # type: ignore[arg-type]
                 connection_fluids=well_fluids,
-                connection_oil_rates=oil_slice,
-                connection_water_rates=water_slice,
-                connection_gas_rates=gas_slice,
+                connection_oil_rates=oil_slice,  # type: ignore[arg-type]
+                connection_water_rates=water_slice,  # type: ignore[arg-type]
+                connection_gas_rates=gas_slice,  # type: ignore[arg-type]
                 branches=tree,
                 pressure_per_density_and_depth=pressure_per_density_and_depth,
-                pressures=well_heads,
+                pressures=well_heads,  # type: ignore[arg-type]
             )
         else:
             index = wellbores.indices[row]
@@ -854,16 +859,16 @@ def compute_heads_kernel(
                         reference_depth=reference_depth,
                         reference_measured_depth=reference_measured_depth,
                         reference_pressure=reference_pressure,
-                        connection_oil_rates=oil_slice,
-                        connection_water_rates=water_slice,
-                        connection_gas_rates=gas_slice,
-                        representative_depths=depths,
-                        representative_measured_depths=measured_depths,
+                        connection_oil_rates=oil_slice,  # type: ignore[arg-type]
+                        connection_water_rates=water_slice,  # type: ignore[arg-type]
+                        connection_gas_rates=gas_slice,  # type: ignore[arg-type]
+                        representative_depths=depths,  # type: ignore[arg-type]
+                        representative_measured_depths=measured_depths,  # type: ignore[arg-type]
                         connection_fluids=well_fluids,
                         tubing_fluid_table=table,
                         is_injector=is_injector,
                         branches=tree,
-                        pressures=well_heads,
+                        pressures=well_heads,  # type: ignore[arg-type]
                     )
                 elif tag == BEGGS_AND_BRILL:
                     walk_beggs_and_brill_from_table(
@@ -871,16 +876,16 @@ def compute_heads_kernel(
                         reference_depth=reference_depth,
                         reference_measured_depth=reference_measured_depth,
                         reference_pressure=reference_pressure,
-                        connection_oil_rates=oil_slice,
-                        connection_water_rates=water_slice,
-                        connection_gas_rates=gas_slice,
-                        representative_depths=depths,
-                        representative_measured_depths=measured_depths,
+                        connection_oil_rates=oil_slice,  # type: ignore[arg-type]
+                        connection_water_rates=water_slice,  # type: ignore[arg-type]
+                        connection_gas_rates=gas_slice,  # type: ignore[arg-type]
+                        representative_depths=depths,  # type: ignore[arg-type]
+                        representative_measured_depths=measured_depths,  # type: ignore[arg-type]
                         connection_fluids=well_fluids,
                         tubing_fluid_table=table,
                         is_injector=is_injector,
                         branches=tree,
-                        pressures=well_heads,
+                        pressures=well_heads,  # type: ignore[arg-type]
                     )
                 elif tag == HAGEDORN_BROWN:
                     walk_hagedorn_brown_from_table(
@@ -888,16 +893,16 @@ def compute_heads_kernel(
                         reference_depth=reference_depth,
                         reference_measured_depth=reference_measured_depth,
                         reference_pressure=reference_pressure,
-                        connection_oil_rates=oil_slice,
-                        connection_water_rates=water_slice,
-                        connection_gas_rates=gas_slice,
-                        representative_depths=depths,
-                        representative_measured_depths=measured_depths,
+                        connection_oil_rates=oil_slice,  # type: ignore[arg-type]
+                        connection_water_rates=water_slice,  # type: ignore[arg-type]
+                        connection_gas_rates=gas_slice,  # type: ignore[arg-type]
+                        representative_depths=depths,  # type: ignore[arg-type]
+                        representative_measured_depths=measured_depths,  # type: ignore[arg-type]
                         connection_fluids=well_fluids,
                         tubing_fluid_table=table,
                         is_injector=is_injector,
                         branches=tree,
-                        pressures=well_heads,
+                        pressures=well_heads,  # type: ignore[arg-type]
                     )
                 elif tag == GRAY:
                     walk_gray_from_table(
@@ -905,16 +910,16 @@ def compute_heads_kernel(
                         reference_depth=reference_depth,
                         reference_measured_depth=reference_measured_depth,
                         reference_pressure=reference_pressure,
-                        connection_oil_rates=oil_slice,
-                        connection_water_rates=water_slice,
-                        connection_gas_rates=gas_slice,
-                        representative_depths=depths,
-                        representative_measured_depths=measured_depths,
+                        connection_oil_rates=oil_slice,  # type: ignore[arg-type]
+                        connection_water_rates=water_slice,  # type: ignore[arg-type]
+                        connection_gas_rates=gas_slice,  # type: ignore[arg-type]
+                        representative_depths=depths,  # type: ignore[arg-type]
+                        representative_measured_depths=measured_depths,  # type: ignore[arg-type]
                         connection_fluids=well_fluids,
                         tubing_fluid_table=table,
                         is_injector=is_injector,
                         branches=tree,
-                        pressures=well_heads,
+                        pressures=well_heads,  # type: ignore[arg-type]
                     )
                 else:
                     walk_woldesemayat_ghajar_from_table(
@@ -922,16 +927,16 @@ def compute_heads_kernel(
                         reference_depth=reference_depth,
                         reference_measured_depth=reference_measured_depth,
                         reference_pressure=reference_pressure,
-                        connection_oil_rates=oil_slice,
-                        connection_water_rates=water_slice,
-                        connection_gas_rates=gas_slice,
-                        representative_depths=depths,
-                        representative_measured_depths=measured_depths,
+                        connection_oil_rates=oil_slice,  # type: ignore[arg-type]
+                        connection_water_rates=water_slice,  # type: ignore[arg-type]
+                        connection_gas_rates=gas_slice,  # type: ignore[arg-type]
+                        representative_depths=depths,  # type: ignore[arg-type]
+                        representative_measured_depths=measured_depths,  # type: ignore[arg-type]
                         connection_fluids=well_fluids,
                         tubing_fluid_table=table,
                         is_injector=is_injector,
                         branches=tree,
-                        pressures=well_heads,
+                        pressures=well_heads,  # type: ignore[arg-type]
                     )
             elif tag == HOMOGENEOUS:
                 walk_homogeneous(
@@ -939,16 +944,16 @@ def compute_heads_kernel(
                     reference_depth=reference_depth,
                     reference_measured_depth=reference_measured_depth,
                     reference_pressure=reference_pressure,
-                    connection_oil_rates=oil_slice,
-                    connection_water_rates=water_slice,
-                    connection_gas_rates=gas_slice,
-                    representative_depths=depths,
-                    representative_measured_depths=measured_depths,
+                    connection_oil_rates=oil_slice,  # type: ignore[arg-type]
+                    connection_water_rates=water_slice,  # type: ignore[arg-type]
+                    connection_gas_rates=gas_slice,  # type: ignore[arg-type]
+                    representative_depths=depths,  # type: ignore[arg-type]
+                    representative_measured_depths=measured_depths,  # type: ignore[arg-type]
                     connection_fluids=well_fluids,
                     is_injector=is_injector,
                     hydrostatic_divisor=scale,
                     branches=tree,
-                    pressures=well_heads,
+                    pressures=well_heads,  # type: ignore[arg-type]
                 )
             elif tag == BEGGS_AND_BRILL:
                 walk_beggs_and_brill(
@@ -956,16 +961,16 @@ def compute_heads_kernel(
                     reference_depth=reference_depth,
                     reference_measured_depth=reference_measured_depth,
                     reference_pressure=reference_pressure,
-                    connection_oil_rates=oil_slice,
-                    connection_water_rates=water_slice,
-                    connection_gas_rates=gas_slice,
-                    representative_depths=depths,
-                    representative_measured_depths=measured_depths,
+                    connection_oil_rates=oil_slice,  # type: ignore[arg-type]
+                    connection_water_rates=water_slice,  # type: ignore[arg-type]
+                    connection_gas_rates=gas_slice,  # type: ignore[arg-type]
+                    representative_depths=depths,  # type: ignore[arg-type]
+                    representative_measured_depths=measured_depths,  # type: ignore[arg-type]
                     connection_fluids=well_fluids,
                     is_injector=is_injector,
                     hydrostatic_divisor=scale,
                     branches=tree,
-                    pressures=well_heads,
+                    pressures=well_heads,  # type: ignore[arg-type]
                 )
             elif tag == HAGEDORN_BROWN:
                 walk_hagedorn_brown(
@@ -973,16 +978,16 @@ def compute_heads_kernel(
                     reference_depth=reference_depth,
                     reference_measured_depth=reference_measured_depth,
                     reference_pressure=reference_pressure,
-                    connection_oil_rates=oil_slice,
-                    connection_water_rates=water_slice,
-                    connection_gas_rates=gas_slice,
-                    representative_depths=depths,
-                    representative_measured_depths=measured_depths,
+                    connection_oil_rates=oil_slice,  # type: ignore[arg-type]
+                    connection_water_rates=water_slice,  # type: ignore[arg-type]
+                    connection_gas_rates=gas_slice,  # type: ignore[arg-type]
+                    representative_depths=depths,  # type: ignore[arg-type]
+                    representative_measured_depths=measured_depths,  # type: ignore[arg-type]
                     connection_fluids=well_fluids,
                     is_injector=is_injector,
                     hydrostatic_divisor=scale,
                     branches=tree,
-                    pressures=well_heads,
+                    pressures=well_heads,  # type: ignore[arg-type]
                 )
             elif tag == GRAY:
                 walk_gray(
@@ -990,16 +995,16 @@ def compute_heads_kernel(
                     reference_depth=reference_depth,
                     reference_measured_depth=reference_measured_depth,
                     reference_pressure=reference_pressure,
-                    connection_oil_rates=oil_slice,
-                    connection_water_rates=water_slice,
-                    connection_gas_rates=gas_slice,
-                    representative_depths=depths,
-                    representative_measured_depths=measured_depths,
+                    connection_oil_rates=oil_slice,  # type: ignore[arg-type]
+                    connection_water_rates=water_slice,  # type: ignore[arg-type]
+                    connection_gas_rates=gas_slice,  # type: ignore[arg-type]
+                    representative_depths=depths,  # type: ignore[arg-type]
+                    representative_measured_depths=measured_depths,  # type: ignore[arg-type]
                     connection_fluids=well_fluids,
                     is_injector=is_injector,
                     hydrostatic_divisor=scale,
                     branches=tree,
-                    pressures=well_heads,
+                    pressures=well_heads,  # type: ignore[arg-type]
                 )
             else:
                 walk_woldesemayat_ghajar(
@@ -1007,17 +1012,18 @@ def compute_heads_kernel(
                     reference_depth=reference_depth,
                     reference_measured_depth=reference_measured_depth,
                     reference_pressure=reference_pressure,
-                    connection_oil_rates=oil_slice,
-                    connection_water_rates=water_slice,
-                    connection_gas_rates=gas_slice,
-                    representative_depths=depths,
-                    representative_measured_depths=measured_depths,
+                    connection_oil_rates=oil_slice,  # type: ignore[arg-type]
+                    connection_water_rates=water_slice,  # type: ignore[arg-type]
+                    connection_gas_rates=gas_slice,  # type: ignore[arg-type]
+                    representative_depths=depths,  # type: ignore[arg-type]
+                    representative_measured_depths=measured_depths,  # type: ignore[arg-type]
                     connection_fluids=well_fluids,
                     is_injector=is_injector,
                     hydrostatic_divisor=scale,
                     branches=tree,
-                    pressures=well_heads,
+                    pressures=well_heads,  # type: ignore[arg-type]
                 )
+
             # The pressures the walk gave are the column and the reference pressure together
             for position in range(stop - start):
                 well_heads[position] -= reference_pressure

@@ -342,8 +342,8 @@ def build_thread_derivative_scratch(
     """
     single = build_derivative_scratch(max_connections=max_connections)
     return DerivativeScratch(
-        *(np.zeros((int(thread_count), buffer.shape[0]), dtype=np.float64) for buffer in single)
-    )  # type: ignore[arg-type]
+        *(np.zeros((int(thread_count), buffer.shape[0]), dtype=np.float64) for buffer in single)  # type: ignore[arg-type]
+    )
 
 
 class WellsWorkspace(typing.NamedTuple):

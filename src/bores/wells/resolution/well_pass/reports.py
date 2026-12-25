@@ -339,6 +339,7 @@ def report_notices(
                     target_rate=inputs.target_rates[row],  # type: ignore[arg-type]
                     achieved_rate=achieved_rate,
                 )
+
         if notices & NOTICE_THP_TARGET_MISSED:
             warn_if_thp_target_missed(
                 well_name=names[row],

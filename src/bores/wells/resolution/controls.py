@@ -246,6 +246,7 @@ def get_mode_quantity(
         if mode == INJECTOR_RESERVOIR_RATE:
             return QUANTITY_RESERVOIR_RATE, oil, water, gas
         return QUANTITY_NONE, 1.0, 1.0, 1.0
+
     if mode == PRODUCER_BHP:
         return QUANTITY_BHP, 1.0, 1.0, 1.0
     if mode == PRODUCER_THP:
@@ -259,6 +260,7 @@ def get_mode_quantity(
             surface_rate_weights[1],
             surface_rate_weights[2],
         )
+
     if 0 <= mode <= 3:
         oil, water, gas = get_quantity_phases(quantity=mode)
         return (
@@ -304,6 +306,7 @@ def get_control_quantity(
     """
     if math.isnan(bhp) or is_shut_in:
         return QUANTITY_NONE, 1.0, 1.0, 1.0
+
     if is_well_stopped(
         open_status=open_status, is_injector=is_injector, mode=mode, target_rate=target_rate
     ):
@@ -318,6 +321,7 @@ def get_control_quantity(
                 get_weight(flag=injected_gas),
             )
         return QUANTITY_SURFACE_RATE, 1.0, 1.0, 1.0
+
     if limit_row == UNSET_INT:
         return get_mode_quantity(
             mode=mode,
@@ -325,6 +329,7 @@ def get_control_quantity(
             injected_phase=injected_phase,
             surface_rate_weights=surface_rate_weights,
         )
+
     kind = limit_kinds[limit_row]
     if kind == LIMIT_BHP:
         return QUANTITY_BHP, 1.0, 1.0, 1.0
@@ -355,6 +360,7 @@ def find_bhp_bound(
         if not math.isnan(max_value) and bhp > max_value:
             return True, max_value
         return False, bhp
+
     if not math.isnan(min_value) and bhp < min_value:
         return True, min_value
     return False, bhp
