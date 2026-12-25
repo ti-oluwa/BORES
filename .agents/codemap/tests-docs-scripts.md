@@ -16,7 +16,7 @@ Gaps worth knowing: `serde/registry`, `schedule/events`, most `reservoir/boundar
 `examples/case.py, main.py, grid/{cartesian,grdecl,voronoi}.py` (small demos; README says see `examples/` for the PyVista grid visualization). `data/`: `SPE1CASE1.DATA`, `Norne.grdecl`, `norne_pvt.data`, `spe10b.grdecl`, `Johansen.grdecl` (CO2 storage), `cp/dome/snarkgrid/pillar_36x48/cart2d_fault/40X48X13_faults/Simple10x10x3_FlatCross_Fault` GRDECL grids.
 
 ## Repo hygiene
-`structure.md` (author's target structure notes), `pyproject.toml` (deps: attrs, cattrs, numba, numpy≥2, scipy, pyamg, orjson, rich, tqdm, plotly, cachetools…; extras: pyvista, zarr, hdf5, yaml, meshio, coolprop, pandas, polars, tbb), `uv.lock`. `.gitignore` excludes `CLAUDE.md`, `.claude/`, `site/`, `.cache`, png/gif/mp4.
+`structure.md` (author's target structure notes), `pyproject.toml` (deps: attrs, cattrs, numba, numpy≥2, scipy, orjson, rich, tqdm, plotly, cachetools…; extras: pyvista, zarr, hdf5, yaml, meshio, coolprop, pandas, polars, tbb), `uv.lock`. `.gitignore` excludes `CLAUDE.md`, `.claude/`, `site/`, `.cache`, png/gif/mp4.
 
 ## Known state (2026-12-18)
 - Suite green: 4315 passed, 129 skipped (polars not installed, slow opt-in).
