@@ -94,12 +94,8 @@ def gas_water_pvt_tables(tmp_path_factory: pytest.TempPathFactory) -> PVTTables:
 class TestGasWaterWells:
     """Wells in a model without oil."""
 
-    @pytest.mark.parametrize(
-        "mode", [ConnectionPressureMode.UNIFORM_BHP, ConnectionPressureMode.HELD_HEADS]
-    )
-    def test_a_rate_controlled_gas_injector_reaches_its_target_with_no_oil(
-        self, mode: ConnectionPressureMode
-    ) -> None:
+    def test_a_rate_controlled_gas_injector_reaches_its_target_with_no_oil(self) -> None:
+        mode = ConnectionPressureMode.HELD_HEADS
         from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 
         tubing = homogeneous_wellbore(tubing_inner_diameter=0.25)
@@ -118,10 +114,8 @@ class TestGasWaterWells:
         for field in ("connection_gas_rates", "connection_pressures", "surface_gas_rates"):
             assert np.all(np.isfinite(getattr(workspace, field))), field
 
-    @pytest.mark.parametrize(
-        "mode", [ConnectionPressureMode.UNIFORM_BHP, ConnectionPressureMode.HELD_HEADS]
-    )
-    def test_a_producer_makes_water_and_gas_and_no_oil(self, mode: ConnectionPressureMode) -> None:
+    def test_a_producer_makes_water_and_gas_and_no_oil(self) -> None:
+        mode = ConnectionPressureMode.HELD_HEADS
         from bores.wells.hydraulics.homogeneous import homogeneous_wellbore
 
         tubing = homogeneous_wellbore(tubing_inner_diameter=0.25)

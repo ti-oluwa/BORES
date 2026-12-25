@@ -256,7 +256,7 @@ class TestStoppedInjector:
 
 
 class TestHeldHeads:
-    """A well whose connection heads are held applies its reference pressure at every connection."""
+    """A well whose connection heads are held has its reference pressure at every connection, and its heads on top."""
 
     def test_the_mode_cannot_be_asked_for_by_a_case(self) -> None:
         options = WellSolveOptions(connection_pressure_mode=ConnectionPressureMode.HELD_HEADS)
@@ -274,8 +274,10 @@ class TestHeldHeads:
             tubing=WELLBORES[correlation](tubing_inner_diameter=0.25),
             surface_sample=SURFACE,
         )
-        well.resolve(*NORMAL)
-        np.testing.assert_array_equal(well.workspace.connection_pressures, 1500.0)
+        well.resolve(*NORMAL, freeze_heads=True)
+        heads = well.frozen_heads
+        assert heads is not None and np.ptp(heads) > 0.0
+        np.testing.assert_allclose(well.workspace.connection_pressures - heads, 1500.0)
 
     @pytest.mark.parametrize("correlation", sorted(WELLBORES))
     def test_a_well_held_to_a_tubing_head_pressure_meets_it_through_its_model(
@@ -290,9 +292,13 @@ class TestHeldHeads:
         )
         well.system.controls.control_modes[0] = ProducerControlModeTag.THP
         well.system.controls.target_thps[0] = 700.0
-        well.resolve(*NORMAL)
+        well.resolve(*NORMAL, freeze_heads=True)
+        heads = well.frozen_heads
+        assert heads is not None
         assert well.workspace.thps[0] == pytest.approx(700.0, rel=1e-3)
-        np.testing.assert_array_equal(well.workspace.connection_pressures, well.workspace.bhps[0])
+        np.testing.assert_allclose(
+            well.workspace.connection_pressures - heads, well.workspace.bhps[0]
+        )
 
 
 class TestOpenInjectorWithAReversedConnection:

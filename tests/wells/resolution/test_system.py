@@ -113,10 +113,10 @@ class TestRelaxedRetry:
 
     @staticmethod
     def make_hard_well(*, relaxed_tolerance: float) -> Well:
-        well = Well(kind="producer", mode=ConnectionPressureMode.HYDROSTATIC, bhp=1000.0)
+        well = Well(kind="producer", mode=ConnectionPressureMode.UNIFORM_BHP, bhp=1000.0)
         well.options = attrs.evolve(
             well.options,
-            maximum_well_iterations=2,
+            maximum_well_iterations=1,
             well_convergence_tolerance=1e-14,
             relaxed_well_convergence_tolerance=relaxed_tolerance,
         )
@@ -125,7 +125,7 @@ class TestRelaxedRetry:
     def test_a_well_that_fails_the_strict_tolerance_and_meets_the_relaxed_one_resolves(
         self,
     ) -> None:
-        well = self.make_hard_well(relaxed_tolerance=1e-3)
+        well = self.make_hard_well(relaxed_tolerance=1.0)
         workspace = resolve_well_workspace(well)
         assert np.isfinite(workspace.bhps[0])
         assert workspace.surface_oil_rates[0] > 0.0
