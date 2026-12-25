@@ -48,6 +48,7 @@ __all__ = [
     "STEP_SIZE_SMOOTHING",
     "TARGET_STRETCH",
     "TARGET_UTILIZATION",
+    "StepMetrics",
     "Time",
     "Timer",
     "TimerState",
@@ -260,12 +261,16 @@ class StepMetrics:
 
     step: Integer
     """The 1-indexed step count this metric belongs to."""
+
     step_size: Number
     """The step size attempted, in the owning `Timer`'s `unit_system` native time unit."""
+
     cfl: Number | None = None
     """Maximum CFL number encountered during the step, if tracked."""
+
     newton_iterations: Integer | None = None
     """Number of Newton iterations taken by the transport solver, if tracked."""
+    
     success: bool = True
     """Whether the step was accepted."""
 
@@ -343,12 +348,16 @@ class Timer:
 
     initial_step_size: Number
     """Initial time step size, in `unit_system`'s native time unit."""
+
     maximum_step_size: Number
     """Maximum allowable time step size, in `unit_system`'s native time unit."""
+
     minimum_step_size: Number
     """Minimum allowable time step size, in `unit_system`'s native time unit."""
+
     simulation_time: Number
     """Total simulation time, in `unit_system`'s native time unit."""
+
     unit_system: UnitSystem = UnitSystem.FIELD
     """
     Unit system the timer's time-valued fields are expressed in.
@@ -357,23 +366,27 @@ class Timer:
     time field is read and written in: day for FIELD and METRIC, hour for
     LAB, second for SI. Use `convert(target)` to produce a rescaled copy.
     """
+
     time_targets: TimeTargets = attrs.field(factory=TimeTargets)
     """
     Times the timer must land on exactly, in `unit_system`'s native time unit. Fill it from the
     schedule and the deck's report times before the run starts. These are not saved by
     `dump_state`, since they are rebuilt from the schedule when a run is restarted.
     """
+
     maximum_cfl: Number = MAXIMUM_CFL
     """
     CFL limit (max CFL number) for time step adjustments. The implicit solver does not report a
     CFL number, so `run` never feeds it; it is for drivers that pass `maximum_cfl_encountered`.
     """
+
     ramp_up_factor: Number | None = None
     """
     Largest growth factor per step while the solver is comfortable (every utilization below 50%
     and `growth_cooldown_steps` clean steps behind it). `None` uses `maximum_growth_per_step`.
     Set it above `maximum_growth_per_step` to recover faster through easy stretches of a run.
     """
+
     backoff_factor: Number = BACKOFF_FACTOR
     """
     Default factor by which to reduce time step size on failed steps.
@@ -381,24 +394,30 @@ class Timer:
     Only used when there is not enough information to intelligently determine a
     suitable backoff factor.
     """
+
     aggressive_backoff_factor: Number = AGGRESSIVE_BACKOFF_FACTOR
     """Factor by which to aggressively reduce time step size on failed steps."""
+
     maximum_steps: Integer | None = None
     """Maximum number of time steps to run for."""
 
     # Adaptive parameters
     growth_cooldown_steps: Integer = GROWTH_COOLDOWN_STEPS
     """Number of clean steps required after a rejection before growth beyond 10% per step is allowed."""
+
     maximum_growth_per_step: Number = MAXIMUM_GROWTH_PER_STEP
     """Maximum multiplicative growth allowed per step (e.g., 1.3 = 30% max growth)."""
+
     cfl_safety_margin: Number = CFL_SAFETY_MARGIN
     """Fraction of the CFL limit the step size aims for. See `maximum_cfl`."""
+
     target_utilization: Number = TARGET_UTILIZATION
     """
     Fraction of a saturation, pressure or material balance limit the step size aims for. A step
     that used less than this lets the step size grow, and one that used more than about 90% of
     the limit shrinks it.
     """
+
     step_size_smoothing: Number = STEP_SIZE_SMOOTHING
     """
     How much of an allowed increase in step size is taken at once, from 0 (exclusive) to 1.
@@ -406,32 +425,40 @@ class Timer:
     Only growth is smoothed. A reduction is always applied in full, so that the timer never
     delays a cut the solver needs. Set to 1.0 to take every allowed increase immediately.
     """
+
     target_stretch: Number = TARGET_STRETCH
     """
     How far above the proposed size a step may stretch to land on the next time target instead
     of splitting the distance into more steps (0.1 allows 10%). Never exceeds `maximum_step_size`.
     """
+
     newton_iteration_target: Integer = NEWTON_ITERATION_TARGET
     """
     Newton iterations a step should take. A step that took fewer lets the next one grow, and one
     that took more shrinks it.
     """
+
     newton_growth_damping: Number = NEWTON_GROWTH_DAMPING
     """How strongly a step under `newton_iteration_target` lets the next one grow, before `fast_growth_limit`."""
+
     fast_growth_limit: Number = FAST_GROWTH_LIMIT
     """Largest growth factor per step while no step has been rejected recently."""
+
     fast_growth_stretch: Number = FAST_GROWTH_STRETCH
     """
     How far above the proposed size a step may stretch to land on a time target while no step has
     been rejected recently. The larger of this and `target_stretch` applies.
     """
+
     fast_growth_recovery_steps: Integer = FAST_GROWTH_RECOVERY_STEPS
     """Accepted steps needed after a rejection before fast growth is allowed again."""
+
     full_first_interval: Boolean = False
     """
     Whether the first step tries to reach the first time target in one go, up to `maximum_step_size`.
     It is cut like any other step if it fails.
     """
+
     enforce_constant_step_size: bool = False
     """
     Only matters when `initial_step_size`, `maximum_step_size` and `minimum_step_size` are equal.
@@ -439,28 +466,38 @@ class Timer:
     says so once. Set to `True` to keep every step exactly constant and let events fire at the first
     step boundary after their time. The final step still ends exactly at `simulation_time`.
     """
+
     metrics_history_size: Integer = METRICS_HISTORY_SIZE
     """Number of recent steps to track for performance analysis."""
+
     failure_memory_window: Integer = FAILURE_MEMORY_WINDOW
     """Number of recent failures to remember for adaptive behavior."""
 
     # MBE-based step control
     maximum_absolute_oil_mbe: Number | None = None
     """Absolute oil MBE threshold, in `unit_system`'s native volume unit. Not fed by `run`: it needs the total pore volume; for drivers that pass it."""
+
     maximum_absolute_water_mbe: Number | None = None
     """Absolute water MBE threshold, in `unit_system`'s native volume unit. Not fed by `run`: it needs the total pore volume; for drivers that pass it."""
+
     maximum_absolute_gas_mbe: Number | None = None
     """Absolute gas MBE threshold, in `unit_system`'s native volume unit. Not fed by `run`: it needs the total pore volume; for drivers that pass it."""
+
     maximum_total_absolute_mbe: Number | None = None
     """Total absolute MBE threshold, in `unit_system`'s native volume unit. Not fed by `run`: it needs the total pore volume; for drivers that pass it."""
+
     maximum_relative_oil_mbe: Number | None = None
     """Relative oil MBE threshold (fraction, e.g. 0.01 = 1%). Reject step if exceeded."""
+
     maximum_relative_water_mbe: Number | None = None
     """Relative water MBE threshold (fraction). Reject step if exceeded."""
+
     maximum_relative_gas_mbe: Number | None = None
     """Relative gas MBE threshold (fraction). Reject step if exceeded."""
+
     maximum_total_relative_mbe: Number | None = None
     """Total relative MBE threshold (fraction). Reject step if exceeded."""
+
     use_mbe_for_step_size: bool = False
     """
     If True, the relative MBE of an accepted step also limits and grows the step size, like the
@@ -472,29 +509,40 @@ class Timer:
     # Runtime state
     elapsed_time: Number = attrs.field(init=False, default=0.0)
     """Current simulation time, in `unit_system`'s native time unit (sum of all accepted steps)."""
+
     step_size: Number = attrs.field(init=False, default=0.0)
     """The time step size used for the most recently accepted step, in `unit_system`'s native time unit."""
+
     next_step_size: Number = attrs.field(init=False, default=0.0)
     """
     The step size the solver can currently sustain, in `unit_system`'s native time unit. The size
     actually proposed for the next step is this, shortened if needed to land on a time target.
     """
+
     step: Integer = attrs.field(init=False, default=0)
     """Number of accepted time steps completed so far."""
+
     last_step_failed: bool = attrs.field(init=False, default=False)
     """Whether the most recent step attempt was rejected."""
+
     maximum_rejections: Integer = MAXIMUM_REJECTIONS
     """Maximum number of consecutive time step rejections allowed."""
+
     rejection_count: Integer = attrs.field(init=False, default=0)
     """Count of consecutive time step rejections."""
+
     steps_since_last_failure: Integer = attrs.field(init=False, default=0)
     """Number of successful steps since the last failure."""
+
     has_failed: bool = attrs.field(init=False, default=False)
     """Whether any step has been rejected so far."""
+
     use_constant_step_size: bool = attrs.field(init=False, default=False)
     """Whether to use a constant time step size (init == max == min)."""
+
     last_successful_step_size: Number = attrs.field(init=False, default=0.0)
     """The step size used in the most recently accepted step, in `unit_system`'s native time unit."""
+
     failure_ceiling: Number | None = attrs.field(init=False, default=None)
     """
     The most recently rejected step size, in `unit_system`'s native time unit, while it still
@@ -504,16 +552,20 @@ class Timer:
     # Performance tracking
     recent_metrics: deque[StepMetrics] = attrs.field(init=False)
     """Recent step performance metrics (bounded deque, newest at right)."""
+
     failed_step_sizes: deque[Number] = attrs.field(init=False)
     """Recent failed step sizes, in `unit_system`'s native time unit."""
 
     _cfl_window: deque[Number] = attrs.field(init=False)
     """Sliding window of the last N successful CFL values (N = metrics_history_size)."""
+
     _newton_window: deque[int] = attrs.field(init=False)
     """Sliding window of the last N successful Newton iteration counts."""
+
     _constant_step_warned: bool = attrs.field(init=False, default=False)
     _target_sources: tuple[TimeTargetSource, ...] | None = attrs.field(init=False, default=None)
     """What `update_time_targets` last built `time_targets` from, to spot when it has changed."""
+
     _target_start_date: datetime.datetime | None = attrs.field(init=False, default=None)
 
     def __attrs_post_init__(self) -> None:
