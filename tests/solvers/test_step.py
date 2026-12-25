@@ -67,20 +67,31 @@ class TestSolveTimestep:
         assert result.reason is NewtonFailure.STEP_LIMIT
         np.testing.assert_array_equal(workspace.state.x, x)
 
-    def test_a_retry_after_a_failure_matches_a_direct_run_of_the_same_step(self) -> None:
+    @pytest.mark.parametrize("preconditioner", ["block_ilu0", "cpr"])
+    def test_a_retry_after_a_failure_matches_a_direct_run_of_the_same_step(
+        self, preconditioner: str
+    ) -> None:
         _, direct = make_case_with_wells(name="three_phase")
         solve_timestep(
-            workspace=direct, time_step_size=0.5, time=0.5, newton_options=NewtonOptions()
+            workspace=direct,
+            time_step_size=0.5,
+            time=0.5,
+            newton_options=NewtonOptions(linear_preconditioner=preconditioner),
         )
         _, retried = make_case_with_wells(name="three_phase")
         solve_timestep(
             workspace=retried,
             time_step_size=30.0,
             time=30.0,
-            newton_options=NewtonOptions(maximum_newton_iterations=2),
+            newton_options=NewtonOptions(
+                maximum_newton_iterations=2, linear_preconditioner=preconditioner
+            ),
         )
         solve_timestep(
-            workspace=retried, time_step_size=0.5, time=0.5, newton_options=NewtonOptions()
+            workspace=retried,
+            time_step_size=0.5,
+            time=0.5,
+            newton_options=NewtonOptions(linear_preconditioner=preconditioner),
         )
         np.testing.assert_allclose(retried.state.x, direct.state.x, rtol=1e-12)
 

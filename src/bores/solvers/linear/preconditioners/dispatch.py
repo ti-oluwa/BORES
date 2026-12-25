@@ -78,23 +78,23 @@ def get_hierarchy(
     size: Integer,
     matrix: MatrixData,
     parameters: AmgParameters,
-    rebuild: bool,
 ) -> AmgData:
     """
     The multigrid hierarchy a preconditioner of this name keeps in the workspace, made when there is
-    none or when asked.
+    none or when it was made with other tunables. Its aggregates are made once, from the
+    strengths of that first call, and kept for as long as the pattern is.
 
     :param workspace: The workspace of the matrix's pattern.
     :param name: The key the hierarchy is kept under.
-    :param strengths: The coupling of each entry, which decides the aggregates.
+    :param strengths: The coupling of each entry, which decides the aggregates of a hierarchy
+        that is made now.
     :param size: The block size of the hierarchy's values.
     :param matrix: The matrix.
     :param parameters: The tunables. A kept hierarchy made with others is made again.
-    :param rebuild: Whether to make the aggregates again.
     :returns: The hierarchy, its values not refreshed.
     """
     kept = workspace.hierarchies.get(name)
-    if kept is not None and not rebuild and kept.parameters == parameters:
+    if kept is not None and kept.parameters == parameters:
         return kept
 
     levels = build_levels(
@@ -115,7 +115,7 @@ def setup_preconditioner(
     name: str,
     domains: npt.NDArray | None = None,
     parameters: PreconditionerParameters = DEFAULT_PARAMETERS,
-    rebuild_aggregates: bool = False,
+    strengths: npt.NDArray | None = None,
 ) -> SetupResult:
     """
     Sets up a preconditioner for the blocks of a matrix.
@@ -129,14 +129,17 @@ def setup_preconditioner(
     :param name: The preconditioner, a key of `KINDS`.
     :param domains: Where the ILU(0) domains start, one domain for none.
     :param parameters: The tunables of the preconditioner.
-    :param rebuild_aggregates: Whether to make the multigrid aggregates again, which are otherwise
-        kept for as long as the pattern is.
+    :param strengths: Shape `(n_blocks,)`, the coupling of each entry of the pattern, negative for
+        a coupling that attracts, which decides the aggregates of a multigrid hierarchy. The
+        aggregates are made once and kept for as long as the pattern is, so a result does not
+        depend on the solves before it when these do not. `None` takes them from the pressure
+        matrix of the first setup.
     :returns: The data to apply, and how the setup ended.
     """
     n_rows = workspace.n_rows
     size = workspace.size
     kind = KINDS[name]
-    pivots = workspace.get_array(name="pivots", shape=(workspace.ranges.shape[0] - 1, size))
+    pivots = workspace.get_array(name="pivots", shape=(workspace.ranges.shape[0] - 1, size))  # type: ignore[arg-type]
     use_ilu = kind == BLOCK_ILU0_KIND or (
         kind == CPR_KIND and parameters.second_stage == ILU0_SECOND_STAGE
     )
@@ -233,11 +236,10 @@ def setup_preconditioner(
             hierarchy = get_hierarchy(
                 workspace=workspace,
                 name=name,
-                strengths=pressure[:, 0, 0],
+                strengths=pressure[:, 0, 0] if strengths is None else strengths,
                 size=hierarchy_size,
                 matrix=matrix,
                 parameters=parameters.amg,
-                rebuild=rebuild_aggregates,
             )
             entries = int(matrix.values.shape[0])
             hierarchy.values[:entries] = pressure if kind == CPR_KIND else matrix.values

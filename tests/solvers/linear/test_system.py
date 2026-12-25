@@ -15,13 +15,17 @@ from bores.solvers.boundary import get_aquifer_low_rank
 from bores.solvers.linear.system import (
     LinearSolveMemory,
     LinearSolveResult,
+    build_blocked_system,
     build_coupling_matrix,
     build_jacobian_matrix,
     build_system_matrices,
     compute_forcing_term,
     get_kernel_parameters,
+    get_linear_workspace,
+    get_static_strengths,
     solve_linear_system,
 )
+from bores.solvers.linear.workspace import LinearWorkspace
 from bores.solvers.update import update_variables
 from bores.solvers.workspace import SolverWorkspace
 from tests.solvers.factories import make_bounded_case
@@ -314,6 +318,35 @@ class TestMemoryAndReuse:
         assembled.system.update[:] = 0.0
         solve_linear_system(workspace=assembled, newton_options=options, memory=memory)
         assert_same_update(assembled.system.update, first, rtol=1e-6)
+
+
+class TestStaticStrengths:
+    """The coupling that decides the multigrid aggregates comes from the grid alone."""
+
+    @staticmethod
+    def make_linear(workspace: SolverWorkspace) -> LinearWorkspace:
+        blocked, _ = build_blocked_system(workspace=workspace, aquifers=True)
+        return get_linear_workspace(workspace=workspace, blocked=blocked, size=3)
+
+    def test_it_is_a_laplacian_of_the_transmissibilities_on_the_pattern(
+        self, layered: SolverWorkspace
+    ) -> None:
+        linear = self.make_linear(layered)
+        strengths = get_static_strengths(workspace=layered, linear=linear)
+        matrix = sparse.csr_array(
+            (strengths, linear.indices, linear.indptr), shape=(linear.n_rows, linear.n_rows)
+        )
+        np.testing.assert_allclose(matrix.sum(axis=1), 0.0, atol=1e-9 * np.abs(strengths).max())
+        off_diagonal = matrix - sparse.diags_array(matrix.diagonal())
+        assert off_diagonal.max() <= 0.0
+        assert matrix.diagonal().min() > 0.0
+
+    def test_it_is_kept_while_the_pattern_and_connections_are(
+        self, layered: SolverWorkspace
+    ) -> None:
+        linear = self.make_linear(layered)
+        first = get_static_strengths(workspace=layered, linear=linear)
+        assert get_static_strengths(workspace=layered, linear=linear) is first
 
 
 class TestForcingTerm:

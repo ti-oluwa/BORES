@@ -18,6 +18,7 @@ import typing
 
 import attrs
 import numpy as np
+import numpy.typing as npt
 import scipy.sparse as sparse
 
 from bores.errors import SimulationError, SolverError
@@ -71,6 +72,10 @@ PRESSURE_INDEX = 0
 
 DIRECT = "direct"
 """The name of the direct solver."""
+
+MULTIGRID_PRECONDITIONERS: tuple[str, ...] = ("cpr", "amg")
+"""The preconditioners built on a multigrid hierarchy, whose aggregates are made from the
+transmissibilities."""
 
 
 @attrs.define
@@ -368,6 +373,57 @@ def get_linear_workspace(
     return made
 
 
+def get_static_strengths(*, workspace: SolverWorkspace, linear: LinearWorkspace) -> npt.NDArray:
+    """
+    The coupling of each entry of the matrix pattern that decides the multigrid aggregates: the
+    flow transmissibilities of the connections as a graph Laplacian (the sum on the diagonal,
+    minus the transmissibility between two rows), zero for an entry that is no connection, such as
+    a well's. It depends on the grid and the pattern only, so the aggregates do not depend on the
+    solves that came before. Kept until the connections or the pattern change.
+
+    :param workspace: The solver workspace.
+    :param linear: The linear workspace of the matrix pattern.
+    :returns: Shape `(n_blocks,)`, one value for each block of the pattern.
+    """
+    connections = workspace.topology.connections
+    cache = workspace.linear_cache if workspace.linear_cache is not None else {}
+    kept = cache.get("strengths")
+    if kept is not None and kept[0] is connections and kept[1] is linear:
+        return kept[2]
+
+    n = linear.n_rows
+    first = connections.rows[:, 0].astype(np.int64)
+    second = connections.rows[:, 1].astype(np.int64)
+    flow = connections.transmissibility
+    laplacian = sparse.coo_array(
+        (  # type: ignore[call-arg]
+            np.concatenate([-flow, -flow, flow, flow]),
+            (
+                np.concatenate([first, second, first, second]),
+                np.concatenate([second, first, first, second]),
+            ),
+        ),
+        shape=(n, n),
+    ).tocsr()
+    coupling = laplacian.tocoo()
+    coupling_keys = coupling.row.astype(np.int64) * n + coupling.col
+    order = np.argsort(coupling_keys)
+    coupling_keys = coupling_keys[order]
+    coupling_values = coupling.data[order]
+
+    entry_rows = np.repeat(np.arange(n, dtype=np.int64), np.diff(linear.indptr))
+    entry_keys = entry_rows * n + linear.indices
+    position = np.minimum(
+        np.searchsorted(coupling_keys, entry_keys), max(coupling_keys.shape[0] - 1, 0)
+    )
+    if coupling_keys.shape[0] == 0:
+        strengths = np.zeros(entry_keys.shape[0])
+    else:
+        strengths = np.where(coupling_keys[position] == entry_keys, coupling_values[position], 0.0)
+    cache["strengths"] = (connections, linear, strengths)
+    return strengths
+
+
 def subtract_cell_entries(
     *, values: typing.Any, linear: LinearWorkspace, border: AquiferBorder
 ) -> None:
@@ -599,7 +655,11 @@ def solve_linear_system(
                     matrix=matrix,
                     name=preconditioner_name,
                     parameters=preconditioner_parameters,
-                    rebuild_aggregates=memory is None or not memory.setups,
+                    strengths=(
+                        get_static_strengths(workspace=workspace, linear=linear)
+                        if preconditioner_name in MULTIGRID_PRECONDITIONERS
+                        else None
+                    ),
                 )
                 if setup.code != status.CONVERGED:
                     attempts.append(
