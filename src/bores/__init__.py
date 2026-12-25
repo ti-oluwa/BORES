@@ -46,6 +46,8 @@ from .simulation.monitoring.observers import RunObserver as RunObserver
 from .simulation.run import run as run
 from .simulation.run import states_of as states_of
 from .simulation.runspec.options.newton import NewtonOptions as NewtonOptions
+from .timestep import Time as Time
+from .timestep import Timer as Timer
 from .types import UnitSystem as UnitSystem
 from .units import UNIT_SYSTEM as UNIT_SYSTEM
 from .units import u as u
@@ -77,6 +79,8 @@ __all__ = [
     "RunStatus",
     "SimulationCase",
     "StateOutput",
+    "Time",
+    "Timer",
     "UnitSystem",
     "__version__",
     "active_runs",
