@@ -28,12 +28,6 @@ from bores.wells.hydraulics.base import (
 )
 from bores.wells.hydraulics.vfp import VFPTables, get_lookup_variables_from_grid
 from bores.wells.resolution.compiled.common import (
-    BEGGS_AND_BRILL,
-    GRAY,
-    HAGEDORN_BROWN,
-    HELD_PRESSURE,
-    HOMOGENEOUS,
-    HYDROSTATIC_PRESSURE,
     INJECTOR_BHP,
     INJECTOR_KIND,
     INJECTOR_RATE,
@@ -73,7 +67,6 @@ from bores.wells.resolution.compiled.tubing import (
     classify_thp_failure,
     compute_thp,
     compute_well_zero_flow_density,
-    get_tubing_fluid_table,
     get_vfp_grid,
 )
 from bores.wells.resolution.engine import (
@@ -84,25 +77,13 @@ from bores.wells.resolution.engine import (
 )
 from bores.wells.resolution.fixed_point import (
     FixedPointResult,
-    bisect_beggs_and_brill,
-    bisect_gray,
-    bisect_hagedorn_brown,
-    bisect_homogeneous,
-    bisect_hydrostatic,
     bisect_uniform,
-    bisect_woldesemayat_ghajar,
     get_rate_band,
     get_reference_pressure_range,
     get_trial_pressure,
     make_bracket,
     narrow_bracket,
-    solve_beggs_and_brill,
-    solve_gray,
-    solve_hagedorn_brown,
-    solve_homogeneous,
-    solve_hydrostatic,
     solve_uniform,
-    solve_woldesemayat_ghajar,
 )
 from bores.wells.resolution.limits import check_economic_violation, find_bhp_bound
 from bores.wells.resolution.spec import WellControlSpec
@@ -145,13 +126,9 @@ from bores.wells.workspace import PerforationWorkspace, WellsWorkspace, sum_conn
 
 
 @numba.njit(cache=True, error_model="numpy")
-def solve_at(
+def solve_connections(
     settings: CompiledSettings,
-    wellbores: CompiledWellbores,
-    tubing_fluids: CompiledTubingFluidTables,
-    row: Integer,
     workspace: PerforationWorkspace,
-    reference_depth: Number,
     reference_pressure: Number,
     relevant_oil: Boolean,
     relevant_water: Boolean,
@@ -159,124 +136,19 @@ def solve_at(
     is_injector: Boolean,
 ):
     """
-    Solves a well's connection pressures and rates at a reference pressure, with the solver its
-    correlation and the run's connection pressure mode call for.
+    Solves a well's connection pressures and rates at a reference pressure. The pressure of every
+    connection is taken as given, less the head of its column, and the reference pressure acts on
+    every one of them.
 
     :param settings: Numbers shared by every well.
-    :param wellbores: The correlation of every well.
-    :param tubing_fluids: The tubing fluid table of every well.
-    :param row: The well's row.
     :param workspace: The well's perforation workspace.
-    :param reference_depth: The well's bottom-hole pressure datum.
-    :param reference_pressure: The pressure at that datum.
+    :param reference_pressure: The pressure at the well's datum.
     :param relevant_oil: Whether oil counts toward the solve's total rate.
     :param relevant_water: Whether water counts toward it.
     :param relevant_gas: Whether gas counts toward it.
     :param is_injector: Whether the well is an injector.
     :returns: The `FixedPointResult`.
     """
-    tag = wellbores.tags[row]
-    table = (
-        get_tubing_fluid_table(tables=tubing_fluids, index=tubing_fluids.well_indices[row])
-        if tubing_fluids.pressures_from_table[row] == 1
-        else None
-    )
-    if tag >= 0 and settings.pressure_kind != HELD_PRESSURE:
-        index = wellbores.indices[row]
-        scale = wellbores.unit_scales[row]
-        if tag == HOMOGENEOUS:
-            return solve_homogeneous(
-                model=wellbores.homogeneous[index],  # type: ignore[arg-type]
-                reference_depth=reference_depth,
-                reference_pressure=reference_pressure,
-                workspace=workspace,
-                relevant_oil=relevant_oil,
-                relevant_water=relevant_water,
-                relevant_gas=relevant_gas,
-                is_injector=is_injector,
-                hydrostatic_divisor=scale,
-                radial_flow_constant=settings.radial_flow_constant,
-                max_iterations=settings.max_iterations,
-                tolerance=settings.tolerance,
-                tubing_fluid_table=table,
-            )
-        if tag == BEGGS_AND_BRILL:
-            return solve_beggs_and_brill(
-                model=wellbores.beggs_and_brill[index],  # type: ignore[arg-type]
-                reference_depth=reference_depth,
-                reference_pressure=reference_pressure,
-                workspace=workspace,
-                relevant_oil=relevant_oil,
-                relevant_water=relevant_water,
-                relevant_gas=relevant_gas,
-                is_injector=is_injector,
-                hydrostatic_divisor=scale,
-                radial_flow_constant=settings.radial_flow_constant,
-                max_iterations=settings.max_iterations,
-                tolerance=settings.tolerance,
-                tubing_fluid_table=table,
-            )
-        if tag == HAGEDORN_BROWN:
-            return solve_hagedorn_brown(
-                model=wellbores.hagedorn_brown[index],  # type: ignore[arg-type]
-                reference_depth=reference_depth,
-                reference_pressure=reference_pressure,
-                workspace=workspace,
-                relevant_oil=relevant_oil,
-                relevant_water=relevant_water,
-                relevant_gas=relevant_gas,
-                is_injector=is_injector,
-                hydrostatic_divisor=scale,
-                radial_flow_constant=settings.radial_flow_constant,
-                max_iterations=settings.max_iterations,
-                tolerance=settings.tolerance,
-                tubing_fluid_table=table,
-            )
-        if tag == GRAY:
-            return solve_gray(
-                model=wellbores.gray[index],  # type: ignore[arg-type]
-                reference_depth=reference_depth,
-                reference_pressure=reference_pressure,
-                workspace=workspace,
-                relevant_oil=relevant_oil,
-                relevant_water=relevant_water,
-                relevant_gas=relevant_gas,
-                is_injector=is_injector,
-                hydrostatic_divisor=scale,
-                radial_flow_constant=settings.radial_flow_constant,
-                max_iterations=settings.max_iterations,
-                tolerance=settings.tolerance,
-                tubing_fluid_table=table,
-            )
-        return solve_woldesemayat_ghajar(
-            model=wellbores.woldesemayat_ghajar[index],  # type: ignore[arg-type]
-            reference_depth=reference_depth,
-            reference_pressure=reference_pressure,
-            workspace=workspace,
-            relevant_oil=relevant_oil,
-            relevant_water=relevant_water,
-            relevant_gas=relevant_gas,
-            is_injector=is_injector,
-            hydrostatic_divisor=scale,
-            radial_flow_constant=settings.radial_flow_constant,
-            max_iterations=settings.max_iterations,
-            tolerance=settings.tolerance,
-            tubing_fluid_table=table,
-        )
-    if settings.pressure_kind == HYDROSTATIC_PRESSURE:
-        return solve_hydrostatic(
-            reference_depth=reference_depth,
-            reference_pressure=reference_pressure,
-            workspace=workspace,
-            relevant_oil=relevant_oil,
-            relevant_water=relevant_water,
-            relevant_gas=relevant_gas,
-            is_injector=is_injector,
-            pressure_per_density_and_depth=settings.hydrostatic_scale,
-            radial_flow_constant=settings.radial_flow_constant,
-            max_iterations=settings.max_iterations,
-            tolerance=settings.tolerance,
-        )
     return solve_uniform(
         reference_pressure=reference_pressure,
         workspace=workspace,
@@ -291,13 +163,9 @@ def solve_at(
 
 
 @numba.njit(cache=True, error_model="numpy")
-def bisect_at(
+def bisect_rate(
     settings: CompiledSettings,
-    wellbores: CompiledWellbores,
-    tubing_fluids: CompiledTubingFluidTables,
-    row: Integer,
     workspace: PerforationWorkspace,
-    reference_depth: Number,
     relevant_oil: Boolean,
     relevant_water: Boolean,
     relevant_gas: Boolean,
@@ -308,15 +176,10 @@ def bisect_at(
     reservoir_condition: Boolean,
 ):
     """
-    Finds the reference pressure that gives a well a target rate, with the bisector its
-    correlation and the run's connection pressure mode call for.
+    Finds the reference pressure that gives a well a target rate.
 
     :param settings: Numbers shared by every well.
-    :param wellbores: The correlation of every well.
-    :param tubing_fluids: The tubing fluid table of every well.
-    :param row: The well's row.
     :param workspace: The well's perforation workspace.
-    :param reference_depth: The well's bottom-hole pressure datum.
     :param relevant_oil: Whether oil counts toward the rate.
     :param relevant_water: Whether water counts toward it.
     :param relevant_gas: Whether gas counts toward it.
@@ -327,138 +190,6 @@ def bisect_at(
     :param reservoir_condition: Whether the target is a reservoir-condition rate.
     :returns: The `BisectionResult`.
     """
-    tag = wellbores.tags[row]
-    table = (
-        get_tubing_fluid_table(tables=tubing_fluids, index=tubing_fluids.well_indices[row])
-        if tubing_fluids.pressures_from_table[row] == 1
-        else None
-    )
-    if tag >= 0 and settings.pressure_kind != HELD_PRESSURE:
-        index = wellbores.indices[row]
-        scale = wellbores.unit_scales[row]
-        if tag == HOMOGENEOUS:
-            return bisect_homogeneous(
-                model=wellbores.homogeneous[index],  # type: ignore[arg-type]
-                reference_depth=reference_depth,
-                workspace=workspace,
-                relevant_oil=relevant_oil,
-                relevant_water=relevant_water,
-                relevant_gas=relevant_gas,
-                is_injector=is_injector,
-                hydrostatic_divisor=scale,
-                radial_flow_constant=settings.radial_flow_constant,
-                max_iterations=settings.max_iterations,
-                tolerance=settings.tolerance,
-                target=target,
-                low=low,
-                high=high,
-                reservoir_condition=reservoir_condition,
-                max_bisections=settings.max_bisections,
-                rate_tolerance=settings.tolerance,
-                tubing_fluid_table=table,
-            )
-        if tag == BEGGS_AND_BRILL:
-            return bisect_beggs_and_brill(
-                model=wellbores.beggs_and_brill[index],  # type: ignore[arg-type]
-                reference_depth=reference_depth,
-                workspace=workspace,
-                relevant_oil=relevant_oil,
-                relevant_water=relevant_water,
-                relevant_gas=relevant_gas,
-                is_injector=is_injector,
-                hydrostatic_divisor=scale,
-                radial_flow_constant=settings.radial_flow_constant,
-                max_iterations=settings.max_iterations,
-                tolerance=settings.tolerance,
-                target=target,
-                low=low,
-                high=high,
-                reservoir_condition=reservoir_condition,
-                max_bisections=settings.max_bisections,
-                rate_tolerance=settings.tolerance,
-                tubing_fluid_table=table,
-            )
-        if tag == HAGEDORN_BROWN:
-            return bisect_hagedorn_brown(
-                model=wellbores.hagedorn_brown[index],  # type: ignore[arg-type]
-                reference_depth=reference_depth,
-                workspace=workspace,
-                relevant_oil=relevant_oil,
-                relevant_water=relevant_water,
-                relevant_gas=relevant_gas,
-                is_injector=is_injector,
-                hydrostatic_divisor=scale,
-                radial_flow_constant=settings.radial_flow_constant,
-                max_iterations=settings.max_iterations,
-                tolerance=settings.tolerance,
-                target=target,
-                low=low,
-                high=high,
-                reservoir_condition=reservoir_condition,
-                max_bisections=settings.max_bisections,
-                rate_tolerance=settings.tolerance,
-                tubing_fluid_table=table,
-            )
-        if tag == GRAY:
-            return bisect_gray(
-                model=wellbores.gray[index],  # type: ignore[arg-type]
-                reference_depth=reference_depth,
-                workspace=workspace,
-                relevant_oil=relevant_oil,
-                relevant_water=relevant_water,
-                relevant_gas=relevant_gas,
-                is_injector=is_injector,
-                hydrostatic_divisor=scale,
-                radial_flow_constant=settings.radial_flow_constant,
-                max_iterations=settings.max_iterations,
-                tolerance=settings.tolerance,
-                target=target,
-                low=low,
-                high=high,
-                reservoir_condition=reservoir_condition,
-                max_bisections=settings.max_bisections,
-                rate_tolerance=settings.tolerance,
-                tubing_fluid_table=table,
-            )
-        return bisect_woldesemayat_ghajar(
-            model=wellbores.woldesemayat_ghajar[index],  # type: ignore[arg-type]
-            reference_depth=reference_depth,
-            workspace=workspace,
-            relevant_oil=relevant_oil,
-            relevant_water=relevant_water,
-            relevant_gas=relevant_gas,
-            is_injector=is_injector,
-            hydrostatic_divisor=scale,
-            radial_flow_constant=settings.radial_flow_constant,
-            max_iterations=settings.max_iterations,
-            tolerance=settings.tolerance,
-            target=target,
-            low=low,
-            high=high,
-            reservoir_condition=reservoir_condition,
-            max_bisections=settings.max_bisections,
-            rate_tolerance=settings.tolerance,
-            tubing_fluid_table=table,
-        )
-    if settings.pressure_kind == HYDROSTATIC_PRESSURE:
-        return bisect_hydrostatic(
-            reference_depth=reference_depth,
-            workspace=workspace,
-            relevant_oil=relevant_oil,
-            relevant_water=relevant_water,
-            relevant_gas=relevant_gas,
-            is_injector=is_injector,
-            pressure_per_density_and_depth=settings.hydrostatic_scale,
-            radial_flow_constant=settings.radial_flow_constant,
-            max_iterations=settings.max_iterations,
-            tolerance=settings.tolerance,
-            target=target,
-            low=low,
-            high=high,
-            reservoir_condition=reservoir_condition,
-            max_bisections=settings.max_bisections,
-            rate_tolerance=settings.tolerance,
-        )
     return bisect_uniform(
         workspace=workspace,
         relevant_oil=relevant_oil,
@@ -613,13 +344,9 @@ def bisect_thp(
     is_outside_table = False
     for _ in range(settings.max_bisections):
         pressure = get_trial_pressure(bracket=bracket)
-        result = solve_at(
+        result = solve_connections(
             settings=settings,
-            wellbores=wellbores,
-            tubing_fluids=tubing_fluids,
-            row=row,
             workspace=workspace,
-            reference_depth=reference_depth,
             reference_pressure=pressure,
             relevant_oil=relevant_oil,
             relevant_water=relevant_water,
@@ -829,13 +556,9 @@ def search_rate_near(
     previous_trial = math.nan
     previous_gap = math.nan
     for attempt in range(WARM_RATE_TRIALS):
-        result = solve_at(
+        result = solve_connections(
             settings=settings,
-            wellbores=wellbores,
-            tubing_fluids=tubing_fluids,
-            row=row,
             workspace=workspace,
-            reference_depth=reference_depth,
             reference_pressure=trial,
             relevant_oil=relevant_oil,
             relevant_water=relevant_water,
@@ -1131,17 +854,8 @@ def resolve_well_once(
     )
     reference_depth = inputs.reference_depths[row]
 
-    if settings.pressure_kind == HELD_PRESSURE:
-        column_scale = 0.0
-    elif wellbores.tags[row] >= 0:
-        column_scale = wellbores.column_scales[row]
-    elif settings.pressure_kind == HYDROSTATIC_PRESSURE:
-        column_scale = settings.hydrostatic_scale
-    else:
-        column_scale = 0.0
-
     lowest_pressure, highest_pressure = get_reference_pressure_range(
-        workspace=workspace, reference_depth=reference_depth, column_scale=column_scale
+        workspace=workspace, reference_depth=reference_depth, column_scale=0.0
     )
     if not (math.isfinite(lowest_pressure) and math.isfinite(highest_pressure)):
         return BRACKET_NOT_FINITE
@@ -1207,13 +921,9 @@ def resolve_well_once(
         # No flow in total: a rate search with a target of zero, matched in surface volume of every
         # component for a producer, and in reservoir volume of the injected phase for an injector.
         # The well is then solved again at the pressure found.
-        stopped_search = bisect_at(
+        stopped_search = bisect_rate(
             settings=settings,
-            wellbores=wellbores,
-            tubing_fluids=tubing_fluids,
-            row=row,
             workspace=workspace,
-            reference_depth=reference_depth,
             relevant_oil=target_oil,
             relevant_water=target_water,
             relevant_gas=target_gas,
@@ -1276,13 +986,9 @@ def resolve_well_once(
             and held_row != UNSET_INT
             and min_pressure < held_bound < max_pressure
         ):
-            probe_at_limit = solve_at(
+            probe_at_limit = solve_connections(
                 settings=settings,
-                wellbores=wellbores,
-                tubing_fluids=tubing_fluids,
-                row=row,
                 workspace=workspace,
-                reference_depth=reference_depth,
                 reference_pressure=held_bound,
                 relevant_oil=target_oil,
                 relevant_water=target_water,
@@ -1328,13 +1034,9 @@ def resolve_well_once(
                 # The trials above must not shape the search that follows
                 workspace.well_indices[:] = workspace.static_well_indices
         if not held_at_limit and not searched_near:
-            bisected = bisect_at(
+            bisected = bisect_rate(
                 settings=settings,
-                wellbores=wellbores,
-                tubing_fluids=tubing_fluids,
-                row=row,
                 workspace=workspace,
-                reference_depth=reference_depth,
                 relevant_oil=target_oil,
                 relevant_water=target_water,
                 relevant_gas=target_gas,
@@ -1360,13 +1062,9 @@ def resolve_well_once(
     if takes_search:
         result = searched
     else:
-        result = solve_at(
+        result = solve_connections(
             settings=settings,
-            wellbores=wellbores,
-            tubing_fluids=tubing_fluids,
-            row=row,
             workspace=workspace,
-            reference_depth=reference_depth,
             reference_pressure=bhp,
             relevant_oil=relevant_oil,
             relevant_water=relevant_water,
@@ -1515,13 +1213,9 @@ def resolve_well_once(
                 quantity=quantity,
             )
             reservoir_quantity = quantity == RESERVOIR_QUANTITY
-            probe = solve_at(
+            probe = solve_connections(
                 settings=settings,
-                wellbores=wellbores,
-                tubing_fluids=tubing_fluids,
-                row=row,
                 workspace=workspace,
-                reference_depth=reference_depth,
                 reference_pressure=bhp,
                 relevant_oil=limit_oil,
                 relevant_water=limit_water,
@@ -1542,13 +1236,9 @@ def resolve_well_once(
                 )
 
             if current_rate > limits.max_values[limit_row]:
-                bisected = bisect_at(
+                bisected = bisect_rate(
                     settings=settings,
-                    wellbores=wellbores,
-                    tubing_fluids=tubing_fluids,
-                    row=row,
                     workspace=workspace,
-                    reference_depth=reference_depth,
                     relevant_oil=limit_oil,
                     relevant_water=limit_water,
                     relevant_gas=limit_gas,
@@ -1586,13 +1276,9 @@ def resolve_well_once(
             workspace.connection_pressures[:] = nominal_pressures
     else:
         bhp = governing_bhp
-        result = solve_at(
+        result = solve_connections(
             settings=settings,
-            wellbores=wellbores,
-            tubing_fluids=tubing_fluids,
-            row=row,
             workspace=workspace,
-            reference_depth=reference_depth,
             reference_pressure=bhp,
             relevant_oil=relevant_oil,
             relevant_water=relevant_water,

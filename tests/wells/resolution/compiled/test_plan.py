@@ -117,7 +117,7 @@ class TestWellPlan:
             compiled_system=system,
             workspace=workspace,
             spec=spec
-            or WellControlSpec(connection_pressure_mode=ConnectionPressureMode.HYDRAULIC),
+            or WellControlSpec(connection_pressure_mode=ConnectionPressureMode.HELD_HEADS),
             get_tubing_performance=lambda row: tubing,
             get_surface_sample=lambda row: SURFACE,
             plan_cache=cache,
@@ -234,7 +234,10 @@ class TestWellPlan:
             system,
             workspace,
             tubing=tubing,
-            spec=WellControlSpec(connection_pressure_mode=ConnectionPressureMode.HYDROSTATIC),
+            spec=WellControlSpec(
+                connection_pressure_mode=ConnectionPressureMode.HELD_HEADS,
+                maximum_well_iterations=7,
+            ),
         )
         assert cache["plan"] is not kept
 
@@ -255,7 +258,7 @@ class TestWellPlan:
         tubing = beggs_and_brill_wellbore(tubing_inner_diameter=0.25)
         for keep in (False, True):
             system, workspace = make_mixed_wells()
-            spec = WellControlSpec(connection_pressure_mode=ConnectionPressureMode.HYDRAULIC)
+            spec = WellControlSpec(connection_pressure_mode=ConnectionPressureMode.HELD_HEADS)
             cache: dict[str, typing.Any] = {}
             for target in (900.0, 800.0, 700.0):
                 system.controls.target_bhps[:] = target
@@ -282,7 +285,7 @@ class TestSelectionByTubing:
         *,
         tubing: typing.Any,
         surface_sample: bool = True,
-        mode: ConnectionPressureMode = ConnectionPressureMode.HYDROSTATIC,
+        mode: ConnectionPressureMode = ConnectionPressureMode.HELD_HEADS,
     ) -> WellSelection:
         selection = select_wells(
             compiled_system=system,
@@ -321,7 +324,6 @@ class TestSelectionByTubing:
             workspace,
             tubing=beggs_and_brill_wellbore(tubing_inner_diameter=0.25),
             surface_sample=False,
-            mode=ConnectionPressureMode.HYDRAULIC,
         )
         assert selection.taken == [0, 1, 2]
         assert selection.surface_sample_by_well[1] is None
@@ -333,7 +335,7 @@ class TestSelectionByTubing:
         selection = select_wells(
             compiled_system=system,
             workspace=workspace,
-            spec=WellControlSpec(connection_pressure_mode=ConnectionPressureMode.HYDROSTATIC),
+            spec=WellControlSpec(connection_pressure_mode=ConnectionPressureMode.HELD_HEADS),
             get_tubing_performance=lambda row: make_vfp_tables(),
             get_surface_sample=lambda row: asked.append(row) or SURFACE,
         )
@@ -459,3 +461,59 @@ class TestStackedLayout:
         system.perforations.completion_statuses[offsets[1] + 1] = 0
         with pytest.raises(ValidationError, match="Well 'W1'"):
             self.resolve(system, workspace)
+
+
+class TestColumnsAreNotWeighedByThePass:
+    """The connection pressures have to be given less the heads of the columns."""
+
+    @pytest.mark.parametrize(
+        ("mode", "tubing"),
+        [
+            (ConnectionPressureMode.HYDROSTATIC, None),
+            (
+                ConnectionPressureMode.HYDROSTATIC,
+                beggs_and_brill_wellbore(tubing_inner_diameter=0.25),
+            ),
+            (
+                ConnectionPressureMode.UNIFORM_BHP,
+                beggs_and_brill_wellbore(tubing_inner_diameter=0.25),
+            ),
+        ],
+        ids=["hydrostatic_no_model", "hydrostatic_model", "uniform_model"],
+    )
+    def test_a_call_that_leaves_a_column_to_the_pass_is_refused_naming_the_well(
+        self, mode: ConnectionPressureMode, tubing: typing.Any
+    ) -> None:
+        system, workspace = make_mixed_wells(n_wells=2)
+        with pytest.raises(ValidationError, match=r"Well 'W0'.*HELD_HEADS"):
+            select_wells(
+                compiled_system=system,
+                workspace=workspace,
+                spec=WellControlSpec(connection_pressure_mode=mode),
+                get_tubing_performance=lambda row: tubing,
+                get_surface_sample=lambda row: SURFACE,
+            )
+
+    @pytest.mark.parametrize(
+        ("mode", "tubing"),
+        [
+            (
+                ConnectionPressureMode.HELD_HEADS,
+                beggs_and_brill_wellbore(tubing_inner_diameter=0.25),
+            ),
+            (ConnectionPressureMode.UNIFORM_BHP, None),
+        ],
+        ids=["held_model", "uniform_no_model"],
+    )
+    def test_heads_given_or_no_column_passes(
+        self, mode: ConnectionPressureMode, tubing: typing.Any
+    ) -> None:
+        system, workspace = make_mixed_wells(n_wells=2)
+        selection = select_wells(
+            compiled_system=system,
+            workspace=workspace,
+            spec=WellControlSpec(connection_pressure_mode=mode),
+            get_tubing_performance=lambda row: tubing,
+            get_surface_sample=lambda row: SURFACE,
+        )
+        assert selection is not None

@@ -57,7 +57,7 @@ from bores.wells.resolution.compiled.inputs import (
     build_well_outputs,
     stack_connection_fluids,
 )
-from bores.wells.resolution.spec import WellControlSpec
+from bores.wells.resolution.spec import ConnectionPressureMode, WellControlSpec
 from bores.wells.resolution.tubing import resolve_well_tubing
 from bores.wells.resolution.validation import validate_well_resolution
 from bores.wells.workspace import DerivativeScratch, WellsWorkspace
@@ -403,6 +403,17 @@ def plan_wells(
         tubing = resolve_well_tubing(
             tubing_performance=performance, compiled_system=compiled_system, well_row=row
         )
+        if spec.connection_pressure_mode != ConnectionPressureMode.HELD_HEADS and (
+            tubing.wellbore is not None
+            or spec.connection_pressure_mode == ConnectionPressureMode.HYDROSTATIC
+        ):
+            raise ValidationError(
+                f"Well {compiled_system.names[row]!r} has a column between its datum and its "
+                "connections, and the pass does not weigh it. Give the connection pressures less "
+                "the head of each well's column, with `connection_pressure_mode` set to "
+                "`ConnectionPressureMode.HELD_HEADS`."
+            )
+
         eligible.append((row, tubing.wellbore, tubing.vfp_table))
         if tubing.vfp_table is not None and tubing.vfp_table.warn_on_extrapolation:
             warning_tables.append((row, tubing.vfp_table))

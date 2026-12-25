@@ -320,21 +320,6 @@ class DerivativeScratch(typing.NamedTuple):
     well_indices: NumberArray[OneDimension]
     """Shape `(n,)`. Each flowing connection's well index after the non-Darcy correction."""
 
-    shifted_oil_rates: NumberArray[OneDimension]
-    """Shape `(size, n)`. Row `t` is the oil rates with the rate `t` is differenced by changed."""
-
-    shifted_water_rates: NumberArray[OneDimension]
-    """Shape `(size, n)`. As `shifted_oil_rates`, for water."""
-
-    shifted_gas_rates: NumberArray[OneDimension]
-    """Shape `(size, n)`. As `shifted_oil_rates`, for gas."""
-
-    forward_pressures: NumberArray[OneDimension]
-    """Shape `(size, n)`. Row `t` is the connection pressures with rate `t` stepped one way."""
-
-    backward_pressures: NumberArray[OneDimension]
-    """Shape `(size, n)`. Row `t` is the connection pressures with rate `t` stepped the other way."""
-
     dpc_dq: NumberArray[OneDimension]
     """Shape `(n, size)`. How each connection's pressure changes with every connection rate."""
 
@@ -351,34 +336,7 @@ class DerivativeScratch(typing.NamedTuple):
     fluids: NumberArray[OneDimension]
     """
     Shape `(20, n)`. A copy of the well's connection fluids, one row per `ConnectionFluids` field in
-    its order, which the fluid properties are shifted in while differencing the wellbore walk.
-    """
-
-    fluid_base: NumberArray[OneDimension]
-    """Shape `(20,)`. One connection's fluid properties as they were before being shifted."""
-
-    fluids_saved: NumberArray[OneDimension]
-    """
-    Shape `(20, n)`. Every connection's fluid properties as they were before being shifted all
-    together.
-    """
-
-    segments: NumberArray[OneDimension]
-    """
-    Shape `(15 * n,)` for a well with no laterals, where `n` is its connections. Per-segment working
-    values of the segment-wise differencing, in blocks of `3 * m` for the derivative of each
-    segment's pressure drop with the rate it carries, `3 * m` for their running sums along the
-    walk, `3 * m` for its derivative with its connection's cell unknowns, `m` each for the segment
-    each segment starts from, a mark, and the shift up and down of the rate it carries, then `n`
-    each for the position of each connection in the walk and the step taken on its fluid
-    properties, where `m` is the nodes of the walk, the connections and the junctions. A well with
-    laterals needing more gets temporary buffers.
-    """
-
-    fluid_direction: NumberArray[OneDimension]
-    """
-    Shape `(20,)`. How each fluid property of one connection changes with one of its cell's
-    unknowns, in the order of `ConnectionFluids`.
+    its order, which the derivative of the tubing head pressure shifts while it differences.
     """
 
     dq_dpc: NumberArray[OneDimension]
@@ -468,19 +426,10 @@ def build_derivative_scratch(*, max_connections: Integer) -> DerivativeScratch:
         gas_rates=buffer(count),
         connection_pressures=buffer(count),
         well_indices=buffer(count),
-        shifted_oil_rates=buffer(size * count),
-        shifted_water_rates=buffer(size * count),
-        shifted_gas_rates=buffer(size * count),
-        forward_pressures=buffer(size * count),
-        backward_pressures=buffer(size * count),
         dpc_dq=buffer(count * size),
         dpc_dbhp=buffer(count),
         dpc_dx=buffer(count * size),
         fluids=buffer(20 * count),
-        fluid_base=buffer(20),
-        fluids_saved=buffer(20 * count),
-        segments=buffer(15 * count),
-        fluid_direction=buffer(20),
         dq_dpc=buffer(count * 3),
         dq_dx_direct=buffer(count * 9),
         dq_dqg=buffer(count * 3),

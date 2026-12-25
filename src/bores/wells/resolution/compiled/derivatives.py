@@ -35,12 +35,6 @@ from bores.wells.hydraulics.base import (
     ConnectionFluids,
 )
 from bores.wells.resolution.compiled.common import (
-    BEGGS_AND_BRILL,
-    GRAY,
-    HAGEDORN_BROWN,
-    HELD_PRESSURE,
-    HOMOGENEOUS,
-    HYDROSTATIC_PRESSURE,
     INJECTOR_KIND,
     QUANTITY_RESERVOIR_RATE,
     QUANTITY_SURFACE_RATE,
@@ -69,27 +63,10 @@ from bores.wells.resolution.compiled.tubing import (
     DATUM_TOLERANCE,
     compute_thp,
     compute_well_zero_flow_density,
-    get_tubing_fluid_table,
 )
 from bores.wells.resolution.derivatives import (
-    WALK_BEGGS_BRILL,
-    WALK_BEGGS_BRILL_FROM_TABLE,
-    WALK_GRAY,
-    WALK_GRAY_FROM_TABLE,
-    WALK_HAGEDORN_BROWN,
-    WALK_HAGEDORN_BROWN_FROM_TABLE,
-    WALK_HOMOGENEOUS,
-    WALK_HOMOGENEOUS_FROM_TABLE,
-    WALK_HYDROSTATIC,
-    WALK_TOKENS,
-    WALK_WOLDESEMAYAT_GHAJAR,
-    WALK_WOLDESEMAYAT_GHAJAR_FROM_TABLE,
-    WalkSetup,
     compute_connection_partials,
     convert_to_surface,
-    differentiate_pressures,
-    differentiate_pressures_by_segment,
-    differentiate_pressures_with_cells,
     get_step,
     solve_rate_derivatives_by_pressure,
     write_well_derivatives,
@@ -115,19 +92,6 @@ __all__ = [
     "compute_wells_derivatives_kernel",
     "stack_connection_derivatives",
 ]
-
-WALK_HYDROSTATIC_TOKEN = WALK_TOKENS[WALK_HYDROSTATIC]
-WALK_HOMOGENEOUS_TOKEN = WALK_TOKENS[WALK_HOMOGENEOUS]
-WALK_BEGGS_BRILL_TOKEN = WALK_TOKENS[WALK_BEGGS_BRILL]
-WALK_HAGEDORN_BROWN_TOKEN = WALK_TOKENS[WALK_HAGEDORN_BROWN]
-WALK_GRAY_TOKEN = WALK_TOKENS[WALK_GRAY]
-WALK_WOLDESEMAYAT_GHAJAR_TOKEN = WALK_TOKENS[WALK_WOLDESEMAYAT_GHAJAR]
-WALK_HOMOGENEOUS_FROM_TABLE_TOKEN = WALK_TOKENS[WALK_HOMOGENEOUS_FROM_TABLE]
-WALK_BEGGS_BRILL_FROM_TABLE_TOKEN = WALK_TOKENS[WALK_BEGGS_BRILL_FROM_TABLE]
-WALK_HAGEDORN_BROWN_FROM_TABLE_TOKEN = WALK_TOKENS[WALK_HAGEDORN_BROWN_FROM_TABLE]
-WALK_GRAY_FROM_TABLE_TOKEN = WALK_TOKENS[WALK_GRAY_FROM_TABLE]
-WALK_WOLDESEMAYAT_GHAJAR_FROM_TABLE_TOKEN = WALK_TOKENS[WALK_WOLDESEMAYAT_GHAJAR_FROM_TABLE]
-"""What tells a kernel which wellbore walk to take, as `run_walk` reads it."""
 
 
 class CompiledDerivativeOutputs(typing.NamedTuple):
@@ -239,111 +203,6 @@ def compute_response_of_well(
 
 
 @numba.njit(cache=True, error_model="numpy")
-def differentiate_walk(
-    token: typing.Any,
-    setup: WalkSetup,
-    workspace: PerforationWorkspace,
-    derivatives: ConnectionDerivatives,
-    count: Integer,
-    reference_pressure: Number,
-    separable: Boolean,
-    scratch: DerivativeScratch,
-    fluid_rows: NumberArray[TwoDimensions],
-    n_laterals: Integer,
-) -> None:
-    """
-    Differentiates the pressures of a well's connections with the wellbore walk a token names.
-
-    :param token: Names the walk, from `WALK_TOKENS`.
-    :param setup: How the walk is set up.
-    :param workspace: The well's perforation workspace, with the working copy of its fluids.
-    :param derivatives: How the fluids change with the cells' unknowns.
-    :param count: The well's connections.
-    :param reference_pressure: The well's bottom-hole pressure.
-    :param separable: Whether to difference segment by segment.
-    :param scratch: The buffers the derivative computation works in.
-    :param fluid_rows: Shape `(20, count)`, the working copy of the fluids.
-    :param n_laterals: How many laterals the well has.
-    """
-    if separable:
-        nodes = count + n_laterals
-        segments_needed = 13 * nodes + 2 * count
-        forward = (
-            scratch.forward_pressures
-            if scratch.forward_pressures.shape[0] >= nodes
-            else np.empty(nodes, dtype=np.float64)
-        )
-        backward = (
-            scratch.backward_pressures
-            if scratch.backward_pressures.shape[0] >= nodes
-            else np.empty(nodes, dtype=np.float64)
-        )
-        segments = (
-            scratch.segments
-            if scratch.segments.shape[0] >= segments_needed
-            else np.empty(segments_needed, dtype=np.float64)
-        )
-        differentiate_pressures_by_segment(
-            walk_kind=token,
-            setup=setup,
-            workspace=workspace,
-            derivatives=derivatives,
-            count=count,
-            reference_pressure=reference_pressure,
-            oil_rates=scratch.oil_rates,
-            water_rates=scratch.water_rates,
-            gas_rates=scratch.gas_rates,
-            fluids=fluid_rows,
-            fluids_saved=scratch.fluids_saved[: 20 * count].reshape(20, count),
-            fluid_direction=scratch.fluid_direction,
-            shifted_oil_rates=scratch.shifted_oil_rates,
-            shifted_water_rates=scratch.shifted_water_rates,
-            shifted_gas_rates=scratch.shifted_gas_rates,
-            forward_pressures=forward,
-            backward_pressures=backward,
-            segments=segments,
-            dpc_dq_buffer=scratch.dpc_dq,
-            dpc_dx_buffer=scratch.dpc_dx,
-            dpc_dbhp=scratch.dpc_dbhp,
-        )
-    else:
-        differentiate_pressures(
-            walk_kind=token,
-            setup=setup,
-            workspace=workspace,
-            count=count,
-            reference_pressure=reference_pressure,
-            oil_rates=scratch.oil_rates,
-            water_rates=scratch.water_rates,
-            gas_rates=scratch.gas_rates,
-            shifted_oil_rates=scratch.shifted_oil_rates,
-            shifted_water_rates=scratch.shifted_water_rates,
-            shifted_gas_rates=scratch.shifted_gas_rates,
-            forward_pressures=scratch.forward_pressures,
-            backward_pressures=scratch.backward_pressures,
-            dpc_dq_buffer=scratch.dpc_dq,
-            dpc_dbhp=scratch.dpc_dbhp,
-        )
-        differentiate_pressures_with_cells(
-            walk_kind=token,
-            setup=setup,
-            workspace=workspace,
-            derivatives=derivatives,
-            count=count,
-            reference_pressure=reference_pressure,
-            oil_rates=scratch.oil_rates,
-            water_rates=scratch.water_rates,
-            gas_rates=scratch.gas_rates,
-            fluids=fluid_rows,
-            fluid_base=scratch.fluid_base,
-            fluid_direction=scratch.fluid_direction,
-            forward_pressures=scratch.forward_pressures,
-            backward_pressures=scratch.backward_pressures,
-            dpc_dx_buffer=scratch.dpc_dx,
-        )
-
-
-@numba.njit(cache=True, error_model="numpy")
 def copy_fluids(cell: ConnectionFluids, out: NumberArray[TwoDimensions]) -> ConnectionFluids:
     """
     Copies the fluids of a well's connections into the rows of a buffer, one row for each field in
@@ -412,19 +271,10 @@ def get_thread_scratch(block: DerivativeScratch, thread: Integer) -> DerivativeS
         gas_rates=block.gas_rates[thread],
         connection_pressures=block.connection_pressures[thread],
         well_indices=block.well_indices[thread],
-        shifted_oil_rates=block.shifted_oil_rates[thread],
-        shifted_water_rates=block.shifted_water_rates[thread],
-        shifted_gas_rates=block.shifted_gas_rates[thread],
-        forward_pressures=block.forward_pressures[thread],
-        backward_pressures=block.backward_pressures[thread],
         dpc_dq=block.dpc_dq[thread],
         dpc_dbhp=block.dpc_dbhp[thread],
         dpc_dx=block.dpc_dx[thread],
         fluids=block.fluids[thread],
-        fluid_base=block.fluid_base[thread],
-        fluids_saved=block.fluids_saved[thread],
-        segments=block.segments[thread],
-        fluid_direction=block.fluid_direction[thread],
         dq_dpc=block.dq_dpc[thread],
         dq_dx_direct=block.dq_dx_direct[thread],
         dq_dqg=block.dq_dqg[thread],
@@ -845,245 +695,11 @@ def differentiate_well(
         out_well_indices=scratch.well_indices[:count],  # type: ignore[arg-type]
     )
 
-    tag = wellbores.tags[row]
-    reference_depth = inputs.reference_depths[row]
-    from_table = tubing_fluids.pressures_from_table[row] == 1
-    if tag >= 0 and settings.pressure_kind != HELD_PRESSURE:
-        index = wellbores.indices[row]
-        scale = wellbores.unit_scales[row]
-        if tag == HOMOGENEOUS:
-            if from_table:
-                table = get_tubing_fluid_table(
-                    tables=tubing_fluids, index=tubing_fluids.well_indices[row]
-                )
-                differentiate_walk(
-                    token=WALK_HOMOGENEOUS_FROM_TABLE_TOKEN,
-                    setup=WalkSetup(
-                        model=wellbores.homogeneous[index],
-                        unit_scale=scale,
-                        tubing_fluid_table=table,
-                        reference_depth=reference_depth,
-                        is_injector=is_injector,
-                    ),
-                    workspace=workspace,
-                    derivatives=derivatives,
-                    count=count,
-                    reference_pressure=bhp,
-                    separable=False,
-                    scratch=scratch,
-                    fluid_rows=fluid_rows,
-                    n_laterals=n_laterals,
-                )
-            else:
-                differentiate_walk(
-                    token=WALK_HOMOGENEOUS_TOKEN,
-                    setup=WalkSetup(
-                        model=wellbores.homogeneous[index],
-                        unit_scale=scale,
-                        tubing_fluid_table=None,
-                        reference_depth=reference_depth,
-                        is_injector=is_injector,
-                    ),
-                    workspace=workspace,
-                    derivatives=derivatives,
-                    count=count,
-                    reference_pressure=bhp,
-                    separable=True,
-                    scratch=scratch,
-                    fluid_rows=fluid_rows,
-                    n_laterals=n_laterals,
-                )
-        elif tag == BEGGS_AND_BRILL:
-            if from_table:
-                table = get_tubing_fluid_table(
-                    tables=tubing_fluids, index=tubing_fluids.well_indices[row]
-                )
-                differentiate_walk(
-                    token=WALK_BEGGS_BRILL_FROM_TABLE_TOKEN,
-                    setup=WalkSetup(
-                        model=wellbores.beggs_and_brill[index],
-                        unit_scale=scale,
-                        tubing_fluid_table=table,
-                        reference_depth=reference_depth,
-                        is_injector=is_injector,
-                    ),
-                    workspace=workspace,
-                    derivatives=derivatives,
-                    count=count,
-                    reference_pressure=bhp,
-                    separable=False,
-                    scratch=scratch,
-                    fluid_rows=fluid_rows,
-                    n_laterals=n_laterals,
-                )
-            else:
-                differentiate_walk(
-                    token=WALK_BEGGS_BRILL_TOKEN,
-                    setup=WalkSetup(
-                        model=wellbores.beggs_and_brill[index],
-                        unit_scale=scale,
-                        tubing_fluid_table=None,
-                        reference_depth=reference_depth,
-                        is_injector=is_injector,
-                    ),
-                    workspace=workspace,
-                    derivatives=derivatives,
-                    count=count,
-                    reference_pressure=bhp,
-                    separable=True,
-                    scratch=scratch,
-                    fluid_rows=fluid_rows,
-                    n_laterals=n_laterals,
-                )
-        elif tag == HAGEDORN_BROWN:
-            if from_table:
-                table = get_tubing_fluid_table(
-                    tables=tubing_fluids, index=tubing_fluids.well_indices[row]
-                )
-                differentiate_walk(
-                    token=WALK_HAGEDORN_BROWN_FROM_TABLE_TOKEN,
-                    setup=WalkSetup(
-                        model=wellbores.hagedorn_brown[index],
-                        unit_scale=scale,
-                        tubing_fluid_table=table,
-                        reference_depth=reference_depth,
-                        is_injector=is_injector,
-                    ),
-                    workspace=workspace,
-                    derivatives=derivatives,
-                    count=count,
-                    reference_pressure=bhp,
-                    separable=False,
-                    scratch=scratch,
-                    fluid_rows=fluid_rows,
-                    n_laterals=n_laterals,
-                )
-            else:
-                differentiate_walk(
-                    token=WALK_HAGEDORN_BROWN_TOKEN,
-                    setup=WalkSetup(
-                        model=wellbores.hagedorn_brown[index],
-                        unit_scale=scale,
-                        tubing_fluid_table=None,
-                        reference_depth=reference_depth,
-                        is_injector=is_injector,
-                    ),
-                    workspace=workspace,
-                    derivatives=derivatives,
-                    count=count,
-                    reference_pressure=bhp,
-                    separable=True,
-                    scratch=scratch,
-                    fluid_rows=fluid_rows,
-                    n_laterals=n_laterals,
-                )
-        elif tag == GRAY:
-            if from_table:
-                table = get_tubing_fluid_table(
-                    tables=tubing_fluids, index=tubing_fluids.well_indices[row]
-                )
-                differentiate_walk(
-                    token=WALK_GRAY_FROM_TABLE_TOKEN,
-                    setup=WalkSetup(
-                        model=wellbores.gray[index],
-                        unit_scale=scale,
-                        tubing_fluid_table=table,
-                        reference_depth=reference_depth,
-                        is_injector=is_injector,
-                    ),
-                    workspace=workspace,
-                    derivatives=derivatives,
-                    count=count,
-                    reference_pressure=bhp,
-                    separable=False,
-                    scratch=scratch,
-                    fluid_rows=fluid_rows,
-                    n_laterals=n_laterals,
-                )
-            else:
-                differentiate_walk(
-                    token=WALK_GRAY_TOKEN,
-                    setup=WalkSetup(
-                        model=wellbores.gray[index],
-                        unit_scale=scale,
-                        tubing_fluid_table=None,
-                        reference_depth=reference_depth,
-                        is_injector=is_injector,
-                    ),
-                    workspace=workspace,
-                    derivatives=derivatives,
-                    count=count,
-                    reference_pressure=bhp,
-                    separable=True,
-                    scratch=scratch,
-                    fluid_rows=fluid_rows,
-                    n_laterals=n_laterals,
-                )
-        else:
-            if from_table:
-                table = get_tubing_fluid_table(
-                    tables=tubing_fluids, index=tubing_fluids.well_indices[row]
-                )
-                differentiate_walk(
-                    token=WALK_WOLDESEMAYAT_GHAJAR_FROM_TABLE_TOKEN,
-                    setup=WalkSetup(
-                        model=wellbores.woldesemayat_ghajar[index],
-                        unit_scale=scale,
-                        tubing_fluid_table=table,
-                        reference_depth=reference_depth,
-                        is_injector=is_injector,
-                    ),
-                    workspace=workspace,
-                    derivatives=derivatives,
-                    count=count,
-                    reference_pressure=bhp,
-                    separable=False,
-                    scratch=scratch,
-                    fluid_rows=fluid_rows,
-                    n_laterals=n_laterals,
-                )
-            else:
-                differentiate_walk(
-                    token=WALK_WOLDESEMAYAT_GHAJAR_TOKEN,
-                    setup=WalkSetup(
-                        model=wellbores.woldesemayat_ghajar[index],
-                        unit_scale=scale,
-                        tubing_fluid_table=None,
-                        reference_depth=reference_depth,
-                        is_injector=is_injector,
-                    ),
-                    workspace=workspace,
-                    derivatives=derivatives,
-                    count=count,
-                    reference_pressure=bhp,
-                    separable=True,
-                    scratch=scratch,
-                    fluid_rows=fluid_rows,
-                    n_laterals=n_laterals,
-                )
-    elif settings.pressure_kind == HYDROSTATIC_PRESSURE:
-        differentiate_walk(
-            token=WALK_HYDROSTATIC_TOKEN,
-            setup=WalkSetup(
-                model=None,
-                unit_scale=settings.hydrostatic_scale,
-                tubing_fluid_table=None,
-                reference_depth=reference_depth,
-                is_injector=is_injector,
-            ),
-            workspace=workspace,
-            derivatives=derivatives,
-            count=count,
-            reference_pressure=bhp,
-            separable=False,
-            scratch=scratch,
-            fluid_rows=fluid_rows,
-            n_laterals=n_laterals,
-        )
-    else:
-        scratch.dpc_dq[: count * 3 * count] = 0.0
-        scratch.dpc_dx[: count * 3 * count] = 0.0
-        scratch.dpc_dbhp[:count] = 1.0
+    # The pressure of every connection follows the reference pressure one to one: the heads of the
+    # columns are out of the pressures already
+    scratch.dpc_dq[: count * 3 * count] = 0.0
+    scratch.dpc_dx[: count * 3 * count] = 0.0
+    scratch.dpc_dbhp[:count] = 1.0
 
     stream_count = compute_connection_partials(
         workspace=workspace,
@@ -1185,7 +801,7 @@ def differentiate_well(
                 vfps=vfps,
                 tubing_fluids=tubing_fluids,
                 row=row,
-                reference_depth=reference_depth,
+                reference_depth=inputs.reference_depths[row],
                 is_injector=is_injector,
                 flows=np.array([relevant_oil, relevant_water, relevant_gas]),  # type: ignore[arg-type]
                 fluids=cell,
