@@ -148,7 +148,7 @@ class TestKrylovSolve:
         finally:
             numba.set_num_threads(kept)
 
-        assert solutions[0].tobytes() == solutions[1].tobytes()
+        np.testing.assert_array_equal(solutions[0], solutions[1])
 
 
 def make_shift_matrix(*, rows: int) -> BlockMatrix:

@@ -190,6 +190,7 @@ def pair_rows(
             if aggregates[column] < 0 and value > best_value:
                 best_value = value
                 best = column
+
         if best >= 0 and best_value >= threshold * strongest:
             aggregates[row] = count
             aggregates[best] = count
@@ -231,6 +232,7 @@ def build_coarse_pattern(
         starts[aggregates[row] + 1] += 1
     for c in range(count):
         starts[c + 1] += starts[c]
+
     members = np.empty(n, dtype=np.int32)
     fill = starts[:-1].copy()
     for row in range(n):
@@ -251,9 +253,11 @@ def build_coarse_pattern(
                     marks[column] = total
                     coarse_indices[total] = column
                     total += 1
+
         coarse_indices[first:total] = np.sort(coarse_indices[first:total])
         for q in range(first, total):
             marks[coarse_indices[q]] = q
+
         for m in range(starts[c], starts[c + 1]):
             row = members[m]
             for entry in range(indptr[row], indptr[row + 1]):
@@ -389,6 +393,7 @@ def build_amg_data(
     diagonal = np.flatnonzero(indices == row_of_entry).astype(np.int32)
     if diagonal.shape[0] != rows:
         raise ValidationError("Every row of a multigrid level needs a diagonal entry.")
+
     slots = (
         np.concatenate([
             levels.slots[level] + entry_offsets[level + 1] for level in range(count - 1)

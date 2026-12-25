@@ -156,7 +156,7 @@ class TestMultiplyBlocks:
         finally:
             numba.set_num_threads(kept)
 
-        assert results[0].tobytes() == results[1].tobytes()
+        np.testing.assert_array_equal(results[0], results[1])
 
     @SIZES
     def test_the_residual_is_the_right_hand_side_minus_the_product(self, size: int) -> None:
