@@ -8,7 +8,8 @@ import pytest
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.reservoir.boundary.aquifers.carter_tracy import CarterTracyAquifer
 from bores.reservoir.boundary.aquifers.fetkovich import FetkovichAquifer
-from bores.reservoir.boundary.base import BoundaryCondition
+from bores.reservoir.boundary.base import BoundaryCondition, FluxBasis
+from bores.reservoir.boundary.conditions import BoundaryRegion
 from bores.reservoir.boundary.compile import (
     CompiledBoundaryConditions,
     compile_boundary_conditions,
@@ -131,3 +132,38 @@ class TestRestrictToFaces:
         with pytest.warns(UserWarning, match="no cell"):
             restricted = restrict_to_faces(compiled, usable=usable)
         assert restricted.aquifers.aquifer_constants[0] == 0.0
+
+
+class TestTotalFlux:
+    """A total flux is the total however many sides it is given for and whoever takes its faces."""
+
+    def test_one_total_flux_given_for_two_sides_is_the_total(self) -> None:
+        grid = make_cartesian_grid(nx=3, ny=2, nz=1, dx=10.0, dy=10.0, dz=5.0)
+        reservoir = types.SimpleNamespace(grid=grid, unit_system=UnitSystem.FIELD)
+        flux = ConstantFluxBoundary(flux=1000.0)
+        conditions = make_boundary_conditions(
+            grid, sides={"west": flux, "east": flux}, unit_system=UnitSystem.FIELD
+        )
+        compiled = compile_boundary_conditions(conditions, reservoir, dtype=np.float64)  # type: ignore[arg-type]
+        assert compiled.static_flux_values.sum() == pytest.approx(1000.0)
+
+    def test_the_faces_a_later_region_leaves_share_the_total(self) -> None:
+        compiled = compile_flux(1000.0)
+        positions = np.flatnonzero(compiled.static_flux_values != 0.0)
+        grid = make_cartesian_grid(nx=4, ny=1, nz=2, dx=10.0, dy=10.0, dz=5.0)
+        reservoir = types.SimpleNamespace(grid=grid, unit_system=UnitSystem.FIELD)
+        conditions = make_boundary_conditions(
+            grid, sides={"bottom": ConstantFluxBoundary(flux=1000.0)}, unit_system=UnitSystem.FIELD
+        )
+        taken = BoundaryRegion(
+            name="taken",
+            face_positions=positions[:1],
+            condition=ConstantFluxBoundary(flux=7.0, basis=FluxBasis.PER_FACE),
+        )
+        compiled = compile_boundary_conditions(
+            conditions.add_region(taken),
+            reservoir,
+            dtype=np.float64,  # type: ignore[arg-type]
+        )
+        others = np.setdiff1d(positions, positions[:1])
+        assert compiled.static_flux_values[others].sum() == pytest.approx(1000.0)

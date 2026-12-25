@@ -44,6 +44,7 @@ __all__ = [
     "compile_boundary_conditions",
     "get_unconstrained_face_mask",
     "restrict_to_faces",
+    "share_total_fluxes",
 ]
 
 
@@ -649,7 +650,7 @@ def compile_boundary_conditions(
         productivity_indices=np.asarray(aquifer_productivity_indices, dtype=resolved_dtype),  # type: ignore[arg-type]
         encroachable_waters=np.asarray(aquifer_encroachable_waters, dtype=resolved_dtype),  # type: ignore[arg-type]
     )
-    return CompiledBoundaryConditions(
+    compiled = CompiledBoundaryConditions(
         n_boundary_faces=n_boundary_faces,
         static_pressure_values=typing.cast("NumberArray[OneDimension]", static_pressure_values),
         static_flux_values=typing.cast("NumberArray[OneDimension]", static_flux_values),
@@ -664,6 +665,12 @@ def compile_boundary_conditions(
         aquifer_water_gradients=np.asarray(aquifer_water_gradients, dtype=np.float64),  # type: ignore[arg-type]
         static_flux_regions=typing.cast("IntArray[OneDimension]", static_flux_regions),
         flux_region_totals=np.asarray(flux_region_totals, dtype=np.float64),  # type: ignore[arg-type]
+    )
+    # A later region may have taken faces of a `TOTAL` flux region: the faces it keeps share its total
+    return compiled._replace(
+        static_flux_values=share_total_fluxes(
+            compiled, usable=np.ones(n_boundary_faces, dtype=np.bool_)
+        ).astype(resolved_dtype)
     )
 
 
@@ -683,6 +690,31 @@ def get_unconstrained_face_mask(
     mask[compiled.productivity_indices.face_positions] = True
     mask[compiled.aquifers.face_positions] = True
     return typing.cast("BooleanArray[OneDimension]", mask)
+
+
+def share_total_fluxes(
+    compiled: CompiledBoundaryConditions, *, usable: BooleanArray[OneDimension]
+) -> NumberArray[OneDimension]:
+    """
+    Shares each `TOTAL` flux region's total over the faces it still holds and that are usable.
+
+    :param compiled: The compiled boundary conditions.
+    :param usable: Shape `(n_boundary_faces,)`. `True` for each boundary face that may act.
+    :returns: Shape `(n_boundary_faces,)` the flux of every face. A face that is not usable
+        carries none of a `TOTAL` region's flux.
+    """
+    flux_values = compiled.static_flux_values.copy()
+    for region in range(compiled.flux_region_totals.shape[0]):
+        total = compiled.flux_region_totals[region]
+        if math.isnan(total):
+            continue
+        members = compiled.static_flux_regions == region
+        surviving = members & usable
+        shared = flux_values[surviving].sum()
+        if shared != 0.0:
+            flux_values[surviving] *= total / shared
+        flux_values[members & ~usable] = 0.0
+    return flux_values
 
 
 def restrict_to_faces(
@@ -759,17 +791,7 @@ def restrict_to_faces(
         productivity_indices=indices,
     )
 
-    flux_values = compiled.static_flux_values.copy()
-    for region in range(compiled.flux_region_totals.shape[0]):
-        total = compiled.flux_region_totals[region]
-        if math.isnan(total):
-            continue
-        members = compiled.static_flux_regions == region
-        surviving = members & usable
-        shared = flux_values[surviving].sum()
-        if shared != 0.0:
-            flux_values[surviving] *= total / shared
-        flux_values[members & ~usable] = 0.0
+    flux_values = share_total_fluxes(compiled, usable=usable)
     return compiled._replace(
         aquifers=restricted_aquifers,
         aquifer_owner_depths=compiled.aquifer_owner_depths[keep_all],

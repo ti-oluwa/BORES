@@ -261,9 +261,7 @@ class TestCommit:
         for row in range(2):
             boundary_pressure = self.PRESSURE[compiled.aquifers.owner_cells[row]]
             expected.append(
-                evaluate_aquifer_step(
-                    compiled.aquifers, workspace, row, boundary_pressure, 4.0
-                )
+                evaluate_aquifer_step(compiled.aquifers, workspace, row, boundary_pressure, 4.0)
             )
         commit_boundary_conditions(
             compiled=compiled, aquifer_workspace=workspace, pressure=self.PRESSURE, time=4.0
