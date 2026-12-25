@@ -408,7 +408,7 @@ def cartesian_corner_point_arrays(
     """
     Builds `COORD` and `ZCORN` for a block grid with vertical pillars.
 
-    Each cell keeps its deck top and thickness exactly, as Eclipse and OPM do, so its volume is
+    Each cell keeps its deck top and thickness exactly, so its volume is
     `DX * DY * DZ` and its depth is `TOPS + DZ / 2`. Neighbouring cells at different depths are
     connected through the overlap of their side faces by `make_corner_point_grid`. A layer offset
     by more than its thickness connects to the cells it overlaps, not to its logical neighbour.

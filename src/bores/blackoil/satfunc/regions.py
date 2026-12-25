@@ -296,7 +296,7 @@ class SatFunc:
         :param deck_file: Parsed `DeckFile` containing PROPS-section keywords.
         :param mixing_rule: Three-phase oil mixing rule (name or callable),
             applied to every region's relative permeability table. By default `eclipse_rule`, the
-            oil model of ECLIPSE and OPM, or `baker_linear_rule` when the deck has hysteresis,
+            default oil model for decks, or `baker_linear_rule` when the deck has hysteresis,
             whose tables cannot read the oil curves at the oil saturation yet.
         :param keyword_family: `"first"`, `"second"`, or `"auto"` (default).
         :param number_of_base_points: Passed to relperm PCHIP grid scaling.
@@ -336,7 +336,7 @@ class SatFunc:
         dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
         hysteresis = HysteresisOptions.from_deck(deck_file, relperm_model=relperm_model)
         if mixing_rule is None:
-            # The default oil model of ECLIPSE and OPM, which the tables with hysteresis cannot
+            # The default oil model for decks, which the tables with hysteresis cannot
             # read yet, so they keep Baker's
             mixing_rule = "baker_linear_rule" if hysteresis is not None else "eclipse_rule"
 

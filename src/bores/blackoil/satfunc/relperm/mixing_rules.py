@@ -15,7 +15,7 @@ Every registered rule honors the two-phase limits, for any oil endpoint `kr_max`
 | Rule                  | Character          | Notes                                           |
 |-----------------------|--------------------|-------------------------------------------------|
 | `baker_linear_rule`   | Moderate | Saturation-weighted interpolation (Baker, 1988), the two oil curves read at their own phase's saturation. |
-| `eclipse_rule`        | Moderate (default for decks) | Baker's weights with both oil curves read at the cell's oil saturation, as ECLIPSE and OPM do. Tabular relative permeability only. |
+| `eclipse_rule`        | Moderate (default for decks) | Baker's weights with both oil curves read at the cell's oil saturation. Tabular relative permeability only. |
 | `stone_I_rule`        | Moderate           | Stone's first model, Aziz-Settari normalization, Fayers-Matthews `Som`. |
 | `stone_II_rule`       | Moderate           | Stone's second model, normalized.              |
 | `min_rule`            | Very conservative  | Lower bound: `min(kro_w, kro_g)`.              |
@@ -180,8 +180,7 @@ class MixingRule:
     reads_at_oil_saturation: bool = False
     """
     Whether the rule takes the two oil curves read at the cell's oil saturation, `kro_w` at
-    `Sw + Sg` and `kro_g` at `Sg + Sw - swc`, instead of each at its own phase's saturation, as
-    ECLIPSE and OPM do by default. The tables read the curves there and add the chain-rule terms
+    `Sw + Sg` and `kro_g` at `Sg + Sw - swc`, instead of each at its own phase's saturation. The tables read the curves there and add the chain-rule terms
     that follow from it.
     """
 
@@ -1264,7 +1263,7 @@ eclipse_rule = mixing_rule(
 )
 """
 Baker's weights `kro = (Sg * kro_g + (Sw - swc) * kro_w) / (Sg + Sw - swc)` with `kro_w` read at
-`Sw + Sg` and `kro_g` at `Sg + Sw - swc`, which is the default oil model of ECLIPSE and OPM. Both
+`Sw + Sg` and `kro_g` at `Sg + Sw - swc`, which is the default oil model for decks. Both
 curves are then read where the oil saturation puts them, so the oil mobility falls with both
 phases at once. It agrees with `baker_linear_rule` only where `Sw = swc` or `Sg = 0`.
 
