@@ -260,6 +260,7 @@ def get_achieved_rate(
             return math.nan
         in_oil, in_water, in_gas = get_quantity_phases(quantity=mode)
         in_reservoir = mode == PRODUCER_RESERVOIR_RATE
+
     weight_oil = 1.0 if in_oil else 0.0
     weight_water = 1.0 if in_water else 0.0
     weight_gas = 1.0 if in_gas else 0.0
@@ -340,6 +341,7 @@ def resolve_well_once(
         if not known_mode:
             outputs.failure_details[row, DETAIL_VALUE] = mode
             return UNKNOWN_CONTROL_MODE
+
     if inputs.needs_thp[row] == 1:
         has_table = vfps.well_indices[row] >= 0
         has_correlation = wellbores.tags[row] >= 0
@@ -649,6 +651,7 @@ def resolve_well_once(
     for limit_row in range(limits_start, limits_end):
         if limits.kinds[limit_row] != LIMIT_ECONOMIC:
             has_bound = True
+
     nominal_oil = scratch.nominal_oil_rates[start:stop]
     nominal_water = scratch.nominal_water_rates[start:stop]
     nominal_gas = scratch.nominal_gas_rates[start:stop]
@@ -686,6 +689,7 @@ def resolve_well_once(
         elif kind == LIMIT_THP:
             if not has_finite_rates(result=result):
                 return NON_FINITE_RATE
+
             current_thp = compute_thp(
                 wellbores=wellbores,
                 surface_samples=surface_samples,
@@ -720,6 +724,7 @@ def resolve_well_once(
                     ),
                     zero_flow_density=zero_flow_density,
                 )
+
             if math.isnan(current_thp):
                 record_vfp_lookup(
                     vfps=vfps,
@@ -730,12 +735,14 @@ def resolve_well_once(
                     surface_gas_rate=surface_rates.gas,
                 )
                 return OUTSIDE_VFP_TABLE
+
             if is_injector:
                 limit_value = limits.max_values[limit_row]
                 violated = (not math.isnan(limit_value)) and current_thp > limit_value
             else:
                 limit_value = limits.min_values[limit_row]
                 violated = (not math.isnan(limit_value)) and current_thp < limit_value
+
             if violated:
                 thp_code, bound = bisect_thp(
                     settings=settings,
@@ -896,6 +903,7 @@ def resolve_well_once(
     ):
         outputs.failure_details[row, DETAIL_PRESSURE] = bhp
         return NON_FINITE_RATE if math.isfinite(bhp) else NON_FINITE_PRESSURE
+
     for index in range(count):
         if not (
             math.isfinite(workspace.connection_pressures[index])
@@ -972,6 +980,7 @@ def resolve_well_once(
                 > settings.rate_warning_tolerance
             ):
                 notice |= NOTICE_RATE_TARGET_MISSED
+
         thp_target = inputs.target_thps[row]
         if (
             (is_injector and mode == INJECTOR_THP) or ((not is_injector) and mode == PRODUCER_THP)
@@ -1049,6 +1058,7 @@ def attempt_resolution(
     outputs.notices[row] = 0
     for column in range(outputs.failure_details.shape[1]):
         outputs.failure_details[row, column] = 0.0
+
     code = UNEXPECTED_FAILURE
     try:
         code = resolve_well_once(
@@ -1132,6 +1142,7 @@ def resolve_well(
                 settings=settings,
                 cold=True,
             )
+
         if code == NOT_CONVERGED and relaxed_settings.tolerance > settings.tolerance:
             code = attempt_resolution(
                 row=row,
@@ -1229,6 +1240,7 @@ def resolve_pass(
         taken = np.asarray(wells_pass.selection.taken, dtype=np.int64)
     else:
         taken = np.asarray(rows, dtype=np.int64)
+        
     if taken.size:
         spec = wells_pass.spec
         kernel_rows = order_wells_for_threads(
