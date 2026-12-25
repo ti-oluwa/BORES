@@ -242,7 +242,25 @@
             "value": 0.05
           }
         },
-        "unit_system": "field"
+        "unit_system": "field",
+        "vaporized_water_gas_ratio": {
+          "__ndarray__": true,
+          "dtype": "<f8",
+          "shape": [
+            12
+          ],
+          "encoding": "scalar",
+          "value": 0.0
+        },
+        "vaporized_water_mass_in_gas": {
+          "__ndarray__": true,
+          "dtype": "<f8",
+          "shape": [
+            12
+          ],
+          "encoding": "scalar",
+          "value": 0.0
+        }
       },
       "wells": {
         "states": {
