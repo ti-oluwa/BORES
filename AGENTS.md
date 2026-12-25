@@ -10,6 +10,9 @@ and so on). Read `.agents/codemap/README.md` first, then the file for the packag
 changing, instead of exploring the source from scratch. When you change a package's public shape,
 update its map file in the same change.
 
+`.agents/guides/` holds how-to guides for recurring work. `guides/readme.md` says how the README is
+written and updated: read it before touching the README.
+
 ## Commands
 
 ```bash
