@@ -7,7 +7,9 @@ import typing
 from pathlib import Path
 
 import attrs
+import numpy as np
 
+from bores.dataframes import AnyDataFrame, Backend, Column, build_dataframe
 from bores.errors import EnsembleError, SimulationError, ValidationError
 from bores.filesystem.safety import join_below
 from bores.logs.utils import escape_control_characters
@@ -24,10 +26,45 @@ from bores.types import Boolean, Integer, Number
 
 if typing.TYPE_CHECKING:
     import pandas as pd
+    import polars as pl
 
     from bores.simulation.ensemble.results.directory import ResultsDirectory
 
 __all__ = ["EnsembleEvent", "EnsembleSummary", "EnsembleUpdate", "MemberFailure", "MemberResult"]
+
+
+def get_parameter_column(*, name: str, values: list[typing.Any]) -> Column:
+    """
+    Makes the column of one parameter of the members for a data frame.
+
+    :param name: The column's name.
+    :param values: The parameter's value for each member, `None` for a member without it.
+    :returns: A column of booleans, integers or floats if every value given is one, else of text,
+        which is each value as `str` would write it.
+    """
+    given = [value for value in values if value is not None]
+    if given and all(isinstance(value, (bool, np.bool_)) for value in given):
+        return Column(
+            name=name, values=[None if v is None else bool(v) for v in values], kind="bool"
+        )
+    if given and all(
+        isinstance(value, (int, np.integer)) and not isinstance(value, (bool, np.bool_))
+        for value in given
+    ):
+        return Column(
+            name=name, values=[None if v is None else int(v) for v in values], kind="int"
+        )
+    if given and all(
+        isinstance(value, (int, float, np.integer, np.floating))
+        and not isinstance(value, (bool, np.bool_))
+        for value in given
+    ):
+        return Column(
+            name=name,
+            values=np.array([np.nan if v is None else v for v in values], dtype=np.float64),
+            missing_is_null=True,
+        )
+    return Column(name=name, values=[None if v is None else str(v) for v in values], kind="str")
 
 
 @attrs.frozen(kw_only=True)
@@ -270,48 +307,122 @@ class EnsembleSummary:
         """Ids of the members that never started because too many others failed."""
         return self.get_ids(MemberState.SKIPPED)
 
-    def as_dataframe(self) -> "pd.DataFrame":
+    @typing.overload
+    def as_dataframe(self, *, backend: typing.Literal["pandas"] = "pandas") -> "pd.DataFrame": ...
+    @typing.overload
+    def as_dataframe(self, *, backend: typing.Literal["polars"]) -> "pl.DataFrame": ...
+    @typing.overload
+    def as_dataframe(self, *, backend: Backend) -> AnyDataFrame: ...
+    def as_dataframe(self, *, backend: Backend = "pandas") -> AnyDataFrame:
         """
-        Tabulates the members that have ended.
+        Tabulates the members that have ended, in the order of the members.
 
-        :returns: One row per member: its id, status, parameters, the numbers of its run and its
-            failure, its reason to stop or its warnings. A parameter named like another column is prefixed with `parameter_`.
+        The columns are `member`, `status`, a column for each parameter, then `steps`,
+        `rejections`, `newton_iterations`, `time` (days simulated), `maximum_mass_balance_error`,
+        `wall_time` (seconds), `peak_memory` (bytes), `attempts`, `states`, `failure` and
+        `message` (why it failed, else why it was stopped or skipped, else its warnings). A
+        parameter is a column of integers, booleans or floats where every member's value is
+        one, and text otherwise; a member without the parameter has a missing value. A parameter
+        named like another column is prefixed with `parameter_`. A member that never started has
+        no steps and no mass balance error, which is missing. No member that ended gives the same
+        columns with no rows.
+
+        :param backend: `"pandas"` or `"polars"`. The library must be installed.
+        :returns: A `pandas.DataFrame` or `polars.DataFrame`.
+        :raises ImportError: If the library behind `backend` is not installed.
         """
-        import pandas as pd
+        results = list(self.results.values())
+        summaries = [
+            result.summary if result.summary is not None else RunSummary() for result in results
+        ]
+        fixed = [
+            "member",
+            "status",
+            "steps",
+            "rejections",
+            "newton_iterations",
+            "time",
+            "maximum_mass_balance_error",
+            "wall_time",
+            "peak_memory",
+            "attempts",
+            "states",
+            "failure",
+            "message",
+        ]
+        taken = set(fixed)
+        names: dict[str, str] = {}
+        for result in results:
+            for name in result.parameters:
+                if name not in names:
+                    column = name
+                    while column in taken:
+                        column = f"parameter_{column}"
+                    taken.add(column)
+                    names[name] = column
 
-        rows = []
-        for result in self.results.values():
-            summary = result.summary if result.summary is not None else RunSummary()
-            failure = result.failure
-            numbers = {
-                "steps": summary.steps,
-                "rejections": summary.rejections,
-                "newton_iterations": summary.newton_iterations,
-                "time": summary.time,
-                "maximum_mass_balance_error": summary.maximum_mass_balance_error,
-                "wall_time": result.wall_time,
-                "peak_memory": result.peak_memory,
-                "attempts": result.attempts,
-                "states": result.state_count,
-                "failure": failure.kind.value if failure is not None else None,
-                "message": (
-                    failure.message
-                    if failure is not None
-                    else result.reason or " ".join(result.warnings) or None
+        columns = [
+            Column(name="member", values=[result.id for result in results], kind="str"),
+            Column(name="status", values=[result.status.value for result in results], kind="str"),
+        ]
+        for name, column in names.items():
+            columns.append(
+                get_parameter_column(
+                    name=column, values=[result.parameters.get(name) for result in results]
+                )
+            )
+        columns += [
+            Column(name="steps", values=[one.steps for one in summaries], kind="int"),
+            Column(name="rejections", values=[one.rejections for one in summaries], kind="int"),
+            Column(
+                name="newton_iterations",
+                values=[one.newton_iterations for one in summaries],
+                kind="int",
+            ),
+            Column(
+                name="time",
+                values=np.array([one.time for one in summaries], dtype=np.float64),
+            ),
+            Column(
+                name="maximum_mass_balance_error",
+                values=np.array(
+                    [
+                        one.maximum_mass_balance_error if result.summary is not None else np.nan
+                        for one, result in zip(summaries, results, strict=True)
+                    ],
+                    dtype=np.float64,
                 ),
-            }
-            taken = {"member", "status", *numbers}
-            parameters = {
-                f"parameter_{name}" if name in taken else name: value
-                for name, value in result.parameters.items()
-            }
-            rows.append({
-                "member": result.id,
-                "status": result.status.value,
-                **parameters,
-                **numbers,
-            })
-        return pd.DataFrame(rows)
+                missing_is_null=True,
+            ),
+            Column(
+                name="wall_time",
+                values=np.array([result.wall_time for result in results], dtype=np.float64),
+            ),
+            Column(
+                name="peak_memory", values=[result.peak_memory for result in results], kind="int"
+            ),
+            Column(name="attempts", values=[result.attempts for result in results], kind="int"),
+            Column(name="states", values=[result.state_count for result in results], kind="int"),
+            Column(
+                name="failure",
+                values=[
+                    result.failure.kind.value if result.failure is not None else None
+                    for result in results
+                ],
+                kind="str",
+            ),
+            Column(
+                name="message",
+                values=[
+                    result.failure.message
+                    if result.failure is not None
+                    else result.reason or " ".join(result.warnings) or None
+                    for result in results
+                ],
+                kind="str",
+            ),
+        ]
+        return build_dataframe(columns, backend=backend)
 
     def raise_for_failures(self) -> None:
         """
