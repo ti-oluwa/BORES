@@ -273,7 +273,8 @@ def compute_cell_in_place(
     gas_in_oil = shared(
         "gas_in_oil",
         lambda: typing.cast(
-            "CellArray", state.solution_gor * oil_in_oil_phase() * barrels_per_volume
+            "CellArray",
+            finite_or_zero(pvt.solution_gas_oil_ratio) * oil_in_oil_phase() * barrels_per_volume,
         ),
     )
     gas_in_water = shared(
@@ -1237,7 +1238,7 @@ class BlockWaterSaturation(BlockVector):
 
 @attrs.frozen(kw_only=True, slots=True)
 class BlockGasOilRatio(BlockVector):
-    """Gas dissolved in the oil of a cell (`BRS`), per unit of stock-tank oil."""
+    """Gas dissolved in the oil of a cell (`BRS`), per unit of stock-tank oil, as the solve evaluated it. `0` where the model doesn't track it."""
 
     mnemonic = "BRS"
 
@@ -1248,7 +1249,8 @@ class BlockGasOilRatio(BlockVector):
         workspace: "SimulationWorkspace",
         model: "CompiledBlackOilModel",
     ) -> Number:
-        return workspace.reservoir.solution_gor[cell_index]
+        value = workspace.physics.pvt.solution_gas_oil_ratio[cell_index]
+        return 0.0 if np.isnan(value) else value
 
 
 @attrs.frozen(kw_only=True, slots=True)
@@ -1264,7 +1266,7 @@ class BlockVaporizedOilGasRatio(BlockVector):
         workspace: "SimulationWorkspace",
         model: "CompiledBlackOilModel",
     ) -> Number:
-        value = workspace.reservoir.vaporized_oil_gas_ratio[cell_index]
+        value = workspace.physics.pvt.vaporized_oil_gas_ratio[cell_index]
         return 0.0 if np.isnan(value) else value
 
 

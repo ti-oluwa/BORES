@@ -37,6 +37,7 @@ def make_workspace(pressure: Number = 3000.0) -> SimpleNamespace:
         water_formation_volume_factor=np.ones(4),
         gas_formation_volume_factor=np.array([0.005, 0.005, 0.006, 0.006]),
         vaporized_oil_gas_ratio=np.array([1e-4, 2e-4, np.nan, 5e-5]),
+        solution_gas_oil_ratio=np.array([500.0, 400.0, 300.0, 200.0]),
     )
     return types.SimpleNamespace(reservoir=state, physics=types.SimpleNamespace(pvt=pvt))
 
@@ -115,6 +116,7 @@ def region_workspace() -> SimpleNamespace:
         water_formation_volume_factor=np.array([1.0, 1.0, 1.0, 1.0]),
         gas_formation_volume_factor=np.array([0.005, 0.005, 0.006, 0.006]),
         vaporized_oil_gas_ratio=np.array([1e-4, 2e-4, np.nan, 5e-5]),
+        solution_gas_oil_ratio=np.array([500.0, 400.0, 300.0, 200.0]),
     )
     return types.SimpleNamespace(reservoir=state, physics=types.SimpleNamespace(pvt=pvt))
 
@@ -122,6 +124,18 @@ def region_workspace() -> SimpleNamespace:
 @pytest.fixture
 def with_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(reservoir_summary, "get_workspace", lambda *, context: region_workspace())
+
+
+def test_dissolved_gas_in_place_follows_the_ratio_the_solve_evaluated(
+    workspace: SimpleNamespace,
+) -> None:
+    """The reservoir workspace keeps the ratio a cell had before its gas came out of solution."""
+    workspace.physics.pvt.solution_gas_oil_ratio = np.array([100.0, 100.0, 100.0, 100.0])
+    oil = cell_volumes()[0]
+    expected = 100.0 * oil.sum() * c.CUBIC_FEET_TO_STB
+    assert rs.FieldGasInPlaceDissolved()(make_model(), None) == pytest.approx(
+        expected + cell_volumes()[4].sum()
+    )
 
 
 def test_field_in_place_splits_add_up_to_the_totals(workspace: SimpleNamespace) -> None:
@@ -440,7 +454,7 @@ class TestBlockMnemonics:
     @pytest.fixture
     def block_workspace(self, workspace: SimpleNamespace) -> SimpleNamespace:
         workspace.reservoir.pressure = np.array([3000.0, 3100.0, 3200.0, 3300.0])
-        workspace.reservoir.vaporized_oil_gas_ratio = np.array([1e-4, np.nan, 3e-4, 5e-5])
+        workspace.physics.pvt.vaporized_oil_gas_ratio = np.array([1e-4, np.nan, 3e-4, 5e-5])
         workspace.physics.satfunc = types.SimpleNamespace(
             oil_relative_permeability=np.array([0.9, 0.8, 0.7, 0.6]),
             water_relative_permeability=np.array([0.1, 0.2, 0.3, 0.4]),
@@ -532,6 +546,7 @@ def make_large_case(n_cells: int = 6000) -> tuple[SimpleNamespace, SimpleNamespa
         water_formation_volume_factor=generator.uniform(0.95, 1.05, n_cells),
         gas_formation_volume_factor=generator.uniform(0.003, 0.01, n_cells),
         vaporized_oil_gas_ratio=generator.uniform(0.0, 1e-3, n_cells),
+        solution_gas_oil_ratio=state.solution_gor,
     )
     workspace = types.SimpleNamespace(reservoir=state, physics=types.SimpleNamespace(pvt=pvt))
     volumes = generator.uniform(500.0, 5000.0, n_cells)
