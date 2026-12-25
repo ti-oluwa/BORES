@@ -62,7 +62,7 @@ residual/delta/accumulation/flux/mobility/transmissibility/jacobian arrays.
 | [blackoil/satfunc.md](blackoil/satfunc.md) | `blackoil/satfunc/` |
 | [correlations.md](correlations.md) | `correlations/` |
 | [initialization.md](initialization.md) | `initialization.py` |
-| [simulation.md](simulation.md) | `profile.py` (the run profile: phases, counters, `RunProfile`, `BORES_PROFILE`; imported by `solvers/` and `simulation/`) |
+| [simulation.md](simulation.md) | `profile.py` (the run profile: phases, counters, `RunProfile`, `BORES_PROFILE`; imported by `solvers/` and `simulation/`); `threads.py` (the default numba thread count: physical cores, `choose_thread_count`; imports nothing from bores but `types`) |
 | [wells.md](wells.md) | `wells/` (base, model, controls, groups, compile, deck, schedule, state, summary, workspace, indices) |
 | [wells/hydraulics.md](wells/hydraulics.md) | `wells/hydraulics/` |
 | [wells/resolution.md](wells/resolution.md) | `wells/resolution/` |

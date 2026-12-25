@@ -22,10 +22,10 @@ from bores.solvers.assembly.wells import (
     restore_wells_step_start,
 )
 from bores.solvers.newton.newton import NewtonFailure, NewtonResult, run_newton
-from bores.solvers.newton.threads import choose_thread_count
 from bores.solvers.unknowns.formulation import regime_flags_from_tag
 from bores.solvers.unknowns.ratio_limits import commit_ratios, limits_active
 from bores.solvers.workspace import SolverWorkspace
+from bores.threads import choose_thread_count
 from bores.types import Integer, Number
 from bores.wells.runtime.workspace import accumulate_well_volumes
 
@@ -50,7 +50,7 @@ def solve_timestep(
 
     A system of at most `newton_options.serial_row_limit` rows runs its compiled kernels on one
     thread, since the cost of waking the others is more than a small kernel takes. A larger one
-    runs on the physical cores (`bores.solvers.newton.threads`) unless a thread count was chosen with
+    runs on the physical cores (`bores.threads`) unless a thread count was chosen with
     `NUMBA_NUM_THREADS` or `numba.set_num_threads`. The caller's thread count is back when the step
     returns.
 
