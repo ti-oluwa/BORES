@@ -9,6 +9,7 @@ the saturation function loader, the PVT loader and the initializer all share.
 
 import typing
 import warnings
+import weakref
 
 import attrs
 
@@ -35,6 +36,12 @@ SUPPORTED_PHASE_SETS = (
     "water only",
 )
 """The phase combinations a model can be built with, as they are named in error messages."""
+
+_DECKS_WARNED_ABOUT_VAPWAT: weakref.WeakSet[DeckFile] = weakref.WeakSet()
+"""
+The decks whose ignored `VAPWAT` has been reported, so that one load, which reads the phases once
+for each loader, shows the warning once.
+"""
 
 
 @attrs.define(frozen=True, kw_only=True, slots=True)
@@ -220,11 +227,15 @@ def read_deck_phases(deck_file: DeckFile) -> DeckPhases:
         )
 
     if vapwat and not co2_storage:
-        warnings.warn(
-            "`VAPWAT` is only modelled for a CO2 storage deck (`CO2STORE`), whose gas tables give "
-            "the water the gas carries. It is ignored here, so the gas carries no water.",
-            stacklevel=2,
-        )
+        if deck_file not in _DECKS_WARNED_ABOUT_VAPWAT:
+            _DECKS_WARNED_ABOUT_VAPWAT.add(deck_file)
+            warnings.warn(
+                "`VAPWAT` is read but water is not vaporized into the gas for this deck: only a "
+                "CO2 storage deck (`CO2STORE`) carries water in its gas. The gas carries no "
+                "water, so the water produced with the gas and the drying of the cells near a "
+                "gas producer or injector are not modelled.",
+                stacklevel=2,
+            )
         vapwat = False
 
     return DeckPhases(

@@ -689,6 +689,7 @@ class DeckFile:
     """
 
     __slots__ = (
+        "__weakref__",
         "_cache",
         "_deck",
         "_operation_targets",
