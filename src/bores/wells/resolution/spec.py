@@ -219,7 +219,7 @@ class WellControlSpec:
     `GECON` limit with `WorkoverAction.RATE` is breached.
     """
 
-    retire_short_group_members: Boolean = attrs.field(default=False)
+    retire_short_group_members: Boolean = attrs.field(default=True)
     """
     Whether a group member that delivers less than its target stops being given a share of the
     group's shortfall for the rest of that redistribution, and keeps the target it delivers.
