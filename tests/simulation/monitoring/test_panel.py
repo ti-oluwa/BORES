@@ -1,15 +1,27 @@
 """Tests for `bores.simulation.monitoring.panel`."""
 
+import io
+import logging
+import threading
 import types
 import typing
 
 import pytest
+from rich.console import Console
 
 import bores.simulation.monitoring.panel as panel_module
 from bores.errors import ValidationError
 from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.panel import LivePanelObserver
 from tests.simulation.monitoring.factories import make_info, run_with
+
+PANEL_LOGGER = "bores.simulation.monitoring.panel"
+
+
+def make_console(*, width: int = 120, terminal: bool = False) -> Console:
+    return Console(
+        width=width, file=io.StringIO(), force_terminal=terminal, record=True, color_system=None
+    )
 
 
 class TestPanelRendering:
@@ -32,7 +44,7 @@ class TestPanelRendering:
 
         capture = Capture()
         _, summary = run_with(capture)
-        panel = LivePanelObserver()
+        panel = LivePanelObserver(console=Console(width=110, force_terminal=False))
         panel.info = capture.info
 
         def draw(**options) -> str:
@@ -81,7 +93,7 @@ class TestPanelRendering:
         run_with(Capture())
         info, report = reports[0], reports[1]
         wells = tuple(attrs.evolve(well, name=f"[red]{well.name}[/red]") for well in report.wells)
-        panel = LivePanelObserver()
+        panel = LivePanelObserver(console=Console(width=110, force_terminal=False))
         panel.info = info
         console = Console(record=True, width=110, force_terminal=False)
         console.print(panel.render(attrs.evolve(report, wells=wells)))
@@ -134,24 +146,6 @@ class TestFormatOrDash:
         assert format_or_dash(value, spec) == expected
 
 
-class TestBrokenPanel:
-    def test_a_panel_that_cannot_draw_gives_the_terminal_back(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        panel = LivePanelObserver()
-        panel.on_run_start(info=make_info())
-        live = panel.live
-        assert live is not None and live.is_started
-
-        def fail(*arguments: typing.Any, **options: typing.Any) -> None:
-            raise RuntimeError("cannot draw")
-
-        monkeypatch.setattr(panel, "render", fail)
-        with pytest.raises(RuntimeError, match="cannot draw"):
-            panel.on_run_end(None, None)
-        assert not live.is_started
-
-
 class TestPanelMetrics:
     """The live panel gives the metrics a table of their own."""
 
@@ -181,7 +175,7 @@ class TestPanelMetrics:
         step = capture.report.step
 
         def draw(values: dict) -> str:
-            panel = LivePanelObserver()
+            panel = LivePanelObserver(console=Console(width=110, force_terminal=False))
             panel.info = info
             panel.metric_values = values
             console = Console(record=True, width=110, force_terminal=False)
@@ -213,45 +207,20 @@ class TestPanelMetrics:
 
 
 class TestPanelDrawRate:
-    """A step that the next one replaces before it is drawn is not rendered."""
+    """The terminal is drawn from the display's own thread, at the rate it is given."""
 
-    @pytest.mark.parametrize(
-        ("draws_per_second", "drawn_count"),
-        [
-            (None, 2),  # the default, 4 a second: the first and the one at 0.3 s
-            (1, 1),  # a second apart: only the first
-            (10, 4),  # a tenth of a second apart: all but 0.3, which float round-off puts under it
-            (100, 5),
-        ],
-    )
-    def test_steps_are_rendered_at_the_rate_the_terminal_is_drawn(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        draws_per_second: float | None,
-        drawn_count: int,
+    @pytest.mark.parametrize("draws_per_second", [None, 1, 10])
+    def test_the_display_refreshes_at_the_rate_it_is_given(
+        self, draws_per_second: float | None
     ) -> None:
-        now = [0.0]
-        monkeypatch.setattr(
-            panel_module, "clock", types.SimpleNamespace(perf_counter=lambda: now[0])
-        )
-        reports = []
-
-        class Capture(RunObserver):
-            def on_step_accepted(self, report) -> None:
-                reports.append(report)
-
-        run_with(Capture())
         options: dict[str, typing.Any] = (
             {} if draws_per_second is None else {"draws_per_second": draws_per_second}
         )
-        panel = LivePanelObserver(**options)
-        panel.info = make_info()
-        drawn = []
-        panel.live = types.SimpleNamespace(update=drawn.append)  # type: ignore[assignment]
-        for second in (0.0, 0.1, 0.2, 0.3, 0.5):
-            now[0] = second
-            panel.on_step_accepted(reports[0])
-        assert len(drawn) == drawn_count
+        panel = LivePanelObserver(console=make_console(terminal=True), **options)
+        panel.on_run_start(make_info())
+        assert panel.live is not None
+        assert panel.live.refresh_per_second == (draws_per_second or panel_module.DRAWS_PER_SECOND)
+        panel.on_run_end(None, None)
 
     def test_the_padding_defaults_to_the_constant(self) -> None:
         assert LivePanelObserver().padding == panel_module.PANEL_PADDING
@@ -399,7 +368,7 @@ class TestPanelLimits:
             maximum_pressure=1.0,
             wall_time=0.1,
         )
-        panel = LivePanelObserver()
+        panel = LivePanelObserver(console=Console(width=200, force_terminal=False))
         panel.info = attrs.evolve(make_info(), runspec=RunSpec(timer=timer))
         console = Console(record=True, width=200)
         console.print(panel.render(report))
@@ -497,7 +466,9 @@ class TestPanelSections:
         )
 
         def draw(sections) -> str:
-            panel = LivePanelObserver(sections=sections)
+            panel = LivePanelObserver(
+                sections=sections, console=Console(width=110, force_terminal=False)
+            )
             panel.info = info
             panel.metric_values = {"Fast": (capture.report.step, 1.5)}
             panel.on_step_rejected(cut)
@@ -529,3 +500,310 @@ class TestPanelSections:
     def test_an_unknown_section_is_refused_with_the_valid_ones(self) -> None:
         with pytest.raises(ValidationError, match=r"bogus.*solver"):
             LivePanelObserver(sections=["bogus"])
+
+
+class Clock:
+    """A clock that moves only when told to."""
+
+    def __init__(self) -> None:
+        self.seconds = 0.0
+
+    def __call__(self) -> float:
+        return self.seconds
+
+
+def make_step(*, step: int = 1, days: float = 5.0, wells: tuple = ()) -> typing.Any:
+    from bores.simulation.monitoring.reports import StepReport
+
+    return StepReport(
+        step=step,
+        time=days,
+        step_size=1.5,
+        cuts=0,
+        newton_iterations=3,
+        switches=0,
+        maximum_pressure_change=1.0,
+        maximum_saturation_change=0.01,
+        cnv=(1e-4,),
+        mass_balance=(1e-6,),
+        worst_cell=None,
+        average_pressure=4000.0,
+        minimum_pressure=3000.0,
+        maximum_pressure=5000.0,
+        wall_time=0.1,
+        wells=wells,
+    )
+
+
+def make_well(*, name: str, injector: bool = False) -> typing.Any:
+    from bores.simulation.monitoring.reports import WellReport
+
+    return WellReport(
+        name=name,
+        bottom_hole_pressure=3500.0,
+        oil_rate=100.0,
+        water_rate=10.0,
+        gas_rate=5000.0,
+        cumulative_oil=1e5,
+        cumulative_water=1e4,
+        cumulative_gas=1e6,
+        is_injector=injector,
+    )
+
+
+def make_panel(
+    *, width: int = 120, terminal: bool = True, **options: typing.Any
+) -> tuple[LivePanelObserver, Console, Clock]:
+    console = make_console(width=width, terminal=terminal)
+    panel = LivePanelObserver(console=console, **options)
+    clock = Clock()
+    panel.now = clock  # type: ignore[method-assign]
+    return panel, console, clock
+
+
+def draw(panel: LivePanelObserver, *, width: int = 120) -> str:
+    # Not the panel's own console, whose live display adds what it drew before
+    output = make_console(width=width)
+    output.print(panel.render_safely())
+    return output.export_text()
+
+
+class TestNeverRaises:
+    """A display that fails is logged once and the run goes on."""
+
+    @pytest.mark.parametrize("hook", ["on_run_start", "on_step_rejected", "on_step_accepted"])
+    def test_a_hook_that_fails_logs_once_and_does_not_raise(
+        self, hook: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        panel, _, _ = make_panel()
+        panel.on_run_start(make_info())
+        # Every hook takes in what it is given under the lock
+        monkeypatch.setattr(panel, "lock", None)
+        with caplog.at_level(logging.WARNING, logger=PANEL_LOGGER):
+            for _ in range(2):
+                getattr(panel, hook)(make_info() if hook == "on_run_start" else make_step())
+        monkeypatch.undo()
+        panel.on_run_end(None, None)
+        assert len([r for r in caplog.records if hook in r.getMessage()]) == 1
+
+    def test_a_panel_that_cannot_be_built_says_so_once_and_in_one_line(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        from rich.text import Text
+
+        panel, _, _ = make_panel()
+        panel.on_run_start(make_info())
+        panel.on_step_accepted(make_step(step=3, days=4.0))
+
+        def fail(*arguments: typing.Any, **options: typing.Any) -> typing.NoReturn:
+            raise RuntimeError("no table")
+
+        monkeypatch.setattr(panel, "render", fail)
+        with caplog.at_level(logging.WARNING, logger=PANEL_LOGGER):
+            first = panel.render_safely()
+            second = panel.render_safely()
+        panel.on_run_end(None, None)
+        assert isinstance(first, Text) and isinstance(second, Text)
+        assert "step 3 day 4" in first.plain
+        assert len(caplog.records) == 1
+
+    def test_the_end_gives_the_terminal_back_even_if_it_cannot_draw_or_stop(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        panel, _, _ = make_panel()
+        panel.on_run_start(make_info())
+        live = panel.live
+        assert live is not None
+        monkeypatch.setattr(panel, "render", lambda *a, **k: 1 / 0)
+        monkeypatch.setattr(live, "stop", lambda: (_ for _ in ()).throw(OSError("closed")))
+        with caplog.at_level(logging.WARNING, logger=PANEL_LOGGER):
+            panel.on_run_end(None, None)
+        assert panel.live is None
+        assert "cannot stop" in caplog.text
+
+    def test_a_display_that_cannot_start_draws_nothing_and_still_counts(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        import rich.live
+
+        def fail(*arguments: typing.Any, **options: typing.Any) -> typing.NoReturn:
+            raise RuntimeError("only one live display at a time")
+
+        monkeypatch.setattr(rich.live.Live, "start", fail)
+        panel, console, _ = make_panel()
+        with caplog.at_level(logging.WARNING, logger=PANEL_LOGGER):
+            panel.on_run_start(make_info())
+        panel.on_step_accepted(make_step())
+        assert panel.live is None and "cannot start" in caplog.text
+        # Nothing draws, so the line is what is left
+        assert "BORES step 1" in console.export_text()
+        panel.on_run_end(None, None)
+
+    def test_an_interrupted_run_is_shown_as_failed_and_the_display_stops(self) -> None:
+        panel, _, _ = make_panel()
+        panel.on_run_start(make_info())
+        live = panel.live
+        assert live is not None and live.is_started
+        panel.on_step_accepted(make_step())
+        panel.on_run_end(None, KeyboardInterrupt())
+        assert not live.is_started
+        assert "failed: KeyboardInterrupt" in draw(panel)
+
+    def test_a_run_that_starts_again_stops_the_display_it_left_open(self) -> None:
+        panel, _, _ = make_panel()
+        panel.on_run_start(make_info())
+        first = panel.live
+        panel.on_run_start(make_info())
+        assert first is not None and not first.is_started
+        assert panel.live is not first
+        panel.on_run_end(None, None)
+
+
+class TestConcurrentUpdates:
+    def test_a_thread_that_draws_while_steps_come_in_sees_whole_states(self) -> None:
+        panel, _, _ = make_panel()
+        panel.on_run_start(make_info())
+        failures: list[BaseException] = []
+        stop = threading.Event()
+
+        def draw_forever() -> None:
+            try:
+                while not stop.is_set():
+                    panel.render(panel.shown)
+            except BaseException as error:
+                failures.append(error)
+
+        thread = threading.Thread(target=draw_forever)
+        thread.start()
+        try:
+            for step in range(1, 300):
+                panel.on_step_accepted(make_step(step=step, days=min(step, 9.0)))
+                if step % 50 == 0:
+                    panel.on_step_rejected(
+                        types.SimpleNamespace(step=step, step_size=1.0, reason="x")
+                    )  # type: ignore[arg-type]
+        finally:
+            stop.set()
+            thread.join()
+        panel.on_run_end(None, None)
+        assert failures == []
+        assert panel.newton_total == 3 * 299
+
+
+class TestOutputThatIsNoTerminal:
+    """Where nothing updates in place, a line is written at a bounded rate."""
+
+    def test_a_line_is_written_for_steps_no_closer_than_the_interval(self) -> None:
+        panel, console, clock = make_panel(terminal=False, line_interval=5.0)
+        panel.on_run_start(make_info())
+        for step, second in enumerate((0.0, 1.0, 4.9, 5.0, 6.0, 10.5), start=1):
+            clock.seconds = second
+            panel.on_step_accepted(make_step(step=step, days=float(step)))
+        lines = [
+            line for line in console.export_text().splitlines() if line.startswith("BORES step")
+        ]
+        assert [line.split()[2] for line in lines] == ["1", "4", "6"]
+        assert "newton 3" in lines[0] and "mean P 4000.0" in lines[0]
+
+    def test_a_step_that_is_not_a_multiple_of_every_writes_nothing(self) -> None:
+        panel, console, _ = make_panel(terminal=False, every=2)
+        panel.on_run_start(make_info())
+        panel.on_step_accepted(make_step(step=1))
+        assert "BORES step" not in console.export_text()
+        panel.on_step_accepted(make_step(step=2))
+        assert "BORES step 2" in console.export_text()
+
+    def test_the_final_panel_is_written_at_the_end(self) -> None:
+        panel, console, _ = make_panel(terminal=False)
+        panel.on_run_start(make_info())
+        panel.on_step_accepted(make_step())
+        panel.on_run_end(None, RuntimeError("boom"))
+        assert "failed: RuntimeError" in console.export_text()
+
+    def test_a_terminal_gets_no_lines(self) -> None:
+        panel, console, _ = make_panel(terminal=True)
+        panel.on_run_start(make_info())
+        panel.on_step_accepted(make_step())
+        assert "BORES step" not in console.export_text()
+        panel.on_run_end(None, None)
+
+    def test_a_line_that_cannot_be_written_is_logged_once(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        panel, console, clock = make_panel(terminal=False, line_interval=1.0)
+        panel.on_run_start(make_info())
+        monkeypatch.setattr(console, "print", lambda *a, **k: 1 / 0)
+        with caplog.at_level(logging.WARNING, logger=PANEL_LOGGER):
+            for step in (1, 2):
+                clock.seconds = float(step) * 2
+                panel.on_step_accepted(make_step(step=step))
+        assert len([r for r in caplog.records if "write a line" in r.getMessage()]) == 1
+
+
+class TestTextFromTheCase:
+    """Names and messages are one line, without what a terminal acts on, and cut."""
+
+    def test_control_characters_are_escaped_and_long_names_are_cut(self) -> None:
+        panel, _, _ = make_panel()
+        info = make_info()
+        import attrs
+
+        info = attrs.evolve(info, title="bad\x1b[2Jtitle\rx")
+        panel.on_run_start(info)
+        panel.on_step_accepted(
+            make_step(
+                wells=(make_well(name="W\x1b[31m" + "x" * 80), make_well(name="I", injector=True))
+            )
+        )
+        text = draw(panel)
+        panel.on_run_end(None, None)
+        assert "\x1b" not in text and "\r" not in text
+        assert "\\x1b" in text and "…" in text
+        assert "x" * 40 not in text
+
+    def test_the_stop_reason_is_escaped(self) -> None:
+        panel, _, _ = make_panel()
+        panel.on_run_start(make_info())
+        panel.on_step_accepted(make_step())
+        summary = types.SimpleNamespace(
+            stop_reason="bad\x07reason", stopped_by_schedule=False, profile=None, steps=1
+        )
+        panel.on_run_end(summary, None)  # type: ignore[arg-type]
+        text = draw(panel)
+        assert "\x07" not in text and "stopped: bad\\x07reason" in text
+
+
+class TestNarrowConsole:
+    @pytest.mark.parametrize("width", [30, 50, 70, 90, 120])
+    def test_no_line_is_wider_than_the_console(self, width: int) -> None:
+        panel, _, _ = make_panel(width=width, padding=(0, 1))
+        panel.on_run_start(make_info())
+        panel.on_step_accepted(
+            make_step(wells=(make_well(name="PROD-1"), make_well(name="INJ-1", injector=True)))
+        )
+        text = draw(panel, width=width)
+        panel.on_run_end(None, None)
+        assert max(len(line) for line in text.splitlines()) <= width
+        # What cannot be left out stays
+        assert "step" in text and "PROD-1" in text
+
+    def test_the_last_columns_go_first(self) -> None:
+        panel, _, _ = make_panel(width=60, padding=(0, 1))
+        panel.on_run_start(make_info())
+        panel.on_step_accepted(make_step(wells=(make_well(name="PROD-1"),)))
+        text = draw(panel, width=60)
+        panel.on_run_end(None, None)
+        assert "BHP" in text
+        assert "cum. gas" not in text
+
+    @pytest.mark.parametrize(("width", "expected"), [(1, 2), (20, 2), (24, 3), (1000, 4)])
+    def test_columns_that_fit_are_counted_from_the_first(self, width: int, expected: int) -> None:
+        from bores.simulation.monitoring.panel import count_columns_that_fit
+
+        kept = count_columns_that_fit(
+            headers=("a", "bbbbbbbb", "cccccccc", "dddddddd"),
+            rows=[("1", "2", "3", "4")],
+            width=width,
+            required=2,
+        )
+        assert kept == expected

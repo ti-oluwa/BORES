@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import collections
-import functools
 import json
 import logging
 import math
@@ -16,7 +15,7 @@ import attrs
 
 from bores.errors import ValidationError
 from bores.filesystem.files import atomic_write
-from bores.logs.utils import escape_control_characters, format_duration, warn_once
+from bores.logs.utils import format_duration, warn_once
 from bores.simulation.ensemble.displays import describe_counts
 from bores.simulation.ensemble.observers import EnsembleInfo, EnsembleObserver, MemberProgress
 from bores.simulation.monitoring.panel import (
@@ -28,6 +27,15 @@ from bores.simulation.monitoring.panel import (
     get_tolerance_style,
 )
 from bores.simulation.monitoring.reports import RunInfo
+from bores.simulation.monitoring.safety import (
+    cut_note,
+    is_interactive,
+    never_raises,
+    render_safely,
+    start_live,
+    stop_live,
+    write_line,
+)
 from bores.types import Boolean, Integer, Number
 
 if typing.TYPE_CHECKING:
@@ -68,9 +76,6 @@ BAR_WIDTH = 16
 
 MEMBER_WIDTH_LIMIT = 24
 """Most columns the member's id takes in the table. A longer id is cut with an ellipsis."""
-
-NOTE_LIMIT = 110
-"""Most characters of a failure or a reason that the panel shows."""
 
 NOTES_SHOWN = 3
 """Most failures and reasons listed under the table, the latest ones."""
@@ -129,44 +134,6 @@ def finite(value: Number | None) -> Number | None:
         return value if math.isfinite(value) else None
     except TypeError:
         return None
-
-
-def cut_note(text: str | None) -> str:
-    """
-    Makes a message from a case or a file fit one line of the panel.
-
-    :param text: The message, `None` for none.
-    :returns: The message with its control characters escaped, cut to `NOTE_LIMIT` characters.
-    """
-    if not text:
-        return ""
-    text = escape_control_characters(" ".join(text.split()))
-    return text if len(text) <= NOTE_LIMIT else text[: NOTE_LIMIT - 1] + "…"
-
-
-def never_raises(hook: typing.Callable[..., None]) -> typing.Callable[..., None]:
-    """
-    Wraps a hook of the panel so that whatever it raises is logged once and goes no further: an
-    observer that raises is dropped from the ensemble, and a display is not worth that.
-
-    :param hook: The hook.
-    :returns: The hook that never raises an `Exception`.
-    """
-
-    @functools.wraps(hook)
-    def guarded(self: EnsemblePanelObserver, *arguments: typing.Any) -> None:
-        try:
-            hook(self, *arguments)
-        except Exception as error:
-            warn_once(
-                logger,
-                hook.__name__,
-                "The ensemble panel failed in %s (%r) and goes on without it.",
-                hook.__name__,
-                error,
-            )
-
-    return guarded
 
 
 @attrs.define(kw_only=True)
@@ -345,7 +312,7 @@ class EnsemblePanelObserver(EnsembleObserver):
         """The saved snapshots, one JSON line each, the oldest first."""
         self.snapshot_bytes = 0
         """Bytes of `snapshots`."""
-        self.recorded_at: float | None = None
+        self.recorded_at: Number | None = None
         """When a snapshot was last saved, `None` before the first."""
         self.is_interactive = True
         """Whether the console is a terminal or a notebook, where the panel updates in place."""
@@ -364,7 +331,7 @@ class EnsemblePanelObserver(EnsembleObserver):
 
         :param info: The ensemble.
         """
-        from rich.live import Live
+        from rich import get_console
 
         with self.lock:
             self.info = info
@@ -378,28 +345,18 @@ class EnsemblePanelObserver(EnsembleObserver):
             self.snapshots.clear()
             self.snapshot_bytes = 0
             self.recorded_at = None
-        try:
-            self.live = Live(
-                console=self.console,
-                get_renderable=self.render_safely,
-                refresh_per_second=self.draws_per_second,
-                transient=False,
-            )
-            self.is_interactive = bool(self.live.console.is_terminal) or bool(
-                self.live.console.is_jupyter
-            )
-            self.live.start()
-        except Exception as error:
-            self.live = None
-            warn_once(
-                logger,
-                "start",
-                "The ensemble panel cannot start its display (%r) and draws nothing.",
-                error,
-            )
+        output = self.console if self.console is not None else get_console()
+        self.is_interactive = is_interactive(output)
+        self.live = start_live(
+            console=output,
+            get_renderable=self.render_safely,
+            refresh_per_second=self.draws_per_second,
+            logger=logger,
+            subject="ensemble panel",
+        )
         self.save_snapshot(force=True)
 
-    @never_raises
+    @never_raises(logger=logger, subject="ensemble panel")
     def on_member_start(self, member: str, info: RunInfo) -> None:
         """
         Adds a running member, or takes one that is started again back to the start.
@@ -421,7 +378,7 @@ class EnsemblePanelObserver(EnsembleObserver):
                 note=previous.note if previous is not None else "",
             )
 
-    @never_raises
+    @never_raises(logger=logger, subject="ensemble panel")
     def on_member_progress(self, progress: MemberProgress) -> None:
         """
         Updates a running member with its latest step.
@@ -434,6 +391,7 @@ class EnsemblePanelObserver(EnsembleObserver):
             row = self.rows.get(progress.member)
             if row is None or row.state in ENDED_STATES:
                 return
+
             row.state = "running"
             row.time = report.time
             row.step = report.step
@@ -445,7 +403,7 @@ class EnsemblePanelObserver(EnsembleObserver):
             row.metrics.update(report.metrics)
         self.save_snapshot()
 
-    @never_raises
+    @never_raises(logger=logger, subject="ensemble panel")
     def on_member_retry(self, member: str, attempt: Integer, failure: MemberFailure) -> None:
         """
         Marks a member that failed and starts again.
@@ -459,11 +417,12 @@ class EnsemblePanelObserver(EnsembleObserver):
             if row is not None:
                 row.state = "retrying"
                 row.note = cut_note(f"{failure.kind.value}: {failure.message}")
+
             self.retries.append(f"{member}: {failure.kind.value}, attempt {attempt} starts")
             del self.retries[: -self.maximum_rows]
             self.retry_count += 1
 
-    @never_raises
+    @never_raises(logger=logger, subject="ensemble panel")
     def on_member_end(self, result: MemberResult) -> None:
         """
         Moves a member that ended to the ended ones and writes a line where the output is no
@@ -471,6 +430,8 @@ class EnsemblePanelObserver(EnsembleObserver):
 
         :param result: How the member ended.
         """
+        from rich import get_console
+
         with self.lock:
             previous = self.rows.pop(result.id, None)
             row = previous if previous is not None else MemberRow(id=result.id)
@@ -478,10 +439,12 @@ class EnsemblePanelObserver(EnsembleObserver):
             row.wall_time = result.wall_time
             row.peak_memory = result.peak_memory
             row.attempts = max(row.attempts, result.attempts)
+
             if result.failure is not None:
                 row.note = cut_note(f"{result.failure.kind.value}: {result.failure.message}")
             elif result.reason:
                 row.note = cut_note(result.reason)
+
             reached = result.summary
             if reached is not None:
                 row.step = reached.steps
@@ -490,12 +453,16 @@ class EnsemblePanelObserver(EnsembleObserver):
                 row.cuts = reached.rejections
                 row.time = reached.time
                 row.mass_balance = finite(reached.maximum_mass_balance_error)
+
             row.metrics.clear()
             self.rows[result.id] = row
             line = self.describe_totals()
         if not self.is_interactive:
-            self.write_line(
-                f"{result.id}: {row.state}{': ' + row.note if row.note else ''}; {line}"
+            write_line(
+                console=self.console if self.console is not None else get_console(),
+                text=f"{result.id}: {row.state}{': ' + row.note if row.note else ''}; {line}",
+                logger=logger,
+                subject="ensemble panel",
             )
         self.save_snapshot(force=True)
 
@@ -517,25 +484,7 @@ class EnsemblePanelObserver(EnsembleObserver):
             if live is not None:
                 # The last draw is the stop's own. Whatever happens to it, the thread of the
                 # display ends and the terminal is given back
-                try:
-                    live.stop()
-                except Exception as failure:
-                    warn_once(logger, "stop", "The ensemble panel cannot stop (%r).", failure)
-
-    def write_line(self, text: str) -> None:
-        """
-        Writes a line to the console, for output that is no terminal. A failure is logged once.
-
-        :param text: The line.
-        """
-        try:
-            from rich.console import Console
-            from rich.text import Text
-
-            console = self.console if self.console is not None else Console()
-            console.print(Text(text), soft_wrap=True)
-        except Exception as error:
-            warn_once(logger, "line", "The ensemble panel cannot write a line (%r).", error)
+                stop_live(live=live, logger=logger, subject="ensemble panel")
 
     def counts(self) -> dict[str, Integer]:
         """
@@ -580,6 +529,7 @@ class EnsemblePanelObserver(EnsembleObserver):
         done += sum(row.fraction for row in self.rows.values() if row.state in ACTIVE_STATES)
         if elapsed <= 0.0 or done <= 0.0:
             return None, None
+
         rate = done / elapsed
         left = (counts["total"] - counts["resumed"] - done) / rate
         return rate * 3600.0, max(0.0, left)
@@ -602,6 +552,7 @@ class EnsemblePanelObserver(EnsembleObserver):
         for name in ("stopped", "skipped"):
             if counts[name]:
                 parts.append(f"{counts[name]} {name}")
+
         parts.append(f"elapsed {format_duration(self.now() - self.started)}")
         if rate is not None and left is not None and self.summary is None:
             parts.append(f"{rate:.1f} members/h")
@@ -630,6 +581,7 @@ class EnsemblePanelObserver(EnsembleObserver):
         """
         if width < MINIMUM_WIDTH:
             return []
+
         used = 2 * self.padding[1] + member_width + BAR_WIDTH + FIXED_COLUMNS_WIDTH
         kept: list[str] = []
         wanted = [(name, COLUMN_WIDTHS[name]) for name in OPTIONAL_COLUMNS if name in available]
@@ -670,6 +622,7 @@ class EnsemblePanelObserver(EnsembleObserver):
             )
         else:
             cells["state"] = Text(row.state, style=STATE_STYLES.get(row.state, ""))
+
         cells["day"] = f"{row.time:g}" if row.step else ""
         cells["step"] = f"{row.step}" if row.step else ""
         cells["dt (day)"] = f"{row.step_size:.3g}" if is_active and row.step else ""
@@ -688,6 +641,7 @@ class EnsemblePanelObserver(EnsembleObserver):
             cells["cuts"] = Text(f"{row.cuts}", style="yellow" if row.cuts else "dim")
         else:
             cells["newton"] = cells["cuts"] = ""
+
         if row.mass_balance is not None:
             cells["mass bal."] = Text(
                 f"{row.mass_balance:.1e}",
@@ -695,6 +649,7 @@ class EnsemblePanelObserver(EnsembleObserver):
             )
         else:
             cells["mass bal."] = ""
+
         wall = row.wall_time if row.wall_time is not None else now - row.started
         cells["wall"] = format_duration(wall) if is_active or row.wall_time is not None else ""
         left = row.seconds_left(now=now)
@@ -719,17 +674,14 @@ class EnsemblePanelObserver(EnsembleObserver):
         :returns: The `rich` renderable. If the panel cannot be built, a line says so, and the
             reason is logged once.
         """
-        from rich.text import Text
 
-        try:
-            return self.render()
-        except Exception as error:
-            warn_once(logger, "render", "The ensemble panel cannot be drawn (%r).", error)
-            try:
-                with self.lock:
-                    return Text(self.describe_totals())
-            except Exception:
-                return Text("BORES ensemble")
+        def describe() -> str:
+            with self.lock:
+                return self.describe_totals()
+
+        return render_safely(
+            build=self.render, fallback=describe, logger=logger, subject="ensemble panel"
+        )
 
     def render(
         self,
@@ -775,6 +727,7 @@ class EnsemblePanelObserver(EnsembleObserver):
                 available.add("memory")
             if any(row.attempts > 1 for row in shown):
                 available.add("try")
+
             kept = self.pick_columns(
                 width=console.width,
                 member_width=member_width,
@@ -793,6 +746,7 @@ class EnsemblePanelObserver(EnsembleObserver):
                     table.add_column(metrics[int(name.split(":")[1])].name, justify="right")
                 else:
                     table.add_column(name, justify="right")
+
             for row in shown:
                 cells = self.build_row(row=row, now=now, metrics=metrics)
                 table.add_row(
@@ -911,6 +865,7 @@ class EnsemblePanelObserver(EnsembleObserver):
                     and now - self.recorded_at < self.record_interval
                 ):
                     return
+
                 self.recorded_at = now
                 line = (
                     json.dumps(
@@ -923,9 +878,11 @@ class EnsemblePanelObserver(EnsembleObserver):
                 )
                 self.snapshots.append(line)
                 self.snapshot_bytes += len(line)
+
                 while self.snapshot_bytes > self.maximum_record_bytes and len(self.snapshots) > 1:
                     self.snapshot_bytes -= len(self.snapshots.popleft())
                 content = b"".join(self.snapshots)
+
             with atomic_write(self.record, mode="wb") as file:
                 file.write(content)
         except Exception as error:
