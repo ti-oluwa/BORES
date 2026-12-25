@@ -115,3 +115,37 @@ QUANTITY_GROUP_CONTROL_MODES = {
     RateQuantity.LIQUID: GroupProducerControlMode.LIQUID_RATE,
     RateQuantity.RESERVOIR: GroupProducerControlMode.RESERVOIR_VOLUME_RATE,
 }
+
+
+WELTARG_RATE_QUANTITY = {
+    "ORAT": RateQuantity.OIL,
+    "WRAT": RateQuantity.WATER,
+    "GRAT": RateQuantity.GAS,
+    "LRAT": RateQuantity.LIQUID,
+    "RESV": RateQuantity.RESERVOIR,
+}
+"""The quantity of the rate limit a producer's `WELTARG` rate mode sets when it is not the well's mode."""
+
+
+def get_weltarg_limit(
+    *, deck_mode: str, is_injector: bool
+) -> tuple[str, RateQuantity | None, str] | None:
+    """
+    The limit a `WELTARG` record sets when it names a mode other than the well's own.
+
+    A record names a quantity, and a well held to a different one keeps its mode: the value
+    becomes the limit on the quantity named, a floor for the pressure of a producer and a ceiling
+    for everything else.
+
+    :param deck_mode: The record's control mode, as written in the deck.
+    :param is_injector: Whether the well is an injector.
+    :returns: `(kind, quantity, bound)` with `kind` one of `"bhp"`, `"thp"` or `"rate"`, the rate
+        quantity for a rate and `bound` `"min"` or `"max"`. `None` for `GRUP`, which only changes
+        the mode, and for an injector's rate, which has no limit to hold it.
+    """
+    if deck_mode in ("BHP", "THP"):
+        return deck_mode.lower(), None, "max" if is_injector else "min"
+    if is_injector:
+        return None
+    quantity = WELTARG_RATE_QUANTITY.get(deck_mode)
+    return None if quantity is None else ("rate", quantity, "max")

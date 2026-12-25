@@ -23,6 +23,7 @@ __all__ = [
     "InjectorControl",
     "InjectorControlMode",
     "Limit",
+    "LimitKind",
     "ProducerControl",
     "ProducerControlMode",
     "RateLimit",
@@ -803,10 +804,22 @@ class InjectorControl(WellControl):
         )
 
 
-ReservedLimit: typing.TypeAlias = "int | tuple[int, RateQuantity | EconomicQuantity | None]"
+class LimitKind(enum.IntEnum):
+    """Tag value for `CompiledLimits.kinds`."""
+
+    BHP = 0
+    RATE = 1
+    THP = 2
+    ECONOMIC = 3
+
+
+ReservedLimit: typing.TypeAlias = (
+    "LimitKind | tuple[LimitKind, RateQuantity | EconomicQuantity | None]"
+)
 """
-A limit row a schedule fills in after the run starts: a `LimitKind` for a `BHP` or `THP` limit,
-or a `(LimitKind, quantity)` pair for a rate or economic limit.
+A limit row a schedule fills in after the run starts, for a well (`WellControls.reserved_limits`)
+or a group (`GroupControl.reserved_limits`): a `LimitKind` for a `BHP` or `THP` limit, or a
+`(LimitKind, quantity)` pair for a rate or economic limit. `LimitColumns.extend` reads it.
 """
 
 

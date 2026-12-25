@@ -11,7 +11,7 @@ from bores.errors import ValidationError
 from bores.types import FluidPhase, Number, UnitConversionTable, UnitSystem
 from bores.units import get_conversion_factors, resolve_unit_conversion_table
 from bores.utils import scale
-from bores.wells.controls import EconomicLimit
+from bores.wells.controls import EconomicLimit, ReservedLimit
 
 __all__ = [
     "FIELD_GROUP",
@@ -315,6 +315,12 @@ class GroupControl:
     """
     This group's own economic limits, deck `GECON`. Applied to the
     group collectively, distinct from any individual member well's own limits.
+    """
+    reserved_limits: tuple[ReservedLimit, ...] = ()
+    """
+    The economic limits (`(LimitKind.ECONOMIC, quantity)`) a `GECON` later in the schedule sets for
+    this group, which get an empty row from the start of the run, since the limits table cannot
+    grow once it has started.
     """
     unit_system: UnitSystem = UnitSystem.FIELD
 

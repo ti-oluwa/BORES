@@ -50,6 +50,8 @@ from bores.wells.geometry.trajectory import WellLateral
 from bores.wells.groups import (
     GroupControl,
     GroupControls,
+    GroupInjectorControlMode,
+    GroupProducerControlMode,
     WellGroup,
     WellGroups,
 )
@@ -65,6 +67,7 @@ from bores.wells.mappings import (
     WELOPEN_STATUS_MAP,
     WELSPECS_PHASE_MAP,
     WELTARG_TARGET_FIELD,
+    get_weltarg_limit,
 )
 from bores.wells.runtime.compile import LimitKind
 from bores.wells.schedule import (
@@ -74,7 +77,9 @@ from bores.wells.schedule import (
     GasOilRatioThreshold,
     MultiplyConnectionFactors,
     RateThreshold,
+    SetGroupControl,
     SetGroupLimit,
+    SetGuideRates,
     SetLimits,
     SetWellControls,
     SetWellLift,
@@ -1499,7 +1504,69 @@ def apply_weltarg(
     )
     if sets_gas_rate:
         value = from_deck_gas_rate(value, unit_system)
+
+    as_limit = (
+        None
+        if new_mode is control.mode  # type: ignore[attr-defined]
+        else get_weltarg_limit(
+            deck_mode=control_mode, is_injector=isinstance(control, InjectorControl)
+        )
+    )
+    if as_limit is not None:
+        # A well held to another quantity keeps its mode, and the value is the limit on this one
+        kind, quantity, bound = as_limit
+        return attrs.evolve(
+            control,
+            limits=replace_limit(control.limits, kind, quantity, bound, value, control),  # type: ignore[arg-type]
+        )
     return attrs.evolve(control, mode=new_mode, **{target_field: value})
+
+
+def replace_limit(
+    limits: tuple[Limit, ...],
+    kind: str,
+    quantity: RateQuantity | None,
+    bound: str,
+    value: Number,
+    control: WellControl,
+) -> tuple[Limit, ...]:
+    """
+    The limits of a control with one bound of one of them set to `value`.
+
+    :param limits: The control's limits.
+    :param kind: `"bhp"`, `"thp"` or `"rate"`.
+    :param quantity: The rate's quantity, `None` for a pressure.
+    :param bound: `"min"` or `"max"`, which side of a pressure limit is set. A rate has a ceiling.
+    :param value: The new value, in the control's unit system.
+    :param control: The control, for its unit system.
+    :returns: The limits with the one replaced or added, the others as they were.
+    """
+    kept: list[Limit] = []
+    previous: Limit | None = None
+    for limit in limits:
+        if kind == "rate" and isinstance(limit, RateLimit) and limit.quantity is quantity:
+            previous = limit
+        elif kind == "bhp" and isinstance(limit, BHPLimit):
+            previous = limit
+        elif kind == "thp" and isinstance(limit, THPLimit):
+            previous = limit
+        else:
+            kept.append(limit)
+
+    if kind == "rate":
+        new: Limit = RateLimit(
+            quantity=typing.cast("RateQuantity", quantity),
+            max_value=value,
+            unit_system=control.unit_system,
+        )
+    else:
+        bounds = {
+            "min_value": getattr(previous, "min_value", None),
+            "max_value": getattr(previous, "max_value", None),
+        }
+        bounds[f"{bound}_value"] = value
+        new = (BHPLimit if kind == "bhp" else THPLimit)(**bounds, unit_system=control.unit_system)
+    return (*kept, new)
 
 
 def load_controls_from_records(
@@ -1716,6 +1783,22 @@ def load_group_controls_from_records(
         controls[group_name] = load_group_control_from_record(
             record, is_injection=is_injection, unit_system=unit_system
         )
+    # A group first given a control later in the schedule has a row from the start that holds
+    # nothing until then: no production target, and no injection of its own
+    for record, is_injection in candidates:
+        group_name = record["group"]
+        if group_name in controls:
+            continue
+        injected_phase = (
+            FluidPhase(record["injector_type"].lower())
+            if is_injection and record.get("injector_type")
+            else None
+        )
+        controls[group_name] = GroupControl(
+            mode=GroupInjectorControlMode.FIELD if is_injection else GroupProducerControlMode.NONE,
+            injected_phase=injected_phase,
+            unit_system=unit_system,
+        )
     return GroupControls(controls=controls, unit_system=unit_system)
 
 
@@ -1916,6 +1999,14 @@ def load_reserved_limits(deck_file: DeckFile) -> dict[str, tuple[ReservedLimit, 
     for record in deck_file.get_shared("WECON") or []:
         for limit in load_economic_limits_from_record(record, unit_system=unit_system):
             found.setdefault(record["well"], set()).add((LimitKind.ECONOMIC, limit.quantity))
+    for record in deck_file.get_shared("WELTARG") or []:
+        # A `WELTARG` naming a quantity other than the well's own sets the limit on it
+        weltarg_limit = get_weltarg_limit(deck_mode=record["control_mode"], is_injector=False)
+        if weltarg_limit is not None:
+            kind, quantity, _ = weltarg_limit
+            found.setdefault(record["well"], set()).add(
+                (LimitKind.RATE, quantity) if quantity is not None else LimitKind[kind.upper()]
+            )
 
     def order(item: ReservedLimit) -> tuple[int, str]:
         if isinstance(item, tuple):
@@ -1945,7 +2036,7 @@ def load_well_controls(deck_file: DeckFile, current_time: Number = 0.0) -> WellC
         unit_system=deck_file.unit_system,
         current_time=current_time,
     )
-    controls.reserved_limits = load_reserved_limits(deck_file)  # type: ignore[assignment]
+    controls.reserved_limits = load_reserved_limits(deck_file)
     wecon = deck_file.get_shared("WECON") or []
     if wecon:
         apply_economic_limits(
@@ -2008,6 +2099,23 @@ def load_group_controls(deck_file: DeckFile, current_time: Number = 0.0) -> Grou
             unit_system=deck_file.unit_system,
             current_time=current_time,
         )
+        # Limits a later `GECON` sets get their rows now
+        for record in gecon:
+            group_name = record["group"]
+            control = controls.get(group_name)
+            if control is None:
+                continue
+            quantities = {
+                limit.quantity
+                for limit in load_group_economic_limits_from_record(
+                    record, unit_system=deck_file.unit_system
+                )
+            }
+            reserved = {*control.reserved_limits, *((LimitKind.ECONOMIC, q) for q in quantities)}
+            controls.set(
+                group_name,
+                attrs.evolve(control, reserved_limits=tuple(sorted(reserved, key=str))),
+            )
     return controls
 
 
@@ -2251,14 +2359,37 @@ def load_well_schedule(
     def is_due(record: typing.Mapping[str, typing.Any]) -> bool:
         return record.get("schedule_time", 0.0) > compiled_at
 
-    for keyword in ("GCONPROD", "GCONINJE", "WGRUPCON"):
-        later = [r for r in deck_file.get_shared(keyword) or empty if is_due(r)]
-        if later:
-            warnings.warn(
-                f"{len(later)} `{keyword}` record(s) come after the start of the run and are "
-                "not applied: group controls are read at the start only.",
-                stacklevel=2,
+    for keyword, is_injection in (("GCONPROD", False), ("GCONINJE", True)):
+        for record in deck_file.get_shared(keyword) or empty:
+            if not is_due(record):
+                continue
+            schedule_time = record["schedule_time"]
+            items.append(
+                ScheduleItem(
+                    event=TimeEvent(at=schedule_time * time_factor),
+                    action=SetGroupControl(
+                        group_name=record["group"],
+                        control=load_group_control_from_record(
+                            record, is_injection=is_injection, unit_system=deck_unit_system
+                        ).convert(target_unit_system),
+                    ),
+                    name=f"{keyword.lower()}:{record['group']}@{schedule_time}",
+                )
             )
+
+    for record in deck_file.get_shared("WGRUPCON") or empty:
+        if not is_due(record) or record.get("guide_rate") is None:
+            continue
+        schedule_time = record["schedule_time"]
+        items.append(
+            ScheduleItem(
+                event=TimeEvent(at=schedule_time * time_factor),
+                action=SetGuideRates(
+                    well_names=(record["well"],), guide_rates=record["guide_rate"]
+                ),
+                name=f"wgrupcon:{record['well']}@{schedule_time}",
+            )
+        )
 
     for record in deck_file.get_shared("WELSPECS") or empty:
         if not is_due(record):

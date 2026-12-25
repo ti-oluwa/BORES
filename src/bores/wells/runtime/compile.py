@@ -41,10 +41,12 @@ from bores.wells.controls import (
     InjectorControl,
     InjectorControlMode,
     Limit,
+    LimitKind,
     ProducerControl,
     ProducerControlMode,
     RateLimit,
     RateQuantity,
+    ReservedLimit,
     THPLimit,
     WellControls,
     WorkoverAction,
@@ -109,15 +111,6 @@ class WellKind(enum.IntEnum):
 INJECTOR_KIND = int(WellKind.INJECTOR)
 """`WellKind.INJECTOR` as a plain integer. A NumPy scalar compares against this about thirty times
 faster than against the enum member."""
-
-
-class LimitKind(enum.IntEnum):
-    """Tag value for `CompiledLimits.kinds`."""
-
-    BHP = 0
-    RATE = 1
-    THP = 2
-    ECONOMIC = 3
 
 
 class GroupKind(enum.IntEnum):
@@ -2081,9 +2074,7 @@ class LimitColumns:
     def extend(
         self,
         limits: typing.Iterable[Limit],
-        reserved: typing.Iterable[
-            LimitKind | tuple[LimitKind, RateQuantity | EconomicQuantity | None]
-        ] = (),
+        reserved: typing.Iterable[ReservedLimit] = (),
     ) -> None:
         """
         Adds one well's or group's limits as the next block of rows.
@@ -2336,8 +2327,7 @@ def compile_well_controls(
     vfp_table_numbers: list[Integer] = []
     artificial_lift_quantities: list[Number] = []
     limit_columns = LimitColumns()
-    # `controls` may be any mapping, and only `WellControls` carries the reserved limits
-    reserved_limits = getattr(controls, "reserved_limits", {})
+    reserved_limits = controls.reserved_limits
 
     for name in names:
         control = controls.get(name)
@@ -2360,7 +2350,7 @@ def compile_well_controls(
             guide_rates.append(np.nan)
             vfp_table_numbers.append(UNSET_INT)
             artificial_lift_quantities.append(0.0)
-            limit_columns.extend((), reserved=reserved_limits.get(name, ()))  # type: ignore[arg-type]
+            limit_columns.extend((), reserved=reserved_limits.get(name, ()))
             continue
 
         if isinstance(control, InjectorControl):
@@ -2386,7 +2376,7 @@ def compile_well_controls(
         artificial_lift_quantities.append(getattr(control, "artificial_lift_quantity", 0.0))
         limit_columns.extend(
             getattr(control, "limits", ()),
-            reserved=reserved_limits.get(name, ()),  # type: ignore[arg-type]
+            reserved=reserved_limits.get(name, ()),
         )
 
     dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
@@ -2519,7 +2509,7 @@ def compile_group_controls(
                 )
             )
         member_offsets.append(len(member_well_indices))
-        limit_columns.extend(control.limits)
+        limit_columns.extend(control.limits, reserved=control.reserved_limits)
 
     dtype = np.dtype(dtype) if dtype is not None else get_compute_dtype()
     (

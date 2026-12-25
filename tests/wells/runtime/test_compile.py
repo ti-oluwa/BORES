@@ -17,6 +17,7 @@ def build_compiled_controls() -> CompiledWellControls:
         InjectorControlMode,
         ProducerControl,
         ProducerControlMode,
+        WellControls,
     )
     from bores.wells.runtime.compile import compile_well_controls
 
@@ -42,7 +43,11 @@ def build_compiled_controls() -> CompiledWellControls:
             vfp_table=4,
         ),
     }
-    return compile_well_controls(names=["P1", "I1", "P2"], controls=controls, wells=wells)
+    return compile_well_controls(
+        names=["P1", "I1", "P2"],
+        controls=WellControls(controls=controls),
+        wells=wells,  # type: ignore[arg-type]
+    )
 
 
 class TestVfpControls:

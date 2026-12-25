@@ -33,20 +33,27 @@ from bores.wells.controls import (
     WellTargetMode,
     WorkoverAction,
 )
+from bores.wells.groups import GroupControl, GroupInjectorControlMode
 from bores.wells.hydraulics.vfp import VFPTables
 from bores.wells.mappings import (
     INJECTOR_CONTROL_MODE_MAP,
     PRODUCER_CONTROL_MODE_MAP,
     WELTARG_TARGET_FIELD,
+    get_weltarg_limit,
 )
 from bores.wells.runtime.compile import (
+    FLUID_PHASE_TAG,
+    GROUP_INJECTOR_MODE_TAG,
+    GROUP_PRODUCER_MODE_TAG,
     INJECTOR_KIND,
     UNSET_INT,
+    CompiledGroupControls,
     CompiledGroupLimits,
     CompiledLimits,
     CompiledPerforations,
     CompiledWellControls,
     CompiledWellSystem,
+    GroupKind,
     LimitKind,
     get_well_status_tag,
 )
@@ -69,7 +76,9 @@ __all__ = [
     "MultiplyConnectionFactors",
     "OpenWells",
     "RateThreshold",
+    "SetGroupControl",
     "SetGroupLimit",
+    "SetGuideRates",
     "SetLimits",
     "SetWellControls",
     "SetWellLift",
@@ -407,6 +416,9 @@ def get_many_matching_connection_rows(
         )
     return np.concatenate(rows_per_well), counts  # type: ignore[return-value]
 
+
+LIMIT_KINDS = {"bhp": LimitKind.BHP, "thp": LimitKind.THP, "rate": LimitKind.RATE}
+"""The limit kind of each `get_weltarg_limit` kind."""
 
 TARGET_SETTERS = {
     "target_rate": lambda controls, well_row, value: controls.set_target_rate(
@@ -956,6 +968,7 @@ class SetWellTargets(Action["CompiledBlackOilModel"]):
 
         resolved_modes: list[ProducerControlMode | InjectorControlMode] = []
         by_target_field: dict[str, list[tuple[Integer, Number]]] = {}
+        limit_writes: list[tuple[str, Integer, str, RateQuantity | None, str, Number]] = []
         for index, (well_name, well_row) in enumerate(
             zip(self.well_names, well_rows, strict=True)
         ):
@@ -964,12 +977,21 @@ class SetWellTargets(Action["CompiledBlackOilModel"]):
             mode_map = INJECTOR_CONTROL_MODE_MAP if is_injector else PRODUCER_CONTROL_MODE_MAP
             deck_mode = one_mode.value
             try:
-                resolved_modes.append(mode_map[deck_mode])
+                named_mode = mode_map[deck_mode]
             except KeyError:
                 raise ValidationError(
                     f"Control mode {one_mode.name} doesn't apply to "
                     f"{'an injector' if is_injector else 'a producer'} ({well_name!r})."
                 ) from None
+
+            current_mode = controls.get_control_mode(well_row=well_row)
+            as_limit = (
+                None
+                if named_mode is current_mode
+                else get_weltarg_limit(deck_mode=deck_mode, is_injector=is_injector)
+            )
+            # A well held to another quantity keeps its mode, and the value is the limit on this one
+            resolved_modes.append(current_mode if as_limit is not None else named_mode)
 
             target_field = WELTARG_TARGET_FIELD[deck_mode]
             if target_field is None:
@@ -990,9 +1012,29 @@ class SetWellTargets(Action["CompiledBlackOilModel"]):
                     if is_injector
                     else None,
                 )
-            by_target_field.setdefault(target_field, []).append((well_row, value))
+            if as_limit is not None:
+                kind, quantity, bound = as_limit
+                limit_writes.append((well_name, well_row, kind, quantity, bound, value))
+            else:
+                by_target_field.setdefault(target_field, []).append((well_row, value))
 
+        # Every limit row is found before anything is written, so a limit the run has no row for
+        # leaves the wells as they were
+        limit_rows = find_limit_rows(
+            limits=controls.limits,
+            well_names=[write[0] for write in limit_writes],
+            well_rows=np.asarray([write[1] for write in limit_writes], dtype=np.intp),  # type: ignore[arg-type]
+            kinds=[LIMIT_KINDS[write[2]] for write in limit_writes],
+            quantities=[write[3] for write in limit_writes],
+        )
         controls.set_control_mode(well_row=well_rows, mode=resolved_modes)
+        for row, write in zip(limit_rows, limit_writes, strict=True):
+            setter = (
+                controls.limits.set_min_value
+                if write[4] == "min"
+                else controls.limits.set_max_value
+            )
+            setter(row=np.asarray([row]), value=write[5])  # type: ignore[arg-type]
         for target_field, pairs in by_target_field.items():
             setter = TARGET_SETTERS[target_field]
             setter(controls, [row for row, _ in pairs], [value for _, value in pairs])
@@ -1392,6 +1434,86 @@ class SetGroupLimit(Action["CompiledBlackOilModel"]):
             limits.set_workover_action(row=row, action=self.workover_action)
         if self.end_run is not None:
             limits.set_end_run(row=row, end_run=self.end_run)
+        return model
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class SetGroupControl(Action["CompiledBlackOilModel"]):
+    """
+    Changes a group's control mode and target, in place. A deck `GCONPROD` or `GCONINJE` after the
+    start of the run loads as one of these.
+
+    The group must have a row from the start of the run, as a group named by any `GCONPROD` or
+    `GCONINJE` of the deck has, and the new mode must be of the group's own kind.
+    """
+
+    group_name: str
+    """The group to act on."""
+
+    control: GroupControl
+    """The new control: its mode, target rate and, for an injection group, injected phase."""
+
+    def __call__(
+        self, model: "CompiledBlackOilModel", context: ScheduleContext
+    ) -> "CompiledBlackOilModel":
+        """
+        Writes the group's control mode, target rate and injected phase.
+
+        :param model: The model to change.
+        :param context: The current moment's context. Unused.
+        :returns: `model`, with the group's control changed.
+        :raises ValidationError: If the group has no row, or the mode is not of its kind.
+        """
+        group_row, wells = resolve_group(model=model, group_name=self.group_name)
+        controls = typing.cast("CompiledGroupControls", wells.group_controls)
+        control = self.control.convert(model.unit_system)
+        is_injector_mode = isinstance(control.mode, GroupInjectorControlMode)
+        if is_injector_mode != (controls.group_kinds[group_row] == GroupKind.INJECTOR):
+            raise ValidationError(
+                f"Group {self.group_name!r} is "
+                f"{'an injection' if not is_injector_mode else 'a production'} group, and "
+                f"{control.mode} is a mode of the other kind."
+            )
+        tags = GROUP_INJECTOR_MODE_TAG if is_injector_mode else GROUP_PRODUCER_MODE_TAG
+        controls.control_modes[group_row] = tags[control.mode]  # type: ignore[index]
+        controls.target_rates[group_row] = (
+            np.nan if control.target_rate is None else control.target_rate
+        )
+        if is_injector_mode:
+            controls.injected_phases[group_row] = (
+                UNSET_INT
+                if control.injected_phase is None
+                else FLUID_PHASE_TAG[control.injected_phase]
+            )
+        return model
+
+
+@attrs.frozen(kw_only=True, slots=True)
+class SetGuideRates(Action["CompiledBlackOilModel"]):
+    """Changes wells' guide rates, in place. A deck `WGRUPCON` after the start of the run loads as one of these."""
+
+    well_names: tuple[str, ...] = attrs.field(
+        converter=tuple, validator=attrs.validators.min_len(1)
+    )
+    """The wells to act on."""
+
+    guide_rates: Number | tuple[Number, ...]
+    """The new guide rate: one value for every well, or one for each."""
+
+    def __call__(
+        self, model: "CompiledBlackOilModel", context: ScheduleContext
+    ) -> "CompiledBlackOilModel":
+        """
+        Writes the guide rates.
+
+        :param model: The model to change.
+        :param context: The current moment's context. Unused.
+        :returns: `model`, with the guide rates changed.
+        :raises ValidationError: If a well has no row, or a number of values does not match.
+        """
+        well_rows, wells = resolve_wells(model=model, well_names=self.well_names)
+        values = as_list(self.guide_rates, count=len(self.well_names), field_name="guide_rates")
+        wells.controls.set_guide_rate(well_row=well_rows, value=np.asarray(values, dtype=float))  # type: ignore[arg-type]
         return model
 
 

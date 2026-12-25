@@ -32,6 +32,7 @@ def build_compiled_controls() -> CompiledWellControls:
         InjectorControlMode,
         ProducerControl,
         ProducerControlMode,
+        WellControls,
     )
     from bores.wells.runtime.compile import compile_well_controls
 
@@ -57,7 +58,9 @@ def build_compiled_controls() -> CompiledWellControls:
             vfp_table=4,
         ),
     }
-    return compile_well_controls(names=["P1", "I1", "P2"], controls=controls, wells=wells)
+    return compile_well_controls(
+        names=["P1", "I1", "P2"], controls=WellControls(controls=controls), wells=wells
+    )
 
 
 def lift_model() -> SimpleNamespace:
@@ -750,3 +753,198 @@ class TestReissuedLimits:
             (LimitKind.RATE, RateQuantity.LIQUID),
             (LimitKind.ECONOMIC, EconomicQuantity.OIL_RATE),
         }
+
+
+class TestWeltargNamingAnotherQuantity:
+    """BEHAVIOUR CHANGE: a `WELTARG` for a quantity the well is not held to sets that limit and keeps the mode."""
+
+    @staticmethod
+    def model_with_oil_limit_row(*, reserved: bool) -> SimpleNamespace:
+        from bores.types import FluidPhase
+        from bores.wells.controls import (
+            InjectorControl,
+            InjectorControlMode,
+            ProducerControl,
+            ProducerControlMode,
+            RateQuantity,
+            WellControls,
+        )
+        from bores.wells.runtime.compile import LimitKind, compile_well_controls
+
+        wells = {
+            "P1": types.SimpleNamespace(well_type=WellType.PRODUCER),
+            "I1": types.SimpleNamespace(well_type=WellType.INJECTOR),
+        }
+        controls = WellControls(
+            controls={
+                "P1": ProducerControl(mode=ProducerControlMode.BHP, target_bhp=1000.0),
+                "I1": InjectorControl(
+                    injected_phase=FluidPhase.WATER,
+                    mode=InjectorControlMode.RATE,
+                    target_rate=300.0,
+                ),
+            },
+            unit_system=UnitSystem.FIELD,
+            reserved_limits={"P1": ((LimitKind.RATE, RateQuantity.OIL),)} if reserved else {},
+        )
+        compiled = compile_well_controls(names=["P1", "I1"], controls=controls, wells=wells)
+        rows = {"P1": 0, "I1": 1}
+        return types.SimpleNamespace(
+            wells=types.SimpleNamespace(
+                controls=compiled,
+                well_row=lambda *, name: (
+                    [rows[one] for one in name] if isinstance(name, (list, tuple)) else rows[name]
+                ),
+            )
+        )
+
+    def test_a_rate_named_for_a_pressure_controlled_producer_is_its_rate_limit(self) -> None:
+        from bores.wells.controls import ProducerControlMode, RateQuantity, WellTargetMode
+        from bores.wells.runtime.compile import LimitKind
+        from bores.wells.schedule import SetWellTargets
+
+        model = self.model_with_oil_limit_row(reserved=True)
+        SetWellTargets(well_names=("P1",), control_mode=WellTargetMode.OIL_RATE, value=500.0)(
+            model, None
+        )
+        controls = model.wells.controls
+        assert controls.get_control_mode(well_row=0) is ProducerControlMode.BHP
+        row = controls.limits.find_limit_row(
+            well_row=0, kind=LimitKind.RATE, quantity=RateQuantity.OIL
+        )
+        assert controls.limits.max_values[row] == 500.0
+
+    def test_a_row_the_run_has_none_for_changes_nothing(self) -> None:
+        from bores.wells.controls import WellTargetMode
+        from bores.wells.schedule import SetWellTargets
+
+        model = self.model_with_oil_limit_row(reserved=False)
+        before = model.wells.controls.control_modes.copy()
+        with pytest.raises(ValidationError):
+            SetWellTargets(well_names=("P1",), control_mode=WellTargetMode.OIL_RATE, value=500.0)(
+                model, None
+            )
+        assert model.wells.controls.control_modes.tolist() == before.tolist()
+
+    def test_the_wells_own_quantity_is_still_its_target(self) -> None:
+        from bores.wells.controls import ProducerControlMode, WellTargetMode
+        from bores.wells.schedule import SetWellTargets
+
+        model = self.model_with_oil_limit_row(reserved=True)
+        SetWellTargets(well_names=("P1",), control_mode=WellTargetMode.BHP, value=1200.0)(
+            model, None
+        )
+        controls = model.wells.controls
+        assert controls.get_control_mode(well_row=0) is ProducerControlMode.BHP
+        assert controls.target_bhps[0] == 1200.0
+
+    def test_a_loaded_control_keeps_its_mode_and_takes_the_limit(self) -> None:
+        from bores.wells.controls import BHPLimit, ProducerControl, ProducerControlMode
+        from bores.wells.deck import apply_weltarg
+
+        control = ProducerControl(
+            mode=ProducerControlMode.LIQUID_RATE,
+            target_rate=500.0,
+            limits=(BHPLimit(min_value=500.0, max_value=2000.0),),
+        )
+        changed = apply_weltarg(
+            control, {"control_mode": "BHP", "value": 1200.0}, UnitSystem.FIELD
+        )
+        assert changed.mode is ProducerControlMode.LIQUID_RATE
+        assert changed.target_rate == 500.0
+        assert changed.limits == (BHPLimit(min_value=1200.0, max_value=2000.0),)
+
+
+class TestGroupControlsLaterInTheSchedule:
+    """A group's control and a well's guide rate can change after the start of the run."""
+
+    @staticmethod
+    def group_model() -> SimpleNamespace:
+        from bores.wells.groups import GroupControl, GroupControls, GroupProducerControlMode
+        from bores.wells.runtime.compile import compile_group_controls
+
+        compiled = compile_group_controls(
+            GroupControls(
+                controls={"G": GroupControl(mode=GroupProducerControlMode.NONE)},
+                unit_system=UnitSystem.FIELD,
+            ),
+            wells={"P1": types.SimpleNamespace(group="G")},
+            names=["P1"],
+        )
+        return types.SimpleNamespace(
+            unit_system=UnitSystem.FIELD, wells=types.SimpleNamespace(group_controls=compiled)
+        )
+
+    def test_a_group_is_given_a_mode_and_a_target(self) -> None:
+        from bores.wells.groups import GroupControl, GroupProducerControlMode
+        from bores.wells.runtime.compile import GROUP_PRODUCER_MODE_TAG
+        from bores.wells.schedule import SetGroupControl
+
+        model = self.group_model()
+        SetGroupControl(
+            group_name="G",
+            control=GroupControl(mode=GroupProducerControlMode.OIL_RATE, target_rate=1500.0),
+        )(model, None)
+        controls = model.wells.group_controls
+        assert (
+            controls.control_modes[0] == GROUP_PRODUCER_MODE_TAG[GroupProducerControlMode.OIL_RATE]
+        )
+        assert controls.target_rates[0] == 1500.0
+
+    def test_a_mode_of_the_other_kind_is_refused_and_nothing_changes(self) -> None:
+        from bores.wells.groups import GroupControl, GroupInjectorControlMode
+        from bores.wells.schedule import SetGroupControl
+
+        model = self.group_model()
+        before = model.wells.group_controls.control_modes.copy()
+        with pytest.raises(ValidationError):
+            SetGroupControl(
+                group_name="G", control=GroupControl(mode=GroupInjectorControlMode.RATE)
+            )(model, None)
+        assert model.wells.group_controls.control_modes.tolist() == before.tolist()
+
+    def test_guide_rates_are_written_to_the_wells(self) -> None:
+        from bores.wells.schedule import SetGuideRates
+
+        model = control_model()
+        SetGuideRates(well_names=("P1", "P2"), guide_rates=(2.0, 5.0))(model, None)
+        assert model.wells.controls.guide_rates[[0, 2]].tolist() == [2.0, 5.0]
+
+    def test_a_group_first_controlled_later_has_a_row_from_the_start(self, tmp_path: Path) -> None:
+        from bores.wells.deck import load_group_controls
+        from bores.wells.groups import GroupProducerControlMode
+
+        deck = deck_from(
+            tmp_path,
+            "TSTEP\n 30 /\nGCONPROD\n 'G' ORAT 1500 /\n/\nTSTEP\n 30 /\n",
+        )
+        controls = load_group_controls(deck, current_time=0.0)
+        assert controls["G"].mode is GroupProducerControlMode.NONE
+
+
+SPE9_GROUP_DECK = Path(__file__).resolve().parents[2] / "data" / "spe9" / "SPE9_CP_GROUP.DATA"
+
+
+@pytest.mark.skipif(
+    not SPE9_GROUP_DECK.exists(), reason="the SPE9 group deck is not in this checkout"
+)
+class TestSpe9GroupDeck:
+    """`SPE9_CP_GROUP.DATA` sets its group control at 300 days and withdraws it at 360."""
+
+    def test_the_group_has_a_row_and_its_controls_are_in_the_schedule(self) -> None:
+        from bores.wells.deck import load_group_controls, load_well_schedule
+        from bores.wells.groups import GroupProducerControlMode
+        from bores.wells.schedule import SetGroupControl
+
+        deck = DeckFile(SPE9_GROUP_DECK, encoding="utf-8")
+        controls = load_group_controls(deck, current_time=0.0)
+        assert controls["P"].mode is GroupProducerControlMode.NONE
+
+        items = [
+            item
+            for item in load_well_schedule(deck, compiled_at=0.0)
+            if isinstance(item.action, SetGroupControl)
+        ]
+        modes = [item.action.control.mode for item in items]
+        assert modes == [GroupProducerControlMode.OIL_RATE, GroupProducerControlMode.NONE]
+        assert items[0].action.control.target_rate == pytest.approx(1500.0)

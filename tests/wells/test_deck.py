@@ -1011,7 +1011,9 @@ class TestDeckGasUnitConversion:
 
         def test_a_gas_rate_target_is_converted(self) -> None:
             control = apply_weltarg(
-                self.producer(), {"control_mode": "GRAT", "value": 3000.0}, FIELD
+                self.producer(ProducerControlMode.GAS_RATE),
+                {"control_mode": "GRAT", "value": 3000.0},
+                FIELD,
             )
             assert control.target_rate == pytest.approx(3.0e6)
 
@@ -1030,7 +1032,9 @@ class TestDeckGasUnitConversion:
 
         def test_a_pressure_target_is_not_converted(self) -> None:
             control = apply_weltarg(
-                self.producer(), {"control_mode": "BHP", "value": 1500.0}, FIELD
+                ProducerControl(mode=ProducerControlMode.BHP, target_bhp=1.0, unit_system=FIELD),
+                {"control_mode": "BHP", "value": 1500.0},
+                FIELD,
             )
             assert control.target_bhp == pytest.approx(1500.0)
 
