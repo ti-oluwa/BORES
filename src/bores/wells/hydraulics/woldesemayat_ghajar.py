@@ -1,4 +1,17 @@
-"""Woldesemayat and Ghajar (2007) wellbore hydraulics."""
+"""
+Woldesemayat and Ghajar (2007) wellbore hydraulics.
+
+References:
+    Woldesemayat, M. A. and Ghajar, A. J. (2007). Comparison of void fraction correlations for
+        different flow patterns in upward vertical two-phase flow in pipes. International Journal
+        of Multiphase Flow 33(4), 347-370 (to verify volume and pages).
+    Colebrook, C. F. (1939). Turbulent flow in pipes, with particular reference to the transition
+        region between the smooth and rough pipe laws. Journal of the Institution of Civil
+        Engineers 11(4), 133-156.
+
+A drift-flux void-fraction correlation (the in-situ gas fraction) for upward vertical two-phase
+flow; the module states how the pressure drop is built from it.
+"""
 
 import math
 import typing

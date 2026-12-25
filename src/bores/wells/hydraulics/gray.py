@@ -1,4 +1,16 @@
-"""Gray (1974) wellbore hydraulics, API 14B form."""
+"""
+Gray (1974) wellbore hydraulics, API 14B form.
+
+References:
+    Gray, H. E. (1974). Vertical flow correlation in gas wells. In: User Manual for API 14B,
+        Subsurface Controlled Safety Valve Sizing Computer Program, Appendix B. American Petroleum
+        Institute, Dallas.
+    Colebrook, C. F. (1939). Turbulent flow in pipes, with particular reference to the transition
+        region between the smooth and rough pipe laws. Journal of the Institution of Civil
+        Engineers 11(4), 133-156.
+
+API 14B form of the Gray correlation, for gas wells with condensate or water.
+"""
 
 import math
 import typing

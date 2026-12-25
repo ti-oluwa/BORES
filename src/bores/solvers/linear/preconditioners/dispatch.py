@@ -6,6 +6,17 @@ A preconditioner is one of `KINDS`. The arrays it holds are in `PreconditionerDa
 `LinearWorkspace` once and refilled on every setup, so a setup allocates nothing once the pattern is
 settled. The kernels read the data and its integer kind, so one compiled solver serves every
 preconditioner.
+
+References:
+    Meijerink, J. A. and van der Vorst, H. A. (1977). An iterative solution method for linear
+        systems of which the coefficient matrix is a symmetric M-matrix. Mathematics of Computation
+        31(137), 148-162.
+    Wallis, J. R. (1983). Incomplete Gaussian elimination as a preconditioning for generalized
+        conjugate gradient acceleration. SPE 12265, SPE Reservoir Simulation Symposium.
+    Wallis, J. R., Kendall, R. P. and Little, T. E. (1985). Constrained residual acceleration of
+        conjugate residual methods. SPE 13536, SPE Reservoir Simulation Symposium.
+    Notay, Y. (2010). An aggregation-based algebraic multigrid method. Electronic Transactions on
+        Numerical Analysis 37, 123-146 (to verify that this is the pairing variant used).
 """
 
 import numba

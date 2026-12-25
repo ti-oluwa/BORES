@@ -9,6 +9,17 @@ Cells without a row are never touched.
 
 Both kernels are parallel over rows. Each writes only its own row, and output arrays are bound to
 locals first, because numba does not write back arrays held in tuples from a parallel loop.
+
+References:
+    Appleyard, J. R., Cheshire, I. M. and Pollard, R. K. (1981). Special techniques for fully-
+        implicit simulators. Proceedings of the European Symposium on Enhanced Oil Recovery,
+        Bournemouth, 395-408 (to verify pages).
+    Coats, K. H. (1982). Reservoir simulation: state of the art. Journal of Petroleum Technology
+        34(8), 1633-1642.
+
+The saturation that would cross its critical value stops 1e-6 above it (the Appleyard rule, as the
+code states); the rows that leave their regime take the part of the update that reaches the edge
+and are then switched.
 """
 
 import numba

@@ -1,4 +1,15 @@
-"""Beggs & Brill (1973) two-phase slip wellbore hydraulics."""
+"""
+Beggs & Brill (1973) two-phase slip wellbore hydraulics.
+
+References:
+    Beggs, H. D. and Brill, J. P. (1973). A study of two-phase flow in inclined pipes. Journal of
+        Petroleum Technology 25(5), 607-617.
+    Colebrook, C. F. (1939). Turbulent flow in pipes, with particular reference to the transition
+        region between the smooth and rough pipe laws. Journal of the Institution of Civil
+        Engineers 11(4), 133-156.
+
+Friction uses a simplified correlation or Colebrook's equation (`method`), as the module states.
+"""
 
 import math
 import typing

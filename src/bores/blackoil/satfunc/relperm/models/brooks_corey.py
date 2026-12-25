@@ -1,4 +1,17 @@
-"""Brooks-Corey relative permeability model and table."""
+"""
+Brooks-Corey relative permeability model and table.
+
+References:
+    Brooks, R. H. and Corey, A. T. (1964). Hydraulic properties of porous media. Hydrology Paper 3,
+        Colorado State University, Fort Collins.
+    Corey, A. T. (1954). The interrelation between gas and oil relative permeabilities. Producers
+        Monthly 19(1), 38-41.
+    Baker, L. E. (1988). Three-phase relative permeability correlations. SPE 17369, SPE/DOE
+        Enhanced Oil Recovery Symposium.
+
+Water and gas follow Corey power laws of their own saturation; the oil curve mixes the two oil
+curves with a three-phase rule (see `mixing_rules.py`).
+"""
 
 import typing
 

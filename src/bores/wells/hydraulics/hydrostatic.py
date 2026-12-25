@@ -1,4 +1,11 @@
-"""Connection pressures from the weight of the fluid between connections."""
+"""
+Connection pressures from the weight of the fluid between connections.
+
+References:
+
+
+Method: the hydrostatic head of the fluid between connections; textbook physics, no source needed.
+"""
 
 import typing
 

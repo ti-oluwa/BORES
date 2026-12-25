@@ -13,6 +13,13 @@ that cell.
 **Fault handling**: named faults from `fault_records` are first resolved to
 shared face indices. Cell pairs in the fault IJK range that share no geometric
 face are not connected and are skipped.
+
+References:
+
+
+Method: the corner-point (pillar) grid format, in which each cell is given by eight corner depths
+on four pillars (`COORD`, `ZCORN`) with an `ACTNUM` activity flag. It follows the deck format's
+documented geometry; pinch-out and fault handling are BORES's own and are described above.
 """
 
 import enum

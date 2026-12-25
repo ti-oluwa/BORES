@@ -1,3 +1,16 @@
+"""
+Equation-of-state properties through CoolProp, and the validation and conversions the correlations share.
+
+References:
+    Bell, I. H., Wronski, J., Quoilin, S. and Lemort, V. (2014). Pure and pseudo-pure fluid
+        thermophysical property evaluation and the open-source thermophysical property library
+        CoolProp. Industrial and Engineering Chemistry Research 53(6), 2498-2508.
+
+Densities, viscosities and compressibility factors of fluids that are not correlated come from
+CoolProp; the equation of state it uses for each fluid is that fluid's reference equation in
+CoolProp, not a choice of BORES.
+"""
+
 import functools
 import logging
 import typing

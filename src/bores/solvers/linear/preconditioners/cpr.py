@@ -2,6 +2,18 @@
 The constrained pressure residual preconditioner: the pressure weights of each cell, the pressure
 matrix they make, and the two-stage application of a multigrid solve of the pressure equations
 followed by an ILU(0) sweep on what that leaves.
+
+References:
+    Wallis, J. R. (1983). Incomplete Gaussian elimination as a preconditioning for generalized
+        conjugate gradient acceleration. SPE 12265, SPE Reservoir Simulation Symposium.
+    Wallis, J. R., Kendall, R. P. and Little, T. E. (1985). Constrained residual acceleration of
+        conjugate residual methods. SPE 13536, SPE Reservoir Simulation Symposium.
+
+The first stage solves the pressure equation of weighted equations, the second stage an ILU(0) (or
+Jacobi) sweep on what remains, as in constrained pressure residual preconditioning. The pressure
+weights are the pressure row of the inverse of the cell's diagonal block, scaled by its largest
+entry; Wallis's own choice and other weightings differ, and no paper is cited for this one (to
+verify).
 """
 
 import numba

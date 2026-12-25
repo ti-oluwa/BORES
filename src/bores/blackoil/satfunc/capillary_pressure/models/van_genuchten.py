@@ -1,4 +1,10 @@
-"""Van Genuchten capillary pressure model and table."""
+"""
+Van Genuchten capillary pressure model and table.
+
+References:
+    van Genuchten, M. T. (1980). A closed-form equation for predicting the hydraulic conductivity
+        of unsaturated soils. Soil Science Society of America Journal 44(5), 892-898.
+"""
 
 import typing
 

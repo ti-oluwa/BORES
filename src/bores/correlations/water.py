@@ -1,3 +1,32 @@
+"""
+Water and brine correlations: density, viscosity, formation volume factor, compressibility, gas solubility and vapor pressure.
+
+References:
+    McCain, W. D. Jr. (1990). The Properties of Petroleum Fluids, 2nd ed. PennWell, Tulsa.
+    McCain, W. D. Jr. (1991). Reservoir-fluid property correlations - state of the art. SPE
+        Reservoir Engineering 6(2), 266-272.
+    Batzle, M. and Wang, Z. (1992). Seismic properties of pore fluids. Geophysics 57(11),
+        1396-1408.
+    Dodson, C. R. and Standing, M. B. (1944). Pressure-volume-temperature and solubility relations
+        for natural-gas-water mixtures. Drilling and Production Practice, API, 173-179 (to verify
+        pages).
+    Wagner, W. and Pruss, A. (1993). International equations for the saturation properties of
+        ordinary water substance. Revised according to the International Temperature Scale of 1990.
+        Journal of Physical and Chemical Reference Data 22(3), 783-787.
+    Spycher, N., Pruess, K. and Ennis-King, J. (2003). CO2-H2O mixtures in the geological
+        sequestration of CO2. I. Assessment and calculation of mutual solubilities from 12 to 100 C
+        and up to 600 bar. Geochimica et Cosmochimica Acta 67(16), 3015-3031.
+    Duan, Z. and Sun, R. (2003). An improved model calculating CO2 solubility in pure water and
+        aqueous NaCl solutions from 273 to 533 K and from 0 to 2000 bar. Chemical Geology 193(3-4),
+        257-271.
+
+Methane solubility is the McCain correlation between 100 and 400 F and CO2 solubility the Duan and
+Sun model; every other gas uses Henry's law with a Setschenow salting-out term, which treats the
+gas as ideal and so overestimates the solubility at high pressure (as the function states). The effect of dissolved gas on the compressibility of the liquid is the Dodson and Standing form,
+and `compute_water_compressibility` documents how the salinity enters (the source of that part is
+to verify).
+"""
+
 import logging
 import typing
 

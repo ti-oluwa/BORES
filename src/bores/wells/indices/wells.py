@@ -12,6 +12,18 @@ Peaceman equation.
 Cells that aren't locally Cartesian-like fall back to an isotropic equivalent-radius
 formulation instead, since Peaceman's anisotropic radius formula assumes a clean
 local (dx, dy, dz) frame that a distorted or unstructured cell doesn't have.
+
+References:
+    Peaceman, D. W. (1978). Interpretation of well-block pressures in numerical reservoir
+        simulation. SPE Journal 18(3), 183-194.
+    Peaceman, D. W. (1983). Interpretation of well-block pressures in numerical reservoir
+        simulation with nonsquare grid blocks and anisotropic permeability. SPE Journal 23(3),
+        531-543.
+
+Where the code differs from the published form: a cell that is not locally Cartesian-like uses an
+isotropic equivalent-radius form instead of Peaceman's anisotropic radius, because the formula
+needs a clean local frame. The additive constant of `ln(r0 / rw) + skin` is a constant of BORES,
+set in `bores.constants` (`WELL_INDEX_REGIME_CONSTANT`).
 """
 
 import typing

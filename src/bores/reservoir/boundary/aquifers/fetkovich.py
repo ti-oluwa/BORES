@@ -1,3 +1,17 @@
+"""
+The Fetkovich aquifer.
+
+References:
+    Fetkovich, M. J. (1971). A simplified approach to water influx calculations - finite aquifer
+        systems. Journal of Petroleum Technology 23(7), 814-828.
+    Ahmed, T. (2010). Reservoir Engineering Handbook, 4th ed. Gulf Professional Publishing,
+        Burlington.
+
+The recurrence is Fetkovich (1971) Eqs. 8 to 10 and the initial encroachable water his Eq. 3, as
+the class documents. BORES moves the aquifer's pressure to the depth of the faces it keeps when a
+face has no solver row (`restrict_to_faces`), which the paper does not have.
+"""
+
 import math
 import typing
 

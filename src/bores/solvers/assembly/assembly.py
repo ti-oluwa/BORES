@@ -19,6 +19,15 @@ the connection's own orientation (owner first), whichever side the row is on. Th
 connection therefore compute bitwise the same flux, and each writes only its own residual row and
 its own block row, so no atomics are needed. The Jacobian block `[c, j]` is
 `d R[c] / d x[j]`.
+
+References:
+    Aziz, K. and Settari, A. (1979). Petroleum Reservoir Simulation. Applied Science Publishers,
+        London.
+    Peaceman, D. W. (1977). Fundamentals of Numerical Reservoir Simulation. Elsevier, Amsterdam.
+
+Method: the two-point flux approximation with single-point upstream weighting of the mobilities,
+and the potential of each phase with the average of the two cells' densities times the depth
+difference, as written in the module's formulas.
 """
 
 import typing

@@ -1,4 +1,14 @@
-"""No-slip mixture wellbore hydraulics."""
+"""
+No-slip mixture wellbore hydraulics.
+
+References:
+    Colebrook, C. F. (1939). Turbulent flow in pipes, with particular reference to the transition
+        region between the smooth and rough pipe laws. Journal of the Institution of Civil
+        Engineers 11(4), 133-156.
+
+Method: no-slip homogeneous mixture, with the hydrostatic and friction terms of the mixture density
+and viscosity. No paper is cited.
+"""
 
 import math
 import typing

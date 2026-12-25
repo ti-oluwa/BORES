@@ -1,3 +1,31 @@
+"""
+Oil correlations: gravity, formation volume factor, solution gas-oil ratio, bubble point, viscosity, compressibility, and the Todd-Longstaff miscible mixing.
+
+References:
+    Standing, M. B. (1947). A pressure-volume-temperature correlation for mixtures of California
+        oils and gases. Drilling and Production Practice, API, 275-287.
+    Standing, M. B. (1981). Volumetric and Phase Behavior of Oil Field Hydrocarbon Systems, 9th
+        printing. Society of Petroleum Engineers, Dallas.
+    Vazquez, M. and Beggs, H. D. (1980). Correlations for fluid physical property prediction.
+        Journal of Petroleum Technology 32(6), 968-970.
+    Beggs, H. D. and Robinson, J. R. (1975). Estimating the viscosity of crude oil systems. Journal
+        of Petroleum Technology 27(9), 1140-1141.
+    Egbogah, E. O. and Ng, J. T. (1990). An improved temperature-viscosity correlation for crude
+        oil systems. Journal of Petroleum Science and Engineering 4(3), 197-200.
+    Todd, M. R. and Longstaff, W. J. (1972). The development, testing, and application of a
+        numerical simulator for predicting miscible flood performance. Journal of Petroleum
+        Technology 24(7), 874-882.
+    McCain, W. D. Jr. (1991). Reservoir-fluid property correlations - state of the art. SPE
+        Reservoir Engineering 6(2), 266-272.
+
+Where the code differs from the published form: the saturated formation volume factor uses the
+Standing form up to 100 F and the Vazquez and Beggs form above it (see
+`compute_oil_formation_volume_factor`). The bubble point estimate of Standing uses the exact
+exponent `1 / 1.2048` where the paper rounds it to 0.83. The dead oil viscosity is the Egbogah and
+Ng (1990) modification of Beggs and Robinson, with the undersaturated branch of Vazquez and Beggs,
+as each function states.
+"""
+
 import logging
 
 import numba  # type: ignore[import-untyped]

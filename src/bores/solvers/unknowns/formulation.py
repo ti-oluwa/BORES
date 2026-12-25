@@ -13,6 +13,16 @@ water and another phase, then `X` when there is a third unknown. A gas-water sys
 
 **Reference state.** The first release of the solver refuses what it cannot yet solve (vaporized
 water beside oil, miscibility, oil and gas without water) instead of solving it wrongly.
+
+References:
+    Coats, K. H. (1982). Reservoir simulation: state of the art. Journal of Petroleum Technology
+        34(8), 1633-1642.
+    Peaceman, D. W. (1977). Fundamentals of Numerical Reservoir Simulation. Elsevier, Amsterdam.
+
+Method: the black-oil equations in fully implicit form with pressure, water saturation and a third
+variable (the gas saturation, or the dissolved or vaporized ratio while the gas phase is absent)
+that switches with the cell's regime. The component and phase bookkeeping, and the vaporized water
+extension, are BORES's own.
 """
 
 import enum

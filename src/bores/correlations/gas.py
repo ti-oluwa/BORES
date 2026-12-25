@@ -1,3 +1,35 @@
+"""
+Gas correlations: gravity, pseudocritical properties, compressibility factor, density, viscosity and compressibility, and the CO2 equation of state.
+
+References:
+    Lee, A. L., Gonzalez, M. H. and Eakin, B. E. (1966). The viscosity of natural gases. Journal of
+        Petroleum Technology 18(8), 997-1000.
+    Hall, K. R. and Yarborough, L. (1973). A new equation of state for Z-factor calculations. Oil
+        and Gas Journal 71(25), 82-92.
+    Dranchuk, P. M. and Abou-Kassem, J. H. (1975). Calculation of Z factors for natural gases using
+        equations of state. Journal of Canadian Petroleum Technology 14(3), 34-36.
+    Standing, M. B. and Katz, D. L. (1942). Density of natural gases. Transactions of the AIME 146,
+        140-149.
+    Sutton, R. P. (1985). Compressibility factors for high-molecular-weight reservoir gases. SPE
+        14265, SPE Annual Technical Conference and Exhibition.
+    Wichert, E. and Aziz, K. (1972). Calculate Z's for sour gases. Hydrocarbon Processing 51(5),
+        119-122.
+    Carr, N. L., Kobayashi, R. and Burrows, D. B. (1954). Viscosity of hydrocarbon gases under
+        pressure. Transactions of the AIME 201, 264-272.
+    Papay, J. (1968). A termelestechnologiai parameterek valtozasa a gazlelepek muvelese soran.
+        OGIL Musz. Tud. Kozl., Budapest, 267-273 (to verify).
+    Duan, Z., Moller, N. and Weare, J. H. (1992). An equation of state for the CH4-CO2-H2O system:
+        I. Pure systems from 0 to 1000 C and 0 to 8000 bar. Geochimica et Cosmochimica Acta 56(7),
+        2605-2617.
+
+Pseudocritical properties follow Sutton (1985) for the hydrocarbon gas, the Wichert and Aziz (1972)
+correction for H2S and CO2, and the Carr, Kobayashi and Burrows (1954) correction for N2, in that
+order, as `compute_gas_pseudocritical_properties` states. The Z-factor correlations are fits of the
+Standing and Katz chart; Papay is explicit and the least accurate. The Duan, Moller and Weare
+equation of state is written for CO2 with the critical constants and the coefficients of
+`bores.constants`.
+"""
+
 import logging
 import typing
 from collections.abc import Mapping

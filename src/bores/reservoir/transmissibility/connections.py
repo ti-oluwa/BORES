@@ -1,4 +1,15 @@
-"""Connection transmissibilities for unstructured polyhedral grids."""
+"""
+Connection transmissibilities for unstructured polyhedral grids.
+
+References:
+    Aziz, K. and Settari, A. (1979). Petroleum Reservoir Simulation. Applied Science Publishers,
+        London.
+    Peaceman, D. W. (1977). Fundamentals of Numerical Reservoir Simulation. Elsevier, Amsterdam.
+
+Interior faces use the harmonic mean of the two half-transmissibilities, boundary faces the half-
+transmissibility alone; the formulas are the standard two-point flux ones and the code states them
+at `compute_connection_transmissibilities`.
+"""
 
 import typing
 

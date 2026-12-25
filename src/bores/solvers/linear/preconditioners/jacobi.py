@@ -1,6 +1,11 @@
 """
 Block Jacobi: the inverse of every cell's diagonal block, as a preconditioner and as the diagonal
 the multigrid smoothers and CPR read.
+
+References:
+
+
+Method: block Jacobi (the inverse of the diagonal blocks); standard, no paper is cited.
 """
 
 import numba

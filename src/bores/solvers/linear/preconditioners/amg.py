@@ -15,6 +15,14 @@ when the hierarchy is a preconditioner of the coupled system. Every kernel takes
 
 All levels are held in flat arrays: a row of level `l` has the global index `row_offsets[l] + local`,
 and its entries are global too, so a sweep reads one `indptr` and one `indices`.
+
+References:
+    Notay, Y. (2010). An aggregation-based algebraic multigrid method. Electronic Transactions on
+        Numerical Analysis 37, 123-146 (to verify that this is the pairing variant used).
+
+Method: aggregation multigrid with unsmoothed aggregates found by pairing rows with their strongest
+negative coupling, twice per level, and a Galerkin product that is a sum of the fine values. The
+cycle is a symmetric Gauss-Seidel one, fixed so that the operator is linear.
 """
 
 import typing

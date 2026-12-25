@@ -28,6 +28,14 @@ only its diagonal part `w_i^2 * dq/dp_aquifer` is written here. The rest is
 `BoundaryCache.aquifer_rate_derivatives` with the compiled face weights, for the linear operator.
 
 The loop over faces is serial: two faces of one cell write the same block.
+
+References:
+
+
+Boundary faces: the Dirichlet face uses the half-transmissibility with the phase potential from the
+cell to the face, and the aquifer and productivity index faces use the fluxes of
+`reservoir/boundary/cache.py`. The sources of the aquifer models are in
+`reservoir/boundary/aquifers`.
 """
 
 import typing

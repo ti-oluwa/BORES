@@ -7,6 +7,13 @@ member that cannot reach its share leaves the group short of its target. `redist
 lowers its target to what it delivers and gives the shortfall to the members that still have
 headroom, solving them again, until the shortfall clears. Both run over every group in one compiled
 call, in the order of the groups.
+
+References:
+
+
+Method: the group target is shared by guide rate and the shortfall of members that cannot deliver
+is given to those with headroom, iterating until it clears. This follows the documented group
+control behaviour; no paper is cited.
 """
 
 import math

@@ -20,6 +20,12 @@ evaluates both.
 
 Anything else (cubic tables, the compressibility branch of an oil, a wet gas that dissolves in water,
 several salinities) has no fused form, and `PVTTable.get_fused_tables` returns `None` for it.
+
+References:
+
+
+No source: this module computes the same values as `PVTTable` faster. Each value is written to be
+bitwise equal to the query it replaces.
 """
 
 import typing

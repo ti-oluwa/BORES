@@ -1,4 +1,14 @@
-"""LET (Lomeland-Ebeltoft-Thomas) relative permeability model and table."""
+"""
+LET (Lomeland-Ebeltoft-Thomas) relative permeability model and table.
+
+References:
+    Lomeland, F., Ebeltoft, E. and Thomas, W. H. (2005). A new versatile relative permeability
+        correlation. Paper SCA2005-32, International Symposium of the Society of Core Analysts,
+        Toronto.
+
+Form: `kr = kr_max S^L / (S^L + E (1 - S)^T)` for the normalized saturation `S`, with the shape
+parameters L, E and T, as written in `_let_relperm`.
+"""
 
 import typing
 

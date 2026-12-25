@@ -1,4 +1,14 @@
-"""Right-preconditioned BiCGSTAB."""
+"""
+Right-preconditioned BiCGSTAB.
+
+References:
+    van der Vorst, H. A. (1992). Bi-CGSTAB: a fast and smoothly converging variant of Bi-CG for the
+        solution of nonsymmetric linear systems. SIAM Journal on Scientific and Statistical
+        Computing 13(2), 631-644.
+
+Right-preconditioned form with the restart and replacement strategy of this module
+(`MAXIMUM_RESTARTS`, residual replacement, breakdown handling), which the paper does not have.
+"""
 
 import typing
 

@@ -8,6 +8,9 @@ Each table keeps the definitions of its own flow, water and gas axes, and the va
 is looked up with are computed from a well's rates according to them.
 This is the datum-to-surface leg of well hydraulics only; connection-level
 pressure distribution below the datum is unaffected by whether a table is assigned.
+
+Behaviour followed: the `VFPPROD` and `VFPINJ` keywords define the table and the meaning of its
+flow, water and gas axes. Interpolation between table points is multilinear. No paper is cited.
 """
 
 import enum

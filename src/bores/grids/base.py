@@ -1,4 +1,15 @@
-"""Face-based unstructured polyhedral grid for reservoir simulation."""
+"""
+Face-based unstructured polyhedral grid for reservoir simulation.
+
+References:
+    Newell's method for the normal and area of a polygon, described in: Sutherland, I. E., Sproull,
+        R. F. and Schumacker, R. A. (1974). A characterization of ten hidden-surface algorithms.
+        ACM Computing Surveys 6(1), 1-55 (to verify that this is where the method is described).
+
+Cell volumes and centroids come from the divergence theorem: each cell is cut into signed
+tetrahedra from a point to its faces' triangle fans. The method is standard (to verify a citation);
+the signed-tetrahedron form is stated where it is written.
+"""
 
 import enum
 import typing

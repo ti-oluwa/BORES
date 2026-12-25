@@ -1,4 +1,10 @@
-"""Leverett J-function capillary pressure model and table."""
+"""
+Leverett J-function capillary pressure model and table.
+
+References:
+    Leverett, M. C. (1941). Capillary behavior in porous solids. Transactions of the AIME 142,
+        152-169.
+"""
 
 import math
 import typing

@@ -5,6 +5,12 @@ A numerical aquifer is a chain of grid cells that are given an aquifer's volume,
 and are joined to the reservoir by non-neighbour connections. The solver sees ordinary cells and
 ordinary connections, so nothing in it knows about them: `NumericalAquifers.apply` rewrites the
 grid, rock and regions, and the aquifer is what the rewritten cells and connections are.
+
+References:
+
+
+Behaviour followed: `AQUNUM` and `AQUCON` define a chain of cells with an aquifer's volume, depth
+and rock, joined to the grid by non-neighbour connections. No paper is cited.
 """
 
 import typing

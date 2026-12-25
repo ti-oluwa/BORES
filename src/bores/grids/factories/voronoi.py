@@ -1,4 +1,13 @@
-"""Voronoi (PEBI) grid factory for both 2-D extruded and 3-D native tessellations."""
+"""
+Voronoi (PEBI) grid factory for both 2-D extruded and 3-D native tessellations.
+
+References:
+
+
+Method: the Voronoi (PEBI, perpendicular bisector) tessellation of a point set, computed with
+SciPy's Voronoi, so that each cell face is the perpendicular bisector of two neighbouring points.
+No paper is cited.
+"""
 
 import itertools
 import typing

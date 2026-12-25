@@ -1,4 +1,17 @@
-"""Hagedorn & Brown (1965) two-phase slip wellbore hydraulics, with the Griffith bubble-flow correction."""
+"""
+Hagedorn & Brown (1965) two-phase slip wellbore hydraulics, with the Griffith bubble-flow correction.
+
+References:
+    Hagedorn, A. R. and Brown, K. E. (1965). Experimental study of pressure gradients occurring
+        during continuous two-phase flow in small-diameter vertical conduits. Journal of Petroleum
+        Technology 17(4), 475-484.
+    Griffith, P. and Wallis, G. B. (1961). Two-phase slug flow. Journal of Heat Transfer 83(3),
+        307-318 (to verify that this is the bubble-slip source).
+
+The Griffith bubble-flow correction applies at low gas fractions; the slip velocity is
+`GRIFFITH_BUBBLE_SLIP_VELOCITY_FEET_PER_SECOND` in `bores.constants` (0.8 ft/s, to verify against
+the source).
+"""
 
 import math
 import typing

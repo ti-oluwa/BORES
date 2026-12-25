@@ -5,6 +5,16 @@ the forward and backward sweeps that apply it.
 The rows are cut into domains. Each domain is factored and swept on its own, and a coupling to a row
 of another domain is dropped, so the domains run in parallel and a result does not depend on the
 number of threads, only on the cut. One domain is plain ILU(0).
+
+References:
+    Meijerink, J. A. and van der Vorst, H. A. (1977). An iterative solution method for linear
+        systems of which the coefficient matrix is a symmetric M-matrix. Mathematics of Computation
+        31(137), 148-162.
+
+Block form: the factorization works on the blocks of the matrix and keeps its pattern. The domain
+decomposition (a coupling to a row of another domain is dropped) is BORES's own way to run the
+sweeps in parallel, and it changes the preconditioner from plain ILU(0) when more than one domain
+is used.
 """
 
 import numba

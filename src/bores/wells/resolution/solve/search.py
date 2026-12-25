@@ -1,4 +1,12 @@
-"""The searches for the reference pressure that gives a rate or a tubing head pressure."""
+"""
+The searches for the reference pressure that gives a rate or a tubing head pressure.
+
+References:
+
+
+Method: bracketed root search for the bottom-hole pressure that meets a rate or tubing head target;
+standard numerical root finding, no source is cited.
+"""
 
 import math
 import typing

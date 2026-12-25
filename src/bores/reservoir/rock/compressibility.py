@@ -4,6 +4,19 @@ Rock compressibility tables for reservoir simulation.
 Supports both the simple `ROCK` keyword (single compressibility scalar per
 rock region) and the tabulated `ROCKTAB` keyword (pore-volume and
 transmissibility multiplier as explicit functions of pressure).
+
+Behaviour followed: the pore volume multiplier of a `ROCK` record is `exp(c (p - p_ref))`, and a
+`ROCKTAB` table gives the pore volume and transmissibility multipliers as tabulated functions of
+pressure. This is how the keywords document their records (to verify the exact form against the
+keyword reference).
+
+References:
+
+
+Behaviour followed: the pore volume multiplier of a `ROCK` record is `exp(c (p - p_ref))`, and a
+`ROCKTAB` table gives the pore volume and transmissibility multipliers as tabulated functions of
+pressure. This is how the keywords document their records (to verify the exact form against the
+keyword reference).
 """
 
 import logging

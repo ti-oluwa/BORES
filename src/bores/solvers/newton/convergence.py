@@ -12,6 +12,13 @@ from balance, MB that nothing is being created or lost overall. A run accepts an
 both are small, or, relaxed, when CNV is small except in a small fraction of the pore volume.
 
 The loop is serial, so the result does not depend on the number of threads.
+
+References:
+
+
+The CNV and MB measures are the pore-volume-scaled largest residual and the material balance error
+of the model, in common use for fully implicit simulators. No single source is cited (to verify
+whether one should be).
 """
 
 import typing

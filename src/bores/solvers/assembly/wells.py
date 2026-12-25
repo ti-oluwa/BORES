@@ -24,6 +24,13 @@ keeps a rate (or tubing head pressure) control met. Against the connection's own
 to the diagonal block. Against another cell of the same well it has no place in the block pattern,
 so it is kept as triplets (`WellTerms.cross_*`) that `linear.build_coupling_matrix` adds to the
 matrix. A bottom-hole pressure control has no response, `dbhp/dx = 0`.
+
+References:
+    Peaceman, D. W. (1978). Interpretation of well-block pressures in numerical reservoir
+        simulation. SPE Journal 18(3), 183-194.
+
+Each connection's rate comes from the well index and the pressure difference between the cell and
+the wellbore, as `bores.wells.indices` documents.
 """
 
 import logging

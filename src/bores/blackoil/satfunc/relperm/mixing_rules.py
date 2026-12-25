@@ -53,6 +53,24 @@ A rule is phase-agnostic. For a system where oil is not the intermediate phase, 
 caller applies it to the intermediate phase by passing the phases in the roles the
 arguments name: the wetting phase as "water", the intermediate phase as "oil", and the
 wetting phase's irreducible saturation as `irreducible_water_saturation`.
+
+References:
+    Baker, L. E. (1988). Three-phase relative permeability correlations. SPE 17369, SPE/DOE
+        Enhanced Oil Recovery Symposium.
+    Stone, H. L. (1970). Probability model for estimating three-phase relative permeability.
+        Journal of Petroleum Technology 22(2), 214-218.
+    Stone, H. L. (1973). Estimation of three-phase relative permeability and residual oil data.
+        Journal of Canadian Petroleum Technology 12(4), 53-61.
+    Fayers, F. J. and Matthews, J. D. (1984). Evaluation of normalized Stone's methods for
+        estimating three-phase relative permeabilities. SPE Journal 24(2), 224-232.
+    Aziz, K. and Settari, A. (1979). Petroleum Reservoir Simulation. Applied Science Publishers,
+        London.
+
+Where the code differs from the published form: Stone I uses the Aziz and Settari normalization
+with the minimum oil saturation of Fayers and Matthews; Stone II is normalized by the oil end point
+and bounded to `[0, kr_max]` because the published form can go negative at low oil saturation. The
+default rule for decks reads both oil curves at the cell's oil saturation, with Baker's weights;
+this is the documented behaviour of the deck's default three-phase rule, not a published paper.
 """
 
 import math

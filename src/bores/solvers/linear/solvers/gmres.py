@@ -1,4 +1,14 @@
-"""Right-preconditioned restarted GMRES."""
+"""
+Right-preconditioned restarted GMRES.
+
+References:
+    Saad, Y. and Schultz, M. H. (1986). GMRES: a generalized minimal residual algorithm for solving
+        nonsymmetric linear systems. SIAM Journal on Scientific and Statistical Computing 7(3),
+        856-869.
+
+Restarted GMRES with reorthogonalization (`REORTHOGONALIZATION_FACTOR`), right-preconditioned; the
+restart length is `GMRES_RESTART`.
+"""
 
 import typing
 

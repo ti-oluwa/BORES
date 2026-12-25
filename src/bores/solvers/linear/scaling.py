@@ -6,6 +6,12 @@ and each sees the matrix as the one before it left it: `"row"` divides each row 
 absolute values, `"column"` each column by its largest absolute value and `"diagonal"` each column
 by the absolute value of its diagonal entry. A row, column or diagonal entry below `epsilon` is left
 unscaled. Nothing here runs, and nothing is allocated, when no method is given.
+
+References:
+
+
+Method: row and column equilibration by sums or maxima of absolute values; standard, no paper is
+cited.
 """
 
 import typing

@@ -69,6 +69,7 @@ residual/delta/accumulation/flux/mobility/transmissibility/jacobian arrays.
 | [deck.md](deck.md) | `deck/` |
 | [simulation.md](simulation.md) | `simulation/` (runspec, case, monitoring, control, ensemble, run) |
 | [schedule-timestep.md](schedule-timestep.md) | `schedule/`, `timestep/` |
+| [references.md](references.md) | the published sources cited in the code, by package, and the citations still to verify |
 | [serde.md](serde.md) | `serde/` |
 | [solvers.md](solvers.md) | `solvers/` (the implicit solver kernel) |
 | [tests-docs-scripts.md](tests-docs-scripts.md) | `tests/`, `docs/`, `scripts/`, `examples/`, `data/` |

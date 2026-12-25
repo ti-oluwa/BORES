@@ -1,4 +1,10 @@
-"""Brooks-Corey capillary pressure model and table."""
+"""
+Brooks-Corey capillary pressure model and table.
+
+References:
+    Brooks, R. H. and Corey, A. T. (1964). Hydraulic properties of porous media. Hydrology Paper 3,
+        Colorado State University, Fort Collins.
+"""
 
 import typing
 
