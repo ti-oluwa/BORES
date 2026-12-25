@@ -485,6 +485,7 @@ class DeepWell(Well):
         self.n = n
         self.tubing = tubing
         self.surface_sample = surface_sample
+        self.frozen_heads = None
         self.options = WellSolveOptions(connection_pressure_mode=ConnectionPressureMode.HELD_HEADS)
         self.workspace = build_wells_workspace(
             n_wells=1,
