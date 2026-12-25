@@ -2678,7 +2678,9 @@ def compile_well_system(
     )
     if compiled_group_controls is not None:
         check_group_guide_rates(
-            group_controls=compiled_group_controls, well_controls=well_controls, names=names,
+            group_controls=compiled_group_controls,
+            well_controls=well_controls,
+            names=names,
         )
 
     roster = [wells[name] for name in names]

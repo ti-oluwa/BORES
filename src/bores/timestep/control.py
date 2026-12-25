@@ -270,7 +270,7 @@ class StepMetrics:
 
     newton_iterations: Integer | None = None
     """Number of Newton iterations taken by the transport solver, if tracked."""
-    
+
     success: bool = True
     """Whether the step was accepted."""
 
