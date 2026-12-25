@@ -8,6 +8,7 @@ import typing
 from collections.abc import Mapping
 
 from bores.logs.context import _NO_FIELDS, JSON_SCHEMA_VERSION, ROOT_LOGGER_NAME
+from bores.logs.utils import escape_control_characters
 
 RESET = "\x1b[0m"
 DIM = "\x1b[2m"
@@ -58,6 +59,8 @@ class TextFormatter(logging.Formatter):
         parts = []
         for key, value in fields.items():
             text = f"{value:g}" if isinstance(value, float) else str(value)
+            key = escape_control_characters(str(key), keep_line_feeds=False)
+            text = escape_control_characters(text, keep_line_feeds=False)
             parts.append(f"{DIM}{key}={RESET}{text}" if self.color else f"{key}={text}")
         return " ".join(parts)
 
@@ -72,14 +75,14 @@ class TextFormatter(logging.Formatter):
         else:
             level = f"{level:<8}"
 
-        message = record.getMessage()
+        message = escape_control_characters(record.getMessage())
         fields = getattr(record, "fields", None)
         if fields:
             message += f"  {self.format_fields(fields)}"
         if record.exc_info:
-            message += "\n" + self.formatException(record.exc_info)
+            message += "\n" + escape_control_characters(self.formatException(record.exc_info))
         elif record.exc_text:
-            message += "\n" + record.exc_text
+            message += "\n" + escape_control_characters(record.exc_text)
 
         first, *rest = message.split("\n")
         indent = " " * (12 + 2 + 8 + 1 + CHANNEL_WIDTH + 1)

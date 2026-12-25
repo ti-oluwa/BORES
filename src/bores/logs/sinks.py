@@ -2,6 +2,7 @@
 
 import collections
 import contextlib
+import errno
 import logging
 import os
 import pathlib
@@ -9,6 +10,7 @@ import sys
 import typing
 from collections.abc import Callable
 
+from bores.errors import UnsafePathError
 from bores.logs.events import LogEvent
 
 
@@ -165,9 +167,32 @@ class FileSink(LineSink):
     def _open(self) -> typing.IO[str]:
         if self._file is None:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self._file = open(self.path, self.mode, encoding=self.encoding)
+            self._file = self._open_without_following_links()
             self._size = self._file.tell()
         return self._file
+
+    def _open_without_following_links(self) -> typing.IO[str]:
+        """
+        Opens the file for appending or for starting over, as `mode` says. A link in the place of
+        the file is refused, since a log in a directory others can write to (such as `/tmp`) could
+        be pointed at a file of the user's and add lines to it.
+
+        :raises UnsafePathError: If the path is a symbolic link.
+        """
+        flags = (
+            os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        )
+        flags |= os.O_APPEND if self.mode == "a" else os.O_TRUNC
+        try:
+            descriptor = os.open(self.path, flags, 0o666)
+        except OSError as error:
+            if error.errno == errno.ELOOP or self.path.is_symlink():
+                raise UnsafePathError(
+                    f"The log file {self.path} is a symbolic link, which a file sink does not "
+                    "follow. Remove it or log to another file."
+                ) from error
+            raise
+        return os.fdopen(descriptor, "a" if self.mode == "a" else "w", encoding=self.encoding)
 
     def _rotate(self) -> None:
         self.close()

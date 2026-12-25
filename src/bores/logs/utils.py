@@ -2,15 +2,45 @@
 
 import contextvars
 import logging
+import re
 import time as clock
 import typing
 
-from bores.types import Number
+from bores.types import Boolean, Number
 
 _warned: contextvars.ContextVar[set[tuple[str, str]] | None] = contextvars.ContextVar(
     "bores_warned", default=None
 )
 """The keys `warn_once` has seen in this context, `None` until the context first warns."""
+
+
+_CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]")
+"""Characters that move the cursor, start an escape sequence or end a line: C0 except the line feed
+and the tab, DEL, C1 and the Unicode line and paragraph separators."""
+
+_CONTROL_CHARACTERS_AND_LINE_FEEDS = re.compile(r"[\x00-\x08\x0a-\x1f\x7f-\x9f\u2028\u2029]")
+"""`_CONTROL_CHARACTERS` and the line feed."""
+
+
+def escape_control_characters(text: str, *, keep_line_feeds: Boolean = True) -> str:
+    """
+    Writes the characters of a text that a terminal or a log reader acts on as `\\xNN` or
+    `\\uNNNN`. Text that comes from a file (a well's name, a deck's title, an error message) can
+    hold a carriage return that hides what came before it, an escape sequence that changes the
+    terminal, or a line break that starts a line the program never wrote.
+
+    :param text: The text.
+    :param keep_line_feeds: Whether to leave the line feed as it is, as in a message of several
+        lines. A field is one line, so it escapes them.
+    :returns: The text, which is `text` itself if it has none of them.
+    """
+    pattern = _CONTROL_CHARACTERS if keep_line_feeds else _CONTROL_CHARACTERS_AND_LINE_FEEDS
+
+    def escape(match: re.Match[str]) -> str:
+        code = ord(match.group())
+        return f"\\x{code:02x}" if code < 0x100 else f"\\u{code:04x}"
+
+    return pattern.sub(escape, text)
 
 
 def format_duration(seconds: Number) -> str:
