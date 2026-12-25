@@ -7,21 +7,99 @@ native polyhedron cell (type 42) that lists the faces of each cell, and this mod
 reads it directly, with ASCII data arrays, so the grid's faces survive a round trip exactly.
 """
 
+import base64
+import binascii
+import struct
 import typing
 import xml.etree.ElementTree as ElementTree
 
 import numpy as np
 import numpy.typing as npt
 
-from bores.errors import GridExportError, GridImportError
+from bores.errors import GridExportError, GridImportError, UnsafeDataError
 from bores.grids.base import CellStatus, Grid
 from bores.grids.factories.base import build_csr_face_arrays
-from bores.types import IntArray, Integer, NumberArray, OneDimension, UnitSystem
+from bores.types import Boolean, IntArray, Integer, NumberArray, OneDimension, UnitSystem
 
-__all__ = ["dump_polyhedral", "get_outward_face_loops", "load_polyhedral"]
+__all__ = [
+    "check_decompressed_size",
+    "dump_polyhedral",
+    "get_outward_face_loops",
+    "load_polyhedral",
+]
 
 VTK_POLYHEDRON = 42
 """VTK cell type identifier of a polyhedron."""
+
+
+def check_decompressed_size(payload: bytes, *, maximum_bytes: Integer) -> None:
+    """
+    Adds up the sizes that the data arrays of a compressed `.vtu` document declare for themselves
+    once decompressed, so that a small document that expands to gigabytes is refused before any
+    reader decompresses it. The sizes are read from the header of each compressed array; nothing
+    is decompressed here.
+
+    :param payload: The XML document.
+    :param maximum_bytes: The most bytes the arrays may have in all after decompression.
+    :raises UnsafeDataError: If the declared sizes add up to more than `maximum_bytes`.
+    :raises GridImportError: If a header of a compressed array cannot be read, or the document is
+        compressed and holds raw appended data, whose headers cannot be found without decoding it.
+    """
+    try:
+        root = ElementTree.fromstring(payload)
+    except ElementTree.ParseError as exc:
+        if b"compressor" in payload[:4096]:
+            raise GridImportError(
+                "A compressed `.vtu` document that is not well-formed XML (raw appended data) "
+                "cannot be checked for its size, so it is not read."
+            ) from exc
+        return
+
+    if root.get("compressor") is None:
+        return
+
+    item_format = "Q" if root.get("header_type") == "UInt64" else "I"
+    item_size = struct.calcsize(item_format)
+    order = ">" if root.get("byte_order") == "BigEndian" else "<"
+    # Three numbers head a compressed array: blocks, block size and the size of the last block.
+    header_characters = 4 * item_size
+
+    appended = root.find("AppendedData")
+    appended_text = (
+        "".join((appended.text or "").split()).lstrip("_") if appended is not None else ""
+    )
+    total = 0
+    for element in root.iter("DataArray"):
+        kind = element.get("format", "ascii")
+        if kind == "binary":
+            text = "".join((element.text or "").split())
+        elif kind == "appended":
+            try:
+                offset = int(element.get("offset", "0"))
+            except ValueError as exc:
+                raise GridImportError(
+                    "A `.vtu` data array has an offset that is not a number."
+                ) from exc
+            text = appended_text[offset:]
+        else:
+            continue
+
+        try:
+            header = base64.b64decode(text[:header_characters], validate=True)
+            n_blocks, block_size, last_size = struct.unpack(
+                f"{order}3{item_format}", header[: 3 * item_size]
+            )
+        except (binascii.Error, struct.error) as exc:
+            raise GridImportError(
+                "The header of a compressed `.vtu` data array is damaged."
+            ) from exc
+
+        total += 0 if n_blocks == 0 else block_size * (n_blocks - 1) + (last_size or block_size)
+        if total > maximum_bytes:
+            raise UnsafeDataError(
+                f"The compressed arrays of the `.vtu` document expand to more than {maximum_bytes:,} "
+                "bytes."
+            )
 
 
 def get_outward_face_loops(grid: Grid, cell: Integer) -> list[IntArray[OneDimension]]:
@@ -200,11 +278,75 @@ def read_stored_geometry(
             continue
 
         keyword, components = entry
-        values = np.array((element.text or "").split(), dtype=np.float64)
+        try:
+            values = np.array((element.text or "").split(), dtype=np.float64)
+        except ValueError:
+            return {}
         if values.size != n_cells * components:
             return {}
         found[keyword] = values if components == 1 else values.reshape(n_cells, components)
     return found if len(found) == len(names) else {}
+
+
+def split_polyhedron_faces(
+    *,
+    faces: IntArray[OneDimension],
+    face_offsets: IntArray[OneDimension],
+    n_points: Integer,
+) -> list[list[IntArray[OneDimension]]]:
+    """
+    Splits the `faces` array of polyhedron cells into the vertex lists of each cell's faces,
+    checking every number against the arrays it indexes.
+
+    Each cell is `[n_faces, n_1, v, v, ..., n_2, v, v, ...]` in `faces`, and `face_offsets`
+    holds the position at which each cell ends.
+
+    :param faces: The `faces` array.
+    :param face_offsets: The `faceoffsets` array.
+    :param n_points: Number of points the vertex numbers index.
+    :returns: For each cell, the vertex numbers of each of its faces.
+    :raises GridImportError: If the offsets do not increase to the length of `faces`, a count or
+        length does not fit in its cell, a face has fewer than three vertices, or a vertex
+        number is not that of a point.
+    """
+    n_entries = len(faces)
+    if len(face_offsets) == 0:
+        raise GridImportError("The `faceoffsets` array has no cells.")
+    if face_offsets[0] <= 0 or (np.diff(face_offsets) <= 0).any():
+        raise GridImportError("The `faceoffsets` array must increase from a positive number.")
+    if face_offsets[-1] != n_entries:
+        raise GridImportError("The `faces` and `faceoffsets` arrays are inconsistent.")
+
+    per_cell_faces: list[list[IntArray[OneDimension]]] = []
+    start = 0
+    for end in face_offsets.tolist():
+        position = start
+        n_faces = int(faces[position])
+        position += 1
+        # Every face takes at least a length and three vertices.
+        if not 1 <= n_faces <= (end - position) // 4:
+            raise GridImportError(f"A cell declares {n_faces} faces, which do not fit in it.")
+
+        cell_faces: list[IntArray[OneDimension]] = []
+        for _ in range(n_faces):
+            if position >= end:
+                raise GridImportError("The `faces` and `faceoffsets` arrays are inconsistent.")
+            length = int(faces[position])
+            if length < 3 or position + 1 + length > end:
+                raise GridImportError(f"A face declares {length} vertices, which do not fit.")
+
+            vertices = faces[position + 1 : position + 1 + length]
+            if vertices.min() < 0 or vertices.max() >= n_points:
+                raise GridImportError(f"A face names a vertex outside the {n_points} points.")
+
+            cell_faces.append(typing.cast("IntArray[OneDimension]", vertices.astype(np.int32)))
+            position += 1 + length
+
+        if position != end:
+            raise GridImportError("The `faces` and `faceoffsets` arrays are inconsistent.")
+        per_cell_faces.append(cell_faces)
+        start = end
+    return per_cell_faces
 
 
 def load_polyhedral(
@@ -212,6 +354,7 @@ def load_polyhedral(
     *,
     metadata: typing.Mapping[str, typing.Any] | None = None,
     unit_system: UnitSystem | None = None,
+    use_stored_geometry: Boolean = True,
 ) -> Grid | None:
     """
     Reads a `.vtu` document made of polyhedron cells into a grid.
@@ -219,9 +362,14 @@ def load_polyhedral(
     :param payload: The XML document.
     :param metadata: Optional metadata attached to the grid.
     :param unit_system: Unit system the coordinates are expressed in (default `FIELD`).
+    :param use_stored_geometry: Whether the cell volumes, centroids and bounds that a BORES export
+        stores in the document are used, so that a BORES export is read back exactly. The values
+        are only checked for shape, sign and finiteness, not against the faces, so pass `False`
+        for a document from someone else to compute them from the faces.
     :returns: The grid, or `None` if the document does not consist of polyhedron cells (so a
         generic reader should handle it).
-    :raises GridImportError: If the document is malformed or uses binary data arrays.
+    :raises GridImportError: If the document is malformed, uses binary data arrays, or its faces
+        do not fit their cells (see `split_polyhedron_faces`).
     """
     try:
         root = ElementTree.fromstring(payload)
@@ -244,7 +392,11 @@ def load_polyhedral(
     ):
         return None  # binary documents are written by generic tools, not by this module
 
-    cell_types = np.array((types_element.text or "").split(), dtype=np.int64)
+    try:
+        cell_types = np.array((types_element.text or "").split(), dtype=np.int64)
+    except (ValueError, OverflowError) as exc:
+        raise GridImportError("The `types` array holds a value that is not an integer.") from exc
+
     if not (cell_types == VTK_POLYHEDRON).all():
         return None
     if "faces" not in arrays or "faceoffsets" not in arrays:
@@ -257,36 +409,31 @@ def load_polyhedral(
                 f"Only ASCII data arrays are supported for polyhedron cells ({name!r} is "
                 f"{element.get('format')!r})."
             )
-        return np.array((element.text or "").split(), dtype=np.int64)
+        try:
+            return np.array((element.text or "").split(), dtype=np.int64)
+        except (ValueError, OverflowError) as exc:
+            raise GridImportError(
+                f"The `{name}` array holds a value that is not an integer."
+            ) from exc
 
     points_element = piece.find("./Points/DataArray")
     if points_element is None or points_element.get("format", "ascii") != "ascii":
         raise GridImportError("The `Points` array must be present and use ASCII data.")
 
-    points = np.array((points_element.text or "").split(), dtype=np.float64).reshape(-1, 3)
+    try:
+        points = np.array((points_element.text or "").split(), dtype=np.float64).reshape(-1, 3)
+    except ValueError as exc:
+        raise GridImportError(
+            f"The `Points` array does not hold numbers in groups of three: {exc}"
+        ) from exc
+
     faces = read_ints("faces")
     face_offsets = read_ints("faceoffsets")
-    per_cell_faces: list[list[IntArray[OneDimension]]] = []
-    start = 0
-    for end in face_offsets:
-        position = start
-        n_faces = int(faces[position])
-        position += 1
-        cell_faces: list[IntArray[OneDimension]] = []
-        for _ in range(n_faces):
-            length = int(faces[position])
-            cell_faces.append(
-                typing.cast(
-                    "IntArray[OneDimension]",
-                    faces[position + 1 : position + 1 + length].astype(np.int32),
-                )
-            )
-            position += 1 + length
-
-        if position != end:
-            raise GridImportError("The `faces` and `faceoffsets` arrays are inconsistent.")
-        per_cell_faces.append(cell_faces)
-        start = int(end)
+    per_cell_faces = split_polyhedron_faces(
+        faces=faces,  # type: ignore[arg-type]
+        face_offsets=face_offsets,  # type: ignore[arg-type]
+        n_points=len(points),
+    )
 
     try:
         vertex_coordinates, face_vertex_indices, face_vertex_offsets, face_cell_indices = (
@@ -299,7 +446,9 @@ def load_polyhedral(
         if metadata:
             grid_metadata.update(metadata)
 
-        stored = read_stored_geometry(piece, n_cells=len(per_cell_faces))
+        stored = (
+            read_stored_geometry(piece, n_cells=len(per_cell_faces)) if use_stored_geometry else {}
+        )
         return Grid(
             vertex_coordinates=vertex_coordinates,
             face_vertex_indices=face_vertex_indices,

@@ -23,16 +23,16 @@ Gmsh ID  Name       Vertices
 Gmsh reference manual - MSH file format, v2.
 """
 
-import re
 import typing
 from pathlib import Path
 
 import numpy as np
 
 from bores.errors import GridImportError, UnsupportedGridFormatError
+from bores.filesystem.files import read_regular_file
 from bores.grids.base import Grid
 from bores.grids.factories.polyhedral import make_polyhedral_grid
-from bores.types import TextOrPath, UnitSystem
+from bores.types import Integer, TextOrPath, UnitSystem
 
 __all__ = ["load_msh"]
 
@@ -109,11 +109,17 @@ def load_msh(
         only the 3-D volumetric elements.
     :raises GridImportError: If the file is malformed or contains no
         supported 3-D elements.
+    :raises UnsafeDataError: If the file is not a regular file or has more than
+        `MAXIMUM_MESH_BYTES`.
     :raises UnsupportedGridFormatError: If the Gmsh format version is not
         2.2.
     """
     text = resolve_source(source, encoding=encoding)
     return parse_msh(text, metadata=metadata, unit_system=unit_system)
+
+
+MAXIMUM_MESH_BYTES: Integer = 4 * 1024**3
+"""Most bytes a mesh file may hold."""
 
 
 def resolve_source(source: TextOrPath, *, encoding: str) -> str:
@@ -123,44 +129,86 @@ def resolve_source(source: TextOrPath, *, encoding: str) -> str:
     :param source: Path, raw string, or bytes.
     :param encoding: Byte decoding encoding.
     :returns: Raw `.msh` text.
-    :raises GridImportError: If a path cannot be read.
+    :raises GridImportError: If a path cannot be read, or the bytes are not valid in `encoding`.
+    :raises UnsafeDataError: If a path is not a regular file or is over `MAXIMUM_MESH_BYTES`.
     """
     if isinstance(source, bytes):
-        return source.decode(encoding)
+        return decode_text(source, encoding=encoding)
     if isinstance(source, Path):
-        try:
-            return source.read_text(encoding=encoding)
-        except OSError as exc:
-            raise GridImportError(f"Cannot read .msh file {source!r}: {exc}") from exc
+        return read_text_file(source, encoding=encoding)
 
     assert isinstance(source, str)
     if source.lstrip().startswith("$MeshFormat"):
         return source
 
     candidate = Path(source)  # type: ignore[arg-type]
-    if candidate.is_file():
-        try:
-            return candidate.read_text(encoding=encoding)
-        except OSError as exc:
-            raise GridImportError(f"Cannot read .msh file {source!r}: {exc}") from exc
-    raise GridImportError(f"Invalid source: {source!r}")
+    try:
+        is_file = candidate.is_file()
+    except (OSError, ValueError):
+        is_file = False
+    if is_file:
+        return read_text_file(candidate, encoding=encoding)
+    raise GridImportError(f"Invalid source: {source[:60]!r}")
+
+
+def decode_text(data: bytes, *, encoding: str) -> str:
+    """
+    Decodes the bytes of a mesh file.
+
+    :param data: The bytes.
+    :param encoding: Character encoding.
+    :returns: The text.
+    :raises GridImportError: If the encoding is unknown or the bytes are not valid in it.
+    """
+    try:
+        return data.decode(encoding)
+    except (LookupError, UnicodeDecodeError) as exc:
+        raise GridImportError(f"Cannot decode the .msh file as {encoding!r}: {exc}") from exc
+
+
+def read_text_file(path: Path, *, encoding: str) -> str:
+    """
+    Reads a mesh file that has to be a regular file of at most `MAXIMUM_MESH_BYTES`.
+
+    :param path: The file.
+    :param encoding: Character encoding.
+    :returns: The text.
+    :raises GridImportError: If the file cannot be read or decoded.
+    :raises UnsafeDataError: If the file is not a regular file or is too large.
+    """
+    try:
+        data = read_regular_file(path, maximum_bytes=MAXIMUM_MESH_BYTES)
+    except OSError as exc:
+        raise GridImportError(f"Cannot read .msh file {str(path)[:200]!r}: {exc}") from exc
+    return decode_text(data, encoding=encoding)
 
 
 def extract_section(text: str, section_name: str) -> str | None:
     """
-    Extracts the body of a `$SectionName … $EndSectionName` block.
+    Extracts the body of a `$SectionName ... $EndSectionName` block.
 
     :param text: Full `.msh` text.
     :param section_name: Section name without the `$` prefix (e.g.
         `"Nodes"`).
     :returns: Section body text, or `None` if the section is absent.
+    :raises GridImportError: If the section starts and is not ended.
     """
-    pattern = re.compile(
-        r"\$" + re.escape(section_name) + r"\s*(.*?)\s*\$End" + re.escape(section_name),
-        re.DOTALL,
-    )
-    m = pattern.search(text)
-    return m.group(1).strip() if m else None
+    start_marker = f"${section_name}"
+    start = text.find(start_marker)
+    # A section of another name that starts the same way (`$NodeData` for `$Node`) is not it.
+    while start != -1:
+        after = start + len(start_marker)
+        if after >= len(text) or text[after].isspace():
+            break
+        start = text.find(start_marker, after)
+    if start == -1:
+        return None
+
+    body_start = start + len(start_marker)
+    end = text.find(f"$End{section_name}", body_start)
+    if end == -1:
+        raise GridImportError(f"The ${section_name} section of the .msh file is not ended.")
+    return text[body_start:end].strip()
 
 
 def parse_msh(
@@ -181,8 +229,11 @@ def parse_msh(
     # $MeshFormat
     mesh_format_section = extract_section(text, "MeshFormat")
     if mesh_format_section is not None:
-        version_str = mesh_format_section.split()[0]
-        major = int(version_str.split(".")[0])
+        try:
+            version_str = mesh_format_section.split()[0]
+            major = int(version_str.split(".")[0])
+        except (IndexError, ValueError) as exc:
+            raise GridImportError(f"Cannot read the version of the .msh file: {exc}") from exc
         if major != 2:
             raise UnsupportedGridFormatError(
                 f"Only Gmsh MSH format version 2 is supported; got version {version_str!r}."
