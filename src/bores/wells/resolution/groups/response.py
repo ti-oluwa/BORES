@@ -419,8 +419,8 @@ def emit_group_entries(
             held_quantity, held_oil, held_water, held_gas = get_mode_quantity(
                 mode=mode,  # type: ignore[arg-type]
                 is_injector=groups.well_kinds[held] == INJECTOR_KIND,
-                injected_phase=groups.injected_phases[held],
-                surface_rate_weights=inputs.surface_rate_weights[held],
+                injected_phase=groups.injected_phases[held],  # type: ignore[arg-type]
+                surface_rate_weights=inputs.surface_rate_weights[held],  # type: ignore[arg-type]
             )
             if held_quantity != QUANTITY_SURFACE_RATE and held_quantity != QUANTITY_RESERVOIR_RATE:
                 continue
