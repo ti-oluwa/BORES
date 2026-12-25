@@ -6,7 +6,12 @@ import pytest
 from bores.deck import DeckFile
 from bores.errors import ValidationError
 from bores.reservoir.model import validate_regions
-from bores.reservoir.regions import Regions, iterate_regions, load_region_array
+from bores.reservoir.regions import (
+    Regions,
+    group_cells_by_region,
+    iterate_regions,
+    load_region_array,
+)
 from bores.types import (
     BooleanArray,
     IntCellArray,
@@ -109,3 +114,36 @@ class TestIterateRegions:
         assert list(found) == [1, 2, 3]
         mask: BooleanArray[OneDimension] = found[2]
         np.testing.assert_array_equal(mask, [True, False, True, False])
+
+
+class TestGroupCellsByRegion:
+    """Cells are grouped by region number, whatever the numbers are."""
+
+    def test_numbers_that_are_far_apart_give_the_same_groups_without_a_large_allocation(
+        self,
+    ) -> None:
+        saturation = np.array([1, 2_000_000_000, 1, 2_000_000_000], dtype=np.int32)
+
+        groups = group_cells_by_region(saturation_region=saturation)
+
+        assert groups.saturation_regions == (1, 2_000_000_000)
+        assert groups.cell_indices[0].tolist() == [0, 2]
+        assert groups.cell_indices[1].tolist() == [1, 3]
+
+    def test_imbibition_numbers_that_are_far_apart_are_put_back(self) -> None:
+        saturation = np.array([1, 1, 2, 2], dtype=np.int32)
+        imbibition = np.array([5, 1_500_000_000, 5, 5], dtype=np.int32)
+
+        groups = group_cells_by_region(saturation_region=saturation, imbibition_region=imbibition)
+
+        assert groups.saturation_regions == (1, 1, 2)
+        assert groups.imbibition_regions == (5, 1_500_000_000, 5)
+        assert [indices.tolist() for indices in groups.cell_indices] == [[0], [1], [2, 3]]
+
+    def test_small_numbers_give_the_groups_of_their_values(self) -> None:
+        saturation = np.array([3, 1, 3, 2], dtype=np.int32)
+
+        groups = group_cells_by_region(saturation_region=saturation)
+
+        assert groups.saturation_regions == (1, 2, 3)
+        assert [indices.tolist() for indices in groups.cell_indices] == [[1], [3], [0, 2]]

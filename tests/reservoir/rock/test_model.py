@@ -433,3 +433,30 @@ class TestPoreVolumeAndDerivativeBuffers:
         slope = compacting.get_pore_volume_multiplier_derivative(pressure=pressure)
         np.testing.assert_allclose(out, reference * multiplier, rtol=1e-6)
         np.testing.assert_allclose(out_derivative, reference * slope, rtol=1e-6)
+
+
+class TestRockCompressibilityTableQuery:
+    """A pressure that is NaN has no multiplier, and does not read past the table."""
+
+    @pytest.mark.parametrize("method", ["linear", "cubic"])
+    @pytest.mark.parametrize("name", ["pore_volume_multiplier", "pore_volume_multiplier_dp"])
+    def test_a_nan_pressure_gives_nan_and_the_others_are_unchanged(
+        self, method: str, name: str
+    ) -> None:
+        from bores.reservoir.rock.compressibility import RockCompressibilityTable
+
+        pressures = np.array([1000.0, 2000.0, 3000.0, 4000.0])
+        table = RockCompressibilityTable(
+            pressures=pressures,
+            pore_volume_multipliers=np.array([0.9, 0.95, 1.0, 1.02]),
+            transmissibility_multipliers=np.ones(4),
+            reference_pressure=3000.0,
+            interpolation_method=method,  # type: ignore[arg-type]
+        )
+        query = np.array([np.nan, 2500.0, np.nan, 5000.0, 500.0])
+
+        result = getattr(table, name)(query)
+        expected = getattr(table, name)(query[[1, 3, 4]])
+
+        assert np.isnan(result[[0, 2]]).all()
+        np.testing.assert_allclose(result[[1, 3, 4]], expected)

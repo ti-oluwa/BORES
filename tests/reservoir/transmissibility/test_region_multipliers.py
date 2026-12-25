@@ -11,7 +11,10 @@ from bores.errors import ValidationError
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.reservoir.regions import Regions
 from bores.reservoir.rock import Permeability, Rock
-from bores.reservoir.transmissibility import compute_connection_transmissibilities
+from bores.reservoir.transmissibility import (
+    compute_connection_transmissibilities,
+    region_multipliers,
+)
 from bores.reservoir.transmissibility.region_multipliers import (
     CONNECTION_CODES,
     RegionMultipliers,
@@ -266,3 +269,33 @@ class TestRegionsFromDeck:
             "RUNSPEC\nFIELD\nSPECGRID\n 3 1 1 1 F /\nGRID\nMULTNUM\n 1 2 2 /\n", encoding="utf-8"
         )
         assert Regions.from_deck(deck, n_cells=N_CELLS).transmissibility_multipliers is None
+
+
+class TestMultiplierLimits:
+    """`MULTREGT` records do not pair regions without limit, and take finite multipliers."""
+
+    @pytest.mark.parametrize("multiplier", ["1e999", "-1"])
+    def test_a_multiplier_that_is_not_finite_or_is_negative_is_refused(
+        self, multiplier: str
+    ) -> None:
+        with pytest.raises(ValidationError):
+            build(f" 1 2 {multiplier} /\n")
+
+    def test_records_at_the_pair_limit_are_built(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(region_multipliers, "MAXIMUM_REGION_PAIRS", 4)
+        (table,) = build(" 1* 1* 0.5 /\n", multnum=np.array([1, 2], dtype=np.int32))
+        assert table.pair_values.tolist() == [0.5]
+
+    def test_a_record_with_defaulted_regions_past_the_limit_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(region_multipliers, "MAXIMUM_REGION_PAIRS", 8)
+        with pytest.raises(ValidationError, match="MAXIMUM_REGION_PAIRS"):
+            build(" 1* 1* 0.5 /\n", multnum=np.arange(1, 5, dtype=np.int32))
+
+    def test_several_records_that_add_up_past_the_limit_are_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(region_multipliers, "MAXIMUM_REGION_PAIRS", 5)
+        with pytest.raises(ValidationError, match="MAXIMUM_REGION_PAIRS"):
+            build(" 1 1* 0.5 /\n 2 1* 0.5 /\n", multnum=np.arange(1, 4, dtype=np.int32))

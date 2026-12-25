@@ -7,7 +7,13 @@ import pytest
 
 from bores.errors import NotSupportedError, ValidationError
 from bores.types import Number
-from bores.wells.geometry.segments import MAIN_BORE, WellSegments, build_well_segments
+from bores.wells.geometry import segments as segments_module
+from bores.wells.geometry.segments import (
+    MAIN_BORE,
+    WellSegments,
+    build_well_segments,
+    read_segment_placements,
+)
 
 SegmentRecord = tuple[int, int, int, int, Number, Number]
 """First segment, last segment, branch, outlet, length and depth change of a `WELSEGS` record."""
@@ -224,3 +230,23 @@ class TestRepeatedKeyword:
     def test_giving_a_running_well_its_first_segments_is_not_supported(self) -> None:
         with pytest.raises(NotSupportedError, match="adds segments"):
             build(header(*self.FIRST, time=100.0))
+
+
+class TestReadSegmentPlacements:
+    """The segments one `WELSEGS` places are limited in number."""
+
+    def test_a_range_of_the_largest_size_is_placed(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(segments_module, "MAXIMUM_WELL_SEGMENTS", 5)
+        placements = read_segment_placements(header((2, 6, 1, 1, 10.0, 1.0)))
+        assert sorted(placements) == [2, 3, 4, 5, 6]
+
+    def test_a_range_past_the_limit_is_refused_before_any_segment_is_built(self) -> None:
+        with pytest.raises(ValidationError, match="MAXIMUM_WELL_SEGMENTS"):
+            read_segment_placements(header((2, 1_000_000_000, 1, 1, 10.0, 1.0)))
+
+    def test_several_records_that_add_up_past_the_limit_are_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(segments_module, "MAXIMUM_WELL_SEGMENTS", 5)
+        with pytest.raises(ValidationError, match="MAXIMUM_WELL_SEGMENTS"):
+            read_segment_placements(header((2, 4, 1, 1, 10.0, 1.0), (5, 7, 1, 4, 10.0, 1.0)))

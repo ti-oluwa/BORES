@@ -5,7 +5,8 @@ import typing
 import pytest
 
 from bores.deck.file import DeckFile
-from bores.reservoir.equilibrium import Equilibrium
+from bores.errors import ValidationError
+from bores.reservoir.equilibrium import Equilibrium, EquilibriumRegion
 
 HEADER = "RUNSPEC\nFIELD\nSPECGRID\n 4 1 2 1 F /\nPROPS\nSOLUTION\n"
 TABLES = """RSVD
@@ -76,3 +77,22 @@ class TestGasOilContactOfADeckWithoutGas:
             record, 1, UnitSystem.FIELD, has_gas=True, has_oil=has_oil
         )
         assert region.woc_depth == expected
+
+
+class TestEquilibriumRegion:
+    """`EQUIL` item 9 may not ask for an unlimited number of sub-divisions."""
+
+    @pytest.mark.parametrize("flag", [0, 1, -1, 1000, -1000])
+    def test_a_flag_up_to_the_limit_is_accepted(self, flag: int) -> None:
+        region = EquilibriumRegion(datum_depth=8400.0, datum_pressure=4800.0, accuracy_flag=flag)
+        assert region.accuracy_flag == flag
+
+    @pytest.mark.parametrize("flag", [1001, -1001, 1_000_000])
+    def test_a_flag_past_the_limit_is_refused(self, flag: int) -> None:
+        with pytest.raises(ValidationError, match="MAXIMUM_EQUILIBRATION_SUBDIVISIONS"):
+            EquilibriumRegion(datum_depth=8400.0, datum_pressure=4800.0, accuracy_flag=flag)
+
+    def test_a_deck_with_a_huge_item_9_is_refused(self) -> None:
+        equil = "EQUIL\n 8400 4800 8450 0 8300 0 1* 1* 1000000 /\n"
+        with pytest.raises(ValidationError, match="MAXIMUM_EQUILIBRATION_SUBDIVISIONS"):
+            Equilibrium.from_deck(DeckFile(HEADER + equil + "/\n", encoding="utf-8"))

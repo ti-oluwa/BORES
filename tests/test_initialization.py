@@ -2609,3 +2609,83 @@ class TestCapillaryInversionAtTheTablePoints:
         )
         expected = self.WATER[list(self.PRESSURE).index(target)]
         assert result.water_saturation[0] == pytest.approx(expected, abs=1e-3)
+
+
+class TestIntegrateHydrostaticPressure:
+    """A column takes a limited number of steps, however far apart the depths are."""
+
+    @staticmethod
+    def water_density(pressure: np.ndarray, depth: np.ndarray) -> np.ndarray:
+        return np.full(np.shape(depth), 62.4)
+
+    def test_a_column_within_the_limit_is_integrated(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(initialization, "MAXIMUM_HYDROSTATIC_STEPS", 100)
+        depths, pressures = initialization.integrate_hydrostatic_pressure(
+            density_fn=self.water_density,
+            reference_depth=0.0,
+            reference_pressure=1000.0,
+            endpoint_depth=100.0,
+            gradient_factor=1.0,
+            step=1.0,
+        )
+        assert len(depths) == 101
+        assert pressures[-1] > pressures[0]
+
+    @pytest.mark.parametrize("function", ["integrate_hydrostatic_pressure", "_rk4_march"])
+    def test_a_column_over_the_limit_is_refused_before_it_is_allocated(
+        self, function: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(initialization, "MAXIMUM_HYDROSTATIC_STEPS", 100)
+        with pytest.raises(ValidationError, match="MAXIMUM_HYDROSTATIC_STEPS"):
+            getattr(initialization, function)(
+                density_fn=self.water_density,
+                reference_depth=0.0,
+                reference_pressure=1000.0,
+                endpoint_depth=101.0,
+                gradient_factor=1.0,
+                step=1.0,
+            )
+
+    @pytest.mark.parametrize("function", ["integrate_hydrostatic_pressure", "_rk4_march"])
+    @pytest.mark.parametrize("endpoint", [1e10, float("inf"), float("nan")])
+    def test_a_corrupt_depth_is_refused(self, function: str, endpoint: float) -> None:
+        with pytest.raises(ValidationError, match="hydrostatic column"):
+            getattr(initialization, function)(
+                density_fn=self.water_density,
+                reference_depth=0.0,
+                reference_pressure=1000.0,
+                endpoint_depth=endpoint,
+                gradient_factor=1.0,
+                step=1.0,
+            )
+
+
+class TestGroupRegionNumbers:
+    """Cells are grouped by their numbers in every region family without merging groups."""
+
+    def test_small_numbers_keep_the_order_of_their_values(self) -> None:
+        first = np.array([1, 1, 2, 2], dtype=np.int32)
+        second = np.array([1, 2, 1, 2], dtype=np.int32)
+
+        keys = initialization.group_region_numbers(first, second)
+
+        assert keys.tolist() == [4, 5, 7, 8]
+
+    def test_a_family_that_is_not_used_is_skipped(self) -> None:
+        first = np.array([1, 2], dtype=np.int32)
+
+        keys = initialization.group_region_numbers(first, None)
+
+        assert keys.tolist() == [1, 2]
+
+    def test_numbers_whose_product_would_wrap_still_give_distinct_groups(self) -> None:
+        big = 2_000_000_000
+        first = np.array([big, big, 1, 1], dtype=np.int32)
+        second = np.array([big, 1, big, 1], dtype=np.int32)
+        third = np.array([big, big, big, 1], dtype=np.int32)
+
+        keys = initialization.group_region_numbers(first, second, third)
+
+        assert len(np.unique(keys)) == 4
