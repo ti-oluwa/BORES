@@ -43,13 +43,7 @@ classifiers = [
 requires-python = ">=3.10"
 dependencies = [
     "attrs>=25.3.0",
-    "imageio>=2.37.0",
-    "ipython>=8.37.0",
-    "kaleido>=1.0.0",
     "numba>=0.63.0",
-    "plotly>=6.2.0",
-    "scikit-image>=0.25.2",
-    "trame>=3.12.0",
     "typing-extensions>=4.15.0",
 
     # Install MKL versions only on x86_64 Windows/Linux (via uv with numpy-mkl index)
@@ -70,10 +64,6 @@ dependencies = [
     "rich>=14.3.3",
 ]
 
-
-[tool.marimo.runtime]
-pythonpath=["src"]
-output_max_bytes = 10_000_000
 
 # uv-specific: MKL-optimized numpy/scipy for x86_64 Linux/Windows
 # pip users will get standard PyPI versions automatically
@@ -171,8 +161,6 @@ tbb = [
 
 [dependency-groups]
 dev = [
-    "marimo>=0.19.11",
-    "auto-mix-prep>=0.2.0",
     "rich>=14.0.0",
     "ruff>=0.12.1",
     "ty>=0.0.1a26",

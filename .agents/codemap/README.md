@@ -11,7 +11,7 @@ key types/functions, how it connects to neighbours, conventions and gotchas.
 > "(skimmed)", the internals were not read line-by-line.
 
 ## What BORES is
-`bores-framework` 0.1.0 (Python ≥3.10, AGPL-3, author ti-oluwa). Black-oil (oil/water/gas, optional dissolved gas,
+`bores-framework` 0.1.0 (Python ≥3.10, Apache-2.0, author ti-oluwa). Black-oil (oil/water/gas, optional dissolved gas,
 vaporized oil, CO2-storage gas-water) reservoir simulation framework. **Mid-rewrite (~9 months)** from a Cartesian-only
 design to a free-form face-based polyhedral grid (corner-point, Voronoi, NNC, faults), deck-first (Eclipse/GRDECL),
 numba-compiled hot paths. The legacy `*.old` modules are gone.
@@ -92,4 +92,4 @@ residual/delta/accumulation/flux/mobility/transmissibility/jacobian arrays.
 - **Naming** (from `structure.md`): physical fields singular (`porosity`, `pressure`), region-number fields singular (`pvt_region`, `saturation_region`), collections of tables plural (`PVTTables`, `SatFuncTables`, `RockCompressibilityTables`).
 - **Errors**: everything derives `BORESError` (see core.md). Wrap loader stages in `CaseLoadError(...) from exc`.
 - **Testing**: pytest, 3259 tests collected; `tests/conftest.py` just prepends `src` to `sys.path`.
-- Tooling: `uv`, `ruff` (lint+format), `ty`, `marimo` notebooks (dev), docs via mkdocs/zensical. `CLAUDE.md` and `.claude/` are gitignored. This map lives in `.agents/codemap/`, which `AGENTS.md` points to.
+- Tooling: `uv`, `ruff` (lint+format), `ty`, docs via mkdocs/zensical. `CLAUDE.md` and `.claude/` are gitignored. This map lives in `.agents/codemap/`, which `AGENTS.md` points to.
