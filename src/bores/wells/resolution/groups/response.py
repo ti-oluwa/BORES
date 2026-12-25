@@ -197,6 +197,17 @@ def get_response_scratch(
 
 
 @numba.njit(cache=True, error_model="numpy")
+def get_phase_weight(present: Boolean) -> Number:
+    """
+    Returns the weight a phase has in a rate.
+
+    :param present: Whether the phase is counted.
+    :returns: 1.0 if the phase is counted, else 0.0.
+    """
+    return 1.0 if present else 0.0
+
+
+@numba.njit(cache=True, error_model="numpy")
 def get_mode_quantity(
     well_row: Integer, mode: Integer, inputs: ResponseInputs
 ) -> tuple[Integer, Number, Number, Number]:
@@ -217,9 +228,19 @@ def get_mode_quantity(
         if mode == INJECTOR_THP:
             return QUANTITY_THP, 1.0, 1.0, 1.0
         if mode == INJECTOR_RATE:
-            return QUANTITY_SURFACE_RATE, float(oil), float(water), float(gas)
+            return (
+                QUANTITY_SURFACE_RATE,
+                get_phase_weight(present=oil),
+                get_phase_weight(present=water),
+                get_phase_weight(present=gas),
+            )
         if mode == INJECTOR_RESERVOIR_RATE:
-            return QUANTITY_RESERVOIR_RATE, float(oil), float(water), float(gas)
+            return (
+                QUANTITY_RESERVOIR_RATE,
+                get_phase_weight(present=oil),
+                get_phase_weight(present=water),
+                get_phase_weight(present=gas),
+            )
         return QUANTITY_NONE, 1.0, 1.0, 1.0
 
     if mode == PRODUCER_BHP:
@@ -233,7 +254,12 @@ def get_mode_quantity(
         return QUANTITY_SURFACE_RATE, weights[0], weights[1], weights[2]
     if 0 <= mode <= 3:
         oil, water, gas = get_quantity_phases(mode)
-        return QUANTITY_SURFACE_RATE, float(oil), float(water), float(gas)
+        return (
+            QUANTITY_SURFACE_RATE,
+            get_phase_weight(present=oil),
+            get_phase_weight(present=water),
+            get_phase_weight(present=gas),
+        )
     return QUANTITY_NONE, 1.0, 1.0, 1.0
 
 
@@ -268,7 +294,12 @@ def get_control_quantity(
         # producer, and of the injected phase at the reservoir for an injector
         if is_injector:
             oil, water, gas = get_injected_phases(groups.injected_phases[well_row])
-            return QUANTITY_RESERVOIR_RATE, float(oil), float(water), float(gas)
+            return (
+                QUANTITY_RESERVOIR_RATE,
+                get_phase_weight(present=oil),
+                get_phase_weight(present=water),
+                get_phase_weight(present=gas),
+            )
         return QUANTITY_SURFACE_RATE, 1.0, 1.0, 1.0
 
     limit_row = inputs.active_limit_rows[well_row]
@@ -288,7 +319,12 @@ def get_control_quantity(
             if rate_quantity == RESERVOIR_QUANTITY
             else (QUANTITY_SURFACE_RATE)
         )
-        return quantity, float(oil), float(water), float(gas)
+        return (
+            quantity,
+            get_phase_weight(present=oil),
+            get_phase_weight(present=water),
+            get_phase_weight(present=gas),
+        )
     return QUANTITY_NONE, 1.0, 1.0, 1.0
 
 
