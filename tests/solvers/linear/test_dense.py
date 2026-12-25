@@ -92,6 +92,18 @@ class TestRowRanges:
 
         np.testing.assert_array_equal(ranges, [0, 100])
 
+    def test_a_matrix_below_the_parallel_limit_is_one_range_however_large_its_rows(self) -> None:
+        rows = dense.MINIMUM_PARALLEL_ROWS - 1
+        indptr = np.arange(0, 7 * rows + 1, 7, dtype=np.int32)
+
+        np.testing.assert_array_equal(dense.build_row_ranges(indptr=indptr), [0, rows])
+
+    def test_a_matrix_at_the_parallel_limit_is_cut_into_ranges(self) -> None:
+        rows = dense.MINIMUM_PARALLEL_ROWS
+        indptr = np.arange(0, 7 * rows + 1, 7, dtype=np.int32)
+
+        assert dense.build_row_ranges(indptr=indptr).shape[0] > 2
+
     def test_the_ranges_cover_every_row_once_in_order(self) -> None:
         counts = np.random.default_rng(0).integers(1, 10, 20_000)
         indptr = np.concatenate([[0], np.cumsum(counts)]).astype(np.int32)
@@ -136,7 +148,7 @@ class TestMultiplyBlocks:
         np.testing.assert_allclose(out, matrix.to_scipy() @ x, rtol=1e-12, atol=1e-12)
 
     def test_the_result_is_the_same_bits_on_any_number_of_threads(self) -> None:
-        matrix = make_grid_matrix(shape=(20, 20, 10), size=3, seed=2)
+        matrix = make_grid_matrix(shape=(30, 30, 25), size=3, seed=2)
         workspace = matrix.make_workspace()
         assert workspace.ranges.shape[0] > 2
         x = make_right_hand_side(matrix=matrix)
@@ -160,6 +172,36 @@ class TestMultiplyBlocks:
             numba.set_num_threads(kept)
 
         np.testing.assert_array_equal(results[0], results[1])
+
+    @SIZES
+    def test_a_row_adds_the_products_of_each_block_before_adding_them_to_the_row(
+        self, size: int
+    ) -> None:
+        matrix = make_grid_matrix(shape=(4, 3, 3), size=size, seed=size)
+        workspace = matrix.make_workspace()
+        x = make_right_hand_side(matrix=matrix, seed=8)
+        out = np.zeros_like(x)
+        dense.multiply_blocks(
+            block=workspace.block,
+            indptr=workspace.indptr,
+            indices=workspace.indices,
+            values=matrix.values,
+            x=x,
+            out=out,
+            ranges=workspace.ranges,
+        )
+
+        expected = np.zeros_like(x)
+        for row in range(workspace.n_rows):
+            for entry in range(workspace.indptr[row], workspace.indptr[row + 1]):
+                base = int(workspace.indices[entry]) * size
+                for a in range(size):
+                    total = matrix.values[entry, a, 0] * x[base]
+                    for c in range(1, size):
+                        total += matrix.values[entry, a, c] * x[base + c]
+                    expected[row * size + a] += total
+
+        np.testing.assert_array_equal(out, expected)
 
     @SIZES
     def test_the_residual_is_the_right_hand_side_minus_the_product(self, size: int) -> None:

@@ -94,7 +94,7 @@ def solve_bicgstab(
     """
     Solves `A x = rhs` by right-preconditioned BiCGSTAB from a zero start.
 
-    The residual after the first half of an iteration is tested too. When the tracked residual
+    The residual is tested after each whole iteration. When the tracked residual
     meets the target the true one is computed, and if it misses the solve goes on from it, twice at
     most. A vanishing scalar restarts the method from the true residual, three times at most.
 
@@ -189,33 +189,28 @@ def solve_bicgstab(
             if not np.isfinite(norm_s):
                 return status.NON_FINITE_VECTOR, iteration, np.nan, notices
 
+            apply_preconditioner(
+                block=block, matrix=matrix, data=data, border=border, rhs=r, out=z
+            )
+            apply_system(block=block, matrix=matrix, border=border, x=z, out=t)
+            t_dot_t = dot(a=t, b=t)
             converged = False
-            if norm_s <= target:
+            if t_dot_t == 0.0 or not np.isfinite(t_dot_t):
                 for i in range(n):
                     x[i] += alpha * y[i]
-                converged = True
+                needs_restart = True
             else:
-                apply_preconditioner(
-                    block=block, matrix=matrix, data=data, border=border, rhs=r, out=z
-                )
-                apply_system(block=block, matrix=matrix, border=border, x=z, out=t)
-                t_dot_t = dot(a=t, b=t)
-                if t_dot_t == 0.0 or not np.isfinite(t_dot_t):
-                    for i in range(n):
-                        x[i] += alpha * y[i]
-                    needs_restart = True
-                else:
-                    omega = dot(a=t, b=r) / t_dot_t
-                    norm_r = 0.0
-                    for i in range(n):
-                        x[i] += alpha * y[i] + omega * z[i]
-                        r[i] -= omega * t[i]
-                        norm_r += r[i] * r[i]
+                omega = dot(a=t, b=r) / t_dot_t
+                norm_r = 0.0
+                for i in range(n):
+                    x[i] += alpha * y[i] + omega * z[i]
+                    r[i] -= omega * t[i]
+                    norm_r += r[i] * r[i]
 
-                    norm_r = np.sqrt(norm_r)
-                    if not np.isfinite(norm_r):
-                        return status.NON_FINITE_VECTOR, iteration, np.nan, notices
-                    converged = norm_r <= target
+                norm_r = np.sqrt(norm_r)
+                if not np.isfinite(norm_r):
+                    return status.NON_FINITE_VECTOR, iteration, np.nan, notices
+                converged = norm_r <= target
 
             if converged:
                 true_norm = compute_true_residual(

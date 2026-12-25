@@ -51,6 +51,17 @@ def multiply_in_place(
     :param scratch: A work vector of `b` values.
     """
     size = len(block)
+    if size == 3:
+        for a in range(3):
+            f0 = factors[entry, a, 0]
+            f1 = factors[entry, a, 1]
+            f2 = factors[entry, a, 2]
+            for c in range(3):
+                factors[entry, a, c] = (
+                    f0 * inverses[row, 0, c] + f1 * inverses[row, 1, c] + f2 * inverses[row, 2, c]
+                )
+        return
+
     for a in range(size):
         for c in range(size):
             total = 0.0
@@ -77,12 +88,25 @@ def subtract_product(
     :param right: The right factor.
     """
     size = len(block)
+    if size == 3:
+        for a in range(3):
+            l0 = factors[left, a, 0]
+            l1 = factors[left, a, 1]
+            l2 = factors[left, a, 2]
+            for c in range(3):
+                factors[target, a, c] -= (
+                    l0 * factors[right, 0, c]
+                    + l1 * factors[right, 1, c]
+                    + l2 * factors[right, 2, c]
+                )
+        return
+
     for a in range(size):
         for c in range(size):
-            total = factors[target, a, c]
+            total = 0.0
             for m in range(size):
-                total -= factors[left, a, m] * factors[right, m, c]
-            factors[target, a, c] = total
+                total += factors[left, a, m] * factors[right, m, c]
+            factors[target, a, c] -= total
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)
@@ -118,12 +142,15 @@ def factorize_range(
     :param stop: One past the last row.
     :returns: The first row whose diagonal block could not be inverted, `-1` if none.
     """
+    size = len(block)
     first = -1
     for row in range(start, stop):
         row_start = indptr[row]
         row_stop = indptr[row + 1]
         for entry in range(row_start, row_stop):
-            factors[entry] = values[entry]
+            for a in range(size):
+                for c in range(size):
+                    factors[entry, a, c] = values[entry, a, c]
             column = indices[entry]
             if column >= start and column < stop:
                 markers[column] = entry
@@ -200,10 +227,27 @@ def factorize_ilu0(
     :param inverses: Shape `(n_rows, b, b)`, written: the inverse of each diagonal block of `U`.
     :param markers: Shape `(n_rows,)`, work space.
     :param scratch: Shape `(n_domains, b)`, work space.
-    :param domains: The row where each domain starts, then the row count.
+    :param domains: The row where each domain starts, then the row count. One domain runs on the
+        calling thread.
     :param failures: Shape `(n_domains,)`, written with the first row of the domain whose diagonal
         block could not be inverted, `-1` if none. Such a block is replaced by the identity.
     """
+    if domains.shape[0] == 2:
+        failures[0] = factorize_range(
+            block=block,
+            indptr=indptr,
+            indices=indices,
+            values=values,
+            diagonal_slots=diagonal_slots,
+            factors=factors,
+            inverses=inverses,
+            markers=markers,
+            scratch=scratch[0],
+            start=domains[0],
+            stop=domains[1],
+        )
+        return
+
     for q in numba.prange(domains.shape[0] - 1):
         failures[q] = factorize_range(
             block=block,
@@ -249,6 +293,72 @@ def sweep_range(
     :param stop: One past the last row.
     """
     size = len(block)
+    if size == 3:
+        for row in range(start, stop):
+            base = 3 * row
+            f0 = rhs[base]
+            f1 = rhs[base + 1]
+            f2 = rhs[base + 2]
+            for entry in range(indptr[row], indptr[row + 1]):
+                k = indices[entry]
+                if k >= row:
+                    break
+                if k < start:
+                    continue
+
+                column_base = 3 * k
+                u = out[column_base]
+                v = out[column_base + 1]
+                w = out[column_base + 2]
+                f0 -= (
+                    factors[entry, 0, 0] * u + factors[entry, 0, 1] * v + factors[entry, 0, 2] * w
+                )
+                f1 -= (
+                    factors[entry, 1, 0] * u + factors[entry, 1, 1] * v + factors[entry, 1, 2] * w
+                )
+                f2 -= (
+                    factors[entry, 2, 0] * u + factors[entry, 2, 1] * v + factors[entry, 2, 2] * w
+                )
+            out[base] = f0
+            out[base + 1] = f1
+            out[base + 2] = f2
+
+        for row in range(stop - 1, start - 1, -1):
+            base = 3 * row
+            f0 = out[base]
+            f1 = out[base + 1]
+            f2 = out[base + 2]
+            for entry in range(indptr[row + 1] - 1, indptr[row] - 1, -1):
+                k = indices[entry]
+                if k <= row:
+                    break
+                if k >= stop:
+                    continue
+
+                column_base = 3 * k
+                u = out[column_base]
+                v = out[column_base + 1]
+                w = out[column_base + 2]
+                f0 -= (
+                    factors[entry, 0, 0] * u + factors[entry, 0, 1] * v + factors[entry, 0, 2] * w
+                )
+                f1 -= (
+                    factors[entry, 1, 0] * u + factors[entry, 1, 1] * v + factors[entry, 1, 2] * w
+                )
+                f2 -= (
+                    factors[entry, 2, 0] * u + factors[entry, 2, 1] * v + factors[entry, 2, 2] * w
+                )
+            out[base] = (
+                inverses[row, 0, 0] * f0 + inverses[row, 0, 1] * f1 + inverses[row, 0, 2] * f2
+            )
+            out[base + 1] = (
+                inverses[row, 1, 0] * f0 + inverses[row, 1, 1] * f1 + inverses[row, 1, 2] * f2
+            )
+            out[base + 2] = (
+                inverses[row, 2, 0] * f0 + inverses[row, 2, 1] * f1 + inverses[row, 2, 2] * f2
+            )
+        return
+
     for row in range(start, stop):
         base = row * size
         for a in range(size):
@@ -263,10 +373,10 @@ def sweep_range(
 
             column_base = k * size
             for a in range(size):
-                total = out[base + a]
+                total = 0.0
                 for c in range(size):
-                    total -= factors[entry, a, c] * out[column_base + c]
-                out[base + a] = total
+                    total += factors[entry, a, c] * out[column_base + c]
+                out[base + a] -= total
 
     for row in range(stop - 1, start - 1, -1):
         base = row * size
@@ -279,10 +389,10 @@ def sweep_range(
 
             column_base = k * size
             for a in range(size):
-                total = out[base + a]
+                total = 0.0
                 for c in range(size):
-                    total -= factors[entry, a, c] * out[column_base + c]
-                out[base + a] = total
+                    total += factors[entry, a, c] * out[column_base + c]
+                out[base + a] -= total
 
         for a in range(size):
             total = 0.0
@@ -317,8 +427,24 @@ def apply_ilu0(
     :param rhs: The vector.
     :param out: The result, written. It may not be `rhs`.
     :param scratch: Shape `(n_domains, b)`, work space.
-    :param domains: The row where each domain starts, then the row count.
+    :param domains: The row where each domain starts, then the row count. One domain runs on the
+        calling thread.
     """
+    if domains.shape[0] == 2:
+        sweep_range(
+            block=block,
+            indptr=indptr,
+            indices=indices,
+            factors=factors,
+            inverses=inverses,
+            rhs=rhs,
+            out=out,
+            scratch=scratch[0],
+            start=domains[0],
+            stop=domains[1],
+        )
+        return
+
     for q in numba.prange(domains.shape[0] - 1):
         sweep_range(
             block=block,

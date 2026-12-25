@@ -34,6 +34,18 @@ def invert_diagonals(
         singular, `-1` if none.
     :param pivots: Shape `(n_ranges, b)`, work space.
     """
+    if ranges.shape[0] == 2:
+        failures[0] = invert_range(
+            block=block,
+            values=values,
+            diagonal_slots=diagonal_slots,
+            inverses=inverses,
+            start=ranges[0],
+            stop=ranges[1],
+            pivots=pivots[0],
+        )
+        return
+
     for q in numba.prange(ranges.shape[0] - 1):
         failures[q] = invert_range(
             block=block,
@@ -83,6 +95,35 @@ def invert_range(
     return first
 
 
+@numba.njit(cache=True, error_model="numpy", boundscheck=False)
+def multiply_inverses_range(
+    block: tuple,
+    inverses: npt.NDArray,
+    rhs: npt.NDArray,
+    out: npt.NDArray,
+    start: Integer,
+    stop: Integer,
+) -> None:
+    """
+    Writes `D^-1 rhs` for the block rows `start` to `stop`.
+
+    :param block: The block size tag.
+    :param inverses: Shape `(n_rows, b, b)`, the inverted diagonal blocks.
+    :param rhs: The vector.
+    :param out: The result, written for the rows of the range. It may not be `rhs`.
+    :param start: The first block row.
+    :param stop: One past the last block row.
+    """
+    size = len(block)
+    for row in range(start, stop):
+        base = row * size
+        for a in range(size):
+            total = 0.0
+            for c in range(size):
+                total += inverses[row, a, c] * rhs[base + c]
+            out[base + a] = total
+
+
 @numba.njit(parallel=True, cache=True, error_model="numpy", boundscheck=False)
 def multiply_by_inverse_diagonals(
     block: tuple,
@@ -98,14 +139,25 @@ def multiply_by_inverse_diagonals(
     :param inverses: Shape `(n_rows, b, b)`, the inverted diagonal blocks.
     :param rhs: The vector.
     :param out: The result, written. It may not be `rhs`.
-    :param ranges: The row ranges.
+    :param ranges: The row ranges. One range runs on the calling thread.
     """
-    size = len(block)
+    if ranges.shape[0] == 2:
+        multiply_inverses_range(
+            block=block,
+            inverses=inverses,
+            rhs=rhs,
+            out=out,
+            start=ranges[0],
+            stop=ranges[1],
+        )
+        return
+
     for q in numba.prange(ranges.shape[0] - 1):
-        for row in range(ranges[q], ranges[q + 1]):
-            base = row * size
-            for a in range(size):
-                total = 0.0
-                for c in range(size):
-                    total += inverses[row, a, c] * rhs[base + c]
-                out[base + a] = total
+        multiply_inverses_range(
+            block=block,
+            inverses=inverses,
+            rhs=rhs,
+            out=out,
+            start=ranges[q],
+            stop=ranges[q + 1],
+        )

@@ -108,6 +108,20 @@ def compute_weights(
     :param unknown: The position of the pressure among a cell's unknowns.
     :param pivots: Shape `(n_ranges, b)`, work space.
     """
+    if ranges.shape[0] == 2:
+        failures[0] = compute_weights_range(
+            block=block,
+            values=values,
+            diagonal_slots=diagonal_slots,
+            inverses=inverses,
+            weights=weights,
+            start=ranges[0],
+            stop=ranges[1],
+            unknown=unknown,
+            pivots=pivots[0],
+        )
+        return
+
     for q in numba.prange(ranges.shape[0] - 1):
         failures[q] = compute_weights_range(
             block=block,
@@ -176,6 +190,19 @@ def write_pressure_matrix(
     :param ranges: The row ranges.
     :param unknown: The position of the pressure among a cell's unknowns.
     """
+    if ranges.shape[0] == 2:
+        write_pressure_range(
+            block=block,
+            indptr=indptr,
+            values=values,
+            weights=weights,
+            out=out,
+            start=ranges[0],
+            stop=ranges[1],
+            unknown=unknown,
+        )
+        return
+
     for q in numba.prange(ranges.shape[0] - 1):
         write_pressure_range(
             block=block,
@@ -247,6 +274,21 @@ def subtract_pressure_product(
     :param out: The result, written.
     :param unknown: The position of the pressure among a cell's unknowns.
     """
+    if matrix.ranges.shape[0] == 2:
+        subtract_pressure_range(
+            block=block,
+            indptr=matrix.indptr,
+            indices=matrix.indices,
+            values=matrix.values,
+            rhs=rhs,
+            pressure=pressure,
+            out=out,
+            start=matrix.ranges[0],
+            stop=matrix.ranges[1],
+            unknown=unknown,
+        )
+        return
+
     for q in numba.prange(matrix.ranges.shape[0] - 1):
         subtract_pressure_range(
             block=block,
