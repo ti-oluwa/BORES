@@ -351,6 +351,11 @@ converter.register_unstructure_hook_func(is_namedtuple_type, unstructure_namedtu
 converter.register_structure_hook_func(is_namedtuple_type, structure_namedtuple)
 
 
+MAXIMUM_MESSAGE_VALUE_CHARACTERS = 200
+"""Most characters of a value from a file that an error message shows, so that a message does not
+carry a whole array or a document."""
+
+
 def fallback_union_disambiguator(data: typing.Any, typ: typing.Any) -> typing.Any:
     """
     Returns structure arg `Union` `cattrs` couldn't auto-disambiguate (non-`attrs`
@@ -430,8 +435,11 @@ def fallback_union_disambiguator(data: typing.Any, typ: typing.Any) -> typing.An
         except Exception as exc:
             errors.append((member, exc))
 
+    shown = repr(data)
+    if len(shown) > MAXIMUM_MESSAGE_VALUE_CHARACTERS:
+        shown = shown[:MAXIMUM_MESSAGE_VALUE_CHARACTERS] + "..."
     raise DeserializationError(
-        f"Could not structure {data!r} as any member of {typ}: "
+        f"Could not structure {shown} as any member of {typ}: "
         f"{[(member, str(e)) for member, e in errors]}"
     )
 

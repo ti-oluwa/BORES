@@ -128,6 +128,13 @@ ZarrCompressor = typing.Literal["zstd", "lz4", "lz4hc", "blosclz", "zlib"]
 ZarrShuffle = typing.Literal["bit", "byte", "none"]
 """How Blosc regroups the numbers of an array before it compresses them."""
 
+DEFAULT_ZARR_MINIMUM_FREE_SPACE: Integer = 64 * 1024 * 1024
+"""
+Bytes that must stay free on the disk after an entry is written, as a margin for the file system
+and for other programs. `ZarrStore` refuses a write that would come closer than this, as
+`HDF5Store` does.
+"""
+
 DEFAULT_ZARR_COMPRESSOR: ZarrCompressor = "zstd"
 """
 Compression algorithm of `ZarrStore`. On the 17 fields of a Norne-size state (15.4 MB) `zstd` takes
@@ -449,6 +456,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         chunk_bytes: Integer = DEFAULT_CHUNK_BYTES,
         native_arrays: Boolean = True,
         native_array_min_size: Integer = NATIVE_ARRAY_MIN_SIZE,
+        minimum_free_space: Integer = DEFAULT_ZARR_MINIMUM_FREE_SPACE,
         writer_wait: Number = DEFAULT_WRITER_WAIT,
     ) -> None:
         """
@@ -471,6 +479,8 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         :param native_arrays: Write large dense arrays as zarr arrays. If `False` every array
             is written as base64 text in the entry's document.
         :param native_array_min_size: Smallest number of cells for an array to become a zarr array.
+        :param minimum_free_space: Bytes that must stay free on the disk after an entry is
+            written. A store that is not a path is not checked.
         :param writer_wait: Seconds a single `append` or `dump` waits for another writer to
             finish. A store has one writer at a time: opening it for writing gets its claim or
             fails at once, and readers (`mode="r"`) never need it.
@@ -479,8 +489,13 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         :raises StorageError: If the path is invalid or has an incompatible
             extension.
         :raises ValidationError: If `chunk_bytes` or `compression_threads` is less than one,
-            `shuffle` is none of the choices, or `compressor` is a codec that runs code.
+            `minimum_free_space` is negative, `shuffle` is none of the choices, or `compressor`
+            is a codec that runs code.
         """
+        if minimum_free_space < 0:
+            raise ValidationError(
+                f"`minimum_free_space` cannot be negative; got {minimum_free_space}."
+            )
         if chunk_bytes < 1 or compression_threads < 1:
             raise ValidationError(
                 "`chunk_bytes` and `compression_threads` must be at least 1; got "
@@ -501,6 +516,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         self.compression_threads = compression_threads
         self.native_arrays = native_arrays
         self.native_array_min_size = native_array_min_size
+        self.minimum_free_space = minimum_free_space
         # Index the next appended entry gets. Seeded when a handle is opened and kept in memory
         # so appends do not have to look at the store.
         self._pending_count: int = 0
@@ -769,6 +785,23 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         self,
         root: zarr.Group,
         index: int,
+    def _check_free_space(self, size: Integer) -> None:
+        """
+        Refuses a write that would leave less than `minimum_free_space` on the disk.
+
+        :param size: Bytes about to be written, before compression.
+        :raises StorageError: If the disk has too little room.
+        """
+        if not isinstance(self.store, Path):
+            return
+        directory = self.store.parent
+        free = shutil.disk_usage(directory if directory.exists() else Path.cwd()).free
+        if free - size < self.minimum_free_space:
+            raise StorageError(
+                f"Not enough free space to write {size:,} bytes to {self.store}: "
+                f"{free:,} bytes are free and {self.minimum_free_space:,} must stay free"
+            )
+
         item: SerializableT,
         meta: typing.Callable[[SerializableT], dict[str, typing.Any]] | None = None,
     ) -> EntryMeta:
@@ -782,6 +815,7 @@ class ZarrStore(DataStore[SerializableT, zarr.Group]):
         group_name = _get_group_name(index)
         # `overwrite` clears whatever a crashed write left behind under this name
         item_group = root.create_group(group_name, overwrite=True)
+        self._check_free_space(sum(array.nbytes for array in arrays.values()) + document.nbytes)
         with self._codec_threads():
             for name, array in arrays.items():
                 self._create_dataset(group=item_group, name=name, data=array)
