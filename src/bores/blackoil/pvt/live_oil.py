@@ -5,6 +5,15 @@ Keeps one undersaturated branch per `Rs` node and, for oil with an `Rs` between 
 bounding branches linearly in `Rs` at the same pressure. Putting every branch on a common pressure
 grid turns that into a plain trilinear lookup over `(pressure, temperature, `Rs`)`, which `PVTTable`
 already does for the wet-gas tables.
+
+References:
+    Aziz, K. and Settari, A. (1979). Petroleum Reservoir Simulation. Applied Science Publishers,
+        London.
+
+Behaviour followed: the undersaturated branches of a `PVTO`/`PVCO` table are interpolated in the
+reciprocal formation volume factor `1/B`, and oil whose `Rs` lies between two nodes takes a linear
+blend, in `Rs`, of the two bounding branches at the same pressure. This is how the deck keywords
+document their tables to be used. No published paper is cited for it.
 """
 
 import typing

@@ -1,4 +1,11 @@
-"""The end-points that scale a saturation function to a cell, and the table's own to scale from."""
+"""
+The end-points that scale a saturation function to a cell, and the table's own to scale from.
+
+Method: end-point scaling, which maps a table's normalized saturation axis onto a cell's own
+connate, critical, residual and maximum saturations and rescales the curve's maximum value. It
+follows the documented behaviour of the `ENDSCALE`, `SCALECRS` and end-point array keywords. No
+primary paper is cited for the scaling (to verify whether one should be).
+"""
 
 import typing
 

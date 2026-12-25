@@ -1,3 +1,21 @@
+"""
+Builds the PVT data of the oil, gas and water phases from empirical correlations.
+
+References:
+    Standing, M. B. (1947). A pressure-volume-temperature correlation for mixtures of California
+        oils and gases. Drilling and Production Practice, API, 275-287.
+    Vazquez, M. and Beggs, H. D. (1980). Correlations for fluid physical property prediction.
+        Journal of Petroleum Technology 32(6), 968-970.
+    Lee, A. L., Gonzalez, M. H. and Eakin, B. E. (1966). The viscosity of natural gases. Journal of
+        Petroleum Technology 18(8), 997-1000.
+    McCain, W. D. Jr. (1991). Reservoir-fluid property correlations - state of the art. SPE
+        Reservoir Engineering 6(2), 266-272.
+
+This module only picks and calls the correlations. Each one is cited where it is implemented, in
+`bores.correlations.oil`, `bores.correlations.gas` and `bores.correlations.water`; the four above
+are the main ones for the oil, the gas viscosity and the water.
+"""
+
 import inspect
 import logging
 import typing

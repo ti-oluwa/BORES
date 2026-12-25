@@ -12,6 +12,23 @@ model are passed on as they are.
 A region that is a list of cells falls back to the tables: the inputs would be gathered and the
 results scattered either way, which is what the fallback does, so a pass here would gain
 nothing.
+
+References:
+    Brooks, R. H. and Corey, A. T. (1964). Hydraulic properties of porous media. Hydrology Paper 3,
+        Colorado State University, Fort Collins.
+    Corey, A. T. (1954). The interrelation between gas and oil relative permeabilities. Producers
+        Monthly 19(1), 38-41.
+    Lomeland, F., Ebeltoft, E. and Thomas, W. H. (2005). A new versatile relative permeability
+        correlation. Paper SCA2005-32, International Symposium of the Society of Core Analysts,
+        Toronto.
+    Leverett, M. C. (1941). Capillary behavior in porous solids. Transactions of the AIME 142,
+        152-169.
+    van Genuchten, M. T. (1980). A closed-form equation for predicting the hydraulic conductivity
+        of unsaturated soils. Soil Science Society of America Journal 44(5), 892-898.
+
+Each model is cited where its equations are written, in `relperm/models/brooks_corey.py`,
+`relperm/models/let.py` and `capillary_pressure/models/`. The three-phase oil curve is mixed by the
+rules in `relperm/mixing_rules.py`, which cites Baker, Stone and Fayers and Matthews.
 """
 
 import typing

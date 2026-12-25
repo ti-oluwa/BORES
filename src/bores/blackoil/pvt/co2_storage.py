@@ -11,6 +11,29 @@ correlation and its viscosity the Batzle and Wang (1992) correlation. The solubi
 brine, which is only tabulated when the deck lets gas dissolve in water, is the Duan and Sun (2003)
 model, and the volume the dissolved CO2 adds to the brine follows from its apparent molar volume of
 Garcia (2001).
+
+References:
+    Span, R. and Wagner, W. (1996). A new equation of state for carbon dioxide covering the fluid
+        region from the triple-point temperature to 1100 K at pressures up to 800 MPa. Journal of
+        Physical and Chemical Reference Data 25(6), 1509-1596.
+    Batzle, M. and Wang, Z. (1992). Seismic properties of pore fluids. Geophysics 57(11),
+        1396-1408.
+    Duan, Z. and Sun, R. (2003). An improved model calculating CO2 solubility in pure water and
+        aqueous NaCl solutions from 273 to 533 K and from 0 to 2000 bar. Chemical Geology 193(3-4),
+        257-271.
+    Garcia, J. E. (2001). Density of aqueous solutions of CO2. Lawrence Berkeley National
+        Laboratory report LBNL-49023 (to verify the report number).
+    Spycher, N., Pruess, K. and Ennis-King, J. (2003). CO2-H2O mixtures in the geological
+        sequestration of CO2. I. Assessment and calculation of mutual solubilities from 12 to 100 C
+        and up to 600 bar. Geochimica et Cosmochimica Acta 67(16), 3015-3031.
+    Bell, I. H., Wronski, J., Quoilin, S. and Lemort, V. (2014). Pure and pseudo-pure fluid
+        thermophysical property evaluation and the open-source thermophysical property library
+        CoolProp. Industrial and Engineering Chemistry Research 53(6), 2498-2508.
+
+The brine viscosity of this module is the Batzle and Wang form, and the water content of the
+CO2-rich phase is the Spycher, Pruess and Ennis-King form of `bores.correlations.water`; the
+equations are cited there. The CO2 viscosity is whatever CoolProp provides for CO2 (to verify which
+published correlation that is).
 """
 
 import typing

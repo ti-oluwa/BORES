@@ -6,6 +6,19 @@ Precedence per field is:
 ```
 RESTART (not yet supported but planned) -> explicit array/keyword -> EQUIL
 ```
+
+References:
+    The classical fourth-order Runge-Kutta method for ordinary differential equations (any
+        numerical analysis text).
+    Ertekin, T., Abou-Kassem, J. H. and King, G. R. (2001). Basic Applied Reservoir Simulation. SPE
+        Textbook Series, Vol. 7. Society of Petroleum Engineers, Richardson.
+
+Method: the pressure of each phase is found by integrating the hydrostatic gradient `dp/dz = rho(p,
+z) g` from the datum, with the classical fourth-order Runge-Kutta scheme. The saturations follow
+from capillary-gravity equilibrium: at each depth the capillary pressure that the fluid contacts
+ask for is inverted on the cell's capillary pressure curve, limited to the range the curve reaches.
+The `Ertekin et al.` text is the general reference for this initialization; it is not cited for an
+equation (to verify the chapter).
 """
 
 import functools

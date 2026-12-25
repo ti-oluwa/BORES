@@ -1,4 +1,10 @@
-"""Building the end-points that scale each cell's saturation functions, and what scaling needs of the rock and the tables."""
+"""
+Building the end-points that scale each cell's saturation functions, and what scaling needs of the rock and the tables.
+
+`SWATINIT` behaviour followed: the initial water saturation of a cell is kept, and the oil-water
+capillary pressure curve of the cell is scaled so that it is in equilibrium at that saturation.
+This is the documented behaviour of the keyword. No primary paper is cited (to verify).
+"""
 
 import typing
 import warnings

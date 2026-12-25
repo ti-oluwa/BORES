@@ -1,3 +1,22 @@
+"""
+Saturation hysteresis: the options and the paired drainage and imbibition tables.
+
+References:
+    Land, C. S. (1968). Calculation of imbibition relative permeability for two- and three-phase
+        flow from rock properties. SPE Journal 8(2), 149-156 (SPE 1942).
+    Killough, J. E. (1976). Reservoir simulation with history-dependent saturation functions. SPE
+        Journal 16(1), 37-48 (SPE 5106).
+    Carlson, F. M. (1981). Simulation of relative permeability hysteresis to the nonwetting phase.
+        SPE 10157, SPE Annual Technical Conference and Exhibition.
+    Baker, L. E. (1988). Three-phase relative permeability correlations. SPE 17369, SPE/DOE
+        Enhanced Oil Recovery Symposium.
+
+The `EHYSTR` items this module reads select the model (Killough, Carlson), the use of Baker's
+interpolation per phase, and the trapping that follows from Land's relation. Where the code derives
+Land's coefficient from the drainage and imbibition tables, it follows Land's definition `C = 1 /
+Sr_max - 1 / S_max`; see `bores.blackoil.satfunc.relperm.hysteresis.land`.
+"""
+
 import logging
 import typing
 

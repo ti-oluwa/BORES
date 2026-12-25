@@ -1,3 +1,18 @@
+"""
+The real-gas pseudo-pressure and a table of it, with its inverse.
+
+References:
+    Al-Hussainy, R., Ramey, H. J. Jr. and Crawford, P. B. (1966). The flow of real gases through
+        porous media. Journal of Petroleum Technology 18(5), 624-636.
+    Fritsch, F. N. and Carlson, R. E. (1980). Monotone piecewise cubic interpolation. SIAM Journal
+        on Numerical Analysis 17(2), 238-246.
+
+The pseudo-pressure is `m(p) = 2 * integral of p / (mu Z) dp` from a base pressure, as in Al-
+Hussainy et al. The table is interpolated, and inverted, with monotone piecewise cubic (PCHIP)
+interpolation. The integral is computed numerically on a grid; the published paper gives the
+definition, not that quadrature.
+"""
+
 import logging
 import threading
 import typing

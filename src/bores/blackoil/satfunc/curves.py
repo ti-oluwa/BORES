@@ -1,4 +1,13 @@
-"""How a saturation function table is turned into the curve its kernels evaluate."""
+"""
+How a saturation function table is turned into the curve its kernels evaluate.
+
+References:
+    Fritsch, F. N. and Carlson, R. E. (1980). Monotone piecewise cubic interpolation. SIAM Journal
+        on Numerical Analysis 17(2), 238-246.
+
+`smooth` curves use monotone piecewise cubic (PCHIP) interpolation, which cannot overshoot the
+table values; `linear` curves are plain piecewise linear interpolation.
+"""
 
 import typing
 
