@@ -2,9 +2,11 @@
 
 import errno
 import io
+import types
 import typing
 from pathlib import Path
 
+import attrs
 import pytest
 
 import bores.simulation.ensemble.results.history as history_module
@@ -62,3 +64,45 @@ class TestReadHistory:
         path.write_text("[" * 100_000 + "]" * 100_000 + "\n")
         with pytest.raises(ValueError, match="nested too deeply"):
             history_module.read_history(path=path, metrics=())
+
+
+@attrs.define
+class Line:
+    step: int = 0
+
+
+class TestHistorySpace:
+    """A history ends, as a full disk ends it, when the disk is nearly full."""
+
+    @staticmethod
+    def make_writer(path: Path) -> history_module.HistoryWriter:
+        writer = history_module.HistoryWriter(path=path)
+        writer.file = open(path, "w", encoding="utf-8")
+        return writer
+
+    def test_a_disk_with_too_little_room_ends_the_file_with_a_full_disk_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            history_module.shutil, "disk_usage", lambda path: types.SimpleNamespace(free=1024)
+        )
+        writer = self.make_writer(tmp_path / "history.jsonl")
+        writer.write(kind="info", report=types.SimpleNamespace())  # type: ignore[arg-type]
+        assert isinstance(writer.error, OSError) and writer.error.errno == errno.ENOSPC
+        assert writer.file is None
+        assert "must stay free" in (writer.describe_error() or "")
+
+    def test_the_space_is_looked_at_once_in_a_while(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        looks: list[Path] = []
+
+        def disk_usage(path: Path) -> types.SimpleNamespace:
+            looks.append(path)
+            return types.SimpleNamespace(free=10**12)
+
+        monkeypatch.setattr(history_module.shutil, "disk_usage", disk_usage)
+        writer = self.make_writer(tmp_path / "history.jsonl")
+        for _ in range(history_module.HISTORY_SPACE_CHECK_LINES + 1):
+            writer.write(kind="step", report=Line())  # type: ignore[arg-type]
+        assert len(looks) == 2

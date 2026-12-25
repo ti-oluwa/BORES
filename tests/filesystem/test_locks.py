@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from bores.errors import FileLockError, LocalLocksError
+from bores.errors import FileLockError, LocalLocksError, UnsafePathError
 from bores.filesystem.locks import FileLock
 
 ROOT = Path(__file__).parents[1]
@@ -364,3 +364,54 @@ class TestFileSystemWhereLocksStayOnOneMachine:
         monkeypatch.setattr(fcntl, "flock", refuse)
         with pytest.raises(LocalLocksError, match="No locks available"):
             FileLock(path=tmp_path / "a.lock", refuse_local_locks=True).acquire()
+
+
+needs_links = pytest.mark.skipif(sys.platform == "win32", reason="needs links")
+
+
+class TestLockFileThatIsNotOne:
+    """A path that holds something other than a lock file is refused, and what it holds is left alone."""
+
+    VICTIM = b"important contents, not a lock"
+
+    @pytest.fixture
+    def victim(self, tmp_path: Path) -> Path:
+        path = tmp_path / "victim.txt"
+        path.write_bytes(self.VICTIM)
+        return path
+
+    @needs_links
+    @pytest.mark.parametrize("kind", ["symlink", "dangling", "hard link", "directory", "large"])
+    def test_it_is_refused_and_the_target_is_unchanged(
+        self, tmp_path: Path, victim: Path, kind: str
+    ) -> None:
+        lock_path = tmp_path / "ensemble.lock"
+        if kind == "symlink":
+            lock_path.symlink_to(victim)
+        elif kind == "dangling":
+            lock_path.symlink_to(tmp_path / "nowhere")
+        elif kind == "hard link":
+            os.link(victim, lock_path)
+        elif kind == "directory":
+            lock_path.mkdir()
+        else:
+            lock_path.write_bytes(b"x" * 5000)
+        with pytest.raises(UnsafePathError, match="not a lock file"):
+            FileLock(path=lock_path).acquire()
+        assert victim.read_bytes() == self.VICTIM
+        assert not (tmp_path / "nowhere").exists()
+
+    def test_the_refusal_is_not_taken_for_a_damaged_file(self) -> None:
+        assert not issubclass(UnsafePathError, (ValueError, OSError))
+
+    def test_a_lock_file_an_earlier_holder_left_is_taken(self, tmp_path: Path) -> None:
+        FileLock(path=tmp_path / "a.lock").acquire().release()
+        lock = FileLock(path=tmp_path / "a.lock").acquire()
+        assert lock.holder == os.getpid()
+
+    def test_a_holder_is_shown_with_only_the_characters_of_a_host_name(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "a.lock"
+        path.write_bytes(b"\x00" + b"12@evil\x1b[2Khost\n-name")
+        assert FileLock(path=path).holder_host == "evil2Khost-name"

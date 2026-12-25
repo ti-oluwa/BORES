@@ -1,20 +1,24 @@
 """Tests for `bores.simulation.ensemble.executors.attempts`."""
 
+import sys
 import threading
+from pathlib import Path
 
 import attrs
 import pytest
 
 import bores.simulation.ensemble.executors.attempts as attempts
-from bores.errors import ValidationError
+from bores.errors import UnsafePathError, ValidationError
 from bores.simulation.ensemble.base import MESSAGE_CAUSES
 from bores.simulation.ensemble.executors.attempts import (
     TEXT_LIMIT,
     AttemptHandle,
     GateObserver,
+    clear_member_directory,
     describe_error,
 )
 from bores.simulation.ensemble.members import Member
+from bores.simulation.ensemble.results.files import ResultFiles
 from bores.simulation.ensemble.scheduler import FailureKind
 from bores.simulation.monitoring.reports import RunInfo
 from tests.simulation.ensemble.factories import make_ensemble
@@ -147,3 +151,40 @@ class TestReportThatCannotBeWritten:
         assert result.failure.error_type == type(error).__name__
         assert result.attempts == 1
         assert result.summary is not None and result.summary.steps > 0
+
+
+class TestClearMemberDirectory:
+    """What an earlier attempt left is removed, and nothing else."""
+
+    @pytest.mark.parametrize("name", ["summary.json", "report.json", "history.jsonl"])
+    def test_a_directory_in_the_place_of_a_file_is_not_removed(
+        self, tmp_path: Path, name: str
+    ) -> None:
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "precious.txt").write_text("keep")
+        with pytest.raises(UnsafePathError, match="not removed"):
+            clear_member_directory(directory=tmp_path, files=ResultFiles())
+        assert (tmp_path / name / "precious.txt").read_text() == "keep"
+
+    def test_the_files_of_an_attempt_and_its_stores_are_removed(self, tmp_path: Path) -> None:
+        for name in ("summary.json", "report.json", "history.jsonl", "summary.json.1-ab.partial"):
+            (tmp_path / name).write_text("{}")
+        (tmp_path / "states.zarr").mkdir()
+        (tmp_path / "states.zarr" / "chunk").write_text("x")
+        (tmp_path / ".states.zarr.ab12.partial").mkdir()
+        (tmp_path / "other.txt").write_text("keep")
+        clear_member_directory(directory=tmp_path, files=ResultFiles())
+        assert [path.name for path in tmp_path.iterdir()] == ["other.txt"]
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="needs symbolic links")
+    def test_a_link_is_removed_and_not_followed(self, tmp_path: Path) -> None:
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "precious.txt").write_text("keep")
+        member = tmp_path / "member"
+        member.mkdir()
+        (member / "report.json").symlink_to(elsewhere)
+        (member / "states.zarr").symlink_to(elsewhere)
+        clear_member_directory(directory=member, files=ResultFiles())
+        assert list(member.iterdir()) == []
+        assert (elsewhere / "precious.txt").read_text() == "keep"

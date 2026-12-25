@@ -11,7 +11,7 @@ from pathlib import Path
 import attrs
 import pytest
 
-from bores.errors import ValidationError
+from bores.errors import UnsafePathError, ValidationError
 from bores.filesystem.locks import FileLock
 from bores.simulation.case.base import SimulationCase
 from bores.simulation.case.results import RunSummary
@@ -257,9 +257,9 @@ class TestResultFilesOfAnotherAuthor:
         return path, content
 
     @staticmethod
-    def read(directory: Path) -> MemberResult | None:
+    def read(directory: Path, *, states: bool = False) -> MemberResult | None:
         storage = ResultsDirectory(
-            output=EnsembleOutput(directory=directory, resume=True),
+            output=EnsembleOutput(directory=directory, resume=True, states=states or None),
             ensemble=make_ensemble("a"),
         )
         try:
@@ -778,3 +778,106 @@ class TestPrivateDirectory:
     def test_a_temporary_directory_cannot_be_asked_for_private(self) -> None:
         with pytest.raises(ValidationError, match="directory"):
             EnsembleOutput(private=True)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs symbolic links")
+class TestLinksInTheDirectory:
+    """A results directory that holds a link is refused, and what the link points to is left alone."""
+
+    @pytest.fixture
+    def home(self, tmp_path: Path) -> Path:
+        """What a link must not reach, with files that a resume would remove if it followed one."""
+        home = tmp_path / "home"
+        (home / ".ssh").mkdir(parents=True)
+        (home / ".ssh" / "authorized_keys").write_text("keys")
+        (home / ".bashrc").write_text("rc")
+        return home
+
+    @staticmethod
+    def snapshot(directory: Path) -> dict[str, str]:
+        return {
+            str(path.relative_to(directory)): path.read_text() if path.is_file() else ""
+            for path in sorted(directory.rglob("*"))
+        }
+
+    @staticmethod
+    def start(directory: Path) -> ResultsDirectory:
+        return ResultsDirectory(
+            output=EnsembleOutput(directory=directory, resume=True), ensemble=make_ensemble("a")
+        )
+
+    @pytest.mark.parametrize("place", ["members", "member", "locks", "member lock", "manifest"])
+    def test_a_link_in_a_place_the_ensemble_uses_is_refused(
+        self, tmp_path: Path, home: Path, place: str
+    ) -> None:
+        results = tmp_path / "results"
+        (results / "members").mkdir(parents=True)
+        (results / "locks").mkdir()
+        before = self.snapshot(home)
+        links = {
+            "members": results / "members",
+            "member": results / "members" / "a",
+            "locks": results / "locks",
+            "member lock": results / "locks" / "a.lock",
+            "manifest": results / MANIFEST_FILE,
+        }
+        link = links[place]
+        if place in ("members", "locks"):
+            link.rmdir()
+        link.symlink_to(home if place not in ("manifest", "member lock") else home / ".bashrc")
+        with pytest.raises(UnsafePathError, match="symbolic link"):
+            self.start(results)
+        assert self.snapshot(home) == before
+
+    def test_a_results_directory_that_is_itself_a_link_is_used(self, tmp_path: Path) -> None:
+        real = tmp_path / "real"
+        real.mkdir()
+        link = tmp_path / "results"
+        link.symlink_to(real)
+        self.start(link).release()
+
+    def test_a_member_directory_that_became_a_link_is_not_cleared_by_the_attempt(
+        self, tmp_path: Path, home: Path
+    ) -> None:
+        output = EnsembleOutput(directory=tmp_path / "results")
+        ensemble = make_ensemble("a", output=output)
+        storage = ResultsDirectory(output=output, ensemble=ensemble)
+        member = storage.get_member_directory("a")
+        member.parent.mkdir(parents=True)
+        member.symlink_to(home)
+        before = self.snapshot(home)
+        job = MemberJob(
+            member_id="a",
+            run_id="e/a",
+            member=ensemble.members[0],
+            directory=member,
+            lock=None,
+        )
+        *_, events = execute_member(job=job, attempt=1, handle=AttemptHandle(id="e/a"))
+        ended = events[-1]
+        assert isinstance(ended, MemberEnded) and ended.failure is not None
+        assert "symbolic link" in ended.failure.message
+        assert self.snapshot(home) == before
+
+
+class TestStatesFileOfAResult:
+    """A result file may only name the store a member's states get in the directory."""
+
+    @pytest.mark.parametrize(
+        "name",
+        ["/etc/passwd", "../../outside.zarr", "sub/states.zarr", "other.zarr", ["states.zarr"], 3],
+    )
+    def test_another_place_is_refused(self, tmp_path: Path, name: typing.Any) -> None:
+        path, content = TestResultFilesOfAnotherAuthor.write_result(tmp_path)
+        content["states"] = {"file": name, "count": 1, "failures": 0}
+        path.write_text(json.dumps(content))
+        with pytest.raises(UnsafePathError, match="states of a member"):
+            TestResultFilesOfAnotherAuthor.read(tmp_path, states=True)
+
+    @pytest.mark.parametrize("name", ["states.zarr", "states.h5"])
+    def test_the_names_of_both_formats_are_read(self, tmp_path: Path, name: str) -> None:
+        path, content = TestResultFilesOfAnotherAuthor.write_result(tmp_path)
+        content["states"] = {"file": name, "count": 1, "failures": 0}
+        path.write_text(json.dumps(content))
+        result = TestResultFilesOfAnotherAuthor.read(tmp_path, states=True)
+        assert result is not None and result.states_file == name
