@@ -574,6 +574,14 @@ class SolverWorkspace(typing.NamedTuple):
     workspace of the matrix pattern, which holds the preconditioners' arrays. `None` keeps
     nothing, and every solve then makes its own."""
 
+    closure_residual: FloatArray[OneDimension] | None = None
+    """
+    Shape `(n_components,)`. The residual the Newton loop left at the end of every accepted step,
+    summed over the cells and the steps, as a surface volume of each component in the wells' units
+    (stb or standard cubic length). It is what the closure of the loop leaves unbalanced, and the
+    ledger carries it: the material balance error is minus this sum, up to rounding.
+    """
+
 
 @numba.njit(cache=True)
 def assign_initial_tags(
@@ -1052,6 +1060,7 @@ def build_solver_workspace(
         packed_rows=build_packed_rows(phase_system=phase_system, n_rows=n_rows),
         detailed_rows=np.ones(n_rows, dtype=np.bool_),  # type: ignore[arg-type]
         linear_cache={},
+        closure_residual=np.zeros(phase_system.n_components, dtype=np.float64),  # type: ignore[arg-type]
     )
 
 

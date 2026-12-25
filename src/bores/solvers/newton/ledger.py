@@ -41,6 +41,13 @@ class MaterialBalanceLedger:
     boundary_inflow: tuple[Number, ...]
     """Per component, the net surface volume the boundaries brought in, negative for a loss."""
 
+    closure_residual: tuple[Number, ...] = ()
+    """
+    Per component, the residual the Newton loop left at the end of every accepted step, summed, as a
+    surface volume. The loop stops within its tolerance, so every step leaves a little unbalanced,
+    and `error` is minus the sum of those. Empty when the run did not record it.
+    """
+
     @property
     def error(self) -> tuple[Number, ...]:
         """Per component, what the other columns leave unexplained: in less out less kept."""
@@ -53,6 +60,29 @@ class MaterialBalanceLedger:
                 self.produced,
                 self.boundary_inflow,
                 strict=True,
+            )
+        )
+
+    @property
+    def error_after_residual(self) -> tuple[Number, ...]:
+        """
+        Per component, `error` once the residual the Newton loop left is accounted for, what the
+        run's accounting leaves unexplained beyond the loop's own closure.
+        """
+        if not self.closure_residual:
+            return self.error
+        return tuple(
+            error + carried
+            for error, carried in zip(self.error, self.closure_residual, strict=True)
+        )
+
+    @property
+    def relative_error_after_residual(self) -> tuple[Number, ...]:
+        """`error_after_residual` as a fraction of the larger of what was in place at the start and the end."""
+        return tuple(
+            error / max(abs(initial), abs(final), np.finfo(np.float64).tiny)
+            for error, initial, final in zip(
+                self.error_after_residual, self.initial, self.final, strict=True
             )
         )
 
@@ -139,4 +169,9 @@ def build_ledger(
         injected=tuple(float(value) for value in injected),
         produced=tuple(float(value) for value in produced),
         boundary_inflow=tuple(float(value) for value in inflow),
+        closure_residual=(
+            ()
+            if workspace.closure_residual is None
+            else tuple(float(value) for value in workspace.closure_residual)
+        ),
     )

@@ -190,6 +190,7 @@ def _finish_step(
         commit_ratios(workspace=workspace)
 
     advance_hysteresis(workspace=workspace)
+    carry_closure_residual(workspace=workspace, time_step_size=time_step_size)
     if workspace.wells is not None:
         accumulate_well_volumes(workspace=workspace.wells.workspace, step_size=time_step_size)
         # The limits are judged on the converged state only: inside an iteration an unconverged
@@ -212,6 +213,33 @@ def _finish_step(
             phase_pressures=boundary.cell_phase_pressures,
         )
     return result
+
+
+def carry_closure_residual(*, workspace: SolverWorkspace, time_step_size: Number) -> None:
+    """
+    Adds what the converged step's residual leaves, as a surface volume of each component, to the
+    run's carried sum (`SolverWorkspace.closure_residual`).
+
+    The residual is in rate form, scaled by the reference density of its component, so a row's
+    residual times the step size over that scale is a mass, and over the surface density a volume.
+
+    :param workspace: The solver workspace, assembled at the converged iterate.
+    :param time_step_size: The step size.
+    """
+    carried = workspace.closure_residual
+    if carried is None:
+        return
+
+    static = workspace.static
+    residual = workspace.system.residual
+    for phase, equation in enumerate(workspace.phase_system.component_row):
+        if equation >= 0:
+            volume = (
+                (residual[:, equation] / static.surface_densities[:, phase]).sum()
+                * time_step_size
+                / static.inverse_reference_densities[equation]
+            )
+            carried[equation] += volume / (static.stb_to_volume_factor if phase in (0, 1) else 1.0)
 
 
 def step_saturation_change(*, workspace: SolverWorkspace) -> Number:

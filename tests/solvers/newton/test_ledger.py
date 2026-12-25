@@ -48,3 +48,15 @@ class TestBoundaryInflow:
         ledger = run_ledger(case)
         assert any(volume > 0.0 for volume in ledger.boundary_inflow)
         assert max(abs(error) for error in ledger.relative_error) < 1e-4
+
+
+class TestCarriedResidual:
+    """The ledger's error is the Newton closure adding up, which the carried residual accounts for."""
+
+    @pytest.mark.parametrize("name", ["three_phase", "wet_gas", "three_phase_depletion"])
+    def test_the_error_after_the_carried_residual_is_rounding_error(self, name: str) -> None:
+        ledger = run_ledger(make_fresh_case(name=name)[0])
+        raw = max(abs(error) for error in ledger.relative_error)
+        carried = max(abs(error) for error in ledger.relative_error_after_residual)
+        assert carried < 1e-9
+        assert carried < raw

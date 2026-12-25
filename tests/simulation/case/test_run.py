@@ -1168,9 +1168,10 @@ class TestVaporizedWaterRun:
         summary = list(case.run(yield_states=False))[-1]
         water = summary.ledger.components.index("water")
         assert abs(summary.ledger.relative_error[water]) < 1e-6
+        assert max(abs(error) for error in summary.ledger.relative_error_after_residual) < 1e-6
 
     @pytest.mark.slow
-    @pytest.mark.parametrize("rate", [40000.0, 85000.0])
+    @pytest.mark.parametrize("rate", [40000.0, 70000.0, 85000.0])
     def test_the_water_ledger_closes_with_the_producer_held_to_a_rate_of_gas(
         self, rate: float
     ) -> None:
@@ -1180,6 +1181,8 @@ class TestVaporizedWaterRun:
         # The gas dries cells out as it is produced, and the water that its vapor carries away
         # from them is part of what the grid loses
         assert abs(ledger.relative_error[water]) < 1e-6
+        # The gas too: what the Newton loop leaves at the end of each step adds up, and is carried
+        assert max(abs(error) for error in ledger.relative_error_after_residual) < 1e-6
 
 
 def well_arrays(wells: typing.Any) -> dict[str, np.ndarray]:
