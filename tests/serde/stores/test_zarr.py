@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import pickle
+import shutil
 import typing
 import zipfile
 from pathlib import Path
@@ -18,9 +19,13 @@ from numcodecs import LZMA, Pickle, Shuffle, blosc
 from bores.errors import StorageError, UnsafeDataError, ValidationError
 from bores.serde import Serializable, limits
 from bores.serde.stores import zarr as zarr_store
+from bores.serde.stores._zarr_metadata import SAFE_CODECS, CheckedStore
 from bores.serde.stores.zarr import ZarrStore
 from bores.types import FloatArray, OneDimension, TwoDimensions
 from tests.serde.factories import LARGE_GRID, Sample, assert_samples_equal, make_sample
+
+DATA_DIR = Path(__file__).parent / "data"
+"""Files that the version of the stores before layout 3 wrote."""
 
 
 @pytest.fixture
@@ -590,6 +595,100 @@ class TestUntrustedCodecs:
         store.dump(samples)
         for actual, expected in zip(store.load(Sample), samples, strict=True):
             assert_samples_equal(actual=actual, expected=expected)
+
+
+class TestOtherStoreKinds:
+    """The N5 store, a `Store` object and the text filter are checked like a directory."""
+
+    @pytest.mark.parametrize("compressor", [None, zarr.Zlib(level=1), blosc.Blosc()])
+    def test_the_description_of_an_n5_array_that_names_a_safe_codec_is_read(
+        self, tmp_path: Path, compressor: typing.Any
+    ) -> None:
+        inner = zarr.N5Store(str(tmp_path / "data.n5"))
+        zarr.create(
+            shape=(4,), chunks=(2,), dtype="<f8", compressor=compressor, store=inner, path="a"
+        )
+        checked = CheckedStore(zarr.N5Store(str(tmp_path / "data.n5")), allowed_codecs=SAFE_CODECS)
+        assert json.loads(checked["a/.zarray"])["shape"] == [4]
+
+    def test_an_n5_store_that_names_pickle_is_refused_before_it_decodes(
+        self, tmp_path: Path
+    ) -> None:
+        marker = tmp_path / "pickle-ran"
+        store = ZarrStore(tmp_path / "data.n5")
+        store.dump([make_sample(step=0, shape=LARGE_GRID)])
+        array = next(
+            path.parent for path in store.store.rglob("attributes.json") if "pressure" in str(path)
+        )
+        attributes = json.loads((array / "attributes.json").read_text())
+        attributes["compression"] = {"type": "pickle"}
+        (array / "attributes.json").write_text(json.dumps(attributes))
+        for chunk in array.rglob("*"):
+            if chunk.is_file() and chunk.name != "attributes.json":
+                chunk.write_bytes(_make_pickle_payload(marker))
+        with pytest.raises(UnsafeDataError, match="pickle"):
+            list(store.load(Sample))
+        assert not marker.exists()
+
+    @pytest.mark.parametrize("kind", ["memory", "directory"])
+    def test_a_store_object_that_names_pickle_is_refused_before_it_decodes(
+        self, tmp_path: Path, kind: str
+    ) -> None:
+        marker = tmp_path / "pickle-ran"
+        inner = (
+            zarr.storage.MemoryStore()
+            if kind == "memory"
+            else zarr.storage.DirectoryStore(str(tmp_path / "data.zarr"))
+        )
+        ZarrStore(inner).dump([make_sample(step=0, shape=LARGE_GRID)])
+        key = "entry_0000000000/pressure/.zarray"
+        metadata = json.loads(inner[key])
+        metadata["compressor"] = {"id": "pickle"}
+        inner[key] = json.dumps(metadata).encode()
+        inner["entry_0000000000/pressure/0.0.0"] = _make_pickle_payload(marker)
+        with pytest.raises(UnsafeDataError, match="pickle"):
+            list(ZarrStore(inner).load(Sample))
+        assert not marker.exists()
+
+    @pytest.mark.parametrize("operation", ["entries", "count", "max_index"])
+    def test_a_listed_structured_object_array_is_refused_when_its_description_is_read(
+        self, store: ZarrStore, tmp_path: Path, operation: str
+    ) -> None:
+        marker = tmp_path / "pickle-ran"
+        store.dump([make_sample(step=0, shape=LARGE_GRID)])
+        bogus = store.store / "entry_0000000001"
+        bogus.mkdir()
+        (bogus / ".zgroup").write_text('{"zarr_format": 2}')
+        (bogus / ".zarray").write_text(
+            json.dumps({
+                "zarr_format": 2,
+                "shape": [1],
+                "chunks": [1],
+                "dtype": [["a", "|O"]],
+                "compressor": {"id": "zlib", "level": 1},
+                "fill_value": base64.b64encode(_make_pickle_payload(marker)).decode(),
+                "order": "C",
+                "filters": None,
+            })
+        )
+        with pytest.raises(UnsafeDataError, match="dtype"):
+            getattr(store, operation)()
+        assert not marker.exists()
+
+    def test_a_text_array_with_the_text_filter_is_read_and_with_another_filter_is_refused(
+        self, tmp_path: Path
+    ) -> None:
+        shutil.unpack_archive(DATA_DIR / "layout_2_sample.zarr.zip", tmp_path / "old.zarr")
+        description = tmp_path / "old.zarr" / "entry_0000000000" / "payload" / "tags" / ".zarray"
+        metadata = json.loads(description.read_text())
+        assert metadata["filters"] == [{"id": "vlen-utf8"}]
+        assert metadata["dtype"] == "|O"
+        assert next(ZarrStore(tmp_path / "old.zarr").load(Sample)).tags == ["a", "b"]
+
+        metadata["filters"] = [{"id": "delta", "dtype": "<i8"}]
+        description.write_text(json.dumps(metadata))
+        with pytest.raises(UnsafeDataError, match="filters"):
+            list(ZarrStore(tmp_path / "old.zarr").load(Sample))
 
 
 class TestDeclaredSizes:
