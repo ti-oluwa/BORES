@@ -36,13 +36,10 @@ from bores.wells.resolution.compiled.common import (
     CORRELATION_TAGS,
     GRAY,
     HAGEDORN_BROWN,
-    HELD_PRESSURE,
     HOMOGENEOUS,
-    HYDROSTATIC_PRESSURE,
-    UNIFORM_PRESSURE,
     WOLDESEMAYAT_GHAJAR,
 )
-from bores.wells.resolution.spec import ConnectionPressureMode, UnitFactors, WellControlSpec
+from bores.wells.resolution.spec import WellControlSpec
 from bores.wells.workspace import (
     WellsWorkspace,
 )
@@ -50,28 +47,12 @@ from bores.wells.workspace import (
 WEIGHT_COLUMNS = 3
 """How many phases a well's surface rate weights count: oil, water and gas."""
 
-PRESSURE_KINDS = {
-    ConnectionPressureMode.HYDROSTATIC: HYDROSTATIC_PRESSURE,
-    ConnectionPressureMode.HELD_HEADS: HELD_PRESSURE,
-}
-"""The pressure kind of each connection pressure mode that has one, the rest being uniform."""
-
 
 class CompiledSettings(typing.NamedTuple):
     """Numbers shared by every well in a compiled pass."""
 
-    pressure_kind: Integer
-    """
-    How a well with no wellbore model of its own distributes pressure across its connections:
-    `HYDROSTATIC_PRESSURE` or `UNIFORM_PRESSURE`. `HELD_PRESSURE` does so for every well, one with
-    a wellbore model included.
-    """
-
     radial_flow_constant: Number
     """Multiplies a well index, a mobility and a drawdown to give a reservoir-condition rate."""
-
-    hydrostatic_scale: Number
-    """Pressure of a unit column of unit density, for hydrostatic connection pressures."""
 
     max_iterations: Integer
     """Iteration limit of the connection pressure and rate solve."""
@@ -309,9 +290,6 @@ class CompiledWellbores(typing.NamedTuple):
 
     unit_scales: NumberArray[OneDimension]
     """Per well, the divisor that turns density times gravity times length into a pressure."""
-
-    column_scales: NumberArray[OneDimension]
-    """Per well, the pressure of a column of density one and length one in its correlation."""
 
     homogeneous: np.ndarray
     """Options of the wells using the homogeneous correlation, one record each."""
@@ -738,7 +716,6 @@ def build_compiled_wellbores(
     tags = np.full(n_wells, -1, dtype=np.int64)
     indices = np.zeros(n_wells, dtype=np.int64)
     unit_scales = np.ones(n_wells, dtype=np.float64)
-    column_scales = np.zeros(n_wells, dtype=np.float64)
     options: list[list[tuple]] = [[] for _ in CORRELATION_CLASSES]
     scale_by_unit_system: dict[UnitSystem, Number] = {}
     for row, model in enumerate(wellbore_models):
@@ -752,7 +729,6 @@ def build_compiled_wellbores(
         if unit_system not in scale_by_unit_system:
             scale_by_unit_system[unit_system] = get_hydrostatic_divisor(unit_system)
         unit_scales[row] = scale_by_unit_system[unit_system]
-        column_scales[row] = model.options.gravitational_acceleration / unit_scales[row]
 
     records = []
     for tag, correlation in enumerate(CORRELATION_CLASSES):
@@ -766,7 +742,6 @@ def build_compiled_wellbores(
         tags=tags,
         indices=indices,
         unit_scales=unit_scales,
-        column_scales=column_scales,
         homogeneous=records[HOMOGENEOUS],
         beggs_and_brill=records[BEGGS_AND_BRILL],
         hagedorn_brown=records[HAGEDORN_BROWN],
@@ -888,11 +863,7 @@ def build_settings(
     :returns: The settings.
     """
     return CompiledSettings(
-        pressure_kind=PRESSURE_KINDS.get(spec.connection_pressure_mode, UNIFORM_PRESSURE),
         radial_flow_constant=spec.radial_flow_constant,
-        hydrostatic_scale=(spec.unit_factors or UnitFactors()).get_pressure_per_density_and_depth(
-            unit_system=spec.unit_system
-        ),
         max_iterations=spec.maximum_well_iterations,
         tolerance=(
             spec.relaxed_well_convergence_tolerance if relaxed else spec.well_convergence_tolerance

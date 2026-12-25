@@ -852,9 +852,7 @@ def resolve_well_once(
     )
     reference_depth = inputs.reference_depths[row]
 
-    lowest_pressure, highest_pressure = get_reference_pressure_range(
-        workspace=workspace, reference_depth=reference_depth, column_scale=0.0
-    )
+    lowest_pressure, highest_pressure = get_reference_pressure_range(workspace=workspace)
     if not (math.isfinite(lowest_pressure) and math.isfinite(highest_pressure)):
         return BRACKET_NOT_FINITE
     if is_injector:

@@ -229,49 +229,13 @@ class TestRateSearch:
 class TestReferencePressureRange:
     """The reference pressures a rate search has to cover."""
 
-    def fluids(self, pressures: list[Number]) -> types.SimpleNamespace:
-        count = len(pressures)
-        return types.SimpleNamespace(
-            pressures=np.array(pressures),
-            oil_densities=np.full(count, 50.0),
-            water_densities=np.full(count, 62.0),
-            gas_densities=np.full(count, np.nan),
-        )
-
-    def get_range(
-        self, *, pressures: list[Number], depths: list[Number], reference: Number, scale: Number
-    ) -> tuple[Number, Number]:
-        workspace = types.SimpleNamespace(
-            connection_fluids=self.fluids(pressures),
-            representative_depths=np.array(depths),
-        )
-        return fixed_point.get_reference_pressure_range.py_func(
-            workspace=typing.cast("typing.Any", workspace),
-            reference_depth=reference,
-            column_scale=scale,
-        )
-
-    def test_a_reference_depth_at_the_connections_leaves_the_cell_pressures_as_the_range(
+    def test_the_range_is_the_lowest_and_the_highest_cell_pressure_at_the_connections(
         self,
     ) -> None:
-        lowest, highest = self.get_range(
-            pressures=[3000.0, 3100.0], depths=[5000.0, 5000.0], reference=5000.0, scale=0.0069
+        workspace = types.SimpleNamespace(
+            connection_fluids=types.SimpleNamespace(pressures=np.array([3100.0, 3000.0, 3050.0]))
+        )
+        lowest, highest = fixed_point.get_reference_pressure_range.py_func(
+            workspace=typing.cast("typing.Any", workspace)
         )
         assert (lowest, highest) == (3000.0, 3100.0)
-
-    def test_a_reference_depth_below_a_connection_raises_the_top_by_the_densest_column(
-        self,
-    ) -> None:
-        _, highest = self.get_range(
-            pressures=[3000.0, 3000.0], depths=[5000.0, 5200.0], reference=5400.0, scale=0.0069
-        )
-        # The shallower connection has 400 ft of water above the reference depth.
-        assert highest == pytest.approx(3000.0 + 0.0069 * 62.0 * 400.0)
-
-    def test_a_reference_depth_above_a_connection_lowers_the_bottom_by_the_densest_column(
-        self,
-    ) -> None:
-        lowest, _ = self.get_range(
-            pressures=[3000.0, 3100.0], depths=[5000.0, 5200.0], reference=4800.0, scale=0.0069
-        )
-        assert lowest == pytest.approx(3000.0 - 0.0069 * 62.0 * 200.0)

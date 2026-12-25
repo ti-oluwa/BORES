@@ -474,23 +474,13 @@ def is_bracket_closed(bracket: Bracket) -> Boolean:
 
 
 @numba.njit(cache=True, error_model="numpy")
-def get_reference_pressure_range(
-    workspace: PerforationWorkspace, reference_depth: Number, column_scale: Number
-) -> tuple[Number, Number]:
+def get_reference_pressure_range(workspace: PerforationWorkspace) -> tuple[Number, Number]:
     """
-    Finds the reference pressures that can matter to a rate search, from the cell pressures at
-    the connections and the weight of the fluid between them and the well's reference depth.
+    Finds the reference pressures that can matter to a rate search: those between the lowest and
+    the highest cell pressure at the connections, the pressure at each connection being the
+    reference pressure unchanged.
 
-    The pressure at a connection is the reference pressure plus the weight of that column, so
-    a connection that sits above the reference depth needs a reference pressure above its cell
-    pressure to be drawn down, and one below it needs one under. The column is taken at the
-    density of the densest phase at the connection, which bounds what the flowing fluid
-    weighs.
-
-    :param workspace: The well's workspace, with the fluids and depths of its connections.
-    :param reference_depth: The well's BHP/THP reporting datum.
-    :param column_scale: The pressure of a column of density one and length one. Zero if the
-        pressure at the connections does not follow the weight of the fluid.
+    :param workspace: The well's workspace, with the fluids of its connections.
     :returns: `(lowest, highest)`. Below `lowest` every connection is above its cell pressure,
         and above `highest` every connection is below it.
     """
@@ -498,20 +488,9 @@ def get_reference_pressure_range(
     lowest = math.inf
     highest = -math.inf
     for index in range(fluids.pressures.shape[0]):
-        density = 0.0
-        for phase_density in (
-            fluids.oil_densities[index],
-            fluids.water_densities[index],
-            fluids.gas_densities[index],
-        ):
-            if math.isfinite(phase_density) and phase_density > density:
-                density = phase_density
-        column = (
-            column_scale * density * (reference_depth - workspace.representative_depths[index])
-        )
         pressure = fluids.pressures[index]
-        lowest = min(lowest, pressure - max(-column, 0.0))
-        highest = max(highest, pressure + max(column, 0.0))
+        lowest = min(lowest, pressure)
+        highest = max(highest, pressure)
     return lowest, highest
 
 
