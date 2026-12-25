@@ -13,10 +13,11 @@ from pathlib import Path
 
 import attrs
 
-from bores.errors import LocalLocksError, ValidationError
+from bores.errors import LocalLocksError, UnsafePathError, ValidationError
 from bores.filesystem.files import refresh_directory
 from bores.filesystem.locks import FileLock
 from bores.filesystem.names import get_path_length_problem
+from bores.filesystem.safety import join_below
 from bores.profile import RunProfile
 from bores.serde.stores.base import DIRECTORY_STORE_EXTRA_LENGTH
 from bores.simulation.case.base import SimulationCase
@@ -46,7 +47,11 @@ from bores.simulation.ensemble.results.identity import (
     is_opaque,
     make_plain,
 )
-from bores.simulation.ensemble.results.states import estimate_state_bytes
+from bores.simulation.ensemble.results.states import (
+    STATE_FORMATS,
+    estimate_state_bytes,
+    get_states_file,
+)
 from bores.simulation.ensemble.scheduler import MemberState
 from bores.simulation.monitoring.metrics import Metric
 from bores.solvers.ledger import MaterialBalanceLedger
@@ -121,11 +126,15 @@ class ResultsDirectory:
             ) from error
         except LocalLocksError as error:
             raise ValidationError(f"{self.path} cannot be shared by machines. {error}") from error
+        except UnsafePathError as error:
+            raise ValidationError(f"{self.path} cannot be used. {error}") from error
         try:
             # It may have been used while the lock was not held
             self._check_unused(resume=output.resume)
+            self._check_for_links(ensemble=ensemble, files=self.files)
             if output.resume:
                 self.files = self._read_files(default=self.files)
+                self._check_for_links(ensemble=ensemble, files=self.files)
             self._check_state_space(ensemble=ensemble)
             digester = Digester()
             self.sources = {
@@ -162,6 +171,22 @@ class ResultsDirectory:
                     "a directory only its owner can open. Change its mode with `chmod 700`, or "
                     "choose another directory."
                 ) from None
+
+    def _check_for_links(self, *, ensemble: Ensemble, files: ResultFiles) -> None:
+        """
+        Checks that the places an ensemble reads and writes below the directory are not links, which
+        a received or a shared directory can use to have files outside it read or removed.
+
+        :param ensemble: The ensemble, whose members' places are checked.
+        :param files: The names of the files.
+        :raises UnsafePathError: If one is a symbolic link.
+        """
+        join_below(self.path, MEMBERS_DIRECTORY)
+        join_below(self.path, LOCKS_DIRECTORY)
+        join_below(self.path, files.manifest)
+        for member_id in ensemble.member_ids:
+            self.get_member_directory(str(member_id))
+            self.get_member_lock(str(member_id))
 
     def _check_path_length(self, *, ensemble: Ensemble, platform: str = sys.platform) -> None:
         """
@@ -238,7 +263,7 @@ class ResultsDirectory:
             "states": self.files.states,
         }
         write_file(
-            path=self.path / self.files.manifest,
+            path=join_below(self.path, self.files.manifest),
             content=json.dumps({**self._manifest, "files": names}, indent=2).encode(),
         )
 
@@ -255,7 +280,7 @@ class ResultsDirectory:
         """
         try:
             names = read_json(
-                path=self.path / default.manifest, maximum_bytes=MAXIMUM_RESULT_BYTES
+                path=join_below(self.path, default.manifest), maximum_bytes=MAXIMUM_RESULT_BYTES
             )["files"]
             return ResultFiles(
                 manifest=default.manifest,
@@ -279,8 +304,9 @@ class ResultsDirectory:
         """
         :param member_id: Id of a member.
         :returns: The directory of its files, which may not exist yet.
+        :raises UnsafePathError: If it, or the directory of the members, is a symbolic link.
         """
-        return self.path / MEMBERS_DIRECTORY / member_id
+        return join_below(self.path, MEMBERS_DIRECTORY, member_id)
 
     def get_member_lock(self, member_id: str) -> Path | None:
         """
@@ -290,7 +316,7 @@ class ResultsDirectory:
         """
         if self.is_temporary:
             return None
-        return self.path / LOCKS_DIRECTORY / f"{member_id}.lock"
+        return join_below(self.path, LOCKS_DIRECTORY, f"{member_id}.lock")
 
     def write_result(self, *, result: MemberResult) -> None:
         """
@@ -348,6 +374,20 @@ class ResultsDirectory:
             refresh_directory(directory.parent)
             return read_json(path=path, maximum_bytes=MAXIMUM_RESULT_BYTES)
 
+    def _check_states_file(self, name: typing.Any) -> None:
+        """
+        :param name: The `states.file` a result file holds.
+        :raises UnsafePathError: If it is not the name the states of a member get in this
+            directory, in one of the formats: a result file that names another place would have a
+            store of somewhere else read as the member's.
+        """
+        expected = {get_states_file(stem=self.files.states, format=fmt) for fmt in STATE_FORMATS}
+        if not isinstance(name, str) or name not in expected:
+            raise UnsafePathError(
+                f"A result file names {name!r} for the states of a member, which is none of "
+                f"{sorted(expected)}."
+            )
+
     def read_finished(self, *, member: Member, metrics: tuple[Metric, ...]) -> MemberResult | None:
         """
         Reads the result of a member an earlier run finished.
@@ -389,6 +429,7 @@ class ResultsDirectory:
             if self.states is not None and states is None:
                 raise ValueError("it wrote no states, and this run keeps them")
             if states is not None:
+                self._check_states_file(states["file"])
                 fields.update(
                     states_file=states["file"],
                     state_count=int(states["count"]),

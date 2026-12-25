@@ -2,12 +2,14 @@
 
 import bisect
 import enum
+import glob
 import typing
 from pathlib import Path
 
 import attrs
 
 from bores.errors import EnsembleError, SimulationError, ValidationError
+from bores.filesystem.safety import join_below
 from bores.logs.utils import escape_control_characters
 from bores.schedule.summary import SummaryReport
 from bores.simulation.case.results import RunSummary
@@ -122,7 +124,7 @@ class MemberResult:
         :returns: The report. `as_dataframe()` is the table of it.
         :raises ValidationError: If the member has none, since its run never started.
         """
-        path = self.directory / self.files.report
+        path = join_below(self.directory, self.files.report)
         if not path.exists():
             raise ValidationError(
                 f"Member {self.id!r} ({self.status.value}) wrote no summary vectors."
@@ -144,13 +146,15 @@ class MemberResult:
                 "asked to (pass `output=EnsembleOutput(directory=..., states=True)`), or the "
                 "member ended before it wrote one."
             )
-        path = self.directory / self.states_file
+        path = join_below(self.directory, self.states_file)
         if not path.exists():
             raise ValidationError(
                 f"The states of member {self.id!r} are not at {path}: it wrote none before it "
                 "ended, or they were deleted."
             )
-        checkpoints = next(self.directory.glob(f"{self.files.states}.checkpoints.*"), None)
+        checkpoints = next(
+            self.directory.glob(f"{glob.escape(self.files.states)}.checkpoints.*"), None
+        )
         return MemberStates(path=path, checkpoints=checkpoints)
 
     def load_history(self) -> HistoryObserver:
@@ -161,7 +165,7 @@ class MemberResult:
             message of the original, not its type.
         :raises ValidationError: If the run never started, or its history was not kept.
         """
-        path = self.directory / self.files.history
+        path = join_below(self.directory, self.files.history)
         if not path.exists():
             raise ValidationError(
                 f"Member {self.id!r} ({self.status.value}) has no history. Pass "

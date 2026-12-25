@@ -6,6 +6,7 @@ Everything that happens where a member runs, in this process or in a worker.
 
 import contextlib
 import functools
+import glob
 import shutil
 import threading
 import time as clock
@@ -15,9 +16,10 @@ from pathlib import Path
 
 import attrs
 
-from bores.errors import SimulationCaseError
+from bores.errors import SimulationCaseError, UnsafePathError
 from bores.filesystem.files import retry_while_open
 from bores.filesystem.locks import FileLock
+from bores.filesystem.safety import join_below
 from bores.serde.utils import safe_json_dumps
 from bores.simulation.case.results import RunSummary, RunUpdate
 from bores.simulation.case.run import run_case
@@ -337,29 +339,44 @@ def take_saved_events(
 def clear_member_directory(*, directory: Path, files: ResultFiles) -> None:
     """
     Removes what an earlier attempt at a member left, unfinished files of a killed one included.
+    Only the stores of states and checkpoints, and what was partly written of them, may be
+    directories: a result, report or history that is a directory is not removed.
 
     :param directory: The member's directory.
     :param files: The names of its files.
+    :raises UnsafePathError: If one of the files is a directory.
     :raises OSError: If a file cannot be removed.
     """
-    names = (files.result, files.report, files.history)
-    for path in (
-        *(directory / name for name in names),
-        *directory.glob(f"*{PARTIAL_SUFFIX}"),
-        # The stores of states and checkpoints, in whichever format and as far as they got
-        *directory.glob(f"{files.states}.*"),
-    ):
-        retry_while_open(functools.partial(remove_path, path))
+    stem = glob.escape(files.states)
+    for name in (files.result, files.report, files.history):
+        retry_while_open(functools.partial(remove_path, directory / name, may_be_directory=False))
+    for path in directory.glob(f"*{PARTIAL_SUFFIX}"):
+        # What is partly written of a store is a directory, of anything else a file
+        is_store = path.name.startswith((f"{files.states}.", f".{files.states}."))
+        retry_while_open(functools.partial(remove_path, path, may_be_directory=is_store))
+    # The stores of states and checkpoints, in whichever format and as far as they got
+    for path in directory.glob(f"{stem}.*"):
+        retry_while_open(functools.partial(remove_path, path, may_be_directory=True))
 
 
-def remove_path(path: Path) -> None:
+def remove_path(path: Path, *, may_be_directory: Boolean) -> None:
     """
-    Removes a file or a directory, which need not be there.
+    Removes a file or a link, or a directory if it may be one. It need not be there. A link is
+    removed and not followed.
 
     :param path: What to remove.
+    :param may_be_directory: Whether a directory is removed with what is in it. If not, one that is
+        found is left alone and refused, since a name from a result file can be that of a
+        directory of the user's.
+    :raises UnsafePathError: If it is a directory and may not be.
     :raises OSError: If it cannot be removed.
     """
     if path.is_dir() and not path.is_symlink():
+        if not may_be_directory:
+            raise UnsafePathError(
+                f"{path} is a directory where a file of a member's results is expected, so it is "
+                "not removed. Move it away if it is yours."
+            )
         shutil.rmtree(path)
     else:
         path.unlink(missing_ok=True)
@@ -397,10 +414,14 @@ def _execute_member(
     writer: StateWriter | None = None
     close_error: StateWriteError | None = None
     try:
+        # The parent checked the places when it made the job, which was a while ago
+        join_below(job.directory.parent.parent, job.directory.parent.name, job.directory.name)
         if job.lock is not None:
+            join_below(job.lock.parent.parent, job.lock.parent.name, job.lock.name)
             stack.callback(FileLock(path=job.lock).acquire(wait=job.lock_timeout).release)
 
         job.directory.mkdir(parents=True, exist_ok=True)
+        join_below(job.directory.parent.parent, job.directory.parent.name, job.directory.name)
         clear_member_directory(directory=job.directory, files=job.files)
 
         observers: list[RunObserver] = [relay, GateObserver(handle=handle)]

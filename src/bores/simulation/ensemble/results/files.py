@@ -276,10 +276,12 @@ def read_json(*, path: Path, maximum_bytes: Integer) -> typing.Any:
     :param maximum_bytes: The most bytes it may hold.
     :returns: What it holds.
     :raises FileNotFoundError: If it is missing.
-    :raises ValueError: If it is not a regular file, is larger than `maximum_bytes`, is not JSON
+    :raises ValueError: If it is a link, is not a regular file, is larger than `maximum_bytes`, is not JSON
         or is nested too deeply to be read.
     """
-    status = path.stat()
+    status = path.lstat()
+    if stat.S_ISLNK(status.st_mode):
+        raise ValueError(f"{path} is a symbolic link")
     if not stat.S_ISREG(status.st_mode):
         raise ValueError(f"{path} is not a regular file")
     if status.st_size > maximum_bytes:

@@ -10,22 +10,25 @@ the lock of the old file and another that of a new one. The operating system let
 process that holds it ends, however it ends.
 """
 
+import contextlib
 import errno
 import importlib
 import logging
 import os
+import re
 import socket
+import stat
 import sys
 import threading
 import time as clock
 import typing
 from pathlib import Path
 
-from bores.errors import FileLockError, LocalLocksError
+from bores.errors import FileLockError, LocalLocksError, UnsafePathError
 from bores.filesystem.mounts import get_local_locks_reason
 from bores.types import Boolean, Integer, Number
 
-__all__ = ["FileLock"]
+__all__ = ["FileLock", "open_lock_file"]
 
 logger = logging.getLogger(__name__)
 
@@ -54,9 +57,68 @@ unset `errno` two processes both took the lock and only a warning was logged."""
 _WARNED: set[str] = set()
 """The directories already warned about, so a store that is written 1,000 times warns once."""
 
+MAXIMUM_LOCK_FILE_BYTES: Integer = 1024
+"""Most bytes a file may hold to be taken for a lock file, and most that are read of one. A lock file
+holds a byte, a process id and a host name."""
+
+HOST_CHARACTERS = re.compile(r"[^A-Za-z0-9._-]")
+"""What a host name read from a lock file may not hold, as it goes into error messages."""
+
 PROCESS_ID_OFFSET = 1
 """Where the holder is written in the lock file, as `<process id>@<host name>`. Windows locks the
 first byte, and a locked byte cannot be read, so it is written after it."""
+
+
+def open_lock_file(path: Path) -> typing.IO[bytes]:
+    """
+    Opens a lock file, made if it is missing. What is there has to be a lock file: a regular file
+    with one name and no more content than a holder's name. A symbolic link (which would have the
+    next write cut to a stranger's file), a hard link, a directory or a large file is refused.
+
+    :param path: The lock file.
+    :returns: The file, open for appending and reading.
+    :raises UnsafePathError: If the path is not a lock file.
+    :raises OSError: If it cannot be opened.
+    """
+    if sys.platform == "win32" and path.is_symlink():
+        raise UnsafePathError(f"{path} is not a lock file of BORES (it is a symbolic link).")
+    flags = os.O_RDWR | os.O_CREAT | os.O_APPEND
+    flags |= (
+        getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
+    )
+    flags |= getattr(os, "O_BINARY", 0)
+    try:
+        descriptor = os.open(path, flags, 0o666)
+    except OSError as error:
+        if error.errno == errno.ELOOP or path.is_symlink():
+            raise UnsafePathError(
+                f"{path} is not a lock file of BORES (it is a symbolic link). Remove it if you "
+                "do not know it."
+            ) from error
+        if error.errno == errno.EISDIR:
+            raise UnsafePathError(
+                f"{path} is not a lock file of BORES (it is a directory). Remove it if you do "
+                "not know it."
+            ) from error
+        raise
+
+    try:
+        status = os.fstat(descriptor)
+        if not stat.S_ISREG(status.st_mode):
+            kind = "not a regular file"
+        elif status.st_nlink != 1:
+            kind = "a file with another name too"
+        elif status.st_size > MAXIMUM_LOCK_FILE_BYTES:
+            kind = f"larger than {MAXIMUM_LOCK_FILE_BYTES} bytes"
+        else:
+            return os.fdopen(descriptor, "a+b")
+        raise UnsafePathError(
+            f"{path} is not a lock file of BORES (it is {kind}). Remove it if you do not know it."
+        )
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.close(descriptor)
+        raise
 
 
 class FileLock:
@@ -125,13 +187,14 @@ class FileLock:
         try:
             with open(self.path, "rb", buffering=0) as file:
                 file.seek(PROCESS_ID_OFFSET)
-                content = file.read().decode(errors="replace").strip()
+                content = file.read(int(MAXIMUM_LOCK_FILE_BYTES)).decode(errors="replace").strip()
         except OSError:
             return None, None
 
         process_id, _, host = content.partition("@")
-        if not process_id.isdigit():
+        if not process_id.isdigit() or len(process_id) > 10:
             return None, None
+        host = HOST_CHARACTERS.sub("", host)[:255]
         return int(process_id), host or None
 
     def acquire(self, *, wait: Number | None = None) -> "FileLock":
@@ -146,6 +209,8 @@ class FileLock:
             that is known.
         :raises LocalLocksError: If the lock refuses local locks and the file is on a file system
             whose locks stay on this machine.
+        :raises UnsafePathError: If the path holds something that is not a lock file: a link, a
+            directory or a file that is large.
         :raises OSError: If the file cannot be made or the system gives an error that does not say
             the file system has no locks.
         """
@@ -156,7 +221,7 @@ class FileLock:
                     f"{self.path} is already held by this lock.", holder=os.getpid()
                 )
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            file: typing.IO[bytes] = open(self.path, "a+b")
+            file: typing.IO[bytes] = open_lock_file(self.path)
             self._file = file
             deadline = clock.monotonic() + float(seconds)
             try:

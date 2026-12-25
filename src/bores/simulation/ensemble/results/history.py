@@ -1,6 +1,8 @@
 """The steps of a member on disk: writing them as they come, and reading them back."""
 
+import errno
 import json
+import shutil
 import typing
 from pathlib import Path
 
@@ -19,7 +21,14 @@ from bores.simulation.monitoring.observers import RunObserver
 from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport, WellReport
 from bores.types import Integer
 
-__all__ = ["HistoryWriter"]
+__all__ = ["HISTORY_MINIMUM_FREE_SPACE", "HISTORY_SPACE_CHECK_LINES", "HistoryWriter"]
+
+HISTORY_MINIMUM_FREE_SPACE: Integer = 64 * 1024 * 1024
+"""Bytes that must stay free on the disk of a history file. A history ends, with the error a full
+disk gives, when the disk has less, so a long run does not take the last of it."""
+
+HISTORY_SPACE_CHECK_LINES: Integer = 256
+"""Lines written between two looks at the free space of the disk."""
 
 
 class HistoryWriter(RunObserver):
@@ -27,11 +36,17 @@ class HistoryWriter(RunObserver):
     it took. `read_history` reads it. A line that cannot be written, as on a full disk, ends the
     file and not the run: `error` says so."""
 
-    def __init__(self, *, path: Path) -> None:
+    def __init__(
+        self, *, path: Path, minimum_free_space: Integer = HISTORY_MINIMUM_FREE_SPACE
+    ) -> None:
         """
         :param path: The file, made when the run starts.
+        :param minimum_free_space: Bytes that must stay free on its disk. The file ends when it
+            would take the disk below this.
         """
         self.path = path
+        self.minimum_free_space = minimum_free_space
+        self._lines = 0
         self.file: typing.TextIO | None = None
         self.last_step: Integer = 0
         """The last accepted step that was written."""
@@ -48,6 +63,14 @@ class HistoryWriter(RunObserver):
         if self.file is None:
             return
         try:
+            if self._lines % HISTORY_SPACE_CHECK_LINES == 0:
+                free = shutil.disk_usage(self.path.parent).free
+                if free < self.minimum_free_space:
+                    raise OSError(
+                        errno.ENOSPC,
+                        f"{free:,} bytes are free and {self.minimum_free_space:,} must stay free",
+                    )
+            self._lines += 1
             fields = attrs.asdict(report, filter=lambda attribute, _: attribute.name != "runspec")
             line = {"kind": kind, **fields}
             self.file.write(json.dumps(line, default=to_plain) + "\n")
