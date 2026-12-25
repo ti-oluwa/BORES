@@ -182,7 +182,8 @@ class StepReport:
     """Highest cell pressure."""
 
     wall_time: Number
-    """Seconds the step took, its cuts included."""
+    """Seconds the step's own solve took, its cut attempts included. The schedule, the building of
+    states and the observers are not in it, they are the run's `between_steps_seconds`."""
 
     wells: tuple[WellReport, ...] = ()
     """The wells' bottom-hole pressures, empty without wells."""
@@ -192,6 +193,9 @@ class StepReport:
 
     metrics: typing.Mapping[str, Number] = attrs.field(factory=dict)
     """The value of each metric due at this step (see `bores.simulation.monitoring`)."""
+
+    run_time: Number = 0.0
+    """The run's own seconds when this step was accepted: `RunSummary.wall_time` at that moment."""
 
 
 @attrs.frozen

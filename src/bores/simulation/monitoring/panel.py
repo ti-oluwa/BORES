@@ -304,7 +304,6 @@ class LivePanelObserver(RunObserver):
         """Whether the console is a terminal or a notebook, where the panel updates in place."""
         self.info: RunInfo | None = None
         self.cuts = 0
-        self.started = clock.perf_counter()
         self.last_cut: RejectionReport | None = None
         self.last_report: StepReport | None = None
         """The latest accepted step."""
@@ -322,6 +321,16 @@ class LivePanelObserver(RunObserver):
         """Seconds of each solver phase over the accepted steps."""
         self.line_at: Number | None = None
         """When a line was last written, `None` before the first."""
+
+    def get_elapsed(self) -> Number:
+        """
+        Reads the run's own seconds as of the latest accepted step, which is `RunSummary.wall_time`
+        at that moment, so the panel, its remaining time and its closing line agree with the
+        summary and the profile. The panel keeps no clock for the run.
+
+        :returns: Seconds, `0` before the first step.
+        """
+        return 0.0 if self.last_report is None else self.last_report.run_time
 
     def now(self) -> Number:
         """
@@ -368,7 +377,6 @@ class LivePanelObserver(RunObserver):
             self.newton_total = 0
             self.phase_seconds = [0.0] * NUMBER_OF_SOLVER_PHASES
             self.line_at = None
-            self.started = self.now()
             self.output = None
             output = self.output = self.get_output()
 
@@ -459,7 +467,7 @@ class LivePanelObserver(RunObserver):
         if info is None or report is None:
             return 0.0
         fraction = min(1.0, report.time / (info.simulation_time or 1.0))
-        return get_seconds_left(elapsed=self.now() - self.started, fraction=fraction)
+        return get_seconds_left(elapsed=self.get_elapsed(), fraction=fraction)
 
     def describe_progress(self) -> str:
         """
@@ -477,7 +485,7 @@ class LivePanelObserver(RunObserver):
             f"({min(1.0, report.time / total):.0%}), dt {report.step_size:.3g}, "
             f"newton {report.newton_iterations}, cuts {self.cuts}, "
             f"mean P {report.average_pressure:.1f}, "
-            f"elapsed {format_duration(self.now() - self.started)}, "
+            f"elapsed {format_duration(self.get_elapsed())}, "
             f"left {format_duration(self.seconds_left())}"
         )
 
@@ -586,7 +594,7 @@ class LivePanelObserver(RunObserver):
 
         with self.lock:
             info = self.info
-            elapsed = self.now() - self.started
+            elapsed = self.get_elapsed()
             if report is None or info is None:
                 return Panel(
                     Text("starting", style="dim"),

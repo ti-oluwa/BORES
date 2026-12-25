@@ -441,7 +441,7 @@ def _run(
     runspec = attrs.evolve(case.runspec, timer=timer)
     profiling = profile if profile is not None else runspec.output_options.profile
     summary.profile = RunProfile() if profiling else None
-    setup_started = clock.perf_counter() if profiling else 0.0
+    setup_started = clock.perf_counter()
     base_options = newton_options or runspec.newton_options
     options = base_options
     if validate:
@@ -476,8 +476,9 @@ def _run(
         workspace = build_solver_workspace(case=case, simulation_workspace=simulation_workspace)
 
     run_profile = summary.profile
+    summary.setup_seconds = clock.perf_counter() - setup_started
     if run_profile is not None:
-        run_profile.setup_seconds = clock.perf_counter() - setup_started
+        run_profile.setup_seconds = summary.setup_seconds
 
     # The timer counts in the unit system's time unit (days for FIELD and METRIC)
     days_per_unit = 1.0 / Time(days=1, unit_system=case.model.unit_system)
@@ -669,17 +670,24 @@ def _run(
         output_dtype=np.dtype(case.output_dtype).name,
     )
 
+    # The time the caller keeps the run at the first yield is held time, not the run's own
+    first_item: RunSummary | RunUpdate | None = None
     if restart is not None:
         pass
     elif yield_states is False:
-        yield summary
+        first_item = summary
     elif yield_states is True or (
         not callable(yield_states) and 0 in yield_states  # type: ignore[operator]
     ):
         yielded_step = 0
-        yield RunUpdate(state=build_state(0.0), summary=summary)
+        first_item = RunUpdate(state=build_state(0.0), summary=summary)
     elif yield_steps:
-        yield summary
+        first_item = summary
+    if first_item is not None:
+        gave = clock.perf_counter()
+        yield first_item
+        held += clock.perf_counter() - gave
+        summary.held_seconds = held
 
     if restart is not None:
         # The schedule is not replayed: what it did is in the arrays of the checkpoint
@@ -846,6 +854,11 @@ def _run(
         summary.time = timer.elapsed_time
         accepted = tick()
         accepted_totals[CONTROL] += accepted - solved
+        # The step's own time, its cut attempts included, and the run's time up to its end. They are
+        # set before the observers are told, so that what they read is current.
+        step_wall = clock.perf_counter() - step_wall_started
+        summary.step_seconds += step_wall
+        summary.wall_time = clock.perf_counter() - started - held
         step_report: StepReport | None = None
         if observers or metrics or callable(yield_states):
             states_before = accepted_totals[OUTPUT]
@@ -857,7 +870,8 @@ def _run(
                     time=timer.elapsed_time,
                     step_size=step_size,
                     cuts=cuts,
-                    wall_time=clock.perf_counter() - step_wall_started,
+                    wall_time=step_wall,
+                    run_time=summary.wall_time,
                     days_per_unit=days_per_unit,
                     profile=build_step_profile(
                         attempt=attempt, wasted_nanoseconds=wasted_nanoseconds
@@ -881,6 +895,7 @@ def _run(
         stopped = stopped or handle.stop_requested
         summary.stopped_by_schedule = scheduled_stop
         summary.wall_time = clock.perf_counter() - started - held
+        summary.held_seconds = held
         if yield_states is False:
             gave = clock.perf_counter()
             yield summary
@@ -926,6 +941,7 @@ def _run(
 
     summary.ledger = build_ledger(workspace=workspace, initial_volumes=initial_volumes)
     summary.wall_time = clock.perf_counter() - started - held
+    summary.held_seconds = held
     if yield_states is not False and yielded_step != summary.steps:
         # A stop can come between the checks that decide the last yield, so the final state is
         # yielded here if it has not gone out
@@ -970,6 +986,7 @@ def build_step_report(
     step_size: Number,
     cuts: Integer,
     wall_time: Number,
+    run_time: Number,
     days_per_unit: Number,
     profile: StepProfile | None = None,
 ) -> StepReport:
@@ -1015,6 +1032,7 @@ def build_step_report(
         minimum_pressure=float(pressure.min()),
         maximum_pressure=float(pressure.max()),
         wall_time=wall_time,
+        run_time=run_time,
         wells=wells,
         profile=profile,
     )

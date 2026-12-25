@@ -272,14 +272,17 @@ class HistoryObserver(RunObserver):
             return "No step was taken."
 
         iterations = [report.newton_iterations for report in self._steps]
-        total_wall = sum(report.wall_time for report in self._steps)
+        steps_wall = sum(report.wall_time for report in self._steps)
+        run_wall = self.summary.wall_time if self.summary is not None else self._steps[-1].run_time
         reasons: dict[str, int] = {}
         for rejection in self.rejections:
             reasons[rejection.reason] = reasons.get(rejection.reason, 0) + 1
 
         cuts = ", ".join(f"{name} x{count}" for name, count in sorted(reasons.items())) or "none"
         return (
-            f"{len(self._steps)} steps to day {self._steps[-1].time:g} in {format_duration(total_wall)}\n"
+            f"{len(self._steps)} steps to day {self._steps[-1].time:g} in {format_duration(run_wall)} "
+            f"(the steps took {format_duration(steps_wall)}, the schedule, states and observers "
+            f"{format_duration(max(run_wall - steps_wall, 0.0))})\n"
             f"cut steps: {len(self.rejections)} ({cuts})\n"
             f"Newton iterations per step: mean {np.mean(np.asarray(iterations)):.1f}, max {max(iterations)}\n"
             f"wall time per step: median {format_duration(self.wall_time_percentile(50))}, "

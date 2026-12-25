@@ -38,7 +38,19 @@ class RunSummary:
     converted away from the compiled case. The reports observers get are in days."""
 
     wall_time: Number = 0.0
-    """Seconds spent in the loop."""
+    """The run's own seconds from the first step to the last: the solves, the schedule, the building
+    of states and the observers, but not the setup and not the time the caller keeps the run
+    between two items. It is current when an observer is told of a step."""
+
+    setup_seconds: Number = 0.0
+    """Seconds before the first step: validating the case and building the workspaces."""
+
+    held_seconds: Number = 0.0
+    """Seconds the caller kept the run between two items it yielded. The run does not count them
+    in `wall_time`."""
+
+    step_seconds: Number = 0.0
+    """The sum of the accepted steps' own seconds (`StepReport.wall_time`)."""
 
     stopped_by_schedule: Boolean = False
     """Whether an `EndRun` action ended the run."""
@@ -94,6 +106,25 @@ class RunSummary:
     def __setstate__(self, state: dict[str, typing.Any]) -> None:
         for name, value in state.items():
             object.__setattr__(self, name, value)
+
+    @property
+    def between_steps_seconds(self) -> Number:
+        """
+        The part of `wall_time` that is in no step: the schedule, the building of states and the
+        observers. `step_seconds + between_steps_seconds` is `wall_time`.
+
+        :returns: Seconds.
+        """
+        return self.wall_time - self.step_seconds
+
+    @property
+    def total_seconds(self) -> Number:
+        """
+        What a stopwatch around the whole run reads: `setup_seconds + wall_time + held_seconds`.
+
+        :returns: Seconds.
+        """
+        return self.setup_seconds + self.wall_time + self.held_seconds
 
     def describe_profile(self) -> str:
         """
