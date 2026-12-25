@@ -1,4 +1,4 @@
-"""The files of a results directory: which ones, their names, and writing and reading their JSON."""
+"""The files of a results directory: which ones, their names, and writing and reading them."""
 
 import contextlib
 import datetime
@@ -19,6 +19,13 @@ from bores.errors import ValidationError
 from bores.filesystem.files import read_file_bytes, retry_while_open, sync_directory
 from bores.filesystem.names import is_reserved_name
 from bores.filesystem.safety import check_name, open_new_binary_file
+from bores.serde.utils import safe_json_dumps
+from bores.simulation.ensemble.results.formats import (
+    check_format,
+    drop_none,
+    get_format,
+    load_data,
+)
 from bores.simulation.ensemble.results.states import STATES_FILE, StateOutput, as_state_output
 from bores.types import Boolean, Integer
 
@@ -28,7 +35,9 @@ __all__ = [
     "MAXIMUM_RESULT_BYTES",
     "EnsembleOutput",
     "ResultFiles",
-    "read_json",
+    "dump_data",
+    "dump_report",
+    "read_data",
 ]
 
 T = typing.TypeVar("T")
@@ -101,13 +110,14 @@ class ResultFiles:
     """The names of the files of a results directory."""
 
     manifest: str = MANIFEST_FILE
-    """File of the directory that marks it as holding the results of an ensemble."""
+    """File of the directory that marks it as holding the results of an ensemble. Its extension,
+    `.json`, `.toml`, `.yaml` or `.yml`, is the format of it."""
 
     result: str = RESULT_FILE
-    """File of a member with how it ended."""
+    """File of a member with how it ended, in the format of its extension."""
 
     report: str = REPORT_FILE
-    """File of a member with its summary vectors."""
+    """File of a member with its summary vectors, in the format of its extension."""
 
     history: str = HISTORY_FILE
     """File of a member with its steps."""
@@ -122,6 +132,9 @@ class ResultFiles:
         # File systems that ignore case would put two of them in one file
         if len({name.casefold() for name in names.values()}) != len(names):
             raise ValidationError(f"The file names must all differ, but are {names}.")
+        # Their extension chooses the format, and a missing package is found here and not mid-run
+        for setting in ("manifest", "result", "report"):
+            check_format(name=names[setting], setting=f"{setting}_file")
         if self.manifest.casefold() in (LOCK_FILE, MEMBERS_DIRECTORY, LOCKS_DIRECTORY):
             raise ValidationError(
                 f"`manifest_file` must not be {self.manifest!r}, which is taken."
@@ -139,6 +152,13 @@ class EnsembleOutput:
     settings. The manifest records all but its own, so a directory is read with the names it was
     written with. One ensemble at a time can use it: it holds the lock
     of `ensemble.lock`, and each member that of its file in `locks`.
+
+    The extension of `manifest_file`, `result_file` and `report_file` chooses their format: `.json`
+    (the default), `.toml` or `.yaml`/`.yml`, and nothing else does. YAML needs PyYAML (`pip
+    install bores-framework[yaml]`) and TOML `tomli-w`, and `tomli` before Python 3.11 (`[toml]`),
+    and a missing one is an error when the output is made. TOML has no null, so a key whose value is
+    `None` is left out of a TOML file and reads back as `None`, and a `None` inside a list is
+    refused. `history_file` stays JSON lines.
     """
 
     directory: Path | None = attrs.field(
@@ -181,14 +201,16 @@ class EnsembleOutput:
     """
 
     manifest_file: str = MANIFEST_FILE
-    """Name of the file that marks the directory as holding results. A resume has to give the same."""
+    """Name of the file that marks the directory as holding results. A resume has to give the same,
+    and its extension is the format of the file."""
 
     result_file: str = RESULT_FILE
-    """Name of the file of a member with how it ended. A resume takes the name the directory has."""
+    """Name of the file of a member with how it ended, in the format of its extension. A resume takes
+    the name the directory has."""
 
     report_file: str = REPORT_FILE
-    """Name of the file of a member with its summary vectors. A resume takes the name the directory
-    has."""
+    """Name of the file of a member with its summary vectors, in the format of its extension. A
+    resume takes the name the directory has."""
 
     history_file: str = HISTORY_FILE
     """Name of the file of a member with its steps. A resume takes the name the directory has."""
@@ -268,16 +290,59 @@ def write_file(*, path: Path, content: bytes) -> None:
         raise
 
 
-def read_json(*, path: Path, maximum_bytes: Integer) -> typing.Any:
+def dump_data(*, value: typing.Any, name: str) -> bytes:
     """
-    Reads a JSON file of a results directory, which may be damaged or written by someone else.
+    Writes data in the format of a file name.
 
-    :param path: The file.
+    :param value: Tables, lists and plain values. Numpy values, enums, paths, sets and tuples are
+        turned into plain ones with `to_plain`, and a key that is not text into text, as JSON does.
+        TOML has no null, so a key whose value is `None` is left out of it.
+    :param name: The name of the file, whose extension chooses the format.
+    :returns: The text of the file, UTF-8.
+    :raises ValueError: If TOML is asked for and a list holds `None`.
+    """
+    kind = get_format(name=name, setting="file name")
+    if kind == "json":
+        return json.dumps(value, default=to_plain, indent=2).encode()
+    # What the writers do not know is turned into what JSON has, and read back as the plain
+    # tables, lists and values all three formats share
+    plain = json.loads(json.dumps(value, default=to_plain))
+    if kind == "yaml":
+        import yaml
+
+        dumper: typing.Any = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+        return yaml.dump(plain, Dumper=dumper, sort_keys=False, allow_unicode=True).encode()
+    import tomli_w
+
+    return tomli_w.dumps(drop_none(plain, name=name)).encode()
+
+
+def dump_report(*, value: typing.Any, name: str) -> bytes:
+    """
+    Writes the summary vectors of a member, which are large: JSON is written by a faster encoder.
+
+    :param value: The `dump` of the report.
+    :param name: The name of the file, whose extension chooses the format.
+    :returns: The text of the file, UTF-8.
+    """
+    if get_format(name=name, setting="file name") == "json":
+        return safe_json_dumps(value)
+    return dump_data(value=value, name=name)
+
+
+def read_data(*, path: Path, maximum_bytes: Integer) -> typing.Any:
+    """
+    Reads a JSON, TOML or YAML file of a results directory, which may be damaged or written by
+    someone else.
+
+    :param path: The file. Its extension chooses the format.
     :param maximum_bytes: The most bytes it may hold.
-    :returns: What it holds.
+    :returns: What it holds. A key a TOML file leaves out for its `None` is missing.
     :raises FileNotFoundError: If it is missing.
-    :raises ValueError: If it is a link, is not a regular file, is larger than `maximum_bytes`, is not JSON
-        or is nested too deeply to be read.
+    :raises ValueError: If it is a link, is not a regular file, is larger than `maximum_bytes`, is
+        not of its format, holds a value a result file does not (TOML and YAML) or is nested too
+        deeply to be read.
+    :raises UnsafeDataError: If a YAML file has an alias, which a result file never has.
     """
     status = path.lstat()
     if stat.S_ISLNK(status.st_mode):
@@ -290,10 +355,7 @@ def read_json(*, path: Path, maximum_bytes: Integer) -> typing.Any:
     content = read_file_bytes(path)
     if len(content) > maximum_bytes:
         raise ValueError(f"{path} holds {len(content):,} bytes, over the {maximum_bytes:,} read")
-    try:
-        return json.loads(content)
-    except RecursionError as error:
-        raise ValueError(f"{path} is nested too deeply to be read") from error
+    return load_data(content=content, name=path.name)
 
 
 def to_tuples(fields: typing.Mapping[str, typing.Any]) -> dict[str, typing.Any]:

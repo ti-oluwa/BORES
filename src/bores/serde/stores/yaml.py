@@ -15,9 +15,9 @@ from bores.serde.base import SerializableT
 from bores.serde.limits import check_array_size, check_dtype, spend_on_active_entry
 from bores.serde.stores._listfile import EntryRecord, ListFileStore
 from bores.serde.stores.base import DEFAULT_WRITER_WAIT
-from bores.types import Number
+from bores.types import Integer, Number
 
-__all__ = ["YAMLStore"]
+__all__ = ["YAMLStore", "refuse_aliases"]
 
 
 logger = logging.getLogger(__name__)
@@ -120,23 +120,36 @@ class StoreDumper(_BaseDumper):
         return True
 
 
-def _refuse_aliases(content: bytes, *, name: str) -> None:
+def refuse_aliases(content: bytes, *, name: str, maximum_depth: Integer | None = None) -> None:
     """
-    Refuses a document with an alias, an anchor's second use.
+    Refuses a document with an alias, an anchor's second use, or one nested too deeply.
 
-    `StoreDumper` never writes one, and a few lines of aliases can expand to a document that no
-    memory holds, as each alias names a value that holds the aliases before it.
+    `StoreDumper` never writes an alias, and a few lines of aliases can expand to a document that
+    no memory holds, as each alias names a value that holds the aliases before it. The document is
+    only parsed into events, so nothing is built and no recursion is used.
 
     :param content: The YAML text.
     :param name: What it is called, for the message.
-    :raises UnsafeDataError: At the first alias.
+    :param maximum_depth: The most levels of mappings and lists inside each other, or `None` for
+        no limit.
+    :raises UnsafeDataError: At the first alias, or where the document is nested too deeply.
     """
+    depth = 0
     for event in yaml.parse(content, Loader=StoreLoader):
         if isinstance(event, yaml.AliasEvent):
             raise UnsafeDataError(
                 f"{name!r} uses a YAML alias (line {event.start_mark.line + 1}), which a store "
                 f"of BORES never writes; the file is refused unread."
             )
+        if isinstance(event, (yaml.MappingStartEvent, yaml.SequenceStartEvent)):
+            depth += 1
+            if maximum_depth is not None and depth > maximum_depth:
+                raise UnsafeDataError(
+                    f"{name!r} is nested more than {maximum_depth:,} levels deep "
+                    f"(line {event.start_mark.line + 1}); the file is refused unread."
+                )
+        elif isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
+            depth -= 1
 
 
 StoreLoader.add_constructor("!np_scalar", _np_scalar_constructor)
@@ -183,7 +196,7 @@ class YAMLStore(ListFileStore[SerializableT]):
         if not exists_now(self.filepath):
             return []
         content = self._read_content()
-        _refuse_aliases(content, name=str(self.filepath))
+        refuse_aliases(content, name=str(self.filepath))
         items = yaml.load(content, Loader=StoreLoader) or []
         if not isinstance(items, list):
             raise StorageError(

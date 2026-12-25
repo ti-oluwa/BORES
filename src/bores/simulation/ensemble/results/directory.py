@@ -9,7 +9,6 @@ results of someone else, do not resume into them. Files follow the umask: set `u
 deck and, for a failed member, the traceback, so look at it before the directory is shared.
 """
 
-import json
 import logging
 import os
 import shutil
@@ -43,11 +42,12 @@ from bores.simulation.ensemble.results.files import (
     TEMPORARY_SUFFIX_LENGTH,
     EnsembleOutput,
     ResultFiles,
-    read_json,
-    to_plain,
+    dump_data,
+    read_data,
     to_tuples,
     write_file,
 )
+from bores.simulation.ensemble.results.formats import FORMAT_EXTENSIONS, drop_none, get_format
 from bores.simulation.ensemble.results.identity import (
     Digester,
     describe_source,
@@ -250,9 +250,13 @@ class ResultsDirectory:
     def _check_unused(self, *, resume: Boolean) -> None:
         """
         :param resume: Whether results that are there are to be resumed.
-        :raises ValidationError: If there are some and they are not.
+        :raises ValidationError: If there are some and they are not. Their manifest is found
+            in any of the formats.
         """
-        if not resume and (self.path / self.files.manifest).exists():
+        stem = Path(self.files.manifest).stem
+        # The manifest of an earlier run in another format marks the directory as used as well
+        names = {self.files.manifest, *(stem + extension for extension in FORMAT_EXTENSIONS)}
+        if not resume and any((self.path / name).exists() for name in names):
             raise ValidationError(
                 f"{self.path} has the results of an ensemble already. Pass `resume=True` to "
                 "go on from them, or choose another directory."
@@ -273,7 +277,7 @@ class ResultsDirectory:
         }
         write_file(
             path=join_below(self.path, self.files.manifest),
-            content=json.dumps({**self._manifest, "files": names}, indent=2).encode(),
+            content=dump_data(value={**self._manifest, "files": names}, name=self.files.manifest),
         )
 
     def release(self) -> None:
@@ -288,7 +292,7 @@ class ResultsDirectory:
             as written. The `default` if there is no manifest or it names none.
         """
         try:
-            names = read_json(
+            names = read_data(
                 path=join_below(self.path, default.manifest), maximum_bytes=MAXIMUM_RESULT_BYTES
             )["files"]
             return ResultFiles(
@@ -363,7 +367,7 @@ class ResultsDirectory:
         result.directory.mkdir(parents=True, exist_ok=True)
         write_file(
             path=result.directory / self.files.result,
-            content=json.dumps(content, default=to_plain, indent=2).encode(),
+            content=dump_data(value=content, name=self.files.result),
         )
 
     def _read_result_file(self, *, directory: Path) -> typing.Any:
@@ -377,11 +381,26 @@ class ResultsDirectory:
         """
         path = directory / self.files.result
         try:
-            return read_json(path=path, maximum_bytes=MAXIMUM_RESULT_BYTES)
+            return read_data(path=path, maximum_bytes=MAXIMUM_RESULT_BYTES)
         except FileNotFoundError:
             refresh_directory(directory)
             refresh_directory(directory.parent)
-            return read_json(path=path, maximum_bytes=MAXIMUM_RESULT_BYTES)
+            return read_data(path=path, maximum_bytes=MAXIMUM_RESULT_BYTES)
+
+    def _comparable(self, *, parameters: typing.Mapping[str, typing.Any], written: str) -> str:
+        """
+        :param parameters: The parameters of a member now.
+        :param written: Their text, as `dump_parameters` gives it.
+        :returns: What a result file of this directory holds for equal parameters: a TOML file
+            leaves out the parameters whose value is `None`, so they are left out here too.
+        """
+        if get_format(name=self.files.result, setting="result_file") != "toml":
+            return written
+        try:
+            return dump_parameters(drop_none(make_plain(parameters)))
+        except ValueError:
+            # A list with a null cannot be in a TOML file, so these are not what it holds
+            return written
 
     def _check_states_file(self, name: typing.Any) -> None:
         """
@@ -420,11 +439,11 @@ class ResultsDirectory:
             summary = _load_run_summary(content["summary"])
             stored = dump_parameters(content["parameters"])
             fields = {
-                "reason": _check_type(content["reason"], str, allow_none=True, name="reason"),
+                "reason": _check_type(content.get("reason"), str, allow_none=True, name="reason"),
                 "attempts": _check_type(content["attempts"], int, name="attempts"),
                 "wall_time": _check_type(content["wall_time"], (int, float), name="wall_time"),
                 "peak_memory": _check_type(
-                    content["peak_memory"], (int, float), allow_none=True, name="peak_memory"
+                    content.get("peak_memory"), (int, float), allow_none=True, name="peak_memory"
                 ),
                 "warnings": _check_strings(content.get("warnings", ()), name="warnings"),
             }
@@ -461,7 +480,7 @@ class ResultsDirectory:
             return None
 
         parameters = dump_parameters(member.parameters)
-        if stored != parameters:
+        if stored != self._comparable(parameters=member.parameters, written=parameters):
             raise ValidationError(
                 f"Member {member_id!r} finished earlier with other parameters ({stored}). Give it "
                 "another id, or use another directory."
@@ -572,6 +591,6 @@ def _load_run_summary(fields: typing.Mapping[str, typing.Any]) -> RunSummary:
             wasted=list(profile["wasted"]),
             setup_seconds=profile["setup_seconds"],
         )
-    if fields["ledger"] is not None:
+    if fields.get("ledger") is not None:
         summary.ledger = MaterialBalanceLedger(**to_tuples(fields["ledger"]))
     return summary

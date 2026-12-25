@@ -20,7 +20,6 @@ from bores.errors import SimulationCaseError, UnsafePathError
 from bores.filesystem.files import retry_while_open
 from bores.filesystem.locks import FileLock
 from bores.filesystem.safety import join_below
-from bores.serde.utils import safe_json_dumps
 from bores.simulation.case.results import RunSummary, RunUpdate
 from bores.simulation.case.run import run_case
 from bores.simulation.control import RunHandle, RunStatus
@@ -39,6 +38,7 @@ from bores.simulation.ensemble.results.base import MemberFailure
 from bores.simulation.ensemble.results.files import (
     PARTIAL_SUFFIX,
     ResultFiles,
+    dump_report,
     write_file,
 )
 from bores.simulation.ensemble.results.history import HistoryWriter
@@ -508,7 +508,7 @@ def _execute_member(
             try:
                 write_file(
                     path=job.directory / job.files.report,
-                    content=safe_json_dumps(summary.report.dump()),
+                    content=dump_report(value=summary.report.dump(), name=job.files.report),
                 )
             except Exception as error:
                 if failure is None:

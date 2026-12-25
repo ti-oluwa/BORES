@@ -13,7 +13,7 @@ from bores.filesystem.safety import join_below
 from bores.logs.utils import escape_control_characters
 from bores.schedule.summary import SummaryReport
 from bores.simulation.case.results import RunSummary
-from bores.simulation.ensemble.results.files import MAXIMUM_REPORT_BYTES, ResultFiles, read_json
+from bores.simulation.ensemble.results.files import MAXIMUM_REPORT_BYTES, ResultFiles, read_data
 from bores.simulation.ensemble.results.history import read_history
 from bores.simulation.ensemble.results.states import MemberStates
 from bores.simulation.ensemble.scheduler import FailureKind, MemberState
@@ -129,7 +129,7 @@ class MemberResult:
             raise ValidationError(
                 f"Member {self.id!r} ({self.status.value}) wrote no summary vectors."
             )
-        return SummaryReport.load(read_json(path=path, maximum_bytes=MAXIMUM_REPORT_BYTES))
+        return SummaryReport.load(read_data(path=path, maximum_bytes=MAXIMUM_REPORT_BYTES))
 
     def load_states(self) -> MemberStates:
         """
