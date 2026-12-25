@@ -3,6 +3,7 @@
 import warnings
 from pathlib import Path
 
+import attrs
 import numpy as np
 import pytest
 
@@ -12,7 +13,7 @@ from bores.datastructures import (
     Handedness,
     IndexDirection,
 )
-from bores.errors import ValidationError
+from bores.errors import GridExportError, ValidationError
 from bores.grids.base import Grid
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.grids.io.grdecl import (
@@ -20,6 +21,7 @@ from bores.grids.io.grdecl import (
     build_grdecl_text,
     count_laterally_disconnected_pairs,
     dump_grdecl,
+    format_number,
     load_grdecl,
 )
 from bores.types import Number, UnitSystem
@@ -450,3 +452,131 @@ class TestBlockCentredGeometry:
         reloaded = load_grdecl(path, unit_system=UnitSystem.FIELD)
         assert np.array_equal(reloaded.cell_statuses, grid.cell_statuses)
         assert np.allclose(reloaded.cell_volumes, grid.cell_volumes)
+
+
+def faulted_corner_point_grid(
+    name: str = "F1", multiplier: Number = 0.5, x_scale: Number = 1.0
+) -> Grid:
+    """A 2 x 1 x 1 corner-point grid from a deck, with one fault named `name`."""
+    coord = []
+    for j in range(2):
+        for i in range(3):
+            coord += [i * x_scale, float(j), 0.0, i * x_scale, float(j), 1.0]
+    zcorn = [0.0] * 8 + [1.0] * 8
+    text = (
+        "FIELD\nSPECGRID\n 2 1 1 1 F /\n"
+        + keyword("COORD", [repr(value) for value in coord])
+        + keyword("ZCORN", zcorn)
+        + "FAULTS\n 'F1' 1 1 1 1 1 1 X /\n/\n"
+        + "MULTFLT\n 'F1' 0.5 /\n/\n"
+    )
+    grid = load_grdecl(text)
+    return attrs.evolve(
+        grid,
+        fault_face_indices={name: grid.fault_face_indices["F1"]},
+        fault_transmissibility_multipliers={name: multiplier},
+    )
+
+
+class TestDumpFaultNames:
+    """A fault name is written as one quoted string, or refused."""
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "X' 1 1 1 1 1 1 X /\n/\nINCLUDE\n'/etc/hostname' /\n--",
+            'A"B',
+            "A\nB",
+            "A\x00B",
+            "A/B",
+            "",
+            " ",
+            "A'B",
+            "x" * 133,
+        ],
+    )
+    def test_a_name_that_cannot_be_quoted_is_refused_before_any_text_is_written(
+        self, name: str, tmp_path: Path
+    ) -> None:
+        grid = faulted_corner_point_grid(name=name)
+        destination = tmp_path / "out.grdecl"
+        with pytest.raises(GridExportError):
+            dump_grdecl(grid, destination)
+        assert not destination.exists()
+
+    def test_an_ordinary_name_is_written_and_read_back(self) -> None:
+        loaded = load_grdecl(
+            dump_grdecl(faulted_corner_point_grid(name="FAULT-1 north")),
+            unit_system=UnitSystem.FIELD,
+        )
+        assert "FAULT-1 north" in loaded.fault_transmissibility_multipliers
+
+
+class TestDumpGrdecl:
+    """A failed write leaves what was in the file."""
+
+    def test_a_name_the_encoding_cannot_hold_leaves_the_old_file_whole(
+        self, tmp_path: Path
+    ) -> None:
+        destination = tmp_path / "out.grdecl"
+        destination.write_bytes(b"old content")
+        with pytest.raises(GridExportError, match="encoded"):
+            dump_grdecl(faulted_corner_point_grid(name="Fl\u00e4che"), destination)
+        assert destination.read_bytes() == b"old content"
+        assert [path.name for path in tmp_path.iterdir()] == ["out.grdecl"]
+
+    def test_a_grid_is_written_to_a_file_that_reads_back(self, tmp_path: Path) -> None:
+        destination = tmp_path / "out.grdecl"
+        assert dump_grdecl(faulted_corner_point_grid(), destination) is None
+        assert load_grdecl(destination, unit_system=UnitSystem.FIELD).n_cells == 2
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+    def test_a_number_that_is_not_finite_is_refused(self, value: float) -> None:
+        with pytest.raises(GridExportError, match="finite"):
+            format_number(value)
+
+
+class TestGrdeclRoundTrip:
+    """Numbers are written with all their digits."""
+
+    @pytest.mark.parametrize("multiplier", [1e-7, 0.123456789012345, 1e-300, 3.0])
+    def test_a_fault_multiplier_comes_back_equal(self, multiplier: Number) -> None:
+        loaded = load_grdecl(
+            dump_grdecl(faulted_corner_point_grid(multiplier=multiplier)),
+            unit_system=UnitSystem.FIELD,
+        )
+        assert loaded.fault_transmissibility_multipliers["F1"] == multiplier
+
+    def test_a_large_coordinate_comes_back_equal(self) -> None:
+        grid = faulted_corner_point_grid(x_scale=123456789.123456789)
+        loaded = load_grdecl(dump_grdecl(grid), unit_system=UnitSystem.FIELD)
+        np.testing.assert_array_equal(loaded.vertex_coordinates, grid.vertex_coordinates)
+
+
+class TestLoadGrdeclLimits:
+    """A file from someone else is read within the limits it is given."""
+
+    def test_an_include_outside_the_root_is_refused(self, tmp_path: Path) -> None:
+        (tmp_path / "root").mkdir()
+        (tmp_path / "outside").mkdir()
+        (tmp_path / "outside" / "geometry.inc").write_text(cartesian_deck_text())
+        main = tmp_path / "root" / "main.grdecl"
+        main.write_text("FIELD\nINCLUDE\n '../outside/geometry.inc' /\n")
+        with pytest.raises(GridImportError, match="outside"):
+            load_grdecl(main, include_root=tmp_path / "root")
+
+    def test_an_include_inside_the_root_is_followed(self, tmp_path: Path) -> None:
+        (tmp_path / "geometry.inc").write_text(cartesian_deck_text())
+        main = tmp_path / "main.grdecl"
+        main.write_text("FIELD\nINCLUDE\n 'geometry.inc' /\n")
+        assert load_grdecl(main, include_root=tmp_path).n_cells == N
+
+    def test_a_grid_over_the_cell_limit_is_refused(self) -> None:
+        with pytest.raises(GridImportError, match="cells"):
+            load_grdecl(cartesian_deck_text(), maximum_grid_cells=N - 1)
+
+    def test_a_grid_at_the_cell_limit_is_read(self) -> None:
+        grid = load_grdecl(
+            cartesian_deck_text(), unit_system=UnitSystem.FIELD, maximum_grid_cells=N
+        )
+        assert grid.n_cells == N
