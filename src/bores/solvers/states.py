@@ -62,6 +62,8 @@ CHECKED_FIELDS: tuple[str, ...] = (
     "dissolved_gas_mass_in_oil",
     "dissolved_gas_mass_in_water",
     "vaporized_oil_mass_in_gas",
+    "vaporized_water_gas_ratio",
+    "vaporized_water_mass_in_gas",
 )
 """
 The fields of a state that must be finite. A saturation pressure is left out, as a model without
@@ -123,6 +125,12 @@ class ReportedCells(typing.NamedTuple):
     vaporized_oil_mass_in_gas: NumberArray[OneDimension]
     """Mass of the oil vaporized in the gas."""
 
+    vaporized_water_gas_ratio: NumberArray[OneDimension]
+    """Vaporized water-gas ratio, `Rvw`. Empty where the gas carries no water."""
+
+    vaporized_water_mass_in_gas: NumberArray[OneDimension]
+    """Mass of the water vaporized in the gas. Empty where the gas carries no water."""
+
 
 class ConstantCells(typing.NamedTuple):
     """
@@ -173,6 +181,9 @@ class CellReporting(typing.NamedTuple):
     reports_gas_solubility_in_water: Boolean
     """Whether gas dissolves in the water, so `Rsw` changes."""
 
+    reports_vaporized_water_gas_ratio: Boolean
+    """Whether water vaporizes in the gas, so `Rvw` changes and the water in the gas is reported."""
+
     reports_oil_bubble_point: Boolean
     """Whether the oil bubble point changes: `Rs` changes and the saturation pressure is not frozen."""
 
@@ -198,6 +209,7 @@ def get_cell_reporting(
     dissolved_in_oil = (GAS, OIL) in pairs
     vaporized_in_gas = (OIL, GAS) in pairs
     dissolved_in_water = (GAS, WATER) in pairs
+    vaporized_in_gas_as_water = (WATER, GAS) in pairs
     return CellReporting(
         has_oil=bool(system.component_row[OIL] >= 0),
         has_water=bool(system.component_row[WATER] >= 0),
@@ -205,6 +217,7 @@ def get_cell_reporting(
         reports_solution_gor=dissolved_in_oil,
         reports_vaporized_oil_gas_ratio=vaporized_in_gas,
         reports_gas_solubility_in_water=dissolved_in_water,
+        reports_vaporized_water_gas_ratio=vaporized_in_gas_as_water,
         reports_oil_bubble_point=dissolved_in_oil and not freeze_saturation_pressure,
         reports_gas_dew_point=vaporized_in_gas and not freeze_saturation_pressure,
         reports_water_bubble_point=dissolved_in_water,
@@ -328,6 +341,22 @@ def build_inactive_cells(
             array=initial_state.dissolved_gas_mass_in_water, wanted=True
         ),
         vaporized_oil_mass_in_gas=keep(array=initial_state.vaporized_oil_mass_in_gas, wanted=True),
+        vaporized_water_gas_ratio=keep(
+            array=(
+                initial_state.vaporized_water_gas_ratio
+                if initial_state.vaporized_water_gas_ratio is not None
+                else np.zeros(initial_state.pressure.shape[0])
+            ),
+            wanted=reporting.reports_vaporized_water_gas_ratio,
+        ),
+        vaporized_water_mass_in_gas=keep(
+            array=(
+                initial_state.vaporized_water_mass_in_gas
+                if initial_state.vaporized_water_mass_in_gas is not None
+                else np.zeros(initial_state.pressure.shape[0])
+            ),
+            wanted=reporting.reports_vaporized_water_gas_ratio,
+        ),
     )
 
 
@@ -352,6 +381,7 @@ def write_reported_cells(
     reports_solution_gor: Boolean,
     reports_vaporized_oil_gas_ratio: Boolean,
     reports_gas_solubility_in_water: Boolean,
+    reports_vaporized_water_gas_ratio: Boolean,
     reports_oil_bubble_point: Boolean,
     reports_gas_dew_point: Boolean,
     reports_water_bubble_point: Boolean,
@@ -377,7 +407,8 @@ def write_reported_cells(
     :param gas_saturation: Shape `(n_cells,)`.
     :param phase_pressures: Shape `(n_rows, 3)`. Oil, water and gas phase pressures.
     :param volume_factors: Shape `(n_rows, 3)`. Formation volume factors of the iterate.
-    :param ratios: Shape `(n_rows, 3)`. The ratio each phase carries, `Rs`, `Rsw` and `Rv`.
+    :param ratios: Shape `(n_rows, 3)`. The ratio each phase carries: `Rs` of the oil, `Rsw` of the
+        water, and `Rv` or `Rvw` of the gas, whichever vaporizes in it.
     :param surface_densities: Shape `(n_rows, 3)`. Stock-tank oil, water and gas densities.
     :param pore_volumes: Shape `(n_cells,)`. Pore volumes at `pressure`.
     :param stb_to_volume_factor: Volume of a stock-tank barrel in the volume unit of the gas.
@@ -387,6 +418,8 @@ def write_reported_cells(
     :param reports_solution_gor: Whether `Rs` is written. If not, it is read from `constants`.
     :param reports_vaporized_oil_gas_ratio: Whether `Rv` is written.
     :param reports_gas_solubility_in_water: Whether `Rsw` is written.
+    :param reports_vaporized_water_gas_ratio: Whether `Rvw` and the mass of the water in the gas
+        are written.
     :param reports_oil_bubble_point: Whether the oil bubble point is written.
     :param reports_gas_dew_point: Whether the gas dew point is written.
     :param reports_water_bubble_point: Whether the water bubble point is written.
@@ -411,6 +444,8 @@ def write_reported_cells(
     o_dissolved_in_oil = out.dissolved_gas_mass_in_oil
     o_dissolved_in_water = out.dissolved_gas_mass_in_water
     o_vaporized_in_gas = out.vaporized_oil_mass_in_gas
+    o_water_vapor = out.vaporized_water_gas_ratio
+    o_water_vapor_in_gas = out.vaporized_water_mass_in_gas
     inverse_factor = 1.0 / stb_to_volume_factor
 
     bad = 0
@@ -445,6 +480,9 @@ def write_reported_cells(
             o_dissolved_in_oil[cell] = inactive.dissolved_gas_mass_in_oil[cell]
             o_dissolved_in_water[cell] = inactive.dissolved_gas_mass_in_water[cell]
             o_vaporized_in_gas[cell] = inactive.vaporized_oil_mass_in_gas[cell]
+            if reports_vaporized_water_gas_ratio:
+                o_water_vapor[cell] = inactive.vaporized_water_gas_ratio[cell]
+                o_water_vapor_in_gas[cell] = inactive.vaporized_water_mass_in_gas[cell]
         else:
             row_tag = tag[row]
             rs = ratios[row, OIL] if reports_solution_gor else constants.solution_gor[cell]
@@ -499,6 +537,8 @@ def write_reported_cells(
             dissolved_in_oil = 0.0
             dissolved_in_water = 0.0
             vaporized_in_gas = 0.0
+            water_vapor = 0.0
+            water_in_gas = 0.0
             if has_gas:
                 gas_density = surface_densities[row, GAS]
                 if has_oil:
@@ -512,12 +552,24 @@ def write_reported_cells(
                     dissolved_in_water = (
                         rsw * water_mass * (gas_density / water_density) * inverse_factor
                     )
+                    if reports_vaporized_water_gas_ratio:
+                        water_vapor = ratios[row, GAS]
+                        water_in_gas = (
+                            water_vapor
+                            * free_gas_mass
+                            * (water_density / gas_density)
+                            * stb_to_volume_factor
+                        )
             o_oil_mass[cell] = oil_mass
             o_water_mass[cell] = water_mass
             o_free_gas_mass[cell] = free_gas_mass
             o_dissolved_in_oil[cell] = dissolved_in_oil
             o_dissolved_in_water[cell] = dissolved_in_water
             o_vaporized_in_gas[cell] = vaporized_in_gas
+            if reports_vaporized_water_gas_ratio:
+                o_water_vapor[cell] = water_vapor
+                o_water_vapor_in_gas[cell] = water_in_gas
+                finite = finite and np.isfinite(water_vapor) and np.isfinite(water_in_gas)
             finite = (
                 finite
                 and np.isfinite(oil_mass)
@@ -615,7 +667,9 @@ class ReservoirStateBuilder:
                 initial_state=initial_state, reporting=self.reporting, dtype=self.dtype
             )
             if self.has_inactive_cells
-            else ReportedCells(*([read_only(np.empty(0, dtype=self.dtype))] * 16))
+            else ReportedCells(
+                *([read_only(np.empty(0, dtype=self.dtype))] * len(ReportedCells._fields))
+            )
         )
         self.empty = np.empty(0, dtype=self.dtype)
 
@@ -717,6 +771,8 @@ class ReservoirStateBuilder:
             dissolved_gas_mass_in_oil=fresh(),
             dissolved_gas_mass_in_water=fresh(),
             vaporized_oil_mass_in_gas=fresh(),
+            vaporized_water_gas_ratio=fresh(changes=reporting.reports_vaporized_water_gas_ratio),
+            vaporized_water_mass_in_gas=fresh(changes=reporting.reports_vaporized_water_gas_ratio),
         )
         reservoir = workspace.inputs.reservoir
         properties = workspace.properties
@@ -739,6 +795,7 @@ class ReservoirStateBuilder:
             reports_solution_gor=reporting.reports_solution_gor,
             reports_vaporized_oil_gas_ratio=reporting.reports_vaporized_oil_gas_ratio,
             reports_gas_solubility_in_water=reporting.reports_gas_solubility_in_water,
+            reports_vaporized_water_gas_ratio=reporting.reports_vaporized_water_gas_ratio,
             reports_oil_bubble_point=reporting.reports_oil_bubble_point,
             reports_gas_dew_point=reporting.reports_gas_dew_point,
             reports_water_bubble_point=reporting.reports_water_bubble_point,
@@ -788,6 +845,16 @@ class ReservoirStateBuilder:
             dissolved_gas_mass_in_oil=cells.dissolved_gas_mass_in_oil,
             dissolved_gas_mass_in_water=cells.dissolved_gas_mass_in_water,
             vaporized_oil_mass_in_gas=cells.vaporized_oil_mass_in_gas,
+            vaporized_water_gas_ratio=(
+                cells.vaporized_water_gas_ratio
+                if reporting.reports_vaporized_water_gas_ratio
+                else None
+            ),
+            vaporized_water_mass_in_gas=(
+                cells.vaporized_water_mass_in_gas
+                if reporting.reports_vaporized_water_gas_ratio
+                else None
+            ),
             hysteresis=hysteresis,
             unit_system=self.unit_system,
         )

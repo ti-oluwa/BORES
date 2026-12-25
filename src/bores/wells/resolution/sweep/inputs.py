@@ -544,6 +544,7 @@ def slice_connection_fluids(
         solution_gas_oil_ratios=fluids.solution_gas_oil_ratios[start:stop],  # type: ignore[arg-type]
         vaporized_oil_gas_ratios=fluids.vaporized_oil_gas_ratios[start:stop],  # type: ignore[arg-type]
         solution_gas_water_ratios=fluids.solution_gas_water_ratios[start:stop],  # type: ignore[arg-type]
+        vaporized_water_gas_ratios=fluids.vaporized_water_gas_ratios[start:stop],  # type: ignore[arg-type]
     )
 
 

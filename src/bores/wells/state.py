@@ -172,6 +172,15 @@ class ConnectionSampleDerivatives(typing.NamedTuple):
     drsw_dsg: Number = 0.0
     """Derivative of the gas the water holds in solution with respect to gas saturation."""
 
+    drvw_dp: Number = 0.0
+    """Derivative of the water the gas carries as vapor with respect to pressure."""
+
+    drvw_dsw: Number = 0.0
+    """Derivative of the water the gas carries as vapor with respect to water saturation."""
+
+    drvw_dsg: Number = 0.0
+    """Derivative of the water the gas carries as vapor with respect to gas saturation."""
+
     drv_dp: Number = math.nan
     """Derivative of the vaporized oil-gas ratio with respect to pressure."""
 
@@ -295,6 +304,12 @@ class ConnectionSample(typing.NamedTuple):
     """
     Gas the water at this connected cell holds in solution, in standard cubic feet per stock-tank
     barrel of water. Zero if the water is taken to hold no gas.
+    """
+
+    vaporized_water_gas_ratio: Number = 0.0
+    """
+    Water the gas at this connected cell carries as vapor, in stock-tank barrels per standard
+    cubic foot of gas. Zero if the gas is taken to carry none.
     """
 
     derivatives: ConnectionSampleDerivatives | None = None

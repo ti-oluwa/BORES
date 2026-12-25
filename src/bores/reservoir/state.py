@@ -458,7 +458,7 @@ class ReservoirState(StoreSerializable):
 
     - `oil_mass`, `water_mass`, `free_gas_mass`
     - `dissolved_gas_mass_in_oil`, `dissolved_gas_mass_in_water`
-    - `vaporized_oil_mass_in_gas`
+    - `vaporized_oil_mass_in_gas`, and `vaporized_water_mass_in_gas` when the gas carries water
 
     Use `convert(target)` to rescale to another unit system, or
     `evolve(**kwargs)` to produce a new state with selected fields replaced.
@@ -657,6 +657,28 @@ class ReservoirState(StoreSerializable):
     black-oil (zero memory cost).
     """
 
+    vaporized_water_gas_ratio: CellArray | None = None
+    """
+    Shape (n_cells,) - vaporized water ratio (Rvw), or `None` when the gas carries no water.
+
+    Units: same as `vaporized_oil_gas_ratio`.
+
+    Stock-tank water vaporized in gas per unit standard gas volume. Set for a model in which
+    water vaporizes into the gas (`VAPWAT`), and `None` for every other model and for data saved
+    before the field existed.
+    """
+
+    vaporized_water_mass_in_gas: CellArray | None = None
+    """
+    Shape (n_cells,) - water vaporized in the gas phase, or `None` when the gas carries no water.
+
+    Units: same as `oil_mass`.
+
+    Equal to Rvw x free_gas_mass x (ρw_STC / ρg_STC) at standard conditions. Part of the
+    *water-component* material balance, with `water_mass`. `None` where
+    `vaporized_water_gas_ratio` is.
+    """
+
     hysteresis: Hysteresis | None = None
     """
     Optional `Hysteresis` for Killough scanning curves.
@@ -698,6 +720,20 @@ class ReservoirState(StoreSerializable):
         for volatile-oil / gas-condensate models.
         """
         return typing.cast(CellArray, self.oil_mass + self.vaporized_oil_mass_in_gas)
+
+    @property
+    def total_water_mass(self) -> CellArray:
+        """
+        Returns shape (n_cells,) - total water-component mass per cell.
+
+        m_w,total = water_mass + vaporized_water_mass_in_gas
+
+        This is the conserved quantity in the water-component material balance. It is
+        `water_mass` for a model whose gas carries no water.
+        """
+        if self.vaporized_water_mass_in_gas is None:
+            return self.water_mass
+        return typing.cast(CellArray, self.water_mass + self.vaporized_water_mass_in_gas)
 
     def evolve(self, **kwargs: typing.Any) -> Self:
         """
@@ -753,6 +789,11 @@ class ReservoirState(StoreSerializable):
             "dissolved_gas_mass_in_water": self.dissolved_gas_mass_in_water,
             "vaporized_oil_mass_in_gas": self.vaporized_oil_mass_in_gas,
         }
+        if self.vaporized_water_gas_ratio is not None:
+            arrays["vaporized_water_gas_ratio"] = self.vaporized_water_gas_ratio
+        if self.vaporized_water_mass_in_gas is not None:
+            arrays["vaporized_water_mass_in_gas"] = self.vaporized_water_mass_in_gas
+
         usable = True
         for name, values in arrays.items():
             if values.shape != (n_cells,):
@@ -764,6 +805,7 @@ class ReservoirState(StoreSerializable):
             elif not np.isfinite(values).all():
                 report.error(source=self, message=f"`{name}` contains NaN or infinite values.")
                 usable = False
+
         if not usable:
             return
 
@@ -866,6 +908,16 @@ class ReservoirState(StoreSerializable):
             dissolved_gas_mass_in_water=scale(self.dissolved_gas_mass_in_water, mass_factor),
             vaporized_oil_mass_in_gas=scale(self.vaporized_oil_mass_in_gas, mass_factor),
             solvent_concentration=self.solvent_concentration,
+            vaporized_water_gas_ratio=(
+                None
+                if self.vaporized_water_gas_ratio is None
+                else scale(self.vaporized_water_gas_ratio, ogr_factor)
+            ),
+            vaporized_water_mass_in_gas=(
+                None
+                if self.vaporized_water_mass_in_gas is None
+                else scale(self.vaporized_water_mass_in_gas, mass_factor)
+            ),
             hysteresis=self.hysteresis,
             unit_system=target,
         )
@@ -993,7 +1045,11 @@ STORED_DATAFRAME_FIELDS: tuple[str, ...] = (
 )
 """Every per-cell array a `ReservoirState` stores, which `as_dataframe` can report."""
 
-DERIVED_DATAFRAME_FIELDS: tuple[str, ...] = ("total_gas_mass", "total_oil_mass")
+DERIVED_DATAFRAME_FIELDS: tuple[str, ...] = (
+    "total_gas_mass",
+    "total_oil_mass",
+    "total_water_mass",
+)
 """Per-cell quantities a `ReservoirState` works out from the stored arrays, which `as_dataframe` can also report."""
 
 HYSTERESIS_DATAFRAME_FIELDS: tuple[str, ...] = (
@@ -1106,7 +1162,7 @@ def as_dataframe(
         state of a run.
     :param backend: `"pandas"` or `"polars"`. The library must be installed.
     :param fields: Fields to include. They are named like the attributes of `ReservoirState`,
-        and may also be `total_gas_mass` and `total_oil_mass`, or any of the hysteresis arrays
+        and may also be `total_gas_mass`, `total_oil_mass` and `total_water_mass`, or any of the hysteresis arrays
         (`max_water_saturation`, `max_gas_saturation`, `min_water_saturation`, `min_gas_saturation`, `water_imbibition_flag`,
         `gas_imbibition_flag`, `water_reversal_saturation`, `gas_reversal_saturation`), which
         need states that track hysteresis. The two imbibition flags are boolean columns.

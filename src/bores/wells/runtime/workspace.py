@@ -20,7 +20,7 @@ from bores.types import (
     ThreeDimensions,
     TwoDimensions,
 )
-from bores.wells.hydraulics.base import BranchTree, ConnectionFluids
+from bores.wells.hydraulics.base import CONNECTION_FLUID_FIELD_COUNT, BranchTree, ConnectionFluids
 from bores.wells.resolution.status import DETAIL_COLUMNS
 from bores.wells.runtime.compile import UNSET_INT
 
@@ -153,6 +153,13 @@ class PerforationWorkspace(typing.NamedTuple):
     brings to the surface as condensate.
     """
 
+    vaporized_water_ratios: NumberArray[OneDimension]
+    """
+    Water each connection's gas carries as vapor, in stock-tank barrels per standard cubic foot of
+    gas. Multiplying a connection's free gas rate at the surface by it gives the water that gas
+    brings to the surface.
+    """
+
     stb_to_volume_factor: Number
     """
     Volume of one stock-tank barrel in the volume unit of reservoir rates. Reservoir rates are
@@ -200,7 +207,7 @@ class DerivativeScratch(typing.NamedTuple):
 
     fluids: NumberArray[OneDimension]
     """
-    Shape `(20, n)`. A copy of the well's connection fluids, one row per `ConnectionFluids` field in
+    Shape `(CONNECTION_FLUID_FIELD_COUNT, n)`. A copy of the well's connection fluids, one row per `ConnectionFluids` field in
     its order, which the derivative of the tubing head pressure shifts while it differences.
     """
 
@@ -294,7 +301,7 @@ def build_derivative_scratch(*, max_connections: Integer) -> DerivativeScratch:
         dpc_dq=buffer(count * size),
         dpc_dbhp=buffer(count),
         dpc_dx=buffer(count * size),
-        fluids=buffer(20 * count),
+        fluids=buffer(CONNECTION_FLUID_FIELD_COUNT * count),
         dq_dpc=buffer(count * 3),
         dq_dx_direct=buffer(count * 9),
         dq_dqg=buffer(count * 3),
@@ -728,8 +735,8 @@ def sum_connection_rates(
     `PerforationWorkspace`, into well totals of every phase.
 
     An injector's connections that flow against the well take back the phase it injects, so that
-    phase's total is net of them. A producer's connection brings the gas its oil holds in solution and the oil
-    its gas carries as vapor to the surface with it. An injector's phase is pure, so what it takes
+    phase's total is net of them. A producer's connection brings the gas its oil and water hold in
+    solution and the oil and water its gas carries as vapor to the surface with it. An injector's phase is pure, so what it takes
     back carries neither.
 
     :param workspace: The well's perforation workspace.
@@ -751,7 +758,10 @@ def sum_connection_rates(
         oil=(
             surface_oil + np.where(carries, surface_free_gas * workspace.vaporized_oil_ratios, 0.0)
         ).sum(),
-        water=surface_water.sum(),
+        water=(
+            surface_water
+            + np.where(carries, surface_free_gas * workspace.vaporized_water_ratios, 0.0)
+        ).sum(),
         gas=(
             surface_free_gas
             + np.where(carries, surface_oil * workspace.dissolved_gas_ratios, 0.0)
@@ -839,17 +849,22 @@ def get_mixture_fractions(
     dissolved_gas_ratio: Number,
     vaporized_oil_ratio: Number,
     dissolved_gas_water_ratio: Number,
+    vaporized_water_ratio: Number,
     stb_to_volume_factor: Number,
 ) -> tuple[Number, Number, Number, Number, Boolean]:
     """
     Splits a stream of surface oil, water and gas into the oil, water and gas phases it makes at
     the conditions of one cell, as fractions of the volume it takes there.
 
-    The oil phase holds the gas dissolved in it and the gas phase the oil vaporized in it, so
-    with `d = 1 - Rs * Rv` and `free_gas = gas - Rsw * water` the phase volumes are
-    `oil_volume = (oil - Rv * free_gas) / d * Bo * f`, `gas_volume = (free_gas - Rs * oil) / d * Bg`
-    and `water_volume = water * Bw * f`. A volume is negative where the stream holds less of a
-    component than the cell's phase would hold in solution, which is meant, and conserves mass.
+    The oil phase holds the gas dissolved in it, the water phase the gas dissolved in it, and the
+    gas phase the oil and the water vaporized in it. With `d = 1 - Rs * Rv - Rsw * Rvw` the free
+    gas of the stream, the gas that is neither dissolved in its oil nor in its water, is
+    `g = (gas - Rs * oil - Rsw * water) / d`, and the phase volumes are
+    `oil_volume = (oil - Rv * g) * Bo * f`, `water_volume = (water - Rvw * g) * Bw * f` and
+    `gas_volume = g * Bg`. A volume is negative where the stream holds less of a component than
+    the cell's phase would hold in solution, which is meant, and conserves mass. Without water
+    vapor (`Rvw = 0`) the water is the stream's own and the oil is
+    `(oil - Rv * (gas - Rsw * water)) / d`.
 
     :param oil: Surface oil rate of the stream.
     :param water: Surface water rate of the stream.
@@ -860,24 +875,47 @@ def get_mixture_fractions(
     :param dissolved_gas_ratio: `Rs` of the cell.
     :param vaporized_oil_ratio: `Rv` of the cell.
     :param dissolved_gas_water_ratio: `Rsw` of the cell.
+    :param vaporized_water_ratio: `Rvw` of the cell.
     :param stb_to_volume_factor: Reservoir volume of a stock-tank barrel.
     :returns: `(oil_fraction, water_fraction, gas_fraction, volume, composed)`, with `composed`
-        `False`, and the fractions and volume zero, when `1 - Rs * Rv` is not positive or the
-        volume is not positive and finite.
+        `False`, and the fractions and volume zero, when `1 - Rs * Rv - Rsw * Rvw` is not positive
+        or the volume is not positive and finite.
     """
-    denominator = 1.0 - dissolved_gas_ratio * vaporized_oil_ratio
+    denominator = (
+        1.0
+        - dissolved_gas_ratio * vaporized_oil_ratio
+        - dissolved_gas_water_ratio * vaporized_water_ratio
+    )
     if not denominator > 0.0:
         return 0.0, 0.0, 0.0, 0.0, False
 
-    free_gas = gas - dissolved_gas_water_ratio * water
-    oil_volume = (
-        (oil - vaporized_oil_ratio * free_gas)
-        / denominator
-        * oil_formation_volume_factor
-        * stb_to_volume_factor
-    )
-    gas_volume = (free_gas - dissolved_gas_ratio * oil) / denominator * gas_formation_volume_factor
-    water_volume = water * water_formation_volume_factor * stb_to_volume_factor
+    if vaporized_water_ratio == 0.0:
+        free_gas = gas - dissolved_gas_water_ratio * water
+        oil_volume = (
+            (oil - vaporized_oil_ratio * free_gas)
+            / denominator
+            * oil_formation_volume_factor
+            * stb_to_volume_factor
+        )
+        gas_volume = (
+            (free_gas - dissolved_gas_ratio * oil) / denominator * gas_formation_volume_factor
+        )
+        water_volume = water * water_formation_volume_factor * stb_to_volume_factor
+    else:
+        free_gas = (
+            gas - dissolved_gas_ratio * oil - dissolved_gas_water_ratio * water
+        ) / denominator
+        oil_volume = (
+            (oil - vaporized_oil_ratio * free_gas)
+            * oil_formation_volume_factor
+            * stb_to_volume_factor
+        )
+        gas_volume = free_gas * gas_formation_volume_factor
+        water_volume = (
+            (water - vaporized_water_ratio * free_gas)
+            * water_formation_volume_factor
+            * stb_to_volume_factor
+        )
     volume = oil_volume + water_volume + gas_volume
     if not (volume > 0.0 and math.isfinite(volume)):
         return 0.0, 0.0, 0.0, 0.0, False
@@ -899,6 +937,7 @@ def accumulate_rates(
     dissolved_gas_ratios: NumberArray[OneDimension],
     dissolved_gas_water_ratios: NumberArray[OneDimension],
     vaporized_oil_ratios: NumberArray[OneDimension],
+    vaporized_water_ratios: NumberArray[OneDimension],
     stb_to_volume_factor: Number,
     relevant_oil: Boolean,
     relevant_water: Boolean,
@@ -932,6 +971,7 @@ def accumulate_rates(
     :param dissolved_gas_ratios: `PerforationWorkspace.dissolved_gas_ratios`.
     :param dissolved_gas_water_ratios: `PerforationWorkspace.dissolved_gas_water_ratios`.
     :param vaporized_oil_ratios: `PerforationWorkspace.vaporized_oil_ratios`.
+    :param vaporized_water_ratios: `PerforationWorkspace.vaporized_water_ratios`.
     :param stb_to_volume_factor: `PerforationWorkspace.stb_to_volume_factor`.
     :param relevant_oil: Whether oil counts toward the primary target.
     :param relevant_water: Whether water counts toward the primary target.
@@ -949,7 +989,7 @@ def accumulate_rates(
         Where the stream cannot be split there, the proportions are those of the forward
         reservoir-condition rates. An injector's reversed connection takes back the phase it
         injects and no other, with the total mobility of its cell as that phase flows in with, and
-        carries no dissolved gas or vaporized oil. Both use the connection's own formation volume
+        carries no dissolved gas or vaporized oil or water. Both use the connection's own formation volume
         factors to find surface rates, and are negative in the connection and well rates. A producer with nothing flowing the normal way
         has no fluid to give a reversed connection, so those get no flow.
     :param out_connection_oil_rates: Written in place with each
@@ -963,8 +1003,9 @@ def accumulate_rates(
         per day and the surface gas rate in standard cubic feet per day. A producer's surface gas
         rate is the total, the gas that flows free at the connections plus the gas its oil carries
         in solution, and its surface oil rate is the total as well, the oil that flows as liquid
-        plus the condensate its gas carries. The reservoir-condition rates are those of the
-        phases that flow at the connections.
+        plus the condensate its gas carries, and its surface water rate is the total too, the
+        water that flows as liquid plus the vapor its gas carries. The reservoir-condition rates
+        are those of the phases that flow at the connections.
     """
     oil_rate = 0.0
     water_rate = 0.0
@@ -975,6 +1016,7 @@ def accumulate_rates(
 
     carries_dissolved_gas = relevant_gas and not is_injector
     carries_condensate = relevant_oil and not is_injector
+    carries_water_vapor = relevant_water and not is_injector
     # What an injector pushes into a cell moves through the pore space of every fluid there, so
     # the injected phase flows with the total mobility, whichever phase it is. The cell's own
     # mobilities are what a reversed connection produces with
@@ -1026,7 +1068,7 @@ def accumulate_rates(
             out_connection_water_rates[idx] = 0.0
 
         out_connection_gas_rates[idx] = 0.0
-        if relevant_gas or carries_condensate:
+        if relevant_gas or carries_condensate or carries_water_vapor:
             contribution = radial_flow_constant * well_index * forward_gas_mobility * drawdown
             surface_free_gas_contribution = contribution / gas_formation_volume_factors[idx]
             if relevant_gas:
@@ -1035,6 +1077,8 @@ def accumulate_rates(
                 out_connection_gas_rates[idx] = contribution
             if carries_condensate:
                 surface_oil_rate += surface_free_gas_contribution * vaporized_oil_ratios[idx]
+            if carries_water_vapor:
+                surface_water_rate += surface_free_gas_contribution * vaporized_water_ratios[idx]
 
     if allows_crossflow:
         forward_oil_rate = oil_rate
@@ -1112,6 +1156,7 @@ def accumulate_rates(
                     dissolved_gas_ratio=dissolved_gas_ratios[idx],
                     vaporized_oil_ratio=vaporized_oil_ratios[idx],
                     dissolved_gas_water_ratio=dissolved_gas_water_ratios[idx],
+                    vaporized_water_ratio=vaporized_water_ratios[idx],
                     stb_to_volume_factor=stb_to_volume_factor,
                 )
                 if not composed:
@@ -1130,7 +1175,7 @@ def accumulate_rates(
             water_rate -= reverse_water_rate
             gas_rate -= reverse_gas_rate
 
-            # What goes back into the formation brings its dissolved gas and vaporized oil with it,
+            # What goes back into the formation brings its dissolved gas and vaporized oil and water with it,
             # which only the stream of a producer has. An injector's phase is pure
             returns_dissolved = 0.0 if is_injector else 1.0
             surface_oil_contribution = reverse_oil_rate / (
@@ -1151,6 +1196,9 @@ def accumulate_rates(
             surface_gas_rate -= surface_free_gas_contribution
             surface_oil_rate -= (
                 returns_dissolved * surface_free_gas_contribution * vaporized_oil_ratios[idx]
+            )
+            surface_water_rate -= (
+                returns_dissolved * surface_free_gas_contribution * vaporized_water_ratios[idx]
             )
 
     return (

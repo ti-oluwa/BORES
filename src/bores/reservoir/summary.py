@@ -257,7 +257,14 @@ def compute_cell_in_place(
         )
 
     if quantity is InPlaceQuantity.WATER:
-        return water_volume()
+        return shared(
+            "total_water",
+            lambda: typing.cast(
+                "CellArray",
+                water_volume()
+                + finite_or_zero(pvt.vaporized_water_gas_ratio) * free_gas() / barrels_per_volume,
+            ),
+        )
     if quantity is InPlaceQuantity.OIL_IN_OIL_PHASE:
         return oil_in_oil_phase()
     if quantity is InPlaceQuantity.GAS_FREE:

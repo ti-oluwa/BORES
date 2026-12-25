@@ -180,6 +180,7 @@ def check_connection_fluids(
             fluids.solution_gas_oil_ratios[position],
             fluids.vaporized_oil_gas_ratios[position],
             fluids.solution_gas_water_ratios[position],
+            fluids.vaporized_water_gas_ratios[position],
         )
         for value in values:
             if not math.isfinite(value):
@@ -405,6 +406,7 @@ def resolve_well_once(
         dissolved_gas_ratios=cell.solution_gas_oil_ratios,
         dissolved_gas_water_ratios=cell.solution_gas_water_ratios,
         vaporized_oil_ratios=cell.vaporized_oil_gas_ratios,
+        vaporized_water_ratios=cell.vaporized_water_gas_ratios,
         stb_to_volume_factor=settings.stb_to_volume_factor,
     )
     reference_depth = inputs.reference_depths[row]

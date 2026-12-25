@@ -3881,6 +3881,7 @@ def initialize_state_and_rock(
         salinity=water_salinity,
         reference_phase=reference_phase,
         capillary_effects_enabled=capillary_effects_enabled,
+        vaporized_water=phases is not None and phases.vaporized_water,
         unit_system=unit_system,
         dtype=dtype,
         **capillary_arrays,
@@ -3913,6 +3914,8 @@ def initialize_state_and_rock(
         dissolved_gas_mass_in_oil=masses.dissolved_gas_mass_in_oil,
         dissolved_gas_mass_in_water=masses.dissolved_gas_mass_in_water,
         vaporized_oil_mass_in_gas=masses.vaporized_oil_mass_in_gas,
+        vaporized_water_gas_ratio=masses.vaporized_water_gas_ratio,
+        vaporized_water_mass_in_gas=masses.vaporized_water_mass_in_gas,
         hysteresis=hysteresis,
         unit_system=unit_system,
     )

@@ -1368,6 +1368,7 @@ def gather_slot_conditions(
     out_solution_ratio = out_fluids.solution_gas_oil_ratios
     out_vaporized_ratio = out_fluids.vaporized_oil_gas_ratios
     out_water_solution_ratio = out_fluids.solution_gas_water_ratios
+    out_water_vapor_ratio = out_fluids.vaporized_water_gas_ratios
     out_ds = out_derivatives.ds_dx
     out_dm = out_derivatives.dʎ_dx
     out_db = out_derivatives.db_dx
@@ -1385,6 +1386,7 @@ def gather_slot_conditions(
             out_solution_ratio[connection] = 1.0
             out_vaporized_ratio[connection] = 1.0
             out_water_solution_ratio[connection] = 1.0
+            out_water_vapor_ratio[connection] = 1.0
             out_dsigma[connection, :] = 0.0
             out_dr[connection, :, :] = 0.0
             for phase in range(3):
@@ -1465,6 +1467,10 @@ def gather_slot_conditions(
         out_water_solution_ratio[connection] = (
             properties.ratios[row, WATER] if has_water and has_gas else 0.0
         )
+        # A gas that carries water carries no oil: a model with both is refused
+        out_water_vapor_ratio[connection] = (
+            properties.ratios[row, GAS] if has_water and has_gas and not has_oil else 0.0
+        )
         for slot in range(3):
             column = 0 if slot == 0 else (water_column if slot == 1 else switch_column)
             if column < 0:
@@ -1476,6 +1482,8 @@ def gather_slot_conditions(
                 out_dr[connection, 1, slot] = properties.ratio_derivatives[row, GAS, column]
             if has_water and has_gas:
                 out_dr[connection, 2, slot] = properties.ratio_derivatives[row, WATER, column]
+            if has_water and has_gas and not has_oil:
+                out_dr[connection, 3, slot] = properties.ratio_derivatives[row, GAS, column]
 
 
 @numba.njit(cache=True, error_model="numpy", boundscheck=False)

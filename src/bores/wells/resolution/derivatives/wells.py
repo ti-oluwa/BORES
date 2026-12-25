@@ -28,6 +28,7 @@ from bores.types import (
     TwoDimensions,
 )
 from bores.wells.hydraulics.base import (
+    CONNECTION_FLUID_FIELD_COUNT,
     BranchTree,
     ConnectionDerivatives,
     ConnectionFluids,
@@ -168,7 +169,7 @@ def copy_fluids(cell: ConnectionFluids, out: NumberArray[TwoDimensions]) -> Conn
     the order of `ConnectionFluids`.
 
     :param cell: The fluids of the well's connections.
-    :param out: Shape `(20, count)`, written.
+    :param out: Shape `(CONNECTION_FLUID_FIELD_COUNT, count)`, written.
     :returns: The fluids as views of the rows of `out`.
     """
     out[0] = cell.pressures
@@ -191,6 +192,7 @@ def copy_fluids(cell: ConnectionFluids, out: NumberArray[TwoDimensions]) -> Conn
     out[17] = cell.solution_gas_oil_ratios
     out[18] = cell.vaporized_oil_gas_ratios
     out[19] = cell.solution_gas_water_ratios
+    out[20] = cell.vaporized_water_gas_ratios
     return ConnectionFluids(
         pressures=out[0],
         gas_liquid_surface_tensions=out[1],
@@ -212,6 +214,7 @@ def copy_fluids(cell: ConnectionFluids, out: NumberArray[TwoDimensions]) -> Conn
         solution_gas_oil_ratios=out[17],
         vaporized_oil_gas_ratios=out[18],
         solution_gas_water_ratios=out[19],
+        vaporized_water_gas_ratios=out[20],
     )
 
 
@@ -348,7 +351,9 @@ def differentiate_well(
         dμ_dx=all_derivatives.dμ_dx[fluid_start:fluid_stop],  # type: ignore[arg-type]
         dσ_dx=all_derivatives.dσ_dx[fluid_start:fluid_stop],  # type: ignore[arg-type]
     )
-    fluid_rows = scratch.fluids[: 20 * count].reshape(20, count)
+    fluid_rows = scratch.fluids[: CONNECTION_FLUID_FIELD_COUNT * count].reshape(
+        CONNECTION_FLUID_FIELD_COUNT, count
+    )
     working = copy_fluids(cell=cell, out=fluid_rows)
     for index in range(count):
         scratch.oil_rates[index] = outputs.connection_oil_rates[flowing_rows[index]]
@@ -392,6 +397,7 @@ def differentiate_well(
         dissolved_gas_ratios=cell.solution_gas_oil_ratios,
         dissolved_gas_water_ratios=cell.solution_gas_water_ratios,
         vaporized_oil_ratios=cell.vaporized_oil_gas_ratios,
+        vaporized_water_ratios=cell.vaporized_water_gas_ratios,
         stb_to_volume_factor=settings.stb_to_volume_factor,
     )
     apply_non_darcy_correction_to_well_indices(

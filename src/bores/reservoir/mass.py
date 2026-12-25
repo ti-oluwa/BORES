@@ -50,6 +50,15 @@ class Masses(typing.NamedTuple):
     vaporized_oil_mass_in_gas: CellArray
     """Shape `(n_cells,)`. Oil mass vaporized into the gas phase, `Rv`-derived."""
 
+    vaporized_water_gas_ratio: CellArray | None = None
+    """Shape `(n_cells,)`. `Rvw` of the cells, `None` unless `compute_masses` was told water vaporizes."""
+
+    vaporized_water_mass_in_gas: CellArray | None = None
+    """
+    Shape `(n_cells,)`. Water mass vaporized into the gas phase, `Rvw`-derived. `None` unless
+    `compute_masses` was told water vaporizes.
+    """
+
 
 def compute_masses(
     *,
@@ -70,6 +79,7 @@ def compute_masses(
     gas_oil_capillary_pressure: CellArray | None = None,
     gas_water_capillary_pressure: CellArray | None = None,
     capillary_effects_enabled: Boolean = True,
+    vaporized_water: Boolean = False,
     unit_system: UnitSystem = UnitSystem.FIELD,
     dtype: npt.DTypeLike = None,
 ) -> Masses:
@@ -115,6 +125,9 @@ def compute_masses(
     :param gas_water_capillary_pressure: `Pcgw`, shape `(n_cells,)`. Used with a water reference.
     :param capillary_effects_enabled: Whether capillary pressure separates the phase pressures.
         If `False`, every phase is read at `pressure`.
+    :param vaporized_water: Whether the gas carries water as vapor. `Rvw` is then the saturated
+        value of each region's gas table at the gas pressure, and the water the gas carries is
+        counted in `vaporized_water_mass_in_gas`. A region whose gas table holds no `Rvw` has none.
     :param unit_system: Needed to apply the `FIELD`-only ft3<->bbl
         correction between `Rs`/`Rsw` (SCF/STB), `Rv` (STB/SCF) and the
         oil/water/gas volumes they scale.
@@ -150,6 +163,8 @@ def compute_masses(
     dissolved_gas_mass_in_oil = np.zeros(n_cells, dtype=dtype)
     dissolved_gas_mass_in_water = np.zeros(n_cells, dtype=dtype)
     vaporized_oil_mass_in_gas = np.zeros(n_cells, dtype=dtype)
+    vaporized_water_gas_ratio = np.zeros(n_cells, dtype=dtype) if vaporized_water else None
+    vaporized_water_mass_in_gas = np.zeros(n_cells, dtype=dtype) if vaporized_water else None
 
     # `UnitSystem.FIELD` mixes two volume "families": oil/water are barrels (STB), gas is
     # cubic feet (SCF), and 1 barrel = 5.614583 ft3 (`c.BARRELS_TO_CUBIC_FEET`).
@@ -239,6 +254,22 @@ def compute_masses(
                 vaporized_oil_mass_in_gas[mask] = (
                     rv * free_gas_mass[mask] * (rho_o_sc / rho_g_sc) * inverse_volume_correction
                 )
+            if vaporized_water_mass_in_gas is not None:
+                rvw = pvt_region.tables.gas.vaporized_water_gas_ratio(
+                    pressure=p_gas, temperature=t
+                )
+                if rvw is not None and rho_w_sc is not None:
+                    vaporized_water_mass_in_gas[mask] = (
+                        rvw
+                        * free_gas_mass[mask]
+                        * (rho_w_sc / rho_g_sc)
+                        * inverse_volume_correction
+                    )
+
+        if vaporized_water_gas_ratio is not None and pvt_region.tables.gas is not None:
+            rvw = pvt_region.tables.gas.vaporized_water_gas_ratio(pressure=p_gas, temperature=t)
+            if rvw is not None:
+                vaporized_water_gas_ratio[mask] = rvw
 
         if any_positive(values=sw):  # type: ignore[arg-type]
             if pvt_region.tables.water is None:
@@ -285,6 +316,8 @@ def compute_masses(
         dissolved_gas_mass_in_oil=typing.cast(CellArray, dissolved_gas_mass_in_oil),
         dissolved_gas_mass_in_water=typing.cast(CellArray, dissolved_gas_mass_in_water),
         vaporized_oil_mass_in_gas=typing.cast(CellArray, vaporized_oil_mass_in_gas),
+        vaporized_water_gas_ratio=typing.cast("CellArray | None", vaporized_water_gas_ratio),
+        vaporized_water_mass_in_gas=typing.cast("CellArray | None", vaporized_water_mass_in_gas),
     )
 
 

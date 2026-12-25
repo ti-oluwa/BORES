@@ -102,7 +102,8 @@ def compute_stream_partials(
     A producing connection's phase rates `q` make the surface stream `S = X q`: oil is its oil over
     `Bo * f` plus its gas times `Rv` over `Bg`, water is its water over `Bw * f`, and gas is its
     free gas over `Bg` plus its oil times `Rs` over `Bo * f` plus its water times `Rsw` over
-    `Bw * f`. The stream of the well is the sum over the connections.
+    `Bw * f`. Its water is also its free gas times `Rvw` over `Bg`. The stream of the well is the
+    sum over the connections.
 
     :param workspace: The well's perforation workspace, in double precision.
     :param derivatives: How the fluid properties at each connection change with the cell's unknowns.
@@ -129,6 +130,7 @@ def compute_stream_partials(
     solution_ratios = workspace.dissolved_gas_ratios
     water_solution_ratios = workspace.dissolved_gas_water_ratios
     vaporized_ratios = workspace.vaporized_oil_ratios
+    water_vapor_ratios = workspace.vaporized_water_ratios
     db_dx = derivatives.db_dx
     dr_dx = derivatives.dr_dx
     factor = workspace.stb_to_volume_factor
@@ -150,11 +152,12 @@ def compute_stream_partials(
         solution_ratio = solution_ratios[index]
         vaporized_ratio = vaporized_ratios[index]
         water_solution_ratio = water_solution_ratios[index]
+        water_vapor_ratio = water_vapor_ratios[index]
         surface_oil = oil_rates[index] * oil_scale
         surface_water = water_rates[index] * water_scale
         surface_free_gas = gas_rates[index] * gas_scale
         stream_oil += surface_oil + surface_free_gas * vaporized_ratio
-        stream_water += surface_water
+        stream_water += surface_water + surface_free_gas * water_vapor_ratio
         stream_gas += (
             surface_free_gas + surface_oil * solution_ratio + surface_water * water_solution_ratio
         )
@@ -169,6 +172,7 @@ def compute_stream_partials(
         stream_dq[index, 2, 1] = water_solution_ratio * water_scale
         stream_dq[index, 2, 2] = gas_scale
         stream_dq[index, 0, 2] = vaporized_ratio * gas_scale
+        stream_dq[index, 1, 2] = water_vapor_ratio * gas_scale
         for unknown in range(3):
             d_surface_oil = -surface_oil * db_dx[index, 0, unknown] / oil_volume_factors[index]
             d_surface_water = (
@@ -182,7 +186,11 @@ def compute_stream_partials(
                 + d_surface_free_gas * vaporized_ratio
                 + surface_free_gas * dr_dx[index, 1, unknown]
             )
-            stream_dx[index, 1, unknown] = d_surface_water
+            stream_dx[index, 1, unknown] = (
+                d_surface_water
+                + d_surface_free_gas * water_vapor_ratio
+                + surface_free_gas * dr_dx[index, 3, unknown]
+            )
             stream_dx[index, 2, unknown] = (
                 d_surface_free_gas
                 + d_surface_oil * solution_ratio
@@ -268,6 +276,7 @@ def compute_connection_partials(
     solution_ratios = workspace.dissolved_gas_ratios
     water_solution_ratios = workspace.dissolved_gas_water_ratios
     vaporized_ratios = workspace.vaporized_oil_ratios
+    water_vapor_ratios = workspace.vaporized_water_ratios
     volume_factor = workspace.stb_to_volume_factor
     conductivities = workspace.connection_conductivities
     d_factor = workspace.d_factor
@@ -426,6 +435,7 @@ def compute_connection_partials(
                         dissolved_gas_ratio=solution_ratios[index],
                         vaporized_oil_ratio=vaporized_ratios[index],
                         dissolved_gas_water_ratio=water_solution_ratios[index],
+                        vaporized_water_ratio=water_vapor_ratios[index],
                         stb_to_volume_factor=volume_factor,
                     )
                 )
@@ -478,6 +488,7 @@ def compute_connection_partials(
                         solution_ratio=solution_ratios[index],
                         vaporized_ratio=vaporized_ratios[index],
                         water_solution_ratio=water_solution_ratios[index],
+                        water_vapor_ratio=water_vapor_ratios[index],
                         volume_factor=volume_factor,
                         db_dx=db_dx[index],
                         dr_dx=dr_dx[index],
@@ -499,6 +510,7 @@ def add_phase_fraction_partials(
     solution_ratio: Number,
     vaporized_ratio: Number,
     water_solution_ratio: Number,
+    water_vapor_ratio: Number,
     volume_factor: Number,
     db_dx: NumberArray[TwoDimensions],
     dr_dx: NumberArray[TwoDimensions],
@@ -510,7 +522,8 @@ def add_phase_fraction_partials(
     stream makes at its cell are split, `-R * phi`, to its derivatives.
 
     The split `phi = u / V` depends on the stream, which fills `dq_dstream`, and on the cell's own
-    formation volume factors and gas ratios, which add to `dq_dx_direct`.
+    formation volume factors and gas ratios, which add to `dq_dx_direct`. The phase volumes are
+    those `get_mixture_fractions` finds.
 
     :param reverse_rate: The reservoir volume `R` the connection takes.
     :param fractions: The oil, water and gas fractions `phi` of the volume the stream makes.
@@ -522,23 +535,35 @@ def add_phase_fraction_partials(
     :param solution_ratio: `Rs` of the cell.
     :param vaporized_ratio: `Rv` of the cell.
     :param water_solution_ratio: `Rsw` of the cell.
+    :param water_vapor_ratio: `Rvw` of the cell.
     :param volume_factor: Reservoir volume of a stock-tank barrel.
     :param db_dx: Shape `(3, 3)`, how `Bo`, `Bw` and `Bg` of the cell change with its unknowns.
-    :param dr_dx: Shape `(3, 3)`, how `Rs`, `Rv` and `Rsw` of the cell change with its unknowns.
+    :param dr_dx: Shape `(4, 3)`, how `Rs`, `Rv`, `Rsw` and `Rvw` of the cell change with its
+        unknowns.
     :param dq_dx_direct: Shape `(3, 3)`, added to.
     :param dq_dstream: Shape `(3, STREAM_COMPONENTS)`, whose first three columns are written.
     """
-    denominator = 1.0 - solution_ratio * vaporized_ratio
+    denominator = 1.0 - solution_ratio * vaporized_ratio - water_solution_ratio * water_vapor_ratio
     oil_scale = oil_volume_factor * volume_factor / denominator
-    water_scale = water_volume_factor * volume_factor
     gas_scale = gas_volume_factor / denominator
+    has_water_vapor = water_vapor_ratio != 0.0
     # How each phase volume `u` changes with each component of the stream
-    dq_dstream[0, 0] = oil_scale
+    dq_dstream[0, 0] = (
+        oil_scale * (1.0 - water_solution_ratio * water_vapor_ratio)
+        if has_water_vapor
+        else oil_scale
+    )
     dq_dstream[0, 1] = vaporized_ratio * water_solution_ratio * oil_scale
     dq_dstream[0, 2] = -vaporized_ratio * oil_scale
-    dq_dstream[1, 0] = 0.0
-    dq_dstream[1, 1] = water_scale
-    dq_dstream[1, 2] = 0.0
+    if has_water_vapor:
+        water_scale = water_volume_factor * volume_factor / denominator
+        dq_dstream[1, 0] = water_vapor_ratio * solution_ratio * water_scale
+        dq_dstream[1, 1] = water_scale * (1.0 - solution_ratio * vaporized_ratio)
+        dq_dstream[1, 2] = -water_vapor_ratio * water_scale
+    else:
+        dq_dstream[1, 0] = 0.0
+        dq_dstream[1, 1] = water_volume_factor * volume_factor
+        dq_dstream[1, 2] = 0.0
     dq_dstream[2, 0] = -solution_ratio * gas_scale
     dq_dstream[2, 1] = -water_solution_ratio * gas_scale
     dq_dstream[2, 2] = gas_scale
@@ -548,6 +573,38 @@ def add_phase_fraction_partials(
             dq_dstream[phase, component] = (
                 -reverse_rate * (dq_dstream[phase, component] - fractions[phase] * total) / volume
             )
+
+    if has_water_vapor:
+        free_gas = (
+            stream[2] - solution_ratio * stream[0] - water_solution_ratio * stream[1]
+        ) / denominator
+        for unknown in range(3):
+            d_denominator = -(
+                dr_dx[0, unknown] * vaporized_ratio
+                + solution_ratio * dr_dx[1, unknown]
+                + dr_dx[2, unknown] * water_vapor_ratio
+                + water_solution_ratio * dr_dx[3, unknown]
+            )
+            d_free_gas = (
+                -(dr_dx[0, unknown] * stream[0] + dr_dx[2, unknown] * stream[1]) / denominator
+                - free_gas * d_denominator / denominator
+            )
+            d_oil_volume = (
+                (-dr_dx[1, unknown] * free_gas - vaporized_ratio * d_free_gas) * oil_volume_factor
+                + (stream[0] - vaporized_ratio * free_gas) * db_dx[0, unknown]
+            ) * volume_factor
+            d_water_volume = (
+                (-dr_dx[3, unknown] * free_gas - water_vapor_ratio * d_free_gas)
+                * water_volume_factor
+                + (stream[1] - water_vapor_ratio * free_gas) * db_dx[1, unknown]
+            ) * volume_factor
+            d_gas_volume = d_free_gas * gas_volume_factor + free_gas * db_dx[2, unknown]
+            d_total = d_oil_volume + d_water_volume + d_gas_volume
+            d_volumes = (d_oil_volume, d_water_volume, d_gas_volume)
+            for phase in range(3):
+                d_fraction = (d_volumes[phase] - fractions[phase] * d_total) / volume
+                dq_dx_direct[phase, unknown] -= reverse_rate * d_fraction
+        return
 
     free_gas = stream[2] - water_solution_ratio * stream[1]
     oil_numerator = stream[0] - vaporized_ratio * free_gas
@@ -905,9 +962,9 @@ def convert_to_surface(
     Turns the derivatives of the reservoir-condition connection rates into those of the
     surface-condition component rates: stock-tank oil, stock-tank water and standard gas.
 
-    A producing connection brings the gas its oil holds in solution and the oil its gas carries as
-    vapor to the surface. An injector's phase is pure, so none of its connections do. The
-    formation volume factors, `Rs` and `Rv` change with the cell's pressure, which adds to the
+    A producing connection brings the gas its oil and water hold in solution and the oil and water
+    its gas carries as vapor to the surface. An injector's phase is pure, so none of its
+    connections do. The formation volume factors and the gas ratios change with the cell's pressure, which adds to the
     derivative against that pressure.
 
     :param workspace: The well's perforation workspace, in double precision.
@@ -929,6 +986,7 @@ def convert_to_surface(
     solution_ratios = workspace.dissolved_gas_ratios
     water_solution_ratios = workspace.dissolved_gas_water_ratios
     vaporized_ratios = workspace.vaporized_oil_ratios
+    water_vapor_ratios = workspace.vaporized_water_ratios
     db_dx = derivatives.db_dx
     dr_dx = derivatives.dr_dx
     size = 3 * count
@@ -946,11 +1004,13 @@ def convert_to_surface(
         solution_ratio = solution_ratios[index]
         vaporized_ratio = vaporized_ratios[index]
         water_solution_ratio = water_solution_ratios[index]
+        water_vapor_ratio = water_vapor_ratios[index]
         carries = 0.0 if is_injector else 1.0
 
         oil_to_oil = 1.0 / (oil_volume_factor * factor)
         gas_to_oil = carries * vaporized_ratio / gas_volume_factor
         water_to_water = 1.0 / (water_volume_factor * factor)
+        gas_to_water = carries * water_vapor_ratio / gas_volume_factor
         oil_to_gas = carries * solution_ratio / (oil_volume_factor * factor)
         water_to_gas = carries * water_solution_ratio / (water_volume_factor * factor)
         gas_to_gas = 1.0 / gas_volume_factor
@@ -964,7 +1024,10 @@ def convert_to_surface(
             dqs_dx[oil_row, column] = (
                 oil_to_oil * dq_dx[oil_row, column] + gas_to_oil * dq_dx[oil_row + 2, column]
             )
-            dqs_dx[oil_row + 1, column] = water_to_water * dq_dx[oil_row + 1, column]
+            dqs_dx[oil_row + 1, column] = (
+                water_to_water * dq_dx[oil_row + 1, column]
+                + gas_to_water * dq_dx[oil_row + 2, column]
+            )
             dqs_dx[oil_row + 2, column] = (
                 oil_to_gas * dq_dx[oil_row, column]
                 + water_to_gas * dq_dx[oil_row + 1, column]
@@ -980,7 +1043,9 @@ def convert_to_surface(
             dqw_base_dx = (
                 -water_rate * db_dx[index, 1, unknown] / (water_volume_factor**2 * factor)
             )
-            dqs_dx[oil_row + 1, oil_row + unknown] += dqw_base_dx
+            dqs_dx[oil_row + 1, oil_row + unknown] += dqw_base_dx + carries * (
+                dr_dx[index, 3, unknown] * free_gas_base + water_vapor_ratio * dqg_base_dx
+            )
             dqs_dx[oil_row + 2, oil_row + unknown] += dqg_base_dx + carries * (
                 dr_dx[index, 0, unknown] * surface_oil_base
                 + solution_ratio * dqo_base_dx
@@ -989,7 +1054,9 @@ def convert_to_surface(
             )
 
         dqs_dbhp[oil_row] = oil_to_oil * dq_dbhp[oil_row] + gas_to_oil * dq_dbhp[oil_row + 2]
-        dqs_dbhp[oil_row + 1] = water_to_water * dq_dbhp[oil_row + 1]
+        dqs_dbhp[oil_row + 1] = (
+            water_to_water * dq_dbhp[oil_row + 1] + gas_to_water * dq_dbhp[oil_row + 2]
+        )
         dqs_dbhp[oil_row + 2] = (
             oil_to_gas * dq_dbhp[oil_row]
             + water_to_gas * dq_dbhp[oil_row + 1]
