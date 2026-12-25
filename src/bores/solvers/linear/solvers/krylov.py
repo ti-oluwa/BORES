@@ -5,6 +5,18 @@ A solver writes its solution into a vector of the workspace and returns a status
 iterations made, the true relative residual it ended with and notice bits. Nothing in a kernel
 raises: a breakdown, a value that is not finite and a method that makes no progress are codes, which
 the caller turns into the next attempt of its chain.
+
+References:
+    van der Vorst, H. A. (1992). Bi-CGSTAB: a fast and smoothly converging variant of Bi-CG for the
+        solution of nonsymmetric linear systems. SIAM Journal on Scientific and Statistical
+        Computing 13(2), 631-644.
+    Saad, Y. and Schultz, M. H. (1986). GMRES: a generalized minimal residual algorithm for solving
+        nonsymmetric linear systems. SIAM Journal on Scientific and Statistical Computing 7(3),
+        856-869.
+
+The solvers are `solve_bicgstab` (van der Vorst, 1992) and `solve_gmres` (Saad and Schultz, 1986),
+both right-preconditioned; the restart length of GMRES and the breakdown and stagnation handling
+are set in their own modules.
 """
 
 import typing

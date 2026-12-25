@@ -12,6 +12,10 @@ unknowns, so the limit only changes the saturated curve a row follows: `Rs_sat_e
 C)`. A row with free gas whose curve is above `C` is evaluated as undersaturated oil at the fixed
 `Rs = C` (see `solvers.properties`), and the switches between regimes use `Rs_sat_eff` too, so the
 conversion between dissolved and free gas stays mass conserving.
+
+Behaviour followed: the `DRSDT` and `DRVDT` keywords limit how fast the dissolved gas-oil ratio and
+the vaporized oil-gas ratio may rise. The limit is applied here to the saturated curve a row
+follows, rather than to the update. No paper is cited.
 """
 
 import numpy as np

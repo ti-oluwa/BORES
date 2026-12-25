@@ -11,6 +11,17 @@ fails the Newton iteration if not.
 An aquifer's coupling between its cells is a low-rank term `U Λ V^T`, held apart from the blocks
 and applied in the product, with a correction in the preconditioner (`border`). A solve that is
 scaled scales that term with the blocks.
+
+References:
+    Eisenstat, S. C. and Walker, H. F. (1996). Choosing the forcing terms in an inexact Newton
+        method. SIAM Journal on Scientific Computing 17(1), 16-32.
+    Dembo, R. S., Eisenstat, S. C. and Steihaug, T. (1982). Inexact Newton methods. SIAM Journal on
+        Numerical Analysis 19(2), 400-408.
+
+Method: the Newton system is solved inexactly, and the tolerance of each linear solve follows from
+the progress of Newton by the forcing term of Eisenstat and Walker (their choice 2, `gamma |r_k /
+r_{k-1}|^alpha` with `alpha = 2`, as documented next to `compute_forcing_term`), with the safeguard
+against a sudden drop that the code states there.
 """
 
 import time as clock

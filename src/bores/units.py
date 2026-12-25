@@ -1,3 +1,10 @@
+"""
+Unit systems and the conversion between them.
+
+The conversion factors come from `bores.constants`, which derives them from exact definitions and
+cites its sources.
+"""
+
 import contextvars
 import typing
 import warnings

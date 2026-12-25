@@ -11,6 +11,21 @@ over a small part of the pore volume) and `MB` is within `mass_balance_tolerance
 component, and the last update switched no row. A residual that rings back and forth lowers the
 relaxation of the update, and one that stops improving for `newton_stagnation_patience`
 iterations fails the step.
+
+References:
+    Coats, K. H. (1982). Reservoir simulation: state of the art. Journal of Petroleum Technology
+        34(8), 1633-1642.
+    Appleyard, J. R., Cheshire, I. M. and Pollard, R. K. (1981). Special techniques for fully-
+        implicit simulators. Proceedings of the European Symposium on Enhanced Oil Recovery,
+        Bournemouth, 395-408 (to verify pages).
+    Peaceman, D. W. (1977). Fundamentals of Numerical Reservoir Simulation. Elsevier, Amsterdam.
+
+Method: fully implicit Newton-Raphson on the black-oil equations with the primary variables of
+`unknowns/formulation.py`. The relaxation that is lowered when the residual rings back and forth,
+and the stagnation test, are BORES's own safeguards, not from a paper. The update limits are in
+`unknowns/variables.py`. The `CNV` and `MB` measures of `convergence.py` are the pore-volume-scaled
+largest residual and the material balance error; they follow common practice for fully implicit
+simulators and no single source is cited for them.
 """
 
 import enum

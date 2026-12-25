@@ -1,4 +1,12 @@
-"""Simulation timestep controller with smart and adaptive time stepping."""
+"""
+Simulation timestep controller with smart and adaptive time stepping.
+
+Method: the step size aims at fractions of the pressure, saturation and material balance limits and
+of a CFL number, grows by at most a fixed factor per accepted step (less for a while after a
+rejection), and is nudged up or down by how many Newton iterations the last step needed against a
+target. The Newton-iteration target, the growth damping and the cooldown after a rejection are
+heuristics of BORES (common practice, no single source cited).
+"""
 
 import datetime
 import logging

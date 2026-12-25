@@ -1,4 +1,16 @@
-"""Physical constants and conversion factors"""
+"""
+Physical constants and conversion factors
+
+References:
+    Tiesinga, E., Mohr, P. J., Newell, D. B. and Taylor, B. N. (2021). CODATA recommended values of
+        the fundamental physical constants: 2018. Reviews of Modern Physics 93(2), 025010.
+
+Most conversion factors are derived from exact definitions: the international yard and pound
+(0.3048 m, 0.45359237 kg), standard gravity (9.80665 m/s^2) and the standard atmosphere (101325
+Pa). The petroleum standard conditions are 60 F and 1 atm (about 14.696 psi). The oilfield
+constants (`RADIAL_FLOW_CONSTANT_*`, the Darcy conversions) are derived from those, as their
+descriptions say. Which constants, if any, come directly from CODATA 2018 is to verify.
+"""
 
 import logging
 import typing

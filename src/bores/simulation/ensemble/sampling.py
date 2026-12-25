@@ -4,6 +4,15 @@ Parameter variations for an ensemble: a grid, uniform random draws and a Latin h
 Each helper returns a list of parameter dictionaries, one per member, with plain Python numbers
 so they print, compare and serialise cleanly. The random ones need a seed and use a numpy
 `Generator`, so the same seed gives the same members on every machine and run.
+
+References:
+    McKay, M. D., Beckman, R. J. and Conover, W. J. (1979). A comparison of three methods for
+        selecting values of input variables in the analysis of output from a computer code.
+        Technometrics 21(2), 239-245.
+
+`sample_latin_hypercube` draws the stratified form: each range is cut into `count` equal strata,
+one value is drawn in each, and the strata of different parameters are paired by a random
+permutation. It does not optimize the design (no maximin or correlation control).
 """
 
 import itertools

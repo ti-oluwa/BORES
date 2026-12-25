@@ -21,6 +21,14 @@ block per ordered pair of connected rows, columns sorted within a row. `RowConne
 every row, the connections it touches with the sign it sees them with (`+1` owner, `-1`
 neighbour) and the block its derivative goes to, so a row-centric assembly writes only into its
 own row and is free of races when rows run in parallel.
+
+References:
+    Aziz, K. and Settari, A. (1979). Petroleum Reservoir Simulation. Applied Science Publishers,
+        London.
+
+Method: the connection list of the two-point flux approximation, from which the block pattern of
+the Jacobian is built once. The residual that uses it takes the mobilities from the upstream cell
+of each phase (single-point upstream weighting, Aziz and Settari).
 """
 
 import logging

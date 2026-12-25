@@ -1,5 +1,17 @@
 """
 One Newton update of the unknowns: relax, limit, then switch the rows that left their regime.
+
+References:
+    Appleyard, J. R., Cheshire, I. M. and Pollard, R. K. (1981). Special techniques for fully-
+        implicit simulators. Proceedings of the European Symposium on Enhanced Oil Recovery,
+        Bournemouth, 395-408 (to verify pages).
+    Coats, K. H. (1982). Reservoir simulation: state of the art. Journal of Petroleum Technology
+        34(8), 1633-1642.
+
+Method: the update is limited so that a saturation which starts above its critical value and would
+cross it stops just above it (the Appleyard chop, named for the cited paper of Appleyard et al.),
+and rows that leave their regime are switched to the other primary variable (variable switching,
+Coats 1982).
 """
 
 import typing

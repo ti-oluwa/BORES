@@ -1,6 +1,9 @@
 """
 The direct solve: a sparse LU of the whole system. It is the only module of the linear solver that
 uses SciPy's sparse solvers.
+
+Method: the sparse direct solver of SciPy (`spsolve`), used only when every Krylov attempt fails
+and the system is small.
 """
 
 import numpy as np
