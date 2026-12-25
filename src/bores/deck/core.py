@@ -1,15 +1,15 @@
 """Eclipse / GRDECL deck core: scanning, tokenisation, and grid dimensions."""
 
-import os
+import math
 import re
-import stat
 import typing
 import warnings
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import numpy as np
 
-from bores.errors import ValidationError
+from bores.errors import UnsafeDataError, ValidationError
+from bores.filesystem.files import read_regular_file
 from bores.types import FloatArray, Integer, OneDimension, TextOrPath
 
 __all__ = [
@@ -67,17 +67,20 @@ Matches a quoted string (kept, via group 1), or a `/` followed by a note up to t
 line (the `/` is kept, via group 2, and the note dropped).
 """
 SLASH_OR_QUOTED_RE = re.compile(r"""'[^'\n]*'|"[^"\n]*"|/""")
+MAXIMUM_INCLUDE_NAME_LENGTH: Integer = 4096
+"""Most characters of a file name an `INCLUDE` directive may have."""
+
 INCLUDE_RE = re.compile(
-    r"""\bINCLUDE\b\s*
+    rf"""^[ \t]*INCLUDE\b\s*   # a keyword starts its line
         (?:
-            ['"]([^'"]+)['"]   # quoted filename
+            ['"]([^'"\n]{{1,{MAXIMUM_INCLUDE_NAME_LENGTH}}})['"]   # quoted filename
             |
-            ([^\s/]+)          # unquoted filename
+            ([^\s/]{{1,{MAXIMUM_INCLUDE_NAME_LENGTH}}})            # unquoted filename
         )
         \s*/
         [^\n]*             # anything after the closing slash on its line is a note
     """,
-    re.IGNORECASE | re.DOTALL | re.VERBOSE,
+    re.IGNORECASE | re.DOTALL | re.VERBOSE | re.MULTILINE,
 )
 
 
@@ -203,8 +206,15 @@ deck can include a file many times, so a few short files can expand to a text no
 MAXIMUM_INCLUDE_COUNT: Integer = 10_000
 """Most `INCLUDE` directives followed in one deck, each counted every time it is followed."""
 
-MAXIMUM_GRID_CELLS: Integer = 2**31 - 1
-"""Most cells a deck may declare in `SPECGRID` or `DIMENS`. Cell numbers are 32-bit integers."""
+MAXIMUM_GRID_CELLS: Integer = 100_000_000
+"""Most cells a deck may declare in `SPECGRID` or `DIMENS`, unless the caller passes a larger
+`maximum_grid_cells`. Each cell costs hundreds of bytes, and cell numbers are 32-bit integers."""
+
+MAXIMUM_RECORD_TOKENS: Integer = 10_000_000
+"""Most tokens one record may expand to when its `N*value` repeat groups are expanded."""
+
+MAXIMUM_DECK_RECORDS: Integer = 5_000_000
+"""Most keyword lines one deck may hold."""
 
 INCLUDE_SCAN_CHUNK = 1 << 24
 
@@ -329,22 +339,26 @@ def resolve_includes(
 
         budget.add_include(directive=relative_path)
         include_path = source_dir / relative_path
-        if root is not None and not _is_inside(include_path, root=root):
+        # A network or drive name is refused as written, since resolving it would contact the
+        # host it names.
+        if root is not None and (
+            PureWindowsPath(relative_path).drive or not _is_inside(include_path, root=root)
+        ):
             # Whether the file exists is not said, nor what is in it
             raise DeckParseError(
                 f"`INCLUDE` references {relative_path!r}, which is not inside the `include_root` "
                 f"{str(root)!r}."
             )
-        if not include_path.is_file() and "\\" in relative_path:
+        if not is_regular_file(include_path) and "\\" in relative_path:
             # A deck written on Windows separates directories with a backslash, which is an
             # ordinary character in a POSIX file name.
             converted_path = source_dir / relative_path.replace("\\", "/")
-            if converted_path.is_file() and (
+            if is_regular_file(converted_path) and (
                 root is None or _is_inside(converted_path, root=root)
             ):
                 include_path = converted_path
-        if not include_path.is_file():
-            raise DeckParseError(f"`INCLUDE` references {include_path!r}, which does not exist.")
+        if not is_regular_file(include_path):
+            raise DeckParseError(f"`INCLUDE` references {relative_path!r}, which does not exist.")
 
         canonical = canonical_path(include_path)
         if canonical in include_stack:
@@ -356,7 +370,9 @@ def resolve_includes(
                 f"at {str(include_path)!r}."
             )
 
-        included_text = read_deck_file(include_path, encoding=encoding)
+        # The file that was checked is the one that is read, even if the name is changed to a
+        # link in between.
+        included_text = read_deck_file(canonical, encoding=encoding)
         budget.add_text(characters=len(included_text), source=repr(str(include_path)))
         return resolve_includes(
             included_text,
@@ -369,6 +385,14 @@ def resolve_includes(
         )
 
     return INCLUDE_RE.sub(replace, text)
+
+
+def is_regular_file(path: Path) -> bool:
+    """Whether `path` is a file, `False` for a name the system refuses (too long, for one)."""
+    try:
+        return path.is_file()
+    except (OSError, ValueError):
+        return False
 
 
 def _is_inside(path: Path, *, root: Path) -> bool:
@@ -412,7 +436,7 @@ def parse_floats(text: str, name: str) -> FloatArray[OneDimension]:
     :param text: Numbers separated by any whitespace, with no `N*` repeat groups.
     :param name: Keyword name, for error messages.
     :returns: The numbers in order (empty for empty or blank text).
-    :raises DeckParseError: If anything in `text` is not a number.
+    :raises DeckParseError: If anything in `text` is not a number, or is nan or infinite.
     """
     if not text or text.isspace():
         # `numpy.fromstring` reads blank text as `[-1.0]`, so it must not be asked to.
@@ -421,11 +445,13 @@ def parse_floats(text: str, name: str) -> FloatArray[OneDimension]:
         with warnings.catch_warnings():
             # Older numpy only warns about, and stops at, text it cannot read.
             warnings.simplefilter("error", DeprecationWarning)
-            return typing.cast(
-                "FloatArray[OneDimension]", np.fromstring(text, dtype=np.float64, sep=" ")
-            )
+            values = np.fromstring(text, dtype=np.float64, sep=" ")
     except (ValueError, DeprecationWarning, UnicodeEncodeError):
         pass
+    else:
+        if not np.isfinite(values).all():
+            raise DeckParseError(f"{name} contains a number that is not finite (nan or infinity).")
+        return typing.cast("FloatArray[OneDimension]", values)
 
     # Something is not a number. Find it so the message can name it.
     for token in text.split():
@@ -443,7 +469,8 @@ def parse_numeric_runs(text: str, *, name: str) -> list[NumericRun]:
     :param text: Record body up to its terminating `/`.
     :param name: Keyword name, for error messages.
     :returns: The runs, in order. Groups of zero entries are left out.
-    :raises DeckParseError: If anything is not a number or a well-formed repeat group.
+    :raises DeckParseError: If anything is not a number or a well-formed repeat group, or is nan
+        or infinite.
     """
     runs: list[NumericRun] = []
     if "*" not in text:
@@ -484,12 +511,18 @@ def parse_numeric_runs(text: str, *, name: str) -> list[NumericRun]:
                 runs.append(NumericRun(count, None))
             else:
                 try:
-                    runs.append(NumericRun(count, float(value_text)))
+                    repeated = float(value_text)
                 except ValueError:
                     raise DeckParseError(
                         f"{name} contains a non-numeric value {value_text!r} "
                         f"in the repeat group {text[start:end]!r}."
                     ) from None
+                if not math.isfinite(repeated):
+                    raise DeckParseError(
+                        f"{name} contains a number that is not finite in the repeat group "
+                        f"{text[start:end]!r}."
+                    )
+                runs.append(NumericRun(count, repeated))
         position = end
         star = text.find("*", end)
 
@@ -508,10 +541,11 @@ def decode_deck_bytes(data: bytes, *, source: str, encoding: str) -> str:
     :param source: What `data` came from, for the error message (a file path, or `"bytes input"`).
     :param encoding: Character encoding to decode with.
     :returns: The decoded text.
-    :raises DeckParseError: If `encoding` is unknown or the bytes are not valid in it.
+    :raises DeckParseError: If `encoding` is unknown, the bytes are not valid in it, or the text
+        holds a NUL character.
     """
     try:
-        return data.decode(encoding)
+        text = data.decode(encoding)
     except LookupError as exc:
         raise DeckParseError(
             f"Cannot read deck {source}: {encoding!r} is not a known text encoding."
@@ -524,6 +558,50 @@ def decode_deck_bytes(data: bytes, *, source: str, encoding: str) -> str:
             "characters in comments or names), `'utf-8-sig'` (when it starts with a byte order "
             "mark) or `'latin-1'` (reads any file, but may show accented text wrongly)."
         ) from exc
+
+    check_no_nul(text, source=source)
+    return text
+
+
+def check_no_nul(text: str, *, source: str) -> None:
+    """
+    Refuses text with a NUL character, which the tokenizer uses to mark a quoted string.
+
+    :param text: Deck text.
+    :param source: What `text` came from, for the error message.
+    :raises DeckParseError: If `text` holds a NUL character.
+    """
+    if "\x00" in text:
+        raise DeckParseError(f"Cannot read deck {source}: it holds a NUL character.")
+
+
+MAXIMUM_DECK_NAME_LENGTH: Integer = 132
+"""Most characters a well, group or fault name may have in a deck written by BORES."""
+
+
+def check_deck_name(name: str, *, what: str) -> str:
+    """
+    Checks that a name can be written into a deck as one quoted string. A deck has no way to
+    escape a quote or a line break, so a name with one would end its string early and the rest
+    would be read as more deck.
+
+    :param name: The name.
+    :param what: What the name is, for the error message (such as `"fault name"`).
+    :returns: `name`.
+    :raises ValueError: If the name is empty, longer than `MAXIMUM_DECK_NAME_LENGTH`, or has a
+        quote, a slash or a control character (a line break and a NUL included).
+    """
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(f"A {what} must be a non-empty string, got {name!r}.")
+    if len(name) > MAXIMUM_DECK_NAME_LENGTH:
+        raise ValueError(
+            f"A {what} may have at most {MAXIMUM_DECK_NAME_LENGTH} characters, got {len(name)}."
+        )
+    if any(character in "'\"/" or not character.isprintable() for character in name):
+        raise ValueError(
+            f"A {what} may not hold a quote, a slash or a control character, got {name[:60]!r}."
+        )
+    return name
 
 
 def read_deck_file(path: Path, *, encoding: str) -> str:
@@ -538,28 +616,11 @@ def read_deck_file(path: Path, *, encoding: str) -> str:
         not valid in `encoding`.
     """
     try:
-        descriptor = os.open(
-            path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
-        )
-        try:
-            status = os.fstat(descriptor)
-            if not stat.S_ISREG(status.st_mode):
-                raise DeckParseError(f"Cannot read deck file {path!r}: it is not a regular file.")
-            if status.st_size > MAXIMUM_DECK_BYTES:
-                raise DeckParseError(
-                    f"Cannot read deck file {path!r}: it has {status.st_size:,} bytes, over "
-                    f"MAXIMUM_DECK_BYTES ({MAXIMUM_DECK_BYTES:,})."
-                )
-            with os.fdopen(descriptor, "rb", closefd=False) as file:
-                data = file.read(MAXIMUM_DECK_BYTES + 1)
-        finally:
-            os.close(descriptor)
+        data = read_regular_file(path, maximum_bytes=MAXIMUM_DECK_BYTES)
+    except UnsafeDataError as exc:
+        raise DeckParseError(f"{exc} A deck may have MAXIMUM_DECK_BYTES bytes.") from exc
     except OSError as exc:
         raise DeckParseError(f"Cannot read deck file {path!r}: {exc}") from exc
-    if len(data) > MAXIMUM_DECK_BYTES:
-        raise DeckParseError(
-            f"Cannot read deck file {path!r}: it is over MAXIMUM_DECK_BYTES ({MAXIMUM_DECK_BYTES:,})."
-        )
     return decode_deck_bytes(data, source=f"file {str(path)!r}", encoding=encoding)
 
 
@@ -587,7 +648,7 @@ def resolve_source(
     :param strict: Treat problems that a lenient parse only warns about as errors.
     :param include_root: The directory every included file has to be in. `None` follows any path.
     :returns: Clean text ready for `Deck` scanning.
-    :raises DeckParseError: If a file cannot be read.
+    :raises DeckParseError: If a file cannot be read, or the text holds a NUL character.
     """
     source_dir: Path | None = None
     include_stack: tuple[Path, ...] = ()
@@ -621,6 +682,7 @@ def resolve_source(
                 "lone keyword such as `METRIC`. Use `DeckFile.from_text` for raw text."
             )
 
+    check_no_nul(text, source="text")
     budget.add_text(characters=len(text), source="the deck")
     return resolve_includes(
         text,
@@ -639,6 +701,7 @@ def resolve_source(
 # callers produce a meaningful error message.
 REPEAT_RE = re.compile(r"^(\d+)\*(.*)$")
 QUOTED_RE = re.compile(r"""(['"])((?:(?!\1).)*)\1""")
+PLACEHOLDER_RE = re.compile(r"\x00(\d+)\x00")
 
 
 def parse_repeat_token(token: str) -> tuple[int, str] | None:
@@ -653,7 +716,10 @@ def parse_repeat_token(token: str) -> tuple[int, str] | None:
     if match is None:
         return None
 
-    count = int(match.group(1))
+    digits = match.group(1)
+    # A count of more than 18 digits is far past any limit, and is not converted so that a count
+    # of thousands of digits cannot fail on the interpreter's limit for integer text.
+    count = int(digits) if len(digits) <= 18 else 10**18
     value = match.group(2)
 
     # "N*" means N defaulted fields.
@@ -716,6 +782,11 @@ def tokenize(text: str, *, expand_repeats: bool = True) -> list[str]:
 
         count, value = repeat
         if expand_repeats:
+            if len(tokens) + count > MAXIMUM_RECORD_TOKENS:
+                raise DeckParseError(
+                    f"The repeat group {raw_token[:40]!r} expands a record past "
+                    f"`MAXIMUM_RECORD_TOKENS` ({MAXIMUM_RECORD_TOKENS:,}) tokens."
+                )
             tokens.extend([value] * count)
         else:
             tokens.append(raw_token)
@@ -723,15 +794,10 @@ def tokenize(text: str, *, expand_repeats: bool = True) -> list[str]:
     if not has_quotes:
         return tokens
 
-    def unstash(token: str) -> str:
-        if token.startswith("\x00") and token.endswith("\x00"):
-            try:
-                return placeholders[int(token[1:-1])]
-            except (ValueError, IndexError):
-                return token
-        return token
+    def restore(match: re.Match[str]) -> str:
+        return placeholders[int(match.group(1))]
 
-    return [unstash(token) for token in tokens]
+    return [PLACEHOLDER_RE.sub(restore, token) if "\x00" in token else token for token in tokens]
 
 
 class Record(typing.NamedTuple):
@@ -883,6 +949,11 @@ class Deck:
             ):
                 continue
             keyword_lines.append(match)
+            if len(keyword_lines) > MAXIMUM_DECK_RECORDS:
+                raise DeckParseError(
+                    f"The deck has more than `MAXIMUM_DECK_RECORDS` ({MAXIMUM_DECK_RECORDS:,}) "
+                    "keyword lines."
+                )
 
         records: list[Record] = []
         keyword_records: dict[str, list[Record]] = {}

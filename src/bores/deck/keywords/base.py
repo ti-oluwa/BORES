@@ -8,6 +8,7 @@ import datetime
 import fnmatch
 import itertools
 import logging
+import math
 import typing
 from collections.abc import Collection
 
@@ -29,7 +30,7 @@ from bores.deck.core import (
     tokenize,
 )
 from bores.deck.operators import Operation, apply_operation, resolve_operations
-from bores.types import FloatArray, Number, OneDimension
+from bores.types import Boolean, FloatArray, Integer, Number, OneDimension
 
 __all__ = [
     "ArrayKeyword",
@@ -46,6 +47,16 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+MAXIMUM_COPY_DEPTH: Integer = 64
+"""Most `COPY` records that may be followed one after another to find the array to copy."""
+
+MAXIMUM_COPY_BYTES: Integer = 4 * 1024**3
+"""Most bytes of arrays that are kept while the sources of `COPY` records are resolved. Each source
+read at a different point of the deck is kept, so that a source read again costs nothing."""
+
+MAXIMUM_EXPANDED_RECORDS: Integer = 1_000_000
+"""Most records a keyword may have once its well name patterns are expanded."""
 
 T = typing.TypeVar("T")
 
@@ -65,6 +76,8 @@ class Field(typing.Generic[T]):
     :param options: The complete set of values the field may take, compared
         against the value *after* `type` has converted it. When given, any other
         value is rejected with a `DeckParseError`.
+    :param allow_infinite: Whether a number field may be infinite. A number that is NaN is never
+        accepted, and an infinite one only when this is set.
     """
 
     name: str
@@ -72,6 +85,7 @@ class Field(typing.Generic[T]):
     required: bool = True
     default: T | None = None
     options: Collection[T] | None = None
+    allow_infinite: Boolean = False
 
     def __attrs_post_init__(self) -> None:
         if not self.name:
@@ -119,6 +133,13 @@ class Field(typing.Generic[T]):
             raise DeckParseError(
                 f"{keyword} record: {self.name!r} got invalid value {raw!r}: {exc}"
             ) from exc
+
+        if isinstance(value, float) and (
+            math.isnan(value) or (math.isinf(value) and not self.allow_infinite)
+        ):
+            raise DeckParseError(
+                f"{keyword} record: {self.name!r} got {raw!r}, which is not a finite number."
+            )
 
         if self.options is not None and value not in self.options:
             raise DeckParseError(
@@ -304,7 +325,7 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
     on top.
     """
 
-    __slots__ = ("column_shape", "default_value", "dtype", "is_multiplier")
+    __slots__ = ("column_shape", "default_value", "dtype", "is_multiplier", "minimum_value")
 
     def __init__(
         self,
@@ -314,6 +335,7 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
         default_value: Number = 0.0,
         is_multiplier: bool = False,
         column_shape: tuple[str, ...] | None = None,
+        minimum_value: Integer | None = None,
     ) -> None:
         """
         Creates a keyword with the given name.
@@ -355,8 +377,12 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
             `("nz",)`               `nz`                      repeated `nx*ny` times
             ======================  ========================  =====================
             ```
+        :param minimum_value: For an integer array, the lowest number an entry may be (`0` for a
+            region number, where `0` marks a cell that is not used). `None` allows any number the
+            `dtype` holds.
         """
         super().__init__(name)
+        self.minimum_value = minimum_value
         self.dtype = np.dtype(dtype)
         self.default_value = 1.0 if is_multiplier else default_value
         self.is_multiplier = is_multiplier
@@ -399,6 +425,7 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
         operations: list[Operation] | None = None,
         stop_before_order: tuple[int, int] | None,
         source_states: dict[tuple[str, int], FloatArray[OneDimension]] | None = None,
+        copy_depth: Integer = 0,
     ) -> FloatArray[OneDimension] | None:
         """
         Replays every event affecting this keyword's array - its own
@@ -419,8 +446,10 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
         :param source_states: Arrays already resolved for `COPY` sources during this parse, by
             `(source name, number of that source's events replayed)`. Reading a source more than
             once, or through a chain of copies, then costs one replay. The arrays are only read.
+        :param copy_depth: How many `COPY` records were followed to reach this array.
         :returns: The resolved array, or `None` if this keyword has no
             data block and no operator ever targets it.
+        :raises DeckParseError: If more than `MAXIMUM_COPY_DEPTH` `COPY` records are followed.
         """
         events = self._timeline(deck, dims, operations=operations)
         if stop_before_order is not None:
@@ -442,10 +471,35 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
                     operation,
                     dims,
                     resolve_source=lambda _name, _operation=operation: self._resolve_source(
-                        deck, dims, _operation, operations, source_states
+                        deck, dims, _operation, operations, source_states, copy_depth + 1
                     ),
                 )
+        if np.issubdtype(self.dtype, np.integer):
+            self._check_whole_numbers(array)
         return array.astype(self.dtype, copy=False)  # type: ignore[return-value]
+
+    def _check_whole_numbers(self, array: FloatArray[OneDimension]) -> None:
+        """
+        Checks that every value of the array can become an entry of `dtype` without changing: a
+        whole number in its range. A cast would turn `1.9` into `1` and `nan` or `1e300` into
+        the lowest number, which a region number or `ACTNUM` would then take for a real one.
+
+        :param array: The resolved `float64` array.
+        :raises DeckParseError: If a value is not finite, has a fraction, or is outside the range
+            of `dtype` or below `minimum_value`.
+        """
+        limits = np.iinfo(self.dtype)
+        lowest = limits.min if self.minimum_value is None else max(limits.min, self.minimum_value)
+        if (
+            not np.isfinite(array).all()
+            or (array != np.floor(array)).any()
+            or array.min() < lowest
+            or array.max() > limits.max
+        ):
+            raise DeckParseError(
+                f"{self.name} must hold whole numbers from {lowest} to {limits.max}, and "
+                "has a value that is not."
+            )
 
     @staticmethod
     def _resolve_source(
@@ -454,6 +508,7 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
         operation: Operation,
         operations: list[Operation] | None,
         source_states: dict[tuple[str, int], FloatArray[OneDimension]],
+        copy_depth: Integer,
     ) -> FloatArray[OneDimension] | None:
         """
         Resolves the source array of a `COPY` *as of* the point in the file where the `COPY`
@@ -464,11 +519,21 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
         :param operation: The `COPY` operation.
         :param operations: Every resolved operation in the deck.
         :param source_states: See `_resolve`.
+        :param copy_depth: Depth of the source array in the chain of copies, `1` for a source
+            that is not itself a copy.
         :returns: The source array (read-only, shared), or `None` if the source has no events
             before the `COPY`.
+        :raises DeckParseError: If `copy_depth` is past `MAXIMUM_COPY_DEPTH`, or the arrays kept
+            for the sources are more than `MAXIMUM_COPY_BYTES`.
         """
         name = operation.source
         assert name is not None
+        if copy_depth > MAXIMUM_COPY_DEPTH:
+            raise DeckParseError(
+                f"`COPY` records are chained more than MAXIMUM_COPY_DEPTH ({MAXIMUM_COPY_DEPTH}) "
+                f"deep, at the source `{name}`."
+            )
+
         # The source's own default and short form, when known from the keyword registry. The name
         # based guess (multiplier arrays start at 1.0, others at 0.0) is only a fallback.
         default = operation.source_default
@@ -495,10 +560,16 @@ class ArrayKeyword(Keyword[FloatArray[OneDimension]]):
                 operations=operations,
                 stop_before_order=operation.order,
                 source_states=source_states,
+                copy_depth=copy_depth,
             )
             assert state is not None
             state.flags.writeable = False
             source_states[key] = state
+            if len(source_states) * state.nbytes > MAXIMUM_COPY_BYTES:
+                raise DeckParseError(
+                    f"The `COPY` records of the deck keep more than MAXIMUM_COPY_BYTES "
+                    f"({MAXIMUM_COPY_BYTES:,}) bytes of arrays, at the source `{name}`."
+                )
         return state
 
     def _assign(
@@ -1243,6 +1314,8 @@ def get_schedule_clock(
                         raise DeckParseError(
                             f"TSTEP: non-numeric time-step value {token!r}.{hint}"
                         ) from None
+                    if not math.isfinite(step):
+                        raise DeckParseError(f"TSTEP: time-step value {token!r} is not finite.")
                     if step < 0:
                         report(
                             f"`TSTEP` step {token} moves the clock backwards.",
@@ -1416,8 +1489,11 @@ def expand_well_patterns(
     :param keyword: The keyword's name, for the warning.
     :param defined_wells: `(well name, schedule time)` of each well, from `get_defined_wells`.
     :returns: The records, with each pattern expanded in place.
+    :raises DeckParseError: If the expanded records are more than `MAXIMUM_EXPANDED_RECORDS`.
     """
     expanded: list[dict[str, typing.Any]] = []
+    wells_by_time: dict[float, list[str]] = {}
+    fitted_by_pattern: dict[tuple[str, float], list[str]] = {}
     for record in records:
         name = record.get("well")
         if not (isinstance(name, str) and ("*" in name or "?" in name)):
@@ -1425,13 +1501,18 @@ def expand_well_patterns(
             continue
 
         time = record["schedule_time"]
-        fitted = [
-            well
-            for well in dict.fromkeys(
-                well for well, defined_at in defined_wells if defined_at <= time
-            )
-            if fnmatch.fnmatchcase(well, name)
-        ]
+        fitted = fitted_by_pattern.get((name, time))
+        if fitted is None:
+            wells = wells_by_time.get(time)
+            if wells is None:
+                wells = list(
+                    dict.fromkeys(well for well, defined_at in defined_wells if defined_at <= time)
+                )
+                wells_by_time[time] = wells
+
+            fitted = [well for well in wells if fnmatch.fnmatchcase(well, name)]
+            fitted_by_pattern[name, time] = fitted
+
         if not fitted:
             logger.warning(
                 "The well name pattern '%s' of %s fits no well defined by day %g, so its record "
@@ -1441,6 +1522,11 @@ def expand_well_patterns(
                 time,
             )
         expanded.extend({**record, "well": well} for well in fitted)
+        if len(expanded) > MAXIMUM_EXPANDED_RECORDS:
+            raise DeckParseError(
+                f"The well name patterns of {keyword} expand it past MAXIMUM_EXPANDED_RECORDS "
+                f"({MAXIMUM_EXPANDED_RECORDS:,}) records."
+            )
     return expanded
 
 

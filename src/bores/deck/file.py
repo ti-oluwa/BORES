@@ -319,7 +319,7 @@ from bores.deck.keywords.summary import (
 )
 from bores.deck.operators import Operation, resolve_operations
 from bores.logs import timed
-from bores.types import Number, TextOrPath, UnitSystem
+from bores.types import Integer, Number, TextOrPath, UnitSystem
 
 __all__ = ["DEFAULT_KEYWORDS", "DataFile", "DeckFile"]
 
@@ -701,6 +701,7 @@ class DeckFile:
         "dimensions",
         "encoding",
         "include_root",
+        "maximum_grid_cells",
         "path",
         "strict",
         "unit_system",
@@ -719,6 +720,9 @@ class DeckFile:
     include_root: Path | None
     """The directory every `INCLUDE`d file had to be in, `None` if any file could be."""
 
+    maximum_grid_cells: Integer
+    """Most cells the deck may declare in `SPECGRID` or `DIMENS`."""
+
     def __init__(
         self,
         source: TextOrPath,
@@ -729,6 +733,7 @@ class DeckFile:
         strict: bool = False,
         load_tracer_keywords: bool = True,
         include_root: str | os.PathLike[str] | None = None,
+        maximum_grid_cells: Integer | None = None,
     ) -> None:
         """
         Initializes the deck file.
@@ -765,9 +770,19 @@ class DeckFile:
             absolute path or with `..`, so pass this for a deck from someone else; and do not show
             its parse errors to whoever sent it. The deck itself need not be in it. `None` follows
             any path.
+        :param maximum_grid_cells: Most cells `SPECGRID` or `DIMENS` may declare. `None` allows
+            `MAXIMUM_GRID_CELLS`. Raise it only for a deck you trust: every array of the grid
+            takes memory for each cell.
         :raises DeckParseError: If a file cannot be read, or the deck is malformed (see `strict`),
-            or an included file is outside `include_root`.
+            an included file is outside `include_root`, or the grid has an extent below 1 or more
+            cells than `maximum_grid_cells`.
         """
+        if maximum_grid_cells is not None and maximum_grid_cells < 1:
+            raise ValueError(f"`maximum_grid_cells` must be at least 1, got {maximum_grid_cells}.")
+
+        self.maximum_grid_cells = (
+            MAXIMUM_GRID_CELLS if maximum_grid_cells is None else maximum_grid_cells
+        )
         self.strict = strict
         self.encoding = encoding
         self.include_root = None if include_root is None else Path(include_root).absolute()
@@ -818,6 +833,7 @@ class DeckFile:
         unit_system: UnitSystem | None = None,
         strict: bool = False,
         load_tracer_keywords: bool = True,
+        maximum_grid_cells: Integer | None = None,
     ) -> Self:
         """
         Parses raw deck text. Unlike the plain constructor this never treats `text` as a path, even
@@ -830,6 +846,7 @@ class DeckFile:
         :param unit_system: See `DeckFile`.
         :param strict: See `DeckFile`.
         :param load_tracer_keywords: See `DeckFile`.
+        :param maximum_grid_cells: See `DeckFile`.
         """
         if not isinstance(text, str):
             raise TypeError(f"`text` must be a str, got {type(text).__name__}.")
@@ -841,6 +858,7 @@ class DeckFile:
             unit_system=unit_system,
             strict=strict,
             load_tracer_keywords=load_tracer_keywords,
+            maximum_grid_cells=maximum_grid_cells,
         )
 
     @classmethod
@@ -854,6 +872,7 @@ class DeckFile:
         strict: bool = False,
         load_tracer_keywords: bool = True,
         include_root: str | os.PathLike[str] | None = None,
+        maximum_grid_cells: Integer | None = None,
     ) -> Self:
         """
         Parses a deck file. `INCLUDE` directives are resolved relative to the file's directory.
@@ -865,6 +884,7 @@ class DeckFile:
         :param strict: See `DeckFile`.
         :param load_tracer_keywords: See `DeckFile`.
         :param include_root: See `DeckFile`.
+        :param maximum_grid_cells: See `DeckFile`.
         :raises DeckParseError: If the file does not exist or cannot be read.
         """
         return cls(
@@ -875,6 +895,7 @@ class DeckFile:
             strict=strict,
             load_tracer_keywords=load_tracer_keywords,
             include_root=include_root,
+            maximum_grid_cells=maximum_grid_cells,
         )
 
     from_path = from_file
@@ -889,6 +910,7 @@ class DeckFile:
         unit_system: UnitSystem | None = None,
         strict: bool = False,
         load_tracer_keywords: bool = True,
+        maximum_grid_cells: Integer | None = None,
     ) -> Self:
         """
         Parses raw deck bytes. `INCLUDE` directives cannot be followed from bytes; see `strict`.
@@ -899,6 +921,7 @@ class DeckFile:
         :param unit_system: See `DeckFile`.
         :param strict: See `DeckFile`.
         :param load_tracer_keywords: See `DeckFile`.
+        :param maximum_grid_cells: See `DeckFile`.
         """
         return cls(
             data,
@@ -907,6 +930,7 @@ class DeckFile:
             unit_system=unit_system,
             strict=strict,
             load_tracer_keywords=load_tracer_keywords,
+            maximum_grid_cells=maximum_grid_cells,
         )
 
     @property
@@ -949,11 +973,20 @@ class DeckFile:
             return None
 
         for name, dimensions in declared:
-            cells = dimensions.nx * dimensions.ny * dimensions.nz
-            if not 0 <= cells <= MAXIMUM_GRID_CELLS:
+            extents = (dimensions.nx, dimensions.ny, dimensions.nz)
+            if min(extents) < 1:
                 raise DeckParseError(
                     f"`{name}` declares a {dimensions.nx}x{dimensions.ny}x{dimensions.nz} grid, "
-                    f"which is not between 0 and MAXIMUM_GRID_CELLS ({MAXIMUM_GRID_CELLS:,}) cells."
+                    "and every extent must be at least 1."
+                )
+
+            # Python integers do not wrap, so the product is exact whatever the extents.
+            cells = dimensions.nx * dimensions.ny * dimensions.nz
+            if cells > self.maximum_grid_cells:
+                raise DeckParseError(
+                    f"`{name}` declares a {dimensions.nx}x{dimensions.ny}x{dimensions.nz} grid, "
+                    f"which is more than the {self.maximum_grid_cells:,} cells that are allowed "
+                    "(pass `maximum_grid_cells` to allow more)."
                 )
 
         chosen_name, chosen = declared[0]

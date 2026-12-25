@@ -139,6 +139,10 @@ class DeckMember:
     """The directory every `INCLUDE`d file of the deck has to be in, as `DeckFile` takes it. Not for
     a `DeckFile`, which has its own."""
 
+    maximum_grid_cells: Integer | None = None
+    """The most cells the grid of the deck may have, as `DeckFile` takes it. Not for a `DeckFile`,
+    which has its own."""
+
     temperature: Temperature | Number | None = None
     """Reservoir temperature, as `SimulationCase.from_deck` takes it."""
 
@@ -160,7 +164,13 @@ class DeckMember:
         if isinstance(self.deck, DeckFile):
             given = [
                 name
-                for name in ("encoding", "unit_system", "strict", "include_root")
+                for name in (
+                    "encoding",
+                    "unit_system",
+                    "strict",
+                    "include_root",
+                    "maximum_grid_cells",
+                )
                 if getattr(self, name) is not None
             ]
             if given:
@@ -200,6 +210,7 @@ class DeckMember:
                 unit_system=deck.unit_system,
                 strict=deck.strict,
                 include_root=deck.include_root,
+                maximum_grid_cells=deck.maximum_grid_cells,
             )
         return _rebuild_deck_member, (fields,)
 
@@ -216,6 +227,7 @@ class DeckMember:
                 "unit_system": self.unit_system,
                 "strict": self.strict,
                 "include_root": self.include_root,
+                "maximum_grid_cells": self.maximum_grid_cells,
             }
             deck = LAST_DECK.load(
                 source=deck,

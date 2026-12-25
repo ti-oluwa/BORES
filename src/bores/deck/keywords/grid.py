@@ -592,7 +592,7 @@ DZV = VectorDimsKeyword("DZV", axis_extent=lambda dims: dims.nz)
 value per layer (`nz` values total). See `DXV`.
 """
 
-ACTNUM = ArrayKeyword("ACTNUM", dtype=np.int32, default_value=1)
+ACTNUM = ArrayKeyword("ACTNUM", dtype=np.int32, default_value=1, minimum_value=0)
 """
 `ACTNUM` - active-cell mask.
 

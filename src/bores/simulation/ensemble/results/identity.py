@@ -290,6 +290,7 @@ def _describe_source(*, member: Member, digester: Digester, deck_label: str | No
                 strict=deck.strict,
                 encoding=deck.encoding,
                 include_root=deck.include_root,
+                maximum_grid_cells=deck.maximum_grid_cells,
             )
             deck = deck.path
         if deck is None:

@@ -40,28 +40,28 @@ __all__ = [
 ]
 
 
-SATNUM = ArrayKeyword("SATNUM", dtype=np.int32, default_value=1)
+SATNUM = ArrayKeyword("SATNUM", dtype=np.int32, default_value=1, minimum_value=0)
 """`SATNUM` - saturation function region number (1-based int)."""
 
-PVTNUM = ArrayKeyword("PVTNUM", dtype=np.int32, default_value=1)
+PVTNUM = ArrayKeyword("PVTNUM", dtype=np.int32, default_value=1, minimum_value=0)
 """`PVTNUM` - PVT region number (1-based int)."""
 
-EQLNUM = ArrayKeyword("EQLNUM", dtype=np.int32, default_value=1)
+EQLNUM = ArrayKeyword("EQLNUM", dtype=np.int32, default_value=1, minimum_value=0)
 """`EQLNUM` - equilibration region number (1-based int)."""
 
-FIPNUM = ArrayKeyword("FIPNUM", dtype=np.int32, default_value=1)
+FIPNUM = ArrayKeyword("FIPNUM", dtype=np.int32, default_value=1, minimum_value=0)
 """`FIPNUM` - fluid-in-place region number (1-based int)."""
 
-MULTNUM = ArrayKeyword("MULTNUM", dtype=np.int32, default_value=1)
+MULTNUM = ArrayKeyword("MULTNUM", dtype=np.int32, default_value=1, minimum_value=0)
 """`MULTNUM` - region number `MULTREGT` multiplies transmissibility between by default (1-based)."""
 
-FLUXNUM = ArrayKeyword("FLUXNUM", dtype=np.int32, default_value=1)
+FLUXNUM = ArrayKeyword("FLUXNUM", dtype=np.int32, default_value=1, minimum_value=0)
 """`FLUXNUM` - region number a `MULTREGT` record naming `F` multiplies between (1-based)."""
 
-OPERNUM = ArrayKeyword("OPERNUM", dtype=np.int32, default_value=1)
+OPERNUM = ArrayKeyword("OPERNUM", dtype=np.int32, default_value=1, minimum_value=0)
 """`OPERNUM` - region number a `MULTREGT` record naming `O` multiplies between (1-based)."""
 
-ROCKNUM = ArrayKeyword("ROCKNUM", dtype=np.int32, default_value=1)
+ROCKNUM = ArrayKeyword("ROCKNUM", dtype=np.int32, default_value=1, minimum_value=0)
 """
 `ROCKNUM` - rock-compaction region number (1-based int).
  
@@ -70,7 +70,7 @@ applies to each cell, when more than one rock region is defined. Default
 is `1` (the first/only rock region) when absent.
 """
 
-IMBNUM = ArrayKeyword("IMBNUM", dtype=np.int32, default_value=1)
+IMBNUM = ArrayKeyword("IMBNUM", dtype=np.int32, default_value=1, minimum_value=0)
 """
 `IMBNUM` - imbibition saturation-function region number (1-based int).
  

@@ -4,17 +4,22 @@ import contextlib
 import errno
 import os
 import shutil
+import stat
 import sys
 import time as clock
 import typing
 import uuid
 from pathlib import Path
 
+from bores.errors import UnsafeDataError
+from bores.types import Integer
+
 __all__ = [
     "OPEN_FILE_DELAYS",
     "atomic_write",
     "keep_mode",
     "read_file_bytes",
+    "read_regular_file",
     "retry_while_open",
     "sync_directory",
     "sync_file",
@@ -59,6 +64,42 @@ def read_file_bytes(path: Path, *, platform: str = sys.platform) -> bytes:
     :raises FileNotFoundError: If the file is missing.
     """
     return retry_while_open(path.read_bytes, platform=platform)
+
+
+def read_regular_file(path: Path, *, maximum_bytes: Integer) -> bytes:
+    """
+    Reads a file that has to be a regular file of a limited size. The type and the size are those
+    of the file that is opened, so a name that is swapped for a link or a pipe between a check and
+    the read is not read: a pipe is never waited for, and a device is never read.
+
+    :param path: The file.
+    :param maximum_bytes: The most bytes the file may hold.
+    :returns: The content.
+    :raises UnsafeDataError: If the file is not a regular file, or has more than `maximum_bytes`.
+    :raises OSError: If the file cannot be opened or read.
+    """
+    descriptor = os.open(
+        path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    )
+    try:
+        status = os.fstat(descriptor)
+        if not stat.S_ISREG(status.st_mode):
+            raise UnsafeDataError(f"Cannot read {str(path)!r}: it is not a regular file.")
+        if status.st_size > maximum_bytes:
+            raise UnsafeDataError(
+                f"Cannot read {str(path)!r}: it has {status.st_size:,} bytes, over the limit of "
+                f"{maximum_bytes:,}."
+            )
+        with open(descriptor, "rb", closefd=False) as file:
+            data = file.read(maximum_bytes + 1)
+    finally:
+        os.close(descriptor)
+
+    if len(data) > maximum_bytes:
+        raise UnsafeDataError(
+            f"Cannot read {str(path)!r}: it is over the limit of {maximum_bytes:,} bytes."
+        )
+    return data
 
 
 def refresh_directory(path: Path, *, platform: str = sys.platform) -> None:

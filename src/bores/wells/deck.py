@@ -556,9 +556,9 @@ def positive_or_none(value: typing.Any) -> Number | None:
     Returns a deck value that means "work it out" when it is missing, zero or negative.
 
     :param value: The value as parsed, possibly `None`.
-    :returns: The value as a float if it is positive, else `None`.
+    :returns: The value as a float if it is positive, else `None` (a NaN included).
     """
-    if value is None or float(value) <= 0.0:
+    if value is None or not float(value) > 0.0:
         return None
     return float(value)
 
@@ -810,6 +810,10 @@ def apply_well_segments(
     named_cells: dict[str, set[int]] = {}
     for record in compdat_records:
         well_name = record["well"]
+        # A well that `WELSPECS` does not define was not built, and its layers were not checked
+        # against the grid, so they are not read.
+        if well_name not in wells.wells:
+            continue
         named_cells.setdefault(well_name, set()).update(
             int(dimensions.flat_index(record["i"] - 1, record["j"] - 1, k - 1))
             for k in range(record["k1"], record["k2"] + 1)
@@ -942,7 +946,9 @@ def load_wells_from_records(
         being built for, in the deck's time unit. Anything scheduled at or
         before this time is marked active; anything later is marked
         pending. Defaults to zero, the start of the run.
-    :returns: Wells keyed by name, covering the well's whole life in the schedule.
+    :returns: Wells keyed by name, covering the well's whole life in the schedule. A well that
+        `WELSPECS` names more than once is built from its last record, and a `COMPDAT` record of
+        a well that `WELSPECS` does not define is ignored, with a warning.
     """
     compdat_by_well: dict[str, list[typing.Mapping[str, typing.Any]]] = {}
     wpimult_by_well: dict[str, list[typing.Mapping[str, typing.Any]]] = {}
@@ -963,6 +969,15 @@ def load_wells_from_records(
         for record in control_records:
             control_by_well.setdefault(record["well"], []).append(record)
 
+    # A well that `WELSPECS` names again is the well of its last record, and is built once.
+    last_welspecs = {record["well"]: record for record in welspecs_records}
+    for name in sorted(compdat_by_well.keys() - last_welspecs.keys()):
+        warnings.warn(
+            f"`COMPDAT` names well {name!r}, which `WELSPECS` does not define, so its "
+            "connections are ignored.",
+            stacklevel=2,
+        )
+
     wells = {
         record["well"]: load_well_from_records(
             grid,
@@ -977,7 +992,7 @@ def load_wells_from_records(
             unit_system=unit_system,
             current_time=current_time,
         )
-        for record in welspecs_records
+        for record in last_welspecs.values()
     }
     return Wells(wells=wells)
 
