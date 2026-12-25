@@ -12,6 +12,8 @@ update its map file in the same change.
 
 `.agents/guides/` holds how-to guides for recurring work. `guides/readme.md` says how the README is
 written and updated: read it before touching the README.
+`guides/references.md` says how sources are cited (correlations, methods, tables) and where: read it
+before adding an algorithm, a correlation or a table.
 
 ## Commands
 
