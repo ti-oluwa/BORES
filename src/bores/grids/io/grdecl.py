@@ -23,6 +23,7 @@ Both grid types also emit (when present on the grid):
 `FAULTS`, `MULTFLT`, `NNC`, `PINCH`.
 """
 
+import math
 import sys
 import typing
 import warnings
@@ -40,10 +41,11 @@ from bores.datastructures import (
     IndexDirection,
     MapAxes,
 )
-from bores.deck.core import DeckParseError
+from bores.deck.core import DeckParseError, check_deck_name
 from bores.deck.file import DeckFile
 from bores.deck.precheck import find_missing
 from bores.errors import GridExportError, GridImportError
+from bores.filesystem.files import atomic_write
 from bores.grids.base import CellStatus, Grid
 from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.grids.factories.corner_point import (
@@ -504,6 +506,8 @@ def load_grdecl(
     metadata: typing.Mapping[str, typing.Any] | None = None,
     on_inverted_cells: InvertedCellPolicy | str = InvertedCellPolicy.RAISE,
     strict: bool = False,
+    include_root: PathOrStr | None = None,
+    maximum_grid_cells: Integer | None = None,
 ) -> Grid:
     """
     Loads a GRDECL corner-point (or Cartesian) grid from a `DeckFile`, file path, raw
@@ -548,9 +552,17 @@ def load_grdecl(
         a terminating `/`, an unclosed quote, a repeated single-use keyword, `SPECGRID` and
         `DIMENS` disagreeing, several unit-system keywords, and so on; see `DeckFile`). Ignored
         when `source` is already a `DeckFile`, which was built with its own setting.
+    :param include_root: The directory every `INCLUDE`d file has to be in, as the files are found
+        after links are followed. Pass it for a file from someone else, which may include any
+        file you can read. `None` follows any path. Ignored when `source` is already a
+        `DeckFile`, which was built with its own setting.
+    :param maximum_grid_cells: Most cells the grid may have. `None` allows
+        `bores.deck.core.MAXIMUM_GRID_CELLS`; raise it only for a file you trust. Ignored when
+        `source` is already a `DeckFile`.
     :returns: A fully initialised `bores.grids.base.Grid`.
-    :raises GridImportError: If required keywords are missing or malformed, or if active
-        cells are inverted and `on_inverted_cells` is `"raise"`.
+    :raises GridImportError: If required keywords are missing or malformed, if the grid has an
+        extent below 1 or more cells than allowed, or if active cells are inverted and
+        `on_inverted_cells` is `"raise"`.
     """
     if isinstance(source, DeckFile):
         deck_file = source
@@ -561,6 +573,8 @@ def load_grdecl(
                 encoding=encoding,
                 unit_system=unit_system,
                 strict=strict,
+                include_root=include_root,
+                maximum_grid_cells=maximum_grid_cells,
             )
         except DeckParseError as exc:
             raise GridImportError(f"Failed to parse GRDECL deck: {exc}") from exc
@@ -601,8 +615,11 @@ def dump_grdecl(
     :param encoding: Encoding used when writing to a file (default
         `"ascii"`).
     :returns: GRDECL text as a `str` when `destination` is `None`;
-        `None` otherwise.
-    :raises GridExportError: If the grid cannot be serialised.
+        `None` otherwise. Numbers are written with all their digits, so that the text reads back
+        to the same grid.
+    :raises GridExportError: If the grid cannot be serialised: a number is not finite, or a fault
+        name has a quote, a slash or a control character, or the text cannot be encoded. A file
+        that exists is left as it was.
     """
     try:
         text = build_grdecl_text(grid, actnum=actnum)
@@ -612,8 +629,14 @@ def dump_grdecl(
     if destination is None:
         return text
 
-    path = Path(destination)
-    path.write_text(text, encoding=encoding)
+    try:
+        data = text.encode(encoding)
+    except (UnicodeEncodeError, LookupError) as exc:
+        raise GridExportError(f"The GRDECL text cannot be encoded as {encoding!r}: {exc}") from exc
+
+    # The old file stays whole until the new one is complete.
+    with atomic_write(Path(destination), mode="wb") as file:
+        file.write(data)
     return None
 
 
@@ -967,6 +990,35 @@ def _emit_gdorient(lines: list[str], orientation: GridOrientation) -> None:
     lines.append("")
 
 
+def format_number(value: Number) -> str:
+    """
+    Writes a number with all its digits, so that reading the text gives the same number.
+
+    :param value: A finite number.
+    :returns: The number as text.
+    :raises GridExportError: If `value` is not finite.
+    """
+    number = float(value)
+    if not math.isfinite(number):
+        raise GridExportError(f"Cannot write {number} to a GRDECL file: it is not finite.")
+    return repr(number)
+
+
+def check_name(name: str, *, what: str) -> str:
+    """
+    Checks a name that is written as a quoted string.
+
+    :param name: The name.
+    :param what: What it names, for the message.
+    :returns: `name`.
+    :raises GridExportError: If it cannot be written as one quoted string (see `check_deck_name`).
+    """
+    try:
+        return check_deck_name(name, what=what)
+    except ValueError as exc:
+        raise GridExportError(str(exc)) from exc
+
+
 def _emit_mapaxes(lines: list[str], map_axes: MapAxes) -> None:
     """Appends `MAPUNITS` and `MAPAXES` blocks."""
     # Order for MAPAXES: Y-axis point, origin, X-axis point
@@ -981,7 +1033,9 @@ def _emit_mapaxes(lines: list[str], map_axes: MapAxes) -> None:
 
     lines.append("MAPAXES")
     lines.append(
-        f"  {my[0]:.6f}  {my[1]:.6f}  {o[0]:.6f}  {o[1]:.6f}  {mx[0]:.6f}  {mx[1]:.6f}  /"
+        "  "
+        + "  ".join(format_number(v) for v in (my[0], my[1], o[0], o[1], mx[0], mx[1]))
+        + "  /"
     )
     lines.append("")
 
@@ -1034,7 +1088,7 @@ def _emit_mult_array(
     )
     for i in range(0, len(flat), 6):
         chunk = flat[i : i + 6]
-        lines.append("  " + "  ".join(f"{v:.6f}" for v in chunk))
+        lines.append("  " + "  ".join(format_number(v) for v in chunk))
     lines.append("/")
 
 
@@ -1112,7 +1166,10 @@ def _emit_faults(lines: list[str], grid: Grid, nx: Integer, ny: Integer) -> None
                 stacklevel=4,
             )
             return None
-        return f"  '{fault_name}'  {ai}  {ai}  {aj}  {aj}  {ak}  {ak}  '{face_dir}'  /"
+        return (
+            f"  '{check_name(fault_name, what='fault name')}'"
+            f"  {ai}  {ai}  {aj}  {aj}  {ak}  {ak}  '{face_dir}'  /"
+        )
 
     lines.append("")
     lines.append("FAULTS")
@@ -1138,7 +1195,7 @@ def _emit_multflt(lines: list[str], grid: Grid) -> None:
     lines.append("")
     lines.append("MULTFLT")
     for name, mult in sorted(grid.fault_transmissibility_multipliers.items()):
-        lines.append(f"  '{name}'  {mult:.6f}  /")
+        lines.append(f"  '{check_name(name, what='fault name')}'  {format_number(mult)}  /")
     lines.append("/")
     lines.append("")
 
@@ -1165,7 +1222,7 @@ def _emit_nnc(lines: list[str], grid: Grid, nx: Integer, ny: Integer) -> None:
         i1, j1, k1 = _flat_to_ijk(int(c1))
         i2, j2, k2 = _flat_to_ijk(int(c2))
         nnc_lines.append(
-            f"  {i1}  {j1}  {k1}  {i2}  {j2}  {k2}  {transmissibility / volume_factor:.6e}  /"
+            f"  {i1}  {j1}  {k1}  {i2}  {j2}  {k2}  {format_number(transmissibility / volume_factor)}  /"
         )
 
     lines.append("")
@@ -1190,7 +1247,7 @@ def _emit_pinch(
         return
     lines.append("")
     lines.append("PINCH")
-    lines.append(f"  {float(pinch):.6g}  /")
+    lines.append(f"  {format_number(pinch)}  /")
     lines.append("")
 
 
@@ -1362,7 +1419,7 @@ def build_grdecl_cartesian_text(grid: Grid, *, actnum: ActNumArray | None = None
     lines.append("TOPS")
     for i in range(0, len(tops_vals), 6):
         chunk = tops_vals[i : i + 6]
-        lines.append("  " + "  ".join(f"{v:.6f}" for v in chunk))
+        lines.append("  " + "  ".join(format_number(v) for v in chunk))
     lines.append("/")
     lines.append("")
 
@@ -1370,7 +1427,7 @@ def build_grdecl_cartesian_text(grid: Grid, *, actnum: ActNumArray | None = None
     # We extract from cell bounding boxes: first j=0, k=0 row for DXV; etc.
     dx_vals = cell_max_xyz[:nx, 0] - cell_min_xyz[:nx, 0]
     lines.append("DXV")
-    lines.append("  " + "  ".join(f"{v:.6f}" for v in dx_vals))
+    lines.append("  " + "  ".join(format_number(v) for v in dx_vals))
     lines.append("/")
     lines.append("")
 
@@ -1378,7 +1435,7 @@ def build_grdecl_cartesian_text(grid: Grid, *, actnum: ActNumArray | None = None
     dy_indices = np.arange(ny) * nx
     dy_vals = cell_max_xyz[dy_indices, 1] - cell_min_xyz[dy_indices, 1]
     lines.append("DYV")
-    lines.append("  " + "  ".join(f"{v:.6f}" for v in dy_vals))
+    lines.append("  " + "  ".join(format_number(v) for v in dy_vals))
     lines.append("/")
     lines.append("")
 
@@ -1386,7 +1443,7 @@ def build_grdecl_cartesian_text(grid: Grid, *, actnum: ActNumArray | None = None
     dz_indices = np.arange(nz) * nx * ny
     dz_vals = cell_max_xyz[dz_indices, 2] - cell_min_xyz[dz_indices, 2]
     lines.append("DZV")
-    lines.append("  " + "  ".join(f"{v:.6f}" for v in dz_vals))
+    lines.append("  " + "  ".join(format_number(v) for v in dz_vals))
     lines.append("/")
     lines.append("")
 
@@ -1439,7 +1496,7 @@ def build_grdecl_corner_point_text(grid: Grid, *, actnum: ActNumArray | None = N
     flat_coord = coord.reshape(-1, 6)
     for row in flat_coord:
         x1, y1, z1, x2, y2, z2 = row
-        lines.append(f"  {x1:.6f}  {y1:.6f}  {z1:.6f}  {x2:.6f}  {y2:.6f}  {z2:.6f}")
+        lines.append("  " + "  ".join(format_number(v) for v in (x1, y1, z1, x2, y2, z2)))
     lines.append("/")
     lines.append("")
 
@@ -1449,7 +1506,7 @@ def build_grdecl_corner_point_text(grid: Grid, *, actnum: ActNumArray | None = N
     flat_zcorn = zcorn.ravel()
     for i in range(0, len(flat_zcorn), 6):
         chunk = flat_zcorn[i : i + 6]
-        lines.append("  " + "  ".join(f"{v:.6f}" for v in chunk))
+        lines.append("  " + "  ".join(format_number(v) for v in chunk))
     lines.append("/")
     lines.append("")
 
