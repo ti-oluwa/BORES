@@ -126,7 +126,7 @@ def open_new_text_file(path: Path, *, encoding: str, buffering: Integer = -1) ->
     """
     descriptor = _open_new_descriptor(path)
     try:
-        return os.fdopen(descriptor, "w", buffering=buffering, encoding=encoding)
+        return os.fdopen(descriptor, "w", buffering=int(buffering), encoding=encoding)
     except BaseException:
         with contextlib.suppress(OSError):
             os.close(descriptor)
