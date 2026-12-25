@@ -1,10 +1,12 @@
 """Tests for `bores.simulation.ensemble.executors.cache_lock`."""
 
 import errno
+import hashlib
 import importlib
 import logging
 import multiprocessing
 import os
+import stat
 import sys
 import types
 import typing
@@ -17,6 +19,7 @@ from numba.core import caching
 
 from bores.simulation.ensemble.executors import cache_lock
 from bores.simulation.ensemble.executors.cache_lock import (
+    find_cache_directory_problem,
     install_numba_cache_lock,
     lock_cache_directory,
 )
@@ -115,7 +118,111 @@ class TestLockCacheDirectory:
     ) -> None:
         monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
         with lock_cache_directory(directory=tmp_path / "missing"):
-            assert [path.suffix for path in tmp_path.iterdir()] == [".lock"]
+            (private,) = tmp_path.iterdir()
+            assert [path.suffix for path in private.iterdir()] == [".lock"]
+            if sys.platform != "win32":
+                assert stat.S_IMODE(private.stat().st_mode) == 0o700
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX links")
+    @pytest.mark.parametrize("plant", ["link to a file", "link to a directory", "foreign mode"])
+    def test_a_fallback_that_was_planted_is_not_used(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, plant: str
+    ) -> None:
+        monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+        victim = tmp_path / "victim"
+        victim.write_text("keep")
+        private = tmp_path / f"bores-{os.getuid()}"
+        if plant == "link to a directory":
+            elsewhere = tmp_path / "elsewhere"
+            elsewhere.mkdir()
+            private.symlink_to(elsewhere)
+        elif plant == "foreign mode":
+            private.mkdir(mode=0o777)
+            private.chmod(0o777)
+        else:
+            private.mkdir(mode=0o700)
+            key = hashlib.sha256(str((tmp_path / "missing").resolve()).encode()).hexdigest()[:16]
+            (private / f"numba-cache-{key}.lock").symlink_to(victim)
+        with (
+            pytest.raises(OSError),
+            lock_cache_directory(directory=tmp_path / "missing"),
+        ):
+            raise AssertionError("not locked")
+        assert victim.read_text() == "keep"
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX locks")
+    def test_a_lock_that_is_held_is_given_up_after_the_timeout(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(cache_lock, "LOCK_TIMEOUT", 0.2)
+        with lock_cache_directory(directory=tmp_path):
+            with (
+                pytest.raises(TimeoutError),
+                lock_cache_directory(directory=tmp_path),
+            ):
+                raise AssertionError("not locked")
+        with lock_cache_directory(directory=tmp_path):
+            pass
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs owners and modes")
+class TestFindCacheDirectoryProblem:
+    """A cache directory that others can write to is named, one that only its user can is not."""
+
+    @pytest.mark.parametrize(
+        ("mode", "user_id", "group_ids", "problem"),
+        [
+            (0o700, None, None, None),
+            (0o755, None, None, None),
+            (0o777, None, None, "everybody"),
+            (0o770, None, [os.getgid()], None),
+            (0o770, None, [], None),
+            (0o700, os.getuid() + 1, None, "belongs to"),
+        ],
+        ids=["private", "readable", "world", "own group", "own group, none listed", "foreign"],
+    )
+    def test_the_directory_is_judged_by_owner_and_mode(
+        self,
+        tmp_path: Path,
+        mode: int,
+        user_id: int | None,
+        group_ids: list[int] | None,
+        problem: str | None,
+    ) -> None:
+        directory = tmp_path / "cache"
+        directory.mkdir()
+        directory.chmod(mode)
+        found = find_cache_directory_problem(
+            directory=directory, user_id=user_id, group_ids=group_ids
+        )
+        assert (found is None) if problem is None else (problem in (found or ""))
+
+    def test_a_group_writable_directory_of_another_group_is_named(self, tmp_path: Path) -> None:
+        directory = tmp_path / "cache"
+        directory.mkdir()
+        directory.chmod(0o770)
+        found = find_cache_directory_problem(directory=directory, group_ids=[os.getgid() + 1000])
+        own_group = directory.stat().st_gid == os.getgid()
+        assert (found is None) if own_group else ("group" in (found or ""))
+
+    def test_a_missing_directory_and_windows_have_no_problem(self, tmp_path: Path) -> None:
+        assert find_cache_directory_problem(directory=tmp_path / "missing") is None
+        assert find_cache_directory_problem(directory=tmp_path, platform="win32") is None
+
+    def test_the_warning_is_logged_once_for_a_directory_open_to_others(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        unpatched_save,
+    ) -> None:
+        tmp_path.chmod(0o777)
+        monkeypatch.setattr(numba.config, "CACHE_DIR", str(tmp_path))
+        monkeypatch.setattr(cache_lock, "_warned_directories", set())
+        with caplog.at_level(logging.WARNING, logger=cache_lock.logger.name):
+            install_numba_cache_lock()
+            install_numba_cache_lock()
+        assert [record.getMessage().count("cannot be trusted") for record in caplog.records] == [1]
 
 
 class FakeMsvcrt:
@@ -186,7 +293,7 @@ class TestLockOnWindows:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         fake = self.install(monkeypatch, refusals=10**9, error=error)
-        monkeypatch.setattr(cache_lock, "WINDOWS_LOCK_TIMEOUT", 0.05)
+        monkeypatch.setattr(cache_lock, "LOCK_TIMEOUT", 0.05)
         with (
             pytest.raises(expected),
             lock_cache_directory(directory=tmp_path, platform="win32"),

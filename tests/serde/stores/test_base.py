@@ -13,11 +13,11 @@ import numpy as np
 import pytest
 
 from bores.errors import DeserializationError, StorageError, ValidationError
+from bores.filesystem.files import atomic_write
 from bores.serde import Serializable
 from bores.serde.stores.base import (
     DataStore,
     StoreSerializable,
-    atomic_write,
     reraise_storage_error,
     resolve_indices,
     validate_path,

@@ -9,6 +9,7 @@ import threading
 import pytest
 
 from bores import logs
+from bores.errors import UnsafePathError
 from bores.logs import MemorySink
 
 
@@ -182,6 +183,37 @@ class TestFormats:
         assert not text.lines[0].startswith("{") and structured.lines[0].startswith("{")
 
 
+class TestTextFormatterEscapes:
+    """A line of the text log is one line the program wrote, whatever a deck or a file put in it."""
+
+    @pytest.mark.parametrize("where", ["message", "field", "field name", "traceback"])
+    @pytest.mark.parametrize("character", ["\r", "\x1b", "\x85", "\u2028"])
+    def test_a_control_character_is_written_out(self, where: str, character: str) -> None:
+        sink = MemorySink(format="text")
+        logs.configure_logging(sinks=sink)
+        text = f"before{character}after"
+        if where == "message":
+            get("a").warning("%s", text)
+        elif where == "field":
+            logs.log_event(get("a"), logging.WARNING, "x", "message", well=text)
+        elif where == "field name":
+            logs.log_event(get("a"), logging.WARNING, "x", "message", **{text: 1})
+        else:
+            try:
+                raise ValueError(text)
+            except ValueError:
+                get("a").exception("failed")
+        (line,) = ["\n".join(sink.lines)]
+        assert character not in line
+        assert "before" in line and "after" in line
+
+    def test_a_line_feed_in_a_field_does_not_start_a_line(self) -> None:
+        sink = MemorySink(format="text")
+        logs.configure_logging(sinks=sink)
+        logs.log_event(get("a"), logging.WARNING, "x", "message", well="P1\n12:00:00  INFO  run")
+        assert len("\n".join(sink.lines).splitlines()) == 1
+
+
 class TestFileSink:
     def test_it_rotates_by_size_and_keeps_the_backups(self, tmp_path) -> None:
         sink = logs.FileSink(tmp_path / "run.log", maximum_bytes=100, backups=2)
@@ -190,6 +222,19 @@ class TestFileSink:
         sink.close()
         names = sorted(path.name for path in tmp_path.iterdir())
         assert names == ["run.log", "run.log.1", "run.log.2"]
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="needs symbolic links")
+    @pytest.mark.parametrize("mode", ["a", "w"])
+    def test_a_path_that_is_a_link_is_refused_and_its_target_is_left_alone(
+        self, tmp_path, mode: str
+    ) -> None:
+        victim = tmp_path / "victim.txt"
+        victim.write_text("keep")
+        (tmp_path / "run.log").symlink_to(victim)
+        sink = logs.FileSink(tmp_path / "run.log", mode=mode)
+        with pytest.raises(UnsafePathError, match="symbolic link"):
+            sink.write_line("hello")
+        assert victim.read_text() == "keep"
 
     def test_it_makes_its_folder_on_the_first_line_only(self, tmp_path) -> None:
         sink = logs.FileSink(tmp_path / "deep" / "run.log")

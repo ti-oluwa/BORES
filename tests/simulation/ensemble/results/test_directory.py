@@ -3,6 +3,8 @@
 import json
 import os
 import shutil
+import stat
+import sys
 import typing
 from pathlib import Path
 
@@ -17,6 +19,7 @@ from bores.simulation.ensemble.base import Ensemble
 from bores.simulation.ensemble.executors.attempts import AttemptHandle, execute_member
 from bores.simulation.ensemble.executors.base import MemberEnded, MemberJob
 from bores.simulation.ensemble.members import DeckMember, Member
+from bores.simulation.ensemble.results import directory as directory_module
 from bores.simulation.ensemble.results.base import MemberResult
 from bores.simulation.ensemble.results.directory import ResultsDirectory
 from bores.simulation.ensemble.results.files import (
@@ -223,6 +226,94 @@ class TestMemberFiles:
         (tmp_path / f"{REPORT_FILE}.123-abc.partial").touch()
         self.execute(directory=tmp_path)
         assert [path.name for path in tmp_path.iterdir()] == [REPORT_FILE]
+
+
+class TestResultFilesOfAnotherAuthor:
+    """A result file that is too large, nested too deeply or of the wrong types is run again."""
+
+    @staticmethod
+    def write_result(directory: Path) -> tuple[Path, dict[str, typing.Any]]:
+        """A result file of a finished member, written by hand."""
+        path = directory / "members" / "a" / RESULT_FILE
+        path.parent.mkdir(parents=True)
+        content = {
+            "format": 1,
+            "member": "a",
+            "status": "finished",
+            "reason": None,
+            "attempts": 1,
+            "wall_time": 1.5,
+            "peak_memory": None,
+            "parameters": {},
+            "source": None,
+            "source_alternatives": [],
+            "warnings": [],
+            "has_report": False,
+            "states": None,
+            "summary": {**attrs.asdict(RunSummary()), "report": None, "profile": None},
+            "failure": None,
+        }
+        path.write_text(json.dumps(content))
+        return path, content
+
+    @staticmethod
+    def read(directory: Path) -> MemberResult | None:
+        storage = ResultsDirectory(
+            output=EnsembleOutput(directory=directory, resume=True),
+            ensemble=make_ensemble("a"),
+        )
+        try:
+            return storage.read_finished(member=Member(id="a", case=build_case), metrics=())
+        finally:
+            storage.release()
+
+    def test_a_result_that_is_whole_is_read(self, tmp_path: Path) -> None:
+        self.write_result(tmp_path)
+        result = self.read(tmp_path)
+        assert result is not None and result.attempts == 1
+
+    @pytest.mark.parametrize(
+        "damage",
+        ["deep", "attempts", "bool attempts", "wall time", "warnings", "steps", "huge", "list"],
+    )
+    def test_a_result_file_that_is_not_to_be_trusted_is_run_again_with_a_warning(
+        self,
+        damage: str,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        path, content = self.write_result(tmp_path)
+        if damage == "deep":
+            path.write_text("[" * 100_000 + "]" * 100_000)
+        elif damage == "huge":
+            monkeypatch.setattr(directory_module, "MAXIMUM_RESULT_BYTES", 100)
+        elif damage == "list":
+            path.write_text("[]")
+        else:
+            changes = {
+                "attempts": ("attempts", "three"),
+                "bool attempts": ("attempts", True),
+                "wall time": ("wall_time", "slow"),
+                "warnings": ("warnings", "one warning"),
+                "steps": ("summary", {**content["summary"], "steps": "many"}),
+            }
+            key, value = changes[damage]
+            path.write_text(json.dumps({**content, key: value}))
+        with caplog.at_level("WARNING"):
+            assert self.read(tmp_path) is None
+        assert "is run again" in caplog.text
+
+    def test_a_manifest_that_is_too_large_is_read_as_if_it_named_the_defaults(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        (tmp_path / MANIFEST_FILE).write_text(json.dumps({"files": {}}) + " " * 100)
+        monkeypatch.setattr(directory_module, "MAXIMUM_RESULT_BYTES", 10)
+        with caplog.at_level("WARNING"):
+            ResultsDirectory(
+                output=EnsembleOutput(directory=tmp_path, resume=True), ensemble=make_ensemble("a")
+            ).release()
+        assert "not in its manifest" in caplog.text
 
 
 @pytest.mark.integration
@@ -575,6 +666,12 @@ class TestResultFileNames:
             ("report_file", "report.json "),
             ("report_file", "report."),
             ("report_file", RESULT_FILE.upper()),
+            # Names a glob pattern, a log or a hidden file of the directory would take for others
+            ("states_file", "run[1]"),
+            ("report_file", ".ssh"),
+            ("result_file", ".bashrc"),
+            ("history_file", "history\x1b[2K.jsonl"),
+            ("report_file", "x" * 300),
         ],
     )
     def test_a_name_that_is_not_a_file_name_or_is_taken_is_refused(
@@ -631,3 +728,53 @@ class TestResultsDirectoryPathLength:
         directory.path = tmp_path
         directory.files = EnsembleOutput().files
         directory._check_path_length(ensemble=make_ensemble("a"), platform="win32")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows permissions are not modes")
+class TestPrivateDirectory:
+    """`private=True` makes the results directory the owner's alone, and refuses one that is not."""
+
+    @pytest.fixture
+    def open_umask(self) -> typing.Iterator[None]:
+        previous = os.umask(0)
+        yield
+        os.umask(previous)
+
+    def test_a_new_directory_is_made_private_under_any_umask(
+        self, tmp_path: Path, open_umask: None
+    ) -> None:
+        output = EnsembleOutput(directory=tmp_path / "a" / "results", private=True)
+        storage = ResultsDirectory(output=output, ensemble=make_ensemble("a"))
+        storage.release()
+        assert stat.S_IMODE((tmp_path / "a" / "results").stat().st_mode) == 0o700
+
+    def test_without_it_the_umask_decides(self, tmp_path: Path, open_umask: None) -> None:
+        output = EnsembleOutput(directory=tmp_path / "results")
+        ResultsDirectory(output=output, ensemble=make_ensemble("a")).release()
+        assert stat.S_IMODE((tmp_path / "results").stat().st_mode) == 0o777
+
+    @pytest.mark.parametrize("mode", [0o755, 0o750, 0o701])
+    def test_a_directory_that_others_can_open_is_refused_and_left_as_it_is(
+        self, tmp_path: Path, mode: int
+    ) -> None:
+        directory = tmp_path / "results"
+        directory.mkdir()
+        directory.chmod(mode)
+        with pytest.raises(ValidationError, match="open to others"):
+            ResultsDirectory(
+                output=EnsembleOutput(directory=directory, private=True),
+                ensemble=make_ensemble("a"),
+            )
+        assert stat.S_IMODE(directory.stat().st_mode) == mode
+
+    def test_a_directory_that_is_private_already_is_used(self, tmp_path: Path) -> None:
+        directory = tmp_path / "results"
+        directory.mkdir()
+        directory.chmod(0o700)
+        ResultsDirectory(
+            output=EnsembleOutput(directory=directory, private=True), ensemble=make_ensemble("a")
+        ).release()
+
+    def test_a_temporary_directory_cannot_be_asked_for_private(self) -> None:
+        with pytest.raises(ValidationError, match="directory"):
+            EnsembleOutput(private=True)

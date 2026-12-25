@@ -7,9 +7,9 @@ import attrs
 import pytest
 
 from bores.errors import StorageError
+from bores.filesystem.files import atomic_write
 from bores.serde import Serializable
 from bores.serde.stores._listfile import ListFileStore
-from bores.serde.stores.base import atomic_write
 from bores.serde.stores.json import JSONStore
 from bores.serde.stores.yaml import YAMLStore
 from tests.serde.factories import Sample, make_sample

@@ -12,6 +12,7 @@ from bores.simulation.ensemble.displays import (
     EnsemblePanelObserver,
     EnsembleProgressObserver,
     build_ensemble_display_observer,
+    describe_result,
 )
 from bores.simulation.ensemble.observers import EnsembleInfo, EnsembleObserver, MemberProgress
 from bores.simulation.ensemble.results.base import EnsembleSummary, MemberFailure, MemberResult
@@ -205,3 +206,21 @@ class TestRetriesInTheDisplays:
         console.print(observer.render())
         observer.on_ensemble_end(EnsembleSummary(name="sweep", member_ids=("a", "b", "c")), None)
         assert "1 retried, last a: crashed, attempt 2 starts" in console.export_text()
+
+
+class TestTextFromAFile:
+    """A failure's message comes from a case or a file, so what it holds cannot reach the terminal."""
+
+    def test_a_failure_message_is_written_without_its_control_characters(self) -> None:
+        failure = MemberFailure(kind=FailureKind.BUILD, message="bad deck\r\x1b[2Kforged")
+        result = MemberResult(
+            id="a",
+            status=MemberState.FAILED,
+            directory=Path("a"),
+            failure=failure,
+            wall_time=1.0,
+        )
+        assert "\r" not in describe_result(result) and "\x1b" not in describe_result(result)
+        summary = EnsembleSummary(name="e", member_ids=("a",), results_by_id={"a": result})
+        assert "\r" not in summary.describe_failures()
+        assert "\\x1b[2Kforged" in summary.describe_failures()

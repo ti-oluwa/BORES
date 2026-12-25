@@ -65,6 +65,28 @@ class TestPanelRendering:
         # Each well sits in the table of its own kind
         assert text.index("Producers (") < text.index("PROD") < text.index("Injectors (")
 
+    def test_a_well_named_like_markup_is_shown_as_it_is(self) -> None:
+        import attrs
+        from rich.console import Console
+
+        reports = []
+
+        class Capture(RunObserver):
+            def on_step_accepted(self, report) -> None:
+                reports.append(report)
+
+            def on_run_start(self, info) -> None:
+                reports.append(info)
+
+        run_with(Capture())
+        info, report = reports[0], reports[1]
+        wells = tuple(attrs.evolve(well, name=f"[red]{well.name}[/red]") for well in report.wells)
+        panel = LivePanelObserver()
+        panel.info = info
+        console = Console(record=True, width=110, force_terminal=False)
+        console.print(panel.render(attrs.evolve(report, wells=wells)))
+        assert f"[red]{report.wells[0].name}[/red]" in console.export_text()
+
     def test_the_header_carries_the_case_title(self, drawn) -> None:
         draw, _ = drawn
         assert "BORES · " in draw()
@@ -252,6 +274,21 @@ class TestPanelDrawRate:
     def test_a_rate_that_is_not_positive_is_refused(self, draws_per_second: float) -> None:
         with pytest.raises(ValidationError, match="draws_per_second"):
             LivePanelObserver(draws_per_second=draws_per_second)
+
+
+class TestMetricNames:
+    """A metric's name is text, never markup."""
+
+    def test_a_name_like_markup_is_shown_as_it_is(self) -> None:
+        from rich.console import Console
+
+        metric = types.SimpleNamespace(name="[red]pressure[/red]", render=lambda value: f"{value}")
+        panel = LivePanelObserver()
+        panel.metric_values = {metric.name: (1, 2.0)}  # type: ignore[assignment]
+        table = panel.build_metrics_table(info=types.SimpleNamespace(metrics=(metric,)), step=1)  # type: ignore[arg-type]
+        console = Console(record=True, width=60, force_terminal=False)
+        console.print(table)
+        assert "[red]pressure[/red]" in console.export_text()
 
 
 class TestGetToleranceStyle:

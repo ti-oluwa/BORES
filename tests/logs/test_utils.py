@@ -12,6 +12,7 @@ from bores.logs import (
     timed,
     warn_once,
 )
+from bores.logs.utils import escape_control_characters
 
 
 class TestFormatDuration:
@@ -103,3 +104,27 @@ class TestWarnOnceScopes:
         thread.start()
         thread.join()
         assert seen == [True]
+
+
+class TestEscapeControlCharacters:
+    """Text from a file cannot move the cursor, change the terminal or start a line of its own."""
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("Well P1\r12:00 forged", "Well P1\\x0d12:00 forged"),
+            ("a\x1b[2Kb", "a\\x1b[2Kb"),
+            ("a\x85b", "a\\x85b"),
+            ("a\u2028b\u2029c", "a\\u2028b\\u2029c"),
+            ("a\x7fb\x00c", "a\\x7fb\\x00c"),
+            ("tab\there\nand a second line", "tab\there\nand a second line"),
+            ("plain µ text", "plain µ text"),
+        ],
+    )
+    def test_the_characters_a_terminal_acts_on_are_written_out(
+        self, text: str, expected: str
+    ) -> None:
+        assert escape_control_characters(text) == expected
+
+    def test_a_field_escapes_the_line_feed_too(self) -> None:
+        assert escape_control_characters("a\nb", keep_line_feeds=False) == "a\\x0ab"
