@@ -3,6 +3,7 @@
 import typing
 import warnings
 
+import attrs
 import numpy as np
 
 from bores.constants import c
@@ -439,6 +440,18 @@ def load_boundary_conditions(
                 claimed_cells.update(dict.fromkeys(owner_cells.tolist(), aquifer_id))
         return resolved_connections[aquifer_id]
 
+    def get_water_gradient(record: typing.Mapping[str, typing.Any]) -> Number | None:
+        if pvt is None:
+            return None
+        static = pvt.region(record["pvt_table_number"]).static
+        stock_tank_water_density = static.stock_tank_water_density
+        if stock_tank_water_density is None:
+            return None
+        water_density = float(stock_tank_water_density)
+        if static.water_reference_fvf:
+            water_density /= float(static.water_reference_fvf)
+        return water_density * get_hydrostatic_gradient_factor(unit_system)
+
     def get_initial_pressure(record: typing.Mapping[str, typing.Any]) -> Number:
         aquifer_id = record["aquifer_id"]
         if reservoir_pressure is None or pvt is None:
@@ -455,26 +468,41 @@ def load_boundary_conditions(
                 "no `AQUANCON` record attaches it to any cell to take it from."
             )
 
-        static = pvt.region(record["pvt_table_number"]).static
-        stock_tank_water_density = static.stock_tank_water_density
-        if stock_tank_water_density is None:
+        water_gradient = get_water_gradient(record)
+        if water_gradient is None:
             raise ValidationError(
                 f"Aquifer {aquifer_id!r} defaults its initial pressure (`1*`) but the "
                 "deck gives no water density (`DENSITY`) to correct it to the datum depth."
             )
-        water_density = float(stock_tank_water_density)
-        if static.water_reference_fvf:
-            water_density /= float(static.water_reference_fvf)
 
         return compute_default_aquifer_pressure(
             grid,
             face_positions=connections.face_positions,
             reservoir_pressure=reservoir_pressure,
             datum_depth=record["datum_depth"],
-            water_gradient=water_density * get_hydrostatic_gradient_factor(unit_system),
+            water_gradient=water_gradient,
             length_factor=length_factor,
             weights=connections.influx_coefficients,
         )
+
+    def refer_to_datum(
+        aquifer: CarterTracyAquifer | FetkovichAquifer, record: typing.Mapping[str, typing.Any]
+    ) -> CarterTracyAquifer | FetkovichAquifer:
+        # The deck gives the aquifer's pressure at its datum depth. Giving the aquifer the datum
+        # and the gradient lets it be moved to the depth of its connections when it is compiled.
+        datum_depth = record["datum_depth"]
+        if datum_depth is None:
+            return aquifer
+        water_gradient = get_water_gradient(record)
+        if water_gradient is None:
+            warnings.warn(
+                f"Aquifer {record['aquifer_id']!r} has a datum depth but the deck gives no water "
+                "density (`DENSITY`) or no PVT was passed, so its pressure is taken to be the "
+                "pressure at its connections.",
+                stacklevel=3,
+            )
+            return aquifer
+        return attrs.evolve(aquifer, datum_depth=datum_depth, water_gradient=water_gradient)
 
     defined_ids: dict[int, str] = {}
 
@@ -502,6 +530,9 @@ def load_boundary_conditions(
         )
         for aquifer_id, aquifer in carter_tracy_aquifers.items():
             check_id(aquifer_id, "AQUCT")
+            aquifer = refer_to_datum(
+                aquifer, next(r for r in aquct_records if r["aquifer_id"] == aquifer_id)
+            )
             region = resolve_aquancon_region(
                 deck_file,
                 grid,
@@ -521,6 +552,9 @@ def load_boundary_conditions(
         )
         for aquifer_id, aquifer in fetkovich_aquifers.items():
             check_id(aquifer_id, "AQUFETP")
+            aquifer = refer_to_datum(
+                aquifer, next(r for r in aqufetp_records if r["aquifer_id"] == aquifer_id)
+            )
             region = resolve_aquancon_region(
                 deck_file,
                 grid,

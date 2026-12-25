@@ -89,6 +89,15 @@ class BoundaryRegion:
         face_positions = np.asarray(self.face_positions, dtype=np.int32)
         if face_positions.ndim != 1:
             raise ValidationError("`face_positions` must be a 1-D array.")
+        if face_positions.size > 0 and face_positions.min() < 0:
+            raise ValidationError(
+                f"Boundary region {self.name!r}: `face_positions` must not be negative. A "
+                "position counts from the first boundary face, never from the last."
+            )
+        if np.unique(face_positions).size != face_positions.size:
+            raise ValidationError(
+                f"Boundary region {self.name!r} lists a face position more than once."
+            )
         object.__setattr__(self, "face_positions", face_positions)
 
         if self.face_weights is not None:

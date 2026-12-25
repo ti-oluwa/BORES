@@ -148,30 +148,36 @@ class TestAquctDefaultPressure:
             )
 
     @pytest.mark.integration
-    def test_case_loads_with_an_explicit_aquifer_pressure(self) -> None:
+    def test_case_moves_an_explicit_aquifer_pressure_from_its_datum_to_its_connections(
+        self,
+    ) -> None:
         case = load_spe1_with_aquifer("4800")
-        initial_pressures = case.model.boundary_conditions.aquifers.initial_pressures
-        assert initial_pressures[0] == pytest.approx(4800.0)
+        model = case.model
+        static = model.fluid.pvt.region(1).static
+        water_density = static.stock_tank_water_density / static.water_reference_fvf
+        gradient = water_density * get_hydrostatic_gradient_factor(UnitSystem.FIELD)
+        aquifers = model.boundary_conditions.aquifers
+        connection_depth = np.average(
+            model.reservoir.grid.cell_center_depths[np.asarray(aquifers.owner_cells)],
+            weights=aquifers.face_weights,
+        )
+        assert aquifers.initial_pressures[0] == pytest.approx(
+            4800.0 + gradient * (connection_depth - 9035.0), rel=1e-9
+        )
 
     @pytest.mark.integration
     def test_case_loads_with_a_defaulted_aquifer_pressure(self) -> None:
         case = load_spe1_with_aquifer("1*")
         model = case.model
-        grid = model.reservoir.grid
-        static = model.fluid.pvt.region(1).static
-        water_density = static.stock_tank_water_density / static.water_reference_fvf
-        gradient = water_density * get_hydrostatic_gradient_factor(UnitSystem.FIELD)
 
         aquifers = model.boundary_conditions.aquifers
         cells = np.asarray(aquifers.owner_cells)
         water_pressure = compute_water_phase_pressure(
             model.reservoir, case.initial_state, model.fluid.satfunc
         )
-        expected = np.average(
-            water_pressure[cells] + gradient * (9035.0 - grid.cell_center_depths[cells]),
-            weights=aquifers.face_weights,
-        )
+        # Moved to the datum and back to the connections, the average is that of the cells.
+        expected = np.average(water_pressure[cells], weights=aquifers.face_weights)
 
         initial_pressures = aquifers.initial_pressures
         assert initial_pressures[0] == pytest.approx(expected, rel=1e-5)
-        assert 4800.0 < initial_pressures[0] < 5500.0
+        assert 4000.0 < initial_pressures[0] < 5500.0

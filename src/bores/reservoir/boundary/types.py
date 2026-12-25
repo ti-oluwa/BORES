@@ -3,10 +3,12 @@ import typing
 import attrs
 from typing_extensions import Self
 
+from bores.errors import ValidationError
 from bores.reservoir.boundary.base import (
     BoundaryCondition,
     BoundaryConditionType,
     FluxBasis,
+    require_finite,
 )
 from bores.types import FluidPhase, Number, UnitConversionTable, UnitSystem
 from bores.units import get_conversion_factors
@@ -64,6 +66,9 @@ class ConstantFluxBoundary(BoundaryCondition):
 
     unit_system: UnitSystem = UnitSystem.FIELD
     """Unit system for `flux`."""
+
+    def __attrs_post_init__(self) -> None:
+        require_finite("flux", self.flux)
 
     def convert(
         self,
@@ -142,6 +147,9 @@ class ConstantPressureBoundary(BoundaryCondition):
 
     unit_system: UnitSystem = UnitSystem.FIELD
     """Unit system for `pressure`."""
+
+    def __attrs_post_init__(self) -> None:
+        require_finite("pressure", self.pressure)
 
     def convert(
         self,
@@ -222,6 +230,14 @@ class ProductivityIndexBoundary(BoundaryCondition):
 
     unit_system: UnitSystem = UnitSystem.FIELD
     """Unit system for `pressure_boundary` and `productivity_index`."""
+
+    def __attrs_post_init__(self) -> None:
+        require_finite("pressure_boundary", self.pressure_boundary)
+        require_finite("productivity_index", self.productivity_index)
+        if self.productivity_index < 0.0:
+            raise ValidationError(
+                f"`productivity_index` must not be negative; got {self.productivity_index!r}."
+            )
 
     def convert(
         self,

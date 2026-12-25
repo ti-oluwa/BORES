@@ -1,11 +1,19 @@
 import enum
+import math
 import typing
 
 from typing_extensions import Self
 
+from bores.errors import ValidationError
 from bores.types import Number, UnitConversionTable, UnitSystem
 
-__all__ = ["BoundaryCondition", "BoundaryConditionType", "InitialPressureFactory"]
+__all__ = [
+    "BoundaryCondition",
+    "BoundaryConditionType",
+    "InitialPressureFactory",
+    "require_finite",
+    "require_positive",
+]
 
 InitialPressureFactory: typing.TypeAlias = typing.Callable[
     [typing.Mapping[str, typing.Any]], Number
@@ -14,6 +22,30 @@ InitialPressureFactory: typing.TypeAlias = typing.Callable[
 Callable that works out the initial pressure of an aquifer whose deck record leaves it
 defaulted (`1*`), given that record.
 """
+
+
+def require_finite(name: str, value: Number) -> None:
+    """
+    Checks that a boundary parameter is a finite number.
+
+    :param name: The parameter's name, for the message.
+    :param value: The value to check.
+    :raises ValidationError: If the value is `NaN` or infinite.
+    """
+    if not math.isfinite(value):
+        raise ValidationError(f"`{name}` must be a finite number; got {value!r}.")
+
+
+def require_positive(name: str, value: Number) -> None:
+    """
+    Checks that a boundary parameter is a finite number above zero.
+
+    :param name: The parameter's name, for the message.
+    :param value: The value to check.
+    :raises ValidationError: If the value is not above zero, or is `NaN` or infinite.
+    """
+    if not (math.isfinite(value) and value > 0.0):
+        raise ValidationError(f"`{name}` must be a finite number above zero; got {value!r}.")
 
 
 class BoundaryConditionType(enum.Enum):

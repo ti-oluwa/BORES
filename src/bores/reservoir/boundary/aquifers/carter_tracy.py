@@ -15,6 +15,8 @@ from bores.reservoir.boundary.base import (
     BoundaryCondition,
     BoundaryConditionType,
     InitialPressureFactory,
+    require_finite,
+    require_positive,
 )
 from bores.types import (
     Boolean,
@@ -257,6 +259,11 @@ class AquiferInfluenceTable:
             raise ValidationError(
                 "The `tD` column of an influence table must not be negative and must "
                 "strictly increase."
+            )
+        if np.any(np.diff(self.pressures) < 0.0):
+            raise ValidationError(
+                "The `pD` column of an influence table must not fall: the influence of a "
+                "pressure drop only grows with time."
             )
 
     @property
@@ -678,6 +685,20 @@ class CarterTracyAquifer(BoundaryCondition):
     in the class or the recurrence itself.
     """
 
+    datum_depth: Number | None = attrs.field(default=None)
+    """
+    The depth `initial_pressure` is measured at, positive down, in `unit_system` lengths. `None`
+    means it is already the pressure at the aquifer's connections. When given, the pressure is
+    moved to the mean depth of the connections along `water_gradient` when the model is compiled.
+    """
+
+    water_gradient: Number = attrs.field(default=0.0)
+    """
+    The water pressure gradient (pressure per unit depth, in `unit_system`) that moves
+    `initial_pressure` from `datum_depth` to the aquifer's connections. Not read without a
+    `datum_depth`.
+    """
+
     # Resolved scalars to be compiled into `CompiledAquifers`
 
     resolved_aquifer_constant: Number = attrs.field(default=0.0, init=False, repr=False)
@@ -719,6 +740,16 @@ class CarterTracyAquifer(BoundaryCondition):
     """The bounded series' r_eD-only constant term. `0.0` when `bounded_aquifer=False`."""
 
     def __attrs_post_init__(self) -> None:
+        require_finite("initial_pressure", self.initial_pressure)
+        require_finite("water_gradient", self.water_gradient)
+        if self.datum_depth is not None:
+            require_finite("datum_depth", self.datum_depth)
+        if not 0.0 < self.angle <= 360.0:
+            raise ValidationError(f"`angle` must be above 0 and at most 360; got {self.angle!r}.")
+        if self.aquifer_constant is not None:
+            require_positive("aquifer_constant", self.aquifer_constant)
+        if self.dimensionless_time_scale is not None:
+            require_positive("dimensionless_time_scale", self.dimensionless_time_scale)
         has_physical = all(
             v is not None
             for v in (
@@ -750,8 +781,15 @@ class CarterTracyAquifer(BoundaryCondition):
             assert self.water_viscosity is not None
             assert self.aquifer_thickness is not None
 
-            if self.inner_radius <= 0:
-                raise ValidationError("`inner_radius` must be positive.")
+            for name, value in (
+                ("inner_radius", self.inner_radius),
+                ("aquifer_permeability", self.aquifer_permeability),
+                ("aquifer_porosity", self.aquifer_porosity),
+                ("aquifer_compressibility", self.aquifer_compressibility),
+                ("water_viscosity", self.water_viscosity),
+                ("aquifer_thickness", self.aquifer_thickness),
+            ):
+                require_positive(name, value)
             if self.outer_radius is not None and self.outer_radius <= self.inner_radius:
                 raise ValidationError("`outer_radius` must be greater than `inner_radius`.")
 
@@ -919,6 +957,8 @@ class CarterTracyAquifer(BoundaryCondition):
             aquifer_thickness=scale(self.aquifer_thickness, length_factor),
             aquifer_constant=scale(self.aquifer_constant, volume_factor / pressure_factor),
             dimensionless_time_scale=scale(self.dimensionless_time_scale, 1.0 / time_factor),
+            datum_depth=scale(self.datum_depth, length_factor),
+            water_gradient=self.water_gradient * pressure_factor / length_factor,
             unit_system=target,
         )
 

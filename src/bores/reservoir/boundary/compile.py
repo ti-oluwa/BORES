@@ -1,7 +1,9 @@
 """Compiled, array-based boundary condition structures."""
 
 import enum
+import math
 import typing
+import warnings
 
 import numpy as np
 import numpy.typing as npt
@@ -30,6 +32,7 @@ from bores.types import (
     OneDimension,
     TwoDimensions,
 )
+from bores.units import get_conversion_factors
 
 __all__ = [
     "CARTER_TRACY_AQUIFER_KIND",
@@ -39,6 +42,8 @@ __all__ = [
     "CompiledBoundaryConditions",
     "CompiledProductivityIndices",
     "compile_boundary_conditions",
+    "get_unconstrained_face_mask",
+    "restrict_to_faces",
 ]
 
 
@@ -236,6 +241,31 @@ class CompiledBoundaryConditions(typing.NamedTuple):
     aquifer_names: tuple[str, ...]
     """Each `aquifers` region's own name, same row order. Reporting and `decompile_aquifer` only."""
 
+    aquifer_owner_depths: NumberArray[OneDimension]
+    """
+    Shape `(n_aquifer_faces,)`, same order as `aquifers.face_positions`. The depth of each
+    face's owner cell, in the reservoir's unit system, so that `restrict_to_faces` can move
+    an aquifer's pressure to the faces it keeps.
+    """
+
+    aquifer_water_gradients: NumberArray[OneDimension]
+    """
+    Shape `(n_aquifers,)`. Each aquifer's pressure gradient from its datum to its connections,
+    `0.0` for an aquifer without a datum.
+    """
+
+    static_flux_regions: IntArray[OneDimension]
+    """
+    Shape `(n_boundary_faces,)`. The row of `flux_region_totals` a `ConstantFluxBoundary` face
+    belongs to, `-1` elsewhere.
+    """
+
+    flux_region_totals: NumberArray[OneDimension]
+    """
+    Shape `(n_flux_regions,)`. The total flux of a flux region that has a `TOTAL` basis, which
+    its faces share, and `NaN` for a region that has another basis.
+    """
+
 
 def compute_constant_flux_values(
     *,
@@ -337,6 +367,11 @@ def compile_boundary_conditions(
     ] = []
     face_pi_row = np.full(n_boundary_faces, -1, dtype=np.int64)
     face_aquifer_row = np.full(n_boundary_faces, -1, dtype=np.int64)
+    static_flux_regions = np.full(n_boundary_faces, -1, dtype=np.int64)
+    flux_region_totals: list[Number] = []
+    length_factor = get_conversion_factors(reservoir.grid.unit_system, reservoir.unit_system)[
+        "length"
+    ]
 
     for region in boundary_conditions.regions:
         face_positions = typing.cast(
@@ -356,6 +391,7 @@ def compile_boundary_conditions(
         static_inflow_phases[face_positions] = NO_PHASE_TAG
         face_pi_row[face_positions] = -1
         face_aquifer_row[face_positions] = -1
+        static_flux_regions[face_positions] = -1
 
         if isinstance(condition, ConstantPressureBoundary):
             static_pressure_values[face_positions] = condition.pressure
@@ -363,6 +399,10 @@ def compile_boundary_conditions(
             static_inflow_phases[face_positions] = PHASE_TAGS[condition.inflow_phase]
         elif isinstance(condition, ConstantFluxBoundary):
             static_flux_phases[face_positions] = PHASE_TAGS[condition.phase]
+            static_flux_regions[face_positions] = len(flux_region_totals)
+            flux_region_totals.append(
+                condition.flux if condition.basis is FluxBasis.TOTAL else math.nan
+            )
             static_flux_values[face_positions] = compute_constant_flux_values(
                 condition=condition,
                 region_name=region.name,
@@ -469,6 +509,8 @@ def compile_boundary_conditions(
     aquifer_constant_coefficients: list[Number] = []
     aquifer_productivity_indices: list[Number] = []
     aquifer_encroachable_waters: list[Number] = []
+    aquifer_owner_depths: list[Number] = []
+    aquifer_water_gradients: list[Number] = []
 
     for original_row, (name, face_positions, region_weights, condition) in enumerate(
         aquifer_regions
@@ -491,12 +533,28 @@ def compile_boundary_conditions(
                 "there is nothing to share the aquifer's influx across."
             )
         owner_cells = resolve_owner_cells(reservoir, kept_positions)
+        normalized_weights = kept_weights / total_weight
+        owner_depths = (
+            np.asarray(reservoir.grid.cell_center_depths, dtype=np.float64)[owner_cells]
+            * length_factor
+        )
+        # The aquifer's pressure is given at its datum depth, and its connections are at theirs
+        # (the influx weights the depths of the cells the aquifer is attached to).
+        pressure_at_connections = condition.initial_pressure
+        if condition.datum_depth is not None:
+            pressure_at_connections += condition.water_gradient * (
+                float(np.dot(normalized_weights, owner_depths)) - condition.datum_depth
+            )
         aquifer_owner_cells.extend(owner_cells.tolist())
         aquifer_face_positions.extend(kept_positions.tolist())
-        aquifer_face_weights.extend((kept_weights / total_weight).tolist())
+        aquifer_face_weights.extend(normalized_weights.tolist())
+        aquifer_owner_depths.extend(owner_depths.tolist())
+        aquifer_water_gradients.append(
+            condition.water_gradient if condition.datum_depth is not None else 0.0
+        )
         aquifer_region_offsets.append(len(aquifer_owner_cells))
         aquifer_names.append(name)
-        aquifer_initial_pressures.append(condition.initial_pressure)
+        aquifer_initial_pressures.append(pressure_at_connections)
 
         if isinstance(condition, CarterTracyAquifer):
             aquifer_kinds.append(AquiferKind.CARTER_TRACY)
@@ -543,7 +601,11 @@ def compile_boundary_conditions(
             aquifer_linear_coefficients.append(0.0)
             aquifer_constant_coefficients.append(0.0)
             aquifer_productivity_indices.append(condition.productivity_index)
-            aquifer_encroachable_waters.append(condition.encroachable_water)
+            # The water the aquifer can give up per unit of pressure is a property of the
+            # aquifer, not of where its pressure is measured.
+            aquifer_encroachable_waters.append(
+                condition.encroachable_water * pressure_at_connections / condition.initial_pressure
+            )
 
         aquifer_influence_table_offsets.append(len(aquifer_influence_table_times))
 
@@ -598,4 +660,118 @@ def compile_boundary_conditions(
         productivity_index_names=tuple(pi_names),
         aquifers=aquifers,
         aquifer_names=tuple(aquifer_names),
+        aquifer_owner_depths=np.asarray(aquifer_owner_depths, dtype=np.float64),  # type: ignore[arg-type]
+        aquifer_water_gradients=np.asarray(aquifer_water_gradients, dtype=np.float64),  # type: ignore[arg-type]
+        static_flux_regions=typing.cast("IntArray[OneDimension]", static_flux_regions),
+        flux_region_totals=np.asarray(flux_region_totals, dtype=np.float64),  # type: ignore[arg-type]
+    )
+
+
+def get_unconstrained_face_mask(
+    compiled: CompiledBoundaryConditions,
+) -> BooleanArray[OneDimension]:
+    """
+    Marks the boundary faces whose flow does not depend on the face's half-transmissibility: the
+    faces of aquifers, productivity indices and flux conditions. They act even where the
+    half-transmissibility is zero.
+
+    :param compiled: The compiled boundary conditions.
+    :returns: Shape `(n_boundary_faces,)`, `True` where the face has a condition that gives its
+        flow without the half-transmissibility.
+    """
+    mask = (compiled.static_flux_values != 0.0) & ~compiled.static_is_dirichlet
+    mask[compiled.productivity_indices.face_positions] = True
+    mask[compiled.aquifers.face_positions] = True
+    return typing.cast("BooleanArray[OneDimension]", mask)
+
+
+def restrict_to_faces(
+    compiled: CompiledBoundaryConditions, *, usable: BooleanArray[OneDimension]
+) -> CompiledBoundaryConditions:
+    """
+    Gives the share of an influx that belongs to faces with no solver row to the faces that
+    have one. An aquifer's weights again add up to one over the faces it keeps, its pressure
+    at the connections is moved to the depth of those faces, and a flux with a `TOTAL` basis
+    is again the total over the faces it keeps.
+
+    An aquifer left with no face at all can deliver nothing, and is given a zero aquifer
+    constant or productivity index, with a warning.
+
+    :param compiled: The compiled boundary conditions.
+    :param usable: Shape `(n_boundary_faces,)`. `True` for each boundary face that has a row.
+    :returns: The compiled boundary conditions of the faces that remain.
+    """
+    aquifers = compiled.aquifers
+    n_aquifers = aquifers.kinds.shape[0]
+    offsets = [0]
+    kept_slices: list[IntArray[OneDimension]] = []
+    new_weights: list[NumberArray[OneDimension]] = []
+    pressures = aquifers.initial_pressures.copy()
+    encroachable = aquifers.encroachable_waters.copy()
+    constants = aquifers.aquifer_constants.copy()
+    indices = aquifers.productivity_indices.copy()
+    for row in range(n_aquifers):
+        start, stop = aquifers.region_offsets[row], aquifers.region_offsets[row + 1]
+        positions = aquifers.face_positions[start:stop]
+        keep = np.flatnonzero(usable[positions]) + start
+        if keep.shape[0] == positions.shape[0]:
+            kept_slices.append(np.arange(start, stop))
+            new_weights.append(aquifers.face_weights[start:stop])
+            offsets.append(offsets[-1] + positions.shape[0])
+            continue
+
+        kept_slices.append(keep)
+        offsets.append(offsets[-1] + keep.shape[0])
+        if keep.shape[0] == 0:
+            warnings.warn(
+                "An aquifer is attached to no cell that the solver has a row for, so it can "
+                "deliver nothing.",
+                UserWarning,
+                stacklevel=2,
+            )
+            new_weights.append(np.empty(0, dtype=aquifers.face_weights.dtype))
+            constants[row] = 0.0 if aquifers.kinds[row] == CARTER_TRACY_AQUIFER_KIND else np.nan
+            indices[row] = 0.0 if aquifers.kinds[row] == FETKOVICH_AQUIFER_KIND else np.nan
+            continue
+
+        old_weights = aquifers.face_weights[start:stop]
+        kept_weights = aquifers.face_weights[keep]
+        kept_weights = kept_weights / kept_weights.sum()
+        new_weights.append(kept_weights)
+        gradient = compiled.aquifer_water_gradients[row]
+        if gradient != 0.0:
+            old_depth = np.dot(old_weights, compiled.aquifer_owner_depths[start:stop])
+            new_depth = np.dot(kept_weights, compiled.aquifer_owner_depths[keep])
+            moved = pressures[row] + gradient * (new_depth - old_depth)
+            if aquifers.kinds[row] == FETKOVICH_AQUIFER_KIND:
+                encroachable[row] *= moved / pressures[row]
+            pressures[row] = moved
+
+    keep_all = np.concatenate(kept_slices) if kept_slices else np.empty(0, dtype=np.int64)
+    restricted_aquifers = aquifers._replace(
+        region_offsets=np.asarray(offsets, dtype=np.int64),  # type: ignore[arg-type]
+        owner_cells=aquifers.owner_cells[keep_all],
+        face_positions=aquifers.face_positions[keep_all],
+        face_weights=(np.concatenate(new_weights) if new_weights else aquifers.face_weights[:0]),  # type: ignore[arg-type]
+        initial_pressures=pressures,
+        encroachable_waters=encroachable,
+        aquifer_constants=constants,
+        productivity_indices=indices,
+    )
+
+    flux_values = compiled.static_flux_values.copy()
+    for region in range(compiled.flux_region_totals.shape[0]):
+        total = compiled.flux_region_totals[region]
+        if math.isnan(total):
+            continue
+        members = compiled.static_flux_regions == region
+        surviving = members & usable
+        shared = flux_values[surviving].sum()
+        if shared != 0.0:
+            flux_values[surviving] *= total / shared
+        flux_values[members & ~usable] = 0.0
+    return compiled._replace(
+        aquifers=restricted_aquifers,
+        aquifer_owner_depths=compiled.aquifer_owner_depths[keep_all],
+        static_flux_values=flux_values,
     )

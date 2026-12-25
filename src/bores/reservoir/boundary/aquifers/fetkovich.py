@@ -1,3 +1,4 @@
+import math
 import typing
 
 import attrs
@@ -12,6 +13,8 @@ from bores.reservoir.boundary.base import (
     BoundaryCondition,
     BoundaryConditionType,
     InitialPressureFactory,
+    require_finite,
+    require_positive,
 )
 from bores.types import Integer, Number, UnitConversionTable, UnitSystem
 from bores.units import get_conversion_factors
@@ -253,6 +256,20 @@ class FetkovichAquifer(BoundaryCondition):
     `aquifer_compressibility` directly rather than through a table lookup.
     """
 
+    datum_depth: Number | None = attrs.field(default=None)
+    """
+    The depth `initial_pressure` is measured at, positive down, in `unit_system` lengths. `None`
+    means it is already the pressure at the aquifer's connections. When given, the pressure is
+    moved to the mean depth of the connections along `water_gradient` when the model is compiled.
+    """
+
+    water_gradient: Number = attrs.field(default=0.0)
+    """
+    The water pressure gradient (pressure per unit depth, in `unit_system`) that moves
+    `initial_pressure` from `datum_depth` to the aquifer's connections. Not read without a
+    `datum_depth`.
+    """
+
     productivity_index: Number = attrs.field(default=0.0, init=False, repr=False)
     """Resolved `J` in `unit_system` units. Set on initialization. Compiles into `CompiledAquifers`."""
 
@@ -260,6 +277,12 @@ class FetkovichAquifer(BoundaryCondition):
     """Resolved `We_i` in `unit_system` units. Set on initialization. Compiles into `CompiledAquifers`."""
 
     def __attrs_post_init__(self) -> None:
+        require_positive("initial_pressure", self.initial_pressure)
+        require_finite("water_gradient", self.water_gradient)
+        if self.datum_depth is not None:
+            require_finite("datum_depth", self.datum_depth)
+        if not 0.0 < self.angle <= 360.0:
+            raise ValidationError(f"`angle` must be above 0 and at most 360; got {self.angle!r}.")
         has_physical = all(
             v is not None
             for v in (
@@ -303,10 +326,22 @@ class FetkovichAquifer(BoundaryCondition):
             assert self.water_viscosity is not None
             assert self.aquifer_thickness is not None
 
-            if self.inner_radius <= 0:
-                raise ValidationError("`inner_radius` must be positive.")
-            if self.outer_radius <= self.inner_radius:
-                raise ValidationError("`outer_radius` must be greater than `inner_radius`.")
+            for name, value in (
+                ("inner_radius", self.inner_radius),
+                ("aquifer_permeability", self.aquifer_permeability),
+                ("aquifer_porosity", self.aquifer_porosity),
+                ("aquifer_compressibility", self.aquifer_compressibility),
+                ("water_viscosity", self.water_viscosity),
+                ("aquifer_thickness", self.aquifer_thickness),
+            ):
+                require_positive(name, value)
+            if self.outer_radius <= self.inner_radius * math.exp(0.75):
+                raise ValidationError(
+                    "`outer_radius` must be more than exp(0.75), about 2.12, times "
+                    "`inner_radius`: below that the productivity index "
+                    "`1 / (ln(r_e / r_w) - 0.75)` is not positive. Got a ratio of "
+                    f"{self.outer_radius / self.inner_radius:.3f}."
+                )
 
             if self.unit_system != UnitSystem.FIELD:
                 to_field = get_conversion_factors(self.unit_system, UnitSystem.FIELD)
@@ -363,6 +398,7 @@ class FetkovichAquifer(BoundaryCondition):
 
         else:
             assert self.aquifer_productivity_index is not None
+            require_positive("aquifer_productivity_index", self.aquifer_productivity_index)
             object.__setattr__(self, "productivity_index", self.aquifer_productivity_index)
 
             if self.initial_encroachable_water is not None:
@@ -420,6 +456,8 @@ class FetkovichAquifer(BoundaryCondition):
             initial_aquifer_water_volume=scale(
                 self.initial_aquifer_water_volume, factors["volume"]
             ),
+            datum_depth=scale(self.datum_depth, factors["length"]),
+            water_gradient=self.water_gradient * factors["pressure"] / factors["length"],
             unit_system=target,
         )
 

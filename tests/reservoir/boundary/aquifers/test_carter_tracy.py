@@ -3,8 +3,11 @@
 import numpy as np
 import pytest
 
+from bores.errors import ValidationError
 from bores.reservoir.boundary.aquifers import CarterTracyAquifer
 from bores.reservoir.boundary.aquifers import carter_tracy as ct
+from bores.reservoir.boundary.aquifers.carter_tracy import AquiferInfluenceTable
+from bores.types import Number
 
 NO_TABLE = np.empty(0)
 
@@ -148,3 +151,26 @@ class TestRecursionDerivative:
 
         slope = (influx(10.5)[0] - influx(9.5)[0]) / 1.0
         assert influx(10.0)[1] == pytest.approx(slope, rel=1e-9)
+
+
+class TestParameters:
+    """A Carter-Tracy aquifer must have a constant, a pressure and an influence table that make sense."""
+
+    @pytest.mark.parametrize("value", [0.0, -3.0, np.nan])
+    def test_a_calibrated_constant_that_is_not_positive_is_refused(self, value: Number) -> None:
+        with pytest.raises(ValidationError, match="aquifer_constant"):
+            CarterTracyAquifer(
+                initial_pressure=4000.0, aquifer_constant=value, dimensionless_time_scale=1.0
+            )
+
+    def test_an_initial_pressure_that_is_not_finite_is_refused(self) -> None:
+        with pytest.raises(ValidationError, match="initial_pressure"):
+            CarterTracyAquifer(
+                initial_pressure=np.nan, aquifer_constant=300.0, dimensionless_time_scale=1.0
+            )
+
+    def test_an_influence_table_whose_pressure_falls_is_refused(self) -> None:
+        with pytest.raises(ValidationError, match="pD"):
+            AquiferInfluenceTable(
+                times=np.array([0.1, 1.0, 10.0]), pressures=np.array([0.5, 1.2, 0.9])
+            )

@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from bores.errors import ValidationError
 from bores.reservoir.boundary.conditions import BoundaryConditions, BoundaryRegion
 from bores.reservoir.boundary.types import (
     ConstantFluxBoundary,
@@ -50,3 +51,24 @@ class TestConvert:
         assert converted.get_region("flank").condition.flux == pytest.approx(
             1000.0 * 0.028316846592, rel=1e-6
         )
+
+
+class TestFaces:
+    """A region's faces are each named once, by a position that is not from the end."""
+
+    @pytest.mark.parametrize("positions", [[0, 1, 1], [3, 3]])
+    def test_a_repeated_face_is_refused(self, positions: list[int]) -> None:
+        with pytest.raises(ValidationError, match="more than once"):
+            BoundaryRegion(
+                name="flank",
+                face_positions=np.array(positions),
+                condition=ConstantFluxBoundary(),
+            )
+
+    def test_a_negative_face_position_is_refused(self) -> None:
+        with pytest.raises(ValidationError, match="negative"):
+            BoundaryRegion(
+                name="flank",
+                face_positions=np.array([0, -1]),
+                condition=ConstantFluxBoundary(),
+            )
