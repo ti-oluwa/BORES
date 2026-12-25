@@ -477,7 +477,11 @@ class WellControl(Serializable):
     __abstract_serializable__ = True
 
     limits: tuple[Limit, ...]
+    """The secondary limits checked while the well is held to its control target."""
+
     efficiency_factor: Number = 1.0
+    """The fraction of time the well is on stream, in `(0, 1]`."""
+
     guide_rate: Number | None
     """
     Weight used by group-target allocation (deck WGRUPCON item 3).
@@ -485,7 +489,9 @@ class WellControl(Serializable):
 
     See `wells.resolution.groups.allocation`.
     """
+
     unit_system: UnitSystem
+    """The unit system of the targets and limits."""
 
     def convert(
         self,
@@ -536,32 +542,58 @@ class ProducerControl(WellControl):
     __type__ = "producer"
 
     mode: ProducerControlMode
+    """The quantity the well is held to. It selects which `target_*` field is active."""
+
     target_rate: Number | None = None
+    """
+    The rate the well is held to when `mode` is a rate mode, in `unit_system`. Surface
+    conditions, except for `ProducerControlMode.RESERVOIR_VOLUME_RATE`. `None` when `mode` is
+    not a rate mode.
+    """
+
     target_bhp: Number | None = None
+    """The bottom-hole pressure the well is held to when `mode` is `BHP`, in `unit_system`."""
+
     target_thp: Number | None = None
+    """The tubing head pressure the well is held to when `mode` is `THP`, in `unit_system`."""
+
     limits: tuple[Limit, ...] = attrs.field(factory=tuple, converter=tuple)
+    """
+    The secondary limits checked while the well is held to its control target. Every limit
+    shares this control's `unit_system`.
+    """
+
     efficiency_factor: Number = 1.0
+    """The fraction of time the well is on stream, in `(0, 1]`."""
+
     guide_rate: Number | None = None
     """
     Weight used by group-target allocation (deck `WGRUPCON` item 3).
     `None` falls back to equal-weight allocation among eligible wells.
     """
+
     vfp_table: Integer | None = None
     """
     Number of the VFP table that converts this well's THP to a BHP (deck `WCONPROD` item 11).
     `None` when no table is assigned.
     """
+
     artificial_lift_quantity: Number = 0.0
     """
     Artificial lift quantity the well currently operates at (deck `WCONPROD` item 12): gas-lift
     injection rate, pump power and so on, in the units of the VFP table's own ALQ axis. A VFP
     table only defines how BHP varies with ALQ; this is the value looked up on that axis.
     """
+
     unit_system: UnitSystem = UnitSystem.FIELD
+    """The unit system of the targets, the observed rates and the limits."""
+
     observed_oil_rate: Number | None = None
     """Measured oil rate a history-matched well reproduces, at surface conditions."""
+
     observed_water_rate: Number | None = None
     """Measured water rate a history-matched well reproduces, at surface conditions."""
+
     observed_gas_rate: Number | None = None
     """Measured gas rate a history-matched well reproduces, at surface conditions."""
 
@@ -667,12 +699,30 @@ class InjectorControl(WellControl):
     __type__ = "injector"
 
     injected_phase: FluidPhase
+    """The phase the well injects."""
+
     mode: InjectorControlMode
+    """The quantity the well is held to. It selects which `target_*` field is active."""
+
     target_rate: Number | None = None
+    """
+    The rate the well is held to when `mode` is a rate mode, in `unit_system`. Surface
+    conditions of `injected_phase`, except for `InjectorControlMode.RESERVOIR_VOLUME_RATE`.
+    `None` when `mode` is not a rate mode.
+    """
+
     target_bhp: Number | None = None
+    """The bottom-hole pressure the well is held to when `mode` is `BHP`, in `unit_system`."""
+
     target_thp: Number | None = None
+    """The tubing head pressure the well is held to when `mode` is `THP`, in `unit_system`."""
+
     limits: tuple[Limit, ...] = attrs.field(factory=tuple, converter=tuple)
+    """The secondary limits checked while the well is held to its control target."""
+
     efficiency_factor: Number = 1.0
+    """The fraction of time the well is on stream, in `(0, 1]`."""
+
     guide_rate: Number | None = None
     """
     Weight used by group-target allocation (deck `WGRUPCON` item 3).
@@ -680,12 +730,15 @@ class InjectorControl(WellControl):
 
     See `wells.resolution.groups.allocation`.
     """
+
     vfp_table: Integer | None = None
     """
     Number of the VFP table that converts this well's THP to a BHP (deck `WCONINJE` item 9).
     `None` when no table is assigned.
     """
+
     unit_system: UnitSystem = UnitSystem.FIELD
+    """The unit system of the targets and the limits."""
 
     def __attrs_post_init__(self) -> None:
         if self.mode in INJECTOR_RATE_MODES and self.target_rate is None:
