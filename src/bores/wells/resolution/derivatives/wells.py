@@ -578,7 +578,9 @@ def differentiate_well_safely(
     :param outputs: The resolved wells.
     :param derivative_outputs: Where the derivatives and the response are written.
     :param scratch: The thread's buffers.
-    :returns: What `differentiate_well` gives, or `UNEXPECTED_FAILURE`.
+    :returns: What `differentiate_well` gives, or `UNEXPECTED_FAILURE`. A code of a failure is also
+        the well's status in `outputs`, written here and not in the loop over the wells, which
+        does not keep a write to an array in a tuple it was given.
     """
     code = UNEXPECTED_FAILURE
     try:
@@ -598,6 +600,8 @@ def differentiate_well_safely(
         )
     except Exception:
         code = UNEXPECTED_FAILURE
+    if code >= FIRST_FAILURE_CODE:
+        outputs.statuses[row] = code
     return code
 
 
@@ -637,7 +641,7 @@ def compute_wells_derivatives_kernel(
     for index in numba.prange(rows.shape[0]):
         row = rows[index]
         scratch = get_thread_scratch(block=scratch_block, thread=numba.get_thread_id())
-        code = differentiate_well_safely(
+        differentiate_well_safely(
             row=row,
             inputs=inputs,
             wellbores=wellbores,
@@ -651,8 +655,6 @@ def compute_wells_derivatives_kernel(
             derivative_outputs=derivative_outputs,
             scratch=scratch,
         )
-        if code >= FIRST_FAILURE_CODE:
-            outputs.statuses[row] = code
 
 
 def stack_connection_derivatives(
