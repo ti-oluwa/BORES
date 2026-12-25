@@ -9,12 +9,12 @@ from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.reservoir.boundary.aquifers.carter_tracy import CarterTracyAquifer
 from bores.reservoir.boundary.aquifers.fetkovich import FetkovichAquifer
 from bores.reservoir.boundary.base import BoundaryCondition, FluxBasis
-from bores.reservoir.boundary.conditions import BoundaryRegion
 from bores.reservoir.boundary.compile import (
     CompiledBoundaryConditions,
     compile_boundary_conditions,
     restrict_to_faces,
 )
+from bores.reservoir.boundary.conditions import BoundaryRegion
 from bores.reservoir.boundary.factories import make_boundary_conditions
 from bores.reservoir.boundary.types import ConstantFluxBoundary
 from bores.types import Number, UnitSystem
