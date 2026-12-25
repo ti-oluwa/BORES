@@ -139,11 +139,11 @@ class TestReportThatCannotBeWritten:
     def test_it_fails_its_member_only(
         self, error: Exception, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        def fail(value: object) -> bytes:
+        def fail(*, value: object, name: str) -> bytes:
             monkeypatch.undo()
             raise error
 
-        monkeypatch.setattr(attempts, "safe_json_dumps", fail)
+        monkeypatch.setattr(attempts, "dump_report", fail)
         _, summary = drain(make_ensemble("a", "b"))
         assert (summary.failed, summary.finished) == (("a",), ("b",))
         result = summary.results["a"]
