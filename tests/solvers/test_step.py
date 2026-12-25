@@ -273,27 +273,6 @@ class TestStepSaturationChange:
         assert result.converged
 
 
-class TestDriedOutCell:
-    """Gas that has vaporized all the water of a cell is refused, not carried on with."""
-
-    def test_a_gas_saturation_above_one_in_a_vaporized_water_model_stops_the_run(self) -> None:
-        from bores.errors import SimulationError
-        from bores.solvers.step import check_no_cell_dried_out
-
-        _, _, workspace = make_fresh_case(name="vaporized_water")
-        check_no_cell_dried_out(workspace=workspace)
-        workspace.state.x[0, workspace.phase_system.switch_column] = 1.5
-        with pytest.raises(SimulationError, match="vaporized all the water"):
-            check_no_cell_dried_out(workspace=workspace)
-
-    def test_a_model_without_vaporized_water_is_not_checked(self) -> None:
-        from bores.solvers.step import check_no_cell_dried_out
-
-        _, _, workspace = make_fresh_case(name="gas_water")
-        workspace.state.x[0, workspace.phase_system.switch_column] = 1.5
-        check_no_cell_dried_out(workspace=workspace)
-
-
 class TestHysteresisCurves:
     """With hysteresis on, a cell on its imbibition path is evaluated on the imbibition curves."""
 

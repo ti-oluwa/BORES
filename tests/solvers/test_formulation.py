@@ -20,6 +20,7 @@ SATURATED = VariableTag.SATURATED
 UNDERSATURATED_OIL = VariableTag.UNDERSATURATED_OIL
 UNDERSATURATED_GAS = VariableTag.UNDERSATURATED_GAS
 UNDERSATURATED_WATER = VariableTag.UNDERSATURATED_WATER
+DRY_GAS = VariableTag.DRY_GAS
 
 ww, gw, oo, go, gg, og, wg = (1, 1), (2, 1), (0, 0), (2, 0), (2, 2), (0, 2), (1, 2)
 
@@ -110,7 +111,7 @@ CASES = {
             water_column=-1,
             switch_column=1,
             pairs=[ww, gw, gg, wg],
-            tags=(SATURATED, UNDERSATURATED_WATER),
+            tags=(SATURATED, UNDERSATURATED_WATER, DRY_GAS),
         ),
     ),
 }

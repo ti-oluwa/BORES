@@ -12,6 +12,7 @@ from bores.grids.factories.cartesian import make_cartesian_grid
 from bores.reservoir.state import (
     DEFAULT_DATAFRAME_FIELDS,
     HYSTERESIS_DATAFRAME_FIELDS,
+    STORED_DATAFRAME_FIELDS,
     Hysteresis,
     ReservoirState,
     advance_phase_hysteresis,
@@ -386,7 +387,7 @@ class TestValidate:
 
 
 class TestVaporizedWaterInTheState:
-    """A state whose gas carries water reports it, and a state saved without it still loads."""
+    """A state whose gas carries water reports it."""
 
     @staticmethod
     def with_vapor() -> ReservoirState:
@@ -404,31 +405,15 @@ class TestVaporizedWaterInTheState:
         state = make_reservoir_state()
         np.testing.assert_array_equal(state.total_water_mass, state.water_mass)
 
-    def test_a_state_saved_before_the_vapor_fields_existed_loads_with_none_for_them(self) -> None:
-        saved = make_reservoir_state().dump()
-        for name in ("vaporized_water_gas_ratio", "vaporized_water_mass_in_gas"):
-            saved.pop(name, None)
-        loaded = ReservoirState.load(saved)
-        assert loaded.vaporized_water_gas_ratio is None
-        assert loaded.vaporized_water_mass_in_gas is None
-        np.testing.assert_array_equal(loaded.water_mass, make_reservoir_state().water_mass)
-
     def test_the_vapor_fields_survive_a_round_trip(self) -> None:
         state = self.with_vapor()
         loaded = ReservoirState.load(state.dump())
         np.testing.assert_array_equal(loaded.vaporized_water_gas_ratio, 2e-5)
         np.testing.assert_array_equal(loaded.vaporized_water_mass_in_gas, 3.0)
 
-    def test_a_state_that_never_had_vapor_keeps_none_through_a_round_trip(self) -> None:
-        loaded = ReservoirState.load(make_reservoir_state().dump())
-        assert loaded.vaporized_water_gas_ratio is None
-        assert loaded.vaporized_water_mass_in_gas is None
-
     def test_converting_units_scales_the_vapor_fields(self) -> None:
         state = self.with_vapor()
         converted = state.convert(UnitSystem.METRIC)
-        assert converted.vaporized_water_gas_ratio is not None
-        assert converted.vaporized_water_mass_in_gas is not None
         assert not np.allclose(converted.vaporized_water_mass_in_gas, 3.0)
         back = converted.convert(UnitSystem.FIELD)
         np.testing.assert_allclose(back.vaporized_water_gas_ratio, 2e-5, rtol=1e-12)
@@ -599,6 +584,44 @@ class TestAsDataframe:
         frame = as_dataframe([], backend=backend)
         assert frame.shape == (0, 2 + len(DEFAULT_DATAFRAME_FIELDS))
         assert list(frame.columns)[:2] == ["snapshot", "cell_index"]
+
+    def test_an_empty_frame_with_a_grid_has_its_location_columns_and_no_rows(
+        self, backend: str
+    ) -> None:
+        frame = as_dataframe([], backend=backend, grid=make_grid(), centroids=True)
+        assert frame.shape[0] == 0
+        assert list(frame.columns) == [
+            "snapshot",
+            "cell_index",
+            "i",
+            "j",
+            "k",
+            "x",
+            "y",
+            "z",
+            *DEFAULT_DATAFRAME_FIELDS,
+        ]
+
+    def test_all_fields_of_no_states_are_the_stored_ones_without_the_solvent(
+        self, backend: str
+    ) -> None:
+        frame = as_dataframe([], backend=backend, fields="all")
+        stored = [name for name in STORED_DATAFRAME_FIELDS if name != "solvent_concentration"]
+        assert list(frame.columns) == ["snapshot", "cell_index", *stored]
+        assert "vaporized_water_gas_ratio" in stored
+        assert "vaporized_water_mass_in_gas" in stored
+
+    def test_all_fields_of_a_state_include_the_water_vapor_fields(self, backend: str) -> None:
+        columns = as_columns(as_dataframe(make_reservoir_state(), backend=backend, fields="all"))
+        assert columns["vaporized_water_gas_ratio"] == [0.0] * N_CELLS
+        assert columns["vaporized_water_mass_in_gas"] == [0.0] * N_CELLS
+
+    @pytest.mark.parametrize("dtype", [np.int32, np.bool_, "U3"])
+    def test_a_dtype_that_is_not_floating_point_is_refused(
+        self, backend: str, dtype: object
+    ) -> None:
+        with pytest.raises(ValidationError, match="floating point"):
+            as_dataframe(make_reservoir_state(), backend=backend, dtype=dtype)
 
     @pytest.mark.parametrize(
         ("kwargs", "message"),

@@ -572,13 +572,16 @@ def assign_initial_tags(
     solution_gor: FloatArray[OneDimension],
     vaporized_oil_ratio: FloatArray[OneDimension],
     gas_solubility_in_water: FloatArray[OneDimension],
+    vaporized_water_ratio: FloatArray[OneDimension],
     saturated_solution_gor: FloatArray[OneDimension],
     saturated_vaporized_oil_ratio: FloatArray[OneDimension],
     saturated_gas_solubility_in_water: FloatArray[OneDimension],
+    saturated_vaporized_water_ratio: FloatArray[OneDimension],
     has_oil_and_gas: Boolean,
     allow_undersaturated_oil: Boolean,
     allow_undersaturated_gas: Boolean,
     allow_undersaturated_water: Boolean,
+    allow_dry_gas: Boolean,
     oil_presence_saturation: Number,
     gas_presence_saturation: Number,
     out_tag: IntArray[OneDimension],
@@ -591,7 +594,8 @@ def assign_initial_tags(
     dissolved short of its saturated value is `UNDERSATURATED_OIL`; anything else is `SATURATED`
     (a water-zone cell has `X = Sg = 0`). Without oil or without gas: free gas, or no dissolved gas to track,
     is `SATURATED`; otherwise a cell short of its solubility limit is `UNDERSATURATED_WATER`.
-    A tag the system does not allow is never given.
+    Where the gas holds water as vapor, a cell whose gas fills the pore space and holds less water
+    than it could is `DRY_GAS`. A tag the system does not allow is never given.
 
     All arrays are per row: the caller gathers the cell values through `row_to_cell`.
     """
@@ -618,6 +622,15 @@ def assign_initial_tags(
                 1.0 - SATURATION_EPSILON
             ):
                 out_tag[row] = VariableTag.UNDERSATURATED_WATER
+
+        if (
+            allow_dry_gas
+            and not has_oil_and_gas
+            and gas_saturation[row] > 1.0 - SATURATION_EPSILON
+            and vaporized_water_ratio[row]
+            < saturated_vaporized_water_ratio[row] * (1.0 - SATURATION_EPSILON)
+        ):
+            out_tag[row] = VariableTag.DRY_GAS
 
 
 def warn_if_threading_layer_is_workqueue() -> None:
@@ -777,13 +790,16 @@ def build_solver_workspace(
         solution_gor=gather(state.solution_gor),  # type: ignore[arg-type]
         vaporized_oil_ratio=gather(state.vaporized_oil_gas_ratio),  # type: ignore[arg-type]
         gas_solubility_in_water=gather(state.gas_solubility_in_water),  # type: ignore[arg-type]
+        vaporized_water_ratio=gather(state.vaporized_water_gas_ratio),  # type: ignore[arg-type]
         saturated_solution_gor=gather(pvt_cache.saturated_solution_gas_oil_ratio),  # type: ignore[arg-type]
         saturated_vaporized_oil_ratio=gather(pvt_cache.saturated_vaporized_oil_gas_ratio),  # type: ignore[arg-type]
         saturated_gas_solubility_in_water=gather(pvt_cache.water_gas_solubility_ratio),  # type: ignore[arg-type]
+        saturated_vaporized_water_ratio=gather(pvt_cache.vaporized_water_gas_ratio),  # type: ignore[arg-type]
         has_oil_and_gas=phases.oil and phases.gas,
         allow_undersaturated_oil=VariableTag.UNDERSATURATED_OIL in phase_system.allowed_tags,
         allow_undersaturated_gas=VariableTag.UNDERSATURATED_GAS in phase_system.allowed_tags,
         allow_undersaturated_water=VariableTag.UNDERSATURATED_WATER in phase_system.allowed_tags,
+        allow_dry_gas=VariableTag.DRY_GAS in phase_system.allowed_tags,
         oil_presence_saturation=(
             c.OIL_PRESENCE_SATURATION
             if options.oil_presence_saturation is None
@@ -805,6 +821,7 @@ def build_solver_workspace(
         solution_gor=np.asarray(state.solution_gor, dtype=FLOAT),  # type: ignore[arg-type]
         vaporized_oil_ratio=np.asarray(state.vaporized_oil_gas_ratio, dtype=FLOAT),  # type: ignore[arg-type]
         gas_solubility_in_water=np.asarray(state.gas_solubility_in_water, dtype=FLOAT),  # type: ignore[arg-type]
+        vaporized_water_ratio=np.asarray(state.vaporized_water_gas_ratio, dtype=FLOAT),  # type: ignore[arg-type]
         tag=tag,
         row_to_cell=row_to_cell,
         water_column=phase_system.water_column,

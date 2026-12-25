@@ -12,7 +12,7 @@ N_CELLS = 9
 ROW_TO_CELL = np.array([0, 2, 3, 5, 6, 8], dtype=np.int32)
 SENTINEL = -777.0
 
-SATURATED, UNDERSATURATED_OIL, UNDERSATURATED_GAS, UNDERSATURATED_WATER = 0, 1, 2, 3
+SATURATED, UNDERSATURATED_OIL, UNDERSATURATED_GAS, UNDERSATURATED_WATER, DRY_GAS = 0, 1, 2, 3, 4
 
 
 class SystemCase(typing.NamedTuple):
@@ -26,6 +26,7 @@ SYSTEMS = {
     "dead_oil_water": SystemCase(1, -1, (SATURATED,), True),
     "three_phase": SystemCase(1, 2, (SATURATED, UNDERSATURATED_OIL, UNDERSATURATED_GAS), True),
     "gas_water": SystemCase(-1, 1, (SATURATED, UNDERSATURATED_WATER), False),
+    "gas_water_vapor": SystemCase(-1, 1, (SATURATED, DRY_GAS), False),
 }
 
 
@@ -37,12 +38,13 @@ class State(typing.NamedTuple):
     solution_gor: np.ndarray
     vaporized: np.ndarray
     dissolved: np.ndarray
+    water_vapor: np.ndarray
 
 
 def make_state(system: SystemCase, tags: np.ndarray, *, seed: int = 3) -> State:
     """A valid state: each row's saturations sum to one and its tag's quantity is set."""
     rng = np.random.default_rng(seed)
-    state = State(*(np.full(N_CELLS, SENTINEL) for _ in range(7)))
+    state = State(*(np.full(N_CELLS, SENTINEL) for _ in range(8)))
     for row, cell in enumerate(ROW_TO_CELL):
         state.pressure[cell] = rng.uniform(1000.0, 5000.0)
         sw = rng.uniform(0.1, 0.5)
@@ -58,6 +60,9 @@ def make_state(system: SystemCase, tags: np.ndarray, *, seed: int = 3) -> State:
             sg = 0.0
             sw = 1.0
             state.dissolved[cell] = rng.uniform(1.0, 20.0)
+        elif tag == DRY_GAS:
+            sg = 1.0
+            state.water_vapor[cell] = rng.uniform(1e-6, 1e-4)
         if not system.has_oil:
             sw = 1.0 - sg
         state.water[cell] = sw
@@ -77,6 +82,7 @@ def pack(system: SystemCase, tags: np.ndarray, state: State) -> np.ndarray:
         solution_gor=state.solution_gor,
         vaporized_oil_ratio=state.vaporized,
         gas_solubility_in_water=state.dissolved,
+        vaporized_water_ratio=state.water_vapor,
         tag=tags,
         row_to_cell=ROW_TO_CELL,
         water_column=system.water_column,
@@ -87,7 +93,7 @@ def pack(system: SystemCase, tags: np.ndarray, state: State) -> np.ndarray:
 
 
 def unpack(system: SystemCase, tags: np.ndarray, x: np.ndarray) -> State:
-    out = State(*(np.full(N_CELLS, SENTINEL) for _ in range(7)))
+    out = State(*(np.full(N_CELLS, SENTINEL) for _ in range(8)))
     unpack_variables(
         x=x,
         tag=tags,
@@ -102,6 +108,7 @@ def unpack(system: SystemCase, tags: np.ndarray, x: np.ndarray) -> State:
         out_solution_gor=out.solution_gor,
         out_vaporized_oil_ratio=out.vaporized,
         out_gas_solubility_in_water=out.dissolved,
+        out_vaporized_water_ratio=out.water_vapor,
     )
     return out
 
@@ -152,6 +159,20 @@ class TestVariableRoundTrip:
             written = array[ROW_TO_CELL] != SENTINEL
             np.testing.assert_array_equal(written, tags == wanted)
 
+    def test_the_vapor_ratio_is_the_unknown_of_a_dry_row_and_nan_for_the_other_rows_of_a_gas_water_system(
+        self, name: str
+    ) -> None:
+        system = SYSTEMS[name]
+        tags = tags_for(system)
+        out = unpack(system, tags, pack(system, tags, make_state(system, tags)))
+        written = out.water_vapor[ROW_TO_CELL]
+        if system.has_oil:
+            assert np.all(written == SENTINEL)
+            return
+        np.testing.assert_array_equal(np.isnan(written), tags != DRY_GAS)
+        np.testing.assert_array_equal(out.gas[ROW_TO_CELL][tags == DRY_GAS], 1.0)
+        np.testing.assert_array_equal(out.water[ROW_TO_CELL][tags == DRY_GAS], 0.0)
+
     @pytest.mark.parametrize("threads", [1, 4])
     def test_any_thread_count_gives_the_same_result(self, name: str, threads: int) -> None:
         system = SYSTEMS[name]
@@ -179,6 +200,7 @@ UPDATE_DEFAULTS = dict(
     maximum_switches=3,
     switch_tolerance=1e-6,
     can_leave_saturated=True,
+    can_go_dry=False,
 )
 
 
@@ -343,13 +365,15 @@ SWITCH_DEFAULTS = dict(
     allow_undersaturated_oil=True,
     allow_undersaturated_gas=True,
     allow_undersaturated_water=False,
+    allow_dry_gas=False,
     switch_tolerance=1e-6,
     maximum_switches=3,
     oil_presence_saturation=1e-3,
     stb_to_volume_factor=5.614583,
 )
-RS_SAT, RV_SAT, RSW_SAT = 500.0, 1e-4, 10.0
+RS_SAT, RV_SAT, RSW_SAT, RVW_SAT = 500.0, 1e-4, 10.0, 2e-5
 BO, BG, BW = 1.2, 0.01, 1.0
+SURFACE_DENSITIES = np.array([[50.0, 62.4, 0.06]])
 
 
 class TestGasSaturationOfAGasWaterRow:
@@ -392,6 +416,8 @@ def switch_one_row(
         saturated_solution_gas_oil_ratio=np.array([RS_SAT]),
         saturated_vaporized_oil_gas_ratio=np.array([RV_SAT]),
         saturated_gas_solubility_in_water=np.array([RSW_SAT]),
+        saturated_vaporized_water_gas_ratio=np.array([RVW_SAT]),
+        surface_densities=SURFACE_DENSITIES,
         oil_formation_volume_factor=np.array([BO]),
         water_formation_volume_factor=np.array([BW]),
         gas_formation_volume_factor=np.array([BG]),
@@ -539,6 +565,119 @@ class TestRatioScale:
             oil_curve=np.array([10.0, 11.0, 12.0, 13.0, 14.0]),
             gas_curve=np.array([20.0, 21.0, 22.0, 23.0, 24.0]),
             water_curve=np.array([30.0, 31.0, 32.0, 33.0, 34.0]),
+            water_vapor_curve=np.array([40.0, 41.0, 42.0, 43.0, 44.0]),
             out_scale=scale,
         )
         np.testing.assert_array_equal(scale, [0.0, 13.0, 22.0, 31.0, 10.0])
+
+    def test_a_dry_row_gets_the_saturated_vapor_ratio_of_its_cell(self) -> None:
+        from bores.solvers.variables import fill_ratio_scale
+
+        scale = np.full(2, -1.0)
+        fill_ratio_scale(
+            tag=np.array([DRY_GAS, SATURATED], dtype=np.int8),
+            row_to_cell=np.array([1, 0], dtype=np.int32),
+            oil_curve=np.zeros(2),
+            gas_curve=np.zeros(2),
+            water_curve=np.zeros(2),
+            water_vapor_curve=np.array([40.0, 41.0]),
+            out_scale=scale,
+        )
+        np.testing.assert_array_equal(scale, [41.0, 0.0])
+
+
+class TestDryGas:
+    """A gas-water row whose gas takes all the pore space holds less water than it could."""
+
+    MOBILE: typing.ClassVar[dict[str, int]] = {"water_column": -1, "switch_column": 1}
+
+    @staticmethod
+    def wetness() -> float:
+        """`k`, the volume that a unit of the vapor ratio adds to the gas as a fraction of it."""
+        return 5.614583 * SURFACE_DENSITIES[0, 1] / SURFACE_DENSITIES[0, 2]
+
+    def held_water(self, *, gas: float, vapor: float, tag: int) -> float:
+        """The water in the pore volume of unit size, in stock-tank barrels."""
+        f, k = 5.614583, self.wetness()
+        if tag == DRY_GAS:
+            wet_bg = BG * (1.0 + k * vapor) / (1.0 + k * RVW_SAT)
+            return f * vapor / wet_bg
+        return (1.0 - gas) / BW + f * RVW_SAT * gas / BG
+
+    def test_gas_past_the_pore_space_dries_the_row_and_keeps_the_water(self) -> None:
+        x, tag, count = switch_one_row(
+            x=[3000.0, 1.0 + 1e-3], tag=SATURATED, allow_dry_gas=True, **self.MOBILE
+        )
+        assert (tag, count) == (DRY_GAS, 1)
+        before = self.held_water(gas=1.0 + 1e-3, vapor=0.0, tag=SATURATED)
+        assert self.held_water(gas=1.0, vapor=x[1], tag=DRY_GAS) == pytest.approx(
+            before, rel=1e-12
+        )
+        assert 0.0 <= x[1] <= RVW_SAT
+
+    def test_gas_past_the_pore_space_is_held_at_one_where_the_row_may_not_dry(self) -> None:
+        x, tag, count = switch_one_row(
+            x=[3000.0, 1.0 + 1e-3], tag=SATURATED, allow_dry_gas=False, **self.MOBILE
+        )
+        assert (tag, count, x[1]) == (SATURATED, 0, 1.0)
+
+    def test_a_dry_row_that_takes_more_water_than_its_gas_holds_condenses_it(self) -> None:
+        x, tag, count = switch_one_row(
+            x=[3000.0, RVW_SAT * 1.001], tag=DRY_GAS, allow_dry_gas=True, **self.MOBILE
+        )
+        assert (tag, count) == (SATURATED, 1)
+        assert 0.0 < x[1] < 1.0
+        before = self.held_water(gas=1.0, vapor=RVW_SAT * 1.001, tag=DRY_GAS)
+        assert self.held_water(gas=x[1], vapor=RVW_SAT, tag=SATURATED) == pytest.approx(
+            before, rel=1e-12
+        )
+
+    def test_a_dry_row_that_may_not_switch_stops_at_the_saturated_ratio(self) -> None:
+        x, tag, count = switch_one_row(
+            x=[3000.0, RVW_SAT * 2.0],
+            tag=DRY_GAS,
+            allow_dry_gas=True,
+            switches=3,
+            **self.MOBILE,
+        )
+        assert (tag, count, x[1]) == (DRY_GAS, 3, RVW_SAT)
+
+    def test_a_dry_row_below_the_saturated_ratio_keeps_its_tag(self) -> None:
+        x, tag, count = switch_one_row(
+            x=[3000.0, RVW_SAT * 0.5], tag=DRY_GAS, allow_dry_gas=True, **self.MOBILE
+        )
+        assert (tag, count, x[1]) == (DRY_GAS, 0, RVW_SAT * 0.5)
+
+    def test_a_negative_vapor_ratio_is_set_to_zero(self) -> None:
+        x, tag, _ = switch_one_row(
+            x=[3000.0, -1.0], tag=DRY_GAS, allow_dry_gas=True, **self.MOBILE
+        )
+        assert (tag, x[1]) == (DRY_GAS, 0.0)
+
+    def test_a_row_that_can_go_dry_may_pass_the_pore_space_by_the_margin_only(self) -> None:
+        x, applied = update_one_row(
+            x=[1000.0, 0.9],
+            dx=[0.0, 0.3],
+            water_column=-1,
+            switch_column=1,
+            has_oil=False,
+            can_go_dry=True,
+        )
+        assert x[1] == pytest.approx(1.0 + 2e-6)
+        assert applied[1] == pytest.approx(0.1 + 2e-6)
+
+    def test_a_dry_row_changes_its_vapor_ratio_by_at_most_a_fraction_of_the_saturated_one(
+        self,
+    ) -> None:
+        _, applied = update_one_row(
+            x=[1000.0, 1e-5],
+            dx=[0.0, 1.0],
+            tag=DRY_GAS,
+            ratio_scale=2e-5,
+            water_column=-1,
+            switch_column=1,
+            has_oil=False,
+            can_go_dry=True,
+            switches=3,
+        )
+        assert applied[1] == pytest.approx(2e-5)

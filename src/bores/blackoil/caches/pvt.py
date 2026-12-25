@@ -809,8 +809,8 @@ def compute_pvt_cache(
         solver does not read (compressibilities, `z`, bubble and dew points). `None`, the default,
         follows the cache: a new cache has them, and `out` is filled as it was built. `False` with
         an `out` that holds them leaves them as they are, and `True` needs an `out` that has them.
-    :param switching_only: Evaluate only what the variable switching reads: the saturated `Rs`, `Rv`
-        and `Rsw` curves and the formation volume factors, in the same regime and under the same
+    :param switching_only: Evaluate only what the variable switching reads: the saturated `Rs`, `Rv`,
+        `Rsw` and `Rvw` curves and the formation volume factors, in the same regime and under the same
         ceilings as a full evaluation. Everything else (viscosities, densities, derivatives,
         diagnostics) is left `NaN`, so a read of it by mistake shows.
     :param pvt_region_groups: The cells grouped by `pvt_region` (as `group_cells_by_region` builds
@@ -1351,14 +1351,16 @@ def compute_pvt_cache(
             if solubility is not None:
                 cache.water_gas_solubility_ratio[mask] = solubility
 
+            vaporized_water = gas.vaporized_water_gas_ratio(p_gas, t)
+            if vaporized_water is not None:
+                cache.vaporized_water_gas_ratio[mask] = vaporized_water
+
             if not switching_only:
                 solubility_dp = gas.drsw_dp(p_water, t, salinity=s)
                 if solubility_dp is not None:
                     cache.drsw_dp[mask] = solubility_dp
 
-                vaporized_water = gas.vaporized_water_gas_ratio(p_gas, t)
                 if vaporized_water is not None:
-                    cache.vaporized_water_gas_ratio[mask] = vaporized_water
                     cache.drvw_dp[mask] = gas.drvw_dp(p_gas, t)  # type: ignore[assignment]
         elif evaluate_gas:
             # A region with no gas table holds inert gas: no volume (`Bg = 1`), no mass

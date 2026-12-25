@@ -56,6 +56,12 @@ class VariableTag(enum.IntEnum):
     UNDERSATURATED_WATER = 3
     """`X` is the dissolved gas ratio in water `Rsw`, in a gas-water system with no free gas."""
 
+    DRY_GAS = 4
+    """
+    `X` is the vaporized water-gas ratio `Rvw`, in a gas-water system whose gas has taken the whole
+    pore space: `Sg = 1` and `Sw = 0`, and the gas holds less water than it could.
+    """
+
 
 COMPONENT_OIL = 0
 COMPONENT_WATER = 1
@@ -184,6 +190,8 @@ def build_phase_system(*, phases: Phases, physics_options: PhysicsOptions) -> Ph
             allowed.append(VariableTag.UNDERSATURATED_GAS)
         if gas_and_water_only and dissolved_gas_in_water:
             allowed.append(VariableTag.UNDERSATURATED_WATER)
+        if gas_and_water_only and phases.vaporized_water:
+            allowed.append(VariableTag.DRY_GAS)
 
     return PhaseSystem(
         components=components,

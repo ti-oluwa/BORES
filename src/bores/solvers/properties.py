@@ -49,6 +49,7 @@ __all__ = ["build_cell_properties", "evaluate_properties"]
 UNDERSATURATED_OIL = 1
 UNDERSATURATED_GAS = 2
 UNDERSATURATED_WATER = 3
+DRY_GAS = 4
 """`VariableTag` values, as integers so the kernel does not import an enum."""
 
 OIL, WATER, GAS = 0, 1, 2
@@ -109,6 +110,7 @@ def evaluate_properties(
         out_solution_gor=state.solution_gor,
         out_vaporized_oil_ratio=state.vaporized_oil_gas_ratio,
         out_gas_solubility_in_water=state.gas_solubility_in_water,
+        out_vaporized_water_ratio=state.vaporized_water_gas_ratio,
     )
     in_band = True
     for saturation in (state.water_saturation, state.oil_saturation, state.gas_saturation):
@@ -465,6 +467,8 @@ def build_cell_properties(
             elif switch_column >= 0:
                 if row_tag == UNDERSATURATED_WATER:
                     saturations[row, WATER] = 1.0
+                elif row_tag == DRY_GAS:
+                    saturations[row, GAS] = 1.0
                 else:
                     gas = x[row, switch_column]
                     saturations[row, GAS] = gas
@@ -594,6 +598,10 @@ def build_cell_properties(
 
             if has_gas:
                 undersaturated = row_tag == UNDERSATURATED_GAS
+                dry = row_tag == DRY_GAS
+                vapor_volume = 0.0
+                saturated_wetness = 1.0
+                wetness = 1.0
                 volume_factors[row, GAS] = pvt.gas_formation_volume_factor[cell]
                 scratch_viscosities[0, GAS] = pvt.gas_viscosity[cell]
                 densities[row, GAS] = pvt.gas_density[cell]
@@ -602,7 +610,25 @@ def build_cell_properties(
                 if has_vaporized_oil:
                     ratios[row, GAS] = pvt.vaporized_oil_gas_ratio[cell]
                 elif has_vaporized_water:
-                    ratios[row, GAS] = pvt.vaporized_water_gas_ratio[cell]
+                    # A dry row's own ratio is `x`; the cache holds the saturated one
+                    ratios[row, GAS] = (
+                        x[row, switch_column] if dry else pvt.vaporized_water_gas_ratio[cell]
+                    )
+                    if dry:
+                        # The cache's volume factor is that of gas saturated with its vapor, and the
+                        # vapor adds its volume to the gas that carries it
+                        vapor_volume = (
+                            stb_to_volume_factor
+                            * surface_densities[row, WATER]
+                            / surface_densities[row, GAS]
+                        )
+                        saturated_wetness = (
+                            1.0 + vapor_volume * pvt.vaporized_water_gas_ratio[cell]
+                        )
+                        wetness = 1.0 + vapor_volume * ratios[row, GAS]
+                        volume_factors[row, GAS] = (
+                            pvt.gas_formation_volume_factor[cell] * wetness / saturated_wetness
+                        )
                 else:
                     ratios[row, GAS] = 0.0
                 for j in range(n_variables):
@@ -610,10 +636,32 @@ def build_cell_properties(
                     scratch_volume_factor_derivatives[0, GAS, j] = pvt.dbg_dp[cell] * d_pressure
                     scratch_viscosity_derivatives[0, GAS, j] = pvt.dμg_dp[cell] * d_pressure
                     density_derivatives[row, GAS, j] = pvt.dρg_dp[cell] * d_pressure
-                    if has_vaporized_water:
+                    if has_vaporized_water and not dry:
                         # Gas in contact with water is saturated with its vapor, which depends on
                         # pressure alone
                         scratch_ratio_derivatives[0, GAS, j] = pvt.drvw_dp[cell] * d_pressure
+                    elif has_vaporized_water:
+                        # Gas that holds less than it could: its pressure derivatives are those
+                        # of the saturated curve at the vapor it holds, and its ratio is `x`
+                        scratch_volume_factor_derivatives[0, GAS, j] = (
+                            wetness
+                            / saturated_wetness
+                            * (
+                                pvt.dbg_dp[cell]
+                                - pvt.gas_formation_volume_factor[cell]
+                                * vapor_volume
+                                * pvt.drvw_dp[cell]
+                                / saturated_wetness
+                            )
+                            * d_pressure
+                        )
+                        if j == switch_column:
+                            scratch_ratio_derivatives[0, GAS, j] = 1.0
+                            scratch_volume_factor_derivatives[0, GAS, j] += (
+                                pvt.gas_formation_volume_factor[cell]
+                                * vapor_volume
+                                / saturated_wetness
+                            )
                     if has_vaporized_oil:
                         if not undersaturated:
                             scratch_ratio_derivatives[0, GAS, j] = pvt.drv_dp[cell] * d_pressure

@@ -12,10 +12,17 @@ SINGLE_PRECISION_NOISE = 3e-7
 
 
 def step_sizes(workspace: SolverWorkspace) -> np.ndarray:
-    """20 psi for pressure, 1e-4 for a saturation, and 1e-3 of its size for a ratio."""
+    """20 psi for pressure, 1e-4 for a saturation, and 1e-3 of its size for a ratio, and a tenth of the vapor ratio of a dry row."""
     x = workspace.state.x
     scales = np.abs(x).max(axis=0)
-    return np.array([20.0] + [1e-4 if scale <= 1.0 else 1e-3 * scale for scale in scales[1:]])
+    steps = [1e-4 if scale <= 1.0 else 1e-3 * scale for scale in scales]
+    # The vapor ratio of a dry row is far below one, so a step fit for a saturation is larger than it
+    dry = workspace.state.tag == VariableTag.DRY_GAS
+    if dry.any():
+        column = workspace.phase_system.switch_column
+        steps[column] = 1e-1 * np.abs(x[dry, column]).max()
+    steps[0] = 20.0
+    return np.array(steps)
 
 
 def move_off_the_table_knots(workspace: SolverWorkspace, *, seed: int) -> None:
@@ -51,6 +58,7 @@ def switch_to_undersaturated(workspace: SolverWorkspace, *, tag: VariableTag) ->
         VariableTag.UNDERSATURATED_OIL: workspace.pvt_cache.saturated_solution_gas_oil_ratio,
         VariableTag.UNDERSATURATED_GAS: workspace.pvt_cache.saturated_vaporized_oil_gas_ratio,
         VariableTag.UNDERSATURATED_WATER: workspace.pvt_cache.water_gas_solubility_ratio,
+        VariableTag.DRY_GAS: workspace.pvt_cache.vaporized_water_gas_ratio,
     }[tag]
     workspace.state.tag[:] = tag
     workspace.state.x[:, workspace.phase_system.switch_column] = 0.5 * curve[row_to_cell]
@@ -106,6 +114,7 @@ SCENARIOS = [
     Scenario("dissolved_gas_in_water", VariableTag.UNDERSATURATED_WATER),
     Scenario("vaporized_water", SATURATED),
     Scenario("vaporized_water", VariableTag.UNDERSATURATED_WATER),
+    Scenario("vaporized_water", VariableTag.DRY_GAS),
 ]
 
 

@@ -125,9 +125,11 @@ class TestAssignInitialTags:
         rs: list[float],
         rv: list[float] | None = None,
         rsw: list[float] | None = None,
+        rvw: list[float] | None = None,
         has_oil_and_gas: bool = True,
         allow_gas: bool = True,
         allow_water: bool = False,
+        allow_dry: bool = False,
     ) -> list[int]:
         n = len(gas)
         one = np.ones(n)
@@ -138,13 +140,16 @@ class TestAssignInitialTags:
             solution_gor=np.array(rs),
             vaporized_oil_ratio=np.array(rv if rv is not None else [0.0] * n),
             gas_solubility_in_water=np.array(rsw if rsw is not None else [0.0] * n),
+            vaporized_water_ratio=np.array(rvw if rvw is not None else [0.0] * n),
             saturated_solution_gor=100.0 * one,
             saturated_vaporized_oil_ratio=1e-4 * one,
             saturated_gas_solubility_in_water=10.0 * one,
+            saturated_vaporized_water_ratio=2e-5 * one,
             has_oil_and_gas=has_oil_and_gas,
             allow_undersaturated_oil=True,
             allow_undersaturated_gas=allow_gas,
             allow_undersaturated_water=allow_water,
+            allow_dry_gas=allow_dry,
             oil_presence_saturation=1e-3,
             gas_presence_saturation=1e-3,
             out_tag=tag,
@@ -179,6 +184,23 @@ class TestAssignInitialTags:
             VariableTag.SATURATED,
             VariableTag.SATURATED,
         ]
+
+    def test_a_gas_filled_cell_that_holds_less_water_than_it_could_starts_dry(self) -> None:
+        tags = self.assign(
+            gas=[1.0, 1.0, 0.6],
+            oil=[0.0] * 3,
+            rs=[0.0] * 3,
+            rvw=[1e-5, 2e-5, 1e-5],
+            has_oil_and_gas=False,
+            allow_dry=True,
+        )
+        assert tags == [VariableTag.DRY_GAS, VariableTag.SATURATED, VariableTag.SATURATED]
+
+    def test_no_cell_starts_dry_where_the_system_does_not_allow_it(self) -> None:
+        tags = self.assign(
+            gas=[1.0], oil=[0.0], rs=[0.0], rvw=[1e-5], has_oil_and_gas=False, allow_dry=False
+        )
+        assert tags == [VariableTag.SATURATED]
 
 
 class TestRestrictGroupsToActive:

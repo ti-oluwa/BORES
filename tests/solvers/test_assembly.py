@@ -44,6 +44,13 @@ def dense_jacobian(workspace: SolverWorkspace) -> np.ndarray:
 
 
 def residual_at(workspace: SolverWorkspace, x: np.ndarray) -> np.ndarray:
+    # A step holds an upwind direction once it has flipped, so a perturbation of the pressure
+    # would leave the next column's differences on another direction than the Jacobian's
+    upwind = workspace.upwind
+    if upwind is not None:
+        upwind.last[:] = 0
+        upwind.flips[:] = 0
+        upwind.frozen[:] = 0
     workspace.state.x[:] = x
     assemble_system(workspace=workspace, time_step_size=TIME_STEP)
     return workspace.system.residual.copy().ravel()

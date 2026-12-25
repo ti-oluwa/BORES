@@ -50,13 +50,13 @@ class Masses(typing.NamedTuple):
     vaporized_oil_mass_in_gas: CellArray
     """Shape `(n_cells,)`. Oil mass vaporized into the gas phase, `Rv`-derived."""
 
-    vaporized_water_gas_ratio: CellArray | None = None
-    """Shape `(n_cells,)`. `Rvw` of the cells, `None` unless `compute_masses` was told water vaporizes."""
+    vaporized_water_gas_ratio: CellArray
+    """Shape `(n_cells,)`. `Rvw` of the cells. Zero wherever the gas carries no water."""
 
-    vaporized_water_mass_in_gas: CellArray | None = None
+    vaporized_water_mass_in_gas: CellArray
     """
-    Shape `(n_cells,)`. Water mass vaporized into the gas phase, `Rvw`-derived. `None` unless
-    `compute_masses` was told water vaporizes.
+    Shape `(n_cells,)`. Water mass vaporized into the gas phase, `Rvw`-derived. Zero wherever the
+    gas carries no water.
     """
 
 
@@ -163,8 +163,8 @@ def compute_masses(
     dissolved_gas_mass_in_oil = np.zeros(n_cells, dtype=dtype)
     dissolved_gas_mass_in_water = np.zeros(n_cells, dtype=dtype)
     vaporized_oil_mass_in_gas = np.zeros(n_cells, dtype=dtype)
-    vaporized_water_gas_ratio = np.zeros(n_cells, dtype=dtype) if vaporized_water else None
-    vaporized_water_mass_in_gas = np.zeros(n_cells, dtype=dtype) if vaporized_water else None
+    vaporized_water_gas_ratio = np.zeros(n_cells, dtype=dtype)
+    vaporized_water_mass_in_gas = np.zeros(n_cells, dtype=dtype)
 
     # `UnitSystem.FIELD` mixes two volume "families": oil/water are barrels (STB), gas is
     # cubic feet (SCF), and 1 barrel = 5.614583 ft3 (`c.BARRELS_TO_CUBIC_FEET`).
@@ -234,6 +234,12 @@ def compute_masses(
                 )
             oil_mass[mask] = so * pv / bo * rho_o_sc
 
+        rvw = None
+        if vaporized_water and pvt_region.tables.gas is not None:
+            rvw = pvt_region.tables.gas.vaporized_water_gas_ratio(pressure=p_gas, temperature=t)
+            if rvw is not None:
+                vaporized_water_gas_ratio[mask] = rvw
+
         if any_positive(values=sg):  # type: ignore[arg-type]
             if pvt_region.tables.gas is None:
                 raise ValidationError(
@@ -254,22 +260,10 @@ def compute_masses(
                 vaporized_oil_mass_in_gas[mask] = (
                     rv * free_gas_mass[mask] * (rho_o_sc / rho_g_sc) * inverse_volume_correction
                 )
-            if vaporized_water_mass_in_gas is not None:
-                rvw = pvt_region.tables.gas.vaporized_water_gas_ratio(
-                    pressure=p_gas, temperature=t
+            if rvw is not None and rho_w_sc is not None:
+                vaporized_water_mass_in_gas[mask] = (
+                    rvw * free_gas_mass[mask] * (rho_w_sc / rho_g_sc) * inverse_volume_correction
                 )
-                if rvw is not None and rho_w_sc is not None:
-                    vaporized_water_mass_in_gas[mask] = (
-                        rvw
-                        * free_gas_mass[mask]
-                        * (rho_w_sc / rho_g_sc)
-                        * inverse_volume_correction
-                    )
-
-        if vaporized_water_gas_ratio is not None and pvt_region.tables.gas is not None:
-            rvw = pvt_region.tables.gas.vaporized_water_gas_ratio(pressure=p_gas, temperature=t)
-            if rvw is not None:
-                vaporized_water_gas_ratio[mask] = rvw
 
         if any_positive(values=sw):  # type: ignore[arg-type]
             if pvt_region.tables.water is None:
@@ -316,8 +310,8 @@ def compute_masses(
         dissolved_gas_mass_in_oil=typing.cast(CellArray, dissolved_gas_mass_in_oil),
         dissolved_gas_mass_in_water=typing.cast(CellArray, dissolved_gas_mass_in_water),
         vaporized_oil_mass_in_gas=typing.cast(CellArray, vaporized_oil_mass_in_gas),
-        vaporized_water_gas_ratio=typing.cast("CellArray | None", vaporized_water_gas_ratio),
-        vaporized_water_mass_in_gas=typing.cast("CellArray | None", vaporized_water_mass_in_gas),
+        vaporized_water_gas_ratio=typing.cast(CellArray, vaporized_water_gas_ratio),
+        vaporized_water_mass_in_gas=typing.cast(CellArray, vaporized_water_mass_in_gas),
     )
 
 

@@ -244,26 +244,52 @@ class ReservoirWorkspace(typing.NamedTuple):
     water_bubble_point_pressure: NumberArray[OneDimension]
     """Shape `(n_cells,)`."""
 
+    vaporized_water_gas_ratio: NumberArray[OneDimension]
+    """Shape `(n_cells,)`. Rvw."""
+
+    water_vapor_volume_ratio: NumberArray[OneDimension]
+    """
+    Shape `(n_cells,)`. The volume that a unit of `Rvw` adds to the gas that carries it, as a
+    fraction of that gas's volume: `f * rho_w / rho_g` of the cell's PVT region, with `f` the
+    volume of a stock-tank barrel. Zero for a model whose gas carries no water. It does not
+    change in a run.
+    """
+
     @classmethod
-    def from_state(cls, state: ReservoirState, *, dtype: npt.DTypeLike = None) -> Self:
+    def from_state(
+        cls,
+        state: ReservoirState,
+        *,
+        water_vapor_volume_ratio: NumberArray[OneDimension],
+        dtype: npt.DTypeLike = None,
+    ) -> Self:
         """
         Creates a workspace seeded from an immutable reservoir state.
 
         :param state: The reservoir state to seed the workspace from.
+        :param water_vapor_volume_ratio: Shape `(n_cells,)` `water_vapor_volume_ratio` of the cells.
         :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
         :returns: `ReservoirWorkspace` seeded from `state`.
         """
-        return typing.cast(Self, build_reservoir_workspace(state=state, dtype=dtype))
+        return typing.cast(
+            Self,
+            build_reservoir_workspace(
+                state=state, water_vapor_volume_ratio=water_vapor_volume_ratio, dtype=dtype
+            ),
+        )
 
 
 def build_reservoir_workspace(
-    *, state: ReservoirState, dtype: npt.DTypeLike = None
+    *,
+    state: ReservoirState,
+    water_vapor_volume_ratio: NumberArray[OneDimension],
+    dtype: npt.DTypeLike = None,
 ) -> ReservoirWorkspace:
     """
     Builds a `ReservoirWorkspace` from a reservoir state's own primary unknowns.
 
     :param state: The reservoir state to seed the workspace from.
-    :param n_cells: Number of grid cells.
+    :param water_vapor_volume_ratio: Shape `(n_cells,)` `water_vapor_volume_ratio` of the cells.
     :param dtype: Output array dtype. `bores.precision.get_compute_dtype()` if not given.
     :returns: `ReservoirWorkspace` seeded from `state`.
     """
@@ -279,6 +305,8 @@ def build_reservoir_workspace(
         gas_dew_point_pressure=state.gas_dew_point_pressure.astype(dtype, copy=True),
         gas_solubility_in_water=state.gas_solubility_in_water.astype(dtype, copy=True),
         water_bubble_point_pressure=state.water_bubble_point_pressure.astype(dtype, copy=True),
+        vaporized_water_gas_ratio=state.vaporized_water_gas_ratio.astype(dtype, copy=True),
+        water_vapor_volume_ratio=np.asarray(water_vapor_volume_ratio).astype(dtype, copy=True),  # type: ignore[arg-type]
     )
 
 

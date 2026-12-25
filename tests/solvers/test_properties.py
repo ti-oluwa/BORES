@@ -171,12 +171,29 @@ class TestMassAgainstTheReservoirMasses:
             capillary_effects_enabled=inputs.capillary_effects_enabled,
             dtype=np.float64,
         )
+        # The water the gas carries: its surface volume of gas, at the volume factor the row holds,
+        # times the ratio, as a mass of water
+        densities = workspace.static.surface_densities
+        free_gas = (
+            saturations[:, 2] * inputs.pore_volumes[row_to_cell] / properties.volume_factors[:, 2]
+        )
+        water_vapor = np.zeros_like(free_gas)
+        if not has_oil:
+            water_vapor = (
+                ratios[:, 2] * free_gas * densities[:, 1] * workspace.static.stb_to_volume_factor
+            )
         expected = {
             0: masses.oil_mass + masses.vaporized_oil_mass_in_gas,
-            1: masses.water_mass,
-            2: masses.free_gas_mass
-            + masses.dissolved_gas_mass_in_oil
-            + masses.dissolved_gas_mass_in_water,
+            1: masses.water_mass + water_vapor,
+            2: np.where(
+                workspace.state.tag == VariableTag.DRY_GAS,
+                # The tables give the density of gas saturated with its vapor, which a dry row's
+                # gas does not have: its mass is that of the surface gas it holds
+                free_gas * densities[:, 2] + masses.dissolved_gas_mass_in_water,
+                masses.free_gas_mass
+                + masses.dissolved_gas_mass_in_oil
+                + masses.dissolved_gas_mass_in_water,
+            ),
         }
         for component, mass in expected.items():
             equation = system.component_row[component]

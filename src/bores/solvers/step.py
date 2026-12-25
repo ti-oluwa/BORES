@@ -12,17 +12,11 @@ import time as clock
 import numba
 import numpy as np
 
-from bores.errors import SimulationError
 from bores.profile import NUMBER_OF_ENTRIES, STEP_BOUNDARY
 from bores.reservoir.boundary.cache import commit_boundary_conditions
 from bores.simulation.runspec.options.newton import NewtonOptions
 from bores.solvers.assembly import begin_step
-from bores.solvers.formulation import (
-    COMPONENT_GAS,
-    COMPONENT_WATER,
-    VariableTag,
-    regime_flags_from_tag,
-)
+from bores.solvers.formulation import regime_flags_from_tag
 from bores.solvers.newton import NewtonFailure, NewtonResult, run_newton
 from bores.solvers.ratio_limits import commit_ratios, limits_active
 from bores.solvers.wells import (
@@ -187,7 +181,6 @@ def _finish_step(
         restore_step_start(workspace=workspace)
         return result
 
-    check_no_cell_dried_out(workspace=workspace)
     if limits_active(workspace=workspace):
         commit_ratios(workspace=workspace)
 
@@ -214,33 +207,6 @@ def _finish_step(
             phase_pressures=boundary.cell_phase_pressures,
         )
     return result
-
-
-def check_no_cell_dried_out(*, workspace: SolverWorkspace) -> None:
-    """
-    Refuses a step after which gas has taken the whole pore space of a cell that vaporizes water.
-
-    Gas that vaporizes water can empty a cell of its water, and a cell with no water needs a
-    variable the solver does not have yet (the water ratio of the gas). Rather than carry on with a
-    gas saturation above one, the run stops.
-
-    :param workspace: The solver workspace, at a converged state.
-    :raises SimulationError: If a cell holds more gas than its pore space.
-    """
-    system = workspace.phase_system
-    if system.switch_column < 0:
-        return
-    if not (system.pairs == (COMPONENT_WATER, COMPONENT_GAS)).all(axis=1).any():
-        return
-    state = workspace.state
-    saturated = state.tag == VariableTag.SATURATED
-    if not saturated.any():
-        return
-    if state.x[saturated, system.switch_column].max() > 1.0 + 1e-6:
-        raise SimulationError(
-            "Gas has vaporized all the water of a cell, which the solver does not support yet "
-            "(vaporized water, `VAPWAT`, without water left in a cell)."
-        )
 
 
 def step_saturation_change(*, workspace: SolverWorkspace) -> Number:

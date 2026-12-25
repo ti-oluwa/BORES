@@ -63,6 +63,7 @@ def update_variables(
         oil_curve=rs_curve,
         gas_curve=rv_curve,
         water_curve=pvt.water_gas_solubility_ratio,  # type: ignore[arg-type]
+        water_vapor_curve=pvt.vaporized_water_gas_ratio,  # type: ignore[arg-type]
         out_scale=state.ratio_scale,
     )
 
@@ -90,6 +91,7 @@ def update_variables(
             if system.component_row[0] >= 0
             else VariableTag.UNDERSATURATED_WATER in system.allowed_tags
         ),
+        can_go_dry=VariableTag.DRY_GAS in system.allowed_tags,
         out_applied=state.applied_update,
     )
     applied = state.applied_update
@@ -128,13 +130,16 @@ def update_variables(
             allow_undersaturated_oil=VariableTag.UNDERSATURATED_OIL in system.allowed_tags,
             allow_undersaturated_gas=VariableTag.UNDERSATURATED_GAS in system.allowed_tags,
             allow_undersaturated_water=VariableTag.UNDERSATURATED_WATER in system.allowed_tags,
+            allow_dry_gas=VariableTag.DRY_GAS in system.allowed_tags,
             switch_tolerance=newton_options.switch_tolerance,
             maximum_switches=newton_options.maximum_switches_per_step,
             oil_presence_saturation=workspace.static.oil_presence_saturation,
             stb_to_volume_factor=workspace.static.stb_to_volume_factor,
+            surface_densities=workspace.static.surface_densities,
             saturated_solution_gas_oil_ratio=rs_curve,
             saturated_vaporized_oil_gas_ratio=rv_curve,
             saturated_gas_solubility_in_water=pvt.water_gas_solubility_ratio,
+            saturated_vaporized_water_gas_ratio=pvt.vaporized_water_gas_ratio,
             oil_formation_volume_factor=pvt.oil_formation_volume_factor,
             water_formation_volume_factor=pvt.water_formation_volume_factor,
             gas_formation_volume_factor=pvt.gas_formation_volume_factor,

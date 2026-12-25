@@ -92,6 +92,8 @@ def make_reservoir_state(
         dissolved_gas_mass_in_oil=filled(5.0),
         dissolved_gas_mass_in_water=filled(),
         vaporized_oil_mass_in_gas=filled(),
+        vaporized_water_gas_ratio=filled(),
+        vaporized_water_mass_in_gas=filled(),
         unit_system=unit_system,
     )
     if hysteresis:

@@ -12,6 +12,8 @@ from bores.blackoil.caches.transmissibility import (
     compute_transmissibility_cache,
 )
 from bores.blackoil.fluids.model import BlackOil
+from bores.blackoil.pvt.data import get_stb_to_volume_factor
+from bores.blackoil.pvt.regions import PVT
 from bores.blackoil.satfunc.scaling.endpoints import GroupedEndpoints
 from bores.blackoil.satfunc.scaling.factories import (
     build_endpoint_scaling,
@@ -35,6 +37,7 @@ from bores.types import (
     Number,
     NumberArray,
     OneDimension,
+    UnitSystem,
 )
 from bores.wells.runtime.workspace import WellsWorkspace, build_wells_workspace
 
@@ -101,6 +104,30 @@ class SimulationWorkspace(typing.NamedTuple):
 
     leverett_rock: tuple[dict[str, NumberArray[OneDimension]] | None, ...] | None = None
     """Each group's porosity and permeability for the capillary pressures that use them."""
+
+
+def get_water_vapor_volume_ratios(
+    *, pvt: PVT, pvt_region: IntCellArray, unit_system: UnitSystem
+) -> NumberArray[OneDimension]:
+    """
+    Gives each cell the volume that a unit of its gas's vaporized water ratio adds to the gas.
+
+    :param pvt: The fluid model's PVT regions.
+    :param pvt_region: Shape `(n_cells,)` 1-based PVT region number of each cell.
+    :param unit_system: The model's unit system.
+    :returns: Shape `(n_cells,)` of `f * rho_w / rho_g`, zero where the gas carries no water.
+    """
+    ratios = np.zeros(len(pvt_region), dtype=np.float64)
+    volume_factor = get_stb_to_volume_factor(unit_system)
+    for number in np.unique(pvt_region):
+        region = pvt.region(int(number))
+        gas = region.tables.gas
+        water_density = region.static.stock_tank_water_density
+        gas_density = region.static.stock_tank_gas_density
+        if gas is None or not gas.has_vaporized_water or water_density is None or not gas_density:
+            continue
+        ratios[pvt_region == number] = volume_factor * water_density / gas_density
+    return typing.cast("NumberArray[OneDimension]", ratios)
 
 
 def build_simulation_workspace(
@@ -237,7 +264,13 @@ def build_simulation_workspace(
         if diagnostics and physics_cache.mobility is not None
         else None
     )
-    reservoir_workspace = ReservoirWorkspace.from_state(initial_state, dtype=dtype)
+    reservoir_workspace = ReservoirWorkspace.from_state(
+        initial_state,
+        water_vapor_volume_ratio=get_water_vapor_volume_ratios(
+            pvt=fluid.pvt, pvt_region=pvt_region, unit_system=reservoir.unit_system
+        ),
+        dtype=dtype,
+    )
     wells_workspace = build_wells_workspace(
         n_wells=n_wells,
         n_connections=n_connections,

@@ -120,21 +120,18 @@ class TestReservoirStateMasses:
             oil_water_capillary_pressure=workspace.satfunc_cache.oil_water_capillary_pressure,
             gas_oil_capillary_pressure=workspace.satfunc_cache.gas_oil_capillary_pressure,
             gas_water_capillary_pressure=workspace.satfunc_cache.gas_water_capillary_pressure,
-            vaporized_water=state.vaporized_water_gas_ratio is not None,
+            vaporized_water=name == "vaporized_water",
             unit_system=UnitSystem.FIELD,
             dtype=np.float64,
         )
         for field in reference._fields:
-            if getattr(reference, field) is None:
-                assert getattr(state, field) is None
-                continue
             np.testing.assert_allclose(
                 getattr(state, field), getattr(reference, field), rtol=1e-9, atol=1e-12
             )
 
 
 class TestReservoirStateWaterVapor:
-    """A state whose gas carries water reports the vapor, and no other state does."""
+    """A state whose gas carries water reports the vapor, and the others report zero."""
 
     def test_the_vapor_is_the_water_the_gas_carries_at_its_saturated_ratio(self) -> None:
         builder, workspace = make_builder(name="vaporized_water")
@@ -142,8 +139,6 @@ class TestReservoirStateWaterVapor:
         state, fault = builder.build()
         assert fault is None
         cells = workspace.topology.active.row_to_cell
-        assert state.vaporized_water_gas_ratio is not None
-        assert state.vaporized_water_mass_in_gas is not None
         on_the_curve = workspace.pvt_cache.vaporized_water_gas_ratio[cells]
         np.testing.assert_allclose(
             state.vaporized_water_gas_ratio[cells], on_the_curve, rtol=1e-12
@@ -152,11 +147,11 @@ class TestReservoirStateWaterVapor:
         assert (state.total_water_mass[cells] > state.water_mass[cells]).all()
 
     @pytest.mark.parametrize("name", ["three_phase", "gas_water", "dissolved_gas_in_water"])
-    def test_a_system_whose_gas_carries_no_water_reports_none(self, name: str) -> None:
+    def test_a_system_whose_gas_carries_no_water_reports_zero(self, name: str) -> None:
         builder, _ = make_builder(name=name)
         state, _ = builder.build()
-        assert state.vaporized_water_gas_ratio is None
-        assert state.vaporized_water_mass_in_gas is None
+        assert not state.vaporized_water_gas_ratio.any()
+        assert not state.vaporized_water_mass_in_gas.any()
 
 
 class TestStatesAreIndependent:

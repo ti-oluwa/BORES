@@ -458,7 +458,7 @@ class ReservoirState(StoreSerializable):
 
     - `oil_mass`, `water_mass`, `free_gas_mass`
     - `dissolved_gas_mass_in_oil`, `dissolved_gas_mass_in_water`
-    - `vaporized_oil_mass_in_gas`, and `vaporized_water_mass_in_gas` when the gas carries water
+    - `vaporized_oil_mass_in_gas`, `vaporized_water_mass_in_gas`
 
     Use `convert(target)` to rescale to another unit system, or
     `evolve(**kwargs)` to produce a new state with selected fields replaced.
@@ -647,6 +647,27 @@ class ReservoirState(StoreSerializable):
     gas-condensate simulations.
     """
 
+    vaporized_water_gas_ratio: CellArray
+    """
+    Shape (n_cells,) - vaporized water ratio (Rvw).
+
+    Units: same as `vaporized_oil_gas_ratio`.
+
+    Stock-tank water vaporized in gas per unit standard gas volume. Zero for a model whose gas
+    carries no water.
+    """
+
+    vaporized_water_mass_in_gas: CellArray
+    """
+    Shape (n_cells,) - water vaporized in the gas phase.
+
+    Units: same as `oil_mass`.
+
+    Equal to Rvw x free_gas_mass x (ρw_STC / ρg_STC) at standard conditions. Part of the
+    *water-component* material balance, with `water_mass`. Zero for a model whose gas carries no
+    water.
+    """
+
     solvent_concentration: CellArray = attrs.field(factory=lambda: np.zeros(0, dtype=get_dtype()))
     """
     Shape (n_cells,) - solvent volume fraction in the oil-phase mixture
@@ -655,28 +676,6 @@ class ReservoirState(StoreSerializable):
     0 = pure oil; 1 = pure solvent. Populated only for Todd-Longstaff or
     similar EOR miscibility models. Defaults to an empty array for standard
     black-oil (zero memory cost).
-    """
-
-    vaporized_water_gas_ratio: CellArray | None = None
-    """
-    Shape (n_cells,) - vaporized water ratio (Rvw), or `None` when the gas carries no water.
-
-    Units: same as `vaporized_oil_gas_ratio`.
-
-    Stock-tank water vaporized in gas per unit standard gas volume. Set for a model in which
-    water vaporizes into the gas (`VAPWAT`), and `None` for every other model and for data saved
-    before the field existed.
-    """
-
-    vaporized_water_mass_in_gas: CellArray | None = None
-    """
-    Shape (n_cells,) - water vaporized in the gas phase, or `None` when the gas carries no water.
-
-    Units: same as `oil_mass`.
-
-    Equal to Rvw x free_gas_mass x (ρw_STC / ρg_STC) at standard conditions. Part of the
-    *water-component* material balance, with `water_mass`. `None` where
-    `vaporized_water_gas_ratio` is.
     """
 
     hysteresis: Hysteresis | None = None
@@ -728,11 +727,8 @@ class ReservoirState(StoreSerializable):
 
         m_w,total = water_mass + vaporized_water_mass_in_gas
 
-        This is the conserved quantity in the water-component material balance. It is
-        `water_mass` for a model whose gas carries no water.
+        This is the conserved quantity in the water-component material balance.
         """
-        if self.vaporized_water_mass_in_gas is None:
-            return self.water_mass
         return typing.cast(CellArray, self.water_mass + self.vaporized_water_mass_in_gas)
 
     def evolve(self, **kwargs: typing.Any) -> Self:
@@ -788,12 +784,9 @@ class ReservoirState(StoreSerializable):
             "dissolved_gas_mass_in_oil": self.dissolved_gas_mass_in_oil,
             "dissolved_gas_mass_in_water": self.dissolved_gas_mass_in_water,
             "vaporized_oil_mass_in_gas": self.vaporized_oil_mass_in_gas,
+            "vaporized_water_gas_ratio": self.vaporized_water_gas_ratio,
+            "vaporized_water_mass_in_gas": self.vaporized_water_mass_in_gas,
         }
-        if self.vaporized_water_gas_ratio is not None:
-            arrays["vaporized_water_gas_ratio"] = self.vaporized_water_gas_ratio
-        if self.vaporized_water_mass_in_gas is not None:
-            arrays["vaporized_water_mass_in_gas"] = self.vaporized_water_mass_in_gas
-
         usable = True
         for name, values in arrays.items():
             if values.shape != (n_cells,):
@@ -908,16 +901,8 @@ class ReservoirState(StoreSerializable):
             dissolved_gas_mass_in_water=scale(self.dissolved_gas_mass_in_water, mass_factor),
             vaporized_oil_mass_in_gas=scale(self.vaporized_oil_mass_in_gas, mass_factor),
             solvent_concentration=self.solvent_concentration,
-            vaporized_water_gas_ratio=(
-                None
-                if self.vaporized_water_gas_ratio is None
-                else scale(self.vaporized_water_gas_ratio, ogr_factor)
-            ),
-            vaporized_water_mass_in_gas=(
-                None
-                if self.vaporized_water_mass_in_gas is None
-                else scale(self.vaporized_water_mass_in_gas, mass_factor)
-            ),
+            vaporized_water_gas_ratio=scale(self.vaporized_water_gas_ratio, ogr_factor),
+            vaporized_water_mass_in_gas=scale(self.vaporized_water_mass_in_gas, mass_factor),
             hysteresis=self.hysteresis,
             unit_system=target,
         )
@@ -1041,6 +1026,8 @@ STORED_DATAFRAME_FIELDS: tuple[str, ...] = (
     "dissolved_gas_mass_in_oil",
     "dissolved_gas_mass_in_water",
     "vaporized_oil_mass_in_gas",
+    "vaporized_water_gas_ratio",
+    "vaporized_water_mass_in_gas",
     "solvent_concentration",
 )
 """Every per-cell array a `ReservoirState` stores, which `as_dataframe` can report."""
@@ -1183,8 +1170,8 @@ def as_dataframe(
     :param dtype: Floating point dtype of the field columns. Each field keeps the dtype it has
         if not given.
     :returns: A `pandas.DataFrame` or `polars.DataFrame`.
-    :raises ValidationError: If a field is unknown or has no values, the states differ in cell
-        count or unit system, `times` does not match the states, or `cells`, `grid`,
+    :raises ValidationError: If a field is unknown or has no values, `dtype` is not a floating
+        point type, the states differ in cell count or unit system, `times` does not match the states, or `cells`, `grid`,
         `active_only` or `centroids` are inconsistent with the states.
     :raises ImportError: If the library behind `backend` is not installed.
     """
@@ -1197,6 +1184,9 @@ def as_dataframe(
                 f"`states` must hold `ReservoirState`s; item {position} is a "
                 f"{type(snapshot).__name__}."
             )
+
+    if dtype is not None and not np.issubdtype(np.dtype(dtype), np.floating):
+        raise ValidationError(f"`dtype` must be a floating point dtype; got {np.dtype(dtype)}.")
 
     time_values = resolve_times(times, count=len(snapshots))
 
@@ -1228,7 +1218,7 @@ def as_dataframe(
             )
         ]
         if not snapshots:
-            chosen = list(STORED_DATAFRAME_FIELDS[:-1])
+            chosen = [name for name in STORED_DATAFRAME_FIELDS if name != "solvent_concentration"]
     else:
         chosen = list(fields)
         unknown = [name for name in chosen if name not in known]
@@ -1247,6 +1237,9 @@ def as_dataframe(
                 name=label_name, values=np.empty(0), kind="float" if times is not None else "int"
             ),
             Column(name="cell_index", values=np.empty(0, dtype=np.int64), kind="int"),
+            *get_grid_columns(
+                grid=grid, cell_indices=np.empty(0, dtype=np.int64), centroids=centroids
+            ),
             *(Column(name=name, values=np.empty(0)) for name in chosen),
         ]
         return build_dataframe(columns, backend=backend)

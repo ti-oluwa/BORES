@@ -1084,7 +1084,8 @@ def evaluate_gas_water(
     :param temperature: Temperature of every cell.
     :param held: The `Rsw` of every cell, read where it is undersaturated.
     :param water_saturated: Whether each cell's water is saturated with gas, as `0` and `1`.
-    :param switching_only: Write only the formation volume factors and the solubility.
+    :param switching_only: Write only the formation volume factors, the solubility and the
+        vaporized water ratio.
     :param fields: The cache arrays written.
     :returns: How many pressures, water and gas, lie outside the tables' knots.
     """
@@ -1230,6 +1231,20 @@ def evaluate_gas_water(
             inside=inside,
         )
         out_gas_fvf[cell] = gas_b
+        drvw_dp = 0.0
+        if has_vaporized_water:
+            rvw, drvw_dp = read_curve(
+                values=vaporized_water,
+                slopes=vaporized_water_slopes,
+                reciprocal=False,
+                i=i,
+                j=j,
+                toward_next_temperature=toward_next_t,
+                toward_this_temperature=toward_this_t,
+                toward_next_pressure=toward_next_p,
+                inside=inside,
+            )
+            out_vaporized_water[cell] = rvw
         if switching_only:
             continue
 
@@ -1265,17 +1280,5 @@ def evaluate_gas_water(
         out_gas_density[cell] = gas_rho
         out_gas_ddensity_dp[cell] = gas_drho_dp
         if has_vaporized_water:
-            rvw, drvw_dp = read_curve(
-                values=vaporized_water,
-                slopes=vaporized_water_slopes,
-                reciprocal=False,
-                i=i,
-                j=j,
-                toward_next_temperature=toward_next_t,
-                toward_this_temperature=toward_this_t,
-                toward_next_pressure=toward_next_p,
-                inside=inside,
-            )
-            out_vaporized_water[cell] = rvw
             out_dvaporized_water_dp[cell] = drvw_dp
     return outside
