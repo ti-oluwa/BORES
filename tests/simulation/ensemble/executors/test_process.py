@@ -243,6 +243,24 @@ class TestWaiting:
 
 @pytest.mark.integration
 @pytest.mark.usefixtures("no_leftovers")
+class TestEndToEnd:
+    """A small ensemble runs through worker processes, whose summaries travel back to the parent."""
+
+    def test_two_members_end_and_neither_fails(self) -> None:
+        members = [
+            Member(id="short", case=build_case, parameters={"days": 20.0}),
+            Member(id="long", case=build_case, parameters={"days": 40.0}),
+        ]
+        *_, last = bores.run(make_ensemble(*members))
+        summary = last.summary
+        assert summary.finished == ("short", "long")
+        for result in summary.results.values():
+            assert result.status is MemberState.FINISHED
+            assert result.summary is not None and result.summary.steps > 0
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("no_leftovers")
 class TestSameAsSerial:
     """The executor changes where the members run and nothing else."""
 

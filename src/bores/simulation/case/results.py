@@ -80,8 +80,20 @@ class RunSummary:
     )
     """
     Takes a `RunCheckpoint` of the run as it stands, which is after the last accepted step when the
-    run is between two items it yielded. Set by the run; `None` before it starts.
+    run is between two items it yielded. Set by the run; `None` before it starts. It closes over
+    the run's workspace, so it is not kept when the summary is pickled or copied: a summary that
+    reaches another process or a copy has `None`, and a checkpoint can be taken only inside the
+    run that made it.
     """
+
+    def __getstate__(self) -> dict[str, typing.Any]:
+        state = {field.name: getattr(self, field.name) for field in attrs.fields(type(self))}
+        state["capture_checkpoint"] = None
+        return state
+
+    def __setstate__(self, state: dict[str, typing.Any]) -> None:
+        for name, value in state.items():
+            object.__setattr__(self, name, value)
 
     def describe_profile(self) -> str:
         """

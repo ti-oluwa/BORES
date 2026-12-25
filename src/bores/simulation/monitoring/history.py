@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import array
+import collections.abc
 import typing
 
 import attrs
@@ -11,7 +12,7 @@ import numpy as np
 from bores.dataframes import Column, build_dataframe
 from bores.logs.utils import format_duration
 from bores.simulation.monitoring.observers import RunObserver
-from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport
+from bores.simulation.monitoring.reports import RejectionReport, RunInfo, StepReport, WellReport
 from bores.types import Number, NumberArray, OneDimension
 
 if typing.TYPE_CHECKING:
@@ -19,7 +20,7 @@ if typing.TYPE_CHECKING:
 
     from bores.simulation.case.results import RunSummary
 
-__all__ = ["HistoryObserver"]
+__all__ = ["HistoryObserver", "StepReports"]
 
 WELL_COLUMNS = (
     "bottom_hole_pressure",
@@ -42,8 +43,11 @@ class HistoryObserver(RunObserver):
 
     def __init__(self) -> None:
         self.info: RunInfo | None = None
-        self.steps: list[StepReport] = []
-        """The accepted steps' reports, with `wells` emptied: the wells are kept as columns."""
+        self._steps: list[StepReport] = []
+        """The accepted steps' reports with `wells` emptied: the wells are kept as columns."""
+
+        self._well_starts: list[int] = []
+        """For each stored step, where its wells start in the columns."""
 
         self._well_names: list[str] = []
         self._well_name_index: dict[str, int] = {}
@@ -56,24 +60,32 @@ class HistoryObserver(RunObserver):
         self.summary: RunSummary | None = None
         self.error: BaseException | None = None
 
+    @property
+    def steps(self) -> StepReports:
+        """The accepted steps' reports in order, each with the wells it reported."""
+        return StepReports(self)
+
     def on_run_start(self, info: RunInfo) -> None:
         self.info = info
 
     def on_step_accepted(self, report: StepReport) -> None:
         # One Python object per well and step costs hundreds of bytes each, and a long run with
         # many wells keeps all of them, so the wells go into growing arrays of numbers instead
+        self._well_starts.append(len(self._well_step))
         for well in report.wells:
             index = self._well_name_index.get(well.name)
             if index is None:
                 index = self._well_name_index[well.name] = len(self._well_names)
                 self._well_names.append(well.name)
+
             self._well_step.append(report.step)  # type: ignore[arg-type]
             self._well_time.append(report.time)  # type: ignore[arg-type]
             self._well_name.append(index)
             for column, name in zip(self._well_values, WELL_COLUMNS, strict=True):
                 column.append(getattr(well, name))
+
             self._well_is_injector.append(1 if well.is_injector else 0)
-        self.steps.append(attrs.evolve(report, wells=()) if report.wells else report)
+        self._steps.append(attrs.evolve(report, wells=()) if report.wells else report)
 
     def on_step_rejected(self, report: RejectionReport) -> None:
         self.rejections.append(report)
@@ -109,7 +121,7 @@ class HistoryObserver(RunObserver):
 
         :returns: The data frame.
         """
-        steps = self.steps
+        steps = self._steps
         components = self.info.components if self.info is not None else ()
         metrics = [one.name for one in self.info.metrics] if self.info is not None else []
         metrics += sorted({name for report in steps for name in report.metrics} - set(metrics))
@@ -248,30 +260,77 @@ class HistoryObserver(RunObserver):
 
     def wall_time_percentile(self, percentage: Number) -> Number:
         """The wall time that `percentage` percent of the steps were faster than, in seconds."""
-        if not self.steps:
+        if not self._steps:
             return 0.0
         return float(
-            np.percentile(np.asarray([report.wall_time for report in self.steps]), percentage)
+            np.percentile(np.asarray([report.wall_time for report in self._steps]), percentage)
         )
 
     def describe(self) -> str:
         """A few lines on the run: steps, cuts, Newton work and where the time went."""
-        if not self.steps:
+        if not self._steps:
             return "No step was taken."
 
-        iterations = [report.newton_iterations for report in self.steps]
-        total_wall = sum(report.wall_time for report in self.steps)
+        iterations = [report.newton_iterations for report in self._steps]
+        total_wall = sum(report.wall_time for report in self._steps)
         reasons: dict[str, int] = {}
         for rejection in self.rejections:
             reasons[rejection.reason] = reasons.get(rejection.reason, 0) + 1
 
         cuts = ", ".join(f"{name} x{count}" for name, count in sorted(reasons.items())) or "none"
         return (
-            f"{len(self.steps)} steps to day {self.steps[-1].time:g} in {format_duration(total_wall)}\n"
+            f"{len(self._steps)} steps to day {self._steps[-1].time:g} in {format_duration(total_wall)}\n"
             f"cut steps: {len(self.rejections)} ({cuts})\n"
             f"Newton iterations per step: mean {np.mean(np.asarray(iterations)):.1f}, max {max(iterations)}\n"
             f"wall time per step: median {format_duration(self.wall_time_percentile(50))}, "
             f"95th percentile {format_duration(self.wall_time_percentile(95))}\n"
-            f"step size: min {min(r.step_size for r in self.steps):g}, "
-            f"max {max(r.step_size for r in self.steps):g} days"
+            f"step size: min {min(r.step_size for r in self._steps):g}, "
+            f"max {max(r.step_size for r in self._steps):g} days"
         )
+
+
+class StepReports(collections.abc.Sequence[StepReport]):
+    """
+    The reports of a history's accepted steps. A report is given its `wells` from the history's
+    columns when it is asked for, so the history keeps no object for each well and step.
+    """
+
+    def __init__(self, history: HistoryObserver) -> None:
+        self.history = history
+
+    def __len__(self) -> int:
+        return len(self.history._steps)
+
+    @typing.overload
+    def __getitem__(self, index: int, /) -> StepReport: ...
+    @typing.overload
+    def __getitem__(self, index: slice, /) -> list[StepReport]: ...
+    def __getitem__(self, index: int | slice, /) -> StepReport | list[StepReport]:
+        if isinstance(index, slice):
+            return [self[position] for position in range(*index.indices(len(self)))]
+        history = self.history
+        report = history._steps[index]
+        position = index % len(history._steps)
+        start = history._well_starts[position]
+        stop = (
+            history._well_starts[position + 1]
+            if position + 1 < len(history._well_starts)
+            else len(history._well_step)
+        )
+        if start == stop:
+            return report
+        wells = tuple(
+            WellReport(
+                name=history._well_names[history._well_name[row]],
+                is_injector=bool(history._well_is_injector[row]),
+                **{
+                    name: column[row]
+                    for name, column in zip(WELL_COLUMNS, history._well_values, strict=True)
+                },
+            )
+            for row in range(start, stop)
+        )
+        return attrs.evolve(report, wells=wells)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, collections.abc.Sequence) and list(self) == list(other)

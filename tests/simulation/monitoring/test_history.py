@@ -298,4 +298,6 @@ class TestWellsKeptAsColumns:
         # A frozen report of eight fields held by a tuple costs about 250 bytes
         assert per_well_and_step < 120
         assert len(history.wells_table()) == 300 * len(names)
-        assert all(not report.wells for report in history.steps)
+        # The reports still hand out their wells, rebuilt from the columns
+        assert history.steps[7].wells == wells
+        assert history.steps[-1].wells[3].name == "W3"
