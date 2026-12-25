@@ -292,6 +292,27 @@ class TestGroupInvariants:
         check_group_invariants(make_group_deck(**options), groups=options.get("groups", 2))
 
 
+class TestNestedGroups:
+    """A group nested in another keeps to its own target, whatever the group above falls short of."""
+
+    def test_the_shortfall_of_a_nested_group_goes_to_its_own_members_and_not_to_its_siblings(
+        self,
+    ) -> None:
+        from tests.wells.resolution.groups.factories import make_group_deck
+
+        deck = make_group_deck(
+            nested=True, groups=3, wells_per_group=3, weak_wells=(0, 3), target_per_well=400.0
+        )
+        resolve_deck(deck)
+        oil = deck.workspace.surface_oil_rates
+        short, *siblings = (float(oil[group::3].sum()) for group in range(3))
+        assert siblings == [pytest.approx(deck.group_target, rel=1e-3)] * 2
+        # The group made short by its weak members is made up by its third, and by it alone
+        assert short > float(oil[0] + oil[3] + 400.0)
+        assert float(oil[6]) > 400.0
+        assert float(oil.sum()) <= 3 * deck.group_target * (1.0 + 1e-3)
+
+
 class TestRedistributionRetiresShortMembers:
     """With the option on, a member that fell short is not given a share again."""
 

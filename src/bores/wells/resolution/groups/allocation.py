@@ -185,6 +185,7 @@ def allocate_groups_kernel(
         group_control_modes[well_row] = UNSET_INT
         group_target_rates[well_row] = np.nan
         scratch.resolved_again[well_row] = 0
+        scratch.owner_groups[well_row] = UNSET_INT
 
     for group_row in range(groups.group_kinds.shape[0]):
         start = groups.member_offsets[group_row]
@@ -197,6 +198,8 @@ def allocate_groups_kernel(
             rows=scratch.allocated_rows[start : groups.member_offsets[group_row + 1]],  # type: ignore[arg-type]
         )
         scratch.allocated_counts[group_row] = count
+        for position in range(max(count, 0)):
+            scratch.owner_groups[scratch.allocated_rows[start + position]] = group_row
         if code != 0:
             scratch.state[STATE_INTERRUPT] = INTERRUPT_GUIDE_RATES
             scratch.state[STATE_GROUP] = group_row
@@ -287,6 +290,7 @@ def boost_headroom_targets(
         if weight < 0.0:
             return INVALID_GUIDE_RATES
         total_weight += weight
+
     if not (total_weight > 0.0 and math.isfinite(total_weight)):
         return INVALID_GUIDE_RATES
 
@@ -318,12 +322,16 @@ def redistribute_group(
     that were given more again, in one parallel call a round. A member bound below its target has
     its target lowered to what it delivers, and the shortfall is shared out by guide rate among
     the members that reached theirs. This repeats until the shortfall clears, no member has
-    headroom, the headroom has no positive weight, or `maximum_iterations` rounds are used.
+    headroom, the headroom has no positive weight, or `maximum_iterations` rounds are used. Only
+    the members the group owns are redistributed between: a member that a group nested in this one
+    gave a share is that group's to redistribute, so what the group's own target allows is never
+    exceeded by this one's shortfall.
 
     :param group_row: The group, recorded if a round stops the loops.
     :param group_pass: The pass.
     :param scratch: The group buffers.
-    :param members: The members to redistribute between. The wells must have been solved.
+    :param members: The members to redistribute between. The wells must have been solved. Those the
+        group owns are moved to the front.
     :param actual_rates: Work buffer, as long as `members`.
     :param headroom_rows: Work buffer, as long as `members`.
     :param retired: Work buffer, as long as `members`.
@@ -335,12 +343,21 @@ def redistribute_group(
     :returns: `True` if a round left a well failed or shut by a limit that ends the run.
     """
     groups = group_pass.groups
+    owned = 0
     for position in range(members.shape[0]):
+        well_row = members[position]
+        if scratch.owner_groups[well_row] == group_row:
+            members[position] = members[owned]
+            members[owned] = well_row
+            owned += 1
+
+    owned_rows = members[:owned]
+    for position in range(owned):
         retired[position] = 0
 
     for _ in range(maximum_iterations):
-        for position in range(members.shape[0]):
-            well_row = members[position]
+        for position in range(owned):
+            well_row = owned_rows[position]
             if math.isnan(group_pass.group_target_rates[well_row]):
                 actual_rates[position] = np.nan
             else:
@@ -354,7 +371,7 @@ def redistribute_group(
         total_shortfall, n_headroom = cap_unmet_targets(
             target_rates=group_pass.group_target_rates,
             actual_rates=actual_rates,
-            members=members,
+            members=owned_rows,
             rate_tolerance=tolerance,
             headroom_members=headroom_rows,
             retired=retired,

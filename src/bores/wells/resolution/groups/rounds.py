@@ -231,6 +231,12 @@ class GroupScratch(typing.NamedTuple):
     resolved_again: IntArray[OneDimension]
     """Per well, whether any round solved it again."""
 
+    owner_groups: IntArray[OneDimension]
+    """
+    Per well, the last group, in the order of the groups, that gave it a share, `UNSET_INT` for a well
+    no group allocated. A well in nested groups is the nested group's, whose share it took.
+    """
+
     state: IntArray[OneDimension]
     """The `STATE_*` counters."""
 
@@ -334,6 +340,7 @@ def build_group_scratch(*, compiled_system: CompiledWellSystem) -> GroupScratch:
         sorted_rows=np.zeros(n_wells, dtype=np.int64),
         ordered_rows=np.zeros(n_wells, dtype=np.int64),
         resolved_again=np.zeros(n_wells, dtype=np.int64),
+        owner_groups=np.full(n_wells, UNSET_INT, dtype=np.int64),
         state=np.zeros(STATE_SIZE, dtype=np.int64),
     )
 
@@ -436,7 +443,8 @@ def get_group_controlled_rate(
     """
     Reads a member's own resolved rate in the quantity its allocated control targets, the one
     value comparable with its allocated target: a surface rate of one phase, or of oil and water
-    for a liquid rate, or the reservoir total of the three phases.
+    for a liquid rate, or the reservoir total of the three phases. An injector's is the magnitude
+    of what it injects, as its target is.
 
     :param well_row: The member's row, which must be resolved.
     :param groups: The system's arrays.
@@ -455,12 +463,12 @@ def get_group_controlled_rate(
         if mode == INJECTOR_RATE:
             phase = groups.injected_phases[well_row]
             if phase == PHASE_OIL:
-                return outputs.surface_oil_rates[well_row]
+                return abs(outputs.surface_oil_rates[well_row])
             if phase == PHASE_WATER:
-                return outputs.surface_water_rates[well_row]
-            return outputs.surface_gas_rates[well_row]
+                return abs(outputs.surface_water_rates[well_row])
+            return abs(outputs.surface_gas_rates[well_row])
         if mode == INJECTOR_RESERVOIR_VOLUME_RATE:
-            return reservoir
+            return abs(reservoir)
         return np.nan
 
     if mode == PRODUCER_OIL_RATE:

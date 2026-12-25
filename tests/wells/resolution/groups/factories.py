@@ -222,8 +222,6 @@ def check_group_invariants(deck: GroupDeck, *, groups: int = 2) -> None:
     assert np.isfinite(workspace.surface_gas_rates).all()
     shut = workspace.economic_shutins != 0
     assert (workspace.surface_oil_rates[shut] == 0.0).all()
-    target = deck.group_target
-    group_targets = deck.compiled.group_controls.target_rates
     for group in range(groups):
         delivered = float(workspace.surface_oil_rates[group:count:groups].sum())
-        assert delivered <= max(target, float(group_targets[group])) * (1.0 + 1e-3)
+        assert delivered <= deck.group_target * (1.0 + 1e-3)
