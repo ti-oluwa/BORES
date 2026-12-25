@@ -25,6 +25,7 @@ __all__ = [
     "add_low_rank_product",
     "build_border",
     "correct_preconditioned",
+    "is_well_conditioned",
 ]
 
 
@@ -100,6 +101,32 @@ EMPTY_BORDER = Border(
 """The border of a solve with no term: arrays of no entries."""
 
 
+def is_well_conditioned(
+    *, schur: npt.NDArray[np.float64], rate_inverses: npt.NDArray, projected: npt.NDArray
+) -> bool:
+    """
+    Tells whether `S = Λ^-1 + V^T Y` kept more than half of its digits through the sum. The
+    condition number alone cannot tell: that of a single term is 1 however much of it the sum
+    cancelled, so the smallest singular value is held against the largest of `S`, `Λ^-1` and
+    `V^T Y`.
+
+    :param schur: `S`.
+    :param rate_inverses: The diagonal of `Λ^-1`.
+    :param projected: `V^T Y`.
+    :returns: Whether `S` is far enough from singular to be inverted.
+    """
+    if schur.size == 0:
+        return True
+
+    singular_values = np.linalg.svd(schur, compute_uv=False)
+    scale = max(
+        float(singular_values[0]),
+        float(np.abs(rate_inverses).max()),
+        float(np.abs(projected).max()),
+    )
+    return bool(singular_values[-1] > np.sqrt(np.finfo(float).eps) * scale)
+
+
 def build_border(
     *,
     term: LowRankTerm,
@@ -119,8 +146,8 @@ def build_border(
     :param apply_preconditioner: Writes `M^-1` of its first argument into its second.
     :param maximum_entries: The most entries of `Y` to hold.
     :returns: The border. When `Y` would be larger than `maximum_entries`, or `S` is singular or not
-        finite, it has no correction (`Y` of no rows) and holds the product alone: the
-        preconditioner is then that of the matrix without the term.
+        finite or has cancelled to rounding error, it has no correction (`Y` of no rows) and holds
+        the product alone: the preconditioner is then that of the matrix without the term.
     """
     u = sparse.csr_array(term.u)
     v_transpose = sparse.csr_array(term.v.T)
@@ -137,8 +164,11 @@ def build_border(
         for k in range(terms):
             apply_preconditioner(np.ascontiguousarray(dense_u[:, k]), corrected_rows[k])
 
-        schur = np.diag(1.0 / rates) + v_transpose @ corrected_rows.T
-        if np.all(np.isfinite(schur)) and np.linalg.cond(schur) <= 1.0 / np.finfo(float).eps:
+        projected = np.asarray(v_transpose @ corrected_rows.T)
+        schur = np.diag(1.0 / rates) + projected
+        if np.all(np.isfinite(schur)) and is_well_conditioned(
+            schur=schur, rate_inverses=1.0 / rates, projected=projected
+        ):
             inverse = np.linalg.inv(schur)
             if np.all(np.isfinite(inverse)):
                 y_rows = corrected_rows
